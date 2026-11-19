@@ -20,7 +20,7 @@ export const agentXAssets = fileURLToPath(new URL("../../../dist/runtimes/agentx
 
 export async function agentXBridgeDigest(signal: AbortSignal): Promise<string> {
   signal.throwIfAborted();
-  const manifest = await buildFileManifest(agentXAssets, ["reasoning_effort.py", "Dockerfile", "runner.py"]);
+  const manifest = await buildFileManifest(agentXAssets, ["reasoning_effort.py", "measurement_window.py", "sitecustomize.py", "Dockerfile", "runner.py"]);
   if (manifest.missing.length) throw new Error("AgentX bridge assets are incomplete");
   return fingerprintConfig(manifest.files);
 }

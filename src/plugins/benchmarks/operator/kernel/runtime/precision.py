@@ -196,6 +196,8 @@ def bench(request, profile_root):
         inputs = clone_tree(inputs, torch)
         options = dict(warmup=request["warmup"], active=request["repeat"],
                        prof_dir=str(profile_root / "profile-candidate"), keep_res=True, triton_only=True)
+        if "measurementWindow" in request:
+            options["measurement_window"] = request["measurementWindow"]
         if request.get("contract", {}).get("inputUnmodified", True):
             ms = timer.bench_kernel_ms(lambda: candidate_call(candidate, inputs), **options)
         else:

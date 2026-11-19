@@ -140,7 +140,7 @@ Claude Code 等使用 Evaluator Messages 转发层的 CLI 只需设置 `model`�
 在仓库根目录运行下面的命令。执行 `inspect` 前先设置生成的 YAML 引用的模型环境变量。该命令会展示应用框架和 Profile 默认值后的配置，并校验所选组件的参数。插件在运行时补齐的默认值可查对应插件说明。
 
 ```bash
-arsi-evaluator init --benchmark gsm8k --output experiment.yaml
+arsi-evaluator init --workflow benchmark.evaluate --profile gsm8k --output experiment.yaml
 arsi-evaluator inspect experiment.yaml
 ```
 

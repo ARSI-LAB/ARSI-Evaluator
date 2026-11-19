@@ -1,12 +1,11 @@
 import { basename, extname, join } from "node:path";
 import { DEFAULT_TASK_TIMEOUT_SECONDS } from "../core/policies/timeouts.js";
 import { fileURLToPath } from "node:url";
-import { parseEffectiveConfig } from "./effective.js";
 import { parseDeployment } from "./deployment.js";
 import { profileChain, validateProfiles, type ProfileLayer, type ResolvedProfiles } from "./profile-schema.js";
 import { DEFAULT_LOCAL_CONCURRENCY } from "./defaults.js";
 import { expectNonEmptyString, expectRecord } from "../core/validation/input.js";
-import { type CliOverrides, type EffectiveConfig, type Selection } from "../core/contracts/config.js";
+import { type CliOverrides, type Selection } from "../core/contracts/config.js";
 import { normalizeComponentSelection, normalizeSelection, parseUserConfig, type UserConfig } from "./user-schema.js";
 
 export type ConfigOrigins = Record<string, string>;
@@ -210,14 +209,4 @@ export function resolveInput(configPath: string, input: UserConfig, profiles: Re
       if (key !== "concurrency" && key !== "nodes") throw new TypeError(`scheduler.config.${key} belongs to the coordinator; Jobs connection settings belong in deployment`);
   }
   return { source, origins };
-}
-
-/** Resolve public defaults without I/O. Authentication and environment expansion belong to loadConfig. */
-export function resolveConfig(configPath: string, userConfig: UserConfig, profiles: ResolvedProfiles, overrides: CliOverrides = {}): EffectiveConfig {
-  const { source } = resolveInput(configPath, userConfig, profiles, overrides);
-  const services = Object.fromEntries(Object.entries(expectRecord(source.services, "services")).map(([name, value]) => {
-    const { apiKey: _key, apiKeyEnv: _env, ...model } = expectRecord(value, `services.${name}`);
-    return [name, model];
-  }));
-  return parseEffectiveConfig({ ...source, services });
 }

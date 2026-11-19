@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import childProcess from "node:child_process";
 import { appendFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
@@ -11,6 +12,9 @@ function deny(operation) {
 for (const name of ["spawn", "spawnSync", "execFile", "execFileSync"]) {
   const original = childProcess[name];
   childProcess[name] = function (executable, ...args) {
+    if (name === "spawn" && executable === "ssh" && process.env.AISBENCH_TEST_SSH) {
+      return original.call(this, process.execPath, [fileURLToPath(new URL("../fixtures/ssh-response.mjs", import.meta.url))], args[1]);
+    }
     if (executable !== process.execPath) return deny(`${name}: ${executable}`);
     return original.call(this, executable, ...args);
   };

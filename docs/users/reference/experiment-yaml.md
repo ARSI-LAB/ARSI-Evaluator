@@ -140,7 +140,7 @@ For an external plugin, use its documentation and validator. Pass the same `--pa
 Run these commands from the repository root. Set the model environment variables referenced in the generated YAML before running `inspect`. The command displays the configuration after framework and Profile defaults are applied and checks the selected component options. For defaults applied inside a plugin at runtime, see that plugin's reference.
 
 ```bash
-arsi-evaluator init --benchmark gsm8k --output experiment.yaml
+arsi-evaluator init --workflow benchmark.evaluate --profile gsm8k --output experiment.yaml
 arsi-evaluator inspect experiment.yaml
 ```
 

@@ -1,3 +1,4 @@
+import { observeMeasurementWindow, type MeasurementWindow } from "../../infrastructure/process/measurement-window.js";
 import { writeFile } from "node:fs/promises";
 import { join, posix } from "node:path";
 import { expectNonEmptyString, expectPositiveNumber, expectRecord, rejectUnknown } from "../../core/validation/input.js";
@@ -66,13 +67,11 @@ async function collect(stream: AsyncIterable<Uint8Array>, maxBytes: number): Pro
   return Buffer.concat(chunks).toString("utf8");
 }
 
-export class AgentXReplaySolver implements Solver {
+export class AgentXMeasurement {
   readonly runtimeInstallation?: (signal: AbortSignal) => Promise<RuntimeInstallation>;
-  private readonly binding: ServiceBinding;
   private lexicon: Promise<AgentXLexicon> | undefined;
-  constructor(private readonly config: AgentXReplayConfig, private readonly runtime: PluginFactoryContext) {
+  constructor(private readonly config: AgentXReplayConfig, private readonly runtime: Pick<PluginFactoryContext, "environmentName" | "hardware" | "resolvePath" | "network">, private readonly binding: ServiceBinding) {
     if (config.telemetry) parseTelemetryConfig(config.telemetry, runtime.hardware);
-    this.binding = bindSolverService(runtime);
     if (config.telemetry?.ascend && "mode" in config.telemetry.ascend && !["local", "docker"].includes(runtime.environmentName ?? ""))
       throw new TypeError("Local Ascend telemetry requires a local Docker host or local environment");
     if (this.binding.model.endpoint === null || this.binding.model.api !== "openai-completions")
@@ -81,7 +80,6 @@ export class AgentXReplaySolver implements Solver {
     if (runtime.environmentName === "local")
       this.runtimeInstallation = signal => agentXLocalInstallation(config.pythonExecutable, signal);
   }
-  requirements(): RuntimeRequirement[] { return []; }
 
   private vocabulary(signal: AbortSignal, previous?: SolverProvenance): Promise<AgentXLexicon> {
     return this.lexicon ??= lockAgentXLexicon(this.config.tokenizer ?? this.binding.model.name, this.config.tokenizerRevision,
@@ -95,7 +93,7 @@ export class AgentXReplaySolver implements Solver {
       lexiconSource: lexicon.source, lexiconRevision: lexicon.revision, lexiconDigest: lexicon.digest };
   }
 
-  async prepare(session: EnvironmentSession, context: AttemptContext): Promise<PreparedSolver> {
+  async prepareMeasurement(session: EnvironmentSession, context: Pick<AttemptContext, "signal">) {
     const lexicon = await this.vocabulary(context.signal);
     await session.upload(lexicon.path, "agentx-tokenizer", context.signal);
     const local = this.runtime.environmentName === "local";
@@ -104,15 +102,11 @@ export class AgentXReplaySolver implements Solver {
     const python = local && root ? join(root, "venv", process.platform === "win32" ? "Scripts" : "bin", process.platform === "win32" ? "python.exe" : "python")
       : "/opt/agentx/bin/python";
     const runner = local && root ? join(root, "bridge", "runner.py") : "/opt/agentx-bridge/runner.py";
-    return { solve: (input, active) => this.execute(input, session, python, runner, lexicon, active) };
-  }
-
-  async solve(input: PublicTask, session: EnvironmentSession, context: AttemptContext): Promise<SolveResult> {
-    return await (await this.prepare(session, context)).solve(input, context);
+    return (input: PublicTask, active: AttemptContext, window?: MeasurementWindow<{ durationSeconds: number; python: string }>) => this.execute(input, session, python, runner, lexicon, active, window);
   }
 
   private async execute(input: PublicTask, session: EnvironmentSession, python: string, runner: string,
-    lexicon: AgentXLexicon, context: AttemptContext): Promise<SolveResult> {
+    lexicon: AgentXLexicon, context: AttemptContext, window?: MeasurementWindow<{ durationSeconds: number; python: string }>) {
     const workload = parseWorkload(input.payload);
     const ascend = this.config.telemetry?.ascend;
     let sampling: HostNpuSampling | undefined;
@@ -132,7 +126,13 @@ export class AgentXReplaySolver implements Solver {
         context.signal, this.runtime.environmentName === "local" ? python : undefined);
     }
     const telemetryBridge = this.config.telemetry === undefined ? undefined : bridgeTelemetry(this.config.telemetry);
-    try { return await this.executeMeasurement(input, session, python, runner, lexicon, context, sampling, msprofCollection, telemetryBridge); }
+    const control = window ? join(context.paths.root, "measurement-window") : undefined;
+    const run = (signal: AbortSignal) => this.executeMeasurement(input, session, python, runner, lexicon, { ...context, signal },
+      sampling, msprofCollection, telemetryBridge, control);
+    try {
+      return window && control ? await observeMeasurementWindow(control, context.signal, window, { durationSeconds: workload.durationSeconds, python }, run)
+        : await run(context.signal);
+    }
     finally {
       if (msprofCollection) await msprofCollection.stop();
       if (sampling) await writeFile(join(context.paths.agent, "host-telemetry.json"),
@@ -143,13 +143,13 @@ export class AgentXReplaySolver implements Solver {
   private async executeMeasurement(input: PublicTask, session: EnvironmentSession, python: string, runner: string,
     lexicon: AgentXLexicon, context: AttemptContext, sampling?: HostNpuSampling,
     msprofCollection?: MsprofCollection,
-    telemetryBridge?: Omit<AgentXTelemetryConfig, "msprof">): Promise<SolveResult> {
+    telemetryBridge?: Omit<AgentXTelemetryConfig, "msprof">, measurementWindow?: string) {
     const workload = parseWorkload(input.payload);
     const base = session.modelEndpoint?.baseUrl ?? this.binding.model.endpoint;
     if (base === null) throw new TypeError("Missing AgentX endpoint");
     const endpoint = agentXEndpoint(base);
     const tokenizerPath = this.runtime.environmentName === "local" ? join(session.workdir, "agentx-tokenizer") : posix.join(session.workdir, "agentx-tokenizer");
-    const request = { schemaVersion: 1, key: context.key, workload, ...endpoint,
+    const request = { schemaVersion: 1, key: context.key, workload, ...endpoint, ...(measurementWindow ? { measurementWindow } : {}),
       ...(this.config.networkLatency === undefined ? {} : { networkLatency: this.config.networkLatency }),
       ...(telemetryBridge && (telemetryBridge.vllm || telemetryBridge.ascend) ? { telemetry: telemetryBridge } : {}),
       ...(sampling ? { hostAscend: sampling.targets } : {}),
@@ -208,10 +208,25 @@ export class AgentXReplaySolver implements Solver {
         await writeFile(join(context.paths.agent, "msprof-telemetry.json"), JSON.stringify(msprofResult, null, 2) + "\n", "utf8");
       }
       await writeFile(join(context.paths.agent, "agentx-summary.json"), JSON.stringify(summary, null, 2) + "\n", "utf8");
-      return { finalText: `AgentX completed at ${workload.concurrency} concurrent session trees`, usage: agentXUsage(summary), observations: summary };
+      return { summary, raw: terminal.export, concurrency: workload.concurrency };
     } catch (error) {
       await handle.stop(500);
       throw error;
     }
+  }
+}
+
+export class AgentXReplaySolver extends AgentXMeasurement implements Solver {
+  constructor(config: AgentXReplayConfig, runtime: PluginFactoryContext) { super(config, runtime, bindSolverService(runtime)); }
+  requirements(): RuntimeRequirement[] { return []; }
+  async prepare(session: EnvironmentSession, context: AttemptContext): Promise<PreparedSolver> {
+    const measure = await this.prepareMeasurement(session, context);
+    return { async solve(input, active) {
+      const { summary, concurrency } = await measure(input, active);
+      return { finalText: `AgentX completed at ${concurrency} concurrent session trees`, usage: agentXUsage(summary), observations: summary };
+    } };
+  }
+  async solve(input: PublicTask, session: EnvironmentSession, context: AttemptContext): Promise<SolveResult> {
+    return (await this.prepare(session, context)).solve(input, context);
   }
 }

@@ -18,7 +18,7 @@ Each row shows the full command. Replace placeholders such as `<yaml>` with actu
 | --- | --- | --- |
 | `arsi-evaluator benchmark list` | List registered benchmark versions, defaults, and scenarios. Use `--json` for structured output. | `--json`, `--patch <path>` |
 | `arsi-evaluator benchmark info <name>` | Show details and resolved settings for each version of the named benchmark. | `--patch <path>` |
-| `arsi-evaluator init --benchmark <name> --output <yaml>` | Generate an experiment YAML from benchmark defaults. Existing destination files are preserved. | `--patch <path>` |
+| `arsi-evaluator init --workflow benchmark.evaluate --profile <name> --output <yaml>` | Generate an experiment YAML from benchmark defaults. Existing destination files are preserved. | `--patch <path>` |
 | `arsi-evaluator inspect <yaml>` | Print resolved experiment and network settings without downloading or probing network access. | `--patch <path>`, `--network <yaml>` |
 
 ## Prepare the environment and clean up images

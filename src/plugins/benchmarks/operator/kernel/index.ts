@@ -218,11 +218,16 @@ export class KernelBenchmark implements Benchmark {
 
   async verify(task: PreparedTask, result: SolveResult, session: EnvironmentSession | null, signal: AbortSignal): Promise<VerifyResult> {
     if (!session) throw new Error("Kernel verification requires a private environment session");
+    const descriptor = expectRecord(task.verification, "kernel verification descriptor");
+    if (result.finalText !== descriptor.candidateSha256) throw new Error("Solver submitted a different kernel identity");
+    return (await this.measure(task, session, signal)).verdict;
+  }
+
+  async measure(task: PreparedTask, session: EnvironmentSession, signal: AbortSignal, measurementWindow?: string) {
     const { files, ...descriptor } = expectRecord(task.verification, "kernel verification descriptor");
     const hashes = Object.fromEntries(Object.entries(expectRecord(descriptor.hashes, "kernel source hashes"))
       .map(([path, hash]) => [path, expectNonEmptyString(hash, "locked source hash")]));
-    const request: KernelRequest = { ...descriptor, hashes, candidateRoot: expectNonEmptyString(descriptor.candidateRoot, "candidateRoot") };
-    if (result.finalText !== request.candidateSha256) throw new Error("Solver submitted a different kernel identity");
+    const request: KernelRequest = { ...descriptor, ...(measurementWindow ? { measurementWindow } : {}), hashes, candidateRoot: expectNonEmptyString(descriptor.candidateRoot, "candidateRoot") };
     const active = AbortSignal.any([signal, AbortSignal.timeout(this.config.timeoutSeconds * 1000)]);
     if (!Array.isArray(files)) throw new Error("Missing verifier files");
     // Local sessions cannot restore archives; inject private materials only after the Solver finishes.
@@ -243,11 +248,12 @@ export class KernelBenchmark implements Benchmark {
         ...(request.contractSha256 === undefined ? {} : { contractSha256: String(request.contractSha256) }),
       });
       await writeFile(join(session.verifierOutputDir, "kernel-profile-result.json"), JSON.stringify(verdict.details, null, 2), "utf8");
-      return verdict;
+      return { raw: value, verdict };
     }
-    if (this.config.operation === "bench")
-      return kernelBenchVerdict(value, String(request.candidateSha256), String(request.referenceKind));
-    return kernelVerdict(value, String(request.candidateSha256), String(request.referenceKind), candidateFiles, this.config.profiling.enabled,
+    const verdict = this.config.operation === "bench"
+      ? kernelBenchVerdict(value, String(request.candidateSha256), String(request.referenceKind))
+      : kernelVerdict(value, String(request.candidateSha256), String(request.referenceKind), candidateFiles, this.config.profiling.enabled,
       request.contract === undefined ? undefined : { contract: parseKernelContract(request.contract), protocol: this.config }, this.config.operation);
+    return { raw: value, verdict };
   }
 }

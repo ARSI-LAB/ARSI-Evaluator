@@ -107,7 +107,6 @@ export function parseMsprofConfig(value: unknown): MsprofConfig {
 
 export function parseMsprofSummary(value: unknown): MsprofSummary {
   const raw = expectRecord(value, "msprof summary");
-  rejectUnknown(raw, ["schemaVersion", "kind", "requestedDevices", "resolvedDevices", "deviceMapping", "aggregate", "devices", "availability", "csv_parse_errors", "sqlite_devices"], "msprof summary");
   if (raw.schemaVersion !== 1 || raw.kind !== "profiling-summary")
     throw new TypeError("Invalid msprof summary schema");
   if (raw.requestedDevices !== undefined) {
@@ -142,7 +141,6 @@ export function parseMsprofSummary(value: unknown): MsprofSummary {
       throw new TypeError("Invalid msprof deviceMapping");
   }
   const aggregate = expectRecord(raw.aggregate, "msprof summary aggregate");
-  rejectUnknown(aggregate, ["device_count", "mac_fp16_ratio_mean"], "msprof summary aggregate");
   if (typeof aggregate.device_count !== "number" || !Number.isSafeInteger(aggregate.device_count) || aggregate.device_count < 0)
     throw new TypeError("Invalid msprof aggregate device_count");
   const mean = aggregate.mac_fp16_ratio_mean;
@@ -151,7 +149,6 @@ export function parseMsprofSummary(value: unknown): MsprofSummary {
   const devices = expectRecord(raw.devices, "msprof summary devices");
   for (const entry of Object.values(devices)) {
     const device = expectRecord(entry, "msprof device entry");
-    rejectUnknown(device, ["mac_fp16_ratio", "mac_int8_ratio", "samples"], "msprof device entry");
     if (typeof device.mac_fp16_ratio !== "number" || !Number.isFinite(device.mac_fp16_ratio) || device.mac_fp16_ratio < 0 || device.mac_fp16_ratio > 1)
       throw new TypeError("Invalid msprof mac_fp16_ratio");
     if (device.mac_int8_ratio !== null && (typeof device.mac_int8_ratio !== "number" || !Number.isFinite(device.mac_int8_ratio) || device.mac_int8_ratio < 0 || device.mac_int8_ratio > 1))
@@ -203,7 +200,7 @@ export function settleHelperResult(exitCode: number | null, stdout: string, stde
 /** Spawn the one-shot msprof helper; `result` settles when collection + parsing finishes. */
 export function startMsprofCollection(
   config: MsprofConfig, artifacts: string, periodSec: number, signal: AbortSignal,
-  pythonExecutable?: string,
+  pythonExecutable?: string, notifyReady = false,
 ): MsprofCollection {
   const helper = helperPath();
   const python = pythonExecutable ?? "python3";
@@ -214,7 +211,7 @@ export function startMsprofCollection(
     freqHz: config.freqHz,
     metrics: config.metrics,
     includeHbm: config.includeHbm,
-    periodSec,
+    periodSec, ...(notifyReady ? { notifyReady } : {}),
     ...(config.metricsUrl === undefined ? {} : { metricsUrl: config.metricsUrl }),
     ...(config.waitForTraffic === undefined ? {} : { waitForTraffic: config.waitForTraffic }),
   };
@@ -237,7 +234,10 @@ export function startMsprofCollection(
     child.stdout!.on("data", (chunk: string) => { stdout += chunk; if (stdout.length > 16 * 1024 * 1024) child!.kill("SIGTERM"); });
     child.stderr!.setEncoding("utf8");
     child.stderr!.on("data", (chunk: string) => { stderr += chunk; });
-    child.on("error", (error: Error) => settle({ status: "error", code: error.message }));
+    child.on("error", (error: Error) => {
+      // An abort signals the helper before its profiler subprocesses finish exiting.
+      if (error.name !== "AbortError") settle({ status: "error", code: error.message });
+    });
     child.on("close", (code: number | null) => {
       try {
         settle(settleHelperResult(code, stdout, stderr));

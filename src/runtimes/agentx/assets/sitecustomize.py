@@ -16,3 +16,9 @@ if effort:
         ChatEndpoint.format_payload = format_payload
     except Exception as error:
         raise SystemExit(f"Cannot apply AgentX service reasoning effort: {error}") from error
+
+
+window = os.environ.get("EVALUATOR_AGENTX_WINDOW")
+if window:
+    from measurement_window import install
+    install(window)

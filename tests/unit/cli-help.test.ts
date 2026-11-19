@@ -8,7 +8,7 @@ test.each([
   ["warmup", "--task-ids-file", "--progress"],
   ["retry", "--task-id", "--request-id"],
   ["cleanup images", "--all", "--yes"],
-  ["init", "--benchmark", "--output"],
+  ["init", "--workflow", "--profile", "--output"],
   ["doctor", "--network", "--patch"],
   ["inspect", "--network", "--patch"],
   ["report", "<run-dir>"],
