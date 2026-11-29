@@ -1,3 +1,5 @@
+import { benchmarkConfig } from "../fixtures/workflow/benchmark-config.js";
+import { nativeResourceTransport } from "arsi-evaluator";
 import { join, resolve } from "node:path";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import {
@@ -7,7 +9,6 @@ import {
 import { localizePortableSelection, projectRemoteJob, validateRemoteJob } from "../../src/infrastructure/ray/protocol.js";
 import { openPluginRegistry, type PluginRegistry } from "../../src/application/plugins/open-registry.js";
 import { DEFINED_BENCHMARKS } from "../../src/plugins/benchmarks/agent-harness/definitions/index.js";
-import { resolveConfig } from "../../src/config/resolve.js";
 import { mixedSnapshot } from "../fixtures/results/mixed-run/fixture.js";
 
 const base = {
@@ -20,10 +21,10 @@ const base = {
 let registry: PluginRegistry;
 beforeAll(async () => { registry = await openPluginRegistry(); });
 afterAll(async () => { await registry?.dispose(); });
-const lookup = (role: string, name: string) => registry.ctx.evaluator.configTransport(role, name);
+const lookup = (role: string, name: string) => nativeResourceTransport(registry.ctx.evaluator.workflows, role, name);
 
 test.each([undefined, true, false])("Ray carries phase limits and scoreAfterSolveTimeout %j", scoreAfterSolveTimeout => {
-  const config = resolveConfig("experiment.yaml", { services: { default: { model: "fixture", base_url: "https://model.invalid" } },
+  const config = benchmarkConfig("experiment.yaml", { services: { default: { model: "fixture", base_url: "https://model.invalid" } },
     benchmark: { name: "harbor", config: {} }, environment: "local",
     run: { timeoutSeconds: 7200, solveTimeoutSeconds: 9000, verifyTimeoutSeconds: 120,
       ...(scoreAfterSolveTimeout === undefined ? {} : { scoreAfterSolveTimeout }) } }, []);
@@ -58,7 +59,7 @@ test("Ray Jobs resolves its deployment patch path against the process directory"
 
 test.each(DEFINED_BENCHMARKS.map(item => item.definition.name))("%s Profile caches are replaced with node-local paths for Ray", name => {
   const selection = { name, config: { cacheDir: resolve("coordinator/cache") } };
-  const config = resolveConfig("experiment.yaml", { services: { default: { model: "fixture", base_url: "https://model.invalid" } }, benchmark: selection, environment: "local" }, []);
+  const config = benchmarkConfig("experiment.yaml", { services: { default: { model: "fixture", base_url: "https://model.invalid" } }, benchmark: selection, environment: "local" }, []);
   const portable = projectRemoteJob({
     job: { runId: mixedSnapshot.run.runId, taskId: "pass", attemptId: "new-attempt", ref: { id: "pass", recordKey: "pass" }, configFingerprint: mixedSnapshot.run.configFingerprint },
     run: mixedSnapshot.run, config, packageDigest: `sha256:${"a".repeat(64)}`, uploadEndpoint: "https://collector.invalid", previousAttempts: [],

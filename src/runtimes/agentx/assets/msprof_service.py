@@ -48,7 +48,8 @@ def _terminate_collector(proc):
     except (ProcessLookupError, PermissionError, AttributeError):
         proc.terminate()
     try:
-        proc.wait(timeout=60)
+        # Reap the process group before the Node owner escalates termination of this helper.
+        proc.wait(timeout=10)
         return
     except subprocess.TimeoutExpired:
         pass
@@ -376,6 +377,8 @@ def main(argv=None):
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
             start_new_session=sys.platform != "win32")
         _COLLECTORS.append(collector)
+        if config.get("notifyReady"):
+            (root / "READY").touch()
         deadline = time.monotonic() + period_sec + 300
         stdout = stderr = ""
         while True:

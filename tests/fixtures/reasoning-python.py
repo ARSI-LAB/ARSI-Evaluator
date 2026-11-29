@@ -60,14 +60,14 @@ def build_agent_for_run(*, policy, mcp_servers, skills_directories, tools, middl
 """, encoding="utf-8")
     command = [sys.executable, str(runner), "--bundle-dir", directory, "--factory-module", "agent.py"]
     result = subprocess.run(command, input=json.dumps({"prompt": "hello", "reasoningEffort": "max"}),
-                            text=True, capture_output=True, check=True)
+                            encoding="utf-8", capture_output=True, check=True)
     assert json.loads(result.stdout.splitlines()[-1]) == {"type": "final", "text": "complete"}
     factory.write_text(factory.read_text(encoding="utf-8")
                        .replace(", reasoning_effort=None", "")
                        .replace('    assert reasoning_effort == "max", reasoning_effort\n', ""), encoding="utf-8")
     result = subprocess.run(command, input=json.dumps({"prompt": "hello", "reasoningEffort": "max"}),
-                            text=True, capture_output=True, check=False)
+                            encoding="utf-8", capture_output=True, check=False)
     assert result.returncode == 1
     assert "must accept reasoning_effort" in json.loads(result.stdout.splitlines()[-1])["message"]
-    subprocess.run(command, input=json.dumps({"prompt": "hello"}), text=True, capture_output=True, check=True)
+    subprocess.run(command, input=json.dumps({"prompt": "hello"}), encoding="utf-8", capture_output=True, check=True)
 print("Python reasoning overrides passed")

@@ -20,6 +20,9 @@ Use torch_npu.profiler to capture kernel_details.csv and read Duration(us).
 Measure device execution time without CPU launch latency.
 """
 
+import time
+from pathlib import Path
+
 import builtins
 import csv
 import math
@@ -50,7 +53,7 @@ def device_synchronize():
 
 # ============ NPU profiler timing ============
 def _bench_npu_profiler(fn, warmup=5, active=20, prof_dir=None, keep_res=False,
-                        triton_only=False, audit=None, prepare=None):
+                        triton_only=False, audit=None, prepare=None, measurement_window=None):
     """
     Capture kernel_details.csv with torch_npu.profiler.
     Return the mean kernel execution time in milliseconds.
@@ -110,7 +113,12 @@ def _bench_npu_profiler(fn, warmup=5, active=20, prof_dir=None, keep_res=False,
             experimental_config=experimental_config,
         **options,
     ) as prof:
-        for _ in builtins.range(total):
+        for index in builtins.range(total):
+            if measurement_window and index == warmup:
+                window = Path(measurement_window)
+                (window / "start").touch()
+                while not (window / "ready").exists():
+                    time.sleep(0.01)
             if prepare is None:
                 fn()
             else:
@@ -122,6 +130,9 @@ def _bench_npu_profiler(fn, warmup=5, active=20, prof_dir=None, keep_res=False,
             device_synchronize()
             if audit is not None:
                 prof.step()
+
+        if measurement_window:
+            (window / "end").touch()
 
     # Strict callers require explicit flow association; no equal-row-count fallback.
     if audit is not None:
@@ -245,14 +256,15 @@ def _collect_npu_prof_triton_only(base_dir, num_warmup, num_active):
 
 
 def bench_kernel(fn, warmup=5, active=20, prof_dir=None, keep_res=False,
-                 triton_only=False, audit=None, *, prepare=None):
+                 triton_only=False, audit=None, *, prepare=None, measurement_window=None):
     """NPU profiler duration in ms; triton_only excludes framework kernels."""
     if not torch.npu.is_available():
         raise RuntimeError("NPU is required; CPU/GPU fallback is disabled")
     torch.npu.set_device(_logical_npu_device_id())
+    window_options = {"measurement_window": measurement_window} if measurement_window is not None else {}
     return _bench_npu_profiler(fn, warmup=warmup, active=active,
                                prof_dir=prof_dir, keep_res=keep_res,
-                               triton_only=triton_only, audit=audit, prepare=prepare)
+                               triton_only=triton_only, audit=audit, prepare=prepare, **window_options)
 
 
 def bench_kernel_ms(fn, **kwargs):

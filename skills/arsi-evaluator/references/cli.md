@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | 查 Benchmark | `arsi-evaluator benchmark list` | 列出注册的 Benchmark、版本与场景。 |
 | 查 Benchmark 细节 | `arsi-evaluator benchmark info <name>` | 查看版本和解析后的设置。 |
-| 生成 YAML | `arsi-evaluator init --benchmark <name> --output experiment.yaml` | 从默认配置生成文件，已有文件会保留。 |
+| 生成 YAML | `arsi-evaluator init --workflow benchmark.evaluate --profile <name> --output experiment.yaml` | 从默认配置生成文件，已有文件会保留。 |
 | 解析配置 | `arsi-evaluator inspect experiment.yaml` | 展示生效配置，无下载探测。 |
 | 检查环境 | `arsi-evaluator doctor experiment.yaml` | 检查配置、运行前置条件与网络。 |
 | 枚举选题 | `arsi-evaluator run experiment.yaml --dry-run` | 解析数据集，可下载数据，输出所选任务 ID。 |

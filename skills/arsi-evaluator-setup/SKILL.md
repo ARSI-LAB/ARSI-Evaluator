@@ -50,7 +50,7 @@ description: Use when the user wants to run an ARSI-Evaluator benchmark without 
 
 1. 运行 `arsi-evaluator benchmark list`（需要结构化处理时加 `--json`），确认目标 Benchmark 是否已注册，记录名称、版本、场景和默认组件。
 2. 运行 `arsi-evaluator benchmark info <name>`，查看该 Benchmark 的版本、场景、解析后的设置和数据来源要求。
-3. 运行 `mkdir -p .scratch/arsi-setup`，再运行 `arsi-evaluator init --benchmark <name> --output .scratch/arsi-setup/<name>.yaml` 生成最小配置。已有文件不会被覆盖；需要重新生成时换一个文件名。需要修改已有 YAML 时，先读取内容并核对它是否属于当前 Benchmark 与版本，再只改用户确认的字段，改完重新 `inspect`。`init` 会生成 `MODEL_NAME` / `MODEL_ENDPOINT` / `MODEL_API_KEY` 占位符；Profile 需要裁判时再生成 `JUDGE_NAME` / `JUDGE_ENDPOINT` / `JUDGE_API_KEY`。
+3. 运行 `mkdir -p .scratch/arsi-setup`，再运行 `arsi-evaluator init --workflow benchmark.evaluate --profile <name> --output .scratch/arsi-setup/<name>.yaml` 生成最小配置。已有文件不会被覆盖；需要重新生成时换一个文件名。需要修改已有 YAML 时，先读取内容并核对它是否属于当前 Benchmark 与版本，再只改用户确认的字段，改完重新 `inspect`。`init` 会生成 `MODEL_NAME` / `MODEL_ENDPOINT` / `MODEL_API_KEY` 占位符；Profile 需要裁判时再生成 `JUDGE_NAME` / `JUDGE_ENDPOINT` / `JUDGE_API_KEY`。
 4. 在 [Playbook](../../playbook/README.md) 中找同名 Benchmark 的示例，优先复用其数据来源、版本、场景、Solver 和网络要求。只把示例当作该 Benchmark 的默认证据，不要照抄与本机环境无关的绝对路径或机器名。
 5. 用户已有插件 patch 时，`benchmark list`、`benchmark info` 和 `init` 也要带同一个 `--patch`，否则插件中的 Benchmark 不会出现在注册表里。
 6. 把“已由原生配置确定”的字段列成简短清单，只对清单之外的必填项和用户决策提问。
@@ -104,23 +104,25 @@ Benchmark 未注册时，进入[回退流程](#回退流程)，不要先用通�
 以 `init` 生成的配置为底稿，只加入用户确认的字段。保持渐进式配置：能由 Profile 补齐的字段不要重复写。结构通常是：
 
 ```yaml
-services:
-  default:
-    model: ${MODEL_NAME}
-    base_url: ${MODEL_ENDPOINT}
-    api_key: ${MODEL_API_KEY}
+workflow: benchmark.evaluate
+with:
+  services:
+    default:
+      model: ${MODEL_NAME}
+      base_url: ${MODEL_ENDPOINT}
+      apiKeyEnv: MODEL_API_KEY
 
-benchmark:
-  name: <benchmark>
-  # version / scenario 按用户确认或 Profile 默认
+  benchmark:
+    name: <benchmark>
+    # version / scenario 按用户确认或 Profile 默认
 
-# 可选：只写用户明确选择的字段
-environment:
-  platform: linux/amd64
-scheduler:
-  concurrency: 4
-run:
-  maxTasks: 5
+  # 可选：只写用户明确选择的字段
+  environment:
+    platform: linux/amd64
+  scheduler:
+    concurrency: 4
+  run:
+    maxTasks: 5
 output:
   directory: ./results/my-experiment
 ```
@@ -128,7 +130,7 @@ output:
 生成规则：
 
 - 模型服务至少一个；Benchmark 必填。其余字段仅在用户选择或目标 Benchmark 明确要求时写入。
-- 认证一律使用环境变量引用，例如 `${MODEL_API_KEY}`、`${HF_TOKEN}`、`${JUDGE_API_KEY}`。在最终摘要中列出需要导出的变量名。
+- 模型和裁判服务分别填写 `apiKeyEnv: MODEL_API_KEY` 和 `apiKeyEnv: JUDGE_API_KEY`，受限数据使用 `hfToken: {credential: HF_TOKEN}`。在最终摘要中列出需要导出的变量名。
 - 相对路径以实验 YAML 所在目录为基准；需要跨目录复用时优先写绝对路径。
 - 不写已废弃字段，不把旧版 `benchmarks` 数组、顶层 `model` 或 `solver` 混进新格式。
 - 写完把完整的最终 YAML 展示给用户；用户要求修改时只改相关字段并重新预检。
@@ -248,7 +250,7 @@ arsi-evaluator run <experiment.yaml> --progress plain
 arsi-evaluator run <experiment.yaml> --patch <cordis.patch.yaml> --network <network.yaml> --progress plain
 ```
 
-需要先枚举任务 ID 时可以用 `run <yaml> --dry-run`；它只输出解析后的 `taskIds`，不打印输出目录，也不校验路径。输出目录和相对路径语义以 `inspect` 的结果为准。
+需要先枚举任务 ID 时可以用 `run <yaml> --dry-run`；在 `benchmark.runtime` 资源返回的 `output.groups[].taskIds` 中查看每个分组的题目。输出目录和相对路径语义以 `inspect` 的结果为准。
 
 运行期间保持进程存活，不要 detach。结束后先判定运行状态，再交付：
 

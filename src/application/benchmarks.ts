@@ -1,16 +1,14 @@
-import { writeFile } from "node:fs/promises";
-import { stringify } from "yaml";
+import { nativeResourceEntries } from "../plugins/workflows/benchmark/component-resource.js";
 import type { PluginRegistry } from "./plugins/open-registry.js";
 import { profileChain } from "../config/profile-schema.js";
 import { resolveInput } from "../config/resolve.js";
-import type { UserConfig } from "../config/user-schema.js";
 import { expectRecord } from "../core/validation/input.js";
 import { isDeepStrictEqual } from "node:util";
 
-const service = (prefix: string) => ({ model: `\${${prefix}_NAME}`, base_url: `\${${prefix}_ENDPOINT}`, api_key: `\${${prefix}_API_KEY}` });
+const service = (prefix: string) => ({ model: `\${${prefix}_NAME}`, base_url: `\${${prefix}_ENDPOINT}` });
 
 export function benchmarkNames(registry: PluginRegistry): string[] {
-  return [...new Set([...registry.ctx.evaluator.entries().filter(item => item.role === "benchmark").map(item => item.name),
+  return [...new Set([...nativeResourceEntries(registry.ctx.evaluator.workflows).filter(item => item.role === "benchmark").map(item => item.name),
     ...registry.ctx.evaluator.profiles().filter(item => item.role === "benchmark").map(item => item.id)])].sort();
 }
 
@@ -58,16 +56,4 @@ export function benchmarkInfo(registry: PluginRegistry, name: string) {
     defaultVersion: chain.map(item => item.defaultVersion).filter(item => item !== undefined).at(-1) ?? null,
     defaultScenario: chain.map(item => item.defaultScenario).filter(item => item !== undefined).at(-1) ?? null,
     resolved: resolution.source, origins: resolution.origins };
-}
-
-export async function initializeExperiment(registry: PluginRegistry, name: string, path: string): Promise<void> {
-  const info = benchmarkInfo(registry, name);
-  const benchmark = expectRecord(info.resolved.benchmark, "benchmark");
-  const judge = expectRecord(benchmark.config, "benchmark.config").judgeService;
-  const verifier = info.resolved.verifier === undefined ? undefined : expectRecord(info.resolved.verifier, "verifier").service;
-  const services: UserConfig["services"] = { default: service("MODEL") };
-  for (const selected of [judge, verifier])
-    if (typeof selected === "string" && selected !== "default" && selected !== "$default") services[selected] = service(selected.toUpperCase().replace(/-/g, "_"));
-  const config: UserConfig = { services, benchmark: name };
-  await writeFile(path, stringify(config), { flag: "wx", encoding: "utf8" });
 }

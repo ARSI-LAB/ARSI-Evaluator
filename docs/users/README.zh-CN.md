@@ -27,6 +27,7 @@
 
 | 操作目标 | 文档 |
 | --- | --- |
+| 选择流程模板、增删步骤、文件样例与重新评分 | [自定义评测流程](workflows.zh-CN.md) |
 | YAML、Profile、默认值与环境变量 | [配置指南](config.zh-CN.md) |
 | 模型、Judge、SimpleAgent、AgentBundle 与 Dify | [Solver 与模型服务](solvers.zh-CN.md) |
 | 抽题、续跑、报告、轨迹与 DSH 完整工具输出 | [日常操作](usage.zh-CN.md) |
@@ -49,13 +50,13 @@
 
 ## 现在能测哪些 Benchmark
 
-下表中的名称用于 `benchmark info`、`init --benchmark` 和 YAML。安装外部插件后可能增加其他名称，以 `benchmark list` 输出为准。
+下表中的名称用于 `benchmark info`、`init --workflow benchmark.evaluate --profile` 和 YAML。安装外部插件后可能增加其他名称，以 `benchmark list` 输出为准。
 
 | 类型 | 配置名称 | 内容与使用条件 |
 | --- | --- | --- |
 | 数学 | `gsm8k`、`math500`、`mgsm` | 数学题；MGSM 覆盖多种语言，首次建议 GSM8K |
 | 学科知识 | `mmlu`、`mmlu_pro` | MMLU 使用 5-shot 和候选概率评分，服务须返回 logprobs/top_logprobs；MMLU-Pro 使用生成式回答，配置名为 `mmlu_pro` |
-| 高难知识 | `gpqa` | [全量配置](../../playbook/gpqa/gpqa-simpleagent.yaml)显式配置 `hfToken: ${HF_TOKEN}`，需先获数据集访问权限 |
+| 高难知识 | `gpqa` | [全量配置](../../playbook/gpqa/gpqa-simpleagent.yaml)显式配置 `hfToken: {credential: HF_TOKEN}`，需先获数据集访问权限 |
 | 阅读与事实问答 | `drop`、`triviaqa` | 答案提取、归一化与匹配；DROP 的当前口径见[评分说明](reference/scoring.zh-CN.md) |
 | 文档检索与财政问答 | `officeqa-pro-v2` | [OfficeQA Pro V2](benchmarks/officeqa-pro-v2.zh-CN.md)：默认可搜索的解析 JSON，也支持原始 PDF；不含纯图片测评协议，需授权 HF token |
 | 代码生成 | `humaneval` | 用 Docker 运行 Python 测试；即使 Solver 用 local，验证仍需要 Docker |
@@ -72,7 +73,7 @@
 ```bash
 arsi-evaluator benchmark list
 arsi-evaluator benchmark info workbuddy
-arsi-evaluator init --benchmark workbuddy --output workbuddy.yaml
+arsi-evaluator init --workflow benchmark.evaluate --profile workbuddy --output workbuddy.yaml
 ```
 
 WorkBuddy Web 需要裁判模型，Office 的模型评分可选。Security 数据和结果应放在 Linux 原生文件系统，不在 Windows 或 WSL 的 `/mnt/c`、`/mnt/d` 解压。具体限制见 [WorkBuddy 指南](benchmarks/workbuddy.zh-CN.md)。
