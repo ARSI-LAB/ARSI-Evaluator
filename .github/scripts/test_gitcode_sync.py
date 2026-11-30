@@ -155,7 +155,9 @@ class FakeGitCode:
         if path == f"/repos/{bridge.TARGET}/pulls":
             yield from (pull for pull in self.pulls if pull["open"])
 
-    def request(self, path, method, body):
+    def request(self, path, method="GET", body=None):
+        if method == "GET":
+            return self.pulls[int(path.split("/")[-1]) - 1]
         if method == "POST":
             number = len(self.pulls) + 1
             head = bridge.branch_head(f"refs/heads/{body['head']}", None)
@@ -168,7 +170,7 @@ class FakeGitCode:
                 "open": True,
             }
             self.pulls.append(pull)
-            return pull
+            return {"number": number}
         if self.block_merge:
             raise bridge.SyncError("HTTP 405")
         pull = self.pulls[int(path.split("/")[-2]) - 1]

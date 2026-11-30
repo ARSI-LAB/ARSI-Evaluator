@@ -265,10 +265,11 @@ def sync(github, gitcode, repo_id, login, branch, operation, expected_target, en
         if not remote_head:
             git("push", f"--force-with-lease={head_ref}:", TARGET_URL, f"{head}:{head_ref}", env=env)
         title, body = pull_text(operation, baseline, source, target, pulls)
-        pending = gitcode.request(pulls_path, "POST", {
+        created = gitcode.request(pulls_path, "POST", {
             "head": head_branch, "base": branch, "title": title, "body": body,
             "prune_source_branch": True, "squash": False,
         })
+        pending = gitcode.request(f"{pulls_path}/{created['number']}")
         print(f"Opened GitCode PR: {pending['html_url']}", flush=True)
     if operation == "reconcile":
         print("Merge the reconciliation PR in GitCode after reviewing its full diff.")
