@@ -47,22 +47,18 @@ async function cli(args, success = true) {
 }
 
 const config = {
-  services: { default: { model: "fixture", base_url: "http://127.0.0.1:1/v1", api_key: "${AISBENCH_OFFLINE_KEY}" } },
-  benchmark: {
-    name: "aisbench", config: { workload: { inputLength: 16, outputLength: 4, dataCount: 4, concurrency: 2 } },
-    solver: { name: "aisbench-ssh", config: {
-      remote: { ssh: { host: "fixture.invalid", user: "benchmark", identityFile: "missing-identity" },
-        pythonExecutable: "/missing/python", aisbenchWorkPath: "/missing/aisbench", aisbenchVersion: "1.0.0", workRoot: "/missing/jobs" },
-      tokenizerPath: "/missing/tokenizer",
-    } },
-  },
+  mode: "infer-engine",
+  target: { service: { model: "fixture", base_url: "http://127.0.0.1:1/v1", api_key: "${AISBENCH_OFFLINE_KEY}" },
+    load: { ssh: { host: "fixture.invalid", user: "benchmark", identityFile: "missing-identity" }, tokenizer: "/missing/tokenizer",
+      aisbench: { pythonExecutable: "/missing/python", aisbenchWorkPath: "/missing/aisbench", version: "1.0.0", workRoot: "/missing/jobs" } } },
+  benchmark: { name: "aisbench", workload: { type: "synthetic-text", inputTokens: 16, outputTokens: 4, requests: 4 }, concurrency: [2] },
 };
 await writeFile(experiment, JSON.stringify(config));
 
 async function checkAbsence() {
   assert.match(await cli(["benchmark", "list"]), /\baisbench\b/iu);
   const loaded = await loadConfig(experiment, {}, {}, { networkConfigPath, allowMissingAuth: true });
-  assert.equal(loaded.experiment.benchmark.name, "aisbench");
+  assert.equal(loaded.experiment.benchmark.name, "aisbench-native");
 }
 
 async function checkConfig() {
@@ -74,8 +70,8 @@ async function checkConfig() {
   await cli(["run", experiment, "--dry-run"]);
   const loaded = await loadConfig(experiment, {}, {}, { networkConfigPath, allowMissingAuth: true });
   assert.equal(loaded.experiment.solver.name, "aisbench-ssh");
-  assert.equal(loaded.experiment.reporter.name, "aisbench-markdown");
-  assert.deepEqual(loaded.experiment.metrics.map(item => item.name), ["aisbench-performance", "duration", "usage"]);
+  assert.equal(loaded.experiment.reporter.name, "aisbench-native-markdown");
+  assert.deepEqual(loaded.experiment.metrics.map(item => item.name), ["aisbench-native-performance", "duration", "usage"]);
   const components = await bootstrap(loaded, directory);
   try {
     assert.equal(typeof components.benchmark.resolveSource, "function");
@@ -83,36 +79,41 @@ async function checkConfig() {
     assert.equal(typeof components.reporter.render, "function");
     assert.equal(components.metrics.length, 3);
     assert.deepEqual(components.pluginRuntime.reportingProviders, {
-      "metrics:aisbench-performance": "aisbench-plugin", "reporter:aisbench-markdown": "aisbench-plugin",
+      "metrics:aisbench-native-performance": "aisbench-plugin", "reporter:aisbench-native-markdown": "aisbench-plugin",
     });
   } finally { await components.dispose(); }
   await writeFile(experiment, JSON.stringify({ ...config, scheduler: { name: "local", concurrency: 2 } }));
-  assert.match(await cli(["run", experiment, "--dry-run"], false), /concurrency=1/iu);
-  const { aisbenchWorkPath: _legacy, ...nativeRemote } = config.benchmark.solver.config.remote;
-  await writeFile(experiment, JSON.stringify({ ...config, benchmark: { name: "aisbench", scenario: "native",
-    config: { backend: "vllm_api_general_chat", datasets: ["textvqa_gen_base64"], concurrency: [1, 8], dataCount: 100 },
-    solver: { config: { remote: nativeRemote, tokenizerPath: "/tokenizer" } } } }));
+  assert.match(await cli(["run", experiment, "--dry-run"], false), /benchmark\.concurrency/iu);
+  await writeFile(experiment, JSON.stringify({ ...config, benchmark: { name: "aisbench",
+    workload: { type: "dataset", dataset: "textvqa_gen_base64", requests: 100 }, concurrency: [1, 8] } }));
   assert.match(await cli(["run", experiment, "--dry-run"]), /aisbench-native-/u);
   const native = await loadConfig(experiment, {}, {}, { networkConfigPath, allowMissingAuth: true });
   assert.equal(native.experiment.benchmark.name, "aisbench-native");
   assert.equal(native.experiment.solver.name, "aisbench-ssh");
   assert.equal(native.experiment.reporter.name, "aisbench-native-markdown");
   assert.equal(native.experiment.benchmark.config.workload, undefined);
-  const generated = { name: "aisbench", scenario: "native",
-    config: { backend: "vllm_api_general_chat", concurrency: [1, 8], dataCount: 16,
-      multimodalGeneration: { imageScenario: "multi_720p_5", textTokens: 32, mmmuParquetDir: "/data/MMMU" } },
-    solver: { config: { remote: nativeRemote, tokenizerPath: "/tokenizer" } } };
-  await writeFile(experiment, JSON.stringify({ ...config, benchmark: generated }));
+  const generated = { ...config, target: structuredClone(config.target), benchmark: { name: "aisbench",
+    concurrency: [1, 8], workload: { type: "synthetic-multimodal", images: "multi_720p_5", textTokens: 32, requests: 16 } } };
+  generated.target.load.data = { mmmuParquetDir: "/data/MMMU" };
+  await writeFile(experiment, JSON.stringify(generated));
   assert.match(await cli(["run", experiment, "--dry-run"]), /aisbench-native-/u);
-  delete generated.solver.config.tokenizerPath;
-  await writeFile(experiment, JSON.stringify({ ...config, benchmark: generated }));
-  assert.match(await cli(["run", experiment, "--dry-run"], false), /tokenizerPath/u);
+  delete generated.target.load.tokenizer;
+  await writeFile(experiment, JSON.stringify(generated));
+  assert.match(await cli(["run", experiment, "--dry-run"], false), /target\.load\.tokenizer/u);
   delete process.env.AISBENCH_OFFLINE_KEY;
 }
 
 async function checkReport() {
   // Persist only public contracts through the store returned by public bootstrap().
   const loaded = await loadConfig(experiment, {}, {}, { networkConfigPath, allowMissingAuth: true });
+  // Recreate a stored run written by the original CSV-based plugin.
+  for (const snapshot of [loaded.experiment, loaded.persisted]) {
+    delete snapshot.mode;
+    snapshot.benchmark = { name: "aisbench", evaluationScenario: "inference-engine",
+      config: { workload: { inputLength: 16, outputLength: 4, dataCount: 4, concurrency: 2 } } };
+    snapshot.metrics[0].name = "aisbench-performance";
+    snapshot.reporter.name = "aisbench-markdown";
+  }
   const components = await bootstrap(loaded, directory);
   const signal = new AbortController().signal;
   const source = await components.benchmark.resolveSource(null, signal);

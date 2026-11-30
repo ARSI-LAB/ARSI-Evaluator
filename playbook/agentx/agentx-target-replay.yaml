@@ -1,6 +1,9 @@
-target: blue-vllm-tp2
+mode: infer-engine
+target: vllm-tp2
 benchmark:
   name: agentx
-  workload: { type: replay, traces: 8 }
+  workload:
+    type: replay
+    traces: 8
   concurrency: [1, 8]
   collect: all

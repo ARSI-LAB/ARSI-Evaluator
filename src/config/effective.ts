@@ -1,3 +1,4 @@
+import { parseMode } from "../core/validation/input.js";
 import { parseInputModalities } from "../core/validation/multimodal.js";
 import { parseReasoningEffort, validateReasoningEffortApi } from "../core/validation/reasoning-effort.js";
 import { DEFAULT_LOCAL_CONCURRENCY, DEFAULT_METRICS, KNOWN_APIS, KNOWN_PROVIDERS } from "./defaults.js";
@@ -172,8 +173,11 @@ export function parseEffectiveConfig(source: Record<string, unknown>): Effective
     .map(([name, model]) => [name, parseModel(expectRecord(model, `services.${name}`))]));
   const solver = expectRecord(source.solver, "solver");
   rejectUnknown(solver, ["name", "config", "service"], "solver");
-  const parsedSolver = { ...parseSelection({ name: solver.name, config: solver.config }, "solver"), service: expectNonEmptyString(solver.service, "solver.service") };
-  if (!Object.hasOwn(services, parsedSolver.service)) throw new TypeError(`solver.service references unknown service ${parsedSolver.service}`);
+  const layout = evaluationScenario === undefined ? undefined : resolveEvaluationScenario(evaluationScenario, benchmark.config);
+  const needsModel = Object.keys(services).length > 0 || !(source.mode === "operator" || source.mode === "infer-engine" && layout === "task");
+  const parsedSolver = { ...parseSelection({ name: solver.name, config: solver.config }, "solver"),
+    ...(solver.service !== undefined || needsModel ? { service: expectNonEmptyString(solver.service, "solver.service") } : {}) };
+  if (parsedSolver.service !== undefined && !Object.hasOwn(services, parsedSolver.service)) throw new TypeError(`solver.service references unknown service ${parsedSolver.service}`);
   const verifier = source.verifier === undefined ? undefined : parseVerifierSelection(source.verifier);
   if (verifier?.service !== undefined && !Object.hasOwn(services, verifier.service)) throw new TypeError(`verifier.service references unknown service ${verifier.service}`);
   const output = expectRecord(source.output, "output");
@@ -183,10 +187,10 @@ export function parseEffectiveConfig(source: Record<string, unknown>): Effective
     scheduler.config.concurrency = DEFAULT_LOCAL_CONCURRENCY;
   if (scheduler.config.concurrency !== undefined) scheduler.config.concurrency = expectPositiveInteger(scheduler.config.concurrency, "scheduler.config.concurrency");
   return {
+    ...(source.mode === undefined ? {} : { mode: parseMode(source.mode) }),
     hardware: parseHardware(source.hardware),
     services,
-    benchmark: evaluationScenario === undefined ? benchmark
-      : { ...benchmark, evaluationScenario: resolveEvaluationScenario(evaluationScenario, benchmark.config) },
+    benchmark: layout === undefined ? benchmark : { ...benchmark, evaluationScenario: layout },
     ...(verifier === undefined ? {} : { verifier }),
     solver: parsedSolver,
     environment: parseSelection(source.environment, "environment"),

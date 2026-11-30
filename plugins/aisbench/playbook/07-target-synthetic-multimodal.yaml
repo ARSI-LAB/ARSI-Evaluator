@@ -1,4 +1,5 @@
-target: blue-vllm-tp2
+mode: infer-engine
+target: vllm-tp2
 benchmark:
   name: aisbench
   workload:

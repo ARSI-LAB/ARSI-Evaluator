@@ -155,7 +155,9 @@ export async function executeExperiment(options: ExecutionOptions): Promise<Exec
     await registry.loadPlugins(pluginSelections.map(plugin => plugin.id));
     registry.prepareStoreDecorators(pluginSelections);
     const experiment = config.experiment;
-    progress({ phase: "bootstrap", message: `Initializing plugins: benchmark=${experiment.benchmark.name}, environment=${experiment.environment.name}, solver=${experiment.solver.name}, scheduler=${experiment.scheduler.name}; service=${experiment.solver.service}; model=${solverBinding(config).model.name}; endpoint=${solverBinding(config).model.endpoint ?? "provider default"}` });
+    const model = experiment.solver.service ? solverBinding(config).model : undefined;
+    const routing = model ? `; service=${experiment.solver.service}; model=${model.name}; endpoint=${model.endpoint ?? "provider default"}` : "";
+    progress({ phase: "bootstrap", message: `Initializing plugins: benchmark=${experiment.benchmark.name}, environment=${experiment.environment.name}, solver=${experiment.solver.name}, scheduler=${experiment.scheduler.name}${routing}` });
     if (config.deployment) {
       const { RayJobsDeployment } = await import("./ray/deployment.js");
       const { parseJobsConfig } = await import("../config/jobs.js");

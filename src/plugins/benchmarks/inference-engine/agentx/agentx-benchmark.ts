@@ -125,7 +125,7 @@ export class AgentXBenchmark implements Benchmark {
     const minimum = this.config.durationSeconds + 3600 + 300;
     if (config.run.timeoutSeconds < minimum) throw new TypeError(`AgentX run.timeoutSeconds must be at least ${minimum} (includes configuration, warmup and drain)`);
     if (config.run.preparation?.mode === "pipeline") throw new TypeError("AgentX does not support pipeline preparation");
-    const model = config.services[config.solver.service];
+    const model = config.services[expectNonEmptyString(config.solver.service, "solver.service")];
     if (!model || model.api !== "openai-completions" || model.endpoint === null)
       throw new TypeError("AgentX requires an OpenAI Chat Completions endpoint");
     if (model.maxTokens !== undefined) throw new TypeError("AgentX output lengths come from traces; remove services maxTokens");
@@ -133,7 +133,7 @@ export class AgentXBenchmark implements Benchmark {
       if ((config.hardware ?? "npu") !== "npu") throw new TypeError("AgentX Ascend profiling requires hardware=npu");
       if (config.run.sampling || config.run.taskIds || config.run.offset || config.run.maxTasks !== null)
         throw new TypeError("Select ordered profiling points using benchmark.config.concurrency");
-      const profile = config.services[this.config.profiling.service ?? config.solver.service];
+      const profile = this.config.profiling.service ? config.services[this.config.profiling.service] : model;
       if (!profile?.endpoint || profile.api !== "openai-completions" || profile.name !== model.name || profile.maxTokens !== undefined)
         throw new TypeError("AgentX profiling requires a Chat Completions service with the same model and trace-controlled output length");
     }

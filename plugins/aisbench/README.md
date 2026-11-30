@@ -6,7 +6,7 @@
 
 ## 选择场景
 
-默认场景使用固定长度 GSM8K / synthetic 负载。选择 `scenario: native` 可直接使用远端 AISBench 安装的文本、图像等数据集，在同一份 YAML 设置并发、请求数、持续压测和生成参数。完整示例见 [TextVQA 压测](playbook/02-native-textvqa.yaml)，字段映射和自定义多模态 JSONL 示例见[原生压测配置](../../docs/users/benchmarks/aisbench.zh-CN.md#用-yaml-运行原生压测)。
+选择顶层 `mode: infer-engine`。用 `benchmark.workload.type` 选择 `dataset`、`synthetic-text`、`synthetic-multimodal` 或 `native`。服务写在 `target.service`，发压机和安装信息写在 `target.load`。[TextVQA 示例](playbook/02-native-textvqa.yaml) · [原生压测配置](../../docs/users/benchmarks/aisbench.zh-CN.md#用-yaml-运行原生压测)
 
 [原生多模态制数示例](playbook/03-generated-multimodal.yaml)组合单图 1080p、五图 720p 与并发 1、8。报告按四个组合展示，支持在正式压测前单独生成、保存并校验请求清单。
 
@@ -45,17 +45,17 @@ arsi-evaluator run plugins/aisbench/playbook/01-ssh.yaml --dry-run
 arsi-evaluator run plugins/aisbench/playbook/01-ssh.yaml
 ```
 
-`doctor` 和 `--dry-run` 需要解析配置中的环境变量，但不连接 SSH、不调用模型；真正运行才检查远端依赖、版本和目录权限。默认组合是 `aisbench` benchmark、`aisbench-ssh` solver、`local` environment/scheduler（并发 1）、`aisbench-performance`/`duration`/`usage` metrics、`aisbench-markdown` reporter。
+`run --dry-run` 展开本地配置和并发档位；`doctor` 检查发压机的环境、数据和模型端点，诊断模式还检查服务节点。
 
 ## 负载与 Prefix Cache
 
-一个实验对应一个测量点，点内并发由 AISBench 控制。不同并发档位分别运行，避免相互影响。`scheduler.concurrency` 必须为 1，不支持 Ray 调度。
+一个实验可以指定多个并发档位，Evaluator 按顺序发压。下表的负载选项位于 `benchmark.workload`，请求并发列表写在 `benchmark.concurrency`。
 
 | 配置 | 含义 |
 | --- | --- |
-| `inputLength` | 生成数据的目标输入 token 长度，不含模型模板增加的 token |
-| `outputLength` | 输出长度设置 |
-| `dataCount` | 正式压测数据条数，预热另计 |
+| `inputTokens` | 生成数据的目标输入 token 长度，不含模型模板增加的 token |
+| `outputTokens` | 输出长度设置 |
+| `requests` | 正式压测数据条数，预热另计 |
 | `concurrency` | 请求最大并发 |
 | `requestRate` | 请求速率，0 使用上游不限速行为 |
 | `testType` | `stream` 或 `text` |
@@ -66,7 +66,7 @@ arsi-evaluator run plugins/aisbench/playbook/01-ssh.yaml
 | `prefixCache.dp` | 预热使用的数据并行域数量 |
 | `prefixCache.seed` | 数据生成随机种子 |
 
-这些参数控制负载，不会打开服务端缓存，也不保证实际命中率。测量命中率时填写 `benchmark.solver.config.podInfo`，其值为远端可访问的 vLLM 指标节点 `host:port`，与模型 API 地址分开。缺少指标不会伪造结果。不启用公共前缀时将 `enabled`、`warmup` 设为 false，并删除 `prefixRatio` 或设为 0。目前支持生成负载的性能模式，不支持任意数据集或精度评测。
+这些参数控制负载，不会打开服务端缓存，也不保证实际命中率。测量命中率时填写 `target.load.aisbench.podInfo`，其值为远端可访问的 vLLM 指标节点 `host:port`，与模型 API 地址分开。缺少指标不会伪造结果。不启用公共前缀时将 `enabled`、`warmup` 设为 false，并删除 `prefixRatio` 或设为 0。使用原生题库时选择 `workload.type: dataset`。
 
 ## 恢复、产物和离线报告
 
@@ -76,7 +76,7 @@ arsi-evaluator run plugins/aisbench/playbook/01-ssh.yaml
 
 取消或超时会尝试终止对应远端进程组。SSH 不可用时无法确认取消，应检查日志和服务器；Evaluator 意外退出也可能留下远端任务。每项任务使用独立目录，不修改共享 AISBench 安装。
 
-下载 CSV、脱敏日志、原始输出和执行元数据时验证文件大小和 SHA-256。远端目录保留用于恢复。下载失败、证据缺失或校验不完整时，不记为完整测量。`aisbench-performance` 保留原始 CSV 字段、负载、版本和脚本摘要；性能结果没有质量分数，`passed` 为 null。
+下载时验证原始输出、脱敏日志和执行元数据的大小与 SHA-256。每档的正式测量写入 `cN/performance/`；开启诊断时，同档的 `profiling/` 保存采集证据。请求时延、吞吐和服务指标按来源汇总到运行目录的 `metrics/`。已有 CSV 格式的历史结果仍可使用 `report` 离线重建。
 
 ```bash
 arsi-evaluator report <run-directory>

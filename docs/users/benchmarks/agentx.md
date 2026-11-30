@@ -58,41 +58,51 @@ Traces are public; existing examples need no extra HF_TOKEN. For explicit data c
 ## Concurrency and Configuration
 
 ```yaml
-services:
-  default:
+mode: infer-engine
+target:
+  service:
     model: ${MODEL_NAME}
     base_url: ${MODEL_ENDPOINT}
     api_key: ${MODEL_API_KEY}
+  load:
+    tokenizer: ${MODEL_NAME}
+    agentx:
+      trustRemoteCode: false
 benchmark:
   name: agentx
-  scenario: standard
+  workload:
+    type: time-window
+  concurrency:
+  - 1
+  - 4
+  - 8
   config:
     variant: 256k
-    concurrency: [1, 4, 8]
-  solver:
-    config:
-      tokenizer: ${MODEL_NAME} # Use a matching tokenizer if the alias/API model ID is not a repository name
-      trustRemoteCode: false
-environment: local
 ```
 
-`concurrency` counts harness-managed session trees; subagents can increase HTTP concurrency. Evaluator scheduling must be 1, running points sequentially to avoid contention. run.maxTasks/taskIds/sampling select points, not requests within traces.
+Each concurrency point runs separately. `benchmark.concurrency` controls parallel session trees. `workload.traces` selects the number of complete replay sessions.
 
-standard defaults to 3600 seconds. Set a positive integer benchmark.config.durationSeconds per point, for example60:
+standard defaults to 3600 seconds. Set a positive integer benchmark.workload.durationSeconds per point, for example60:
 
 ```yaml
+mode: infer-engine
+target: vllm-tp2
 benchmark:
   name: agentx
-  config:
+  workload:
+    type: time-window
     durationSeconds: 60
-    concurrency: [1, 4, 8]
+  concurrency:
+  - 1
+  - 4
+  - 8
 ```
 
 Seed remains 42 with the 0.25–0.75 starting window, official warmup, and original waits. Non3600 durations pass `--unsafe-override`, preserve upstream validity, and locally mark `comparable: false` with custom_duration. They are not comparable formal one-hour scores.
 
 `durationSeconds` excludes preparation/warmup/teardown;60 does not bound the whole command. Default task budget is 10800 seconds and need not change for 60. Total must be at least `durationSeconds + 3900`; increase `run.timeoutSeconds` for longer windows. Insufficient budgets fail before execution.
 
-`replay` completes the first N traces, requiring explicit traceCount. The example uses first 50 sessions, tree concurrency 8, and starts at request0, finishing all main/subagent requests. It retains official reconstruction/dependencies/waits, disables extra single-token warmup, and profiles every request. Startup/drain make it incomparable to one-hour standard. `durationSeconds` defaults 86400 as a safety cap; task budget 172800. Early caps, missing/duplicate/cancelled requests fail points with partial artifacts; a new run remeasures the point. Concurrency cannot exceed selected sessions.
+`replay` completes the first N traces, requiring explicit workload.traces. The example uses first 50 sessions, tree concurrency 8, and starts at request0, finishing all main/subagent requests. It retains official reconstruction/dependencies/waits, disables extra single-token warmup, and profiles every request. Startup/drain make it incomparable to one-hour standard. `durationSeconds` defaults 86400 as a safety cap; task budget 172800. Early caps, missing/duplicate/cancelled requests fail points with partial artifacts; a new run remeasures the point. Concurrency cannot exceed selected sessions.
 
 Replay safety caps permit early completion of finite requests. Source-request coordinate coverage replaces standard fixed-window duration coverage. Harness still exports actual windows/metrics. Replay remains incomparable; standard retains official time-window checks.
 
@@ -102,24 +112,32 @@ Solver accepts `tokenizerRevision`, `requestTimeoutSeconds`, `trustRemoteCode`, 
 
 ### Network Latency Calibration
 
-Add `networkLatency` under `benchmark.solver.config` for official harness RTT calibration. Omission disables it without changing raw metrics/load. local/Docker support probes from the harness environment to the actual endpoint. doctor/dry-run never probe.
+Add `networkLatency` under `target.load.agentx` for official harness RTT calibration. Omission disables it without changing raw metrics/load. local/Docker support probes from the harness environment to the actual endpoint. doctor/dry-run never probe.
 
 Automatic TCP handshake RTT:
 
 ```yaml
-benchmark:
-  name: agentx
-  solver:
-    config:
+mode: infer-engine
+target:
+  service:
+    model: "${MODEL_NAME}"
+    base_url: "${MODEL_ENDPOINT}"
+    api_key: "${MODEL_API_KEY}"
+  load:
+    agentx:
       networkLatency:
         mode: automatic
-        pingIntervalSeconds: 1 # Optional, default 1 second; must be positive
+        pingIntervalSeconds: 1
+benchmark:
+  name: agentx
+  workload:
+    type: time-window
 ```
 
 For known mean RTT, use manual milliseconds:
 
 ```yaml
-networkLatency: # Under benchmark.solver.config
+networkLatency: # Under target.load.agentx
   mode: manual
   meanMs: 5
 ```
@@ -155,11 +173,11 @@ Run the same YAML again to start an independent measurement. Use `arsi-evaluator
 
 ## vLLM and Ascend NPU Metrics
 
-`benchmark.solver.config.telemetry` separately enables vLLM/Ascend. Omission measures sessions only without monitoring probes/device tools. Harness collects Prometheus and aggregates profiling/warmup; Evaluator saves/displays each source.
+`target.service.telemetry` separately enables vLLM/Ascend. Omission measures sessions only without monitoring probes/device tools. Harness collects Prometheus and aggregates profiling/warmup; Evaluator saves/displays each source.
 
 Monitoring applies to self-hosted services with access. Online APIs omit telemetry and cannot provide server engine/hardware metrics; model responses are not Prometheus endpoints.
 
-On the same NPU server with `environment: local`, automatic host sampling needs no prestarted ascend_metrics.py. Toolbox uses its host channel; direct hosts start Python children without toolbox. Configure existing `benchmark.solver.config`:
+On the same NPU server with `environment: local`, automatic host sampling needs no prestarted ascend_metrics.py. Toolbox uses its host channel; direct hosts start Python children without toolbox. Configure `target.service`:
 
 ```yaml
 telemetry:
@@ -172,7 +190,7 @@ telemetry:
       - deviceId: 1
 ```
 
-Use actual inference `npu-smi` IDs, not other devices. Without `chipId`, `npu-smi info -m` discovers compute chips excluding MCU. Set `{ deviceId: 0, chipId: 0 }` to select one. Lists must be nonempty/unique. Physical IDs may differ from logical model IDs.
+Use actual inference `npu-smi` IDs, not other devices. Without `chipId`, `npu-smi info -m` discovers compute chips excluding MCU. To select chip 0 on device 0, set both `deviceId` and `chipId` to `0` in the same list entry. Lists must be nonempty/unique. Physical IDs may differ from logical model IDs.
 
 Each point creates an ephemeral loopback endpoint before harness startup, covering warmup/profiling, and closes sampling/ports on completion/failure/timeout/cancellation. Host needs Python 3.9+ and `npu-smi` in PATH. Chip queries are separate, bounded, read-only. Card failures preserve other cards/session data with per-card diagnostics, not zero substitution.
 
@@ -187,23 +205,29 @@ Use [local Ascend standard](../../../playbook/agentx/agentx-npu-local.yaml). Sta
 Existing external samplers retain `endpoint` configuration, mutually exclusive with mode:local/devices. Evaluator scrapes without starting/stopping them:
 
 ```yaml
+mode: infer-engine
+target:
+  service:
+    model: ${MODEL_NAME}
+    base_url: ${MODEL_ENDPOINT}
+    api_key: ${MODEL_API_KEY}
+    telemetry:
+      vllm:
+        endpoint: http://127.0.0.1:18094/metrics
+      ascend:
+        endpoint: http://127.0.0.1:18095/metrics
+        deviceId: 4
+        chipId: 0
+  load:
+    tokenizer: ${AGENTX_TOKENIZER}
+    agentx:
+      requestTimeoutSeconds: 1800
 benchmark:
   name: agentx
-  scenario: replay
-  config:
-    traceCount: 2
-    concurrency: [1]
-  solver:
-    config:
-      tokenizer: ${AGENTX_TOKENIZER}
-      requestTimeoutSeconds: 1800
-      telemetry:
-        vllm:
-          endpoint: http://127.0.0.1:18094/metrics
-        ascend:
-          endpoint: http://127.0.0.1:18095/metrics
-          deviceId: 4
-          chipId: 0
+  workload:
+    type: replay
+    traces: 2
+  concurrency: [1]
 ```
 
 Use [two Ascend traces](../../../playbook/agentx/agentx-npu-replay.yaml) with `VLLM_METRICS_ENDPOINT` and ASCEND_METRICS_ENDPOINT. Both must be full reachable HTTP(S) metrics URLs without username/password/query/authentication values. Docker localhost is container-local; arrange access explicitly.
@@ -245,7 +269,7 @@ Adapters store cumulative upstream collection errors as `evaluator_collection_er
 
 ## Switching between performance and service diagnostics
 
-Set `benchmark.config.measurementMode` in the [tuning playbook](../../../playbook/agentx/agentx-service-profiling.yaml). Once the service, tokenizer and shared directory are configured, this field selects the run.
+Set `benchmark.collect` in the [tuning playbook](../../../playbook/agentx/agentx-service-profiling.yaml). Once the service, tokenizer and shared directory are configured, this field selects the run.
 
 | Mode | Work at each concurrency | Results |
 | --- | --- | --- |
@@ -257,14 +281,14 @@ Set `benchmark.config.measurementMode` in the [tuning playbook](../../../playboo
 arsi-evaluator run playbook/agentx/agentx-service-profiling.yaml
 ```
 
-The example replays the same eight trees at concurrency 1 and 8 in both passes. Omitting `profiling.traceCount` selects one complete tree per lane for diagnostics. A tree can send multiple requests. Standard workloads keep native warmup and timing for the formal pass. TPOT uses (request latency − TTFT) / (output tokens − 1) for successful formal requests with at least two output tokens.
+The example replays the same eight trees at concurrency 1 and 8 in both passes. Omitting `benchmark.profiling.traces` selects one complete tree per lane for diagnostics. A tree can send multiple requests. Standard workloads keep native warmup and timing for the formal pass. TPOT uses (request latency − TTFT) / (output tokens − 1) for successful formal requests with at least two output tokens.
 
 The formal pass scrapes the service's `/metrics` every second. Raw JSONL preserves the native measurement window. The default vLLM samples cover KV cache occupancy and running and waiting requests. Override the names with `engineMetrics`. Each label set has gauge mean, peak and sample count, or a counter delta. Missing samples and counter resets yield partial evidence. Existing experiments without the selector retain their original pass selection and sampling.
 
-| `profiling.preset` | Setup and evidence |
+| `benchmark.profiling.preset` | Setup and evidence |
 | --- | --- |
-| `full` (default with an explicit measurementMode) | Collect all available categories during one diagnostic replay. On the inference node, configure the loopback service endpoint and physical `devices` to collect node resources and msprof HBM and L2 alongside the service profiler. |
-| `timeline` | Enable the vLLM Ascend torch profiler. Set `torch_profiler_dir` in the service's `--profiler-config` and YAML `traceDirectory` to the same shared path. The evaluator calls `/start_profile` and `/stop_profile` and reads newly created ranks. With `provider: sglang` the service receives a per-window output directory. |
+| `full` (default with an explicit collect) | Collect all available categories during one diagnostic replay. On the inference node, configure the loopback service endpoint and physical `devices` to collect node resources and msprof HBM and L2 alongside the service profiler. |
+| `timeline` | Enable the vLLM Ascend torch profiler. Set `torch_profiler_dir` in the service's `--profiler-config` and YAML `traceDirectory` to the same shared path. The evaluator calls `/start_profile` and `/stop_profile` and reads newly created ranks. With `engine: sglang` the service receives a per-window output directory. |
 | `compute` | Run on the serving host with a loopback inference endpoint, CANN's `msprof` and `npu-smi` on PATH, and explicit physical `devices`. PipeUtilization reports available Cube, Vector and MTE counters. |
 | `bandwidth`, `cache` | The same setup captures on-chip memory bandwidth or L2Cache statistics. Available fields depend on the device and CANN. Each diagnostic selects one preset. If CANN only exports hits and reallocations on misses, the report preserves those counts and labels the derived fraction as hits / (hits + miss allocations). |
 
@@ -282,12 +306,12 @@ Each point's `profiling/trace/` retains new API process traces and each rank's n
 
 Set the template's `devices: [0, 1]` to the physical devices used by the local service. For a remote inference endpoint, omit local devices and configure the shared trace directory and serving node's `nodeMetrics` exporter. Disk and network counters include the delta and the rate over their observed sample interval.
 
-Timeline evidence includes per-rank operators and input shapes when exported, runtime APIs, copies, and HCCL durations. Compute/communication overlap is the intersection of merged device intervals in the same clock domain. Missing intervals remain unavailable. The report identifies the rank with the largest exposed communication duration when both types of events exist. Host-only exports are marked `host-only`. The coordinator requires Python 3.11–3.13. For raw ranks requiring offline analysis, `profiling.analysisPython` may select an interpreter with matching torch_npu.
+Timeline evidence includes per-rank operators and input shapes when exported, runtime APIs, copies, and HCCL durations. Compute/communication overlap is the intersection of merged device intervals in the same clock domain. Missing intervals remain unavailable. The report identifies the rank with the largest exposed communication duration when both types of events exist. Host-only exports are marked `host-only`. The coordinator requires Python 3.11–3.13. For raw ranks requiring offline analysis, `target.service.analysisPython` may select an interpreter with matching torch_npu.
 
-With a local loopback service endpoint, setting `profiling.devices: [1]` also records CPU busy percentage, available host memory, interface byte counters, and utilization and HBM occupancy for the selected physical NPU during diagnostics. Network counters are scoped to the sampler's network namespace. For a containerized service, `profiling.samplerPython` may point to a Python launcher inside its container. Forward stdin and mount both the AgentX scripts and result directories at identical paths.
+With a local loopback service endpoint, setting `target.service.devices: [1]` also records CPU busy percentage, available host memory, interface byte counters, and utilization and HBM occupancy for the selected physical NPU during diagnostics. Network counters are scoped to the sampler's network namespace. For a containerized service, `target.service.samplerPython` may point to a Python launcher inside its container. Forward stdin and mount both the AgentX scripts and result directories at identical paths.
 
-Use `profiling.nodeMetrics` to sample an exporter on the serving node. For example, set `endpoint: http://inference-node:9100/metrics` and `names: [node_cpu_seconds_total, node_memory_MemAvailable_bytes, node_network_receive_bytes_total]`. Select the actual names from a device exporter for NPU memory and utilization. The evidence retains labels, source URL and timestamps.
+Use `target.service.nodeMetrics` to sample an exporter on the serving node. For example, set `endpoint: http://inference-node:9100/metrics` and `names: [node_cpu_seconds_total, node_memory_MemAvailable_bytes, node_network_receive_bytes_total]`. Select the actual names from a device exporter for NPU memory and utilization. The evidence retains labels, source URL and timestamps.
 
-With `concurrency: [1, 8]` and `measurementMode: all`, each point runs its formal pass followed by its diagnostic pass. Inspect `c1/performance/` and `c8/performance/` for formal evidence and the corresponding `profiling/trace/` directories for native rank exports. A failed diagnostic retains the verified formal measurement for comparison. Single-pass runs create only the selected pass. Each point's `run.timeoutSeconds` covers measurement and trace export. The shared mount retains the original service traces. Use `profiling.service` to select a dedicated diagnostic instance serving the same model.
+With `concurrency: [1, 8]` and `collect: all`, each point runs its formal pass followed by its diagnostic pass. Inspect `c1/performance/` and `c8/performance/` for formal evidence and the corresponding `profiling/trace/` directories for native rank exports. A failed diagnostic retains the verified formal measurement for comparison. Single-pass runs create only the selected pass. Each point's `run.timeoutSeconds` covers measurement and trace export. The shared mount retains the original service traces.
 
 [User guide](../README.md) · [Quick start](../quick-start.md)

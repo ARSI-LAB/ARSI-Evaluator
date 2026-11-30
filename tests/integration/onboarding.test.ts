@@ -102,8 +102,8 @@ test("benchmark info inherits the parent's default scenario", async () => {
 test.skipIf(process.platform === "win32")("doctor applies the same Python versions and PYTHON_BIN selection as AgentX", async () => {
   const f = await fixture();
   const python = join(f.root, "python");
-  await writeFile(f.file, stringify({ services: { default: { model: "fixture", base_url: "https://fixture.invalid", api_key: "${MODEL_API_KEY}" } },
-    benchmark: { name: "agentx", scenario: "replay", config: { traceCount: 2 } } }));
+  await writeFile(f.file, stringify({ mode: "infer-engine", target: { service: { model: "fixture", base_url: "https://fixture.invalid", api_key: "${MODEL_API_KEY}" } },
+    benchmark: { name: "agentx", workload: { type: "replay", traces: 2 } } }));
   const config = await loadConfig(f.file, {}, process.env);
   await writeFile(python, "#!/bin/sh\nprintf '3.10.12\\n'\n"); await chmod(python, 0o700);
   config.experiment.solver.config.pythonExecutable = python;

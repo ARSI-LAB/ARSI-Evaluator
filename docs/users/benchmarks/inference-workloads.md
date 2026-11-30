@@ -5,52 +5,67 @@
 This experiment runs the first 100 TextVQA inputs at each concurrency. Each point has its own throughput and latency results.
 
 ~~~yaml
-target: blue-vllm-tp2
+mode: infer-engine
+target: vllm-tp2
 benchmark:
   name: aisbench
-  workload: { type: dataset, dataset: textvqa_gen_base64, requests: 100 }
+  workload:
+    type: dataset
+    dataset: textvqa_gen_base64
+    requests: 100
+  concurrency:
+  - 1
+  - 8
+  collect: all
+~~~
+
+For AgentX, replace the `benchmark` block above with the following.
+
+~~~yaml
+benchmark:
+  name: agentx
+  workload:
+    type: replay
+    traces: 8
   concurrency: [1, 8]
   collect: all
 ~~~
 
-For AgentX, use `name: agentx` and `workload: {type: replay, traces: 8}`. Each point replays the first eight complete sessions. A session can produce multiple model requests.
+Each point replays the first eight complete sessions. A session can produce multiple model requests.
 
 ## Configure the machines
 
-Place `targets.yaml` beside the experiment, or point `EVALUATOR_TARGETS` at a shared file. Relative paths resolve against the experiment directory. Service credentials come from environment variables. Experiments can also declare `services` directly.
+Place `targets.yaml` beside the experiment, or point `EVALUATOR_TARGETS` at a shared file. Relative paths resolve against the experiment directory. Service credentials come from environment variables. For an inline target, put `service` and `load` under `target` in the experiment.
 
 ~~~yaml
 targets:
-  blue-vllm-tp2:
-    hardware: npu
-    services:
-      default:
-        model: my-vision-model
-        base_url: http://model-server:8000/v1
-        api_key: ${MODEL_API_KEY}
-    agentx:
-      loadNode: load-host
-      tokenizer: /models/my-vision-model
-      pythonExecutable: /opt/python/bin/python3.12
-    aisbench:
-      tokenizerPath: /models/my-vision-model
-      remote:
-        ssh: { host: load-host }
-        pythonExecutable: /opt/aisbench/bin/python
-        aisbenchVersion: "3.1.0"
-        workingDirectory: /opt/benchmark
-    data:
-      mmmuParquetDir: /data/MMMU
-    serviceNode: inference-host
-    profiling:
-      provider: vllm
+  vllm-tp2:
+    service:
+      model: my-vision-model
+      base_url: http://model-server:8000/v1
+      api_key: ${MODEL_API_KEY}
+      ssh: inference-host
+      engine: vllm
       traceDirectory: /data/vllm-traces
-      devices: [0, 1]
+      devices:
+      - 0
+      - 1
+    load:
+      ssh: load-host
+      tokenizer: /models/my-vision-model
+      agentx:
+        pythonExecutable: /opt/python/bin/python3.12
+      aisbench:
+        pythonExecutable: /opt/aisbench/bin/python
+        workingDirectory: /opt/benchmark
+        version: 3.1.0
+      data:
+        mmmuParquetDir: /data/MMMU
 ~~~
 
-Install the specified AISBench version in the selected load-host Python environment. AgentX uses the evaluator environment by default. Its optional `loadNode` selects an SSH host with Python 3.11–3.13 on which evaluator caches the pinned Harness. SSH aliases must support non-interactive login, verified host keys and file transfer.
+Install the specified AISBench version in the selected load-host Python environment. AgentX uses the evaluator environment by default. Its optional `target.load.ssh` selects an SSH host with Python 3.11–3.13 on which evaluator caches the pinned Harness. SSH aliases must support non-interactive login, verified host keys and file transfer.
 
-Dataset and tokenizer paths refer to the load host. `serviceNode` selects the inference host over SSH. Enable the vLLM torch profiler on startup and make its output visible there at `traceDirectory`. For SGLang, use `provider: sglang`. `devices` lists physical NPU IDs used by the service. When evaluator runs on the inference host, omit `serviceNode` and select a loopback model URL and physical devices for local sampling. Driver and CANN tool availability determine hardware counter coverage. If only the serving container has `msprof`, set `profiling.samplerPython` to an interpreter or wrapper that runs Python in that container. Mount the sampling script and output directory at the same absolute paths. `doctor` uses that interpreter to check the devices and `msprof`.
+Dataset and tokenizer paths refer to the load host. AgentX’s optional Harness telemetry endpoints belong in `target.service.telemetry`. For a co-located local sampler, set `target.service.telemetry.ascend.mode` to `local` and list physical IDs once in `target.service.devices`. `target.service.ssh` selects the inference host over SSH. Enable the vLLM torch profiler on startup and make its output visible there at `traceDirectory`. For SGLang, use `engine: sglang`. `devices` lists physical NPU IDs used by the service. When evaluator runs on the inference host, omit `target.service.ssh` and select a loopback model URL and physical devices for local sampling. Driver and CANN tool availability determine hardware counter coverage. If only the serving container has `msprof`, set `service.samplerPython` to an interpreter or wrapper that runs Python in that container. Mount the sampling script and output directory at the same absolute paths. `doctor` uses that interpreter to check the devices and `msprof`.
 
 ## Select the workload
 
@@ -63,13 +78,45 @@ Dataset and tokenizer paths refer to the load host. `serviceNode` selects the in
 | AISBench | synthetic-multimodal | `images`, `textTokens`, `outputTokens`, `requests`, or `manifest` for previously prepared inputs |
 | Both | native | `args` as individual CLI tokens. AISBench also accepts `file` and `files` to upload Python configs and companion modules relative to the experiment |
 
-For example, `workload: {type: synthetic-multimodal, images: single_1080p, textTokens: 256, outputTokens: 32, requests: 100}` generates image and text requests. `images` also accepts `multi_720p_5` or a list of both presets. Use `action: prepare` to produce a manifest, or `action: validate` with `manifest` to check one. Omit concurrency and collection for data-only runs. Prefix-cache workloads require the source checkout at `aisbench.remote.aisbenchWorkPath` on the target.
+To generate 100 image and text requests, use this workload under `benchmark`.
 
-A native workload can use `args: [--models, vllm_api_stream_chat, --datasets, textvqa_gen_base64, --debug]`. A switch occupies one list element. Order and repeated flags are preserved for the installed CLI. Versions that accept `--stream` can receive it directly. Versions with separate streaming templates can use `vllm_api_stream_chat`. Omit `concurrency` for native defaults and results under `configured/`. Explicit points verify the tool's concurrency. Python configs can select their own service and support `collect: performance`. Per-question GSM8K evaluation keeps its existing configuration and task directories.
+~~~yaml
+workload:
+  type: synthetic-multimodal
+  images: single_1080p
+  textTokens: 256
+  outputTokens: 32
+  requests: 100
+~~~
+
+`images` also accepts `multi_720p_5` or a list of both presets. Use `action: prepare` to produce a manifest, or `action: validate` with `manifest` to check one. Omit concurrency and collection for data-only runs. Prefix-cache workloads require the source checkout at `target.load.aisbench.aisbenchWorkPath` on the target.
+
+To pass native AISBench flags, use this workload under `benchmark`.
+
+~~~yaml
+workload:
+  type: native
+  args: [--models, vllm_api_stream_chat, --datasets, textvqa_gen_base64, --debug]
+~~~
+
+A switch occupies one list element. Order and repeated flags are preserved for the installed CLI. Versions that accept `--stream` can receive it directly. Versions with separate streaming templates can use `vllm_api_stream_chat`. Omit `concurrency` for native defaults and results under `configured/`. Explicit points verify the tool's concurrency. Python configs can select their own service and support `collect: performance`. Per-question GSM8K evaluation keeps its existing configuration and task directories.
 
 ## Run and read results
 
-An existing AISBench Python configuration can run with `workload: {type: native, file: ./perf.py}` and `collect: performance`. Keep the target or service binding in the experiment. The uploaded file can read `EVALUATOR_AISBENCH_MODEL`, `EVALUATOR_AISBENCH_BASE_URL`, and `EVALUATOR_AISBENCH_API_KEY` on the load host. Omit `concurrency` to use the file's `batch_size`. For the actual command, open AISBench's `native-plan.json` or AgentX's `native-command.json`.
+To run a performance test with an existing AISBench Python configuration, specify its file in the experiment.
+
+~~~yaml
+mode: infer-engine
+target: vllm-tp2
+benchmark:
+  name: aisbench
+  workload:
+    type: native
+    file: ./perf.py
+  collect: performance
+~~~
+
+The uploaded file can read `EVALUATOR_AISBENCH_MODEL`, `EVALUATOR_AISBENCH_BASE_URL`, and `EVALUATOR_AISBENCH_API_KEY` on the load host. Omit `concurrency` to use the file's `batch_size`. For the actual command, open AISBench's `native-plan.json` or AgentX's `native-command.json`.
 
 ~~~bash
 arsi-evaluator inspect experiment.yaml

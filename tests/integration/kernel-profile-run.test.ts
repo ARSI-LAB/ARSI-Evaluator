@@ -26,12 +26,12 @@ async function fixture(ids: string[], selected: string[], taskTimeout: number) {
   await writeFile(join(root, "manifest.json"), JSON.stringify({ tasks }));
   const configPath = join(root, "config.yaml");
   await writeFile(configPath, JSON.stringify({
-    services: { default: { model: "unused", base_url: "http://localhost:1/v1", api_key: "${TEST_API_KEY}" } },
+    mode: "operator",
     benchmark: { name: "kernel", config: { manifest: "manifest.json", operation: "profile", seeds: [0],
       timeoutSeconds: 30, profiling: { enabled: true, cacheEnabled: false, collection: "Default", roundNum: 0, msprofBin: msprof } } },
     run: { taskIds: selected, timeoutSeconds: taskTimeout }, output: { directory: "./results" },
   }));
-  const run = () => new Evaluator().run({ configPath, env: { TEST_API_KEY: "unused" } });
+  const run = () => new Evaluator().run({ configPath, env: {} });
   return { root, msprof, run };
 }
 

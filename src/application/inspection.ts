@@ -1,3 +1,4 @@
+import { solverBinding } from "../core/policies/service-bindings.js";
 import { dirname, resolve } from "node:path";
 import { loadConfig } from "./config.js";
 import { openPluginRegistry } from "./plugins/open-registry.js";
@@ -32,9 +33,10 @@ export async function inspectExperiment(options: InspectionOptions) {
   const origins = config.resolution?.origins ?? {};
   const benchmark = config.experiment.benchmark;
   const settings = benchmark.config;
-  const native = origins["benchmark.workload.type"] === "native";
+  const native = config.experiment.mode === "infer-engine" && (settings.nativeArgsEnabled === true || settings.nativeArgs !== undefined ||
+    settings.configFile !== undefined || settings.remoteConfigFile !== undefined);
   const secrets = Object.values(config.auths).map(auth => auth.value);
-  const argumentsFromYaml = [...(settings.configFile ? [String(settings.configFile)] : []), ...(Array.isArray(settings.nativeArgs) ? settings.nativeArgs : [])].map(s => redactDiagnostic(String(s), secrets));
+  const argumentsFromYaml = [...(settings.configFile || settings.remoteConfigFile ? [String(settings.configFile ?? settings.remoteConfigFile)] : []), ...(Array.isArray(settings.nativeArgs) ? settings.nativeArgs : [])].map(s => redactDiagnostic(String(s), secrets));
   const batches = settings.nativeConcurrency ? [null] : Array.isArray(settings.concurrency) ? settings.concurrency : [null];
   const invocation = native ? {
     executable: benchmark.name === "agentx" ? "agentx profile" : "ais_bench",
@@ -42,7 +44,7 @@ export async function inspectExperiment(options: InspectionOptions) {
     actualCommandArtifact: benchmark.name === "agentx" ? "native-command.json" : "native-plan.json",
     plannedCommands: batches.map(batch => {
       const agentx = benchmark.name === "agentx";
-      const model = config.experiment.services[config.experiment.solver.service]!;
+      const model = solverBinding(config).model;
       const service = model.endpoint ? new URL(model.endpoint) : undefined;
       const path = service?.pathname.replace(/\/+$/u, "") || "/v1";
       const base = service ? service.origin + (path.replace(/\/v1(?:\/chat\/completions)?$/u, "") || "") + "/" : "<service-url>";
@@ -55,7 +57,7 @@ export async function inspectExperiment(options: InspectionOptions) {
           "--tokenizer", tokenizer ?? "<resolved-tokenizer>", "--output-artifact-dir", "<phase-artifacts>",
           "<harness-defaults>", ...argumentsFromYaml, ...pointArgs, "<telemetry-options>"] };
       }
-      const binding = settings.configFile ? [] : ["--model-name=" + model.name, "--url=" + base,
+      const binding = settings.configFile || settings.remoteConfigFile ? [] : ["--model-name=" + model.name, "--url=" + base,
         "--host-ip=" + (service?.hostname ?? "<host>"), "--host-port=" + (service?.port || (service?.protocol === "https:" ? "443" : "80")),
         "--api-key=[redacted]"];
       const raw = settings.configFile ? ["<uploaded-config>/" + argumentsFromYaml[0], ...argumentsFromYaml.slice(1)] : argumentsFromYaml;
@@ -67,9 +69,16 @@ export async function inspectExperiment(options: InspectionOptions) {
     sources: Object.fromEntries(Object.entries(origins).filter(([key]) => key === "target" || ["benchmark.config.nativeArgs","benchmark.config.configFile","benchmark.config.measurementMode","benchmark.config.concurrency"].includes(key))),
   } : undefined;
   return {
-    document: { ...(invocation ? { invocation } : {}), experiment: exportConfig(config), network: {
-      configPath: config.network.origin, digest: config.network.digest, settings: redactNetwork(config.network.settings),
-    } },
+    document: {
+      mode: config.experiment.mode ?? "harness",
+      origins,
+      ...(settings.measurementMode ? { measurement: {
+        collect: settings.measurementMode, concurrency: settings.nativeConcurrency ? "configured" : settings.concurrency,
+      } } : {}),
+      ...(invocation ? { invocation } : {}),
+      experiment: exportConfig(config),
+      network: { configPath: config.network.origin, digest: config.network.digest, settings: redactNetwork(config.network.settings) },
+    },
     runtimeCredentials: JSON.stringify(config.persisted).includes("[runtime-provided]"),
   };
 }

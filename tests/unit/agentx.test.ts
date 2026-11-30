@@ -30,7 +30,7 @@ function snapshot(): ResultSnapshot {
 
 test("AgentX profile exposes standard and replay, and rejects the removed smoke scenario", async () => {
   const profiles = await readProfileDirectory(new URL("../../src/plugins/benchmarks/inference-engine/profiles/", import.meta.url));
-  const source = { services: { default: { model: "fixture/model", base_url: "http://localhost:8000/v1" } }, benchmark: { name: "agentx" } };
+  const source = { mode: "infer-engine" as const, services: { default: { model: "fixture/model", base_url: "http://localhost:8000/v1" } }, benchmark: { name: "agentx" } };
   const standard = resolveInput("experiment.yaml", source, profiles).source;
   expect(standard.solver).toMatchObject({ name: "agentx-replay" });
   expect(standard.scheduler).toEqual({ name: "local", config: { concurrency: 1 } });

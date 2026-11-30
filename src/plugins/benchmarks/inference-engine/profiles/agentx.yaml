@@ -1,5 +1,7 @@
 id: agentx
 role: benchmark
+mode: infer-engine
+example: { workload: { type: time-window } }
 workloads:
   time-window:
     scenario: standard

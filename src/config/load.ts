@@ -1,3 +1,4 @@
+import { validateExperiment } from "./experiment-mode.js";
 import { loadNetworkConfig } from "./network.js";
 import { storedNetworkTemplate, restoreNetworkTemplate } from "./network-schema.js";
 import { readFile } from "node:fs/promises";
@@ -93,7 +94,7 @@ function persistedConfig(experiment: EffectiveConfig, references: Record<string,
   );
   const value = { ...experiment, services };
   assertJsonValue(value);
-  const redacted = expectRecord(redactConfig(value), "persisted configuration");
+  const redacted = expectRecord(redactConfig(value, experiment.mode === "infer-engine"), "persisted configuration");
   const redactedServices = expectRecord(redacted.services, "persisted configuration.services");
   for (const [name, model] of Object.entries(experiment.services)) {
     const redactedService = expectRecord(redactedServices[name], `persisted configuration.services.${name}`);
@@ -165,20 +166,42 @@ export async function readConfig(
   const source = expectRecord(parse(await readFile(absolutePath, "utf8"), { maxAliasCount: 100 }), "configuration");
   const registry = options.registry;
   {
-    const target = await bindInferenceTarget(source, absolutePath, env);
+    const chain = validateExperiment(source, registry.profiles());
+    if (source.mode === "infer-engine") {
+      const workload = expectRecord(expectRecord(source.benchmark, "benchmark").workload, "benchmark.workload");
+      if (typeof workload.action === "string") workload.action = expandString(workload.action, env, "benchmark.workload.action");
+    }
+    const target = await bindInferenceTarget(source, absolutePath, env, chain);
     const user = parseUserConfig(target.source);
     const benchmarkName = typeof user.benchmark === "string" ? user.benchmark : user.benchmark.name;
     const { source: normalized, origins } = resolveInput(absolutePath, user, registry.profiles(), overrides);
     if (typeof user.benchmark !== "string" && user.benchmark.workload) {
       const b = user.benchmark;
-      origins["benchmark.workload.type"] = String(b.workload?.type);
+      origins["benchmark.workload.type"] = "user YAML";
+      origins["benchmark.collect"] = b.collect === undefined ? "workload default" : "user YAML";
+      origins["benchmark.concurrency"] = b.concurrency ? "user YAML" : b.workload?.type === "native" ? "native tool" : "workload default";
       origins["benchmark.config.measurementMode"] = b.collect === undefined ? "workload default" : "benchmark.collect";
       if (b.concurrency) origins["benchmark.config.concurrency"] = "benchmark.concurrency";
       if (b.workload?.args) origins["benchmark.config.nativeArgs"] = "benchmark.workload.args";
       if (b.workload?.file) origins["benchmark.config.configFile"] = "benchmark.workload.file";
     }
+    origins.mode = source.mode === undefined ? "framework default" : "user YAML";
+    if (target.inline) origins.target = "inline target";
     if (target.name) origins.target = `target ${target.name} in ${target.path}`;
     const loaded = loadResolvedConfig(normalized, absolutePath, overrides, env, options, origins, registry);
+    if (target.inline || source.mode === "operator") {
+      const document = { ...source, output: loaded.experiment.output, ...(target.inline ? { target: structuredClone(target.inline) } : {}) };
+      if (document.target && loaded.experiment.solver.service) {
+        const service = expectRecord(document.target.service, "target.service");
+        const bound = loaded.experiment.services[loaded.experiment.solver.service]!;
+        if (overrides.model !== undefined) service.model = bound.name;
+        if (overrides.endpoint !== undefined) service.base_url = bound.endpoint;
+        if (overrides.apiKeyEnv !== undefined || overrides.apiKey !== undefined)
+          service.api_key = overrides.apiKeyEnv ? `\${${overrides.apiKeyEnv}}` : "${EVALUATOR_API_KEY}";
+      }
+      assertJsonValue(document);
+      loaded.publicExperiment = restoreSecretReferences(redactConfig(document, source.mode === "infer-engine"), document);
+    }
     return attachNetwork(loaded, network, benchmarkName);
   }
 }
@@ -226,7 +249,8 @@ function loadResolvedConfig(
 ): LoadedConfig {
   const deployment = normalized.deployment === undefined ? undefined : parseDeployment(normalized.deployment);
   const rawServices = expectRecord(normalized.services, "services");
-  const solverService = expectNonEmptyString(expectRecord(normalized.solver, "solver").service, "solver.service");
+  const route = expectRecord(normalized.solver, "solver").service;
+  const solverService = route === undefined ? undefined : expectNonEmptyString(route, "solver.service");
   for (const [key, field] of [["model", "name"], ["endpoint", "endpoint"], ["apiKey", "apiKey"], ["apiKeyEnv", "apiKey"]] as const)
     if (overrides[key] !== undefined) origins[`services.${solverService}.${field}`] = "CLI override";
   const verifierService = normalized.verifier === undefined ? undefined : expectRecord(normalized.verifier, "verifier").service;
@@ -243,16 +267,10 @@ function loadResolvedConfig(
     references[name] = binding.reference;
     if (binding.auth) auths[name] = binding.auth;
   }
-  if (!auths[solverService]) throw new TypeError(`solver service ${solverService} has no credentials`);
+  if (solverService !== undefined && !auths[solverService]) throw new TypeError(`solver service ${solverService} has no credentials`);
   const { services: _services, ...publicConfig } = normalized;
   const expanded = expectRecord(expandVariables(publicConfig, variables), "configuration");
   const experiment = parseEffectiveConfig({ ...expanded, services });
-  const profile = experiment.benchmark.config.profiling;
-  if (origins["benchmark.workload.type"] && profile !== undefined) {
-    const alias = expectRecord(profile, "profiling").service;
-    if (typeof alias === "string" && (services[alias]?.endpoint !== services[solverService]?.endpoint || services[alias]?.name !== services[solverService]?.name))
-      throw new TypeError("benchmark.config.profiling.service must identify the same model endpoint as benchmark.solver.service");
-  }
   const nativeArgs = experiment.benchmark.config.nativeArgs;
   if (Array.isArray(nativeArgs) && nativeArgs.some(arg => typeof arg === "string" && Object.values(auths).some(auth => auth.value.length >= 4 && arg.includes(auth.value))))
     throw new TypeError("benchmark.workload.args contains service credentials; use the target service binding");

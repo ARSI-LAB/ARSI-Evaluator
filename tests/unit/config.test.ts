@@ -26,20 +26,18 @@ test("GSM8K's explicit task classification preserves the resume identity of hist
   expect(fingerprintResumeConfig(current.persisted)).toBe(fingerprintResumeConfig(historical.persisted));
 });
 
-test("native AISBench classification survives export, older expanded YAML and saved execution configs", async () => {
-  const benchmark = { name: "aisbench", scenario: "native", config: { remoteConfigFile: "/bench/job.py" },
-    solver: { config: { remote: { ssh: { host: "fixture.invalid", user: "bench" }, workRoot: "/jobs",
-      aisbenchWorkPath: "/bench", aisbenchVersion: "fixture", pythonExecutable: "/python" } } } };
-  const loaded = await load(await file({ services, benchmark }));
+test("parsed inference experiments export a reloadable public target and retain their saved execution layout", async () => {
+  const input = { mode: "infer-engine", target: { service: services.default,
+    load: { ssh: "load", aisbench: { version: "fixture", pythonExecutable: "/python" } } },
+    benchmark: { name: "aisbench", workload: { type: "dataset", dataset: "gsm8k_gen" } } };
+  const loaded = await load(await file(input));
   const exported = exportConfig(loaded);
-  expect(exported).toHaveProperty("benchmark.name", "aisbench-native");
-  expect(exported).toHaveProperty("benchmark.evaluationScenario", "inference-engine");
+  expect(exported).toMatchObject(input);
   const reloaded = await load(await file(exported));
   const saved = await loadSavedConfig(await file(loaded.persisted), { KEY: "secret" });
-  const older = { ...benchmark, name: "aisbench-native" };
-  const { scenario: _scenario, ...direct } = older;
-  const legacy = await load(await file({ services, benchmark: direct }));
-  for (const config of [reloaded, saved, legacy]) expect(config.experiment.benchmark).toEqual(loaded.experiment.benchmark);
+  expect(reloaded.experiment.benchmark).toEqual(loaded.experiment.benchmark);
+  expect(saved.experiment.benchmark).toEqual(loaded.experiment.benchmark);
+  expect(saved.experiment.benchmark.evaluationScenario).toBe("inference-engine");
 });
 
 test.each(["minimal", "low", "medium", "high", "xhigh", "max"])("service reasoning effort %s survives export, save and resume identity", async reasoningEffort => {

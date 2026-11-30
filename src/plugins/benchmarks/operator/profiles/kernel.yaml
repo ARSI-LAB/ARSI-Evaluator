@@ -1,5 +1,7 @@
 id: kernel
 role: benchmark
+mode: operator
+example: { config: { manifest: ./kernels.json } }
 plugin:
   name: kernel
 defaults:

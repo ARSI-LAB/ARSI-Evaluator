@@ -1,5 +1,13 @@
 id: aisbench-native
 role: benchmark
+mode: infer-engine
+example: { workload: { type: native, args: [--models, vllm_api_general_chat, --datasets, gsm8k_gen] } }
+workloads:
+  native:
+    scenario: native
+    fields: { args: nativeArgs, file: configFile, files: files, remoteFile: remoteConfigFile }
+scenarios:
+  native: {}
 plugin:
   name: aisbench-native
 defaults:

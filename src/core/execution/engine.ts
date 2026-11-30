@@ -157,8 +157,8 @@ export async function executeEngine({
   const previousAttempts = previous ? await components.store.listAttempts() : [];
   const unconfirmedAttempts = previousAttempts.filter(attempt => attempt.record && hasUnconfirmedCleanup(attempt.record));
   const resume = previous ? planResume(previous, previousAttempts, fingerprintResumeConfig(config.persisted)) : null;
-  const bound = solverBinding(config);
-  const solverProvenance = await resolveSolverProvenance(components.solver, signal, [bound.auth.value], previous?.solverProvenance);
+  const bound = config.experiment.solver.service ? solverBinding(config) : undefined;
+  const solverProvenance = await resolveSolverProvenance(components.solver, signal, bound ? [bound.auth.value] : [], previous?.solverProvenance);
   if (previous) assertResumeSolverProvenance(previous.solverProvenance, solverProvenance);
   const elapsed = () =>
     previous ? Math.max(0, Date.now() - Date.parse(previous.startedAt)) : performance.now() - started;
@@ -187,10 +187,10 @@ export async function executeEngine({
   const configSummary = JSON.parse(
     JSON.stringify(
       {
-        model: bound.model.name,
+        ...(bound ? { model: bound.model.name,
         api: bound.model.api,
         ...(bound.model.reasoningEffort === undefined ? {} : { reasoningEffort: bound.model.reasoningEffort }),
-        provider: bound.model.provider,
+        provider: bound.model.provider } : {}),
         hardware: experiment.hardware ?? "npu",
         benchmark: experiment.benchmark.name,
         environment: experiment.environment.name,
@@ -201,7 +201,7 @@ export async function executeEngine({
         run: experiment.run,
       },
       (_key, value: unknown) =>
-        typeof value === "string" && bound.auth.value ? value.replaceAll(bound.auth.value, "[redacted]") : value,
+        typeof value === "string" && bound?.auth.value ? value.replaceAll(bound.auth.value, "[redacted]") : value,
     ),
   );
   const resultLayout = previous ? previous.resultLayout : scenarioLayout(components.benchmark, experiment);

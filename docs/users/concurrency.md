@@ -68,7 +68,7 @@ This example prepares up to two tasks, then executes up to four, without overlap
 
 ## Local Readiness Pipeline
 
-Set execution concurrency alone to overlap preparation/execution with equal limits. `scheduler: { name: local, concurrency: 4 }` prepares up to four tasks and executes up to four. To cap preparation or the ready queue separately:
+Set execution concurrency alone to overlap preparation/execution with equal limits. With `scheduler.name` set to `local` and `scheduler.concurrency` set to `4`, the scheduler can prepare up to four tasks and execute up to four at once. To cap preparation or the ready queue separately:
 
 ```yaml
 scheduler:

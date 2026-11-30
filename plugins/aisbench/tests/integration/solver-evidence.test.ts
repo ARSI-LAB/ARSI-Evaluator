@@ -9,24 +9,24 @@ import { parseAisbenchSshConfig } from "../../config.js";
 import { AisbenchSshSolver } from "../../solver.js";
 import { AisbenchRemoteClient } from "../../ssh/client.js";
 
-test("native data actions resolve to a task through either YAML entry point, including environment references", async () => {
+test("native data actions require only a load host, including action selected by environment", async () => {
   const root = await mkdtemp(join(tmpdir(), "aisbench-action-"));
   const path = join(root, "experiment.yaml");
   try {
-    for (const benchmark of [{ name: "aisbench", scenario: "native" }, { name: "aisbench-native" }]) {
-      for (const action of ["prepare", "validate", "run"]) {
-        const input = action === "prepare" ? { dataCount: 2, multimodalGeneration: { imageScenario: "single_1080p", textTokens: 32,
-          mmmuParquetDir: "/data/MMMU", outputDirectory: "/data/out" } } : { multimodalManifest: "/data/manifest.json" };
-        await writeFile(path, JSON.stringify({ services: { default: { model: "fixture", base_url: "http://fixture.invalid/v1" } },
-          benchmark: { ...benchmark, config: { ...input, multimodalAction: "${ACTION}" }, solver: { config: {
-            tokenizerPath: "/model", remote: { ssh: { host: "fixture.invalid", user: "bench" }, workRoot: "/jobs",
-              aisbenchWorkPath: "/bench", aisbenchVersion: "fixture", pythonExecutable: "/python" } } } } }));
-        const config = await loadConfig(path, {}, { ACTION: action }, { allowMissingAuth: true });
-        const expected = action === "run" ? "inference-engine" : "task";
-        expect(config.experiment.benchmark).toMatchObject({ name: "aisbench-native", evaluationScenario: expected });
-        expect(config.persisted).toHaveProperty("benchmark.evaluationScenario", expected);
-        expect(config.resolution?.origins["benchmark.evaluationScenario"]).toBe("profile aisbench-native");
-        expect(config.experiment.benchmark.config).not.toHaveProperty("evaluationScenario");
+    for (const action of ["prepare", "validate", "run"]) {
+      const load = { ssh: "fixture.invalid", tokenizer: "/model", aisbench: { version: "fixture", pythonExecutable: "/python" },
+        data: { mmmuParquetDir: "/data/MMMU", outputDirectory: "/data/out" } };
+      const target = action === "run" ? { service: { model: "fixture", base_url: "http://fixture.invalid/v1" }, load } : { load };
+      const input = action === "prepare" ? { requests: 2, images: "single_1080p", textTokens: 32 } : { manifest: "/data/manifest.json" };
+      await writeFile(path, JSON.stringify({ mode: "infer-engine", target, benchmark: { name: "aisbench",
+        workload: { type: "synthetic-multimodal", ...input, action: "${ACTION}" } } }));
+      const config = await loadConfig(path, {}, { ACTION: action }, { allowMissingAuth: action === "run" });
+      const expected = action === "run" ? "inference-engine" : "task";
+      expect(config.experiment.benchmark).toMatchObject({ name: "aisbench-native", evaluationScenario: expected });
+      expect(config.persisted).toHaveProperty("benchmark.evaluationScenario", expected);
+      if (action !== "run") {
+        expect(config.experiment.services).toEqual({});
+        expect(config.experiment.solver.service).toBeUndefined();
       }
     }
   } finally { await rm(root, { recursive: true, force: true }); }
@@ -72,9 +72,13 @@ test.for(["standard", "native", "configured"])("%s SSH measurements commit a com
     }
     await writeFile(networkConfigPath, "{}");
     await writeFile(experiment, JSON.stringify({
-      services: { default: { model: service.name, base_url: service.endpoint } },
-      benchmark: { name: "aisbench", scenario: scenario === "configured" ? "native" : scenario, solver: { config: sshConfig },
-        config: scenario === "configured" ? { remoteConfigFile: "/native.py" } : scenario === "native" ? { backend: "vllm_api_general_chat", datasets: ["textvqa_gen_base64"], concurrency: [1, 8], engineMetrics: ["vllm:running"], profiling: { traceDirectory: join(root, "traces"), exportTimeoutSeconds: 10 } } : { workload: { dataCount: 2 } } },
+      mode: "infer-engine",
+      target: { service: { model: service.name, base_url: service.endpoint, engine: "sglang", traceDirectory: join(root, "traces") },
+        load: { ssh: sshConfig.remote.ssh, tokenizer: "/model", aisbench: { version: "fixture", pythonExecutable: "/python", workRoot: "/jobs" } } },
+      benchmark: { name: "aisbench", ...(scenario === "configured" ? { workload: { type: "native", remoteFile: "/native.py" } } :
+        { workload: { type: "dataset", dataset: "textvqa_gen_base64", requests: 2 }, concurrency: scenario === "native" ? [1, 8] : [16] }),
+        ...(scenario === "native" ? { collect: "all", profiling: { exportTimeoutSeconds: 10 } } : {}),
+        config: { engineMetrics: ["vllm:running"] } },
       output: { directory: join(root, "runs") },
     }));
     const config = await loadConfig(experiment, {}, {}, { networkConfigPath, allowMissingAuth: true });
@@ -89,24 +93,20 @@ test.for(["standard", "native", "configured"])("%s SSH measurements commit a com
         .mockResolvedValueOnce(scenario === "native" ? { ...completed, state: "missing", phase: secret, exitCode: null } : completed)
         .mockResolvedValue(completed);
       vi.spyOn(AisbenchRemoteClient.prototype, "download").mockImplementation(async (_job, _fingerprint, dir) => {
-        if (scenario !== "standard") {
-          const outputs = join(dir, "outputs", "run");
-          const point = dir.split(sep).findLast(part => /^c[0-9]+$/u.test(part));
-          const concurrency = point ? Number(point.slice(1)) : 4;
-          const requests = basename(dir) === "warmup" ? 1 : basename(dir) === "profiling" ? concurrency : 2;
-          if (scenario === "native" && basename(dir) === "performance") {
-            await writeFile(join(dir, "engine-window.json"), JSON.stringify({
-              status: "measured", missing: [], errors: [], series: [{ series: "vllm:running", before: 0, after: 1 }] }));
-          }
-          const group = { batch_size: concurrency, model_abbr: `vl-bs${concurrency}`, dataset_abbr: "textvqa" };
-          const combos = [group];
-          const target = join(outputs, "performances", group.model_abbr);
-          await mkdir(target, { recursive: true });
-          await writeFile(join(target, "textvqa.json"), JSON.stringify({ "Success Requests": { total: requests }, "Failed Requests": { total: "0" } }));
-          await writeFile(join(outputs, "combos_manifest.json"), JSON.stringify({ combos }));
-        } else {
-          await writeFile(join(dir, "aisbench_result.csv"), "total_req,qps\n2,1.5\n");
+        const outputs = join(dir, "outputs", "run");
+        const point = dir.split(sep).findLast(part => /^c[0-9]+$/u.test(part));
+        const concurrency = point ? Number(point.slice(1)) : 4;
+        const requests = basename(dir) === "warmup" ? 1 : basename(dir) === "profiling" ? concurrency : 2;
+        if (basename(dir) === "performance") {
+          await writeFile(join(dir, "engine-window.json"), JSON.stringify({
+            status: "measured", missing: [], errors: [], series: [{ series: "vllm:running", before: 0, after: 1 }] }));
         }
+        const group = { batch_size: concurrency, model_abbr: `vl-bs${concurrency}`, dataset_abbr: "textvqa" };
+        const combos = [group];
+        const target = join(outputs, "performances", group.model_abbr);
+        await mkdir(target, { recursive: true });
+        await writeFile(join(target, "textvqa.json"), JSON.stringify({ "Success Requests": { total: requests }, "Failed Requests": { total: "0" } }));
+        await writeFile(join(outputs, "combos_manifest.json"), JSON.stringify({ combos }));
       });
       const allocate = vi.spyOn(components.store, "allocate");
       const snapshot = await runEngine({ components, config, signal });

@@ -1,6 +1,6 @@
 import { fingerprintConfig } from "arsi-evaluator";
 import type { Benchmark, EffectiveConfig, PreparedTask, SourceLock, TaskRef, SolveResult, VerifyResult } from "arsi-evaluator";
-import { expectRecord } from "./validation.js";
+import { expectNonEmptyString, expectRecord } from "./validation.js";
 import type { AisbenchConfig } from "./config.js";
 import { bundleDigest, upstreamRevision } from "./ssh/bundle.js";
 import { aisbenchBaseUrl } from "./ssh/client.js";
@@ -64,7 +64,7 @@ export function validateAisbenchRun(config: EffectiveConfig, usesModel = true): 
     throw new TypeError("AISBench requires local environment and local scheduler concurrency=1");
   if (config.run.preparation?.mode === "pipeline") throw new TypeError("AISBench does not support pipeline preparation");
   if (!usesModel) return;
-  validateAisbenchService(config, config.solver.service);
+  validateAisbenchService(config, expectNonEmptyString(config.solver.service, "solver.service"));
 }
 
 export function validateAisbenchService(config: EffectiveConfig, name: string): void {

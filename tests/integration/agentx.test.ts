@@ -209,14 +209,14 @@ test("an explicit Agent timeout code still cannot create a zero-scored performan
 
 test("dry-run rejects overlapping measurement points before source or Python I/O", async () => {
   const path = await root(), file = join(path, "invalid.yaml");
-  await writeFile(file, stringify({ services: { default: { model: "fixture/model", base_url: "http://localhost:8000", api_key: "${AGENTX_TEST_KEY}" } },
-    benchmark: "agentx", scheduler: { name: "local", concurrency: 2 } }));
+  await writeFile(file, stringify({ mode: "infer-engine", target: { service: { model: "fixture/model", base_url: "http://localhost:8000", api_key: "${AGENTX_TEST_KEY}" } },
+    benchmark: { name: "agentx", workload: { type: "time-window" } }, scheduler: { name: "local", concurrency: 2 } }));
   vi.stubEnv("AGENTX_TEST_KEY", "controlled-key");
   const fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Unexpected source I/O"));
   const messages: string[] = [];
   try {
     expect(await runCli(["run", file, "--dry-run"], { out: line => { messages.push(line); }, error: line => { messages.push(line); } })).not.toBe(0);
-    expect(messages.join("\n")).toContain("scheduler concurrency=1");
+    expect(messages.join("\n")).toContain("benchmark.concurrency");
     expect(fetch).not.toHaveBeenCalled();
     expect(messages.join("\n")).not.toContain("controlled-key");
   } finally { fetch.mockRestore(); }
@@ -224,8 +224,8 @@ test("dry-run rejects overlapping measurement points before source or Python I/O
 
 test.each(["local", "docker"])("dry-run accepts %s host NPU sampling without starting a sampling session", async environment => {
   const path = await root(), file = join(path, "local-telemetry-docker.yaml");
-  await writeFile(file, stringify({ services: { default: { model: "fixture/model", base_url: "http://localhost:8000", api_key: "${AGENTX_TEST_KEY}" } },
-    benchmark: { name: "agentx", solver: { config: { telemetry: { ascend: { mode: "local", devices: [{ deviceId: 4 }] } } } } },
+  await writeFile(file, stringify({ mode: "infer-engine", target: { service: { model: "fixture/model", base_url: "http://localhost:8000", api_key: "${AGENTX_TEST_KEY}", devices: [4], telemetry: { ascend: { mode: "local" } } } },
+      benchmark: { name: "agentx", workload: { type: "time-window" } },
     environment }));
   vi.stubEnv("AGENTX_TEST_KEY", "controlled-key");
   const fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Unexpected source I/O"));

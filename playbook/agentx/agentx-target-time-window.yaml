@@ -1,6 +1,9 @@
-target: blue-vllm-tp2
+mode: infer-engine
+target: vllm-tp2
 benchmark:
   name: agentx
-  workload: { type: time-window, durationSeconds: 300 }
+  workload:
+    type: time-window
+    durationSeconds: 300
   concurrency: [1, 8]
   collect: all

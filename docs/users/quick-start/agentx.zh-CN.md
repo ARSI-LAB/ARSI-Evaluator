@@ -29,7 +29,7 @@ arsi-evaluator --help
 
 ## 2. 填写 YAML 和模型变量
 
-先按模型服务的接入方式选择 YAML。标准场景每个并发点默认测量一小时；在 `benchmark.config` 中设置 `durationSeconds: 60` 可改为 60 秒测量，准备、预热及收尾另外耗时。自定义时长的结果不能当作正式一小时可比成绩，详见[测量窗口配置](../benchmarks/agentx.zh-CN.md#并发与配置)。
+先按模型服务的接入方式选择 YAML。标准场景每个并发点默认测量一小时；在 `benchmark.workload` 中设置 `durationSeconds: 60` 可改为 60 秒测量，准备、预热及收尾另外耗时。自定义时长的结果不能当作正式一小时可比成绩，详见[测量窗口配置](../benchmarks/agentx.zh-CN.md#并发与配置)。
 
 | 配置项 | 自己部署的推理服务 | 直接调用在线模型 API |
 | --- | --- | --- |
@@ -88,25 +88,29 @@ export MODEL_NAME MODEL_ENDPOINT MODEL_API_KEY
 自建服务的采集配置示例（在线 API 不添加 `telemetry`）：
 
 ```yaml
+mode: infer-engine
+target:
+  service:
+    model: ${MODEL_NAME}
+    base_url: ${MODEL_ENDPOINT}
+    api_key: ${MODEL_API_KEY}
+    devices:
+    - 4
+    telemetry:
+      vllm:
+        endpoint: http://127.0.0.1:8000/metrics
+      ascend:
+        mode: local
+  load:
+    tokenizer: /path/to/tokenizer
 benchmark:
   name: agentx
-  scenario: standard
-  config:
-    concurrency: [1, 4, 8]
-  solver:
-    config:
-      tokenizer: /path/to/tokenizer
-      telemetry:
-        vllm:
-          endpoint: http://127.0.0.1:8000/metrics
-        ascend:
-          mode: local
-          devices:
-            - deviceId: 4
-environment: local
+  workload:
+    type: time-window
+  concurrency: [1, 4, 8]
 ```
 
-需要同时保留原始延迟和扣除网络 RTT 后的延迟时，在上述 `benchmark.solver.config` 下添加 `networkLatency: { mode: automatic }`。默认每秒探测一次，报告会显示 RTT、探测状态及两组延迟；手动 RTT 和字段说明见[网络延时校准](../benchmarks/agentx.zh-CN.md#网络延时校准)。省略该配置时关闭。
+需要同时保留原始延迟和扣除网络 RTT 后的延迟时，将 `target.load.agentx.networkLatency.mode` 设为 `automatic`。默认每秒探测一次，报告会显示 RTT、探测状态及两组延迟；手动 RTT 和字段说明见[网络延时校准](../benchmarks/agentx.zh-CN.md#网络延时校准)。省略该配置时关闭。
 
 local 回放直接在 Evaluator 所在环境执行，不创建 AgentX 任务镜像或任务容器。管理容器不映射 NPU、不使用 privileged。硬件采样始终在裸机运行，只调用现成 `npu-smi info`，不安装裸机依赖、不改驱动参数或 device-share。toolbox 启动时仅准备空闲控制通道，不查询设备；实际 `run` 才按 YAML 卡号启动采样。直接在裸机运行时自动启动本机采样子进程，不要求管理容器。正常、失败、取消或客户端断开都会停止对应采样。
 

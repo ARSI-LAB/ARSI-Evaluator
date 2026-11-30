@@ -29,7 +29,7 @@ Toolbox shares the Evaluator repository and supplies Node/pnpm/Python/compilers.
 
 ## 2. Configure YAML and Model Variables
 
-Select YAML by service type. Standard defaults to one hour per point. `benchmark.config.durationSeconds: 60` sets 60-second measurements plus preparation/warmup/teardown. Custom durations are not formally comparable one-hour scores; see [measurement windows](../benchmarks/agentx.md#concurrency-and-configuration).
+Select YAML by service type. Standard defaults to one hour per point. `benchmark.workload.durationSeconds: 60` sets 60-second measurements plus preparation/warmup/teardown. Custom durations are not formally comparable one-hour scores; see [measurement windows](../benchmarks/agentx.md#concurrency-and-configuration).
 
 | Setting | Self-hosted inference | Online model API |
 | --- | --- | --- |
@@ -88,25 +88,29 @@ Unauthenticated services still need a nonempty key placeholder such as EMPTY. Mo
 Self-hosted collection example (omit `telemetry` for online APIs):
 
 ```yaml
+mode: infer-engine
+target:
+  service:
+    model: ${MODEL_NAME}
+    base_url: ${MODEL_ENDPOINT}
+    api_key: ${MODEL_API_KEY}
+    devices:
+    - 4
+    telemetry:
+      vllm:
+        endpoint: http://127.0.0.1:8000/metrics
+      ascend:
+        mode: local
+  load:
+    tokenizer: /path/to/tokenizer
 benchmark:
   name: agentx
-  scenario: standard
-  config:
-    concurrency: [1, 4, 8]
-  solver:
-    config:
-      tokenizer: /path/to/tokenizer
-      telemetry:
-        vllm:
-          endpoint: http://127.0.0.1:8000/metrics
-        ascend:
-          mode: local
-          devices:
-            - deviceId: 4
-environment: local
+  workload:
+    type: time-window
+  concurrency: [1, 4, 8]
 ```
 
-To retain raw and network-adjusted latency, add `networkLatency: { mode: automatic }` under benchmark.solver.config. It probes each second by default; reports include RTT, probe status, and both latency sets. Omission disables it. See [network calibration](../benchmarks/agentx.md#network-latency-calibration).
+To retain raw and network-adjusted latency, set `target.load.agentx.networkLatency.mode` to `automatic`. It probes each second by default; reports include RTT, probe status, and both latency sets. Omission disables it. See [network calibration](../benchmarks/agentx.md#network-latency-calibration).
 
 Local replay runs in Evaluator's environment without AgentX images/containers. Toolbox maps no NPU and uses no privileged mode. Sampling always runs on the host using existing `npu-smi info`, without installs, driver changes, or device-share. Toolbox startup prepares an idle control channel without device queries; `run` starts sampling selected cards. Direct-host runs start a local sampler automatically without toolbox. Completion, failure, cancellation, or disconnect stops it.
 

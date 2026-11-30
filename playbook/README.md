@@ -11,6 +11,7 @@
 | Benchmark | 目录 | 运行配置 |
 | --- | --- | --- |
 | AgentX | [agentx](agentx) | [正式并发扫描](agentx/agentx-standard.yaml)、[Docker 裸机 NPU 采样](agentx/agentx-npu-docker.yaml)、[在线模型 API](agentx/agentx-model-api.yaml)、[GPU 服务 API](agentx/agentx-gpu-api.yaml)、[前 50 个会话完整回放](agentx/agentx-replay.yaml)、[两条 Trace 与 Ascend 指标](agentx/agentx-npu-replay.yaml)；[性能评测说明](../docs/users/benchmarks/agentx.zh-CN.md) |
+| AISBench | [aisbench/playbook](../plugins/aisbench/playbook) | [TextVQA](../plugins/aisbench/playbook/05-target-textvqa.yaml)、[合成文本](../plugins/aisbench/playbook/06-target-synthetic-text.yaml)、[合成图文](../plugins/aisbench/playbook/07-target-synthetic-multimodal.yaml)、[机器配置](../plugins/aisbench/playbook/targets.yaml) |
 | Kernel | [kernel](kernel) | [已有候选 NPU 评测](kernel/existing.yaml)；[精度、计时与 profiling](../docs/users/benchmarks/kernel-npu.zh-CN.md) |
 | DeepSWE | [deepswe](deepswe) | [最简配置](deepswe/deepswe.yaml)、[单机 SimpleAgent](deepswe/deepswe-simpleagent.yaml)、[Ray + AgentBundle](deepswe/deepswe-agentbundle-ray.yaml) |
 | WorkBuddy | [workbuddy](workbuddy) | [Office 最简配置](workbuddy/workbuddy-office.yaml)、[Code](workbuddy/workbuddy-code.yaml)、[Web](workbuddy/workbuddy-web.yaml)、[Security](workbuddy/workbuddy-security.yaml) |
@@ -58,7 +59,7 @@ arsi-evaluator run '/path/to/arsi-evaluator/playbook/terminalbench/terminalbench
 
 Playbook 省略 `output`，使用仓库根目录的 `results/<Benchmark 名>/<YAML 文件名（不含扩展名）>/<runId>/`。例如 `playbook/gsm8k/gsm8k-agentbundle.yaml` 的结果写入 `results/gsm8k/gsm8k-agentbundle/<runId>/`。显式填写 `output.directory` 时，其中的相对路径仍以 YAML 所在目录为基准。模型环境变量需要在实际运行命令的终端中设置。
 
-运行前设置 YAML 中引用的模型环境变量。质量评测 YAML 默认全量运行；`run` 中保留的超时、重试等字段不限制题目范围。AgentX 标准测评按既有时间窗口和并发点运行，专用 replay 配置仍按 `traceCount` 回放指定数量的会话。新格式默认单题失败后继续其他任务，历史续跑由 CLI --resume 开启。
+运行前设置 YAML 中引用的模型环境变量。质量评测 YAML 默认全量运行；`run` 中保留的超时、重试等字段不限制题目范围。AgentX 标准测评按既有时间窗口和并发点运行，专用 replay 配置仍按 `benchmark.workload.traces` 回放指定数量的会话。新格式默认单题失败后继续其他任务，历史续跑由 CLI --resume 开启。
 
 需要小范围验证时，可自行添加 `run.maxTasks: 2`；需要指定范围时，可添加 `offset: 10`、`maxTasks: 5`，表示跳过前 10 题，再运行 5 题。从少量题目切换到全量时应新建 run。SimpleQA 和 HealthBench 另外声明 `services.judge`，用于评分，请同时设置 YAML 中的 `JUDGE_MODEL_NAME`、`JUDGE_MODEL_ENDPOINT` 和 `JUDGE_MODEL_API_KEY`。
 

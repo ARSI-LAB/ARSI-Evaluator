@@ -21,12 +21,11 @@ kernel worker 按白名单继承 Python 和 CANN 路径、编译器设置、设�
 ```bash
 export KERNEL_EVAL_PYTHON=/absolute/path/to/venv/bin/python
 export KERNEL_MANIFEST=/absolute/path/to/cases/tasks.json
-export KERNEL_EVAL_PLACEHOLDER=unused-local-evaluation
 cp playbook/kernel/existing.yaml experiment.yaml
 arsi-evaluator run experiment.yaml
 ```
 
-示例 YAML 中的 service 是框架必填字段占位，地址不可用。现有配置加载器要求 `api_key` 引用非空环境变量，因此设置 `KERNEL_EVAL_PLACEHOLDER` 为上述普通文本即可，不要填写真实模型密钥。模型用量为零；离线 `report` 不需要该变量。
+使用 `mode: operator` 和 `benchmark.config.manifest` 即可选择本地清单。Kernel 使用本地执行器和内置验证，运行、诊断和离线报告均无需模型凭据。
 
 ## 选择操作
 
@@ -48,6 +47,7 @@ arsi-evaluator run experiment.yaml
 例如，在完整实验中使用以下 Benchmark 配置：
 
 ```yaml
+mode: operator
 benchmark:
   name: kernel
   config:
@@ -55,7 +55,8 @@ benchmark:
     manifest: ${KERNEL_MANIFEST}
     python: ${KERNEL_EVAL_PYTHON}
     device: 0
-    seeds: [0]
+    seeds:
+    - 0
     warmup: 25
     repeat: 100
 ```
@@ -125,6 +126,7 @@ Manifest 的任务可提供 `contract`，包含 caseId、输入张量契约、�
 NPU backend 负责 Python/msprof 执行、设备绑定和清理；Benchmark 负责任务身份与裁决验证。默认 `operation: evaluate` 在精度和计时成功后可采集诊断。独立 `operation: profile` 默认使用单 seed `[0]` 并启用新采集，可按清单逐个处理所选任务。显式配置须保持单 seed、`profiling.enabled: true` 和 `cacheEnabled: false`。该操作跳过精度与计时，返回不带候选分数的 performance 结果。
 
 ```yaml
+mode: operator
 benchmark:
   name: kernel
   config:
@@ -132,7 +134,8 @@ benchmark:
     manifest: ${KERNEL_MANIFEST}
     python: ${KERNEL_EVAL_PYTHON}
     device: 0
-    seeds: [42]
+    seeds:
+    - 42
     timeoutSeconds: 900
     profiling:
       enabled: true

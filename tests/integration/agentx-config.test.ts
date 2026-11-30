@@ -12,8 +12,8 @@ test.each([60, 120, 3600])("YAML durationSeconds=%s overrides the profile withou
   const root = await mkdtemp(resolve(".scratch/agentx-duration-config-"));
   const file = join(root, "experiment.yaml");
   await writeFile(file, stringify({
-    services: { default: { model: "fixture/model", base_url: "http://localhost:8000/v1", api_key: "${AGENTX_CONFIG_KEY}" } },
-    benchmark: { name: "agentx", config: { durationSeconds } },
+    mode: "infer-engine", target: { service: { model: "fixture/model", base_url: "http://localhost:8000/v1", api_key: "${AGENTX_CONFIG_KEY}" } },
+    benchmark: { name: "agentx", workload: { type: "time-window", durationSeconds } },
   }));
   const fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Unexpected external request"));
   try {
@@ -30,15 +30,15 @@ test.each([60, 120, 3600])("YAML durationSeconds=%s overrides the profile withou
 });
 
 test.each([
-  { scenario: "smoke" },
-  { scenario: "standard", config: { mode: "smoke" } },
+  { workload: { type: "smoke" } },
+  { workload: { type: "time-window" }, config: { mode: "smoke" } },
 ])("removed smoke configuration fails before source, model or hardware access: %j", async selection => {
   await mkdir(".scratch", { recursive: true });
   const root = await mkdtemp(resolve(".scratch/agentx-config-"));
   const file = join(root, "removed-scenario.yaml");
   vi.stubEnv("AGENTX_CONFIG_KEY", "fixture-key");
   await writeFile(file, stringify({
-    services: { default: { model: "fixture/model", base_url: "http://localhost:8000/v1", api_key: "${AGENTX_CONFIG_KEY}" } },
+    mode: "infer-engine", target: { service: { model: "fixture/model", base_url: "http://localhost:8000/v1", api_key: "${AGENTX_CONFIG_KEY}" } },
     benchmark: { name: "agentx", ...selection },
   }));
   const fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Unexpected external request"));
@@ -47,7 +47,7 @@ test.each([
       const messages: string[] = [];
       const code = await runCli(args, { out: text => { messages.push(text); }, error: text => { messages.push(text); } });
       expect(code).not.toBe(0);
-      expect(messages.join("\n")).toMatch(/unknown scenario smoke|agentx\.mode must be standard or replay/iu);
+      expect(messages.join("\n")).toMatch(/unknown benchmark.workload.type smoke|benchmark.config.mode/iu);
     }
     expect(fetch).not.toHaveBeenCalled();
   } finally {

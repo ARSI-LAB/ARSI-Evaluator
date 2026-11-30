@@ -60,6 +60,8 @@ CLI `run` and SDK `Evaluator.run()` use `executeExperiment` in [application/run.
 
 A task can declare `artifactDirectory` to publish a same-named workspace directory under `<name>/outputs/` once the solve environment is quiescent. The attempt inventories individual files across steps. Failure and cancellation use the same evidence recovery path.
 
+The top-level experiment `mode` selects its configuration rules and defaults to `harness`. The loader checks the benchmark profile’s mode before reading an inference target. Profiles can supply `example.workload` or `example.config` as starter fields for `init`.
+
 Benchmark YAML profiles set the result layout through `defaults.benchmark.evaluationScenario`. AgentX and AISBench load tests use `inference-engine`. The native AISBench profile maps the prepare and validate values of `benchmark.config.multimodalAction` to `task`. The loader applies this rule after merging user settings and expanding environment variables, and saves the resulting category in the run configuration. GSM8K, operator benchmarks and data preparation use the task layout.
 
 Inference service benchmarks expose `measurementConcurrency` on each enumerated TaskRef. The framework locks the selected points and source together in the manifest and writes one `cN/` directory per concurrency. A null concurrency delegates batching to the native configuration and uses `configured/`. Metric plugins publish category files through `measurementFiles()`. Offline readers use the layout in the saved run manifest.

@@ -59,10 +59,18 @@ proxy:
   https: http://127.0.0.1:7890
   noProxy: [localhost, 127.0.0.1, "::1"]
   # overrides:
-  #   host: {http: "${HOST_HTTP_PROXY}", https: "${HOST_HTTPS_PROXY}"}
-  #   daemon: {http: "${DAEMON_HTTP_PROXY}", https: "${DAEMON_HTTPS_PROXY}"}
-  #   build: {http: "${BUILD_HTTP_PROXY}", https: "${BUILD_HTTPS_PROXY}"}
-  #   runtime: {http: "${RUNTIME_HTTP_PROXY}", https: "${RUNTIME_HTTPS_PROXY}"}
+  #   host:
+  #     http: "${HOST_HTTP_PROXY}"
+  #     https: "${HOST_HTTPS_PROXY}"
+  #   daemon:
+  #     http: "${DAEMON_HTTP_PROXY}"
+  #     https: "${DAEMON_HTTPS_PROXY}"
+  #   build:
+  #     http: "${BUILD_HTTP_PROXY}"
+  #     https: "${BUILD_HTTPS_PROXY}"
+  #   runtime:
+  #     http: "${RUNTIME_HTTP_PROXY}"
+  #     https: "${RUNTIME_HTTPS_PROXY}"
 ```
 
 注意：
@@ -99,8 +107,12 @@ proxy:
   http: http://127.0.0.1:7890
   https: http://127.0.0.1:7890
   overrides:
-    build: {http: http://127.0.0.1:7890, https: http://127.0.0.1:7890}
-    runtime: {http: null, https: null}
+    build:
+      http: http://127.0.0.1:7890
+      https: http://127.0.0.1:7890
+    runtime:
+      http: null
+      https: null
 docker:
   buildNetwork: host
 ```

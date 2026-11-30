@@ -65,3 +65,9 @@ export function assertJsonValue(value: unknown, path = "configuration"): asserts
   }
   throw new TypeError(`${path} must contain only JSON values`);
 }
+
+export function parseMode(value: unknown): import("../contracts/config.js").ExperimentMode {
+  if (value === undefined) return "harness";
+  if (value === "harness" || value === "infer-engine" || value === "operator") return value;
+  throw new TypeError("mode must be harness, infer-engine or operator");
+}

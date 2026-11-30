@@ -60,6 +60,8 @@ CLI `run` 和 SDK `Evaluator.run()` 使用 [application/run.ts](../../src/applic
 
 任务声明 `artifactDirectory` 时，执行器在求解环境静止后将同名工作目录发布到 attempt 的 `<name>/outputs/`。文件清单逐项校验原始文件；多步任务共用这份目录，失败或取消仍走相同的补收集流程。
 
+实验顶层 `mode` 选择配置规则，省略时按 `harness` 解析。配置层先核对 Benchmark Profile 的 `mode`，再读取推理 target。Profile 可通过 `example.workload` 或 `example.config` 提供 `init` 写入新实验的字段。
+
 Benchmark 的 YAML Profile 通过 `defaults.benchmark.evaluationScenario` 设置产物布局。AgentX 和 AISBench 压测使用 `inference-engine`。AISBench 的 native Profile 按 `benchmark.config.multimodalAction` 将只制数和校验归为 `task`。加载器在用户配置合并和变量展开后确定类别，运行配置保存最终值。GSM8K、算子测评和数据准备操作使用逐任务布局。
 
 推理引擎 Benchmark 在每个 TaskRef 中给出 `measurementConcurrency`。框架将测量点随 source 锁入 manifest，每档并发写入一个 `cN/`。并发交由原生配置决定时，传入 null，使用 `configured/`。指标插件通过 `measurementFiles()` 提供分类结果。离线重建读取该次运行的 manifest。

@@ -1,3 +1,4 @@
+import { validateBenchmarkMode } from "./experiment-mode.js";
 import { basename, extname, join } from "node:path";
 import { DEFAULT_TASK_TIMEOUT_SECONDS } from "../core/policies/timeouts.js";
 import { fileURLToPath } from "node:url";
@@ -92,8 +93,7 @@ export function resolveInput(configPath: string, input: UserConfig, profiles: Re
   validateProfiles(profiles);
   const user = parseUserConfig(input);
   const inputBenchmark = typeof user.benchmark === "string" ? { name: user.benchmark } : user.benchmark;
-  const chain = profiles.some(profile => profile.role === "benchmark" && profile.id === inputBenchmark.name)
-    ? profileChain(profiles, "benchmark", inputBenchmark.name) : [];
+  const chain = validateBenchmarkMode(inputBenchmark.name, user.mode ?? "harness", profiles);
   const benchmark = expandWorkload(inputBenchmark, chain);
   const origins: ConfigOrigins = {};
   let source: Record<string, unknown> = {};
@@ -164,8 +164,8 @@ export function resolveInput(configPath: string, input: UserConfig, profiles: Re
   if (evaluationScenario !== undefined) pluginBenchmark.evaluationScenario = evaluationScenario;
   const solver = normalizeSelection(rawSolver, "benchmark.solver", [], true);
   const services = servicesInput(user.services);
-  const service = solver.service ?? defaultService(services);
-  if (!Object.hasOwn(services, service)) throw new TypeError(`solver.service references unknown service ${service}`);
+  const service = solver.service ?? (Object.keys(services).length ? defaultService(services) : undefined);
+  if (service !== undefined && !Object.hasOwn(services, service)) throw new TypeError(`solver.service references unknown service ${service}`);
   if (solver.service === undefined) origins["solver.service"] = "framework default";
   let verifier: Record<string, unknown> | undefined;
   if (rawVerifier !== undefined) {
@@ -192,7 +192,7 @@ export function resolveInput(configPath: string, input: UserConfig, profiles: Re
     output.directory = join(fileURLToPath(new URL("../../", import.meta.url)), "results", label, filename);
     origins["output.directory"] = "generated";
   }
-  source = { ...source, services, benchmark: pluginBenchmark, solver: { ...solver, service },
+  source = { ...source, services, benchmark: pluginBenchmark, solver: { ...solver, ...(service === undefined ? {} : { service }) },
     ...(verifier === undefined ? {} : { verifier }), metrics, output };
   for (const [path, origin] of Object.entries({ ...origins })) {
     for (const role of ["solver", "verifier"])
@@ -206,7 +206,8 @@ export function resolveInput(configPath: string, input: UserConfig, profiles: Re
       if (origin && origins[`services.${name}.${effectiveKey}`] !== "CLI override") origins[`services.${name}.${effectiveKey}`] = origin;
     }
   }
-  applyOverrides(services, service, overrides);
+  if (service !== undefined) applyOverrides(services, service, overrides);
+  else if ([overrides.model, overrides.endpoint, overrides.apiKey, overrides.apiKeyEnv].some(v => v !== undefined)) throw new TypeError("Model overrides require a service");
   const scheduler = expectRecord(source.scheduler, "scheduler");
   const scheduling = expectRecord(scheduler.config, "scheduler.config");
   // Public Ray shorthand uses the packaged local cluster. Saved coordinator configs

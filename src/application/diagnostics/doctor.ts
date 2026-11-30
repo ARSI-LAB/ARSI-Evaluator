@@ -76,7 +76,7 @@ export async function diagnose(config: LoadedConfig, file: string, signal: Abort
       });
       else checks.push({ name: "Ray cluster", status: "not-checked", detail: "auto/local clusters are not started during diagnostics" });
     }
-    await diagnoseInference(config, signal, check);
+    await diagnoseInference(config, directory, signal, check);
     const solver = config.experiment.solver;
     const bundlePath = solver.config.path;
     if (config.experiment.scheduler.name !== "ray" && solver.name === "agentbundle" && typeof bundlePath === "string") await check("AgentBundle path", () => access(resolve(directory, bundlePath)));

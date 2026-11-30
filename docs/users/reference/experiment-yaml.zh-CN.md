@@ -6,12 +6,16 @@
 
 下文的默认值是框架兜底值，表中另有说明的除外。框架先应用 Benchmark Profile（含版本和场景）及 Solver Profile，再应用实验 YAML 和适用的 CLI 覆盖项。数组整体替换。`services.<name>.model` 等路径中的 `<name>` 指实际服务名。[渐进式实验配置](../config.zh-CN.md)
 
+推理测评使用 `benchmark.concurrency` 控制发压，`run.maxTasks`、选题字段和 `scheduler.concurrency` 属于按任务调度。只制数或校验时省略并发和采集字段。[三种模式最小示例](../config.zh-CN.md#按场景选择配置)
+
 ## 顶层字段
 
 | 字段 | 类型 | 必填条件或默认值 | 用途与限制 |
 | --- | --- | --- | --- |
+| `mode` | harness, infer-engine, operator | 可选，默认 harness | 选择按题、推理引擎或本地算子测评。 |
 | `hardware` | 枚举 | 可选，框架默认 `npu` | 取 `npu` 或 `gpu`，作用于整个实验。实际支持范围由组件决定。 |
-| `services` | 映射 | 必填，至少一个服务 | 按服务名声明模型服务。 |
+| `target` | string / object | infer-engine | 命名 target 或内联的 service、load 配置。只制数和校验可仅写 load。 |
+| `services` | mapping | harness | 按服务名配置模型地址与认证。 |
 | `benchmark` | 字符串或对象 | 必填 | Benchmark 名，或包含版本、场景和组件选择的对象。 |
 | `environment` | 字符串或对象 | 可选，框架默认 `docker` | 选择任务执行环境。 |
 | `scheduler` | 字符串或对象 | 可选，框架默认 `local` | 选择调度器。框架的本地调度并发默认 `1`。 |
@@ -46,14 +50,13 @@ Claude Code 等使用 Evaluator Messages 转发层的 CLI 只需设置 `model`�
 
 | 字段 | 类型 | 必填条件或默认值 | 用途与限制 |
 | --- | --- | --- | --- |
-| `benchmark.name` | 非空字符串 | 使用对象写法时必填 | 选择已注册的 Benchmark 或 Benchmark Profile。`benchmark: gsm8k` 是 `benchmark: { name: gsm8k }` 的简写。 |
+| `benchmark.name` | 非空字符串 | 使用对象写法时必填 | 选择已注册的 Benchmark 或 Benchmark Profile。`benchmark: gsm8k` 等同于将 `benchmark.name` 设为 `gsm8k`。 |
 | `benchmark.version` | 非空字符串 | 可选，采用 Profile 的 `defaultVersion`（如有） | 使用所选 Profile 声明的版本。给 `"1.0"` 这类版本号加引号。 |
-| `target` | 字符串 | 可选 | 引用 `targets.yaml` 或 `EVALUATOR_TARGETS` 指定文件中的推理目标。[配置示例](../benchmarks/inference-workloads.zh-CN.md) |
-| `benchmark.workload` | 对象 | 可选 | 通过 `type` 选择工具的负载。 |
+| `benchmark.workload` | object | infer-engine 必填 | 选择 type 和该负载的参数。 |
 | `benchmark.concurrency` | 正整数列表 | 结构化负载默认 `[1]`，原生入口采用原生并发 | 每档单独运行并保存结果。 |
 | `benchmark.collect` | performance、profiling、all | 新负载写法默认 performance | 选择正式轮、诊断轮或两轮。 |
-| `benchmark.scenario` | 非空字符串 | 可选，采用 Profile 的 `defaultScenario`（如有） | 使用所选 Profile 声明的场景。 |
-| `benchmark.evaluationScenario` | `task` 或 `inference-engine` | 可省略，由 Benchmark Profile 选择 | 控制结果目录。GSM8K 按题保存。AgentX 和 AISBench 压测按并发保存。AISBench 原生模式只制数或校验数据时按任务保存。 |
+| `benchmark.scenario` | 非空字符串 | harness 可选，采用 Profile 的 `defaultScenario`（如有） | 使用所选 Profile 声明的场景。 |
+| `benchmark.profiling` | object | infer-engine | 仅适用于 collect 为 all 或 profiling，允许 preset、exportTimeoutSeconds 及 AgentX 的 traces 或 AISBench 的 requests。 |
 | `benchmark.config` | 对象 | 可选，由 Profile 提供或为空对象 | 所选 Benchmark 的专属参数。 |
 | `benchmark.solver` | 字符串或对象 | 可选，取 Profile 或框架默认 `simpleagent` | 选择本 Benchmark 使用的 Solver。对象支持 `name`、`config` 和 `service`。 |
 | `benchmark.solver.name` | 非空字符串 | 可选，取所选 Profile 或 `simpleagent` | 已注册的 Solver 名或 Solver Profile 名。 |
@@ -68,7 +71,15 @@ Claude Code 等使用 Evaluator Messages 转发层的 CLI 只需设置 `model`�
 
 ## Environment、Scheduler、Store、Reporter 与 Metrics
 
-组件可写成 `reporter: markdown`，也可写成 `reporter: { name: markdown, config: {} }`。`metrics` 数组里的每项也支持这两种写法。`platform`、`concurrency` 和 `nodes` 可以平铺或放在 `config` 下，同一选项写两处会报错。
+组件可写成 `reporter: markdown`，也可展开为对象。
+
+```yaml
+reporter:
+  name: markdown
+  config: {}
+```
+
+`metrics` 数组里的每项也支持这两种写法。`platform`、`concurrency` 和 `nodes` 可以平铺或放在 `config` 下，同一选项写两处会报错。
 
 | 字段 | 类型 | 必填条件或默认值 | 用途与限制 |
 | --- | --- | --- | --- |
@@ -130,7 +141,8 @@ Claude Code 等使用 Evaluator Messages 转发层的 CLI 只需设置 `model`�
 | YAML 路径 | 参数说明入口 |
 | --- | --- |
 | `benchmark.config` | [Benchmark 指南](../benchmarks/README.zh-CN.md) · [Harbor 默认配置](../benchmarks/harbor.zh-CN.md) · [AgentX 配置](../benchmarks/agentx.zh-CN.md#并发与配置) · [Kernel 性能采集](../benchmarks/kernel-npu.zh-CN.md#详细性能采集) · [OfficeQA Pro V2](../benchmarks/officeqa-pro-v2.zh-CN.md) |
-| `benchmark.solver.config` | [Solver 指南](../solvers.zh-CN.md) · [AgentX 遥测](../benchmarks/agentx.zh-CN.md#vllm-与-ascend-npu-指标) · [Solver 注册入口](../../../src/plugins/solvers/index.ts) |
+| `target.service.telemetry` | [AgentX 遥测](../benchmarks/agentx.zh-CN.md#vllm-与-ascend-npu-指标) |
+| `benchmark.solver.config` | [Solver 指南](../solvers.zh-CN.md) · [Solver 注册入口](../../../src/plugins/solvers/index.ts) |
 | `benchmark.verifier.config` | [验证器与裁判模型](../config.zh-CN.md#验证器与裁判模型) · [Harbor 验证说明](../benchmarks/harbor.zh-CN.md) · [Verifier 注册入口](../../../src/plugins/verifiers/index.ts) |
 | `environment.config` | [Docker 平台选择](../deployment/docker-platform.zh-CN.md) · [Local 与 Docker 校验器](../../../src/plugins/environments/index.ts) |
 | `scheduler.config` | [并发指南](../concurrency.zh-CN.md) · [Ray 连接示例](../config.zh-CN.md#ray-与执行节点) · [Ray Client 校验器](../../../src/config/ray.ts) |

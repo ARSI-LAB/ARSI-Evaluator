@@ -1,12 +1,12 @@
-import { assertJsonValue, expectNonEmptyString, expectRecord, rejectUnknown } from "../core/validation/input.js";
-import { type Selection } from "../core/contracts/config.js";
+import { assertJsonValue, parseMode, expectNonEmptyString, expectRecord, rejectUnknown } from "../core/validation/input.js";
+import { type Selection, type ExperimentMode } from "../core/contracts/config.js";
 import type { BenchmarkSelection, UserConfig } from "./user-schema.js";
 import type { ScenarioDefault } from "./evaluation-scenario.js";
 import { workloadPresets, type WorkloadPreset } from "./inference-workload.js";
 
 export type ProfileRole = "benchmark" | "solver";
 export type ProfileDefaults = Omit<Partial<UserConfig>, "benchmark"> & {
-  benchmark?: string | (Omit<Partial<BenchmarkSelection>, "evaluationScenario"> & { evaluationScenario?: ScenarioDefault });
+  benchmark?: string | (Partial<BenchmarkSelection> & { evaluationScenario?: ScenarioDefault });
 };
 export type ProfileLayer = {
   plugin?: Selection;
@@ -14,6 +14,9 @@ export type ProfileLayer = {
   metricAliases?: Record<string, Selection>;
 };
 export type ConfigProfile = ProfileLayer & {
+  /** Benchmark fields written by init, including required deployment-specific inputs. */
+  example?: { workload?: Record<string, unknown>; config?: Record<string, unknown> };
+  mode?: ExperimentMode;
   workloads?: Record<string, WorkloadPreset>;
   id: string;
   role: ProfileRole;
@@ -54,12 +57,20 @@ function layer(value: unknown, path: string): ProfileLayer {
 export function parseConfigProfile(value: unknown): ConfigProfile {
   assertJsonValue(value, "profile");
   const record = expectRecord(value, "profile");
-  rejectUnknown(record, ["id", "role", "extends", "plugin", "defaults", "metricAliases", "defaultVersion", "defaultScenario", "versions", "scenarios", "workloads"], "profile");
+  rejectUnknown(record, ["id", "role", "extends", "plugin", "defaults", "metricAliases", "defaultVersion", "defaultScenario", "versions", "scenarios", "workloads", "mode", "example"], "profile");
   if (record.role !== "benchmark" && record.role !== "solver") throw new TypeError("profile.role must be benchmark or solver");
   const result: ConfigProfile = { id: expectNonEmptyString(record.id, "profile.id"), role: record.role,
     ...layer(Object.fromEntries(["plugin", "defaults", "metricAliases"].filter(key => record[key] !== undefined).map(key => [key, record[key]])), "profile") };
   for (const key of ["extends", "defaultVersion", "defaultScenario"] as const)
     if (record[key] !== undefined) result[key] = expectNonEmptyString(record[key], `profile.${key}`);
+  if (record.mode !== undefined) result.mode = parseMode(record.mode);
+  if (record.example !== undefined) {
+    const example = expectRecord(record.example, "profile.example");
+    rejectUnknown(example, ["workload", "config"], "profile.example");
+    result.example = {};
+    for (const key of ["workload", "config"] as const)
+      if (example[key] !== undefined) result.example[key] = expectRecord(example[key], "profile.example." + key);
+  }
   if (record.workloads !== undefined) result.workloads = workloadPresets(record.workloads);
   for (const key of ["versions", "scenarios"] as const) {
     if (record[key] !== undefined) result[key] = Object.fromEntries(Object.entries(expectRecord(record[key], `profile.${key}`))

@@ -16,12 +16,12 @@ class DirectRequests(HTTPRedirectHandler):
 
 def main():
     config = json.load(sys.stdin)
-    root = re.sub(r"(/v1)?(/chat/completions)?/?$", "", config["endpoint"].rstrip("/"))
     headers = {"Authorization": "Bearer " + config["key"]} if config.get("key") else {}
     def get(path):
+        root = re.sub(r"(/v1)?(/chat/completions)?/?$", "", config["endpoint"].rstrip("/"))
         with build_opener(DirectRequests()).open(Request(root + path, headers=headers), timeout=10) as response:
             return json.load(response)
-    if config["model"] not in [model.get("id") for model in get("/v1/models").get("data", [])]:
+    if "model" in config and config["model"] not in [model.get("id") for model in get("/v1/models").get("data", [])]:
         raise ValueError("Selected model is absent from /v1/models")
     for name in config.get("paths", []):
         if not os.access(name, os.R_OK):

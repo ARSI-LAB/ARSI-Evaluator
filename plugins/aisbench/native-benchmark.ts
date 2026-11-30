@@ -62,14 +62,14 @@ export class NativeBenchmark implements Benchmark {
     const profileService = this.config.serviceProfiler?.service;
     if (profileService) {
       validateAisbenchService(config, profileService);
-      if (config.services[profileService]?.name !== config.services[config.solver.service]?.name ||
-          config.services[profileService]?.endpoint !== config.services[config.solver.service]?.endpoint)
+      const model = config.services[expectNonEmptyString(config.solver.service, "solver.service")];
+      if (config.services[profileService]?.name !== model?.name || config.services[profileService]?.endpoint !== model?.endpoint)
         throw new TypeError("AISBench performance and profiling services must identify the same model and endpoint");
     }
     if (this.config.syntheticWorkload?.prefixCache.enabled && !expectRecord(config.solver.config.remote, "remote").aisbenchWorkPath)
-      throw new TypeError("Prefix-cache workloads require solver.config.remote.aisbenchWorkPath");
+      throw new TypeError("Prefix-cache workloads require target.load.aisbench.aisbenchWorkPath");
     if ((this.config.multimodalGeneration || this.config.syntheticText) && !config.solver.config.tokenizerPath)
-      throw new TypeError("Generated workloads including multimodalGeneration require benchmark.solver.config.tokenizerPath on the benchmark host");
+      throw new TypeError("Generated workloads require target.load.tokenizer on the benchmark host");
     if (!this.config.syntheticText && Array.isArray(config.solver.config.podInfo) && config.solver.config.podInfo.length)
       throw new TypeError("podInfo belongs to the standard prefix-cache workload");
   }
