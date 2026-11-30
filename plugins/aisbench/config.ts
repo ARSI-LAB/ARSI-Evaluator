@@ -1,9 +1,11 @@
 import { posix } from "node:path";
+import type { JsonValue } from "arsi-evaluator";
 import { expectNonEmptyString, expectPositiveInteger, expectRecord, rejectUnknown } from "./validation.js";
 
 export type AisbenchWorkload = {
   inputLength: number; outputLength: number; dataCount: number; concurrency: number; requestRate: number; testType: "stream" | "text";
   dataset?: "synthetic" | "gsm8k"; warmups?: number;
+  generationParams?: Record<string, JsonValue>;
   prefixCache: { enabled: boolean; prefixCount: number; prefixRatio: number; warmup: boolean; dp: number; seed: number };
 };
 function boolean(value: unknown, fallback: boolean, name: string): boolean {
@@ -15,12 +17,27 @@ function number(value: unknown, name: string): number {
   if (typeof value !== "number" || !Number.isFinite(value)) throw new TypeError(`${name} must be finite`);
   return value;
 }
+function jsonValue(value: unknown, field: string): JsonValue {
+  if (value === null || typeof value === "boolean" || typeof value === "string" || (typeof value === "number" && Number.isFinite(value))) return value;
+  if (Array.isArray(value)) return value.map(item => jsonValue(item, field));
+  return jsonObject(value, field);
+}
+function jsonObject(value: unknown, field: string): Record<string, JsonValue> {
+  return Object.fromEntries(Object.entries(expectRecord(value, field)).map(([key, item]) => {
+    if (["__proto__", "constructor", "prototype"].includes(key)) throw new TypeError(`Invalid key in ${field}`);
+    return [key, jsonValue(item, field)];
+  }));
+}
 export function parseWorkload(value: unknown): AisbenchWorkload {
   const v = expectRecord(value, "aisbench.workload");
-  rejectUnknown(v, ["inputLength", "outputLength", "dataCount", "concurrency", "requestRate", "testType", "prefixCache", "dataset", "warmups"], "workload");
+  rejectUnknown(v, ["inputLength", "outputLength", "dataCount", "concurrency", "requestRate", "testType", "prefixCache", "dataset", "warmups", "generationParams"], "workload");
   if (v.dataset !== undefined && v.dataset !== "synthetic" && v.dataset !== "gsm8k") throw new TypeError("Unknown AISBench dataset");
   const warmups = v.warmups === undefined ? undefined : number(v.warmups, "warmups");
   if (warmups !== undefined && (!Number.isSafeInteger(warmups) || warmups < 0)) throw new TypeError("warmups must be a nonnegative integer");
+  const generationParams = v.generationParams === undefined ? undefined : jsonObject(v.generationParams, "generationParams");
+  for (const key of ["messages", "stream", "max_tokens", "model", "tools", "stream_options", "prompt_logprobs"])
+    if (generationParams && Object.hasOwn(generationParams, key))
+      throw new TypeError(`generationParams.${key} is managed by AISBench`);
   const c = expectRecord(v.prefixCache ?? {}, "prefixCache");
   rejectUnknown(c, ["enabled", "prefixCount", "prefixRatio", "warmup", "dp", "seed"], "prefixCache");
   const enabled = boolean(c.enabled, false, "enabled");
@@ -35,6 +52,7 @@ export function parseWorkload(value: unknown): AisbenchWorkload {
   const inputLength = expectPositiveInteger(v.inputLength ?? 2048, "inputLength");
   if (enabled && (Math.floor(inputLength * ratio) < 1 || (ratio < 1 && inputLength - Math.floor(inputLength * ratio) < 4))) throw new TypeError("inputLength too short for prefix and suffix");
   return { ...(v.dataset === undefined ? {} : { dataset: v.dataset }), ...(warmups === undefined ? {} : { warmups }),
+    ...(generationParams === undefined ? {} : { generationParams }),
     inputLength, outputLength: expectPositiveInteger(v.outputLength ?? 512, "outputLength"), dataCount: expectPositiveInteger(v.dataCount ?? 160, "dataCount"),
     concurrency: expectPositiveInteger(v.concurrency ?? 16, "concurrency"), requestRate, testType: v.testType === "text" ? "text" : "stream",
     prefixCache: { enabled, warmup, prefixRatio: ratio, seed, prefixCount: expectPositiveInteger(c.prefixCount ?? 1, "prefixCount"), dp: expectPositiveInteger(c.dp ?? 1, "dp") } };
