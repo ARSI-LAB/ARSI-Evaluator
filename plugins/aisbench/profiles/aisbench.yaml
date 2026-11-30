@@ -6,7 +6,7 @@ workloads:
     fields: { backend: backend, dataset: datasets, requests: dataCount, stream: stream, outputTokens: maxOutputTokens }
   synthetic-text:
     scenario: native
-    fields: { inputTokens: syntheticWorkload.inputLength, outputTokens: syntheticWorkload.outputLength, requests: dataCount, prefixCache: syntheticWorkload.prefixCache, testType: syntheticWorkload.testType, requestRate: syntheticWorkload.requestRate, warmups: syntheticWorkload.warmups }
+    fields: { dataset: syntheticWorkload.dataset, generationParams: syntheticWorkload.generationParams, inputTokens: syntheticWorkload.inputLength, outputTokens: syntheticWorkload.outputLength, requests: dataCount, prefixCache: syntheticWorkload.prefixCache, testType: syntheticWorkload.testType, requestRate: syntheticWorkload.requestRate, warmups: syntheticWorkload.warmups }
     defaults: { syntheticText: true }
   synthetic-multimodal:
     scenario: native
