@@ -1,0 +1,50 @@
+name: Sync Evaluator to GitCode
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Preview or apply outstanding synchronizations
+        required: true
+        type: choice
+        default: check
+        options: [check, apply]
+
+permissions:
+  contents: read
+  pull-requests: read
+  issues: read
+
+concurrency:
+  group: evaluator-gitcode-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.repository == 'ARSI-LAB/ARSI-Evaluator' && github.ref == 'refs/heads/master' && !github.event.deleted
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    environment: gitcode-sync
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Test commit attribution
+        run: python3 -m unittest discover -s .github/workflows/bridge/tests
+      - name: Synchronize pull requests
+        env:
+          MODE: ${{ github.event_name == 'push' && 'apply' || inputs.mode }}
+          GITHUB_TOKEN: ${{ github.token }}
+          GITCODE_SYNC_CONFIG_JSON: ${{ secrets.EVALUATOR_SYNC_CONFIG }}
+          GITCODE_ROBOT_TOKEN: ${{ secrets.EVALUATOR_SYNC_BOT_TOKEN }}
+          GITCODE_MEMBER_QJYS_TOKEN: ${{ secrets.GITCODE_MEMBER_QJYS_TOKEN }}
+          GITCODE_MEMBER_LEEIF_TOKEN: ${{ secrets.GITCODE_MEMBER_LEEIF_TOKEN }}
+          GITCODE_MEMBER_CHESTNUT_TOKEN: ${{ secrets.GITCODE_MEMBER_CHESTNUT_TOKEN }}
+          GITCODE_MEMBER_UTO_TOKEN: ${{ secrets.GITCODE_MEMBER_UTO_TOKEN }}
+          GITCODE_MEMBER_GIDEON_TOKEN: ${{ secrets.GITCODE_MEMBER_GIDEON_TOKEN }}
+          GITCODE_MEMBER_FANGCHENG_TOKEN: ${{ secrets.GITCODE_MEMBER_FANGCHENG_TOKEN }}
+        run: |
+          case "$MODE" in check|apply) ;; *) exit 2 ;; esac
+          python3 .github/workflows/bridge/bridge.py "--$MODE"
