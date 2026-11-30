@@ -29,6 +29,7 @@ class SyncTests(unittest.TestCase):
         self.enterContext(patch.object(bridge, "TARGET_URL", str(self.target)))
         self.enterContext(contextlib.redirect_stdout(io.StringIO()))
         self.api = FakeGitCode()
+        self.mapping = {}
 
     def commit(self, content):
         Path("file.txt").write_text(content, encoding="utf-8")
@@ -37,7 +38,8 @@ class SyncTests(unittest.TestCase):
         return bridge.git("rev-parse", "HEAD")
 
     def run_sync(self, operation, expected_target=None):
-        while bridge.sync(self.api, self.api, "1", "robot", "master", operation, expected_target, None):
+        imports = bridge.import_history(bridge.git("rev-parse", "HEAD"), self.mapping)
+        while bridge.sync(self.api, self.api, "1", "robot", "master", operation, expected_target, None, imports):
             continue
 
     def test_unrelated_target_requires_a_reviewed_reconciliation(self):
@@ -72,7 +74,8 @@ class SyncTests(unittest.TestCase):
             self.run_sync("apply")
         self.assertEqual(len(self.api.pulls), 1)
         self.assertEqual(bridge.fetch_target("master", None), baseline)
-        self.assertEqual(self.api.pulls[0]["head"]["sha"], first_source)
+        pending_head = self.api.pulls[0]["head"]["sha"]
+        self.assertEqual(bridge.git("rev-parse", f"{pending_head}^2"), first_source)
 
         latest = self.commit("second")
         self.api.block_merge = False
@@ -83,6 +86,36 @@ class SyncTests(unittest.TestCase):
         target = bridge.fetch_target("master", None)
         self.assertEqual(bridge.tree(target), bridge.tree(latest))
         self.assertEqual(bridge.git("merge-base", target, latest), latest)
+
+    def test_apply_rewrites_selected_author_and_rebuilds_descendant_history(self):
+        baseline = self.commit("baseline")
+        bridge.git("push", str(self.target), "HEAD:refs/heads/master")
+        original = self.commit("selected")
+        source = self.commit("unchanged author")
+        self.mapping = bridge.parse_author_map(f'''[
+          {{"source_email":"test@example.com", "target_name":"新作者", "target_email":"mapped@example.com",
+            "commits":["{original}"]}}
+        ]''')
+
+        self.run_sync("apply")
+        head = self.api.pulls[0]["head"]["sha"]
+        imported = bridge.git("rev-parse", f"{head}^2")
+        mapped = bridge.git("rev-parse", f"{imported}^1")
+        self.assertNotEqual(imported, source)
+        self.assertEqual(bridge.git("show", "-s", "--format=%an%n%ae%n%ce", mapped),
+                         "新作者\nmapped@example.com\ntest@example.com")
+        self.assertEqual(bridge.git("show", "-s", "--format=%aI%n%cI%n%B", mapped),
+                         bridge.git("show", "-s", "--format=%aI%n%cI%n%B", original))
+        self.assertEqual(bridge.git("show", "-s", "--format=%ae", imported), "test@example.com")
+        self.assertEqual(bridge.tree(imported), bridge.tree(source))
+        self.assertEqual(bridge.git("rev-parse", f"{mapped}^1"), baseline)
+        self.assertEqual(bridge.git("merge-base", bridge.fetch_target("master", None), original), baseline)
+        self.run_sync("apply")
+        self.assertEqual(self.api.merges, 1)
+
+        self.mapping = {}
+        with self.assertRaisesRegex(bridge.SyncError, "changed already imported commits"):
+            self.run_sync("check")
 
     def test_discussion_uses_source_attribution_and_deduplicates_on_retry(self):
         github = DiscussionApi({

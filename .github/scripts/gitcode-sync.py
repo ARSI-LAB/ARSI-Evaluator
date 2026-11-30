@@ -8,6 +8,8 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
+from gitcode_author_map import AuthorMapError, import_history, parse_author_map
+
 
 SOURCE = "ARSI-LAB/ARSI-Evaluator"
 TARGET = "Ascend/AscendAgent-Evaluator"
@@ -74,9 +76,9 @@ def tree(commit):
     return git("rev-parse", f"{commit}^{{tree}}")
 
 
-def find_baseline(source, target):
+def find_baseline(source, target, imported_source):
     history = git("log", "--first-parent", "--format=%H %T", source).splitlines()
-    missing = git("rev-list", "--first-parent", source, "--not", target).splitlines()
+    missing = git("rev-list", "--first-parent", imported_source, "--not", target).splitlines()
     target_tree = tree(target)
     if len(missing) < len(history):
         shared, shared_tree = history[len(missing)].split()
@@ -90,15 +92,25 @@ def find_baseline(source, target):
     return None
 
 
-def sync_head(source, target):
-    if git("merge-base", target, source, allow_no_match=True) == target:
-        return source
+def sync_head(source, target, imported_source):
     date = git("show", "-s", "--format=%cI", source)
     identity = {"NAME": "GitHub to GitCode Sync", "EMAIL": "gitcode-sync@users.noreply.github.com", "DATE": date}
     env = {**os.environ, **{f"GIT_{role}_{key}": value for role in ("AUTHOR", "COMMITTER")
                            for key, value in identity.items()}}
+    message = f"Sync {SOURCE} at {source}\n\nGitHub-Sync-Source: {source}\nGitHub-Sync-Import: {imported_source}"
     return git("-c", "commit.gpgSign=false", "commit-tree", tree(source),
-               "-p", target, "-p", source, "-m", f"Sync {SOURCE} at {source}", env=env)
+               "-p", target, "-p", imported_source, "-m", message, env=env)
+
+
+def verify_previous_import(target, imports):
+    marker = git("log", "-1", "--topo-order", "--format=%P%n%B", f"--grep=^Sync {SOURCE} at ", target)
+    if not marker:
+        return
+    parents, _, message = marker.partition("\n")
+    pair = re.fullmatch(rf"Sync {re.escape(SOURCE)} at ({SHA})\n\nGitHub-Sync-Source: \1\nGitHub-Sync-Import: ({SHA})",
+                        message)
+    if pair and parents.split()[1:] == [pair[2]] and imports.get(pair[1]) != pair[2]:
+        raise SyncError("The author map or source history changed already imported commits. Keep their mapping stable.")
 
 
 def fetch_target(branch, env):
@@ -196,13 +208,14 @@ def open_sync_pull(gitcode, pulls_path, branch, repo_id, login):
     return matches[0] if matches else None
 
 
-def sync(github, gitcode, repo_id, login, branch, operation, expected_target, env):
+def sync(github, gitcode, repo_id, login, branch, operation, expected_target, env, imports):
     pulls_path = f"/repos/{TARGET}/pulls"
     source = git("rev-parse", "HEAD")
     target = fetch_target(branch, env)
     print(f"GitHub master: {source}\nGitCode {branch}: {target}", flush=True)
     pending = open_sync_pull(gitcode, pulls_path, branch, repo_id, login)
-    baseline = find_baseline(source, target)
+    verify_previous_import(target, imports)
+    baseline = find_baseline(source, target, imports[source])
     if pending:
         print(f"Open sync PR: {pending['html_url']}", flush=True)
     if tree(source) == tree(target):
@@ -235,7 +248,8 @@ def sync(github, gitcode, repo_id, login, branch, operation, expected_target, en
     if operation == "apply" and not baseline:
         raise SyncError("GitCode differs from the known GitHub baseline. Run check and review a reconciliation PR.")
 
-    head = sync_head(source, target)
+    imported_source = imports[source]
+    head = sync_head(source, target, imported_source)
     head_branch = f"{BRANCH_PREFIX}/{operation}/{target}/{source}"
     head_ref = f"refs/heads/{head_branch}"
     pulls = associated_pulls(github, baseline, source) if operation == "apply" else []
@@ -271,9 +285,9 @@ def sync(github, gitcode, repo_id, login, branch, operation, expected_target, en
     if not merged or not merged.get("merged"):
         raise SyncError(f"GitCode did not confirm the merge. Review {pending['html_url']} and retry apply.")
     target = fetch_target(branch, env)
-    if tree(target) != tree(source) or git("merge-base", target, source) != source:
+    if tree(target) != tree(source) or git("merge-base", target, imported_source, allow_no_match=True) != imported_source:
         raise SyncError("GitCode did not preserve the source commit and file tree after merging. Review the GitCode branch.")
-    print(f"VERIFIED: GitCode {branch} contains GitHub {source} and its exact file tree.")
+    print(f"VERIFIED: GitCode {branch} contains imported {imported_source} for GitHub {source} and its exact file tree.")
     return source != git("rev-parse", "HEAD")
 
 
@@ -284,8 +298,6 @@ def main():
     token = os.environ.get("GITCODE_ROBOT_TOKEN")
     if not token:
         raise SyncError("Set GITCODE_ROBOT_TOKEN in the GitHub gitcode-sync environment.")
-    branch = os.environ.get("GITCODE_TARGET_BRANCH", "master")
-    git("check-ref-format", f"refs/heads/{branch}")
     github = Api(f"https://api.github.com/repos/{SOURCE}", os.environ.get("GITHUB_TOKEN", ""))
     gitcode = Api("https://api.gitcode.com/api/v5", token)
     login = gitcode.request("/user")["login"]
@@ -297,13 +309,15 @@ def main():
            "GIT_CONFIG_KEY_0": "http.https://gitcode.com/.extraHeader",
            "GIT_CONFIG_VALUE_0": f"Authorization: Basic {basic}"}
     expected_target = os.environ.get("GITCODE_EXPECTED_TARGET_SHA")
-    while sync(github, gitcode, repo_id, login, branch, operation, expected_target, env):
+    mapping = parse_author_map(os.environ.get("GITCODE_AUTHOR_MAP_JSON") or "[]")
+    imports = import_history(git("rev-parse", "HEAD"), mapping)
+    while sync(github, gitcode, repo_id, login, "master", operation, expected_target, env, imports):
         print("The pending PR completed. Syncing remaining GitHub commits.", flush=True)
 
 
 if __name__ == "__main__":
     try:
         main()
-    except (SyncError, KeyError, subprocess.TimeoutExpired) as error:
+    except (SyncError, AuthorMapError, KeyError, subprocess.TimeoutExpired) as error:
         print(f"GitCode sync stopped: {error}", file=sys.stderr)
         sys.exit(1)

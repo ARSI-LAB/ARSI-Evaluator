@@ -44,7 +44,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           GITCODE_ROBOT_TOKEN: ${{ secrets.GITCODE_ROBOT_TOKEN }}
-          GITCODE_TARGET_BRANCH: ${{ vars.GITCODE_TARGET_BRANCH || 'master' }}
+          GITCODE_AUTHOR_MAP_JSON: ${{ secrets.GITCODE_AUTHOR_MAP_JSON }}
           GITCODE_SYNC_OPERATION: ${{ inputs.operation || 'apply' }}
           GITCODE_EXPECTED_TARGET_SHA: ${{ inputs.expected_target_sha }}
         run: python3 -u .github/scripts/gitcode-sync.py
