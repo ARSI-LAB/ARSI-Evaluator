@@ -34,11 +34,14 @@ benchmark:
       primary: reward
       passThreshold: 1
       errorValues: [-1]
-  verifier: { name: harbor-shell }
-  solver: { name: simpleagent, service: default }
+  verifier:
+    name: harbor-shell
+  solver:
+    name: simpleagent
+    service: default
 ```
 
-Combine this fragment with existing `services`, `environment: { name: docker }`, scheduling, and output. Copy [single-machine DeepSWE](../../../playbook/deepswe/deepswe-simpleagent.yaml), [WorkBuddy Code](../../../playbook/workbuddy/workbuddy-code-simpleagent.yaml), or [WorkBuddy Office](../../../playbook/workbuddy/workbuddy-office-ray.yaml) and change the source.
+Combine this fragment with existing `services`, `environment: docker`, scheduling, and output. Copy [single-machine DeepSWE](../../../playbook/deepswe/deepswe-simpleagent.yaml), [WorkBuddy Code](../../../playbook/workbuddy/workbuddy-code-simpleagent.yaml), or [WorkBuddy Office](../../../playbook/workbuddy/workbuddy-office-ray.yaml) and change the source.
 
 Omitting `source` uses the Harbor registry and `dataset` identifier. Other sources:
 
@@ -51,12 +54,16 @@ source:
   path: tasks
   # Optional repository-relative exclusions for unrelated documents/directories.
   # exclude: [tasks/README.md]
-tasks: { root: ., id: metadata.task_id }
+tasks:
+  root: .
+  id: metadata.task_id
 ```
 
 ```yaml
 # Local directories are single-machine only; paths are relative to experiment YAML
-source: { kind: local, path: ./dataset }
+source:
+  kind: local
+  path: ./dataset
 ```
 
 `tasks.id` supports `directory`, `task.name`, and `metadata.task_id`. `tasks.requireTestScript: true` excludes directories without `tests/test.sh`, recording exclusions/reasons in the source lock. Declare descriptive extensions with `tasks.metadataFields: [field-name]`, such as WorkBuddy Code `v2_1_changes`. This does not bypass execution checks such as multi-step support.

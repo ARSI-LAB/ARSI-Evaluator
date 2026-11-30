@@ -1,0 +1,23 @@
+targets:
+  vllm-tp2:
+    service:
+      model: my-vision-model
+      base_url: http://model-server:8000/v1
+      api_key: ${MODEL_API_KEY}
+      ssh: inference-host
+      engine: vllm
+      traceDirectory: /data/vllm-traces
+      devices:
+      - 0
+      - 1
+    load:
+      ssh: load-host
+      tokenizer: /models/my-vision-model
+      agentx:
+        pythonExecutable: /opt/python/bin/python3.12
+      aisbench:
+        pythonExecutable: /opt/aisbench/bin/python
+        workingDirectory: /opt/benchmark
+        version: 3.1.0
+      data:
+        mmmuParquetDir: /data/MMMU

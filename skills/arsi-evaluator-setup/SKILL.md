@@ -20,7 +20,7 @@ description: Use when the user wants to run an ARSI-Evaluator benchmark without 
 ## 核心原则
 
 - **先发现，后提问。** 先运行 `benchmark list`、`benchmark info` 和 `init`，复用 Profile 提供的版本、场景、数据来源、验证器、默认并发和运行参数。只问没有原生默认值、会改变评测结果或执行成本的事项。
-- **三项必选一次问完。** Benchmark、Harness、模型服务（model + base_url + 密钥变量名）属于必选，集中在第 1 轮询问。每个问题给出“比如 <名称>”示例，并说明可通过 `benchmark list`、`benchmark info <name>` 查询更多候选；条件必填项（独立裁判、`HF_TOKEN`、SSH 凭据）随所属必选项一并询问。
+- **按模式收集必填项。** 对 harness，Benchmark、Harness、模型服务（model + base_url + 密钥变量名）属于必选，集中在第 1 轮询问。每个问题给出“比如 <名称>”示例，并说明可通过 `benchmark list`、`benchmark info <name>` 查询更多候选；条件必填项（独立裁判、`HF_TOKEN`、SSH 凭据）随所属必选项一并询问。
 - **可选项先确认开关。** 第 2 轮只询问是否配置可选项（运行任务数量、并发度、执行环境等）。选择“采用默认值”则不再询问其他项，直接进入生成阶段；选择“需要配置”才进入第 3 轮。
 - **书面语提问。** 每个问题标 `[必选]` / `[可选]` / `[条件必填]`，标签只放在 header；问句使用简洁、规范的书面语，默认值、示例与限制条件放在选项描述中。用户回答“默认”“你决定”或“不知道”时采用默认值，并在后续摘要中写明。
 - **密钥只留在环境变量。** YAML 中只写 `${ENV_NAME}` 引用；询问变量名，不询问密钥值，也不把值写进 YAML、命令、日志或对话。
@@ -50,7 +50,7 @@ description: Use when the user wants to run an ARSI-Evaluator benchmark without 
 
 1. 运行 `arsi-evaluator benchmark list`（需要结构化处理时加 `--json`），确认目标 Benchmark 是否已注册，记录名称、版本、场景和默认组件。
 2. 运行 `arsi-evaluator benchmark info <name>`，查看该 Benchmark 的版本、场景、解析后的设置和数据来源要求。
-3. 运行 `mkdir -p .scratch/arsi-setup`，再运行 `arsi-evaluator init --benchmark <name> --output .scratch/arsi-setup/<name>.yaml` 生成最小配置。已有文件不会被覆盖；需要重新生成时换一个文件名。需要修改已有 YAML 时，先读取内容并核对它是否属于当前 Benchmark 与版本，再只改用户确认的字段，改完重新 `inspect`。`init` 会生成 `MODEL_NAME` / `MODEL_ENDPOINT` / `MODEL_API_KEY` 占位符；Profile 需要裁判时再生成 `JUDGE_NAME` / `JUDGE_ENDPOINT` / `JUDGE_API_KEY`。
+3. 运行 `mkdir -p .scratch/arsi-setup`，再运行 `arsi-evaluator init --benchmark <name> --output .scratch/arsi-setup/<name>.yaml` 生成最小配置。已有文件不会被覆盖；需要重新生成时换一个文件名。需要修改已有 YAML 时，先读取内容并核对它是否属于当前 Benchmark 与版本，再只改用户确认的字段，改完重新 `inspect`。Harness 模式的 `init` 会生成 `MODEL_NAME` / `MODEL_ENDPOINT` / `MODEL_API_KEY` 占位符；Profile 需要裁判时再生成 `JUDGE_NAME` / `JUDGE_ENDPOINT` / `JUDGE_API_KEY`。
 4. 在 [Playbook](../../playbook/README.md) 中找同名 Benchmark 的示例，优先复用其数据来源、版本、场景、Solver 和网络要求。只把示例当作该 Benchmark 的默认证据，不要照抄与本机环境无关的绝对路径或机器名。
 5. 用户已有插件 patch 时，`benchmark list`、`benchmark info` 和 `init` 也要带同一个 `--patch`，否则插件中的 Benchmark 不会出现在注册表里。
 6. 把“已由原生配置确定”的字段列成简短清单，只对清单之外的必填项和用户决策提问。
@@ -59,12 +59,18 @@ Benchmark 未注册时，进入[回退流程](#回退流程)，不要先用通�
 
 ## 2. 分批访谈
 
-完整问题、默认值和跳过条件见[问题清单](references/questions.md)。优先使用 Agent 自带的结构化提问工具；没有时用编号问题。每轮遵循以下格式：
+先从 `benchmark info` 读取生效的 `mode`，并沿用 `init` 的模板。
+
+- `infer-engine`（AgentX、AISBench）确认 target 和 workload。询问所需的并发档位和采集轮次，分别写入 `benchmark.concurrency` 与 `benchmark.collect`。使用已登记的 target 时复用服务和发压机信息。只制数或校验可只配发压机，并省略并发和采集轮次。
+- `operator`（Kernel）确认本地任务清单和算子操作，默认 `evaluate`。Profile 提供执行器和验证，直接使用清单即可。
+- `harness`（省略 mode）按下文收集模型、Harness 及按题选项。
+
+完整问题、默认值和跳过条件见[问题清单](references/questions.md)。优先使用 Agent 自带的结构化提问工具；没有时用编号问题。下列三轮访谈示例用于 harness：
 
 ```text
 第 1 轮（必选 3 项，一次问完）
 1. [必选] 选择要评估的 Benchmark。
-   选项：gsm8k（轻量数学推理）／aisbench（NPU 推理性能）／deepswe（代码修复）／terminalbench（终端任务）
+   选项：gsm8k（轻量数学推理）／deepswe（代码修复）／terminalbench（终端任务）
    提示：可运行 arsi-evaluator benchmark list 查看全部候选。
 2. [必选] Harness 采用默认配置，还是指定其他实现？
    默认：该 Benchmark 的默认 Harness（gsm8k 为 simpleagent）。
@@ -101,7 +107,7 @@ Benchmark 未注册时，进入[回退流程](#回退流程)，不要先用通�
 
 ## 3. 生成 experiment.yaml
 
-以 `init` 生成的配置为底稿，只加入用户确认的字段。保持渐进式配置：能由 Profile 补齐的字段不要重复写。结构通常是：
+以 `init` 生成的配置为底稿，只加入用户确认的字段。保持渐进式配置：能由 Profile 补齐的字段不要重复写。以下是 harness 结构。其他模式的最小结构见[按场景选择配置](../../docs/users/config.zh-CN.md#按场景选择配置)。
 
 ```yaml
 services:
@@ -176,7 +182,7 @@ doctor 的退出码：
 
 向用户报告 `passed`、`failed`、`not-checked` 的数量和具体失败项。宿主机探测成功不代表 Docker daemon、构建容器、任务运行时或 Ray 节点也能访问同一网络。
 
-doctor 不调用模型，`model and task execution` 始终是 `not-checked`。使用自定义网关、供应商代理或不确定模型 ID 时，可以额外核对一次模型是否存在（可选，部分兼容网关不提供 `/models`）：
+推理压测的 doctor 会从发压机检查模型列表和数据，诊断轮还会检查服务节点。对于 harness，`model and task execution` 始终是 `not-checked`。使用自定义网关、供应商代理或不确定模型 ID 时，可以额外核对一次模型是否存在（可选，部分兼容网关不提供 `/models`）：
 
 ```bash
 curl -s -H "Authorization: Bearer ${MODEL_API_KEY}" "${MODEL_ENDPOINT}/models"

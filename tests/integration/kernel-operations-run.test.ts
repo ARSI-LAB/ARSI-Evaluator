@@ -2,12 +2,13 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { afterEach, expect, test } from "vitest";
 import { safeTaskKey } from "../../src/core/artifacts/artifacts.js";
+import { rebuildReport } from "../../src/application/report/index.js";
 import { Evaluator } from "../../src/application/evaluator.js";
 
 const roots: string[] = [];
 afterEach(async () => { await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
 
-async function runOperation(operation: "precision" | "bench", status: string, candidateMs: number | null) {
+async function runOperation(operation: "precision" | "bench" | undefined, status: string, candidateMs: number | null) {
   await mkdir(".scratch", { recursive: true });
   const root = await mkdtemp(resolve(".scratch/kernel-operation-"));
   roots.push(root);
@@ -37,11 +38,11 @@ process.stdin.on("end", () => {
     candidate: "candidate/kernel.py", files: ["candidate/helper.py"], referenceKind: "pytorch" }] }));
   const configPath = join(root, "experiment.yaml");
   await writeFile(configPath, JSON.stringify({
-    services: { default: { model: "unused", base_url: "http://localhost:1/v1", api_key: "${TEST_API_KEY}" } },
+    mode: "operator",
     benchmark: { name: "kernel", config: { operation, manifest: "tasks.json", python: worker, seeds: [42], warmup: 7, repeat: 11 } },
     output: { directory: "./results" },
   }));
-  const result = await new Evaluator().run({ configPath, env: { TEST_API_KEY: "unused" } });
+  const result = await new Evaluator().run({ configPath, env: {} });
   if (result.kind !== "local") throw new Error("expected local run");
   const native = JSON.parse(await readFile(join(result.runDirectory, `tasks/${safeTaskKey("candidate")}/attempts/${result.snapshot.records[0]!.key.attemptId}/verifier/kernel-result.json`), "utf8"));
   return { ...result, native };
@@ -72,4 +73,15 @@ test.skipIf(process.platform === "win32")("YAML bench rejects an invalid duratio
   const result = await runOperation("bench", "completed", 0);
   expect(result.snapshot.records[0]).toMatchObject({ executionStatus: "failed", scoreStatus: "not-applicable", verdict: { passed: null, details: { status: "unavailable" } } });
   expect(result.snapshot.records[0]?.errors).toEqual(expect.arrayContaining([expect.objectContaining({ phase: "verify" })]));
+});
+
+test.skipIf(process.platform === "win32")("omitting operation evaluates a local candidate and rebuilds its report without a service", async () => {
+  const result = await runOperation(undefined, "incorrect", null);
+  expect(result.native.request.operation).toBe("evaluate");
+  expect(result.snapshot.records[0]?.verdict).toMatchObject({ score: 0, passed: false });
+  const file = join(result.runDirectory, "report.md");
+  const report = await readFile(file, "utf8");
+  await rm(file);
+  await rebuildReport(result.runDirectory);
+  expect(await readFile(file, "utf8")).toBe(report);
 });

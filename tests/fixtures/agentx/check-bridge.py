@@ -5,6 +5,7 @@ The generated performance numbers describe the fixture only, not a model.
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -17,7 +18,9 @@ from transformers import PreTrainedTokenizerFast
 
 root = Path(sys.argv[1]).resolve()
 runner = Path(sys.argv[2]).resolve()
-full_replay = "--full-replay" in sys.argv
+service_collections = "--service-collections" in sys.argv
+service_engine = "--service-engine" in sys.argv or service_collections
+full_replay = "--full-replay" in sys.argv or service_collections
 smoke_concurrency = "--smoke-concurrency" in sys.argv
 standard_duration = "--standard-duration" in sys.argv
 network_automatic = "--network-automatic" in sys.argv
@@ -54,7 +57,7 @@ input_dir.mkdir(exist_ok=True)
 traces = [trace]
 if full_replay:
     traces = []
-    for trace_index in range(4):
+    for trace_index in range(8 if service_collections else 4):
         item = json.loads(json.dumps(trace))
         item["id"] = "controlled-session-%d" % trace_index
         child = {"t": 0.025, "type": "subagent", "agent_id": "child", "subagent_type": "Explore",
@@ -75,6 +78,8 @@ calls = []
 diagnostics = []
 metric_calls = []
 metric_failed = False
+active_profile = None
+collection_events = []
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -85,7 +90,15 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         global metric_failed
-        if self.path in ("/metrics", "/npu/metrics"):
+        if service_engine and self.path == "/metrics":
+            if self.headers.get("Authorization") != "Bearer " + secret:
+                self.send_error(403)
+                return
+            collection_events.append(["metrics", len(calls)])
+            contents = ("# TYPE fixture_requests counter\nfixture_requests_total %d\n" % len(calls)).encode()
+        elif service_collections and self.path == "/events":
+            contents = json.dumps(collection_events).encode()
+        elif self.path in ("/metrics", "/npu/metrics"):
             metric_calls.append(self.path)
             if not telemetry_check:
                 self.send_error(404)
@@ -127,7 +140,36 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(contents)
 
     def do_POST(self):
-        for process in psutil.Process().children(recursive=True):
+        global active_profile
+        if service_collections and self.path in ("/start_profile", "/stop_profile"):
+            if self.headers.get("Authorization") != "Bearer " + secret:
+                self.send_error(403)
+                return
+            payload = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+            if self.path == "/start_profile":
+                if "--reject-profile" in sys.argv:
+                    collection_events.append([self.path, len(calls)])
+                    self.send_error(409)
+                    return
+                assert active_profile is None
+                if payload:
+                    body = json.loads(payload)
+                    assert body["activities"] == ["CPU", "NPU"]
+                    active_profile = Path(body["output_dir"])
+                else:
+                    active_profile = root / "traces" / ("capture-" + str(len(calls)))
+            else:
+                directory = active_profile / "rank0" / "ASCEND_PROFILER_OUTPUT"
+                directory.mkdir(parents=True)
+                (directory / "op_statistic.csv").write_text("OP Type,Core Type,Count,Total Time(us)\nMatMul,AI_CORE,3,75\n")
+                active_profile = None
+            collection_events.append([self.path, len(calls)])
+            self.send_response(200)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        # In server-only mode the evaluator owns the Harness processes. This fixture has no Harness children to inspect.
+        for process in ([] if "--serve" in sys.argv else psutil.Process().children(recursive=True)):
             try:
                 assert secret not in "\0".join(process.cmdline()), "Credential in Harness process arguments"
             except (psutil.NoSuchProcess, psutil.AccessDenied):
@@ -189,26 +231,79 @@ if smoke_concurrency:
 if telemetry_check:
     request["telemetry"] = {"vllm": {"endpoint": request["url"] + "/metrics"},
                             "ascend": {"endpoint": request["url"] + "/npu/metrics", "deviceId": 4, "chipId": 0}}
+if service_engine:
+    request["engineMetrics"] = {"endpoint": request["url"], "apiKey": secret, "names": ["fixture_requests_total"]}
+    request["workload"]["collection"] = {"type": "performance", "engineMetrics": ["fixture_requests_total"]}
 if "--serve" in sys.argv:
     print(json.dumps({"url": request["url"], "tokenizer": request["tokenizerPath"], "key": secret}), flush=True)
     thread.join()
     sys.exit(0)
-try:
+
+
+def run_bridge():
     result = subprocess.run([sys.executable, str(runner)], input=json.dumps(request), text=True,
                             encoding="utf-8", capture_output=True, cwd=root, timeout=120 if standard_duration else 90)
     if result.returncode:
-        logs = list((root / "agentx-artifacts").rglob("harness.log"))
+        logs = list(Path(request["artifactDir"]).rglob("harness.log"))
         tail = logs[0].read_text(encoding="utf-8")[-12000:] if logs else result.stderr
         raise RuntimeError("Real Harness bridge failed: " + json.dumps(diagnostics[:3]) + "\n" + tail.replace(secret, "[redacted]"))
     messages = [json.loads(line) for line in result.stdout.splitlines() if line.strip()]
     terminals = [message for message in messages if message.get("type") != "activity"]
     assert len(terminals) == 1, "Expected one terminal bridge message"
-    terminal = terminals[0]
+    return terminals[0]
+
+
+def check_trace_cache():
+    os.environ["AIPERF_DATASET_MMAP_CACHE_DIR"] = str(root / "mmap-cache")
+    workload = request["workload"]
+    workload.update(mode="replay", traceCount=1, durationSeconds=1800)
+    observed = []
+    for run_index, (trace_id, tokens) in enumerate([("A", 8), ("B", 4), ("B", 4)]):
+        path = input_dir / "traces.jsonl"
+        contents = {**trace, "id": trace_id, "requests": [{**r, "out": tokens} for r in trace["requests"]]}
+        data = (json.dumps(contents) + "\n").encode()
+        path.write_bytes(data)
+        workload["sha256"] = hashlib.sha256(data).hexdigest()
+        request["outputDir"] = str(root / f"run-{run_index}")
+        artifacts = root / f"artifacts-{run_index}"
+        request["artifactDir"] = str(artifacts)
+        calls.clear()
+        terminal = run_bridge()
+        assert terminal["replayCoverage"]["complete"]
+        log = (artifacts / "harness.log").read_text(encoding="utf-8")
+        observed.append({"cacheHit": "Memory-mapped dataset cache HIT" in log,
+                         "tokens": [c.get("max_completion_tokens", c.get("max_tokens")) for c in calls]})
+
+    # Keep the warm B lock, but replace the staged bytes before the next lookup.
+    path.write_bytes(data + b"\n")
+    request["outputDir"] = str(root / "stale-lock")
+    request["artifactDir"] = str(root / "stale-lock-artifacts")
+    calls.clear()
+    try:
+        run_bridge()
+    except RuntimeError as error:
+        assert "AgentX source SHA-256 mismatch" in str(error), error
+        assert not calls
+    else:
+        raise AssertionError("Harness accepted a changed trace with a stale lock")
+    return observed
+
+
+try:
+    if "--check-trace-cache" in sys.argv:
+        print(json.dumps(check_trace_cache()))
+        sys.exit(0)
+    terminal = run_bridge()
     raw = terminal["export"]
     assert terminal["type"] == "result" and raw["schema_version"] == "1.4"
     assert raw["was_cancelled"] is False
     assert raw["metadata"]["scenario"] == "agentx"
     assert calls and raw["request_count"]["avg"] > 0
+    if service_engine:
+        metric = terminal["engine"]
+        assert metric["status"] == "measured", metric
+        series, = metric["series"]
+        assert series["series"] == "fixture_requests_total" and 0 < series["delta"] <= len(calls), series
     if network_automatic or network_manual:
         assert raw["network_rtt"]["avg"] > 0
         assert raw["network_adjusted_time_to_first_token"]["avg"] <= raw["time_to_first_token"]["avg"]

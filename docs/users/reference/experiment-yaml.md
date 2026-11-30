@@ -6,12 +6,16 @@ This page describes the shared fields of an experiment YAML. For options under a
 
 The defaults below are framework fallbacks unless a row names another source. The resolver applies the Benchmark Profile, including its version and scenario, and the Solver Profile before applying the experiment YAML and applicable CLI overrides. Arrays replace earlier arrays. A path such as `services.<name>.model` uses the service key in place of `<name>`. [Progressive configuration](../config.md)
 
+For inference, control load with `benchmark.concurrency`. Task filters, `run.maxTasks` and scheduler concurrency are task controls. Omit concurrency and collect for data-only jobs. [Minimal examples for all three modes](../config.md#choose-an-experiment-mode)
+
 ## Top-level fields
 
 | Field | Type | Requirement or default | Purpose and constraints |
 | --- | --- | --- | --- |
+| `mode` | harness, infer-engine, operator | Optional, defaults to harness | Select task evaluation, inference load testing or local operator evaluation. |
 | `hardware` | enum | Optional, framework `npu` | Select `npu` or `gpu` for the experiment. Hardware support depends on the selected components. |
-| `services` | mapping | Required, at least one service | Model service definitions keyed by a service name. |
+| `target` | string / object | Required for infer-engine | Named or inline service and load settings. Data-only jobs can supply just load. |
+| `services` | mapping | Required for harness | Bind model services by name. |
 | `benchmark` | string or object | Required | Benchmark name or an object with version, scenario, and component selections. |
 | `environment` | string or object | Optional, framework `docker` | Select the task execution environment. |
 | `scheduler` | string or object | Optional, framework `local` | Select the task scheduler. The framework's local scheduler starts with concurrency `1`. |
@@ -46,9 +50,13 @@ For Claude Code and other CLI adapters that use Evaluator's Messages relay, set 
 
 | Field | Type | Requirement or default | Purpose and constraints |
 | --- | --- | --- | --- |
-| `benchmark.name` | non-empty string | Required in object form | Select a registered benchmark or Benchmark Profile. `benchmark: gsm8k` is shorthand for `benchmark: { name: gsm8k }`. |
+| `benchmark.name` | non-empty string | Required in object form | Select a registered benchmark or Benchmark Profile. `benchmark: gsm8k` sets `benchmark.name` to `gsm8k`. |
 | `benchmark.version` | non-empty string | Optional, Profile `defaultVersion` if present | Use a version declared by the selected Profile. Quote numeric-looking versions such as `"1.0"`. |
-| `benchmark.scenario` | non-empty string | Optional, Profile `defaultScenario` if present | Use a scenario declared by the selected Profile. |
+| `benchmark.workload` | object | Required for infer-engine | Select the type and its workload-specific parameters. |
+| `benchmark.concurrency` | positive integer list | Structured workload defaults to `[1]`; native uses its own setting | Run each point separately. |
+| `benchmark.collect` | performance, profiling, all | performance for workload syntax | Select formal, diagnostic or both rounds. |
+| `benchmark.scenario` | non-empty string | Optional in harness, Profile `defaultScenario` if present | Use a scenario declared by the selected Profile. |
+| `benchmark.profiling` | object | infer-engine | For collect all or profiling, override preset, exportTimeoutSeconds and AgentX traces or AISBench requests. |
 | `benchmark.config` | object | Optional, Profile settings or empty object | Options for the selected Benchmark. |
 | `benchmark.solver` | string or object | Optional, Profile or framework `simpleagent` | Select the Solver for this Benchmark. Object form supports `name`, `config`, and `service`. |
 | `benchmark.solver.name` | non-empty string | Optional, selected Profile or `simpleagent` | Registered Solver name or a Solver Profile name. |
@@ -63,7 +71,15 @@ Run `arsi-evaluator benchmark list` to see available Benchmarks, and `arsi-evalu
 
 ## Environment, Scheduler, Store, Reporter, and Metrics
 
-Each component selection accepts a name such as `reporter: markdown` or an object such as `reporter: { name: markdown, config: {} }`. The same forms apply to individual `metrics` entries. Use either the flat spelling or its equivalent under `config` for `platform`, `concurrency`, and `nodes`. Specifying both spellings in the same selection is a configuration error.
+Each component selection accepts a name such as `reporter: markdown` or an object with separate fields.
+
+```yaml
+reporter:
+  name: markdown
+  config: {}
+```
+
+The same forms apply to individual `metrics` entries. Use either the flat spelling or its equivalent under `config` for `platform`, `concurrency`, and `nodes`. Specifying both spellings in the same selection is a configuration error.
 
 | Field | Type | Requirement or default | Purpose and constraints |
 | --- | --- | --- | --- |
@@ -125,7 +141,8 @@ Component validators own the fields under `config`. Use the guide for the select
 | YAML path | Where to look |
 | --- | --- |
 | `benchmark.config` | [Benchmark guides](../benchmarks/README.md) · [Harbor defaults](../benchmarks/harbor.md) · [AgentX configuration](../benchmarks/agentx.md#concurrency-and-configuration) · [Kernel profiling](../benchmarks/kernel-npu.md#detailed-profiling) · [OfficeQA Pro V2](../benchmarks/officeqa-pro-v2.md) |
-| `benchmark.solver.config` | [Solver guide](../solvers.md) · [AgentX telemetry](../benchmarks/agentx.md#vllm-and-ascend-npu-metrics) · [Solver registration](../../../src/plugins/solvers/index.ts) |
+| `target.service.telemetry` | [AgentX telemetry](../benchmarks/agentx.md#vllm-and-ascend-npu-metrics) |
+| `benchmark.solver.config` | [Solver guide](../solvers.md) · [Solver registration](../../../src/plugins/solvers/index.ts) |
 | `benchmark.verifier.config` | [Verifier and judge configuration](../config.md#verifiers-and-judge-models) · [Harbor verification](../benchmarks/harbor.md) · [Verifier registration](../../../src/plugins/verifiers/index.ts) |
 | `environment.config` | [Docker platform selection](../deployment/docker-platform.md) · [Local and Docker validators](../../../src/plugins/environments/index.ts) |
 | `scheduler.config` | [Concurrency guide](../concurrency.md) · [Ray connection examples](../config.md#ray-and-execution-nodes) · [Ray Client validator](../../../src/config/ray.ts) |

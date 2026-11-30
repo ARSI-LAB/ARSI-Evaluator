@@ -21,12 +21,11 @@ Kernel workers inherit an explicit list of runtime settings, including the Pytho
 ```bash
 export KERNEL_EVAL_PYTHON=/absolute/path/to/venv/bin/python
 export KERNEL_MANIFEST=/absolute/path/to/cases/tasks.json
-export KERNEL_EVAL_PLACEHOLDER=unused-local-evaluation
 cp playbook/kernel/existing.yaml experiment.yaml
 arsi-evaluator run experiment.yaml
 ```
 
-Example services are required placeholders with unusable URLs. The loader requires `api_key` to reference a nonempty variable; set `KERNEL_EVAL_PLACEHOLDER` to the ordinary text above, never a real key. Model usage is zero; offline `report` needs no variable.
+Select `mode: operator` and set `benchmark.config.manifest`. Kernel uses the local executor and built-in verifier. Run, doctor and offline report work without model credentials.
 
 ## Choosing an Operation
 
@@ -48,6 +47,7 @@ Set `benchmark.config.operation` to select the work:
 For example, use this benchmark configuration within the complete experiment:
 
 ```yaml
+mode: operator
 benchmark:
   name: kernel
   config:
@@ -55,7 +55,8 @@ benchmark:
     manifest: ${KERNEL_MANIFEST}
     python: ${KERNEL_EVAL_PYTHON}
     device: 0
-    seeds: [0]
+    seeds:
+    - 0
     warmup: 25
     repeat: 100
 ```
@@ -125,6 +126,7 @@ Successful strict `evaluate` operations record schema version 2 timing evidence 
 The NPU backend owns Python/msprof execution, device binding and cleanup. The benchmark owns task identity and verdict validation. Full evaluation (`operation: evaluate`, the default) can collect diagnostics after successful correctness/timing by enabling profiling. Independent `operation: profile` defaults to seed `[0]` and fresh capture, processing each selected manifest task serially. Explicit settings must retain one seed, `profiling.enabled: true` and `cacheEnabled: false`. It skips precision/timing and returns a performance result with no candidate score.
 
 ```yaml
+mode: operator
 benchmark:
   name: kernel
   config:
@@ -132,7 +134,8 @@ benchmark:
     manifest: ${KERNEL_MANIFEST}
     python: ${KERNEL_EVAL_PYTHON}
     device: 0
-    seeds: [42]
+    seeds:
+    - 42
     timeoutSeconds: 900
     profiling:
       enabled: true

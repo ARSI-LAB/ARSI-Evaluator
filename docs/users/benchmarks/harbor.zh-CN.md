@@ -34,11 +34,14 @@ benchmark:
       primary: reward
       passThreshold: 1
       errorValues: [-1]
-  verifier: { name: harbor-shell }
-  solver: { name: simpleagent, service: default }
+  verifier:
+    name: harbor-shell
+  solver:
+    name: simpleagent
+    service: default
 ```
 
-以上片段与已有实验的 `services`、`environment: { name: docker }`、调度及输出配置组合。可直接复制 [DeepSWE 单机](../../../playbook/deepswe/deepswe-simpleagent.yaml)、[WorkBuddy Code](../../../playbook/workbuddy/workbuddy-code-simpleagent.yaml) 或 [WorkBuddy Office](../../../playbook/workbuddy/workbuddy-office-ray.yaml) 后修改来源。
+以上片段与已有实验的 `services`、`environment: docker`、调度及输出配置组合。可直接复制 [DeepSWE 单机](../../../playbook/deepswe/deepswe-simpleagent.yaml)、[WorkBuddy Code](../../../playbook/workbuddy/workbuddy-code-simpleagent.yaml) 或 [WorkBuddy Office](../../../playbook/workbuddy/workbuddy-office-ray.yaml) 后修改来源。
 
 省略 `source` 时使用 Harbor registry 和 `dataset` 标识。其他来源为：
 
@@ -51,12 +54,16 @@ source:
   path: tasks
   # 可选：仓库相对路径，排除与任务无关的文档或目录。
   # exclude: [tasks/README.md]
-tasks: { root: ., id: metadata.task_id }
+tasks:
+  root: .
+  id: metadata.task_id
 ```
 
 ```yaml
 # 本地目录只用于单机，路径相对实验 YAML
-source: { kind: local, path: ./dataset }
+source:
+  kind: local
+  path: ./dataset
 ```
 
 `tasks.id` 支持 `directory`、`task.name` 和 `metadata.task_id`。`tasks.requireTestScript: true` 筛除没有 `tests/test.sh` 的目录，排除项和原因写入来源锁。描述性扩展字段可以通过 `tasks.metadataFields: [字段名]` 声明，例如 WorkBuddy Code 的 `v2_1_changes`。这不允许绕过多步骤等执行能力检查。

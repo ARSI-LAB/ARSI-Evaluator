@@ -1,5 +1,7 @@
 # 分批问题清单
 
+以下三轮问题适用于按题的 harness 模式。推理压测确认 target、负载、请求并发与采集轮次；Kernel 确认清单和操作。按 `init` 为所选模式生成的 YAML 填写。[各模式示例](../../../docs/users/config.zh-CN.md#按场景选择配置)
+
 先完成 `benchmark list`、`benchmark info <name>` 和 `init`，把 Profile 已经确定的字段写成“已确认”，再只问下表中仍缺失或需要用户决策的项。访谈分三轮：三项必选 → 可选项开关 →（仅开关选择“需要配置”时）关键可选项。每轮最多 5 个问题。
 
 ## 提问格式
@@ -45,7 +47,7 @@
 - 条件必填项随所属必选项一并询问，不单独发起一轮：
   - 独立裁判：是否需要 Judge、绑定在哪个字段，完全由对应 Benchmark 的 Profile 决定，不得跨 Benchmark 套用。例如 SimpleQA / HealthBench / MATH-500 用 `benchmark.config.judgeService`，WorkBuddy 用 `benchmark.verifier.service`。`benchmark.verifier` 还必须提供已注册的 verifier `name`；只有 Profile 已提供 `name` 时才能只覆盖 `service`，否则 `inspect` 会报 `CONFIG_INVALID`。
   - 受限数据：GPQA、OfficeQA Pro V2 等需要先申请访问权限，再提供 `HF_TOKEN` 变量名；YAML 写 `benchmark.config.hfToken: ${HF_TOKEN}`。
-  - AISBench：需要远端 SSH 凭据时，只收集环境变量名，不收集密码。
+
 - 版本与场景默认使用 Profile 的 `defaultVersion` / `defaultScenario`，用户主动要求时才修改；版本号加引号，例如 `version: "4.0"`。
 - 用户可能只给一个 OpenAI 兼容网关；先按 `openai-completions` 处理，不要追问内部实现。
 - 多服务且没有 `services.default` 时，必须确认 Harness 绑定哪个服务；只有一个服务时框架会自动选用，不必额外绑定。
@@ -68,7 +70,7 @@
 
 | 问题 | 标签 | 默认/推荐 | 说明与示例 |
 | --- | --- | --- | --- |
-| 运行任务数量。 | 可选 | 全量；首次建议 2～10 条 | 写入 `run.maxTasks`；指定 ID 用 `run.taskIds`，跳过前 N 题用 `run.offset`；需要可复现抽样时写 `run.sampling: { strategy: random, seed: 42 }`。AISBench 的一次运行对应一个测量点（默认 160 条请求）。 |
+| 运行任务数量。 | 可选 | 全量；首次建议 2～10 条 | 写入 `run.maxTasks`；指定 ID 用 `run.taskIds`，跳过前 N 题用 `run.offset`；需要可复现抽样时将 `run.sampling.strategy` 设为 `random`、`run.sampling.seed` 设为 `42`。AISBench 的一次运行对应一个测量点（默认 160 条请求）。 |
 | 并发度。 | 可选 | `1` | 写入 `scheduler.concurrency`；首次保持 1，确认单题链路后再提高。并发受 CPU、内存、Docker、模型服务限流和磁盘影响。 |
 | 是否还有其他默认项需要修改？ | 可选 | 不需要 | 用户点名后再修改具体项，例如 `output.directory`、`run.timeoutSeconds`、`environment`、`run.preparation.*`、`run.onError`、`benchmark.config`、`services.<name>.api`。 |
 

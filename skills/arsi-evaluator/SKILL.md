@@ -15,6 +15,8 @@ description: Use when an agent needs to configure, inspect, diagnose, warm up, r
 
 ## 新实验
 
+先看 `benchmark info` 的 `mode`。下文的选题、预热和续跑流程用于 harness。AgentX 和 AISBench 的实验用 `mode: infer-engine`，按 target、workload、concurrency、collect 配置并逐档测量。Kernel 使用 `mode: operator` 并提供清单。[三种模式的最小配置](../../docs/users/config.zh-CN.md#按场景选择配置)
+
 1. **写实验 YAML。** 用 `benchmark list` 和 `benchmark info <name>` 查版本、场景和默认组件。从 [Playbook](../../playbook/README.md) 选相近示例，或运行 `arsi-evaluator init --benchmark <name> --output experiment.yaml`。核对模型、数据来源、样本规模、并发和结果路径。认证使用环境变量引用，输出和共享材料里保留变量名即可。用户只要求生成配置或预检时，到相应步骤交付。
 2. **检查生效配置。** 运行 `arsi-evaluator inspect experiment.yaml`，确认展开后的配置与评测目标一致。inspect 不探测下载连通性。使用外部插件或显式网络配置时，为 inspect、doctor、dry-run、warmup 和正式 run 传入同一份 `--patch cordis.patch.yaml`、`--network network.yaml`。
 3. **检测网络和前置条件。** 运行 `arsi-evaluator doctor experiment.yaml`。下载慢或不通时，定位端点、操作和实际执行位置，再按网络排障参考调整。配置变更后重跑 inspect 和 doctor。必要前置条件仍失败时，报告具体阻塞。

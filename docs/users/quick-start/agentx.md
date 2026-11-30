@@ -29,7 +29,7 @@ Toolbox shares the Evaluator repository and supplies Node/pnpm/Python/compilers.
 
 ## 2. Configure YAML and Model Variables
 
-Select YAML by service type. Standard defaults to one hour per point. `benchmark.config.durationSeconds: 60` sets 60-second measurements plus preparation/warmup/teardown. Custom durations are not formally comparable one-hour scores; see [measurement windows](../benchmarks/agentx.md#concurrency-and-configuration).
+Select YAML by service type. Standard defaults to one hour per point. `benchmark.workload.durationSeconds: 60` sets 60-second measurements plus preparation/warmup/teardown. Custom durations are not formally comparable one-hour scores; see [measurement windows](../benchmarks/agentx.md#concurrency-and-configuration).
 
 | Setting | Self-hosted inference | Online model API |
 | --- | --- | --- |
@@ -88,25 +88,29 @@ Unauthenticated services still need a nonempty key placeholder such as EMPTY. Mo
 Self-hosted collection example (omit `telemetry` for online APIs):
 
 ```yaml
+mode: infer-engine
+target:
+  service:
+    model: ${MODEL_NAME}
+    base_url: ${MODEL_ENDPOINT}
+    api_key: ${MODEL_API_KEY}
+    devices:
+    - 4
+    telemetry:
+      vllm:
+        endpoint: http://127.0.0.1:8000/metrics
+      ascend:
+        mode: local
+  load:
+    tokenizer: /path/to/tokenizer
 benchmark:
   name: agentx
-  scenario: standard
-  config:
-    concurrency: [1, 4, 8]
-  solver:
-    config:
-      tokenizer: /path/to/tokenizer
-      telemetry:
-        vllm:
-          endpoint: http://127.0.0.1:8000/metrics
-        ascend:
-          mode: local
-          devices:
-            - deviceId: 4
-environment: local
+  workload:
+    type: time-window
+  concurrency: [1, 4, 8]
 ```
 
-To retain raw and network-adjusted latency, add `networkLatency: { mode: automatic }` under benchmark.solver.config. It probes each second by default; reports include RTT, probe status, and both latency sets. Omission disables it. See [network calibration](../benchmarks/agentx.md#network-latency-calibration).
+To retain raw and network-adjusted latency, set `target.load.agentx.networkLatency.mode` to `automatic`. It probes each second by default; reports include RTT, probe status, and both latency sets. Omission disables it. See [network calibration](../benchmarks/agentx.md#network-latency-calibration).
 
 Local replay runs in Evaluator's environment without AgentX images/containers. Toolbox maps no NPU and uses no privileged mode. Sampling always runs on the host using existing `npu-smi info`, without installs, driver changes, or device-share. Toolbox startup prepares an idle control channel without device queries; `run` starts sampling selected cards. Direct-host runs start a local sampler automatically without toolbox. Completion, failure, cancellation, or disconnect stops it.
 
@@ -124,13 +128,12 @@ Run in order and fix failures before proceeding. `doctor` performs network downl
 
 `[1, 4, 8]` are sequential active-session-tree levels, each one hour by default or 60 seconds with `durationSeconds: 60`, plus other stages. They are not fixed concurrent HTTP request counts. Run after configuration checks pass.
 
-## 4. Read Reports and Resume
+## 4. Read and rebuild the report
 
-Open `<RUN_ID>/report.md` under selected output.directory. Local NPU defaults to `results/agentx-npu-local`; online API to results/agentx-model-api. Details are `points/c1/report.md`, `points/c4/report.md`, `points/c8/report.md`, each with metrics.json. Check harness validity, request errors, and enabled-source completeness; `completed` alone does not establish comparability.
+Open `<RUN_ID>/report.md` under the YAML's `output.directory`. To compare TTFT P95 across points, open `metrics/service/requests.json`. Read `metrics/index.json` for category paths and coverage. Find raw evidence in `c1/`, `c4/` and `c8/`. Check Harness validity, request errors and collection coverage in the report.
 
 ```bash
-arsi-evaluator run "$EVALUATOR_CONFIG" --resume
 arsi-evaluator report /path/to/results/RUN_ID
 ```
 
-Resume skips completed points and reruns unfinished points in full. Offline reports need no model service, sampling, or keys. See [AgentX](../benchmarks/agentx.md) for scenarios/definitions.
+Offline rebuilding uses the saved run directory. Execute the YAML again for a fresh measurement. See the [AgentX guide](../benchmarks/agentx.md) for metric definitions.

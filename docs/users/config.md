@@ -30,6 +30,46 @@ See [Terminal-Bench](benchmarks/terminalbench.md) for versions, task images, and
 
 `loadConfig` fills configuration from registered profiles; `bootstrap` selects factories by component names. Authentication is service-bound; saved configuration retains references only. Registration/validation start no tasks.
 
+## Choose an experiment mode
+
+Omitting `mode` selects `harness`. This mode supports question selection, task scheduling and verification. To run one GSM8K question:
+
+```yaml
+services:
+  default:
+    model: "${MODEL_NAME}"
+    base_url: "${MODEL_ENDPOINT}"
+    api_key: "${MODEL_API_KEY}"
+benchmark: gsm8k
+run:
+  maxTasks: 1
+```
+
+Select `infer-engine` to load-test a service. This example sends 100 TextVQA inputs per concurrency point, then collects a diagnostic pass. Use a named target or put the same target structure directly in the experiment. [Inference workloads and targets](benchmarks/inference-workloads.md)
+
+```yaml
+mode: infer-engine
+target: vllm-tp2
+benchmark:
+  name: aisbench
+  workload:
+    type: dataset
+    dataset: textvqa_gen_base64
+    requests: 100
+  concurrency: [1, 8]
+  collect: all
+```
+
+Select `operator` to run a local Kernel candidate from its manifest. The default operation is `evaluate`. Select `precision`, `bench` or `profile` with `benchmark.config.operation`. No model credentials are needed.
+
+```yaml
+mode: operator
+benchmark:
+  name: kernel
+  config:
+    manifest: ./kernels.json
+```
+
 ## NPU and GPU Selection
 
 Select hardware at the experiment YAML root:
@@ -71,7 +111,7 @@ Local defaults to readiness pipelines, with preparation concurrency following `s
 
 Components accept strings such as `reporter: markdown`, `metrics: [harbor-score, success-rate, duration, usage]`, or full `{ name, config }`. Environment platform and Scheduler concurrency/nodes may be flattened; duplicating fields in config fails. Changing plugin names clears previous implementation-specific settings.
 
-All tasks run by default; individual failures continue (`onError: continue`). Resume with `run experiment.yaml --resume [run-id]`. Configuration uses `services` and one `benchmark`; legacy `benchmarks` arrays/top-level `model` or `solver` are rejected.
+All tasks run by default; individual failures continue (`onError: continue`). Resume with `run experiment.yaml --resume [run-id]`. Harness configuration uses `services` and one `benchmark`; legacy `benchmarks` arrays/top-level `model` or `solver` are rejected.
 
 ## Add Options as Needed
 
@@ -180,7 +220,7 @@ run:
   maxTasks: 5
 ```
 
-Default selection follows enumeration order. `run.taskIds` filters candidates while retaining source order; `run.sampling: { strategy: random, seed: 42 }` then shuffles deterministically. Apply `offset`, then maxTasks. Omit taskIds/sampling for contiguous original positions.
+Default selection follows enumeration order. `run.taskIds` filters candidates while retaining source order. Setting `run.sampling.strategy` to `random` and `run.sampling.seed` to `42` then shuffles the selected tasks deterministically. Apply `offset`, then maxTasks. Omit taskIds/sampling for contiguous original positions.
 
 Fewer remaining tasks runs the remainder; `offset` at/beyond candidate count fails as empty. CLI/SDK support both fields; dry-run uses identical selection and prints IDs. Resume retains original offset/selection. CLI `--task-ids-file` replaces YAML selection, ignoring YAML offset/maxTasks/sampling.
 
@@ -219,7 +259,7 @@ Bind local LiteLLM/services to a Docker-private-bridge-accessible address or add
 
 ## Verifiers and Judge Models
 
-DeepSWE/Security use shell verification; Code uses upstream program scoring; Office defaults to model scoring off. Enable Office with services.judge and `benchmark.verifier: { service: judge }`.
+DeepSWE/Security use shell verification; Code uses upstream program scoring; Office defaults to model scoring off. To enable model scoring for Office, add `services.judge` and set `benchmark.verifier.service` to `judge`.
 
 Web requires a judge; minimal configuration binds the default service. Add services.judge and verifier.service for independence. Verifiers receive bound model, endpoint, and authentication. Advanced implementations replace benchmark.verifier.name/config.
 

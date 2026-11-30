@@ -90,9 +90,9 @@ const result = await evaluator.run({
 });
 ```
 
-网络 YAML 可写 `proxy: { https: "${DOWNLOAD_PROXY}" }`。省略 `networkConfigPath` 时，先读取 `EVALUATOR_NETWORK_CONFIG`，再使用用户目录中的默认网络文件。空文件使用程序默认值，受支持的环境变量仍可覆盖它们。完整字段见[网络配置字段](reference/network.zh-CN.md)。
+在网络 YAML 中，将 `proxy.https` 设为 `"${DOWNLOAD_PROXY}"` 即可从环境变量读取代理地址。省略 `networkConfigPath` 时，先读取 `EVALUATOR_NETWORK_CONFIG`，再使用用户目录中的默认网络文件。空文件使用程序默认值，受支持的环境变量仍可覆盖它们。完整字段见[网络配置字段](reference/network.zh-CN.md)。
 
-本地数据路径写在实验 YAML 中：记录型题库使用 `benchmark.config.localPath`；Harbor 系列使用 `benchmark.config.source: { kind: local, path: ./dataset }`。相对路径按实验 YAML 目录解析，SDK 和 CLI 行为相同；格式和限制见[本地数据集](local-datasets.zh-CN.md)。
+本地数据路径写在实验 YAML 中。记录型题库使用 `benchmark.config.localPath`。Harbor 任务将 `benchmark.config.source.kind` 设为 `local`，并将 `benchmark.config.source.path` 设为数据目录，例如 `./dataset`。相对路径按实验 YAML 目录解析，SDK 和 CLI 行为相同；格式和限制见[本地数据集](local-datasets.zh-CN.md)。
 
 ## 诊断与镜像清理
 

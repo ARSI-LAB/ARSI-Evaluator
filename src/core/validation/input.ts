@@ -1,4 +1,4 @@
-import type { Selection } from "../contracts/config.js";
+import type { EvaluationScenario, Selection } from "../contracts/config.js";
 import type { JsonValue } from "../contracts/task.js";
 
 export function expectRecord(value: unknown, path: string): Record<string, unknown> {
@@ -37,6 +37,11 @@ export function expectPositiveNumber(value: unknown, path: string): number {
   return value;
 }
 
+export function parseEvaluationScenario(value: unknown, path = "benchmark.evaluationScenario"): EvaluationScenario {
+  if (value === "task" || value === "inference-engine") return value;
+  throw new TypeError(`${path} must be task or inference-engine`);
+}
+
 export function parseSelection(value: unknown, path: string): Selection {
   const record = expectRecord(value, path);
   rejectUnknown(record, ["name", "config"], path);
@@ -59,4 +64,10 @@ export function assertJsonValue(value: unknown, path = "configuration"): asserts
     return;
   }
   throw new TypeError(`${path} must contain only JSON values`);
+}
+
+export function parseMode(value: unknown): import("../contracts/config.js").ExperimentMode {
+  if (value === undefined) return "harness";
+  if (value === "harness" || value === "infer-engine" || value === "operator") return value;
+  throw new TypeError("mode must be harness, infer-engine or operator");
 }
