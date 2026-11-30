@@ -13,11 +13,15 @@ import time
 
 def launch_harness():
     from agentx_cli import app
+    from evaluator_agentx.loader import configure_trace_cache
+
     sys.argv = ["agentx", *sys.argv[2:]]
+    command, bound, _unused = app.parse_args(sys.argv[1:])
+    cli_config = bound.arguments["cli_config"]
+    configure_trace_cache(cli_config.public_dataset)
     # 1.0.7 does not expand ${VAR} in --api-key. Inject into the parsed DTO,
     # keeping the secret out of both the OS command line and the captured CLI.
-    command, bound, _unused = app.parse_args(sys.argv[1:])
-    bound.arguments["cli_config"].api_key = os.environ["EVALUATOR_AGENTX_API_KEY"]
+    cli_config.api_key = os.environ["EVALUATOR_AGENTX_API_KEY"]
     if os.environ.get("EVALUATOR_AGENTX_TELEMETRY") == "1":
         from server_metrics import install_server_metrics_adapter
         install_server_metrics_adapter()
@@ -28,7 +32,7 @@ def launch_harness():
         # None is supported by the official DTO but cannot be expressed with
         # the positive-integer CLI flag. Mark it explicit so scenario presets
         # do not consume and shorten the beginning of each selected trace.
-        bound.arguments["cli_config"].warmup_requests_per_lane = None
+        cli_config.warmup_requests_per_lane = None
     command(*bound.args, **bound.kwargs)
 
 

@@ -83,6 +83,8 @@ benchmark:
 
 每个并发档独立测量，依次执行。`benchmark.concurrency` 控制会话树并发；`workload.traces` 控制回放的完整会话数。
 
+使用本地 `traces.jsonl` 时，Evaluator 按文件内容的 SHA-256 隔离回放缓存。在同一路径替换文件后，Harness 会按新内容准备数据。文件内容和 Harness 预处理参数都相同时，可以复用缓存，无需修改 YAML 或手动清缓存。
+
 standard 默认测量 3600 秒；在现有 YAML 的 `benchmark.config` 中设置 `durationSeconds` 即可调整每个并发点的测量窗口，值必须为正整数。例如改为 60 秒：
 
 ```yaml

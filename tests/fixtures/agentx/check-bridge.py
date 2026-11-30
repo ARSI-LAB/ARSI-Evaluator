@@ -5,6 +5,7 @@ The generated performance numbers describe the fixture only, not a model.
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -237,17 +238,62 @@ if "--serve" in sys.argv:
     print(json.dumps({"url": request["url"], "tokenizer": request["tokenizerPath"], "key": secret}), flush=True)
     thread.join()
     sys.exit(0)
-try:
+
+
+def run_bridge():
     result = subprocess.run([sys.executable, str(runner)], input=json.dumps(request), text=True,
                             encoding="utf-8", capture_output=True, cwd=root, timeout=120 if standard_duration else 90)
     if result.returncode:
-        logs = list((root / "agentx-artifacts").rglob("harness.log"))
+        logs = list(Path(request["artifactDir"]).rglob("harness.log"))
         tail = logs[0].read_text(encoding="utf-8")[-12000:] if logs else result.stderr
         raise RuntimeError("Real Harness bridge failed: " + json.dumps(diagnostics[:3]) + "\n" + tail.replace(secret, "[redacted]"))
     messages = [json.loads(line) for line in result.stdout.splitlines() if line.strip()]
     terminals = [message for message in messages if message.get("type") != "activity"]
     assert len(terminals) == 1, "Expected one terminal bridge message"
-    terminal = terminals[0]
+    return terminals[0]
+
+
+def check_trace_cache():
+    os.environ["AIPERF_DATASET_MMAP_CACHE_DIR"] = str(root / "mmap-cache")
+    workload = request["workload"]
+    workload.update(mode="replay", traceCount=1, durationSeconds=1800)
+    observed = []
+    for run_index, (trace_id, tokens) in enumerate([("A", 8), ("B", 4), ("B", 4)]):
+        path = input_dir / "traces.jsonl"
+        contents = {**trace, "id": trace_id, "requests": [{**r, "out": tokens} for r in trace["requests"]]}
+        data = (json.dumps(contents) + "\n").encode()
+        path.write_bytes(data)
+        workload["sha256"] = hashlib.sha256(data).hexdigest()
+        request["outputDir"] = str(root / f"run-{run_index}")
+        artifacts = root / f"artifacts-{run_index}"
+        request["artifactDir"] = str(artifacts)
+        calls.clear()
+        terminal = run_bridge()
+        assert terminal["replayCoverage"]["complete"]
+        log = (artifacts / "harness.log").read_text(encoding="utf-8")
+        observed.append({"cacheHit": "Memory-mapped dataset cache HIT" in log,
+                         "tokens": [c.get("max_completion_tokens", c.get("max_tokens")) for c in calls]})
+
+    # Keep the warm B lock, but replace the staged bytes before the next lookup.
+    path.write_bytes(data + b"\n")
+    request["outputDir"] = str(root / "stale-lock")
+    request["artifactDir"] = str(root / "stale-lock-artifacts")
+    calls.clear()
+    try:
+        run_bridge()
+    except RuntimeError as error:
+        assert "AgentX source SHA-256 mismatch" in str(error), error
+        assert not calls
+    else:
+        raise AssertionError("Harness accepted a changed trace with a stale lock")
+    return observed
+
+
+try:
+    if "--check-trace-cache" in sys.argv:
+        print(json.dumps(check_trace_cache()))
+        sys.exit(0)
+    terminal = run_bridge()
     raw = terminal["export"]
     assert terminal["type"] == "result" and raw["schema_version"] == "1.4"
     assert raw["was_cancelled"] is False

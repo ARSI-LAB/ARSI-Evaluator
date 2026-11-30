@@ -82,6 +82,8 @@ benchmark:
 
 Each concurrency point runs separately. `benchmark.concurrency` controls parallel session trees. `workload.traces` selects the number of complete replay sessions.
 
+For a local `traces.jsonl`, Evaluator scopes the replay cache by the SHA-256 of the file contents. Replacing the file at the same path makes Harness prepare the new data. Identical contents and Harness preprocessing settings can reuse the cache without editing the YAML or clearing the cache.
+
 standard defaults to 3600 seconds. Set a positive integer benchmark.workload.durationSeconds per point, for example60:
 
 ```yaml

@@ -1,3 +1,5 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { cp, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { expect, test, vi } from "vitest";
@@ -16,6 +18,20 @@ import { parseNetworkLatencyConfig } from "../../src/plugins/benchmarks/inferenc
 
 // Opt-in: default tests neither install Python packages nor download tokenizers.
 const python = process.env.AGENTX_TEST_PYTHON;
+
+test.skipIf(!python)("real AgentX invalidates a changed JSONL at the same path and reuses identical content", async () => {
+  await mkdir(".scratch", { recursive: true });
+  const root = await mkdtemp(resolve(".scratch/agentx-trace-cache-"));
+  const { stdout } = await promisify(execFile)(python ?? "python", [
+    resolve("tests/fixtures/agentx/check-bridge.py"), root, resolve("src/runtimes/agentx/assets/runner.py"), "--check-trace-cache",
+  ], { env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1", PYTHONUTF8: "1" }, timeout: 300000 });
+  expect(JSON.parse(stdout.trim())).toEqual([
+    { cacheHit: false, tokens: [8, 8, 8] },
+    { cacheHit: false, tokens: [4, 4, 4] },
+    { cacheHit: true, tokens: [4, 4, 4] },
+  ]);
+  await rm(root, { recursive: true, force: true });
+}, 310000);
 
 test.skipIf(!python).each(["automatic", "manual"])("real AgentX exports raw and RTT-adjusted latencies with %s calibration", async mode => {
   await mkdir(".scratch", { recursive: true });
