@@ -133,6 +133,53 @@ class SyncTests(unittest.TestCase):
         self.assertIn("GitHub comment by author", comments[0]["body"])
         self.assertIn("`file.txt:7` · reply to GitHub comment 1", comments[1]["body"])
 
+    def create_live_pull(self, number, commit):
+        branch = f"{bridge.BRANCH_PREFIX}/pr-live/{number}"
+        bridge.git("push", str(self.target), f"{commit}:refs/heads/{branch}")
+        self.api.request(f"/repos/{bridge.TARGET}/pulls", "POST", {
+            "head": branch, "base": "master", "title": "Source title",
+            "body": f"<!-- arsi-evaluator-github-pr:{number} -->",
+        })
+
+    def test_mirror_follows_close_reopen_and_draft_status(self):
+        baseline = self.commit("baseline")
+        bridge.git("push", str(self.target), f"{baseline}:refs/heads/master")
+        self.create_live_pull(23, self.commit("preview"))
+        original = {"state": "closed", "base": {"ref": "master"}, "title": "Source title"}
+        self.api.github_pulls[23] = original
+        bridge.mirror_open_state(self.api, self.api, "1", "robot", 23)
+        self.assertEqual(self.api.pulls[0]["state"], "closed")
+
+        original.update(state="open", draft=True)
+        bridge.mirror_open_state(self.api, self.api, "1", "robot", 23)
+        self.assertEqual(self.api.pulls[0]["state"], "open")
+        self.assertTrue(self.api.pulls[0]["draft"])
+        self.assertEqual(bridge.fetch_target("master", None), baseline)
+
+    def test_apply_merges_the_existing_mirror_after_earlier_commits(self):
+        baseline = self.commit("baseline")
+        bridge.git("push", str(self.target), f"{baseline}:refs/heads/master")
+        bridge.git("switch", "-c", "preview")
+        preview = self.commit("preview")
+        self.create_live_pull(23, preview)
+        bridge.git("switch", "master")
+        self.commit("earlier change")
+        final_source = self.commit("GitHub merge")
+        self.api.github_pulls[23] = {
+            "number": 23, "title": "Source title", "html_url": "https://github.com/example/project/pull/23",
+            "base": {"ref": "master", "repo": {"full_name": bridge.SOURCE}},
+            "merge_commit_sha": final_source, "merged_at": "2026-11-30T00:00:00Z", "state": "closed",
+        }
+
+        self.run_sync("apply")
+        self.run_sync("apply")
+        self.assertEqual(len(self.api.pulls), 2)
+        self.assertEqual(self.api.merges, 2)
+        self.assertEqual(self.api.pulls[0]["state"], "merged")
+        master = bridge.fetch_target("master", None)
+        self.assertEqual(bridge.tree(master), bridge.tree(final_source))
+        self.assertEqual(bridge.git("merge-base", master, preview), preview)
+
 
 class DiscussionApi:
     def __init__(self, comments):
@@ -148,16 +195,28 @@ class DiscussionApi:
 class FakeGitCode:
     def __init__(self):
         self.pulls = []
+        self.github_pulls = {}
         self.merges = 0
         self.block_merge = False
 
     def pages(self, path, **query):
         if path == f"/repos/{bridge.TARGET}/pulls":
-            yield from (pull for pull in self.pulls if pull["open"])
+            state = query.get("state", "open")
+            yield from (pull for pull in self.pulls if state == "all" or pull["state"] == state)
+        elif path.startswith("/commits/"):
+            yield from (pull for pull in self.github_pulls.values() if pull.get("merge_commit_sha") == path.split("/")[2])
 
     def request(self, path, method="GET", body=None):
         if method == "GET":
-            return self.pulls[int(path.split("/")[-1]) - 1]
+            number = int(path.split("/")[-1])
+            if path.startswith("/pulls/"):
+                return self.github_pulls[number]
+            pull = self.pulls[number - 1]
+            pull["head"]["sha"] = bridge.branch_head(f"refs/heads/{pull['head']['ref']}", None)
+            return pull
+        if method == "PATCH":
+            self.pulls[int(path.split("/")[-1]) - 1].update(body)
+            return None
         if method == "POST":
             number = len(self.pulls) + 1
             head = bridge.branch_head(f"refs/heads/{body['head']}", None)
@@ -167,7 +226,9 @@ class FakeGitCode:
                 "head": {"ref": body["head"], "sha": head, "repo": {"id": 1}},
                 "base": {"ref": body["base"], "repo": {"id": 1}},
                 "user": {"login": "robot"},
-                "open": True,
+                "body": body["body"],
+                "state": "open",
+                "draft": False,
             }
             self.pulls.append(pull)
             return {"number": number}
@@ -178,7 +239,7 @@ class FakeGitCode:
         target = bridge.fetch_target("master", None)
         merge = bridge.git("commit-tree", bridge.tree(sha), "-p", target, "-p", sha, "-m", "Merge PR")
         bridge.git("push", bridge.TARGET_URL, f"{merge}:refs/heads/master")
-        pull["open"] = False
+        pull["state"] = "merged"
         self.merges += 1
         return {"merged": True}
 

@@ -3,6 +3,9 @@ name: Sync to GitCode
 on:
   push:
     branches: [master]
+  pull_request_target:
+    branches: [master]
+    types: [closed, reopened, ready_for_review, converted_to_draft]
   workflow_dispatch:
     inputs:
       operation:
@@ -12,6 +15,10 @@ on:
         options: [check, apply, reconcile]
       expected_target_sha:
         description: Current GitCode target commit from check (required for reconcile)
+        type: string
+        required: false
+      source_baseline_sha:
+        description: Optional GitHub master commit to use for the first reconciliation
         type: string
         required: false
 
@@ -45,6 +52,10 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           GITCODE_ROBOT_TOKEN: ${{ secrets.GITCODE_ROBOT_TOKEN }}
           GITCODE_AUTHOR_MAP_JSON: ${{ secrets.GITCODE_AUTHOR_MAP_JSON }}
-          GITCODE_SYNC_OPERATION: ${{ inputs.operation || 'apply' }}
+          GITCODE_SYNC_OPERATION: >-
+            ${{ github.event_name == 'pull_request_target' &&
+                (github.event.pull_request.merged && 'apply' || 'pr-state') || inputs.operation || 'apply' }}
           GITCODE_EXPECTED_TARGET_SHA: ${{ inputs.expected_target_sha }}
+          GITCODE_SYNC_SOURCE_BASELINE: ${{ inputs.source_baseline_sha }}
+          GITCODE_SYNC_PR_NUMBER: ${{ github.event.pull_request.number }}
         run: python3 -u .github/scripts/gitcode-sync.py

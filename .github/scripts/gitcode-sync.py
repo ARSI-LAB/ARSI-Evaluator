@@ -19,6 +19,7 @@ TARGET_REF = "refs/remotes/gitcode-sync/target"
 BRANCH_PREFIX = "github-sync/arsi-evaluator"
 SHA = r"[0-9a-f]{40}"
 BRANCH_PATTERN = re.compile(rf"{BRANCH_PREFIX}/(apply|reconcile)/({SHA})/({SHA})")
+LIVE_BRANCH_PATTERN = re.compile(rf"{BRANCH_PREFIX}/pr-live/([1-9][0-9]*)")
 
 
 class SyncError(RuntimeError):
@@ -92,14 +93,21 @@ def find_baseline(source, target, imported_source):
     return None
 
 
-def sync_head(source, target, imported_source):
+def sync_head(source, target, imported_source, previous_head=None):
     date = git("show", "-s", "--format=%cI", source)
     identity = {"NAME": "GitHub to GitCode Sync", "EMAIL": "gitcode-sync@users.noreply.github.com", "DATE": date}
     env = {**os.environ, **{f"GIT_{role}_{key}": value for role in ("AUTHOR", "COMMITTER")
                            for key, value in identity.items()}}
     message = f"Sync {SOURCE} at {source}\n\nGitHub-Sync-Source: {source}\nGitHub-Sync-Import: {imported_source}"
+    extra_parent = []
+    if previous_head and previous_head not in {target, imported_source}:
+        previous_message = git("show", "-s", "--format=%P%n%B", previous_head)
+        parents, _, prior_message = previous_message.partition("\n")
+        if parents.split()[:2] == [target, imported_source] and prior_message == message and tree(previous_head) == tree(source):
+            return previous_head
+        extra_parent = ["-p", previous_head]
     return git("-c", "commit.gpgSign=false", "commit-tree", tree(source),
-               "-p", target, "-p", imported_source, "-m", message, env=env)
+               "-p", target, "-p", imported_source, *extra_parent, "-m", message, env=env)
 
 
 def verify_previous_import(target, imports):
@@ -109,7 +117,7 @@ def verify_previous_import(target, imports):
     parents, _, message = marker.partition("\n")
     pair = re.fullmatch(rf"Sync {re.escape(SOURCE)} at ({SHA})\n\nGitHub-Sync-Source: \1\nGitHub-Sync-Import: ({SHA})",
                         message)
-    if pair and parents.split()[1:] == [pair[2]] and imports.get(pair[1]) != pair[2]:
+    if pair and parents.split()[1:2] == [pair[2]] and imports.get(pair[1]) != pair[2]:
         raise SyncError("The author map or source history changed already imported commits. Keep their mapping stable.")
 
 
@@ -192,25 +200,99 @@ def copy_discussion(github, gitcode, pull_path, pulls):
             published.add(marker)
 
 
+def validate_pull_owner(pull, branch, repo_id, login):
+    if (str((pull["head"].get("repo") or {}).get("id")) != repo_id
+            or str((pull["base"].get("repo") or {}).get("id")) != repo_id
+            or pull["base"]["ref"] != branch or pull["user"]["login"] != login):
+        raise SyncError(f"Unexpected owner or repository on GitCode PR #{pull['number']}.")
+
+
 def open_sync_pull(gitcode, pulls_path, branch, repo_id, login):
     matches = []
     for pull in gitcode.pages(pulls_path, state="open", base=branch):
         head = pull.get("head") or {}
         if not BRANCH_PATTERN.fullmatch(head.get("ref") or ""):
             continue
-        if (str((head.get("repo") or {}).get("id")) != repo_id
-                or str((pull["base"].get("repo") or {}).get("id")) != repo_id
-                or pull["base"]["ref"] != branch or pull["user"]["login"] != login):
-            raise SyncError(f"Unexpected owner or repository on GitCode PR #{pull['number']}.")
+        validate_pull_owner(pull, branch, repo_id, login)
         matches.append(pull)
     if len(matches) > 1:
         raise SyncError("Multiple open sync PRs exist. Review the GitCode PR list before retrying.")
     return matches[0] if matches else None
 
 
-def sync(github, gitcode, repo_id, login, branch, operation, expected_target, env, imports):
+def live_sync_pulls(gitcode, pulls_path, branch, repo_id, login):
+    mirrors = {}
+    for pull in gitcode.pages(pulls_path, state="all", base=branch):
+        match = LIVE_BRANCH_PATTERN.fullmatch((pull.get("head") or {}).get("ref") or "")
+        if not match:
+            continue
+        number = int(match[1])
+        marker = f"<!-- arsi-evaluator-github-pr:{number} -->"
+        if marker not in (pull.get("body") or "").splitlines():
+            continue
+        validation_head = pull.get("head") or {}
+        if pull.get("state") == "merged" and not validation_head.get("repo"):
+            continue
+        validate_pull_owner(pull, branch, repo_id, login)
+        if number in mirrors:
+            raise SyncError(f"Multiple GitCode mirrors for GitHub PR #{number}.")
+        mirrors[number] = pull
+    return mirrors
+
+
+def next_sync(github, mirrors, baseline, source):
+    if not mirrors:
+        return source, None
+    commits = git("rev-list", "--first-parent", "--reverse", f"{baseline}..{source}").splitlines()
+    linked_merges = {}
+    for number, mirror in mirrors.items():
+        if mirror.get("state") == "merged":
+            continue
+        original = github.request(f"/pulls/{number}")
+        if original.get("merged_at") and original["base"]["ref"] == "master":
+            linked_merges[original["merge_commit_sha"]] = (number, mirror)
+    for index, commit in enumerate(commits):
+        if commit in linked_merges:
+            return (commits[index - 1], None) if index else (commit, linked_merges[commit])
+    return source, None
+
+
+def mirror_open_state(github, gitcode, repo_id, login, number):
+    pulls_path = f"/repos/{TARGET}/pulls"
+    mirrors = live_sync_pulls(gitcode, pulls_path, "master", repo_id, login)
+    mirror = mirrors.get(number)
+    if mirror is None:
+        print(f"GitHub PR #{number} has no registered GitCode mirror.")
+        return
+    original = github.request(f"/pulls/{number}")
+    if original.get("merged_at"):
+        return
+    if mirror["state"] == "merged" or original["base"]["ref"] != "master":
+        raise SyncError(f"Cannot follow the state of GitHub PR #{number} on its GitCode mirror.")
+    set_live_state(gitcode, f"{pulls_path}/{mirror['number']}", mirror, original["state"], original)
+
+
+def set_live_state(gitcode, path, mirror, state, original):
+    updates = {}
+    if mirror["state"] != state:
+        updates["state"] = state
+    if state == "open" and mirror.get("draft") != bool(original.get("draft")):
+        updates.update(title=original["title"], draft=bool(original.get("draft")))
+    if updates:
+        gitcode.request(path, "PATCH", updates)
+        mirror = gitcode.request(path)
+        if mirror["state"] != state or ("draft" in updates and mirror.get("draft") != updates["draft"]):
+            raise SyncError(f"GitCode PR #{mirror['number']} did not reach the requested state.")
+    return mirror
+
+
+def sync(github, gitcode, repo_id, login, branch, operation, expected_target, env, imports, source_baseline=None):
     pulls_path = f"/repos/{TARGET}/pulls"
     source = git("rev-parse", "HEAD")
+    if operation == "reconcile" and source_baseline:
+        if source_baseline not in git("rev-list", "--first-parent", source).splitlines():
+            raise SyncError("source_baseline_sha must be a full SHA in GitHub master first-parent history.")
+        source = source_baseline
     target = fetch_target(branch, env)
     print(f"GitHub master: {source}\nGitCode {branch}: {target}", flush=True)
     pending = open_sync_pull(gitcode, pulls_path, branch, repo_id, login)
@@ -248,15 +330,30 @@ def sync(github, gitcode, repo_id, login, branch, operation, expected_target, en
     if operation == "apply" and not baseline:
         raise SyncError("GitCode differs from the known GitHub baseline. Run check and review a reconciliation PR.")
 
+    linked = None
+    if operation == "apply" and not pending:
+        mirrors = live_sync_pulls(gitcode, pulls_path, branch, repo_id, login)
+        source, linked = next_sync(github, mirrors, baseline, source)
     imported_source = imports[source]
-    head = sync_head(source, target, imported_source)
     head_branch = f"{BRANCH_PREFIX}/{operation}/{target}/{source}"
+    if linked:
+        _, pending = linked
+        head_branch = pending["head"]["ref"]
     head_ref = f"refs/heads/{head_branch}"
     pulls = associated_pulls(github, baseline, source) if operation == "apply" else []
     remote_head = branch_head(head_ref, env)
+    if linked and (not remote_head or pending["head"]["sha"] != remote_head or [p["number"] for p in pulls] != [linked[0]]):
+        raise SyncError("The linked GitCode PR does not match its source PR or sync branch.")
+    if linked:
+        git("fetch", "--no-tags", "--no-write-fetch-head", TARGET_URL, head_ref, env=env)
+    head = sync_head(source, target, imported_source, remote_head if linked else None)
     if remote_head and remote_head != head:
-        raise SyncError(f"GitCode sync branch {head_branch} was modified.")
-    if pending and (pending["head"]["sha"] != head or remote_head != head):
+        if not linked:
+            raise SyncError(f"GitCode sync branch {head_branch} was modified.")
+        if fetch_target(branch, env) != target:
+            raise SyncError("GitCode changed before the linked PR could be updated.")
+        git("push", f"--force-with-lease={head_ref}:{remote_head}", TARGET_URL, f"{head}:{head_ref}", env=env)
+    if pending and not linked and (pending["head"]["sha"] != head or remote_head != head):
         raise SyncError("The open sync PR head does not match the expected Git commit.")
 
     if not pending:
@@ -276,6 +373,13 @@ def sync(github, gitcode, repo_id, login, branch, operation, expected_target, en
         return
 
     pull_path = f"{pulls_path}/{pending['number']}"
+    if linked:
+        pending = gitcode.request(pull_path)
+        validate_pull_owner(pending, branch, repo_id, login)
+        if pending["head"]["ref"] != head_branch or pending["head"]["sha"] != head:
+            raise SyncError("GitCode has not confirmed the updated linked PR head. Retry apply.")
+        original = {**pulls[0], "draft": False}
+        pending = set_live_state(gitcode, pull_path, pending, "open", original)
     copy_discussion(github, gitcode, pull_path, pulls)
     if fetch_target(branch, env) != target or branch_head(head_ref, env) != head:
         raise SyncError("GitCode branches changed before merge. Review the open PR.")
@@ -294,7 +398,7 @@ def sync(github, gitcode, repo_id, login, branch, operation, expected_target, en
 
 def main():
     operation = os.environ.get("GITCODE_SYNC_OPERATION", "check")
-    if operation not in {"check", "apply", "reconcile"}:
+    if operation not in {"check", "apply", "reconcile", "pr-state"}:
         raise SyncError(f"Unknown sync operation: {operation}")
     token = os.environ.get("GITCODE_ROBOT_TOKEN")
     if not token:
@@ -303,6 +407,12 @@ def main():
     gitcode = Api("https://api.gitcode.com/api/v5", token)
     login = gitcode.request("/user")["login"]
     repo_id = str(gitcode.request(f"/repos/{TARGET}")["id"])
+    if operation == "pr-state":
+        number = os.environ.get("GITCODE_SYNC_PR_NUMBER", "")
+        if not re.fullmatch(r"[1-9][0-9]*", number):
+            raise SyncError("A GitHub PR number is required for pr-state.")
+        mirror_open_state(github, gitcode, repo_id, login, int(number))
+        return
     basic = base64.b64encode(f"{login}:{token}".encode()).decode()
     if os.environ.get("GITHUB_ACTIONS") == "true":
         print(f"::add-mask::{basic}", flush=True)
@@ -310,9 +420,10 @@ def main():
            "GIT_CONFIG_KEY_0": "http.https://gitcode.com/.extraHeader",
            "GIT_CONFIG_VALUE_0": f"Authorization: Basic {basic}"}
     expected_target = os.environ.get("GITCODE_EXPECTED_TARGET_SHA")
+    source_baseline = os.environ.get("GITCODE_SYNC_SOURCE_BASELINE")
     mapping = parse_author_map(os.environ.get("GITCODE_AUTHOR_MAP_JSON") or "[]")
     imports = import_history(git("rev-parse", "HEAD"), mapping)
-    while sync(github, gitcode, repo_id, login, "master", operation, expected_target, env, imports):
+    while sync(github, gitcode, repo_id, login, "master", operation, expected_target, env, imports, source_baseline):
         print("The pending PR completed. Syncing remaining GitHub commits.", flush=True)
 
 

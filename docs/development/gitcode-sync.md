@@ -31,8 +31,16 @@
 
 `reconcile` 在 GitCode 创建对齐 PR，PR 的文件差异可包含目标独有文件的删除和修改。审核后使用普通合并提交合入，保留两边历史。合入后再跑一次 `check` 或 `apply`，确认两端已对齐或继续补同步。
 
+如果已经迁入了打开的 PR，而它在首次对齐前已于 GitHub 合入，可以将 `source_baseline_sha` 指定为其 GitHub 合入提交的第一父提交。先对齐到该基线，再运行 `apply` 通过原有的 GitCode PR 补入它的代码和合并状态。
+
 ## 自动同步和重试
 
 在 GitHub **Settings → Secrets and variables → Actions → Variables** 中创建仓库变量 `GITCODE_SYNC_ENABLED=true`。之后 GitHub `master` 的推送会触发 `apply`。每次运行以 GitHub 当前 `master` 为准，并通过 GitCode PR 合入尚未同步的提交。GitCode 审核或 CI 拦截合入时，日志会附上 PR 链接。规则满足后再次运行 `apply`，会续办该 PR。合入后日志中的 `VERIFIED` 给出来源与导入的 SHA，并核验文件树一致。
 
 单个 GitHub PR 对应一个同步批次时，GitCode PR 沿用标题和正文。批次来自多个 GitHub PR 时，GitCode PR 列出各原始 PR。工作流会在合入前以机器人身份转载带正文的讨论、评审及行内评论，附原作者、链接和可用的文件位置。行内评论和回复作为普通 GitCode PR 评论呈现。历史对齐 PR 导入 GitHub 提交和文件树，保留 GitCode 已有历史。
+
+## 迁移 PR 后的状态跟随
+
+历史已合并 PR 可以使用 `github-sync/arsi-evaluator/pr-archive/<GitHub PR 编号>/` 下的独立分支归档。已打开的 PR 迁入到 `master` 时，源分支使用 `github-sync/arsi-evaluator/pr-live/<GitHub PR 编号>`，正文单独一行加上 `<!-- arsi-evaluator-github-pr:<GitHub PR 编号> -->`。该 PR 和源分支由同步账号维护。迁移时核对改动能在 GitCode `master` 上正确重现。
+
+启用 `GITCODE_SYNC_ENABLED` 后，已登记的 PR 会跟随 GitHub 的关闭、重开和草稿状态。GitHub 源 PR 合入 `master` 时，工作流先补齐更早的提交，再更新并合入对应的 GitCode PR。源分支更新保留旧分支头为父提交，以支持普通快进推送。自动合入仍需满足 GitCode `master` 的保护规则，并要求两端 `master` 的文件树此前已完成对齐。状态跟随事件始终使用 GitHub `master` 上的工作流代码。
