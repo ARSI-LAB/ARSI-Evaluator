@@ -1,0 +1,50 @@
+name: Sync to GitCode
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Check the target, apply a sync, or open a baseline reconciliation PR
+        type: choice
+        default: check
+        options: [check, apply, reconcile]
+      expected_target_sha:
+        description: Current GitCode target commit from check (required for reconcile)
+        type: string
+        required: false
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: gitcode-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: >-
+      github.repository == 'ARSI-LAB/ARSI-Evaluator' &&
+      github.ref == 'refs/heads/master' && !github.event.deleted &&
+      (github.event_name == 'workflow_dispatch' || vars.GITCODE_SYNC_ENABLED == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: gitcode-sync
+    steps:
+      - name: Check out the current GitHub master
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: refs/heads/master
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Sync GitHub to GitCode
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITCODE_ROBOT_TOKEN: ${{ secrets.GITCODE_ROBOT_TOKEN }}
+          GITCODE_TARGET_BRANCH: ${{ vars.GITCODE_TARGET_BRANCH || 'master' }}
+          GITCODE_SYNC_OPERATION: ${{ inputs.operation || 'apply' }}
+          GITCODE_EXPECTED_TARGET_SHA: ${{ inputs.expected_target_sha }}
+        run: python3 -u .github/scripts/gitcode-sync.py
