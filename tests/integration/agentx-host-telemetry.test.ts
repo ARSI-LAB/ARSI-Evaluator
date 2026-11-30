@@ -108,8 +108,8 @@ test.each(["local", "docker"] as const)("%s doctor checks only the host control 
   vi.stubEnv("AGENTX_DOCTOR_KEY", "fixture-secret");
   try {
     const file = join(root, "experiment.yaml");
-    await writeFile(file, stringify({ services: { default: { model: "fixture", base_url: "http://127.0.0.1:18194/v1", api_key: "${AGENTX_DOCTOR_KEY}" } },
-      benchmark: { name: "agentx", solver: { config: { telemetry: { ascend: { mode: "local", devices: [{ deviceId: 4 }] } } } } },
+    await writeFile(file, stringify({ mode: "infer-engine", target: { service: { model: "fixture", base_url: "http://127.0.0.1:18194/v1", api_key: "${AGENTX_DOCTOR_KEY}", devices: [4], telemetry: { ascend: { mode: "local" } } } },
+      benchmark: { name: "agentx", workload: { type: "time-window" } },
       environment }));
     const checks = await diagnose(await loadConfig(file, {}, process.env), file, AbortSignal.timeout(10000));
     expect(checks).toContainEqual(expect.objectContaining({ name: "NPU host sampling control (no device queries)", status: "passed" }));
@@ -177,7 +177,7 @@ test.each([
     else if (outcome === "cancelled") await expect(promise).rejects.toThrow();
     else expect((await promise).observations).toMatchObject({ telemetry: { sources: [expect.anything(), { kind: "ascend", deviceId: 4, status: "complete" }] } });
     expect(operations).toEqual(["sample", "finish"]);
-    expect(JSON.parse(await readFile(join(paths.agent, "host-telemetry.json"), "utf8"))).toEqual({ localAscend: [target] });
+    expect(JSON.parse(await readFile(join(paths.root, "performance", "host-telemetry.json"), "utf8"))).toEqual({ localAscend: [target] });
   } finally {
     await new Promise<void>((done, fail) => server.close(error => error ? fail(error) : done()));
     await rm(root, { recursive: true, force: true });

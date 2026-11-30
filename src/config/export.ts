@@ -4,6 +4,7 @@ import { type LoadedConfig } from "./loaded.js";
 
 /** Export only current public YAML. Saved execution metadata has a separate reader. */
 export function exportConfig(config: LoadedConfig): JsonValue {
+  if (config.publicExperiment) return structuredClone(config.publicExperiment);
   const effective = config.experiment;
   const saved = expectRecord(structuredClone(config.persisted), "saved configuration");
   const savedServices = expectRecord(saved.services, "saved services");
@@ -25,7 +26,7 @@ export function exportConfig(config: LoadedConfig): JsonValue {
   const output = {
     ...savedPublic, services,
     ...(config.deployment === undefined ? {} : { deployment: config.deployment }),
-    benchmark: { ...effective.benchmark,
+    benchmark: { name: effective.benchmark.name,
       config: expectRecord(saved.benchmark, "saved benchmark").config,
       solver: saved.solver,
       ...(effective.verifier === undefined ? {} : { verifier: saved.verifier }),

@@ -90,9 +90,9 @@ const result = await evaluator.run({
 });
 ```
 
-The network YAML can reference `proxy: { https: "${DOWNLOAD_PROXY}" }`. When `networkConfigPath` is omitted, Evaluator checks `EVALUATOR_NETWORK_CONFIG` before using the default file in the user directory. An empty file uses built-in values, with supported environment overrides still applied. See [network configuration fields](reference/network.md).
+In the network YAML, set `proxy.https` to `"${DOWNLOAD_PROXY}"` to read the proxy URL from the environment. When `networkConfigPath` is omitted, Evaluator checks `EVALUATOR_NETWORK_CONFIG` before using the default file in the user directory. An empty file uses built-in values, with supported environment overrides still applied. See [network configuration fields](reference/network.md).
 
-Set local data paths in the experiment YAML: `benchmark.config.localPath` for record datasets, or `benchmark.config.source: { kind: local, path: ./dataset }` for Harbor tasks. Paths are relative to the experiment YAML for both SDK and CLI. See [local datasets](local-datasets.md).
+For record datasets, set `benchmark.config.localPath` in the experiment YAML. For Harbor tasks, set `benchmark.config.source.kind` to `local` and `benchmark.config.source.path` to the dataset directory, such as `./dataset`. Paths are relative to the experiment YAML for both SDK and CLI. See [local datasets](local-datasets.md).
 
 ## Diagnostics and Image Cleanup
 

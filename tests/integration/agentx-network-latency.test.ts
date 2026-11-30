@@ -32,8 +32,10 @@ test.each(["automatic", "manual"])("YAML %s calibration reaches saved local and 
   const networkLatency = parseNetworkLatencyConfig(mode === "automatic" ? { mode, pingIntervalSeconds: 0.5 } : { mode, meanMs: 4 });
   const file = join(directory, "experiment.yaml");
   await writeFile(file, stringify({
-    services: { default: { model: "fixture-model", base_url: "http://localhost:8000/v1", api_key: "${AGENTX_NETWORK_KEY}" } },
-    benchmark: { name: "agentx", solver: { config: { tokenizer, networkLatency, cacheDir: join(directory, "cache") } } },
+    mode: "infer-engine",
+    target: { service: { model: "fixture-model", base_url: "http://localhost:8000/v1", api_key: "${AGENTX_NETWORK_KEY}" },
+      load: { tokenizer, agentx: { networkLatency, cacheDir: join(directory, "cache") } } },
+    benchmark: { name: "agentx", workload: { type: "time-window" } },
   }));
   const loaded = await loadConfig(file, {}, { ...process.env, AGENTX_NETWORK_KEY: "controlled-secret" });
   for (const environmentName of ["local", "docker"]) {
@@ -58,7 +60,7 @@ test.each(["automatic", "manual"])("YAML %s calibration reaches saved local and 
       { key: { runId: "run", taskId: "point", attemptId: "attempt" }, paths, signal: signal() });
     const observations = expectRecord(result.observations, "observations");
     expect(observations.networkLatency).toMatchObject({ config: networkLatency, status: mode === "automatic" ? "partial" : "complete", rttMs: 4 });
-    expect(JSON.parse(await readFile(join(paths.agent, "agentx-summary.json"), "utf8"))).toEqual(observations);
+    expect(JSON.parse(await readFile(join(paths.root, "performance", "agentx-summary.json"), "utf8"))).toEqual(observations);
     expect(JSON.stringify(observations)).not.toContain("controlled-secret");
   }
 });

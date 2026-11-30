@@ -4,10 +4,18 @@ proxy:
   https: null
   noProxy: [localhost, 127.0.0.1, "::1"]
   # overrides:
-  #   host: {http: "${HOST_HTTP_PROXY}", https: "${HOST_HTTPS_PROXY}"}
-  #   daemon: {http: "${DAEMON_HTTP_PROXY}", https: "${DAEMON_HTTPS_PROXY}"}
-  #   build: {http: "${BUILD_HTTP_PROXY}", https: "${BUILD_HTTPS_PROXY}"}
-  #   runtime: {http: "${RUNTIME_HTTP_PROXY}", https: "${RUNTIME_HTTPS_PROXY}"}
+  #   host:
+  #     http: "${HOST_HTTP_PROXY}"
+  #     https: "${HOST_HTTPS_PROXY}"
+  #   daemon:
+  #     http: "${DAEMON_HTTP_PROXY}"
+  #     https: "${DAEMON_HTTPS_PROXY}"
+  #   build:
+  #     http: "${BUILD_HTTP_PROXY}"
+  #     https: "${BUILD_HTTPS_PROXY}"
+  #   runtime:
+  #     http: "${RUNTIME_HTTP_PROXY}"
+  #     https: "${RUNTIME_HTTPS_PROXY}"
 sources:
   huggingface: https://hf-mirror.com
   python:

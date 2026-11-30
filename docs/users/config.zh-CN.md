@@ -30,6 +30,46 @@ Terminal-Bench 的版本、任务镜像与支持条件见 [Terminal-Bench 指南
 
 `loadConfig` 使用已注册的 Profile 补齐配置，`bootstrap` 再按组件名称调用工厂。模型认证按 service 绑定，保存配置时只保留认证引用。组件注册和参数校验不会启动任务。
 
+## 按场景选择配置
+
+省略顶层 `mode` 时，Evaluator 按 `harness` 解析。按题选题、任务并发和验证器属于这一模式。例如，只跑一道 GSM8K：
+
+```yaml
+services:
+  default:
+    model: "${MODEL_NAME}"
+    base_url: "${MODEL_ENDPOINT}"
+    api_key: "${MODEL_API_KEY}"
+benchmark: gsm8k
+run:
+  maxTasks: 1
+```
+
+推理服务压测使用 `infer-engine`。下例在两个并发档分别压测 100 条 TextVQA 输入，每档先测性能，再采集诊断证据。机器信息可写在命名 target 中，也可直接内联相同结构。[推理压测与 target 配置](benchmarks/inference-workloads.zh-CN.md)
+
+```yaml
+mode: infer-engine
+target: vllm-tp2
+benchmark:
+  name: aisbench
+  workload:
+    type: dataset
+    dataset: textvqa_gen_base64
+    requests: 100
+  concurrency: [1, 8]
+  collect: all
+```
+
+本地算子测评使用 `operator`。Kernel 从清单读取候选和参考实现，默认执行 `evaluate`。运行其他操作时在 `benchmark.config.operation` 填 `precision`、`bench` 或 `profile`。模型服务和凭据均可省去。
+
+```yaml
+mode: operator
+benchmark:
+  name: kernel
+  config:
+    manifest: ./kernels.json
+```
+
 ## 配置名称与默认值
 
 | 名称 | 你要决定什么 | 例子 |
@@ -180,7 +220,7 @@ run:
   maxTasks: 5
 ```
 
-默认按 Benchmark 枚举顺序选题。同时设置 `run.taskIds` 时先筛选候选题目，仍保留来源顺序；设置 `run.sampling: { strategy: random, seed: 42 }` 时再按固定种子打乱候选顺序。随后跳过 `offset` 道题，最后取最多 `maxTasks` 道题。要按原题库位置连续运行，请省略 `taskIds` 和 `sampling`。
+默认按 Benchmark 枚举顺序选题。同时设置 `run.taskIds` 时先筛选候选题目，仍保留来源顺序。将 `run.sampling.strategy` 设为 `random`、`run.sampling.seed` 设为 `42` 后，再按固定种子打乱候选顺序。随后跳过 `offset` 道题，最后取最多 `maxTasks` 道题。要按原题库位置连续运行，请省略 `taskIds` 和 `sampling`。
 
 剩余题目不足 `maxTasks` 时运行实际剩余题目；`offset` 大于或等于候选题数时会报选题为空。CLI 和 SDK 均支持 YAML 中的这两个参数，`--dry-run` 使用相同规则，可在正式运行前查看所选任务 ID。续跑需保持原来的 `offset` 和其他选题配置。CLI 的 `--task-ids-file` 会覆盖 YAML 选题，忽略 YAML 中的 `offset`、`maxTasks` 和 `sampling`。
 
@@ -219,7 +259,7 @@ export HF_TOKEN
 
 ## 验证器与裁判模型
 
-DeepSWE 和 Security 使用 shell 验证；Code 使用上游程序评分；Office 默认关闭可选模型评分。Office 如需开启，增加 services.judge 并设置 `benchmark.verifier: { service: judge }`。
+DeepSWE 和 Security 使用 shell 验证；Code 使用上游程序评分；Office 默认关闭可选模型评分。Office 如需开启，增加 `services.judge` 并将 `benchmark.verifier.service` 设为 `judge`。
 
 Web 必须使用裁判模型，最简配置默认绑定默认服务。增加 services.judge 并设置同样的 verifier.service 即可独立选择裁判。验证器会接收所绑定服务的模型、地址和认证。高级实现可通过 benchmark.verifier.name/config 替换。
 

@@ -2,8 +2,8 @@ import { parseInputModalities } from "../core/validation/multimodal.js";
 import type { HardwareKind } from "../core/contracts/hardware.js";
 import { parseHardware } from "./hardware.js";
 import { parseDeployment, type Deployment } from "./deployment.js";
-import { expectNonEmptyString, expectPositiveInteger, expectRecord, rejectUnknown } from "../core/validation/input.js";
-import type { EffectiveConfig, ReasoningEffort } from "../core/contracts/config.js";
+import { expectNonEmptyString, expectPositiveInteger, expectRecord, parseMode, rejectUnknown } from "../core/validation/input.js";
+import type { EffectiveConfig, ExperimentMode, ReasoningEffort } from "../core/contracts/config.js";
 import { parseReasoningEffort } from "../core/validation/reasoning-effort.js";
 
 export type PluginSelection = { name?: string; config?: Record<string, unknown>; service?: string };
@@ -13,6 +13,9 @@ export type BenchmarkSelection = Omit<PluginSelection, "service"> & {
   name: string;
   version?: string;
   scenario?: string;
+  workload?: Record<string, unknown>;
+  concurrency?: number[];
+  collect?: string;
   solver?: string | PluginSelection;
   verifier?: string | PluginSelection;
 };
@@ -29,6 +32,7 @@ export type ServiceInput = {
   retry?: { maxAttempts: number };
 };
 export type UserConfig = {
+  mode?: ExperimentMode;
   /** Defaults to NPU for existing callers and saved configurations. */
   hardware?: HardwareKind;
   deployment?: Deployment;
@@ -71,9 +75,10 @@ export function normalizeComponentSelection(value: unknown, role: "environment" 
 
 export function parseUserConfig(value: unknown): UserConfig {
   const record = expectRecord(value, "configuration");
-  rejectUnknown(record, ["hardware", "services", "benchmark", "environment", "scheduler", "store", "reporter", "metrics", "run", "output", "deployment"], "configuration");
-  const services = expectRecord(record.services, "services");
-  if (!Object.keys(services).length) throw new TypeError("services must declare at least one service");
+  rejectUnknown(record, ["mode", "hardware", "services", "benchmark", "environment", "scheduler", "store", "reporter", "metrics", "run", "output", "deployment"], "configuration");
+  const mode = parseMode(record.mode);
+  const services = expectRecord(record.services ?? {}, "services");
+  if (mode === "harness" && !Object.keys(services).length) throw new TypeError("services must declare at least one service");
   const parsedServices: UserConfig["services"] = {};
   for (const [name, service] of Object.entries(services)) {
     if (!/^[A-Za-z_][A-Za-z0-9_-]*$/u.test(name)) throw new TypeError(`services.${name} is not a valid service name`);
@@ -94,16 +99,20 @@ export function parseUserConfig(value: unknown): UserConfig {
     parsedServices[name] = parsed;
   }
   const rawBenchmark = typeof record.benchmark === "string" ? { name: record.benchmark } : expectRecord(record.benchmark, "benchmark");
-  rejectUnknown(rawBenchmark, ["name", "config", "version", "scenario", "solver", "verifier"], "benchmark");
+  rejectUnknown(rawBenchmark, ["name", "config", "version", "scenario", "solver", "verifier", "workload", "concurrency", "collect"], "benchmark");
+  if (rawBenchmark.concurrency !== undefined && !Array.isArray(rawBenchmark.concurrency)) throw new TypeError("benchmark.concurrency must be an array");
   const benchmark: BenchmarkSelection = {
     name: expectNonEmptyString(rawBenchmark.name, "benchmark.name"),
+    ...(rawBenchmark.workload === undefined ? {} : { workload: expectRecord(rawBenchmark.workload, "benchmark.workload") }),
+    ...(rawBenchmark.collect === undefined ? {} : { collect: expectNonEmptyString(rawBenchmark.collect, "benchmark.collect") }),
+    ...(rawBenchmark.concurrency === undefined ? {} : { concurrency: rawBenchmark.concurrency.map(n => expectPositiveInteger(n, "benchmark.concurrency")) }),
     ...(rawBenchmark.config === undefined ? {} : { config: structuredClone(expectRecord(rawBenchmark.config, "benchmark.config")) }),
     ...(rawBenchmark.version === undefined ? {} : { version: expectNonEmptyString(rawBenchmark.version, "benchmark.version") }),
     ...(rawBenchmark.scenario === undefined ? {} : { scenario: expectNonEmptyString(rawBenchmark.scenario, "benchmark.scenario") }),
     ...(rawBenchmark.solver === undefined ? {} : { solver: normalizeSelection(rawBenchmark.solver, "benchmark.solver", [], true) }),
     ...(rawBenchmark.verifier === undefined ? {} : { verifier: normalizeSelection(rawBenchmark.verifier, "benchmark.verifier", [], true) }),
   };
-  const result: UserConfig = { services: parsedServices, benchmark,
+  const result: UserConfig = { ...(mode !== "harness" ? { mode } : {}), services: parsedServices, benchmark,
     ...(record.hardware === undefined ? {} : { hardware: parseHardware(record.hardware) }),
     ...(record.deployment === undefined ? {} : { deployment: parseDeployment(record.deployment) }) };
   for (const role of ["environment", "scheduler", "store", "reporter"] as const) {

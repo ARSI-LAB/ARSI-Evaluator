@@ -28,7 +28,7 @@ afterEach(async () => { vi.restoreAllMocks(); vi.unstubAllEnvs(); await Promise.
 async function configFile(value: Record<string, unknown>) {
   const root = await mkdtemp(join(tmpdir(), "hardware-config-")); roots.push(root);
   const file = join(root, "experiment.yaml");
-  await writeFile(file, stringify({ services, benchmark: "agentx", ...value }));
+  await writeFile(file, stringify({ services, benchmark: "gsm8k", ...value }));
   return { root, file };
 }
 
@@ -65,6 +65,7 @@ test("historical NPU config fingerprint is preserved; GPU cannot resume it", asy
   const loaded = await loadConfig(file, {}, env);
   const historical = { ...loaded.experiment, services: { default: { ...loaded.experiment.services.default, apiKey: "${HARDWARE_TEST_KEY}" } } };
   delete historical.hardware;
+  delete historical.benchmark.evaluationScenario;
   const { output: _output, ...original } = historical;
   expect(resumeFingerprint(historical)).toBe(fingerprint(original));
   expect(resumeFingerprint({ ...historical, hardware: "npu" })).toBe(fingerprint(original));
@@ -111,25 +112,26 @@ test.each([
   ["playbook/agentx/agentx-gpu-api.yaml", "gpu"],
 ] as const)("hardware example %s resolves without hardware or model access", async (file, hardware) => {
   const loaded = await loadConfig(file, {}, { ...env, MODEL_NAME: "fixture/model", MODEL_ENDPOINT: "http://127.0.0.1:8000/v1",
-    MODEL_API_KEY: "fixture-key", KERNEL_MANIFEST: "missing.json", KERNEL_EVAL_PYTHON: "python", KERNEL_EVAL_PLACEHOLDER: "unused" });
+    MODEL_API_KEY: "fixture-key", KERNEL_MANIFEST: "missing.json", KERNEL_EVAL_PYTHON: "python" });
   expect(loaded.experiment.hardware).toBe(hardware);
   const components = await bootstrap(loaded, process.cwd());
   await components.dispose();
 });
 
 test.each([undefined, { vllm: { endpoint: "http://127.0.0.1:8000/metrics" } }])("GPU AgentX supports API replay and engine telemetry %j", async telemetry => {
-  const { root, file } = await configFile({ hardware: "gpu", benchmark: { name: "agentx", solver: { config: telemetry ? { telemetry } : {} } } });
+  const { root, file } = await configFile({ mode: "infer-engine", services: undefined, hardware: "gpu", target: { service: { ...services.default, ...(telemetry ? { telemetry } : {}) } }, benchmark: { name: "agentx", workload: { type: "time-window" } } });
   const loaded = await loadConfig(file, {}, env);
   const components = await bootstrap(loaded, root);
   await components.dispose();
 });
 
 test.each([
-  { name: "kernel", config: { manifest: "missing.json" } },
-  { name: "agentx", solver: { config: { telemetry: { ascend: { mode: "local", devices: [{ deviceId: 0 }] } } } } },
-  { name: "agentx", solver: { config: { telemetry: { ascend: { endpoint: "http://127.0.0.1:9999/metrics", deviceId: 0, chipId: 0 } } } } },
-])("GPU rejects unsupported combination before source/model/device work: %j", async benchmark => {
-  const { file } = await configFile({ hardware: "gpu", benchmark });
+  { mode: "operator", benchmark: { name: "kernel", config: { manifest: "missing.json" } } },
+  ...[{ mode: "local", devices: [{ deviceId: 0 }] }, { endpoint: "http://127.0.0.1:9999/metrics", deviceId: 0, chipId: 0 }]
+    .map(ascend => ({ mode: "infer-engine", target: { service: { ...services.default, telemetry: { ascend } } },
+      benchmark: { name: "agentx", workload: { type: "time-window" } } })),
+])("GPU rejects unsupported combination before source/model/device work: %j", async input => {
+  const { file } = await configFile({ ...input, services: undefined, hardware: "gpu" });
   vi.stubEnv("HARDWARE_TEST_KEY", "fixture-key");
   const fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Unexpected network request"));
   for (const args of [["doctor", file], ["run", file, "--dry-run"], ["run", file]]) {

@@ -51,7 +51,7 @@ export type PluginFactoryContext = {
   signal?: AbortSignal;
   /** All declared services. A solver applies `solverService` from this map. */
   services: Record<string, ServiceBinding>;
-  solverService: string;
+  solverService?: string;
   /** Execution placement, not a solver-specific user option. */
   environmentName?: string;
   configDirectory: string;
@@ -67,6 +67,7 @@ export function bindService(runtime: Pick<PluginFactoryContext, "services">, nam
 }
 
 export function bindSolverService(runtime: PluginFactoryContext): ServiceBinding {
+  if (!runtime.solverService) throw new TypeError("This solver requires a model service");
   return bindService(runtime, runtime.solverService);
 }
 

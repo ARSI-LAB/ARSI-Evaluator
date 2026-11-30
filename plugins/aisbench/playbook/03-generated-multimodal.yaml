@@ -1,30 +1,34 @@
-services:
-  default:
+mode: infer-engine
+target:
+  service:
     model: ${MODEL_NAME}
     base_url: ${MODEL_ENDPOINT}
     api_key: ${MODEL_API_KEY}
+  load:
+    tokenizer: /data/tokenizers/vl
+    ssh:
+      host: benchmark-server
+      user: benchmark
+    aisbench:
+      pythonExecutable: /opt/conda/envs/aisbench/bin/python
+      workRoot: /data/evaluator/aisbench
+      version: ${AISBENCH_VERSION}
+    data:
+      mmmuParquetDir: /data/MMMU
 benchmark:
   name: aisbench
-  scenario: native
-  config:
+  workload:
+    type: synthetic-multimodal
+    images:
+    - single_1080p
+    - multi_720p_5
+    textTokens: 32
+    requests: 16
+    outputTokens: 32
     backend: vllm_api_general_chat
-    multimodalGeneration:
-      imageScenario: [single_1080p, multi_720p_5]
-      textTokens: 32
-      mmmuParquetDir: /data/MMMU
-    dataCount: 16
-    maxOutputTokens: 32
-    concurrency: [1, 8]
     stream: true
+  concurrency: [1, 8]
+  config:
     warmups: 0
-  solver:
-    name: aisbench-ssh
-    config:
-      tokenizerPath: /data/tokenizers/vl
-      remote:
-        ssh: { host: benchmark-server, user: benchmark }
-        pythonExecutable: /opt/conda/envs/aisbench/bin/python
-        aisbenchVersion: ${AISBENCH_VERSION}
-        workRoot: /data/evaluator/aisbench
 output:
   directory: ../../../results/aisbench-generated-multimodal

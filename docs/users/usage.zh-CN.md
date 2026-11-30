@@ -126,7 +126,7 @@ scheduler:
 
 这表示最多同时执行两个任务，不改变总题数。并发越高，模型限流、内存、CPU、镜像准备压力也可能越高。先从 1 开始；批次准备、本地流水线及 Ray 槽位规则见[并发说明](concurrency.zh-CN.md)。
 
-AgentX 是例外：`benchmark.config.concurrency` 控制 Harness 内活动会话树数，Evaluator 的 `scheduler.concurrency` 要保持 1。`maxTasks` 对 AgentX 限制的是测量点数量，不是 Trace 内请求数量。
+在 `mode: infer-engine` 下，`benchmark.concurrency` 定义压测档位。AgentX 使用 `benchmark.workload.traces` 选择完整会话数，AISBench 使用 `benchmark.workload.requests` 限制每档输入条数。
 
 ## 调整预算与失败处理
 

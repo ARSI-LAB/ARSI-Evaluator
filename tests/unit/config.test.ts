@@ -16,6 +16,30 @@ async function file(value: unknown, filename = "experiment.yaml") {
 }
 const load = (path: string) => loadConfig(path, {}, { KEY: "secret" });
 
+test("GSM8K's explicit task classification preserves the resume identity of historical task configs", async () => {
+  const current = await load(await file({ services, benchmark: "gsm8k" }));
+  expect(current.experiment.benchmark.evaluationScenario).toBe("task");
+  const path = await file({ ...current.experiment, services: { default: { ...current.experiment.services.default, apiKey: "${KEY}" } },
+    benchmark: { name: "gsm8k", config: current.experiment.benchmark.config } });
+  const historical = await loadSavedConfig(path, { KEY: "secret" });
+  expect(historical.experiment.benchmark.evaluationScenario).toBeUndefined();
+  expect(fingerprintResumeConfig(current.persisted)).toBe(fingerprintResumeConfig(historical.persisted));
+});
+
+test("parsed inference experiments export a reloadable public target and retain their saved execution layout", async () => {
+  const input = { mode: "infer-engine", target: { service: services.default,
+    load: { ssh: "load", aisbench: { version: "fixture", pythonExecutable: "/python" } } },
+    benchmark: { name: "aisbench", workload: { type: "dataset", dataset: "gsm8k_gen" } } };
+  const loaded = await load(await file(input));
+  const exported = exportConfig(loaded);
+  expect(exported).toMatchObject(input);
+  const reloaded = await load(await file(exported));
+  const saved = await loadSavedConfig(await file(loaded.persisted), { KEY: "secret" });
+  expect(reloaded.experiment.benchmark).toEqual(loaded.experiment.benchmark);
+  expect(saved.experiment.benchmark).toEqual(loaded.experiment.benchmark);
+  expect(saved.experiment.benchmark.evaluationScenario).toBe("inference-engine");
+});
+
 test.each(["minimal", "low", "medium", "high", "xhigh", "max"])("service reasoning effort %s survives export, save and resume identity", async reasoningEffort => {
   const loaded = await load(await file({ services: { default: { ...services.default, reasoningEffort } }, benchmark: "gsm8k" }));
   expect(loaded.experiment.services.default?.reasoningEffort).toBe(reasoningEffort);

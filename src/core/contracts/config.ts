@@ -28,21 +28,26 @@ export type ModelConfig = {
   retry?: { maxAttempts: number };
 };
 
+export type ExperimentMode = "harness" | "infer-engine" | "operator";
+
+export type EvaluationScenario = "task" | "inference-engine";
+
 export type Selection = {
   name: string;
   config: Record<string, unknown>;
 };
 
 /** Solver selection plus the named entry in top-level `services` it should run. */
-export type SolverSelection = Selection & { service: string };
+export type SolverSelection = Selection & { service?: string };
 export type VerifierSelection = Selection & { service?: string };
 
 export type EffectiveConfig = {
+  mode?: ExperimentMode;
   /** Defaults to NPU for existing callers and saved configurations. */
   hardware?: HardwareKind;
   /** Every declared model service. Callers bind the one they reference. */
   services: Record<string, ModelConfig>;
-  benchmark: Selection;
+  benchmark: Selection & { evaluationScenario?: EvaluationScenario };
   verifier?: VerifierSelection;
   environment: Selection;
   solver: SolverSelection;

@@ -126,7 +126,7 @@ scheduler:
 
 This runs at most two tasks simultaneously without changing total count. Higher concurrency adds rate-limit/memory/CPU/preparation pressure. Start at1; see [concurrency](concurrency.md) for batch/pipelines/slots.
 
-AgentX differs: `benchmark.config.concurrency` counts harness session trees; `scheduler.concurrency` stays1. `maxTasks` selects points, not trace requests.
+In `infer-engine` mode, select load points with `benchmark.concurrency`. AgentX uses `benchmark.workload.traces` for complete sessions. AISBench uses `benchmark.workload.requests` to limit inputs per point.
 
 ## Budgets and Failure Handling
 
