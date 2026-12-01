@@ -77,7 +77,7 @@ test.skipIf(!python)("vLLM profiles only new ranks and computes same-rank overla
     for await (const chunk of request) chunks.push(chunk);
     if (request.url === "/metrics") {
       if (request.headers.authorization) { response.writeHead(403).end(); return; }
-      response.end("# TYPE fixture_gauge gauge\nfixture_gauge 42\n");
+      response.end("# TYPE fixture_gauge gauge\nfixture_gauge " + (methods.includes("load") ? 43 : 42) + "\n");
       return;
     }
     if (chunks.length || request.headers.authorization !== "Bearer fixture-key") { response.writeHead(400).end(); return; }
@@ -112,7 +112,7 @@ test.skipIf(!python)("vLLM profiles only new ranks and computes same-rank overla
     async () => { methods.push("load"); return 1; }, async () => { methods.push("warmup"); });
     const rank = { operatorDeviceUs: 20, timeline: { computeUs: 14, communicationUs: 12, overlapUs: 5, exposedCommunicationUs: 7 } };
     expect(result.profile).toMatchObject({ status: "measured", exports: [rank, rank],
-      nodeMetrics: { status: "measured", series: { fixture_gauge: { mean: 42, peak: 42 } } } });
+      nodeMetrics: { status: "measured", series: { fixture_gauge: { first: 42, last: 43 } } } });
     expect(result.profile).toMatchObject({ preset: "full", frontendTraces: ["trace/new.pt.trace.json"],
       categories: { communication: { status: "measured", observed: 2 }, links: { status: "measured" },
         hbmBandwidth: { status: "unavailable" }, cpu: { status: "unavailable" } } });

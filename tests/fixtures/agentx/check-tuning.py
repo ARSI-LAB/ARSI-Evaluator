@@ -5,7 +5,8 @@ import sys
 from tempfile import TemporaryDirectory
 
 sys.path.insert(0, sys.argv[1])
-from service_sampler import counter_exports
+from service_sampler import counter_exports, sample_series, timed_sample
+from threading import Event
 from request_statistics import per_request_tpot
 from native_diagnostics import hbm_channels, native_evidence
 from profile_export import rows
@@ -34,6 +35,25 @@ with TemporaryDirectory() as tmp:
     values, counters = host_reader(root)()
     assert values['host_disk_read_bytes_total{device="sda"}'][1] == 5 * 512
     assert "host_disk_io_milliseconds_total" in counters
+    # Replay shorter than one sampling interval: both boundaries are still available.
+    (root / "net").mkdir()
+    (root / "net/dev").write_text("header\nheader\nlo: 100 0 0 0 0 0 0 0 300\n")
+    (root / "stat").write_text("cpu 10 0 0 20 0 0 0 0\n")
+    read_host = host_reader(root)
+    initial = timed_sample(read_host)
+    (root / "stat").write_text("cpu 15 0 0 25 0 0 0 0\n")
+    (root / "net/dev").write_text("header\nheader\nlo: 142 0 0 0 0 0 0 0 310\n")
+    (root / "diskstats").write_text("8 0 sda 4 0 6 0 2 0 4 0 0 17 0\n")
+    stopped = Event()
+    stopped.set()
+    summary = {}
+    path = root / "local-metrics.jsonl"
+    sample_series(read_host, set(), "local", path, stopped, summary, initial)
+    assert len(path.read_text().splitlines()) == 2
+    assert summary["series"]["host_cpu_busy_percent"]["mean"] == 50
+    assert summary["series"]['host_disk_read_bytes_total{device="sda"}']["delta"] == 512
+    network = summary["series"]['host_receive_bytes_total{interface="lo"}']
+    assert network["delta"] == 42 and network["ratePerSecond"] > 0
     data, = counter_exports(root, "compute", {1: 1})
     assert data["counters"]["ai_core_utilization/mac_ratio"]["mean"] == .2
     assert data["counters"]["ai_vector_core_utilization/mac_ratio"]["mean"] == .8

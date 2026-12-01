@@ -122,16 +122,25 @@ def local_reader(devices):
     return read, expected
 
 
-def sample_series(read, names, endpoint, output_path, stopped, result):
+def timed_sample(read):
+    now, sampled_at = time.time_ns(), time.monotonic_ns()
+    try:
+        return now, sampled_at, read()
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return now, sampled_at, None
+
+
+def sample_series(read, names, endpoint, output_path, stopped, result, initial=None):
     series = {}
     errors = 0
     result.update(endpoint=endpoint, rawSeries="trace/" + output_path.name)
     with output_path.open("w", encoding="utf-8") as output:
+        reading = initial if initial is not None else timed_sample(read)
+        final = False
         while True:
-            now = time.time_ns()
-            sampled_at = time.monotonic_ns()
-            try:
-                values, counters = read()
+            now, sampled_at, values_and_counters = reading
+            if values_and_counters is not None:
+                values, counters = values_and_counters
                 for label, (name, value) in values.items():
                     row = series.setdefault(label, {"name": name, "count": 0, "sum": 0, "peak": value,
                                                     "first": value, "counter": name in counters, "reset": False,
@@ -140,13 +149,17 @@ def sample_series(read, names, endpoint, output_path, stopped, result):
                     row.update(count=row["count"] + 1, sum=row["sum"] + value, last=value,
                                lastNs=sampled_at, peak=max(row["peak"], value))
                 sample = {key: value for key, (_, value) in values.items()}
-            except (OSError, ValueError, subprocess.SubprocessError):
+            else:
                 errors += 1
                 sample = None
             output.write(json.dumps({"timestampNs": str(now), "values": sample}) + "\n")
             output.flush()
-            if stopped.wait(1):
+            if final:
                 break
+            final = stopped.wait(1)
+            if final and initial is None:
+                break
+            reading = timed_sample(read)
     missing = set(names) - {v["name"] for v in series.values()} - series.keys()
     for row in series.values():
         total = row.pop("sum")
@@ -194,7 +207,9 @@ def run(config):
                 result["counterError"] = str(exc)
         def start_reader(key, read, names, endpoint, filename):
             result[key] = {}
-            worker = Thread(target=sample_series, args=(read, names, endpoint, root / filename, stopped, result[key]))
+            # Capture the baseline before announcing readiness to the load generator.
+            initial = timed_sample(read)
+            worker = Thread(target=sample_series, args=(read, names, endpoint, root / filename, stopped, result[key], initial))
             workers.append(worker)
             worker.start()
         if config.get("devices") or config.get("localHost"):
@@ -214,8 +229,6 @@ def run(config):
             result["counterError"] = "msprof exited before replay finished; inspect trace/msprof.log"
     finally:
         stopped.set()
-        for worker in workers:
-            worker.join()
         if proc and proc.poll() is None:
             os.killpg(proc.pid, signal.SIGINT)
             try:
@@ -226,6 +239,8 @@ def run(config):
                 if preset != "full":
                     raise RuntimeError("msprof failed to stop and export within 60 seconds")
                 result["counterError"] = "msprof export timed out"
+        for worker in workers:
+            worker.join()
     if proc and "counterError" not in result:
         try:
             for capture in raw.glob("PROF_*"):
