@@ -10,6 +10,8 @@ export type TaskRef = {
   recordKey: JsonValue;
   /** null means concurrency is owned by an external configuration. */
   measurementConcurrency?: number | null;
+  /** Optional input-token length dimension for measurements at the same concurrency. */
+  measurementInputLength?: number;
 };
 
 export type TaskAttachment = {

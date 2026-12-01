@@ -15,6 +15,7 @@ Choose a task guide, then an executable YAML. Profiles and source locks determin
 | Software engineering code edits | [DeepSWE](deepswe.md) | [Single-machine configuration](../../../playbook/deepswe/deepswe-simpleagent.yaml) |
 | Terminal operations | [Terminal-Bench](terminalbench.md) | [4.0 quick start](../quick-start/terminalbench.md) |
 | SWE-bench Verified | [Harbor execution rules](harbor.md) | [AgentBundle configuration](../../../playbook/swebench/swebench-agentbundle.yaml) |
+| Constrained recommendation on SGLang-GR | [Recommendation](recommendation.md) | [North Star](../../../playbook/recommendation/north-star.yaml) |
 | Model service throughput and latency | [AgentX](agentx.md) | [Performance quick start](../quick-start/agentx.md) |
 | Remote SSH load testing and prefix cache | [AISBench plugin](../../../plugins/aisbench/README.md) | [SSH configuration](../../../plugins/aisbench/playbook/01-ssh.yaml) |
 

@@ -39,6 +39,8 @@ async function fixture(): Promise<string> {
   await writeFile(join(root, "src/runtimes/pi/model-defaults.json"), "{}\n");
   await mkdir(join(root, "src/runtimes/agentx/assets"), { recursive: true });
   await writeFile(join(root, "src/runtimes/agentx/assets/runner.py"), "# AgentX bridge fixture\n");
+  await mkdir(join(root, "src/runtimes/sglang-gr/assets"), { recursive: true });
+  await writeFile(join(root, "src/runtimes/sglang-gr/assets/measure.py"), "# GR client fixture\n");
   await mkdir(join(root, "src/runtimes/hermes/assets"), { recursive: true });
   await writeFile(join(root, "src/runtimes/hermes/assets/runner.py"), "# Hermes output capture fixture\n");
   for (const name of ["worker.py", "workbuddy.py", "Dockerfile", "build-runtime.py"]) await writeFile(join(root, "src/plugins/verifiers/python/runtime", name), "fixture\n");
@@ -102,6 +104,7 @@ test.skipIf(process.platform === "win32")("concurrent stale-checkout CLI starts 
   }
   expect(await readFile(join(root, "dist/runtimes/agentx/assets/runner.py"), "utf8")).toBe("# AgentX bridge fixture\n");
   expect(await readFile(join(root, "dist/runtimes/agentx/assets/reasoning_effort.py"), "utf8")).toBe("# Shared effort fixture\n");
+  expect(await readFile(join(root, "dist/runtimes/sglang-gr/assets/measure.py"), "utf8")).toBe("# GR client fixture\n");
   expect(await readFile(join(root, "dist/runtimes/hermes/assets/runner.py"), "utf8")).toBe("# Hermes output capture fixture\n");
   expect((await launch(root)).code).toBe(0);
   expect((await readFile(join(root, "builds.log"), "utf8")).trim().split("\n")).toHaveLength(1);

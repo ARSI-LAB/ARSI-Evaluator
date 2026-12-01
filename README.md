@@ -51,7 +51,7 @@ ARSI-Evaluator covers three types of evaluation. See the [benchmark list](docs/u
 | Evaluation area | Representative benchmarks | What it evaluates |
 | --- | --- | --- |
 | Model and agent capabilities | GSM8K, MMLU, SWE-bench, Terminal-Bench, WorkBuddy, OfficeQA, and others | Evaluate question answering, coding, terminal, office, and web tasks. Custom Harbor tasks are also supported. |
-| Inference engine performance | AgentX, AISBench | Replay agent request traces and load-test model services to measure throughput, latency, and prefix cache metrics. [AgentX guide](docs/users/benchmarks/agentx.md) · [AISBench guide (Chinese)](plugins/aisbench/README.md) |
+| Inference engine performance | AgentX, AISBench, [SGLang-GR recommendation](docs/users/benchmarks/recommendation.md) | Replay agent request traces and load-test model services to measure throughput, latency, and prefix cache metrics. [AgentX guide](docs/users/benchmarks/agentx.md) · [AISBench guide (Chinese)](plugins/aisbench/README.md) |
 | Kernel performance | kernel | Verify kernel correctness and measure execution time and speedup. [Kernel evaluation guide](docs/users/benchmarks/kernel-npu.md) |
 
 ## 📊 Evaluation Results

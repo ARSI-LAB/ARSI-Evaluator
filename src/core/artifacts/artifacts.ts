@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { lstat, readdir } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep, win32 } from "node:path";
-import type { AttemptKey, RunManifest, FileEntry, FileManifest } from "../contracts/result.js";
+import type { AttemptKey, MeasurementPoint, RunManifest, FileEntry, FileManifest } from "../contracts/result.js";
 
 const metadata = new Set(["allocation.json", "result.json", "files.json"]);
 const inventoryFailure = "inventory read failed";
@@ -30,7 +30,13 @@ async function evidencePathState(root: string, path: string): Promise<"absent" |
 export function safeTaskKey(taskId: string): string {
   return createHash("sha256").update(taskId).digest("hex");
 }
-export function measurementDirectory(concurrency: number | null | undefined): string {
+export function measurementDirectory(concurrency: MeasurementPoint | undefined): string {
+  if (concurrency && typeof concurrency === "object") {
+    const { inputLength, concurrency: load } = concurrency;
+    if (!Number.isSafeInteger(inputLength) || inputLength < 1 || !Number.isSafeInteger(load) || load < 1)
+      throw new Error("Invalid length/concurrency measurement point");
+    return `L${inputLength}-c${load}`;
+  }
   if (concurrency === null) return "configured";
   if (concurrency === undefined || !Number.isSafeInteger(concurrency) || concurrency < 1) throw new Error("Unknown measurement point");
   return `c${concurrency}`;

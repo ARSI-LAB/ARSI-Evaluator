@@ -12,7 +12,7 @@ type ProfileOptions = {
   endpoint: string; key: string; directory: string; destination: string; exportTimeoutSeconds: number;
   provider?: "vllm" | "sglang"; preset?: "full" | "timeline" | "compute" | "cache" | "bandwidth"; devices?: number[];
   nodeMetrics?: { endpoint: string; names: string[] }; analysisPython?: string; samplerPython?: string;
-  pythonExecutable?: string; serviceNode?: string; signal: AbortSignal;
+  collectorPython?: string; pythonExecutable?: string; serviceNode?: string; signal: AbortSignal;
 };
 
 export async function captureServiceProfile<T>(options: ProfileOptions, measure: () => Promise<T>, warmup?: () => Promise<void>) {
@@ -35,7 +35,8 @@ async function captureWindow<T>(options: ProfileOptions, node: ProfileNode | und
   const base = new URL(options.endpoint);
   if (!["http:", "https:"].includes(base.protocol) || base.username || base.password || base.search || base.hash)
     throw new TypeError("Service profiling requires a credential-free HTTP(S) service URL");
-  const python = node ? { executable: "python3" } : await resolveAgentXPython(options.pythonExecutable, signal);
+  const python = node ? { executable: "python3" } : options.collectorPython
+    ? { executable: options.collectorPython } : await resolveAgentXPython(options.pythonExecutable, signal);
   const fixed = options.provider === "vllm";
   const full = options.preset === "full";
   const hardware = options.preset && !full && options.preset !== "timeline";
