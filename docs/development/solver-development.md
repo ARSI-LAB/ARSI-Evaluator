@@ -16,7 +16,7 @@
 
 调用模型时，用 `bindSolverService(runtime)` 读取 `benchmark.solver.service` 选中的模型和认证，向模型请求传递 `context.signal`。可参考 [`choice-logprobs`](../../src/plugins/solvers/choice-logprobs.ts) 和它的[注册工厂](../../src/plugins/solvers/index.ts)。Solver 使用 `PublicTask` 和执行环境，评分由 Benchmark 或 Verifier 完成。外置 Solver 的编译和加载见[独立项目中的 Solver](external-plugins.md#独立项目中的-solver)。
 
-Solver 在 `context.paths.agent` 下保存 `trajectory.jsonl` 和 `session.jsonl`。轨迹事件包含当前 attempt 的 `key`、从 1 开始连续递增的 `seq`，完成时写一个末尾 `end` 事件。参照[最小示例](add-solver.md#最小示例)检查文件内容。记录错误、模型请求和工具输出时先脱敏。
+Solver 在 `context.paths.agent` 下写入 ATIF-v1.7 文档 `trajectory.json` 和后端会话 `session.jsonl`。外部插件可从包根导入 `TrajectoryWriter`；按顺序传入已脱敏的输入、消息、工具调用与结果，成功结束后关闭写入器。文档的 `steps[].step_id` 从 1 连续编号，`extra.complete` 标记是否已收到结束事件。参见[最小示例](add-solver.md#最小示例)。
 
 ## 声明安装步骤
 

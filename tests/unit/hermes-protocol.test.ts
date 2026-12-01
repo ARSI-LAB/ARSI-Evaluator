@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 import type { AttemptContext, ProcessHandle } from "../../src/index.js";
 import { consumeHermes } from "../../src/runtimes/hermes/protocol.js";
-import { validateSequence, type TrajectoryEvent } from "../../src/core/artifacts/trajectory.js";
+import type { AtifTrajectory } from "../../src/core/artifacts/atif.js";
 
 const roots: string[] = [];
 
@@ -45,8 +45,8 @@ async function writeUsage(root: string, value: unknown): Promise<string> {
 
 async function evidence(value: AttemptContext) {
   const session = await readFile(join(value.paths.agent, "session.jsonl"), "utf8");
-  const trajectoryText = await readFile(join(value.paths.agent, "trajectory.jsonl"), "utf8");
-  const trajectory = trajectoryText.trimEnd().split(String.fromCharCode(10)).filter(Boolean).map(line => JSON.parse(line) as TrajectoryEvent);
+  const trajectoryText = await readFile(join(value.paths.agent, "trajectory.json"), "utf8");
+  const trajectory = JSON.parse(trajectoryText) as AtifTrajectory;
   const stderr = await readFile(join(value.paths.agent, "stderr.log"), "utf8");
   return { session, trajectory, stderr };
 }
@@ -64,8 +64,8 @@ test("treats exit 0 as success, synthesizes the trajectory, and maps the usage f
 
   expect(result).toEqual({ finalText: "Answer: 42", usage: { inputTokens: 12, outputTokens: 5, totalTokens: 17 } });
   const saved = await evidence(value);
-  expect(saved.trajectory.map(event => event.type)).toEqual(["start", "usage", "end"]);
-  expect(validateSequence(saved.trajectory)).toEqual({ complete: true, missing: [] });
+  expect(saved.trajectory.final_metrics).toMatchObject({ total_prompt_tokens: 12, total_completion_tokens: 5 });
+  expect(saved.trajectory.extra.complete).toBe(true);
   expect(JSON.parse(saved.session).exitCode).toBe(0);
   expect(saved.stderr).toBe("model cache hit");
   expect(process.stopped()).toBe(0);
@@ -78,8 +78,8 @@ test("gates on a nonzero exit code and never reads stdout as the answer (H4)", a
 
   await expect(consumeHermes(process.handle, value, "", usagePath)).rejects.toMatchObject({ code: "SOLVER_PROCESS_CRASHED" });
   const saved = await evidence(value);
-  expect(saved.trajectory.some(event => event.type === "end")).toBe(false);
-  expect(saved.trajectory.some(event => event.type === "error")).toBe(true);
+  expect(saved.trajectory.extra.complete).toBe(false);
+  expect(saved.trajectory.steps.some(step => step.extra?.type === "error")).toBe(true);
   expect(saved.session).not.toContain("hermes exploded");
 });
 
@@ -99,7 +99,7 @@ test("rejects an empty answer (exit 1) instead of returning a blank result", asy
 
   await expect(consumeHermes(process.handle, value, "", usagePath)).rejects.toMatchObject({ code: "SOLVER_PROCESS_CRASHED" });
   const saved = await evidence(value);
-  expect(saved.trajectory.some(event => event.type === "end")).toBe(false);
+  expect(saved.trajectory.extra.complete).toBe(false);
 });
 
 test("keeps usage unknown when the usage file is missing", async () => {
@@ -108,7 +108,7 @@ test("keeps usage unknown when the usage file is missing", async () => {
 
   const result = await consumeHermes(process.handle, value, "", join(value.paths.agent, "usage.json"));
   expect(result).toEqual({ finalText: "done", usage: { inputTokens: null, outputTokens: null, totalTokens: null } });
-  expect(validateSequence((await evidence(value)).trajectory)).toEqual({ complete: true, missing: [] });
+  expect((await evidence(value)).trajectory.extra.complete).toBe(true);
 });
 
 test("rejects an interrupted exit (SIGINT, code 130)", async () => {
@@ -161,5 +161,5 @@ test("stops the process and retains partial evidence when cancelled", async () =
   await expect(consuming).rejects.toMatchObject({ name: "AbortError" });
   expect(stopped).toBe(1);
   const saved = await evidence(value);
-  expect(saved.trajectory.some(event => event.type === "end")).toBe(false);
+  expect(saved.trajectory.extra.complete).toBe(false);
 });

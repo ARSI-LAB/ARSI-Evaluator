@@ -1,3 +1,4 @@
+import { readAtif } from "../artifacts/read-atif.js";
 import { createReadStream } from "node:fs";
 import { createInterface } from "node:readline";
 import { join } from "node:path";
@@ -8,7 +9,25 @@ import { trajectoryType } from "./record-validation.js";
 export async function collectAttemptAccounting(root: string, record: Pick<AttemptRecord, "key" | "solve" | "accounting">): Promise<void> {
   const usage: Usage = { inputTokens: null, outputTokens: null, totalTokens: null };
   let cost: number | null = null;
-  {
+  let legacy = false;
+  try {
+    const trajectory = await readAtif(root, record.key);
+    if (trajectory) {
+      const totals = trajectory.final_metrics;
+      const sums: Record<string, number> = {};
+      for (const step of trajectory.steps) {
+        const metrics = step.metrics;
+        if (!metrics || !(metrics.prompt_tokens || metrics.completion_tokens)) continue;
+        for (const [name, value] of Object.entries(metrics)) sums[name] = (sums[name] ?? 0) + value;
+      }
+      const knownMax = (a?: number, b?: number) => a === undefined && b === undefined ? null : Math.max(a ?? 0, b ?? 0);
+      usage.inputTokens = knownMax(sums.prompt_tokens, totals.total_prompt_tokens);
+      usage.outputTokens = knownMax(sums.completion_tokens, totals.total_completion_tokens);
+      usage.totalTokens = knownMax(totals.extra?.total_tokens, usage.inputTokens !== null && usage.outputTokens !== null ? usage.inputTokens + usage.outputTokens : undefined);
+      cost = knownMax(sums.cost_usd, totals.total_cost_usd);
+    } else legacy = true;
+  } catch { /* Unusable ATIF evidence leaves the solver totals as the only source. */ }
+  if (legacy) {
     const stream = createReadStream(join(root, "agent/trajectory.jsonl"), { encoding: "utf8" });
     const lines = createInterface({ input: stream, crlfDelay: Infinity });
     let ordinal = 0;

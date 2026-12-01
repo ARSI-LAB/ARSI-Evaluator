@@ -36,7 +36,7 @@ export class TracerClient {
     await this.post(`/v1/runs/${encodeURIComponent(epoch)}/finish`, "{}");
   }
 
-  /** Sends raw Evaluator trajectory events and/or result rows as NDJSON. */
+  /** Transports ATIF documents, legacy event rows and attempt outcomes as NDJSON. */
   async ingest(attemptId: string, lines: readonly string[]): Promise<void> {
     const rows = lines.filter(line => line.trim() !== "");
     if (!rows.length || !(await this.ensure())) return;

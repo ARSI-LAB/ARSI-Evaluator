@@ -123,7 +123,7 @@ export async function runAttemptStep(
         ...(task.input.payload === undefined ? {} : { payload: structuredClone(task.input.payload) }),
         ...(task.input.skillsDirectories === undefined ? {} : { skillsDirectories: [...task.input.skillsDirectories] }),
         ...(task.input.mcpServers === undefined ? {} : { mcpServers: task.input.mcpServers.map(server => ({ name: server.name, transport: server.transport, url: server.url })) }) };
-      const solved = await resources.solve(input, { key, paths, signal, activity, warning: warning => {
+      const solved = await resources.solve(input, { key, paths, signal, prompt: input.prompt, activity, warning: warning => {
         if (!resources.acceptingResources) return;
         if (!isErrorCode(warning.code)) throw new EvaluatorError("SOLVER_PROTOCOL_INVALID", "Solver warning uses an unregistered error code");
         const item = { phase: "solve" as const, code: warning.code, message: redactDiagnostic(warning.message, secrets) };

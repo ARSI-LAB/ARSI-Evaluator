@@ -97,11 +97,53 @@ type CliProtocol = {
   finish(exit: ExitResult, stderr: string): SolveResult;
 };
 
+/** Keep the full native record in session.jsonl and publish its conversation semantics in ATIF. */
+async function writeCliEvent(writer: TrajectoryWriter, type: string, safe: JsonValue): Promise<void> {
+  const event = record(safe);
+  const message = record(event?.message);
+  if (message && (event?.type === "assistant" || event?.type === "user")) {
+    await writer.append("message", { ...message, role: event.type });
+    return;
+  }
+  const update = record(record(message?.params)?.update);
+  if (update?.sessionUpdate === "agent_message_chunk" || update?.sessionUpdate === "agent_thought_chunk") {
+    await writer.append(update.sessionUpdate === "agent_message_chunk" ? "text" : "thinking", { text: record(update.content)?.text ?? "" });
+    return;
+  }
+  if (update?.sessionUpdate === "tool_call") {
+    await writer.append("tool_call", { callId: update.toolCallId ?? null, tool: update.title ?? update.kind ?? "tool", input: update.rawInput ?? {} });
+    return;
+  }
+  if (update?.sessionUpdate === "tool_call_update" && (update.status === "completed" || update.status === "failed")) {
+    await writer.append("tool_result", { callId: update.toolCallId ?? null, status: update.status === "failed" ? "error" : "completed",
+      result: update.rawOutput ?? update.content ?? "" });
+    return;
+  }
+  const item = record(event?.item);
+  if (item && (event?.type === "item.started" || event?.type === "item.completed")) {
+    if (item.type === "agent_message" || item.type === "reasoning") {
+      if (event.type === "item.completed") {
+        if (item.type === "agent_message") await writer.append("message", { role: "assistant", content: item.text ?? "" });
+        else await writer.append("thinking", { text: item.text ?? "" });
+      }
+      return;
+    }
+    if (item.type === "command_execution" || item.type === "mcp_tool_call") {
+      await writer.append("tool_call", { ...item, name: item.tool ?? item.type, arguments: item.arguments ?? { command: item.command ?? "" } });
+      if (event.type === "item.completed") await writer.append("tool_result", { ...item,
+        isError: item.status === "failed" || (typeof item.exit_code === "number" && item.exit_code !== 0),
+        result: item.aggregated_output ?? item.result ?? "" });
+      return;
+    }
+  }
+  await writer.append(type, safe);
+}
+
 export async function consumeCliJsonl(
   handle: ProcessHandle, context: AttemptContext, secrets: readonly string[], protocol: CliProtocol,
 ): Promise<SolveResult> {
   const { signal, paths, key } = context;
-  const trajectory = new TrajectoryWriter(join(paths.agent, "trajectory.jsonl"), key);
+  const trajectory = new TrajectoryWriter(join(paths.agent, "trajectory.json"), key);
   let session: FileHandle | undefined;
   let stderr: FileHandle | undefined;
   let pending: Promise<unknown>[] = [handle.done];
@@ -115,12 +157,12 @@ export async function consumeCliJsonl(
   try {
     session = await open(join(paths.agent, "session.jsonl"), "a", 0o600);
     stderr = await open(join(paths.agent, "stderr.log"), "a", 0o600);
-    await trajectory.append("start", { solver: protocol.solver });
+    await trajectory.append("start", redactEvidence({ solver: protocol.solver, ...(context.prompt !== undefined && { prompt: context.prompt }) }, secrets));
     const sessionLog = session;
     const stdout = readEvents(handle.stdout, protocol.label, async event => {
       const safe = redactEvidence(event, secrets);
       await sessionLog.appendFile(`${JSON.stringify(safe)}\n`, "utf8");
-      await trajectory.append(`${protocol.solver}.${redactDiagnostic(event.type, secrets)}`, safe);
+      await writeCliEvent(trajectory, `${protocol.solver}.${redactDiagnostic(event.type, secrets)}`, safe);
       protocol.accept(event);
     });
     const stderrOutput = saveStderr(handle.stderr, stderr, secrets, protocol.label);

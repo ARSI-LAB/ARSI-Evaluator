@@ -190,6 +190,7 @@ class DshStreamState {
     private readonly label: string,
     private readonly inspectOutput: (reference: string) => Promise<FileEntry>,
     private readonly activity?: ActivityListener,
+    private readonly prompt?: string,
   ) {}
 
   async accept(value: JsonValue, index: number): Promise<void> {
@@ -291,7 +292,7 @@ class DshStreamState {
     string(value.sessionId, "session.sessionId", true);
     string(value.cwd, "session.cwd", true);
     this.sessionSeen = true;
-    await this.trajectory.append("start", eventData(value, this.secret), true);
+    await this.trajectory.append("start", { ...eventData(value, this.secret), ...(this.prompt !== undefined && { prompt: redactText(this.prompt, this.secret) }) }, true);
   }
 
   private async status(value: JsonRecord): Promise<void> {
@@ -527,7 +528,7 @@ export async function consumeDsh(
   limits = validatedLimits(limits);
   const sessionPath = join(context.paths.agent, "session.jsonl");
   const stderrPath = join(context.paths.agent, "stderr.log");
-  const trajectory = new TrajectoryWriter(join(context.paths.agent, "trajectory.jsonl"), context.key);
+  const trajectory = new TrajectoryWriter(join(context.paths.agent, "trajectory.json"), context.key, 256, label.toLowerCase());
   let session: FileHandle;
   try {
     session = await open(sessionPath, "a", 0o600);
@@ -535,7 +536,7 @@ export async function consumeDsh(
     await Promise.allSettled([handle.stop(100), trajectory.close()]);
     throw error;
   }
-  const state = new DshStreamState(trajectory, secret, label, reference => inspectToolOutput(context, reference), context.activity);
+  const state = new DshStreamState(trajectory, secret, label, reference => inspectToolOutput(context, reference), context.activity, context.prompt);
   let stopRequested = false;
   const requestStop = async (): Promise<void> => {
     if (stopRequested) return;

@@ -8,6 +8,8 @@ export type AttemptContext = {
   key: AttemptKey;
   paths: AttemptPaths;
   signal: AbortSignal;
+  /** Public prompt for runtime adapters whose output stream omits the input. */
+  prompt?: string;
   activity?: ActivityListener;
   /** Nonfatal Solver diagnostics; do not change scoring or terminate the task. */
   warning?: (warning: { code: ErrorCode; message: string }) => void;

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import type { AttemptContext, ProcessHandle } from "../../src/index.js";
-import { validateSequence, type TrajectoryEvent } from "../../src/core/artifacts/trajectory.js";
+import type { AtifTrajectory } from "../../src/core/artifacts/atif.js";
 import { consumeJiuwenswarm, parseJiuwenswarmEnvelope } from "../../src/runtimes/jiuwenswarm/protocol.js";
 
 const roots: string[] = [];
@@ -75,13 +75,10 @@ test("assembles delta and final text and maps usage counters", async () => {
     exitCode: 0,
     usage: { inputTokens: 12, outputTokens: 5, totalTokens: 17 },
   });
-  const trajectory = (await readFile(join(value.paths.agent, "trajectory.jsonl"), "utf8"))
-    .trimEnd()
-    .split(String.fromCharCode(10))
-    .map(line => JSON.parse(line) as TrajectoryEvent);
-  expect(trajectory.map(event => event.type)).toEqual(["start", "text", "usage", "end"]);
-  expect(trajectory[1]?.data).toEqual({ text: "答案是 2" });
-  expect(validateSequence(trajectory)).toEqual({ complete: true, missing: [] });
+  const trajectory = JSON.parse(await readFile(join(value.paths.agent, "trajectory.json"), "utf8")) as AtifTrajectory;
+  expect(trajectory.steps.at(-1)).toMatchObject({ source: "agent", message: "答案是 2" });
+  expect(trajectory.final_metrics).toMatchObject({ total_prompt_tokens: 12, total_completion_tokens: 5 });
+  expect(trajectory.extra.complete).toBe(true);
   expect(process.stopped()).toBe(0);
 });
 
@@ -100,18 +97,15 @@ test("preserves native tool diagnostics in order and coalesces streaming text", 
 
   await consumeJiuwenswarm(processHandle({ stdout }).handle, value, "");
 
-  const trajectory = (await readFile(join(value.paths.agent, "trajectory.jsonl"), "utf8"))
-    .trimEnd().split("\n").map(line => JSON.parse(line) as TrajectoryEvent);
-  expect(trajectory.map(event => event.type)).toEqual(["start", "text", "tool_call", "tool_result", "tool_call", "tool_result", "text", "usage", "end"]);
-  expect(trajectory.slice(1, 7).map(event => event.data)).toEqual([
-    { text: "Checking source." },
-    { tool: "read_file", callId: "c1", input: { file_path: "/workspace/input/demo.txt" } },
-    { tool: "read_file", callId: "c1", status: "error", result: "field missing" },
-    { tool: "bash", callId: "c2", input: { command: "ls /workspace/output" } },
-    { tool: "bash", callId: "c2", status: "completed", result: { files: ["demo.xlsx"] } },
-    { text: "Saved demo.xlsx" },
+  const trajectory = JSON.parse(await readFile(join(value.paths.agent, "trajectory.json"), "utf8")) as AtifTrajectory;
+  expect(trajectory.steps.filter(step => step.tool_calls)).toMatchObject([
+    { tool_calls: [{ function_name: "read_file", tool_call_id: "c1", arguments: { file_path: "/workspace/input/demo.txt" } }],
+      observation: { results: [{ source_call_id: "c1", content: "field missing", extra: { status: "error" } }] } },
+    { tool_calls: [{ function_name: "bash", tool_call_id: "c2", arguments: { command: "ls /workspace/output" } }],
+      observation: { results: [{ source_call_id: "c2", content: JSON.stringify({ files: ["demo.xlsx"] }) }] } },
   ]);
-  expect(validateSequence(trajectory)).toEqual({ complete: true, missing: [] });
+  expect(trajectory.steps.some(step => step.message === "Checking source.")).toBe(true);
+  expect(trajectory.extra.complete).toBe(true);
 });
 
 test("records redacted thinking in order with tool calls and assistant text", async () => {
@@ -130,13 +124,10 @@ test("records redacted thinking in order with tool calls and assistant text", as
   ]);
   const result = await consumeJiuwenswarm(processHandle({ stdout }).handle, value, "secret-key");
   expect(result.finalText).toBe("I will check. Done");
-  const trajectory = (await readFile(join(value.paths.agent, "trajectory.jsonl"), "utf8"))
-    .trimEnd().split("\n").map(line => JSON.parse(line) as TrajectoryEvent);
-  expect(trajectory.map(event => event.type))
-    .toEqual(["start", "text", "thinking", "tool_call", "tool_result", "thinking", "text", "usage", "end"]);
-  expect(trajectory.filter(event => event.type === "thinking").map(event => event.data))
-    .toEqual([{ text: "Use [redacted]" }, { text: "The tool succeeded." }]);
-  expect(validateSequence(trajectory)).toEqual({ complete: true, missing: [] });
+  const trajectory = JSON.parse(await readFile(join(value.paths.agent, "trajectory.json"), "utf8")) as AtifTrajectory;
+  expect(trajectory.steps.flatMap(step => step.reasoning_content ?? []))
+    .toEqual(["Use [redacted]", "The tool succeeded."]);
+  expect(trajectory.extra.complete).toBe(true);
 });
 
 test("redacts nested tool arguments, results and identifiers before writing diagnostics", async () => {
@@ -151,11 +142,12 @@ test("redacts nested tool arguments, results and identifiers before writing diag
 
   await consumeJiuwenswarm(processHandle({ stdout }).handle, value, secret);
 
-  const text = await readFile(join(value.paths.agent, "trajectory.jsonl"), "utf8");
+  const text = await readFile(join(value.paths.agent, "trajectory.json"), "utf8");
   expect(text).not.toContain(encoded);
-  const trajectory = text.trimEnd().split("\n").map(line => JSON.parse(line) as TrajectoryEvent);
-  expect(trajectory[1]?.data).toEqual({ tool: "tool-[redacted]", callId: "[redacted]", input: { "[redacted]": [{ value: "[redacted]" }, { url: "[redacted]" }] } });
-  expect(trajectory[2]?.data).toEqual({ tool: "[redacted]", callId: "[redacted]", status: "completed", result: { items: ["[redacted]", "[redacted]"] } });
+  const doc = JSON.parse(text) as AtifTrajectory;
+  expect(doc.steps[1]).toMatchObject({ tool_calls: [{ function_name: "tool-[redacted]", tool_call_id: "[redacted]",
+    arguments: { "[redacted]": [{ value: "[redacted]" }, { url: "[redacted]" }] } }],
+    observation: { results: [{ source_call_id: "[redacted]", content: JSON.stringify({ items: ["[redacted]", "[redacted]"] }) }] } });
 });
 
 test("reports a runtime error envelope even when the process exits 0", async () => {
@@ -183,10 +175,9 @@ test("maps only the process CLI's explicit deadline to a solve phase timeout and
     message: "jiuwenswarm reported an error: process CLI execution timed out",
     cause: { code: "INTERNAL_ERROR" },
   });
-  const trajectory = (await readFile(join(value.paths.agent, "trajectory.jsonl"), "utf8"))
-    .trimEnd().split("\n").map(line => JSON.parse(line) as TrajectoryEvent);
-  expect(trajectory.map(item => item.type)).toEqual(["start", "text", "error"]);
-  expect(trajectory.at(-1)?.data).toMatchObject({ code: "SOLVER_AGENT_TIMEOUT" });
+  const trajectory = JSON.parse(await readFile(join(value.paths.agent, "trajectory.json"), "utf8")) as AtifTrajectory;
+  expect(trajectory.steps.map(step => step.source)).toEqual(["system", "agent", "system"]);
+  expect(trajectory.steps.at(-1)?.extra?.details).toMatchObject({ code: "SOLVER_AGENT_TIMEOUT" });
   expect(await readFile(join(value.paths.agent, "stderr.log"), "utf8")).toBe("runtime cancelled");
   expect(process.stopped()).toBe(1);
 });
@@ -202,10 +193,9 @@ test.each(["recovery-exhausted", "iteration-budget-exhausted"])(
     const result = await consumeJiuwenswarm(process.handle, { ...value, warning: warning => warnings.push(warning) }, "");
     expect(result.finalText).toBe("partial");
     expect(warnings).toEqual([expect.objectContaining({ code: "SOLVER_OUTPUT_LIMIT", message: expect.stringContaining(message) })]);
-    const trajectory = (await readFile(join(value.paths.agent, "trajectory.jsonl"), "utf8"))
-      .trimEnd().split("\n").map(line => JSON.parse(line) as TrajectoryEvent);
-    expect(trajectory.some(item => item.type === "error")).toBe(false);
-    expect(trajectory.at(-1)?.data).toMatchObject({ status: "completed", finalText: "partial" });
+    const trajectory = JSON.parse(await readFile(join(value.paths.agent, "trajectory.json"), "utf8")) as AtifTrajectory;
+    expect(trajectory.steps.some(step => step.extra?.type === "error")).toBe(false);
+    expect(trajectory.extra).toMatchObject({ status: "completed", final_text: "partial" });
     expect(await readFile(join(value.paths.agent, "stderr.log"), "utf8")).toBe("local guard fixture");
   },
 );

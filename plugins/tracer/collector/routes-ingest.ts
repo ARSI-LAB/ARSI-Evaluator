@@ -208,7 +208,7 @@ export function registerIngestRoutes(router: Router): void {
     const entries = parseFilesPayload(files);
     if (entries.length === 0) {
       return replyJson(
-        { error: msg(lang, "No recognizable files (agentx-summary.json / trajectory.jsonl)", "没有可识别的文件（agentx-summary.json / trajectory.jsonl）") },
+        { error: msg(lang, "No recognizable files (agentx-summary.json / trajectory.json / trajectory.jsonl)", "没有可识别的文件（agentx-summary.json / trajectory.json / trajectory.jsonl）") },
         400,
       );
     }

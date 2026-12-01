@@ -122,7 +122,7 @@ test.for(["standard", "native", "configured"])("%s SSH measurements commit a com
       if (!paths) throw new Error("Missing attempt directory");
       const manifest = JSON.parse(await readFile(join(paths.root, "files.json"), "utf8"));
       expect(manifest.missing).toEqual([]);
-      expect(manifest.files.map((file: { path: string }) => file.path)).toEqual(expect.arrayContaining(["performance/agent/session.jsonl", "performance/agent/trajectory.jsonl"]));
+      expect(manifest.files.map((file: { path: string }) => file.path)).toEqual(expect.arrayContaining(["performance/agent/session.jsonl", "performance/agent/trajectory.json"]));
       const session = await readFile(join(paths.root, "performance/agent/session.jsonl"), "utf8");
       expect(session).not.toContain(secret);
       const run = dirname(paths.root);

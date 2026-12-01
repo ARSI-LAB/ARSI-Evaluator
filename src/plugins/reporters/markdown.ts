@@ -59,7 +59,7 @@ export function renderMarkdown(snapshot: ResultSnapshot, metrics: MetricResults,
     if (!record) { lines.push(`| ${escaped(id)} | pending | — | — | — | — | — | — |`); continue; }
     const safe = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/.test(record.key.attemptId) && !record.key.attemptId.endsWith(".");
     const root = `${evidenceRoot}${resultDirectory(snapshot.run, record.key)}/`;
-    const evidence = safe ? `[result](${root}${snapshot.run.resultLayout ? "measurement.json" : "result.json"}) · [文件清单](${root}files.json)${record.trajectory ? ` · [轨迹](${root}agent/trajectory.jsonl)` : ""}` : "无有效证据路径";
+    const evidence = safe ? `[result](${root}${snapshot.run.resultLayout ? "measurement.json" : "result.json"}) · [文件清单](${root}files.json)${record.trajectory ? ` · [轨迹](${root}${record.trajectory})` : ""}` : "无有效证据路径";
     const errors = [...new Set(record.errors.map(error => error.code))].join("; ");
     lines.push(`| ${escaped(id)} | ${attemptStatus(record)}${attemptTimeoutKind(record) ? ` (${attemptTimeoutKind(record)})` : ""} | ${evaluationScore(record) ?? "—"} | ${record.phaseDurationMs.solve === undefined ? "—" : (record.phaseDurationMs.solve / 1000).toFixed(2)} | ${record.phaseDurationMs.verify === undefined ? "—" : (record.phaseDurationMs.verify / 1000).toFixed(2)} | ${record.collection.trajectory} / ${record.collection.artifacts} | ${escaped(errors) || "—"} | ${evidence} |`);
   }

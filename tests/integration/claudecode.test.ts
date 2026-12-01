@@ -57,7 +57,7 @@ function enabled(environment: string): boolean {
 }
 
 async function checkEvidence(agent: string): Promise<void> {
-  for (const filename of ["session.jsonl", "trajectory.jsonl", "stderr.log"]) {
+  for (const filename of ["session.jsonl", "trajectory.json", "stderr.log"]) {
     expect(await readFile(join(agent, filename), "utf8")).not.toContain(secret);
   }
 }

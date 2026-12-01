@@ -14,7 +14,7 @@ export class KernelReplaySolver implements Solver {
     const payload = expectRecord(input.payload, "kernel replay payload");
     if (typeof payload.candidateSha256 !== "string" || !/^[a-f0-9]{64}$/u.test(payload.candidateSha256))
       throw new TypeError("Missing locked kernel candidate digest");
-    const writer = new TrajectoryWriter(join(context.paths.agent, "trajectory.jsonl"), context.key);
+    const writer = new TrajectoryWriter(join(context.paths.agent, "trajectory.json"), context.key);
     try {
       await writer.append("start", { solver: "kernel-replay" });
       const submission = { operation: "submit-existing-kernel", candidateSha256: payload.candidateSha256, modelCalled: false };

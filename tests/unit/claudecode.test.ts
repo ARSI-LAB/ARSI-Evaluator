@@ -39,11 +39,12 @@ test("Claude Code handles split UTF-8, includes cached input and redacts evidenc
   const split = output.indexOf(Buffer.from("答")) + 1;
   expect(await consumeClaudeCode(processWith(chunks(output.subarray(0, split), output.subarray(split))), context, secret))
     .toEqual({ finalText: "答案\n[redacted]", usage: { inputTokens: 17, outputTokens: 7, totalTokens: 24 } });
-  for (const filename of ["session.jsonl", "trajectory.jsonl", "stderr.log"]) {
+  for (const filename of ["session.jsonl", "trajectory.json", "stderr.log"]) {
     expect(await readFile(join(context.paths.agent, filename), "utf8")).not.toContain(secret);
   }
-  expect((await readFile(join(context.paths.agent, "trajectory.jsonl"), "utf8")).trim().split("\n").map(line => JSON.parse(line).type))
-    .toEqual(["start", "claudecode.assistant", "claudecode.result", "usage", "end"]);
+  const doc = JSON.parse(await readFile(join(context.paths.agent, "trajectory.json"), "utf8"));
+  expect(doc).toMatchObject({ agent: { name: "claudecode" }, extra: { complete: true },
+    final_metrics: { total_prompt_tokens: 17, total_completion_tokens: 7 } });
 });
 
 test.each([
@@ -65,7 +66,7 @@ test.each([
   const handle = processWith(stdout, code);
   await expect(consumeClaudeCode(handle, context, secret)).rejects.toMatchObject({ code: expected });
   expect(handle.stop).toHaveBeenCalledOnce();
-  const trajectory = await readFile(join(context.paths.agent, "trajectory.jsonl"), "utf8");
+  const trajectory = await readFile(join(context.paths.agent, "trajectory.json"), "utf8");
   expect(trajectory).toContain('"type":"error"');
   expect(trajectory).not.toContain('"type":"end"');
 });

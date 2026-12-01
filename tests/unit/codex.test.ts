@@ -42,12 +42,13 @@ test("Codex reads split UTF-8 events, selects the last answer and removes the ke
   const split = output.indexOf(Buffer.from("答")) + 1;
   const result = await consumeCodex(processWith(chunks(output.subarray(0, split), output.subarray(split))), context, secret);
   expect(result).toEqual({ finalText: "答案\n[redacted]", usage: { inputTokens: 13, outputTokens: 7, totalTokens: 20 } });
-  for (const filename of ["session.jsonl", "trajectory.jsonl", "stderr.log"]) {
+  for (const filename of ["session.jsonl", "trajectory.json", "stderr.log"]) {
     expect(await readFile(join(context.paths.agent, filename), "utf8")).not.toContain(secret);
   }
-  const trajectory = (await readFile(join(context.paths.agent, "trajectory.jsonl"), "utf8")).trim().split("\n").map(line => JSON.parse(line));
-  expect(trajectory.map(event => event.seq)).toEqual([1, 2, 3, 4, 5, 6, 7]);
-  expect(trajectory.at(-1)).toMatchObject({ type: "end", key: context.key });
+  const trajectory = JSON.parse(await readFile(join(context.paths.agent, "trajectory.json"), "utf8"));
+  expect(trajectory).toMatchObject({ schema_version: "ATIF-v1.7", session_id: context.key.attemptId,
+    extra: { run_id: context.key.runId, task_id: context.key.taskId, complete: true } });
+  expect(trajectory.steps).toContainEqual(expect.objectContaining({ source: "agent", message: "答案\n[redacted]" }));
 });
 
 test("Codex accepts an artifact-only turn and records missing usage as unknown", async () => {
@@ -77,7 +78,7 @@ test.each([
   const handle = processWith(stdout, code);
   await expect(consumeCodex(handle, context, secret)).rejects.toMatchObject({ code: expected });
   expect(handle.stop).toHaveBeenCalledOnce();
-  const trajectory = await readFile(join(context.paths.agent, "trajectory.jsonl"), "utf8");
+  const trajectory = await readFile(join(context.paths.agent, "trajectory.json"), "utf8");
   expect(trajectory).toContain('"type":"error"');
   expect(trajectory).not.toContain('"type":"end"');
 });

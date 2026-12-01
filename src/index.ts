@@ -119,3 +119,5 @@ export type { KernelContract, KernelAssessment, KernelCheck, KernelEffectiveProt
 
 export { parseKernelTimingEvidence, auditKernelTimingSample } from "./plugins/benchmarks/operator/kernel/timing.js";
 export type { KernelTimingEvidence, KernelTimingSample, KernelTimingRow } from "./plugins/benchmarks/operator/kernel/timing.js";
+
+export { TrajectoryWriter } from "./core/artifacts/trajectory.js";

@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile, appendFile } from "node:fs/promises";
 import { join, posix } from "node:path";
 import { setTimeout } from "node:timers/promises";
-import { bindService, bindSolverService, captureServiceProfile, validateServiceEvidence, fingerprintConfig, redactDiagnostic } from "arsi-evaluator";
+import { TrajectoryWriter, bindService, bindSolverService, captureServiceProfile, validateServiceEvidence, fingerprintConfig, redactDiagnostic } from "arsi-evaluator";
 import type { JsonValue, Solver, AttemptContext, EnvironmentSession, PublicTask, SolveResult, PluginFactoryContext } from "arsi-evaluator";
 import { expectNonEmptyString, expectPositiveInteger, expectRecord } from "./validation.js";
 import { AisbenchRemoteClient, aisbenchBaseUrl } from "./ssh/client.js";
@@ -37,26 +37,30 @@ export class AisbenchSshSolver implements Solver {
   async provenance() { return { bundleDigest: await bundleDigest(), aisbenchVersion: this.config.remote.aisbenchVersion }; }
   async solve(input: PublicTask, _session: EnvironmentSession, context: AttemptContext): Promise<SolveResult> {
     await mkdir(context.paths.agent, { recursive: true });
-    const trajectory = join(context.paths.agent, "trajectory.jsonl");
-    const event = (seq: number, type: "start" | "end", data: Record<string, string>) =>
-      JSON.stringify({ schemaVersion: 1, key: context.key, seq, at: new Date().toISOString(), type, data }) + "\n";
-    await writeFile(trajectory, event(1, "start", { solver: "aisbench-ssh" }), { mode: 0o600 });
-    const payload = input.payload;
-    const phase = payload && typeof payload === "object" && !Array.isArray(payload) ? payload.phase : undefined;
-    let result: SolveResult;
-    if (phase === "performance" || phase === "profiling") {
-      try {
-        result = await this.collectPhase(input, context, phase, parseNativeConfig(expectRecord(payload, "AISBench payload").native));
-      } catch (cause) {
-        const message = redactDiagnostic(cause instanceof Error ? cause.message : "AISBench collection failed", Object.values(this.runtime.services).map(service => service.auth.value));
-        const outputs = join(context.paths.root, phase, "outputs");
-        await mkdir(outputs, { recursive: true });
-        await writeFile(join(outputs, "collection.json"), JSON.stringify({ phase, status: "failed", error: message }) + "\n");
-        throw cause;
-      }
-    } else result = await this.measure(input, context);
-    await appendFile(trajectory, event(2, "end", { status: "completed", finalText: result.finalText }));
-    return result;
+    const trajectory = new TrajectoryWriter(join(context.paths.agent, "trajectory.json"), context.key);
+    const secrets = Object.values(this.runtime.services).map(service => service.auth.value);
+    try {
+      await trajectory.append("start", { solver: "aisbench-ssh", prompt: redactDiagnostic(input.prompt, secrets) });
+      const payload = input.payload;
+      const phase = payload && typeof payload === "object" && !Array.isArray(payload) ? payload.phase : undefined;
+      let result: SolveResult;
+      if (phase === "performance" || phase === "profiling") {
+        try {
+          result = await this.collectPhase(input, context, phase, parseNativeConfig(expectRecord(payload, "AISBench payload").native));
+        } catch (cause) {
+          const message = redactDiagnostic(cause instanceof Error ? cause.message : "AISBench collection failed", Object.values(this.runtime.services).map(service => service.auth.value));
+          const outputs = join(context.paths.root, phase, "outputs");
+          await mkdir(outputs, { recursive: true });
+          await writeFile(join(outputs, "collection.json"), JSON.stringify({ phase, status: "failed", error: message }) + "\n");
+          throw cause;
+        }
+      } else result = await this.measure(input, context);
+      await trajectory.append("end", { status: "completed", finalText: result.finalText });
+      return result;
+    } catch (error) {
+      await trajectory.append("error", { message: redactDiagnostic(error instanceof Error ? error.message : String(error), secrets) });
+      throw error;
+    } finally { await trajectory.close(); }
   }
 
   private async collectPhase(input: PublicTask, context: AttemptContext, phase: "performance" | "profiling", native: NativeConfig): Promise<SolveResult> {

@@ -27,7 +27,8 @@ export type SolveResult = {
 };
 
 /** Attempt-relative path of the collected solver trajectory. */
-export const TRAJECTORY_EVIDENCE_PATH = "agent/trajectory.jsonl";
+export const TRAJECTORY_EVIDENCE_PATH = "agent/trajectory.json";
+export const LEGACY_TRAJECTORY_PATH = "agent/trajectory.jsonl";
 
 export type VerifyResult = {
   /**
@@ -89,7 +90,7 @@ export type AttemptRecord = {
    * Present whenever the trajectory file was collected, with or without a verdict
    * (e.g. a solve timeout keeps its partial trajectory); absent in historical records.
    */
-  trajectory?: typeof TRAJECTORY_EVIDENCE_PATH;
+  trajectory?: typeof TRAJECTORY_EVIDENCE_PATH | typeof LEGACY_TRAJECTORY_PATH;
   environments: { solve: JsonValue; verify: JsonValue; verificationRuntime?: JsonValue };
   startedAt: string;
   finishedAt: string;

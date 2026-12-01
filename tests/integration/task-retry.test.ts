@@ -269,7 +269,7 @@ test("a process CLI Agent deadline keeps the verifier score and preserves partia
     const agent = join(value.config.experiment.output.directory, result.run.runId, "tasks",
       safeTaskKey(attempt.key.taskId), "attempts", attempt.key.attemptId, "agent");
     expect(await readFile(join(agent, "stderr.log"), "utf8")).toContain("[redacted]");
-    expect(await readFile(join(agent, "trajectory.jsonl"), "utf8")).toContain("Collected partial evidence");
+    expect(await readFile(join(agent, "trajectory.json"), "utf8")).toContain("Collected partial evidence");
   }
   expect(value.events.filter(event => event === "solve.cleanup")).toHaveLength(1);
 });

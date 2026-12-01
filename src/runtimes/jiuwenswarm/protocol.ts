@@ -262,7 +262,7 @@ export async function consumeJiuwenswarm(
   context.activity?.({ message: "JiuwenSwarm is running; this executor does not provide live tool details", activity: false });
   const sessionPath = join(context.paths.agent, "session.jsonl");
   const stderrPath = join(context.paths.agent, "stderr.log");
-  const trajectory = new TrajectoryWriter(join(context.paths.agent, "trajectory.jsonl"), context.key);
+  const trajectory = new TrajectoryWriter(join(context.paths.agent, "trajectory.json"), context.key);
   // The trajectory must begin with a durable start event: the collection gate
   // reads the prefix back and rejects any other first sequence type.
   await trajectory.append("start", { harness: "jiuwenswarm" }, true);

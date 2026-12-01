@@ -196,6 +196,16 @@ function trajectoryStats(data: unknown): Obj | null {
   if (starts.length > 0 && ends.length > 0) {
     durationMs = Math.max(0, (Math.max(...ends) - Math.min(...starts)) * 1000);
   }
+  const totals = asObject(record.final_metrics);
+  const totalTokens = asObject(totals.extra).total_tokens;
+  if (typeof totalTokens === "number") tokens = totalTokens;
+  else if (typeof totals.total_prompt_tokens === "number" && typeof totals.total_completion_tokens === "number")
+    tokens = totals.total_prompt_tokens + totals.total_completion_tokens;
+  const extra = asObject(record.extra);
+  if (typeof extra.started_at === "string" && typeof extra.ended_at === "string") {
+    const elapsed = Date.parse(extra.ended_at) - Date.parse(extra.started_at);
+    if (Number.isFinite(elapsed) && elapsed >= 0) durationMs = elapsed;
+  }
   return {
     steps: steps.length,
     errors,
@@ -308,16 +318,10 @@ function handleResult(obj: Obj): Obj | null {
   const attempt = String(outcome.attempt_id ?? "");
   if (!attempt) return null;
   cancelMaterialize(epoch, attempt);
+  if (db.trajectoryRevision(epoch, attempt) !== null || !db.listEvents(epoch, attempt).length) return null;
   lastMaterialize.set(keyOf(epoch, attempt), monotonic());
   const payload = materializeAttempt(epoch, attempt);
-  return {
-    session: attempt,
-    kind: "trajectory",
-    seq: EVENT_STEP_SEQ,
-    epoch,
-    at: Date.now() / 1000,
-    text: JSON.stringify(payload),
-  };
+  return { session: attempt, kind: "trajectory", seq: EVENT_STEP_SEQ, epoch, at: Date.now() / 1000, text: JSON.stringify(payload) };
 }
 
 /** Rebuild stored events into an ATIF-style trajectory row. */
@@ -382,6 +386,7 @@ function handleEvent(obj: Obj): Obj | null {
   // One epoch per run, one trajectory per attempt.
   const epoch = String(obj.epoch ?? key.runId ?? "adhoc");
   const attempt = String(key.attemptId ?? inferSession(obj) ?? "default");
+  if (RT.db.trajectoryRevision(epoch, attempt) !== null) return null;
   if (!RT.db.addEvent(epoch, attempt, typeof obj.seq === "number" ? obj.seq : null, eventType, typeof obj.at === "string" ? obj.at : null, obj)) {
     RT.st.metrics.deduped += 1;
     return null;
@@ -418,6 +423,22 @@ export async function handleDoc(sessionHint: string | null, doc: unknown): Promi
     RT.st.metrics.unknown_format_lines += 1;
     deadLetter(JSON.stringify(obj), `unknown format ${JSON.stringify(format)}`);
     return null;
+  }
+  const document = asObject(obj.data ?? obj);
+  const extra = asObject(document.extra);
+  if (typeof document.schema_version === "string" && document.schema_version.startsWith("ATIF-") &&
+      Array.isArray(document.steps) && typeof extra.run_id === "string" && typeof document.trajectory_id === "string") {
+    const epoch = String(obj.epoch ?? extra.run_id);
+    const session = String(obj.session ?? document.trajectory_id);
+    cancelMaterialize(epoch, session);
+    const previous = RT.store?.trajectoryRevision(epoch, session) ?? null;
+    if (typeof extra.revision === "number" && previous !== null && extra.revision <= previous) return null;
+    if (RT.store) {
+      const created = RT.store.putTrace(epoch, session, EVENT_STEP_SEQ, "trajectory", document);
+      RT.store.touchSession(epoch, session, "trajectory", trajectoryStats(document), created);
+    } else store(session, "trajectory", EVENT_STEP_SEQ, document, { epoch });
+    RT.st.metrics.accepted++;
+    return { session, epoch, seq: EVENT_STEP_SEQ, kind: "trajectory", at: Date.now() / 1000, text: JSON.stringify(document) };
   }
   if (isResultRow(obj)) return handleResult(obj);
   if (isEventRow(obj)) return handleEvent(obj);

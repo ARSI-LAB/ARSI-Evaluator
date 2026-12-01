@@ -1,5 +1,5 @@
 import { parseTaskAttachments } from "../validation/multimodal.js";
-import { TRAJECTORY_EVIDENCE_PATH, type AttemptKey, type AttemptRecord, type SolveResult, type VerifyResult } from "../contracts/result.js";
+import { TRAJECTORY_EVIDENCE_PATH, LEGACY_TRAJECTORY_PATH, type AttemptKey, type AttemptRecord, type SolveResult, type VerifyResult } from "../contracts/result.js";
 import { assertEvaluationVerdict } from "./evaluation-outcome.js";
 import { isErrorCode } from "../errors/registry.js";
 import { validFailureMetadata } from "../errors/validation.js";
@@ -140,7 +140,7 @@ export function assertAttemptRecord(value: unknown, measurementPoint = false): a
     !completeness.includes(value.collection.artifacts)
   )
     invalid("collection");
-  if (value.trajectory !== undefined && value.trajectory !== TRAJECTORY_EVIDENCE_PATH) invalid("trajectory");
+  if (value.trajectory !== undefined && value.trajectory !== TRAJECTORY_EVIDENCE_PATH && value.trajectory !== LEGACY_TRAJECTORY_PATH) invalid("trajectory");
   if (!object(value.environments) || !jsonValue(value.environments.solve) || !jsonValue(value.environments.verify))
     invalid("environments");
   if (value.environments.verificationRuntime !== undefined && !jsonValue(value.environments.verificationRuntime))

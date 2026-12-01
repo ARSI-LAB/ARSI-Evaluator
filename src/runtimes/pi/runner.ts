@@ -363,8 +363,8 @@ export async function run(input: RunnerInput, options: RunnerOptions = {}): Prom
   const requiredSearch = access.webSearch === "enabled" && !useSearch ? access.webSearchTools ?? ["web_search"] : [];
   const systemPrompt = noTools ? SYSTEM_PROMPT : `${SYSTEM_PROMPT} The command tool is ${shell}; use ${shell === "powershell" ? "PowerShell" : "Bash"} syntax for commands.`;
   await mkdir(input.outputDir, { recursive: true });
-  const trajectory = (options.createTrajectoryWriter ?? ((path, key) => new TrajectoryWriter(path, key)))(
-    join(input.outputDir, "trajectory.jsonl"),
+  const trajectory = (options.createTrajectoryWriter ?? ((path, key) => new TrajectoryWriter(path, key, 256, "simpleagent")))(
+    join(input.outputDir, "trajectory.json"),
     input.key,
   );
   const sessionPath = join(input.outputDir, "session.jsonl");

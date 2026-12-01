@@ -235,7 +235,7 @@ SimpleAgent `usage` covers full-session calls, compaction, SDK-reported auxiliar
 
 ### DSH Tool Output
 
-Large DSH results save full files plus preview events without new YAML. Small outputs remain session.jsonl/trajectory.jsonl; results>8 KiB or JSON>32 KiB go under attempt agent/tool-outputs/.
+Large DSH results save full files plus preview events without new YAML. Small outputs remain session.jsonl/trajectory.json; results>8 KiB or JSON>32 KiB go under attempt agent/tool-outputs/.
 
 Events retain callId/status/result. Large results add:
 

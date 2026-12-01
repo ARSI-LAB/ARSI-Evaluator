@@ -50,7 +50,7 @@ test("ZCode reads the final response and redacts both credentials without adding
   await expect(consumeZCode(processWith(jsonl(complete, result)), attempt, secrets)).resolves.toEqual({
     finalText: "答案 [redacted] [redacted]", usage: { inputTokens: 15, outputTokens: 8, totalTokens: 23 },
   });
-  for (const name of ["session.jsonl", "trajectory.jsonl", "stderr.log"]) {
+  for (const name of ["session.jsonl", "trajectory.json", "stderr.log"]) {
     const evidence = await readFile(join(attempt.paths.agent, name), "utf8");
     for (const secret of secrets) expect(evidence).not.toContain(secret);
   }
@@ -71,7 +71,7 @@ test.each([
   const handle = processWith(output, code);
   await expect(consumeZCode(handle, attempt, secrets)).rejects.toMatchObject({ code: expected });
   expect(handle.stop).toHaveBeenCalledOnce();
-  expect(await readFile(join(attempt.paths.agent, "trajectory.jsonl"), "utf8")).toContain('"type":"error"');
+  expect(await readFile(join(attempt.paths.agent, "trajectory.json"), "utf8")).toContain('"type":"error"');
 });
 
 test.each(["AbortError", "TimeoutError"])("ZCode stops the process and retains events on %s", async name => {

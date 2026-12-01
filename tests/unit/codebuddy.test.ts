@@ -35,7 +35,7 @@ test("CodeBuddy uses aggregate tokens and redacts the upstream key and relay tok
     ...success, usage: { input_tokens: 11, output_tokens: 4, cache_read_input_tokens: 3, cache_creation_input_tokens: 2 },
   }))), context, secrets);
   expect(result).toEqual({ finalText: "答案 [redacted] [redacted]", usage: { inputTokens: 11, outputTokens: 4, totalTokens: 15 } });
-  for (const filename of ["session.jsonl", "trajectory.jsonl", "stderr.log"]) {
+  for (const filename of ["session.jsonl", "trajectory.json", "stderr.log"]) {
     const evidence = await readFile(join(context.paths.agent, filename), "utf8");
     for (const secret of secrets) expect(evidence).not.toContain(secret);
   }
@@ -58,7 +58,7 @@ test.each([
   await expect(consumeCodeBuddy(handle, context, secrets)).rejects.toMatchObject({ code: expected });
   expect(handle.stop).toHaveBeenCalledOnce();
   expect(await readFile(join(context.paths.agent, "session.jsonl"), "utf8")).toContain('"subtype":"init"');
-  expect(await readFile(join(context.paths.agent, "trajectory.jsonl"), "utf8")).toContain('"type":"error"');
+  expect(await readFile(join(context.paths.agent, "trajectory.json"), "utf8")).toContain('"type":"error"');
 });
 
 test.each([new DOMException("cancelled", "AbortError"), new DOMException("timed out", "TimeoutError")])(
