@@ -67,6 +67,8 @@ Install the specified AISBench version in the selected load-host Python environm
 
 Dataset and tokenizer paths refer to the load host. AgentX’s optional Harness telemetry endpoints belong in `target.service.telemetry`. For a co-located local sampler, set `target.service.telemetry.ascend.mode` to `local` and list physical IDs once in `target.service.devices`. `target.service.ssh` selects the inference host over SSH. Enable the vLLM torch profiler on startup and make its output visible there at `traceDirectory`. For SGLang, use `engine: sglang`. `devices` lists physical NPU IDs used by the service. When evaluator runs on the inference host, omit `target.service.ssh` and select a loopback model URL and physical devices for local sampling. Driver and CANN tool availability determine hardware counter coverage. If only the serving container has `msprof`, set `service.samplerPython` to an interpreter or wrapper that runs Python in that container. Mount the sampling script and output directory at the same absolute paths. `doctor` uses that interpreter to check the devices and `msprof`.
 
+Use `benchmark.workload`, `benchmark.concurrency`, `benchmark.collect` and `benchmark.profiling` for the shared experiment contract. `benchmark.config` remains available for native Benchmark plugin options such as AISBench `generationParams` or AgentX `hfToken`; do not put shared workload, concurrency or profiling settings there. Direct plugin use may still use `benchmark.config.workload`, which is not the SDK's common configuration.
+
 ## Select the workload
 
 | Tool | workload.type | Fields |
@@ -143,7 +145,7 @@ For `concurrency: [1, 8]`, `collect: all` and the `full` preset, start with `rep
 ├── manifest.json                # Run status, workload provenance and concurrency points
 ├── report.md                    # Report generated from the saved measurements
 ├── metrics/
-│   ├── index.json               # Category paths and collection status per point
+│   ├── index.json               # Schema v2: task/concurrency points, coverage, paths, SHA-256 and size
 │   ├── service/requests.json    # Client measurements from the performance pass
 │   ├── engine/engine.json       # Engine measurements from the performance pass
 │   ├── resource/
@@ -170,7 +172,7 @@ For `concurrency: [1, 8]`, `collect: all` and the `full` preset, start with `rep
 └── c8/
 ~~~
 
-Each category JSON groups values by concurrency. Evidence paths are relative to the run directory. Use `metrics/index.json` to find the files produced by a particular run. Selecting only `performance` or `profiling` creates just that pass directory. A native workload that selects its own concurrency uses `configured/`. A diagnostic failure preserves completed formal results. An unconfirmed profiler stop blocks subsequent points.
+Each category JSON groups values by concurrency. Evidence paths are relative to the run directory. Use `metrics/index.json` to find the files produced by a particular run. Schema v2 records `taskId`, concurrency and directory in `points`, summarizes status in `coverage`, and gives every category file its content SHA-256 and byte size. The SDK's `readMetricsIndex` and `readMetricsCategory` validate digests, path escape, statuses and reasons for unavailable profiling data. Selecting only `performance` or `profiling` creates just that pass directory. A native workload that selects its own concurrency uses `configured/`. A diagnostic failure preserves completed formal results. An unconfirmed profiler stop blocks subsequent points.
 
 | Category | Source and measurements |
 | --- | --- |

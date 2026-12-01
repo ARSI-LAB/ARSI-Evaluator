@@ -210,8 +210,28 @@ test("point layout compares request statistics and rebuilds a failed point witho
   const path = "metrics/service/requests.json";
   const original = await read(path);
   const index = JSON.parse(await read("metrics/index.json"));
-  expect(index.files["service/requests"]).toEqual({ path: "service/requests.json", status: { c1: "measured", c8: "unavailable" } });
-  expect(index.files["execution/operators"]).toEqual({ path: null, status: { c1: "disabled", c8: "disabled" } });
+  expect(index).toMatchObject({
+    schemaVersion: 2,
+    points: [
+      { taskId: "agentx-256k-standard-c1", concurrency: 1, directory: "c1" },
+      { taskId: "agentx-256k-standard-c8", concurrency: 8, directory: "c8" },
+    ],
+    coverage: { total: 2, measured: 1, partial: 0, unavailable: 1, disabled: 0 },
+    files: {
+      "service/requests": {
+        path: "service/requests.json",
+        sha256: expect.stringMatching(/^[a-f0-9]{64}$/u),
+        sizeBytes: expect.any(Number),
+        status: { c1: "measured", c8: "unavailable" },
+      },
+      "execution/operators": {
+        path: null,
+        sha256: null,
+        sizeBytes: null,
+        status: { c1: "disabled", c8: "disabled" },
+      },
+    },
+  });
   expect(JSON.parse(original).points[0].performance.values.statistics.ttft.unit).toBe("ms");
   expect(JSON.parse(original).points[1].reason).toContain("failed-c8");
   expect(await read("report.md")).toContain("c1/measurement.json");

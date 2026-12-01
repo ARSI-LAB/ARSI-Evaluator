@@ -79,6 +79,11 @@ def render_config(config):
     # Uses AISBench native VLLMCustomAPI/SyntheticDataset configuration;
     # Endpoint and credential are supplied by the instance owner.
     w = config["workload"]
+    generation_params = dict(w.get("generationParams", {}))
+    generation_params.setdefault("temperature", 0.01)
+    # Synthetic token-length validation requires the service to continue until
+    # max_out_len rather than stopping at an application EOS token.
+    generation_params["ignore_eos"] = True
     return f'''from ais_bench.benchmark.models import VLLMCustomAPI
 from ais_bench.benchmark.datasets import SyntheticDataset, MATHEvaluator
 from ais_bench.benchmark.openicl.icl_prompt_template import PromptTemplate
@@ -90,7 +95,7 @@ models = [dict(attr='service', type=VLLMCustomAPI, abbr='synthetic', path={confi
     model={config['model']!r}, stream=True, request_rate={w['requestRate']}, use_timestamp=False, retry=2,
     api_key={config.get('apiKey', '')!r}, host_ip={endpoint.hostname!r}, host_port={port},
     url={config['endpoint']!r}, max_out_len={w['outputLength']}, batch_size={w['concurrency']},
-    trust_remote_code=False, generation_kwargs=dict(temperature=0.01, ignore_eos=True))]
+    trust_remote_code=False, generation_kwargs={generation_params!r})]
 synthetic_config = dict(Type='string', RequestCount={w['dataCount']}, TrustRemoteCode=False,
     StringConfig=dict(Input=dict(Method='uniform', Params=dict(MinValue={w['inputLength']}, MaxValue={w['inputLength'] + 1})),
                       Output=dict(Method='uniform', Params=dict(MinValue={w['outputLength']}, MaxValue={w['outputLength'] + 1}))))

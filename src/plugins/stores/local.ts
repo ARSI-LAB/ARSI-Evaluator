@@ -32,6 +32,7 @@ import { validateSolverProvenance } from "../../core/results/solver-provenance.j
 import { assertRunIdentity } from "../../core/results/run-identity.js";
 import { assertPreparationDiagnostics, validPreparationBudget } from "../../core/preparation/preparation-validation.js";
 import type { TaskReportDocument } from "../../core/contracts/reporter.js";
+import { buildMetricsIndex, type MetricStatus } from "../../core/results/metrics-index.js";
 
 
 export class StoreError extends Error {
@@ -671,29 +672,29 @@ export class LocalRunStore implements RunStore {
         await checkedPath(directory, "metrics");
         const files = new Map(measurementFiles.map(file => [file.path, file]));
         if (files.size !== measurementFiles.length) throw new StoreError("REPORT_FAILED", "Duplicate metric category file");
-        const index: Record<string, JsonValue> = {};
-        const names = new Set([...run.resultLayout.requestedMetrics, ...files.keys()]);
-        for (const name of names) {
-          if (!/^[a-z]+\/[a-z]+$/u.test(name)) throw new StoreError("REPORT_FAILED", "Invalid metric category path");
-          const file = files.get(name);
-          if (!file) {
-            index[name] = { path: null, status: Object.fromEntries(run.taskIds.map(id =>
-              [measurementDirectory(run.resultLayout!.points[id]), "unavailable"])) };
-            continue;
-          }
-          if (!file.points.length) {
-            index[name] = { status: file.status, path: null };
-            continue;
-          }
-          const path = name + ".json";
-          const group = name.split("/")[0]!;
+        const entries = [...files.values()].map(file => ({
+          path: file.path,
+          status: file.status,
+          contents: file.points.length
+            ? serialized({ schemaVersion: 1, snapshotDigest: digest, points: file.points })
+            : null,
+        }));
+        let index;
+        try {
+          index = buildMetricsIndex(digest, run.resultLayout.points, run.resultLayout.requestedMetrics,
+            entries.map(entry => ({ ...entry, status: entry.status as Record<string, MetricStatus> })));
+        } catch (error) {
+          throw new StoreError("REPORT_FAILED", "Invalid measurement metric index", error);
+        }
+        for (const entry of entries) {
+          if (entry.contents === null) continue;
+          const group = entry.path.split("/")[0]!;
           await mkdir(join(root, group), { recursive: true });
           await checkedPath(root, group);
-          await atomicWrite(join(root, path), serialized({ schemaVersion: 1, snapshotDigest: digest, points: file.points }));
-          index[name] = { path, status: file.status };
+          await atomicWrite(join(root, entry.path + ".json"), entry.contents);
         }
         await atomicWrite(join(directory, "report.md"), `<!-- snapshotDigest: ${digest} -->\n<!-- revision: 1 -->\n${markdown}\n`);
-        await atomicWrite(join(root, "index.json"), serialized({ schemaVersion: 1, snapshotDigest: digest, files: index }));
+        await atomicWrite(join(root, "index.json"), serialized(index));
         return;
       }
       const ids = new Set<string>(), tasks = new Set<string>();

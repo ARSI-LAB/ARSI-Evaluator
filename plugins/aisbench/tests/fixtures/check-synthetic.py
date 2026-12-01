@@ -32,7 +32,7 @@ class E1Tests(unittest.TestCase):
     def test_config_preserves_historical_protocol(self):
         config = e1.render_config(dict(endpoint='http://127.0.0.1:18080/v1', tokenizerPath='/models/fixed', model='served', apiKey="quote'\\", workload=WORKLOAD))
         compile(config, '<config>', 'exec')
-        for required in ('VLLMCustomAPI', 'SyntheticDataset', 'batch_size=330', 'RequestCount=1320', 'temperature=0.01', 'ignore_eos=True', 'MaxValue=4097', 'host_port=18080'):
+        for required in ('VLLMCustomAPI', 'SyntheticDataset', 'batch_size=330', 'RequestCount=1320', "'temperature': 0.01", "'ignore_eos': True", 'MaxValue=4097', 'host_port=18080'):
             self.assertIn(required, config)
         self.assertNotIn('Chat', config)
         other = e1.render_config(dict(endpoint='https://example.org', tokenizerPath='/model', model='served', workload={**WORKLOAD, 'concurrency': 7}))
@@ -40,6 +40,10 @@ class E1Tests(unittest.TestCase):
         self.assertIn('host_port=443', other)
         plain = e1.render_config(dict(endpoint='http://example.org/v1', tokenizerPath='/model', model='served', workload=WORKLOAD))
         self.assertIn('host_port=80', plain)
+        customized = e1.render_config(dict(endpoint='http://example.org/v1', tokenizerPath='/model', model='served',
+            workload={**WORKLOAD, 'generationParams': {'temperature': 0.4, 'top_p': 0.9, 'ignore_eos': False}}))
+        for required in ("'temperature': 0.4", "'top_p': 0.9", "'ignore_eos': True"):
+            self.assertIn(required, customized)
 
     def test_complete_summary_and_reject_partial_or_wrong_units(self):
         with tempfile.TemporaryDirectory() as root:

@@ -33,7 +33,18 @@ export type { assertJsonValue, expectNonEmptyString, expectPositiveInteger, expe
 export type { assertServiceBindings, solverBinding } from "./core/policies/service-bindings.js";
 export type { LoadedConfig } from "./config/loaded.js";
 export { loadConfig } from "./application/config.js";
-export { resolveConfig, parseUserConfig, type UserConfig } from "./config/public-experiment.js";
+export {
+  resolveConfig,
+  parseUserConfig,
+  type BenchmarkCollect,
+  type BenchmarkProfiling,
+  type InferenceService,
+  type InferenceTarget,
+  type InferenceTargetLoad,
+  type ProfilingPreset,
+  type PublicBenchmark,
+  type UserConfig,
+} from "./config/public-experiment.js";
 export type { ConfigOrigins, ConfigResolution } from "./config/resolve.js";
 export type { ServiceInput, BenchmarkSelection, PluginSelection, EnvironmentInput, SchedulerInput } from "./config/user-schema.js";
 export { readProfileDirectory } from "./infrastructure/profiles/read.js";
@@ -55,6 +66,18 @@ export type * from "./core/contracts/components.js";
 export { buildFileManifest } from "./core/artifacts/artifacts.js";
 export { TrajectoryWriter } from "./core/artifacts/trajectory.js";
 export { fingerprintConfig } from "./core/results/run-manifest.js";
+export {
+  buildMetricsIndex,
+  readMetricsCategory,
+  readMetricsIndex,
+  type MetricStatus,
+  type MetricsCoverage,
+  type MetricsIndex,
+  type MetricsIndexFile,
+  type MetricsIndexPoint,
+  type MetricsIndexV1,
+  type MetricsIndexV2,
+} from "./core/results/metrics-index.js";
 export { assertSourceLock } from "./core/results/source-lock.js";
 export { checkedPath, evidencePath } from "./core/artifacts/artifacts.js";
 export { DatasetCache } from "./infrastructure/datasets/cache.js";
