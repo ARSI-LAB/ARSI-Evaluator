@@ -118,7 +118,11 @@ def prepare(root, config):
                 "MODEL_NAME": config["model"], "MODEL_PATH": config["tokenizerPath"],
                 "HOST_IP": endpoint.hostname, "HOST_PORT": str(endpoint.port or (443 if endpoint.scheme == "https" else 80)),
                 "URL": config["endpoint"], "API_KEY": config.get("apiKey", ""),
-                "DEFAULT_PERFORMANCE_TEST": "default_perf", "OUTPUT_DIR": str(run / "outputs"), "POD_INFO": config.get("podInfo", [])}
+                "DEFAULT_PERFORMANCE_TEST": "default_perf", "OUTPUT_DIR": str(run / "outputs"), "POD_INFO": config.get("podInfo", []),
+                # Installed console scripts can retain a venv shebang from another container.
+                # Use the explicitly selected interpreter and avoid depending on that launcher.
+                "AISBENCH_COMMAND": [config["pythonExecutable"], "-c",
+                                     "import sys; from ais_bench.benchmark.cli.main import main; sys.argv[0] = 'ais_bench'; raise SystemExit(main())"]}
     (run / "config.py").write_text("\n".join(f"{key} = {value!r}" for key, value in settings.items()) + "\n")
     os.chmod(run / "config.py", 0o600)
     workload = config["workload"]
@@ -126,6 +130,9 @@ def prepare(root, config):
     args += ["--test_type", workload.get("testType", "stream")]
     for key, flag in [("inputLength", "input_len"), ("outputLength", "output_len"), ("dataCount", "data_num"), ("concurrency", "concurrency"), ("requestRate", "request_rate")]:
         args += ["--" + flag, str(workload[key])]
+    args += ["--warmups", str(workload.get("warmups", 0))]
+    if workload.get("generationParams"):
+        args += ["--generation_kwargs", json.dumps(workload["generationParams"], separators=(",", ":"))]
     cache = workload.get("prefixCache", {})
     if cache.get("enabled"):
         args += ["--dataset_type", "prefix_cache", "--prefix_num", str(cache["prefixCount"]), "--repeat_rate", str(cache["prefixRatio"]), "--dp", str(cache["dp"]), "--seed", str(cache["seed"])]

@@ -1,6 +1,7 @@
 import os, errno
 import sys
 import argparse
+import json
 import re
 import logging
 import subprocess
@@ -22,6 +23,8 @@ def parse_arguments():
     parser.add_argument("--request_rate", type=str, default="0", help="request rate")
     parser.add_argument("--test_type", type=str, default="stream", help="text or stream")
     parser.add_argument("--dataset", type=str, default="none", help="dataset path")
+    parser.add_argument("--warmups", type=int, default=0, help="AISBench warmup request count")
+    parser.add_argument("--generation_kwargs", type=json.loads, default={}, help="JSON generation parameters merged into each request")
     parser.add_argument("--repeat", type=int, default=1, help="number of test repeat times")
     parser.add_argument("--enable_think", action='store_true', default=False, help="enable thinking for ds v3.1")
     parser.add_argument("--test_accuracy", action='store_true', default=False, help="test accuracy")
@@ -87,8 +90,8 @@ def create_gsm8k_dataset(dataset_type, input_len, data_num, model_path, dataset_
             logging.info(f"Dataset {dataset_name} exist.")
     return prefix_jsonl_path, dataset_jsonl_path
 
-def generate_aisbench_command(DEFAULT_PERFORMANCE_TEST):
-    return ["ais_bench", "--models", "vllm_api_chat_temp", "--datasets", "gsm8k_gen_0_shot_cot_str_perf", "--mode", "perf", "--summarizer", DEFAULT_PERFORMANCE_TEST, "--work-dir", OUTPUT_DIR, "--debug", "--num-warmups", "0"]
+def generate_aisbench_command(DEFAULT_PERFORMANCE_TEST, warmups=0, command=None):
+    return [*(command or ["ais_bench"]), "--models", "vllm_api_chat_temp", "--datasets", "gsm8k_gen_0_shot_cot_str_perf", "--mode", "perf", "--summarizer", DEFAULT_PERFORMANCE_TEST, "--work-dir", OUTPUT_DIR, "--debug", "--num-warmups", str(warmups)]
 
 
 def run_aisbench(command):
@@ -119,14 +122,14 @@ def save_result(request_rate, npu_num, repeat_rate):
     save_log(aisbench_log_dir, log_dir)
     save_csv(ans, filename)
 
-def modify_aisbench_api(concurrency, output_len, request_rate_param=None):
+def modify_aisbench_api(concurrency, output_len, request_rate_param=None, generation_kwargs=None):
     # repr quotes external values safely; never log the generated credential-bearing config.
     model_class = api_test_type
     settings = dict(attr="service", abbr=api_test_abbr, path=MODEL_PATH, model=MODEL_NAME,
                     api_key=API_KEY, request_rate=float(request_rate if request_rate_param is None else request_rate_param),
                     retry=2, host_ip=HOST_IP, host_port=int(HOST_PORT), url=URL,
                     max_out_len=int(output_len), batch_size=int(concurrency),
-                    generation_kwargs=dict(temperature=0, ignore_eos=True))
+                    generation_kwargs={**dict(temperature=0, ignore_eos=True), **(generation_kwargs or {})})
     contents = "from ais_bench.benchmark.models import " + model_class + "\nmodels = [dict(type=" + model_class
     contents += ", **" + repr(settings) + ")]\n"
     with open("temp_api.py", "w", encoding="utf-8") as target:
@@ -300,6 +303,7 @@ if __name__ == '__main__':
     request_rate = args.request_rate
     test_type = args.test_type
     dataset_path_input = args.dataset
+    warmups = args.warmups
     test_times = args.repeat
     enable_think = args.enable_think
     test_accuracy = args.test_accuracy
@@ -401,7 +405,7 @@ if __name__ == '__main__':
         logging.info("train dataset created.")    
     
     # 生成 aisbench 命令
-    ais_bench_cmd = generate_aisbench_command(DEFAULT_PERFORMANCE_TEST)
+    ais_bench_cmd = generate_aisbench_command(DEFAULT_PERFORMANCE_TEST, warmups, globals().get("AISBENCH_COMMAND"))
     logging.info(f"test start, use command: {ais_bench_cmd}")
     
     # 执行命令    
@@ -417,7 +421,7 @@ if __name__ == '__main__':
             logging.info(f"[开始] 前缀数据集测试")
             # 前缀测试: request rate 固定为 0
             warmup_concurrency = prefix_num if dp == 1 else dp
-            modify_aisbench_api(str(warmup_concurrency), "1", request_rate_param="0")
+            modify_aisbench_api(str(warmup_concurrency), "1", request_rate_param="0", generation_kwargs=args.generation_kwargs)
             dst_file = generate_test_dataset(src_file_prefix, dst_dir)
 
             # 命中率计算
@@ -436,7 +440,7 @@ if __name__ == '__main__':
             # 命中率计算
             query_tokens, query_tokens_external, hit_tokens, hit_tokens_external = get_pod_metrics_info(pod_info)
             
-            modify_aisbench_api(concurrency,str(output_len))
+            modify_aisbench_api(concurrency,str(output_len), generation_kwargs=args.generation_kwargs)
             dst_file = generate_test_dataset(src_file_data, dst_dir)
             # 执行测试命令
             run_aisbench(ais_bench_cmd)
@@ -448,14 +452,14 @@ if __name__ == '__main__':
             
         else:
             logging.info(f"[开始] 全量数据集测试")
-            modify_aisbench_api(concurrency,str(output_len))
+            modify_aisbench_api(concurrency,str(output_len), generation_kwargs=args.generation_kwargs)
             dst_file = generate_test_dataset(src_file_data, dst_dir)
             run_aisbench(ais_bench_cmd)
             logging.info(f"[完成] 全量数据集测试完成，结果保存在aisbench_result.csv")
 
     else:
         logging.info(f"[开始] 全量数据集测试")
-        modify_aisbench_api(concurrency,str(output_len))
+        modify_aisbench_api(concurrency,str(output_len), generation_kwargs=args.generation_kwargs)
         dst_file = generate_test_dataset(src_file_data, dst_dir)
         if test_times > 1:
             for test_time in range(test_times):

@@ -26,6 +26,13 @@ test("AISBench locks one measurement point and verifies observations against its
 test.each([{ wrong: true }, { workload: { concurrency: 0 } }, { workload: { dataCount: 1.5 } }, { workload: { prefixCache: { enabled: true, prefixRatio: 1.2 } } }])(
   "AISBench rejects invalid load configuration %j", config => expect(() => parseAisbenchConfig(config)).toThrow());
 
+test("AISBench preserves safe generation parameters and rejects managed request fields", () => {
+  expect(parseAisbenchConfig({ workload: { generationParams: { chat_template_kwargs: { enable_thinking: false }, temperature: 0.2 } } }).workload.generationParams)
+    .toEqual({ chat_template_kwargs: { enable_thinking: false }, temperature: 0.2 });
+  for (const field of ["messages", "stream", "max_tokens", "model", "tools"])
+    expect(() => parseAisbenchConfig({ workload: { generationParams: { [field]: false } } })).toThrow(/managed/iu);
+});
+
 test("AISBench rejects empty or malformed CSV evidence", () => {
   const workload = parseAisbenchConfig({}).workload;
   const summary = { schemaVersion: 1, kind: "aisbench", workload, bundleDigest: "a".repeat(64), aisbenchVersion: "1.0", rows: [] };
