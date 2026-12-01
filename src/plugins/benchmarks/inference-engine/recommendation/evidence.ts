@@ -34,6 +34,7 @@ function meanLatency(values: number[]): number {
 }
 
 export function summarizeSamples(observations: Record<string, unknown>, workload: { requests: number; warmup: number }) {
+  const vllm = observations.protocol === "vllm";
   const legacy = observations.version === 1;
   if ((!legacy && observations.version !== 2) || !Array.isArray(observations.samples)) throw new TypeError("Invalid recommendation observations");
   const latencies: number[] = [];
@@ -67,18 +68,18 @@ export function summarizeSamples(observations: Record<string, unknown>, workload
       if (typeof tokens !== "number" || !Number.isSafeInteger(tokens) || tokens < 0) throw new TypeError("Invalid recommendation output token count");
       outputTokens += tokens;
     }
-    if (!legacy && (typeof sample.sidValid !== "boolean" || typeof sample.scoresFinite !== "boolean"))
+    if (!legacy && (typeof sample.sidValid !== "boolean" || (typeof sample.scoresFinite !== "boolean" && !(vllm && sample.scoresFinite === null))))
       throw new TypeError("Missing recommendation choice checks");
     if (legacy || sample.sidValid) sidValidRequests++;
     if (legacy || sample.scoresFinite) finiteScoreRequests++;
-    if (legacy || (sample.sidValid && sample.scoresFinite)) validRequests++;
+    if (legacy || (sample.sidValid && (sample.scoresFinite || (vllm && sample.scoresFinite === null)))) validRequests++;
   }
   const attempted = indices.measure.size, ok = latencies.length;
   const invalidReasons: string[] = [];
   if (attempted !== workload.requests || ok !== attempted || !ok) invalidReasons.push("正式请求失败或样本缺失");
   if (sidValidRequests !== ok) invalidReasons.push("SID 非法");
-  if (finiteScoreRequests !== ok) invalidReasons.push("分数非有限");
-  if (observations.resetOk !== true) invalidReasons.push("计数器重置未确认");
+  if (vllm ? validRequests !== sidValidRequests : finiteScoreRequests !== ok) invalidReasons.push("分数非有限");
+  if (!vllm && observations.resetOk !== true) invalidReasons.push("计数器重置未确认");
   const valid = invalidReasons.length === 0;
   latencies.sort((a, b) => a - b);
   const percentile = (q: number) => knownStatus ? latencies[Math.ceil(ok * q) - 1] ?? 0 : null;
@@ -87,7 +88,7 @@ export function summarizeSamples(observations: Record<string, unknown>, workload
   const meanTokens = total === null ? null : ok ? total / ok : 0;
   const wall = legacy ? null : nonnegative(observations.wallSeconds, "measurement window");
   const client = { requests: attempted, success: knownStatus ? ok : null, failed: knownStatus ? attempted - ok : null,
-    sidValidRequests: knownStatus ? sidValidRequests : null, scoresFiniteRequests: knownStatus ? finiteScoreRequests : null,
+    sidValidRequests: knownStatus ? sidValidRequests : null, scoresFiniteRequests: knownStatus && (!vllm || finiteScoreRequests > 0) ? finiteScoreRequests : null,
     e2eMs: { mean, min: latencies[0] ?? null, max: latencies.at(-1) ?? null, p90: percentile(0.9), p50: percentile(0.5), p95: percentile(0.95), p99: percentile(0.99) },
     inputTokens: knownInputTokens ? consumedInputTokens : null,
     inputTokensPerSecond: knownInputTokens && wall ? consumedInputTokens / wall : null,

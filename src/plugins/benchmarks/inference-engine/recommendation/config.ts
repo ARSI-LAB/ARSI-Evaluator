@@ -7,6 +7,8 @@ export const northStarLengths = [128, 512, 1024, 5120, 10240] as const;
 export type Workload = { beamWidth: number; decodeSteps: number; concurrency: number; requests: number; warmup: number };
 export type RecommendationConfig = Workload & {
   scenario: "north-star" | "custom";
+  protocol?: "vllm";
+  constraintManifest?: string;
   tag: "base" | "fast";
   budgetVersion?: BudgetVersion;
   generator?: { seed: number; samplesPerLength: number };
@@ -22,7 +24,10 @@ export type RecommendationConfig = Workload & {
 
 export function parseRecommendationConfig(value: unknown): RecommendationConfig {
   const v = expectRecord(value, "recommendation");
-  rejectUnknown(v, ["scenario", "tag", "budgetVersion", "dataMode", "generator", "promptDir", "inputs", "prefix1File", "prefix2File", "beamWidth", "decodeSteps", "concurrency", "requests", "warmup", "comparison", "measurementMode", "profiling", "engineMetrics"], "recommendation");
+  rejectUnknown(v, ["constraintManifest", "protocol", "scenario", "tag", "budgetVersion", "dataMode", "generator", "promptDir", "inputs", "prefix1File", "prefix2File", "beamWidth", "decodeSteps", "concurrency", "requests", "warmup", "comparison", "measurementMode", "profiling", "engineMetrics"], "recommendation");
+  if (v.protocol !== undefined && v.protocol !== "vllm") throw new TypeError("Unknown GR protocol");
+  const constraintManifest = v.constraintManifest === undefined ? undefined : expectNonEmptyString(v.constraintManifest, "constraintManifest");
+  if (constraintManifest && !v.protocol) throw new TypeError("constraintManifest requires vLLM-GR");
   const scenario = v.scenario ?? "north-star";
   const tag = v.tag ?? "base";
   if (scenario !== "north-star" && scenario !== "custom") throw new TypeError("Unknown recommendation scenario");
@@ -81,8 +86,8 @@ export function parseRecommendationConfig(value: unknown): RecommendationConfig 
   const measurementMode = v.measurementMode ?? "performance";
   if (measurementMode !== "performance" && measurementMode !== "profiling" && measurementMode !== "all") throw new TypeError("Invalid measurementMode");
   const profiling = v.profiling === undefined ? undefined : parseProfileConfig({ preset: "full", ...expectRecord(v.profiling, "profiling") });
-  if ((measurementMode !== "performance") !== !!profiling || (profiling && profiling.provider !== "sglang"))
-    throw new TypeError("Profiling requires an SGLang service and a traceDirectory");
+  if ((measurementMode !== "performance") !== !!profiling || (profiling && profiling.provider !== (v.protocol ?? "sglang")))
+    throw new TypeError("Profiling requires a matching GR provider and a traceDirectory");
   const engineMetrics = parseEngineMetrics(v.engineMetrics ?? ["sglang:token_usage", "sglang:num_running_reqs", "sglang:num_queue_reqs"]);
   let comparison: RecommendationConfig["comparison"];
   if (v.comparison !== undefined) {
@@ -92,6 +97,7 @@ export function parseRecommendationConfig(value: unknown): RecommendationConfig 
       devices: expectNonEmptyString(identity.devices, "comparison.devices"), modelRevision: expectNonEmptyString(identity.modelRevision, "comparison.modelRevision"),
       tokenizerRevision: expectNonEmptyString(identity.tokenizerRevision, "comparison.tokenizerRevision") };
   }
-  return { scenario, tag, inputs, ...(budgetVersion && { budgetVersion }), ...(generator && { generator }), concurrencyLevels, measurementMode, engineMetrics, ...(profiling && { profiling }), ...workload, ...(comparison && { comparison }), prefix1File: expectNonEmptyString(v.prefix1File, "prefix1File"),
+  if (v.protocol && (workload.decodeSteps !== 3 || tag === "fast")) throw new TypeError("vLLM-GR constraint tables require three SID components; fast is SGLang-specific");
+  return { ...(constraintManifest && { constraintManifest }), ...(v.protocol && { protocol: v.protocol }), scenario, tag, inputs, ...(budgetVersion && { budgetVersion }), ...(generator && { generator }), concurrencyLevels, measurementMode, engineMetrics, ...(profiling && { profiling }), ...workload, ...(comparison && { comparison }), prefix1File: expectNonEmptyString(v.prefix1File, "prefix1File"),
     prefix2File: expectNonEmptyString(v.prefix2File, "prefix2File") };
 }

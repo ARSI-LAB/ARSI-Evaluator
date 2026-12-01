@@ -48,7 +48,7 @@ function ascendTelemetry(load: Row, service: Row) {
 function recommendationSettings(load: Row, service: Row) {
   if (load.ssh) throw new TypeError("Recommendation runs the load generator locally");
   const telemetry = ascendTelemetry(load, service);
-  if (telemetry?.vllm) throw new TypeError("Use benchmark.config.engineMetrics for SGLang metrics");
+  if (telemetry?.vllm) throw new TypeError("Use benchmark.config.engineMetrics for recommendation engine metrics");
   const settings = record(load.recommendation, "target.load.recommendation");
   rejectUnknown(settings, ["pythonExecutable", "requestTimeoutSeconds", "lengthToleranceTokens"], "target.load.recommendation");
   return { ...settings, ...(telemetry ? { telemetry } : {}), ...(load.tokenizer === undefined ? {} : { tokenizerPath: load.tokenizer }) };
@@ -83,10 +83,13 @@ export function expandInferenceTarget(source: Row, target: Row, profiles: Config
   if (!dataOnly) expectNonEmptyString(model.model, "target.service.model");
   const engine = service.engine ?? (gr ? "sglang" : "vllm");
   if (engine !== "sglang" && engine !== "vllm") throw new TypeError("target.service.engine must be vllm or sglang");
-  if (gr && engine !== "sglang") throw new TypeError("Recommendation requires a SGLang-GR target");
   const data = record(load.data, "target.load.data");
   rejectUnknown(data, ["mmmuParquetDir", "outputDirectory", "corpusPath"], "target.load.data");
   const config = { ...record(raw.config, "benchmark.config") };
+  if (gr && engine === "vllm") {
+    config.protocol = "vllm";
+    config.engineMetrics ??= ["vllm:num_requests_running", "vllm:num_requests_waiting", "vllm:kv_cache_usage_perc"];
+  }
   if (workload.type === "synthetic-multimodal" && workload.manifest === undefined)
     config.multimodalGeneration = { ...data, ...(workload.action === "prepare" ? { outputDirectory: data.outputDirectory ?? ".evaluator-prepared" } : {}) };
   if (raw.profiling !== undefined && !["profiling", "all"].includes(String(raw.collect)))
@@ -101,5 +104,5 @@ export function expandInferenceTarget(source: Row, target: Row, profiles: Config
   const { target: _target, ...rest } = source;
   const { profiling: _policy, ...benchmark } = raw;
   const settings = gr ? recommendationSettings(load, service) : isAgent ? agentXSettings(load, service) : aisbenchSettings(load);
-  return { ...rest, services: dataOnly ? {} : { default: model }, benchmark: { ...benchmark, config, solver: { config: settings } } };
+  return { ...rest, services: dataOnly ? {} : { default: model }, benchmark: { ...benchmark, config, solver: { ...(gr && engine === "vllm" ? { name: "vllm-gr" } : {}), config: settings } } };
 }

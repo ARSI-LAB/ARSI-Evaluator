@@ -1,4 +1,4 @@
-"""Measure the non-streaming SGLang-GR catalog API on the serving host."""
+"""Measure non-streaming, catalog-constrained GR requests against a running service."""
 import hashlib
 import json
 import math
@@ -92,6 +92,28 @@ def record_choices(row, response, depth, prefix1, prefix2):
     row["sidDetail"] = "; ".join(details)
 
 
+SID_TEXT = re.compile(r"<\|sid_begin\|><s_a_(0|[1-9][0-9]{0,3})><s_b_(0|[1-9][0-9]{0,3})><s_c_(0|[1-9][0-9]{0,3})><\|sid_end\|>")
+
+
+def record_completion(row, response, prefix1, prefix2):
+    choices = response.get("choices") if isinstance(response, dict) and not response.get("error") else None
+    if not isinstance(choices, list) or len(choices) != 1 or not isinstance(choices[0], dict):
+        row["error"] = "expected one ranked completion"
+        return
+    choice = choices[0]
+    text = choice.get("text")
+    matched = SID_TEXT.fullmatch(text) if isinstance(text, str) else None
+    if not matched or choice.get("finish_reason") not in ("stop", "length"):
+        row["error"] = "incomplete or invalid three-component SID completion"
+        return
+    ids = [base + int(part) for base, part in zip((151669, 159861, 168053), matched.groups())]
+    problem = check_sid(ids, 3, prefix1, prefix2)
+    row.update(status="error" if problem else "ok", error=problem, choiceCount=1, sidValid=not problem,
+               sidDetail=text, scoresFinite=None, score=None, candidates=[{"outputIds": ids, "score": None}],
+               outputIds=ids, outputTokens=3, sidComponentCount=3, finishReason=choice["finish_reason"],
+               serviceUsage=response.get("usage"), perTokenMs=row["e2eMs"] / 3)
+
+
 def catalog_tokenizer(directory, prefix1, prefix2):
     from transformers import AutoTokenizer
     tokenizer = AutoTokenizer.from_pretrained(directory, local_files_only=True)
@@ -153,7 +175,14 @@ def sample_npu(target, output, stopped, result):
         result["status"] = "unavailable"
 
 
-def measure(config):
+def protocol_stream():
+    # torch_npu writes native diagnostics to fd 1, including during interpreter shutdown.
+    stream = os.fdopen(os.dup(sys.stdout.fileno()), "w", encoding="utf-8")
+    os.dup2(sys.stderr.fileno(), sys.stdout.fileno())
+    return stream
+
+
+def measure(config, protocol=None):
     # Both runtimes ship together in the evaluator package.
     sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "agentx" / "assets"))
     from engine_metrics import NoRedirect, read_metrics, engine_result, get_metrics, parse_samples
@@ -188,14 +217,26 @@ def measure(config):
             body = resp.read()
         return json.loads(body.decode("utf-8")) if parse else None
 
-    http("/health", timeout=10, parse=False)
-    catalog = {"begin_token": None, "end_token": None, "prefix1_file": paths["prefix1.json"], "prefix2_file": paths["prefix2.json"]}
-    install = http("/v1/gr/catalog", catalog, config["timeout"])
-    if not isinstance(install, dict) or install.get("error"):
-        raise ValueError("GR catalog installation failed")
-    options = {"beam_width": point["beamWidth"], "n": 1, "item_score_weight": 0.0, "ignore_eos": True,
-               "constraint_backend": "catalog", "catalog_path": None, "prefix1_file": paths["prefix1.json"],
-               "prefix2_file": paths["prefix2.json"], "begin_token": None, "end_token": None, "max_decode_steps": point["decodeSteps"]}
+    vllm = config.get("protocol") == "vllm"
+    if vllm:
+        models = http("/v1/models", timeout=10)
+        if not any(model.get("id") == config["model"] for model in models.get("data", [])):
+            raise ValueError("Served model missing from /v1/models: " + config["model"])
+        options = {"model": config["model"], "use_beam_search": True, "n": point["beamWidth"],
+                   "temperature": 0.0, "max_tokens": point["decodeSteps"] + 2, "ignore_eos": True,
+                   "stream": False, "skip_special_tokens": False,
+                   "vllm_xargs": {"begin_token": "<|sid_begin|>", "end_token": "<|sid_end|>", "result_width": 1}}
+        route = "/v1/completions"
+    else:
+        http("/health", timeout=10, parse=False)
+        catalog = {"begin_token": None, "end_token": None, "prefix1_file": paths["prefix1.json"], "prefix2_file": paths["prefix2.json"]}
+        install = http("/v1/gr/catalog", catalog, config["timeout"])
+        if not isinstance(install, dict) or install.get("error"):
+            raise ValueError("GR catalog installation failed")
+        options = {"beam_width": point["beamWidth"], "n": 1, "item_score_weight": 0.0, "ignore_eos": True,
+                   "constraint_backend": "catalog", "catalog_path": None, "prefix1_file": paths["prefix1.json"],
+                   "prefix2_file": paths["prefix2.json"], "begin_token": None, "end_token": None, "max_decode_steps": point["decodeSteps"]}
+        route = "/v1/gr/beam_search"
 
     def sample(phase, index):
         prompt_index = index % len(prompts)
@@ -207,7 +248,7 @@ def measure(config):
                "sidValid": None, "sidDetail": None, "scoresFinite": None, "outputIds": None, "score": None, "finishReason": None}
         start = time.perf_counter()
         try:
-            response = http("/v1/gr/beam_search", payload, config["timeout"])
+            response = http(route, payload, config["timeout"])
         except (OSError, ValueError, HTTPException) as exc:
             row["error"] = f"HTTP {exc.code}" if isinstance(exc, urllib.error.HTTPError) else type(exc).__name__
             if isinstance(exc, urllib.error.HTTPError):
@@ -215,7 +256,11 @@ def measure(config):
             return row
         elapsed = (time.perf_counter() - start) * 1000
         row.update(e2eMs=elapsed, ttftMs=elapsed)  # Historical GR first-visible-response proxy.
-        record_choices(row, response, point["decodeSteps"], p1, p2)
+        if vllm:
+            row.update(inputTokens=token_lengths[prompt_index], httpMaxTokens=options["max_tokens"])
+            record_completion(row, response, p1, p2)
+        else:
+            record_choices(row, response, point["decodeSteps"], p1, p2)
         return row
 
     output = Path(config["output"])
@@ -240,18 +285,20 @@ def measure(config):
                 if probe["e2eMs"] <= 1000:
                     break
             # The coordinator opens the selected service/msprof window after warmup.
-            print("ready", flush=True)
+            print("ready", file=protocol, flush=True)
             if sys.stdin.readline().strip() != "measure":
                 raise RuntimeError("Diagnostic window cancelled")
         else:
             for i in range(point["warmup"]):
                 save(sample("warmup", i))
         before = read_metrics(config, names) if names else None
-        try:
-            reset = http("/debug/gr_counters?reset=true")
-            reset_ok = isinstance(reset, dict) and reset.get("available") is not False and not reset.get("error")
-        except (OSError, ValueError, HTTPException):
-            reset_ok = False
+        reset_ok = None
+        if not vllm:
+            try:
+                reset = http("/debug/gr_counters?reset=true")
+                reset_ok = isinstance(reset, dict) and reset.get("available") is not False and not reset.get("error")
+            except (OSError, ValueError, HTTPException):
+                reset_ok = False
         stopped, window = Event(), {}
         npu_results = [{} for _ in config.get("npuTargets", [])]
         npu_workers = [Thread(target=sample_npu, args=(target, output, stopped, result))
@@ -285,7 +332,7 @@ def measure(config):
             save(row)
 
     counters = None
-    for path in ("/debug/gr_counters", "/v1/gr/counters"):
+    for path in (() if vllm else ("/debug/gr_counters", "/v1/gr/counters")):
         try:
             candidate = http(path)
             if isinstance(candidate, dict) and candidate.get("available") is not False and not candidate.get("error"):
@@ -297,11 +344,11 @@ def measure(config):
             break
         except (OSError, ValueError, HTTPException):
             pass
-    if diagnostic and (not reset_ok or not counters or any(r["error"] or r["status"] != "ok" for r in records)):
+    if diagnostic and ((not vllm and (not reset_ok or not counters)) or any(r["error"] or r["status"] != "ok" for r in records)):
         raise RuntimeError("Invalid GR profiling requests or counter snapshot")
     if diagnostic:
         reading = {"counters": counters, "requests": count, "profiledE2eMs": records[0]["e2eMs"] if count == 1 else None}
-        print(json.dumps(reading, allow_nan=False), flush=True)
+        print(json.dumps(reading, allow_nan=False), file=protocol, flush=True)
         # Large catalogs can take seconds to hash. Keep this I/O outside hardware sampling.
         if sys.stdin.readline().strip() != "verify":
             raise RuntimeError("Diagnostic window cancelled")
@@ -317,9 +364,10 @@ def measure(config):
 
 if __name__ == "__main__":
     try:
-        result = measure(json.loads(sys.stdin.readline()))
-        if result is not None:
-            print(json.dumps(result, allow_nan=False))
+        with protocol_stream() as output_stream:
+            result = measure(json.loads(sys.stdin.readline()), output_stream)
+            if result is not None:
+                print(json.dumps(result, allow_nan=False), file=output_stream)
     except Exception as error:
         print(f"{type(error).__name__}: {error}", file=sys.stderr)
         sys.exit(1)

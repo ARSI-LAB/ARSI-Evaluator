@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expectNonEmptyString, expectPositiveInteger, expectRecord } from "../../../../core/validation/input.js";
 import { currentBudget, parseBudgetVersion } from "./budgets.js";
@@ -24,15 +25,16 @@ export class RecommendationBenchmark implements Benchmark {
 
   validateRun(run: EffectiveConfig) {
     const solver = run.solver.config;
+    if (this.config.protocol && !solver.tokenizerPath) throw new TypeError("vLLM-GR requires target.load.tokenizer for SID and length validation");
     if (this.config.generator && !solver.tokenizerPath) throw new TypeError("generated data requires benchmark.solver.config.tokenizerPath");
     this.dataset = { python: expectNonEmptyString(solver.pythonExecutable ?? "python3", "pythonExecutable"),
       tolerance: solver.lengthToleranceTokens === undefined || solver.lengthToleranceTokens === 0 ? 0 :
         expectPositiveInteger(solver.lengthToleranceTokens, "lengthToleranceTokens"),
       tokenizerPath: solver.tokenizerPath === undefined ? null : this.resolvePath(expectNonEmptyString(solver.tokenizerPath, "tokenizerPath")),
       directory: join(this.resolvePath(run.output.directory), "datasets") };
-    if (run.solver.name !== "sglang-gr" || run.verifier || run.environment.name !== "local" ||
+    if (run.solver.name !== (this.config.protocol ? "vllm-gr" : "sglang-gr") || run.verifier || run.environment.name !== "local" ||
       run.scheduler.name !== "local" || run.scheduler.config.concurrency !== 1)
-      throw new TypeError("recommendation requires sglang-gr, local execution, scheduler concurrency=1 and no verifier");
+      throw new TypeError("recommendation requires its configured GR solver, local execution, scheduler concurrency=1 and no verifier");
     if (this.config.scenario === "north-star" && (run.run.sampling?.strategy === "random" || run.run.taskIds !== null ||
       (run.run.offset ?? 0) > 0 || (run.run.maxTasks !== null && run.run.maxTasks < 5)))
       throw new TypeError("north-star requires all five lengths in order; use custom for partial measurements");
@@ -67,8 +69,24 @@ export class RecommendationBenchmark implements Benchmark {
     const previousBudget = oldMeta?.budgetVersion;
     const defaultBudget = previous ? (previousBudget === undefined ? undefined : parseBudgetVersion(previousBudget)) : currentBudget;
     const budgetVersion = scenario === "north-star" ? this.config.budgetVersion ?? defaultBudget : undefined;
+    let table;
+    if (this.config.constraintManifest) {
+      const raw = await readFile(this.resolvePath(this.config.constraintManifest), { encoding: "utf8", signal });
+      const manifest = expectRecord(JSON.parse(raw), "vLLM-GR constraint manifest");
+      for (const key of ["prefix1", "prefix2"]) {
+        if (files.find(file => file.path === key + ".json")?.sha256 !== manifest[key + "Sha256"])
+          throw new Error("vLLM-GR constraint manifest differs from " + key + ".json");
+      }
+      const digests = expectRecord(manifest.digests, "constraint table digests");
+      const sha256 = expectNonEmptyString(manifest.tableSha256, "tableSha256");
+      const artifact = expectNonEmptyString(digests.artifact, "artifact digest");
+      const tokenizer = expectNonEmptyString(digests.tokenizer, "tokenizer digest");
+      if (!/^[0-9a-f]{64}$/u.test(sha256) || ![artifact, tokenizer].every(d => /^sha256:[0-9a-f]{64}$/u.test(d)))
+        throw new TypeError("Invalid vLLM-GR table or tokenizer digest");
+      table = { sha256, artifact, tokenizer };
+    }
     const lock = { source: "recommendation:local", revision: fingerprintConfig(files), files,
-      metadata: { ...(budgetVersion && { budgetVersion }), ...(manifestSha256 && { generatedManifestSha256: manifestSha256 }), concurrencyLevels: this.config.concurrencyLevels, measurementMode: this.config.measurementMode, scenario, tag, beamWidth, decodeSteps, concurrency, requests, warmup, comparison: comparison ?? null } };
+      metadata: { ...(table && { constraintTable: table }), ...(this.config.protocol && { protocol: this.config.protocol }), ...(budgetVersion && { budgetVersion }), ...(manifestSha256 && { generatedManifestSha256: manifestSha256 }), concurrencyLevels: this.config.concurrencyLevels, measurementMode: this.config.measurementMode, scenario, tag, beamWidth, decodeSteps, concurrency, requests, warmup, comparison: comparison ?? null } };
     if (previous && fingerprintConfig(previous) !== fingerprintConfig(lock)) throw new Error("Recommendation source or workload changed since the run was created");
     return lock;
   }
@@ -141,7 +159,7 @@ export class RecommendationBenchmark implements Benchmark {
       return { passed: null, details: { measurement: "profiling" } };
     }
     const summary = summarizeSamples(observations, this.config);
-    if (this.config.scenario === "north-star" && observations.counters == null)
+    if (!this.config.protocol && this.config.scenario === "north-star" && observations.counters == null)
       throw new VerificationError("North Star requires a GR counter snapshot", summary);
     if (!summary.valid) throw new VerificationError("Incomplete recommendation measurement; see per-request observations", summary);
     return { passed: null, details: { measurement: "recommendation", successfulRequests: summary.successfulRequests } };

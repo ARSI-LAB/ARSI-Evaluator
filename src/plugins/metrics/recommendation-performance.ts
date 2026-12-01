@@ -40,6 +40,7 @@ export class RecommendationPerformanceMetrics implements Metrics {
     if (source?.source !== "recommendation:local") return { applicable: false, points: [] };
     const meta = source.metadata;
     if (!meta || typeof meta !== "object" || Array.isArray(meta)) throw new TypeError("Invalid recommendation source metadata");
+    const vllm = meta.protocol === "vllm";
     const budget = budgets[parseBudgetVersion(meta.budgetVersion ?? legacyBudget)];
     const records = new Map(selectedRecords(snapshot).map(item => [item.key.taskId, item]));
     const ids = snapshot.run.taskIds.filter(id => !id.startsWith("profiling-L"));
@@ -55,8 +56,8 @@ export class RecommendationPerformanceMetrics implements Metrics {
           fingerprintConfig(obs.workload ?? null) !== fingerprintConfig(workload))) throw new TypeError("Recommendation evidence differs from the source lock");
       const samples = obs ? summarizeSamples(obs, workload) : null;
       const invalidReasons = samples ? [...samples.invalidReasons] : ["缺少请求样本"];
-      if (meta.scenario === "north-star" && obs?.counters == null) invalidReasons.push("缺少服务端计数器快照");
-      const valid = phase.valid && !!samples?.valid && (meta.scenario !== "north-star" || obs?.counters != null);
+      if (!vllm && meta.scenario === "north-star" && obs?.counters == null) invalidReasons.push("缺少服务端计数器快照");
+      const valid = phase.valid && !!samples?.valid && (vllm || meta.scenario !== "north-star" || obs?.counters != null);
       const client = samples?.client ?? null;
       const diagnostics = obs?.counters != null ? sglangDiagnostics(obs.counters, client?.e2eMs.mean ?? null, obs.resetOk === true) : null;
       const fastpathForward = diagnostics?.fastpathForward ?? null;
@@ -70,12 +71,12 @@ export class RecommendationPerformanceMetrics implements Metrics {
       const eager = budget.eager[length], graph = graph910b1[length];
       const gateMs = budget[budget.gate][length];
       const historical = meta.scenario === "north-star" && eager && graph && gateMs !== undefined ? {
-        gateMs, graph910b2Ms: budget.graph[length] ?? null, deltaGateMs: p50Ms == null ? null : p50Ms - gateMs,
+        gateMs, graph910b2Ms: budget.graph[length] ?? null, deltaGateMs: vllm || p50Ms == null ? null : p50Ms - gateMs,
         eagerMs: eager, deltaEagerMs: referenceP50 == null ? null : referenceP50 - eager,
         eagerRatio: referenceP50 == null ? null : referenceP50 / eager,
         graphMs: graph, graphRatio: referenceP50 == null ? null : referenceP50 / graph,
       } : null;
-      return { taskId: id, length, concurrency, engine: obs?.engine ?? null, valid, requests, warmup, resetOk: obs?.resetOk ?? null, client, diagnostics, historical, invalidReasons,
+      return { taskId: id, length, concurrency, ...(vllm && { httpMaxTokens: decodeSteps + 2, resultWidth: 1, constraintTable: meta.constraintTable ?? null }), engine: obs?.engine ?? null, valid, requests, warmup, resetOk: obs?.resetOk ?? null, client, diagnostics, historical, invalidReasons,
         successfulRequests: samples?.successfulRequests ?? 0, prompts: samples?.prompts ?? 0, p50Ms,
         stageMs, fastpathStatus: diagnostics?.fastpathStatus ?? "unverified", fastpathForward, decodeForward: diagnostics?.decodeForward ?? null, fastpathRatio: diagnostics?.fastpathRatio ?? null,
         comparisonKey, baselineStatus: baseline ? comparable ? "matched" : "mismatch" : "missing",
@@ -91,12 +92,12 @@ export class RecommendationPerformanceMetrics implements Metrics {
     if (fast === "miss" || fast === "unverified") for (const point of points) point.deltaMs = null;
     const passedLengths = points.filter(point => point.valid && point.historical?.deltaGateMs != null && point.historical.deltaGateMs <= 0).map(point => point.length);
     const northStar = standard ? { budgetVersion: budget.version, gate: budget.gate, budgetTiming: budget.timing, measurementTiming: "recommendation-http-e2e-v1", valid: comparableRun, missingLengths: northStarLengths.filter(length =>
-      !points.some(point => point.length === length && point.diagnostics !== null)),
+      !points.some(point => point.length === length && (vllm ? point.valid : point.diagnostics !== null))),
       historicalEagerProfile: budget.version === legacyBudget ? { length: 10240, stageUs: 180178, opTotalUs: 159035, freeUs: 21144, kernels: 1665 } : null,
-      l128: !comparableRun ? "invalid" : passedLengths.includes(128) ? "pass" : "fail",
-      overall: !comparableRun ? "invalid" : passedLengths.length === northStarLengths.length ? "pass" : "fail",
+      l128: !comparableRun ? "invalid" : vllm ? "unassessed" : passedLengths.includes(128) ? "pass" : "fail",
+      overall: !comparableRun ? "invalid" : vllm ? "unassessed" : passedLengths.length === northStarLengths.length ? "pass" : "fail",
       passedLengths } : null;
-    return { applicable: true, dataMode: meta.generatedManifestSha256 ? "generated" : "files", sourceRevision: source.revision,
+    return { applicable: true, protocol: vllm ? "vllm" : "sglang", dataMode: meta.generatedManifestSha256 ? "generated" : "files", sourceRevision: source.revision,
       generatedManifestSha256: meta.generatedManifestSha256 ?? null, northStar, scenario: String(meta.scenario), tag: String(meta.tag), complete, fast,
       l128: comparableRun && delta != null ? delta <= 0 ? "pass" : "fail" : "unassessed", points };
   }

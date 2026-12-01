@@ -6,7 +6,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from measure import catalog_tokenizer, input_lengths, load_catalog
+from measure import catalog_tokenizer, input_lengths, load_catalog, protocol_stream
 
 GENERATOR_VERSION = 1
 INTRO = "你是一个智能跨域推荐助手，能够根据用户观看的视频内容和历史购物行为，预测用户接下来可能点击的商品。"
@@ -125,6 +125,7 @@ def prepare(config):
 
 if __name__ == "__main__":
     try:
-        print(json.dumps(prepare(json.load(sys.stdin))))
+        with protocol_stream() as output_stream:
+            print(json.dumps(prepare(json.load(sys.stdin))), file=output_stream)
     except Exception as error:
         sys.exit(f"{type(error).__name__}: {error}")

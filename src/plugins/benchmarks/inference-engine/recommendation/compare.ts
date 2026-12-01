@@ -5,7 +5,7 @@ import { expectRecord } from "../../../../core/validation/input.js";
 import { lockedPoint, pointCoordinates, savedPhase } from "./evidence.js";
 import { fastpathEvidence } from "./counters.js";
 
-type Candidate = { outputIds: number[]; score: number };
+type Candidate = { outputIds: number[]; score: number | null };
 type Sample = { index: number; promptIndex: number; candidates: Candidate[] };
 
 function measuredSamples(obs: Record<string, unknown>, depth: number, requests: number) {
@@ -18,7 +18,8 @@ function measuredSamples(obs: Record<string, unknown>, depth: number, requests: 
     if (row.phase !== "measure" || typeof index !== "number" || !Number.isSafeInteger(index) || index < 0 || index >= requests || seen.has(index))
       throw new Error("Invalid or duplicate formal request index");
     seen.add(index);
-    if (row.error !== null || row.status !== "ok" || row.sidValid !== true || row.scoresFinite !== true ||
+    const scoreUnavailable = obs.protocol === "vllm" && row.scoresFinite === null;
+    if (row.error !== null || row.status !== "ok" || row.sidValid !== true || (row.scoresFinite !== true && !scoreUnavailable) ||
         typeof promptIndex !== "number" || !Number.isSafeInteger(promptIndex) || promptIndex < 0) continue;
     // Historical clients persisted a complete score only for the first candidate.
     const raw = row.candidates === undefined && choiceCount === 1 ? [row] : row.candidates;
@@ -27,7 +28,7 @@ function measuredSamples(obs: Record<string, unknown>, depth: number, requests: 
     for (const item of raw) {
       const c = expectRecord(item, "GR candidate");
       if (!Array.isArray(c.outputIds) || c.outputIds.length !== depth || !c.outputIds.every(Number.isSafeInteger) ||
-          typeof c.score !== "number" || !Number.isFinite(c.score)) break;
+          !((typeof c.score === "number" && Number.isFinite(c.score)) || (c.score === null && scoreUnavailable))) break;
       candidates.push({ outputIds: c.outputIds, score: c.score });
     }
     if (candidates.length === raw.length) samples.set(index, { index, promptIndex, candidates });
@@ -81,15 +82,18 @@ export function compareRecommendation(baseRun: ResultSnapshot, fastRun: ResultSn
       const sidMatch = comparable ? a.candidates.length === b.candidates.length && a.candidates.every((c, i) =>
         c.outputIds.every((token, j) => token === b.candidates[i]?.outputIds[j])) : null;
       const scoreDeltas = comparable && a.candidates.length === b.candidates.length
-        ? a.candidates.map((c, i) => b.candidates[i]!.score - c.score) : null;
-      const scoreMatch = comparable ? scoreDeltas !== null && scoreDeltas.every(delta => delta === 0) : null;
+        ? a.candidates.map((c, i) => {
+          const other = b.candidates[i]?.score;
+          return c.score !== null && typeof other === "number" ? other - c.score : null;
+        }) : null;
+      const scoreMatch = scoreDeltas && scoreDeltas.every(delta => delta !== null) ? scoreDeltas.every(delta => delta === 0) : null;
       return { index, base: a ?? null, fast: b ?? null, sidMatch, scoreMatch, scoreDeltas,
-        status: !comparable ? "unverified" : sidMatch && scoreMatch ? "match" : "mismatch" };
+        status: !comparable ? "unverified" : sidMatch && scoreMatch !== false ? "match" : "mismatch" };
     });
     const verified = rows.filter(r => r.status !== "unverified").length;
     const sidMatches = rows.filter(r => r.sidMatch).length, scoreMatches = rows.filter(r => r.scoreMatch).length;
     const firstMismatch = rows.find(r => r.status === "mismatch")?.index ?? null;
-    return { length, concurrency: left.conditions.concurrency, requests, verified, sidMatches, scoreMatches, sidMatchRate: verified ? sidMatches / verified : null,
+    return { length, concurrency: left.conditions.concurrency, requests, verified, sidMatches, scoreMatches, scoredRequests: rows.filter(r => r.scoreMatch !== null).length, sidMatchRate: verified ? sidMatches / verified : null,
       firstMismatch, fastpath: right.fastpath, rows,
       status: verified !== requests || !left.valid || !right.valid ? "unverified" : firstMismatch !== null ? "mismatch" : "match" };
   });
@@ -97,7 +101,7 @@ export function compareRecommendation(baseRun: ResultSnapshot, fastRun: ResultSn
   const first = points.find(point => point.firstMismatch !== null);
   const verified = sum("verified"), sidMatches = sum("sidMatches");
   const summary = { requests: sum("requests"), verified, sidMatches, sidMatchRate: verified ? sidMatches / verified : null,
-    scoreMatches: sum("scoreMatches"), firstMismatch: first ? { length: first.length, index: first.firstMismatch } : null };
+    scoredRequests: points.reduce((n, point) => n + point.scoredRequests, 0), scoreMatches: sum("scoreMatches"), firstMismatch: first ? { length: first.length, index: first.firstMismatch } : null };
   return { schemaVersion: 1, summary, baseRunId: baseRun.run.runId, fastRunId: fastRun.run.runId, sourceRevision: base.revision,
     model: base.model, modelRevision: base.modelRevision, tokenizerRevision: base.tokenizerRevision,
     status: points.some(p => p.status === "unverified") ? "unverified" : points.some(p => p.status === "mismatch") ? "mismatch" : "match", points };

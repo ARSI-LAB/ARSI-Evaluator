@@ -22,9 +22,9 @@ import { assertJsonValue, expectNonEmptyString, expectPositiveInteger, expectRec
 
 const runner = fileURLToPath(new URL("../../runtimes/sglang-gr/assets/measure.py", import.meta.url));
 
-export function parseSglangGrConfig(value: unknown) {
-  const v = expectRecord(value, "sglang-gr");
-  rejectUnknown(v, ["pythonExecutable", "requestTimeoutSeconds", "tokenizerPath", "lengthToleranceTokens", "telemetry"], "sglang-gr");
+export function parseRecommendationSolverConfig(value: unknown) {
+  const v = expectRecord(value, "recommendation solver");
+  rejectUnknown(v, ["pythonExecutable", "requestTimeoutSeconds", "tokenizerPath", "lengthToleranceTokens", "telemetry"], "recommendation solver");
   if (v.lengthToleranceTokens !== undefined && v.tokenizerPath === undefined) throw new TypeError("lengthToleranceTokens requires tokenizerPath");
   return { telemetry: v.telemetry === undefined ? undefined : parseTelemetryConfig(v.telemetry), pythonExecutable: expectNonEmptyString(v.pythonExecutable ?? "python3", "pythonExecutable"),
     requestTimeoutSeconds: expectPositiveInteger(v.requestTimeoutSeconds ?? 600, "requestTimeoutSeconds"),
@@ -32,8 +32,8 @@ export function parseSglangGrConfig(value: unknown) {
     tokenizerPath: v.tokenizerPath === undefined ? null : expectNonEmptyString(v.tokenizerPath, "tokenizerPath") };
 }
 
-export class SglangGrSolver implements Solver {
-  constructor(private readonly config: ReturnType<typeof parseSglangGrConfig>, private readonly service: ServiceBinding) {}
+export class RecommendationSolver implements Solver {
+  constructor(private readonly config: ReturnType<typeof parseRecommendationSolverConfig>, private readonly service: ServiceBinding, private readonly engine: "sglang" | "vllm") {}
   requirements() { return []; }
   async provenance(signal: AbortSignal) {
     const hash = createHash("sha256");
@@ -53,11 +53,11 @@ export class SglangGrSolver implements Solver {
     const output = join(directory, "outputs");
     let sampling: HostNpuSampling | undefined;
     try {
-      await trajectory.append("start", { solver: "sglang-gr" });
+      await trajectory.append("start", { solver: this.engine + "-gr" });
       const diagnostic = payload.collection === "profiling";
       const phase = diagnostic ? "profiling" : "performance";
       await mkdir(output, { recursive: true });
-      const request = { ...payload, endpoint: service.model.endpoint, apiKey: service.auth.value,
+      const request = { ...payload, protocol: this.engine, model: service.model.name, endpoint: service.model.endpoint, apiKey: service.auth.value,
         timeout: this.config.requestTimeoutSeconds, output, tokenizerPath: this.config.tokenizerPath,
         lengthToleranceTokens: this.config.lengthToleranceTokens };
       if (diagnostic) {
@@ -108,8 +108,8 @@ export class SglangGrSolver implements Solver {
       try {
         const [exit, stdout, stderr] = await Promise.all([handle.done, text(handle.stdout), text(handle.stderr)]);
         signal.throwIfAborted();
-        if (exit.code !== 0 || exit.signal !== null) throw new Error("SGLang-GR measurement failed: " + redactDiagnostic(stderr.trim().slice(-1000), [service.auth.value]));
-        const result = expectRecord(JSON.parse(stdout), "SGLang-GR terminal evidence");
+        if (exit.code !== 0 || exit.signal !== null) throw new Error(this.engine + "-gr measurement failed: " + redactDiagnostic(stderr.trim().slice(-1000), [service.auth.value]));
+        const result = expectRecord(JSON.parse(stdout), "GR terminal evidence");
         const jsonl = await readFile(join(output, "session.jsonl"), { encoding: "utf8", signal });
         const samples: JsonValue[] = jsonl.trim().split("\n").filter(Boolean).map(line => {
           const row: unknown = JSON.parse(line);
@@ -124,10 +124,10 @@ export class SglangGrSolver implements Solver {
         if (typeof wallSeconds !== "number" || !Number.isFinite(wallSeconds) || wallSeconds < 0) throw new TypeError("Invalid GR measurement window");
         const npuTelemetry = result.npuTelemetry;
         assertJsonValue(npuTelemetry, "NPU samples");
-        const observations = { npuTelemetry, version: 2, engine: collectionEvidence(result.engine, "engine"), wallSeconds, workload: payload.workload, samples, counters, inputTokens,
-          promptPoolSize: expectPositiveInteger(result.promptPoolSize, "promptPoolSize"), resetOk: result.resetOk === true };
+        const observations = { protocol: this.engine, npuTelemetry, version: 2, engine: collectionEvidence(result.engine, "engine"), wallSeconds, workload: payload.workload, samples, counters, inputTokens,
+          promptPoolSize: expectPositiveInteger(result.promptPoolSize, "promptPoolSize"), resetOk: this.engine === "vllm" ? null : result.resetOk === true };
         await trajectory.append("end", { samples: samples.length, resetOk: observations.resetOk }, true);
-        return { observations, finalText: `SGLang-GR recorded ${samples.length} warmup and measured requests`,
+        return { observations, finalText: `${this.engine}-gr recorded ${samples.length} warmup and measured requests`,
           usage: { inputTokens: null, outputTokens: null, totalTokens: null } };
       } catch (error) {
         await handle.stop(500);

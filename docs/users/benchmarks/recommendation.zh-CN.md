@@ -2,6 +2,8 @@
 
 [English](recommendation.md) · [实验配置](../../../playbook/recommendation/)
 
+SGLang-GR 的配置如下。vLLM-GR 的模型、约束表准备和运行命令见下文。
+
 选择 `mode: infer-engine`、`benchmark.name: recommendation` 和运行中的 SGLang-GR 服务根地址。服务需提供 `/v1/gr/catalog`、`/v1/gr/beam_search`、GR 计数器及诊断所需的 profiler 控制接口。压测客户端在 evaluator 本地运行，catalog 的绝对路径须同时对客户端和服务可读。正式轮和诊断轮复用同一个服务。
 
 ## 运行北极星五档
@@ -42,3 +44,32 @@ arsi-evaluator run playbook/recommendation/north-star.yaml
 | 可选设备遥测 | 正式轮支持与 AgentX 相同的 target.service.telemetry.ascend 本机或 exporter 选择。利用率、HBM、功耗、温度按 device/chip 标签保存。 |
 
 每点目录为 `L128-c1/` 等，包含 `performance/` 和/或 `profiling/`。总报告见 `report.md`，分类文件从 `metrics/index.json` 进入。推荐专属证据位于 `metrics/recommendation/`。硬件覆盖按实际导出标记，诊断失败时仍可读取已完成的正式轮。停止服务后可执行 `arsi-evaluator report RUN_DIRECTORY` 离线重建。
+
+## vLLM-GR 单卡五档
+
+此处固定版本的 GR 引擎要求异步调度，张量并行、流水线并行、数据并行和上下文并行的规模都必须为 1。因此单卡五档的跨 rank 通信与链路指标显示为不可用。[上游启动校验](https://github.com/vllm-project/vllm-gr/blob/c4733c62142fd168455b1f45dc57cadc0fbab771/vllm_gr/config/execution.py#L23-L38)
+
+使用 [vLLM-GR 北极星配置](../../../playbook/recommendation/north-star-vllm.yaml)。在 Ascend 容器中安装固定版本的 vLLM-GR、xllm-ops 和模型，给该容器分配一张空闲卡。启动参数对应上游提交 `c4733c62142fd168455b1f45dc57cadc0fbab771`、ModelRunner V1 和单 Trie 表。安装及 CLI 补丁见[上游 Ascend 指南](https://github.com/vllm-project/vllm-gr/blob/c4733c62142fd168455b1f45dc57cadc0fbab771/docs/getting_started/installation/npu.md)。
+
+准备时指定实际模型目录（含权重和同版本 tokenizer）、上游源码和输入路径。下列命令从构建后的 evaluator 仓库根目录运行。GR_SERVING 和 GR_TRACE_DIR 使用服务端与 evaluator 共同可见的绝对路径。
+
+```bash
+export GR_TOKENIZER_DIR=/models/OneRec-1.7B
+export GR_UPSTREAM=/workspace/vllm-gr
+export GR_PROMPT_DIR=/data/prompts
+export GR_PREFIX1_FILE=/data/catalog/prefix1.json GR_PREFIX2_FILE=/data/catalog/prefix2.json
+export GR_SERVING=/data/onerec-serving GR_TRACE_DIR=/data/onerec-traces MODEL_API_KEY=EMPTY
+export GR_CONSTRAINT_MANIFEST="$GR_SERVING/catalog-manifest.json"
+python -B dist/runtimes/sglang-gr/assets/prepare_vllm_catalog.py --prefix1 "$GR_PREFIX1_FILE" --prefix2 "$GR_PREFIX2_FILE" --upstream "$GR_UPSTREAM" --model "$GR_TOKENIZER_DIR" --output "$GR_SERVING"
+```
+
+表构建器从所有合法三元组编译 NPU 约束表。清单包含两级 catalog 的 SHA-256、上游表与 tokenizer 摘要、文件 SHA-256。示例在 dry-run 与 run 核对源 catalog。服务操作方使用同一次构建产生的 `vllm_gr_config.yaml` 启动服务。更换模型、词表或 catalog 时重新建表并重启该服务。
+
+在已加载 CANN 和 xllm-ops 环境的服务终端启动一个实例。在第二个终端继承上面的路径，将 YAML 的 `target.service.devices` 改为实际物理卡号，然后运行测评。
+
+```bash
+VLLM_USE_V2_MODEL_RUNNER=0 vllm serve "$GR_TOKENIZER_DIR" --gr --config "$GR_SERVING/vllm_gr_config.yaml" --served-model-name onerec --host 127.0.0.1 --port 8000 --dtype bfloat16 --max-logprobs 128 --max-num-seqs 128 --max-model-len 12288 --max-num-batched-tokens 12288 --async-scheduling --no-enable-chunked-prefill --enforce-eager --profiler-config "{\"profiler\":\"torch\",\"torch_profiler_dir\":\"$GR_TRACE_DIR\",\"torch_profiler_record_shapes\":true,\"torch_profiler_with_memory\":true}"
+arsi-evaluator run playbook/recommendation/north-star-vllm.yaml
+```
+
+HTTP 客户端检查 `/v1/models` 声明的模型名。每次 `/v1/completions` 请求的 `n=128` 控制搜索宽度，`result_width=1` 控制回包宽度，`max_tokens=5` 覆盖三个业务分量和两个边界标记。逐请求记录保留完整 SID、实际输入 token 数、HTTP token 预算、SID 分量数和服务原始 usage。输出 token 吞吐按业务分量计算。公开模型的结果只评判样本完整性；历史 0.6B 预算保留作参考。

@@ -1,9 +1,14 @@
 """Offline tokenizer double for exercising the CLI without a model installation."""
+import atexit
+import os
 import json
 import re
 from pathlib import Path
 
 __version__ = "fixture"
+
+# Ascend libraries can write a native shutdown message after the terminal JSON.
+atexit.register(os.write, 1, b"native tokenizer shutdown\n")
 
 
 class AutoTokenizer:

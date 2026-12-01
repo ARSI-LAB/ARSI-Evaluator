@@ -22,6 +22,8 @@ export function renderRecommendationTable(value: JsonValue | undefined): string[
   const verdict: Record<string, string> = { pass: "达标", fail: "未达标", invalid: "无效", unassessed: "未判定" };
   const tag: Record<string, string> = { "not-requested": "base", hit: "已命中", miss: "未命中", unverified: "未验证" };
   const lines = ["## 推荐性能", "", `场景 ${escaped(String(value.scenario))} · 快路 ${tag[String(value.fast)] ?? "未知"}`, ""];
+  if (value.protocol === "vllm") lines.push(
+    "vLLM-GR · 每个请求返回一个三段 SID。输出吞吐按 SID 分量统计，服务 usage 独立保存在逐请求记录中。服务未导出 GR 分段计数、SGLang 快路和候选分数。", "");
   if (value.scenario === "north-star") {
     const north = fields(value.northStar);
     const missing = Array.isArray(north.missingLengths) && north.missingLengths.length ? `（缺档 ${north.missingLengths.join(" / ")}）` : "";
