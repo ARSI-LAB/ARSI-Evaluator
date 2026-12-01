@@ -278,12 +278,6 @@ export async function readMetricsIndex(runDirectory: string, expectedSnapshotDig
   if (value.schemaVersion === 2) index = validateV2(value, expectedSnapshotDigest ?? text(value.snapshotDigest, "metrics index snapshotDigest"));
   else if (value.schemaVersion === 1) index = validateV1(value, expectedSnapshotDigest ?? text(value.snapshotDigest, "metrics index snapshotDigest"));
   else throw new TypeError(`Unsupported metrics index schemaVersion: ${String(value.schemaVersion)}`);
-  if (index.schemaVersion !== 2) return index;
-  for (const [name, file] of Object.entries(index.files) as [string, MetricsIndexFile][]) {
-    if (file.path === null) continue;
-    const document = await readDocument(runDirectory, name, file, index.snapshotDigest);
-    validateDocument(document!, name, file, index.points, index.snapshotDigest);
-  }
   return index;
 }
 
@@ -299,6 +293,8 @@ export async function readMetricsCategory(
     const file = index.files[name];
     if (!file) throw new TypeError(`Metrics index has no ${name} category`);
     document = await readDocument(runDirectory, name, file, index.snapshotDigest);
+    if (document !== null)
+      validateDocument(document, name, file, index.points, index.snapshotDigest);
   } else {
     const file = index.files[name];
     if (!file) throw new TypeError(`Metrics index has no ${name} category`);

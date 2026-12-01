@@ -50,7 +50,7 @@ describe("versioned metrics index", () => {
   test("rejects a category that changed after publication", async () => {
     const root = await fixture();
     await writeFile(join(root, "metrics/service/requests.json"), service.replace("measured", "partial"));
-    await expect(readMetricsIndex(root, snapshotDigest)).rejects.toThrow(/size or SHA-256/);
+    await expect(readMetricsCategory(root, "service/requests", snapshotDigest)).rejects.toThrow(/size or SHA-256/);
   });
 
   test("rejects path escape and unsupported schema versions", async () => {
@@ -85,7 +85,36 @@ describe("versioned metrics index", () => {
       status: { c1: "unavailable" },
     });
     await writeFile(indexPath, JSON.stringify(index));
-    await expect(readMetricsIndex(root, snapshotDigest)).rejects.toThrow(/needs an unavailable reason/);
+    await expect(readMetricsCategory(root, "hardware/hbm", snapshotDigest)).rejects.toThrow(/needs an unavailable reason/);
+  });
+
+  test("an invalid optional category does not block a valid performance category", async () => {
+    const root = await fixture();
+    const path = join(root, "metrics/hardware");
+    await mkdir(path, { recursive: true });
+    const invalid = JSON.stringify({
+      schemaVersion: 1,
+      snapshotDigest,
+      points: [{ concurrency: 1, status: "unavailable" }],
+    });
+    await writeFile(join(path, "hbm.json"), invalid);
+    const indexPath = join(root, "metrics/index.json");
+    const index = JSON.parse(await readFile(indexPath, "utf8"));
+    Object.assign(index.files["hardware/hbm"], {
+      path: "hardware/hbm.json",
+      sha256: (await import("node:crypto")).createHash("sha256").update(invalid).digest("hex"),
+      sizeBytes: Buffer.byteLength(invalid),
+      status: { c1: "unavailable" },
+    });
+    await writeFile(indexPath, JSON.stringify(index));
+
+    await expect(readMetricsIndex(root, snapshotDigest)).resolves.toMatchObject({ schemaVersion: 2 });
+    await expect(readMetricsCategory(root, "service/requests", snapshotDigest)).resolves.toMatchObject({
+      document: { snapshotDigest },
+    });
+    await expect(readMetricsCategory(root, "hardware/hbm", snapshotDigest)).rejects.toThrow(
+      /needs an unavailable reason/,
+    );
   });
 
   test("keeps v1 indexes readable for historical runs", async () => {
