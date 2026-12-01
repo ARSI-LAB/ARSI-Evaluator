@@ -71,6 +71,11 @@ class E1Tests(unittest.TestCase):
                 code = e1.run_aisbench([sys.executable, '-c', 'raise SystemExit(7)'], log)
             self.assertEqual(code, 7)
 
+    def test_uses_the_selected_interpreter_without_a_console_script(self):
+        command = e1.aisbench_command({'pythonExecutable': '/selected/python'})
+        self.assertEqual(command[:2], ['/selected/python', '-c'])
+        self.assertIn('from ais_bench.benchmark.cli.main import main', command[2])
+
     @unittest.skipUnless(os.name == 'posix', 'POSIX signal semantics are required')
     def test_cancel_is_forwarded_to_aisbench_child(self):
         with tempfile.TemporaryDirectory() as temp:

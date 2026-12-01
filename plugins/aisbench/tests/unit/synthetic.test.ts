@@ -23,6 +23,7 @@ test("synthetic workload identifies its source and requires full measured token 
 test("dataset and load controls are independent configuration fields", () => {
   expect(parseWorkload({ dataset: "synthetic" })).not.toHaveProperty("warmups");
   expect(parseWorkload({ warmups: 8 })).toMatchObject({ warmups: 8 });
+  expect(() => parseWorkload({ generationParams: { ignore_eos: false } })).toThrow(/managed/);
   expect(parseWorkload({
     dataset: "gsm8k",
     warmups: 8,

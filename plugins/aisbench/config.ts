@@ -35,7 +35,7 @@ export function parseWorkload(value: unknown): AisbenchWorkload {
   const warmups = v.warmups === undefined ? undefined : number(v.warmups, "warmups");
   if (warmups !== undefined && (!Number.isSafeInteger(warmups) || warmups < 0)) throw new TypeError("warmups must be a nonnegative integer");
   const generationParams = v.generationParams === undefined ? undefined : jsonObject(v.generationParams, "generationParams");
-  for (const key of ["messages", "stream", "max_tokens", "model", "tools", "stream_options", "prompt_logprobs"])
+  for (const key of ["messages", "stream", "max_tokens", "ignore_eos", "model", "tools", "stream_options", "prompt_logprobs"])
     if (generationParams && Object.hasOwn(generationParams, key))
       throw new TypeError(`generationParams.${key} is managed by AISBench`);
   const c = expectRecord(v.prefixCache ?? {}, "prefixCache");

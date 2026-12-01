@@ -103,9 +103,6 @@ def prepare(root, config):
         raise RuntimeError("AISBench version differs from configured aisbenchVersion")
     for module in ["ais_bench", "transformers", "torch", "pandas", "requests"]:
         __import__(module)
-    path = str(Path(config["pythonExecutable"]).parent) + os.pathsep + os.environ.get("PATH", "")
-    if shutil.which("ais_bench", path=path) is None:
-        raise RuntimeError("ais_bench CLI is missing from the selected Python environment PATH")
     from transformers import AutoTokenizer
     AutoTokenizer.from_pretrained(config["tokenizerPath"])
     work = isolated_install(Path(config["aisbenchWorkPath"]), root / "install")
