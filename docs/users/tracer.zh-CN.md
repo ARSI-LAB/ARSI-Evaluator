@@ -20,7 +20,7 @@ Tracer 默认按需启动本地 Collector，或复用使用同一数据库的健
 
 ### 分析轨迹
 
-内置 Solver 生成的 `agent/trajectory.json` 是一个 ATIF-v1.7 文档。Tracer 直接读取这份文件。普通 attempt 运行期间可查看最近的检查点；按测量点存储的实验在 attempt 提交时上报各阶段轨迹，如 `performance/agent/trajectory.json`。两种布局都支持离线导入结果目录。工具调用位于 `steps[].tool_calls`，对应结果位于同一步的 `observation.results`。同次运行的 `session.jsonl` 保存后端会话记录。多步任务的原始会话按步骤保存，媒体内容通过相对路径引用。旧结果目录中的 `trajectory.jsonl` 仍可导入。
+内置 Solver 生成的 `agent/trajectory.json` 是一个 ATIF-v1.7 文档。Tracer 直接读取这份文件。普通 attempt 运行期间可查看最近的检查点；按测量点存储的实验在 attempt 提交时上报各阶段轨迹，如 `performance/agent/trajectory.json`。两种布局都支持离线导入结果目录。工具调用位于 `steps[].tool_calls`，对应结果位于同一步的 `observation.results`。同次运行的 `session.jsonl` 保存后端会话记录。Solver 还会将这些脱敏后的 JSON 记录按原顺序写入 ATIF 的 `extra.native_events`，可在单份轨迹里核对后端特有字段。多步任务的原始会话按步骤保存，媒体内容通过相对路径引用。旧结果目录中的 `trajectory.jsonl` 仍可导入。
 
 **Feedback** 展示规则诊断和改进建议。LLM 分析指出具体步骤时，点击 **Locate step** 可跳到轨迹瀑布图中的对应位置。
 

@@ -123,7 +123,7 @@ export class CodexSolver implements Solver {
           outputDir: session.agentOutputDir, skillsDirectories: input.skillsDirectories, mcpServers: input.mcpServers,
           apiKey: auth.value, prompt: input.prompt, media, api: model.api, baseUrl: endpoint, model: model.name }), "utf8"),
       }, signal);
-      return await consumeCodex(handle, context, auth.value);
+      return await consumeCodex(handle, { ...context, modelName: model.name, prompt: input.prompt }, auth.value);
     } finally {
       if (local) await rm(home, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }).catch(() => {
         context.warning?.({ code: "CLEANUP_FAILED", message: "Could not remove the temporary Codex state directory" });

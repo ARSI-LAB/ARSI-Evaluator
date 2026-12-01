@@ -11,7 +11,9 @@ import { bindService, bindSolverService, type ServiceBinding, type PluginFactory
 import { captureServiceProfile } from "../../runtimes/agentx/service-profile.js";
 import { collectionEvidence } from "../benchmarks/inference-engine/shared/service-collections.js";
 import { dockerHostModelEndpoint } from "../../infrastructure/network/model-gateway.js";
-import { redactDiagnostic } from "../../core/errors/diagnostics.js";
+import { publishTrajectory } from "../../core/artifacts/trajectory.js";
+import { readAtif } from "../../core/artifacts/read-atif.js";
+import { redactDiagnostic, redactEvidence } from "../../core/errors/diagnostics.js";
 import { StringDecoder } from "node:string_decoder";
 import { AGENTX_VERSION } from "../../runtimes/agentx/versions.js";
 import { agentXUsage, successfulAgentXWindow, normalizeAgentXExport, parseWorkload, type AgentXSummary } from "../benchmarks/inference-engine/agentx/evidence/summary.js";
@@ -177,8 +179,20 @@ export class AgentXReplaySolver implements Solver {
             ...(summary.engine ? { engine: summary.engine } : {}) }) }] }, null, 2) + "\n");
       }
       await writeFile(join(directory, "agentx-summary.json"), JSON.stringify(summary, null, 2) + "\n", "utf8");
-      return { finalText: `AgentX completed at ${summary.measuredConcurrency ?? workload.concurrency} concurrent session trees`, usage: profile ?
-        { inputTokens: null, outputTokens: null, totalTokens: null } : agentXUsage(summary), observations: summary };
+      const finalText = `AgentX completed at ${summary.measuredConcurrency ?? workload.concurrency} concurrent session trees`;
+      const usage = profile ? { inputTokens: null, outputTokens: null, totalTokens: null } : agentXUsage(summary);
+      const document = await readAtif(context.paths.root, context.key);
+      if (!document) throw new Error("AgentX completed without publishing its trajectory");
+      document.extra.final_text = finalText;
+      document.extra.revision++;
+      document.steps.push({ step_id: document.steps.length + 1, source: "system", message: finalText,
+        timestamp: new Date().toISOString(), extra: { measurement: redactEvidence(summary, [binding.auth.value]) } });
+      document.final_metrics.total_steps = document.steps.length;
+      if (usage.inputTokens !== null) document.final_metrics.total_prompt_tokens = usage.inputTokens;
+      if (usage.outputTokens !== null) document.final_metrics.total_completion_tokens = usage.outputTokens;
+      if (usage.totalTokens !== null) document.final_metrics.extra = { total_tokens: usage.totalTokens };
+      await publishTrajectory(join(context.paths.agent, "trajectory.json"), document);
+      return { finalText, usage, observations: summary };
     } catch (error) {
       if (collection) {
         const failure = { status: "failed", error: redactDiagnostic(
@@ -206,7 +220,7 @@ export class AgentXReplaySolver implements Solver {
     const envPath = this.runtime.environmentName === "local" ? join : posix.join;
     const tokenizerPath = envPath(session.workdir, "agentx-tokenizer");
     const phase = diagnostic ? "profiling" : "performance";
-    const request = { schemaVersion: 1, key: context.key, workload, ...endpoint,
+    const request = { schemaVersion: 1, key: context.key, prompt: input.prompt, workload, ...endpoint,
       ...(this.config.loadNode ? { remoteTokenizerDigest: lexicon.digest } : {}),
       ...(workload.collection?.type === "performance" && workload.collection.engineMetrics ? { engineMetrics: {
         sampleWindow: workload.collection.sampleWindow, names: workload.collection.engineMetrics, apiKey: binding.auth.value,

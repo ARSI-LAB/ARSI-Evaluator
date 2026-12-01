@@ -94,6 +94,8 @@ def run_measurement(request, telemetry, metrics_url, counters):
             extra.update(ended_at=at, complete=True, status=data["status"])
         steps.append({"step_id": len(steps) + 1, "source": "system", "timestamp": at, "message": kind,
                       "extra": {"type": kind, "details": safe(data)}})
+        if kind == "start" and isinstance(request.get("prompt"), str):
+            steps.append({"step_id": len(steps) + 1, "source": "user", "timestamp": at, "message": redact(request["prompt"])})
         extra["revision"] += 1
         trajectory["final_metrics"] = {"total_steps": len(steps)}
         stream = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=output, suffix=".tmp", delete=False)
@@ -110,6 +112,7 @@ def run_measurement(request, telemetry, metrics_url, counters):
 
     session = {"kind": "agentx", "key": key,
                "phase": "warmup" if request.get("warmup") else workload.get("collection", {}).get("type", "performance")}
+    extra["native_events"] = [session]
     event("start", {"harnessVersion": "1.0.7", "workload": workload})
     (output / "session.jsonl").write_text(json.dumps(session) + "\n", encoding="utf-8")
     args = [sys.executable, str(Path(__file__).resolve()), "--harness", "profile",

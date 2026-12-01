@@ -227,7 +227,7 @@ export function parseJiuwenswarmEnvelope(text: string): { ok: boolean; events: u
     if (typeof ok !== "boolean") throw malformed("jiuwenswarm", "envelope.ok must be a boolean");
     const events = envelope.events;
     if (!Array.isArray(events)) throw malformed("jiuwenswarm", "envelope.events must be an array");
-    envelopes.push({ ok, events });
+    envelopes.push({ ...envelope, ok, events });
   };
   try {
     inspect(JSON.parse(trimmed) as unknown);
@@ -265,7 +265,7 @@ export async function consumeJiuwenswarm(
   const trajectory = new TrajectoryWriter(join(context.paths.agent, "trajectory.json"), context.key);
   // The trajectory must begin with a durable start event: the collection gate
   // reads the prefix back and rejects any other first sequence type.
-  await trajectory.append("start", { harness: "jiuwenswarm" }, true);
+  await trajectory.append("start", { harness: "jiuwenswarm", ...(context.modelName && { model: context.modelName }), ...(context.prompt !== undefined && { prompt: redactText(context.prompt, secret) }) }, true);
   let session: FileHandle;
   try {
     session = await open(sessionPath, "a", 0o600);
@@ -308,6 +308,9 @@ export async function consumeJiuwenswarm(
       }
     }
     const envelope = parseJiuwenswarmEnvelope(stdoutText.text);
+    const nativeEnvelope = externalizeMedia(redact(envelope, secret), context.paths.agent);
+    await session.appendFile(`${JSON.stringify(nativeEnvelope)}\n`, "utf8");
+    await trajectory.append("native_event", nativeEnvelope);
     let deltas = "";
     let final = "";
     let error: Error | undefined;
@@ -412,6 +415,7 @@ export async function consumeJiuwenswarm(
       ...(stdoutText.truncated ? { truncated: true } : {}),
     };
     await session.appendFile(`${JSON.stringify(sessionRecord)}\n`, "utf8");
+    await trajectory.append("native_event", sessionRecord);
     await trajectory.append("usage", resolvedUsage);
     await trajectory.append("end", { status: "completed", finalText }, true);
     return { finalText, usage: resolvedUsage };

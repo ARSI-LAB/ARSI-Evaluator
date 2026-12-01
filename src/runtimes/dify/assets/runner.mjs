@@ -197,7 +197,7 @@ async function writeEvidence(input, observation, startedAt, finalTextValue) {
   const trajectory = { schema_version: "ATIF-v1.7", session_id: key.attemptId, trajectory_id: key.attemptId,
     agent: { name: "dify", version: "unknown" }, steps, final_metrics: { total_steps: steps.length, ...(tokens != null && { extra: { total_tokens: tokens } }) },
     extra: { run_id: key.runId, task_id: key.taskId, attempt_id: key.attemptId, revision: steps.length, started_at: startedAt,
-      ended_at: finishedAt, complete: true, status: observation.runId === null ? "lost-protocol" : observation.status } };
+      ended_at: finishedAt, complete: true, final_text: redact(finalTextValue, input.apiKey), native_events: [session], status: observation.runId === null ? "lost-protocol" : observation.status } };
   const path = join(input.outputDir, "trajectory.json");
   const temporary = path + "." + randomUUID() + ".tmp";
   try {

@@ -197,6 +197,9 @@ describe("AgentBundle Dify workflow", () => {
     expect(lines.filter(line => line["kind"] === "dify-node")).toHaveLength(1);
 
     const trajectory = await readFile(join(context.paths.agent, "trajectory.json"), "utf8");
+    const native = (await readFile(join(context.paths.agent, "session.jsonl"), "utf8")).trim().split("\n").map(line => JSON.parse(line));
+    expect(JSON.parse(trajectory)).toMatchObject({ extra: { native_events: native, final_text: result.finalText },
+      final_metrics: { extra: { total_tokens: result.usage.totalTokens } } });
     const doc = JSON.parse(trajectory);
     expect(doc).toMatchObject({ schema_version: "ATIF-v1.7", agent: { name: "dify" },
       extra: { run_id: "eval-run-1", task_id: "task-1", attempt_id: "attempt-1", complete: true, status: "succeeded" },

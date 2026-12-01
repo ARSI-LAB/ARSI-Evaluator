@@ -70,12 +70,15 @@ test("assembles delta and final text and maps usage counters", async () => {
 
   expect(result).toEqual({ finalText: "答案是 2", usage: { inputTokens: 12, outputTokens: 5, totalTokens: 17 } });
   expect(await readFile(join(value.paths.agent, "stderr.log"), "utf8")).toBe("runtime started");
-  expect(JSON.parse(await readFile(join(value.paths.agent, "session.jsonl"), "utf8"))).toMatchObject({
+  const records = (await readFile(join(value.paths.agent, "session.jsonl"), "utf8")).trimEnd().split("\n").map(line => JSON.parse(line));
+  expect(records[0]).toEqual(JSON.parse(stdout));
+  expect(records[1]).toMatchObject({
     schemaVersion: 1,
     exitCode: 0,
     usage: { inputTokens: 12, outputTokens: 5, totalTokens: 17 },
   });
   const trajectory = JSON.parse(await readFile(join(value.paths.agent, "trajectory.json"), "utf8")) as AtifTrajectory;
+  expect(trajectory.extra.native_events).toEqual(records);
   expect(trajectory.steps.at(-1)).toMatchObject({ source: "agent", message: "答案是 2" });
   expect(trajectory.final_metrics).toMatchObject({ total_prompt_tokens: 12, total_completion_tokens: 5 });
   expect(trajectory.extra.complete).toBe(true);

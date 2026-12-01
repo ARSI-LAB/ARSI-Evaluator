@@ -95,7 +95,7 @@ export class CodeBuddySolver implements Solver {
           supportsImages: model.inputModalities?.includes("image") ?? false, prompt: input.prompt, token, media,
         }), "utf8"),
       }, signal);
-      return await consumeCodeBuddy(handle, context, [auth.value, token]);
+      return await consumeCodeBuddy(handle, { ...context, modelName: model.name, prompt: input.prompt }, [auth.value, token]);
     } finally {
       if (local) await rm(home, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }).catch(() => {
         context.warning?.({ code: "CLEANUP_FAILED", message: "Could not remove the temporary CodeBuddy state directory" });

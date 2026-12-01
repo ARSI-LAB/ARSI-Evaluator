@@ -191,6 +191,7 @@ class DshStreamState {
     private readonly inspectOutput: (reference: string) => Promise<FileEntry>,
     private readonly activity?: ActivityListener,
     private readonly prompt?: string,
+    private readonly modelName?: string,
   ) {}
 
   async accept(value: JsonValue, index: number): Promise<void> {
@@ -201,6 +202,7 @@ class DshStreamState {
       await this.session(value);
       return;
     }
+    await this.trajectory.append("native_event", redact(value, this.secret));
     if (type === "session") throw malformed(this.label, "stream contains more than one session record");
     if (this.finalText !== null) throw malformed(this.label, "stream contains a record after final");
 
@@ -292,7 +294,7 @@ class DshStreamState {
     string(value.sessionId, "session.sessionId", true);
     string(value.cwd, "session.cwd", true);
     this.sessionSeen = true;
-    await this.trajectory.append("start", { ...eventData(value, this.secret), ...(this.prompt !== undefined && { prompt: redactText(this.prompt, this.secret) }) }, true);
+    await this.trajectory.append("start", { ...(this.modelName && { model: this.modelName }), ...eventData(value, this.secret), ...(this.prompt !== undefined && { prompt: redactText(this.prompt, this.secret) }) }, true, redact(value, this.secret));
   }
 
   private async status(value: JsonRecord): Promise<void> {
@@ -536,7 +538,7 @@ export async function consumeDsh(
     await Promise.allSettled([handle.stop(100), trajectory.close()]);
     throw error;
   }
-  const state = new DshStreamState(trajectory, secret, label, reference => inspectToolOutput(context, reference), context.activity, context.prompt);
+  const state = new DshStreamState(trajectory, secret, label, reference => inspectToolOutput(context, reference), context.activity, context.prompt, context.modelName);
   let stopRequested = false;
   const requestStop = async (): Promise<void> => {
     if (stopRequested) return;

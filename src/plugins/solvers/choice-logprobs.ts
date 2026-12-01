@@ -37,7 +37,7 @@ export class ChoiceLogprobsSolver implements Solver {
     const append = async (type: string, data: JsonValue) => {
       const safe = redactEvidence(data, [this.auth.value]);
       const event = { schemaVersion: 1, key: context.key, seq: ++sequence, at: new Date().toISOString(), type, data: safe };
-      await writer.append(type, safe, true);
+      await writer.append(type, safe, true, event);
       await appendFile(join(context.paths.agent, "session.jsonl"), JSON.stringify(event) + "\n", { encoding: "utf8", mode: 0o600, flush: type === "end" });
     };
     try {

@@ -218,7 +218,7 @@ export async function prepareHermes(
       },
       (handle, solveContext, signal, input) =>
         consumeHermes(handle, { ...solveContext, signal }, preparation.auth.value, usageFile, undefined, {
-          prompt: input.prompt,
+          harness: "hermes", harnessVersion: version, prompt: input.prompt,
           model: preparation.model.name,
           inputModalities: preparation.model.inputModalities ?? ["text"],
           imageInputMode: preparation.model.inputModalities?.includes("image") ? "native" : "text",

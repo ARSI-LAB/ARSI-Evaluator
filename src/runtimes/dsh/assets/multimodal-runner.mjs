@@ -105,6 +105,7 @@ try {
   });
   await mkdir(input.outputDir, { recursive: true });
   const session = safe({ sessionId: result.sessionId, finishReason: result.finishReason });
+  meta.native_events = [session];
   await writeFile(join(input.outputDir, "session.jsonl"), JSON.stringify(session) + "\n");
   if (result.finishReason !== "completed" && result.finishReason !== "max-tokens") throw new Error("DSH turn ended with " + result.finishReason);
   const samples = result.events.filter(event => ["assistant/attempt", "assistant/message"].includes(event.type))

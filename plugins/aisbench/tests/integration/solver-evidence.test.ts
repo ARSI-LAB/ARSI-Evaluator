@@ -125,6 +125,9 @@ test.for(["standard", "native", "configured"])("%s SSH measurements commit a com
       expect(manifest.files.map((file: { path: string }) => file.path)).toEqual(expect.arrayContaining(["performance/agent/session.jsonl", "performance/agent/trajectory.json"]));
       const session = await readFile(join(paths.root, "performance/agent/session.jsonl"), "utf8");
       expect(session).not.toContain(secret);
+      const doc = JSON.parse(await readFile(join(paths.root, "performance/agent/trajectory.json"), "utf8"));
+      expect(doc.extra.native_events).toEqual(session.trim().split("\n").map(line => JSON.parse(line)));
+      expect(doc.steps.some((step: { extra?: { measurement?: unknown } }) => step.extra?.measurement)).toBe(true);
       const run = dirname(paths.root);
       expect(await readdir(run)).not.toContain("tasks");
       await saveReport(components.store, components.metrics, components.reporter);

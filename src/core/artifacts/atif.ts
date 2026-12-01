@@ -91,7 +91,15 @@ export class AtifRecorder {
     const id = string(data.callId ?? data.id ?? data.tool_call_id) ?? `call-${this.document.extra.revision}-${this.calls.size + 1}`;
     if (!owner && !this.toolStarted.has(id)) this.toolStarted.set(id, at);
     const found = this.calls.get(id);
-    if (found) return found;
+    if (found) {
+      const call = found.tool_calls?.find(entry => entry.tool_call_id === id);
+      const input = data.arguments ?? data.input ?? data.args;
+      if (call && input !== undefined) {
+        const updated = args(input);
+        if (Object.keys(updated).length || !Object.keys(call.arguments).length) call.arguments = updated;
+      }
+      return found;
+    }
     this.completedCalls.delete(id);
     const step = owner ?? this.streamingStep ?? this.step("agent", "", at);
     (step.tool_calls ??= []).push({ tool_call_id: id, function_name: string(data.name ?? data.tool) ?? "unknown",
@@ -125,7 +133,7 @@ export class AtifRecorder {
     }
   }
   private chat(data: Fields, at: string): void {
-    if (data.role === "toolResult") { this.result(data, at); return; }
+    if (data.role === "toolResult" || data.role === "tool") { this.result(data, at); return; }
     const blocks = Array.isArray(data.content) ? data.content.map(fields) : [];
     for (const block of blocks.filter(block => block.type === "tool_result")) this.result(block, at);
     const content = message(data.content);
@@ -136,6 +144,12 @@ export class AtifRecorder {
     this.assistantStarted = undefined;
     const thinking = blocks.flatMap(block => typeof block.thinking === "string" ? [block.thinking] : []);
     if (thinking.length) step.reasoning_content = thinking.join("\n");
+    else if (typeof data.reasoning_content === "string") step.reasoning_content = data.reasoning_content;
+    if (Array.isArray(data.tool_calls)) for (const tool of data.tool_calls.map(fields)) {
+      const fn = fields(tool.function);
+      this.call({ ...tool, ...(fn.name !== undefined && { name: fn.name }),
+        ...(fn.arguments !== undefined && { arguments: fn.arguments }) }, at, step);
+    }
     for (const block of blocks.filter(block => block.type === "toolCall" || block.type === "tool_use")) this.call(block, at, step);
     step.extra = { ancestry: { function_id: String(step.step_id), function_name: "llm.call" },
       invocation: { start_timestamp: Date.parse(step.timestamp) / 1000, end_timestamp: Date.parse(at) / 1000,

@@ -66,7 +66,8 @@ test("treats exit 0 as success, synthesizes the trajectory, and maps the usage f
   const saved = await evidence(value);
   expect(saved.trajectory.final_metrics).toMatchObject({ total_prompt_tokens: 12, total_completion_tokens: 5 });
   expect(saved.trajectory.extra.complete).toBe(true);
-  expect(JSON.parse(saved.session).exitCode).toBe(0);
+  expect(JSON.parse(saved.session)).toMatchObject({ exitCode: 0, nativeUsage: { cache_read_tokens: 2, cache_write_tokens: 1 } });
+  expect(saved.trajectory.extra.native_events).toEqual([JSON.parse(saved.session)]);
   expect(saved.stderr).toBe("model cache hit");
   expect(process.stopped()).toBe(0);
 });

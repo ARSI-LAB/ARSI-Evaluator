@@ -501,6 +501,14 @@ export async function run(input: RunnerInput, options: RunnerOptions = {}): Prom
       return stream(model, context, options);
     };
   }
+  let nativeCaptured = false;
+  const captureNativeSession = async () => {
+    if (nativeCaptured) return;
+    nativeCaptured = true;
+    for (const entry of [sessionManager.getHeader(), ...sessionManager.getEntries()]) {
+      if (entry) await trajectory.append("native_event", externalizeMedia(redact(JSON.parse(JSON.stringify(entry)) as JsonValue, input.auth.value), input.outputDir));
+    }
+  };
   let writeFailure: unknown;
   let modalityFailure: RunnerFailure | undefined;
   const write = (type: string, data: JsonValue, durable = false) => {
@@ -590,6 +598,7 @@ export async function run(input: RunnerInput, options: RunnerOptions = {}): Prom
       throw new RunnerFailure("STORE_WRITE_FAILED", "failed to write trajectory", { cause: writeFailure });
     const result = solveResult(session.messages, finalMessage, session.getSessionStats());
     if (input.auth.value) result.finalText = result.finalText.replaceAll(input.auth.value, "[redacted]");
+    await persistTrajectory("failed to capture native session", captureNativeSession);
     await persistTrajectory("failed to write trajectory usage", () =>
       trajectory.append("usage", json(usageSnapshot()), true),
     );
@@ -608,6 +617,7 @@ export async function run(input: RunnerInput, options: RunnerOptions = {}): Prom
         ? error
         : new RunnerFailure("STORE_WRITE_FAILED", "failed to write trajectory", { cause: writeFailure }));
     try {
+      await captureNativeSession();
       await trajectory.append("usage", json(usageSnapshot()), true);
       await trajectory.append("error", redact(json(failure), input.auth.value), true);
     } catch {}

@@ -40,7 +40,7 @@ export { readProfileDirectory } from "./infrastructure/profiles/read.js";
 export { parseConfigProfile } from "./config/profile-schema.js";
 export type { ConfigProfile, ProfileDefaults, ProfileLayer, ProfileRole, ResolvedProfiles } from "./config/profile-schema.js";
 export { redactSecrets } from "./config/redact.js";
-export { redactDiagnostic } from "./core/errors/diagnostics.js";
+export { redactDiagnostic, redactEvidence } from "./core/errors/diagnostics.js";
 export type { PluginConfigValidator, PluginFactory, PluginFactoryContext, PluginRole, PreparedPlugin, RoleImplementations } from "./core/contracts/plugin.js";
 export { bootstrap, type BootstrappedComponents } from "./application/plugins/bootstrap.js";
 export type { EvaluatorRegistry } from "./application/plugins/registry.js";
