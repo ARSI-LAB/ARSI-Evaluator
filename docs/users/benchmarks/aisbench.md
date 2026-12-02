@@ -12,9 +12,7 @@ See the [AISBench plugin guide](../../../plugins/aisbench/README.md) for install
 
 Select `workload.type: synthetic-text` and set `inputTokens`, `outputTokens`, `requests` and optionally `warmups` in the workload. For example, select 4096 input tokens, 2048 output tokens, 1320 requests and 8 warmups; `benchmark.concurrency: [330]` selects the load. Configure `workload.prefixCache` to generate shared prefixes. Actual cache hits depend on the service.
 
-Direct plugin configurations may still use `benchmark.config.workload.dataset: synthetic` or `gsm8k`. `gsm8k` explicitly selects the bundled performance workload without adding accuracy scoring, and `warmups`, `testType`, and `prefixCache` remain independent fields.
-
-The SSH solver validates successful requests, zero failures, exact input/output token totals, and millisecond latencies. A synthetic performance result is not an accuracy measurement. Remote failures attempt cancellation even without local abort; an unconfirmed cancellation leaves `cleanup-unconfirmed.json`, which callers must reconcile before restarting.
+Direct plugin configurations may also set `benchmark.config.workload.dataset: gsm8k` to select the bundled GSM8K performance workload explicitly. Omitting `dataset` keeps the same GSM8K performance path; this does not add accuracy scoring.
 
 ## Configure native performance runs in YAML
 

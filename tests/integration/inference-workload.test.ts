@@ -30,12 +30,8 @@ test("one target expands structured and native workloads, rejects legacy selecto
     await expect(load({ name: "aisbench", scenario: "native" })).rejects.toThrow("benchmark.scenario");
     const generated = await load({ ...request, workload: { type: "synthetic-multimodal", images: "single_1080p", textTokens: 32, requests: 8 } });
     expect(generated.benchmark.config.multimodalGeneration).toEqual({ mmmuParquetDir: "/datasets/MMMU", textTokens: 32, imageScenario: "single_1080p" });
-    const synthetic = await load({ ...request, workload: { type: "synthetic-text", dataset: "gsm8k",
-      generationParams: { chat_template_kwargs: { enable_thinking: false } },
-      inputTokens: 64, outputTokens: 8, requests: 16 } });
-    expect(synthetic.benchmark.config).toMatchObject({ syntheticText: true, syntheticWorkload: { dataset: "gsm8k",
-      generationParams: { chat_template_kwargs: { enable_thinking: false } },
-      inputLength: 64, outputLength: 8 }, dataCount: 16 });
+    const synthetic = await load({ ...request, workload: { type: "synthetic-text", inputTokens: 64, outputTokens: 8, requests: 16 } });
+    expect(synthetic.benchmark.config).toMatchObject({ syntheticText: true, syntheticWorkload: { inputLength: 64, outputLength: 8 }, dataCount: 16 });
     const data = await load({ name: "aisbench", workload: { type: "synthetic-multimodal", action: "prepare", textTokens: 64, requests: 8 } });
     expect(data.benchmark).toMatchObject({ evaluationScenario: "task", config: { multimodalAction: "prepare" } });
     const replay = await load({ name: "agentx", workload: { type: "replay", traces: 8 }, concurrency: [1,8] });

@@ -67,8 +67,6 @@ AISBench 的指定 Python 环境需要已安装相应版本。AgentX 的 `target
 
 数据和 tokenizer 路径属于发压机。AgentX Harness 的可选监控端点放在 `target.service.telemetry`。同机采样时，将 `target.service.telemetry.ascend.mode` 设为 `local`，物理卡号统一读取 `target.service.devices`。`target.service.ssh` 是推理节点的 SSH 别名。vLLM 启动时需要启用 torch profiler，并将输出目录挂载到 `traceDirectory`。使用 SGLang 时选 `engine: sglang`。`devices` 取服务的物理 NPU 号。在服务节点直接运行 evaluator 时可省略 `target.service.ssh`，用回环地址和设备号启用本机采样。驱动和 CANN 工具的可见性决定能读取哪些硬件计数器。若 `msprof` 只装在推理容器里，可在 target 的 `service.samplerPython` 指向能在该容器中执行 Python 的入口。采样脚本和产物路径须在容器内以相同的绝对路径可见。`doctor` 会用该入口检查设备和 `msprof`。
 
-公共实验语义只写在 `benchmark.workload`、`benchmark.concurrency`、`benchmark.collect` 和 `benchmark.profiling`。`benchmark.config` 仍用于 Benchmark 插件的原生参数，例如 AISBench 的 `generationParams` 或 AgentX 的 `hfToken`；不要再把公共 `workload`、`concurrency` 或 `profiling` 写进这里。插件直连模式保留 `benchmark.config.workload`，它不属于 SDK 的通用配置。
-
 ## 选择负载
 
 | 工具 | workload.type | 常用字段 |
@@ -145,7 +143,7 @@ arsi-evaluator report results/<run-id>
 ├── manifest.json                # evaluator 记录的运行状态、负载来源和并发档位
 ├── report.md                    # 根据已保存的测量结果生成的汇总报告
 ├── metrics/
-│   ├── index.json               # schema v2：任务/并发、覆盖率、分类文件路径、SHA-256 与大小
+│   ├── index.json               # 分类文件路径及各档的采集状态
 │   ├── service/requests.json    # 正式轮的客户端成绩
 │   ├── engine/engine.json       # 正式轮的引擎指标
 │   ├── resource/
@@ -172,7 +170,7 @@ arsi-evaluator report results/<run-id>
 └── c8/
 ~~~
 
-每个分类 JSON 按并发列出测量值，证据路径相对运行根目录。实际生成的分类文件以 `metrics/index.json` 为准；v2 索引中的 `points` 明确记录 `taskId`、并发和目录，`coverage` 汇总状态，`files` 的每个文件带内容 SHA-256 与字节数。SDK 的 `readMetricsIndex` 和 `readMetricsCategory` 会校验摘要、路径逃逸、状态以及 profiling 不可用原因。仅选 `performance` 或 `profiling` 时，每档只创建所选轮次。原生负载自行决定并发时，对应档位使用 `configured/`。诊断失败后，可继续读取已完成的正式轮；profiler 停止状态未确认时，后续档位会暂停。
+每个分类 JSON 按并发列出测量值，证据路径相对运行根目录。实际生成的分类文件以 `metrics/index.json` 为准。仅选 `performance` 或 `profiling` 时，每档只创建所选轮次。原生负载自行决定并发时，对应档位使用 `configured/`。诊断失败后，可继续读取已完成的正式轮；profiler 停止状态未确认时，后续档位会暂停。
 
 | 分类 | 文件来源与可读指标 |
 | --- | --- |

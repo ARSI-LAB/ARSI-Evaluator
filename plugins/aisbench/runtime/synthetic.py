@@ -74,15 +74,9 @@ def render_config(config):
     endpoint = urlsplit(config["endpoint"])
     if endpoint.scheme not in {"http", "https"} or not endpoint.hostname:
         raise ValueError("Invalid inference endpoint")
-    port = endpoint.port or (443 if endpoint.scheme == "https" else 80)
     # Uses AISBench native VLLMCustomAPI/SyntheticDataset configuration;
     # Endpoint and credential are supplied by the instance owner.
     w = config["workload"]
-    generation_params = dict(w.get("generationParams", {}))
-    generation_params.setdefault("temperature", 0.01)
-    # Synthetic token-length validation requires the service to continue until
-    # max_out_len rather than stopping at an application EOS token.
-    generation_params["ignore_eos"] = True
     return f'''from ais_bench.benchmark.models import VLLMCustomAPI
 from ais_bench.benchmark.datasets import SyntheticDataset, MATHEvaluator
 from ais_bench.benchmark.openicl.icl_prompt_template import PromptTemplate
@@ -92,9 +86,9 @@ from ais_bench.benchmark.summarizers import DefaultPerfSummarizer
 from ais_bench.benchmark.calculators import DefaultPerfMetricCalculator
 models = [dict(attr='service', type=VLLMCustomAPI, abbr='synthetic', path={config['tokenizerPath']!r},
     model={config['model']!r}, stream=True, request_rate={w['requestRate']}, use_timestamp=False, retry=2,
-    api_key={config.get('apiKey', '')!r}, host_ip={endpoint.hostname!r}, host_port={port},
+    api_key={config.get('apiKey', '')!r}, host_ip={endpoint.hostname!r}, host_port={endpoint.port},
     url={config['endpoint']!r}, max_out_len={w['outputLength']}, batch_size={w['concurrency']},
-    trust_remote_code=False, generation_kwargs={generation_params!r})]
+    trust_remote_code=False, generation_kwargs=dict(temperature=0.01, ignore_eos=True))]
 synthetic_config = dict(Type='string', RequestCount={w['dataCount']}, TrustRemoteCode=False,
     StringConfig=dict(Input=dict(Method='uniform', Params=dict(MinValue={w['inputLength']}, MaxValue={w['inputLength'] + 1})),
                       Output=dict(Method='uniform', Params=dict(MinValue={w['outputLength']}, MaxValue={w['outputLength'] + 1}))))
@@ -106,24 +100,6 @@ datasets = [dict(abbr='synthetic', type=SyntheticDataset, config=synthetic_confi
 summarizer = dict(attr='performance', type=DefaultPerfSummarizer,
     calculator=dict(type=DefaultPerfMetricCalculator, stats_list=['Average','Min','Max','Median','P90','P99']))
 '''
-
-
-def validate_workload(workload):
-    if workload.get("testType", "stream") != "stream":
-        raise ValueError("SyntheticDataset workload only supports streaming requests")
-    if workload.get("prefixCache", {}).get("enabled"):
-        raise ValueError("SyntheticDataset workload does not support generated shared prefixes")
-
-
-def prepare_run(root, config):
-    validate_workload(config["workload"])
-    if importlib.metadata.version("ais-bench-benchmark") != config["aisbenchVersion"]:
-        raise ValueError("AISBench version changed")
-    run = root / "run"
-    run.mkdir()
-    (run / "settings.json").write_text(json.dumps(config))
-    os.chmod(run / "settings.json", 0o600)
-    return run, [config["pythonExecutable"], "-u", str(Path(__file__).resolve()), str(run)], {**os.environ, "PATH": str(Path(config["pythonExecutable"]).parent) + os.pathsep + os.environ.get("PATH", ""), "PYTHONUNBUFFERED": "1", "PYTHONHASHSEED": "0"}
 
 
 def aisbench_command(config):
@@ -170,13 +146,23 @@ def run_aisbench(args, log):
             signal.signal(signum, handler)
 
 
+def prepare_run(root, config):
+    if importlib.metadata.version("ais-bench-benchmark") != config["aisbenchVersion"]:
+        raise ValueError("AISBench version changed")
+    run = root / "run"
+    run.mkdir()
+    (run / "settings.json").write_text(json.dumps(config))
+    os.chmod(run / "settings.json", 0o600)
+    return run, [config["pythonExecutable"], "-u", str(Path(__file__).resolve()), str(run)], {**os.environ, "PATH": str(Path(config["pythonExecutable"]).parent) + os.pathsep + os.environ.get("PATH", ""), "PYTHONUNBUFFERED": "1", "PYTHONHASHSEED": "0"}
+
+
 def main(directory):
     config = json.loads((directory / "settings.json").read_text())
     configuration = directory / "config.py"
     configuration.write_text(render_config(config))
     os.chmod(configuration, 0o600)
     with (directory / "aisbench_client.log").open("w") as log:
-        code = run_aisbench([*aisbench_command(config), "--mode", "perf", "--num-warmups", str(config["workload"].get("warmups", 0)), "--work-dir", str(directory / "outputs"), str(configuration)], log)
+        code = run_aisbench([*aisbench_command(config), "--mode", "perf", "--num-warmups", str(config["workload"]["warmups"]), "--work-dir", str(directory / "outputs"), str(configuration)], log)
     if code:
         raise RuntimeError(f"AISBench exited {code}; see aisbench_client.log")
     summary = parse_results(directory, config["workload"])

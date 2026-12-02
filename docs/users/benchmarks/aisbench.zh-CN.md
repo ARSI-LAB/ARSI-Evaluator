@@ -12,9 +12,7 @@ AISBench 随 Evaluator 发布，CLI 和 SDK 默认注册。
 
 选择 `workload.type: synthetic-text` 后，在同一 `workload` 中填写 `inputTokens`、`outputTokens`、`requests` 和可选的 `warmups`。比如输入 4096 token、输出 2048 token、1320 条请求、8 条预热；用 `benchmark.concurrency: [330]` 设置并发。需要生成共享前缀时使用 `workload.prefixCache`。服务是否缓存、命中多少需从服务指标核对。
 
-插件直连配置仍可使用 `benchmark.config.workload.dataset: synthetic` 或 `gsm8k`。`gsm8k` 只显式选择内置性能负载，不增加正确率评分；`warmups`、`testType` 和 `prefixCache` 仍是独立配置字段。
-
-SSH solver 检查成功请求数、零失败、实际输入输出 token 总量及毫秒时延。合成性能结果不代表精度验证。远程失败即使未触发本地取消也会尝试停止任务；取消未确认会留下 `cleanup-unconfirmed.json`，调用方必须先核对再重启。
+插件直连配置也可以将 `benchmark.config.workload.dataset` 设为 `gsm8k`，显式选择内置 GSM8K 性能负载。省略 `dataset` 时仍走同一性能负载，且该选项不增加正确率评分。
 
 ## 用 YAML 运行原生压测
 

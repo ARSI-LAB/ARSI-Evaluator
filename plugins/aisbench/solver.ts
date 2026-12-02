@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile, appendFile } from "node:fs/promises";
 import { join, posix } from "node:path";
 import { setTimeout } from "node:timers/promises";
-import { bindService, bindSolverService, captureServiceProfile, validateServiceEvidence, fingerprintConfig, redactDiagnostic, TrajectoryWriter } from "arsi-evaluator";
+import { bindService, bindSolverService, captureServiceProfile, validateServiceEvidence, fingerprintConfig, redactDiagnostic } from "arsi-evaluator";
 import type { JsonValue, Solver, AttemptContext, EnvironmentSession, PublicTask, SolveResult, PluginFactoryContext } from "arsi-evaluator";
 import { expectNonEmptyString, expectPositiveInteger, expectRecord } from "./validation.js";
 import { AisbenchRemoteClient, aisbenchBaseUrl } from "./ssh/client.js";
@@ -37,32 +37,26 @@ export class AisbenchSshSolver implements Solver {
   async provenance() { return { bundleDigest: await bundleDigest(), aisbenchVersion: this.config.remote.aisbenchVersion }; }
   async solve(input: PublicTask, _session: EnvironmentSession, context: AttemptContext): Promise<SolveResult> {
     await mkdir(context.paths.agent, { recursive: true });
-    const trajectory = new TrajectoryWriter(join(context.paths.agent, "trajectory.jsonl"), context.key);
-    await trajectory.append("start", { solver: "aisbench-ssh" });
-    try {
-      const payload = input.payload;
-      const phase = payload && typeof payload === "object" && !Array.isArray(payload) ? payload.phase : undefined;
-      let result: SolveResult;
-      if (phase === "performance" || phase === "profiling") {
-        try {
-          result = await this.collectPhase(input, context, phase, parseNativeConfig(expectRecord(payload, "AISBench payload").native));
-        } catch (cause) {
-          const message = redactDiagnostic(cause instanceof Error ? cause.message : "AISBench collection failed", Object.values(this.runtime.services).map(service => service.auth.value));
-          const outputs = join(context.paths.root, phase, "outputs");
-          await mkdir(outputs, { recursive: true });
-          await writeFile(join(outputs, "collection.json"), JSON.stringify({ phase, status: "failed", error: message }) + "\n");
-          throw cause;
-        }
-      } else result = await this.measure(input, context);
-      await trajectory.append("end", { status: "completed", finalText: result.finalText }, true);
-      return result;
-    } catch (error) {
-      const message = redactDiagnostic(error instanceof Error ? error.message : String(error), Object.values(this.runtime.services).map(service => service.auth.value));
-      await trajectory.append("error", { message }, true).catch(() => {});
-      throw error;
-    } finally {
-      await trajectory.close();
-    }
+    const trajectory = join(context.paths.agent, "trajectory.jsonl");
+    const event = (seq: number, type: "start" | "end", data: Record<string, string>) =>
+      JSON.stringify({ schemaVersion: 1, key: context.key, seq, at: new Date().toISOString(), type, data }) + "\n";
+    await writeFile(trajectory, event(1, "start", { solver: "aisbench-ssh" }), { mode: 0o600 });
+    const payload = input.payload;
+    const phase = payload && typeof payload === "object" && !Array.isArray(payload) ? payload.phase : undefined;
+    let result: SolveResult;
+    if (phase === "performance" || phase === "profiling") {
+      try {
+        result = await this.collectPhase(input, context, phase, parseNativeConfig(expectRecord(payload, "AISBench payload").native));
+      } catch (cause) {
+        const message = redactDiagnostic(cause instanceof Error ? cause.message : "AISBench collection failed", Object.values(this.runtime.services).map(service => service.auth.value));
+        const outputs = join(context.paths.root, phase, "outputs");
+        await mkdir(outputs, { recursive: true });
+        await writeFile(join(outputs, "collection.json"), JSON.stringify({ phase, status: "failed", error: message }) + "\n");
+        throw cause;
+      }
+    } else result = await this.measure(input, context);
+    await appendFile(trajectory, event(2, "end", { status: "completed", finalText: result.finalText }));
+    return result;
   }
 
   private async collectPhase(input: PublicTask, context: AttemptContext, phase: "performance" | "profiling", native: NativeConfig): Promise<SolveResult> {
@@ -242,22 +236,16 @@ export class AisbenchSshSolver implements Solver {
           bundleDigest: digest, aisbenchVersion: this.config.remote.aisbenchVersion, groups,
           ...(phase ? { phase } : {}), ...(collections ? { collections } : {}), ...(datasetOperation ? { datasetOperation } : {}) };
         if (!phase) await writeFile(join(agentDir, "native-summary.json"), JSON.stringify(observations, null, 2) + "\n");
-        const finalText = datasetOperation ? `AISBench multimodal ${action} completed: ${datasetOperation.manifestPath}`
-          : `AISBench exited successfully; ${groups.length} native performance groups found`;
-        await appendFile(session, sessionLine("completed", { state: "completed", groupCount: groups.length }));
-        return { finalText,
+        return { finalText: datasetOperation ? `AISBench multimodal ${action} completed: ${datasetOperation.manifestPath}`
+          : `AISBench exited successfully; ${groups.length} native performance groups found`,
           usage: { inputTokens: null, outputTokens: null, totalTokens: null }, observations };
       }
       if (!workload) throw new TypeError("Missing AISBench workload");
       const rows = parseCsv(await readFile(join(root, "aisbench_result.csv"), "utf8"));
       const observations = parseAisbenchSummary({ schemaVersion: 1, kind: "aisbench", workload, bundleDigest: digest, aisbenchVersion: this.config.remote.aisbenchVersion, rows });
       await writeFile(join(context.paths.agent, "aisbench-summary.json"), JSON.stringify(observations, null, 2) + "\n");
-      const finalText = `AISBench completed ${workload.dataCount} requests at concurrency ${workload.concurrency}`;
-      await appendFile(session, sessionLine("completed", { state: "completed", rowCount: rows.length }));
-      return { finalText, usage: { inputTokens: null, outputTokens: null, totalTokens: null }, observations };
+      return { finalText: `AISBench completed ${workload.dataCount} requests at concurrency ${workload.concurrency}`, usage: { inputTokens: null, outputTokens: null, totalTokens: null }, observations };
     } catch (error) {
-      const message = redactDiagnostic(error instanceof Error ? error.message : String(error), secrets);
-      await appendFile(session, sessionLine("failed", { state: "failed", error: message })).catch(() => {});
       if (started && !terminal) {
         try {
           await client.call("cancel", jobDir, fingerprint, {}, AbortSignal.timeout(30000));
