@@ -6,6 +6,7 @@ import math
 import os
 from pathlib import Path
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -102,12 +103,6 @@ summarizer = dict(attr='performance', type=DefaultPerfSummarizer,
 '''
 
 
-def aisbench_command(config):
-    # Console scripts can retain a shebang from another container's venv.
-    return [config["pythonExecutable"], "-c",
-            "import sys; from ais_bench.benchmark.cli.main import main; sys.argv[0] = 'ais_bench'; raise SystemExit(main())"]
-
-
 def run_aisbench(args, log):
     process_group = os.name == "posix"
     child = subprocess.Popen(args, stdout=log, stderr=subprocess.STDOUT, start_new_session=process_group)
@@ -158,11 +153,14 @@ def prepare_run(root, config):
 
 def main(directory):
     config = json.loads((directory / "settings.json").read_text())
+    cli = shutil.which("ais_bench")
+    if not cli:
+        raise ValueError("ais_bench is not in the selected Python environment PATH")
     configuration = directory / "config.py"
     configuration.write_text(render_config(config))
     os.chmod(configuration, 0o600)
     with (directory / "aisbench_client.log").open("w") as log:
-        code = run_aisbench([*aisbench_command(config), "--mode", "perf", "--num-warmups", str(config["workload"]["warmups"]), "--work-dir", str(directory / "outputs"), str(configuration)], log)
+        code = run_aisbench([cli, "--mode", "perf", "--num-warmups", str(config["workload"]["warmups"]), "--work-dir", str(directory / "outputs"), str(configuration)], log)
     if code:
         raise RuntimeError(f"AISBench exited {code}; see aisbench_client.log")
     summary = parse_results(directory, config["workload"])

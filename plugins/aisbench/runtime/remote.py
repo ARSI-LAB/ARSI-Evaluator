@@ -103,6 +103,9 @@ def prepare(root, config):
         raise RuntimeError("AISBench version differs from configured aisbenchVersion")
     for module in ["ais_bench", "transformers", "torch", "pandas", "requests"]:
         __import__(module)
+    path = str(Path(config["pythonExecutable"]).parent) + os.pathsep + os.environ.get("PATH", "")
+    if shutil.which("ais_bench", path=path) is None:
+        raise RuntimeError("ais_bench CLI is missing from the selected Python environment PATH")
     from transformers import AutoTokenizer
     AutoTokenizer.from_pretrained(config["tokenizerPath"])
     work = isolated_install(Path(config["aisbenchWorkPath"]), root / "install")
@@ -116,11 +119,7 @@ def prepare(root, config):
                 "HOST_IP": endpoint.hostname, "HOST_PORT": str(endpoint.port or (443 if endpoint.scheme == "https" else 80)),
                 "URL": config["endpoint"], "API_KEY": config.get("apiKey", ""),
                 "DEFAULT_PERFORMANCE_TEST": "default_perf", "OUTPUT_DIR": str(run / "outputs"), "POD_INFO": config.get("podInfo", []),
-                "WARMUPS": config["workload"].get("warmups", 0),
-                # Installed console scripts can retain a venv shebang from another container.
-                # Use the explicitly selected interpreter and avoid depending on that launcher.
-                "AISBENCH_COMMAND": [config["pythonExecutable"], "-c",
-                                     "import sys; from ais_bench.benchmark.cli.main import main; sys.argv[0] = 'ais_bench'; raise SystemExit(main())"]}
+                "WARMUPS": config["workload"].get("warmups", 0)}
     (run / "config.py").write_text("\n".join(f"{key} = {value!r}" for key, value in settings.items()) + "\n")
     os.chmod(run / "config.py", 0o600)
     workload = config["workload"]

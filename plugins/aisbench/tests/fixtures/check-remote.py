@@ -48,7 +48,7 @@ with tempfile.TemporaryDirectory(prefix="aisbench-remote-") as temp:
     (bundle / "upstream/aisbench_test.py").write_text(
         "import config,time,sys,pathlib,subprocess\n"
         "assert config.WARMUPS == 3, config.WARMUPS\n"
-        "subprocess.run([*config.AISBENCH_COMMAND,'--probe'], check=True)\n"
+        "subprocess.run(['ais_bench','--probe'], check=True)\n"
         "pathlib.Path(config.WORK_PATH+'/ais_bench/datasets/marker').write_text('changed')\n"
         "print('secret='+config.API_KEY,flush=True)\n"
         "time.sleep(1 if config.MODEL_NAME != 'slow' else 30)\n"
@@ -76,7 +76,7 @@ with tempfile.TemporaryDirectory(prefix="aisbench-remote-") as temp:
         (fake / (name + ".py")).write_text("")
     (fake / "ais_bench_cli").mkdir()
     cli = fake / "ais_bench_cli/ais_bench"
-    cli.write_text("#!/definitely/missing/aisbench-python\n")
+    cli.write_text("#!/bin/sh\nexit 0\n")
     cli.chmod(0o700)
     env = {**os.environ, "PYTHONPATH": str(fake), "PATH": str(cli.parent) + os.pathsep + os.environ.get("PATH", "")}
     def call(action, job="job", **kwargs):
