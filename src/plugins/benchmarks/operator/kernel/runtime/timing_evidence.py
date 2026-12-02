@@ -16,6 +16,12 @@ def _time(value):
     return Decimal(text)
 
 
+def _same_duration(csv_us, trace_us, has_task_id):
+    # Some CANN exports retain sub-nanosecond trace durations but report whole nanoseconds in CSV.
+    ns = Decimal('0.001')
+    return csv_us == trace_us or (has_task_id and csv_us % ns == 0 and abs(csv_us - trace_us) < ns)
+
+
 def _one(items, name):
     if len(items) != 1:
         raise ValueError(f'Missing or ambiguous {name}')
@@ -63,7 +69,7 @@ def associate_steps(records, trace, total, prepared=False):
             raise ValueError('Invalid or duplicate kernel row')
         seen.add(key); devices.add(device)
         matches = [(i, e) for i, e in enumerate(events) if e.get('ph') == 'X' and e.get('name') == name
-                   and str(e.get('tid')) == stream and _time(e['ts']) == start and _time(e['dur']) == duration
+                   and str(e.get('tid')) == stream and _time(e['ts']) == start and _same_duration(duration, _time(e['dur']), bool(record.get('Task ID', '').strip()))
                    and ('Task ID' not in record or str(e.get('args', {}).get('Task Id')) == record['Task ID'].strip())]
         index, kernel = _one(matches, 'CSV kernel in trace')
         kernels_seen.add(index)

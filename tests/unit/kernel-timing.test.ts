@@ -98,3 +98,15 @@ test("Ascend C ranks all measured candidate kernels by cumulative duration and k
       { name: "transpose", launchCount: 1, durationUs: 30, share: 30 / 70 },
     ] } });
 });
+
+test("matches 910B4 sub-nanosecond trace durations only with the same task identity", () => {
+  const csv = fixture.csv.replace(",30\n", ",30.000\n");
+  const check = (duration: number, task = 42) => {
+    const trace = fixture.trace.replace('"dur":30,"args":{"Task Id":42', `"dur":${duration},"args":{"Task Id":${task}`);
+    return () => auditKernelTimingSample({ ...sample, csvSha256: hash(csv), traceSha256: hash(trace) }, csv, trace);
+  };
+  expect(check(30.00075)).not.toThrow();
+  expect(check(29.99975)).not.toThrow();
+  expect(check(30.001)).toThrow();
+  expect(check(30.00075, 43)).toThrow();
+});
