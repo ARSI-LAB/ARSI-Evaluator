@@ -214,6 +214,7 @@ def full_call(request):
     verify_hashes(request["hashes"])
     import torch
     import torch_npu
+    from replay_contract import CandidateABIError
 
     if not torch.npu.is_available():
         raise RuntimeError("NPU is required; CPU/GPU fallback is disabled")
@@ -232,8 +233,12 @@ def full_call(request):
     adapter = load_task_module(request["replay"], request["dataRoot"])
     candidate = load_task_module(request["candidate"], request["candidateRoot"])
     with torch.inference_mode():
-        units = list(adapter.prepare_calls(candidate, problem, case_id=case["caseId"], seed=seed,
-                                           rtol=case["rtol"], atol=case["atol"]))
+        try:
+            units = list(adapter.prepare_calls(candidate, problem, case_id=case["caseId"], seed=seed,
+                                               rtol=case["rtol"], atol=case["atol"]))
+        except CandidateABIError as exc:
+            case.update(invocationIds=[], candidateAbiFailure={"hook": exc.hook, "invocationId": exc.invocation_id})
+            return {"status": "incorrect", "error": str(exc), "fullCall": case}
         ids = []
         for name, reset, invoke, verify in units:
             if not isinstance(name, str) or not name or not all(map(callable, (reset, invoke, verify))):

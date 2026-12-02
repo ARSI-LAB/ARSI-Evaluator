@@ -24,7 +24,7 @@ export class NpuKernelBackend implements KernelBackend {
 
   runtimeFiles(): { path: string; origin: string }[] {
     const asset = (name: string) => fileURLToPath(new URL(name, import.meta.url));
-    return ["precision.py", "timing.py", "msprof_replay.py", "strict.py", "timing_evidence.py"]
+    return ["precision.py", "replay_contract.py", "timing.py", "msprof_replay.py", "strict.py", "timing_evidence.py"]
       .map(name => ({ path: `runtime/${name}`, origin: asset(name) }));
   }
 

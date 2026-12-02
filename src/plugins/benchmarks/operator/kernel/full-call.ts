@@ -22,8 +22,17 @@ export function kernelFullCallVerdict(value: unknown, expected: ExpectedReplay):
   if ((!valid && record.status !== "incorrect") || result.precisionPassed !== valid ||
       Object.entries(protocol).some(([key, value]) => result[key] !== value))
     throw new VerificationError("Invalid full-call precision or replay protocol", {});
+  let candidateAbiFailure;
+  if (result.candidateAbiFailure !== undefined) {
+    const failure = expectRecord(result.candidateAbiFailure, "candidate ABI failure");
+    if (valid || !record.error) throw new VerificationError("Invalid candidate ABI failure", {});
+    candidateAbiFailure = {
+      hook: expectNonEmptyString(failure.hook, "candidate hook"),
+      invocationId: failure.invocationId === null ? null : expectNonEmptyString(failure.invocationId, "invocation ID"),
+    };
+  }
   const ids = result.invocationIds;
-  if (!Array.isArray(ids) || !ids.length || new Set(ids).size !== ids.length)
+  if (!Array.isArray(ids) || (candidateAbiFailure ? ids.length !== 0 : ids.length === 0) || new Set(ids).size !== ids.length)
     throw new VerificationError("Invalid full-call invocation IDs", {});
   const invocationIds = ids.map(id => expectNonEmptyString(id, "invocation ID"));
   const observed = expectRecord(result.environment, "full-call environment");
@@ -42,6 +51,9 @@ export function kernelFullCallVerdict(value: unknown, expected: ExpectedReplay):
     throw new VerificationError("Invalid full-call mean", {});
   return { passed: valid, score: valid ? 1 : 0, details: {
     protocol: "kernel-full-call/v1", operation: "full-call", timingScope: "all-invocations-npu-events", candidateSha256,
-    referenceKind, error: record.error, fullCall: { ...protocol, invocationIds, precisionPassed: valid, environment, samplesMs, meanMs },
+    referenceKind, error: record.error, fullCall: {
+      ...protocol, invocationIds, precisionPassed: valid, environment, samplesMs, meanMs,
+      ...(candidateAbiFailure && { candidateAbiFailure }),
+    },
   } };
 }

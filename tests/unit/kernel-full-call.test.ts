@@ -24,6 +24,13 @@ test("native full-call verdict distinguishes precision failures, infrastructure 
   for (const patch of [{ samplesMs: [1] }, { samplesMs: [0, 4] }, { meanMs: 3 }, { seed: 0 }, { replaySha256: "wrong" }, { invocationIds: ["a", "a"] }])
     expect(() => kernelFullCallVerdict({ ...value, fullCall: { ...fullCall, ...patch } }, expected)).toThrow();
   expect(kernelFullCallVerdict({ ...value, status: "incorrect", error: "mismatch", fullCall: { ...fullCall, precisionPassed: false, meanMs: null, samplesMs: [] } }, expected).passed).toBe(false);
+  const abi = { ...value, status: "incorrect", error: "missing recorded argument", fullCall: {
+    ...fullCall, precisionPassed: false, meanMs: null, samplesMs: [], invocationIds: [],
+    candidateAbiFailure: { hook: "launch", invocationId: "record-3" },
+  } };
+  expect(kernelFullCallVerdict(abi, expected)).toMatchObject({ passed: false,
+    details: { fullCall: { candidateAbiFailure: { hook: "launch", invocationId: "record-3" }, invocationIds: [] } } });
+  expect(() => kernelFullCallVerdict({ ...abi, fullCall: { ...abi.fullCall, candidateAbiFailure: undefined } }, expected)).toThrow();
   expect(() => kernelFullCallVerdict({ ...value, status: "infrastructure_error" }, expected)).toThrow(/infrastructure/);
 });
 

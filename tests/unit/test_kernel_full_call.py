@@ -8,12 +8,13 @@ from unittest.mock import patch
 
 runtime = Path(__file__).resolve().parents[2] / 'src/plugins/benchmarks/operator/kernel/runtime'
 spec = importlib.util.spec_from_file_location('precision', runtime / 'precision.py')
+sys.path.insert(0, str(runtime))
 precision = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(precision)
 
 
 class FullCall(unittest.TestCase):
-    def replay(self, mismatch=False):
+    def replay(self, mismatch=False, prepare_override=None, candidate='candidate'):
         calls = []
         class Event:
             def __init__(self, *, enable_timing):
@@ -42,7 +43,7 @@ class FullCall(unittest.TestCase):
                     return name
                 return (name, lambda: calls.append('reset-' + name), invoke, verify)
             return [unit('a'), unit('b')]
-        modules = {'problem': 'problem', 'candidate': 'candidate', 'adapter': SimpleNamespace(prepare_calls=prepare)}
+        modules = {'problem': 'problem', 'candidate': candidate, 'adapter': SimpleNamespace(prepare_calls=prepare_override or prepare)}
         request = dict(operation='full-call', candidate='candidate', candidateRoot='root', dataRoot='data',
                        problem='problem', replay='adapter', seeds=[7], caseId='case',
                        warmup=1, repeat=2, rtol=.001, atol=.002, hashes={'adapter': 'sha'})
@@ -74,6 +75,34 @@ class FullCall(unittest.TestCase):
         self.assertEqual(result['fullCall']['samplesMs'], [])
         self.assertIsNone(result['fullCall']['meanMs'])
         self.assertNotIn('event', calls)
+
+    def test_candidate_abi_binding_distinguishes_missing_and_incompatible_hooks_from_runtime_errors(self):
+        def prepare(candidate, problem, **settings):
+            from replay_contract import bind_candidate_call
+            bind_candidate_call(candidate, "build")()
+            invoke = bind_candidate_call(candidate, "launch", [5], {"out": 3}, invocation_id="record-3")
+            return [("record-3", lambda: None, invoke, lambda result: None)]
+
+        def launch(x, *, out):
+            return x + out
+        def broken(x, *, out):
+            raise TypeError("device library failed inside launch")
+
+        for candidate, hook, invocation_id in [
+                (SimpleNamespace(launch=launch), "build", None),
+                (SimpleNamespace(build=lambda: None, launch=42), "launch", "record-3"),
+                (SimpleNamespace(build=lambda: None, launch=lambda x, y: x + y), "launch", "record-3")]:
+            with self.subTest(candidate=candidate):
+                result, calls = self.replay(prepare_override=prepare, candidate=candidate)
+                self.assertEqual(result["status"], "incorrect")
+                self.assertEqual(result["fullCall"]["candidateAbiFailure"], {"hook": hook, "invocationId": invocation_id})
+                self.assertEqual(result["fullCall"]["samplesMs"], [])
+                self.assertIsNone(result["fullCall"]["meanMs"])
+                self.assertNotIn("event", calls)
+        result, _ = self.replay(prepare_override=prepare, candidate=SimpleNamespace(build=lambda: None, launch=launch))
+        self.assertEqual(result["fullCall"]["invocationIds"], ["record-3"])
+        with self.assertRaisesRegex(TypeError, "device library failed"):
+            self.replay(prepare_override=prepare, candidate=SimpleNamespace(build=lambda: None, launch=broken))
 
 
 if __name__ == '__main__':

@@ -277,6 +277,8 @@ arsi-evaluator run experiment.yaml --resume
 
 适配器导出 `prepare_calls(candidate, problem, *, case_id, seed, rtol, atol)`，前两个参数是已加载的模块。按原始顺序返回全部调用的 `(invocation_id, reset, invoke, verify)` 列表。提前准备张量、期望输出和输出初值快照。`reset()` 恢复调用方的输出缓冲区。`invoke()` 用录制参数调用实现并返回结果。`verify(result)` 检查调用方可见的写回，精度不符时抛出 `AssertionError`。
 
+在准备阶段从 `replay_contract` 导入 `bind_candidate_call`，用 `invoke = bind_candidate_call(candidate, "launch", args, kwargs, invocation_id=invocation_id)` 绑定原始入口。候选缺少入口、入口不可调用或 Python 签名与录制参数不匹配时，精度判定失败。`candidateAbiFailure` 保存入口名和已知的录制调用 ID。准备数据、编译、复位或执行已绑定调用时发生的错误均记为基础设施失败。
+
 SDK 先执行独立的不计时精度检查。每一次预热或有效轮次使用一对 NPU Event，覆盖原始顺序的全部复位和调用。设备耗时是整轮窗口的时长，算术均值只统计有效轮次。`verdict.details.fullCall` 保存有序调用 ID、case、seed、适配器摘要、环境、容差、每轮毫秒样本及均值。已确认的精度失败对应空样本和空均值。证据不可用、设备故障或回放中断均无法形成验收结论。
 
 ## 与 RSI 框架对接

@@ -277,6 +277,8 @@ Set `benchmark.config.operation: full-call`, select one seed and keep profiling 
 
 The adapter exports `prepare_calls(candidate, problem, *, case_id, seed, rtol, atol)`. Both positional arguments are loaded modules. Return an ordered list of `(invocation_id, reset, invoke, verify)` for all recorded invocations. Prepare tensors, expected outputs and initial output snapshots before timing. `reset()` restores the caller's output buffers. `invoke()` calls the implementation using the recorded arguments and returns its result. `verify(result)` checks the caller-visible writes and raises `AssertionError` for a precision mismatch.
 
+During preparation, import `bind_candidate_call` from `replay_contract`. Bind each raw hook using `invoke = bind_candidate_call(candidate, "launch", args, kwargs, invocation_id=invocation_id)`. A missing or non-callable hook or an incompatible Python signature produces a failed precision verdict. `candidateAbiFailure` identifies the hook and recorded invocation if known. Failures while preparing data, building, resetting, or executing a bound call are infrastructure errors.
+
 The SDK runs an untimed correctness pass, then uses a single NPU event pair per warmup or active round around every reset and invocation in original order. Each event duration covers the complete replay on that device. Only active rounds contribute to the arithmetic mean. `verdict.details.fullCall` records ordered invocation IDs, case, seed, adapter digest, environment, tolerances, active samples in milliseconds and mean. A confirmed mismatch has an empty sample list and null mean. Unusable evidence, unavailable equipment or an interrupted replay cannot establish an acceptance decision.
 
 ## RSI Integration
