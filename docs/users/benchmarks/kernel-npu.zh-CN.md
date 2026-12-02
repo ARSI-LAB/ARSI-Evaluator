@@ -75,6 +75,8 @@ Profiling 将声明的候选文件复制到独立目录。`profiling.metadata.so
 
 Profiling 优先选择入口中的第一个 Triton `@jit` 函数，再按路径顺序检查已声明的 Python 辅助模块。如果都没有定义该函数，则使用入口文件的主文件名。`metadata.kernelSelection` 记录选择策略、源路径和选中的名称。
 
+任务使用 `format: ascendc` 时需提供严格契约和单个 seed。普通评测成功后，`verdict.details.hotspots` 与原始计时行一同保存。每个设备核都有实际执行名称、启动次数、累计耗时（微秒）和占候选设备总耗时的比例（0–1）。排名只统计候选预热后的正式轮次，累计耗时相同时按名称排序。独立 `profile` 复用本次评测的用例、seed 和候选，把整个摘要传入任务字段 `assessedHotspots`，由 msprof 采集榜首内核。采纳新候选后使用新候选自己的评测摘要。候选和参考均无需 Triton 时，环境记录允许 Triton 版本为空。
+
 ```json
 {
   "tasks": [

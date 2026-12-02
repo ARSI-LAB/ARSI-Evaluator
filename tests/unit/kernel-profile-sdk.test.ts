@@ -23,9 +23,10 @@ async function fixture(
     candidateTree?: boolean;
     helperKernel?: boolean;
     nestedReference?: boolean;
+    ascendc?: boolean;
   } = {},
 ) {
-  const { attempts, outputBytes = 0, exitCode = 0, inputUnmodified, candidateTree, helperKernel, nestedReference, ...limits } = processOptions;
+  const { attempts, outputBytes = 0, exitCode = 0, inputUnmodified, candidateTree, helperKernel, nestedReference, ascendc, ...limits } = processOptions;
   const dir = await mkdtemp(join(tmpdir(), "kernel-profile-sdk-"));
   const manifest = join(dir, "manifest.json");
   await writeFile(join(dir, "problem.py"), "class Model: pass\n");
@@ -51,6 +52,9 @@ async function fixture(
     ...(candidateTree ? { candidate: "candidate/kernels/problem.py",
       files: ["candidate/kernels/__init__.py", "candidate/kernels/tiling.py",
         ...(nestedReference ? ["refs/__init__.py", "refs/pkg/__init__.py", "refs/inputs.py"] : [])] } : {}),
+    ...(ascendc && { format: "ascendc", assessedHotspots: { caseId: "fixed", seed: 42,
+      candidateSha256: createHash("sha256").update(await readFile(join(dir, "candidate/kernel.py"))).digest("hex"),
+      kernels: [{ name: "observed_op", launchCount: 3, durationUs: 24, share: 1 }] } }),
     ...(nestedReference ? { problem: "refs/pkg/problem.py" } : {}),
     ...(inputUnmodified === undefined ? {} : { contract }) }] }));
   const workdir = join(dir, "work");
@@ -537,5 +541,15 @@ test("profile reference dependency context invalidates cache, checks cache-hit b
     expect((await kernelProfile({ ...args, problem: movedProblem, out: join(f.dir, "ref-moved.json") }, options,
       { ...execution, sourceContext: { dataRoot: moved, hashes: movedHashes } })).error).toBe("");
     expect(f.commands).toHaveLength(2);
+  } finally { await rm(f.dir, { recursive: true, force: true }); }
+});
+
+test("Ascend C captures the observed cumulative hotspot and preserves its assessment", async () => {
+  const f = await fixture("complete", 0, "profile", "Default", { ascendc: true });
+  try {
+    const verdict = await f.benchmark.verify(f.task, f.solve, f.session, f.signal);
+    expect(f.commands[0]?.args).toContain("--kernel-name=observed_op");
+    expect(verdict.details).toMatchObject({ status: "completed", diagnosticProtocol: { scope: "observed-candidate-hotspot" },
+      profiling: { metadata: { assessedHotspots: { kernels: [{ name: "observed_op", share: 1 }] } } } });
   } finally { await rm(f.dir, { recursive: true, force: true }); }
 });

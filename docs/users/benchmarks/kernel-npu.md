@@ -75,6 +75,8 @@ Profiling stages the declared candidate files in a dedicated directory. `profili
 
 Profiling selects the first Triton `@jit` function in the entry, then checks declared Python helpers in path order. If none defines a Triton function, profiling uses the entry filename stem. `metadata.kernelSelection` records the policy, source path and selected name.
 
+With task `format: ascendc`, use a strict contract and a single seed. A successful evaluation records `verdict.details.hotspots` alongside the raw timing rows. Each kernel has its observed name, launch count, cumulative duration in microseconds, and share of total candidate device time (0–1). Only post-warmup candidate steps enter the ranking. Ties sort by name. Independent `profile` takes the same case, seed, candidate and the complete receipt as task `assessedHotspots`. The first ranked kernel supplies the msprof target. After adopting another candidate, use its own evaluation receipt. An Ascend C environment may report a null Triton version when neither the candidate nor the reference needs Triton.
+
 ```json
 {
   "tasks": [
