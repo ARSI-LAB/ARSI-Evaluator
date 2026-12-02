@@ -60,6 +60,7 @@ arsi-evaluator run plugins/aisbench/playbook/01-ssh.yaml
 | `requestRate` | 请求速率，0 使用上游不限速行为 |
 | `testType` | `stream` 或 `text` |
 | `dataset` | `synthetic` 使用固定长度合成执行器；`gsm8k` 显式选择内置 GSM8K 性能负载；省略时仍走原有 GSM8K 性能路径 |
+| `warmups` | 正式测量前的预热请求数；synthetic 与 GSM8K 路径均生效，不计入正式请求数 |
 | `prefixCache.enabled` | 生成公共前缀数据 |
 | `prefixCache.prefixCount` | 公共前缀种类数 |
 | `prefixCache.prefixRatio` | 公共前缀占输入长度的比例 |

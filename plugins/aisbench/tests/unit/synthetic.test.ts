@@ -16,7 +16,7 @@ test("synthetic workload identifies its source and requires full measured token 
     expect(() => parseAisbenchSummary({ ...summary, rows: [{ ...row, ...change }] })).toThrow();
   expect(() => parseWorkload({ dataset: "synthetic", warmups: -1 })).toThrow();
   expect(() => parseWorkload({ dataset: "synthetic", prefixCache: { enabled: true } })).toThrow();
-  expect(() => parseWorkload({ warmups: 8 })).toThrow();
+  expect(parseWorkload({ warmups: 8 }).warmups).toBe(8);
 });
 
 test("native synthetic configuration and CSV parsing without AISBench or a model", () => {

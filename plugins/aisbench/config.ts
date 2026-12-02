@@ -19,7 +19,6 @@ export function parseWorkload(value: unknown): AisbenchWorkload {
   const v = expectRecord(value, "aisbench.workload");
   rejectUnknown(v, ["inputLength", "outputLength", "dataCount", "concurrency", "requestRate", "testType", "prefixCache", "dataset", "warmups"], "workload");
   if (v.dataset !== undefined && v.dataset !== "synthetic" && v.dataset !== "gsm8k") throw new TypeError("Unknown AISBench dataset");
-  if (v.dataset !== "synthetic" && v.warmups !== undefined) throw new TypeError("warmups requires dataset=synthetic");
   const warmups = number(v.warmups ?? 0, "warmups");
   if (!Number.isSafeInteger(warmups) || warmups < 0) throw new TypeError("warmups must be a nonnegative integer");
   const c = expectRecord(v.prefixCache ?? {}, "prefixCache");
@@ -36,7 +35,7 @@ export function parseWorkload(value: unknown): AisbenchWorkload {
   if (v.testType !== undefined && v.testType !== "text" && v.testType !== "stream") throw new TypeError("testType must be text or stream");
   const inputLength = expectPositiveInteger(v.inputLength ?? 2048, "inputLength");
   if (enabled && (Math.floor(inputLength * ratio) < 1 || (ratio < 1 && inputLength - Math.floor(inputLength * ratio) < 4))) throw new TypeError("inputLength too short for prefix and suffix");
-  return { ...(v.dataset === undefined ? {} : { dataset: v.dataset }), ...(v.dataset === "synthetic" ? { warmups } : {}), inputLength, outputLength: expectPositiveInteger(v.outputLength ?? 512, "outputLength"), dataCount: expectPositiveInteger(v.dataCount ?? 160, "dataCount"),
+  return { ...(v.dataset === undefined ? {} : { dataset: v.dataset }), ...(v.dataset === "synthetic" || v.warmups !== undefined ? { warmups } : {}), inputLength, outputLength: expectPositiveInteger(v.outputLength ?? 512, "outputLength"), dataCount: expectPositiveInteger(v.dataCount ?? 160, "dataCount"),
     concurrency: expectPositiveInteger(v.concurrency ?? 16, "concurrency"), requestRate, testType: v.testType === "text" ? "text" : "stream",
     prefixCache: { enabled, warmup, prefixRatio: ratio, seed, prefixCount: expectPositiveInteger(c.prefixCount ?? 1, "prefixCount"), dp: expectPositiveInteger(c.dp ?? 1, "dp") } };
 }

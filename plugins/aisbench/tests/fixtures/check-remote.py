@@ -24,6 +24,8 @@ command = namespace["generate_aisbench_command"]("default_perf")
 assert command[:2] == ["ais_bench", "--models"]
 wrapped = namespace["generate_aisbench_command"]("default_perf", [sys.executable, "-c", "raise SystemExit(0)"])
 assert wrapped[:3] == [sys.executable, "-c", "raise SystemExit(0)"]
+warmed = namespace["generate_aisbench_command"]("default_perf", None, 3)
+assert warmed[warmed.index("--num-warmups") + 1] == "3"
 with tempfile.TemporaryDirectory(prefix="aisbench-remote-") as temp:
     root = Path(temp)
     old_cwd = os.getcwd()
@@ -45,6 +47,7 @@ with tempfile.TemporaryDirectory(prefix="aisbench-remote-") as temp:
     (bundle / "upstream").mkdir()
     (bundle / "upstream/aisbench_test.py").write_text(
         "import config,time,sys,pathlib,subprocess\n"
+        "assert config.WARMUPS == 3, config.WARMUPS\n"
         "subprocess.run([*config.AISBENCH_COMMAND,'--probe'], check=True)\n"
         "pathlib.Path(config.WORK_PATH+'/ais_bench/datasets/marker').write_text('changed')\n"
         "print('secret='+config.API_KEY,flush=True)\n"
@@ -82,7 +85,7 @@ with tempfile.TemporaryDirectory(prefix="aisbench-remote-") as temp:
         if proc.returncode:
             raise RuntimeError(proc.stdout + proc.stderr)
         return json.loads(proc.stdout)
-    config = {"pythonExecutable": sys.executable, "aisbenchWorkPath": str(fake), "aisbenchVersion": "1.0", "tokenizerPath": str(root), "endpoint": "http://localhost:8000/v1", "model": "ok", "apiKey": "SECRET-NEVER-EXPORT", "workload": {"inputLength": 16, "outputLength": 4, "dataCount": 4, "concurrency": 2, "requestRate": 0}}
+    config = {"pythonExecutable": sys.executable, "aisbenchWorkPath": str(fake), "aisbenchVersion": "1.0", "tokenizerPath": str(root), "endpoint": "http://localhost:8000/v1", "model": "ok", "apiKey": "SECRET-NEVER-EXPORT", "workload": {"inputLength": 16, "outputLength": 4, "dataCount": 4, "concurrency": 2, "requestRate": 0, "warmups": 3}}
     first = call("start", config=config)
     assert first["state"] == "running", first
     second = call("start", config=config)

@@ -87,8 +87,8 @@ def create_gsm8k_dataset(dataset_type, input_len, data_num, model_path, dataset_
             logging.info(f"Dataset {dataset_name} exist.")
     return prefix_jsonl_path, dataset_jsonl_path
 
-def generate_aisbench_command(DEFAULT_PERFORMANCE_TEST, command=None):
-    return [*(command or ["ais_bench"]), "--models", "vllm_api_chat_temp", "--datasets", "gsm8k_gen_0_shot_cot_str_perf", "--mode", "perf", "--summarizer", DEFAULT_PERFORMANCE_TEST, "--work-dir", OUTPUT_DIR, "--debug", "--num-warmups", "0"]
+def generate_aisbench_command(DEFAULT_PERFORMANCE_TEST, command=None, warmups=0):
+    return [*(command or ["ais_bench"]), "--models", "vllm_api_chat_temp", "--datasets", "gsm8k_gen_0_shot_cot_str_perf", "--mode", "perf", "--summarizer", DEFAULT_PERFORMANCE_TEST, "--work-dir", OUTPUT_DIR, "--debug", "--num-warmups", str(warmups)]
 
 
 def run_aisbench(command):
@@ -401,7 +401,7 @@ if __name__ == '__main__':
         logging.info("train dataset created.")    
     
     # 生成 aisbench 命令
-    ais_bench_cmd = generate_aisbench_command(DEFAULT_PERFORMANCE_TEST, globals().get("AISBENCH_COMMAND"))
+    ais_bench_cmd = generate_aisbench_command(DEFAULT_PERFORMANCE_TEST, globals().get("AISBENCH_COMMAND"), globals().get("WARMUPS", 0))
     logging.info(f"test start, use command: {ais_bench_cmd}")
     
     # 执行命令    

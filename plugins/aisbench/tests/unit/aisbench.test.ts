@@ -28,7 +28,8 @@ test.each([{ wrong: true }, { workload: { concurrency: 0 } }, { workload: { data
 
 test("AISBench accepts an explicit gsm8k performance workload", () => {
   expect(parseAisbenchConfig({ workload: { dataset: "gsm8k" } }).workload.dataset).toBe("gsm8k");
-  expect(() => parseAisbenchConfig({ workload: { dataset: "gsm8k", warmups: 1 } })).toThrow(/warmups/iu);
+  expect(parseAisbenchConfig({ workload: { dataset: "gsm8k", warmups: 1 } }).workload.warmups).toBe(1);
+  expect(parseAisbenchConfig({ workload: { warmups: 2 } }).workload.warmups).toBe(2);
 });
 
 test("AISBench rejects empty or malformed CSV evidence", () => {

@@ -116,6 +116,7 @@ def prepare(root, config):
                 "HOST_IP": endpoint.hostname, "HOST_PORT": str(endpoint.port or (443 if endpoint.scheme == "https" else 80)),
                 "URL": config["endpoint"], "API_KEY": config.get("apiKey", ""),
                 "DEFAULT_PERFORMANCE_TEST": "default_perf", "OUTPUT_DIR": str(run / "outputs"), "POD_INFO": config.get("podInfo", []),
+                "WARMUPS": config["workload"].get("warmups", 0),
                 # Installed console scripts can retain a venv shebang from another container.
                 # Use the explicitly selected interpreter and avoid depending on that launcher.
                 "AISBENCH_COMMAND": [config["pythonExecutable"], "-c",

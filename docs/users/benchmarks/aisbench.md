@@ -10,7 +10,7 @@ See the [AISBench plugin guide](../../../plugins/aisbench/README.md) for install
 
 ## Synthetic fixed-length workloads
 
-Select `workload.type: synthetic-text` and set `inputTokens`, `outputTokens`, `requests` and optionally `warmups` in the workload. For example, select 4096 input tokens, 2048 output tokens, 1320 requests and 8 warmups; `benchmark.concurrency: [330]` selects the load. Configure `workload.prefixCache` to generate shared prefixes. Actual cache hits depend on the service.
+Select `workload.type: synthetic-text` and set `inputTokens`, `outputTokens`, `requests` and optionally `warmups` in the workload. For example, select 4096 input tokens, 2048 output tokens, 1320 requests and 8 warmups; `benchmark.concurrency: [330]` selects the load. Configure `workload.prefixCache` to generate shared prefixes. Actual cache hits depend on the service. `warmups` is also forwarded to the bundled GSM8K performance path.
 
 Direct plugin configurations may also set `benchmark.config.workload.dataset: gsm8k` to select the bundled GSM8K performance workload explicitly. Omitting `dataset` keeps the same GSM8K performance path; this does not add accuracy scoring.
 
