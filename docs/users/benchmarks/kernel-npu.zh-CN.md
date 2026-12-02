@@ -43,6 +43,7 @@ arsi-evaluator run experiment.yaml
 | `precision` | 只检查正确性，任务声明严格契约时保留严格 assessment；不计时或采集 profiling |
 | `bench` | 只测量候选耗时，不检查正确性、不测量参考、不计算加速比或候选分数；计时范围仅包含 Triton kernel |
 | `profile` | 独立采集全新详细诊断，不检查正确性、不执行标准计时、不产生候选分数；详见下文 |
+| `full-call` | 检查录制调用对输出缓冲区的写回，以 NPU Event 测量整轮原始顺序调用 |
 
 例如，在完整实验中使用以下 Benchmark 配置：
 
@@ -269,6 +270,14 @@ arsi-evaluator run experiment.yaml --resume
 ```
 
 `--dry-run` 通过只表示配置和任务来源可解析，不检查 NPU 是否可用。实际 `run` 缺少 torch、torch_npu 或 NPU 时会返回非零退出码，并留下无效评测记录；不能据此判断候选算子的正确性。
+
+## 完整调用回放
+
+将 `benchmark.config.operation` 设为 `full-call`，选择一个 seed 并关闭 profiling。每个任务在 manifest 中以 `"replay": "replay.py"` 声明不可变的 Python 适配器。适配器位于 `candidateRoot` 之外，纳入来源锁。对各个候选分别执行，使用一致的任务、seed、环境及回放参数。
+
+适配器导出 `prepare_calls(candidate, problem, *, case_id, seed, rtol, atol)`，前两个参数是已加载的模块。按原始顺序返回全部调用的 `(invocation_id, reset, invoke, verify)` 列表。提前准备张量、期望输出和输出初值快照。`reset()` 恢复调用方的输出缓冲区。`invoke()` 用录制参数调用实现并返回结果。`verify(result)` 检查调用方可见的写回，精度不符时抛出 `AssertionError`。
+
+SDK 先执行独立的不计时精度检查。每一次预热或有效轮次使用一对 NPU Event，覆盖原始顺序的全部复位和调用。设备耗时是整轮窗口的时长，算术均值只统计有效轮次。`verdict.details.fullCall` 保存有序调用 ID、case、seed、适配器摘要、环境、容差、每轮毫秒样本及均值。已确认的精度失败对应空样本和空均值。证据不可用、设备故障或回放中断均无法形成验收结论。
 
 ## 与 RSI 框架对接
 

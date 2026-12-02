@@ -8,7 +8,7 @@ import { Evaluator } from "../../src/application/evaluator.js";
 const roots: string[] = [];
 afterEach(async () => { await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
 
-async function runOperation(operation: "precision" | "bench" | undefined, status: string, candidateMs: number | null) {
+async function runOperation(operation: "precision" | "bench" | "full-call" | undefined, status: string, candidateMs: number | null) {
   await mkdir(".scratch", { recursive: true });
   const root = await mkdtemp(resolve(".scratch/kernel-operation-"));
   roots.push(root);
@@ -29,13 +29,21 @@ process.stdin.on("end", () => {
     timingScope: request.operation === "bench" ? "triton-kernels" : "all-device-kernels",
     status: ${JSON.stringify(status)}, error: "", referenceMs: null, candidateMs: ${JSON.stringify(candidateMs)}, speedup: null,
     request };
+  if (request.operation === "full-call") {
+    result.timingScope = "all-invocations-npu-events";
+    result.fullCall = { caseId: request.caseId, seed: request.seeds[0], warmup: request.warmup, repeat: request.repeat,
+      atol: request.atol, rtol: request.rtol, invocationIds: ["i0"], precisionPassed: true,
+      replaySha256: request.hashes[request.replay], samplesMs: Array(request.repeat).fill(result.candidateMs), meanMs: result.candidateMs,
+      environment: { python: "v", torch: "v", torchNpu: "v", triton: null, cann: "v", driver: "v", device: "npu", visibleDevices: "0" } };
+  }
   const bytes = JSON.stringify(result);
   writeFileSync(output, bytes);
   process.stdout.write(bytes);
 });
 `, { mode: 0o755 });
+  if (operation === "full-call") await writeFile(join(root, "replay.py"), "# synthetic adapter");
   await writeFile(join(root, "tasks.json"), JSON.stringify({ tasks: [{ id: "candidate", problem: "problem.py", candidateRoot: "candidate",
-    candidate: "candidate/kernel.py", files: ["candidate/helper.py"], referenceKind: "pytorch" }] }));
+    candidate: "candidate/kernel.py", files: ["candidate/helper.py"], ...(operation === "full-call" ? { replay: "replay.py" } : {}), referenceKind: "pytorch" }] }));
   const configPath = join(root, "experiment.yaml");
   await writeFile(configPath, JSON.stringify({
     mode: "operator",
@@ -84,4 +92,14 @@ test.skipIf(process.platform === "win32")("omitting operation evaluates a local 
   await rm(file);
   await rebuildReport(result.runDirectory);
   expect(await readFile(file, "utf8")).toBe(report);
+});
+
+test.skipIf(process.platform === "win32")("YAML full-call saves a locked replay and reports valid precision and complete-round latency", async () => {
+  const result = await runOperation("full-call", "passed", 1.25);
+  expect(result.snapshot.records[0]).toMatchObject({ executionStatus: "completed", scoreStatus: "valid",
+    verdict: { passed: true, details: { fullCall: { meanMs: 1.25, invocationIds: ["i0"] } } } });
+  expect(result.native.request.hashes[result.native.request.replay]).toMatch(/^[0-9a-f]{64}$/);
+  const metrics = JSON.parse(await readFile(join(result.runDirectory, "metrics.json"), "utf8"));
+  expect(metrics.metrics.kernel).toMatchObject({ measured: 1, passed: 1, rows: [{ valid: true, candidateMs: 1.25, speedup: null }] });
+  expect(await readFile(join(result.runDirectory, "report.md"), "utf8")).toContain("Full-call");
 });

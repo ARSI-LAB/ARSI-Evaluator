@@ -43,6 +43,7 @@ Set `benchmark.config.operation` to select the work:
 | `precision` | Check correctness only, including strict task-contract assessments when declared; no timing or profiling |
 | `bench` | Time the candidate only, without correctness checks, reference timing, speedup or candidate score; uses Triton-only timing |
 | `profile` | Collect fresh detailed diagnostics without correctness, standard timing or candidate score; see Detailed Profiling below |
+| `full-call` | Check recorded output writes and measure the complete ordered call sequence with NPU events |
 
 For example, use this benchmark configuration within the complete experiment:
 
@@ -269,6 +270,14 @@ arsi-evaluator run experiment.yaml --resume
 ```
 
 dry-run proves only configuration/source parsing, not NPU readiness. Missing torch/torch_npu/NPU during `run` returns nonzero with invalid records, not evidence of candidate correctness.
+
+## Full-call replay
+
+Set `benchmark.config.operation: full-call`, select one seed and keep profiling disabled. Each task names an immutable Python adapter with `"replay": "replay.py"` in its manifest. The adapter lives outside `candidateRoot` and is included in the source lock. Run each candidate independently using the same task, seed, environment and replay settings.
+
+The adapter exports `prepare_calls(candidate, problem, *, case_id, seed, rtol, atol)`. Both positional arguments are loaded modules. Return an ordered list of `(invocation_id, reset, invoke, verify)` for all recorded invocations. Prepare tensors, expected outputs and initial output snapshots before timing. `reset()` restores the caller's output buffers. `invoke()` calls the implementation using the recorded arguments and returns its result. `verify(result)` checks the caller-visible writes and raises `AssertionError` for a precision mismatch.
+
+The SDK runs an untimed correctness pass, then uses a single NPU event pair per warmup or active round around every reset and invocation in original order. Each event duration covers the complete replay on that device. Only active rounds contribute to the arithmetic mean. `verdict.details.fullCall` records ordered invocation IDs, case, seed, adapter digest, environment, tolerances, active samples in milliseconds and mean. A confirmed mismatch has an empty sample list and null mean. Unusable evidence, unavailable equipment or an interrupted replay cannot establish an acceptance decision.
 
 ## RSI Integration
 

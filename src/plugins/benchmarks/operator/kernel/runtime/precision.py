@@ -209,9 +209,68 @@ def bench(request, profile_root):
     return {"status": "completed", "error": "", "candidateMs": candidate_ms}
 
 
+def full_call(request):
+    """Replay a prepared task case within one NPU event window per complete round."""
+    verify_hashes(request["hashes"])
+    import torch
+    import torch_npu
+
+    if not torch.npu.is_available():
+        raise RuntimeError("NPU is required; CPU/GPU fallback is disabled")
+    device = npu_device_id()
+    torch.npu.set_device(device)
+    seed, = request["seeds"]
+    random.seed(seed)
+    torch.manual_seed(seed)
+    torch.npu.manual_seed_all(seed)
+    strict = load_module(Path(__file__).with_name("strict.py"), "kernel_strict")
+    case = {key: request[key] for key in ("caseId", "warmup", "repeat", "rtol", "atol")}
+    case.update(seed=seed, replaySha256=request["hashes"][request["replay"]],
+                environment=strict.observe_environment(torch, torch_npu, device),
+                precisionPassed=False, samplesMs=[], meanMs=None)
+    problem = load_task_module(request["problem"], request["dataRoot"])
+    adapter = load_task_module(request["replay"], request["dataRoot"])
+    candidate = load_task_module(request["candidate"], request["candidateRoot"])
+    with torch.inference_mode():
+        units = list(adapter.prepare_calls(candidate, problem, case_id=case["caseId"], seed=seed,
+                                           rtol=case["rtol"], atol=case["atol"]))
+        ids = []
+        for name, reset, invoke, verify in units:
+            if not isinstance(name, str) or not name or not all(map(callable, (reset, invoke, verify))):
+                raise ValueError("Invalid prepared replay invocation")
+            ids.append(name)
+        if not ids or len(set(ids)) != len(ids):
+            raise ValueError("Replay requires nonempty unique invocation IDs")
+        case["invocationIds"] = ids
+        for name, reset, invoke, verify in units:
+            reset()
+            result = invoke()
+            torch.npu.synchronize()
+            try:
+                verify(result)
+            except AssertionError as exc:
+                return {"status": "incorrect", "error": f"{name}: {exc}", "fullCall": case}
+        torch.npu.synchronize()
+        samples = []
+        for index in range(case["warmup"] + case["repeat"]):
+            start, end = (torch.npu.Event(enable_timing=True) for _ in range(2))
+            start.record()
+            for _, reset, invoke, _ in units:
+                reset()
+                invoke()
+            end.record()
+            torch.npu.synchronize()
+            if index >= case["warmup"]:
+                samples.append(positive_measurement(start.elapsed_time(end)))
+        case.update(precisionPassed=True, samplesMs=samples, meanMs=sum(samples) / len(samples))
+    return {"status": "passed", "error": "", "fullCall": case}
+
+
 def evaluate(request, profile_root=Path(".")):
     """Run evaluation by default, correctness only, or candidate-only timing."""
     operation = request.get("operation", "evaluate")
+    if operation == "full-call":
+        return full_call(request)
     if operation == "bench":
         return bench(request, profile_root)
     if operation not in ("evaluate", "precision"):
@@ -322,9 +381,9 @@ def main():
     operation = request.get("operation", "evaluate")
     result = {"operation": operation, "candidateSha256": request["candidateSha256"],
               "referenceKind": request["referenceKind"],
-              "timingScope": "triton-kernels" if operation == "bench" else "all-device-kernels",
+              "timingScope": {"bench": "triton-kernels", "full-call": "all-invocations-npu-events"}.get(operation, "all-device-kernels"),
               "referenceMs": None, "candidateMs": None, "speedup": None}
-    if "contract" in request and operation != "bench":
+    if "contract" in request and operation not in ("bench", "full-call"):
         strict = load_module(Path(__file__).with_name("strict.py"), "kernel_strict")
         result["assessment"] = strict.new_assessment(request)
         request["_assessment"] = result["assessment"]

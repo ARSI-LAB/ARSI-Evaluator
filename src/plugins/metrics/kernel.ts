@@ -67,7 +67,9 @@ export class KernelMetrics implements Metrics {
     const rows = records.map(record => {
       const details = record.verdict?.details;
       const d = details && typeof details === "object" && !Array.isArray(details) ? details : {};
-      const valid = isEvaluationComplete(record) && (d.protocol === "kernel-v1" || d.protocol === "kernel-bench/v1");
+      const fullCall = d.protocol === "kernel-full-call/v1";
+      const duration = fullCall ? object(d.fullCall).meanMs : d.candidateMs;
+      const valid = isEvaluationComplete(record) && (d.protocol === "kernel-v1" || d.protocol === "kernel-bench/v1" || fullCall);
       const timingOnly = d.protocol === "kernel-bench/v1";
       const speedup = valid && record.verdict?.passed === true && typeof d.speedup === "number" && Number.isFinite(d.speedup) && d.speedup > 0 ? d.speedup : null;
       const profiling = summarizeProfiling(d.profiling);
@@ -76,8 +78,8 @@ export class KernelMetrics implements Metrics {
         passed: record.evaluationKind === "performance" ? null : valid && record.verdict?.passed === true,
         referenceKind: d.referenceKind ?? null, status: d.status ?? record.executionStatus,
         referenceMs: speedup === null ? null : d.referenceMs ?? null,
-        candidateMs: valid && (timingOnly || speedup !== null) && typeof d.candidateMs === "number" &&
-          Number.isFinite(d.candidateMs) && d.candidateMs > 0 ? d.candidateMs : null, speedup,
+        candidateMs: valid && (timingOnly || (fullCall && record.verdict?.passed) || speedup !== null) && typeof duration === "number" &&
+          Number.isFinite(duration) && duration > 0 ? duration : null, speedup,
         profilingRequested: d.profilingRequested === true || profiling !== null, profiling,
         evidencePath: safeAttempt ? `tasks/${safeTaskKey(record.key.taskId)}/attempts/${record.key.attemptId}` : null };
     });
