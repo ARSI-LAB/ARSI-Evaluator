@@ -29,6 +29,7 @@ arsi-evaluator run playbook/recommendation/north-star.yaml
 ## 输入与对比
 
 - [custom.yaml](../../../playbook/recommendation/custom.yaml) 显式选择每档 JSON 字符串数组和并发列表。可调整 `workload.requests`、`warmup`、`beamWidth` 和 `decodeSteps`。两级 catalog 支持 1 至 3 步。
+  启用正式轮时，`benchmark.workload.requests` 至少要等于所选的最大并发数，预热请求单独计数。启用诊断轮时，省略 `benchmark.profiling.requests` 会按各档并发数发起诊断请求；显式设置时也须覆盖最大并发数。例如并发为 `[1, 4]` 且两轮都启用时，正式请求数至少为 4，诊断请求数可省略或设为 4 及以上。
 - [generated.yaml](../../../playbook/recommendation/generated.yaml) 从相同 catalog 抽取完整 SID，用本地 tokenizer 校验长度。`samplesPerLength` 控制造数，`requests` 控制发压。`datasets/<摘要>/dataset.json` 记录种子、token 长度和输入摘要。生成的 JSON 也可在 files 模式重放。加 `--dry-run` 可准备数据并列出测量点。
 - `benchmark.config.tag` 标记 base 或 fast。服务端自行设置快路开关；fast 需要在服务启动前设置 `SGLANG_NPU_SHARED_PREFIX_DECODE=1 SGLANG_NPU_SHARED_PREFIX_MIN_LEN=32`。快路命中依据重置后的真实 forward 计数。使用 `arsi-evaluator compare-recommendation BASE_RUN FAST_RUN` 离线逐请求比对有序候选 SID 和分数。
 - 北极星版本化预算与同机实测基线分别展示。默认 `gr-a2-2026-11-23` 的 graph 预算来自历史推理段，在客户端 E2E 上评判；原 `legacy-eager` 可用 `benchmark.config.budgetVersion` 选择。需要同条件对照时提供 `benchmark.config.comparison`（session、machine、devices、modelRevision、tokenizerRevision），并在 recommendation-performance Metrics 的 `eagerBaseline` 中按 length、comparisonKey、p50Ms 匹配。

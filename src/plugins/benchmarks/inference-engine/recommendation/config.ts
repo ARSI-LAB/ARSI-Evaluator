@@ -88,6 +88,13 @@ export function parseRecommendationConfig(value: unknown): RecommendationConfig 
   const profiling = v.profiling === undefined ? undefined : parseProfileConfig({ preset: "full", ...expectRecord(v.profiling, "profiling") });
   if ((measurementMode !== "performance") !== !!profiling || (profiling && profiling.provider !== (v.protocol ?? "sglang")))
     throw new TypeError("Profiling requires a matching GR provider and a traceDirectory");
+  const maxConcurrency = concurrencyLevels.reduce((max, level) => Math.max(max, level));
+  if (measurementMode !== "profiling" && workload.requests < maxConcurrency) {
+    throw new TypeError(`benchmark.workload.requests must be at least ${maxConcurrency} for the selected concurrency levels (got ${workload.requests})`);
+  }
+  if (profiling?.traceCount !== undefined && profiling.traceCount < maxConcurrency) {
+    throw new TypeError(`benchmark.profiling.requests must be at least ${maxConcurrency} for the selected concurrency levels (got ${profiling.traceCount})`);
+  }
   const engineMetrics = parseEngineMetrics(v.engineMetrics ?? ["sglang:token_usage", "sglang:num_running_reqs", "sglang:num_queue_reqs"]);
   let comparison: RecommendationConfig["comparison"];
   if (v.comparison !== undefined) {

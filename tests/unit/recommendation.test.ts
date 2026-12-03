@@ -20,6 +20,28 @@ test("north-star enumerates five fixed points and custom requires unambiguous fi
   expect(() => parseRecommendationConfig({ ...inputs, scenario: "custom" })).toThrow(/inputs/);
 });
 
+test.each(["sglang", "vllm"])("%s validates request counts independently for each enabled collection", provider => {
+  const point = {
+    ...(provider === "vllm" && { protocol: "vllm" }),
+    scenario: "custom", inputs: [{ length: 128, file: "prompts" }], prefix1File: "p1", prefix2File: "p2",
+    concurrency: [1, 4, 2], warmup: 8, requests: 4,
+  };
+  const profiling = { provider, traceDirectory: "/traces" };
+  const both = { ...point, measurementMode: "all", profiling: { ...profiling, traceCount: 4 } };
+  const diagnostic = { ...both, measurementMode: "profiling", requests: 1 };
+
+  for (const config of [point, both]) {
+    expect(() => parseRecommendationConfig({ ...config, requests: 1 })).toThrow(/workload\.requests.*4.*1/);
+  }
+  for (const config of [both, diagnostic]) {
+    expect(() => parseRecommendationConfig({ ...config, profiling: { ...profiling, traceCount: 1 } }))
+      .toThrow(/profiling\.requests.*4.*1/);
+  }
+  for (const config of [point, both, diagnostic, { ...both, profiling }]) {
+    expect(parseRecommendationConfig(config).concurrencyLevels).toEqual([1, 4, 2]);
+  }
+});
+
 test("resume rejects changed catalogs and the prepared task carries original paths and digests", async () => {
   const dir = await mkdtemp(join(tmpdir(), "recommendation-"));
   temporary.push(dir);
