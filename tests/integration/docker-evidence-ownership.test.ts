@@ -3,7 +3,8 @@ import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/pr
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { Readable } from "node:stream";
 import { expect, test } from "vitest";
 import type { RunComponents } from "../../src/core/contracts/components.js";
 import { runTask } from "../../src/core/execution/run-task.js";
@@ -17,6 +18,10 @@ import { readProcess } from "../../src/infrastructure/process/output.js";
 import { trajectoryLines } from "../fixtures/results/store-fixture.js";
 import { restoreLogOwnersSource } from "../../src/infrastructure/containers/log-ownership.js";
 import { dshOutputRuntimeFile } from "../../src/runtimes/dsh/runtime.js";
+import type { EnvironmentSession } from "../../src/core/contracts/environment.js";
+import { readAtif } from "../../src/core/artifacts/read-atif.js";
+import { AgentXReplaySolver, parseAgentXReplayConfig } from "../../src/plugins/solvers/agentx-replay.js";
+import { profileExport, workload, writeBridgeTrajectory } from "../fixtures/agentx/export.js";
 
 const enabled = process.env.EVALUATOR_TEST_DOCKER === "1" && process.platform === "linux" && process.getuid?.() !== 0;
 
@@ -37,6 +42,47 @@ test.skipIf(!enabled)("root DSH exports are readable by the coordinator before q
     expect((await stat(join(output, "tool-outputs"))).mode & 0o777).toBe(0o700);
   } finally { await rm(root, { recursive: true, force: true }); }
 }, 35000);
+
+test.skipIf(!enabled)("AgentX finalizes a successful measurement with a private Docker trajectory before quiescence", async () => {
+  const root = await mkdtemp(join(tmpdir(), "evaluator-agentx-owner-"));
+  const paths = { root, agent: join(root, "agent"), verifier: join(root, "verifier"), artifacts: join(root, "artifacts") };
+  const key = { runId: "run", taskId: "point", attemptId: "attempt" };
+  const signal = AbortSignal.timeout(120_000);
+  let session: EnvironmentSession | undefined;
+  try {
+    session = await new DockerEnvironment().prepare({ image: PINNED_NODE_IMAGE, workdir: "/workspace",
+      runtime: [], initialFiles: [], network: "none" }, paths, "solve", signal);
+    await writeBridgeTrajectory(root, key);
+    const publish = "const fs = require('node:fs'); fs.writeFileSync('/logs/agent/trajectory.json', fs.readFileSync(0), { mode: 0o600 });";
+    const written = await readProcess(await session.start({ executable: "node", args: ["-e", publish], cwd: session.workdir,
+      env: {}, input: await readFile(join(root, "trajectory.json")) }, signal), signal);
+    expect(written.code, written.stderr).toBe(0);
+    const trajectory = join(paths.agent, "trajectory.json");
+    await expect(readFile(trajectory)).rejects.toMatchObject({ code: "EACCES" });
+
+    const tokenizer = join(root, "tokenizer");
+    await mkdir(tokenizer);
+    await writeFile(join(tokenizer, "tokenizer.json"), "{}");
+    const solver = new AgentXReplaySolver(parseAgentXReplayConfig({ tokenizer, cacheDir: join(root, "cache") }), {
+      services: { default: { model: { name: "fixture", api: "openai-completions", endpoint: "http://localhost:8000", provider: null },
+        auth: { value: "fixture", reference: null } } }, solverService: "default", environmentName: "docker",
+      configDirectory: root, resolvePath: name => resolve(root, name),
+    });
+    const terminal = { schemaVersion: 1, type: "result", export: profileExport() };
+    session.start = async () => ({ stdout: Readable.from([Buffer.from(JSON.stringify(terminal))]), stderr: Readable.from([]),
+      done: Promise.resolve({ code: 0, signal: null }), async stop() {} });
+    const solved = await solver.solve({ id: key.taskId, prompt: "fixture", payload: { ...workload, collection: { type: "performance" } } },
+      session, { key, paths, signal });
+    expect(JSON.parse(await readFile(join(root, "performance", "collections.json"), "utf8")).points[0].performanceStatus).toBe("measured");
+    expect((await readAtif(root, key))?.extra).toMatchObject({ complete: true, final_text: solved.finalText });
+    const file = await stat(trajectory);
+    expect(file.uid).toBe(process.getuid?.());
+    expect(file.mode & 0o777).toBe(0o600);
+  } finally {
+    try { await session?.dispose(AbortSignal.timeout(30_000)); }
+    finally { await rm(root, { recursive: true, force: true }); }
+  }
+}, 150_000);
 
 test.skipIf(!enabled).each(["success", "failure", "cancel"] as const)(
   "non-root Linux collects private Docker logs after a fresh %s attempt", async mode => {
