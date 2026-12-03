@@ -191,7 +191,10 @@ export function isProfilingRun(traces: Obj[] | null | undefined): boolean {
   const list = traces ?? [];
   const trajectories = list.filter(trace => trace.kind === "trajectory");
   if (trajectories.length === 0) return false;
-  if (trajectories.some(trace => valuesOf(asObject(trace.payload).steps).length > 0)) return false;
+  if (trajectories.some(trace => {
+    const doc = asObject(trace.payload);
+    return valuesOf(doc.steps).some(step => asObject(doc.agent).name !== "agentx" || asObject(step).source !== "system");
+  })) return false;
   const summaries = list.filter(trace => trace.kind === "summary");
   const kinds = new Set(
     summaries.map(trace => String(asObject(asObject(trace.payload).workload).kind)),

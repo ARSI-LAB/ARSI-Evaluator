@@ -235,7 +235,7 @@ SimpleAgent 的用量包含完整会话中的模型调用、上下文压缩和 S
 
 ### DSH 工具输出
 
-DSH 大工具结果以“完整文件 + 短预览事件”保存，无需新增 YAML 配置。小结果仍直接保留在 `agent/session.jsonl` 和 `agent/trajectory.jsonl`；超过 8 KiB 或整条 JSON 超过 32 KiB 的结果保存到当前 attempt 的 `agent/tool-outputs/`。
+DSH 大工具结果以“完整文件 + 短预览事件”保存，无需新增 YAML 配置。小结果仍直接保留在 `agent/session.jsonl` 和 `agent/trajectory.json`；超过 8 KiB 或整条 JSON 超过 32 KiB 的结果保存到当前 attempt 的 `agent/tool-outputs/`。
 
 事件始终保留 `callId`、`status` 和 `result`。大结果额外包含：
 

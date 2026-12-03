@@ -136,7 +136,7 @@ export class TraeSolver implements Solver {
             ? { allowedHosts: normalizeAllowedHosts(session.solveNetwork.allowedHosts) } : session.solveNetwork ?? "bridge",
           apiKey: auth.value, prompt: input.prompt, media, relay, api: model.api, baseUrl: endpoint, model: model.name }), "utf8"),
       }, signal);
-      return await consumeTrae(handle, context, auth.value);
+      return await consumeTrae(handle, { ...context, modelName: model.name, prompt: input.prompt }, auth.value);
     } finally {
       if (local) await rm(home, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }).catch(() => {
         context.warning?.({ code: "CLEANUP_FAILED", message: "Could not remove the temporary TRAE state directory" });

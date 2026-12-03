@@ -49,6 +49,33 @@ def install_output_capture() -> None:
 
     def report(path, result, failure=None):
         write_usage(path, result, failure)
+        if path and isinstance(result.get("messages"), list):
+            target = Path(path).expanduser()
+            data = json.loads(target.read_text(encoding="utf-8"))
+            secret = os.environ.get("ARSI_EVALUATOR_API_KEY", "")
+            def clean(value):
+                if isinstance(value, str):
+                    for token in (secret, quote(secret, safe="~()*!.'-_")):
+                        if token:
+                            value = value.replace(token, "[redacted]")
+                    if value.startswith("data:image/") and ";base64," in value:
+                        import base64
+                        import hashlib
+                        mime, encoded = value.split(";base64,", 1)
+                        media = base64.b64decode(encoded, validate=True)
+                        name = hashlib.sha256(media).hexdigest()
+                        directory = target.parent / "media"
+                        directory.mkdir(exist_ok=True)
+                        (directory / name).write_bytes(media)
+                        return f"artifact:media/{name} ({mime[5:]})"
+                    return value
+                if isinstance(value, list):
+                    return [clean(item) for item in value]
+                if isinstance(value, dict):
+                    return {clean(key): clean(item) for key, item in value.items()}
+                return value
+            data["evaluator_messages"] = clean(result["messages"])
+            target.write_text(json.dumps(data) + "\n", encoding="utf-8")
         if (
             not path or failure is not None or "evaluator_output" not in result
             or result.get("failure_reason") != "truncated" or result.get("interrupted")

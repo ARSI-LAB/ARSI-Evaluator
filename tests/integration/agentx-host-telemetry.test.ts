@@ -7,7 +7,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { checkHostTelemetry, startHostTelemetry } from "../../src/runtimes/agentx/host-telemetry.js";
 import { AgentXReplaySolver, parseAgentXReplayConfig } from "../../src/plugins/solvers/agentx-replay.js";
 import type { EnvironmentSession } from "../../src/core/contracts/environment.js";
-import { workload, profileExport } from "../fixtures/agentx/export.js";
+import { writeBridgeTrajectory, workload, profileExport } from "../fixtures/agentx/export.js";
 import { serverMetricsEvidence, telemetryConfig } from "../fixtures/agentx/server-metrics.js";
 import { diagnose } from "../../src/application/diagnostics/doctor.js";
 import { loadConfig } from "../../src/application/config.js";
@@ -118,7 +118,7 @@ test.each(["local", "docker"] as const)("%s doctor checks only the host control 
     await new Promise<void>((done, fail) => server.close(error => error ? fail(error) : done()));
     await rm(root, { recursive: true, force: true });
   }
-});
+}, 15_000);
 
 test.each([
   { environment: "docker", outcome: "completed" }, { environment: "docker", outcome: "launch-failed" },
@@ -155,6 +155,7 @@ test.each([
   const solver = new AgentXReplaySolver(parseAgentXReplayConfig({ tokenizer, cacheDir: join(root, "cache"),
     telemetry: { vllm: telemetryConfig.vllm, ascend: { mode: "local", devices: [{ deviceId: 4 }] } } }),
   { services: { default: { model, auth } }, solverService: "default", environmentName: environment, configDirectory: root, resolvePath: path => resolve(root, path) });
+  const key = { runId: "run", taskId: "point", attemptId: "attempt" };
   const session: EnvironmentSession = {
     id: "task-container", workdir: "/workspace", agentOutputDir: "/logs/agent", verifierOutputDir: "/logs/verifier", metadata: {},
     ...(environment === "local" ? { runtime: { identity: "fixture-agentx", persistent: true, root: join(root, "runtime") } } : {}),
@@ -164,6 +165,7 @@ test.each([
       expect(command.executable).toBe(environment === "docker" ? "/opt/agentx/bin/python" : join(root, "runtime", "venv", process.platform === "win32" ? "Scripts" : "bin", process.platform === "win32" ? "python.exe" : "python"));
       if (outcome === "launch-failed") throw new Error("controlled launch failure");
       if (outcome === "cancelled") controller.abort();
+      if (outcome === "completed") await writeBridgeTrajectory(paths.agent, key);
       return { stdout: Readable.from([Buffer.from(JSON.stringify({ schemaVersion: 1, type: "result", export: profileExport(), telemetry: serverMetricsEvidence() }) + "\n")]),
         stderr: Readable.from([]), done: Promise.resolve({ code: 0, signal: null }), async stop() {} };
     },
@@ -172,7 +174,7 @@ test.each([
   };
   try {
     const promise = solver.solve({ id: "point", prompt: "AgentX", payload: workload }, session,
-      { key: { runId: "run", taskId: "point", attemptId: "attempt" }, paths, signal: controller.signal });
+      { key, paths, signal: controller.signal });
     if (outcome === "launch-failed") await expect(promise).rejects.toThrow("controlled launch failure");
     else if (outcome === "cancelled") await expect(promise).rejects.toThrow();
     else expect((await promise).observations).toMatchObject({ telemetry: { sources: [expect.anything(), { kind: "ascend", deviceId: 4, status: "complete" }] } });

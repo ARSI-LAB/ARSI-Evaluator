@@ -41,7 +41,7 @@ test.each([{ label: "DSH", code: 1 }, { label: "DSH", code: 0 }, { label: "DEEPA
     { ...value, warning: warning => warnings.push(warning) }, "", undefined, label);
     expect(result.finalText).toBe("partial answer");
     expect(warnings).toEqual([expect.objectContaining({ code: "SOLVER_OUTPUT_LIMIT" })]);
-    const trajectory = await readFile(join(value.paths.agent, "trajectory.jsonl"), "utf8");
+    const trajectory = await readFile(join(value.paths.agent, "trajectory.json"), "utf8");
     expect(trajectory).toContain('"type":"warning"');
     expect(trajectory).toContain('"reason":{"kind":"max-tokens"}');
     expect(trajectory).toContain('"status":"completed"');
@@ -98,7 +98,7 @@ test("keeps the full output reference and the real status with concurrent pendin
     { type: "tool_result", callId: "second", status: "completed", result: "ok" },
     ...closing, { type: "final", text: "answer" }]), value, "");
   expect(result.finalText).toBe("answer");
-  const trajectory = await readFile(join(value.paths.agent, "trajectory.jsonl"), "utf8");
+  const trajectory = await readFile(join(value.paths.agent, "trajectory.json"), "utf8");
   expect(trajectory).toContain('"truncated":true');
   expect(trajectory).toContain('"callId":"call"');
   expect(trajectory).toContain('"status":"error"');
@@ -152,7 +152,7 @@ test("an abnormal exit retains already verified output evidence", async () => {
       originalBytes: 8, resultRef: "agent/tool-outputs/call.txt", sha256: createHash("sha256").update("retained").digest("hex") },
   ], 137), value, "")).rejects.toMatchObject({ code: "SOLVER_PROCESS_CRASHED" });
   expect(await readFile(join(value.paths.agent, "tool-outputs", "call.txt"), "utf8")).toBe("retained");
-  expect(await readFile(join(value.paths.agent, "trajectory.jsonl"), "utf8")).toContain('"resultRef"');
+  expect(await readFile(join(value.paths.agent, "trajectory.json"), "utf8")).toContain('"resultRef"');
 });
 
 test("cancellation keeps output files and the reference received before stopping", async () => {
@@ -170,13 +170,13 @@ test("cancellation keeps output files and the reference received before stopping
   })();
   await expect(consumeDsh(process, { ...value, signal: controller.signal }, "")).rejects.toMatchObject({ name: "AbortError" });
   expect(await readFile(join(value.paths.agent, "tool-outputs", "call.txt"), "utf8")).toBe("retained");
-  expect(await readFile(join(value.paths.agent, "trajectory.jsonl"), "utf8")).toContain('"resultRef"');
+  expect(await readFile(join(value.paths.agent, "trajectory.json"), "utf8")).toContain('"resultRef"');
 });
 
 test("reports an interrupted process exit and persists it rather than blaming the JSON protocol", async () => {
   const value = await context();
   await expect(consumeDsh(handle(opening, 137), value, "")).rejects.toMatchObject({ code: "SOLVER_PROCESS_CRASHED" });
-  expect(await readFile(join(value.paths.agent, "trajectory.jsonl"), "utf8")).toContain('"exit":{"code":137,"signal":null}');
+  expect(await readFile(join(value.paths.agent, "trajectory.json"), "utf8")).toContain('"exit":{"code":137,"signal":null}');
 });
 
 test("keeps a model rejection's specific diagnostic instead of replacing it with exit 1", async () => {

@@ -1,0 +1,44 @@
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import { expect, test } from "vitest";
+import { archiveStep, clearStepOutputs, combineStepTrajectories, sumStepSolves } from "../../src/core/artifacts/step-evidence.js";
+import { readAtif } from "../../src/core/artifacts/read-atif.js";
+import { TrajectoryWriter } from "../../src/core/artifacts/trajectory.js";
+import { storeRecord } from "../fixtures/results/store-fixture.js";
+
+test("multi-step attempts keep independent documents and combine numbered steps and measured usage", async () => {
+  await mkdir(resolve(".scratch"), { recursive: true });
+  const root = await mkdtemp(resolve(".scratch/atif-steps-"));
+  const record = storeRecord();
+  record.steps = [];
+  try {
+    for (const name of ["first", "second"]) {
+      const agent = join(root, "agent");
+      await mkdir(agent, { recursive: true });
+      const writer = new TrajectoryWriter(join(agent, "trajectory.json"), record.key);
+      try {
+        await writer.append("start", { solver: "test", prompt: name }, true, { name });
+        await writer.append("usage", { inputTokens: 3, outputTokens: 1, totalTokens: 4 });
+        await writer.append("end", { status: "completed", finalText: name });
+      } finally { await writer.close(); }
+      await writeFile(join(agent, "session.jsonl"), JSON.stringify({ name }) + "\n");
+      const step = { name, solve: { finalText: name, usage: { inputTokens: 3, outputTokens: 1, totalTokens: 4 } }, verdict: null, errors: [], startedAt: record.startedAt,
+        finishedAt: record.finishedAt, evidencePath: "steps/" + name };
+      await archiveStep(root, record, step);
+      expect((await readAtif(join(root, step.evidencePath), record.key))?.trajectory_id).toBe(record.key.attemptId + "/" + step.evidencePath);
+      record.steps.push(step);
+      await clearStepOutputs(root);
+    }
+    record.solve = sumStepSolves(record.steps);
+    expect(await combineStepTrajectories(root, record)).toBe(true);
+    const doc = await readAtif(root, record.key);
+    expect(doc?.extra).toMatchObject({ final_text: "second", native_events: [{ name: "first" }, { name: "second" }] });
+    expect(doc?.steps.map(step => step.step_id)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(doc?.final_metrics).toMatchObject({ total_prompt_tokens: 6, total_completion_tokens: 2, extra: { total_tokens: 8 } });
+    expect(JSON.parse(await readFile(join(root, "agent/session.jsonl"), "utf8")).sessions)
+      .toEqual(["steps/first/agent/session.jsonl", "steps/second/agent/session.jsonl"]);
+    await rm(join(root, "steps/second/agent/session.jsonl"));
+    expect(await combineStepTrajectories(root, record)).toBe(false);
+    expect((await readAtif(root, record.key))?.extra.complete).toBe(false);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});

@@ -70,7 +70,7 @@ arsi-evaluator run plugins/aisbench/playbook/01-ssh.yaml
 
 ## 恢复、产物和离线报告
 
-每档并发的 `cN/performance/agent/session.jsonl` 记录 SSH 作业的配置指纹、启动确认、轮询观察到的状态变化和退出码。同目录下的 `trajectory.jsonl` 记录 Solver 的开始时间，以及成功下载并解析性能结果后的结束时间。中断时可结合同目录下的 `remote.log` 定位最后执行的阶段。请求时延和整组吞吐见 AISBench 性能产物。
+每档并发的 `cN/performance/agent/session.jsonl` 记录 SSH 作业的配置指纹、启动确认、轮询观察到的状态变化和退出码。同目录下的 `trajectory.json` 记录 Solver 的开始时间，以及成功下载并解析性能结果后的结束时间。中断时可结合同目录下的 `remote.log` 定位最后执行的阶段。请求时延和整组吞吐见 AISBench 性能产物。
 
 远端 supervisor 独立于单次 SSH 连接，Evaluator 轮询阶段、心跳和增量日志。同一次执行重连时核对配置指纹。需要重新压测时启动一个新 run，各次测量分别保留。`supervisor-lost` 不自动重启，需先确认远端是否仍有压测进程。
 

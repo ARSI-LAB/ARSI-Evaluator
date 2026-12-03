@@ -121,7 +121,7 @@ try {
   assert.equal(completed.code, 0, completed.stderr + completed.stdout);
   const reply = completed.stdout.trim().split("\n").map(line => JSON.parse(line)).find(event => event.type === "result");
   assert.equal(reply.result.finalText, "controlled answer");
-  await access(join(outputDir, "trajectory.jsonl"));
+  await access(join(outputDir, "trajectory.json"));
   record("standalone Pi runner completes a controlled model request and saves its trajectory");
 } finally { model.closeAllConnections(); await new Promise(done => model.close(done)); }
 

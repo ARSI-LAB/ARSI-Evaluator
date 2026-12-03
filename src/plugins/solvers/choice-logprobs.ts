@@ -1,3 +1,4 @@
+import { TrajectoryWriter } from "../../core/artifacts/trajectory.js";
 import type { Solver, AttemptContext } from "../../core/contracts/solver.js";
 import type { PublicTask, JsonValue } from "../../core/contracts/task.js";
 import type { EnvironmentSession, RuntimeRequirement } from "../../core/contracts/environment.js";
@@ -31,18 +32,17 @@ export class ChoiceLogprobsSolver implements Solver {
   async solve(input: PublicTask, _session: EnvironmentSession, context: AttemptContext): Promise<SolveResult> {
     context.signal.throwIfAborted();
     await mkdir(context.paths.agent, { recursive: true });
+    const writer = new TrajectoryWriter(join(context.paths.agent, "trajectory.json"), context.key, 256, "choice-logprobs");
     let sequence = 0;
     const append = async (type: string, data: JsonValue) => {
-      const event = { schemaVersion: 1, key: context.key, seq: ++sequence, at: new Date().toISOString(), type,
-        data: redactEvidence(data, [this.auth.value]) };
-      const line = JSON.stringify(event) + "\n";
-      // This solver makes one sequential request, so no streaming queue is needed.
-      for (const name of ["trajectory.jsonl", "session.jsonl"])
-        await appendFile(join(context.paths.agent, name), line, { encoding: "utf8", mode: 0o600, flush: type === "end" });
+      const safe = redactEvidence(data, [this.auth.value]);
+      const event = { schemaVersion: 1, key: context.key, seq: ++sequence, at: new Date().toISOString(), type, data: safe };
+      await writer.append(type, safe, true, event);
+      await appendFile(join(context.paths.agent, "session.jsonl"), JSON.stringify(event) + "\n", { encoding: "utf8", mode: 0o600, flush: type === "end" });
     };
-    await append("start", { taskId: input.id, prompt: input.prompt, model: this.model.name, parameters: this.config });
-    context.activity?.({ message: "Requesting answer token log probabilities", lines: [] });
     try {
+      await append("start", { taskId: input.id, prompt: input.prompt, model: this.model.name, parameters: this.config });
+      context.activity?.({ message: "Requesting answer token log probabilities", lines: [] });
       const result = await requestChatLogprobs(this.model, this.auth, input.prompt, this.config, context.signal);
       const finalText = this.auth.value ? result.text.replaceAll(this.auth.value, "[redacted]") : result.text;
       const observations = redactEvidence(result.evidence, [this.auth.value]);
@@ -58,6 +58,6 @@ export class ChoiceLogprobsSolver implements Solver {
         throw new AggregateError([error, recordingError], "Probability request failed and its trajectory could not be recorded");
       }
       throw error;
-    }
+    } finally { await writer.close(); }
   }
 }

@@ -60,10 +60,10 @@ test.each([true, false])("Pi preserves image order and checks tool images agains
     const firstRequest = JSON.stringify(requests[0]);
     expect(firstRequest.indexOf(png.toString("base64"))).toBeLessThan(firstRequest.indexOf(fixturePNG(true).toString("base64")));
     expect(images(requests[1])).toBe(3);
-    for (const name of ["session.jsonl", "trajectory.jsonl"]) {
+    for (const name of ["session.jsonl", "trajectory.json"]) {
       const evidence = await readFile(join(outputDir, name), "utf8");
       expect(evidence).not.toContain(png.toString("base64"));
-      expect(evidence).toContain("artifact:media/");
+      expect(evidence).toContain(name === "session.jsonl" ? "artifact:media/" : '"path":"media/');
     }
     expect(await readFile(join(outputDir, "media", createHash("sha256").update(png).digest("hex")))).toEqual(png);
   } finally { server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); }

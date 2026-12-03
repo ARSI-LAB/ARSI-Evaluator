@@ -200,7 +200,7 @@ with patch('ascend_metrics.read_device', return_value={'ascend_npu_utilization_p
         with tempfile.TemporaryDirectory() as directory, patch("subprocess.run", side_effect=query):
             root = Path(directory)
             request = {"schemaVersion": 1, "telemetry": CONFIG, "artifactDir": str(root / "artifacts"),
-                       "outputDir": str(root / "output"), "key": {}, "auth": {"value": "fixture-secret"},
+                       "outputDir": str(root / "output"), "key": {"runId": "run", "taskId": "task", "attemptId": "attempt"}, "auth": {"value": "fixture-secret"},
                        "workload": {"mode": "smoke", "concurrency": 1, "loader": "fixture", "durationSeconds": 1,
                                     "seed": 42, "tracePath": "unused", "dataset": "fixture", "sha256": "fixture"},
                        "url": "http://localhost:8000", "endpoint": "/v1/chat/completions", "model": "fixture",

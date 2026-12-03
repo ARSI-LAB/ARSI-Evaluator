@@ -95,7 +95,7 @@ export class NativeCodeSolver implements Solver {
           supportsImages: model.inputModalities?.includes("image") ?? false,
           supportsPdf: this.inputModalities.includes("pdf") && (model.inputModalities?.includes("pdf") ?? false), token, media }), "utf8"),
       }, context.signal);
-      return await consumeNativeCode(this.name, handle, context, [auth.value, token]);
+      return await consumeNativeCode(this.name, handle, { ...context, modelName: model.name, prompt: input.prompt }, [auth.value, token]);
     } finally {
       if (runtime.persistent) await rm(home, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }).catch(() => {
         context.warning?.({ code: "CLEANUP_FAILED", message: `Could not remove temporary ${this.name} state` });

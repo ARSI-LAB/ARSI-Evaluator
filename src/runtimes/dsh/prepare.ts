@@ -263,7 +263,7 @@ export async function prepareDsh(
       },
       (handle, solveContext, signal, input) => input.attachments?.length
         ? consumePiRunner(handle, preparation.auth.value, join(solveContext.paths.agent, "stderr.log"), signal, solveContext.warning, solveContext.activity)
-        : consumeDsh(handle, { ...solveContext, signal, environment: session }, preparation.auth.value),
+        : consumeDsh(handle, { ...solveContext, signal, environment: session, modelName: preparation.model.name }, preparation.auth.value),
       ["text", "image"],
     );
   } catch (error) {

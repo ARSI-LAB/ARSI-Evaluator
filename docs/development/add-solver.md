@@ -17,6 +17,7 @@
 ```ts
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { TrajectoryWriter } from "../../core/artifacts/trajectory.js";
 import type { Solver } from "../../core/contracts/solver.js";
 
 export function parseFixedAnswerConfig(value: unknown): { answer: string } {
@@ -37,13 +38,14 @@ export function createFixedAnswerSolver(config: { answer: string }): Solver {
       const { key, paths, signal } = context;
       signal.throwIfAborted();
       const usage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
-      const event = (seq: number, type: string, data: object) =>
-        JSON.stringify({ schemaVersion: 1, key, seq, at: new Date().toISOString(), type, data }) + "\n";
       await writeFile(join(paths.agent, "session.jsonl"), JSON.stringify({ taskId: input.id, answer: config.answer }) + "\n",
         { encoding: "utf8", mode: 0o600, signal });
-      await writeFile(join(paths.agent, "trajectory.jsonl"),
-        event(1, "start", { solver: "fixed-answer" }) + event(2, "end", { finalText: config.answer, usage }),
-        { encoding: "utf8", mode: 0o600, signal });
+      const writer = new TrajectoryWriter(join(paths.agent, "trajectory.json"), key);
+      try {
+        await writer.append("start", { solver: "fixed-answer", prompt: input.prompt });
+        await writer.append("usage", usage);
+        await writer.append("end", { status: "completed", finalText: config.answer });
+      } finally { await writer.close(); }
       return { finalText: config.answer, usage };
     },
   };
@@ -113,7 +115,7 @@ node dist/cli.js run .scratch/solver-example/experiment.yaml
 
 - `inspect` 输出里的 `experiment.benchmark.solver.name` 是 `fixed-answer`。
 - `run` 输出结果目录。在其中找到本次 attempt 的 `result.json`，确认 `solve.finalText` 是 `Answer: A`、`executionStatus` 是 `completed`、`scoreStatus` 是 `valid`。GPQA 会打乱选项，分数为 0 也可以通过这次检查。
-- 在同一个 attempt 目录确认有 `agent/trajectory.jsonl` 和 `agent/session.jsonl`。
+- 在同一个 attempt 目录确认有 `agent/trajectory.json` 和 `agent/session.jsonl`。
 
 想确认配置校验生效，可以把 `answer` 换成数字，再跑一次 `inspect`，预期会报错。
 

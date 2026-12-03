@@ -23,6 +23,7 @@ import type { JsonValue } from "../../core/contracts/task.js";
 import type { MeasurementMetricFile, MetricResults } from "../../core/contracts/metrics.js";
 import { fingerprintConfig } from "../../core/results/run-manifest.js";
 import { checkedPath, measurementDirectory, resultDirectory, safeTaskKey, verifyFileManifest } from "../../core/artifacts/artifacts.js";
+import { readAtif } from "../../core/artifacts/read-atif.js";
 import { assertAttemptRecord, trajectoryType } from "../../core/results/record-validation.js";
 import { inspectReportPair } from "./report-state.js";
 import { selectAttemptRecords } from "../../core/results/task-result-resolver.js";
@@ -490,7 +491,7 @@ export class LocalRunStore implements RunStore {
       await verifyFileManifest(paths.root, files, true);
       if (record.collection.trajectory === "complete") {
         const phases = record.steps?.map(step => step.evidencePath) ??
-          files.files.filter(f => /^[a-z][a-z0-9_-]*\/agent\/trajectory\.jsonl$/u.test(f.path)).map(f => f.path.split("/")[0]!);
+          files.files.filter(f => /^[a-z][a-z0-9_-]*\/agent\/trajectory\.jsonl?$/u.test(f.path)).map(f => f.path.split("/")[0]!);
         if (!phases.length) throw new StoreError("STORE_RECORD_INVALID", "Missing measurement trajectory");
         for (const phase of phases) await this.checkTrajectory(paths.root, files, record.key, phase + "/");
       }
@@ -627,6 +628,14 @@ export class LocalRunStore implements RunStore {
   }
 
   private async checkTrajectory(root: string, files: FileManifest, key: AttemptKey, prefix = ""): Promise<void> {
+    if (files.files.some(entry => entry.path === prefix + "agent/trajectory.json")) {
+      if (!files.files.some(entry => entry.path === prefix + "agent/session.jsonl"))
+        throw new StoreError("STORE_RECORD_INVALID", "Missing agent/session.jsonl");
+      try {
+        if (!(await readAtif(join(root, prefix), key))?.extra.complete) throw new Error("ATIF trajectory not closed");
+      } catch (error) { throw new StoreError("STORE_RECORD_INVALID", "Malformed or unrelated trajectory", error); }
+      return;
+    }
     for (const required of ["agent/trajectory.jsonl", "agent/session.jsonl"]) {
       if (!files.files.some(entry => entry.path === prefix + required))
         throw new StoreError("STORE_RECORD_INVALID", `Missing ${required}`);

@@ -32,6 +32,22 @@ const complete = { type: "turn.completed", payload: { resultType: "success" } };
 const result = { type: "result", response: "答案 " + secrets.join(" "),
   usage: { inputTokens: 15, cacheReadTokens: 5, cacheWriteTokens: 2, outputTokens: 8, totalTokens: 23 } };
 
+test("ZCode preserves the native stream and links file tool evidence in ATIF", async () => {
+  const attempt = await context();
+  const events = [
+    { type: "model.streaming", payload: { kind: "tool_call", toolName: "Read", toolCallId: "r1", input: { file_path: "marker.txt" } } },
+    { type: "tool.updated", payload: { kind: "result", toolCallId: "r1", result: { success: true, content: "marker", returnedBytes: 6 } } },
+    complete, { ...result, response: "marker" },
+  ];
+  await consumeZCode(processWith(jsonl(...events)), attempt, secrets);
+  const doc = JSON.parse(await readFile(join(attempt.paths.agent, "trajectory.json"), "utf8"));
+  expect(doc.extra.native_events).toEqual(events);
+  expect(doc.steps.find((step: { tool_calls?: unknown }) => step.tool_calls)).toMatchObject({
+    tool_calls: [{ tool_call_id: "r1", function_name: "Read", arguments: { file_path: "marker.txt" } }],
+    observation: { results: [{ source_call_id: "r1", content: "marker" }] },
+  });
+});
+
 test("ZCode requires the parent session to complete after delegation", async () => {
   const events = [
     { type: "turn.started", sessionId: "parent" },
@@ -50,7 +66,7 @@ test("ZCode reads the final response and redacts both credentials without adding
   await expect(consumeZCode(processWith(jsonl(complete, result)), attempt, secrets)).resolves.toEqual({
     finalText: "答案 [redacted] [redacted]", usage: { inputTokens: 15, outputTokens: 8, totalTokens: 23 },
   });
-  for (const name of ["session.jsonl", "trajectory.jsonl", "stderr.log"]) {
+  for (const name of ["session.jsonl", "trajectory.json", "stderr.log"]) {
     const evidence = await readFile(join(attempt.paths.agent, name), "utf8");
     for (const secret of secrets) expect(evidence).not.toContain(secret);
   }
@@ -71,7 +87,7 @@ test.each([
   const handle = processWith(output, code);
   await expect(consumeZCode(handle, attempt, secrets)).rejects.toMatchObject({ code: expected });
   expect(handle.stop).toHaveBeenCalledOnce();
-  expect(await readFile(join(attempt.paths.agent, "trajectory.jsonl"), "utf8")).toContain('"type":"error"');
+  expect(await readFile(join(attempt.paths.agent, "trajectory.json"), "utf8")).toContain('"type":"error"');
 });
 
 test.each(["AbortError", "TimeoutError"])("ZCode stops the process and retains events on %s", async name => {

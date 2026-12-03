@@ -1,3 +1,6 @@
+import { join } from "node:path";
+import { TrajectoryWriter } from "../../../src/core/artifacts/trajectory.js";
+import type { AttemptKey } from "../../../src/core/contracts/result.js";
 import type { AgentXWorkload } from "../../../src/plugins/benchmarks/inference-engine/agentx/evidence/summary.js";
 
 export const workload: AgentXWorkload = {
@@ -31,4 +34,13 @@ export function networkProfileExport() {
     network_adjusted_time_to_first_token: { unit: "ms", avg: 8.125, p50: 6, p95: 21, p99: 27, count: 120 },
     network_adjusted_time_to_first_output_token: { unit: "ms", avg: 11, p50: 8, p95: 24, p99: 31, count: 120 },
     network_adjusted_request_latency: { unit: "ms", avg: 896, p50: 846, p95: 1096, p99: 1196, count: 120 } };
+}
+
+/** A successful bridge double publishes the same terminal checkpoint as the Python bridge. */
+export async function writeBridgeTrajectory(agentDirectory: string, key: AttemptKey): Promise<void> {
+  const writer = new TrajectoryWriter(join(agentDirectory, "trajectory.json"), key);
+  try {
+    await writer.append("start", { harness: "agentx" });
+    await writer.append("end", { status: "completed" });
+  } finally { await writer.close(); }
 }

@@ -1,3 +1,4 @@
+import type { AtifTrajectory } from "../../src/core/artifacts/atif.js";
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { readFile, stat, writeFile } from "node:fs/promises";
@@ -11,7 +12,7 @@ import { packageManagerCli } from "../../src/infrastructure/network/package-mana
 import { LocalEnvironment } from "../../src/plugins/environments/local/environment.js";
 import { parseRunnerInput, projectRunnerInput } from "../../src/runtimes/pi/protocol.js";
 import { run } from "../../src/runtimes/pi/runner.js";
-import { TrajectoryWriter, validateSequence, type TrajectoryEvent } from "../../src/core/artifacts/trajectory.js";
+import { TrajectoryWriter } from "../../src/core/artifacts/trajectory.js";
 import { SimpleAgentSolver } from "../../src/plugins/solvers/simpleagent.js";
 import { loadConfig } from "../../src/application/config.js";
 import { loadBuiltinRuntimeDigest } from "../../src/infrastructure/provenance/builtin-runtime.js";
@@ -291,7 +292,7 @@ describe("simpleagent runner", () => {
       return { name, key, attemptKey, attemptPaths, session, promise, activities };
     }));
 
-    await Promise.all(running.map(item => waitForFile(join(item.attemptPaths.agent, "trajectory.jsonl"))));
+    await Promise.all(running.map(item => waitForFile(join(item.attemptPaths.agent, "trajectory.json"))));
     const results = await Promise.all(running.map(item => item.promise));
 
     expect(results).toEqual([
@@ -304,11 +305,11 @@ describe("simpleagent runner", () => {
         expect(item.activities.some(event => event.message?.includes("model"))).toBe(true);
         expect(JSON.stringify(item.activities)).not.toContain(item.key);
         expect(JSON.stringify(item.activities)).not.toContain(`Answer: ${item.name}`);
-        const trajectoryText = await readFile(join(item.attemptPaths.agent, "trajectory.jsonl"), "utf8");
+        const trajectoryText = await readFile(join(item.attemptPaths.agent, "trajectory.json"), "utf8");
         expect(trajectoryText.endsWith("\n")).toBe(true);
-        const events = trajectoryText.trimEnd().split("\n").map(line => JSON.parse(line) as TrajectoryEvent);
-        expect(validateSequence(events)).toEqual({ complete: true, missing: [] });
-        expect(events.some(event => event.type === "tool_start" && JSON.stringify(event.data).includes("marker.txt"))).toBe(true);
+        const events = JSON.parse(trajectoryText) as AtifTrajectory;
+        expect(events.extra.complete).toBe(true);
+        expect(events.steps.some(step => JSON.stringify(step.tool_calls ?? []).includes("marker.txt"))).toBe(true);
         const nativeSession = await readFile(join(item.attemptPaths.agent, "session.jsonl"), "utf8");
         expect(nativeSession).toMatch(/"type":"session"/u);
         expect(nativeSession.endsWith("\n")).toBe(true);
@@ -365,11 +366,10 @@ describe("simpleagent runner", () => {
         code: "SOLVER_OUTPUT_LIMIT",
         message: expect.stringMatching(new RegExp(`stopReason=length.*model.maxTokens=${maxTokens ?? "provider-default"}.*outputTokens=${expected}`)),
       });
-      const trajectory = (await readFile(join(attemptPaths.agent, "trajectory.jsonl"), "utf8")).trim().split("\n")
-        .map(line => JSON.parse(line) as TrajectoryEvent);
-      expect(validateSequence(trajectory)).toEqual({ complete: true, missing: [] });
-      expect(trajectory.some(event => event.type === "warning")).toBe(true);
-      expect(trajectory.some(event => event.type === "error")).toBe(false);
+      const trajectory = JSON.parse(await readFile(join(attemptPaths.agent, "trajectory.json"), "utf8")) as AtifTrajectory;
+      expect(trajectory.extra.complete).toBe(true);
+      expect(trajectory.steps.some(event => event.extra?.type === "warning")).toBe(true);
+      expect(trajectory.steps.some(event => event.extra?.type === "error")).toBe(false);
       const requests = (await readFile(statePath, "utf8")).trimEnd().split("\n").map(line => JSON.parse(line));
       const request = requests.at(-1);
       expect(request.body.max_tokens ?? request.body.max_completion_tokens).toBe(maxTokens);
@@ -409,11 +409,8 @@ describe("simpleagent runner", () => {
       } else {
         expect(native).toContain('"type":"compaction"');
         expect(result.usage).toEqual({ inputTokens: 124, outputTokens: 32, totalTokens: 156 });
-        const trajectory = (await readFile(join(attemptPaths.agent, "trajectory.jsonl"), "utf8")).trim().split("\n")
-          .map(line => JSON.parse(line) as TrajectoryEvent);
-        expect(trajectory.filter(event => event.type === "usage").length).toBeGreaterThanOrEqual(2);
-        expect(trajectory.filter(event => event.type === "usage").at(-1)?.data)
-          .toMatchObject({ inputTokens: 124, outputTokens: 32, totalTokens: 156 });
+        const trajectory = JSON.parse(await readFile(join(attemptPaths.agent, "trajectory.json"), "utf8")) as AtifTrajectory;
+        expect(trajectory.final_metrics).toMatchObject({ total_prompt_tokens: 124, total_completion_tokens: 32, extra: { total_tokens: 156 } });
         expect(warnings).toHaveLength(0);
       }
     } finally { await session.dispose(new AbortController().signal); }
@@ -583,11 +580,10 @@ describe("simpleagent runner", () => {
       await waitForText(statePath, "complete cancel");
       controller.abort();
       await expect(solving).rejects.toMatchObject({ name: "AbortError" });
-      const trajectoryText = await readFile(join(attemptPaths.agent, "trajectory.jsonl"), "utf8");
-      const events = trajectoryText.trimEnd().split("\n").map(line => JSON.parse(line) as TrajectoryEvent);
-      expect(events.length).toBeGreaterThan(0);
-      expect(events.some(event => event.type === "end")).toBe(false);
-      expect(validateSequence(events).complete).toBe(false);
+      const trajectoryText = await readFile(join(attemptPaths.agent, "trajectory.json"), "utf8");
+      const events = JSON.parse(trajectoryText) as AtifTrajectory;
+      expect(events.steps.length).toBeGreaterThan(0);
+      expect(events.extra.complete).toBe(false);
       expect(await readFile(join(attemptPaths.agent, "session.jsonl"), "utf8")).toMatch(/"type":"session"/u);
     } finally {
       controller.abort();
@@ -598,7 +594,7 @@ describe("simpleagent runner", () => {
 
   test("a trajectory write failure is surfaced and cannot look complete", async () => {
     const attemptPaths = await paths("write-failure");
-    await mkdir(join(attemptPaths.agent, "trajectory.jsonl"));
+    await mkdir(join(attemptPaths.agent, "trajectory.json"));
     const workspaceRoot = join(root, "failure-workspaces");
     await mkdir(workspaceRoot, { recursive: true });
     const environment = new LocalEnvironment(workspaceRoot);
@@ -609,7 +605,7 @@ describe("simpleagent runner", () => {
     const { session, prepared } = await prepareSimpleAgent(environment, solver, attemptPaths, context);
     try {
       await expect(prepared.solve({ id: "write", prompt: "complete alpha" }, context)).rejects.toMatchObject({ code: "STORE_WRITE_FAILED" });
-      expect((await stat(join(attemptPaths.agent, "trajectory.jsonl"))).isDirectory()).toBe(true);
+      expect((await stat(join(attemptPaths.agent, "trajectory.json"))).isDirectory()).toBe(true);
     } finally {
       await session.dispose(new AbortController().signal);
     }
@@ -642,10 +638,10 @@ describe("simpleagent runner", () => {
         };
       },
     })).rejects.toMatchObject({ code: "STORE_WRITE_FAILED" });
-    const trajectoryText = await readFile(join(attemptPaths.agent, "trajectory.jsonl"), "utf8");
-    const events = trajectoryText.trimEnd().split("\n").map(line => JSON.parse(line) as TrajectoryEvent);
-    expect(events.some(item => item.type === "start")).toBe(true);
-    expect(events.some(item => item.type === "end")).toBe(false);
+    const trajectoryText = await readFile(join(attemptPaths.agent, "trajectory.json"), "utf8");
+    const events = JSON.parse(trajectoryText) as AtifTrajectory;
+    expect(events.steps.some(step => step.extra?.type === "start")).toBe(true);
+    expect(events.extra.complete).toBe(false);
   }, 30_000);
 });
 

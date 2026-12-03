@@ -62,13 +62,15 @@ function parseDocs(text){
 function durOf(traj){const a=[];walkAll(traj,s=>{const x=stepStart(s),y=stepEnd(s);if(x!=null)a.push([x,y]);});
   if(!a.length)return "—";const t0=Math.min(...a.map(x=>x[0])),t1=Math.max(...a.map(x=>x[1]));return (t1-t0).toFixed(2)+"s";}
 // Trace card summary: status dot + short model name + tokens, so a failing trace stands out at a glance
+function traceField(doc,key){return doc?.extra?.[key]??doc?.[key];}
+function traceTime(doc,key){const at=traceField(doc,key);return typeof at==="string"?Date.parse(at)/1000:at;}
 function trajMeta(traj){
   traj=traj||{};
   const steps=(traj.steps||[]).length,fm=traj.final_metrics||{},u=traj.usage||{};
   const tok=(fm.total_prompt_tokens!=null||fm.total_completion_tokens!=null)
     ?(fm.total_prompt_tokens||0)+(fm.total_completion_tokens||0)
-    :(u.total_tokens!=null?u.total_tokens:null);
-  const stt=String(traj.status||"").toLowerCase();
+    :(fm.extra?.total_tokens??u.total_tokens??null);
+  const stt=String(traceField(traj,"status")||"").toLowerCase();
   const cls=(!stt?"none":/error|fail|timeout|invalid/.test(stt)?"bad":/run|pending|start|progress/.test(stt)?"warn":"");
   const ag=traj.agent||{},raw=String(ag.model_name||ag.name||"");
   const model=raw?(raw.indexOf("/")>=0?raw.split("/").slice(-1)[0]:raw):"";
@@ -78,7 +80,7 @@ function trajMeta(traj){
 // Such epochs show a run overview instead of a 0-step trace card, avoiding an empty waterfall on open.
 function profilingOnly(){
   if(!SUMMARIES.size||!TRACES.length)return false;
-  if(TRACES.some(t=>((t.traj&&t.traj.steps)||[]).length))return false;
+  if(TRACES.some(t=>(t.traj?.steps||[]).some(step=>step.source!=="system" || t.traj?.agent?.name!=="agentx")))return false;
   const kinds=[...SUMMARIES.values()].map(s=>String((s.workload&&s.workload.kind)||s.kind||""));
   return kinds.length>0&&kinds.every(k=>k==="agentx");
 }
@@ -86,21 +88,21 @@ function renderProfView(){
   const el=$("#profview");if(!el)return;
   const s=[...SUMMARIES.values()][0]||{},w=s.workload||{};
   const cs=[...new Set([...SUMMARIES.values()].map(x=>(x.workload||{}).concurrency).filter(v=>v!=null))].sort((a,b)=>a-b);
-  const attempts=TRACES.map(t=>t.traj||{}).slice().sort((a,b)=>(a.started_at||0)-(b.started_at||0));
+  const attempts=TRACES.map(t=>t.traj||{}).slice().sort((a,b)=>(traceTime(a,"started_at")||0)-(traceTime(b,"started_at")||0));
   const kv=[["workload",w.kind||s.kind||"—"],["mode",w.mode||"—"],["variant",w.variant||"—"],
     ["concurrency",cs.length?cs.map(v=>"c"+v).join(" / "):"—"],
     [tr("Duration"),w.durationSeconds!=null?durText(w.durationSeconds):"—"],
     ["seed",w.seed!=null?w.seed:"—"],["dataset",w.dataset||"—"],["harness",s.harnessVersion||"—"]]
     .map(x=>`<div><span>${esc(x[0])}</span><b>${esc(String(x[1]))}</b></div>`).join("");
   const rows=attempts.map(t=>{
-    const st=String(t.status||"—"),cls=/error|fail|timeout/.test(st)?"bad":/completed|ok|success/.test(st)?"ok":"";
-    const dur=(t.started_at!=null&&t.ended_at!=null)?durText(t.ended_at-t.started_at):"—";
+    const st=String(traceField(t,"status")||"—"),cls=/error|fail|timeout/.test(st)?"bad":/completed|ok|success/.test(st)?"ok":"";
+    const start=traceTime(t,"started_at"),end=traceTime(t,"ended_at"),dur=start!=null&&end!=null?durText(end-start):"—";
     const id=String(t.attempt_id||t.session_id||"—");
     return `<tr><td><code title="${esc(id)}">${esc(id.slice(0,8))}</code></td>`+
-      `<td class="${cls}">${esc(st)}</td><td>${dtText(t.started_at)}</td><td>${dtText(t.ended_at)}</td><td class="num">${dur}</td></tr>`;
+      `<td class="${cls}">${esc(st)}</td><td>${dtText(start)}</td><td>${dtText(end)}</td><td class="num">${dur}</td></tr>`;
   }).join("");
   el.innerHTML=`<div class="phead"><h3>${tr("Run Overview")} <span class="cnt">${tr("profiling run · no agent steps")}</span></h3>`+
-    `<div class="note">${tr("This run's trajectory.jsonl only records start / harness / end lifecycle events and no agent steps. Inference metrics, hardware metrics and measurement trust are on the Metrics tab.")}</div>`+
+    `<div class="note">${tr("This run's trajectory only records start / harness / end lifecycle events and no agent steps. Inference metrics, hardware metrics and measurement trust are on the Metrics tab.")}</div>`+
     `<div class="prof-kv">${kv}</div>`+
     `<h3>${tr("attempt lifeline")} <span class="cnt">${tr("{n} attempts",{n:attempts.length})}</span></h3>`+
     `<table class="epov"><thead><tr><th>attempt</th><th>${tr("Status")}</th><th>${tr("Start")}</th><th>${tr("End")}</th><th class="num">${tr("Duration")}</th></tr></thead>`+
@@ -119,9 +121,9 @@ function updateProfMode(){
 // Attempts of one task stay together so retries are not scattered by arrival order;
 // every task with a task id gets a header, which keeps the rail hierarchy uniform.
 const TASK_COLLAPSED=new Set();
-const taskKeyOf=t=>{const id=t&&t.traj&&t.traj.task_id;return id==null||id===""?null:String(id);};
+const taskKeyOf=t=>{const id=traceField(t?.traj,"task_id");return id==null||id===""?null:String(id);};
 const taskGroupKey=id=>"task:"+id;
-const startedOf=t=>{const v=Number(t&&t.traj&&t.traj.started_at);return isFinite(v)?v:null;};
+const startedOf=t=>{const v=Number(traceTime(t?.traj,"started_at"));return isFinite(v)?v:null;};
 function trajCard(i,nested){const t=TRACES[i],m=trajMeta(t.traj);
   return `<button class="trajitem ${i===ACTIVE?"on":""} ${m.cls==="bad"?"error":""}${nested?" nested":""}" data-i="${i}">`+
     `<span class="trow"><span class="tdot ${m.cls}"></span><span class="tcode">${tr("Trajectory {n}",{n:t.id})}</span>${t.isNew&&i!==ACTIVE?'<span class="tnew">NEW</span>':""}</span>`+
@@ -183,7 +185,7 @@ function scheduleFbRefresh(){
   FBTIMER=setTimeout(()=>{if(TAB==="fb")loadFeedback();},700);
 }
 function addTrace(o){
-  const session=(o.session_id||o.trajectory_id||("trace-"+(TRACEID+1)));
+  const session=(o.trajectory_id||o.session_id||("trace-"+(TRACEID+1)));
   const i=TRACES.findIndex(t=>t.session===session);
   if(i>=0){TRACES[i].traj=o;if(ACTIVE===i){build(o);render();}renderNav();updateProfMode();scheduleFbRefresh();return;}
   // Once the user picked a trace manually, newly arriving traces are only flagged NEW and no longer steal the view
@@ -347,7 +349,7 @@ function profAttempts(){
     const id=t.traj.attempt_id||t.traj.session_id||t.session;
     if(!id||seen.has(id))return;
     seen.add(id);
-    const m=String(t.traj.task_id||"").match(/-c(\d+)$/);
+    const m=String(traceField(t.traj,"task_id")||"").match(/-c(\d+)$/);
     out.push({attempt:id,conc:m?Number(m[1]):null});
   });
   return out;
@@ -405,7 +407,7 @@ function ensureRewards(){
   }).catch(()=>{REWARDS_PENDING=false;});
 }
 function outcomeOf(t){
-  const id=t&&t.task_id;
+  const id=traceField(t,"task_id");
   if(id==null||!REWARDS||REWARDS_EPOCH!==CUR_EPOCH)return null;
   return REWARDS.find(o=>String(o.task_id)===String(id))||null;
 }
@@ -422,7 +424,7 @@ function render(){
   // Green for a pass and red for a failure; a missing outcome stays neutral instead of pretending to be 0
   const rwCls=!oc?"nul":(oc.success?"ok":"bad");
   const rwTxt=rw==null?"—":String(Math.round(rw*1000)/1000);
-  const rwTitle=oc?tr("task {id} · reward {rw} · {status}",{id:String(TRAJ.task_id||"—"),rw:rwTxt,status:oc.success?tr("passed"):tr("failed")}):tr("no evaluation result");
+  const rwTitle=oc?tr("task {id} · reward {rw} · {status}",{id:String(traceField(TRAJ,"task_id")||"—"),rw:rwTxt,status:oc.success?tr("passed"):tr("failed")}):tr("no evaluation result");
   const st=(l,v)=>`<div class="stat"><span>${l}</span><b class="${v==="—"?"nul":""}">${v}</b></div>`;
   // Group summary stats by time / tokens / cost; seven flat numbers are hard to scan
   $("#summary").innerHTML=
