@@ -10,6 +10,7 @@
 
 | Benchmark | 目录 | 运行配置 |
 | --- | --- | --- |
+| 推理引擎推荐场景 | [recommendation](recommendation) | [北极星五档](recommendation/north-star.yaml)、[自定义长度与并发](recommendation/custom.yaml)、[生成数据](recommendation/generated.yaml) |
 | AgentX | [agentx](agentx) | [正式并发扫描](agentx/agentx-standard.yaml)、[Docker 裸机 NPU 采样](agentx/agentx-npu-docker.yaml)、[在线模型 API](agentx/agentx-model-api.yaml)、[GPU 服务 API](agentx/agentx-gpu-api.yaml)、[前 50 个会话完整回放](agentx/agentx-replay.yaml)、[两条 Trace 与 Ascend 指标](agentx/agentx-npu-replay.yaml)；[性能评测说明](../docs/users/benchmarks/agentx.zh-CN.md) |
 | AISBench | [aisbench/playbook](../plugins/aisbench/playbook) | [TextVQA](../plugins/aisbench/playbook/05-target-textvqa.yaml)、[合成文本](../plugins/aisbench/playbook/06-target-synthetic-text.yaml)、[合成图文](../plugins/aisbench/playbook/07-target-synthetic-multimodal.yaml)、[机器配置](../plugins/aisbench/playbook/targets.yaml) |
 | Kernel | [kernel](kernel) | [已有候选 NPU 评测](kernel/existing.yaml)；[精度、计时与 profiling](../docs/users/benchmarks/kernel-npu.zh-CN.md) |

@@ -100,7 +100,7 @@ function validateRun(run: RunManifest): void {
           !Array.isArray(layout.requestedMetrics) || layout.requestedMetrics.some(name => !/^[a-z]+\/[a-z]+$/u.test(name)))
         throw new TypeError("Invalid measurement layout");
       const points = Object.values(layout.points);
-      if (points.some(c => c === null ? layout.version !== 2 : !Number.isSafeInteger(c) || c < 1) || new Set(points).size !== points.length ||
+      if (points.some(c => layout.version === 1 && typeof c !== "number") || new Set(points.map(measurementDirectory)).size !== points.length ||
           run.taskIds.some(id => !Object.hasOwn(layout.points, id))) throw new TypeError("Invalid measurement points");
     }
     if (run.source !== null) assertSourceLock(run.source);

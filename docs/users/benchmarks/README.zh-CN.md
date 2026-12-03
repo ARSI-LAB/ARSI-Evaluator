@@ -15,6 +15,7 @@
 | 软件工程代码修改 | [DeepSWE](deepswe.zh-CN.md) | [单机配置](../../../playbook/deepswe/deepswe-simpleagent.yaml) |
 | 终端操作 | [Terminal-Bench](terminalbench.zh-CN.md) | [4.0 快速入门](../quick-start/terminalbench.zh-CN.md) |
 | SWE-bench Verified | [Harbor 执行规则](harbor.zh-CN.md) | [AgentBundle 配置](../../../playbook/swebench/swebench-agentbundle.yaml) |
+| SGLang-GR 约束推荐 | [推荐测评](recommendation.zh-CN.md) | [北极星五档](../../../playbook/recommendation/north-star.yaml) |
 | 模型服务吞吐与延迟 | [AgentX](agentx.zh-CN.md) | [性能快速入门](../quick-start/agentx.zh-CN.md) |
 | SSH 远程服务压测与 Prefix Cache | [AISBench 插件](../../../plugins/aisbench/README.md) | [SSH 配置](../../../plugins/aisbench/playbook/01-ssh.yaml) |
 

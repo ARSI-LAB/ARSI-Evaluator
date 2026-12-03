@@ -1,0 +1,27 @@
+mode: infer-engine
+hardware: npu
+target:
+  service:
+    engine: sglang
+    model: Qwen3-0.6B-OneRecVocab
+    base_url: http://127.0.0.1:30000
+    api_key: ${MODEL_API_KEY}
+  load:
+    tokenizer: ${GR_TOKENIZER_DIR}
+    recommendation:
+      lengthToleranceTokens: 8
+benchmark:
+  name: recommendation
+  workload:
+    type: custom
+    inputs:
+      - { length: 128, file: "${GR_PROMPT_DIR}/prompts_128_batch_4.json" }
+    requests: 8
+    warmup: 2
+    prefix1File: ${GR_PREFIX1_FILE}
+    prefix2File: ${GR_PREFIX2_FILE}
+  concurrency: [1, 4]
+  collect: performance
+  config: { tag: base }
+output:
+  directory: ../../results/recommendation/custom

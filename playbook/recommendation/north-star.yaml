@@ -1,0 +1,27 @@
+mode: infer-engine
+hardware: npu
+target:
+  service:
+    engine: sglang
+    model: Qwen3-0.6B-OneRecVocab
+    base_url: http://127.0.0.1:30000
+    api_key: ${MODEL_API_KEY}
+    devices: [0]  # Physical NPU ID on the service host
+    traceDirectory: ${GR_TRACE_DIR}
+  load:
+    tokenizer: ${GR_TOKENIZER_DIR}
+    recommendation:
+      lengthToleranceTokens: 8
+benchmark:
+  name: recommendation
+  workload:
+    type: north-star
+    promptDir: ${GR_PROMPT_DIR}
+    prefix1File: ${GR_PREFIX1_FILE}
+    prefix2File: ${GR_PREFIX2_FILE}
+  concurrency: [1]
+  collect: all
+  profiling: { preset: full, requests: 1 }
+  config: { tag: base }
+output:
+  directory: ../../results/recommendation/north-star

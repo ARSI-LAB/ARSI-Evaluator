@@ -51,7 +51,7 @@ ARSI-Evaluator 覆盖以下三类评测场景，完整支持列表及运行条�
 | 评测方向 | 代表性 Benchmark | 评测内容 |
 | --- | --- | --- |
 | 模型与 Agent 能力评测 | GSM8K、MMLU、SWE-bench、Terminal-Bench、WorkBuddy、OfficeQA 等 | 覆盖问答、编程、终端、办公及网页等任务，支持自定义 Harbor 任务。 |
-| 推理引擎性能评测 | AgentX、AISBench | 支持 Agent 请求轨迹回放与模型服务压测，测量吞吐量、延迟及 Prefix Cache 等性能指标。 [AgentX 指南](docs/users/benchmarks/agentx.zh-CN.md) · [AISBench 指南](plugins/aisbench/README.md) |
+| 推理引擎性能评测 | AgentX、AISBench、[SGLang-GR 推荐](docs/users/benchmarks/recommendation.zh-CN.md) | 支持 Agent 请求轨迹回放与模型服务压测，测量吞吐量、延迟及 Prefix Cache 等性能指标。 [AgentX 指南](docs/users/benchmarks/agentx.zh-CN.md) · [AISBench 指南](plugins/aisbench/README.md) |
 | 算子性能评测 | kernel | 验证算子正确性，测量执行耗时与加速比。 [算子评测指南](docs/users/benchmarks/kernel-npu.zh-CN.md) |
 
 ## 📊 评测结果

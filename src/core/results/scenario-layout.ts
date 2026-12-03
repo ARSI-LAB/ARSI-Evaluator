@@ -16,6 +16,10 @@ export function selectedMeasurementPoints(layout: MeasurementLayout | undefined,
   if (!layout || Object.keys(layout.points).length) return undefined;
   return Object.fromEntries(selected.map(ref => {
     if (ref.measurementConcurrency === undefined) throw new TypeError(`Missing measurement concurrency for ${ref.id}`);
+    if (ref.measurementInputLength !== undefined) {
+      if (ref.measurementConcurrency === null) throw new TypeError("Length point requires explicit concurrency");
+      return [ref.id, { concurrency: ref.measurementConcurrency, inputLength: ref.measurementInputLength }] as const;
+    }
     return [ref.id, ref.measurementConcurrency] as const;
   }));
 }

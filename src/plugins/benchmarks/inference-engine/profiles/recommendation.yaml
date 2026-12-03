@@ -1,0 +1,44 @@
+id: recommendation
+role: benchmark
+mode: infer-engine
+example: { workload: { type: north-star, promptDir: /data/prompts, prefix1File: /data/catalog/prefix1.json, prefix2File: /data/catalog/prefix2.json } }
+workloads:
+  north-star:
+    scenario: north-star
+    fields: { promptDir: promptDir, prefix1File: prefix1File, prefix2File: prefix2File, dataMode: dataMode, generator: generator }
+  custom:
+    scenario: custom
+    fields: { inputs: inputs, prefix1File: prefix1File, prefix2File: prefix2File, dataMode: dataMode, generator: generator, beamWidth: beamWidth, decodeSteps: decodeSteps, requests: requests, warmup: warmup }
+defaultVersion: "1.0"
+defaultScenario: north-star
+versions:
+  "1.0": {}
+plugin:
+  name: recommendation
+defaults:
+  benchmark:
+    evaluationScenario: inference-engine
+    solver: sglang-gr
+  environment: local
+  scheduler:
+    name: local
+    concurrency: 1
+  metrics: [recommendation-performance, recommendation-profiling, duration]
+  reporter: markdown
+  run:
+    timeoutSeconds: 1800
+    preparation:
+      mode: batch
+      concurrency: 1
+    onError: continue
+scenarios:
+  north-star:
+    plugin:
+      name: recommendation
+      config:
+        scenario: north-star
+  custom:
+    plugin:
+      name: recommendation
+      config:
+        scenario: custom

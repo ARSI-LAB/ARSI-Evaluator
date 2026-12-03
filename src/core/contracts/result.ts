@@ -143,11 +143,13 @@ export type RunIdentity = {
   runtime: { node: string; platform: string; arch: string };
 };
 
+export type MeasurementPoint = number | null | { concurrency: number; inputLength: number };
+
 export type MeasurementLayout = {
   kind: "inference-engine";
   version: 1 | 2;
-  /** A v2 point may delegate its batch size to the native configuration (null). */
-  points: Record<string, number | null>;
+  /** Numeric concurrency, native configuration (null), or an input-length/concurrency pair. */
+  points: Record<string, MeasurementPoint>;
   /** Category file stems requested by the benchmark, including failed captures. */
   requestedMetrics: string[];
 };
