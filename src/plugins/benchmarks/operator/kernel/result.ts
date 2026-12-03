@@ -1,4 +1,6 @@
+import { isDeepStrictEqual } from "node:util";
 import { KERNEL_PROFILE_OUTPUT_POLICY } from "./msprof-csv.js";
+import { HOTSPOT_SCOPE, summarizeHotspots, type AssessmentHotspots } from "./hotspots.js";
 import { parseKernelTimingEvidence } from "./timing.js";
 import { expectNonEmptyString, expectRecord } from "../../../../core/validation/input.js";
 import { VerificationError } from "../../../../core/errors/verification-error.js";
@@ -65,7 +67,7 @@ export function parseKernelProfiling(value: unknown, candidateFiles: { path: str
 export function kernelVerdict(value: unknown, candidateSha256: string, referenceKind: string,
   candidateFiles: { path: string; sha256: string }[], profilingRequested = false,
   strict?: { contract: KernelContract; protocol: Pick<KernelEffectiveProtocol, "seeds" | "rtol" | "atol" | "warmup" | "repeat"> },
-  operation: "evaluate" | "precision" = "evaluate"): VerifyResult {
+  operation: "evaluate" | "precision" = "evaluate", ascendc?: { caseId: string; seed: number }): VerifyResult {
   const contract = strict?.contract;
   const r = expectRecord(value, "kernel result");
   if (r.operation !== operation || r.candidateSha256 !== candidateSha256 || r.referenceKind !== referenceKind ||
@@ -82,7 +84,7 @@ export function kernelVerdict(value: unknown, candidateSha256: string, reference
     details.assessment = finiteJson(assessment, "assessment");
     if (r.status === "passed" && (assessment.errorOwnership !== null || assessment.checks.some(c => c.status !== "passed")))
       throw new VerificationError("Strict checks did not pass", details);
-    if (r.status === "passed" && Object.values(assessment.environment).some(value => value === null))
+    if (r.status === "passed" && Object.entries(assessment.environment).some(([key, value]) => value === null && !(ascendc && key === "triton")))
       throw new VerificationError("Strict measurement environment identity unavailable", details);
     if ((r.status === "incorrect" || r.status === "candidate_error") &&
       (assessment.errorOwnership !== "candidate" || !assessment.checks.some(c => c.status === "failed")))
@@ -116,12 +118,13 @@ export function kernelVerdict(value: unknown, candidateSha256: string, reference
       throw new VerificationError(`Invalid kernel measurement: ${name}`, details);
     details[name] = measured;
   }
-  if (strict || r.timingEvidence !== undefined) {
+  if (ascendc || strict || r.timingEvidence !== undefined) {
     const timing = parseKernelTimingEvidence(r.timingEvidence, contract);
     if (strict && (timing.reference.warmup !== strict.protocol.warmup || timing.reference.repeat !== strict.protocol.repeat))
       throw new VerificationError("Timing evidence warmup or repeat mismatch", details);
     if (Math.abs(timing.reference.meanMs - Number(r.referenceMs)) > 1e-12 || Math.abs(timing.candidate.meanMs - Number(r.candidateMs)) > 1e-12)
       throw new VerificationError("Timing evidence mean mismatch", details);
+    if (ascendc) details.hotspots = summarizeHotspots(timing.candidate, { ...ascendc, candidateSha256 });
     details.timingEvidence = finiteJson(timing, "timing evidence");
   }
   const reference = details.referenceMs as number, candidate = details.candidateMs as number, speedup = details.speedup as number;
@@ -146,14 +149,21 @@ export function kernelBenchVerdict(value: unknown, candidateSha256: string, refe
 /** Validate independent capture receipts at the Benchmark boundary before publishing a diagnostic verdict. */
 export function kernelProfileVerdict(value: unknown, candidateSha256: string, referenceKind: string, expected: {
   caseId: string; seed: number; warmup: number; inputUnmodified: boolean; collection: "Default" | "PipeTimeline,Default";
-  problemSha256: string; contractSha256?: string; candidateFiles: { path: string; sha256: string }[];
+  assessedHotspots?: AssessmentHotspots; problemSha256: string; contractSha256?: string; candidateFiles: { path: string; sha256: string }[];
 }): VerifyResult {
   const profiling = parseKernelProfiling(expectRecord(value, "kernel result").profiling, expected.candidateFiles);
   const metadata = expectRecord(profiling.metadata, "profile metadata");
   const protocol = { caseId: expected.caseId, seeds: [expected.seed], warmup: expected.warmup, inputUnmodified: expected.inputUnmodified,
-    collection: expected.collection, scope: "original-first-triton-kernel-or-file-stem",
+    collection: expected.collection, scope: expected.assessedHotspots ? HOTSPOT_SCOPE : "original-first-triton-kernel-or-file-stem",
     capture: "after-warmup-mstx-range", selectionPolicy: "last" };
   if (profiling.status === "completed") {
+    if (expected.assessedHotspots) {
+      const kernels = profiling.kernels;
+      if (!Array.isArray(kernels) || kernels.length !== 1 ||
+          expectRecord(kernels[0], "profile kernel").name !== expected.assessedHotspots.kernels[0]!.name ||
+          !isDeepStrictEqual(metadata.assessedHotspots, expected.assessedHotspots))
+        throw new VerificationError("Diagnostic assessed hotspot mismatch", {});
+    }
     const actual = expectRecord(metadata.diagnosticProtocol, "diagnosticProtocol");
     if (Object.entries(protocol).some(([name, value]) => JSON.stringify(actual[name]) !== JSON.stringify(value)) || metadata.collection !== expected.collection)
       throw new VerificationError("Diagnostic effective protocol mismatch", {});

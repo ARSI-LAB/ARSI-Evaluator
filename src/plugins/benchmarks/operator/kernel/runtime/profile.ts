@@ -1,3 +1,4 @@
+import { HOTSPOT_SCOPE, type AssessmentHotspots } from "../hotspots.js";
 import { existsSync, readFileSync } from "node:fs";
 import { appendFile, lstat, mkdir, readFile, readdir, realpath, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, posix, relative, resolve, sep } from "node:path";
@@ -51,7 +52,7 @@ async function runProfileProcess(command: CommandSpec, signal: AbortSignal, opti
 const UPSTREAM_COMMIT = "f542552167fef844e10b865dc001e5c019f01ea5";
 const DEFAULT_MSPROF_BIN = "/usr/local/Ascend/ascend-toolkit/latest/bin/msprof";
 
-export interface KernelProfileArgs { problem: string; kernel: string; out: string; round: number;
+export interface KernelProfileArgs { assessedHotspots?: AssessmentHotspots; problem: string; kernel: string; out: string; round: number;
   candidateRoot: string; candidateFiles: { path: string; sha256: string }[];
   inputUnmodified?: boolean;
   seed?: number; warmup?: number; caseId?: string; contractSha256?: string; collection?: "Default" | "PipeTimeline,Default";
@@ -247,8 +248,10 @@ export async function kernelProfile(args: KernelProfileArgs, options: KernelExec
     if (context.hashes[resolve(args.problem)] !== sha256File(args.problem))
       throw new Error("Locked profile problem source changed or missing");
   }
-  const selectionPolicy = "entry-first-then-declared-python/v1";
-  let kernelName = findTritonKernelName(kernelBytes.toString("utf8"));
+  const observed = args.assessedHotspots;
+  const scope = observed ? HOTSPOT_SCOPE : "original-first-triton-kernel-or-file-stem";
+  const selectionPolicy = observed ? "assessment-duration/v1" : "entry-first-then-declared-python/v1";
+  let kernelName = observed?.kernels[0]?.name ?? findTritonKernelName(kernelBytes.toString("utf8"));
   let selectedSource = tree.entry;
   if (kernelName === undefined) {
     for (const file of tree.files) {
@@ -278,10 +281,10 @@ export async function kernelProfile(args: KernelProfileArgs, options: KernelExec
     status: "failed", error: "", kernels: [],
     metadata: {
       outputPolicy: KERNEL_PROFILE_OUTPUT_POLICY, upstreamCommit: UPSTREAM_COMMIT, artifactRoot: basename(root),
-      scope: "original-first-triton-kernel-or-file-stem",
+      scope,
       collection, seed, roundNum: args.round, attempts: 0, cleanup: "confirmed",
       diagnosticProtocol: { caseId: args.caseId ?? "standalone", seeds: [seed], warmup, collection, inputUnmodified,
-        scope: "original-first-triton-kernel-or-file-stem", capture: "after-warmup-mstx-range", selectionPolicy: "last" },
+        scope, capture: "after-warmup-mstx-range", selectionPolicy: "last" },
       trace: { status: "unavailable", reason: collection === "Default" ? "not-requested-by-default-protocol" : "collection-not-completed" },
       hardwareDerived: { ubRatio: "unavailable", coreUtilization: "unavailable", reason: "No explicit hardware denominators provided" },
       cacheRequested: cacheEnabled, cacheHit: false,
@@ -314,10 +317,11 @@ export async function kernelProfile(args: KernelProfileArgs, options: KernelExec
       ? (logicalDevice === undefined ? undefined : `device-${logicalDevice}`)
       : `${visibleDevices}${logicalDevice === undefined ? "" : `:device-${logicalDevice}`}`;
     // Only evidence from the same post-warmup capture protocol can satisfy a cache hit.
-    metadata["kernelSelection"] = { policy: selectionPolicy, sourcePath: selectedSource, kernelName };
+    if (observed) metadata["assessedHotspots"] = observed;
+    metadata["kernelSelection"] = { policy: selectionPolicy, ...(observed ? {} : { sourcePath: selectedSource }), kernelName };
     const cacheScope = deviceScope === undefined ? undefined : JSON.stringify({
       deviceScope, diagnosticProtocol: metadata["diagnosticProtocol"], problemHash, entry: tree.entry,
-      candidateFiles: tree.files, selectionPolicy,
+      candidateFiles: tree.files, selectionPolicy, kernelName,
       ...(context && { problemPath: relative(dataRoot, problem).split(sep).join("/"), fixedFiles }),
     });
     const cache = cacheEnabled ? await MsProfCache.open(cacheScope, args.cacheDir, log, args.cacheMaxEntries) : null;

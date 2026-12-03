@@ -35,6 +35,9 @@ export function renderKernelTables(value: JsonValue | undefined, evidenceRoot = 
   const metric = expectRecord(value, "kernel metric");
   if (!Array.isArray(metric.rows)) throw new TypeError("Invalid kernel report rows");
   const rows = metric.rows.map(value => expectRecord(value, "kernel report row"));
+  if (rows.some(row => row.operation === "full-call"))
+    return ["## Full-call replay", "", "| Task | Precision passed | Complete round (ms) | Evidence |", "| --- | --- | --- | --- |",
+      ...rows.map(row => `| ${escape(String(row.taskId))} | ${row.valid ? row.passed : "—"} | ${number(row.candidateMs)} | ${resultLink(row, evidenceRoot)} |`), ""];
   const timingOnly = rows.some(row => row.operation === "bench");
   const lines = timingOnly ? ["## Kernel timing", "",
     `Measured ${number(metric.measured)} / ${number(metric.selected)}. Correctness was not checked; no candidate score or speedup is reported.`, "",

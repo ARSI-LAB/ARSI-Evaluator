@@ -43,6 +43,7 @@ Set `benchmark.config.operation` to select the work:
 | `precision` | Check correctness only, including strict task-contract assessments when declared; no timing or profiling |
 | `bench` | Time the candidate only, without correctness checks, reference timing, speedup or candidate score; uses Triton-only timing |
 | `profile` | Collect fresh detailed diagnostics without correctness, standard timing or candidate score; see Detailed Profiling below |
+| `full-call` | Check recorded output writes and measure the complete ordered call sequence with NPU events |
 
 For example, use this benchmark configuration within the complete experiment:
 
@@ -74,6 +75,8 @@ All four operations preserve the declared package layout. For example, an entry 
 Profiling stages the declared candidate files in a dedicated directory. `profiling.metadata.sources.candidateFiles` lists their root-relative paths and SHA-256 hashes in path order. The cache identity includes the entry path, every candidate file and the kernel selection policy. SDK captures also include the reference path and locked reference dependencies and runtime files. A change to a helper invalidates cached measurements. All operations use this declared source inventory.
 
 Profiling selects the first Triton `@jit` function in the entry, then checks declared Python helpers in path order. If none defines a Triton function, profiling uses the entry filename stem. `metadata.kernelSelection` records the policy, source path and selected name.
+
+With task `format: ascendc`, use a strict contract and a single seed. A successful evaluation records `verdict.details.hotspots` alongside the raw timing rows. Each kernel has its observed name, launch count, cumulative duration in microseconds, and share of total candidate device time (0–1). Only post-warmup candidate steps enter the ranking. Ties sort by name. Independent `profile` takes the same case, seed, candidate and the complete receipt as task `assessedHotspots`. The first ranked kernel supplies the msprof target. After adopting another candidate, use its own evaluation receipt. An Ascend C environment may report a null Triton version when neither the candidate nor the reference needs Triton.
 
 ```json
 {
@@ -267,6 +270,16 @@ arsi-evaluator run experiment.yaml --resume
 ```
 
 dry-run proves only configuration/source parsing, not NPU readiness. Missing torch/torch_npu/NPU during `run` returns nonzero with invalid records, not evidence of candidate correctness.
+
+## Full-call replay
+
+Set `benchmark.config.operation: full-call`, select one seed and keep profiling disabled. Each task names an immutable Python adapter with `"replay": "replay.py"` in its manifest. The adapter lives outside `candidateRoot` and is included in the source lock. Run each candidate independently using the same task, seed, environment and replay settings.
+
+The adapter exports `prepare_calls(candidate, problem, *, case_id, seed, rtol, atol)`. Both positional arguments are loaded modules. Return an ordered list of `(invocation_id, reset, invoke, verify)` for all recorded invocations. Prepare tensors, expected outputs and initial output snapshots before timing. `reset()` restores the caller's output buffers. `invoke()` calls the implementation using the recorded arguments and returns its result. `verify(result)` checks the caller-visible writes and raises `AssertionError` for a precision mismatch.
+
+During preparation, import `bind_candidate_call` from `replay_contract`. Bind each raw hook using `invoke = bind_candidate_call(candidate, "launch", args, kwargs, invocation_id=invocation_id)`. A missing or non-callable hook or an incompatible Python signature produces a failed precision verdict. `candidateAbiFailure` identifies the hook and recorded invocation if known. Failures while preparing data, building, resetting, or executing a bound call are infrastructure errors.
+
+The SDK runs an untimed correctness pass, then uses a single NPU event pair per warmup or active round around every reset and invocation in original order. Each event duration covers the complete replay on that device. Only active rounds contribute to the arithmetic mean. `verdict.details.fullCall` records ordered invocation IDs, case, seed, adapter digest, environment, tolerances, active samples in milliseconds and mean. A confirmed mismatch has an empty sample list and null mean. Unusable evidence, unavailable equipment or an interrupted replay cannot establish an acceptance decision.
 
 ## RSI Integration
 
