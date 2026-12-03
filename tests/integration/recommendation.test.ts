@@ -12,6 +12,7 @@ import { northStarLengths } from "../../src/plugins/benchmarks/inference-engine/
 test("five-length GR run uses single prompts, resets after warmup, and rebuilds the report offline", async () => {
   const dir = await mkdtemp(join(tmpdir(), "gr-north-star-"));
   const events: string[] = [];
+  let extraChoice = false;
   const server = createServer(async (req, res) => {
     res.setHeader("Content-Type", "application/json");
     switch (req.url) {
@@ -29,7 +30,9 @@ test("five-length GR run uses single prompts, resets after warmup, and rebuilds 
         const valid = req.method === "POST" && body.n === 1 && body.beam_width === 128 && body.max_decode_steps === 3 &&
           body.constraint_backend === "catalog" && body.ignore_eos === true && body.catalog_path === null;
         events.push(valid ? body.prompt : "wrong workload");
-        return res.end(JSON.stringify({ choices: [{ output_ids: [151669, 159861, 168053], score: -0.75 }] }));
+        const choices = [{ output_ids: [151669, 159861, 168053], score: -0.75 }];
+        if (extraChoice) choices.push({ ...choices[0]!, score: -1 });
+        return res.end(JSON.stringify({ choices }));
       }
       default: res.statusCode = 404; return res.end("{}");
     }
@@ -65,7 +68,22 @@ test("five-length GR run uses single prompts, resets after warmup, and rebuilds 
     await writeFile(baseYaml, stringify(baseConfig));
     expect(await runCli(["run", baseYaml, "--api-key", "EMPTY"], io), errors.join("\n")).toBe(0);
     const base = out.at(-1)!;
+    extraChoice = true;
+    baseConfig.benchmark.workload = { type: "custom", inputs: [{ length: 128, file: "prompts_128_batch_4.json" }],
+      prefix1File: "p1.json", prefix2File: "p2.json", warmup: 0, requests: 1 };
+    await writeFile(baseYaml, stringify(baseConfig));
+    await runCli(["run", baseYaml, "--api-key", "EMPTY"], io);
+    const invalidRun = out.at(-1)!;
+    const invalidSample = JSON.parse(await readFile(join(invalidRun, "L128-c1/performance/outputs/session.jsonl"), "utf8"));
+    expect(invalidSample).toMatchObject({ status: "error", expectedChoiceCount: 1, choiceCount: 2, outputTokens: 0 });
+    expect(JSON.parse(invalidSample.responseJson).choices).toEqual([
+      { output_ids: [151669, 159861, 168053], score: -0.75 }, { output_ids: [151669, 159861, 168053], score: -1 },
+    ]);
     await close();
+    expect(await runCli(["report", invalidRun], io)).toBe(0);
+    const invalidMetrics = JSON.parse(await readFile(join(invalidRun, "metrics/recommendation/performance.json"), "utf8"));
+    expect(invalidMetrics.points[0].performance.values).toMatchObject({ valid: false, p50Ms: null, successfulRequests: 0,
+      client: { failed: 1, outputTokens: 0, outputTokensPerSecond: 0 } });
     expect(await runCli(["compare-recommendation", base, run], io), errors.join("\n")).toBe(0);
     const comparison = JSON.parse(out.at(-1)!);
     expect(comparison.status).toBe("match");

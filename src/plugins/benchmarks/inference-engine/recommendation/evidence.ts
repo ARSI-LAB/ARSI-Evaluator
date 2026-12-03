@@ -43,6 +43,7 @@ export function summarizeSamples(observations: Record<string, unknown>, workload
   let knownInputTokens = Array.isArray(observations.inputTokens);
   let prompts = 0, sidValidRequests = 0, finiteScoreRequests = 0, outputTokens = 0, validRequests = 0;
   let knownTokens = true, knownStatus = true;
+  let invalidChoiceCount = false;
   for (const value of observations.samples) {
     const sample = expectRecord(value, "recommendation sample");
     const { phase, index, e2eMs, error } = sample;
@@ -56,7 +57,14 @@ export function summarizeSamples(observations: Record<string, unknown>, workload
     if (error !== null && typeof error !== "string") throw new TypeError("Invalid recommendation request error");
     if (legacy && error !== null) knownStatus = false;
     if (!legacy && sample.status !== "ok" && sample.status !== "error") throw new TypeError("Invalid recommendation request status");
-    if (legacy ? error !== null : sample.status !== "ok") continue;
+    // Older clients could mark multi-choice responses successful and sum every candidate's tokens.
+    const completed = legacy ? error === null : sample.status === "ok";
+    const countRequired = completed && (!legacy || sample.choiceCount !== undefined);
+    if ((countRequired || sample.expectedChoiceCount !== undefined) && sample.choiceCount !== 1) {
+      invalidChoiceCount = true;
+      continue;
+    }
+    if (!completed) continue;
     const inputLength = Array.isArray(observations.inputTokens) && typeof sample.promptIndex === "number"
       ? observations.inputTokens[sample.promptIndex] : undefined;
     if (typeof inputLength === "number" && Number.isSafeInteger(inputLength) && inputLength >= 0) consumedInputTokens += inputLength;
@@ -76,6 +84,7 @@ export function summarizeSamples(observations: Record<string, unknown>, workload
   }
   const attempted = indices.measure.size, ok = latencies.length;
   const invalidReasons: string[] = [];
+  if (invalidChoiceCount) invalidReasons.push("返回候选数与请求不符（预期 1）");
   if (attempted !== workload.requests || ok !== attempted || !ok) invalidReasons.push("正式请求失败或样本缺失");
   if (sidValidRequests !== ok) invalidReasons.push("SID 非法");
   if (vllm ? validRequests !== sidValidRequests : finiteScoreRequests !== ok) invalidReasons.push("分数非有限");

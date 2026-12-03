@@ -61,15 +61,30 @@ def finite_score(value):
         return None
 
 
-def record_choices(row, response, depth, prefix1, prefix2):
+def ranked_choices(row, response, expected_count):
     if not isinstance(response, dict) or response.get("error"):
         row["error"] = "server returned a GR error"
         return
     choices = response.get("choices")
-    if not isinstance(choices, list) or not choices or not all(isinstance(c, dict) for c in choices):
-        row["error"] = "empty or malformed choices"
+    if not isinstance(choices, list):
+        row["error"] = "missing or malformed choices"
         return
-    row.update(status="ok", choiceCount=len(choices), sidValid=True, scoresFinite=True)
+    row["choiceCount"] = len(choices)
+    if len(choices) != expected_count:
+        row["expectedChoiceCount"] = expected_count
+        row["error"] = f"choice count mismatch: expected {expected_count}, got {len(choices)}"
+        return
+    if not all(isinstance(c, dict) for c in choices):
+        row["error"] = "malformed choice"
+        return
+    return choices
+
+
+def record_choices(row, response, depth, prefix1, prefix2, expected_count):
+    choices = ranked_choices(row, response, expected_count)
+    if choices is None:
+        return
+    row.update(status="ok", sidValid=True, scoresFinite=True)
     details = []
     row["candidates"] = []
     for index, choice in enumerate(choices):
@@ -95,10 +110,9 @@ def record_choices(row, response, depth, prefix1, prefix2):
 SID_TEXT = re.compile(r"<\|sid_begin\|><s_a_(0|[1-9][0-9]{0,3})><s_b_(0|[1-9][0-9]{0,3})><s_c_(0|[1-9][0-9]{0,3})><\|sid_end\|>")
 
 
-def record_completion(row, response, prefix1, prefix2):
-    choices = response.get("choices") if isinstance(response, dict) and not response.get("error") else None
-    if not isinstance(choices, list) or len(choices) != 1 or not isinstance(choices[0], dict):
-        row["error"] = "expected one ranked completion"
+def record_completion(row, response, prefix1, prefix2, expected_count):
+    choices = ranked_choices(row, response, expected_count)
+    if choices is None:
         return
     choice = choices[0]
     text = choice.get("text")
@@ -108,7 +122,7 @@ def record_completion(row, response, prefix1, prefix2):
         return
     ids = [base + int(part) for base, part in zip((151669, 159861, 168053), matched.groups())]
     problem = check_sid(ids, 3, prefix1, prefix2)
-    row.update(status="error" if problem else "ok", error=problem, choiceCount=1, sidValid=not problem,
+    row.update(status="error" if problem else "ok", error=problem, sidValid=not problem,
                sidDetail=text, scoresFinite=None, score=None, candidates=[{"outputIds": ids, "score": None}],
                outputIds=ids, outputTokens=3, sidComponentCount=3, finishReason=choice["finish_reason"],
                serviceUsage=response.get("usage"), perTokenMs=row["e2eMs"] / 3)
@@ -258,9 +272,14 @@ def measure(config, protocol=None):
         row.update(e2eMs=elapsed, ttftMs=elapsed)  # Historical GR first-visible-response proxy.
         if vllm:
             row.update(inputTokens=token_lengths[prompt_index], httpMaxTokens=options["max_tokens"])
-            record_completion(row, response, p1, p2)
+            record_completion(row, response, p1, p2, payload["vllm_xargs"]["result_width"])
         else:
-            record_choices(row, response, point["decodeSteps"], p1, p2)
+            record_choices(row, response, point["decodeSteps"], p1, p2, payload["n"])
+        if "expectedChoiceCount" in row:
+            # Keep the response as text so even non-finite scores survive strict JSONL serialization.
+            body = json.dumps(response)
+            key = config["apiKey"]
+            row["responseJson"] = body.replace(json.dumps(key)[1:-1], "[redacted]") if key and key != "EMPTY" else body
         return row
 
     output = Path(config["output"])

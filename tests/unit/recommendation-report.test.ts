@@ -115,8 +115,7 @@ function comparisonArm(tag: string) {
   for (const [i, record] of run.records.entries()) {
     record.solve!.observations = { workload: lockedPoint(source, northStarLengths[i]!), resetOk: true, samples: [
       { phase: "warmup", index: 0 }, { phase: "measure", index: 0, promptIndex: 0, status: "ok", error: null,
-        sidValid: true, scoresFinite: true, choiceCount: 2, candidates: [
-          { outputIds: [1, 2, 3], score: -1 }, { outputIds: [1, 4, 5], score: -2 }] }] };
+        sidValid: true, scoresFinite: true, choiceCount: 1, candidates: [{ outputIds: [1, 2, 3], score: -1 }] }] };
   }
   return run;
 }
@@ -129,15 +128,18 @@ test("ordered candidates, score drift, missing evidence and input identity", () 
   if (typeof obs !== "object" || Array.isArray(obs) || !Array.isArray(obs.samples)) throw new Error("fixture rows");
   const row = obs.samples[1];
   if (!row || typeof row !== "object" || Array.isArray(row) || !Array.isArray(row.candidates)) throw new Error("fixture row");
-  row.candidates[1] = { outputIds: [1, 4, 6], score: -1.75 };
+  row.candidates[0] = { outputIds: [1, 4, 6], score: -0.75 };
   expect(compare().summary).toMatchObject({ requests: 5, verified: 5, sidMatches: 4, scoreMatches: 4, firstMismatch: { length: 128, index: 0 } });
   expect(compare().points[0]).toMatchObject({ status: "mismatch", sidMatches: 0, scoreMatches: 0, firstMismatch: 0,
-    rows: [{ scoreDeltas: [0, 0.25] }] });
-  row.candidates[1] = { outputIds: [1, 4, 5], score: -1.75 };
+    rows: [{ scoreDeltas: [0.25] }] });
+  row.candidates[0] = { outputIds: [1, 2, 3], score: -0.75 };
   expect(compare().points[0]).toMatchObject({ sidMatches: 1, scoreMatches: 0 });
   row.promptIndex = 1;
   expect(compare().status).toBe("unverified");
   row.promptIndex = 0;
+  row.candidates.push({ outputIds: [1, 4, 5], score: -2 });
+  row.choiceCount = 2;
+  expect(compare().points[0]).toMatchObject({ verified: 0, status: "unverified" });
   delete row.candidates;
   expect(compare().status).toBe("unverified");
   Object.assign(row, { choiceCount: 1, outputIds: [1, 2, 3], score: -1 });

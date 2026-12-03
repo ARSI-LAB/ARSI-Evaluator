@@ -80,7 +80,7 @@ test("warmups stay outside p50 and failed or absent samples invalidate the point
 
 test("client statistics use formal response status and the full wall window from gr_diag", () => {
   const rows = Array.from({ length: 8 }, (_, index) => ({ phase: "measure", index, e2eMs: index + 1,
-    status: "ok", sidValid: true, scoresFinite: true, error: null, outputTokens: 3, promptCount: 1 }));
+    status: "ok", sidValid: true, scoresFinite: true, choiceCount: 1, error: null, outputTokens: 3, promptCount: 1 }));
   const warmup = { ...rows[0], phase: "warmup", index: 0, status: "error", error: "warmup failed" };
   const compute = (samples: unknown[]) => summarizeSamples({ version: 2, resetOk: true, samples: [warmup, ...samples], wallSeconds: 0.12345678 },
     { warmup: 1, requests: 8 });
@@ -90,4 +90,8 @@ test("client statistics use formal response status and the full wall window from
     { ...rows[7], status: "error", error: "HTTP 503", e2eMs: null }])).toMatchObject({ valid: false, p50Ms: null, successfulRequests: 5,
     client: { success: 7, failed: 1, sidValidRequests: 6, scoresFiniteRequests: 6, outputTokens: 21, qps: 8 / 0.12345678,
       e2eMs: { mean: 4, p50: 4, p95: 7, p99: 7 } } });
+  expect(compute([...rows.slice(0, 7), { ...rows[7], choiceCount: 2, outputTokens: 6 }])).toMatchObject({
+    valid: false, p50Ms: null, successfulRequests: 7, invalidReasons: expect.arrayContaining([expect.stringContaining("候选数")]),
+    client: { success: 7, failed: 1, outputTokens: 21, outputTokensPerSecond: 21 / 0.12345678 },
+  });
 });

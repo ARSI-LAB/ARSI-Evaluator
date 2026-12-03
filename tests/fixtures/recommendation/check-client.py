@@ -18,7 +18,7 @@ def choice(tokens, score=0):
 
 def decode(response, depth=3):
     row = dict(e2eMs=12, status="error", outputTokens=0)
-    client.record_choices(row, response, depth, p1, p2)
+    client.record_choices(row, response, depth, p1, p2, expected_count=1)
     return row
 
 
@@ -33,10 +33,10 @@ for score in ("nan", None):
     assert row["status"] == "ok" and row["sidValid"] and not row["scoresFinite"]
 for response in ({"error": "failed"}, {"choices": []}):
     assert decode(response)["status"] == "error"
-row = decode({"choices": [dict(output_ids=ids, score=0, finish_reason="stop"), dict(output_ids=ids, score="nan")]})
-assert row["outputIds"] == ids and row["choiceCount"] == 2 and row["outputTokens"] == 6
-assert row["perTokenMs"] == 2 and row["score"] == 0 and row["finishReason"] == "stop"
-assert row["sidDetail"] == "(0,2,3); (0,2,3)" and not row["scoresFinite"]
+for count in (0, 2):
+    row = decode({"choices": [dict(output_ids=ids, score=-index) for index in range(count)]})
+    assert row["choiceCount"] == count and row["expectedChoiceCount"] == 1
+    assert row["status"] == "error" and row["outputTokens"] == 0
 
 tokenizer = Mock()
 tokenizer.encode.return_value = [1, 2, 3]

@@ -19,10 +19,10 @@ function measuredSamples(obs: Record<string, unknown>, depth: number, requests: 
       throw new Error("Invalid or duplicate formal request index");
     seen.add(index);
     const scoreUnavailable = obs.protocol === "vllm" && row.scoresFinite === null;
-    if (row.error !== null || row.status !== "ok" || row.sidValid !== true || (row.scoresFinite !== true && !scoreUnavailable) ||
+    if (choiceCount !== 1 || row.error !== null || row.status !== "ok" || row.sidValid !== true || (row.scoresFinite !== true && !scoreUnavailable) ||
         typeof promptIndex !== "number" || !Number.isSafeInteger(promptIndex) || promptIndex < 0) continue;
     // Historical clients persisted a complete score only for the first candidate.
-    const raw = row.candidates === undefined && choiceCount === 1 ? [row] : row.candidates;
+    const raw = row.candidates === undefined ? [row] : row.candidates;
     if (!Array.isArray(raw) || !raw.length || raw.length !== choiceCount) continue;
     const candidates: Candidate[] = [];
     for (const item of raw) {
