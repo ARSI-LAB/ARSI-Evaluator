@@ -1,10 +1,11 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
 import { expectNonEmptyString, expectPositiveNumber, expectRecord, rejectUnknown } from "../../core/validation/input.js";
 import type { EnvironmentSession, RuntimeInstallation, RuntimeRequirement } from "../../core/contracts/environment.js";
-import type { SolveResult } from "../../core/contracts/result.js";
+import { TRAJECTORY_EVIDENCE_PATH, type SolveResult } from "../../core/contracts/result.js";
 import type { AttemptContext, PreparedSolver, Solver, SolverProvenance } from "../../core/contracts/solver.js";
 import type { PublicTask } from "../../core/contracts/task.js";
 import { bindService, bindSolverService, type ServiceBinding, type PluginFactoryContext } from "../../core/contracts/plugin.js";
@@ -136,6 +137,23 @@ export class AgentXReplaySolver implements Solver {
     return await (await this.prepare(session, context)).solve(input, context);
   }
 
+  private async readBridgeTrajectory(session: EnvironmentSession, context: AttemptContext) {
+    try {
+      return await readAtif(context.paths.root, context.key);
+    } catch (error) {
+      if (this.runtime.environmentName !== "docker" || !error || typeof error !== "object" || !("code" in error) ||
+        (error.code !== "EACCES" && error.code !== "EPERM")) throw error;
+    }
+    // The bridge's private checkpoint can still belong to the container until quiescence.
+    const staging = await mkdtemp(join(tmpdir(), "arsi-agentx-trajectory-"));
+    try {
+      await session.download(posix.join(session.agentOutputDir, "trajectory.json"), join(staging, TRAJECTORY_EVIDENCE_PATH), context.signal);
+      return await readAtif(staging, context.key);
+    } finally {
+      await rm(staging, { recursive: true, force: true });
+    }
+  }
+
   private async execute(input: PublicTask, session: EnvironmentSession, python: string, runner: string,
     lexicon: AgentXLexicon, context: AttemptContext): Promise<SolveResult> {
     const workload = parseWorkload(input.payload);
@@ -181,7 +199,7 @@ export class AgentXReplaySolver implements Solver {
       await writeFile(join(directory, "agentx-summary.json"), JSON.stringify(summary, null, 2) + "\n", "utf8");
       const finalText = `AgentX completed at ${summary.measuredConcurrency ?? workload.concurrency} concurrent session trees`;
       const usage = profile ? { inputTokens: null, outputTokens: null, totalTokens: null } : agentXUsage(summary);
-      const document = await readAtif(context.paths.root, context.key);
+      const document = await this.readBridgeTrajectory(session, context);
       if (!document) throw new Error("AgentX completed without publishing its trajectory");
       document.extra.final_text = finalText;
       document.extra.revision++;
