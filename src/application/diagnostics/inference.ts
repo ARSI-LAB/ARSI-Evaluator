@@ -30,12 +30,14 @@ export async function diagnoseInference(config: LoadedConfig, directory: string,
   }
   const localPython = !solver.config.loadNode && typeof solver.config.pythonExecutable === "string" ? solver.config.pythonExecutable : process.env.PYTHON_BIN ?? (process.platform === "win32" ? "python" : "python3");
   const python = String(remote?.pythonExecutable ?? solver.config.pythonExecutable ?? (ssh ? "python3" : localPython));
+  const textWorkload = expectRecord(benchmark.config.syntheticWorkload ?? {}, "syntheticWorkload");
   const loadArgs = ssh ? [...sshOptions, ...(ssh.port ? ["-p", String(ssh.port)] : []), ...(ssh.identityFile ? ["-i", resolve(directory, String(ssh.identityFile))] : []),
     (ssh.user ? String(ssh.user) + "@" : "") + String(ssh.host), quote(python) + " -c " + quote(script)] : ["-c", script];
   await probe(dataOnly ? "Load generator: dataset tools and inputs" : "Load generator: model service and workload inputs", ssh ? "ssh" : python, loadArgs,
     { paths: [solver.config.tokenizerPath, ...(solver.config.loadNode ? [solver.config.tokenizer] : []), remote?.workingDirectory, remote?.aisbenchWorkPath, benchmark.config.multimodalManifest,
       benchmark.config.multimodalGeneration && expectRecord(benchmark.config.multimodalGeneration, "generation").mmmuParquetDir].filter(Boolean),
-      version: remote?.aisbenchVersion });
+      version: remote?.aisbenchVersion,
+      gsm8kGeneration: textWorkload.dataset === "gsm8k" || expectRecord(textWorkload.prefixCache ?? {}, "prefixCache").enabled === true });
   if (dataOnly || mode === "performance") return;
   const node = profile.serviceNode;
   await probe("Serving node: model, profiler routes and trace directory", node ? "ssh" : localPython,

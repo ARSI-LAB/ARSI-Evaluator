@@ -76,7 +76,7 @@ async function captureWindow<T>(options: ProfileOptions, node: ProfileNode | und
     args.push(baseline);
     if (options.analysisPython) args.push(options.analysisPython);
   }
-  base.pathname = base.pathname.replace(/\/+$/u, "").replace(/\/chat\/completions$/u, "").replace(/\/v1$/u, "") + "/";
+  base.pathname = base.pathname.replace(/\/+$/u, "").replace(/\/(?:chat\/)?completions$/u, "").replace(/\/v1$/u, "") + "/";
   async function post(route: string, body: object | undefined, controlSignal: AbortSignal) {
     if (node) {
       const status = Number(await node.run("http", { url: new URL(route, base).href, key: options.key, body }, controlSignal));

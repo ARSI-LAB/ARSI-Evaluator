@@ -2,8 +2,21 @@ import { expect, test } from "vitest";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { parseWorkload } from "../../config.js";
+import { parseNativeConfig } from "../../native-config.js";
 import { parseAisbenchSummary } from "../../evidence.js";
 import { AisbenchBenchmark } from "../../benchmark.js";
+
+test("GSM8K source selection survives native task serialization with and without shared prefixes", () => {
+  for (const workload of [
+    { dataset: "gsm8k", inputLength: 4096, outputLength: 512 },
+    { prefixCache: { enabled: true }, inputLength: 4096, outputLength: 512 },
+  ]) {
+    const parsed = parseNativeConfig({ syntheticText: true, syntheticWorkload: workload, concurrency: [1, 8] });
+    expect(parsed.syntheticWorkload?.dataset).toBe("gsm8k");
+    expect(parseNativeConfig(parsed)).toEqual(parsed);
+  }
+  expect(parseNativeConfig({ syntheticText: true }).syntheticWorkload?.dataset).toBe("synthetic");
+});
 
 test("synthetic workload identifies its source and requires full measured token counts", async () => {
   const workload = parseWorkload({ dataset: "synthetic", inputLength: 4096, outputLength: 2048, dataCount: 1320, concurrency: 330, warmups: 8 });

@@ -126,7 +126,8 @@ export function parseNativeConfig(value: unknown): NativeConfig {
   if (v.syntheticText === true) {
     result.syntheticText = true;
     const workload = expectRecord(v.syntheticWorkload ?? {}, "syntheticWorkload");
-    result.syntheticWorkload = parseWorkload({ ...(!workload.prefixCache || !expectRecord(workload.prefixCache, "prefixCache").enabled ? { dataset: "synthetic" } : {}), ...workload });
+    const shared = workload.prefixCache && expectRecord(workload.prefixCache, "prefixCache").enabled;
+    result.syntheticWorkload = parseWorkload({ dataset: shared ? "gsm8k" : "synthetic", ...workload });
   }
   if (mode !== undefined) {
     if (mode !== "performance" && mode !== "profiling" && mode !== "all") throw new TypeError("Invalid AISBench collect");

@@ -74,7 +74,7 @@ Dataset and tokenizer paths refer to the load host. AgentX’s optional Harness 
 | AgentX | time-window | `durationSeconds`, standard window 3,600 seconds |
 | AgentX | replay | `traces`, number of complete sessions |
 | AISBench | dataset | Native `dataset` configuration name, optional `requests` and `backend`. Select the installed dataset config for GSM8K or TextVQA |
-| AISBench | synthetic-text | `inputTokens`, `outputTokens`, `requests`, optional `prefixCache` |
+| AISBench | synthetic-text | `inputTokens`, `outputTokens`, `requests`, optional `corpus: gsm8k` for GSM8K Completions and `prefixCache` for shared prefixes |
 | AISBench | synthetic-multimodal | `images`, `textTokens`, `outputTokens`, `requests`, or `manifest` for previously prepared inputs |
 | Both | native | `args` as individual CLI tokens. AISBench also accepts `file` and `files` to upload Python configs and companion modules relative to the experiment |
 
@@ -89,7 +89,7 @@ workload:
   requests: 100
 ~~~
 
-`images` also accepts `multi_720p_5` or a list of both presets. Use `action: prepare` to produce a manifest, or `action: validate` with `manifest` to check one. Omit concurrency and collection for data-only runs. Prefix-cache workloads require the source checkout at `target.load.aisbench.aisbenchWorkPath` on the target.
+`images` also accepts `multi_720p_5` or a list of both presets. Use `action: prepare` to produce a manifest, or `action: validate` with `manifest` to check one. Omit concurrency and collection for data-only runs. For GSM8K Completions, set `target.load.aisbench.aisbenchWorkPath` and install the official text generator. [GSM8K setup](aisbench.md#synthetic-fixed-length-workloads)
 
 To pass native AISBench flags, use this workload under `benchmark`.
 

@@ -31,9 +31,10 @@ test("OpenSSH uses strict host checking and shell quotes remote arguments", () =
   expect(shellQuote("a'b")).toBe("'a'\"'\"'b'");
 });
 
-test("service endpoint is normalized before AISBench appends v1/chat/completions", () => {
+test("service endpoint is normalized before AISBench appends its inference route", () => {
   expect(aisbenchBaseUrl("http://server:8000/v1")).toBe("http://server:8000/");
   expect(aisbenchBaseUrl("https://server/proxy/v1/chat/completions")).toBe("https://server/proxy/");
+  expect(aisbenchBaseUrl("https://server/proxy/v1/completions/")).toBe("https://server/proxy/");
   expect(() => aisbenchBaseUrl("http://user:secret@server/v1")).toThrow();
 });
 

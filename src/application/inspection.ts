@@ -47,7 +47,7 @@ export async function inspectExperiment(options: InspectionOptions) {
       const model = solverBinding(config).model;
       const service = model.endpoint ? new URL(model.endpoint) : undefined;
       const path = service?.pathname.replace(/\/+$/u, "") || "/v1";
-      const base = service ? service.origin + (path.replace(/\/v1(?:\/chat\/completions)?$/u, "") || "") + "/" : "<service-url>";
+      const base = service ? service.origin + (path.replace(/\/v1(?:\/(?:chat\/)?completions)?$/u, "") || "") + "/" : "<service-url>";
       const tokenizer = config.experiment.solver.config[agentx ? "tokenizer" : "tokenizerPath"];
       const point = batch === null ? "configured" : "c" + batch;
       if (agentx) {
