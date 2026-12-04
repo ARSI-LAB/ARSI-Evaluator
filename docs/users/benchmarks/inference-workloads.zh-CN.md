@@ -73,7 +73,7 @@ AISBench 的指定 Python 环境需要已安装相应版本。AgentX 的 `target
 | --- | --- | --- |
 | AgentX | time-window | `durationSeconds`，标准窗口 3600 秒 |
 | AgentX | replay | `traces`，前几个完整会话 |
-| AISBench | dataset | `dataset` 是原生数据集配置名，可选 `requests` 和 `backend`。GSM8K 和 TextVQA 使用各自的配置名 |
+| AISBench | dataset | `dataset` 是原生数据集配置名，可选 `requests` 和 `backend`。GSM8K 和 TextVQA 使用各自的配置名。对 `gsm8k_gen`，加 `inputTokens` 会用 GSM8K 题目制作定长输入，自动选择 Completions 后端。`outputTokens` 单独设定输出上限 |
 | AISBench | synthetic-text | `inputTokens`、`outputTokens`、`requests`。可用 `corpus: gsm8k` 生成 GSM8K Completions 负载，`prefixCache` 控制共享前缀 |
 | AISBench | synthetic-multimodal | `images`、`textTokens`、`outputTokens`、`requests`，或用 `manifest` 复用已有输入 |
 | 两者 | native | `args` 逐项传给原生工具。AISBench 可用 `file` 和 `files` 上传实验目录下的 Python 配置与配套模块 |

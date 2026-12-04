@@ -49,13 +49,13 @@ arsi-evaluator run plugins/aisbench/playbook/01-ssh.yaml
 
 ## 负载与 Prefix Cache
 
-GSM8K 定长负载使用 AISBench 官方 Prefix Cache 生成器，预热和正式请求均发送至 `/v1/completions`。[安装说明与 4096/512 示例](../../docs/users/benchmarks/aisbench.zh-CN.md#固定长度合成工作负载)
+选 `type: dataset`、`dataset: gsm8k_gen` 可以按原题发压。在同一层填写 `inputTokens` 后，Evaluator 用 AISBench 官方 Prefix Cache 生成器把 GSM8K 题目拼成定长文本，直接发送到 `/v1/completions`。[安装说明与 4096/512 示例](../../docs/users/benchmarks/aisbench.zh-CN.md#固定长度合成工作负载)
 
 一个实验可以指定多个并发档位，Evaluator 按顺序发压。下表的负载选项位于 `benchmark.workload`，请求并发列表写在 `benchmark.concurrency`。
 
 | 配置 | 含义 |
 | --- | --- |
-| `corpus` | `gsm8k` 用题目生成定长纯文本，支持独立启用共享前缀 |
+| `corpus` | `synthetic-text` 的可选语料，`gsm8k` 表示用题目制数；`dataset` 负载直接按数据集名称选择 |
 | `inputTokens` | GSM8K 完整 prompt 在发压端重新编码后的 token 数 |
 | `outputTokens` | 输出长度设置 |
 | `requests` | 正式压测数据条数，预热另计 |

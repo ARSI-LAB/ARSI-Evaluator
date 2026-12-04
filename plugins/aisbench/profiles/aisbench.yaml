@@ -3,7 +3,7 @@ role: benchmark
 workloads:
   dataset:
     scenario: native
-    fields: { backend: backend, dataset: datasets, requests: dataCount, stream: stream, outputTokens: maxOutputTokens }
+    fields: { backend: backend, dataset: datasets, requests: dataCount, stream: stream, inputTokens: datasetInputTokens, outputTokens: maxOutputTokens }
   synthetic-text:
     scenario: native
     fields: { corpus: syntheticWorkload.dataset, inputTokens: syntheticWorkload.inputLength, outputTokens: syntheticWorkload.outputLength, requests: dataCount, prefixCache: syntheticWorkload.prefixCache, testType: syntheticWorkload.testType, requestRate: syntheticWorkload.requestRate, warmups: syntheticWorkload.warmups }

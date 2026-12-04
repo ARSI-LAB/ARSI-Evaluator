@@ -6,6 +6,28 @@ import { parseNativeConfig } from "../../native-config.js";
 import { parseAisbenchSummary } from "../../evidence.js";
 import { AisbenchBenchmark } from "../../benchmark.js";
 
+test("GSM8K generates fixed prompts only when the dataset specifies inputTokens", () => {
+  const base = { datasets: "gsm8k_gen", maxOutputTokens: 1024, dataCount: 208, concurrency: [1, 8], measurementMode: "performance" };
+  const original = parseNativeConfig(base);
+  expect(original.datasets).toEqual([{ name: "gsm8k_gen" }]);
+  expect(original.syntheticText).toBeUndefined();
+  expect(original.maxOutputTokens).toBe(1024);
+
+  for (const stream of [true, false]) {
+    const flat = parseNativeConfig({ ...base, datasetInputTokens: 1024, stream });
+    const generated = parseNativeConfig({
+      syntheticText: true, syntheticWorkload: { dataset: "gsm8k", inputLength: 1024, outputLength: 1024, testType: stream ? "stream" : "text" },
+      dataCount: 208, concurrency: [1, 8], measurementMode: "performance",
+    });
+    expect(flat).toEqual(generated);
+    expect(parseNativeConfig(flat)).toEqual(flat);
+  }
+  expect(() => parseNativeConfig({ ...base, datasetInputTokens: 0 })).toThrow(/inputTokens/);
+  expect(() => parseNativeConfig({ ...base, datasetInputTokens: 1024, maxOutputTokens: null })).toThrow(/outputTokens/);
+  expect(() => parseNativeConfig({ ...base, datasetInputTokens: 1024, datasets: "textvqa_gen_base64" })).toThrow(/requires dataset: gsm8k_gen/);
+  expect(() => parseNativeConfig({ ...base, datasetInputTokens: 1024, backend: "vllm_api_general_chat" })).toThrow(/Completions backend/);
+});
+
 test("GSM8K source selection survives native task serialization with and without shared prefixes", () => {
   for (const workload of [
     { dataset: "gsm8k", inputLength: 4096, outputLength: 512 },

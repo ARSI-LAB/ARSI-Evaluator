@@ -37,7 +37,8 @@ export async function diagnoseInference(config: LoadedConfig, directory: string,
     { paths: [solver.config.tokenizerPath, ...(solver.config.loadNode ? [solver.config.tokenizer] : []), remote?.workingDirectory, remote?.aisbenchWorkPath, benchmark.config.multimodalManifest,
       benchmark.config.multimodalGeneration && expectRecord(benchmark.config.multimodalGeneration, "generation").mmmuParquetDir].filter(Boolean),
       version: remote?.aisbenchVersion,
-      gsm8kGeneration: textWorkload.dataset === "gsm8k" || expectRecord(textWorkload.prefixCache ?? {}, "prefixCache").enabled === true });
+      gsm8kGeneration: (benchmark.config.datasets === "gsm8k_gen" && benchmark.config.datasetInputTokens !== undefined)
+        || textWorkload.dataset === "gsm8k" || expectRecord(textWorkload.prefixCache ?? {}, "prefixCache").enabled === true });
   if (dataOnly || mode === "performance") return;
   const node = profile.serviceNode;
   await probe("Serving node: model, profiler routes and trace directory", node ? "ssh" : localPython,

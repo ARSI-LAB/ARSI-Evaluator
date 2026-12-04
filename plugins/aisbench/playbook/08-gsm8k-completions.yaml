@@ -3,8 +3,8 @@ target: vllm-tp2
 benchmark:
   name: aisbench
   workload:
-    type: synthetic-text
-    corpus: gsm8k
+    type: dataset
+    dataset: gsm8k_gen
     inputTokens: 4096
     outputTokens: 512
     requests: 100
