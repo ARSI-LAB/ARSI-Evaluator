@@ -92,6 +92,26 @@ async function checkConfig() {
   assert.equal(native.experiment.solver.name, "aisbench-ssh");
   assert.equal(native.experiment.reporter.name, "aisbench-native-markdown");
   assert.equal(native.experiment.benchmark.config.workload, undefined);
+  await writeFile(experiment, JSON.stringify({ ...config, benchmark: { name: "aisbench",
+    workload: { type: "dataset", dataset: "gsm8k_gen", inputTokens: 1024, outputTokens: 1024, requests: 208 }, concurrency: [1, 8] } }));
+  const fixed = await loadConfig(experiment, {}, {}, { networkConfigPath, allowMissingAuth: true });
+  const componentsWithFixedInput = await bootstrap(fixed, directory);
+  try {
+    const benchmark = componentsWithFixedInput.benchmark;
+    const signal = new AbortController().signal;
+    const source = await benchmark.resolveSource(null, signal);
+    const batches = [];
+    for await (const ref of benchmark.enumerate(source, signal)) {
+      const task = await benchmark.prepare(ref, source, signal);
+      const measured = task.input.payload.native;
+      assert.equal(measured.syntheticWorkload.dataset, "gsm8k");
+      assert.equal(measured.syntheticWorkload.inputLength, 1024);
+      assert.equal(measured.syntheticWorkload.outputLength, 1024);
+      assert.deepEqual(measured.dataCount, [208]);
+      batches.push(...measured.concurrency);
+    }
+    assert.deepEqual(batches, [1, 8]);
+  } finally { await componentsWithFixedInput.dispose(); }
   const generated = { ...config, target: structuredClone(config.target), benchmark: { name: "aisbench",
     concurrency: [1, 8], workload: { type: "synthetic-multimodal", images: "multi_720p_5", textTokens: 32, requests: 16 } } };
   generated.target.load.data = { mmmuParquetDir: "/data/MMMU" };

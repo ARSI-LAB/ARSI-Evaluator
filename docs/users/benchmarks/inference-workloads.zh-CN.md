@@ -73,8 +73,8 @@ AISBench 的指定 Python 环境需要已安装相应版本。AgentX 的 `target
 | --- | --- | --- |
 | AgentX | time-window | `durationSeconds`，标准窗口 3600 秒 |
 | AgentX | replay | `traces`，前几个完整会话 |
-| AISBench | dataset | `dataset` 是原生数据集配置名，可选 `requests` 和 `backend`。GSM8K 和 TextVQA 使用各自的配置名 |
-| AISBench | synthetic-text | `inputTokens`、`outputTokens`、`requests`，可选 `prefixCache` |
+| AISBench | dataset | `dataset` 是原生数据集配置名，可选 `requests` 和 `backend`。GSM8K 和 TextVQA 使用各自的配置名。对 `gsm8k_gen`，加 `inputTokens` 会用 GSM8K 题目制作定长输入，自动选择 Completions 后端。`outputTokens` 单独设定输出上限 |
+| AISBench | synthetic-text | `inputTokens`、`outputTokens`、`requests`。可用 `corpus: gsm8k` 生成 GSM8K Completions 负载，`prefixCache` 控制共享前缀 |
 | AISBench | synthetic-multimodal | `images`、`textTokens`、`outputTokens`、`requests`，或用 `manifest` 复用已有输入 |
 | 两者 | native | `args` 逐项传给原生工具。AISBench 可用 `file` 和 `files` 上传实验目录下的 Python 配置与配套模块 |
 
@@ -89,7 +89,7 @@ workload:
   requests: 100
 ~~~
 
-`images` 也支持 `multi_720p_5` 或两种规格的列表。选 `action: prepare` 只制数，结果中会给出 manifest 的路径；用 `action: validate` 和 `manifest` 校验清单。只制数或校验时省略 `collect` 和 `concurrency`。前缀缓存压测另需在 target 的 `target.load.aisbench.aisbenchWorkPath` 登记工具源码目录。
+`images` 也支持 `multi_720p_5` 或两种规格的列表。选 `action: prepare` 只制数，结果中会给出 manifest 的路径；用 `action: validate` 和 `manifest` 校验清单。只制数或校验时省略 `collect` 和 `concurrency`。GSM8K Completions 压测需要设置 `target.load.aisbench.aisbenchWorkPath`，并安装官方文本生成器。[GSM8K 配置说明](aisbench.zh-CN.md#固定长度合成工作负载)
 
 要把参数直接传给 AISBench，在 `benchmark` 下使用这段配置。
 

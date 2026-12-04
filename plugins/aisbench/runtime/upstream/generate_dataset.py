@@ -1,4 +1,6 @@
 import logging
+import math
+from pathlib import Path
 from transformers import AutoTokenizer
 from data_picker import *
 import os
@@ -208,6 +210,60 @@ def _truncate_or_pad_text(tokenizer, text, target_len):
     return tokenizer.decode(tokens, skip_special_tokens=True)
 
 
+def create_fixed_gsm8k(tokenizer_path, input_len, number, save_path, dp, ratio, seed, groups):
+    """Keep the requested shared fraction while using the official token-level prompt builder."""
+    try:
+        from ais_bench_prefix_cache.generation import (
+            build_canonical_prefixes, build_prompt, build_unique_seed, find_boundary_safe_token_ids,
+            load_gsm8k, select_gsm8k,
+        )
+        from ais_bench_prefix_cache.errors import PromptRoundTripError
+    except ImportError as exc:
+        raise RuntimeError("Fixed GSM8K prompts require the official AISBench plugins/prefix_cache "
+                           "package in the load node's AISBench Python environment") from exc
+
+    tokenizer = AutoTokenizer.from_pretrained(tokenizer_path)
+    corpus = load_gsm8k(Path(__file__).with_name("GSM8K.jsonl"))
+    records = select_gsm8k(corpus, {"mode": "random"}, len(corpus), seed)
+    prefix_len = int(input_len * ratio)
+    group_ids = [f"group-{i}" for i in range(groups if prefix_len else 1)]
+    sources = {group: [records[i % len(records)]] for i, group in enumerate(group_ids)}
+    # Here group identity is the whole shared prefix. KV-cache block allocation is up to the engine.
+    prefixes = build_canonical_prefixes(tokenizer, sources, dict.fromkeys(group_ids, prefix_len),
+                                        block_size=max(1, prefix_len))
+    seed_len = 3 if 0 < prefix_len < input_len else 0
+    safe_ids = find_boundary_safe_token_ids(tokenizer, max(8, 2 * math.ceil(number ** (1 / 3)))) if seed_len else []
+    used_seeds = set()
+    token_cache = {}
+    dataset = []
+    for index in range(number):
+        canonical = prefixes[group_ids[index % len(group_ids)]]
+        for attempt in range(64):
+            unique = build_unique_seed(tokenizer, safe_ids, str(index), seed_len, seed + attempt,
+                                       used_seeds) if seed_len else ()
+            offset = (len(group_ids) + index + attempt) % len(records)
+            suffix_records = records[offset:] + records[:offset]
+            try:
+                text, _, _, _ = build_prompt(tokenizer, canonical, prefix_len, unique, suffix_records,
+                                            input_len, token_cache)
+            except PromptRoundTripError:
+                if attempt == 63:
+                    raise
+                continue
+            dataset.append(text)
+            used_seeds.add(unique)
+            break
+
+    prefix_path = ""
+    if prefix_len:
+        prefix_path = os.path.join(save_path, "gsm8k-warmup.jsonl")
+        warmups = [prefixes[group].text for group in group_ids for _ in range(dp)]
+        write_data(prefix_path, warmups, len(warmups))
+    dataset_path = os.path.join(save_path, f"GSM8K-in{input_len}-num{number}.jsonl")
+    write_data(dataset_path, dataset, number)
+    return prefix_path, dataset_path
+
+
 def create_multi_prefix_dataset(tokenizer_path: str, input_len: int, number: int, save_path, prefix_flag, dp, repeat_rate, seed, prefix_num,
                                 length_mean=None, length_std=None, length_min=None, length_max=None):
     base_name = os.path.basename(os.path.normpath(tokenizer_path))
@@ -216,85 +272,37 @@ def create_multi_prefix_dataset(tokenizer_path: str, input_len: int, number: int
         or (length_min is not None and length_max is not None)
     )
 
-    # ========== 普通数据集（无前缀）==========
+    if not use_variable_length:
+        return create_fixed_gsm8k(tokenizer_path, input_len, number, save_path, dp,
+                                  repeat_rate if prefix_flag else 0, seed, prefix_num)
+
     if prefix_flag == 0:
-        if use_variable_length:
-            rng = random.Random(seed)
-            real_lens = [max(1, int(sample_target_length(rng, input_len, length_mean, length_std, length_min, length_max))) for _ in range(number)]
-            max_len = max(real_lens)
-            # 先生成统一最大长度的文本池，再逐条截断
-            long_texts = create_dataset(tokenizer_path, max_len, number, 0)
-            if long_texts is None:
-                logging.error("生成数据集失败，请清空picked ids")
-                exit(0)
-            tokenizer = AutoTokenizer.from_pretrained(tokenizer_path)
-            dataset = []
-            pbar = tqdm(total=number, desc="Truncating to variable lengths", unit="row") if tqdm else None
-            for i, rl in enumerate(real_lens):
-                adjusted = _truncate_or_pad_text(tokenizer, long_texts[i], rl)
-                dataset.append(adjusted)
-                if pbar:
-                    pbar.update(1)
+        rng = random.Random(seed)
+        real_lens = [max(1, int(sample_target_length(rng, input_len, length_mean, length_std, length_min, length_max))) for _ in range(number)]
+        max_len = max(real_lens)
+        # 先生成统一最大长度的文本池，再逐条截断
+        long_texts = create_dataset(tokenizer_path, max_len, number, 0)
+        if long_texts is None:
+            logging.error("生成数据集失败，请清空picked ids")
+            exit(0)
+        tokenizer = AutoTokenizer.from_pretrained(tokenizer_path)
+        dataset = []
+        pbar = tqdm(total=number, desc="Truncating to variable lengths", unit="row") if tqdm else None
+        for i, rl in enumerate(real_lens):
+            adjusted = _truncate_or_pad_text(tokenizer, long_texts[i], rl)
+            dataset.append(adjusted)
             if pbar:
-                pbar.close()
-            length_tag = _build_length_tag(input_len, length_mean, length_std, length_min, length_max)
-            dataset_path = os.path.join(save_path, f'GSM8K-{length_tag}-num{number}-{base_name}.jsonl')
-            write_data(dataset_path, dataset, number)
-            return "", dataset_path
-        else:
-            dataset = create_dataset(tokenizer_path, input_len, number, 0)
-            dataset_path = os.path.join(save_path, f'GSM8K-in{input_len}-num{number}-{base_name}.jsonl')
-            write_data(dataset_path, dataset, number)
-            return "", dataset_path
-
-    # ========== 前缀数据集 ==========
-    if use_variable_length:
-        return _create_prefix_dataset_variable(tokenizer_path, input_len, number, save_path, base_name, dp, repeat_rate, seed, prefix_num,
-                                               length_mean, length_std, length_min, length_max)
-
-    # -------- 定长前缀数据集（原有逻辑）--------
-    prefix_len = int(input_len * repeat_rate)
-    prefix_data = []
-    prefix_data = create_dataset(tokenizer_path, prefix_len, prefix_num, 1)
-    if prefix_data == None and repeat_rate > 0:
-        logging.error(f"生成数据集失败，请清空picked ids")
-        exit(0)
-
-    prefix_dataset = []
-    for i in range(prefix_num):
-        for j in range(dp):
-            prefix_dataset.append(prefix_data[i])
-
-    prefix_path = os.path.join(save_path, f'prefix-GSM8K-in{prefix_len}-num{dp*prefix_num}-{base_name}.jsonl')
-    write_data(prefix_path, prefix_dataset, dp*prefix_num)
-    if repeat_rate >= 1:
-        dataset_path = os.path.join(save_path, f'GSM8K-in{prefix_len}-num{number}-{base_name}-repeatRate{repeat_rate}.jsonl')
-        write_data(dataset_path, prefix_dataset, number)
-        return prefix_path, dataset_path
-
-    # 前缀后插入3个随机token
-    uniq_token_set = generate_unique_tokens(tokenizer_path, seed, 3, number)
-    # 后缀数据
-    suffix_len = int(input_len - prefix_len - 3)
-    suffix_dataset = create_dataset(tokenizer_path, suffix_len, number, 0)
-
-    # 拼接完整数据集
-    dataset = []
-    data_len = 0
-    pbar = tqdm(total=number, desc="Stitching dataset", unit="row") if tqdm else None
-    while data_len < number:
-        single_data = prefix_data[data_len % prefix_num] + uniq_token_set[data_len] + suffix_dataset[data_len]
-        dataset.append(single_data)
-        data_len += 1
+                pbar.update(1)
         if pbar:
-            pbar.update(1)
-    if pbar:
-        pbar.close()
+            pbar.close()
+        length_tag = _build_length_tag(input_len, length_mean, length_std, length_min, length_max)
+        dataset_path = os.path.join(save_path, f'GSM8K-{length_tag}-num{number}-{base_name}.jsonl')
+        write_data(dataset_path, dataset, number)
+        return "", dataset_path
 
-    dataset_path = os.path.join(save_path, f'GSM8K-in{input_len}-num{number}-{base_name}-repeatRate{repeat_rate}.jsonl')
-    write_data(dataset_path, dataset, number)
-
-    return prefix_path, dataset_path
+    return _create_prefix_dataset_variable(tokenizer_path, input_len, number, save_path, base_name,
+                                          dp, repeat_rate, seed, prefix_num,
+                                          length_mean, length_std, length_min, length_max)
 
 
 def _create_prefix_dataset_variable(tokenizer_path, input_len, number, save_path, base_name, dp, repeat_rate, seed, prefix_num,

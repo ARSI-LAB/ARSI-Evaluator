@@ -127,8 +127,9 @@ def prepare(root, config):
     for key, flag in [("inputLength", "input_len"), ("outputLength", "output_len"), ("dataCount", "data_num"), ("concurrency", "concurrency"), ("requestRate", "request_rate")]:
         args += ["--" + flag, str(workload[key])]
     cache = workload.get("prefixCache", {})
+    args += ["--seed", str(cache.get("seed", 42))]
     if cache.get("enabled"):
-        args += ["--dataset_type", "prefix_cache", "--prefix_num", str(cache["prefixCount"]), "--repeat_rate", str(cache["prefixRatio"]), "--dp", str(cache["dp"]), "--seed", str(cache["seed"])]
+        args += ["--dataset_type", "prefix_cache", "--prefix_num", str(cache["prefixCount"]), "--repeat_rate", str(cache["prefixRatio"]), "--dp", str(cache["dp"])]
         if cache.get("warmup"):
             args.append("--prefix_test")
     env = {**os.environ, "PYTHONPATH": str(work) + os.pathsep + os.environ.get("PYTHONPATH", ""),

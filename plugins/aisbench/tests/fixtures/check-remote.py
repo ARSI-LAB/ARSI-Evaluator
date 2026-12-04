@@ -16,7 +16,7 @@ upstream = runner.parent / "upstream/aisbench_test.py"
 tree = ast.parse(upstream.read_text())
 functions = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in {"generate_aisbench_command", "run_aisbench", "modify_aisbench_api"}]
 namespace = {"subprocess": subprocess, "OUTPUT_DIR": "/tmp/path with spaces", "os": os,
-             "request_rate": "0", "api_test_type": "VLLMCustomAPIChatStream", "api_test_abbr": "fixture",
+             "request_rate": "0", "test_type": "stream",
              "MODEL_PATH": "/tmp/tokenizer", "MODEL_NAME": "quoted'\\model", "API_KEY": "secret'\\key",
              "HOST_IP": "localhost", "HOST_PORT": "8000", "URL": "http://localhost:8000/v1"}
 exec(compile(ast.Module(body=functions, type_ignores=[]), str(upstream), "exec"), namespace)

@@ -10,7 +10,9 @@ AISBench 随 Evaluator 发布，CLI 和 SDK 默认注册。
 
 ## 固定长度合成工作负载
 
-选择 `workload.type: synthetic-text` 后，在同一 `workload` 中填写 `inputTokens`、`outputTokens`、`requests` 和可选的 `warmups`。比如输入 4096 token、输出 2048 token、1320 条请求、8 条预热；用 `benchmark.concurrency: [330]` 设置并发。需要生成共享前缀时使用 `workload.prefixCache`。服务是否缓存、命中多少需从服务指标核对。
+使用 `workload.type: dataset` 和 `dataset: gsm8k_gen` 时，省略 `inputTokens` 会按原生 GSM8K 模板逐题发请求，长度随题目变化。要测固定输入长度，在同一层填写 `inputTokens`、`outputTokens` 和 `requests`。Evaluator 从该数据集名称确定 GSM8K 语料。生成器按随机种子确定的顺序拼接题目正文，截到指定的 token 数。流式和非流式均向 `/v1/completions` 发送纯文本 `prompt`。AISBench 官方生成器用发压机上的 tokenizer 对整条 prompt 重新编码。`inputTokens` 指定正文长度，`outputTokens` 设置每条请求的 `max_tokens`。请求携带 `ignore_eos: true` 和 `add_special_tokens: false`。发压机与服务端应使用相同的 tokenizer，实测长度以服务返回的 token 用量为准。[4096/512、并发 1 和 8 示例](../../../plugins/aisbench/playbook/08-gsm8k-completions.yaml)
+
+在发压机的 AISBench Python 环境中，从 AISBench 源码根目录执行 `pip install -e ./plugins/prefix_cache` 安装官方生成器。`target.load.aisbench.aisbenchWorkPath` 指向该源码目录，`target.load.tokenizer` 指向模型的 tokenizer。需要控制共享前缀时，使用 `type: synthetic-text` 和 `workload.prefixCache`。已有共享前缀实验会自动选用 GSM8K。同时省略语料和共享前缀时，使用 AISBench 原生合成字符串数据集，可通过 `warmups` 设置预热条数。
 
 ## 用 YAML 运行原生压测
 
