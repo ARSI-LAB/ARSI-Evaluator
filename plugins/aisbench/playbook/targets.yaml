@@ -17,7 +17,7 @@ targets:
         pythonExecutable: /opt/python/bin/python3.12
       aisbench:
         pythonExecutable: /opt/aisbench/bin/python
-        workingDirectory: /opt/benchmark
+        aisbenchWorkPath: /opt/benchmark
         version: 3.1.0
       data:
         mmmuParquetDir: /data/MMMU

@@ -66,8 +66,8 @@ export class NativeBenchmark implements Benchmark {
       if (config.services[profileService]?.name !== model?.name || config.services[profileService]?.endpoint !== model?.endpoint)
         throw new TypeError("AISBench performance and profiling services must identify the same model and endpoint");
     }
-    if (this.config.syntheticWorkload?.prefixCache.enabled && !expectRecord(config.solver.config.remote, "remote").aisbenchWorkPath)
-      throw new TypeError("Prefix-cache workloads require target.load.aisbench.aisbenchWorkPath");
+    if (this.config.syntheticWorkload?.dataset === "gsm8k" && !expectRecord(config.solver.config.remote, "remote").aisbenchWorkPath)
+      throw new TypeError("GSM8K prompt generation requires target.load.aisbench.aisbenchWorkPath");
     if ((this.config.multimodalGeneration || this.config.syntheticText) && !config.solver.config.tokenizerPath)
       throw new TypeError("Generated workloads require target.load.tokenizer on the benchmark host");
     if (!this.config.syntheticText && Array.isArray(config.solver.config.podInfo) && config.solver.config.podInfo.length)

@@ -33,7 +33,7 @@ pnpm build
 
 本机需要 OpenSSH，使用密钥或 ssh-agent，服务器密钥已加入 `known_hosts`。不支持交互密码。`identityFile` 是本机路径，相对实验 YAML 目录解析；其他目录是远端 POSIX 绝对路径。
 
-示例中的 `MODEL_NAME`、`MODEL_ENDPOINT`、`MODEL_API_KEY`、`AISBENCH_VERSION`、`SSH_IDENTITY_FILE` 从环境变量读取。使用 ssh-agent 时可删除 `identityFile`。模型地址从远端视角解释，远端 `127.0.0.1` 不指本机。无认证模型可设 `MODEL_API_KEY=EMPTY`。模型需兼容 AISBench 所用的 Chat Completions、流式/非流式请求及 `ignore_eos`，兼容性应实际验证。
+示例中的 `MODEL_NAME`、`MODEL_ENDPOINT`、`MODEL_API_KEY`、`AISBENCH_VERSION`、`SSH_IDENTITY_FILE` 从环境变量读取。使用 ssh-agent 时可删除 `identityFile`。模型地址从远端视角解释，远端 `127.0.0.1` 不指本机。无认证模型可设 `MODEL_API_KEY=EMPTY`。GSM8K 定长压测要求服务支持 Completions 和 `ignore_eos`。原生题库和多模态负载按所选后端使用相应接口。
 
 以下命令在仓库根目录运行：
 
@@ -49,11 +49,14 @@ arsi-evaluator run plugins/aisbench/playbook/01-ssh.yaml
 
 ## 负载与 Prefix Cache
 
+选 `type: dataset`、`dataset: gsm8k_gen` 可以按原题发压。在同一层填写 `inputTokens` 后，Evaluator 用 AISBench 官方 Prefix Cache 生成器把 GSM8K 题目拼成定长文本，直接发送到 `/v1/completions`。[安装说明与 4096/512 示例](../../docs/users/benchmarks/aisbench.zh-CN.md#固定长度合成工作负载)
+
 一个实验可以指定多个并发档位，Evaluator 按顺序发压。下表的负载选项位于 `benchmark.workload`，请求并发列表写在 `benchmark.concurrency`。
 
 | 配置 | 含义 |
 | --- | --- |
-| `inputTokens` | 生成数据的目标输入 token 长度，不含模型模板增加的 token |
+| `corpus` | `synthetic-text` 的可选语料，`gsm8k` 表示用题目制数；`dataset` 负载直接按数据集名称选择 |
+| `inputTokens` | GSM8K 完整 prompt 在发压端重新编码后的 token 数 |
 | `outputTokens` | 输出长度设置 |
 | `requests` | 正式压测数据条数，预热另计 |
 | `concurrency` | 请求最大并发 |

@@ -11,8 +11,8 @@ export function shellQuote(value: string): string { return `'${value.replaceAll(
 export function aisbenchBaseUrl(endpoint: string): string {
   const url = new URL(endpoint);
   if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.search || url.hash) throw new TypeError("AISBench requires credential-free HTTP(S) endpoint");
-  // AISBench appends v1/chat/completions itself, unlike evaluator's service base URL.
-  url.pathname = url.pathname.replace(/\/+$/u, "").replace(/\/v1(?:\/chat\/completions)?$/u, "") + "/";
+  // The selected AISBench model appends its own Completions or Chat Completions route.
+  url.pathname = url.pathname.replace(/\/+$/u, "").replace(/\/v1(?:\/(?:chat\/)?completions)?$/u, "") + "/";
   return url.toString();
 }
 export function sshArguments(config: SshConfig): string[] {

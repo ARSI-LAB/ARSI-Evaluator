@@ -108,8 +108,24 @@ function parseMultimodalGeneration(value: unknown): MultimodalGeneration {
     ...(v.corpusPath === undefined ? {} : { corpusPath: remotePath(v.corpusPath, "multimodalGeneration.corpusPath") }) };
 }
 
+function fixedLengthDataset(config: Record<string, unknown>): Record<string, unknown> {
+  const { datasets, datasetInputTokens, maxOutputTokens, stream, requestRate, ...settings } = config;
+  if (datasets !== "gsm8k_gen")
+    throw new TypeError("benchmark.workload.inputTokens requires dataset: gsm8k_gen; omit inputTokens to use the native dataset template");
+  if (settings.backend !== undefined)
+    throw new TypeError("benchmark.workload.inputTokens selects the GSM8K Completions backend; omit benchmark.workload.backend or use the native dataset without inputTokens");
+  rejectUnknown(settings, ["concurrency", "dataCount", "measurementMode", "profiling", "serviceProfiler", "engineMetrics"], "Fixed-length GSM8K config");
+  if (stream !== undefined && typeof stream !== "boolean") throw new TypeError("benchmark.workload.stream must be boolean");
+  return { ...settings, syntheticText: true, syntheticWorkload: {
+    dataset: "gsm8k", inputLength: expectPositiveInteger(datasetInputTokens, "benchmark.workload.inputTokens"),
+    ...(maxOutputTokens === undefined ? {} : { outputLength: expectPositiveInteger(maxOutputTokens, "benchmark.workload.outputTokens") }),
+    testType: stream === false ? "text" : "stream", requestRate,
+  } };
+}
+
 export function parseNativeConfig(value: unknown): NativeConfig {
-  const v = expectRecord(value, "aisbench native config");
+  const config = expectRecord(value, "aisbench native config");
+  const v = config.datasetInputTokens === undefined ? config : fixedLengthDataset(config);
   rejectUnknown(v, ["backend", "datasets", "configFile", "files", "remoteConfigFile", "concurrency", "dataCount", "requestRate",
     "warmups", "maxOutputTokens", "stream", "pressureSeconds", "speculativeDecoding", "generationParams", "summarizer", "options",
     "multimodalGeneration", "multimodalManifest", "multimodalAction", "profiling", "engineMetrics", "measurementMode", "serviceProfiler", "nativeArgs", "nativeConcurrency", "syntheticText", "syntheticWorkload"], "aisbench native config");
@@ -126,7 +142,8 @@ export function parseNativeConfig(value: unknown): NativeConfig {
   if (v.syntheticText === true) {
     result.syntheticText = true;
     const workload = expectRecord(v.syntheticWorkload ?? {}, "syntheticWorkload");
-    result.syntheticWorkload = parseWorkload({ ...(!workload.prefixCache || !expectRecord(workload.prefixCache, "prefixCache").enabled ? { dataset: "synthetic" } : {}), ...workload });
+    const shared = workload.prefixCache && expectRecord(workload.prefixCache, "prefixCache").enabled;
+    result.syntheticWorkload = parseWorkload({ dataset: shared ? "gsm8k" : "synthetic", ...workload });
   }
   if (mode !== undefined) {
     if (mode !== "performance" && mode !== "profiling" && mode !== "all") throw new TypeError("Invalid AISBench collect");

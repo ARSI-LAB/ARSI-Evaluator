@@ -20,7 +20,7 @@ def parse_arguments():
     parser.add_argument("--data_num", type=int, default=8192, help="dataset number")
     parser.add_argument("--concurrency", type=str, default="2048", help="max concurrency")
     parser.add_argument("--request_rate", type=str, default="0", help="request rate")
-    parser.add_argument("--test_type", type=str, default="stream", help="text or stream")
+    parser.add_argument("--test_type", choices=("text", "stream"), default="stream")
     parser.add_argument("--dataset", type=str, default="none", help="dataset path")
     parser.add_argument("--repeat", type=int, default=1, help="number of test repeat times")
     parser.add_argument("--enable_think", action='store_true', default=False, help="enable thinking for ds v3.1")
@@ -56,7 +56,6 @@ def create_gsm8k_dataset(dataset_type, input_len, data_num, model_path, dataset_
         os.makedirs(dataset_path, exist_ok=True)
         logging.info(f"dataset work path {dataset_path} created.")
 
-    base_name = os.path.basename(os.path.normpath(model_path))
     if dataset_type == "prefix_cache":
         prefix_jsonl_path, dataset_jsonl_path = create_multi_prefix_dataset(model_path,input_len,data_num,dataset_path,1,dp,repeat_rate,seed,prefix_num,
                                                                              length_mean, length_std, length_min, length_max)
@@ -72,23 +71,13 @@ def create_gsm8k_dataset(dataset_type, input_len, data_num, model_path, dataset_
         else:
             logging.info("  length_dist=fixed")
     else:
-        dataset_name = "GSM8K-in" + str(input_len) + "-num" + str(data_num) + "-" + base_name + ".jsonl"
-        logging.info(f"dataset_name: {dataset_name}")
-        dataset_jsonl_path = os.path.join(dataset_path, dataset_name)
-        prefix_jsonl_path = ""
-        # 判断数据集是否存在
-        if not os.path.exists(dataset_jsonl_path):
-            logging.warning(f"Dataset {dataset_name} is not exist. Start create dataset")
-            # create_data(input_len, data_num, model_path, dataset_path)
-            prefix_jsonl_path, dataset_jsonl_path = create_multi_prefix_dataset(model_path,input_len,data_num,dataset_path,0,dp,0,seed,prefix_num,
-                                                                                 length_mean, length_std, length_min, length_max)
-            logging.info(f"Dataset {dataset_name} created.")
-        else:
-            logging.info(f"Dataset {dataset_name} exist.")
+        prefix_jsonl_path, dataset_jsonl_path = create_multi_prefix_dataset(
+            model_path, input_len, data_num, dataset_path, 0, dp, 0, seed, prefix_num,
+            length_mean, length_std, length_min, length_max)
     return prefix_jsonl_path, dataset_jsonl_path
 
 def generate_aisbench_command(DEFAULT_PERFORMANCE_TEST):
-    return ["ais_bench", "--models", "vllm_api_chat_temp", "--datasets", "gsm8k_gen_0_shot_cot_str_perf", "--mode", "perf", "--summarizer", DEFAULT_PERFORMANCE_TEST, "--work-dir", OUTPUT_DIR, "--debug", "--num-warmups", "0"]
+    return ["ais_bench", "--models", "vllm_api_gsm8k_completions", "--datasets", "gsm8k_gen_0_shot_cot_str_perf", "--mode", "perf", "--summarizer", DEFAULT_PERFORMANCE_TEST, "--work-dir", OUTPUT_DIR, "--debug", "--num-warmups", "0"]
 
 
 def run_aisbench(command):
@@ -121,17 +110,16 @@ def save_result(request_rate, npu_num, repeat_rate):
 
 def modify_aisbench_api(concurrency, output_len, request_rate_param=None):
     # repr quotes external values safely; never log the generated credential-bearing config.
-    model_class = api_test_type
-    settings = dict(attr="service", abbr=api_test_abbr, path=MODEL_PATH, model=MODEL_NAME,
+    settings = dict(attr="service", abbr="vllm-completions-" + test_type, path=MODEL_PATH, model=MODEL_NAME,
+                    stream=test_type == "stream",
                     api_key=API_KEY, request_rate=float(request_rate if request_rate_param is None else request_rate_param),
                     retry=2, host_ip=HOST_IP, host_port=int(HOST_PORT), url=URL,
                     max_out_len=int(output_len), batch_size=int(concurrency),
-                    generation_kwargs=dict(temperature=0, ignore_eos=True))
-    contents = "from ais_bench.benchmark.models import " + model_class + "\nmodels = [dict(type=" + model_class
-    contents += ", **" + repr(settings) + ")]\n"
+                    generation_kwargs=dict(temperature=0, ignore_eos=True, add_special_tokens=False))
+    contents = "from ais_bench.benchmark.models import VLLMCustomAPI\nmodels = [dict(type=VLLMCustomAPI, **" + repr(settings) + ")]\n"
     with open("temp_api.py", "w", encoding="utf-8") as target:
         target.write(contents)
-    symlink_force(os.path.join(os.getcwd(), "temp_api.py"), os.path.join(WORK_PATH, "ais_bench/benchmark/configs/models/vllm_api/vllm_api_chat_temp.py"))
+    symlink_force(os.path.join(os.getcwd(), "temp_api.py"), os.path.join(WORK_PATH, "ais_bench/benchmark/configs/models/vllm_api/vllm_api_gsm8k_completions.py"))
 
 def _fetch_pod_metrics(pod):
     if pod.startswith('['):
@@ -362,17 +350,6 @@ if __name__ == '__main__':
     logging.info(f"length_std: {length_std}")
     logging.info(f"length_min: {length_min}")
     logging.info(f"length_max: {length_max}")
-
-    # 区分流式和非流式
-    if test_type == "text":
-        api_test_type = "VLLMCustomAPIChat"
-        api_test_abbr = "vllm-api-general-chat"
-    elif test_type == "stream":
-        api_test_type = "VLLMCustomAPIChatStream"
-        api_test_abbr = "vllm-api-stream-chat"
-    else:
-        api_test_type = "VLLMCustomAPIChatStream"
-        api_test_abbr = "vllm-api-stream-chat"
 
     if dataset_path_input == "none":
         src_file_prefix,src_file_data = create_gsm8k_dataset(dataset_type, input_len, data_num, MODEL_PATH, DATASET_PATH, prefix_num, repeat_rate, seed,

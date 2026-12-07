@@ -24,7 +24,7 @@ export class AisbenchSshSolver implements Solver {
     const summary = parseAisbenchSummary({ kind: "aisbench", schemaVersion: 1, bundleDigest: digest,
       aisbenchVersion: this.config.remote.aisbenchVersion, workload, rows });
     const totals: Record<string, JsonValue> = Object.fromEntries(Object.entries(summary.rows.at(-1)!).map(([key, total]) => [key, { total }]));
-    return [{ model, dataset: "synthetic-text", concurrency: workload.concurrency, status: "measured", file: "aisbench_result.csv", totals, statistics: summary.rows }];
+    return [{ model, dataset: workload.dataset === "gsm8k" ? "gsm8k-completions" : "synthetic-text", concurrency: workload.concurrency, status: "measured", file: "aisbench_result.csv", totals, statistics: summary.rows }];
   }
   async dispose(): Promise<void> {
     for (const [job, { client, fingerprint }] of this.temporaryInputs) {
@@ -119,7 +119,7 @@ export class AisbenchSshSolver implements Solver {
     }
     const workload = native?.syntheticWorkload ? parseWorkload({ ...native.syntheticWorkload,
       concurrency: native.concurrency?.[0] ?? 1, dataCount: native.dataCount?.[0] ?? native.syntheticWorkload.dataCount,
-      ...(count && native.syntheticWorkload.dataset ? { warmups: 0 } : {}) }) : native ? undefined : parseWorkload(payload.workload);
+      ...(count && native.syntheticWorkload.dataset === "synthetic" ? { warmups: 0 } : {}) }) : native ? undefined : parseWorkload(payload.workload);
     const uploads = native ? await nativeFiles(native, this.runtime, context.signal) : [];
     if (native && fingerprintConfig(uploads.map(({ path, sha256 }) => ({ path, sha256, origin: "experiment" }))) !== fingerprintConfig(payload.files ?? null))
       throw new TypeError("Native AISBench configuration files changed after task preparation");
