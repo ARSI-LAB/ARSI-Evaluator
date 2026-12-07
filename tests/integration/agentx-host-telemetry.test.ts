@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { createServer as createHttpServer } from "node:http";
 import { createServer } from "node:net";
 import { resolve, join } from "node:path";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -10,6 +11,7 @@ import type { EnvironmentSession } from "../../src/core/contracts/environment.js
 import { workload, profileExport } from "../fixtures/agentx/export.js";
 import { serverMetricsEvidence, telemetryConfig } from "../fixtures/agentx/server-metrics.js";
 import { diagnose } from "../../src/application/diagnostics/doctor.js";
+import { openPluginRegistry } from "../../src/application/plugins/open-registry.js";
 import { loadConfig } from "../../src/application/config.js";
 import { stringify } from "yaml";
 
@@ -106,15 +108,27 @@ test.each(["local", "docker"] as const)("%s doctor checks only the host control 
   vi.stubEnv("EVALUATOR_HOST_TELEMETRY_ADDRESS", `127.0.0.1:${address.port}`);
   vi.stubEnv("EVALUATOR_HOST_TELEMETRY_TOKEN", "fixture-token");
   vi.stubEnv("AGENTX_DOCTOR_KEY", "fixture-secret");
+  const model = createHttpServer((_request, response) => {
+    response.setHeader("Content-Type", "application/json");
+    response.end(JSON.stringify({ data: [{ id: "fixture" }] }));
+  });
+  await new Promise<void>(done => model.listen(0, "127.0.0.1", done));
   try {
+    const modelAddress = model.address();
+    if (!modelAddress || typeof modelAddress === "string") throw new Error("Missing model fixture port");
     const file = join(root, "experiment.yaml");
-    await writeFile(file, stringify({ mode: "infer-engine", target: { service: { model: "fixture", base_url: "http://127.0.0.1:18194/v1", api_key: "${AGENTX_DOCTOR_KEY}", devices: [4], telemetry: { ascend: { mode: "local" } } } },
+    await writeFile(file, stringify({ mode: "infer-engine", target: { service: { model: "fixture", base_url: `http://127.0.0.1:${modelAddress.port}/v1`, api_key: "${AGENTX_DOCTOR_KEY}", devices: [4], telemetry: { ascend: { mode: "local" } } } },
       benchmark: { name: "agentx", workload: { type: "time-window" } },
       environment }));
-    const checks = await diagnose(await loadConfig(file, {}, process.env), file, AbortSignal.timeout(10000));
-    expect(checks).toContainEqual(expect.objectContaining({ name: "NPU host sampling control (no device queries)", status: "passed" }));
+    const registry = await openPluginRegistry();
+    try {
+      const config = await loadConfig(file, {}, process.env, { registry });
+      const checks = await diagnose(config, file, AbortSignal.timeout(10000), registry);
+      expect(checks).toContainEqual(expect.objectContaining({ name: "NPU host sampling control (no device queries)", status: "passed" }));
+    } finally { await registry.dispose(); }
     expect(operations).toEqual(["ping"]);
   } finally {
+    await new Promise<void>((done, fail) => model.close(error => error ? fail(error) : done()));
     await new Promise<void>((done, fail) => server.close(error => error ? fail(error) : done()));
     await rm(root, { recursive: true, force: true });
   }

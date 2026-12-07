@@ -6,6 +6,12 @@ Covers eight component interfaces, runnable metric plugins, explicit patches, an
 
 [Project home](../../README.md) · [User guide](../users/README.md)
 
+## Extend doctor and inspect
+
+Pass optional `doctor` and `inspect` callbacks as the sixth argument to `ctx.evaluator.register(role, name, validate, factory, transport, commands)`. Pass `undefined` for an unused transport. The existing catalog and patch registration determine which components are available. The host invokes callbacks for selected component implementations with their validated configuration, including selections made through inherited profiles.
+
+In `doctor(config, context)`, await `context.check(name, async () => ...)` for each check and pass `context.signal` to probes. The host redacts errors and continues with the other checks. Ray Jobs retains its remote node diagnostics. In `inspect(config, context)`, return an offline `CommandPreview` or `undefined`. The host publishes a single preview as `invocation`, or multiple previews with their component names and roles as `invocations`. CLI and SDK callers use the same handlers through `evaluator.doctor()` and `evaluator.inspect()`. The package exports `ExperimentCommands<T>`, `DoctorContext`, `ExperimentCommandContext`, and `CommandPreview`.
+
 ## Component Types
 
 Components may report live activity. Solvers use `AttemptContext.activity?.({ message, lines, activity })`; Environment `materialize` argument4, `prepare` argument5, `installRuntime` argument4 accept the same callback. `onImageReady` retains position/meaning. Plugins without callbacks still work. ActivityListener/ComponentActivity are root exports.

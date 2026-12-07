@@ -5,7 +5,7 @@ import type { ImageCleanupSummary } from "../core/contracts/image-cleanup.js";
 import { formatError } from "../core/errors/diagnostics.js";
 import { cleanupImages } from "./cleanup.js";
 import { loadedConfigSecrets } from "./config.js";
-import { diagnoseExperiment } from "./inspection.js";
+import { diagnoseExperiment, inspectExperiment } from "./inspection.js";
 import { rebuildReport } from "./report/index.js";
 import { executeExperiment, type EvaluationResult, type EvaluatorRunOptions } from "./run.js";
 
@@ -14,6 +14,8 @@ export type { EvaluationResult, EvaluatorRunOptions } from "./run.js";
 type ConfigOptions = Pick<EvaluatorRunOptions, "configPath" | "networkConfigPath" | "patchPath" | "env" | "signal">;
 export type DoctorOptions = ConfigOptions & Pick<EvaluatorRunOptions, "overrides">;
 export type DoctorReport = Awaited<ReturnType<typeof diagnoseExperiment>>;
+export type InspectOptions = ConfigOptions & Pick<EvaluatorRunOptions, "overrides">;
+export type InspectionReport = Awaited<ReturnType<typeof inspectExperiment>>["document"];
 export type CleanupOptions = ConfigOptions & {
   /** Preview by default. Execution is scoped to the configuration's inventory ownership. */
   execute?: boolean;
@@ -51,6 +53,15 @@ export class Evaluator {
     const directory = resolve(runDirectory);
     await rebuildReport(directory);
     return join(directory, "report.md");
+  }
+
+  /** Return the expanded configuration and offline command previews from selected plugins. */
+  inspect(options: InspectOptions): Promise<InspectionReport> {
+    return withDiagnostics(options, async (signal, onLoaded) => {
+      const result = await inspectExperiment({ ...options, file: options.configPath, overrides: options.overrides ?? {}, onLoaded });
+      signal.throwIfAborted();
+      return result.document;
+    });
   }
 
   /** Run configuration and network checks and return their individual results. */

@@ -15,7 +15,7 @@ runner = Path(sys.argv[1]).resolve()
 upstream = runner.parent / "upstream/aisbench_test.py"
 tree = ast.parse(upstream.read_text())
 functions = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in {"generate_aisbench_command", "run_aisbench", "modify_aisbench_api"}]
-namespace = {"subprocess": subprocess, "OUTPUT_DIR": "/tmp/path with spaces", "os": os,
+namespace = {"Path": Path, "json": json, "__file__": str(upstream), "subprocess": subprocess, "OUTPUT_DIR": "/tmp/path with spaces", "os": os,
              "request_rate": "0", "test_type": "stream",
              "MODEL_PATH": "/tmp/tokenizer", "MODEL_NAME": "quoted'\\model", "API_KEY": "secret'\\key",
              "HOST_IP": "localhost", "HOST_PORT": "8000", "URL": "http://localhost:8000/v1"}

@@ -4,6 +4,8 @@
 
 This guide describes current module responsibilities, calls, and resource ownership. Update it with the implementation. See [AGENTS.md](../../AGENTS.md) for repository rules, [plugin development](plugins.en.md) for component contracts and loading, and [Benchmark development](benchmarks.en.md) for adding workloads.
 
+Experiment commands dispatch diagnostics and offline previews to the selected component registrations. Plugins interpret their own configuration and own their probes and command arguments. [Extend doctor and inspect](plugins.en.md#extend-doctor-and-inspect)
+
 ## Directory Responsibilities
 
 | Location | Behavior and entry points |

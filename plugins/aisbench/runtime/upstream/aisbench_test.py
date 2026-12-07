@@ -1,3 +1,5 @@
+import json
+from pathlib import Path
 import os, errno
 import sys
 import argparse
@@ -77,7 +79,8 @@ def create_gsm8k_dataset(dataset_type, input_len, data_num, model_path, dataset_
     return prefix_jsonl_path, dataset_jsonl_path
 
 def generate_aisbench_command(DEFAULT_PERFORMANCE_TEST):
-    return ["ais_bench", "--models", "vllm_api_gsm8k_completions", "--datasets", "gsm8k_gen_0_shot_cot_str_perf", "--mode", "perf", "--summarizer", DEFAULT_PERFORMANCE_TEST, "--work-dir", OUTPUT_DIR, "--debug", "--num-warmups", "0"]
+    template = json.loads(Path(__file__).with_name("command-arguments.json").read_text(encoding="utf-8"))["fixedGsm8k"]
+    return [arg.format(summarizer=DEFAULT_PERFORMANCE_TEST, workDir=OUTPUT_DIR) for arg in template]
 
 
 def run_aisbench(command):

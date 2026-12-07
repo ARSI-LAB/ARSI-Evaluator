@@ -2,7 +2,7 @@ import type { HardwareKind } from "../../core/contracts/hardware.js";
 import type { PhaseTimeoutOverrides } from "../../core/contracts/task.js";
 import { Service, type Context } from "@deepseek-ai/cordis";
 
-import type { ModelConfig, RuntimeAuth, Selection } from "../../core/contracts/config.js";
+import type { EffectiveConfig, ModelConfig, RuntimeAuth, Selection } from "../../core/contracts/config.js";
 import type { Benchmark } from "../../core/contracts/benchmark.js";
 import type { Environment } from "../../core/contracts/environment.js";
 import type { Metrics } from "../../core/contracts/metrics.js";
@@ -16,6 +16,7 @@ import type { PluginConfigTransport } from "../../core/contracts/config-transpor
 
 import type { PluginRole, RoleImplementations, PluginConfigValidator, PluginFactory, FactoryContext, PreparedPlugin, PluginFactoryContext } from "../../core/contracts/plugin.js";
 import type { StoreDecoratorFactory } from "../../core/contracts/plugin-extension.js";
+import type { ExperimentCommands } from "../../core/contracts/experiment-commands.js";
 
 type Registration<R extends PluginRole = PluginRole> = {
   role: R;
@@ -23,6 +24,7 @@ type Registration<R extends PluginRole = PluginRole> = {
   validate: PluginConfigValidator<unknown>;
   factory: PluginFactory<R, unknown>;
   transport?: PluginConfigTransport;
+  commands?: ExperimentCommands<unknown>;
 };
 
 declare module "@deepseek-ai/cordis" {
@@ -79,6 +81,7 @@ export class EvaluatorRegistry extends Service {
     validate: PluginConfigValidator<T>,
     factory: PluginFactory<R, T>,
     transport?: PluginConfigTransport,
+    commands?: ExperimentCommands<T>,
   ): () => Promise<void> {
     if (name.trim() === "") throw new TypeError("plugin registration name must not be empty");
     const key = `${role}:${name}`;
@@ -97,6 +100,7 @@ export class EvaluatorRegistry extends Service {
           validate: validate as PluginConfigValidator<unknown>,
           factory: factory as PluginFactory<R, unknown>,
           ...(transport === undefined ? {} : { transport }),
+          ...(commands === undefined ? {} : { commands: commands as ExperimentCommands<unknown> }),
         };
         this.registrations.set(key, registration);
         return () => {
@@ -111,6 +115,17 @@ export class EvaluatorRegistry extends Service {
 
   entries(): { role: PluginRole; name: string }[] {
     return [...this.registrations.values()].map(({ role, name }) => ({ role, name }));
+  }
+
+  *experimentCommands(experiment: EffectiveConfig, command: keyof ExperimentCommands<unknown>) {
+    for (const entry of this.registrations.values()) {
+      if (!entry.commands?.[command]) continue;
+      const selected = experiment[entry.role];
+      for (const selection of Array.isArray(selected) ? selected : [selected]) {
+        if (selection?.name === entry.name)
+          yield { role: entry.role, name: entry.name, commands: entry.commands, config: entry.validate(selection.config) };
+      }
+    }
   }
 
   has(role: PluginRole, name: string): boolean {

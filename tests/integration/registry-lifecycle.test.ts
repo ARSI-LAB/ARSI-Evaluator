@@ -11,6 +11,29 @@ import { openPluginRegistry } from "../../src/application/plugins/open-registry.
 import { loadConfig } from "../../src/application/config.js";
 import { previewExperiment } from "../../src/application/inspection.js";
 
+test("unregistering a component also removes its doctor and inspect callbacks", async () => {
+  const registry = await openPluginRegistry();
+  try {
+    const file = join(import.meta.dirname, "../../plugins/aisbench/playbook/08-gsm8k-completions.yaml");
+    const { experiment } = await loadConfig(file, {}, { MODEL_API_KEY: "fixture-key" }, { registry });
+    const name = "temporary-preview";
+    const unregister = registry.ctx.evaluator.register("solver", name, value => value, () => {
+      throw new Error("Command discovery must not create the solver");
+    }, undefined, { doctor: async () => {}, inspect: () => undefined });
+    const selected = { ...experiment, solver: { ...experiment.solver, name } };
+    for (const command of ["doctor", "inspect"] as const) {
+      expect([...registry.ctx.evaluator.experimentCommands(experiment, command)].map(entry => entry.name)).not.toContain(name);
+      expect([...registry.ctx.evaluator.experimentCommands(selected, command)].map(entry => entry.name)).toContain(name);
+    }
+    await unregister();
+    for (const command of ["doctor", "inspect"] as const) {
+      const names = [...registry.ctx.evaluator.experimentCommands(selected, command)].map(entry => entry.name);
+      expect(names).not.toContain(name);
+      expect(names).toContain("aisbench-native");
+    }
+  } finally { await registry.dispose(); }
+});
+
 test("Registry disposal releases a simpleagent's staged bundle", async () => {
   const root = await mkdtemp(join(tmpdir(), "staging-lifecycle-"));
   const file = join(root, "experiment.yaml");

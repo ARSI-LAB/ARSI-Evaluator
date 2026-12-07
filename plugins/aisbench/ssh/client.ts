@@ -8,13 +8,7 @@ import type { AisbenchSshConfig, SshConfig } from "../config.js";
 import { bundleFiles } from "./bundle.js";
 
 export function shellQuote(value: string): string { return `'${value.replaceAll("'", "'\"'\"'")}'`; }
-export function aisbenchBaseUrl(endpoint: string): string {
-  const url = new URL(endpoint);
-  if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.search || url.hash) throw new TypeError("AISBench requires credential-free HTTP(S) endpoint");
-  // The selected AISBench model appends its own Completions or Chat Completions route.
-  url.pathname = url.pathname.replace(/\/+$/u, "").replace(/\/v1(?:\/(?:chat\/)?completions)?$/u, "") + "/";
-  return url.toString();
-}
+export { inferenceServiceRoot as aisbenchBaseUrl } from "arsi-evaluator";
 export function sshArguments(config: SshConfig): string[] {
   return ["-T", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=2",
     ...(config.port ? ["-p", String(config.port)] : []), ...(config.identityFile ? ["-i", config.identityFile] : []), config.user ? `${config.user}@${config.host}` : config.host];

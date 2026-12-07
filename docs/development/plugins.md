@@ -6,6 +6,12 @@
 
 [返回项目主页](../../README.zh-CN.md) · [用户手册](../users/README.zh-CN.md)
 
+## 扩展 doctor 和 inspect
+
+调用 `ctx.evaluator.register(role, name, validate, factory, transport, commands)` 时，第六个参数可提供 `doctor`、`inspect`，两者都可省略。无需传输规则时，第五个参数传 `undefined`。宿主使用既有的插件索引和 patch 注册表，按当前实验实际选中的组件调用回调，并传入该组件校验后的配置。相同组件的别名和子 profile 使用展开后的实现名。
+
+`doctor(config, context)` 通过 `await context.check("检查名", async () => ...)` 添加检查，用 `context.signal` 取消探测。失败原因会脱敏，其他检查仍可执行。Ray Jobs 的节点检查沿用远端诊断流程。`inspect(config, context)` 离线返回 `CommandPreview`，也可以返回 `undefined`。命令预览只读配置，避免启动服务或访问 SSH。单个预览写入 `invocation`，多个预览写入带有组件名与角色的 `invocations`。CLI 与 SDK 的 `evaluator.doctor()`、`evaluator.inspect()` 使用同一注册表。公开类型为 `ExperimentCommands<T>`、`DoctorContext`、`ExperimentCommandContext` 和 `CommandPreview`。
+
 ## 插件种类
 
 组件可选提供实时活动：Solver 通过 `AttemptContext.activity?.({ message, lines, activity })` 报告模型/工具活动；Environment 的 `materialize` 第四参数、`prepare` 第五参数和 `installRuntime` 第四参数提供相同回调。原 `onImageReady` 参数位置和语义不变；未实现回调的插件仍可运行。`ActivityListener`、`ComponentActivity` 从包根导出。

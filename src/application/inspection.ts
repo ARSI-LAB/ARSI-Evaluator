@@ -1,9 +1,8 @@
-import { solverBinding } from "../core/policies/service-bindings.js";
 import { dirname, resolve } from "node:path";
-import { loadConfig } from "./config.js";
+import { loadConfig, loadedConfigSecrets } from "./config.js";
 import { openPluginRegistry } from "./plugins/open-registry.js";
 import { createBenchmark } from "./plugins/create-components.js";
-import { redactDiagnostic } from "../core/errors/diagnostics.js";
+import { formatError, redactEvidence } from "../core/errors/diagnostics.js";
 import { exportConfig } from "../config/export.js";
 import { redactNetwork } from "../config/network-schema.js";
 import type { LoadedConfig } from "../config/loaded.js";
@@ -22,76 +21,60 @@ type InspectionOptions = {
   onLoaded?: (config: LoadedConfig) => void;
 };
 
-export async function inspectExperiment(options: InspectionOptions) {
-  const config = await loadConfig(resolve(options.file), options.overrides, process.env, {
-    allowMissingAuth: true, validatePlugins: true,
-    ...(options.patchPath === undefined ? {} : { patchPath: options.patchPath }),
-    ...(options.networkConfigPath === undefined ? {} : { networkConfigPath: options.networkConfigPath }),
-  });
-  options.onLoaded?.(config);
-  if (!config.network) throw new Error("Loaded configuration has no network settings");
-  const origins = config.resolution?.origins ?? {};
-  const benchmark = config.experiment.benchmark;
-  const settings = benchmark.config;
-  const native = config.experiment.mode === "infer-engine" && (settings.nativeArgsEnabled === true || settings.nativeArgs !== undefined ||
-    settings.configFile !== undefined || settings.remoteConfigFile !== undefined);
-  const secrets = Object.values(config.auths).map(auth => auth.value);
-  const argumentsFromYaml = [...(settings.configFile || settings.remoteConfigFile ? [String(settings.configFile ?? settings.remoteConfigFile)] : []), ...(Array.isArray(settings.nativeArgs) ? settings.nativeArgs : [])].map(s => redactDiagnostic(String(s), secrets));
-  const batches = settings.nativeConcurrency ? [null] : Array.isArray(settings.concurrency) ? settings.concurrency : [null];
-  const invocation = native ? {
-    executable: benchmark.name === "agentx" ? "agentx profile" : "ais_bench",
-    arguments: argumentsFromYaml,
-    actualCommandArtifact: benchmark.name === "agentx" ? "native-command.json" : "native-plan.json",
-    plannedCommands: batches.map(batch => {
-      const agentx = benchmark.name === "agentx";
-      const model = solverBinding(config).model;
-      const service = model.endpoint ? new URL(model.endpoint) : undefined;
-      const path = service?.pathname.replace(/\/+$/u, "") || "/v1";
-      const base = service ? service.origin + (path.replace(/\/v1(?:\/(?:chat\/)?completions)?$/u, "") || "") + "/" : "<service-url>";
-      const tokenizer = config.experiment.solver.config[agentx ? "tokenizer" : "tokenizerPath"];
-      const point = batch === null ? "configured" : "c" + batch;
-      if (agentx) {
-        const pointArgs = batch === null || argumentsFromYaml.some(a => a.split("=")[0] === "--concurrency") ? [] : ["--concurrency", String(batch)];
-        return { point, argv: ["agentx", "profile", "--scenario", "agentx", "--url", service?.origin ?? "<service-url>",
-          "--endpoint", path.endsWith("/chat/completions") ? path : path + "/chat/completions", "--model", model.name,
-          "--tokenizer", tokenizer ?? "<resolved-tokenizer>", "--output-artifact-dir", "<phase-artifacts>",
-          "<harness-defaults>", ...argumentsFromYaml, ...pointArgs, "<telemetry-options>"] };
-      }
-      const binding = settings.configFile || settings.remoteConfigFile ? [] : ["--model-name=" + model.name, "--url=" + base,
-        "--host-ip=" + (service?.hostname ?? "<host>"), "--host-port=" + (service?.port || (service?.protocol === "https:" ? "443" : "80")),
-        "--api-key=[redacted]"];
-      const raw = settings.configFile ? ["<uploaded-config>/" + argumentsFromYaml[0], ...argumentsFromYaml.slice(1)] : argumentsFromYaml;
-      return { point, argv: ["ais_bench", ...binding, ...raw, "--mode", "perf", "--work-dir", "<remote-job>/outputs",
-        ...(tokenizer ? ["--path", tokenizer] : []), ...(batch === null ? [] : ["--batch-size=" + batch])] };
-    }),
-    service: config.experiment.solver.service, concurrency: settings.nativeConcurrency ? "configured" : settings.concurrency,
-    managed: benchmark.name === "agentx" ? ["service", "credentials", "output directory", "scenario"] : ["service binding", "credentials", "--mode perf", "--work-dir"],
-    sources: Object.fromEntries(Object.entries(origins).filter(([key]) => key === "target" || ["benchmark.config.nativeArgs","benchmark.config.configFile","benchmark.config.measurementMode","benchmark.config.concurrency"].includes(key))),
-  } : undefined;
-  return {
-    document: {
-      mode: config.experiment.mode ?? "harness",
-      origins,
-      ...(settings.measurementMode ? { measurement: {
-        collect: settings.measurementMode, concurrency: settings.nativeConcurrency ? "configured" : settings.concurrency,
-      } } : {}),
-      ...(invocation ? { invocation } : {}),
-      experiment: exportConfig(config),
-      network: { configPath: config.network.origin, digest: config.network.digest, settings: redactNetwork(config.network.settings) },
-    },
-    runtimeCredentials: JSON.stringify(config.persisted).includes("[runtime-provided]"),
-  };
+export async function inspectExperiment(options: InspectionOptions & { env?: NodeJS.ProcessEnv }) {
+  const registry = await openPluginRegistry(options.patchPath, { plugins: (options.overrides.plugins ?? []).map(plugin => plugin.id) });
+  const env = options.env ?? process.env;
+  const secrets = [options.overrides.apiKey ?? ""];
+  try {
+    const config = await loadConfig(resolve(options.file), options.overrides, env, {
+      registry, allowMissingAuth: true, validatePlugins: true,
+      ...(options.networkConfigPath === undefined ? {} : { networkConfigPath: options.networkConfigPath }),
+    });
+    options.onLoaded?.(config);
+    secrets.push(...loadedConfigSecrets(config));
+    // Offline config keeps references without resolving credentials. A preview may echo one in an argument.
+    for (const auth of Object.values(config.auths)) {
+      const value = auth.reference && env[auth.reference];
+      if (value) secrets.push(value);
+    }
+    if (!config.network) throw new Error("Loaded configuration has no network settings");
+    const origins = config.resolution?.origins ?? {};
+    const settings = config.experiment.benchmark.config;
+    const context = { experiment: config.experiment, directory: dirname(resolve(options.file)), origins };
+    const previews = [];
+    for (const entry of registry.ctx.evaluator.experimentCommands(config.experiment, "inspect")) {
+      const preview = entry.commands.inspect?.(entry.config, context);
+      if (preview) previews.push({ role: entry.role, name: entry.name, invocation: redactEvidence(preview, secrets) });
+    }
+    const [first] = previews;
+    return {
+      document: {
+        mode: config.experiment.mode ?? "harness",
+        origins,
+        ...(settings.measurementMode ? { measurement: {
+          collect: settings.measurementMode, concurrency: settings.nativeConcurrency ? "configured" : settings.concurrency,
+        } } : {}),
+        ...(first && previews.length === 1 ? { invocation: first.invocation } : {}),
+        ...(previews.length > 1 ? { invocations: previews } : {}),
+        experiment: exportConfig(config),
+        network: { configPath: config.network.origin, digest: config.network.digest, settings: redactNetwork(config.network.settings) },
+      },
+      runtimeCredentials: JSON.stringify(config.persisted).includes("[runtime-provided]"),
+    };
+  } catch (error) {
+    throw new Error(formatError(error, secrets));
+  } finally { await registry.dispose(); }
 }
 
 export async function diagnoseExperiment(options: InspectionOptions & { env?: NodeJS.ProcessEnv }, signal: AbortSignal, log: (text: string) => void) {
-  const registry = await openPluginRegistry(options.patchPath);
+  const registry = await openPluginRegistry(options.patchPath, { plugins: (options.overrides.plugins ?? []).map(plugin => plugin.id) });
   try {
     const config = await loadConfig(resolve(options.file), options.overrides, options.env ?? process.env, { registry,
       ...(options.networkConfigPath === undefined ? {} : { networkConfigPath: options.networkConfigPath }) });
     options.onLoaded?.(config);
     signal.throwIfAborted();
     await createBenchmark(registry, config, dirname(resolve(options.file)));
-    const checks = await diagnose(config, options.file, signal);
+    const checks = await diagnose(config, options.file, signal, registry);
     const network = await diagnoseDownloads({ config, configPath: options.file,
       ...(options.patchPath === undefined ? {} : { patchPath: options.patchPath }) }, signal, log);
     return { checks, network };

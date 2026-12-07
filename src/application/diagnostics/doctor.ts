@@ -8,21 +8,21 @@ import type { LoadedConfig } from "../../config/loaded.js";
 import { redactDiagnostic } from "../../core/errors/diagnostics.js";
 import { JobsClient } from "../../infrastructure/ray/jobs-client.js";
 import { parseJobsConfig } from "../../config/jobs.js";
-import { resolveAgentXPython } from "../../runtimes/agentx/runtime.js";
-import { checkHostTelemetry } from "../../runtimes/agentx/host-telemetry.js";
-import { diagnoseInference } from "./inference.js";
-import { parseTelemetryConfig } from "../../plugins/benchmarks/inference-engine/agentx/evidence/telemetry.js";
+import type { PluginRegistry } from "../plugins/open-registry.js";
+import { loadedConfigSecrets } from "../config.js";
 
 type Check = { name: string; status: "passed" | "failed" | "not-checked"; detail: string };
 const execute = promisify(execFile);
 
-export async function diagnose(config: LoadedConfig, file: string, signal: AbortSignal): Promise<Check[]> {
+export async function diagnose(config: LoadedConfig, file: string, signal: AbortSignal, registry: PluginRegistry): Promise<Check[]> {
   const checks: Check[] = [{ name: "configuration", status: "passed", detail: "Configuration, credential variables, plugins and component combinations validated" }];
   const directory = dirname(resolve(file));
-  const secrets = Object.values(config.auths).map(auth => auth.value);
+  const secrets = loadedConfigSecrets(config);
   const check = async (name: string, run: () => Promise<unknown>) => {
-    try { await run(); checks.push({ name, status: "passed", detail: "Available" }); }
-    catch (error) { checks.push({ name, status: "failed", detail: redactDiagnostic(error instanceof Error ? error.message : String(error), secrets) }); }
+    signal.throwIfAborted();
+    name = redactDiagnostic(name, secrets);
+    try { await run(); signal.throwIfAborted(); checks.push({ name, status: "passed", detail: "Available" }); }
+    catch (error) { signal.throwIfAborted(); checks.push({ name, status: "failed", detail: redactDiagnostic(error instanceof Error ? error.message : String(error), secrets) }); }
   };
   const executable = (name: string, args: string[]) => check(name, () => execute(name, args, { signal, timeout: 5000, windowsHide: true, maxBuffer: 1024 * 1024 }));
   if (config.deployment) {
@@ -46,14 +46,6 @@ export async function diagnose(config: LoadedConfig, file: string, signal: Abort
   } else {
     const env = config.experiment.environment;
     if (env.name === "docker" && config.experiment.scheduler.name !== "ray") await executable(String(env.config.dockerExecutable ?? "docker"), ["version", "--format", "{{.Server.Version}}"]);
-    if (config.experiment.solver.name === "agentx-replay" && env.name === "local" && !config.experiment.solver.config.loadNode)
-      await check("AgentX Python", () => resolveAgentXPython(
-        typeof config.experiment.solver.config.pythonExecutable === "string" ? config.experiment.solver.config.pythonExecutable : undefined, signal));
-    if (config.experiment.solver.name === "agentx-replay" && ["local", "docker"].includes(env.name) && config.experiment.solver.config.telemetry !== undefined) {
-      const ascend = parseTelemetryConfig(config.experiment.solver.config.telemetry, config.experiment.hardware).ascend;
-      if (ascend && "mode" in ascend) await check("NPU host sampling control (no device queries)", () => checkHostTelemetry(signal,
-        env.name === "local" && typeof config.experiment.solver.config.pythonExecutable === "string" ? config.experiment.solver.config.pythonExecutable : undefined));
-    }
     if (config.experiment.scheduler.name === "ray") {
       await executable(String(config.experiment.scheduler.config.pythonExecutable ?? "python"), ["-c", "import ray; print(ray.__version__)"]);
       const collector = config.experiment.scheduler.config.collector;
@@ -76,10 +68,18 @@ export async function diagnose(config: LoadedConfig, file: string, signal: Abort
       });
       else checks.push({ name: "Ray cluster", status: "not-checked", detail: "auto/local clusters are not started during diagnostics" });
     }
-    await diagnoseInference(config, directory, signal, check);
-    const solver = config.experiment.solver;
-    const bundlePath = solver.config.path;
-    if (config.experiment.scheduler.name !== "ray" && solver.name === "agentbundle" && typeof bundlePath === "string") await check("AgentBundle path", () => access(resolve(directory, bundlePath)));
+    const { experiment } = config;
+    const serviceKey = experiment.solver.service ? config.auths[experiment.solver.service]?.value : undefined;
+    for (const entry of registry.ctx.evaluator.experimentCommands(experiment, "doctor")) {
+      signal.throwIfAborted();
+      try {
+        await entry.commands.doctor?.(entry.config, { experiment, directory, origins: config.resolution?.origins ?? {},
+          signal, check, ...(serviceKey === undefined ? {} : { serviceKey }) });
+      } catch (error) {
+        signal.throwIfAborted();
+        checks.push({ name: entry.name, status: "failed", detail: redactDiagnostic(error instanceof Error ? error.message : String(error), secrets) });
+      }
+    }
     const source = config.experiment.benchmark.config.source;
     const localPath = config.experiment.benchmark.config.localPath;
     if (typeof localPath === "string") await check("local dataset", async () => {

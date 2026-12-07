@@ -2,10 +2,12 @@
   "upstreamRevision": "ac06bd619726663ac8c7b0c84c9b3cdbb041b062",
   "runtime": [
     "remote.py",
+    "check_dependencies.py",
     "native.py",
     "service_collections.py",
     "synthetic.py",
     "upstream/aisbench_test.py",
+    "upstream/command-arguments.json",
     "upstream/cal_prefix_hit_rate.py",
     "upstream/data_picker.py",
     "upstream/default_api.py",
