@@ -9,8 +9,37 @@ import subprocess
 import sys
 import tempfile
 import time
+from types import SimpleNamespace
+from unittest.mock import patch
 
 runner = Path(sys.argv[1]).resolve()
+sys.path.insert(0, str(runner.parent))
+sys.path.insert(0, str(runner.parent / "upstream"))
+from remote import prepare
+from generator_identity import generator_identity
+
+for unknown in ("new-corpus", "", None):
+    try:
+        prepare(Path("."), {"workload": {"dataset": unknown}})
+    except ValueError as exc:
+        assert "workload.dataset" in str(exc)
+    else:
+        raise AssertionError("Unknown corpus was accepted")
+
+with tempfile.TemporaryDirectory() as directory:
+    source = Path(directory) / "generation.py"
+    source.write_text("x = 1\n")
+    module = SimpleNamespace(__package__="fixture", __name__="fixture.generation", __file__=str(source))
+    with patch("importlib.metadata.packages_distributions", return_value={"fixture": ["fixture-dist"]}), \
+            patch("importlib.metadata.version", return_value="1.0"):
+        first = generator_identity(module)
+        (source.parent / "irrelevant.pyc").write_bytes(b"cache")
+        assert generator_identity(module) == first
+        source.write_text("x = 2\n")
+        second = generator_identity(module)
+        assert first["distributions"] == second["distributions"] == {"fixture-dist": "1.0"}
+        assert first["sourceSha256"] != second["sourceSha256"]
+
 # Exercise the vendored command/config patches without importing its heavy dependencies.
 upstream = runner.parent / "upstream/aisbench_test.py"
 tree = ast.parse(upstream.read_text())

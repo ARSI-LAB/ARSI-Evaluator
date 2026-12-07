@@ -14,6 +14,8 @@ With `workload.type: dataset` and `dataset: gsm8k_gen`, omitting `inputTokens` s
 
 Install the official generator with `pip install -e ./plugins/prefix_cache` from the AISBench checkout in the load node's AISBench Python environment. Set `target.load.aisbench.aisbenchWorkPath` to the checkout and `target.load.tokenizer` to the model tokenizer. Use `type: synthetic-text` and `workload.prefixCache` to configure shared prefixes. Existing shared-prefix experiments select GSM8K automatically. Omitting both the corpus and shared prefixes selects the native synthetic string dataset, which also accepts `warmups`.
 
+Each fixed-length GSM8K run records the generator imported on the load node. Open `performance/generator-provenance.json` or `profiling/generator-provenance.json` under the concurrency point to find the module, available distribution versions, and a SHA-256 digest covering the package’s Python source files. Compare the digest to detect source changes between runs with the same version number.
+
 ## Configure native performance runs in YAML
 
 ### Download the MMMU images on the benchmark host

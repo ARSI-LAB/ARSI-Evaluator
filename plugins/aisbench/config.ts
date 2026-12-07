@@ -1,6 +1,8 @@
 import { posix } from "node:path";
 import { expectNonEmptyString, expectPositiveInteger, expectRecord, rejectUnknown } from "./validation.js";
 
+export const sglangEngineMetrics = ["sglang:token_usage", "sglang:num_running_reqs", "sglang:num_queue_reqs"];
+
 export type AisbenchWorkload = {
   inputLength: number; outputLength: number; dataCount: number; concurrency: number; requestRate: number; testType: "stream" | "text";
   dataset?: "synthetic" | "gsm8k"; warmups?: number;

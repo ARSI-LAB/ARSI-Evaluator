@@ -12,6 +12,7 @@
     "upstream/data_picker.py",
     "upstream/default_api.py",
     "upstream/generate_dataset.py",
+    "upstream/generator_identity.py",
     "upstream/save_file.py",
     "upstream/GSM8K.jsonl",
     "upstream/LICENSE",

@@ -18,7 +18,8 @@ import { agentXAssets, agentXBridgeDigest } from "../../../../runtimes/agentx/ru
 import { parseAgentXSummary, successfulAgentXWindow, type AgentXMode, type AgentXVariant, type AgentXWorkload } from "./evidence/summary.js";
 import { parseTelemetryConfig } from "./evidence/telemetry.js";
 
-import { agentXManagedArgs, nativeArguments } from "../../../../core/validation/native-args.js";
+import { agentXManagedArgs } from "./native-args.js";
+import { nativeArguments } from "../../../../core/validation/native-args.js";
 
 export type AgentXConfig = {
   nativeArgs?: string[];

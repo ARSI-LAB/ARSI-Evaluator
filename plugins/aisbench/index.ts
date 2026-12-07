@@ -1,4 +1,5 @@
 import { aisbenchCommands } from "./experiment-commands.js";
+import { aisbenchTarget } from "./inference-target.js";
 import type { Context } from "@deepseek-ai/cordis";
 import { readProfileDirectory } from "arsi-evaluator";
 import { AisbenchBenchmark } from "./benchmark.js";
@@ -39,7 +40,7 @@ export async function apply(ctx: Context): Promise<void> {
       ...(config.remote.ssh.identityFile === undefined ? {} : { identityFile: runtime.resolvePath(config.remote.ssh.identityFile) }) } } }, runtime);
     ctx.effect(() => () => solver.dispose(), "AISBench generated dataset");
     return solver;
-  });
+  }, undefined, { inferenceTarget: aisbenchTarget });
   ctx.evaluator.register("metrics", "aisbench-performance", emptyConfig, () => new AisbenchPerformanceMetrics());
   ctx.evaluator.register("reporter", "aisbench-markdown", emptyConfig, () => new AisbenchMarkdownReporter());
 }

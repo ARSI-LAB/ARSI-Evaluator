@@ -5,6 +5,7 @@ import { checkHostTelemetry } from "../../runtimes/agentx/host-telemetry.js";
 import { parseTelemetryConfig } from "../benchmarks/inference-engine/agentx/evidence/telemetry.js";
 import { modelWithLimits, type AgentLimits } from "./agent-limits.js";
 import { pickSolverToolPolicy } from "../../core/validation/solver-tool-policy.js";
+import { agentXTarget, recommendationTarget } from "./inference-targets.js";
 import type { Context } from "@deepseek-ai/cordis";
 import { SimpleAgentSolver, parseSimpleAgentConfig } from "./simpleagent.js";
 import { ChoiceLogprobsSolver, parseChoiceLogprobsConfig } from "./choice-logprobs.js";
@@ -47,6 +48,7 @@ export function apply(ctx: Context): void {
     return {};
   }, () => new KernelReplaySolver());
   ctx.evaluator.register("solver", "agentx-replay", parseAgentXReplayConfig, (config, runtime) => new AgentXReplaySolver(config, runtime), undefined, {
+    inferenceTarget: agentXTarget,
     async doctor(config, { experiment, signal, check }) {
       const environment = experiment.environment.name;
       if (environment === "local" && !config.loadNode)
@@ -58,7 +60,7 @@ export function apply(ctx: Context): void {
   });
   for (const engine of ["sglang", "vllm"] as const) {
     ctx.evaluator.register("solver", engine + "-gr", parseRecommendationSolverConfig, (config, runtime) =>
-      new RecommendationSolver({ ...config, tokenizerPath: config.tokenizerPath === null ? null : runtime.resolvePath(config.tokenizerPath) }, bindSolverService(runtime), engine));
+      new RecommendationSolver({ ...config, tokenizerPath: config.tokenizerPath === null ? null : runtime.resolvePath(config.tokenizerPath) }, bindSolverService(runtime), engine), undefined, { inferenceTarget: recommendationTarget(engine) });
   }
   ctx.evaluator.register(
     "solver",

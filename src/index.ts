@@ -1,5 +1,6 @@
 export type * from "./core/contracts/hardware.js";
-export { nativeArguments, aisbenchManagedArgs } from "./core/validation/native-args.js";
+export { nativeArguments } from "./core/validation/native-args.js";
+export type { InferenceTargetAdapter } from "./core/contracts/inference-target.js";
 export { serviceDiagnosticSection } from "./plugins/metrics/agentx-measurement-files.js";
 export { inferenceServiceRoot } from "./runtimes/shared/inference-endpoint.js";
 export { checkInferenceService, runPythonProbe } from "./runtimes/agentx/service-probe.js";

@@ -93,7 +93,7 @@ export async function previewExperiment(options: InspectionOptions & {
   let taskIds: string[] | null = null;
   try {
     progress({ phase, message: `Loading and validating ${resolve(options.file)}` });
-    registry = await openPluginRegistry(options.patchPath);
+    registry = await openPluginRegistry(options.patchPath, { plugins: (options.overrides.plugins ?? []).map(plugin => plugin.id) });
     const config = await loadConfig(resolve(options.file), options.overrides, process.env, {
       registry, allowMissingAuth: true,
       ...(options.networkConfigPath === undefined ? {} : { networkConfigPath: options.networkConfigPath }),

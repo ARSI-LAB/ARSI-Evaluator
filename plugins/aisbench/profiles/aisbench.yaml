@@ -10,6 +10,7 @@ workloads:
     defaults: { syntheticText: true }
   synthetic-multimodal:
     scenario: native
+    dataOnlyActions: [prepare, validate]
     fields: { images: multimodalGeneration.imageScenario, textTokens: multimodalGeneration.textTokens, sampleOutputTokens: multimodalGeneration.outputTokens, requests: dataCount, outputTokens: maxOutputTokens, manifest: multimodalManifest, action: multimodalAction, backend: backend, stream: stream }
 extends: aisbench-native
 example: { workload: { type: dataset, dataset: gsm8k_gen } }

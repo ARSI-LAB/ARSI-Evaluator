@@ -12,6 +12,23 @@
 
 `doctor(config, context)` 通过 `await context.check("检查名", async () => ...)` 添加检查，用 `context.signal` 取消探测。失败原因会脱敏，其他检查仍可执行。Ray Jobs 的节点检查沿用远端诊断流程。`inspect(config, context)` 离线返回 `CommandPreview`，也可以返回 `undefined`。命令预览只读配置，避免启动服务或访问 SSH。单个预览写入 `invocation`，多个预览写入带有组件名与角色的 `invocations`。CLI 与 SDK 的 `evaluator.doctor()`、`evaluator.inspect()` 使用同一注册表。公开类型为 `ExperimentCommands<T>`、`DoctorContext`、`ExperimentCommandContext` 和 `CommandPreview`。
 
+## 为推理 Solver 注册 target
+
+Solver 注册时可在第六个参数中提供 `inferenceTarget`。例如，下面的绑定让 `foo` 读取 `target.load.foo`。宿主根据工作负载选择的场景、版本和 Solver profile 找到实际实现，命名和内联 target 使用相同的绑定。
+
+```ts
+ctx.evaluator.register("solver", "foo", validateFoo, createFoo, undefined, {
+  inferenceTarget: {
+    loadKey: "foo",
+    bind({ settings, load }) {
+      return { solverConfig: { ...settings, tokenizerPath: load.tokenizer } };
+    },
+  },
+});
+```
+
+`bind` 是纯函数。插件负责校验自有字段，需要时返回 `benchmarkDefaults`、`performanceDefaults` 或根据引擎选择的 `solverName`。一个共享 target 可以包含多个已注册插件的配置块。只需要模型服务的 Solver 可省略绑定，实验只填 `target.service`。同步 SDK 的 `resolveConfig` 应传入当前注册表的 `ctx.evaluator.profiles()`，以取得可执行的绑定。仅制数的 workload 可在 profile 的映射里声明 `dataOnlyActions`。原生命令行选项可调用 SDK 的 `nativeArguments(args, reserved)` 校验，由插件维护 `reserved` 列表。
+
 ## 插件种类
 
 组件可选提供实时活动：Solver 通过 `AttemptContext.activity?.({ message, lines, activity })` 报告模型/工具活动；Environment 的 `materialize` 第四参数、`prepare` 第五参数和 `installRuntime` 第四参数提供相同回调。原 `onImageReady` 参数位置和语义不变；未实现回调的插件仍可运行。`ActivityListener`、`ComponentActivity` 从包根导出。

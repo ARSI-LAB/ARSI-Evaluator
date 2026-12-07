@@ -96,9 +96,13 @@ def prepare(root, config):
     if "native" in config:
         from native import prepare_run
         return prepare_run(root, config)
-    if config["workload"].get("dataset") == "synthetic":
+    # Saved workloads from before the corpus selector used GSM8K.
+    dataset = config["workload"].get("dataset", "gsm8k")
+    if dataset == "synthetic":
         from synthetic import prepare_run
         return prepare_run(root, config)
+    if dataset != "gsm8k":
+        raise ValueError(f"Unknown AISBench workload.dataset: {dataset!r}")
     if importlib.metadata.version("ais-bench-benchmark") != config["aisbenchVersion"]:
         raise RuntimeError("AISBench version differs from configured aisbenchVersion")
     for module in ["ais_bench", "transformers", "torch", "pandas", "requests"]:
@@ -132,7 +136,8 @@ def prepare(root, config):
         args += ["--dataset_type", "prefix_cache", "--prefix_num", str(cache["prefixCount"]), "--repeat_rate", str(cache["prefixRatio"]), "--dp", str(cache["dp"])]
         if cache.get("warmup"):
             args.append("--prefix_test")
-    env = {**os.environ, "PYTHONPATH": str(work) + os.pathsep + os.environ.get("PYTHONPATH", ""),
+    env = {**os.environ, "AISBENCH_GENERATOR_PROVENANCE": str(root / "artifacts/generator-provenance.json"),
+           "PYTHONPATH": str(work) + os.pathsep + os.environ.get("PYTHONPATH", ""),
            "PATH": str(Path(config["pythonExecutable"]).parent) + os.pathsep + os.environ.get("PATH", ""), "PYTHONUNBUFFERED": "1"}
     return run, args, env
 

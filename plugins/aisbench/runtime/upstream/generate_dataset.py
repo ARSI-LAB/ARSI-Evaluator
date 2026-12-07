@@ -1,3 +1,4 @@
+import json
 import logging
 import math
 from pathlib import Path
@@ -213,6 +214,7 @@ def _truncate_or_pad_text(tokenizer, text, target_len):
 def create_fixed_gsm8k(tokenizer_path, input_len, number, save_path, dp, ratio, seed, groups):
     """Keep the requested shared fraction while using the official token-level prompt builder."""
     try:
+        from ais_bench_prefix_cache import generation
         from ais_bench_prefix_cache.generation import (
             build_canonical_prefixes, build_prompt, build_unique_seed, find_boundary_safe_token_ids,
             load_gsm8k, select_gsm8k,
@@ -222,6 +224,10 @@ def create_fixed_gsm8k(tokenizer_path, input_len, number, save_path, dp, ratio, 
         raise RuntimeError("Fixed GSM8K prompts require the official AISBench plugins/prefix_cache "
                            "package in the load node's AISBench Python environment") from exc
 
+    from generator_identity import generator_identity
+    evidence_path = os.environ.get("AISBENCH_GENERATOR_PROVENANCE")
+    if evidence_path:
+        Path(evidence_path).write_text(json.dumps(generator_identity(generation)) + "\n", encoding="utf-8")
     tokenizer = AutoTokenizer.from_pretrained(tokenizer_path)
     corpus = load_gsm8k(Path(__file__).with_name("GSM8K.jsonl"))
     records = select_gsm8k(corpus, {"mode": "random"}, len(corpus), seed)

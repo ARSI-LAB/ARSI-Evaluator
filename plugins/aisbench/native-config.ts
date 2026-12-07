@@ -2,7 +2,7 @@ import { posix } from "node:path";
 import type { JsonValue } from "arsi-evaluator";
 import { expectNonEmptyString, expectPositiveInteger, expectRecord, rejectUnknown } from "./validation.js";
 
-import { nativeArguments, aisbenchManagedArgs, parseServiceProfile, type ServiceProfileConfig } from "arsi-evaluator";
+import { nativeArguments, parseServiceProfile, type ServiceProfileConfig } from "arsi-evaluator";
 import { parseWorkload, type AisbenchWorkload } from "./config.js";
 
 type Dataset = { name: string; abbr?: string; config?: Record<string, JsonValue> };
@@ -15,6 +15,8 @@ type MultimodalGeneration = {
   corpusPath?: string;
   outputDirectory?: string;
 };
+const aisbenchManagedArgs = ["--agent-api-key","--api-key","--api-base","--ak","-k","--env-file","--mode","-m","--work-dir","-w","--url","--model-name","--host-ip","--host-port","--config-dir","--reuse"];
+
 export type NativeConfig = {
   nativeArgs?: string[]; nativeConcurrency?: boolean;
   syntheticText?: true; syntheticWorkload?: AisbenchWorkload;

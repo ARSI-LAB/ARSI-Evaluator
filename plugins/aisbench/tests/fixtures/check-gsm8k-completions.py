@@ -12,7 +12,7 @@ import ais_bench
 from transformers import AutoTokenizer
 
 sys.path.insert(0, str(Path(sys.argv[1]).resolve()))
-from remote import prepare
+from remote import collect, prepare
 from ais_bench_prefix_cache.generation import load_gsm8k
 
 tokenizer_path = Path(sys.argv[2]).resolve()
@@ -53,6 +53,7 @@ class Receiver(BaseHTTPRequestHandler):
 
 def measure(root, server, concurrency, stream, shared):
     root.mkdir()
+    (root / "artifacts").mkdir()
     received.clear()
     port = server.server_port
     config = {
@@ -60,7 +61,7 @@ def measure(root, server, concurrency, stream, shared):
         "aisbenchWorkPath": str(Path(ais_bench.__file__).resolve().parents[1]),
         "tokenizerPath": str(tokenizer_path), "endpoint": f"http://127.0.0.1:{port}/",
         "model": "fixture", "podInfo": [f"127.0.0.1:{port}"],
-        "workload": {"inputLength": 4096, "outputLength": 512, "dataCount": 8,
+        "workload": {"dataset": "gsm8k", "inputLength": 4096, "outputLength": 512, "dataCount": 8,
                      "concurrency": concurrency, "requestRate": 0, "testType": "stream" if stream else "text",
                      "prefixCache": {"enabled": shared, "warmup": shared, "prefixCount": 2,
                                      "prefixRatio": 0.5, "dp": 1, "seed": 42}},
@@ -69,6 +70,10 @@ def measure(root, server, concurrency, stream, shared):
     proc = subprocess.run(args, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                           text=True, timeout=150)
     assert proc.returncode == 0, proc.stdout[-16000:]
+    collect(root, "")
+    identity = json.loads((root / "artifacts/generator-provenance.json").read_text())
+    assert identity["module"] == "ais_bench_prefix_cache.generation"
+    assert len(bytes.fromhex(identity["sourceSha256"])) == 32
     assert received, proc.stdout[-6000:]
     assert all(body["stream"] == stream and body["ignore_eos"] and body["add_special_tokens"] is False
                for body, _ in received)

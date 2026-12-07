@@ -11,12 +11,13 @@ import type { RunStore } from "../../core/contracts/run-store.js";
 import type { TaskScheduler } from "../../core/contracts/scheduler.js";
 import type { Solver } from "../../core/contracts/solver.js";
 import type { Verifier } from "../../core/contracts/verifier.js";
-import { parseConfigProfile, type ConfigProfile } from "../../config/profile-schema.js";
+import { parseConfigProfile, type ConfigProfile, type ResolvedProfiles } from "../../config/profile-schema.js";
 import type { PluginConfigTransport } from "../../core/contracts/config-transport.js";
 
 import type { PluginRole, RoleImplementations, PluginConfigValidator, PluginFactory, FactoryContext, PreparedPlugin, PluginFactoryContext } from "../../core/contracts/plugin.js";
 import type { StoreDecoratorFactory } from "../../core/contracts/plugin-extension.js";
 import type { ExperimentCommands } from "../../core/contracts/experiment-commands.js";
+import type { InferenceTargetAdapter } from "../../core/contracts/inference-target.js";
 
 type Registration<R extends PluginRole = PluginRole> = {
   role: R;
@@ -25,6 +26,7 @@ type Registration<R extends PluginRole = PluginRole> = {
   factory: PluginFactory<R, unknown>;
   transport?: PluginConfigTransport;
   commands?: ExperimentCommands<unknown>;
+  target?: InferenceTargetAdapter;
 };
 
 declare module "@deepseek-ai/cordis" {
@@ -71,8 +73,13 @@ export class EvaluatorRegistry extends Service {
     }, `evaluator.registerProfile(${JSON.stringify(key)})`);
   }
 
-  profiles(): ConfigProfile[] {
-    return structuredClone([...this.profileRegistrations.values()]);
+  profiles(): ConfigProfile[] & ResolvedProfiles {
+    const inferenceTargets = new Map<string, InferenceTargetAdapter | undefined>();
+    for (const entry of this.registrations.values()) {
+      if (entry.role === "solver") inferenceTargets.set(entry.name, entry.target);
+    }
+    // Keep executable adapters out of cloned or serialized profile metadata.
+    return Object.defineProperty(structuredClone([...this.profileRegistrations.values()]), "inferenceTargets", { value: inferenceTargets });
   }
 
   register<R extends PluginRole, T>(
@@ -81,9 +88,13 @@ export class EvaluatorRegistry extends Service {
     validate: PluginConfigValidator<T>,
     factory: PluginFactory<R, T>,
     transport?: PluginConfigTransport,
-    commands?: ExperimentCommands<T>,
+    extensions?: ExperimentCommands<T> & { inferenceTarget?: R extends "solver" ? InferenceTargetAdapter : never },
   ): () => Promise<void> {
     if (name.trim() === "") throw new TypeError("plugin registration name must not be empty");
+    const target = extensions?.inferenceTarget;
+    if (target && (role !== "solver" || !/^[a-zA-Z][\w-]*$/u.test(target.loadKey) ||
+        ["ssh", "tokenizer", "data", "constructor"].includes(target.loadKey)))
+      throw new TypeError("Invalid inference target loadKey for " + role + " " + name);
     const key = `${role}:${name}`;
 
     // Service tracing replaces this.ctx with the calling plugin context. The
@@ -100,7 +111,8 @@ export class EvaluatorRegistry extends Service {
           validate: validate as PluginConfigValidator<unknown>,
           factory: factory as PluginFactory<R, unknown>,
           ...(transport === undefined ? {} : { transport }),
-          ...(commands === undefined ? {} : { commands: commands as ExperimentCommands<unknown> }),
+          ...(extensions === undefined ? {} : { commands: extensions as ExperimentCommands<unknown> }),
+          ...(target ? { target } : {}),
         };
         this.registrations.set(key, registration);
         return () => {

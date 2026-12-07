@@ -6,8 +6,8 @@ import type { CliOverrides } from "../core/contracts/config.js";
 
 type LoadOptions = Omit<ConfigReadOptions, "registry"> & { patchPath?: string; registry?: PluginRegistry };
 
-async function withRegistry<T>(options: LoadOptions, read: (options: ConfigReadOptions) => Promise<T>): Promise<T> {
-  const registry = options.registry ?? await openPluginRegistry(options.patchPath);
+async function withRegistry<T>(options: LoadOptions, read: (options: ConfigReadOptions) => Promise<T>, plugins?: CliOverrides["plugins"]): Promise<T> {
+  const registry = options.registry ?? await openPluginRegistry(options.patchPath, { plugins: (plugins ?? []).map(plugin => plugin.id) });
   try {
     return await read({ ...options, registry: {
       profiles: () => registry.ctx.evaluator.profiles(),
@@ -17,7 +17,7 @@ async function withRegistry<T>(options: LoadOptions, read: (options: ConfigReadO
 }
 
 export function loadConfig(path: string, overrides: CliOverrides, env: Record<string, string | undefined>, options: LoadOptions = {}): Promise<LoadedConfig> {
-  return withRegistry(options, readOptions => readConfig(path, overrides, env, readOptions));
+  return withRegistry(options, readOptions => readConfig(path, overrides, env, readOptions), overrides.plugins);
 }
 
 export function loadSavedConfig(path: string, env: Record<string, string | undefined>, options: LoadOptions = {}): Promise<LoadedConfig> {
