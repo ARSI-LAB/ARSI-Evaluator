@@ -12,7 +12,7 @@ import { bundleDigest } from "./ssh/bundle.js";
 import { parseAisbenchSummary, parseGeneratorIdentity } from "./evidence.js";
 
 import { nativeFiles } from "./native-benchmark.js";
-import { nativeBatchSize, parseNativeConfig, type NativeConfig } from "./native-config.js";
+import { diagnosticRequestCount, diagnosticWindow, nativeBatchSize, parseNativeConfig, type NativeConfig } from "./native-config.js";
 import { readNativeGroups, readServiceCollections } from "./native-results.js";
 
 export class AisbenchSshSolver implements Solver {
@@ -71,7 +71,7 @@ export class AisbenchSshSolver implements Solver {
       if (!profile) throw new Error("Missing service profiler configuration");
       const binding = profile.service ? bindService(this.runtime, profile.service) : bindSolverService(this.runtime);
       const batch = native.concurrency?.[0] ?? nativeBatchSize(native.nativeArgs ?? []) ?? 1;
-      const count = Math.min(native.dataCount?.[0] ?? Infinity, profile.traceCount ?? batch);
+      const count = diagnosticRequestCount(native);
       const runWindow = async (kind: "profiling" | "warmup", requests: number, finished?: () => void) => {
         const window = await this.measure(input, context, kind, requests, finished);
         const evidence = expectRecord(window.observations, "AISBench diagnostic evidence");
@@ -111,13 +111,8 @@ export class AisbenchSshSolver implements Solver {
     if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new TypeError("Invalid AISBench payload");
     const digest = await bundleDigest();
     if (!["aisbench", "aisbench-native"].includes(String(payload.kind)) || payload.schemaVersion !== 1 || payload.bundleDigest !== digest) throw new TypeError("Invalid AISBench task bundle");
-    const native = payload.kind === "aisbench-native" ? parseNativeConfig(payload.native) : undefined;
-    if (native && count !== undefined) {
-      native.dataCount = [count];
-      native.warmups = 0;
-      delete native.pressureSeconds;
-      if (native.options) native.options = Object.fromEntries(Object.entries(native.options).filter(([key]) => !["pressure", "pressure-time"].includes(key)));
-    }
+    let native = payload.kind === "aisbench-native" ? parseNativeConfig(payload.native) : undefined;
+    if (native && count !== undefined) native = diagnosticWindow(native, count);
     const workload = native?.syntheticWorkload ? parseWorkload({ ...native.syntheticWorkload,
       concurrency: native.concurrency?.[0] ?? 1, dataCount: native.dataCount?.[0] ?? native.syntheticWorkload.dataCount,
       ...(count !== undefined && native.syntheticWorkload.warmups !== undefined ? { warmups: 0 } : {}) }) : native ? undefined : parseWorkload(payload.workload);

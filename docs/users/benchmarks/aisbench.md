@@ -20,6 +20,8 @@ Each fixed-length GSM8K run records the generator imported on the load node. Ope
 
 ## Configure native performance runs in YAML
 
+For native AISBench runs using `workload.type: dataset` or `native`, set `benchmark.config.pressureSeconds: 30` for a 30-second pressure test. Run `arsi-evaluator inspect <experiment.yaml>` and check `invocation.plannedCommands` for each concurrency. With `collect: all`, the `performance` command includes `--pressure --pressure-time=30`. The `profiling` command uses a bounded request count. Options whose syntax depends on the installed AISBench parser, including `stream`, appear under `parserOptions`. The run records the final arguments in `native-plan.json`.
+
 ### Download the MMMU images on the benchmark host
 
 Two test shards from the official MMMU dataset cover both image presets and total about 193 MB. The Sociology shard contains a native 1920×1080 image, and the Literature shard contains a native 1280×720 image. Run the following command with the Hugging Face CLI on the Linux host that runs AISBench. [Official MMMU dataset](https://huggingface.co/datasets/MMMU/MMMU) · [Hugging Face CLI installation](https://huggingface.co/docs/huggingface_hub/guides/cli)

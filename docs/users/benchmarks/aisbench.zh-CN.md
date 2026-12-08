@@ -20,6 +20,8 @@ AISBench 随 Evaluator 发布，CLI 和 SDK 默认注册。
 
 ## 用 YAML 运行原生压测
 
+使用 `workload.type: dataset` 或 `native` 运行原生 AISBench 时，设置 `benchmark.config.pressureSeconds: 30` 可做 30 秒压力测试。执行 `arsi-evaluator inspect <实验.yaml>`，在 `invocation.plannedCommands` 中查看每档并发的命令。`collect: all` 时，正式轮（`performance`）显示 `--pressure --pressure-time=30`，诊断轮（`profiling`）显示限定的请求数。`stream` 等依赖发压机 AISBench 版本解析的选项列在 `parserOptions`，运行时的最终参数记录在 `native-plan.json`。
+
 ### 在压测机上准备 MMMU 图片
 
 同时跑单图 1080p 和五图 720p 时，只需从 MMMU 官方数据集下载两个测试分片，合计约 193 MB。Sociology 分片含 1920×1080 原图，Literature 分片含 1280×720 原图。在运行 AISBench 的 Linux 压测机上，用 Hugging Face CLI 执行以下命令。[MMMU 官方数据集](https://huggingface.co/datasets/MMMU/MMMU) · [Hugging Face CLI 安装说明](https://huggingface.co/docs/huggingface_hub/guides/cli)

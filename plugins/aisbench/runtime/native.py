@@ -234,10 +234,7 @@ def build_args(config, run, parser, generated_name=None, work_dir=None):
     args += [arg.format(workDir=work_dir or run / "outputs") for arg in templates["performance"]]
     if config.get("tokenizerPath"):
         args += [arg.format(tokenizer=config["tokenizerPath"]) for arg in templates["tokenizer"]]
-    fields = {"concurrency": templates["batchOption"], "dataCount": "num-prompts", "requestRate": "request-rate",
-              "warmups": "num-warmups", "maxOutputTokens": "max-out-len", "stream": "stream",
-              "speculativeDecoding": "spec-decode", "generationParams": "generation-kwargs"}
-    for field, key in fields.items():
+    for field, key in templates["fields"].items():
         if field in native:
             value = native[field]
             # AISBench 3.1 selects streaming through the model template instead of a CLI flag.
@@ -249,7 +246,8 @@ def build_args(config, run, parser, generated_name=None, work_dir=None):
                 value = value[0]
             args += option_args(parser, key, value)
     if "pressureSeconds" in native:
-        args += option_args(parser, "pressure", True) + option_args(parser, "pressure-time", native["pressureSeconds"])
+        for flag, value in templates["pressureSeconds"].items():
+            args += option_args(parser, flag, native["pressureSeconds"] if value == "{value}" else value)
     for key, value in native.get("options", {}).items():
         if key == "dataset-abbr" and generated_name:
             continue  # The generated dataset already has its scenario-specific abbreviation.

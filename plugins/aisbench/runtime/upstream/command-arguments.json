@@ -3,6 +3,16 @@
   "apiKey": "--api-key={key}",
   "performance": ["--mode", "perf", "--work-dir", "{workDir}"],
   "tokenizer": ["--path", "{tokenizer}"],
-  "batchOption": "batch-size",
+  "fields": {
+    "concurrency": "batch-size",
+    "dataCount": "num-prompts",
+    "requestRate": "request-rate",
+    "warmups": "num-warmups",
+    "maxOutputTokens": "max-out-len",
+    "stream": "stream",
+    "speculativeDecoding": "spec-decode",
+    "generationParams": "generation-kwargs"
+  },
+  "pressureSeconds": { "pressure": true, "pressure-time": "{value}" },
   "fixedGsm8k": ["ais_bench", "--models", "vllm_api_gsm8k_completions", "--datasets", "gsm8k_gen_0_shot_cot_str_perf", "--mode", "perf", "--summarizer", "{summarizer}", "--work-dir", "{workDir}", "--debug", "--num-warmups", "{warmups}"]
 }

@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test, vi } from "vitest";
 import { checkInferenceService, loadConfig, runPythonProbe, type DoctorContext } from "arsi-evaluator";
 import { aisbenchCommands } from "../../experiment-commands.js";
-import { parseNativeConfig } from "../../native-config.js";
+import { parseNativeConfig, type NativeConfig } from "../../native-config.js";
 
 vi.mock("arsi-evaluator", async importOriginal => ({
   ...await importOriginal<typeof import("arsi-evaluator")>(),
@@ -35,12 +35,47 @@ test("fixed GSM8K previews the per-pass warmup count for every concurrency", asy
   const ctx = await context();
   const settings = ctx.experiment.benchmark.config;
   expect(settings.fixedLengthWarmups).toBe(0);
-  for (const [mode, expected] of [["performance", "8"], ["all", "8"], ["profiling", "0"]] as const) {
+  for (const mode of ["performance", "all", "profiling"] as const) {
     const config = parseNativeConfig({ ...settings, fixedLengthWarmups: 8, measurementMode: mode,
       ...(mode === "performance" ? {} : { serviceProfiler: { traceDirectory: "/traces" } }) });
     const preview = aisbenchCommands.inspect!(config, ctx)!;
+    const counts = mode === "all" ? ["8", "0"] : [mode === "performance" ? "8" : "0"];
     expect(preview.plannedCommands.map(({ point, argv }) =>
-      [point, argv[argv.indexOf("--num-warmups") + 1]])).toEqual([["c1", expected], ["c8", expected]]);
+      [point, argv[argv.indexOf("--num-warmups") + 1]])).toEqual(["c1", "c8"].flatMap(point => counts.map(count => [point, count])));
+  }
+});
+
+test.each(["dataset", "native"])("%s pressure previews match the runner for each concurrency and pass", async type => {
+  const ctx = await context();
+  ctx.experiment.services.default = { ...ctx.experiment.services.default!, name: "vl", endpoint: "https://example.invalid/proxy/v1" };
+  ctx.experiment.solver.config.tokenizerPath = "/vl";
+  const dataset = "textvqa_gen_base64";
+  const backend = "vllm_api_general_chat";
+  const selection = type === "native" ? { nativeArgs: ["--models", backend, "--datasets", dataset] } : { backend, datasets: dataset };
+  const fixture = fileURLToPath(new URL("../fixtures/native-argv.py", import.meta.url));
+  for (const mode of ["performance", "profiling", "all"] as const) {
+    const config = parseNativeConfig({ ...selection, pressureSeconds: 30, concurrency: [1, 8], dataCount: [12, 4],
+      requestRate: 0, warmups: 2, maxOutputTokens: 64, generationParams: { temperature: 0 }, measurementMode: mode,
+      ...(mode === "performance" ? {} : { serviceProfiler: { traceDirectory: "/traces" } }) });
+    const preview = aisbenchCommands.inspect!(config, ctx)!;
+    const expected = [];
+    for (const [batch, requests] of [[1, 12], [8, 4]] as const) {
+      for (const phase of mode === "all" ? ["performance", "profiling"] : [mode]) {
+        const native: NativeConfig = { ...config, concurrency: [batch], dataCount: [requests] };
+        if (phase === "profiling") {
+          delete native.pressureSeconds;
+          native.warmups = 0;
+          native.dataCount = [Math.min(batch, requests)];
+        }
+        const args: string[] = JSON.parse(execFileSync(process.platform === "win32" ? "python" : "python3", ["-B", fixture],
+          { input: JSON.stringify(native), encoding: "utf8" }));
+        expect(args.filter(arg => arg.startsWith("--pressure"))).toEqual(phase === "performance" ? ["--pressure", "--pressure-time=30"] : []);
+        expected.push({ point: "c" + batch, phase, argv: ["ais_bench", ...args] });
+      }
+    }
+    expect(preview.plannedCommands.map(command => ({ ...command,
+      argv: command.argv.filter(arg => arg !== "--api-key=[redacted]").map(arg => arg.replace("<remote-job>", "/job/run")),
+    }))).toEqual(expected);
   }
 });
 
@@ -63,4 +98,13 @@ test("native inspection and the Python runner agree on service binding, argument
   expect(aisbenchCommands.inspect!(file, ctx)?.plannedCommands[0]).toMatchObject({ point: "configured", argv: [
     "ais_bench", "/configs/bench.py", "--mode", "perf", "--work-dir", "<remote-job>/outputs", "--path", "/vl",
   ] });
+});
+
+test("offline dataset previews identify options resolved by the installed parser", async () => {
+  const ctx = await context();
+  const config = parseNativeConfig({ backend: "vllm_api_stream_chat", datasets: "textvqa_gen_base64", stream: true,
+    options: { "extra-label": ["a", "b"] }, measurementMode: "performance" });
+  const preview = aisbenchCommands.inspect!(config, ctx)!;
+  expect(preview.plannedCommands).toMatchObject([{ phase: "performance", parserOptions: { stream: true, options: config.options } }]);
+  expect(preview.plannedCommands[0]?.argv).not.toContain("--pressure");
 });

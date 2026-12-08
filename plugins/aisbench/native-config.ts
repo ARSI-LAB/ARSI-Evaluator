@@ -44,6 +44,30 @@ export function nativeBatchSize(args: readonly string[]): number | undefined {
   return Number.isSafeInteger(size) ? size : undefined;
 }
 
+export function diagnosticRequestCount(native: NativeConfig): number {
+  const batch = native.concurrency?.[0] ?? nativeBatchSize(native.nativeArgs ?? []) ?? 1;
+  return Math.min(native.dataCount?.[0] ?? Infinity, native.serviceProfiler?.traceCount ?? batch);
+}
+
+export function* concurrencyPoints(config: NativeConfig) {
+  if (!config.concurrency) {
+    yield { batch: null, native: config };
+    return;
+  }
+  for (const batch of new Set(config.concurrency)) {
+    const indices = config.concurrency.flatMap((value, index) => value === batch ? [index] : []);
+    const counts = config.dataCount;
+    yield { batch, native: { ...config, concurrency: indices.map(() => batch),
+      ...(counts && { dataCount: indices.map(index => counts[index]!) }) } };
+  }
+}
+
+export function diagnosticWindow(native: NativeConfig, count: number): NativeConfig {
+  const { pressureSeconds, options, ...settings } = native;
+  return { ...settings, dataCount: [count], warmups: 0,
+    ...(options && { options: Object.fromEntries(Object.entries(options).filter(([key]) => !["pressure", "pressure-time"].includes(key))) }) };
+}
+
 function list(value: unknown, field: string): unknown[] {
   const items = Array.isArray(value) ? value : [value];
   if (!items.length) throw new TypeError(`${field} cannot be empty`);

@@ -10,7 +10,7 @@ from native import build_args
 parser = argparse.ArgumentParser()
 for name in ("batch-size", "num-prompts"):
     parser.add_argument("--" + name, nargs="+", type=int)
-for name in ("request-rate", "num-warmups", "pressure-time"):
+for name in ("request-rate", "num-warmups", "max-out-len", "pressure-time"):
     parser.add_argument("--" + name, type=int)
 parser.add_argument("--stream", action=argparse.BooleanOptionalAction)
 parser.add_argument("--pressure", action="store_true")
