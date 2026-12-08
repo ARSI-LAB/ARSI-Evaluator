@@ -59,6 +59,7 @@ arsi-evaluator run plugins/aisbench/playbook/01-ssh.yaml
 | `inputTokens` | GSM8K 完整 prompt 在发压端重新编码后的 token 数 |
 | `outputTokens` | 输出长度设置 |
 | `requests` | 正式压测数据条数，预热另计 |
+| `warmups` | 定长 GSM8K 或纯合成文本每档正式轮的预热请求数，默认 0 |
 | `concurrency` | 请求最大并发 |
 | `requestRate` | 请求速率，0 使用上游不限速行为 |
 | `testType` | `stream` 或 `text` |

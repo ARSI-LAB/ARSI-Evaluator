@@ -130,6 +130,7 @@ def prepare(root, config):
     args += ["--test_type", workload.get("testType", "stream")]
     for key, flag in [("inputLength", "input_len"), ("outputLength", "output_len"), ("dataCount", "data_num"), ("concurrency", "concurrency"), ("requestRate", "request_rate")]:
         args += ["--" + flag, str(workload[key])]
+    args += ["--num-warmups", str(workload.get("warmups", 0))]
     cache = workload.get("prefixCache", {})
     args += ["--seed", str(cache.get("seed", 42))]
     if cache.get("enabled"):

@@ -54,7 +54,8 @@ export const aisbenchCommands: ExperimentCommands<NativeConfig> = {
       ...(tokenizer ? render(templates.tokenizer, { tokenizer: String(tokenizer) }) : [])];
     const plannedCommands = (config.concurrency ?? [null]).map(batch => ({
       point: batch === null ? "configured" : "c" + batch,
-      argv: fixed ? render(templates.fixedGsm8k, { workDir, summarizer: "default_perf" })
+      argv: fixed ? render(templates.fixedGsm8k, { workDir, summarizer: "default_perf",
+        warmups: String(config.measurementMode === "profiling" ? 0 : config.syntheticWorkload?.warmups ?? 0) })
         : [...baseArgs, ...(batch === null ? [] : ["--" + templates.batchOption + "=" + batch])],
     }));
     return {

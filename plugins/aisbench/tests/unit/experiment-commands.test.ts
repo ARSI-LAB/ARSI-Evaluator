@@ -31,6 +31,19 @@ test("doctor uses the resolved generator and probes the selected load environmen
   expect(checkInferenceService).toHaveBeenCalledTimes(4);
 });
 
+test("fixed GSM8K previews the per-pass warmup count for every concurrency", async () => {
+  const ctx = await context();
+  const settings = ctx.experiment.benchmark.config;
+  expect(settings.fixedLengthWarmups).toBe(0);
+  for (const [mode, expected] of [["performance", "8"], ["all", "8"], ["profiling", "0"]] as const) {
+    const config = parseNativeConfig({ ...settings, fixedLengthWarmups: 8, measurementMode: mode,
+      ...(mode === "performance" ? {} : { serviceProfiler: { traceDirectory: "/traces" } }) });
+    const preview = aisbenchCommands.inspect!(config, ctx)!;
+    expect(preview.plannedCommands.map(({ point, argv }) =>
+      [point, argv[argv.indexOf("--num-warmups") + 1]])).toEqual([["c1", expected], ["c8", expected]]);
+  }
+});
+
 test("native inspection and the Python runner agree on service binding, argument order and concurrency", async () => {
   const ctx = await context();
   ctx.experiment.services.default = { ...ctx.experiment.services.default!, name: "vl", endpoint: "https://[::1]:8443/proxy/v1/completions/" };

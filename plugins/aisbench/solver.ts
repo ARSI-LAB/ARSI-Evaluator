@@ -120,7 +120,7 @@ export class AisbenchSshSolver implements Solver {
     }
     const workload = native?.syntheticWorkload ? parseWorkload({ ...native.syntheticWorkload,
       concurrency: native.concurrency?.[0] ?? 1, dataCount: native.dataCount?.[0] ?? native.syntheticWorkload.dataCount,
-      ...(count && native.syntheticWorkload.dataset === "synthetic" ? { warmups: 0 } : {}) }) : native ? undefined : parseWorkload(payload.workload);
+      ...(count !== undefined && native.syntheticWorkload.warmups !== undefined ? { warmups: 0 } : {}) }) : native ? undefined : parseWorkload(payload.workload);
     const uploads = native ? await nativeFiles(native, this.runtime, context.signal) : [];
     const corpus = workload?.dataset ?? "gsm8k";
     if (native && fingerprintConfig(uploads.map(({ path, sha256 }) => ({ path, sha256, origin: "experiment" }))) !== fingerprintConfig(payload.files ?? null))

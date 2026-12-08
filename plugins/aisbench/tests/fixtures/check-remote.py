@@ -49,7 +49,9 @@ namespace = {"Path": Path, "json": json, "__file__": str(upstream), "subprocess"
              "MODEL_PATH": "/tmp/tokenizer", "MODEL_NAME": "quoted'\\model", "API_KEY": "secret'\\key",
              "HOST_IP": "localhost", "HOST_PORT": "8000", "URL": "http://localhost:8000/v1"}
 exec(compile(ast.Module(body=functions, type_ignores=[]), str(upstream), "exec"), namespace)
-assert isinstance(namespace["generate_aisbench_command"]("default_perf"), list)
+for warmups in (0, 8):
+    command = namespace["generate_aisbench_command"]("default_perf", warmups)
+    assert command[command.index("--num-warmups") + 1] == str(warmups)
 with tempfile.TemporaryDirectory(prefix="aisbench-remote-") as temp:
     root = Path(temp)
     old_cwd = os.getcwd()

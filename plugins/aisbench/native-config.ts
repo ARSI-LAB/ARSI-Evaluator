@@ -111,7 +111,7 @@ function parseMultimodalGeneration(value: unknown): MultimodalGeneration {
 }
 
 function fixedLengthDataset(config: Record<string, unknown>): Record<string, unknown> {
-  const { datasets, datasetInputTokens, maxOutputTokens, stream, requestRate, ...settings } = config;
+  const { datasets, datasetInputTokens, fixedLengthWarmups, maxOutputTokens, stream, requestRate, ...settings } = config;
   if (datasets !== "gsm8k_gen")
     throw new TypeError("benchmark.workload.inputTokens requires dataset: gsm8k_gen; omit inputTokens to use the native dataset template");
   if (settings.backend !== undefined)
@@ -121,12 +121,14 @@ function fixedLengthDataset(config: Record<string, unknown>): Record<string, unk
   return { ...settings, syntheticText: true, syntheticWorkload: {
     dataset: "gsm8k", inputLength: expectPositiveInteger(datasetInputTokens, "benchmark.workload.inputTokens"),
     ...(maxOutputTokens === undefined ? {} : { outputLength: expectPositiveInteger(maxOutputTokens, "benchmark.workload.outputTokens") }),
-    testType: stream === false ? "text" : "stream", requestRate,
+    testType: stream === false ? "text" : "stream", requestRate, warmups: fixedLengthWarmups,
   } };
 }
 
 export function parseNativeConfig(value: unknown): NativeConfig {
   const config = expectRecord(value, "aisbench native config");
+  if (config.fixedLengthWarmups !== undefined && config.datasetInputTokens === undefined)
+    throw new TypeError("benchmark.workload.warmups requires inputTokens for a fixed-length dataset; use benchmark.config.warmups for native datasets");
   const v = config.datasetInputTokens === undefined ? config : fixedLengthDataset(config);
   rejectUnknown(v, ["backend", "datasets", "configFile", "files", "remoteConfigFile", "concurrency", "dataCount", "requestRate",
     "warmups", "maxOutputTokens", "stream", "pressureSeconds", "speculativeDecoding", "generationParams", "summarizer", "options",
