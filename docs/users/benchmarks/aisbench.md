@@ -12,9 +12,15 @@ See the [AISBench plugin guide](../../../plugins/aisbench/README.md) for install
 
 With `workload.type: dataset` and `dataset: gsm8k_gen`, omitting `inputTokens` sends each question with its native GSM8K template and variable prompt length. To send fixed-length prompts, set `inputTokens`, `outputTokens`, and `requests` directly under `workload`. Evaluator selects the GSM8K corpus from the dataset name. The generator cycles through GSM8K question texts in a seeded order and truncates to the requested number of tokens. Both streaming and non-streaming runs send the resulting text as `prompt` to `/v1/completions`. The official AISBench generator re-encodes each complete prompt with the load node's tokenizer. Set `inputTokens` to the desired prompt length and `outputTokens` to the per-request `max_tokens`. The service receives `ignore_eos: true` and `add_special_tokens: false`. Use a tokenizer matching the served model and check returned usage for the measured lengths. [4096/512 example at concurrency 1 and 8](../../../plugins/aisbench/playbook/08-gsm8k-completions.yaml)
 
+For fixed-length GSM8K, set `benchmark.workload.warmups: 8` to send eight extra requests before each measured performance pass. `requests` counts the measured requests. Omitting `warmups` or setting it to zero starts the performance pass immediately. Profiling uses its own single warmup request.
+
 Install the official generator with `pip install -e ./plugins/prefix_cache` from the AISBench checkout in the load node's AISBench Python environment. Set `target.load.aisbench.aisbenchWorkPath` to the checkout and `target.load.tokenizer` to the model tokenizer. Use `type: synthetic-text` and `workload.prefixCache` to configure shared prefixes. Existing shared-prefix experiments select GSM8K automatically. Omitting both the corpus and shared prefixes selects the native synthetic string dataset, which also accepts `warmups`.
 
+Each fixed-length GSM8K run records the generator imported on the load node. Open `performance/generator-provenance.json` or `profiling/generator-provenance.json` under the concurrency point to find the module, available distribution versions, and a SHA-256 digest covering the package’s Python source files. Compare the digest to detect source changes between runs with the same version number.
+
 ## Configure native performance runs in YAML
+
+For native AISBench runs using `workload.type: dataset` or `native`, set `benchmark.config.pressureSeconds: 30` for a 30-second pressure test. Run `arsi-evaluator inspect <experiment.yaml>` and check `invocation.plannedCommands` for each concurrency. With `collect: all`, the `performance` command includes `--pressure --pressure-time=30`. The `profiling` command uses a bounded request count. Options whose syntax depends on the installed AISBench parser, including `stream`, appear under `parserOptions`. The run records the final arguments in `native-plan.json`.
 
 ### Download the MMMU images on the benchmark host
 

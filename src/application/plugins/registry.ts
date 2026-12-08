@@ -2,7 +2,7 @@ import type { HardwareKind } from "../../core/contracts/hardware.js";
 import type { PhaseTimeoutOverrides } from "../../core/contracts/task.js";
 import { Service, type Context } from "@deepseek-ai/cordis";
 
-import type { ModelConfig, RuntimeAuth, Selection } from "../../core/contracts/config.js";
+import type { EffectiveConfig, ModelConfig, RuntimeAuth, Selection } from "../../core/contracts/config.js";
 import type { Benchmark } from "../../core/contracts/benchmark.js";
 import type { Environment } from "../../core/contracts/environment.js";
 import type { Metrics } from "../../core/contracts/metrics.js";
@@ -11,11 +11,13 @@ import type { RunStore } from "../../core/contracts/run-store.js";
 import type { TaskScheduler } from "../../core/contracts/scheduler.js";
 import type { Solver } from "../../core/contracts/solver.js";
 import type { Verifier } from "../../core/contracts/verifier.js";
-import { parseConfigProfile, type ConfigProfile } from "../../config/profile-schema.js";
+import { parseConfigProfile, type ConfigProfile, type ResolvedProfiles } from "../../config/profile-schema.js";
 import type { PluginConfigTransport } from "../../core/contracts/config-transport.js";
 
 import type { PluginRole, RoleImplementations, PluginConfigValidator, PluginFactory, FactoryContext, PreparedPlugin, PluginFactoryContext } from "../../core/contracts/plugin.js";
 import type { StoreDecoratorFactory } from "../../core/contracts/plugin-extension.js";
+import type { ExperimentCommands } from "../../core/contracts/experiment-commands.js";
+import type { InferenceTargetAdapter } from "../../core/contracts/inference-target.js";
 
 type Registration<R extends PluginRole = PluginRole> = {
   role: R;
@@ -23,6 +25,8 @@ type Registration<R extends PluginRole = PluginRole> = {
   validate: PluginConfigValidator<unknown>;
   factory: PluginFactory<R, unknown>;
   transport?: PluginConfigTransport;
+  commands?: ExperimentCommands<unknown, PluginRole>;
+  target?: InferenceTargetAdapter;
 };
 
 declare module "@deepseek-ai/cordis" {
@@ -69,8 +73,13 @@ export class EvaluatorRegistry extends Service {
     }, `evaluator.registerProfile(${JSON.stringify(key)})`);
   }
 
-  profiles(): ConfigProfile[] {
-    return structuredClone([...this.profileRegistrations.values()]);
+  profiles(): ConfigProfile[] & ResolvedProfiles {
+    const inferenceTargets = new Map<string, InferenceTargetAdapter | undefined>();
+    for (const entry of this.registrations.values()) {
+      if (entry.role === "solver") inferenceTargets.set(entry.name, entry.target);
+    }
+    // Keep executable adapters out of cloned or serialized profile metadata.
+    return Object.defineProperty(structuredClone([...this.profileRegistrations.values()]), "inferenceTargets", { value: inferenceTargets });
   }
 
   register<R extends PluginRole, T>(
@@ -79,8 +88,13 @@ export class EvaluatorRegistry extends Service {
     validate: PluginConfigValidator<T>,
     factory: PluginFactory<R, T>,
     transport?: PluginConfigTransport,
+    extensions?: ExperimentCommands<T, R> & { inferenceTarget?: R extends "solver" ? InferenceTargetAdapter : never },
   ): () => Promise<void> {
     if (name.trim() === "") throw new TypeError("plugin registration name must not be empty");
+    const target = extensions?.inferenceTarget;
+    if (target && (role !== "solver" || !/^[a-zA-Z][\w-]*$/u.test(target.loadKey) ||
+        ["ssh", "tokenizer", "data", "constructor"].includes(target.loadKey)))
+      throw new TypeError("Invalid inference target loadKey for " + role + " " + name);
     const key = `${role}:${name}`;
 
     // Service tracing replaces this.ctx with the calling plugin context. The
@@ -97,6 +111,8 @@ export class EvaluatorRegistry extends Service {
           validate: validate as PluginConfigValidator<unknown>,
           factory: factory as PluginFactory<R, unknown>,
           ...(transport === undefined ? {} : { transport }),
+          ...(extensions === undefined ? {} : { commands: extensions as ExperimentCommands<unknown, PluginRole> }),
+          ...(target ? { target } : {}),
         };
         this.registrations.set(key, registration);
         return () => {
@@ -111,6 +127,17 @@ export class EvaluatorRegistry extends Service {
 
   entries(): { role: PluginRole; name: string }[] {
     return [...this.registrations.values()].map(({ role, name }) => ({ role, name }));
+  }
+
+  *experimentCommands(experiment: EffectiveConfig, command: keyof ExperimentCommands<unknown>) {
+    for (const entry of this.registrations.values()) {
+      if (!entry.commands?.[command]) continue;
+      const selected = experiment[entry.role];
+      for (const selection of Array.isArray(selected) ? selected : [selected]) {
+        if (selection?.name === entry.name)
+          yield { role: entry.role, name: entry.name, commands: entry.commands, config: entry.validate(selection.config) };
+      }
+    }
   }
 
   has(role: PluginRole, name: string): boolean {

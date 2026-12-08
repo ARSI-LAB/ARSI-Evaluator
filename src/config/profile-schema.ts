@@ -2,6 +2,7 @@ import { assertJsonValue, parseMode, expectNonEmptyString, expectRecord, rejectU
 import { type Selection, type ExperimentMode } from "../core/contracts/config.js";
 import type { BenchmarkSelection, UserConfig } from "./user-schema.js";
 import type { ScenarioDefault } from "./evaluation-scenario.js";
+import type { InferenceTargetAdapter } from "../core/contracts/inference-target.js";
 import { workloadPresets, type WorkloadPreset } from "./inference-workload.js";
 
 export type ProfileRole = "benchmark" | "solver";
@@ -26,7 +27,17 @@ export type ConfigProfile = ProfileLayer & {
   versions?: Record<string, ProfileLayer>;
   scenarios?: Record<string, ProfileLayer>;
 };
-export type ResolvedProfiles = readonly ConfigProfile[];
+export type ResolvedProfiles = readonly ConfigProfile[] & {
+  readonly inferenceTargets?: ReadonlyMap<string, InferenceTargetAdapter | undefined>;
+};
+
+export function benchmarkLayers(chain: readonly ConfigProfile[], version: string | undefined, scenario: string | undefined): { layer: ProfileLayer; origin: string }[] {
+  return chain.flatMap(profile => [
+    { layer: profile, origin: `profile ${profile.id}` },
+    ...(version && profile.versions?.[version] ? [{ layer: profile.versions[version], origin: `profile ${profile.id}@${version}` }] : []),
+    ...(scenario && profile.scenarios?.[scenario] ? [{ layer: profile.scenarios[scenario], origin: `profile ${profile.id}/${scenario}` }] : []),
+  ]);
+}
 
 function layer(value: unknown, path: string): ProfileLayer {
   const record = expectRecord(value, path);

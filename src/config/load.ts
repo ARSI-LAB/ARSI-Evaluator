@@ -6,7 +6,7 @@ import { dirname, resolve, join } from "node:path";
 import { homedir } from "node:os";
 import { parse } from "yaml";
 import type { JsonValue } from "../core/contracts/task.js";
-import type { ConfigProfile } from "./profile-schema.js";
+import type { ResolvedProfiles } from "./profile-schema.js";
 import type { PluginRole } from "../core/contracts/plugin.js";
 import type { Selection } from "../core/contracts/config.js";
 import { parseDeployment } from "./deployment.js";
@@ -166,15 +166,16 @@ export async function readConfig(
   const source = expectRecord(parse(await readFile(absolutePath, "utf8"), { maxAliasCount: 100 }), "configuration");
   const registry = options.registry;
   {
-    const chain = validateExperiment(source, registry.profiles());
+    const profiles = registry.profiles();
+    const chain = validateExperiment(source, profiles);
     if (source.mode === "infer-engine") {
       const workload = expectRecord(expectRecord(source.benchmark, "benchmark").workload, "benchmark.workload");
       if (typeof workload.action === "string") workload.action = expandString(workload.action, env, "benchmark.workload.action");
     }
-    const target = await bindInferenceTarget(source, absolutePath, env, chain);
+    const target = await bindInferenceTarget(source, absolutePath, env, chain, profiles);
     const user = parseUserConfig(target.source);
     const benchmarkName = typeof user.benchmark === "string" ? user.benchmark : user.benchmark.name;
-    const { source: normalized, origins } = resolveInput(absolutePath, user, registry.profiles(), overrides);
+    const { source: normalized, origins } = resolveInput(absolutePath, user, profiles, overrides);
     if (typeof user.benchmark !== "string" && user.benchmark.workload) {
       const b = user.benchmark;
       origins["benchmark.workload.type"] = "user YAML";
@@ -207,7 +208,7 @@ export async function readConfig(
 }
 
 export interface ConfigRegistry {
-  profiles(): ConfigProfile[];
+  profiles(): ResolvedProfiles;
   validate(role: PluginRole, selection: Selection): void;
 }
 export type ConfigReadOptions = { networkConfigPath?: string; network?: import("../core/contracts/network.js").NetworkDocument; allowMissingAuth?: boolean; validatePlugins?: boolean; registry: ConfigRegistry; configDirectory?: string };

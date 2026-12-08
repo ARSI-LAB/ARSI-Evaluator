@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { parseEffectiveConfig } from "./effective.js";
 import { expandWorkload } from "./inference-workload.js";
 import { parseDeployment } from "./deployment.js";
-import { profileChain, validateProfiles, type ProfileLayer, type ResolvedProfiles } from "./profile-schema.js";
+import { benchmarkLayers, profileChain, validateProfiles, type ProfileLayer, type ResolvedProfiles } from "./profile-schema.js";
 import { DEFAULT_LOCAL_CONCURRENCY } from "./defaults.js";
 import { expectNonEmptyString, expectRecord } from "../core/validation/input.js";
 import { type CliOverrides, type EffectiveConfig, type Selection } from "../core/contracts/config.js";
@@ -129,11 +129,7 @@ export function resolveInput(configPath: string, input: UserConfig, profiles: Re
     if (selected !== undefined && !chain.some(profile => Object.hasOwn(profile[selector] ?? {}, selected)))
       throw new TypeError(`unknown ${selector === "versions" ? "version" : "scenario"} ${selected} for benchmark ${benchmark.name}`);
   }
-  for (const profile of chain) {
-    applyLayer(profile, `profile ${profile.id}`);
-    if (version !== undefined && profile.versions?.[version]) applyLayer(profile.versions[version], `profile ${profile.id}@${version}`);
-    if (scenario !== undefined && profile.scenarios?.[scenario]) applyLayer(profile.scenarios[scenario], `profile ${profile.id}/${scenario}`);
-  }
+  for (const { layer, origin } of benchmarkLayers(chain, version, scenario)) applyLayer(layer, origin);
   // Solver profiles have lower precedence than user YAML, including the selected solver's private config.
   const baselineSolver = expectRecord(source.benchmark, "benchmark").solver;
   const baselineSolverOrigin = origins["benchmark.solver.name"] ?? "framework default";

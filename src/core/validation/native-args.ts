@@ -8,6 +8,3 @@ export function nativeArguments(value: unknown, reserved: readonly string[]): st
   }
   return [...value];
 }
-
-export const agentXManagedArgs = ["--url","--endpoint","--model","--tokenizer","--output-artifact-dir","--scenario"];
-export const aisbenchManagedArgs = ["--agent-api-key","--api-key","--api-base","--ak","-k","--env-file","--mode","-m","--work-dir","-w","--url","--model-name","--host-ip","--host-port","--config-dir","--reuse"];

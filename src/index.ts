@@ -1,6 +1,9 @@
 export type * from "./core/contracts/hardware.js";
-export { nativeArguments, aisbenchManagedArgs } from "./core/validation/native-args.js";
+export { nativeArguments } from "./core/validation/native-args.js";
+export type { InferenceTargetAdapter } from "./core/contracts/inference-target.js";
 export { serviceDiagnosticSection } from "./plugins/metrics/agentx-measurement-files.js";
+export { inferenceServiceRoot } from "./runtimes/shared/inference-endpoint.js";
+export { checkInferenceService, runPythonProbe } from "./runtimes/agentx/service-probe.js";
 export { captureServiceProfile } from "./runtimes/agentx/service-profile.js";
 export { serviceProfileMeasurements, collectionEvidence as validateServiceEvidence, parseProfileConfig as parseServiceProfile, type AgentXProfileConfig as ServiceProfileConfig } from "./plugins/benchmarks/inference-engine/shared/service-collections.js";
 export type * from "./core/contracts/task.js";
@@ -13,6 +16,7 @@ export { ERROR_CODES, type ErrorCode, type ErrorDefinition } from "./core/errors
 export { classifyError, normalizeFailure, type ErrorContext } from "./core/errors/classify.js";
 export { failureDecision } from "./core/policies/error-policy.js";
 export type * from "./core/contracts/benchmark.js";
+export type * from "./core/contracts/experiment-commands.js";
 export type * from "./core/contracts/environment.js";
 export type * from "./core/contracts/image-cleanup.js";
 export type * from "./core/contracts/solver.js";
@@ -46,7 +50,7 @@ export { bootstrap, type BootstrappedComponents } from "./application/plugins/bo
 export type { EvaluatorRegistry } from "./application/plugins/registry.js";
 export {
   Evaluator, EvaluatorRunError, type EvaluationResult, type EvaluatorRunOptions,
-  type DoctorOptions, type DoctorReport, type CleanupOptions,
+  type DoctorOptions, type DoctorReport, type InspectOptions, type InspectionReport, type CleanupOptions,
 } from "./application/evaluator.js";
 export type { ProgressEvent, ProgressListener, LiveProgress } from "./core/progress/progress.js";
 export type * from "./core/contracts/activity.js";

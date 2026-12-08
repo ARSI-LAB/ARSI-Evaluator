@@ -1,4 +1,4 @@
-import type { ConfigProfile } from "./profile-schema.js";
+import { benchmarkLayers, profileChain, type ConfigProfile, type ProfileLayer, type ResolvedProfiles } from "./profile-schema.js";
 import { readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { parse } from "yaml";
@@ -10,7 +10,7 @@ function without(row: Row, keys: string[]) {
   return Object.fromEntries(Object.entries(row).filter(([key]) => !keys.includes(key)));
 }
 
-export async function bindInferenceTarget(source: Row, file: string, env: Record<string, string | undefined>, profiles: ConfigProfile[]) {
+export async function bindInferenceTarget(source: Row, file: string, env: Record<string, string | undefined>, chain: ConfigProfile[], profiles: ResolvedProfiles) {
   if (source.mode !== "infer-engine") return { source };
   const name = typeof source.target === "string" ? expectNonEmptyString(source.target, "target") : undefined;
   const path = resolve(dirname(file), env.EVALUATOR_TARGETS ?? "targets.yaml");
@@ -22,87 +22,71 @@ export async function bindInferenceTarget(source: Row, file: string, env: Record
     selection = targets[name];
   }
   const target = expectRecord(selection, "target");
-  return { source: expandInferenceTarget(source, target, profiles), inline: target, name, path };
+  return { source: expandInferenceTarget(source, target, chain, profiles), inline: target, name, path };
 }
 
-function agentXSettings(load: Row, service: Row) {
-  const solver = record(load.agentx, "target.load.agentx");
-  rejectUnknown(solver, ["pythonExecutable", "requestTimeoutSeconds", "tokenizerRevision", "trustRemoteCode", "networkLatency", "cacheDir"], "target.load.agentx");
-  const telemetry = ascendTelemetry(load, service);
-  return { ...solver, ...(telemetry ? { telemetry } : {}), ...(load.ssh === undefined ? {} : { loadNode: expectNonEmptyString(load.ssh, "target.load.ssh") }),
-    ...(load.tokenizer === undefined ? {} : { tokenizer: load.tokenizer }) };
+function defaultSolver(layer: ProfileLayer) {
+  const benchmark = layer.defaults?.benchmark;
+  const solver = typeof benchmark === "object" ? benchmark.solver : undefined;
+  return typeof solver === "string" ? solver : solver?.name;
 }
 
-function ascendTelemetry(load: Row, service: Row) {
-  const telemetry = service.telemetry === undefined ? undefined : { ...expectRecord(service.telemetry, "target.service.telemetry") };
-  if (telemetry?.ascend !== undefined) {
-    const ascend = expectRecord(telemetry.ascend, "target.service.telemetry.ascend");
-    if (ascend.mode === "local" && (service.ssh || load.ssh))
-      throw new TypeError("target.service.telemetry.ascend.mode: local requires a local serving node and load generator; use a serving-node exporter or benchmark.collect: profiling");
-    if (ascend.mode === "local" && ascend.devices === undefined && Array.isArray(service.devices))
-      telemetry.ascend = { ...ascend, devices: service.devices.map(deviceId => ({ deviceId })) };
+function targetSolver(chain: ConfigProfile[], profiles: ResolvedProfiles, version: string | undefined, scenario: string | undefined) {
+  let selected: string | undefined;
+  for (const { layer } of benchmarkLayers(chain, version, scenario)) selected = defaultSolver(layer) ?? selected;
+  if (!selected) throw new TypeError("Inference benchmark profile must select a solver");
+  if (profiles.some(profile => profile.role === "solver" && profile.id === selected)) {
+    for (const profile of profileChain(profiles, "solver", selected)) {
+      selected = profile.plugin?.name ?? defaultSolver(profile) ?? selected;
+    }
   }
-  return telemetry;
+  return selected;
 }
 
-function recommendationSettings(load: Row, service: Row) {
-  if (load.ssh) throw new TypeError("Recommendation runs the load generator locally");
-  const telemetry = ascendTelemetry(load, service);
-  if (telemetry?.vllm) throw new TypeError("Use benchmark.config.engineMetrics for recommendation engine metrics");
-  const settings = record(load.recommendation, "target.load.recommendation");
-  rejectUnknown(settings, ["pythonExecutable", "requestTimeoutSeconds", "lengthToleranceTokens"], "target.load.recommendation");
-  return { ...settings, ...(telemetry ? { telemetry } : {}), ...(load.tokenizer === undefined ? {} : { tokenizerPath: load.tokenizer }) };
-}
-
-function aisbenchSettings(load: Row) {
-  const solver = record(load.aisbench, "target.load.aisbench");
-  rejectUnknown(solver, ["pythonExecutable", "version", "aisbenchWorkPath", "workingDirectory", "workRoot", "pollIntervalSeconds", "podInfo"], "target.load.aisbench");
-  const ssh = typeof load.ssh === "string" ? { host: load.ssh } : expectRecord(load.ssh, "target.load.ssh");
-  return { remote: { ...without(solver, ["version", "podInfo"]), ssh, aisbenchVersion: expectNonEmptyString(solver.version, "target.load.aisbench.version") },
-    ...(load.tokenizer === undefined ? {} : { tokenizerPath: load.tokenizer }), ...(solver.podInfo ? { podInfo: solver.podInfo } : {}) };
-}
-
-export function expandInferenceTarget(source: Row, target: Row, profiles: ConfigProfile[]) {
+export function expandInferenceTarget(source: Row, target: Row, chain: ConfigProfile[], profiles: ResolvedProfiles) {
   rejectUnknown(target, ["service", "load"], "target");
   const raw = expectRecord(source.benchmark, "benchmark");
-  const defaultSolver = profiles.flatMap(profile => {
-    const selection = profile.defaults?.benchmark;
-    return typeof selection === "object" && selection.solver ? [selection.solver] : [];
-  }).at(-1);
-  const solverName = typeof defaultSolver === "string" ? defaultSolver : defaultSolver?.name;
-  const isAgent = solverName === "agentx-replay";
-  const gr = solverName === "sglang-gr";
   const workload = expectRecord(raw.workload, "benchmark.workload");
-  const dataOnly = workload.type === "synthetic-multimodal" && ["prepare", "validate"].includes(String(workload.action));
+  const type = expectNonEmptyString(workload.type, "benchmark.workload.type");
+  const preset = chain.findLast(profile => profile.workloads?.[type])?.workloads?.[type];
+  const dataOnly = preset?.dataOnlyActions?.includes(String(workload.action));
+  const scenario = preset?.scenario;
+  const version = raw.version === undefined ? chain.findLast(profile => profile.defaultVersion)?.defaultVersion : expectNonEmptyString(raw.version, "benchmark.version");
+  const implementation = targetSolver(chain, profiles, version, scenario);
+  const adapters = profiles.inferenceTargets;
+  if (!adapters?.has(implementation)) throw new TypeError("No inference target registration for solver " + implementation + "; use the registered profile catalog");
+  const adapter = adapters.get(implementation);
   const load = record(target.load, "target.load");
-  rejectUnknown(load, ["ssh", "tokenizer", "agentx", "aisbench", "recommendation", "data"], "target.load");
-  const service = target.service === undefined && dataOnly ? {} : expectRecord(target.service, "target.service");
+  const sections = [...adapters.values()].flatMap(binding => binding ? [binding.loadKey] : []);
+  rejectUnknown(load, ["ssh", "tokenizer", "data", ...sections], "target.load");
+  if (!adapter && (load.ssh !== undefined || load.tokenizer !== undefined || load.data !== undefined))
+    throw new TypeError("No target adapter to bind target.load settings for solver " + implementation);
+  const service = record(target.service, "target.service");
   const deployment = ["engine", "ssh", "devices", "traceDirectory", "samplerPython", "analysisPython", "nodeMetrics", "telemetry"];
   rejectUnknown(service, [...deployment, "model", "base_url", "api_key", "provider", "api", "inputModalities", "maxTokens", "contextWindow", "reasoningEffort", "retry"], "target.service");
   const model = without(service, deployment);
+  const engine = expectNonEmptyString(service.engine ?? adapter?.defaultEngine ?? "vllm", "target.service.engine");
+  if (!(adapter?.engines ?? ["sglang", "vllm"]).includes(engine)) throw new TypeError("Unsupported target.service.engine " + engine + " for " + implementation);
+  const binding = adapter?.bind({
+    settings: record(load[adapter.loadKey], "target.load." + adapter.loadKey),
+    load: { ssh: load.ssh, tokenizer: load.tokenizer, data: record(load.data, "target.load.data") },
+    service, engine, workload,
+  }) ?? { solverConfig: {} };
   if (!dataOnly) expectNonEmptyString(model.model, "target.service.model");
-  const engine = service.engine ?? (gr ? "sglang" : "vllm");
-  if (engine !== "sglang" && engine !== "vllm") throw new TypeError("target.service.engine must be vllm or sglang");
-  const data = record(load.data, "target.load.data");
-  rejectUnknown(data, ["mmmuParquetDir", "outputDirectory", "corpusPath"], "target.load.data");
-  const config = { ...record(raw.config, "benchmark.config") };
-  if (gr && engine === "vllm") {
-    config.protocol = "vllm";
-    config.engineMetrics ??= ["vllm:num_requests_running", "vllm:num_requests_waiting", "vllm:kv_cache_usage_perc"];
-  }
-  if (workload.type === "synthetic-multimodal" && workload.manifest === undefined)
-    config.multimodalGeneration = { ...data, ...(workload.action === "prepare" ? { outputDirectory: data.outputDirectory ?? ".evaluator-prepared" } : {}) };
+  const profiling = raw.collect === "profiling" || raw.collect === "all";
+  const config: Row = { ...binding.benchmarkDefaults, ...(!dataOnly && !profiling ? binding.performanceDefaults : {}),
+    ...record(raw.config, "benchmark.config") };
   if (raw.profiling !== undefined && !["profiling", "all"].includes(String(raw.collect)))
     throw new TypeError("benchmark.profiling requires benchmark.collect: profiling or all");
-  if (raw.collect === "profiling" || raw.collect === "all") {
+  if (profiling) {
     const policy = record(raw.profiling, "benchmark.profiling");
-    const unit = isAgent ? "traces" : "requests";
+    const unit = adapter?.profilingUnit ?? "requests";
     rejectUnknown(policy, ["preset", unit, "exportTimeoutSeconds"], "benchmark.profiling");
     config.profiling = { ...without(service, [...Object.keys(model), "ssh", "engine", "telemetry"]),
       provider: engine, ...(service.ssh ? { serviceNode: service.ssh } : {}), ...without(policy, [unit]), ...(policy[unit] === undefined ? {} : { traceCount: policy[unit] }) };
-  } else if (!dataOnly && engine === "sglang") config.engineMetrics ??= ["sglang:token_usage", "sglang:num_running_reqs", "sglang:num_queue_reqs"];
+  }
   const { target: _target, ...rest } = source;
   const { profiling: _policy, ...benchmark } = raw;
-  const settings = gr ? recommendationSettings(load, service) : isAgent ? agentXSettings(load, service) : aisbenchSettings(load);
-  return { ...rest, services: dataOnly ? {} : { default: model }, benchmark: { ...benchmark, config, solver: { ...(gr && engine === "vllm" ? { name: "vllm-gr" } : {}), config: settings } } };
+  return { ...rest, services: dataOnly ? {} : { default: model }, benchmark: { ...benchmark, config,
+    solver: { ...(binding.solverName ? { name: binding.solverName } : {}), config: binding.solverConfig } } };
 }

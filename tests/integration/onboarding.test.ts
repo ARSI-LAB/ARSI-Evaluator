@@ -10,6 +10,7 @@ import { JobsClient } from "../../src/infrastructure/ray/jobs-client.js";
 import { diagnose } from "../../src/application/diagnostics/doctor.js";
 import { benchmarkInfo } from "../../src/application/benchmarks.js";
 import { openPluginRegistry } from "../../src/application/plugins/open-registry.js";
+import { Evaluator } from "../../src/application/evaluator.js";
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -32,10 +33,20 @@ export function apply(ctx) {
     async prepare() { return { input: { id: "a", prompt: "6 times 7" }, verification: "private-expected",
       solveEnv: { workdir: ".", image: null, initialFiles: [], runtime: [] }, verifyEnv: null, transfer: null }; },
     async verify(task, result) { return { score: result.finalText === "42" ? 1 : 0, passed: result.finalText === "42", details: {} }; }
-  }));
+  }), undefined, {
+    inspect() { return { executable: "fixture-cli", arguments: [process.env.MODEL_API_KEY], plannedCommands: [] }; },
+    async doctor(config, { check }) {
+      await check("fixture dependency", async () => { if (config.unavailable) throw new Error(process.env.MODEL_API_KEY); });
+    }
+  });
+  ctx.evaluator.register("solver", "unused-solver", v => v, () => { throw Error("unused factory"); }, undefined, {
+    inspect() { throw Error("unused inspect"); }, doctor() { throw Error("unused doctor"); }
+  });
   ctx.evaluator.register("solver", "fixture-solver", v => v, () => { event("solver-factory"); return {
     requirements() { return []; }, async solve(input) { if (JSON.stringify(input).includes("private-expected")) throw new Error("private material leaked"); return { finalText: "42", usage: { inputTokens: null, outputTokens: null, totalTokens: null } }; }
-  }; });
+  }; }, undefined, {
+    inspect(config) { if (config.preview) return { executable: "fixture-solver", arguments: [], plannedCommands: [] }; }
+  });
 }`);
   const patch = join(root, "patch.yaml"), file = join(root, "experiment.yaml");
   await writeFile(patch, stringify([{ insert: [{ id: "fixture", name: "./plugin.mjs" }] }]));
@@ -56,7 +67,17 @@ test("discovery, init, doctor, run and report work through the same explicit pat
   expect(await runCli(["init", "--benchmark", "fixture", "--output", f.file, "--patch", f.patch], f.io)).toBe(2);
   expect(await readFile(f.file, "utf8")).toBe(original);
   expect(await runCli(["doctor", f.file, "--patch", f.patch], f.io)).toBe(0);
-  expect(JSON.parse(f.out.at(-1) ?? "").checks).toContainEqual(expect.objectContaining({ status: "not-checked", name: "model and task execution" }));
+  const checks = JSON.parse(f.out.at(-1)!).checks;
+  expect(checks).toContainEqual(expect.objectContaining({ name: "fixture dependency", status: "passed" }));
+  expect(checks).toContainEqual(expect.objectContaining({ status: "not-checked", name: "model and task execution" }));
+  expect(await runCli(["inspect", f.file, "--patch", f.patch], f.io)).toBe(0);
+  const inspected = JSON.parse(f.out.at(-1)!);
+  expect(inspected.invocation).toMatchObject({ executable: "fixture-cli", arguments: ["[redacted]"] });
+  const evaluator = new Evaluator();
+  expect(await evaluator.inspect({ configPath: f.file, patchPath: f.patch })).toEqual(inspected);
+  expect((await evaluator.doctor({ configPath: f.file, patchPath: f.patch })).checks)
+    .toContainEqual(expect.objectContaining({ name: "fixture dependency", status: "passed" }));
+
   expect(await readFile(f.events, "utf8")).toBe("");
   expect(await runCli(["run", f.file, "--patch", f.patch], f.io)).toBe(0);
   const run = f.out.at(-1);
@@ -65,6 +86,24 @@ test("discovery, init, doctor, run and report work through the same explicit pat
   expect(await readFile(join(run, "report.md"), "utf8")).toContain('| 正确率 | 100.00% |');
   expect(f.out.join("\n") + f.errors.join("\n")).not.toContain("never-print-this");
 }, 30_000);
+
+test("multiple selected components contribute previews and a failed diagnostic preserves other checks", async () => {
+  const f = await fixture();
+  await writeFile(f.file, stringify({
+    services: { default: { model: "fixture", base_url: "https://fixture.invalid", api_key: "${MODEL_API_KEY}" } },
+    benchmark: { name: "fixture", config: { unavailable: true }, solver: { name: "fixture-solver", config: { preview: true } } },
+  }));
+  const evaluator = new Evaluator();
+  const options = { configPath: f.file, patchPath: f.patch };
+  const inspected = await evaluator.inspect(options);
+  expect(inspected.invocations).toEqual([
+    { role: "benchmark", name: "fixture", invocation: { executable: "fixture-cli", arguments: ["[redacted]"], plannedCommands: [] } },
+    { role: "solver", name: "fixture-solver", invocation: { executable: "fixture-solver", arguments: [], plannedCommands: [] } },
+  ]);
+  const { checks } = await evaluator.doctor(options);
+  expect(checks).toContainEqual({ name: "fixture dependency", status: "failed", detail: "[redacted]" });
+  expect(checks).toContainEqual(expect.objectContaining({ name: "configuration", status: "passed" }));
+});
 
 test("init includes an explicit independent judge service from the profile", async () => {
   const f = await fixture();
@@ -104,14 +143,17 @@ test.skipIf(process.platform === "win32")("doctor applies the same Python versio
   const python = join(f.root, "python");
   await writeFile(f.file, stringify({ mode: "infer-engine", target: { service: { model: "fixture", base_url: "https://fixture.invalid", api_key: "${MODEL_API_KEY}" } },
     benchmark: { name: "agentx", workload: { type: "replay", traces: 2 } } }));
-  const config = await loadConfig(f.file, {}, process.env);
-  await writeFile(python, "#!/bin/sh\nprintf '3.10.12\\n'\n"); await chmod(python, 0o700);
-  config.experiment.solver.config.pythonExecutable = python;
-  expect(await diagnose(config, f.file, AbortSignal.timeout(5000))).toContainEqual(expect.objectContaining({ name: "AgentX Python", status: "failed" }));
-  delete config.experiment.solver.config.pythonExecutable;
-  vi.stubEnv("PYTHON_BIN", python);
-  await writeFile(python, '#!/bin/sh\nprintf "3.12.8\\n"\nprintf selected > "$0.selected"\n');
-  expect(await diagnose(config, f.file, AbortSignal.timeout(5000))).toContainEqual(expect.objectContaining({ name: "AgentX Python", status: "passed" }));
+  const registry = await openPluginRegistry();
+  try {
+    const config = await loadConfig(f.file, {}, process.env, { registry });
+    await writeFile(python, "#!/bin/sh\nprintf '3.10.12\\n'\n"); await chmod(python, 0o700);
+    config.experiment.solver.config.pythonExecutable = python;
+    expect(await diagnose(config, f.file, AbortSignal.timeout(5000), registry)).toContainEqual(expect.objectContaining({ name: "AgentX Python", status: "failed" }));
+    delete config.experiment.solver.config.pythonExecutable;
+    vi.stubEnv("PYTHON_BIN", python);
+    await writeFile(python, '#!/bin/sh\nprintf "3.12.8\\n"\nprintf selected > "$0.selected"\n');
+    expect(await diagnose(config, f.file, AbortSignal.timeout(5000), registry)).toContainEqual(expect.objectContaining({ name: "AgentX Python", status: "passed" }));
+  } finally { await registry.dispose(); }
   expect(await readFile(`${python}.selected`, "utf8")).toBe("selected");
   expect(await readFile(f.events, "utf8")).toBe("");
 });

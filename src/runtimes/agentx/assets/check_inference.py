@@ -1,5 +1,4 @@
 """Read-only service and filesystem probes for the evaluator doctor command."""
-from importlib.metadata import version
 import json
 import os
 from pathlib import Path
@@ -18,7 +17,7 @@ def main():
     config = json.load(sys.stdin)
     headers = {"Authorization": "Bearer " + config["key"]} if config.get("key") else {}
     def get(path):
-        root = re.sub(r"(/v1)?(/(?:chat/)?completions)?/?$", "", config["endpoint"].rstrip("/"))
+        root = config["root"].rstrip("/")
         with build_opener(DirectRequests()).open(Request(root + path, headers=headers), timeout=10) as response:
             return json.load(response)
     if "model" in config and config["model"] not in [model.get("id") for model in get("/v1/models").get("data", [])]:
@@ -26,13 +25,6 @@ def main():
     for name in config.get("paths", []):
         if not os.access(name, os.R_OK):
             raise ValueError("Cannot read " + name)
-    if config.get("version") and version("ais-bench-benchmark") != config["version"]:
-        raise ValueError("AISBench installation version mismatch")
-    if config.get("gsm8kGeneration"):
-        try:
-            from ais_bench_prefix_cache.generation import build_prompt
-        except ImportError as exc:
-            raise RuntimeError("Install AISBench plugins/prefix_cache in the load node's AISBench Python environment") from exc
     if "trace" in config:
         path = Path(config["trace"])
         if not path.is_dir() or not os.access(path, os.R_OK | os.W_OK | os.X_OK):

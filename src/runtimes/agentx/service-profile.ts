@@ -1,3 +1,4 @@
+import { inferenceServiceRoot } from "../shared/inference-endpoint.js";
 import { execFile } from "node:child_process";
 import { chmod, mkdir, mkdtemp, realpath, writeFile } from "node:fs/promises";
 import { ProfileNode } from "./profile-node.js";
@@ -32,9 +33,7 @@ export async function captureServiceProfile<T>(options: ProfileOptions, measure:
 
 async function captureWindow<T>(options: ProfileOptions, node: ProfileNode | undefined, measure: () => Promise<T>, warmup?: () => Promise<void>): Promise<{ measurement: T; profile: unknown }> {
   const { directory, signal } = options;
-  const base = new URL(options.endpoint);
-  if (!["http:", "https:"].includes(base.protocol) || base.username || base.password || base.search || base.hash)
-    throw new TypeError("Service profiling requires a credential-free HTTP(S) service URL");
+  const base = new URL(inferenceServiceRoot(options.endpoint));
   const python = node ? { executable: "python3" } : options.collectorPython
     ? { executable: options.collectorPython } : await resolveAgentXPython(options.pythonExecutable, signal);
   const fixed = options.provider === "vllm";
@@ -76,7 +75,6 @@ async function captureWindow<T>(options: ProfileOptions, node: ProfileNode | und
     args.push(baseline);
     if (options.analysisPython) args.push(options.analysisPython);
   }
-  base.pathname = base.pathname.replace(/\/+$/u, "").replace(/\/(?:chat\/)?completions$/u, "").replace(/\/v1$/u, "") + "/";
   async function post(route: string, body: object | undefined, controlSignal: AbortSignal) {
     if (node) {
       const status = Number(await node.run("http", { url: new URL(route, base).href, key: options.key, body }, controlSignal));

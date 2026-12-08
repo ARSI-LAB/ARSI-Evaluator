@@ -3,13 +3,14 @@ role: benchmark
 workloads:
   dataset:
     scenario: native
-    fields: { backend: backend, dataset: datasets, requests: dataCount, stream: stream, inputTokens: datasetInputTokens, outputTokens: maxOutputTokens }
+    fields: { backend: backend, dataset: datasets, requests: dataCount, stream: stream, inputTokens: datasetInputTokens, warmups: fixedLengthWarmups, outputTokens: maxOutputTokens }
   synthetic-text:
     scenario: native
     fields: { corpus: syntheticWorkload.dataset, inputTokens: syntheticWorkload.inputLength, outputTokens: syntheticWorkload.outputLength, requests: dataCount, prefixCache: syntheticWorkload.prefixCache, testType: syntheticWorkload.testType, requestRate: syntheticWorkload.requestRate, warmups: syntheticWorkload.warmups }
     defaults: { syntheticText: true }
   synthetic-multimodal:
     scenario: native
+    dataOnlyActions: [prepare, validate]
     fields: { images: multimodalGeneration.imageScenario, textTokens: multimodalGeneration.textTokens, sampleOutputTokens: multimodalGeneration.outputTokens, requests: dataCount, outputTokens: maxOutputTokens, manifest: multimodalManifest, action: multimodalAction, backend: backend, stream: stream }
 extends: aisbench-native
 example: { workload: { type: dataset, dataset: gsm8k_gen } }
