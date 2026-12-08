@@ -12,6 +12,8 @@
 
 `doctor(config, context)` 通过 `await context.check("检查名", async () => ...)` 添加检查，用 `context.signal` 取消探测。失败原因会脱敏，其他检查仍可执行。Ray Jobs 的节点检查沿用远端诊断流程。`inspect(config, context)` 离线返回 `CommandPreview`，也可以返回 `undefined`。命令预览只读配置，避免启动服务或访问 SSH。单个预览写入 `invocation`，多个预览写入带有组件名与角色的 `invocations`。CLI 与 SDK 的 `evaluator.doctor()`、`evaluator.inspect()` 使用同一注册表。公开类型为 `ExperimentCommands<T>`、`DoctorContext`、`ExperimentCommandContext` 和 `CommandPreview`。
 
+Metrics 和 Reporter 的 `doctor` 回调收到本组件校验后的配置，上下文只含 `directory`、`signal` 和 `check`。需要单独声明回调类型时，可写 `ExperimentCommands<T, "metrics">` 或 `ExperimentCommands<T, "reporter">`。Benchmark 和 Solver 的服务探测使用 Solver 绑定的密钥，Verifier 使用自身绑定的密钥。只有绑定并解析了相应凭据，宿主才提供 `context.serviceKey`。
+
 ## 为推理 Solver 注册 target
 
 Solver 注册时可在第六个参数中提供 `inferenceTarget`。例如，下面的绑定让 `foo` 读取 `target.load.foo`。宿主根据工作负载选择的场景、版本和 Solver profile 找到实际实现，命名和内联 target 使用相同的绑定。

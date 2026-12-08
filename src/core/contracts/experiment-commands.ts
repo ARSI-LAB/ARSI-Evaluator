@@ -1,4 +1,5 @@
 import type { EffectiveConfig } from "./config.js";
+import type { PluginRole } from "./plugin.js";
 import type { JsonValue } from "./task.js";
 
 export type ExperimentCommandContext = {
@@ -6,15 +7,18 @@ export type ExperimentCommandContext = {
   directory: string;
   origins: Record<string, string>;
 };
-export type DoctorContext = ExperimentCommandContext & {
+type DoctorChecks = {
+  directory: string;
   signal: AbortSignal;
-  serviceKey?: string;
   check: (name: string, probe: () => Promise<unknown>) => Promise<void>;
 };
+export type DoctorContext<R extends PluginRole = "benchmark"> = R extends "metrics" | "reporter"
+  ? DoctorChecks
+  : DoctorChecks & ExperimentCommandContext & (R extends "benchmark" | "solver" | "verifier" ? { serviceKey?: string } : {});
 
 /** Optional callbacks owned by a registered component. Inspect must be offline and side-effect free. */
-export type ExperimentCommands<T> = {
-  doctor?: (config: T, context: DoctorContext) => Promise<void>;
+export type ExperimentCommands<T, R extends PluginRole = "benchmark"> = {
+  doctor?: (config: T, context: DoctorContext<R>) => Promise<void>;
   inspect?: (config: T, context: ExperimentCommandContext) => CommandPreview | undefined;
 };
 export type CommandPreview = {

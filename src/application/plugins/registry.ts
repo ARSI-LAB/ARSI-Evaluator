@@ -25,7 +25,7 @@ type Registration<R extends PluginRole = PluginRole> = {
   validate: PluginConfigValidator<unknown>;
   factory: PluginFactory<R, unknown>;
   transport?: PluginConfigTransport;
-  commands?: ExperimentCommands<unknown>;
+  commands?: ExperimentCommands<unknown, PluginRole>;
   target?: InferenceTargetAdapter;
 };
 
@@ -88,7 +88,7 @@ export class EvaluatorRegistry extends Service {
     validate: PluginConfigValidator<T>,
     factory: PluginFactory<R, T>,
     transport?: PluginConfigTransport,
-    extensions?: ExperimentCommands<T> & { inferenceTarget?: R extends "solver" ? InferenceTargetAdapter : never },
+    extensions?: ExperimentCommands<T, R> & { inferenceTarget?: R extends "solver" ? InferenceTargetAdapter : never },
   ): () => Promise<void> {
     if (name.trim() === "") throw new TypeError("plugin registration name must not be empty");
     const target = extensions?.inferenceTarget;
@@ -111,7 +111,7 @@ export class EvaluatorRegistry extends Service {
           validate: validate as PluginConfigValidator<unknown>,
           factory: factory as PluginFactory<R, unknown>,
           ...(transport === undefined ? {} : { transport }),
-          ...(extensions === undefined ? {} : { commands: extensions as ExperimentCommands<unknown> }),
+          ...(extensions === undefined ? {} : { commands: extensions as ExperimentCommands<unknown, PluginRole> }),
           ...(target ? { target } : {}),
         };
         this.registrations.set(key, registration);

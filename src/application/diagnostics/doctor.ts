@@ -5,6 +5,7 @@ import { createConnection } from "node:net";
 import { connect } from "node:tls";
 import { promisify } from "node:util";
 import type { LoadedConfig } from "../../config/loaded.js";
+import type { PluginRole } from "../../core/contracts/plugin.js";
 import { redactDiagnostic } from "../../core/errors/diagnostics.js";
 import { JobsClient } from "../../infrastructure/ray/jobs-client.js";
 import { parseJobsConfig } from "../../config/jobs.js";
@@ -69,15 +70,24 @@ export async function diagnose(config: LoadedConfig, file: string, signal: Abort
       else checks.push({ name: "Ray cluster", status: "not-checked", detail: "auto/local clusters are not started during diagnostics" });
     }
     const { experiment } = config;
-    const serviceKey = experiment.solver.service ? config.auths[experiment.solver.service]?.value : undefined;
+    const serviceBindings: Partial<Record<PluginRole, string | undefined>> = {
+      benchmark: experiment.solver.service, solver: experiment.solver.service, verifier: experiment.verifier?.service,
+    };
     for (const entry of registry.ctx.evaluator.experimentCommands(experiment, "doctor")) {
       signal.throwIfAborted();
       try {
-        await entry.commands.doctor?.(entry.config, { experiment, directory, origins: config.resolution?.origins ?? {},
-          signal, check, ...(serviceKey === undefined ? {} : { serviceKey }) });
+        const context = { directory, signal, check };
+        if (entry.role === "metrics" || entry.role === "reporter") {
+          await entry.commands.doctor?.(entry.config, context);
+        } else {
+          const service = serviceBindings[entry.role];
+          const serviceKey = service === undefined ? undefined : config.auths[service]?.value;
+          await entry.commands.doctor?.(entry.config, { ...context, experiment, origins: config.resolution?.origins ?? {},
+            ...(serviceKey === undefined ? {} : { serviceKey }) });
+        }
       } catch (error) {
         signal.throwIfAborted();
-        checks.push({ name: entry.name, status: "failed", detail: redactDiagnostic(error instanceof Error ? error.message : String(error), secrets) });
+        checks.push({ name: redactDiagnostic(entry.name, secrets), status: "failed", detail: redactDiagnostic(error instanceof Error ? error.message : String(error), secrets) });
       }
     }
     const source = config.experiment.benchmark.config.source;
