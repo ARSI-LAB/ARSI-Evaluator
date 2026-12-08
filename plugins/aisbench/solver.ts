@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile, appendFile } from "node:fs/promises";
 import { join, posix } from "node:path";
 import { setTimeout } from "node:timers/promises";
-import { bindService, bindSolverService, captureServiceProfile, validateServiceEvidence, fingerprintConfig, redactDiagnostic } from "arsi-evaluator";
+import { TrajectoryWriter, bindService, bindSolverService, captureServiceProfile, validateServiceEvidence, fingerprintConfig, redactDiagnostic, redactEvidence } from "arsi-evaluator";
 import type { JsonValue, Solver, AttemptContext, EnvironmentSession, PublicTask, SolveResult, PluginFactoryContext } from "arsi-evaluator";
 import { expectNonEmptyString, expectPositiveInteger, expectRecord } from "./validation.js";
 import { AisbenchRemoteClient, aisbenchBaseUrl } from "./ssh/client.js";
@@ -38,34 +38,40 @@ export class AisbenchSshSolver implements Solver {
   async provenance() { return { bundleDigest: await bundleDigest(), aisbenchVersion: this.config.remote.aisbenchVersion }; }
   async solve(input: PublicTask, _session: EnvironmentSession, context: AttemptContext): Promise<SolveResult> {
     await mkdir(context.paths.agent, { recursive: true });
-    const trajectory = join(context.paths.agent, "trajectory.jsonl");
-    const event = (seq: number, type: "start" | "end", data: Record<string, string>) =>
-      JSON.stringify({ schemaVersion: 1, key: context.key, seq, at: new Date().toISOString(), type, data }) + "\n";
-    await writeFile(trajectory, event(1, "start", { solver: "aisbench-ssh" }), { mode: 0o600 });
-    const payload = input.payload;
-    const phase = payload && typeof payload === "object" && !Array.isArray(payload) ? payload.phase : undefined;
-    let result: SolveResult;
-    if (phase === "performance" || phase === "profiling") {
-      try {
-        result = await this.collectPhase(input, context, phase, parseNativeConfig(expectRecord(payload, "AISBench payload").native));
-      } catch (cause) {
-        const message = redactDiagnostic(cause instanceof Error ? cause.message : "AISBench collection failed", Object.values(this.runtime.services).map(service => service.auth.value));
-        const outputs = join(context.paths.root, phase, "outputs");
-        await mkdir(outputs, { recursive: true });
-        await writeFile(join(outputs, "collection.json"), JSON.stringify({ phase, status: "failed", error: message }) + "\n");
-        throw cause;
-      }
-    } else result = await this.measure(input, context);
-    await appendFile(trajectory, event(2, "end", { status: "completed", finalText: result.finalText }));
-    return result;
+    const trajectory = new TrajectoryWriter(join(context.paths.agent, "trajectory.json"), context.key);
+    const secrets = Object.values(this.runtime.services).map(service => service.auth.value);
+    try {
+      await trajectory.append("start", { solver: "aisbench-ssh", prompt: redactDiagnostic(input.prompt, secrets) });
+      const payload = input.payload;
+      const phase = payload && typeof payload === "object" && !Array.isArray(payload) ? payload.phase : undefined;
+      let result: SolveResult;
+      if (phase === "performance" || phase === "profiling") {
+        try {
+          result = await this.collectPhase(input, context, trajectory, phase, parseNativeConfig(expectRecord(payload, "AISBench payload").native));
+        } catch (cause) {
+          const message = redactDiagnostic(cause instanceof Error ? cause.message : "AISBench collection failed", Object.values(this.runtime.services).map(service => service.auth.value));
+          const outputs = join(context.paths.root, phase, "outputs");
+          await mkdir(outputs, { recursive: true });
+          await writeFile(join(outputs, "collection.json"), JSON.stringify({ phase, status: "failed", error: message }) + "\n");
+          throw cause;
+        }
+      } else result = await this.measure(input, context, trajectory);
+      await trajectory.append("usage", result.usage);
+      await trajectory.append("end", { status: "completed", finalText: result.finalText,
+        ...(result.observations !== undefined && { measurement: redactEvidence(result.observations, secrets) }) });
+      return result;
+    } catch (error) {
+      await trajectory.append("error", { message: redactDiagnostic(error instanceof Error ? error.message : String(error), secrets) });
+      throw error;
+    } finally { await trajectory.close(); }
   }
 
-  private async collectPhase(input: PublicTask, context: AttemptContext, phase: "performance" | "profiling", native: NativeConfig): Promise<SolveResult> {
+  private async collectPhase(input: PublicTask, context: AttemptContext, trajectory: TrajectoryWriter, phase: "performance" | "profiling", native: NativeConfig): Promise<SolveResult> {
     const directory = join(context.paths.root, phase);
     await mkdir(join(directory, "outputs"), { recursive: true });
     let result: SolveResult;
     if (phase === "performance") {
-      result = await this.measure(input, context, phase);
+      result = await this.measure(input, context, trajectory, phase);
     } else {
       const profile = native.serviceProfiler;
       if (!profile) throw new Error("Missing service profiler configuration");
@@ -73,7 +79,7 @@ export class AisbenchSshSolver implements Solver {
       const batch = native.concurrency?.[0] ?? nativeBatchSize(native.nativeArgs ?? []) ?? 1;
       const count = diagnosticRequestCount(native);
       const runWindow = async (kind: "profiling" | "warmup", requests: number, finished?: () => void) => {
-        const window = await this.measure(input, context, kind, requests, finished);
+        const window = await this.measure(input, context, trajectory, kind, requests, finished);
         const evidence = expectRecord(window.observations, "AISBench diagnostic evidence");
         if (!Array.isArray(evidence.groups) || !evidence.groups.length ||
             evidence.groups.some(group => expectRecord(group, "AISBench window").status !== "measured"))
@@ -106,7 +112,7 @@ export class AisbenchSshSolver implements Solver {
     return result;
   }
 
-  private async measure(input: PublicTask, context: AttemptContext, phase?: "performance" | "profiling" | "warmup", count?: number, finished?: () => void): Promise<SolveResult> {
+  private async measure(input: PublicTask, context: AttemptContext, trajectory: TrajectoryWriter, phase?: "performance" | "profiling" | "warmup", count?: number, finished?: () => void): Promise<SolveResult> {
     const payload = input.payload;
     if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new TypeError("Invalid AISBench payload");
     const digest = await bundleDigest();
@@ -162,16 +168,19 @@ export class AisbenchSshSolver implements Solver {
     const agentDir = phase === "warmup" ? root : context.paths.agent;
     await writeFile(join(agentDir, "remote-job.json"), JSON.stringify({ jobDir, fingerprint, bundleDigest: digest }) + "\n");
     const session = join(agentDir, "session.jsonl");
-    const sessionLine = (operation: string, fields: Record<string, string | number | null> = {}) =>
-      JSON.stringify({ at: new Date().toISOString(), operation, ...fields }) + "\n";
-    await writeFile(session, sessionLine("deploy", { fingerprint }), { mode: 0o600 });
+    const sessionLine = async (operation: string, fields: Record<string, string | number | null> = {}) => {
+      const event = { at: new Date().toISOString(), operation, ...fields };
+      await trajectory.append("native_event", event);
+      return JSON.stringify(event) + "\n";
+    };
+    await writeFile(session, await sessionLine("deploy", { fingerprint }), { mode: 0o600 });
     let previousStatus: string | undefined;
     const readStatus = async (offset: number, signal: AbortSignal) => {
       const status = await client.status(jobDir, fingerprint, offset, signal);
       const entry = { state: status.state, phase: redactDiagnostic(status.phase, secrets), exitCode: status.exitCode };
       const serialized = JSON.stringify(entry);
       if (serialized !== previousStatus) {
-        await appendFile(session, sessionLine("status", entry));
+        await appendFile(session, await sessionLine("status", entry));
         previousStatus = serialized;
       }
       return status;
@@ -190,7 +199,7 @@ export class AisbenchSshSolver implements Solver {
       if (["missing", "failed", "cancelled"].includes(status.state)) {
         started = true; // start response can be lost; cancellation must still find the job.
         await client.call("start", jobDir, fingerprint, { config, restartToken: context.key.attemptId }, context.signal);
-        await appendFile(session, sessionLine("start"));
+        await appendFile(session, await sessionLine("start"));
       } else started = true;
       let offset = 0;
       for (;;) {

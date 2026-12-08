@@ -9,6 +9,7 @@ import signal
 import subprocess
 import sys
 import time
+import tempfile
 
 
 def launch_harness():
@@ -69,20 +70,51 @@ def run_measurement(request, telemetry, metrics_url, counters):
                 text = text.replace(secret, "[redacted]")
         return text
 
-    seq = 0
+    key = request["key"]
+    extra = {"run_id": key["runId"], "task_id": key["taskId"], "attempt_id": key["attemptId"],
+             "status": "running", "complete": False, "revision": 0}
+    def safe(value):
+        if isinstance(value, str):
+            return redact(value)
+        if isinstance(value, dict):
+            return {redact(name): safe(item) for name, item in value.items()}
+        if isinstance(value, list):
+            return [safe(item) for item in value]
+        return value
+
+    steps = []
+    trajectory = {"schema_version": "ATIF-v1.7", "session_id": key["attemptId"], "trajectory_id": key["attemptId"],
+                  "agent": {"name": "agentx", "version": "1.0.7", "model_name": redact(request["model"])}, "steps": steps, "extra": extra}
 
     def event(kind, data):
-        nonlocal seq
-        seq += 1
-        record = {"schemaVersion": 1, "seq": seq,
-                  "at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-                  "key": request["key"], "type": kind, "data": data}
-        with (output / "trajectory.jsonl").open("a", encoding="utf-8", newline="\n") as stream:
-            stream.write(redact(json.dumps(record)) + "\n")
+        at = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        if kind == "start":
+            extra["started_at"] = at
+        if kind == "end":
+            extra.update(ended_at=at, complete=True, status=data["status"])
+        steps.append({"step_id": len(steps) + 1, "source": "system", "timestamp": at, "message": kind,
+                      "extra": {"type": kind, "details": safe(data)}})
+        if kind == "start" and isinstance(request.get("prompt"), str):
+            steps.append({"step_id": len(steps) + 1, "source": "user", "timestamp": at, "message": redact(request["prompt"])})
+        extra["revision"] += 1
+        trajectory["final_metrics"] = {"total_steps": len(steps)}
+        stream = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=output, suffix=".tmp", delete=False)
+        temporary = Path(stream.name)
+        try:
+            with stream:
+                json.dump(trajectory, stream)
+                stream.write("\n")
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temporary, output / "trajectory.json")
+        finally:
+            temporary.unlink(missing_ok=True)
 
+    session = {"kind": "agentx", "key": key,
+               "phase": "warmup" if request.get("warmup") else workload.get("collection", {}).get("type", "performance")}
+    extra["native_events"] = [session]
     event("start", {"harnessVersion": "1.0.7", "workload": workload})
-    (output / "session.jsonl").write_text(json.dumps({"kind": "agentx", "key": request["key"],
-        "phase": "warmup" if request.get("warmup") else workload.get("collection", {}).get("type", "performance")}) + "\n", encoding="utf-8")
+    (output / "session.jsonl").write_text(json.dumps(session) + "\n", encoding="utf-8")
     args = [sys.executable, str(Path(__file__).resolve()), "--harness", "profile",
             "--scenario", "agentx", "--url", request["url"], "--endpoint", request["endpoint"],
             "--model", request["model"], "--tokenizer", request["tokenizerPath"],

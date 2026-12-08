@@ -119,7 +119,7 @@ function enabled(environment: "local" | "docker"): boolean {
 }
 
 async function checkEvidence(agent: string): Promise<void> {
-  for (const name of ["session.jsonl", "trajectory.jsonl", "stderr.log"]) {
+  for (const name of ["session.jsonl", "trajectory.json", "stderr.log"]) {
     expect(await readFile(join(agent, name), "utf8")).not.toContain(secret);
   }
 }

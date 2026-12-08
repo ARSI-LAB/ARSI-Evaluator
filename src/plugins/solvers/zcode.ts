@@ -91,7 +91,7 @@ export class ZCodeSolver implements Solver {
           prompt: input.prompt, token, media, toolPolicy: sessionToolPolicy("zcode", this.policy, session),
         }), "utf8"),
       }, signal);
-      return await consumeZCode(handle, context, [auth.value, token]);
+      return await consumeZCode(handle, { ...context, modelName: model.name, prompt: input.prompt }, [auth.value, token]);
     } finally {
       if (local) await rm(home, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }).catch(() => {
         context.warning?.({ code: "CLEANUP_FAILED", message: "Could not remove the temporary ZCode state directory" });

@@ -21,6 +21,8 @@ Experiment commands dispatch diagnostics and offline previews to the selected co
 
 Within core, `contracts/` defines interfaces, `execution/` runs evaluations, `preparation/` prepares tasks, `recovery/` handles resume and retry eligibility, `selection/` selects tasks, `results/` owns result/source rules, and `artifacts/` handles file manifests and trajectories. See the [repository directory tree](../../AGENTS.md#仓库目录结构).
 
+Runtimes publish model messages and tool results as ATIF checkpoints. Core validates attempt identity, reads usage and combines multi-step evidence. Tracer consumes those documents directly and retains a reader for historical JSONL streams.
+
 Config reads and parses configuration without loading plugin modules. [plugin-patch.ts](../../src/config/plugin-patch.ts) reads and validates patches and computes their digests; [load-module.ts](../../src/application/plugins/load-module.ts) resolves modules relative to the patch directory, reads package versions or hashes local files, and performs dynamic imports. Configuration file reads still involve I/O, so config is not entirely pure. Core also performs file I/O and invokes component I/O through contracts; its boundary excludes application assembly and concrete component dependencies. Infrastructure can use Evaluator contracts but does not decide scores, retry eligibility, or scheduling policy.
 
 ## Allowed Source Dependencies

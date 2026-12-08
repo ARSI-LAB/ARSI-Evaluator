@@ -330,7 +330,7 @@ export async function prepareJiuwenswarm(
           signal,
         );
       },
-      (handle, solveContext, signal) => consumeJiuwenswarm(handle, { ...solveContext, signal }, preparation.auth.value),
+      (handle, solveContext, signal) => consumeJiuwenswarm(handle, { ...solveContext, signal, modelName: preparation.model.name }, preparation.auth.value),
       ["text", "image"],
     );
   } catch (error) {
@@ -520,7 +520,7 @@ export async function prepareJiuwenswarmDocker(
         signal,
       );
     },
-    (handle, solveContext, signal) => consumeJiuwenswarm(handle, { ...solveContext, signal }, preparation.auth.value),
+    (handle, solveContext, signal) => consumeJiuwenswarm(handle, { ...solveContext, signal, modelName: preparation.model.name }, preparation.auth.value),
     ["text", "image"],
   );
 }

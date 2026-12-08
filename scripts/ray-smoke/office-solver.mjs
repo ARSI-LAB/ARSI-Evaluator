@@ -1,3 +1,4 @@
+import { TrajectoryWriter } from "arsi-evaluator";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -11,8 +12,11 @@ export function apply(ctx) {
       const drain = async stream => { for await (const _chunk of stream) { /* drain */ } };
       const [exit] = await Promise.all([process.done, drain(process.stdout), drain(process.stderr)]);
       if (exit.code !== 0) throw new Error("Hidden tests visible to solver");
-      const event = (seq, type) => JSON.stringify({ schemaVersion: 1, key: context.key, seq, at: new Date().toISOString(), type, data: null }) + "\n";
-      await writeFile(join(context.paths.agent, "trajectory.jsonl"), event(1, "start") + event(2, "end"));
+      const writer = new TrajectoryWriter(join(context.paths.agent, "trajectory.json"), context.key);
+      try {
+        await writer.append("start", { solver: "office-smoke" });
+        await writer.append("end", { status: "completed" });
+      } finally { await writer.close(); }
       await writeFile(join(context.paths.agent, "session.jsonl"), '{"fixture":true}\n');
       if (config.waitOnce) {
         let wait = false;

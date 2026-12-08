@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import { expect, test } from "vitest";
 import { LocalEnvironment } from "../../src/plugins/environments/local/environment.js";
 import { AgentBundleSolver } from "../../src/plugins/solvers/agentbundle.js";
-import { validateSequence, type TrajectoryEvent } from "../../src/core/artifacts/trajectory.js";
+import { assertAtif } from "../../src/core/artifacts/read-atif.js";
 import type { EnvironmentSession } from "../../src/core/contracts/environment.js";
 
 const bundlePath = process.env.HERMES_BUNDLE_PATH ?? resolve("tests/fixtures/agentbundle/hermes");
@@ -59,10 +59,10 @@ test("live local hermes bundle installs once and answers through the mock model"
       const result = await prepared.solve({ id: "task-1", prompt: "what is 6*7? answer with just the number" }, context);
       expect(result.finalText).toContain("Answer: 42");
       expect(result.usage).toBeDefined();
-      const trajectoryText = await readFile(join(paths.agent, "trajectory.jsonl"), "utf8");
-      const trajectory = trajectoryText.trimEnd().split(String.fromCharCode(10)).filter(Boolean).map(line => JSON.parse(line) as TrajectoryEvent);
-      expect(validateSequence(trajectory)).toEqual({ complete: true, missing: [] });
-      expect(trajectory.map(event => event.type)).toEqual(["start", "usage", "end"]);
+      const trajectory: unknown = JSON.parse(await readFile(join(paths.agent, "trajectory.json"), "utf8"));
+      assertAtif(trajectory, context.key);
+      expect(trajectory.extra.complete).toBe(true);
+      expect(trajectory.steps.at(-1)).toMatchObject({ source: "agent", message: result.finalText });
       // The install wrote an installation.json and merged a hermes config.yaml.
       const installationJson = JSON.parse(await readFile(join(paths.agent, "installation.json"), "utf8")) as { profile: string; reused: boolean };
       // The install record profile is the bundle manifest name (no explicit --profile is passed).

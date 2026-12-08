@@ -116,7 +116,7 @@ async function smoke(environment: "local" | "docker"): Promise<void> {
       expect((await readFile(outsideFile, "utf8")).trim()).toBe(marker);
     }
     const agent = join(result.runDirectory, "tasks", safeTaskKey(attempt.key.taskId), "attempts", attempt.key.attemptId, "agent");
-    for (const filename of ["session.jsonl", "trajectory.jsonl", "stderr.log"]) {
+    for (const filename of ["session.jsonl", "trajectory.json", "stderr.log"]) {
       expect(await readFile(join(agent, filename), "utf8")).not.toContain(secret);
     }
   } finally {

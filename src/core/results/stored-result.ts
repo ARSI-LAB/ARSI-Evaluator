@@ -1,4 +1,4 @@
-import { TRAJECTORY_EVIDENCE_PATH, type Phase } from "../contracts/result.js";
+import { TRAJECTORY_EVIDENCE_PATH, LEGACY_TRAJECTORY_PATH, type Phase } from "../contracts/result.js";
 import { classifyError } from "../errors/classify.js";
 import { ERROR_CODES, isErrorCode } from "../errors/registry.js";
 import { validFailureMetadata } from "../errors/validation.js";
@@ -48,7 +48,7 @@ export function upgradeStoredResult(value: unknown): void {
     delete value.status;
     delete value.timeoutKind;
   }
-  if (object(value.verdict) && value.verdict.trajectory === TRAJECTORY_EVIDENCE_PATH) {
+  if (object(value.verdict) && (value.verdict.trajectory === TRAJECTORY_EVIDENCE_PATH || value.verdict.trajectory === LEGACY_TRAJECTORY_PATH)) {
     if (value.trajectory === undefined) value.trajectory = value.verdict.trajectory;
     delete value.verdict.trajectory;
   }

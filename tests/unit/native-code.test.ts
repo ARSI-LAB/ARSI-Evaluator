@@ -99,3 +99,23 @@ test.each(names)("%s passes the selected service and gateway only through stdin"
   expect(command.executable).toBe("node");
   expect(JSON.stringify({ args: command.args, env: command.env })).not.toContain(binding.auth.value);
 });
+
+
+test("ACP late arguments and content-only results survive in the matching ATIF step", async () => {
+  const attempt = await context();
+  const update = (data: object) => ({ type: "acp.message", message: { params: { update: { toolCallId: "r1", ...data } } } });
+  const events = [
+    update({ sessionUpdate: "tool_call", title: "ReadFile", status: "pending", rawInput: {} }),
+    update({ sessionUpdate: "tool_call_update", status: "in_progress", rawInput: { path: "marker.txt" } }),
+    update({ sessionUpdate: "tool_call_update", status: "completed", rawOutput: "",
+      content: [{ type: "content", content: { type: "text", text: "marker" } }] }),
+    { type: "evaluator.result", finalText: "marker", usage: {} },
+  ];
+  await consumeNativeCode("qwencode", handle(events), attempt, []);
+  const doc = JSON.parse(await readFile(join(attempt.paths.agent, "trajectory.json"), "utf8"));
+  expect(doc.extra.native_events).toEqual(events);
+  expect(doc.steps.find((step: { tool_calls?: unknown }) => step.tool_calls)).toMatchObject({
+    tool_calls: [{ tool_call_id: "r1", function_name: "ReadFile", arguments: { path: "marker.txt" } }],
+    observation: { results: [{ source_call_id: "r1", content: "marker" }] },
+  });
+});

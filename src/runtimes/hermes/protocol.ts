@@ -5,6 +5,8 @@ import { join } from "node:path";
 import type { ProcessHandle } from "../../core/contracts/environment.js";
 import type { SolveResult, Usage } from "../../core/contracts/result.js";
 import type { AttemptContext } from "../../core/contracts/solver.js";
+import { redactEvidence } from "../../core/errors/diagnostics.js";
+import { assertJsonValue } from "../../core/validation/input.js";
 import type { JsonValue } from "../../core/contracts/task.js";
 import { TrajectoryWriter } from "../../core/artifacts/trajectory.js";
 
@@ -74,8 +76,8 @@ function token(value: unknown): number | null {
 }
 
 /** Read usage and the Evaluator runner's typed terminal output evidence. */
-async function readUsageFile(path: string): Promise<{ usage: Usage; truncatedFinalText: string | null }> {
-  const unknown = { usage: { inputTokens: null, outputTokens: null, totalTokens: null }, truncatedFinalText: null };
+async function readUsageFile(path: string, secret: string): Promise<{ usage: Usage; truncatedFinalText: string | null; messages: JsonValue[]; nativeUsage: JsonValue }> {
+  const unknown = { usage: { inputTokens: null, outputTokens: null, totalTokens: null }, truncatedFinalText: null, messages: [], nativeUsage: null };
   let raw: string;
   try { raw = await readFile(path, "utf8"); }
   catch (error) {
@@ -86,7 +88,11 @@ async function readUsageFile(path: string): Promise<{ usage: Usage; truncatedFin
   try { value = JSON.parse(raw) as unknown; }
   catch { return unknown; }
   if (typeof value !== "object" || value === null || Array.isArray(value)) return unknown;
-  const record = value as Record<string, unknown>;
+  assertJsonValue(value);
+  const { evaluator_messages: transcript, ...record } = value as Record<string, JsonValue>;
+  const messages = transcript ?? [];
+  assertJsonValue(messages);
+  if (!Array.isArray(messages)) throw new Error("Invalid Hermes conversation evidence");
   const output = record.evaluator_output;
   const truncatedFinalText = typeof output === "object" && output !== null && !Array.isArray(output)
     && "finishReason" in output && output.finishReason === "length"
@@ -97,7 +103,7 @@ async function readUsageFile(path: string): Promise<{ usage: Usage; truncatedFin
     usage: { inputTokens: token(record["input_tokens"]),
       outputTokens: token(record["output_tokens"]),
       totalTokens: token(record["total_tokens"]) },
-    truncatedFinalText,
+    truncatedFinalText, messages, nativeUsage: redactEvidence(record, [secret]),
   };
 }
 
@@ -120,10 +126,10 @@ export async function consumeHermes(
   limits = validatedLimits(limits);
   const sessionPath = join(context.paths.agent, "session.jsonl");
   const stderrPath = join(context.paths.agent, "stderr.log");
-  const trajectory = new TrajectoryWriter(join(context.paths.agent, "trajectory.jsonl"), context.key);
+  const trajectory = new TrajectoryWriter(join(context.paths.agent, "trajectory.json"), context.key);
   // The trajectory must begin with a durable start event: the collection gate
   // reads the prefix back and rejects any other first sequence type.
-  await trajectory.append("start", startData ?? { harness: "hermes" }, true);
+  await trajectory.append("start", startData ?? { harness: "hermes", ...(context.prompt !== undefined && { prompt: redactText(context.prompt, secret) }) }, true);
   let session: FileHandle;
   try { session = await open(sessionPath, "a", 0o600); }
   catch (error) {
@@ -147,7 +153,24 @@ export async function consumeHermes(
     await writeFile(stderrPath, stderrEvidence(stderrText, secret, limits.maxStderrBytes), { encoding: "utf8", mode: 0o600 });
     if (context.signal.aborted) throw context.signal.reason ?? new DOMException("cancelled", "AbortError");
     if (collectUsage && (exit.code === 0 || exit.code === 2)) await collectUsage();
-    const { usage, truncatedFinalText } = await readUsageFile(usageFilePath);
+    const { usage, truncatedFinalText, messages, nativeUsage } = await readUsageFile(usageFilePath, secret);
+    const record = {
+      schemaVersion: 1,
+      at: new Date().toISOString(),
+      exitCode: exit.code,
+      usage,
+      ...(nativeUsage !== null && { nativeUsage }),
+      ...(stdoutText.truncated ? { truncated: true } : {}),
+    };
+    for (const message of messages) {
+      await session.appendFile(`${JSON.stringify(message)}\n`, "utf8");
+      await trajectory.append("native_event", message);
+      if (message && typeof message === "object" && !Array.isArray(message) && message.role &&
+          !(message.role === "user" && message.content === context.prompt)) await trajectory.append("message", message);
+    }
+    await session.appendFile(`${JSON.stringify(record)}\n`, "utf8");
+    await trajectory.append("native_event", record);
+    await trajectory.append("usage", usage);
     // Pinned Hermes uses exit 2 for typed partial turns. Only the Evaluator
     // runner's confirmed provider-length result permits that exit to be scored.
     const truncated = truncatedFinalText !== null;
@@ -165,15 +188,6 @@ export async function consumeHermes(
       context.warning?.(warning);
       await trajectory.append("warning", warning);
     }
-    const record = {
-      schemaVersion: 1,
-      at: new Date().toISOString(),
-      exitCode: exit.code,
-      usage,
-      ...(stdoutText.truncated ? { truncated: true } : {}),
-    };
-    await session.appendFile(`${JSON.stringify(record)}\n`, "utf8");
-    await trajectory.append("usage", usage);
     await trajectory.append("end", { status: "completed", finalText }, true);
     return { finalText, usage };
   } catch (error) {

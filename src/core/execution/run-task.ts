@@ -8,7 +8,7 @@ import { withPreparationTimeout, DEFAULT_PREPARATION_TIMEOUT_SECONDS } from "../
 import { materializeVerificationRuntime } from "../preparation/verification-runtime.js";
 import type { DispatchEntry } from "../preparation/task-preparation.js";
 import {
-  TRAJECTORY_EVIDENCE_PATH,
+  TRAJECTORY_EVIDENCE_PATH, LEGACY_TRAJECTORY_PATH,
   type AttemptRecord,
   type Collection,
   type Failure,
@@ -58,7 +58,7 @@ async function trajectoryState(
   started: boolean,
   directory = "",
 ): Promise<Collection["trajectory"]> {
-  if (!files.files.some(file => file.path === directory + TRAJECTORY_EVIDENCE_PATH)) return started ? "missing" : "not-produced";
+  if (!files.files.some(file => file.path === directory + TRAJECTORY_EVIDENCE_PATH || file.path === directory + LEGACY_TRAJECTORY_PATH)) return started ? "missing" : "not-produced";
   if (!files.files.some(file => file.path === directory + "agent/session.jsonl")) return "partial";
   const prefix = await readTrajectoryPrefix(root, key);
   return prefix.state === "complete" ? "complete" : "partial";
@@ -338,12 +338,12 @@ export async function runTask(
   // SSH solvers write their files directly instead of exporting an environment directory.
   if (paths.measurementPoint && !multiTask && !phases.length && solveStarted) phases.push("performance");
   if (paths.measurementPoint && !multiTask && phases[0]) {
-    await fileMeasurementEvidence(paths.root, phases[0]).catch(error => failure("collect", error, "ARTIFACT_COLLECTION_INCOMPLETE"));
+    await fileMeasurementEvidence(paths.root, phases[0], key).catch(error => failure("collect", error, "ARTIFACT_COLLECTION_INCOMPLETE"));
   }
   if (paths.measurementPoint) await pruneEmptyDirectories(paths.root)
     .catch(error => failure("collect", error, "ARTIFACT_COLLECTION_INCOMPLETE"));
   const prefixes = paths.measurementPoint ? phases.map(name => name + "/") : [""];
-  const required = solveStarted ? prefixes.flatMap(prefix => [prefix + TRAJECTORY_EVIDENCE_PATH, prefix + "agent/session.jsonl"]) : [];
+  const required = solveStarted ? prefixes.map(prefix => prefix + "agent/session.jsonl") : [];
   const artifactName = step ? expectedStepArtifact(step) : null;
   if (resources.hasSolveEnvironment && artifactName !== null) required.push(`artifacts/${artifactName}`);
   for (const spec of artifactDirectories)
@@ -351,6 +351,10 @@ export async function runTask(
   const collectionStart = performance.now();
   progress("collect", "Collecting trajectory and artifacts");
   const files = await buildFileManifest(paths.root, required, undefined, paths.measurementPoint);
+  for (const prefix of solveStarted ? prefixes : []) {
+    if (![...files.files, ...files.missing].some(file => file.path === prefix + TRAJECTORY_EVIDENCE_PATH || file.path === prefix + LEGACY_TRAJECTORY_PATH))
+      files.missing.push({ path: prefix + TRAJECTORY_EVIDENCE_PATH, reason: "not produced or not collected" });
+  }
   const states = await Promise.all(prefixes.map(prefix => trajectoryState(join(paths.root, prefix), files, key, solveStarted, prefix)));
   record.collection.trajectory = states.every(s => s === "not-produced") ? "not-produced" :
     states.every(s => s === "complete") ? "complete" : states.every(s => s === "missing") ? "missing" : "partial";
@@ -367,12 +371,12 @@ export async function runTask(
       : "not-produced";
   if (files.files.some(file => file.path === TRAJECTORY_EVIDENCE_PATH)) {
     record.trajectory = TRAJECTORY_EVIDENCE_PATH;
-  }
+  } else if (files.files.some(file => file.path === LEGACY_TRAJECTORY_PATH)) record.trajectory = LEGACY_TRAJECTORY_PATH;
   if (files.missing.length || (solveStarted && record.collection.trajectory !== "complete")) {
     if (record.evaluationKind === "quality" && files.missing.length === 0 && record.collection.trajectory === "partial" &&
       record.errors.some(error => error.code === "SOLVER_AGENT_TIMEOUT"))
       (record.warnings ??= []).push({ phase: "collect", code: "ARTIFACT_COLLECTION_INCOMPLETE", message: "Agent solve deadline ended the trajectory before completion; all required files were collected" });
-    else if (record.errors.some(error => error.code === "NETWORK_FAILURE") && files.missing.every(file => [TRAJECTORY_EVIDENCE_PATH, "agent/session.jsonl"].includes(file.path)))
+    else if (record.errors.some(error => error.code === "NETWORK_FAILURE") && files.missing.every(file => [TRAJECTORY_EVIDENCE_PATH, LEGACY_TRAJECTORY_PATH, "agent/session.jsonl"].includes(file.path)))
       (record.warnings ??= []).push({ phase: "collect", code: "ARTIFACT_COLLECTION_INCOMPLETE", message: "Network failure ended the solver trajectory before completion" });
     else failure("collect", new Error("Task evidence is missing or partial"), "ARTIFACT_COLLECTION_INCOMPLETE");
   }

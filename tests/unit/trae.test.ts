@@ -32,7 +32,7 @@ test("TRAE selects the final message and records aggregate usage without exposin
   const context = await attempt();
   const result = await consumeTrae(processWith(chunks(jsonl(message("draft"), message(`答案 ${secret}`), complete))), context, secret);
   expect(result).toEqual({ finalText: "答案 [redacted]", usage: { inputTokens: 13, outputTokens: 7, totalTokens: 20 } });
-  for (const filename of ["session.jsonl", "trajectory.jsonl", "stderr.log"]) {
+  for (const filename of ["session.jsonl", "trajectory.json", "stderr.log"]) {
     expect(await readFile(join(context.paths.agent, filename), "utf8")).not.toContain(secret);
   }
 });
@@ -70,7 +70,7 @@ test.each([
   await expect(consumeTrae(handle, context, secret)).rejects.toMatchObject({ code: expected });
   expect(handle.stop).toHaveBeenCalledOnce();
   expect(await readFile(join(context.paths.agent, "session.jsonl"), "utf8")).toContain('"type":"turn.started"');
-  expect(await readFile(join(context.paths.agent, "trajectory.jsonl"), "utf8")).toContain('"type":"error"');
+  expect(await readFile(join(context.paths.agent, "trajectory.json"), "utf8")).toContain('"type":"error"');
 });
 
 test.each([new DOMException("cancelled", "AbortError"), new DOMException("timed out", "TimeoutError")])(

@@ -46,7 +46,7 @@ export class TracerStore implements RunStore {
       this.tails.delete(key);
       const paths = this.allocations.get(key) ?? { root: sourceRoot, agent: join(sourceRoot, "agent"), verifier: join(sourceRoot, "verifier"), artifacts: join(sourceRoot, "artifacts") };
       this.allocations.delete(key);
-      await this.mirrorAttempt(record, paths, tailer);
+      await this.mirrorAttempt(record, paths, tailer, files);
       return true;
     };
   }
@@ -74,7 +74,7 @@ export class TracerStore implements RunStore {
   async allocate(key: AttemptKey): Promise<AttemptPaths> {
     const paths = await this.inner.allocate(key);
     this.allocations.set(keyOf(key), paths);
-    this.tail(key, paths);
+    if (!paths.measurementPoint) this.tail(key, paths);
     return paths;
   }
 
@@ -136,7 +136,7 @@ export class TracerStore implements RunStore {
     const paths = this.allocations.get(key);
     this.allocations.delete(key);
     // The scheduler slot is released when this resolves, so uploads stay off the commit path.
-    await this.mirrorAttempt(record, paths, tailer);
+    await this.mirrorAttempt(record, paths, tailer, files);
   }
 
   snapshot(): Promise<ResultSnapshot> {
@@ -166,7 +166,7 @@ export class TracerStore implements RunStore {
     const id = keyOf(key);
     void this.tails.get(id)?.stop();
     const tailer = new TrajectoryTailer(
-      join(paths.agent, "trajectory.jsonl"),
+      join(paths.agent, "trajectory.json"),
       lines => this.client.ingest(key.attemptId, lines),
       this.warn,
     );
@@ -184,15 +184,24 @@ export class TracerStore implements RunStore {
    * Reads the payloads locally and hands them to the mirror queue, so commit resolves without
    * waiting for the Collector; run finish and dispose flush the queue before closing the epoch.
    */
-  private async mirrorAttempt(record: AttemptRecord, paths: AttemptPaths | undefined, tailer: TrajectoryTailer | undefined): Promise<void> {
-    const lines = tailer ? [] : await this.readTrajectory(record, paths);
-    const summary = await this.readSummary(record, paths);
+  private async mirrorAttempt(record: AttemptRecord, paths: AttemptPaths | undefined, tailer: TrajectoryTailer | undefined, files: FileManifest): Promise<void> {
+    const hasRoot = files.files.some(entry => entry.path === "agent/trajectory.json");
+    const archived = files.files.filter(entry => entry.path.endsWith("/agent/trajectory.json"));
+    let lines: string[] = [];
+    if (!hasRoot && archived.length) {
+      lines = (await Promise.all(archived.map(entry => this.readTrajectory(record, paths, entry.path)))).flat();
+    } else if (!tailer || !hasRoot) {
+      lines = await this.readTrajectory(record, paths);
+    }
+    const summaryPaths = files.files.map(entry => entry.path).filter(path => path.endsWith("/agentx-summary.json"));
+    const summaries = (await Promise.all((summaryPaths.length ? summaryPaths : ["agent/agentx-summary.json"])
+      .map(path => this.readSummary(record, paths, path)))).filter(summary => summary !== null);
     const state = JSON.stringify(record);
-    const bytes = lines.reduce((total, line) => total + line.length, 0) + (summary?.length ?? 0) + state.length;
+    const bytes = lines.reduce((total, line) => total + line.length, 0) + summaries.reduce((total, entry) => total + entry.line.length, 0) + state.length;
     const queued = this.mirror.enqueue(keyOf(record.key), bytes, async () => {
       if (tailer) await tailer.stop();
       if (lines.length) await this.client.ingest(record.key.attemptId, lines);
-      if (summary) await this.client.ingest(record.key.attemptId, [summary]);
+      for (const summary of summaries) await this.client.ingest(summary.session, [summary.line]);
       await this.client.ingest(record.key.attemptId, [state]);
     });
     if (!queued) void tailer?.stop().catch(() => {});
@@ -204,11 +213,13 @@ export class TracerStore implements RunStore {
    * epoch and already carries kind="agentx", so wrap it with epoch/session/seq; a
    * fixed seq keeps re-reports from retries and resumes idempotent.
    */
-  private async readSummary(record: AttemptRecord, paths: AttemptPaths | undefined): Promise<string | null> {
+  private async readSummary(record: AttemptRecord, paths: AttemptPaths | undefined, path: string): Promise<{ session: string; line: string } | null> {
     if (!paths) return null;
     try {
-      const text = await readFile(join(paths.agent, "agentx-summary.json"), "utf8");
-      return JSON.stringify({ session: record.key.attemptId, epoch: record.key.runId, seq: 1, data: JSON.parse(text) as unknown });
+      const text = await readFile(join(paths.root, path), "utf8");
+      const phase = path.slice(0, path.lastIndexOf("/"));
+      const session = paths.measurementPoint && phase !== "agent" ? record.key.attemptId + "/" + phase : record.key.attemptId;
+      return { session, line: JSON.stringify({ session, epoch: record.key.runId, seq: 1, data: JSON.parse(text) as unknown }) };
     } catch (error) {
       if (!isMissing(error)) {
         this.warn(`cannot read agentx summary for attempt ${record.key.attemptId}: ${error instanceof Error ? error.message : String(error)}`, "warning");
@@ -218,9 +229,13 @@ export class TracerStore implements RunStore {
   }
 
   /** Fallback for attempts without a tailer, e.g. a resumed run that never allocated. */
-  private async readTrajectory(record: AttemptRecord, paths: AttemptPaths | undefined): Promise<string[]> {
+  private async readTrajectory(record: AttemptRecord, paths: AttemptPaths | undefined, archivedPath?: string): Promise<string[]> {
     if (!paths) return [];
     try {
+      try {
+        const text = await readFile(archivedPath ? join(paths.root, archivedPath) : join(paths.agent, "trajectory.json"), "utf8");
+        return [JSON.stringify(JSON.parse(text))];
+      } catch (error) { if (!isMissing(error)) throw error; }
       const text = await readFile(join(paths.agent, "trajectory.jsonl"), "utf8");
       return text.split(/\r?\n/).filter(line => line.trim() !== "");
     } catch (error) {
