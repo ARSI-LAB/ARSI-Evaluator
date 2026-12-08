@@ -31,7 +31,7 @@ pnpm build
 
 编辑 [playbook/01-ssh.yaml](playbook/01-ssh.yaml)，填写远端服务器、AISBench 精确安装版本、Python、AISBench 目录、tokenizer 和工作目录。Conda/venv 直接指定环境中的 Python 绝对路径，无需 `activate`。
 
-本机需要 OpenSSH，使用密钥或 ssh-agent，服务器密钥已加入 `known_hosts`。不支持交互密码。`identityFile` 是本机路径，相对实验 YAML 目录解析；其他目录是远端 POSIX 绝对路径。
+本机需要 OpenSSH，使用密钥或 ssh-agent。`identityFile`、`knownHostsFile` 和 `sshConfigFile` 都是本机路径，相对实验 YAML 目录解析；其他目录是远端 POSIX 绝对路径。提供 `knownHostsFile` 时仍启用 `StrictHostKeyChecking=yes`，但只信任该受管文件，不依赖用户默认的 `~/.ssh/known_hosts`。不支持交互密码。
 
 示例中的 `MODEL_NAME`、`MODEL_ENDPOINT`、`MODEL_API_KEY`、`AISBENCH_VERSION`、`SSH_IDENTITY_FILE` 从环境变量读取。使用 ssh-agent 时可删除 `identityFile`。模型地址从远端视角解释，远端 `127.0.0.1` 不指本机。无认证模型可设 `MODEL_API_KEY=EMPTY`。GSM8K 定长压测要求服务支持 Completions 和 `ignore_eos`。原生题库和多模态负载按所选后端使用相应接口。
 

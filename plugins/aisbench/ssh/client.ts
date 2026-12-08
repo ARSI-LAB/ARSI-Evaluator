@@ -17,6 +17,8 @@ export function aisbenchBaseUrl(endpoint: string): string {
 }
 export function sshArguments(config: SshConfig): string[] {
   return ["-T", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=2",
+    ...(config.sshConfigFile ? ["-F", config.sshConfigFile] : []),
+    ...(config.knownHostsFile ? ["-o", `UserKnownHostsFile=${config.knownHostsFile}`] : []),
     ...(config.port ? ["-p", String(config.port)] : []), ...(config.identityFile ? ["-i", config.identityFile] : []), config.user ? `${config.user}@${config.host}` : config.host];
 }
 export type SshTransport = (command: string, request: unknown, signal: AbortSignal) => Promise<unknown>;

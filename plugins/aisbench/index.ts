@@ -35,7 +35,9 @@ export async function apply(ctx: Context): Promise<void> {
   ctx.evaluator.register("reporter", "aisbench-native-markdown", emptyConfig, () => new NativeMarkdownReporter());
   ctx.evaluator.register("solver", "aisbench-ssh", parseAisbenchSshConfig, (config, runtime) => {
     const solver = new AisbenchSshSolver({ ...config, remote: { ...config.remote, ssh: { ...config.remote.ssh,
-      ...(config.remote.ssh.identityFile === undefined ? {} : { identityFile: runtime.resolvePath(config.remote.ssh.identityFile) }) } } }, runtime);
+      ...(config.remote.ssh.identityFile === undefined ? {} : { identityFile: runtime.resolvePath(config.remote.ssh.identityFile) }),
+      ...(config.remote.ssh.knownHostsFile === undefined ? {} : { knownHostsFile: runtime.resolvePath(config.remote.ssh.knownHostsFile) }),
+      ...(config.remote.ssh.sshConfigFile === undefined ? {} : { sshConfigFile: runtime.resolvePath(config.remote.ssh.sshConfigFile) }) } } }, runtime);
     ctx.effect(() => () => solver.dispose(), "AISBench generated dataset");
     return solver;
   });

@@ -148,7 +148,7 @@ benchmark:
 | `benchmark.config.summarizer` | `--summarizer` | 命名任务默认 `default_perf`。 |
 | `benchmark.config.options` | 远端版本的其他性能参数 | 例如将 `cooldown` 设为 `0`。布尔、列表、对象按原生参数定义编码。服务、输出目录和已映射字段有冲突会报错。 |
 
-Solver 使用 `aisbench-ssh`。其中 `target.load.tokenizer` 映射到 `--path`。省略时使用原生模型配置的 tokenizer 设置。`target.load.aisbench.workingDirectory` 可指定上游执行时的当前目录，复用旧 SSH 配置时也可沿用 `target.load.aisbench.aisbenchWorkPath`。数据集覆盖作用于本次进程加载的原生配置，字典按键合并，数组整体替换。一个任务名包含多项时用 `datasets[].abbr` 选择需要修改的那项，其他项照常运行。
+Solver 使用 `aisbench-ssh`。其中 `target.load.tokenizer` 映射到 `--path`。省略时使用原生模型配置的 tokenizer 设置。`target.load.aisbench.workingDirectory` 可指定上游执行时的当前目录，复用旧 SSH 配置时也可沿用 `target.load.aisbench.aisbenchWorkPath`。数据集覆盖作用于本次进程加载的原生配置，字典按键合并，数组整体替换。一个任务名包含多项时用 `datasets[].abbr` 选择需要修改的那项，其他项照常运行。`target.load.ssh.knownHostsFile` 和 `target.load.ssh.sshConfigFile` 可指定调用方托管的本地 SSH trust 文件，设置后仍保持严格主机校验。
 
 已有完整原生配置时，可用 `workload.file: ./bench/run.py` 及可选 `files: [./bench/helper.py]`，或用 `workload.remoteFile: /bench/run.py` 替代 `backend` 和 `datasets`。配置文件自行定义模型和服务，可读环境变量 `EVALUATOR_AISBENCH_MODEL`、`EVALUATOR_AISBENCH_BASE_URL`、`EVALUATOR_AISBENCH_API_KEY`。本地 Python 文件按摘要核对并上传，数据与模型在远端准备。
 

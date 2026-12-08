@@ -28,6 +28,9 @@ test("cache workloads validate ratios and warmup prerequisites", () => {
 
 test("OpenSSH uses strict host checking and shell quotes remote arguments", () => {
   expect(sshArguments(parseAisbenchSshConfig(config).remote.ssh)).toEqual(expect.arrayContaining(["BatchMode=yes", "StrictHostKeyChecking=yes", "bench@server"]));
+  const managed = parseAisbenchSshConfig({ ...config, remote: { ...config.remote, ssh: {
+    host: "server", user: "bench", identityFile: "/run/key", knownHostsFile: "/run/known_hosts", sshConfigFile: "/run/ssh_config" } } }).remote.ssh;
+  expect(sshArguments(managed)).toEqual(expect.arrayContaining(["-F", "/run/ssh_config", "UserKnownHostsFile=/run/known_hosts", "-i", "/run/key"]));
   expect(shellQuote("a'b")).toBe("'a'\"'\"'b'");
 });
 
