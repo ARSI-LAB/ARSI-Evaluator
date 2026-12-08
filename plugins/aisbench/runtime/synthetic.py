@@ -12,6 +12,20 @@ import sys
 from urllib.parse import urlsplit
 
 
+ENTRYPOINT_LAUNCHER = """import sys
+from importlib.metadata import distribution
+
+entry = next(
+    (item for item in distribution("ais-bench-benchmark").entry_points
+     if item.group == "console_scripts" and item.name == "ais_bench"),
+    None,
+)
+if entry is None:
+    raise RuntimeError("AISBench distribution does not provide the ais_bench entry point")
+sys.argv[0] = "ais_bench"
+entry.load()()
+"""
+
 
 def norm(value):
     return re.sub(r"[^a-z0-9]", "", value.lower())
@@ -112,16 +126,38 @@ def prepare_run(root, config):
     return run, [config["pythonExecutable"], "-u", str(Path(__file__).resolve()), str(run)], {**os.environ, "PATH": str(Path(config["pythonExecutable"]).parent) + os.pathsep + os.environ.get("PATH", ""), "PYTHONUNBUFFERED": "1", "PYTHONHASHSEED": "0"}
 
 
+def resolve_cli(python_executable):
+    cli = shutil.which("ais_bench")
+    if cli:
+        return [cli], dict(os.environ)
+    # Some images install AISBench into a Python environment whose console
+    # script directory is not on PATH. Use the package's declared entry point
+    # with the selected interpreter instead of requiring extra user config.
+    interpreter = python_executable
+    environment = dict(os.environ)
+    try:
+        site_packages = Path(
+            importlib.metadata.distribution("ais-bench-benchmark").locate_file("")
+        ).resolve()
+        candidate = site_packages.parents[2] / "bin/python"
+        if candidate.is_file():
+            interpreter = str(candidate)
+            # The image prepends its vLLM Python packages to PYTHONPATH. Keep
+            # AISBench's own venv first so pyarrow and NumPy stay compatible.
+            environment["PYTHONPATH"] = str(site_packages)
+    except (importlib.metadata.PackageNotFoundError, IndexError):
+        pass
+    return [interpreter, "-c", ENTRYPOINT_LAUNCHER], environment
+
+
 def main(directory):
     config = json.loads((directory / "settings.json").read_text())
-    cli = shutil.which("ais_bench")
-    if not cli:
-        raise ValueError("ais_bench is not in the selected Python environment PATH")
+    cli, environment = resolve_cli(config["pythonExecutable"])
     configuration = directory / "config.py"
     configuration.write_text(render_config(config))
     os.chmod(configuration, 0o600)
     with (directory / "aisbench_client.log").open("w") as log:
-        result = subprocess.run([cli, "--mode", "perf", "--num-warmups", str(config["workload"]["warmups"]), "--work-dir", str(directory / "outputs"), str(configuration)], stdout=log, stderr=subprocess.STDOUT)
+        result = subprocess.run([*cli, "--mode", "perf", "--num-warmups", str(config["workload"]["warmups"]), "--work-dir", str(directory / "outputs"), str(configuration)], stdout=log, stderr=subprocess.STDOUT, env=environment)
     if result.returncode:
         raise RuntimeError(f"AISBench exited {result.returncode}; see aisbench_client.log")
     summary = parse_results(directory, config["workload"])

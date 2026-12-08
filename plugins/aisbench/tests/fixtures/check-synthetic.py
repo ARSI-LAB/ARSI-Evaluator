@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -18,6 +19,34 @@ WORKLOAD = dict(inputLength=4096, outputLength=2048, dataCount=1320, concurrency
 
 
 class E1Tests(unittest.TestCase):
+    def test_resolves_installed_entrypoint_without_console_script_on_path(self):
+        original = e1.shutil.which
+        e1.shutil.which = lambda *_args, **_kwargs: None
+        try:
+            command, environment = e1.resolve_cli('/selected/python')
+        finally:
+            e1.shutil.which = original
+        self.assertEqual(command[:2], ['/selected/python', '-c'])
+        self.assertEqual(environment, e1.os.environ)
+        self.assertIn('ais-bench-benchmark', command[2])
+        self.assertIn('console_scripts', command[2])
+        self.assertIn('entry.load()()', command[2])
+
+    def test_uses_package_venv_interpreter_when_install_is_outside_path(self):
+        with tempfile.TemporaryDirectory() as root:
+            site = Path(root) / 'aisbench' / 'lib/python3.12/site-packages'
+            python = Path(root) / 'aisbench/bin/python'
+            python.parent.mkdir(parents=True)
+            python.touch()
+            distribution = type('Distribution', (), {
+                'locate_file': lambda self, _name: site,
+            })()
+            with patch.object(e1.shutil, 'which', return_value=None):
+                with patch.object(e1.importlib.metadata, 'distribution', return_value=distribution):
+                    command, environment = e1.resolve_cli('/selected/python')
+        self.assertEqual(command[0], str(python.resolve()))
+        self.assertEqual(environment['PYTHONPATH'], str(site.resolve()))
+
     def test_config_preserves_historical_protocol(self):
         config = e1.render_config(dict(endpoint='http://127.0.0.1:18080/v1', tokenizerPath='/models/fixed', model='served', apiKey="quote'\\", workload=WORKLOAD))
         compile(config, '<config>', 'exec')
