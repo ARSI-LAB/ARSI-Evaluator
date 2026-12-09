@@ -24,7 +24,7 @@ def resolve_cli(python_executable):
     # Prefer the CLI paired with the configured interpreter. Looking up PATH
     # first can silently select AISBench from an unrelated environment.
     selected_cli = Path(python_executable).parent / "ais_bench"
-    if selected_cli.is_file():
+    if selected_cli.is_file() and os.access(selected_cli, os.X_OK):
         return [str(selected_cli)], dict(os.environ)
 
     # Some images install AISBench into a Python environment whose console

@@ -41,10 +41,23 @@ class E1Tests(unittest.TestCase):
             cli.parent.mkdir(parents=True)
             python.touch()
             cli.touch()
-            with patch.object(e1.importlib.metadata, 'distribution', side_effect=AssertionError('distribution must not be queried')):
+            with patch.object(e1.os, 'access', return_value=True), \
+                    patch.object(e1.importlib.metadata, 'distribution', side_effect=AssertionError('distribution must not be queried')):
                 command, environment = e1.resolve_cli(str(python))
         self.assertEqual(command, [str(cli)])
         self.assertEqual(environment, e1.os.environ)
+
+    def test_non_executable_cli_is_not_selected(self):
+        with tempfile.TemporaryDirectory() as root:
+            python = Path(root) / 'env/bin/python'
+            cli = python.parent / 'ais_bench'
+            cli.parent.mkdir(parents=True)
+            python.touch()
+            cli.touch()
+            with patch.object(e1.os, 'access', return_value=False), \
+                    patch.object(e1.importlib.metadata, 'distribution', side_effect=e1.importlib.metadata.PackageNotFoundError):
+                command, _ = e1.resolve_cli(str(python))
+        self.assertEqual(command[:2], [str(python), '-c'])
 
     def test_uses_package_venv_interpreter_when_install_is_outside_path(self):
         with tempfile.TemporaryDirectory() as root:
