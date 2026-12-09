@@ -15,6 +15,11 @@ import threading
 import time
 from urllib.parse import urlsplit
 
+# ``runpy.run_path`` does not prepend the script directory to ``sys.path``.
+RUNTIME_DIR = Path(__file__).resolve().parent
+if str(RUNTIME_DIR) not in sys.path:
+    sys.path.insert(0, str(RUNTIME_DIR))
+
 from aisbench_cli import resolve_cli
 
 TERMINAL = {"completed", "failed", "cancelled"}
