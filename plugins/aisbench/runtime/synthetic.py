@@ -6,7 +6,6 @@ import math
 import os
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import sys
 from urllib.parse import urlsplit
@@ -127,9 +126,11 @@ def prepare_run(root, config):
 
 
 def resolve_cli(python_executable):
-    cli = shutil.which("ais_bench")
-    if cli:
-        return [cli], dict(os.environ)
+    # Prefer the CLI paired with the configured interpreter. Looking up PATH
+    # first can silently select AISBench from an unrelated environment.
+    selected_cli = Path(python_executable).parent / "ais_bench"
+    if selected_cli.is_file():
+        return [str(selected_cli)], dict(os.environ)
     # Some images install AISBench into a Python environment whose console
     # script directory is not on PATH. Use the package's declared entry point
     # with the selected interpreter instead of requiring extra user config.

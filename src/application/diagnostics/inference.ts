@@ -8,6 +8,16 @@ import { expectRecord } from "../../core/validation/input.js";
 type Check = (name: string, probe: () => Promise<unknown>) => Promise<void>;
 const quote = (text: string) => "'" + text.replaceAll("'", "'\"'\"'") + "'";
 
+export function inferenceSshArguments(ssh: Record<string, unknown>, directory: string): string[] {
+  const sshConfigFile = typeof ssh.sshConfigFile === "string" ? resolve(directory, ssh.sshConfigFile) : undefined;
+  const knownHostsFile = typeof ssh.knownHostsFile === "string" ? resolve(directory, ssh.knownHostsFile) : undefined;
+  return ["-T", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=10",
+    ...(sshConfigFile ? ["-F", sshConfigFile] : []),
+    ...(knownHostsFile ? ["-o", `UserKnownHostsFile=${knownHostsFile}`] : []),
+    ...(ssh.port ? ["-p", String(ssh.port)] : []),
+    ...(ssh.identityFile ? ["-i", resolve(directory, String(ssh.identityFile))] : [])];
+}
+
 export async function diagnoseInference(config: LoadedConfig, directory: string, signal: AbortSignal, check: Check) {
   const { benchmark, solver, services } = config.experiment;
   const mode = benchmark.config.measurementMode;
@@ -18,7 +28,7 @@ export async function diagnoseInference(config: LoadedConfig, directory: string,
   const profile = expectRecord(benchmark.config.serviceProfiler ?? benchmark.config.profiling ?? {}, "profiling");
   const remote = solver.config.remote ? expectRecord(solver.config.remote, "remote") : undefined;
   const ssh = remote ? expectRecord(remote.ssh, "ssh") : solver.config.loadNode ? { host: solver.config.loadNode } : undefined;
-  const sshOptions = ["-T", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=10"];
+  const sshOptions = ssh ? inferenceSshArguments(ssh, directory) : [];
   const script = await readFile(join(agentXAssets, "check_inference.py"), "utf8");
   async function probe(role: string, executable: string, options: string[], fields: object) {
     await check(role, () => new Promise<void>((resolve, reject) => {
@@ -31,7 +41,7 @@ export async function diagnoseInference(config: LoadedConfig, directory: string,
   const localPython = !solver.config.loadNode && typeof solver.config.pythonExecutable === "string" ? solver.config.pythonExecutable : process.env.PYTHON_BIN ?? (process.platform === "win32" ? "python" : "python3");
   const python = String(remote?.pythonExecutable ?? solver.config.pythonExecutable ?? (ssh ? "python3" : localPython));
   const textWorkload = expectRecord(benchmark.config.syntheticWorkload ?? {}, "syntheticWorkload");
-  const loadArgs = ssh ? [...sshOptions, ...(ssh.port ? ["-p", String(ssh.port)] : []), ...(ssh.identityFile ? ["-i", resolve(directory, String(ssh.identityFile))] : []),
+  const loadArgs = ssh ? [...sshOptions,
     (ssh.user ? String(ssh.user) + "@" : "") + String(ssh.host), quote(python) + " -c " + quote(script)] : ["-c", script];
   await probe(dataOnly ? "Load generator: dataset tools and inputs" : "Load generator: model service and workload inputs", ssh ? "ssh" : python, loadArgs,
     { paths: [solver.config.tokenizerPath, ...(solver.config.loadNode ? [solver.config.tokenizer] : []), remote?.workingDirectory, remote?.aisbenchWorkPath, benchmark.config.multimodalManifest,

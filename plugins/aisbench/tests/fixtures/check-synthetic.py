@@ -20,17 +20,25 @@ WORKLOAD = dict(inputLength=4096, outputLength=2048, dataCount=1320, concurrency
 
 class E1Tests(unittest.TestCase):
     def test_resolves_installed_entrypoint_without_console_script_on_path(self):
-        original = e1.shutil.which
-        e1.shutil.which = lambda *_args, **_kwargs: None
-        try:
+        with patch.object(e1.importlib.metadata, 'distribution', side_effect=e1.importlib.metadata.PackageNotFoundError):
             command, environment = e1.resolve_cli('/selected/python')
-        finally:
-            e1.shutil.which = original
         self.assertEqual(command[:2], ['/selected/python', '-c'])
         self.assertEqual(environment, e1.os.environ)
         self.assertIn('ais-bench-benchmark', command[2])
         self.assertIn('console_scripts', command[2])
         self.assertIn('entry.load()()', command[2])
+
+    def test_prefers_cli_beside_selected_interpreter_over_path(self):
+        with tempfile.TemporaryDirectory() as root:
+            python = Path(root) / 'env/bin/python'
+            cli = python.parent / 'ais_bench'
+            cli.parent.mkdir(parents=True)
+            python.touch()
+            cli.touch()
+            with patch.object(e1.importlib.metadata, 'distribution', side_effect=AssertionError('distribution must not be queried')):
+                command, environment = e1.resolve_cli(str(python))
+        self.assertEqual(command, [str(cli)])
+        self.assertEqual(environment, e1.os.environ)
 
     def test_uses_package_venv_interpreter_when_install_is_outside_path(self):
         with tempfile.TemporaryDirectory() as root:
@@ -41,9 +49,8 @@ class E1Tests(unittest.TestCase):
             distribution = type('Distribution', (), {
                 'locate_file': lambda self, _name: site,
             })()
-            with patch.object(e1.shutil, 'which', return_value=None):
-                with patch.object(e1.importlib.metadata, 'distribution', return_value=distribution):
-                    command, environment = e1.resolve_cli('/selected/python')
+            with patch.object(e1.importlib.metadata, 'distribution', return_value=distribution):
+                command, environment = e1.resolve_cli('/selected/python')
         self.assertEqual(command[0], str(python.resolve()))
         self.assertEqual(environment['PYTHONPATH'], str(site.resolve()))
 
