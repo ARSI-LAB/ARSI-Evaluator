@@ -29,7 +29,11 @@ export class HermesRuntimeError extends Error {
  * host binary. The vendored agent-bundle SDK (run.mjs + agent-bundle-core) is
  * copied alongside so prepare() can drive the CLI inside the runtime root.
  */
-export async function hermesRuntimeInstallation(signal: AbortSignal, network?: import("../../core/contracts/network.js").NetworkAccess): Promise<RuntimeInstallation> {
+export async function hermesRuntimeInstallation(
+  signal: AbortSignal,
+  network?: import("../../core/contracts/network.js").NetworkAccess,
+  docker = false,
+): Promise<RuntimeInstallation> {
   signal.throwIfAborted();
   if (process.platform === "win32") {
     throw new HermesRuntimeError(
@@ -114,6 +118,13 @@ export async function hermesRuntimeInstallation(signal: AbortSignal, network?: i
   const recipe = {
     files,
     commands: [
+      ...(docker ? [{ executable: "bash", args: ["-c", [
+        "set -e",
+        "if ! command -v git >/dev/null || ! command -v curl >/dev/null || ! command -v xz >/dev/null; then",
+        "  apt-get update",
+        "  apt-get install -y --no-install-recommends git curl xz-utils",
+        "fi",
+      ].join("\n")] }] : []),
       { executable: "git", args: ["clone", "--depth", "1", (network?.sourceUrl("https://github.com/NousResearch/hermes-agent.git") ?? "https://github.com/NousResearch/hermes-agent.git")] },
       { executable: "git", args: ["fetch", "--depth", "1", "origin", HERMES_PIN], cwd: "hermes-agent" },
       { executable: "git", args: ["fetch", "--depth", "1", "origin", `refs/tags/v${HERMES_VERSION}:refs/tags/v${HERMES_VERSION}`], cwd: "hermes-agent" },

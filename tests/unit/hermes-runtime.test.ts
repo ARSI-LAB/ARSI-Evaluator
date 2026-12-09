@@ -63,6 +63,14 @@ test.skipIf(process.platform === "win32")("changing the pinned commit changes th
   expect(HERMES_PIN).toMatch(/^[0-9a-f]{40}$/);
 });
 
+test.skipIf(process.platform === "win32")("Docker supplies Hermes build tools before cloning", async () => {
+  const signal = new AbortController().signal;
+  const docker = await hermesRuntimeInstallation(signal, undefined, true);
+  expect(docker.commands[0]).toMatchObject({ executable: "bash" });
+  expect(docker.commands[0]?.args[1]).toContain("apt-get install -y --no-install-recommends git curl xz-utils");
+  expect(docker.commands[1]).toMatchObject({ executable: "git" });
+});
+
 test.runIf(process.platform === "win32")("Windows explicitly rejects the POSIX Hermes installation", async () => {
   await expect(hermesRuntimeInstallation(new AbortController().signal)).rejects.toMatchObject({ code: "ENV_RUNTIME_INSTALL_FAILED" });
 });

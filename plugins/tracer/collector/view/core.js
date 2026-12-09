@@ -289,10 +289,26 @@ function stepSub(st){
   return "";
 }
 
+function toolSpans(step){
+  const observations = new Map((step.observation?.results || []).map(result => [result.source_call_id, result.extra]));
+  const invocations = step.extra?.tool_invocations || [];
+  return (step.tool_calls || []).map((call, index) => {
+    const invocation = invocations[index];
+    if (Number.isFinite(invocation?.start_timestamp) && Number.isFinite(invocation?.end_timestamp) &&
+        invocation.end_timestamp >= invocation.start_timestamp) {
+      return { s: invocation.start_timestamp, e: invocation.end_timestamp };
+    }
+    const timing = observations.get(call.tool_call_id);
+    const s = Date.parse(timing?.started_at) / 1000;
+    const e = Date.parse(timing?.ended_at) / 1000;
+    return Number.isFinite(s) && Number.isFinite(e) && e >= s ? { s, e } : null;
+  });
+}
+
 function build(traj){
   TRAJ=Array.isArray(traj)?traj[0]:traj;ROWS=[];SEQ=0;STEPS=[];COLLAPSED.clear();
   walkAll(TRAJ,s=>STEPS.push(s));
-  STEPS.forEach(s=>T.set(s,{s:stepStart(s),e:stepEnd(s)}));
+  STEPS.forEach(s=>T.set(s,{s:stepStart(s),e:stepEnd(s),tools:toolSpans(s)}));
   const real=STEPS.map(s=>T.get(s).s).filter(v=>v!=null);ANYREAL=real.length>0;
   let prev=ANYREAL?Math.min(...real):0;
   STEPS.forEach((s,i)=>{const o=T.get(s);if(!ANYREAL){o.s=i;o.e=i+1;o.synth=true;}
@@ -302,6 +318,13 @@ function build(traj){
     const ends=STEPS.map(s=>T.get(s)).filter(o=>!o.inst&&!o.synth).map(o=>o.e);
     T0=Math.min(...STEPS.map(s=>T.get(s).s));
     T1=ends.length?Math.max(...ends):Math.max(...STEPS.map(s=>T.get(s).e));
+    for (const step of STEPS) {
+      for (const tool of T.get(step).tools) {
+        if (!tool) continue;
+        T0 = Math.min(T0, tool.s);
+        T1 = Math.max(T1, tool.e);
+      }
+    }
   }else{T0=0;T1=Math.max(1,STEPS.length);}
   if(T1<=T0)T1=T0+1;
   DATA0=T0;DATA1=T1;VS=T0;VE=T1;
@@ -325,9 +348,11 @@ function buildFor(root,depth,parentId){
   (root.steps||[]).forEach(st=>{
     const o=T.get(st),anc=st.extra&&st.extra.ancestry,id=++SEQ,subs=subsOf(st);
     ROWS.push({id,parent:parentId,depth,kind:st.source||"agent",cat:stepCat(st),label:(anc&&anc.function_name)||st.source||"step",sub:stepSub(st),s:o.s,e:o.e,step:st,inst:!!(o.inst||o.synth),hasChildren:subs.length>0});
-    const tcs=st.tool_calls||[],tinvs=(st.extra&&st.extra.tool_invocations)||[];
-    tcs.forEach((tc,j)=>{const ti=tinvs[j]||{};let ts=ti.start_timestamp,te=ti.end_timestamp;
-      if(ts==null||te==null){const k=tcs.length;ts=o.s+(o.e-o.s)*j/k;te=o.s+(o.e-o.s)*(j+1)/k;}
+    const tcs=st.tool_calls||[];
+    tcs.forEach((tc,j)=>{
+      const span = o.tools[j];
+      const ts = span?.s ?? o.s + (o.e - o.s) * j / tcs.length;
+      const te = span?.e ?? o.s + (o.e - o.s) * (j + 1) / tcs.length;
       ROWS.push({id:++SEQ,parent:id,depth:depth+1,kind:"tool",cat:{k:"tool_req",t:tr("tool call")},label:tc.function_name,sub:argPreview(tc.arguments),s:ts,e:te,step:st,tool:j});});
     subs.forEach(sub=>{const sp=spanOf(sub.steps),sid=++SEQ;
       ROWS.push({id:sid,parent:id,depth:depth+1,kind:"subagent",label:"⤷ "+((sub.agent&&sub.agent.name)||"subagent"),sub:tr("{n} steps",{n:(sub.steps||[]).length}),s:sp.s,e:sp.e,subagent:sub,hasChildren:true});

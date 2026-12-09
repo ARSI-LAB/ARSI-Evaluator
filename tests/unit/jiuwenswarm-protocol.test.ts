@@ -111,6 +111,39 @@ test("preserves native tool diagnostics in order and coalesces streaming text", 
   expect(trajectory.extra.complete).toBe(true);
 });
 
+test("maps original event times to ATIF steps and pairs tool starts and results by ID", async () => {
+  const value = await context("timestamps");
+  const at = Date.parse("2026-12-09T09:35:00.000Z");
+  const stdout = envelope(true, [
+    event("chat.reasoning", { content: "Checking", timestamp: at + 1_000 }),
+    event("chat.reasoning", { content: " inputs", timestamp: at + 1_500 }),
+    event("chat.tool_call", { name: "read_file", tool_call_id: "first", timestamp: at + 2_000 }),
+    event("tool.use", { name: "list_files", id: "second", timestamp: (at + 3_000) / 1_000 }),
+    event("tool.result", { id: "second", result: "Found files", timestamp: at + 4_000 }),
+    event("chat.tool_result", { tool_call_id: "first", result: "Read input", timestamp: "2026-12-09T09:35:05.000Z" }),
+    event("chat.delta", { delta: "Done", timestamp: at + 6_000 }),
+    event("chat.final", { content: "Done", timestamp: at + 7_000 }),
+  ]);
+
+  await consumeJiuwenswarm(processHandle({ stdout }).handle, value, "");
+
+  const trajectory = JSON.parse(await readFile(join(value.paths.agent, "trajectory.json"), "utf8")) as AtifTrajectory;
+  expect(trajectory.steps.filter(step => step.source === "agent")).toMatchObject([
+    {
+      timestamp: "2026-12-09T09:35:01.000Z",
+      reasoning_content: "Checking inputs",
+      tool_calls: [{ tool_call_id: "first" }, { tool_call_id: "second" }],
+      observation: { results: [
+        { source_call_id: "second", extra: { started_at: "2026-12-09T09:35:03.000Z", ended_at: "2026-12-09T09:35:04.000Z" } },
+        { source_call_id: "first", extra: { started_at: "2026-12-09T09:35:02.000Z", ended_at: "2026-12-09T09:35:05.000Z" } },
+      ] },
+    },
+    { timestamp: "2026-12-09T09:35:06.000Z", message: "Done" },
+  ]);
+  expect(trajectory.extra.ended_at).toBe("2026-12-09T09:35:07.000Z");
+  expect(trajectory.extra.native_events?.[0]).toEqual(JSON.parse(stdout));
+});
+
 test("records redacted thinking in order with tool calls and assistant text", async () => {
   const value = await context("thinking");
   const stdout = envelope(true, [

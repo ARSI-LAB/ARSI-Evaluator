@@ -57,12 +57,16 @@ export class TrajectoryWriter {
   }
 
   append(type: string, data: JsonValue, durable = false, nativeEvent?: JsonValue): Promise<void> {
+    return this.appendAt(type, data, undefined, durable, nativeEvent);
+  }
+
+  appendAt(type: string, data: JsonValue, timestamp: string | undefined, durable = false, nativeEvent?: JsonValue): Promise<void> {
     if (this.closed) return Promise.reject(new Error("trajectory writer is closed"));
     if (this.failed !== undefined) return Promise.reject(this.failed);
     if (this.pending >= this.maximumPending) {
       return Promise.reject(new TrajectoryQueueOverflowError(this.maximumPending));
     }
-    const at = new Date().toISOString();
+    const at = timestamp ?? new Date().toISOString();
     this.pending += 1;
     const write = this.chain.then(async () => {
       if (this.failed !== undefined) throw this.failed;

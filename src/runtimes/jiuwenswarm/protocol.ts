@@ -81,6 +81,14 @@ function firstString(...values: unknown[]): string | null {
   return values.find((value): value is string => typeof value === "string" && value !== "") ?? null;
 }
 
+function eventTimestamp(value: unknown): string | undefined {
+  // Native chat timestamps are Unix milliseconds. Other native events can use seconds or ISO timestamps.
+  const milliseconds = typeof value === "number" && value > 0 ? (value < 1e11 ? value * 1_000 : value)
+    : typeof value === "string" ? Date.parse(value) : NaN;
+  const date = new Date(milliseconds);
+  return Number.isFinite(date.getTime()) ? date.toISOString() : undefined;
+}
+
 /** The native tool_call payload uses name/arguments/tool_call_id. */
 function toolCallData(payload: Record<string, unknown>, secret: string): JsonValue {
   const call = isRecord(payload.tool_call) ? payload.tool_call : payload;
@@ -291,6 +299,7 @@ export async function consumeJiuwenswarm(
   context.signal.addEventListener("abort", onAbort, { once: true });
   if (context.signal.aborted) void requestStop();
 
+  let runtimeErrorAt: string | undefined;
   try {
     const [exit, stdoutText, stderrText] = await Promise.all([handle.done, stdout, stderr]);
     await writeFile(stderrPath, stderrEvidence(stderrText, secret, limits.maxStderrBytes), {
@@ -319,16 +328,21 @@ export async function consumeJiuwenswarm(
     let pendingDeltas = "";
     let pendingFinal = "";
     let pendingThinking = "";
+    let pendingTextAt: string | undefined;
+    let pendingThinkingAt: string | undefined;
+    let finishedAt: string | undefined;
     const flushText = async (): Promise<void> => {
       const value = assembleText(pendingDeltas, pendingFinal);
-      if (value !== "") await trajectory.append("text", { text: redactText(value, secret) });
+      if (value !== "") await trajectory.appendAt("text", { text: redactText(value, secret) }, pendingTextAt);
       pendingDeltas = "";
       pendingFinal = "";
+      pendingTextAt = undefined;
     };
     const flushThinking = async (): Promise<void> => {
       if (pendingThinking !== "") {
-        await trajectory.append("thinking", { text: redactText(pendingThinking, secret) });
+        await trajectory.appendAt("thinking", { text: redactText(pendingThinking, secret) }, pendingThinkingAt);
         pendingThinking = "";
+        pendingThinkingAt = undefined;
       }
     };
     const flushOutput = async (): Promise<void> => {
@@ -343,23 +357,28 @@ export async function consumeJiuwenswarm(
         event.payload === null || event.payload === undefined ? {} : record(event.payload, "event.payload");
       if (typeof payload.event_type !== "string") continue;
       const eventType = payload.event_type;
+      const at = eventTimestamp(payload.timestamp);
       if (eventType === "chat.reasoning") {
         const value = text(payload);
         if (value !== "") {
           await flushText();
+          pendingThinkingAt ??= at;
           pendingThinking += value;
         }
       } else if (eventType === "chat.delta") {
         const value = text(payload);
         if (value !== "") {
           await flushThinking();
+          pendingTextAt ??= at;
           deltas += value;
           pendingDeltas += value;
         }
       } else if (eventType === "chat.final") {
+        finishedAt = at;
         const value = text(payload);
         if (value !== "") {
           await flushThinking();
+          pendingTextAt ??= at;
           final = value;
           pendingFinal = value;
         }
@@ -367,10 +386,10 @@ export async function consumeJiuwenswarm(
         // Coalesce streaming text at tool boundaries so thousands of deltas do
         // not become redundant events or duplicate the eventual chat.final.
         await flushOutput();
-        await trajectory.append("tool_call", toolCallData(payload, secret));
+        await trajectory.appendAt("tool_call", toolCallData(payload, secret), at);
       } else if (eventType === "chat.tool_result" || eventType === "tool.result") {
         await flushOutput();
-        await trajectory.append("tool_result", externalizeMedia(toolResultData(payload, secret), context.paths.agent));
+        await trajectory.appendAt("tool_result", externalizeMedia(toolResultData(payload, secret), context.paths.agent), at);
       }
       if (eventType === "chat.usage_summary") {
         const mapped = usageOf(payload);
@@ -388,9 +407,10 @@ export async function consumeJiuwenswarm(
             message: `${failure.message}; continuing evaluation with the actual output.` };
           context.warning?.(warning);
           await flushOutput();
-          await trajectory.append("warning", warning);
-        } else {
-          error ??= failure;
+          await trajectory.appendAt("warning", warning, at);
+        } else if (error === undefined) {
+          error = failure;
+          runtimeErrorAt = at;
         }
       }
     }
@@ -417,7 +437,7 @@ export async function consumeJiuwenswarm(
     await session.appendFile(`${JSON.stringify(sessionRecord)}\n`, "utf8");
     await trajectory.append("native_event", sessionRecord);
     await trajectory.append("usage", resolvedUsage);
-    await trajectory.append("end", { status: "completed", finalText }, true);
+    await trajectory.appendAt("end", { status: "completed", finalText }, finishedAt, true);
     return { finalText, usage: resolvedUsage };
   } catch (error) {
     await requestStop();
@@ -432,7 +452,7 @@ export async function consumeJiuwenswarm(
       ? context.signal.reason ?? new DOMException("cancelled", "AbortError")
       : error;
     try {
-      await trajectory.append(
+      await trajectory.appendAt(
         "error",
         {
           code: failure instanceof JiuwenswarmProtocolError || failure instanceof PhaseTimeoutError ||
@@ -441,6 +461,7 @@ export async function consumeJiuwenswarm(
           message: redactText(errorMessage(failure), secret),
           ...(settledStdout.text.trim() ? { stdoutTail: redactText(settledStdout.text.trim(), secret).slice(0, 2000) } : {}),
         },
+        context.signal.aborted ? undefined : runtimeErrorAt,
         true,
       );
     } catch {

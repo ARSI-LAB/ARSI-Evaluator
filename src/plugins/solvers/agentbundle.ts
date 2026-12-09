@@ -122,7 +122,7 @@ export class AgentBundleSolver implements Solver {
     if (harness.name === "dify") return difyRuntimeInstallation(signal);
     if (harness.name === "deepagents") return deepagentsBundleRuntimeInstallation(this.path, this.options.environmentName, signal);
     if (harness.name === "jiuwenswarm") return jiuwenswarmBundleRuntimeInstallation(this.path, this.options.environmentName, signal);
-    if (harness.name === "hermes") return hermesRuntimeInstallation(signal, this.network);
+    if (harness.name === "hermes") return hermesRuntimeInstallation(signal, this.network, this.options.environmentName === "docker");
     if (harness.name === "pi") return describePiBundleRuntime(this.path, this.piArtifactDigest, this.piConfigurationDigest, this.piRuntime, signal);
     this.dshRuntime = await describeDshBundleRuntime(
       this.options.environmentName, signal, harness.versionRange, this.dshRuntime, this.network, lockedVersion,

@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import os
 import sys
+import threading
+from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import quote
 
@@ -95,6 +97,78 @@ def install_output_capture() -> None:
     oneshot._write_usage_file = report
 
 
+def install_event_capture(event_id: str) -> None:
+    import model_tools
+    import run_agent
+
+    # The one-shot CLI redirects sys.stdout while the conversation runs. Keep
+    # its original stream so events can reach the evaluator before the answer.
+    output = sys.stdout
+    lock = threading.Lock()
+    base = run_agent.AIAgent
+    post = model_tools._emit_post_tool_call_hook
+    started = set()
+    returned = set()
+
+    def emit(event, data, observed=None):
+        record = {"type": "trajectory_event", "event": event, "at": datetime.now(timezone.utc).isoformat(), "data": data}
+        line = "\x1e" + event_id + " " + json.dumps(record, default=str) + "\n"
+        with lock:
+            if observed is not None:
+                call_id = data["callId"]
+                if call_id in observed:
+                    return
+                observed.add(call_id)
+            output.write(line)
+            output.flush()
+
+    def tool_return(**event):
+        # Parallel workers emit this hook as they return. The display callback
+        # waits for all workers and session persistence.
+        call_id = event.get("tool_call_id")
+        if call_id in started and not model_tools._post_tool_call_hook_suppressed.get():
+            status = event.get("status") or model_tools._tool_result_observer_fields(event["function_name"], event["result"])[0]
+            emit("tool_result", {"callId": call_id, "tool": event["function_name"], "result": event["result"],
+                                 "status": "completed" if status == "ok" else "error"}, returned)
+        return post(**event)
+
+    class TracedAgent(base):
+        def run_conversation(self, *args, **kwargs):
+            start = self.tool_start_callback
+            complete = self.tool_complete_callback
+            step = self.step_callback
+
+            def tool_start(call_id, name, inputs):
+                if call_id:
+                    emit("tool_call", {"callId": call_id, "tool": name, "input": inputs}, started)
+                if start is not None:
+                    start(call_id, name, inputs)
+
+            def tool_complete(call_id, name, inputs, result):
+                if call_id:
+                    emit("tool_result", {"callId": call_id, "tool": name, "result": result}, returned)
+                if complete is not None:
+                    complete(call_id, name, inputs, result)
+
+            def step_start(index, previous):
+                emit("status", {"phase": "model_start", "step": index, "message": "Model call started"})
+                if step is not None:
+                    step(index, previous)
+
+            self.tool_start_callback = tool_start
+            self.tool_complete_callback = tool_complete
+            self.step_callback = step_start
+            try:
+                return super().run_conversation(*args, **kwargs)
+            finally:
+                self.tool_start_callback = start
+                self.tool_complete_callback = complete
+                self.step_callback = step
+
+    run_agent.AIAgent = TracedAgent
+    model_tools._emit_post_tool_call_hook = tool_return
+
+
 def main() -> None:
     root = Path(sys.argv.pop(1)).resolve()
     sys.path.insert(0, str(root))
@@ -123,6 +197,9 @@ def main() -> None:
                 return super().run_conversation(content, *args, **kwargs)
 
         run_agent.AIAgent = MultimodalAgent
+    event_id = os.environ.pop("EVALUATOR_HERMES_LIVE_EVENT_ID", "")
+    if event_id:
+        install_event_capture(event_id)
     from hermes_cli.main import main as hermes_main
 
     hermes_main()
