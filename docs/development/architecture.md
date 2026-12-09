@@ -4,6 +4,8 @@
 
 本文说明当前实现的模块职责、调用关系和资源所有权，随代码变化维护。新增代码的仓库规则见 [AGENTS.md](../../AGENTS.md)，组件接口和加载方法见[插件开发与加载](plugins.md)，新增题库的具体步骤见 [Benchmark 开发指南](benchmarks.md)。
 
+实验命令复用组件注册表。宿主按展开后的组件选择分发诊断和命令预览，插件负责解释自身配置并执行探测或生成参数。[扩展 doctor 和 inspect](plugins.md#扩展-doctor-和-inspect)
+
 ## 目录职责
 
 | 位置 | 负责的行为与主要入口 |
@@ -18,6 +20,8 @@
 | [infrastructure/](../../src/infrastructure) | 实现进程、Shell、容器、网络、数据下载、安装锁、IPC、传输和摘要读取等 I/O 能力 |
 
 core 的契约位于 `contracts/`；执行在 `execution/`，准备在 `preparation/`，恢复和补测资格在 `recovery/`，选题在 `selection/`，结果和来源规则在 `results/`，文件清单与轨迹在 `artifacts/`。完整目录树见[仓库目录结构](../../AGENTS.md#仓库目录结构)。
+
+运行时将模型消息和工具结果写入 ATIF 检查点。Core 负责产物的身份校验、用量读取和多步汇总；Tracer 从同一文档直接读取步骤，旧 JSONL 的适配保留在读取端。
 
 config 负责配置文件读取和解析，不加载插件模块。[plugin-patch.ts](../../src/config/plugin-patch.ts) 读取 patch、校验条目并计算 patch 摘要；[load-module.ts](../../src/application/plugins/load-module.ts) 按 patch 所在目录定位模块、读取版本或计算文件摘要并执行动态 import。配置文件读取仍有 I/O，不能把整个 config 当作纯函数集合。core 也包含文件读写，并通过契约触发组件 I/O；其约束是不依赖应用装配和具体组件实现。infrastructure 可以使用 Evaluator 契约，但不决定题目得分、补测资格或调度策略。
 
@@ -107,13 +111,19 @@ Docker 读取构建目录中的文件和权限来计算镜像缓存键。缓存�
 
 Benchmark 分为 `agent-harness/`、`inference-engine/`、`operator/`，各自保存所属 Profile 并在本类 `index.ts` 注册。分类不增加 YAML 类别字段，也不在核心执行流程中按类别分支。具体新增位置见 [Benchmark 开发指南](benchmarks.md#新需求的修改入口)。
 
-[plugins/index.ts](../../src/plugins/index.ts) 组合注册入口。Benchmark、Solver、Environment、Verifier、Store、Scheduler 使用各自入口；Metrics 和 Reporter 分别由 [metrics/index.ts](../../src/plugins/metrics/index.ts) 和 [reporters/index.ts](../../src/plugins/reporters/index.ts) 注册。外部插件通过显式 `--patch` 加载，省略参数不扫描默认目录，配置方法见[插件开发与加载](plugins.md)。
+[src/plugins/index.ts](../../src/plugins/index.ts) 组合现有内置组件的注册入口。Benchmark、Solver、Environment、Verifier、Store、Scheduler 使用各自入口，Metrics 和 Reporter 分别由 [metrics/index.ts](../../src/plugins/metrics/index.ts) 和 [reporters/index.ts](../../src/plugins/reporters/index.ts) 注册。仓库根目录下的 `plugins/<id>/` 使用下述清单发现机制。随包插件之外的第三方插件可通过显式的 `--patch` 加载，配置方法见[插件开发与加载](plugins.md)。
 
 推荐场景按输入长度与并发绑定测量点，保存在 `L<length>-c<concurrency>/`。推荐、AgentX 和 AISBench 共用 `runtimes/agentx/service-profile.ts`。各 Solver 分别提供发压回调，服务 profiler 负责启停采集、在推理节点采样以及导出 trace。这些 Metrics 插件离线重建报告时，均通过 `plugins/benchmarks/inference-engine/shared/service-collections.ts` 读取诊断证据。
 
 同一功能可以跨角色目录。例如 AgentX 的输入和证据在 `plugins/benchmarks/inference-engine/agentx/`，负载调用在 `plugins/solvers/agentx-replay.ts`，安装和桥接在 `runtimes/agentx/`，指标与报告分别在 metrics 和 reporters。`evidence/` 直接解析保存的结果，不通过注册入口加载安装器或采样进程；共享版本信息来自无 I/O 的 `runtimes/agentx/versions.ts`。
 
-构建时，[build-plugins.mjs](../../scripts/build-plugins.mjs) 扫描仓库根目录下的 `plugins/*/arsi-evaluator-plugin.json`，把构建产物和 patch 写到 `dist/plugins/<id>/`，并生成默认插件列表 `dist/bundled-plugins.patch.yaml`。运行时由注册表加载这份列表。CLI 命令由宿主定义。
+### 根目录插件如何接入 CLI
+
+宿主在 `src/` 定义内置命令，并提供通用的插件发现、注册和调用机制。新增仓库插件时，将清单、组件注册入口、配置校验、命令声明与实现、运行所需的脚本及测试放在 `plugins/<id>/`。使用已有扩展接口即可接入，无需在 `src/` 导入该插件、登记其命令名或按插件名分支。只有需要向多个插件开放新的通用能力时，才扩展宿主接口。
+
+1. **发现插件。** 构建时扫描 `plugins/*/arsi-evaluator-plugin.json`，将插件安装到 `dist/plugins/<id>/`，生成供组件注册表加载的 `dist/bundled-plugins.patch.yaml` 和供 CLI 发现插件的 `dist/plugins/index.json`。运行时优先读取索引，源码检出缺少索引时直接扫描根目录下的插件清单。[构建脚本](../../scripts/build-plugins.mjs) · [插件发现](../../src/application/plugins/catalog.ts)
+2. **加载命令。** CLI 在解析完整参数前读取插件声明及显式 `--patch`。清单可通过 `flags` 给 `run` 添加选项，也可通过 `cli` 指定导出 `registerCli()` 的模块。插件用 `addCommand()` 注册顶层命令。宿主检查命令或选项是否冲突，并在用户选择插件命令时调用其处理函数。例如，`arsi-evaluator tracer` 和 `run --tracer` 都由 Tracer 提供。[CLI 扩展加载](../../src/application/plugins/cli-extensions.ts) · [Tracer 清单](../../plugins/tracer/arsi-evaluator-plugin.json) · [Tracer 命令注册](../../plugins/tracer/cli-register.ts)
+3. **扩展已有命令。** `doctor` 和 `inspect` 是宿主命令。插件在注册组件时提供可选回调，宿主按当前实验选中的组件调用并汇总结果。例如，AISBench 在自己的插件目录中定义发压机依赖检查和 `ais_bench` 命令预览。[组件回调约定](plugins.md#扩展-doctor-和-inspect) · [AISBench 注册入口](../../plugins/aisbench/index.ts)
 
 ## 构建、发布与维护
 

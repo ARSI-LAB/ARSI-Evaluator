@@ -8,7 +8,8 @@ import { parseNetworkLatencyConfig, parseNetworkLatencyProbes, type AgentXNetwor
 
 import { AGENTX_VERSION } from "../../../../../runtimes/agentx/versions.js";
 
-import { agentXManagedArgs, nativeArguments } from "../../../../../core/validation/native-args.js";
+import { agentXManagedArgs } from "../native-args.js";
+import { nativeArguments } from "../../../../../core/validation/native-args.js";
 
 export type AgentXVariant = "256k" | "full";
 // Keep smoke readable for saved results and controlled bridge tests; new YAML rejects it.

@@ -7,9 +7,9 @@
 // stdout: exactly one terminal line
 //         {"schemaVersion":1,"type":"result","result":{finalText,usage}} or
 //         {"schemaVersion":1,"type":"error","code":...,"message":...}
-// side effect: trajectory.jsonl / session.jsonl / dify-run-trace.jsonl in outputDir
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { createHash } from "node:crypto";
+// side effect: trajectory.json / session.jsonl / dify-run-trace.jsonl in outputDir
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
 import { join } from "node:path";
 
 const WORKFLOW_USER = "arsi-evaluator";
@@ -188,19 +188,24 @@ async function writeEvidence(input, observation, startedAt, finalTextValue) {
   await mkdir(input.outputDir, { recursive: true });
   const finishedAt = new Date().toISOString();
   const tokens = totalTokens(observation);
-  const events = [
-    { schemaVersion: 1, key: input.attempt, seq: 1, at: startedAt, type: "start",
-      data: { solver: "agentbundle", harness: "dify", taskId: input.attempt.taskId, baseUrl: input.baseUrl, appId: input.appId ?? null } },
-    ...observation.events.map((event, index) => ({
-      schemaVersion: 1, key: input.attempt, seq: index + 2, at: event.at, type: event.type,
-      data: JSON.parse(redact(JSON.stringify(event.data), input.apiKey)),
-    })),
-    { schemaVersion: 1, key: input.attempt, seq: observation.events.length + 2, at: finishedAt, type: "end",
-      data: { status: observation.runId === null ? "lost-protocol" : observation.status, finalTextLength: finalTextValue.length, totalTokens: tokens } },
-  ];
+  const key = input.attempt;
+  const session = { schemaVersion: 1, kind: "dify", difyRunId: observation.runId, appId: input.appId ?? null, baseUrl: input.baseUrl, startedAt, finishedAt };
+  const steps = [{ step_id: 1, source: "user", timestamp: startedAt, message: redact(input.task, input.apiKey) },
+    ...observation.events.map((event, i) => ({ step_id: i + 2, source: "system", timestamp: event.at,
+      message: event.type, extra: { type: event.type, details: JSON.parse(redact(JSON.stringify(event.data), input.apiKey)) } }))];
+  if (finalTextValue) steps.push({ step_id: steps.length + 1, source: "agent", timestamp: finishedAt, message: redact(finalTextValue, input.apiKey) });
+  const trajectory = { schema_version: "ATIF-v1.7", session_id: key.attemptId, trajectory_id: key.attemptId,
+    agent: { name: "dify", version: "unknown" }, steps, final_metrics: { total_steps: steps.length, ...(tokens != null && { extra: { total_tokens: tokens } }) },
+    extra: { run_id: key.runId, task_id: key.taskId, attempt_id: key.attemptId, revision: steps.length, started_at: startedAt,
+      ended_at: finishedAt, complete: true, final_text: redact(finalTextValue, input.apiKey), native_events: [session], status: observation.runId === null ? "lost-protocol" : observation.status } };
+  const path = join(input.outputDir, "trajectory.json");
+  const temporary = path + "." + randomUUID() + ".tmp";
+  try {
+    await writeFile(temporary, JSON.stringify(trajectory) + "\n", { mode: 0o600, flag: "wx", flush: true });
+    await rename(temporary, path);
+  } finally { await rm(temporary, { force: true }); }
   const files = [
-    ["trajectory.jsonl", events.map(event => JSON.stringify(event)).join("\n") + "\n"],
-    ["session.jsonl", JSON.stringify({ schemaVersion: 1, kind: "dify", difyRunId: observation.runId, appId: input.appId ?? null, baseUrl: input.baseUrl, startedAt, finishedAt }) + "\n"],
+    ["session.jsonl", JSON.stringify(session) + "\n"],
     ["dify-run-trace.jsonl",
       JSON.stringify({ schemaVersion: 1, kind: "dify-run-header", attempt: input.attempt, difyRunId: observation.runId, appId: input.appId ?? null, baseUrl: input.baseUrl,
         ...(input.bundleDigest === undefined ? {} : { bundleDigest: input.bundleDigest, installationId: input.installationId, reused: input.reused === true }) }) + "\n" +

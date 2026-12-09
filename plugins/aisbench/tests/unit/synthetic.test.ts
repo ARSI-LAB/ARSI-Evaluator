@@ -22,6 +22,14 @@ test("GSM8K generates fixed prompts only when the dataset specifies inputTokens"
     expect(flat).toEqual(generated);
     expect(parseNativeConfig(flat)).toEqual(flat);
   }
+  for (const warmups of [0, 8]) {
+    const parsed = parseNativeConfig({ ...base, datasetInputTokens: 4096, fixedLengthWarmups: warmups });
+    expect(parsed.syntheticWorkload?.warmups).toBe(warmups);
+    expect(parseNativeConfig(parsed)).toEqual(parsed);
+  }
+  for (const warmups of [-1, 0.5, "8", null]) {
+    expect(() => parseNativeConfig({ ...base, datasetInputTokens: 4096, fixedLengthWarmups: warmups })).toThrow(/warmups/);
+  }
   expect(() => parseNativeConfig({ ...base, datasetInputTokens: 0 })).toThrow(/inputTokens/);
   expect(() => parseNativeConfig({ ...base, datasetInputTokens: 1024, maxOutputTokens: null })).toThrow(/outputTokens/);
   expect(() => parseNativeConfig({ ...base, datasetInputTokens: 1024, datasets: "textvqa_gen_base64" })).toThrow(/requires dataset: gsm8k_gen/);

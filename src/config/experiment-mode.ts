@@ -45,7 +45,7 @@ export function validateExperiment(source: Record<string, unknown>, profiles?: r
   const preset = chain.findLast(p => p.workloads?.[type])?.workloads?.[type];
   if (profiles && !preset) throw new TypeError("Unknown benchmark.workload.type " + type + " for " + name);
   if (preset) rejectUnknown(workload, ["type", ...Object.keys(preset.fields)], "benchmark.workload");
-  const dataOnly = ["prepare", "validate"].includes(String(workload.action));
+  const dataOnly = preset?.dataOnlyActions?.includes(String(workload.action));
   if (dataOnly) forbidden(b, ["concurrency", "collect"], "benchmark.", "cannot be set for a data-only workload");
   const mapped = chain.flatMap(profile => Object.values(profile.workloads ?? {}).flatMap(mapping =>
     [...Object.values(mapping.fields).map(path => path.split(".")[0]!), ...Object.keys(mapping.defaults)]));

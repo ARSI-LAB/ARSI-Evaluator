@@ -17,6 +17,7 @@ Create `src/plugins/solvers/fixed-answer.ts`. `parseFixedAnswerConfig()` accepts
 ```ts
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { TrajectoryWriter } from "../../core/artifacts/trajectory.js";
 import type { Solver } from "../../core/contracts/solver.js";
 
 export function parseFixedAnswerConfig(value: unknown): { answer: string } {
@@ -37,13 +38,14 @@ export function createFixedAnswerSolver(config: { answer: string }): Solver {
       const { key, paths, signal } = context;
       signal.throwIfAborted();
       const usage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
-      const event = (seq: number, type: string, data: object) =>
-        JSON.stringify({ schemaVersion: 1, key, seq, at: new Date().toISOString(), type, data }) + "\n";
       await writeFile(join(paths.agent, "session.jsonl"), JSON.stringify({ taskId: input.id, answer: config.answer }) + "\n",
         { encoding: "utf8", mode: 0o600, signal });
-      await writeFile(join(paths.agent, "trajectory.jsonl"),
-        event(1, "start", { solver: "fixed-answer" }) + event(2, "end", { finalText: config.answer, usage }),
-        { encoding: "utf8", mode: 0o600, signal });
+      const writer = new TrajectoryWriter(join(paths.agent, "trajectory.json"), key);
+      try {
+        await writer.append("start", { solver: "fixed-answer", prompt: input.prompt });
+        await writer.append("usage", usage);
+        await writer.append("end", { status: "completed", finalText: config.answer });
+      } finally { await writer.close(); }
       return { finalText: config.answer, usage };
     },
   };
@@ -113,7 +115,7 @@ Check these results.
 
 - The `inspect` output shows `fixed-answer` at `experiment.benchmark.solver.name`.
 - `run` prints the results directory. Find the attempt's `result.json` there and check that `solve.finalText` is `Answer: A`, `executionStatus` is `completed`, and `scoreStatus` is `valid`. GPQA shuffles the choices, so a score of zero is fine for this check.
-- The same attempt directory contains `agent/trajectory.jsonl` and `agent/session.jsonl`.
+- The same attempt directory contains `agent/trajectory.json` and `agent/session.jsonl`.
 
 To check that validation works, set `answer` to a number and rerun `inspect`. It should report an error.
 

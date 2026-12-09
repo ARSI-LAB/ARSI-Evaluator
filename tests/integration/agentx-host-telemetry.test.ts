@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { createServer as createHttpServer } from "node:http";
 import { createServer } from "node:net";
 import { resolve, join } from "node:path";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -7,9 +8,10 @@ import { afterEach, expect, test, vi } from "vitest";
 import { checkHostTelemetry, startHostTelemetry } from "../../src/runtimes/agentx/host-telemetry.js";
 import { AgentXReplaySolver, parseAgentXReplayConfig } from "../../src/plugins/solvers/agentx-replay.js";
 import type { EnvironmentSession } from "../../src/core/contracts/environment.js";
-import { workload, profileExport } from "../fixtures/agentx/export.js";
+import { writeBridgeTrajectory, workload, profileExport } from "../fixtures/agentx/export.js";
 import { serverMetricsEvidence, telemetryConfig } from "../fixtures/agentx/server-metrics.js";
 import { diagnose } from "../../src/application/diagnostics/doctor.js";
+import { openPluginRegistry } from "../../src/application/plugins/open-registry.js";
 import { loadConfig } from "../../src/application/config.js";
 import { stringify } from "yaml";
 
@@ -106,19 +108,31 @@ test.each(["local", "docker"] as const)("%s doctor checks only the host control 
   vi.stubEnv("EVALUATOR_HOST_TELEMETRY_ADDRESS", `127.0.0.1:${address.port}`);
   vi.stubEnv("EVALUATOR_HOST_TELEMETRY_TOKEN", "fixture-token");
   vi.stubEnv("AGENTX_DOCTOR_KEY", "fixture-secret");
+  const model = createHttpServer((_request, response) => {
+    response.setHeader("Content-Type", "application/json");
+    response.end(JSON.stringify({ data: [{ id: "fixture" }] }));
+  });
+  await new Promise<void>(done => model.listen(0, "127.0.0.1", done));
   try {
+    const modelAddress = model.address();
+    if (!modelAddress || typeof modelAddress === "string") throw new Error("Missing model fixture port");
     const file = join(root, "experiment.yaml");
-    await writeFile(file, stringify({ mode: "infer-engine", target: { service: { model: "fixture", base_url: "http://127.0.0.1:18194/v1", api_key: "${AGENTX_DOCTOR_KEY}", devices: [4], telemetry: { ascend: { mode: "local" } } } },
+    await writeFile(file, stringify({ mode: "infer-engine", target: { service: { model: "fixture", base_url: `http://127.0.0.1:${modelAddress.port}/v1`, api_key: "${AGENTX_DOCTOR_KEY}", devices: [4], telemetry: { ascend: { mode: "local" } } } },
       benchmark: { name: "agentx", workload: { type: "time-window" } },
       environment }));
-    const checks = await diagnose(await loadConfig(file, {}, process.env), file, AbortSignal.timeout(10000));
-    expect(checks).toContainEqual(expect.objectContaining({ name: "NPU host sampling control (no device queries)", status: "passed" }));
+    const registry = await openPluginRegistry();
+    try {
+      const config = await loadConfig(file, {}, process.env, { registry });
+      const checks = await diagnose(config, file, AbortSignal.timeout(10000), registry);
+      expect(checks).toContainEqual(expect.objectContaining({ name: "NPU host sampling control (no device queries)", status: "passed" }));
+    } finally { await registry.dispose(); }
     expect(operations).toEqual(["ping"]);
   } finally {
+    await new Promise<void>((done, fail) => model.close(error => error ? fail(error) : done()));
     await new Promise<void>((done, fail) => server.close(error => error ? fail(error) : done()));
     await rm(root, { recursive: true, force: true });
   }
-});
+}, 15_000);
 
 test.each([
   { environment: "docker", outcome: "completed" }, { environment: "docker", outcome: "launch-failed" },
@@ -155,6 +169,7 @@ test.each([
   const solver = new AgentXReplaySolver(parseAgentXReplayConfig({ tokenizer, cacheDir: join(root, "cache"),
     telemetry: { vllm: telemetryConfig.vllm, ascend: { mode: "local", devices: [{ deviceId: 4 }] } } }),
   { services: { default: { model, auth } }, solverService: "default", environmentName: environment, configDirectory: root, resolvePath: path => resolve(root, path) });
+  const key = { runId: "run", taskId: "point", attemptId: "attempt" };
   const session: EnvironmentSession = {
     id: "task-container", workdir: "/workspace", agentOutputDir: "/logs/agent", verifierOutputDir: "/logs/verifier", metadata: {},
     ...(environment === "local" ? { runtime: { identity: "fixture-agentx", persistent: true, root: join(root, "runtime") } } : {}),
@@ -164,6 +179,7 @@ test.each([
       expect(command.executable).toBe(environment === "docker" ? "/opt/agentx/bin/python" : join(root, "runtime", "venv", process.platform === "win32" ? "Scripts" : "bin", process.platform === "win32" ? "python.exe" : "python"));
       if (outcome === "launch-failed") throw new Error("controlled launch failure");
       if (outcome === "cancelled") controller.abort();
+      if (outcome === "completed") await writeBridgeTrajectory(paths.agent, key);
       return { stdout: Readable.from([Buffer.from(JSON.stringify({ schemaVersion: 1, type: "result", export: profileExport(), telemetry: serverMetricsEvidence() }) + "\n")]),
         stderr: Readable.from([]), done: Promise.resolve({ code: 0, signal: null }), async stop() {} };
     },
@@ -172,7 +188,7 @@ test.each([
   };
   try {
     const promise = solver.solve({ id: "point", prompt: "AgentX", payload: workload }, session,
-      { key: { runId: "run", taskId: "point", attemptId: "attempt" }, paths, signal: controller.signal });
+      { key, paths, signal: controller.signal });
     if (outcome === "launch-failed") await expect(promise).rejects.toThrow("controlled launch failure");
     else if (outcome === "cancelled") await expect(promise).rejects.toThrow();
     else expect((await promise).observations).toMatchObject({ telemetry: { sources: [expect.anything(), { kind: "ascend", deviceId: 4, status: "complete" }] } });

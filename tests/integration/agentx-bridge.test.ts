@@ -171,13 +171,20 @@ test.skipIf(!python).each(["standard", "service-collections", "profile-failure",
     const ready = await readiness();
     vi.stubEnv("HF_ENDPOINT", ready.url);
     const configPath = join(root, "experiment.yaml");
-    await writeFile(configPath, stringify({ services: { default: { model: "fixture-model", base_url: ready.url, api_key: "${AGENTX_FIXTURE_KEY}" } },
-      benchmark: { name: "agentx", scenario: dual ? "replay" : "standard", config: { cacheDir: join(root, "cache"), ...(dual
-        ? { measurementMode: only ? "profiling" : "all", traceCount: 8, concurrency: rejected || only ? [1] : [1, 8], engineMetrics: ["fixture_requests_total"], profiling: { provider: "vllm", preset: "timeline", traceDirectory: join(root, "traces"), exportTimeoutSeconds: 5 } }
-        : { durationSeconds: 60, engineMetrics: ["fixture_requests_total"] }) },
-        solver: { config: { tokenizer: ready.tokenizer, pythonExecutable: python, cacheDir: join(root, "cache"), requestTimeoutSeconds: dual ? 30 : 10,
-          ...(dual ? {} : { networkLatency: { mode: "automatic", pingIntervalSeconds: 0.2 } }) } } },
-      environment: "local", output: { directory: join(root, "runs") } }));
+    await writeFile(configPath, stringify({
+      mode: "infer-engine",
+      target: {
+        service: { model: "fixture-model", base_url: ready.url, api_key: "${AGENTX_FIXTURE_KEY}",
+          ...(dual && { engine: "vllm", traceDirectory: join(root, "traces") }) },
+        load: { tokenizer: ready.tokenizer, agentx: { pythonExecutable: python, cacheDir: join(root, "cache"),
+          requestTimeoutSeconds: dual ? 30 : 10, ...(!dual && { networkLatency: { mode: "automatic", pingIntervalSeconds: 0.2 } }) } },
+      },
+      benchmark: { name: "agentx", workload: dual ? { type: "replay", traces: 8 } : { type: "time-window", durationSeconds: 60 },
+        concurrency: dual && !rejected && !only ? [1, 8] : [1],
+        ...(dual && { collect: only ? "profiling" : "all", profiling: { preset: "timeline", exportTimeoutSeconds: 5 } }),
+        config: { cacheDir: join(root, "cache"), engineMetrics: ["fixture_requests_total"] } },
+      environment: "local", output: { directory: join(root, "runs") },
+    }));
     const config = await loadConfig(configPath, {}, { ...process.env, AGENTX_FIXTURE_KEY: ready.key });
     components = await bootstrap(config, root);
     // Use the already installed, pinned test interpreter. The real installer
@@ -305,9 +312,9 @@ test.skipIf(!python).each(["standard", "service-collections", "profile-failure",
       if (!components) throw new Error("Missing fixture components");
       const attempts = await components.store.listAttempts();
       const attempt = attempts[0]; if (!attempt) throw new Error("Waiting for attempt allocation");
-      const trajectory = join(config.experiment.output.directory, attempt.key.runId, "c1", "agent", "trajectory.jsonl");
-      const events = (await readFile(trajectory, "utf8")).trim().split("\n").map(line => JSON.parse(line));
-      childPid = events.find(event => event.type === "harness")?.data.pid;
+      const trajectory = join(config.experiment.output.directory, attempt.key.runId, "c1", "agent", "trajectory.json");
+      const document = JSON.parse(await readFile(trajectory, "utf8"));
+      childPid = document.steps.find((step: { message: string }) => step.message === "harness")?.extra.details.pid;
       expect(childPid).toBeTypeOf("number");
     }, { timeout: 20000, interval: 30 });
     controller.abort(new DOMException("Controlled cancellation", "AbortError"));

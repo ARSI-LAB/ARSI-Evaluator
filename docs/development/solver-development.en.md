@@ -16,7 +16,7 @@ Implement `provenance()` when resume requires a stable model or runtime identity
 
 Use `bindSolverService(runtime)` for the model and credentials selected by `benchmark.solver.service`. Pass `context.signal` to model requests. See [`choice-logprobs`](../../src/plugins/solvers/choice-logprobs.ts) and its [registration factory](../../src/plugins/solvers/index.ts). The Solver consumes public task input and the execution environment. The Benchmark or Verifier handles scoring. See [Solver in a standalone project](external-plugins.en.md#solver-in-a-standalone-project) for compiling and loading an external Solver.
 
-Write `trajectory.jsonl` and `session.jsonl` under `context.paths.agent`. Each trajectory event carries the attempt `key` and a contiguous `seq` starting at 1. Write one final `end` event on completion. Check the files against the [minimal example](add-solver.en.md#minimal-example). Redact errors, model requests, and tool output before saving them.
+Write an ATIF-v1.7 `trajectory.json` and a backend-specific `session.jsonl` under `context.paths.agent`. External plugins can import `TrajectoryWriter` from the package root. Supply redacted inputs, messages, tool calls and results in order, then close the writer. Step IDs start at 1 and `extra.complete` records receipt of the terminal event. See the [minimal example](add-solver.en.md#minimal-example).
 
 ## Declare runtime installation
 

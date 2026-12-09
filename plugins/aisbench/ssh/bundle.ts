@@ -10,6 +10,7 @@ const normalized = async (name: string): Promise<string> =>
   (await readFile(new URL(name, root), "utf8")).replace(/\r\n/gu, "\n");
 
 export const upstreamRevision = resources.upstreamRevision;
+export const dependencyProbe = new URL("runtime/check_dependencies.py", root);
 export const profileDirectory = new URL("profiles/", root);
 
 export async function verifyResources(): Promise<void> {

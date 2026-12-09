@@ -4,7 +4,7 @@ import { isAbsolute, relative, sep } from "node:path";
 import { fingerprintConfig, serviceProfileMeasurements } from "arsi-evaluator";
 import type { AttemptStepResult, Benchmark, EffectiveConfig, PluginFactoryContext, PreparedTask, ResultSnapshot, SolveResult, SourceLock, TaskRef } from "arsi-evaluator";
 import { validateAisbenchRun, validateAisbenchService } from "./benchmark.js";
-import type { NativeConfig } from "./native-config.js";
+import { concurrencyPoints, type NativeConfig } from "./native-config.js";
 import { bundleDigest } from "./ssh/bundle.js";
 import { expectNonEmptyString, expectRecord } from "./validation.js";
 
@@ -89,19 +89,9 @@ export class NativeBenchmark implements Benchmark {
       yield { ref: { id, recordKey }, native: this.config };
       return;
     }
-    const batches = this.config.concurrency;
-    if (!batches) {
-      // Service collection sets batch size 1 itself. A native CLI/config may choose its own.
-      const concurrency = !this.config.measurementMode && this.config.engineMetrics ? 1 : null;
-      yield { ref: { id, recordKey, measurementConcurrency: concurrency }, native: this.config };
-      return;
-    }
-    for (const concurrency of new Set(batches)) {
-      const indices = batches.flatMap((batch, index) => batch === concurrency ? [index] : []);
-      const counts = this.config.dataCount;
-      const native = { ...this.config, concurrency: indices.map(() => concurrency),
-        ...(counts ? { dataCount: indices.map(i => counts[i]!) } : {}) };
-      yield { ref: { id: id + "-c" + concurrency, recordKey, measurementConcurrency: concurrency }, native };
+    for (const { batch, native } of concurrencyPoints(this.config)) {
+      const measurementConcurrency = batch ?? (!native.measurementMode && native.engineMetrics ? 1 : null);
+      yield { ref: { id: batch === null ? id : id + "-c" + batch, recordKey, measurementConcurrency }, native };
     }
   }
 

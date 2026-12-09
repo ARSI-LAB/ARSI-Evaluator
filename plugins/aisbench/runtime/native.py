@@ -211,6 +211,7 @@ def configured_manager(args, config, generated_datasets=None):
 
 
 def build_args(config, run, parser, generated_name=None, work_dir=None):
+    templates = json.loads((Path(__file__).parent / "upstream/command-arguments.json").read_text(encoding="utf-8"))
     native = config["native"]
     args = []
     direct = "nativeArgs" in native and not native.get("configFile") and not native.get("remoteConfigFile")
@@ -220,35 +221,33 @@ def build_args(config, run, parser, generated_name=None, work_dir=None):
             args += ["--models", *native["backend"], "--datasets", *datasets,
                  "--summarizer", native.get("summarizer", "default_perf")]
         endpoint = urlsplit(config["endpoint"])
-        args += ["--model-name=" + config["model"], "--url=" + config["endpoint"], "--host-ip=" + endpoint.hostname,
-                 "--host-port=" + str(endpoint.port or (443 if endpoint.scheme == "https" else 80))]
+        args += [arg.format(model=config["model"], endpoint=config["endpoint"], host=endpoint.hostname,
+                            port=endpoint.port or (443 if endpoint.scheme == "https" else 80)) for arg in templates["service"]]
         if config.get("apiKey"):
-            args += ["--api-key=" + config["apiKey"]]
+            args.append(templates["apiKey"].format(key=config["apiKey"]))
     else:
         path = Path(native["remoteConfigFile"]) if "remoteConfigFile" in native else run / "config" / native["configFile"]
         if not path.is_file():
             raise ValueError(f"Cannot read AISBench configuration {path}")
         args.append(str(path))
     args += native.get("nativeArgs", [])
-    args += ["--mode", "perf", "--work-dir", str(work_dir or run / "outputs")]
+    args += [arg.format(workDir=work_dir or run / "outputs") for arg in templates["performance"]]
     if config.get("tokenizerPath"):
-        args += ["--path", config["tokenizerPath"]]
-    fields = {"concurrency": "batch-size", "dataCount": "num-prompts", "requestRate": "request-rate",
-              "warmups": "num-warmups", "maxOutputTokens": "max-out-len", "stream": "stream",
-              "speculativeDecoding": "spec-decode", "generationParams": "generation-kwargs"}
-    for field, key in fields.items():
+        args += [arg.format(tokenizer=config["tokenizerPath"]) for arg in templates["tokenizer"]]
+    for field, key in templates["fields"].items():
         if field in native:
             value = native[field]
             # AISBench 3.1 selects streaming through the model template instead of a CLI flag.
             if field == "stream" and "--stream" not in parser._option_string_actions:
-                templates = native.get("backend", [])
-                if templates and all(("stream" in model) == value for model in templates):
+                backends = native.get("backend", [])
+                if backends and all(("stream" in model) == value for model in backends):
                     continue
             if field in ("concurrency", "dataCount") and len(value) == 1:
                 value = value[0]
             args += option_args(parser, key, value)
     if "pressureSeconds" in native:
-        args += option_args(parser, "pressure", True) + option_args(parser, "pressure-time", native["pressureSeconds"])
+        for flag, value in templates["pressureSeconds"].items():
+            args += option_args(parser, flag, native["pressureSeconds"] if value == "{value}" else value)
     for key, value in native.get("options", {}).items():
         if key == "dataset-abbr" and generated_name:
             continue  # The generated dataset already has its scenario-specific abbreviation.

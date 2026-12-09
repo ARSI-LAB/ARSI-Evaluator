@@ -2,17 +2,17 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile, appendFile } from "node:fs/promises";
 import { join, posix } from "node:path";
 import { setTimeout } from "node:timers/promises";
-import { bindService, bindSolverService, captureServiceProfile, validateServiceEvidence, fingerprintConfig, redactDiagnostic } from "arsi-evaluator";
+import { TrajectoryWriter, bindService, bindSolverService, captureServiceProfile, validateServiceEvidence, fingerprintConfig, redactDiagnostic, redactEvidence } from "arsi-evaluator";
 import type { JsonValue, Solver, AttemptContext, EnvironmentSession, PublicTask, SolveResult, PluginFactoryContext } from "arsi-evaluator";
 import { expectNonEmptyString, expectPositiveInteger, expectRecord } from "./validation.js";
 import { AisbenchRemoteClient, aisbenchBaseUrl } from "./ssh/client.js";
 import { parseCsv } from "./ssh/csv.js";
-import { parseWorkload, type AisbenchSshConfig } from "./config.js";
+import { parseWorkload, sglangEngineMetrics, type AisbenchSshConfig } from "./config.js";
 import { bundleDigest } from "./ssh/bundle.js";
-import { parseAisbenchSummary } from "./evidence.js";
+import { parseAisbenchSummary, parseGeneratorIdentity } from "./evidence.js";
 
 import { nativeFiles } from "./native-benchmark.js";
-import { nativeBatchSize, parseNativeConfig, type NativeConfig } from "./native-config.js";
+import { diagnosticRequestCount, diagnosticWindow, nativeBatchSize, parseNativeConfig, type NativeConfig } from "./native-config.js";
 import { readNativeGroups, readServiceCollections } from "./native-results.js";
 
 export class AisbenchSshSolver implements Solver {
@@ -24,7 +24,8 @@ export class AisbenchSshSolver implements Solver {
     const summary = parseAisbenchSummary({ kind: "aisbench", schemaVersion: 1, bundleDigest: digest,
       aisbenchVersion: this.config.remote.aisbenchVersion, workload, rows });
     const totals: Record<string, JsonValue> = Object.fromEntries(Object.entries(summary.rows.at(-1)!).map(([key, total]) => [key, { total }]));
-    return [{ model, dataset: workload.dataset === "gsm8k" ? "gsm8k-completions" : "synthetic-text", concurrency: workload.concurrency, status: "measured", file: "aisbench_result.csv", totals, statistics: summary.rows }];
+    const datasets = { gsm8k: "gsm8k-completions", synthetic: "synthetic-text" };
+    return [{ model, dataset: datasets[workload.dataset ?? "gsm8k"], concurrency: workload.concurrency, status: "measured", file: "aisbench_result.csv", totals, statistics: summary.rows }];
   }
   async dispose(): Promise<void> {
     for (const [job, { client, fingerprint }] of this.temporaryInputs) {
@@ -37,42 +38,48 @@ export class AisbenchSshSolver implements Solver {
   async provenance() { return { bundleDigest: await bundleDigest(), aisbenchVersion: this.config.remote.aisbenchVersion }; }
   async solve(input: PublicTask, _session: EnvironmentSession, context: AttemptContext): Promise<SolveResult> {
     await mkdir(context.paths.agent, { recursive: true });
-    const trajectory = join(context.paths.agent, "trajectory.jsonl");
-    const event = (seq: number, type: "start" | "end", data: Record<string, string>) =>
-      JSON.stringify({ schemaVersion: 1, key: context.key, seq, at: new Date().toISOString(), type, data }) + "\n";
-    await writeFile(trajectory, event(1, "start", { solver: "aisbench-ssh" }), { mode: 0o600 });
-    const payload = input.payload;
-    const phase = payload && typeof payload === "object" && !Array.isArray(payload) ? payload.phase : undefined;
-    let result: SolveResult;
-    if (phase === "performance" || phase === "profiling") {
-      try {
-        result = await this.collectPhase(input, context, phase, parseNativeConfig(expectRecord(payload, "AISBench payload").native));
-      } catch (cause) {
-        const message = redactDiagnostic(cause instanceof Error ? cause.message : "AISBench collection failed", Object.values(this.runtime.services).map(service => service.auth.value));
-        const outputs = join(context.paths.root, phase, "outputs");
-        await mkdir(outputs, { recursive: true });
-        await writeFile(join(outputs, "collection.json"), JSON.stringify({ phase, status: "failed", error: message }) + "\n");
-        throw cause;
-      }
-    } else result = await this.measure(input, context);
-    await appendFile(trajectory, event(2, "end", { status: "completed", finalText: result.finalText }));
-    return result;
+    const trajectory = new TrajectoryWriter(join(context.paths.agent, "trajectory.json"), context.key);
+    const secrets = Object.values(this.runtime.services).map(service => service.auth.value);
+    try {
+      await trajectory.append("start", { solver: "aisbench-ssh", prompt: redactDiagnostic(input.prompt, secrets) });
+      const payload = input.payload;
+      const phase = payload && typeof payload === "object" && !Array.isArray(payload) ? payload.phase : undefined;
+      let result: SolveResult;
+      if (phase === "performance" || phase === "profiling") {
+        try {
+          result = await this.collectPhase(input, context, trajectory, phase, parseNativeConfig(expectRecord(payload, "AISBench payload").native));
+        } catch (cause) {
+          const message = redactDiagnostic(cause instanceof Error ? cause.message : "AISBench collection failed", Object.values(this.runtime.services).map(service => service.auth.value));
+          const outputs = join(context.paths.root, phase, "outputs");
+          await mkdir(outputs, { recursive: true });
+          await writeFile(join(outputs, "collection.json"), JSON.stringify({ phase, status: "failed", error: message }) + "\n");
+          throw cause;
+        }
+      } else result = await this.measure(input, context, trajectory);
+      await trajectory.append("usage", result.usage);
+      await trajectory.append("end", { status: "completed", finalText: result.finalText,
+        ...(result.observations !== undefined && { measurement: redactEvidence(result.observations, secrets) }) });
+      return result;
+    } catch (error) {
+      await trajectory.append("error", { message: redactDiagnostic(error instanceof Error ? error.message : String(error), secrets) });
+      throw error;
+    } finally { await trajectory.close(); }
   }
 
-  private async collectPhase(input: PublicTask, context: AttemptContext, phase: "performance" | "profiling", native: NativeConfig): Promise<SolveResult> {
+  private async collectPhase(input: PublicTask, context: AttemptContext, trajectory: TrajectoryWriter, phase: "performance" | "profiling", native: NativeConfig): Promise<SolveResult> {
     const directory = join(context.paths.root, phase);
     await mkdir(join(directory, "outputs"), { recursive: true });
     let result: SolveResult;
     if (phase === "performance") {
-      result = await this.measure(input, context, phase);
+      result = await this.measure(input, context, trajectory, phase);
     } else {
       const profile = native.serviceProfiler;
       if (!profile) throw new Error("Missing service profiler configuration");
       const binding = profile.service ? bindService(this.runtime, profile.service) : bindSolverService(this.runtime);
       const batch = native.concurrency?.[0] ?? nativeBatchSize(native.nativeArgs ?? []) ?? 1;
-      const count = Math.min(native.dataCount?.[0] ?? Infinity, profile.traceCount ?? batch);
+      const count = diagnosticRequestCount(native);
       const runWindow = async (kind: "profiling" | "warmup", requests: number, finished?: () => void) => {
-        const window = await this.measure(input, context, kind, requests, finished);
+        const window = await this.measure(input, context, trajectory, kind, requests, finished);
         const evidence = expectRecord(window.observations, "AISBench diagnostic evidence");
         if (!Array.isArray(evidence.groups) || !evidence.groups.length ||
             evidence.groups.some(group => expectRecord(group, "AISBench window").status !== "measured"))
@@ -105,22 +112,18 @@ export class AisbenchSshSolver implements Solver {
     return result;
   }
 
-  private async measure(input: PublicTask, context: AttemptContext, phase?: "performance" | "profiling" | "warmup", count?: number, finished?: () => void): Promise<SolveResult> {
+  private async measure(input: PublicTask, context: AttemptContext, trajectory: TrajectoryWriter, phase?: "performance" | "profiling" | "warmup", count?: number, finished?: () => void): Promise<SolveResult> {
     const payload = input.payload;
     if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new TypeError("Invalid AISBench payload");
     const digest = await bundleDigest();
     if (!["aisbench", "aisbench-native"].includes(String(payload.kind)) || payload.schemaVersion !== 1 || payload.bundleDigest !== digest) throw new TypeError("Invalid AISBench task bundle");
-    const native = payload.kind === "aisbench-native" ? parseNativeConfig(payload.native) : undefined;
-    if (native && count !== undefined) {
-      native.dataCount = [count];
-      native.warmups = 0;
-      delete native.pressureSeconds;
-      if (native.options) native.options = Object.fromEntries(Object.entries(native.options).filter(([key]) => !["pressure", "pressure-time"].includes(key)));
-    }
+    let native = payload.kind === "aisbench-native" ? parseNativeConfig(payload.native) : undefined;
+    if (native && count !== undefined) native = diagnosticWindow(native, count);
     const workload = native?.syntheticWorkload ? parseWorkload({ ...native.syntheticWorkload,
       concurrency: native.concurrency?.[0] ?? 1, dataCount: native.dataCount?.[0] ?? native.syntheticWorkload.dataCount,
-      ...(count && native.syntheticWorkload.dataset === "synthetic" ? { warmups: 0 } : {}) }) : native ? undefined : parseWorkload(payload.workload);
+      ...(count !== undefined && native.syntheticWorkload.warmups !== undefined ? { warmups: 0 } : {}) }) : native ? undefined : parseWorkload(payload.workload);
     const uploads = native ? await nativeFiles(native, this.runtime, context.signal) : [];
+    const corpus = workload?.dataset ?? "gsm8k";
     if (native && fingerprintConfig(uploads.map(({ path, sha256 }) => ({ path, sha256, origin: "experiment" }))) !== fingerprintConfig(payload.files ?? null))
       throw new TypeError("Native AISBench configuration files changed after task preparation");
     const action = native?.multimodalAction;
@@ -146,12 +149,12 @@ export class AisbenchSshSolver implements Solver {
     }
     const metrics = phase === "performance" && !native?.configFile && !native?.remoteConfigFile
       ? native?.engineMetrics ?? (native?.serviceProfiler?.provider === "sglang"
-        ? ["sglang:token_usage", "sglang:num_running_reqs", "sglang:num_queue_reqs"]
+        ? sglangEngineMetrics
         : ["vllm:kv_cache_usage_perc", "vllm:num_requests_running", "vllm:num_requests_waiting"]) : undefined;
     if (phase && command) { command = { ...command }; delete command.engineMetrics; delete command.serviceProfiler; }
     const config = { ...(metrics ? { windowMetrics: metrics } : {}),
       ...(command && !workload ? { native: command, uploads, ...(sharedCount && !sharedManifest ? { generationCount: sharedCount } : {}),
-      ...(workingDirectory ? { workingDirectory } : {}) } : { workload: workload ?? null }),
+      ...(workingDirectory ? { workingDirectory } : {}) } : { workload: workload ? { ...workload, dataset: corpus } : null }),
       ...(service ? { serviceEndpoint: service.model.endpoint, model: service.model.name, apiKey,
         endpoint: aisbenchBaseUrl(expectNonEmptyString(service.model.endpoint, "aisbench service endpoint")) } : {}),
       ...(this.config.tokenizerPath ? { tokenizerPath: this.config.tokenizerPath } : {}),
@@ -165,16 +168,19 @@ export class AisbenchSshSolver implements Solver {
     const agentDir = phase === "warmup" ? root : context.paths.agent;
     await writeFile(join(agentDir, "remote-job.json"), JSON.stringify({ jobDir, fingerprint, bundleDigest: digest }) + "\n");
     const session = join(agentDir, "session.jsonl");
-    const sessionLine = (operation: string, fields: Record<string, string | number | null> = {}) =>
-      JSON.stringify({ at: new Date().toISOString(), operation, ...fields }) + "\n";
-    await writeFile(session, sessionLine("deploy", { fingerprint }), { mode: 0o600 });
+    const sessionLine = async (operation: string, fields: Record<string, string | number | null> = {}) => {
+      const event = { at: new Date().toISOString(), operation, ...fields };
+      await trajectory.append("native_event", event);
+      return JSON.stringify(event) + "\n";
+    };
+    await writeFile(session, await sessionLine("deploy", { fingerprint }), { mode: 0o600 });
     let previousStatus: string | undefined;
     const readStatus = async (offset: number, signal: AbortSignal) => {
       const status = await client.status(jobDir, fingerprint, offset, signal);
       const entry = { state: status.state, phase: redactDiagnostic(status.phase, secrets), exitCode: status.exitCode };
       const serialized = JSON.stringify(entry);
       if (serialized !== previousStatus) {
-        await appendFile(session, sessionLine("status", entry));
+        await appendFile(session, await sessionLine("status", entry));
         previousStatus = serialized;
       }
       return status;
@@ -193,7 +199,7 @@ export class AisbenchSshSolver implements Solver {
       if (["missing", "failed", "cancelled"].includes(status.state)) {
         started = true; // start response can be lost; cancellation must still find the job.
         await client.call("start", jobDir, fingerprint, { config, restartToken: context.key.attemptId }, context.signal);
-        await appendFile(session, sessionLine("start"));
+        await appendFile(session, await sessionLine("start"));
       } else started = true;
       let offset = 0;
       for (;;) {
@@ -208,6 +214,8 @@ export class AisbenchSshSolver implements Solver {
       finished?.();
       await client.download(jobDir, fingerprint, root, context.signal); collected = true;
       if (status.state !== "completed" || status.exitCode !== 0) throw new Error(`AISBench remote measurement ${status.state} (exit ${status.exitCode}); see collected artifacts`);
+      const generator = workload && corpus === "gsm8k"
+        ? { generator: parseGeneratorIdentity(JSON.parse(await readFile(join(root, "generator-provenance.json"), "utf8"))) } : {};
       if (native) {
         let datasetOperation;
         let expectedRequests;
@@ -233,7 +241,7 @@ export class AisbenchSshSolver implements Solver {
           : !phase && native.engineMetrics
           ? await readServiceCollections(root, native) : undefined;
         const observations = { kind: "aisbench-native", schemaVersion: 1, taskId: input.id, taskDigest: fingerprintConfig(payload),
-          bundleDigest: digest, aisbenchVersion: this.config.remote.aisbenchVersion, groups,
+          bundleDigest: digest, aisbenchVersion: this.config.remote.aisbenchVersion, ...generator, groups,
           ...(phase ? { phase } : {}), ...(collections ? { collections } : {}), ...(datasetOperation ? { datasetOperation } : {}) };
         if (!phase) await writeFile(join(agentDir, "native-summary.json"), JSON.stringify(observations, null, 2) + "\n");
         return { finalText: datasetOperation ? `AISBench multimodal ${action} completed: ${datasetOperation.manifestPath}`
@@ -242,7 +250,7 @@ export class AisbenchSshSolver implements Solver {
       }
       if (!workload) throw new TypeError("Missing AISBench workload");
       const rows = parseCsv(await readFile(join(root, "aisbench_result.csv"), "utf8"));
-      const observations = parseAisbenchSummary({ schemaVersion: 1, kind: "aisbench", workload, bundleDigest: digest, aisbenchVersion: this.config.remote.aisbenchVersion, rows });
+      const observations = parseAisbenchSummary({ schemaVersion: 1, kind: "aisbench", workload, bundleDigest: digest, aisbenchVersion: this.config.remote.aisbenchVersion, ...generator, rows });
       await writeFile(join(context.paths.agent, "aisbench-summary.json"), JSON.stringify(observations, null, 2) + "\n");
       return { finalText: `AISBench completed ${workload.dataCount} requests at concurrency ${workload.concurrency}`, usage: { inputTokens: null, outputTokens: null, totalTokens: null }, observations };
     } catch (error) {

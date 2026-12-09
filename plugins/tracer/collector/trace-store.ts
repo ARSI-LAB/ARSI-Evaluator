@@ -228,6 +228,12 @@ export class TraceStore {
     return !exists;
   }
 
+  trajectoryRevision(epoch: string, session: string): number | null {
+    const row = this.db.prepare("SELECT json_extract(payload,'$.extra.revision') AS revision FROM traces WHERE epoch=? AND session=? AND seq=0")
+      .get(epoch, session);
+    return typeof row?.revision === "number" ? row.revision : null;
+  }
+
   /** Store one raw event row; only the first row per (epoch, attempt, seq) is kept. */
   addEvent(epoch: string, attempt: string, seq: number | null, type: string, at: string | null, payload: unknown): boolean {
     if (seq === null) {

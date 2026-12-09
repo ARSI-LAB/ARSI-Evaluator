@@ -94,7 +94,7 @@ test("DSH structured SDK entry retains image content, usage, evidence and close"
   expect(JSON.parse((await readFile(join(root, "captured.json"), "utf8")))).toMatchObject({ content: [{ type: "text", text: "look" }, { type: "image", data: image.data }] });
   expect(result.stdout).toContain('"totalTokens":10');
   expect(await readFile(join(root, "closed"), "utf8")).toBe("yes");
-  const trajectory = await readFile(join(root, "trajectory.jsonl"), "utf8");
+  const trajectory = await readFile(join(root, "trajectory.json"), "utf8");
   expect(trajectory).not.toContain(image.data); expect(trajectory).toContain('"artifact":"media/');
 });
 
@@ -222,7 +222,7 @@ test.skipIf(!process.env.EVALUATOR_DSH_TEST_RUNTIME)("pinned DSH preserves image
     expect(JSON.stringify(requests[0])).toContain("image_url");
     expect(JSON.stringify(requests[1]).split("image_url").length - 1).toBeGreaterThanOrEqual(2);
     expect(result.stdout).toContain('"totalTokens":26');
-    const trajectory = await readFile(join(root, "logs/trajectory.jsonl"), "utf8");
+    const trajectory = await readFile(join(root, "logs/trajectory.json"), "utf8");
     expect(trajectory).toContain('"artifact":"media/');
     expect(trajectory).not.toContain(image.data);
   } finally { server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); }

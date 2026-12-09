@@ -12,7 +12,7 @@ import { LocalRunStore } from "../../src/plugins/stores/local.js";
 import { AgentXPerformanceMetrics } from "../../src/plugins/metrics/agentx-performance.js";
 import { MarkdownReporter } from "../../src/plugins/reporters/markdown.js";
 import { rebuildReport, saveReport } from "../../src/application/report/index.js";
-import { workload, lexicon, profileExport, networkProfileExport } from "../fixtures/agentx/export.js";
+import { writeBridgeTrajectory, workload, lexicon, profileExport, networkProfileExport } from "../fixtures/agentx/export.js";
 import { storeRecord, storeRun } from "../fixtures/results/store-fixture.js";
 
 const cleanup: (() => Promise<void>)[] = [];
@@ -45,9 +45,11 @@ test.each(["automatic", "manual"])("YAML %s calibration reaches saved local and 
     cleanup.push(() => session.dispose(signal()));
     session.runtime = { root: directory, identity: "controlled-runtime", persistent: false };
     async function* stream(text: string) { yield Buffer.from(text); }
+    const key = { runId: "run", taskId: "point", attemptId: "attempt" };
     session.start = async command => {
       const request = expectRecord(JSON.parse(Buffer.from(command.input ?? "").toString("utf8")), "bridge request");
       expect(request.networkLatency).toEqual(networkLatency);
+      await writeBridgeTrajectory(paths.agent, key);
       return { stdout: stream(JSON.stringify({ schemaVersion: 1, type: "result", export: networkProfileExport(),
         ...(mode === "automatic" ? { networkLatencyProbes: { total: 4, successful: 3, failed: 1 } } : {}) })),
       stderr: stream(""), done: Promise.resolve({ code: 0, signal: null }), stop: async () => {} };
@@ -57,7 +59,7 @@ test.each(["automatic", "manual"])("YAML %s calibration reaches saved local and 
       { services: { default: { model, auth: { value: "controlled-secret", reference: null } } }, solverService: "default", environmentName,
         configDirectory: directory, resolvePath: name => resolve(directory, name) });
     const result = await solver.solve({ id: "point", prompt: "", payload: workload }, session,
-      { key: { runId: "run", taskId: "point", attemptId: "attempt" }, paths, signal: signal() });
+      { key, paths, signal: signal() });
     const observations = expectRecord(result.observations, "observations");
     expect(observations.networkLatency).toMatchObject({ config: networkLatency, status: mode === "automatic" ? "partial" : "complete", rttMs: 4 });
     expect(JSON.parse(await readFile(join(paths.root, "performance", "agentx-summary.json"), "utf8"))).toEqual(observations);

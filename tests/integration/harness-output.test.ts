@@ -59,7 +59,7 @@ test.each(["length", "empty", "network", "no-reason", "auth", "cancelled", "cont
       expect(stdout).not.toContain("secret");
       expect((await consuming).finalText).toBe(scenario === "empty" ? "" : "partial [redacted]");
       expect(warnings).toEqual([expect.objectContaining({ code: "SOLVER_OUTPUT_LIMIT" })]);
-      expect(await readFile(join(value.paths.agent, "trajectory.jsonl"), "utf8")).toContain('"status":"completed"');
+      expect(await readFile(join(value.paths.agent, "trajectory.json"), "utf8")).toContain('"status":"completed"');
     } else {
       expect(JSON.parse(stdout)).not.toHaveProperty("evaluator_output");
       await expect(consuming).rejects.toMatchObject({ code: "SOLVER_PROCESS_CRASHED" });

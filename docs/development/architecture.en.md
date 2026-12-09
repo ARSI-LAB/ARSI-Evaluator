@@ -4,6 +4,8 @@
 
 This guide describes current module responsibilities, calls, and resource ownership. Update it with the implementation. See [AGENTS.md](../../AGENTS.md) for repository rules, [plugin development](plugins.en.md) for component contracts and loading, and [Benchmark development](benchmarks.en.md) for adding workloads.
 
+Experiment commands dispatch diagnostics and offline previews to the selected component registrations. Plugins interpret their own configuration and own their probes and command arguments. [Extend doctor and inspect](plugins.en.md#extend-doctor-and-inspect)
+
 ## Directory Responsibilities
 
 | Location | Behavior and entry points |
@@ -18,6 +20,8 @@ This guide describes current module responsibilities, calls, and resource owners
 | [infrastructure/](../../src/infrastructure) | Process, shell, container, network, download, installation lock, IPC, transfer, and provenance I/O |
 
 Within core, `contracts/` defines interfaces, `execution/` runs evaluations, `preparation/` prepares tasks, `recovery/` handles resume and retry eligibility, `selection/` selects tasks, `results/` owns result/source rules, and `artifacts/` handles file manifests and trajectories. See the [repository directory tree](../../AGENTS.md#仓库目录结构).
+
+Runtimes publish model messages and tool results as ATIF checkpoints. Core validates attempt identity, reads usage and combines multi-step evidence. Tracer consumes those documents directly and retains a reader for historical JSONL streams.
 
 Config reads and parses configuration without loading plugin modules. [plugin-patch.ts](../../src/config/plugin-patch.ts) reads and validates patches and computes their digests; [load-module.ts](../../src/application/plugins/load-module.ts) resolves modules relative to the patch directory, reads package versions or hashes local files, and performs dynamic imports. Configuration file reads still involve I/O, so config is not entirely pure. Core also performs file I/O and invokes component I/O through contracts; its boundary excludes application assembly and concrete component dependencies. Infrastructure can use Evaluator contracts but does not decide scores, retry eligibility, or scheduling policy.
 
@@ -107,13 +111,19 @@ When `taskImage()` builds a local task snapshot, it starts a [package relay](../
 
 Benchmarks use `agent-harness/`, `inference-engine/`, and `operator/`, each with its own Profiles and registration `index.ts`. These categories add no YAML category field and no category branches to core execution. See [where to add behavior](benchmarks.en.md#where-to-add-new-behavior).
 
-[plugins/index.ts](../../src/plugins/index.ts) composes registration entries. Benchmark, Solver, Environment, Verifier, Store, and Scheduler have their own entries; Metrics and Reporter use [metrics/index.ts](../../src/plugins/metrics/index.ts) and [reporters/index.ts](../../src/plugins/reporters/index.ts) respectively. External plugins use explicit `--patch` loading; omitting it does not scan a default directory. See [plugin development](plugins.en.md).
+[src/plugins/index.ts](../../src/plugins/index.ts) composes the existing built-in component registrations. Benchmark, Solver, Environment, Verifier, Store, and Scheduler have their own entries. Metrics and Reporter use [metrics/index.ts](../../src/plugins/metrics/index.ts) and [reporters/index.ts](../../src/plugins/reporters/index.ts) respectively. Plugins under `plugins/<id>/` at the repository root use the manifest discovery mechanism below. Users can load additional third-party plugins with an explicit `--patch`. See [plugin development](plugins.en.md).
 
 Recommendation binds each input length and concurrency to a separate `L<length>-c<concurrency>/` point. Recommendation, AgentX and AISBench share the service profiler in `runtimes/agentx/service-profile.ts`. Each solver supplies its own load callback. The profiler controls the service, samples the serving node and exports traces. Their metrics plugins read the same diagnostic evidence format through `plugins/benchmarks/inference-engine/shared/service-collections.ts` when rebuilding reports.
 
 A feature can span roles. AgentX input/evidence lives in `plugins/benchmarks/inference-engine/agentx/`, execution calls in `plugins/solvers/agentx-replay.ts`, installation/bridging in `runtimes/agentx/`, and metrics/reporting in their respective roles. `evidence/` parses saved results directly without importing registration entries, installers, or samplers; shared versions come from the I/O-free `runtimes/agentx/versions.ts`.
 
-At build time, [build-plugins.mjs](../../scripts/build-plugins.mjs) scans `plugins/*/arsi-evaluator-plugin.json` at the repository root, installs the build output and patches under `dist/plugins/<id>/`, and writes the default plugin list to `dist/bundled-plugins.patch.yaml`. The registry loads that list at runtime. The host defines CLI commands.
+### How repository plugins extend the CLI
+
+The host defines built-in commands in `src/` and provides shared interfaces for plugin discovery, registration, and dispatch. Keep a new repository plugin's manifest, component registration, configuration validation, command declarations and handlers, runtime scripts, and tests in `plugins/<id>/`. The existing interfaces let a plugin add capabilities without importing it, listing its commands, or branching on its name in `src/`. Extend the host interface when plugins need a new shared capability.
+
+1. **Discover plugins.** The build scans `plugins/*/arsi-evaluator-plugin.json`, installs each plugin under `dist/plugins/<id>/`, and writes both `dist/bundled-plugins.patch.yaml` for component registration and `dist/plugins/index.json` for CLI discovery. At runtime the host reads the index first. In a source checkout without the index, it scans the plugin manifests at the repository root. [Build script](../../scripts/build-plugins.mjs) · [Plugin discovery](../../src/application/plugins/catalog.ts)
+2. **Load commands.** Before parsing the full argument list, the CLI loads plugin declarations and any explicit `--patch`. A manifest can declare `flags` to add options to `run`, or specify a `cli` module that exports `registerCli()`. A plugin calls `addCommand()` to register a top-level command. The host checks for command and option conflicts and invokes the plugin's handler when the user selects its command. For example, Tracer supplies both `arsi-evaluator tracer` and `run --tracer`. [CLI extension loader](../../src/application/plugins/cli-extensions.ts) · [Tracer manifest](../../plugins/tracer/arsi-evaluator-plugin.json) · [Tracer command registration](../../plugins/tracer/cli-register.ts)
+3. **Extend existing commands.** The host owns `doctor` and `inspect`. Plugins can supply callbacks when registering a component. The host invokes the callbacks for the components selected by the experiment and collects their results. For example, the AISBench plugin defines its load-node dependency checks and its `ais_bench` command preview. [Component callback contract](plugins.en.md#extend-doctor-and-inspect) · [AISBench registration](../../plugins/aisbench/index.ts)
 
 ## Build, Distribution, and Maintenance
 

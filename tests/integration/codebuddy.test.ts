@@ -129,7 +129,7 @@ async function smoke(environment: "local" | "docker"): Promise<void> {
     expect(nativeLog).not.toContain(secret);
     const nativeResult = nativeLog.trim().split("\n").map(line => JSON.parse(line)).find(event => event.type === "result");
     expect(Object.values(nativeResult?.modelUsage ?? {})).toContainEqual(expect.objectContaining({ contextWindow, maxOutputTokens: maxTokens }));
-    for (const filename of ["trajectory.jsonl", "stderr.log"]) {
+    for (const filename of ["trajectory.json", "stderr.log"]) {
       expect(await readFile(join(agent, filename), "utf8")).not.toContain(secret);
     }
   } finally {

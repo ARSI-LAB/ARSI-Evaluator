@@ -106,7 +106,7 @@ export class ClaudeCodeSolver implements Solver {
           apiKey: auth.value, prompt: input.prompt, api: model.api, baseUrl, model: model.name,
           maxTokens: model.maxTokens, contextWindow: model.contextWindow, reasoningEffort: model.reasoningEffort, media }), "utf8"),
       }, signal);
-      return await consumeClaudeCode(handle, context, auth.value, requiredWebTools);
+      return await consumeClaudeCode(handle, { ...context, modelName: model.name, prompt: input.prompt }, auth.value, requiredWebTools);
     } finally {
       if (local) await rm(home, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }).catch(() => {
         context.warning?.({ code: "CLEANUP_FAILED", message: "Could not remove the temporary Claude Code state directory" });

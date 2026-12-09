@@ -1,3 +1,5 @@
+import { aisbenchCommands } from "./experiment-commands.js";
+import { aisbenchTarget } from "./inference-target.js";
 import type { Context } from "@deepseek-ai/cordis";
 import { readProfileDirectory } from "arsi-evaluator";
 import { AisbenchBenchmark } from "./benchmark.js";
@@ -30,7 +32,7 @@ export async function apply(ctx: Context): Promise<void> {
   await verifyResources();
   for (const profile of await readProfileDirectory(profileDirectory)) ctx.evaluator.registerProfile(profile);
   ctx.evaluator.register("benchmark", "aisbench", parseAisbenchConfig, config => new AisbenchBenchmark(config));
-  ctx.evaluator.register("benchmark", "aisbench-native", parseNativeConfig, (config, runtime) => new NativeBenchmark(config, runtime));
+  ctx.evaluator.register("benchmark", "aisbench-native", parseNativeConfig, (config, runtime) => new NativeBenchmark(config, runtime), undefined, aisbenchCommands);
   ctx.evaluator.register("metrics", "aisbench-native-performance", emptyConfig, () => new NativePerformanceMetrics());
   ctx.evaluator.register("reporter", "aisbench-native-markdown", emptyConfig, () => new NativeMarkdownReporter());
   ctx.evaluator.register("solver", "aisbench-ssh", parseAisbenchSshConfig, (config, runtime) => {
@@ -40,7 +42,7 @@ export async function apply(ctx: Context): Promise<void> {
       ...(config.remote.ssh.sshConfigFile === undefined ? {} : { sshConfigFile: runtime.resolvePath(config.remote.ssh.sshConfigFile) }) } } }, runtime);
     ctx.effect(() => () => solver.dispose(), "AISBench generated dataset");
     return solver;
-  });
+  }, undefined, { inferenceTarget: aisbenchTarget });
   ctx.evaluator.register("metrics", "aisbench-performance", emptyConfig, () => new AisbenchPerformanceMetrics());
   ctx.evaluator.register("reporter", "aisbench-markdown", emptyConfig, () => new AisbenchMarkdownReporter());
 }

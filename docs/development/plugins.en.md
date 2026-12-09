@@ -6,6 +6,20 @@ Covers eight component interfaces, runnable metric plugins, explicit patches, an
 
 [Project home](../../README.md) · [User guide](../users/README.md)
 
+## Extend doctor and inspect
+
+Pass optional `doctor` and `inspect` callbacks as the sixth argument to `ctx.evaluator.register(role, name, validate, factory, transport, commands)`. Pass `undefined` for an unused transport. The existing catalog and patch registration determine which components are available. The host invokes callbacks for selected component implementations with their validated configuration, including selections made through inherited profiles.
+
+In `doctor(config, context)`, await `context.check(name, async () => ...)` for each check and pass `context.signal` to probes. The host redacts errors and continues with the other checks. Ray Jobs retains its remote node diagnostics. In `inspect(config, context)`, return an offline `CommandPreview` or `undefined`. The host publishes a single preview as `invocation`, or multiple previews with their component names and roles as `invocations`. CLI and SDK callers use the same handlers through `evaluator.doctor()` and `evaluator.inspect()`. The package exports `ExperimentCommands<T>`, `DoctorContext`, `ExperimentCommandContext`, and `CommandPreview`.
+
+Metrics and reporter `doctor` callbacks receive their own validated configuration. Their context contains only `directory`, `signal`, and `check`. Use `ExperimentCommands<T, "metrics">` or `ExperimentCommands<T, "reporter">` for separately typed callbacks. Benchmark and solver probes use the solver's bound service credential. Verifier probes use the verifier's own binding. The host supplies `context.serviceKey` only when the corresponding credential has been resolved.
+
+## Register an inference solver target
+
+A solver can supply `inferenceTarget` in the sixth argument of `ctx.evaluator.register`. Set `loadKey: "foo"` to claim `target.load.foo`. Its pure `bind({ settings, load, service, workload, engine })` callback validates the plugin's deployment settings and returns `{ solverConfig }`. It can also return `benchmarkDefaults`, `performanceDefaults`, or a `solverName` selected for that engine. Named and inline targets use the adapter of the solver selected by the workload, including inherited version, scenario and solver profiles. A shared target can contain sections for multiple registered solvers. A registered solver that only needs the model service can omit the adapter and use a service-only target.
+
+Pass the current registry's `ctx.evaluator.profiles()` to the synchronous SDK `resolveConfig` so it can call the registered adapters. Workload presets can declare `dataOnlyActions` for operations that run without a model service. Keep reserved native command flags in the plugin and pass them to the SDK's `nativeArguments(args, reserved)`.
+
 ## Component Types
 
 Components may report live activity. Solvers use `AttemptContext.activity?.({ message, lines, activity })`; Environment `materialize` argument4, `prepare` argument5, `installRuntime` argument4 accept the same callback. `onImageReady` retains position/meaning. Plugins without callbacks still work. ActivityListener/ComponentActivity are root exports.

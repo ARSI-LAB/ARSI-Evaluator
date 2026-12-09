@@ -1,3 +1,5 @@
+import json
+from pathlib import Path
 import os, errno
 import sys
 import argparse
@@ -19,6 +21,7 @@ def parse_arguments():
     parser.add_argument("--output_len", type=str, default="1500", help="output token length")
     parser.add_argument("--data_num", type=int, default=8192, help="dataset number")
     parser.add_argument("--concurrency", type=str, default="2048", help="max concurrency")
+    parser.add_argument("--num-warmups", type=int, default=0)
     parser.add_argument("--request_rate", type=str, default="0", help="request rate")
     parser.add_argument("--test_type", choices=("text", "stream"), default="stream")
     parser.add_argument("--dataset", type=str, default="none", help="dataset path")
@@ -76,8 +79,9 @@ def create_gsm8k_dataset(dataset_type, input_len, data_num, model_path, dataset_
             length_mean, length_std, length_min, length_max)
     return prefix_jsonl_path, dataset_jsonl_path
 
-def generate_aisbench_command(DEFAULT_PERFORMANCE_TEST):
-    return ["ais_bench", "--models", "vllm_api_gsm8k_completions", "--datasets", "gsm8k_gen_0_shot_cot_str_perf", "--mode", "perf", "--summarizer", DEFAULT_PERFORMANCE_TEST, "--work-dir", OUTPUT_DIR, "--debug", "--num-warmups", "0"]
+def generate_aisbench_command(DEFAULT_PERFORMANCE_TEST, warmups):
+    template = json.loads(Path(__file__).with_name("command-arguments.json").read_text(encoding="utf-8"))["fixedGsm8k"]
+    return [arg.format(summarizer=DEFAULT_PERFORMANCE_TEST, workDir=OUTPUT_DIR, warmups=warmups) for arg in template]
 
 
 def run_aisbench(command):
@@ -378,7 +382,7 @@ if __name__ == '__main__':
         logging.info("train dataset created.")    
     
     # 生成 aisbench 命令
-    ais_bench_cmd = generate_aisbench_command(DEFAULT_PERFORMANCE_TEST)
+    ais_bench_cmd = generate_aisbench_command(DEFAULT_PERFORMANCE_TEST, args.num_warmups)
     logging.info(f"test start, use command: {ais_bench_cmd}")
     
     # 执行命令    
@@ -400,7 +404,7 @@ if __name__ == '__main__':
             # 命中率计算
             query_tokens, query_tokens_external, hit_tokens, hit_tokens_external = get_pod_metrics_info(pod_info)
 
-            run_aisbench(ais_bench_cmd)
+            run_aisbench(generate_aisbench_command(DEFAULT_PERFORMANCE_TEST, 0))
             logging.info(f"[完成] 前缀数据集测试完成，结果保存在aisbench_result.csv")
 
             query_tokens_new, query_tokens_external_new, hit_tokens_new, hit_tokens_external_new = get_pod_metrics_info(pod_info)

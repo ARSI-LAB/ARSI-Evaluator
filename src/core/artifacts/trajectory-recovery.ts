@@ -2,6 +2,7 @@ import { createReadStream } from "node:fs";
 import { createInterface } from "node:readline";
 import type { AttemptKey } from "../contracts/result.js";
 import type { JsonValue } from "../contracts/task.js";
+import { readAtif } from "./read-atif.js";
 import { checkedPath } from "./artifacts.js";
 import { trajectoryType } from "../results/record-validation.js";
 
@@ -11,12 +12,14 @@ export type TrajectoryPrefix = {
   lastEvent: JsonValue | null;
 };
 
-/** Read only the valid prefix, retaining at most one event; never repair the source file. */
+/** Inspect a published ATIF checkpoint or the valid prefix of a historical JSONL stream. */
 export async function readTrajectoryPrefix(root: string, key: AttemptKey): Promise<TrajectoryPrefix> {
   const result: TrajectoryPrefix = { state: "partial", validRecords: 0, lastEvent: null };
   let stream: ReturnType<typeof createReadStream> | undefined;
   let lines: ReturnType<typeof createInterface> | undefined;
   try {
+    const atif = await readAtif(root, key);
+    if (atif) return { state: atif.extra.complete ? "complete" : "partial", validRecords: atif.steps.length, lastEvent: atif.steps.at(-1) ?? null };
     const path = await checkedPath(root, "agent/trajectory.jsonl");
     stream = createReadStream(path, { encoding: "utf8" });
     let terminated = false;

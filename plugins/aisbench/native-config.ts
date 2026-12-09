@@ -2,7 +2,7 @@ import { posix } from "node:path";
 import type { JsonValue } from "arsi-evaluator";
 import { expectNonEmptyString, expectPositiveInteger, expectRecord, rejectUnknown } from "./validation.js";
 
-import { nativeArguments, aisbenchManagedArgs, parseServiceProfile, type ServiceProfileConfig } from "arsi-evaluator";
+import { nativeArguments, parseServiceProfile, type ServiceProfileConfig } from "arsi-evaluator";
 import { parseWorkload, type AisbenchWorkload } from "./config.js";
 
 type Dataset = { name: string; abbr?: string; config?: Record<string, JsonValue> };
@@ -15,6 +15,8 @@ type MultimodalGeneration = {
   corpusPath?: string;
   outputDirectory?: string;
 };
+const aisbenchManagedArgs = ["--agent-api-key","--api-key","--api-base","--ak","-k","--env-file","--mode","-m","--work-dir","-w","--url","--model-name","--host-ip","--host-port","--config-dir","--reuse"];
+
 export type NativeConfig = {
   nativeArgs?: string[]; nativeConcurrency?: boolean;
   syntheticText?: true; syntheticWorkload?: AisbenchWorkload;
@@ -40,6 +42,30 @@ export function nativeBatchSize(args: readonly string[]): number | undefined {
   if (!value || !/^[1-9][0-9]*$/u.test(value) || (next && !next.startsWith("-"))) return undefined;
   const size = Number(value);
   return Number.isSafeInteger(size) ? size : undefined;
+}
+
+export function diagnosticRequestCount(native: NativeConfig): number {
+  const batch = native.concurrency?.[0] ?? nativeBatchSize(native.nativeArgs ?? []) ?? 1;
+  return Math.min(native.dataCount?.[0] ?? Infinity, native.serviceProfiler?.traceCount ?? batch);
+}
+
+export function* concurrencyPoints(config: NativeConfig) {
+  if (!config.concurrency) {
+    yield { batch: null, native: config };
+    return;
+  }
+  for (const batch of new Set(config.concurrency)) {
+    const indices = config.concurrency.flatMap((value, index) => value === batch ? [index] : []);
+    const counts = config.dataCount;
+    yield { batch, native: { ...config, concurrency: indices.map(() => batch),
+      ...(counts && { dataCount: indices.map(index => counts[index]!) }) } };
+  }
+}
+
+export function diagnosticWindow(native: NativeConfig, count: number): NativeConfig {
+  const { pressureSeconds, options, ...settings } = native;
+  return { ...settings, dataCount: [count], warmups: 0,
+    ...(options && { options: Object.fromEntries(Object.entries(options).filter(([key]) => !["pressure", "pressure-time"].includes(key))) }) };
 }
 
 function list(value: unknown, field: string): unknown[] {
@@ -109,7 +135,7 @@ function parseMultimodalGeneration(value: unknown): MultimodalGeneration {
 }
 
 function fixedLengthDataset(config: Record<string, unknown>): Record<string, unknown> {
-  const { datasets, datasetInputTokens, maxOutputTokens, stream, requestRate, ...settings } = config;
+  const { datasets, datasetInputTokens, fixedLengthWarmups, maxOutputTokens, stream, requestRate, ...settings } = config;
   if (datasets !== "gsm8k_gen")
     throw new TypeError("benchmark.workload.inputTokens requires dataset: gsm8k_gen; omit inputTokens to use the native dataset template");
   if (settings.backend !== undefined)
@@ -119,12 +145,14 @@ function fixedLengthDataset(config: Record<string, unknown>): Record<string, unk
   return { ...settings, syntheticText: true, syntheticWorkload: {
     dataset: "gsm8k", inputLength: expectPositiveInteger(datasetInputTokens, "benchmark.workload.inputTokens"),
     ...(maxOutputTokens === undefined ? {} : { outputLength: expectPositiveInteger(maxOutputTokens, "benchmark.workload.outputTokens") }),
-    testType: stream === false ? "text" : "stream", requestRate,
+    testType: stream === false ? "text" : "stream", requestRate, warmups: fixedLengthWarmups,
   } };
 }
 
 export function parseNativeConfig(value: unknown): NativeConfig {
   const config = expectRecord(value, "aisbench native config");
+  if (config.fixedLengthWarmups !== undefined && config.datasetInputTokens === undefined)
+    throw new TypeError("benchmark.workload.warmups requires inputTokens for a fixed-length dataset; use benchmark.config.warmups for native datasets");
   const v = config.datasetInputTokens === undefined ? config : fixedLengthDataset(config);
   rejectUnknown(v, ["backend", "datasets", "configFile", "files", "remoteConfigFile", "concurrency", "dataCount", "requestRate",
     "warmups", "maxOutputTokens", "stream", "pressureSeconds", "speculativeDecoding", "generationParams", "summarizer", "options",

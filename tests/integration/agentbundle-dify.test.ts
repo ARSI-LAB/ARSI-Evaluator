@@ -196,12 +196,15 @@ describe("AgentBundle Dify workflow", () => {
     expect(lines.at(-1)).toMatchObject({ kind: "dify-run-summary", difyRunId: "dify-run-1", status: "succeeded", totalTokens: 123 });
     expect(lines.filter(line => line["kind"] === "dify-node")).toHaveLength(1);
 
-    const trajectory = await readFile(join(context.paths.agent, "trajectory.jsonl"), "utf8");
-    const events = trajectory.trim().split("\n").map(line => JSON.parse(line) as Record<string, unknown>);
-    expect(events[0]).toMatchObject({ seq: 1, type: "start", data: { solver: "agentbundle", harness: "dify" },
-      key: { runId: "eval-run-1", taskId: "task-1", attemptId: "attempt-1" } });
-    expect(events.at(-1)).toMatchObject({ type: "end", data: { status: "succeeded", totalTokens: 123 } });
-    expect(events.map(event => event["seq"])).toEqual(events.map((_, index) => index + 1));
+    const trajectory = await readFile(join(context.paths.agent, "trajectory.json"), "utf8");
+    const native = (await readFile(join(context.paths.agent, "session.jsonl"), "utf8")).trim().split("\n").map(line => JSON.parse(line));
+    expect(JSON.parse(trajectory)).toMatchObject({ extra: { native_events: native, final_text: result.finalText },
+      final_metrics: { extra: { total_tokens: result.usage.totalTokens } } });
+    const doc = JSON.parse(trajectory);
+    expect(doc).toMatchObject({ schema_version: "ATIF-v1.7", agent: { name: "dify" },
+      extra: { run_id: "eval-run-1", task_id: "task-1", attempt_id: "attempt-1", complete: true, status: "succeeded" },
+      final_metrics: { extra: { total_tokens: 123 } } });
+    expect(doc.steps.at(-1)).toMatchObject({ source: "agent", message: "report body" });
     const session = JSON.parse(await readFile(join(context.paths.agent, "session.jsonl"), "utf8")) as Record<string, unknown>;
     expect(session).toMatchObject({ kind: "dify", difyRunId: "dify-run-1", appId: "app-installed-1" });
   });
@@ -215,9 +218,8 @@ describe("AgentBundle Dify workflow", () => {
     expect((error as Error).message).not.toContain(API_KEY);
     expect(JSON.stringify(error)).not.toContain(API_KEY);
     expect((error as Error).message).toContain("[redacted]");
-    const trajectory = await readFile(join(context.paths.agent, "trajectory.jsonl"), "utf8");
-    const events = trajectory.trim().split("\n").map(line => JSON.parse(line) as Record<string, unknown>);
-    expect(events.at(-1)).toMatchObject({ type: "end", data: { status: "failed" } });
+    const trajectory = await readFile(join(context.paths.agent, "trajectory.json"), "utf8");
+    expect(JSON.parse(trajectory).extra).toMatchObject({ complete: true, status: "failed" });
   });
 
   test("an HTTP failure raises MODEL_UNAVAILABLE with the key redacted", async () => {
@@ -336,7 +338,7 @@ describe("AgentBundle Dify preparation", () => {
   test("locks bundle and runner provenance without probing or installing a remote app", async () => {
     const solver = makeSolver();
     const provenance = await solver.provenance(signal);
-    expect(provenance).toMatchObject({ harness: "dify", runnerVersion: "3", harnessVersionRange: ">=1.17 <2",
+    expect(provenance).toMatchObject({ harness: "dify", runnerVersion: "4", harnessVersionRange: ">=1.17 <2",
       bundle: (await verifyBundleCandidate(fixture)).digest, installation: expect.stringMatching(/^dify:/) });
     expect(provenance.harnessVersion).toBeUndefined();
     expect(requests).toHaveLength(0);

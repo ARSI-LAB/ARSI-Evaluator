@@ -8,12 +8,22 @@ export type AisbenchSummary = {
   workload: AisbenchWorkload;
   bundleDigest: string;
   aisbenchVersion: string;
+  generator?: ReturnType<typeof parseGeneratorIdentity>;
   rows: Record<string, string>[];
 };
 
+export function parseGeneratorIdentity(value: unknown) {
+  const fields = expectRecord(value, "AISBench generator provenance");
+  const sourceSha256 = expectNonEmptyString(fields.sourceSha256, "generator.sourceSha256");
+  if (!/^[a-f0-9]{64}$/u.test(sourceSha256)) throw new TypeError("Invalid generator.sourceSha256");
+  const distributions = Object.fromEntries(Object.entries(expectRecord(fields.distributions, "generator.distributions"))
+    .map(([name, version]) => [name, expectNonEmptyString(version, "generator distribution version")]));
+  return { module: expectNonEmptyString(fields.module, "generator.module"), sourceSha256, distributions };
+}
+
 export function parseAisbenchSummary(value: unknown): AisbenchSummary {
   const v = expectRecord(value, "AISBench summary");
-  rejectUnknown(v, ["schemaVersion", "kind", "workload", "bundleDigest", "aisbenchVersion", "rows"], "AISBench summary");
+  rejectUnknown(v, ["schemaVersion", "kind", "workload", "bundleDigest", "aisbenchVersion", "generator", "rows"], "AISBench summary");
   if (v.schemaVersion !== 1 || v.kind !== "aisbench") throw new TypeError("Invalid AISBench summary schema");
   const bundleDigest = expectNonEmptyString(v.bundleDigest, "AISBench bundle digest");
   if (!/^[a-f0-9]{64}$/u.test(bundleDigest)) throw new TypeError("Invalid AISBench bundle digest");
@@ -47,7 +57,8 @@ export function parseAisbenchSummary(value: unknown): AisbenchSummary {
         throw new TypeError(`Missing synthetic latency metric ${field}`);
   }
   return { schemaVersion: 1, kind: "aisbench", workload, bundleDigest,
-    aisbenchVersion: expectNonEmptyString(v.aisbenchVersion, "AISBench version"), rows };
+    aisbenchVersion: expectNonEmptyString(v.aisbenchVersion, "AISBench version"), rows,
+    ...(v.generator === undefined ? {} : { generator: parseGeneratorIdentity(v.generator) }) };
 }
 
 /** Normalize the final measured row; evidence pointers are relative to the metric point. */

@@ -99,7 +99,7 @@ async function smoke(environment: "local" | "docker"): Promise<void> {
     if (docker) expect(fixture.requests[1]?.input).toContain("function_call_output");
     else expect(fixture.requests[0]?.input).toContain("计算");
     const agent = join(result.runDirectory, "tasks", safeTaskKey(attempt.key.taskId), "attempts", attempt.key.attemptId, "agent");
-    for (const filename of ["session.jsonl", "trajectory.jsonl", "stderr.log"]) {
+    for (const filename of ["session.jsonl", "trajectory.json", "stderr.log"]) {
       expect(await readFile(join(agent, filename), "utf8")).not.toContain(secret);
     }
   } finally {
