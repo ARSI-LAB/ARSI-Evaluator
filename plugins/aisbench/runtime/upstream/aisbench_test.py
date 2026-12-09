@@ -79,9 +79,25 @@ def create_gsm8k_dataset(dataset_type, input_len, data_num, model_path, dataset_
             length_mean, length_std, length_min, length_max)
     return prefix_jsonl_path, dataset_jsonl_path
 
-def generate_aisbench_command(DEFAULT_PERFORMANCE_TEST, warmups):
+def generate_aisbench_command(DEFAULT_PERFORMANCE_TEST, warmups, cli):
     template = json.loads(Path(__file__).with_name("command-arguments.json").read_text(encoding="utf-8"))["fixedGsm8k"]
-    return [arg.format(summarizer=DEFAULT_PERFORMANCE_TEST, workDir=OUTPUT_DIR, warmups=warmups) for arg in template]
+    if not cli or not all(isinstance(item, str) and item for item in cli):
+        raise ValueError("AISBench CLI argv must contain non-empty strings")
+    if template[0] != "ais_bench":
+        raise ValueError("Invalid AISBench command template")
+    return [*cli, *[arg.format(summarizer=DEFAULT_PERFORMANCE_TEST, workDir=OUTPUT_DIR, warmups=warmups) for arg in template[1:]]]
+
+
+def configured_aisbench_cli():
+    try:
+        cli = json.loads(os.environ["AISBENCH_CLI"])
+    except KeyError as error:
+        raise RuntimeError("AISBENCH_CLI was not resolved by the supervisor") from error
+    except (TypeError, json.JSONDecodeError) as error:
+        raise RuntimeError("AISBENCH_CLI is invalid") from error
+    if not isinstance(cli, list) or not cli or not all(isinstance(item, str) and item for item in cli):
+        raise RuntimeError("AISBENCH_CLI must be a non-empty string array")
+    return cli
 
 
 def run_aisbench(command):
@@ -382,7 +398,7 @@ if __name__ == '__main__':
         logging.info("train dataset created.")    
     
     # 生成 aisbench 命令
-    ais_bench_cmd = generate_aisbench_command(DEFAULT_PERFORMANCE_TEST, args.num_warmups)
+    ais_bench_cmd = generate_aisbench_command(DEFAULT_PERFORMANCE_TEST, args.num_warmups, configured_aisbench_cli())
     logging.info(f"test start, use command: {ais_bench_cmd}")
     
     # 执行命令    

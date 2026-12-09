@@ -15,6 +15,8 @@ import threading
 import time
 from urllib.parse import urlsplit
 
+from aisbench_cli import resolve_cli
+
 TERMINAL = {"completed", "failed", "cancelled"}
 
 
@@ -107,9 +109,7 @@ def prepare(root, config):
         raise RuntimeError("AISBench version differs from configured aisbenchVersion")
     for module in ["ais_bench", "transformers", "torch", "pandas", "requests"]:
         __import__(module)
-    path = str(Path(config["pythonExecutable"]).parent) + os.pathsep + os.environ.get("PATH", "")
-    if shutil.which("ais_bench", path=path) is None:
-        raise RuntimeError("ais_bench CLI is missing from the selected Python environment PATH")
+    cli, cli_environment = resolve_cli(config["pythonExecutable"])
     from transformers import AutoTokenizer
     AutoTokenizer.from_pretrained(config["tokenizerPath"])
     work = isolated_install(Path(config["aisbenchWorkPath"]), root / "install")
@@ -137,8 +137,11 @@ def prepare(root, config):
         args += ["--dataset_type", "prefix_cache", "--prefix_num", str(cache["prefixCount"]), "--repeat_rate", str(cache["prefixRatio"]), "--dp", str(cache["dp"])]
         if cache.get("warmup"):
             args.append("--prefix_test")
-    env = {**os.environ, "AISBENCH_GENERATOR_PROVENANCE": str(root / "artifacts/generator-provenance.json"),
-           "PYTHONPATH": str(work) + os.pathsep + os.environ.get("PYTHONPATH", ""),
+    inherited_pythonpath = cli_environment.get("PYTHONPATH")
+    pythonpath = str(work) + (os.pathsep + inherited_pythonpath if inherited_pythonpath else "")
+    env = {**cli_environment, "AISBENCH_CLI": json.dumps(cli),
+           "AISBENCH_GENERATOR_PROVENANCE": str(root / "artifacts/generator-provenance.json"),
+           "PYTHONPATH": pythonpath,
            "PATH": str(Path(config["pythonExecutable"]).parent) + os.pathsep + os.environ.get("PATH", ""), "PYTHONUNBUFFERED": "1"}
     return run, args, env
 

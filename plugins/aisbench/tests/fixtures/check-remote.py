@@ -43,15 +43,26 @@ with tempfile.TemporaryDirectory() as directory:
 # Exercise the vendored command/config patches without importing its heavy dependencies.
 upstream = runner.parent / "upstream/aisbench_test.py"
 tree = ast.parse(upstream.read_text())
-functions = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in {"generate_aisbench_command", "run_aisbench", "modify_aisbench_api"}]
+functions = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in {"generate_aisbench_command", "configured_aisbench_cli", "run_aisbench", "modify_aisbench_api"}]
 namespace = {"Path": Path, "json": json, "__file__": str(upstream), "subprocess": subprocess, "OUTPUT_DIR": "/tmp/path with spaces", "os": os,
              "request_rate": "0", "test_type": "stream",
              "MODEL_PATH": "/tmp/tokenizer", "MODEL_NAME": "quoted'\\model", "API_KEY": "secret'\\key",
              "HOST_IP": "localhost", "HOST_PORT": "8000", "URL": "http://localhost:8000/v1"}
 exec(compile(ast.Module(body=functions, type_ignores=[]), str(upstream), "exec"), namespace)
 for warmups in (0, 8):
-    command = namespace["generate_aisbench_command"]("default_perf", warmups)
+    cli = ["/resolved/env/bin/ais_bench"]
+    command = namespace["generate_aisbench_command"]("default_perf", warmups, cli)
+    assert command[:1] == cli
     assert command[command.index("--num-warmups") + 1] == str(warmups)
+with patch.dict(os.environ, {}, clear=False):
+    os.environ.pop("AISBENCH_CLI", None)
+    try:
+        namespace["configured_aisbench_cli"]()
+        raise AssertionError("missing resolved CLI was accepted")
+    except RuntimeError:
+        pass
+    os.environ["AISBENCH_CLI"] = json.dumps(["/resolved/env/bin/ais_bench"])
+    assert namespace["configured_aisbench_cli"]() == ["/resolved/env/bin/ais_bench"]
 with tempfile.TemporaryDirectory(prefix="aisbench-remote-") as temp:
     root = Path(temp)
     old_cwd = os.getcwd()
@@ -70,6 +81,7 @@ with tempfile.TemporaryDirectory(prefix="aisbench-remote-") as temp:
     bundle = root / "bundle"
     bundle.mkdir()
     shutil.copy2(runner, bundle / "remote.py")
+    shutil.copy2(runner.parent / "aisbench_cli.py", bundle / "aisbench_cli.py")
     (bundle / "upstream").mkdir()
     (bundle / "upstream/aisbench_test.py").write_text(
         "import config,time,sys,pathlib\n"

@@ -10,20 +10,7 @@ import subprocess
 import sys
 from urllib.parse import urlsplit
 
-
-ENTRYPOINT_LAUNCHER = """import sys
-from importlib.metadata import distribution
-
-entry = next(
-    (item for item in distribution("ais-bench-benchmark").entry_points
-     if item.group == "console_scripts" and item.name == "ais_bench"),
-    None,
-)
-if entry is None:
-    raise RuntimeError("AISBench distribution does not provide the ais_bench entry point")
-sys.argv[0] = "ais_bench"
-entry.load()()
-"""
+from aisbench_cli import ENTRYPOINT_LAUNCHER, resolve_cli
 
 
 def norm(value):
@@ -123,32 +110,6 @@ def prepare_run(root, config):
     (run / "settings.json").write_text(json.dumps(config))
     os.chmod(run / "settings.json", 0o600)
     return run, [config["pythonExecutable"], "-u", str(Path(__file__).resolve()), str(run)], {**os.environ, "PATH": str(Path(config["pythonExecutable"]).parent) + os.pathsep + os.environ.get("PATH", ""), "PYTHONUNBUFFERED": "1", "PYTHONHASHSEED": "0"}
-
-
-def resolve_cli(python_executable):
-    # Prefer the CLI paired with the configured interpreter. Looking up PATH
-    # first can silently select AISBench from an unrelated environment.
-    selected_cli = Path(python_executable).parent / "ais_bench"
-    if selected_cli.is_file():
-        return [str(selected_cli)], dict(os.environ)
-    # Some images install AISBench into a Python environment whose console
-    # script directory is not on PATH. Use the package's declared entry point
-    # with the selected interpreter instead of requiring extra user config.
-    interpreter = python_executable
-    environment = dict(os.environ)
-    try:
-        site_packages = Path(
-            importlib.metadata.distribution("ais-bench-benchmark").locate_file("")
-        ).resolve()
-        candidate = site_packages.parents[2] / "bin/python"
-        if candidate.is_file():
-            interpreter = str(candidate)
-            # The image prepends its vLLM Python packages to PYTHONPATH. Keep
-            # AISBench's own venv first so pyarrow and NumPy stay compatible.
-            environment["PYTHONPATH"] = str(site_packages)
-    except (importlib.metadata.PackageNotFoundError, IndexError):
-        pass
-    return [interpreter, "-c", ENTRYPOINT_LAUNCHER], environment
 
 
 def main(directory):
