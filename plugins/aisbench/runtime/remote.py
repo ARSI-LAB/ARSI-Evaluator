@@ -143,7 +143,14 @@ def prepare(root, config):
         if cache.get("warmup"):
             args.append("--prefix_test")
     inherited_pythonpath = cli_environment.get("PYTHONPATH")
-    pythonpath = str(work) + (os.pathsep + inherited_pythonpath if inherited_pythonpath else "")
+    python_paths = [str(work)]
+    if dataset == "gsm8k":
+        prefix_cache = Path(config["aisbenchWorkPath"]) / "plugins/prefix_cache"
+        if prefix_cache.is_dir():
+            python_paths.append(str(prefix_cache))
+    if inherited_pythonpath:
+        python_paths.append(inherited_pythonpath)
+    pythonpath = os.pathsep.join(python_paths)
     env = {**cli_environment, "AISBENCH_CLI": json.dumps(cli),
            "AISBENCH_GENERATOR_PROVENANCE": str(root / "artifacts/generator-provenance.json"),
            "PYTHONPATH": pythonpath,

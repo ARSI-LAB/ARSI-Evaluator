@@ -102,6 +102,7 @@ with tempfile.TemporaryDirectory(prefix="aisbench-remote-") as temp:
     (package / "benchmark/datasets").mkdir()
     (package / "datasets").mkdir()
     (package / "datasets/marker").write_text("untouched")
+    (fake / "plugins/prefix_cache/ais_bench_prefix_cache").mkdir(parents=True)
     (package / "__init__.py").write_text("")
     (package / "benchmark/__init__.py").write_text("")
     (fake / "ais_bench_benchmark-1.0.dist-info").mkdir()
@@ -121,6 +122,8 @@ with tempfile.TemporaryDirectory(prefix="aisbench-remote-") as temp:
             raise RuntimeError(proc.stdout + proc.stderr)
         return json.loads(proc.stdout)
     config = {"pythonExecutable": sys.executable, "aisbenchWorkPath": str(fake), "aisbenchVersion": "1.0", "tokenizerPath": str(root), "endpoint": "http://localhost:8000/v1", "model": "ok", "apiKey": "SECRET-NEVER-EXPORT", "workload": {"inputLength": 16, "outputLength": 4, "dataCount": 4, "concurrency": 2, "requestRate": 0}}
+    _, _, prepared_environment = prepare(root / "prepared", config)
+    assert str(fake / "plugins/prefix_cache") in prepared_environment["PYTHONPATH"].split(os.pathsep)
     first = call("start", config=config)
     assert first["state"] == "running", first
     second = call("start", config=config)

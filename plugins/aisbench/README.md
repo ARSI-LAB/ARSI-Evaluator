@@ -31,7 +31,7 @@ pnpm build
 
 编辑 [playbook/01-ssh.yaml](playbook/01-ssh.yaml)，填写远端服务器、AISBench 精确安装版本、Python、AISBench 目录、tokenizer 和工作目录。Conda/venv 直接指定环境中的 Python 绝对路径，无需 `activate`。
 
-Evaluator 以 `pythonExecutable` 所属环境为准：优先使用同目录的 `ais_bench`，再回退到该包声明的 console entry point。Synthetic 和固定 GSM8K 共用同一个解析结果，用户无需导出 PATH 或手工设置模块路径，PATH 中的其他 AISBench 环境也不会被误选。环境中仍需安装所声明的 AISBench 版本和运行依赖。
+Evaluator 以 `pythonExecutable` 所属环境为准：优先使用同目录的 `ais_bench`，再回退到该包声明的 console entry point。Synthetic 和固定 GSM8K 共用同一个解析结果，用户无需导出 PATH 或手工设置模块路径，PATH 中的其他 AISBench 环境也不会被误选。固定 GSM8K 还会从 `aisbenchWorkPath/plugins/prefix_cache` 选用生成器源码，避免 Editable install 的 `.pth` 未加载时回退到不同安装。环境中仍需安装所声明的 AISBench 版本和运行依赖。
 
 本机需要 OpenSSH，使用密钥或 ssh-agent。`identityFile`、`knownHostsFile` 和 `sshConfigFile` 都是本机路径，相对实验 YAML 目录解析；其他目录是远端 POSIX 绝对路径。提供 `knownHostsFile` 时仍启用 `StrictHostKeyChecking=yes`，但只信任该受管文件，不读取用户或系统级 known_hosts。提供 `identityFile` 时只允许该任务私钥进行公钥认证，不使用 ssh-agent、默认身份或交互认证；未提供时保留 ssh-agent 用法。
 
