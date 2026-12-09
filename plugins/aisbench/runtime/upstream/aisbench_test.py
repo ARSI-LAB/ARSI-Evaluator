@@ -398,7 +398,8 @@ if __name__ == '__main__':
         logging.info("train dataset created.")    
     
     # 生成 aisbench 命令
-    ais_bench_cmd = generate_aisbench_command(DEFAULT_PERFORMANCE_TEST, args.num_warmups, configured_aisbench_cli())
+    aisbench_cli = configured_aisbench_cli()
+    ais_bench_cmd = generate_aisbench_command(DEFAULT_PERFORMANCE_TEST, args.num_warmups, aisbench_cli)
     logging.info(f"test start, use command: {ais_bench_cmd}")
     
     # 执行命令    
@@ -420,7 +421,7 @@ if __name__ == '__main__':
             # 命中率计算
             query_tokens, query_tokens_external, hit_tokens, hit_tokens_external = get_pod_metrics_info(pod_info)
 
-            run_aisbench(generate_aisbench_command(DEFAULT_PERFORMANCE_TEST, 0))
+            run_aisbench(generate_aisbench_command(DEFAULT_PERFORMANCE_TEST, 0, aisbench_cli))
             logging.info(f"[完成] 前缀数据集测试完成，结果保存在aisbench_result.csv")
 
             query_tokens_new, query_tokens_external_new, hit_tokens_new, hit_tokens_external_new = get_pod_metrics_info(pod_info)

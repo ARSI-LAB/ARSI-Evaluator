@@ -44,6 +44,12 @@ with tempfile.TemporaryDirectory() as directory:
 upstream = runner.parent / "upstream/aisbench_test.py"
 tree = ast.parse(upstream.read_text())
 functions = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in {"generate_aisbench_command", "configured_aisbench_cli", "run_aisbench", "modify_aisbench_api"}]
+command_calls = [
+    node for node in ast.walk(tree)
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "generate_aisbench_command"
+]
+assert command_calls
+assert all(len(node.args) == 3 for node in command_calls), "every fixed-GSM8K command must reuse the resolved CLI"
 namespace = {"Path": Path, "json": json, "__file__": str(upstream), "subprocess": subprocess, "OUTPUT_DIR": "/tmp/path with spaces", "os": os,
              "request_rate": "0", "test_type": "stream",
              "MODEL_PATH": "/tmp/tokenizer", "MODEL_NAME": "quoted'\\model", "API_KEY": "secret'\\key",
