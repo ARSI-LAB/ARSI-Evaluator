@@ -6,7 +6,7 @@ Use `target`, `workload`, `concurrency` and `collect` to select a load and measu
 
 AISBench ships with Evaluator. The CLI and SDK register it by default.
 
-Evaluator always uses the environment selected by `target.load.aisbench.pythonExecutable`. It first selects `ais_bench` beside that Python, then the package environment's console entry point. Users do not need to activate the environment, export PATH or configure AISBench module paths, and an unrelated AISBench installation on PATH is not selected. The environment must still contain the declared AISBench version and its runtime dependencies.
+Evaluator always uses the environment selected by `target.load.aisbench.pythonExecutable`. It loads the AISBench package console entry point through that interpreter instead of executing the generated `ais_bench` wrapper, so a wrapper whose shebang names a Python from another image cannot break remote execution. Users do not need to activate the environment, export PATH or configure AISBench module paths, and an unrelated AISBench installation on PATH is not selected. The environment must still contain the declared AISBench version and its runtime dependencies.
 
 See the [AISBench plugin guide](../../../plugins/aisbench/README.md) for installation, configuration, execution, offline reports, and limitations.
 

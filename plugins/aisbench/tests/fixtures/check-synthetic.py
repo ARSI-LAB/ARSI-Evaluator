@@ -34,30 +34,32 @@ class E1Tests(unittest.TestCase):
         self.assertIn('console_scripts', command[2])
         self.assertIn('entry.load()()', command[2])
 
-    def test_prefers_cli_beside_selected_interpreter_over_path(self):
+    def test_uses_configured_interpreter_instead_of_console_script_wrapper(self):
         with tempfile.TemporaryDirectory() as root:
             python = Path(root) / 'env/bin/python'
             cli = python.parent / 'ais_bench'
             cli.parent.mkdir(parents=True)
             python.touch()
-            cli.touch()
-            with patch.object(e1.os, 'access', return_value=True), \
-                    patch.object(e1.importlib.metadata, 'distribution', side_effect=AssertionError('distribution must not be queried')):
+            cli.write_text('#!/bin/bash\nexec /missing/image/python -m ais_bench\n')
+            with patch.object(e1.importlib.metadata, 'distribution', side_effect=e1.importlib.metadata.PackageNotFoundError):
                 command, environment = e1.resolve_cli(str(python))
-        self.assertEqual(command, [str(cli)])
+        self.assertEqual(command[:2], [str(python), '-c'])
+        self.assertNotIn(str(cli), command)
+        self.assertIn('entry.load()()', command[2])
         self.assertEqual(environment, e1.os.environ)
 
-    def test_non_executable_cli_is_not_selected(self):
+    def test_console_script_wrapper_is_never_selected(self):
         with tempfile.TemporaryDirectory() as root:
             python = Path(root) / 'env/bin/python'
             cli = python.parent / 'ais_bench'
             cli.parent.mkdir(parents=True)
             python.touch()
-            cli.touch()
-            with patch.object(e1.os, 'access', return_value=False), \
-                    patch.object(e1.importlib.metadata, 'distribution', side_effect=e1.importlib.metadata.PackageNotFoundError):
+            cli.write_text('#!/bin/bash\nexit 127\n')
+            cli.chmod(0o700)
+            with patch.object(e1.importlib.metadata, 'distribution', side_effect=e1.importlib.metadata.PackageNotFoundError):
                 command, _ = e1.resolve_cli(str(python))
         self.assertEqual(command[:2], [str(python), '-c'])
+        self.assertNotEqual(command[0], str(cli))
 
     def test_uses_package_venv_interpreter_when_install_is_outside_path(self):
         with tempfile.TemporaryDirectory() as root:

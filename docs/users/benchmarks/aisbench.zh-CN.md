@@ -6,7 +6,7 @@
 
 AISBench 随 Evaluator 发布，CLI 和 SDK 默认注册。
 
-Evaluator 始终使用 `target.load.aisbench.pythonExecutable` 指向的环境。它先选择与该 Python 同目录的 `ais_bench`，再尝试包所属虚拟环境的 console entry point，因此无需执行 `activate`、导出 PATH 或手工补充 AISBench 模块路径，也不会误用 PATH 中另一套环境。该环境仍需已安装配置声明的 AISBench 版本及其运行依赖。
+Evaluator 始终使用 `target.load.aisbench.pythonExecutable` 指向的环境，并通过该解释器加载 AISBench 包声明的 console entry point，不直接执行同目录的 `ais_bench` 包装脚本。这样包装脚本的 shebang 指向其他镜像中的 Python 时，不会导致远端执行报 `No such file or directory`。用户无需执行 `activate`、导出 PATH 或手工补充 AISBench 模块路径，也不会误用 PATH 中另一套环境。该环境仍需已安装配置声明的 AISBench 版本及其运行依赖。
 
 安装、配置、执行、离线报告与限制统一见 [AISBench 插件说明](../../../plugins/aisbench/README.md)。
 

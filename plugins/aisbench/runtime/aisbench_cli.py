@@ -21,15 +21,10 @@ entry.load()()
 
 def resolve_cli(python_executable):
     """Return an explicit CLI argv and the environment needed to run it."""
-    # Prefer the CLI paired with the configured interpreter. Looking up PATH
-    # first can silently select AISBench from an unrelated environment.
-    selected_cli = Path(python_executable).parent / "ais_bench"
-    if selected_cli.is_file() and os.access(selected_cli, os.X_OK):
-        return [str(selected_cli)], dict(os.environ)
-
-    # Some images install AISBench into a Python environment whose console
-    # script directory is not on PATH. Use the package's declared entry point
-    # with the selected interpreter instead of requiring extra user config.
+    # Load the package's declared console entry point through the configured
+    # interpreter. Generated wrappers can have shebangs that name a Python path
+    # from the image where they were created, which need not exist on the SSH
+    # execution host even though the configured venv interpreter is usable.
     interpreter = python_executable
     environment = dict(os.environ)
     try:
