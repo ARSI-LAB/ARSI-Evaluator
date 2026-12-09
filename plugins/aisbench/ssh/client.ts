@@ -9,6 +9,8 @@ import { bundleFiles } from "./bundle.js";
 
 export function shellQuote(value: string): string { return `'${value.replaceAll("'", "'\"'\"'")}'`; }
 export { inferenceServiceRoot as aisbenchBaseUrl } from "arsi-evaluator";
+class RemoteResponseError extends Error {}
+
 export function sshArguments(config: SshConfig): string[] {
   return ["-T", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=2",
     ...(config.sshConfigFile ? ["-F", config.sshConfigFile] : []),
@@ -24,21 +26,43 @@ export function openSsh(config: SshConfig): SshTransport {
     signal.throwIfAborted();
     const child = spawn("ssh", [...sshArguments(config), command], { windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
     const chunks: Buffer[] = [];
-    let bytes = 0, exceeded = false;
+    const errors: Buffer[] = [];
+    let bytes = 0, errorBytes = 0, exceeded = false;
     const abort = () => child.kill();
     const timer = globalThis.setTimeout(() => child.kill(), 45000);
     timer.unref();
     signal.addEventListener("abort", abort, { once: true });
     child.stdout.on("data", (chunk: Buffer) => { bytes += chunk.length; if (bytes > 2 * 1024 * 1024) { exceeded = true; child.kill(); } else chunks.push(chunk); });
-    child.stderr.resume();
+    child.stderr.on("data", (chunk: Buffer) => {
+      if (errorBytes >= 16 * 1024) return;
+      errors.push(chunk);
+      errorBytes += chunk.length;
+    });
     child.on("error", error => reject(new Error("Unable to start OpenSSH", { cause: error })));
     child.stdin.on("error", () => undefined);
     child.on("close", code => {
       globalThis.clearTimeout(timer);
       signal.removeEventListener("abort", abort);
       if (signal.aborted) { reject(signal.reason); return; }
-      if (exceeded || code !== 0) { reject(new Error(`SSH remote command failed (exit ${code}); check connectivity, known_hosts, Python and remote configuration`)); return; }
-      try { resolve(JSON.parse(Buffer.concat(chunks).toString("utf8"))); } catch { reject(new Error("Malformed SSH JSON response")); }
+      if (exceeded) {
+        reject(new Error(`SSH remote command exceeded the response limit (exit ${code})`));
+        return;
+      }
+      try {
+        // remote.py reports application failures as JSON and exits non-zero.
+        // Preserve that response so callers can surface it without retrying.
+        resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+        return;
+      } catch {
+        // A non-JSON response, including no stdout, is an SSH or remote-runner
+        // failure. Include stderr because that is where OpenSSH explains it.
+      }
+      if (code !== 0) {
+        const detail = Buffer.concat(errors).toString("utf8").replace(/\s+/gu, " ").trim();
+        reject(new Error(`SSH remote command failed (exit ${code})${detail ? `: ${detail}` : ""}; check connectivity, known_hosts, Python and remote configuration`));
+        return;
+      }
+      reject(new Error("Malformed SSH JSON response"));
     });
     child.stdin.end(JSON.stringify(request));
   });
@@ -72,9 +96,19 @@ export class AisbenchRemoteClient {
       try {
         const response = expectRecord(await this.transport(`${shellQuote(this.config.remote.pythonExecutable)} ${shellQuote(posix.join(this.bundleDirectory, "remote.py"))}`,
           { action, jobDir, fingerprint, ...extra }, signal), "remote response");
-        if (response.schemaVersion !== 1 || response.error !== undefined) throw new Error("Remote AISBench protocol error");
+        if (response.schemaVersion !== 1) throw new Error("Remote AISBench protocol error");
+        if (response.error !== undefined) {
+          const message = typeof response.error === "string" && response.error.trim()
+            ? response.error.trim()
+            : "remote runner returned an unspecified error";
+          throw new RemoteResponseError(`Remote AISBench ${action} failed: ${message}`);
+        }
         return response;
-      } catch (error) { failure = error; if (attempt < 3) await setTimeout(1000 * (attempt + 1), undefined, { signal }); }
+      } catch (error) {
+        if (error instanceof RemoteResponseError) throw error;
+        failure = error;
+        if (attempt < 3) await setTimeout(1000 * (attempt + 1), undefined, { signal });
+      }
     }
     throw new Error(`AISBench SSH ${action} failed after reconnect attempts`, { cause: failure });
   }

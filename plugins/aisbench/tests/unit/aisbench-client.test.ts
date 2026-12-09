@@ -87,6 +87,18 @@ test("reconnect retries the same start identity after a lost SSH response", asyn
   expect(requests[1]).toEqual(requests[0]);
 });
 
+test("reports remote application errors without retrying them", async () => {
+  let calls = 0;
+  const client = new AisbenchRemoteClient(parseAisbenchSshConfig(config), "a".repeat(64), async () => {
+    calls += 1;
+    return { schemaVersion: 1, error: "AISBench version differs from configured aisbenchVersion" };
+  });
+
+  await expect(client.call("start", "/remote/job", "fingerprint", {}, new AbortController().signal))
+    .rejects.toThrow("AISBench version differs from configured aisbenchVersion");
+  expect(calls).toBe(1);
+});
+
 test("aborted calls never dispatch remote work", async () => {
   let dispatched = false;
   const client = new AisbenchRemoteClient(parseAisbenchSshConfig(config), "a".repeat(64), async () => { dispatched = true; return {}; });
