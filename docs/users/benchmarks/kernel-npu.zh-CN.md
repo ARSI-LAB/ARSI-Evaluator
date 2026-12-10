@@ -76,7 +76,7 @@ Profiling 将声明的候选文件复制到独立目录。`profiling.metadata.so
 
 Profiling 优先选择入口中的第一个 Triton `@jit` 函数，再按路径顺序检查已声明的 Python 辅助模块。如果都没有定义该函数，则使用入口文件的主文件名。`metadata.kernelSelection` 记录选择策略、源路径和选中的名称。
 
-任务使用 `format: ascendc` 时需提供严格契约和单个 seed。普通评测成功后，`verdict.details.hotspots` 与原始计时行一同保存。每个设备核都有实际执行名称、启动次数、累计耗时（微秒）和占候选设备总耗时的比例（0–1）。排名只统计候选预热后的正式轮次，累计耗时相同时按名称排序。独立 `profile` 复用本次评测的用例、seed 和候选，把整个摘要传入任务字段 `assessedHotspots`，由 msprof 采集榜首内核。采纳新候选后使用新候选自己的评测摘要。候选和参考均无需 Triton 时，环境记录允许 Triton 版本为空。
+Ascend C 任务（`format: ascendc`）要求严格契约和单个 seed。候选和参考实现均无需 Triton 时，环境记录中的 Triton 版本可以为空。`evaluate` 完成后，`verdict.details.hotspots` 按预热后候选设备核的累计耗时排名，同耗时按名称排序。每项记录核名称、启动次数、累计耗时（微秒）及其占候选设备总耗时的比例。要用 msprof 采集排名第一的核，将完整热点记录作为同一候选、case 和 seed 的 `assessedHotspots` 传给 `profile`。
 
 ```json
 {
@@ -273,13 +273,13 @@ arsi-evaluator run experiment.yaml --resume
 
 ## 完整调用回放
 
-将 `benchmark.config.operation` 设为 `full-call`，选择一个 seed 并关闭 profiling。每个任务在 manifest 中以 `"replay": "replay.py"` 声明不可变的 Python 适配器。适配器位于 `candidateRoot` 之外，纳入来源锁。对各个候选分别执行，使用一致的任务、seed、环境及回放参数。
+将 `benchmark.config.operation` 设为 `full-call`，选择一个 seed 并关闭 profiling。在任务清单中设置 `"replay": "replay.py"`，指向 `candidateRoot` 之外的适配器。该文件纳入来源锁。
 
-适配器导出 `prepare_calls(candidate, problem, *, case_id, seed, rtol, atol)`，前两个参数是已加载的模块。按原始顺序返回全部调用的 `(invocation_id, reset, invoke, verify)` 列表。提前准备张量、期望输出和输出初值快照。`reset()` 恢复调用方的输出缓冲区。`invoke()` 用录制参数调用实现并返回结果。`verify(result)` 检查调用方可见的写回，精度不符时抛出 `AssertionError`。
+适配器导出 `prepare_calls(candidate, problem, *, case_id, seed, rtol, atol)`。在其中准备张量和期望输出，按录制顺序为每次调用返回一组 `(invocation_id, reset, invoke, verify)`。`reset()` 恢复调用方的输出缓冲区。用 `replay_contract.bind_candidate_call(candidate, "launch", args, kwargs, invocation_id=invocation_id)` 将 `invoke` 绑定到录制参数。在 `verify(result)` 中检查调用方的缓冲区，结果不符时抛出 `AssertionError`。
 
-在准备阶段从 `replay_contract` 导入 `bind_candidate_call`，用 `invoke = bind_candidate_call(candidate, "launch", args, kwargs, invocation_id=invocation_id)` 绑定原始入口。候选缺少入口、入口不可调用或 Python 签名与录制参数不匹配时，精度判定失败。`candidateAbiFailure` 保存入口名和已知的录制调用 ID。准备数据、编译、复位或执行已绑定调用时发生的错误均记为基础设施失败。
+SDK 先检查精度，再开始计时。候选入口缺失或签名不匹配时，精度判定失败并记录 `candidateAbiFailure`。精度失败时样本列表为空，均值为 null。构建、复位和执行错误记为基础设施故障。
 
-SDK 先执行独立的不计时精度检查。每一次预热或有效轮次使用一对 NPU Event，覆盖原始顺序的全部复位和调用。设备耗时是整轮窗口的时长，算术均值只统计有效轮次。`verdict.details.fullCall` 保存有序调用 ID、case、seed、适配器摘要、环境、容差、每轮毫秒样本及均值。已确认的精度失败对应空样本和空均值。证据不可用、设备故障或回放中断均无法形成验收结论。
+每轮用一对 NPU Event 测量全部复位和调用。`verdict.details.fullCall` 记录 case、seed、调用 ID、适配器摘要、环境、容差、有效轮次的样本（毫秒）及其算术均值。预热轮次不计入均值。
 
 ## 与 RSI 框架对接
 
