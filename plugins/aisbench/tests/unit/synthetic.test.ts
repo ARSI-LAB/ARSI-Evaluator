@@ -27,6 +27,11 @@ test("GSM8K generates fixed prompts only when the dataset specifies inputTokens"
     expect(parsed.syntheticWorkload?.warmups).toBe(warmups);
     expect(parseNativeConfig(parsed)).toEqual(parsed);
   }
+  for (const requestRate of [0, 2, 2.5]) {
+    const parsed = parseNativeConfig({ ...base, datasetInputTokens: 4096, requestRate });
+    expect(parsed.syntheticWorkload?.requestRate).toBe(requestRate);
+    expect(parseNativeConfig(parsed)).toEqual(parsed);
+  }
   for (const warmups of [-1, 0.5, "8", null]) {
     expect(() => parseNativeConfig({ ...base, datasetInputTokens: 4096, fixedLengthWarmups: warmups })).toThrow(/warmups/);
   }

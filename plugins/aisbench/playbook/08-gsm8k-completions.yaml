@@ -8,6 +8,7 @@ benchmark:
     inputTokens: 4096
     outputTokens: 512
     requests: 100
+    requestRate: 0
     warmups: 0
   concurrency: [1, 8]
   collect: performance
