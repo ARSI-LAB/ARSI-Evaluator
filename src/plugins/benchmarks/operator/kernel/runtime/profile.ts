@@ -149,7 +149,7 @@ async function listArtifacts(root: string, directory: string): Promise<string[]>
     for (const entry of await readdir(dir, { withFileTypes: true })) {
       const path = join(dir, entry.name);
       if (entry.isDirectory()) await walk(path);
-      else out.push(resolve(path).replace(`${resolve(root)}/`, ""));
+      else out.push(relative(root, path).split(sep).join("/"));
     }
   };
   await walk(directory);
