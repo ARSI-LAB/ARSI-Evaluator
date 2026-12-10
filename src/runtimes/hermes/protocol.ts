@@ -102,11 +102,7 @@ function asRecord(value: JsonValue): Record<string, JsonValue> | undefined {
   return value && typeof value === "object" && !Array.isArray(value) ? value : undefined;
 }
 
-function transcriptMessage(message: Record<string, JsonValue>, calls: Set<string>, results: Set<string>): JsonValue | undefined {
-  if (message.role === "tool" || message.role === "toolResult") {
-    const id = message.tool_call_id ?? message.toolCallId;
-    return typeof id === "string" && results.has(id) ? undefined : message;
-  }
+function transcriptMessage(message: Record<string, JsonValue>, calls: Set<string>): JsonValue | undefined {
   if (message.role !== "assistant" || !Array.isArray(message.tool_calls)) return message;
   const toolCalls = message.tool_calls.filter(call => {
     const id = asRecord(call)?.id;
@@ -154,7 +150,7 @@ async function readUsageFile(path: string, secret: string): Promise<{ usage: Usa
     usage: { inputTokens: token(record["input_tokens"]),
       outputTokens: token(record["output_tokens"]),
       totalTokens: token(record["total_tokens"]) },
-    truncatedFinalText, messages, nativeUsage: redactEvidence(record, [secret]),
+    truncatedFinalText, messages: messages.map(message => redactEvidence(message, [secret])), nativeUsage: redactEvidence(record, [secret]),
   };
 }
 
@@ -241,7 +237,13 @@ export async function consumeHermes(
       await trajectory.append("native_event", message);
       const native = asRecord(message);
       if (!native?.role || (native.role === "user" && native.content === context.prompt)) continue;
-      const remaining = transcriptMessage(native, liveCalls, liveResults);
+      const id = native.tool_call_id ?? native.toolCallId;
+      if ((native.role === "tool" || native.role === "toolResult") && typeof id === "string" && liveResults.has(id)) {
+        // Hermes can enrich the tool result between the execution hook and the model transcript.
+        if (native.content !== undefined) await trajectory.append("tool_result_content", { callId: id, content: native.content });
+        continue;
+      }
+      const remaining = transcriptMessage(native, liveCalls);
       if (remaining !== undefined) await trajectory.append("message", remaining);
     }
     await session.appendFile(`${JSON.stringify(record)}\n`, "utf8");

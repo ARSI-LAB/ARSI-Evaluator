@@ -299,6 +299,7 @@ function toolSpans(step){
       return { s: invocation.start_timestamp, e: invocation.end_timestamp };
     }
     const timing = observations.get(call.tool_call_id);
+    if (timing?.timing_source !== "runtime") return null;
     const s = Date.parse(timing?.started_at) / 1000;
     const e = Date.parse(timing?.ended_at) / 1000;
     return Number.isFinite(s) && Number.isFinite(e) && e >= s ? { s, e } : null;

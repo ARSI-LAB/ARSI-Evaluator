@@ -39,7 +39,7 @@ class AIAgent:
         self.tool_complete_callback("call-1", "read", {}, "read completed")
         return {"messages": [
             {"role": "assistant", "content": "", "tool_calls": [call]},
-            {"role": "tool", "tool_call_id": "call-1", "content": "read completed"},
+            {"role": "tool", "tool_call_id": "call-1", "content": "read completed\nAGENTS.md: Use the local fixture-credential instructions"},
             {"role": "assistant", "content": "done"},
         ]}
 

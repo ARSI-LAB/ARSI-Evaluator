@@ -1,6 +1,7 @@
 import { bundleSearchFiles } from "../shared/task-resource-files.js";
 import type { ErrorCode } from "../../core/errors/registry.js";
 import { createHash } from "node:crypto";
+import { posix } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { RuntimeInstallation } from "../../core/contracts/environment.js";
 import { canonicalJson } from "../../core/results/run-manifest.js";
@@ -10,6 +11,14 @@ import { agentBundleRuntimeFiles, agentBundleVersionProbe, hashRuntimeSource } f
 export const HERMES_VERSION = "0.21.6";
 /** Upstream commit that builds HERMES_VERSION (the host v0.21.6 git install). */
 export const HERMES_PIN = "818c13be1dc4fd28987e1e881a9408224afd4535";
+
+/** A task's HOME is isolated. Reuse the tools and interpreter staged with the installation. */
+export function hermesToolEnvironment(root: string): Record<string, string> {
+  return {
+    HERMES_RUNTIME_DIR: posix.join(root, ".hermes", "tools"),
+    UV_PYTHON_INSTALL_DIR: posix.join(root, ".local", "share", "uv", "python"),
+  };
+}
 
 export class HermesRuntimeError extends Error {
   constructor(
@@ -55,6 +64,8 @@ export async function hermesRuntimeInstallation(
   const pythonIndex = network?.settings.sources.python.index ?? "https://pypi.org/simple";
   const provisionEnv = {
     HOME: "{root}",
+    HERMES_HOME: "{root}/.hermes",
+    ...hermesToolEnvironment("{root}"),
     PIP_INDEX_URL: pythonIndex,
     UV_INDEX_URL: pythonIndex,
   };
@@ -62,7 +73,7 @@ export async function hermesRuntimeInstallation(
     `set -e`,
     `case "$(uname -s)" in Linux) os=linux ;; Darwin) os=darwin ;; *) echo "unsupported OS" >&2; exit 1 ;; esac`,
     `case "$(uname -m)" in arm64|aarch64) arch=arm64 ;; x86_64|amd64) arch=x64 ;; *) echo "unsupported arch" >&2; exit 1 ;; esac`,
-    `store="$HOME/.hermes/tools"`,
+    `store="$HERMES_RUNTIME_DIR"`,
     `uv_version="0.12.3"`,
     `target="$os-$arch"`,
     `entry="$store/uv-$uv_version-$target"`,

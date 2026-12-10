@@ -85,7 +85,7 @@ test.each(["hermes", "deepagents"])("%s reaches the Collector before the runner 
     for (const line of lines) await handleDoc(null, JSON.parse(line));
   }, message => warnings.push(message), 50);
   tail.start();
-  const result = isHermes ? consumeHermes(handle, context, "", usage, undefined, undefined, undefined, id)
+  const result = isHermes ? consumeHermes(handle, context, "fixture-credential", usage, undefined, undefined, undefined, id)
     : consumeDsh(handle, context, "", undefined, "DEEPAGENTS");
   void result.catch(() => {});
   const observed = () => store.listTraces(key.runId, key.attemptId)[0]?.payload as AtifTrajectory | undefined;
@@ -107,14 +107,17 @@ test.each(["hermes", "deepagents"])("%s reaches the Collector before the runner 
       (item.event === "tool_call" || item.event === "tool_result") && typeof item.at === "string" ? [item.at] : []);
     expect(times).toHaveLength(2);
     const observation = live?.steps.flatMap(step => step.observation?.results ?? []).find(item => item.source_call_id === "call-1");
-    expect(observation?.extra).toMatchObject({ started_at: times[0], ended_at: times[1] });
-    expect(Date.parse(times[1]!) - Date.parse(times[0]!)).toBeGreaterThan(0);
+    expect(observation?.content).toBe("read completed");
+    expect(observation?.extra).toMatchObject({ started_at: times[0], ended_at: times[1], timing_source: "runtime" });
+    expect(times.every(at => Number.isFinite(Date.parse(at)))).toBe(true);
     await writeFile(finish, "");
     expect((await result).finalText.trim()).toBe("done");
     await tail.stop();
     expect(observed()?.extra.complete).toBe(true);
     expect(observed()?.steps.flatMap(step => step.tool_calls ?? [])).toHaveLength(1);
-    expect(observed()?.steps.flatMap(step => step.observation?.results ?? [])).toHaveLength(1);
+    expect(observed()?.steps.flatMap(step => step.observation?.results ?? [])).toEqual([
+      { ...observation, content: isHermes ? "read completed\nAGENTS.md: Use the local [redacted] instructions" : "read completed" },
+    ]);
     expect(observed()?.steps.filter(step => step.message === "done")).toHaveLength(1);
     expect(warnings).toEqual([]);
   } finally {

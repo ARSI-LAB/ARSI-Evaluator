@@ -70,7 +70,7 @@ export class TrajectoryWriter {
     this.pending += 1;
     const write = this.chain.then(async () => {
       if (this.failed !== undefined) throw this.failed;
-      this.recorder.append(type, data, at);
+      this.recorder.append(type, data, at, timestamp !== undefined);
       if (nativeEvent !== undefined) (this.recorder.document.extra.native_events ??= []).push(nativeEvent);
       this.dirty = true;
       if (durable || type === "start" || type === "end" || type === "error") await this.checkpoint();

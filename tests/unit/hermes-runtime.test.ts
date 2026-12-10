@@ -16,7 +16,11 @@ test.skipIf(process.platform === "win32")("provisions Hermes via git clone + set
   ]);
 
   // self-provision + mirror re-lock both run under the provision env (self-contained HOME + mirror index)
-  const provisionEnv = { HOME: "{root}", PIP_INDEX_URL: "https://pypi.org/simple", UV_INDEX_URL: "https://pypi.org/simple" };
+  const provisionEnv = {
+    HOME: "{root}", HERMES_HOME: "{root}/.hermes", HERMES_RUNTIME_DIR: "{root}/.hermes/tools",
+    UV_PYTHON_INSTALL_DIR: "{root}/.local/share/uv/python",
+    PIP_INDEX_URL: "https://pypi.org/simple", UV_INDEX_URL: "https://pypi.org/simple",
+  };
   const relock = installation.commands[4]!;
   expect(relock).toMatchObject({ executable: "bash", cwd: "hermes-agent" });
   expect(relock.args![0]).toBe("-c");

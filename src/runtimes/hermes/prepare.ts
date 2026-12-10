@@ -13,7 +13,7 @@ import type { AttemptContext, PreparedSolver } from "../../core/contracts/solver
 import { canonicalJson } from "../../core/results/run-manifest.js";
 import { AgentBundleError, cliJson, cliOutput, parseInstalledBundle, parseVerifiedBundle, type VerifiedBundle } from "../agentbundle/cli.js";
 
-import { HERMES_VERSION, hermesRuntimeInstallation } from "./runtime.js";
+import { HERMES_VERSION, hermesToolEnvironment } from "./runtime.js";
 import { HERMES_AUTH_ENV, hermesModelSettings } from "./model.js";
 import { consumeHermes } from "./protocol.js";
 
@@ -90,6 +90,7 @@ export async function prepareHermes(
   const hostPath = Object.entries(systemEnv).find(([key]) => key.toUpperCase() === "PATH")?.[1] ?? "";
   const env = {
     ...systemEnv,
+    ...hermesToolEnvironment(runtime.root),
     // agent-bundle install enables plugins by spawning `hermes` from PATH, so the
     // provisioned launcher dir (materialized by setup-hermes.sh --runtime-only into
     // hermes-agent/.hermes/bin — v0.21.6 has no venv/bin/hermes) must precede it.
