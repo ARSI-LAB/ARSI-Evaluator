@@ -43,6 +43,7 @@ arsi-evaluator run experiment.yaml
 | `precision` | 只检查正确性，任务声明严格契约时保留严格 assessment；不计时或采集 profiling |
 | `bench` | 只测量候选耗时，不检查正确性、不测量参考、不计算加速比或候选分数；计时范围仅包含 Triton kernel |
 | `profile` | 独立采集全新详细诊断，不检查正确性、不执行标准计时、不产生候选分数；详见下文 |
+| `full-call` | 检查录制调用对输出缓冲区的写回，以 NPU Event 测量整轮原始顺序调用 |
 
 例如，在完整实验中使用以下 Benchmark 配置：
 
@@ -74,6 +75,8 @@ benchmark:
 Profiling 将声明的候选文件复制到独立目录。`profiling.metadata.sources.candidateFiles` 按相对候选根的路径排序，记录每个文件及其 SHA-256。缓存标识包含入口路径、所有候选文件和内核选择策略。SDK 的缓存标识还包含参考路径、锁定的参考依赖和运行时文件。任何辅助文件变化都会使缓存失效。所有操作均使用清单声明的完整来源清单。
 
 Profiling 优先选择入口中的第一个 Triton `@jit` 函数，再按路径顺序检查已声明的 Python 辅助模块。如果都没有定义该函数，则使用入口文件的主文件名。`metadata.kernelSelection` 记录选择策略、源路径和选中的名称。
+
+Ascend C 任务（`format: ascendc`）要求严格契约和单个 seed。候选和参考实现均无需 Triton 时，环境记录中的 Triton 版本可以为空。`evaluate` 完成后，`verdict.details.hotspots` 按预热后候选设备核的累计耗时排名，同耗时按名称排序。每项记录核名称、启动次数、累计耗时（微秒）及其占候选设备总耗时的比例。要用 msprof 采集排名第一的核，将完整热点记录作为同一候选、case 和 seed 的 `assessedHotspots` 传给 `profile`。记录中的 `candidateTreeSha256` 标识入口路径和全部已锁定的候选文件。候选文件有改动或旧记录缺少此摘要时，重新运行 `evaluate`。
 
 ```json
 {
@@ -267,6 +270,16 @@ arsi-evaluator run experiment.yaml --resume
 ```
 
 `--dry-run` 通过只表示配置和任务来源可解析，不检查 NPU 是否可用。实际 `run` 缺少 torch、torch_npu 或 NPU 时会返回非零退出码，并留下无效评测记录；不能据此判断候选算子的正确性。
+
+## 完整调用回放
+
+将 `benchmark.config.operation` 设为 `full-call`，选择一个 seed 并关闭 profiling。在任务清单中设置 `"replay": "replay.py"`，指向 `candidateRoot` 之外的适配器。该文件纳入来源锁。
+
+适配器导出 `prepare_calls(candidate, problem, *, case_id, seed, rtol, atol)`。在其中准备张量和期望输出，按录制顺序为每次调用返回一组 `(invocation_id, reset, invoke, verify)`。`reset()` 恢复调用方的输出缓冲区。用 `replay_contract.bind_candidate_call(candidate, "launch", args, kwargs, invocation_id=invocation_id)` 将 `invoke` 绑定到录制参数。在 `verify(result)` 中检查调用方的缓冲区，结果不符时抛出 `AssertionError`。
+
+SDK 先检查精度，再开始计时。候选入口缺失或签名不匹配时，精度判定失败并记录 `candidateAbiFailure`。精度失败时样本列表为空，均值为 null。构建、复位和执行错误记为基础设施故障。
+
+每轮用一对 NPU Event 测量全部复位和调用。`verdict.details.fullCall` 记录 case、seed、调用 ID、适配器摘要、环境、容差、有效轮次的样本（毫秒）及其算术均值。预热轮次不计入均值。
 
 ## 与 RSI 框架对接
 

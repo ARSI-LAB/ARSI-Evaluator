@@ -10,6 +10,10 @@ function time(value: unknown): bigint {
   const [integer, fraction = ""] = text.split(".");
   return BigInt(integer!) * 1_000_000_000n + BigInt(fraction.padEnd(9, "0"));
 }
+function sameDuration(csv: bigint, trace: bigint, task?: string): boolean {
+  const ns = 1_000_000n; // time() represents microseconds with nine fractional digits.
+  return csv === trace || (Boolean(task) && csv % ns === 0n && csv - trace < ns && trace - csv < ns);
+}
 function one<T>(items: T[], name: string): T {
   if (items.length !== 1) throw new TypeError(`Missing or ambiguous ${name}`);
   return items[0]!;
@@ -55,7 +59,7 @@ export function associateKernelSteps(records: RawKernelRow[], trace: string, tot
     const key = JSON.stringify([device, stream, name, start.toString(), duration.toString()]);
     if (!device || !stream || !name || seen.has(key)) throw new TypeError("Invalid or duplicate kernel row");
     seen.add(key);
-    const kernel = one(events.filter(e => e.ph === "X" && e.name === name && String(e.tid) === stream && time(e.ts) === start && time(e.dur) === duration &&
+    const kernel = one(events.filter(e => e.ph === "X" && e.name === name && String(e.tid) === stream && time(e.ts) === start && sameDuration(duration, time(e.dur), record.task) &&
       (record.task === undefined || String(expectRecord(e.args ?? {}, "kernel args")["Task Id"]) === record.task)), "CSV kernel in trace");
     identity(kernel.pid); identity(kernel.tid);
     kernels.add(kernel);

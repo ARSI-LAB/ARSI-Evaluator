@@ -13,6 +13,7 @@ test("profiling records and applies explicit cache, retry and timeout options", 
       candidateFiles: [{ path: "k.py", sha256: createHash("sha256").update(await readFile(kernel)).digest("hex") }], round: 1, msprofBin: join(dir, "absent-msprof"),
       cacheEnabled: false, maxAttempts: 1, attemptTimeoutSeconds: 7 });
     const raw = JSON.parse(await readFile(join(dir, "result.raw.json"), "utf8"));
+    expect(raw.artifacts).toContain("profiling/artifacts/candidate/k.py");
     expect(raw.metadata.sources.candidateFiles).toEqual([{ path: "k.py", sha256: raw.metadata.sources.candidate.sha256 }]);
     const replay = JSON.parse(await readFile(join(dir, raw.metadata.artifactRoot, "profiling/request.json"), "utf8"));
     expect(replay.candidate).toBe(join(replay.candidateRoot, "k.py"));

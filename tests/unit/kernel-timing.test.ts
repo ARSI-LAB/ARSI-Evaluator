@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
+import { kernelVerdict } from "../../src/plugins/benchmarks/operator/kernel/result.js";
 import { expect, test } from "vitest";
 import { parseKernelTimingEvidence, auditKernelTimingSample } from "../../src/plugins/benchmarks/operator/kernel/timing.js";
 
@@ -80,4 +81,32 @@ test("audits preparation steps only for mutable contracts and includes every exe
   expect(() => auditKernelTimingSample({ ...entry, csvSha256: hash(omitted) }, omitted, trace, mutable)).toThrow();
   expect(() => auditKernelTimingSample(sample, fixture.csv, fixture.trace, mutable)).toThrow(/prepare-then-run/);
   expect(() => parseKernelTimingEvidence(evidence(), mutable)).toThrow(/prepare-then-run/);
+});
+
+test("Ascend C ranks all measured candidate kernels by cumulative duration and keeps the raw evidence", () => {
+  const timing = evidence();
+  timing.reference.rows.forEach(row => { row.name = "reference-only"; });
+  const last = timing.candidate.rows.at(-1)!;
+  last.durationUs = 30;
+  timing.candidate.meanMs = 0.035;
+  const verdict = kernelVerdict({ operation: "evaluate", status: "passed", error: "", candidateSha256: "a".repeat(64),
+    referenceKind: "pytorch", timingScope: "all-device-kernels", candidateMs: 0.035, referenceMs: 0.03, speedup: 0.03 / 0.035,
+    timingEvidence: timing }, "a".repeat(64), "pytorch", [], false, undefined, "evaluate", { caseId: "demo", seed: 4, candidateTreeSha256: "b".repeat(64) });
+  expect(verdict.details).toMatchObject({ timingEvidence: timing, hotspots: { caseId: "demo", seed: 4,
+    candidateSha256: "a".repeat(64), candidateTreeSha256: "b".repeat(64), kernels: [
+      { name: "copy", launchCount: 2, durationUs: 40, share: 40 / 70 },
+      { name: "transpose", launchCount: 1, durationUs: 30, share: 30 / 70 },
+    ] } });
+});
+
+test("matches 910B4 sub-nanosecond trace durations only with the same task identity", () => {
+  const csv = fixture.csv.replace(",30\n", ",30.000\n");
+  const check = (duration: number, task = 42) => {
+    const trace = fixture.trace.replace('"dur":30,"args":{"Task Id":42', `"dur":${duration},"args":{"Task Id":${task}`);
+    return () => auditKernelTimingSample({ ...sample, csvSha256: hash(csv), traceSha256: hash(trace) }, csv, trace);
+  };
+  expect(check(30.00075)).not.toThrow();
+  expect(check(29.99975)).not.toThrow();
+  expect(check(30.001)).toThrow();
+  expect(check(30.00075, 43)).toThrow();
 });
