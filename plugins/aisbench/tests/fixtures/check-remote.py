@@ -1,6 +1,7 @@
 import base64
 import ast
 import hashlib
+from importlib.metadata import version as distribution_version
 import json
 import os
 from pathlib import Path
@@ -15,8 +16,16 @@ from unittest.mock import patch
 runner = Path(sys.argv[1]).resolve()
 sys.path.insert(0, str(runner.parent))
 sys.path.insert(0, str(runner.parent / "upstream"))
-from remote import prepare
+from remote import fixed_gsm8k_prefix_cache, prepare
 from generator_identity import generator_identity
+
+with tempfile.TemporaryDirectory() as directory:
+    try:
+        fixed_gsm8k_prefix_cache(directory)
+    except RuntimeError as error:
+        assert "ais_bench_prefix_cache/generation.py" in str(error)
+    else:
+        raise AssertionError("missing fixed-GSM8K generator was accepted")
 
 for unknown in ("new-corpus", "", None):
     try:
@@ -103,6 +112,7 @@ with tempfile.TemporaryDirectory(prefix="aisbench-remote-") as temp:
     (package / "datasets").mkdir()
     (package / "datasets/marker").write_text("untouched")
     (fake / "plugins/prefix_cache/ais_bench_prefix_cache").mkdir(parents=True)
+    (fake / "plugins/prefix_cache/ais_bench_prefix_cache/generation.py").write_text("")
     (package / "__init__.py").write_text("")
     (package / "benchmark/__init__.py").write_text("")
     (fake / "ais_bench_benchmark-1.0.dist-info").mkdir()
@@ -121,9 +131,28 @@ with tempfile.TemporaryDirectory(prefix="aisbench-remote-") as temp:
         if proc.returncode:
             raise RuntimeError(proc.stdout + proc.stderr)
         return json.loads(proc.stdout)
-    config = {"pythonExecutable": sys.executable, "aisbenchWorkPath": str(fake), "aisbenchVersion": "1.0", "tokenizerPath": str(root), "endpoint": "http://localhost:8000/v1", "model": "ok", "apiKey": "SECRET-NEVER-EXPORT", "workload": {"inputLength": 16, "outputLength": 4, "dataCount": 4, "concurrency": 2, "requestRate": 0}}
-    _, _, prepared_environment = prepare(root / "prepared", config)
+    installed_version = distribution_version("ais-bench-benchmark")
+    installed_config = {
+        "pythonExecutable": sys.executable,
+        "aisbenchWorkPath": str(fake),
+        "aisbenchVersion": installed_version,
+        "tokenizerPath": str(root),
+        "endpoint": "http://localhost:8000/v1",
+        "model": "ok",
+        "apiKey": "SECRET-NEVER-EXPORT",
+        "workload": {
+            "inputLength": 16,
+            "outputLength": 4,
+            "dataCount": 4,
+            "concurrency": 2,
+            "requestRate": 0,
+        },
+    }
+    (root / "prepared").mkdir()
+    with patch("transformers.AutoTokenizer.from_pretrained", return_value=object()):
+        _, _, prepared_environment = prepare(root / "prepared", installed_config)
     assert str(fake / "plugins/prefix_cache") in prepared_environment["PYTHONPATH"].split(os.pathsep)
+    config = {**installed_config, "aisbenchVersion": "1.0"}
     first = call("start", config=config)
     assert first["state"] == "running", first
     second = call("start", config=config)

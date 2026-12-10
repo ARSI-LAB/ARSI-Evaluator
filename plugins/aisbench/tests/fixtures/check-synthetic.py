@@ -61,19 +61,19 @@ class E1Tests(unittest.TestCase):
         self.assertEqual(command[:2], [str(python), '-c'])
         self.assertNotEqual(command[0], str(cli))
 
-    def test_uses_package_venv_interpreter_when_install_is_outside_path(self):
+    def test_preserves_configured_interpreter_for_system_site_packages(self):
         with tempfile.TemporaryDirectory() as root:
-            site = Path(root) / 'aisbench' / 'lib/python3.12/site-packages'
-            python = Path(root) / 'aisbench/bin/python'
-            python.parent.mkdir(parents=True)
-            python.touch()
+            site = Path(root) / 'system/lib/python3.12/site-packages'
+            unrelated_python = Path(root) / 'system/bin/python'
+            unrelated_python.parent.mkdir(parents=True)
+            unrelated_python.touch()
             distribution = type('Distribution', (), {
                 'locate_file': lambda self, _name: site,
             })()
             with patch.object(e1.importlib.metadata, 'distribution', return_value=distribution), \
                     patch.dict(e1.os.environ, {'PYTHONPATH': '/caller/plugins'}):
                 command, environment = e1.resolve_cli('/selected/python')
-        self.assertEqual(command[0], str(python.resolve()))
+        self.assertEqual(command[0], '/selected/python')
         self.assertEqual(environment['PYTHONPATH'], str(site.resolve()) + e1.os.pathsep + '/caller/plugins')
 
     def test_config_preserves_historical_protocol(self):

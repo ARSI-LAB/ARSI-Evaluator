@@ -25,15 +25,11 @@ def resolve_cli(python_executable):
     # interpreter. Generated wrappers can have shebangs that name a Python path
     # from the image where they were created, which need not exist on the SSH
     # execution host even though the configured venv interpreter is usable.
-    interpreter = python_executable
     environment = dict(os.environ)
     try:
         site_packages = Path(
             importlib.metadata.distribution("ais-bench-benchmark").locate_file("")
         ).resolve()
-        candidate = site_packages.parents[2] / "bin/python"
-        if candidate.is_file():
-            interpreter = str(candidate)
         # The image may prepend incompatible vLLM packages to PYTHONPATH.
         # Keep the selected AISBench site-packages first without discarding
         # caller-provided paths.
@@ -41,6 +37,6 @@ def resolve_cli(python_executable):
         environment["PYTHONPATH"] = str(site_packages) + (
             os.pathsep + inherited if inherited else ""
         )
-    except (importlib.metadata.PackageNotFoundError, IndexError):
+    except importlib.metadata.PackageNotFoundError:
         pass
-    return [interpreter, "-c", ENTRYPOINT_LAUNCHER], environment
+    return [python_executable, "-c", ENTRYPOINT_LAUNCHER], environment

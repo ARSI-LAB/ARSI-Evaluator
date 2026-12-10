@@ -99,6 +99,17 @@ def isolated_install(source, target):
     return target
 
 
+def fixed_gsm8k_prefix_cache(aisbench_work_path):
+    """Return the checkout generator path or fail before a run can fall back."""
+    source = Path(aisbench_work_path) / "plugins/prefix_cache"
+    if not (source / "ais_bench_prefix_cache" / "generation.py").is_file():
+        raise RuntimeError(
+            "Fixed GSM8K requires "
+            f"{source}/ais_bench_prefix_cache/generation.py"
+        )
+    return source
+
+
 def prepare(root, config):
     if "native" in config:
         from native import prepare_run
@@ -145,9 +156,8 @@ def prepare(root, config):
     inherited_pythonpath = cli_environment.get("PYTHONPATH")
     python_paths = [str(work)]
     if dataset == "gsm8k":
-        prefix_cache = Path(config["aisbenchWorkPath"]) / "plugins/prefix_cache"
-        if prefix_cache.is_dir():
-            python_paths.append(str(prefix_cache))
+        prefix_cache = fixed_gsm8k_prefix_cache(config["aisbenchWorkPath"])
+        python_paths.append(str(prefix_cache))
     if inherited_pythonpath:
         python_paths.append(inherited_pythonpath)
     pythonpath = os.pathsep.join(python_paths)
