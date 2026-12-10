@@ -10,7 +10,7 @@ import subprocess
 import sys
 from urllib.parse import urlsplit
 
-from aisbench_cli import ENTRYPOINT_LAUNCHER, resolve_cli
+from aisbench_cli import resolve_cli
 
 
 def norm(value):

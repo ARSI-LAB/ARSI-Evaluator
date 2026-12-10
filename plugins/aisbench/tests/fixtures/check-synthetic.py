@@ -1,7 +1,9 @@
 import csv
 import importlib.util
 import json
+import os
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -60,6 +62,47 @@ class E1Tests(unittest.TestCase):
                 command, _ = e1.resolve_cli(str(python))
         self.assertEqual(command[:2], [str(python), '-c'])
         self.assertNotEqual(command[0], str(cli))
+
+    def test_launcher_propagates_entrypoint_exit_code(self):
+        with tempfile.TemporaryDirectory() as root:
+            site = Path(root)
+            (site / 'fixture_aisbench.py').write_text(
+                "import os\n"
+                "def main():\n"
+                "    return int(os.environ.get('FIXTURE_EXIT', '0'))\n"
+            )
+            metadata = site / 'ais_bench_benchmark-1.0.dist-info'
+            metadata.mkdir()
+            (metadata / 'METADATA').write_text(
+                'Metadata-Version: 2.1\n'
+                'Name: ais-bench-benchmark\n'
+                'Version: 1.0\n'
+            )
+            (metadata / 'entry_points.txt').write_text(
+                '[console_scripts]\n'
+                'ais_bench = fixture_aisbench:main\n'
+            )
+            command, environment = e1.resolve_cli(sys.executable)
+            environment['PYTHONPATH'] = str(site) + os.pathsep + environment.get('PYTHONPATH', '')
+            environment['FIXTURE_EXIT'] = '0'
+            success = subprocess.run(
+                [*command, 'probe'],
+                env=environment,
+                text=True,
+                capture_output=True,
+                timeout=10,
+            )
+            self.assertEqual(success.returncode, 0, success.stderr)
+
+            environment['FIXTURE_EXIT'] = '3'
+            failure = subprocess.run(
+                [*command, 'probe'],
+                env=environment,
+                text=True,
+                capture_output=True,
+                timeout=10,
+            )
+            self.assertEqual(failure.returncode, 3, failure.stderr)
 
     def test_preserves_configured_interpreter_for_system_site_packages(self):
         with tempfile.TemporaryDirectory() as root:

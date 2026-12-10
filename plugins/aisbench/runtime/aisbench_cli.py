@@ -15,7 +15,7 @@ entry = next(
 if entry is None:
     raise RuntimeError("AISBench distribution does not provide the ais_bench entry point")
 sys.argv[0] = "ais_bench"
-entry.load()()
+sys.exit(entry.load()())
 """
 
 
