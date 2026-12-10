@@ -48,13 +48,23 @@ async function fixture(
   }
   const tensor = { dtype: "float16", shape: [1], contiguous: true };
   const contract = { caseId: "fixed", inputs: [tensor], output: { ...tensor, independent: true }, inputUnmodified };
+  let hotspotManifest = {};
+  if (ascendc) {
+    await writeFile(join(dir, "candidate/op.cpp"), "void observed_op() {}");
+    const files = await Promise.all(["kernel.py", "op.cpp"].map(async path => ({
+      path, sha256: createHash("sha256").update(await readFile(join(dir, "candidate", path))).digest("hex"),
+    })));
+    hotspotManifest = { format: "ascendc", files: ["candidate/op.cpp"], assessedHotspots: {
+      caseId: "fixed", seed: 42, candidateSha256: files[0]!.sha256,
+      candidateTreeSha256: createHash("sha256").update(JSON.stringify({ entry: "kernel.py", files })).digest("hex"),
+      kernels: [{ name: "observed_op", launchCount: 3, durationUs: 24, share: 1 }],
+    } };
+  }
   await writeFile(manifest, JSON.stringify({ tasks: [{ id: "fixed", problem: "problem.py", candidate: "candidate/kernel.py", candidateRoot: "candidate", referenceKind: "pytorch",
     ...(candidateTree ? { candidate: "candidate/kernels/problem.py",
       files: ["candidate/kernels/__init__.py", "candidate/kernels/tiling.py",
         ...(nestedReference ? ["refs/__init__.py", "refs/pkg/__init__.py", "refs/inputs.py"] : [])] } : {}),
-    ...(ascendc && { format: "ascendc", assessedHotspots: { caseId: "fixed", seed: 42,
-      candidateSha256: createHash("sha256").update(await readFile(join(dir, "candidate/kernel.py"))).digest("hex"),
-      kernels: [{ name: "observed_op", launchCount: 3, durationUs: 24, share: 1 }] } }),
+    ...hotspotManifest,
     ...(nestedReference ? { problem: "refs/pkg/problem.py" } : {}),
     ...(inputUnmodified === undefined ? {} : { contract }) }] }));
   const workdir = join(dir, "work");
@@ -551,5 +561,20 @@ test("Ascend C captures the observed cumulative hotspot and preserves its assess
     expect(f.commands[0]?.args).toContain("--kernel-name=observed_op");
     expect(verdict.details).toMatchObject({ status: "completed", diagnosticProtocol: { scope: "observed-candidate-hotspot" },
       profiling: { metadata: { assessedHotspots: { kernels: [{ name: "observed_op", share: 1 }] } } } });
+  } finally { await rm(f.dir, { recursive: true, force: true }); }
+});
+
+test("independent Ascend C profiling requires a receipt for the current candidate tree", async () => {
+  const f = await fixture("complete", 0, "profile", "Default", { ascendc: true });
+  try {
+    await writeFile(join(f.dir, "candidate/op.cpp"), "void replaced_op() {}");
+    const changed = await f.benchmark.resolveSource(null, f.signal);
+    await expect(f.benchmark.prepare({ id: "fixed", recordKey: "fixed" }, changed, f.signal)).rejects.toThrow(/rerun evaluate/i);
+
+    const manifestPath = join(f.dir, "manifest.json");
+    const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
+    delete manifest.tasks[0].assessedHotspots.candidateTreeSha256;
+    await writeFile(manifestPath, JSON.stringify(manifest));
+    await expect(f.benchmark.resolveSource(null, f.signal)).rejects.toThrow(/rerun evaluate/i);
   } finally { await rm(f.dir, { recursive: true, force: true }); }
 });

@@ -206,31 +206,37 @@ export class KernelBenchmark implements Benchmark {
     };
     const candidate = file(`data/${task.candidate}`);
     if (this.config.operation === "full-call" && task.replay === undefined) throw new Error("Full-call requires a task replay adapter");
+    const selected = [...new Set([task.problem, ...task.files, ...(task.replay ? [task.replay] : [])])].map(path => file(`data/${path}`))
+      .filter(item => item.path !== candidate.path);
+    selected.push(...this.backend.runtimeFiles().map(item => file(item.path)));
+    const hashes = Object.fromEntries([...selected.map(f => [f.path, f.sha256]), [candidate.path, candidate.sha256]]);
+    const candidateRoot = `data/${task.candidateRoot}`;
+    const candidateTreeSha256 = task.format === "ascendc" ? digest(JSON.stringify({
+      entry: posix.relative(candidateRoot, candidate.path), files: lockedCandidateFiles({ candidateRoot, hashes }),
+    })) : undefined;
     if (task.format === "ascendc") {
       if (this.config.seeds.length !== 1) throw new Error("Ascend C assessment requires one timing seed per case");
       if (this.config.operation === "evaluate" && !task.contract) throw new Error("Ascend C assessment requires a strict contract");
       if (this.config.operation === "profile") {
         const observed = task.assessedHotspots;
-        if (!observed || observed.candidateSha256 !== candidate.sha256 || observed.caseId !== task.id || observed.seed !== this.config.seeds[0])
-          throw new Error("Ascend C profile requires assessed hotspots for this candidate, case and seed");
+        if (!observed || observed.candidateSha256 !== candidate.sha256 || observed.candidateTreeSha256 !== candidateTreeSha256 ||
+            observed.caseId !== task.id || observed.seed !== this.config.seeds[0])
+          throw new Error("Ascend C profile requires assessed hotspots for this candidate tree, case and seed; rerun evaluate before profiling");
       } else if (task.assessedHotspots) throw new Error("Only an independent profile accepts assessed hotspots");
     }
-    const selected = [...new Set([task.problem, ...task.files, ...(task.replay ? [task.replay] : [])])].map(path => file(`data/${path}`))
-      .filter(item => item.path !== candidate.path);
-    selected.push(...this.backend.runtimeFiles().map(item => file(item.path)));
     const env = (initialFiles: EnvironmentSpec["initialFiles"]): EnvironmentSpec => ({ workdir: ".", image: null, runtime: [], initialFiles,
       env: this.backend.environment() });
     return {
       input: { id: task.id, prompt: "Submit the frozen kernel artifact for independent evaluation.", payload: { candidateSha256: candidate.sha256 } },
       verification: { ...(task.format === undefined ? {} : { format: task.format }),
         ...(task.assessedHotspots === undefined ? {} : { assessedHotspots: task.assessedHotspots }), caseId: task.id, operation: this.config.operation, candidate: candidate.path, dataRoot: "data", candidateSha256: candidate.sha256,
-        candidateRoot: `data/${task.candidateRoot}`, ...(task.replay ? { replay: `data/${task.replay}` } : {}),
+        candidateRoot, ...(candidateTreeSha256 && { candidateTreeSha256 }), ...(task.replay ? { replay: `data/${task.replay}` } : {}),
         files: selected.map(f => ({ source: f.origin, target: f.path })),
         problem: `data/${task.problem}`, referenceKind: task.referenceKind, outputIndices: task.outputIndices ?? null,
         seeds: this.config.seeds, rtol: this.config.rtol, atol: this.config.atol, warmup: this.config.warmup, repeat: this.config.repeat,
         profiling: this.config.profiling,
         ...(task.contract === undefined ? {} : { contract: task.contract, contractSha256: kernelContractDigest(task.contract) }),
-        hashes: Object.fromEntries([...selected.map(f => [f.path, f.sha256]), [candidate.path, candidate.sha256]]) },
+        hashes },
       solveEnv: env([{ source: candidate.origin, target: candidate.path }]),
       verifyEnv: null, transfer: null, verificationMode: "shared",
       artifactCollection: { kind: "artifacts", workdir: ".", paths: [candidate.path] },
@@ -278,6 +284,7 @@ export class KernelBenchmark implements Benchmark {
       return kernelBenchVerdict(value, String(request.candidateSha256), String(request.referenceKind));
     return kernelVerdict(value, String(request.candidateSha256), String(request.referenceKind), candidateFiles, this.config.profiling.enabled,
       request.contract === undefined ? undefined : { contract: parseKernelContract(request.contract), protocol: this.config }, this.config.operation,
-      request.format === "ascendc" ? { caseId: String(request.caseId), seed: this.config.seeds[0]! } : undefined);
+      request.format === "ascendc" ? { caseId: String(request.caseId), seed: this.config.seeds[0]!,
+        candidateTreeSha256: expectNonEmptyString(request.candidateTreeSha256, "candidate tree digest") } : undefined);
   }
 }

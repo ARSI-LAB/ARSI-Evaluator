@@ -2,7 +2,7 @@ import { expectNonEmptyString, expectRecord } from "../../../../core/validation/
 import type { KernelTimingSample } from "./timing.js";
 
 type KernelHotspot = { name: string; launchCount: number; durationUs: number; share: number };
-export type AssessmentHotspots = { caseId: string; seed: number; candidateSha256: string; kernels: KernelHotspot[] };
+export type AssessmentHotspots = { caseId: string; seed: number; candidateSha256: string; candidateTreeSha256: string; kernels: KernelHotspot[] };
 export const HOTSPOT_SCOPE = "observed-candidate-hotspot";
 
 function byDuration(a: KernelHotspot, b: KernelHotspot): number {
@@ -30,6 +30,9 @@ export function parseAssessmentHotspots(value: unknown): AssessmentHotspots {
   const data = expectRecord(value, "assessedHotspots");
   const caseId = expectNonEmptyString(data.caseId, "hotspot caseId");
   const candidateSha256 = expectNonEmptyString(data.candidateSha256, "hotspot candidate digest");
+  const candidateTreeSha256 = data.candidateTreeSha256;
+  if (typeof candidateTreeSha256 !== "string" || !/^[a-f0-9]{64}$/u.test(candidateTreeSha256))
+    throw new Error("Missing or invalid candidate tree digest in hotspot receipt; rerun evaluate before profiling");
   const seed = data.seed;
   if (!/^[a-f0-9]{64}$/u.test(candidateSha256) || typeof seed !== "number" || !Number.isSafeInteger(seed) ||
       !Array.isArray(data.kernels) || !data.kernels.length) throw new Error("Invalid assessed hotspot identity or kernel list");
@@ -48,5 +51,5 @@ export function parseAssessmentHotspots(value: unknown): AssessmentHotspots {
   if (!Number.isFinite(total) || total <= 0 || kernels.some((kernel, i) =>
     (i > 0 && byDuration(kernels[i - 1]!, kernel) > 0) || Math.abs(kernel.share - kernel.durationUs / total) > 1e-9))
     throw new Error("Invalid assessed hotspot order or duration shares");
-  return { caseId, candidateSha256, seed, kernels };
+  return { caseId, candidateSha256, candidateTreeSha256, seed, kernels };
 }

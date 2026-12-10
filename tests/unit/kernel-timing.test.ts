@@ -91,9 +91,9 @@ test("Ascend C ranks all measured candidate kernels by cumulative duration and k
   timing.candidate.meanMs = 0.035;
   const verdict = kernelVerdict({ operation: "evaluate", status: "passed", error: "", candidateSha256: "a".repeat(64),
     referenceKind: "pytorch", timingScope: "all-device-kernels", candidateMs: 0.035, referenceMs: 0.03, speedup: 0.03 / 0.035,
-    timingEvidence: timing }, "a".repeat(64), "pytorch", [], false, undefined, "evaluate", { caseId: "demo", seed: 4 });
+    timingEvidence: timing }, "a".repeat(64), "pytorch", [], false, undefined, "evaluate", { caseId: "demo", seed: 4, candidateTreeSha256: "b".repeat(64) });
   expect(verdict.details).toMatchObject({ timingEvidence: timing, hotspots: { caseId: "demo", seed: 4,
-    candidateSha256: "a".repeat(64), kernels: [
+    candidateSha256: "a".repeat(64), candidateTreeSha256: "b".repeat(64), kernels: [
       { name: "copy", launchCount: 2, durationUs: 40, share: 40 / 70 },
       { name: "transpose", launchCount: 1, durationUs: 30, share: 30 / 70 },
     ] } });

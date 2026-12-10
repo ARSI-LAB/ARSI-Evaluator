@@ -67,7 +67,7 @@ export function parseKernelProfiling(value: unknown, candidateFiles: { path: str
 export function kernelVerdict(value: unknown, candidateSha256: string, referenceKind: string,
   candidateFiles: { path: string; sha256: string }[], profilingRequested = false,
   strict?: { contract: KernelContract; protocol: Pick<KernelEffectiveProtocol, "seeds" | "rtol" | "atol" | "warmup" | "repeat"> },
-  operation: "evaluate" | "precision" = "evaluate", ascendc?: { caseId: string; seed: number }): VerifyResult {
+  operation: "evaluate" | "precision" = "evaluate", ascendc?: Pick<AssessmentHotspots, "caseId" | "seed" | "candidateTreeSha256">): VerifyResult {
   const contract = strict?.contract;
   const r = expectRecord(value, "kernel result");
   if (r.operation !== operation || r.candidateSha256 !== candidateSha256 || r.referenceKind !== referenceKind ||

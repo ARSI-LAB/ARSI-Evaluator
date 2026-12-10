@@ -66,6 +66,7 @@ export class NpuKernelBackend implements KernelBackend {
       const assessedHotspots = request.format !== "ascendc" ? undefined : request.operation === "profile"
         ? parseAssessmentHotspots(request.assessedHotspots)
         : summarizeHotspots(parseKernelTimingEvidence(value.timingEvidence, { inputUnmodified }).candidate, {
+          candidateTreeSha256: expectNonEmptyString(request.candidateTreeSha256, "candidate tree digest"),
           caseId: String(request.caseId), candidateSha256: String(request.candidateSha256), seed: (request.seeds as number[])[0]!,
         });
       await kernelProfile({
