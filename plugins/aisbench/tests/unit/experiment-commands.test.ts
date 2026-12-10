@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test, vi } from "vitest";
 import { checkInferenceService, loadConfig, runPythonProbe, type DoctorContext } from "arsi-evaluator";
@@ -29,6 +30,28 @@ test("doctor uses the resolved generator and probes the selected load environmen
       expect.stringContaining("ais_bench_prefix_cache"), { version: "3.1.0", gsm8k: requiresGenerator }, ctx.signal);
   }
   expect(checkInferenceService).toHaveBeenCalledTimes(4);
+});
+
+test("doctor resolves all caller-managed SSH trust files", async () => {
+  const ctx = await context();
+  const solverConfig = ctx.experiment.solver.config as Record<string, any>;
+  const ssh = solverConfig.remote.ssh as Record<string, unknown>;
+  ssh.identityFile = "trust/key";
+  ssh.knownHostsFile = "trust/known_hosts";
+  ssh.sshConfigFile = "trust/config";
+  vi.mocked(runPythonProbe).mockClear();
+
+  await aisbenchCommands.doctor!(parseNativeConfig({ datasets: "gsm8k_gen", datasetInputTokens: 1024,
+    measurementMode: "performance" }), ctx);
+
+  expect(runPythonProbe).toHaveBeenLastCalledWith(
+    expect.objectContaining({ sshArgs: expect.arrayContaining([
+      "-i", resolve("/config", "trust/key"),
+      "-o", `UserKnownHostsFile=${resolve("/config", "trust/known_hosts")}`,
+      "-F", resolve("/config", "trust/config"),
+      "StrictHostKeyChecking=yes",
+    ]) }),
+    expect.any(String), expect.any(Object), ctx.signal);
 });
 
 test("fixed GSM8K previews the per-pass warmup count for every concurrency", async () => {

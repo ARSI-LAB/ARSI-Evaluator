@@ -6,6 +6,8 @@
 
 AISBench 随 Evaluator 发布，CLI 和 SDK 默认注册。
 
+Evaluator 始终使用 `target.load.aisbench.pythonExecutable` 指向的环境，并通过该解释器加载 AISBench 包声明的 console entry point，不直接执行同目录的 `ais_bench` 包装脚本。这样包装脚本的 shebang 指向其他镜像中的 Python 时，不会导致远端执行报 `No such file or directory`。用户无需执行 `activate`、导出 PATH 或手工补充 AISBench 模块路径，也不会误用 PATH 中另一套环境。该环境仍需已安装配置声明的 AISBench 版本及其运行依赖。
+
 安装、配置、执行、离线报告与限制统一见 [AISBench 插件说明](../../../plugins/aisbench/README.md)。
 
 ## 固定长度合成工作负载
@@ -14,7 +16,7 @@ AISBench 随 Evaluator 发布，CLI 和 SDK 默认注册。
 
 定长 GSM8K 可在 `benchmark.workload` 中设置 `warmups: 8`，每档正式测量前额外发送 8 条预热请求。`requests` 只统计正式请求。省略 `warmups` 或设为 `0` 即直接开始正式测量。诊断轮仍使用独立的单请求预热。
 
-在发压机的 AISBench Python 环境中，从 AISBench 源码根目录执行 `pip install -e ./plugins/prefix_cache` 安装官方生成器。`target.load.aisbench.aisbenchWorkPath` 指向该源码目录，`target.load.tokenizer` 指向模型的 tokenizer。需要控制共享前缀时，使用 `type: synthetic-text` 和 `workload.prefixCache`。已有共享前缀实验会自动选用 GSM8K。同时省略语料和共享前缀时，使用 AISBench 原生合成字符串数据集，可通过 `warmups` 设置预热条数。
+在发压机的 AISBench Python 环境中，从 AISBench 源码根目录执行 `pip install -e ./plugins/prefix_cache` 安装官方生成器。`target.load.aisbench.aisbenchWorkPath` 指向该源码目录，`target.load.tokenizer` 指向模型的 tokenizer。固定长度 GSM8K 要求该源码目录下存在 `plugins/prefix_cache/ais_bench_prefix_cache/generation.py`，并把该目录加入作业模块路径，因此即使当前解释器没有加载环境的 editable-install 文件，也会使用同一份 AISBench 源码中的生成器；缺少文件会在测量前直接失败。需要控制共享前缀时，使用 `type: synthetic-text` 和 `workload.prefixCache`。已有共享前缀实验会自动选用 GSM8K。同时省略语料和共享前缀时，使用 AISBench 原生合成字符串数据集，可通过 `warmups` 设置预热条数。
 
 定长 GSM8K 每次制数都会记录发压机实际导入的生成器。可在每档并发的 `performance/generator-provenance.json` 或诊断轮的 `profiling/generator-provenance.json` 查看模块名、安装包版本（如有）以及包内 Python 源文件的 SHA-256 摘要。即使版本号相同，也可以用摘要判断生成器源码是否变化。
 
@@ -154,7 +156,7 @@ benchmark:
 | `benchmark.config.summarizer` | `--summarizer` | 命名任务默认 `default_perf`。 |
 | `benchmark.config.options` | 远端版本的其他性能参数 | 例如将 `cooldown` 设为 `0`。布尔、列表、对象按原生参数定义编码。服务、输出目录和已映射字段有冲突会报错。 |
 
-Solver 使用 `aisbench-ssh`。其中 `target.load.tokenizer` 映射到 `--path`。省略时使用原生模型配置的 tokenizer 设置。`target.load.aisbench.workingDirectory` 可指定上游执行时的当前目录，复用旧 SSH 配置时也可沿用 `target.load.aisbench.aisbenchWorkPath`。数据集覆盖作用于本次进程加载的原生配置，字典按键合并，数组整体替换。一个任务名包含多项时用 `datasets[].abbr` 选择需要修改的那项，其他项照常运行。
+Solver 使用 `aisbench-ssh`。其中 `target.load.tokenizer` 映射到 `--path`。省略时使用原生模型配置的 tokenizer 设置。`target.load.aisbench.workingDirectory` 可指定上游执行时的当前目录，复用旧 SSH 配置时也可沿用 `target.load.aisbench.aisbenchWorkPath`。数据集覆盖作用于本次进程加载的原生配置，字典按键合并，数组整体替换。一个任务名包含多项时用 `datasets[].abbr` 选择需要修改的那项，其他项照常运行。`target.load.ssh.knownHostsFile` 和 `target.load.ssh.sshConfigFile` 可指定调用方托管的本地 SSH trust 文件，设置后仍保持严格主机校验。
 
 已有完整原生配置时，可用 `workload.file: ./bench/run.py` 及可选 `files: [./bench/helper.py]`，或用 `workload.remoteFile: /bench/run.py` 替代 `backend` 和 `datasets`。配置文件自行定义模型和服务，可读环境变量 `EVALUATOR_AISBENCH_MODEL`、`EVALUATOR_AISBENCH_BASE_URL`、`EVALUATOR_AISBENCH_API_KEY`。本地 Python 文件按摘要核对并上传，数据与模型在远端准备。
 

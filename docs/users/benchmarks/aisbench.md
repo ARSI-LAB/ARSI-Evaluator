@@ -6,6 +6,8 @@ Use `target`, `workload`, `concurrency` and `collect` to select a load and measu
 
 AISBench ships with Evaluator. The CLI and SDK register it by default.
 
+Evaluator always uses the environment selected by `target.load.aisbench.pythonExecutable`. It loads the AISBench package console entry point through that interpreter instead of executing the generated `ais_bench` wrapper, so a wrapper whose shebang names a Python from another image cannot break remote execution. Users do not need to activate the environment, export PATH or configure AISBench module paths, and an unrelated AISBench installation on PATH is not selected. The environment must still contain the declared AISBench version and its runtime dependencies.
+
 See the [AISBench plugin guide](../../../plugins/aisbench/README.md) for installation, configuration, execution, offline reports, and limitations.
 
 ## Synthetic fixed-length workloads
@@ -14,7 +16,7 @@ With `workload.type: dataset` and `dataset: gsm8k_gen`, omitting `inputTokens` s
 
 For fixed-length GSM8K, set `benchmark.workload.warmups: 8` to send eight extra requests before each measured performance pass. `requests` counts the measured requests. Omitting `warmups` or setting it to zero starts the performance pass immediately. Profiling uses its own single warmup request.
 
-Install the official generator with `pip install -e ./plugins/prefix_cache` from the AISBench checkout in the load node's AISBench Python environment. Set `target.load.aisbench.aisbenchWorkPath` to the checkout and `target.load.tokenizer` to the model tokenizer. Use `type: synthetic-text` and `workload.prefixCache` to configure shared prefixes. Existing shared-prefix experiments select GSM8K automatically. Omitting both the corpus and shared prefixes selects the native synthetic string dataset, which also accepts `warmups`.
+Install the official generator with `pip install -e ./plugins/prefix_cache` from the AISBench checkout in the load node's AISBench Python environment. Set `target.load.aisbench.aisbenchWorkPath` to the checkout and `target.load.tokenizer` to the model tokenizer. Fixed-length GSM8K requires the checkout's `plugins/prefix_cache/ais_bench_prefix_cache/generation.py` and adds that directory to the job's module path, so the generator code is selected from the same checkout even when the environment's editable-install file is not loaded; a missing file fails the task before measurement. Use `type: synthetic-text` and `workload.prefixCache` to configure shared prefixes. Existing shared-prefix experiments select GSM8K automatically. Omitting both the corpus and shared prefixes selects the native synthetic string dataset, which also accepts `warmups`.
 
 Each fixed-length GSM8K run records the generator imported on the load node. Open `performance/generator-provenance.json` or `profiling/generator-provenance.json` under the concurrency point to find the module, available distribution versions, and a SHA-256 digest covering the package’s Python source files. Compare the digest to detect source changes between runs with the same version number.
 
@@ -101,7 +103,7 @@ For Base64, set both `mm_type: base64` and the prompt template for the service's
 | `benchmark.config.summarizer` | `--summarizer` | Defaults to `default_perf` for named tasks. |
 | `benchmark.config.options` | Additional performance options | For example, set `cooldown` to `0`. Booleans, lists and objects use the installed CLI's argument definitions. Managed routing or duplicate settings cause a configuration error. |
 
-The `aisbench-ssh` solver maps `target.load.tokenizer` to `--path`. Omit it to keep the native tokenizer setting. Set `target.load.aisbench.workingDirectory` when upstream expects a particular current directory. Existing SSH configurations can also supply `target.load.aisbench.aisbenchWorkPath` as the fallback. Dataset overrides apply to the upstream configuration loaded in the job process. Mappings merge by key and arrays replace existing arrays. If a task expands to multiple datasets, use `datasets[].abbr` to identify the member to modify.
+The `aisbench-ssh` solver maps `target.load.tokenizer` to `--path`. Omit it to keep the native tokenizer setting. Set `target.load.aisbench.workingDirectory` when upstream expects a particular current directory. Existing SSH configurations can also supply `target.load.aisbench.aisbenchWorkPath` as the fallback. Dataset overrides apply to the upstream configuration loaded in the job process. Mappings merge by key and arrays replace existing arrays. If a task expands to multiple datasets, use `datasets[].abbr` to identify the member to modify. `target.load.ssh.knownHostsFile` and `target.load.ssh.sshConfigFile` accept local paths when the caller manages SSH trust explicitly; host checking remains strict.
 
 You can also select an existing full native configuration with `workload.file: ./bench/run.py` and optional sibling `files: [./bench/helper.py]`, or with `workload.remoteFile: /bench/run.py`. Omit `backend` and `datasets` in that case. The file owns model routing and can read `EVALUATOR_AISBENCH_MODEL`, `EVALUATOR_AISBENCH_BASE_URL` and `EVALUATOR_AISBENCH_API_KEY`. Local Python files are hashed and transferred. Data and weights stay on the load generator.
 

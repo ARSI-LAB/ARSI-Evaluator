@@ -6,11 +6,11 @@ import math
 import os
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import sys
 from urllib.parse import urlsplit
 
+from aisbench_cli import resolve_cli
 
 
 def norm(value):
@@ -114,14 +114,12 @@ def prepare_run(root, config):
 
 def main(directory):
     config = json.loads((directory / "settings.json").read_text())
-    cli = shutil.which("ais_bench")
-    if not cli:
-        raise ValueError("ais_bench is not in the selected Python environment PATH")
+    cli, environment = resolve_cli(config["pythonExecutable"])
     configuration = directory / "config.py"
     configuration.write_text(render_config(config))
     os.chmod(configuration, 0o600)
     with (directory / "aisbench_client.log").open("w") as log:
-        result = subprocess.run([cli, "--mode", "perf", "--num-warmups", str(config["workload"]["warmups"]), "--work-dir", str(directory / "outputs"), str(configuration)], stdout=log, stderr=subprocess.STDOUT)
+        result = subprocess.run([*cli, "--mode", "perf", "--num-warmups", str(config["workload"]["warmups"]), "--work-dir", str(directory / "outputs"), str(configuration)], stdout=log, stderr=subprocess.STDOUT, env=environment)
     if result.returncode:
         raise RuntimeError(f"AISBench exited {result.returncode}; see aisbench_client.log")
     summary = parse_results(directory, config["workload"])

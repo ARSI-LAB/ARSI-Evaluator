@@ -1,6 +1,7 @@
 import base64
 import ast
 import hashlib
+from importlib.metadata import version as distribution_version
 import json
 import os
 from pathlib import Path
@@ -15,8 +16,16 @@ from unittest.mock import patch
 runner = Path(sys.argv[1]).resolve()
 sys.path.insert(0, str(runner.parent))
 sys.path.insert(0, str(runner.parent / "upstream"))
-from remote import prepare
+from remote import fixed_gsm8k_prefix_cache, prepare
 from generator_identity import generator_identity
+
+with tempfile.TemporaryDirectory() as directory:
+    try:
+        fixed_gsm8k_prefix_cache(directory)
+    except RuntimeError as error:
+        assert "ais_bench_prefix_cache/generation.py" in str(error)
+    else:
+        raise AssertionError("missing fixed-GSM8K generator was accepted")
 
 for unknown in ("new-corpus", "", None):
     try:
@@ -43,15 +52,32 @@ with tempfile.TemporaryDirectory() as directory:
 # Exercise the vendored command/config patches without importing its heavy dependencies.
 upstream = runner.parent / "upstream/aisbench_test.py"
 tree = ast.parse(upstream.read_text())
-functions = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in {"generate_aisbench_command", "run_aisbench", "modify_aisbench_api"}]
+functions = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in {"generate_aisbench_command", "configured_aisbench_cli", "run_aisbench", "modify_aisbench_api"}]
+command_calls = [
+    node for node in ast.walk(tree)
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "generate_aisbench_command"
+]
+assert command_calls
+assert all(len(node.args) == 3 for node in command_calls), "every fixed-GSM8K command must reuse the resolved CLI"
 namespace = {"Path": Path, "json": json, "__file__": str(upstream), "subprocess": subprocess, "OUTPUT_DIR": "/tmp/path with spaces", "os": os,
              "request_rate": "0", "test_type": "stream",
              "MODEL_PATH": "/tmp/tokenizer", "MODEL_NAME": "quoted'\\model", "API_KEY": "secret'\\key",
              "HOST_IP": "localhost", "HOST_PORT": "8000", "URL": "http://localhost:8000/v1"}
 exec(compile(ast.Module(body=functions, type_ignores=[]), str(upstream), "exec"), namespace)
 for warmups in (0, 8):
-    command = namespace["generate_aisbench_command"]("default_perf", warmups)
+    cli = ["/resolved/env/bin/ais_bench"]
+    command = namespace["generate_aisbench_command"]("default_perf", warmups, cli)
+    assert command[:1] == cli
     assert command[command.index("--num-warmups") + 1] == str(warmups)
+with patch.dict(os.environ, {}, clear=False):
+    os.environ.pop("AISBENCH_CLI", None)
+    try:
+        namespace["configured_aisbench_cli"]()
+        raise AssertionError("missing resolved CLI was accepted")
+    except RuntimeError:
+        pass
+    os.environ["AISBENCH_CLI"] = json.dumps(["/resolved/env/bin/ais_bench"])
+    assert namespace["configured_aisbench_cli"]() == ["/resolved/env/bin/ais_bench"]
 with tempfile.TemporaryDirectory(prefix="aisbench-remote-") as temp:
     root = Path(temp)
     old_cwd = os.getcwd()
@@ -70,6 +96,7 @@ with tempfile.TemporaryDirectory(prefix="aisbench-remote-") as temp:
     bundle = root / "bundle"
     bundle.mkdir()
     shutil.copy2(runner, bundle / "remote.py")
+    shutil.copy2(runner.parent / "aisbench_cli.py", bundle / "aisbench_cli.py")
     (bundle / "upstream").mkdir()
     (bundle / "upstream/aisbench_test.py").write_text(
         "import config,time,sys,pathlib\n"
@@ -84,6 +111,8 @@ with tempfile.TemporaryDirectory(prefix="aisbench-remote-") as temp:
     (package / "benchmark/datasets").mkdir()
     (package / "datasets").mkdir()
     (package / "datasets/marker").write_text("untouched")
+    (fake / "plugins/prefix_cache/ais_bench_prefix_cache").mkdir(parents=True)
+    (fake / "plugins/prefix_cache/ais_bench_prefix_cache/generation.py").write_text("")
     (package / "__init__.py").write_text("")
     (package / "benchmark/__init__.py").write_text("")
     (fake / "ais_bench_benchmark-1.0.dist-info").mkdir()
@@ -102,7 +131,28 @@ with tempfile.TemporaryDirectory(prefix="aisbench-remote-") as temp:
         if proc.returncode:
             raise RuntimeError(proc.stdout + proc.stderr)
         return json.loads(proc.stdout)
-    config = {"pythonExecutable": sys.executable, "aisbenchWorkPath": str(fake), "aisbenchVersion": "1.0", "tokenizerPath": str(root), "endpoint": "http://localhost:8000/v1", "model": "ok", "apiKey": "SECRET-NEVER-EXPORT", "workload": {"inputLength": 16, "outputLength": 4, "dataCount": 4, "concurrency": 2, "requestRate": 0}}
+    installed_version = distribution_version("ais-bench-benchmark")
+    installed_config = {
+        "pythonExecutable": sys.executable,
+        "aisbenchWorkPath": str(fake),
+        "aisbenchVersion": installed_version,
+        "tokenizerPath": str(root),
+        "endpoint": "http://localhost:8000/v1",
+        "model": "ok",
+        "apiKey": "SECRET-NEVER-EXPORT",
+        "workload": {
+            "inputLength": 16,
+            "outputLength": 4,
+            "dataCount": 4,
+            "concurrency": 2,
+            "requestRate": 0,
+        },
+    }
+    (root / "prepared").mkdir()
+    with patch("transformers.AutoTokenizer.from_pretrained", return_value=object()):
+        _, _, prepared_environment = prepare(root / "prepared", installed_config)
+    assert str(fake / "plugins/prefix_cache") in prepared_environment["PYTHONPATH"].split(os.pathsep)
+    config = {**installed_config, "aisbenchVersion": "1.0"}
     first = call("start", config=config)
     assert first["state"] == "running", first
     second = call("start", config=config)

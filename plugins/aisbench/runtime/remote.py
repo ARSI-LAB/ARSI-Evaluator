@@ -15,6 +15,13 @@ import threading
 import time
 from urllib.parse import urlsplit
 
+# ``runpy.run_path`` does not prepend the script directory to ``sys.path``.
+RUNTIME_DIR = Path(__file__).resolve().parent
+if str(RUNTIME_DIR) not in sys.path:
+    sys.path.insert(0, str(RUNTIME_DIR))
+
+from aisbench_cli import resolve_cli
+
 TERMINAL = {"completed", "failed", "cancelled"}
 
 
@@ -92,6 +99,17 @@ def isolated_install(source, target):
     return target
 
 
+def fixed_gsm8k_prefix_cache(aisbench_work_path):
+    """Return the checkout generator path or fail before a run can fall back."""
+    source = Path(aisbench_work_path) / "plugins/prefix_cache"
+    if not (source / "ais_bench_prefix_cache" / "generation.py").is_file():
+        raise RuntimeError(
+            "Fixed GSM8K requires "
+            f"{source}/ais_bench_prefix_cache/generation.py"
+        )
+    return source
+
+
 def prepare(root, config):
     if "native" in config:
         from native import prepare_run
@@ -107,9 +125,7 @@ def prepare(root, config):
         raise RuntimeError("AISBench version differs from configured aisbenchVersion")
     for module in ["ais_bench", "transformers", "torch", "pandas", "requests"]:
         __import__(module)
-    path = str(Path(config["pythonExecutable"]).parent) + os.pathsep + os.environ.get("PATH", "")
-    if shutil.which("ais_bench", path=path) is None:
-        raise RuntimeError("ais_bench CLI is missing from the selected Python environment PATH")
+    cli, cli_environment = resolve_cli(config["pythonExecutable"])
     from transformers import AutoTokenizer
     AutoTokenizer.from_pretrained(config["tokenizerPath"])
     work = isolated_install(Path(config["aisbenchWorkPath"]), root / "install")
@@ -137,8 +153,17 @@ def prepare(root, config):
         args += ["--dataset_type", "prefix_cache", "--prefix_num", str(cache["prefixCount"]), "--repeat_rate", str(cache["prefixRatio"]), "--dp", str(cache["dp"])]
         if cache.get("warmup"):
             args.append("--prefix_test")
-    env = {**os.environ, "AISBENCH_GENERATOR_PROVENANCE": str(root / "artifacts/generator-provenance.json"),
-           "PYTHONPATH": str(work) + os.pathsep + os.environ.get("PYTHONPATH", ""),
+    inherited_pythonpath = cli_environment.get("PYTHONPATH")
+    python_paths = [str(work)]
+    if dataset == "gsm8k":
+        prefix_cache = fixed_gsm8k_prefix_cache(config["aisbenchWorkPath"])
+        python_paths.append(str(prefix_cache))
+    if inherited_pythonpath:
+        python_paths.append(inherited_pythonpath)
+    pythonpath = os.pathsep.join(python_paths)
+    env = {**cli_environment, "AISBENCH_CLI": json.dumps(cli),
+           "AISBENCH_GENERATOR_PROVENANCE": str(root / "artifacts/generator-provenance.json"),
+           "PYTHONPATH": pythonpath,
            "PATH": str(Path(config["pythonExecutable"]).parent) + os.pathsep + os.environ.get("PATH", ""), "PYTHONUNBUFFERED": "1"}
     return run, args, env
 
