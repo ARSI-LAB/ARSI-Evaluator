@@ -32,6 +32,20 @@ class TimingEvidenceTest(unittest.TestCase):
         self.assertEqual(result['tracePath'], 'profile-reference/trace_view.json')
         self.assertEqual(len(result['traceSha256']), 64)
 
+    def test_matches_rounded_csv_durations_only_for_the_same_task(self):
+        fixture = self.fixture()
+        csv = fixture['csv'].replace(',30\n', ',30.000\n')
+        for duration, task, valid in [(30.00075, 42, True), (29.99975, 42, True),
+                                      (30.001, 42, False), (30.00075, 43, False)]:
+            trace = fixture['trace'].replace('"dur":30,"args":{"Task Id":42',
+                                             '"dur":%s,"args":{"Task Id":%s' % (duration, task))
+            with self.subTest(duration=duration, task=task):
+                if valid:
+                    self.assertEqual(self.collect(csv, trace)['meanMs'], 0.03)
+                else:
+                    with self.assertRaises(ValueError):
+                        self.collect(csv, trace)
+
     def test_supports_direct_and_queued_host_launch_flows(self):
         for key in ('traceHostDirect', 'traceHostQueued'):
             result = self.collect(trace=self.fixture()[key])

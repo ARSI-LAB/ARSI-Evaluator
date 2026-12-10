@@ -43,6 +43,7 @@ Set `benchmark.config.operation` to select the work:
 | `precision` | Check correctness only, including strict task-contract assessments when declared; no timing or profiling |
 | `bench` | Time the candidate only, without correctness checks, reference timing, speedup or candidate score; uses Triton-only timing |
 | `profile` | Collect fresh detailed diagnostics without correctness, standard timing or candidate score; see Detailed Profiling below |
+| `full-call` | Check recorded output writes and measure the complete ordered call sequence with NPU events |
 
 For example, use this benchmark configuration within the complete experiment:
 
@@ -74,6 +75,8 @@ All four operations preserve the declared package layout. For example, an entry 
 Profiling stages the declared candidate files in a dedicated directory. `profiling.metadata.sources.candidateFiles` lists their root-relative paths and SHA-256 hashes in path order. The cache identity includes the entry path, every candidate file and the kernel selection policy. SDK captures also include the reference path and locked reference dependencies and runtime files. A change to a helper invalidates cached measurements. All operations use this declared source inventory.
 
 Profiling selects the first Triton `@jit` function in the entry, then checks declared Python helpers in path order. If none defines a Triton function, profiling uses the entry filename stem. `metadata.kernelSelection` records the policy, source path and selected name.
+
+Ascend C tasks (`format: ascendc`) require a strict contract and one seed. If neither the candidate nor the reference uses Triton, the recorded Triton version may be null. After `evaluate`, `verdict.details.hotspots` ranks candidate kernels by cumulative device time after warmup, breaking ties by name. Each entry includes the kernel name, launch count, duration in microseconds and fraction of candidate device time. To profile the top kernel with msprof, pass the complete hotspot receipt as `assessedHotspots` for the same candidate, case and seed. The receipt’s `candidateTreeSha256` identifies the entry path and all locked candidate files. Rerun `evaluate` if any candidate file changes or an older receipt lacks this digest.
 
 ```json
 {
@@ -267,6 +270,16 @@ arsi-evaluator run experiment.yaml --resume
 ```
 
 dry-run proves only configuration/source parsing, not NPU readiness. Missing torch/torch_npu/NPU during `run` returns nonzero with invalid records, not evidence of candidate correctness.
+
+## Full-call replay
+
+Set `benchmark.config.operation: full-call`, select one seed and disable profiling. In the task manifest, set `"replay": "replay.py"` to an adapter outside `candidateRoot`. The source lock includes this file.
+
+The adapter exports `prepare_calls(candidate, problem, *, case_id, seed, rtol, atol)`. Prepare the tensors and expected outputs there, then return one `(invocation_id, reset, invoke, verify)` tuple per recorded call, in order. `reset()` restores the caller’s output buffers. Bind `invoke` to the recorded arguments with `replay_contract.bind_candidate_call(candidate, "launch", args, kwargs, invocation_id=invocation_id)`. In `verify(result)`, check the caller’s buffers and raise `AssertionError` on a mismatch.
+
+The SDK checks precision before timing. A missing or incompatible entry point produces a failed precision verdict with `candidateAbiFailure`. A precision failure yields no samples and a null mean. Build, reset and execution errors are reported as infrastructure failures.
+
+Each round uses one pair of NPU events around all resets and invocations. `verdict.details.fullCall` records the case, seed, invocation IDs, adapter digest, environment, tolerances, active samples in milliseconds and their arithmetic mean. Warmup rounds are excluded.
 
 ## RSI Integration
 

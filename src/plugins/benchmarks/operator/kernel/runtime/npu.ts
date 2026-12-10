@@ -10,6 +10,8 @@ import { VerificationError } from "../../../../../core/errors/verification-error
 import { readProcess } from "../../../../../infrastructure/process/output.js";
 import { KernelExecError } from "./execution.js";
 import { kernelProcessEnvironment } from "./environment.js";
+import { parseKernelTimingEvidence } from "../timing.js";
+import { parseAssessmentHotspots, summarizeHotspots } from "../hotspots.js";
 import { kernelProfile } from "./profile.js";
 
 /** NPU-only execution. Benchmark owns task identity and verdict validation. */
@@ -22,7 +24,7 @@ export class NpuKernelBackend implements KernelBackend {
 
   runtimeFiles(): { path: string; origin: string }[] {
     const asset = (name: string) => fileURLToPath(new URL(name, import.meta.url));
-    return ["precision.py", "timing.py", "msprof_replay.py", "strict.py", "timing_evidence.py"]
+    return ["precision.py", "replay_contract.py", "timing.py", "msprof_replay.py", "strict.py", "timing_evidence.py"]
       .map(name => ({ path: `runtime/${name}`, origin: asset(name) }));
   }
 
@@ -61,7 +63,14 @@ export class NpuKernelBackend implements KernelBackend {
       const inputUnmodified = request.contract === undefined ? true : expectRecord(request.contract, "kernel contract").inputUnmodified;
       if (typeof inputUnmodified !== "boolean") throw new TypeError("contract.inputUnmodified must be a boolean");
       const { enabled: _enabled, roundNum, ...capture } = this.config.profiling;
+      const assessedHotspots = request.format !== "ascendc" ? undefined : request.operation === "profile"
+        ? parseAssessmentHotspots(request.assessedHotspots)
+        : summarizeHotspots(parseKernelTimingEvidence(value.timingEvidence, { inputUnmodified }).candidate, {
+          candidateTreeSha256: expectNonEmptyString(request.candidateTreeSha256, "candidate tree digest"),
+          caseId: String(request.caseId), candidateSha256: String(request.candidateSha256), seed: (request.seeds as number[])[0]!,
+        });
       await kernelProfile({
+        ...(assessedHotspots === undefined ? {} : { assessedHotspots }),
         ...capture,
         problem: join(session.workdir, String(request.problem)),
         kernel: join(session.workdir, String(request.candidate)),

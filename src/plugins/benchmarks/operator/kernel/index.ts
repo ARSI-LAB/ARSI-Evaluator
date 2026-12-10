@@ -13,7 +13,10 @@ import { assertKernelHardware, createKernelBackend, type KernelBackend } from ".
 import { parseKernelSeeds } from "./runtime/seeds.js";
 import { MAX_KERNEL_TIMER_MS } from "./runtime/execution.js";
 import { parseKernelContract, kernelContractDigest } from "./strict.js";
+import { kernelFullCallVerdict } from "./full-call.js";
 import { kernelBenchVerdict, kernelVerdict, kernelProfileVerdict } from "./result.js";
+
+import { parseAssessmentHotspots } from "./hotspots.js";
 
 export function relativeFile(value: unknown, label: string): string {
   const path = expectNonEmptyString(value, label);
@@ -38,10 +41,10 @@ export function parseKernelConfig(value: unknown) {
   if (p.roundNum !== undefined && !Number.isSafeInteger(p.roundNum)) throw new TypeError("profiling.roundNum must be an integer");
   if (p.retryDelayMs !== undefined && (!Number.isSafeInteger(p.retryDelayMs) || Number(p.retryDelayMs) < 0))
     throw new TypeError("profiling.retryDelayMs must be a non-negative integer");
-  const operations = ["evaluate", "precision", "bench", "profile"] as const;
+  const operations = ["evaluate", "precision", "bench", "profile", "full-call"] as const;
   const operation = operations.find(value => value === (c.operation ?? "evaluate"));
   if (operation === undefined)
-    throw new TypeError("kernel.operation must be evaluate, precision, bench or profile");
+    throw new TypeError("kernel.operation must be evaluate, precision, bench, profile or full-call");
   const independentProfile = operation === "profile";
   const independentBench = operation === "bench";
   const collection = p.collection === undefined ? "PipeTimeline,Default" : p.collection;
@@ -74,9 +77,9 @@ export function parseKernelConfig(value: unknown) {
   };
   const device = nonnegative(c.device ?? 0, "device");
   if (!Number.isSafeInteger(device)) throw new TypeError("device must be an integer");
-  const seeds = parseKernelSeeds(c.seeds ?? (independentProfile || independentBench ? [0] : [0, 1, 2]));
-  if (independentBench && seeds.length !== 1) throw new TypeError("Independent bench requires a single seed");
-  if ((independentBench || operation === "precision") && profiling.enabled)
+  const seeds = parseKernelSeeds(c.seeds ?? (independentProfile || independentBench || operation === "full-call" ? [0] : [0, 1, 2]));
+  if ((independentBench || operation === "full-call") && seeds.length !== 1) throw new TypeError(`Independent ${operation} requires a single seed`);
+  if ((independentBench || operation === "full-call" || operation === "precision") && profiling.enabled)
     throw new TypeError(`kernel.operation=${operation} requires profiling.enabled=false; use operation=profile for diagnostics`);
   if (independentProfile) {
     if (seeds.length !== 1) throw new TypeError("Independent profile requires a single seed");
@@ -100,7 +103,10 @@ export function parseKernelManifest(value: unknown) {
   const ids = new Set<string>();
   return m.tasks.map((value, index) => {
     const t = expectRecord(value, `tasks[${index}]`);
-    rejectUnknown(t, ["id", "problem", "candidate", "candidateRoot", "files", "referenceKind", "outputIndices", "contract"], "kernel task");
+    rejectUnknown(t, ["id", "problem", "candidate", "candidateRoot", "files", "referenceKind", "outputIndices", "contract", "replay", "format", "assessedHotspots"], "kernel task");
+    if (t.format !== undefined && t.format !== "triton-ascend" && t.format !== "ascendc")
+      throw new TypeError("Unknown kernel task format");
+    if (t.assessedHotspots !== undefined && t.format !== "ascendc") throw new TypeError("Assessed hotspots require format ascendc");
     const id = expectNonEmptyString(t.id, "task.id");
     if (ids.has(id)) throw new TypeError(`Duplicate kernel task: ${id}`);
     ids.add(id);
@@ -115,7 +121,12 @@ export function parseKernelManifest(value: unknown) {
     const candidateRoot = relativeFile(t.candidateRoot, "candidateRoot");
     if (!candidate.startsWith(`${candidateRoot}/`) || problem === candidateRoot || problem.startsWith(`${candidateRoot}/`))
       throw new TypeError("candidateRoot must contain the candidate and exclude the reference");
-    return { id, problem, candidate, candidateRoot,
+    const replay = t.replay === undefined ? undefined : relativeFile(t.replay, "replay");
+    if (replay !== undefined && (replay === problem || replay === candidateRoot || replay.startsWith(`${candidateRoot}/`)))
+      throw new TypeError("replay must be a separate task-owned file outside candidateRoot");
+    return { id, problem, candidate, candidateRoot, ...(t.format === undefined ? {} : { format: t.format }),
+      ...(t.assessedHotspots === undefined ? {} : { assessedHotspots: parseAssessmentHotspots(t.assessedHotspots) }),
+      ...(replay === undefined ? {} : { replay }),
       files: files.map(f => relativeFile(f, "files")), referenceKind: t.referenceKind,
       ...(t.contract === undefined ? {} : { contract: parseKernelContract(t.contract) }),
       ...(indices === undefined ? {} : { outputIndices: indices as number[] }) };
@@ -161,11 +172,11 @@ export class KernelBenchmark implements Benchmark {
     signal.throwIfAborted();
     const manifest = await readFile(this.config.manifest);
     const tasks = parseKernelManifest(JSON.parse(manifest.toString("utf8")));
-    const paths = [...new Set(tasks.flatMap(t => [t.problem, t.candidate, ...t.files]))].sort();
+    const paths = [...new Set(tasks.flatMap(t => [t.problem, t.candidate, ...t.files, ...(t.replay ? [t.replay] : [])]))].sort();
     const files = [{ path: "manifest.json", sha256: digest(manifest), origin: this.config.manifest }];
     for (const path of paths) {
       signal.throwIfAborted();
-      const origin = await this.dataFile(path, tasks.some(task => path.startsWith(`${task.candidateRoot}/`)));
+      const origin = await this.dataFile(path, tasks.some(task => path.startsWith(`${task.candidateRoot}/`) || task.replay === path));
       files.push({ path: `data/${path}`, sha256: digest(await readFile(origin)), origin });
     }
     for (const { path, origin } of this.backend.runtimeFiles()) {
@@ -194,21 +205,38 @@ export class KernelBenchmark implements Benchmark {
       return item;
     };
     const candidate = file(`data/${task.candidate}`);
-    const selected = [...new Set([task.problem, ...task.files])].map(path => file(`data/${path}`))
+    if (this.config.operation === "full-call" && task.replay === undefined) throw new Error("Full-call requires a task replay adapter");
+    const selected = [...new Set([task.problem, ...task.files, ...(task.replay ? [task.replay] : [])])].map(path => file(`data/${path}`))
       .filter(item => item.path !== candidate.path);
     selected.push(...this.backend.runtimeFiles().map(item => file(item.path)));
+    const hashes = Object.fromEntries([...selected.map(f => [f.path, f.sha256]), [candidate.path, candidate.sha256]]);
+    const candidateRoot = `data/${task.candidateRoot}`;
+    const candidateTreeSha256 = task.format === "ascendc" ? digest(JSON.stringify({
+      entry: posix.relative(candidateRoot, candidate.path), files: lockedCandidateFiles({ candidateRoot, hashes }),
+    })) : undefined;
+    if (task.format === "ascendc") {
+      if (this.config.seeds.length !== 1) throw new Error("Ascend C assessment requires one timing seed per case");
+      if (this.config.operation === "evaluate" && !task.contract) throw new Error("Ascend C assessment requires a strict contract");
+      if (this.config.operation === "profile") {
+        const observed = task.assessedHotspots;
+        if (!observed || observed.candidateSha256 !== candidate.sha256 || observed.candidateTreeSha256 !== candidateTreeSha256 ||
+            observed.caseId !== task.id || observed.seed !== this.config.seeds[0])
+          throw new Error("Ascend C profile requires assessed hotspots for this candidate tree, case and seed; rerun evaluate before profiling");
+      } else if (task.assessedHotspots) throw new Error("Only an independent profile accepts assessed hotspots");
+    }
     const env = (initialFiles: EnvironmentSpec["initialFiles"]): EnvironmentSpec => ({ workdir: ".", image: null, runtime: [], initialFiles,
       env: this.backend.environment() });
     return {
       input: { id: task.id, prompt: "Submit the frozen kernel artifact for independent evaluation.", payload: { candidateSha256: candidate.sha256 } },
-      verification: { caseId: task.id, operation: this.config.operation, candidate: candidate.path, dataRoot: "data", candidateSha256: candidate.sha256,
-        candidateRoot: `data/${task.candidateRoot}`,
+      verification: { ...(task.format === undefined ? {} : { format: task.format }),
+        ...(task.assessedHotspots === undefined ? {} : { assessedHotspots: task.assessedHotspots }), caseId: task.id, operation: this.config.operation, candidate: candidate.path, dataRoot: "data", candidateSha256: candidate.sha256,
+        candidateRoot, ...(candidateTreeSha256 && { candidateTreeSha256 }), ...(task.replay ? { replay: `data/${task.replay}` } : {}),
         files: selected.map(f => ({ source: f.origin, target: f.path })),
         problem: `data/${task.problem}`, referenceKind: task.referenceKind, outputIndices: task.outputIndices ?? null,
         seeds: this.config.seeds, rtol: this.config.rtol, atol: this.config.atol, warmup: this.config.warmup, repeat: this.config.repeat,
         profiling: this.config.profiling,
         ...(task.contract === undefined ? {} : { contract: task.contract, contractSha256: kernelContractDigest(task.contract) }),
-        hashes: Object.fromEntries([...selected.map(f => [f.path, f.sha256]), [candidate.path, candidate.sha256]]) },
+        hashes },
       solveEnv: env([{ source: candidate.origin, target: candidate.path }]),
       verifyEnv: null, transfer: null, verificationMode: "shared",
       artifactCollection: { kind: "artifacts", workdir: ".", paths: [candidate.path] },
@@ -237,6 +265,7 @@ export class KernelBenchmark implements Benchmark {
       const verdict = kernelProfileVerdict(value, String(request.candidateSha256), String(request.referenceKind), {
         caseId: String(request.caseId), seed: this.config.seeds[0]!, warmup: this.config.profiling.warmup ?? 25,
         collection: this.config.profiling.collection,
+        ...(request.assessedHotspots === undefined ? {} : { assessedHotspots: parseAssessmentHotspots(request.assessedHotspots) }),
         inputUnmodified: request.contract === undefined || parseKernelContract(request.contract).inputUnmodified,
         problemSha256: expectNonEmptyString(hashes[String(request.problem)], "problem source hash"),
         candidateFiles,
@@ -245,9 +274,17 @@ export class KernelBenchmark implements Benchmark {
       await writeFile(join(session.verifierOutputDir, "kernel-profile-result.json"), JSON.stringify(verdict.details, null, 2), "utf8");
       return verdict;
     }
+    if (this.config.operation === "full-call")
+      return kernelFullCallVerdict(value, {
+        caseId: String(request.caseId), seed: this.config.seeds[0]!, warmup: this.config.warmup, repeat: this.config.repeat,
+        atol: this.config.atol, rtol: this.config.rtol, candidateSha256: String(request.candidateSha256),
+        referenceKind: String(request.referenceKind), replaySha256: expectNonEmptyString(hashes[String(request.replay)], "replay source hash"),
+      });
     if (this.config.operation === "bench")
       return kernelBenchVerdict(value, String(request.candidateSha256), String(request.referenceKind));
     return kernelVerdict(value, String(request.candidateSha256), String(request.referenceKind), candidateFiles, this.config.profiling.enabled,
-      request.contract === undefined ? undefined : { contract: parseKernelContract(request.contract), protocol: this.config }, this.config.operation);
+      request.contract === undefined ? undefined : { contract: parseKernelContract(request.contract), protocol: this.config }, this.config.operation,
+      request.format === "ascendc" ? { caseId: String(request.caseId), seed: this.config.seeds[0]!,
+        candidateTreeSha256: expectNonEmptyString(request.candidateTreeSha256, "candidate tree digest") } : undefined);
   }
 }
