@@ -42,15 +42,20 @@ export async function hermesRuntimeInstallation(
   signal: AbortSignal,
   network?: import("../../core/contracts/network.js").NetworkAccess,
   docker = false,
+  selection?: { version: string; files?: RuntimeInstallation["files"] },
 ): Promise<RuntimeInstallation> {
   signal.throwIfAborted();
-  if (process.platform === "win32") {
+  if (process.platform === "win32" && (!docker || selection === undefined)) {
     throw new HermesRuntimeError(
       "ENV_RUNTIME_INSTALL_FAILED",
       "hermes bundles require a POSIX venv layout; Windows hosts are not supported in this release",
     );
   }
-  const files = [...await agentBundleRuntimeFiles(), ...bundleSearchFiles(),
+  const version = selection?.version ?? HERMES_VERSION;
+  const sourceFiles = selection?.files;
+  const pinnedRelease = sourceFiles === undefined && version === HERMES_VERSION;
+  const repository = network?.sourceUrl("https://github.com/NousResearch/hermes-agent.git") ?? "https://github.com/NousResearch/hermes-agent.git";
+  const files = [...await agentBundleRuntimeFiles(), ...bundleSearchFiles(), ...(sourceFiles ?? []),
     { source: fileURLToPath(new URL("./assets/runner.py", import.meta.url)), target: "hermes/runner.py" },
     ...(docker ? ["run-provisioned.sh", "prepare-runtime-state.py"].map(name =>
       ({ source: fileURLToPath(new URL(`./assets/${name}`, import.meta.url)), target: `hermes/${name}` })) : [])];
@@ -73,7 +78,7 @@ export async function hermesRuntimeInstallation(
   };
   const relockMirror = [
     `set -e`,
-    ...(docker ? [`test "$(git rev-parse HEAD)" = "${HERMES_PIN}"`] : []),
+    ...(docker && pinnedRelease ? [`test "$(git rev-parse HEAD)" = "${HERMES_PIN}"`] : []),
     `case "$(uname -s)" in Linux) os=linux ;; Darwin) os=darwin ;; *) echo "unsupported OS" >&2; exit 1 ;; esac`,
     `case "$(uname -m)" in arm64|aarch64) arch=arm64 ;; x86_64|amd64) arch=x64 ;; *) echo "unsupported arch" >&2; exit 1 ;; esac`,
     `store="$HERMES_RUNTIME_DIR"`,
@@ -120,8 +125,10 @@ export async function hermesRuntimeInstallation(
       `"$uv" python install --no-bin --no-registry "$py_request"`,
       `boot_py="$("$uv" python find --managed-python "$py_request")"`,
       `"$boot_py" -m pm.cli install --trust-recorded`,
-      // Record provenance for Git-free task images while retaining PM's source-checkout runtime.
-      `"$boot_py" scripts/write_install_stamp.py --output install-stamp.json --source docker --commit "${HERMES_PIN}" --update-mechanism external --base-version "${HERMES_VERSION}"`,
+      // Preserve checkout stamps. Git releases need a stamp before Git is unavailable in the task image.
+      ...(sourceFiles === undefined ? [
+        `"$boot_py" scripts/write_install_stamp.py --output install-stamp.json --source docker --commit "${pinnedRelease ? HERMES_PIN : "$(git rev-parse HEAD)"}" --update-mechanism external --base-version "${version}"`,
+      ] : []),
     ] : []),
   ].join(`
 `);
@@ -147,6 +154,12 @@ export async function hermesRuntimeInstallation(
     'export HOME="$probe_home" HERMES_HOME="$probe_home"',
   ].join("\n") : "";
 
+  const releaseCommands = pinnedRelease ? [
+    { executable: "git", args: ["clone", "--depth", "1", repository] },
+    { executable: "git", args: ["fetch", "--depth", "1", "origin", HERMES_PIN], cwd: "hermes-agent" },
+    { executable: "git", args: ["fetch", "--depth", "1", "origin", `refs/tags/v${version}:refs/tags/v${version}`], cwd: "hermes-agent" },
+    { executable: "git", args: ["checkout", "FETCH_HEAD"], cwd: "hermes-agent" },
+  ] : [{ executable: "git", args: ["clone", "--depth", "1", "--single-branch", "--branch", `v${version}`, repository, "hermes-agent"] }];
   const recipe = {
     files,
     commands: [
@@ -158,10 +171,7 @@ export async function hermesRuntimeInstallation(
         "  apt-get install -y --no-install-recommends git curl xz-utils ca-certificates",
         "fi",
       ].join("\n")] }] : []),
-      { executable: "git", args: ["clone", "--depth", "1", (network?.sourceUrl("https://github.com/NousResearch/hermes-agent.git") ?? "https://github.com/NousResearch/hermes-agent.git")] },
-      { executable: "git", args: ["fetch", "--depth", "1", "origin", HERMES_PIN], cwd: "hermes-agent" },
-      { executable: "git", args: ["fetch", "--depth", "1", "origin", `refs/tags/v${HERMES_VERSION}:refs/tags/v${HERMES_VERSION}`], cwd: "hermes-agent" },
-      { executable: "git", args: ["checkout", "FETCH_HEAD"], cwd: "hermes-agent" },
+      ...(sourceFiles === undefined ? releaseCommands : []),
       { executable: "bash", args: ["-c", relockMirror], cwd: "hermes-agent", env: provisionEnv },
       ...(docker ? [] : [{ executable: "bash", args: ["setup-hermes.sh", "--runtime-only"], cwd: "hermes-agent", env: provisionEnv }]),
       ...(docker ? [{ executable: "bash", args: ["-c", rewriteLauncher], cwd: "hermes-agent", env: provisionEnv }] : []),
@@ -172,7 +182,7 @@ export async function hermesRuntimeInstallation(
         executable: "bash",
         args: [
           "-c",
-          `set -e\n${probeSetup}\nout="$(bash ${launcher} hermes --version)"\ncase "$out" in *"${HERMES_VERSION}"*) ;; *) echo "$out" >&2; exit 1;; esac`,
+          `set -e\n${probeSetup}\nout="$(bash ${launcher} hermes --version)"\ncase "$out" in *"${version}"*) ;; *) echo "$out" >&2; exit 1;; esac`,
         ],
         cwd: "hermes-agent",
         env: provisionEnv,
@@ -181,8 +191,9 @@ export async function hermesRuntimeInstallation(
       ...(docker ? [] : [{ executable: "bash", args: ["-c", rewriteLauncher], cwd: "hermes-agent", env: provisionEnv }]),
     ],
   };
-  hash.update(HERMES_VERSION);
+  hash.update(version);
   hash.update(HERMES_PIN);
   hash.update(canonicalJson({ commands: recipe.commands, probes: recipe.probes }));
-  return { ...recipe, id: `hermes:${hash.digest("hex")}`, cacheName: `hermes-${HERMES_VERSION}` };
+  return { ...recipe, id: `hermes:${hash.digest("hex")}`, cacheName: selection === undefined ? `hermes-${version}` : "hermes",
+    ...(docker && selection !== undefined ? { dockerPackages: ["git", "curl", "ca-certificates", "build-essential"] } : {}) };
 }

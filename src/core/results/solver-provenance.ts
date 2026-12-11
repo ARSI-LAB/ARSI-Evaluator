@@ -61,17 +61,22 @@ export function assertSolverProvenance(
   }
 }
 
-function resumeIdentity(value: SolverProvenance | undefined): SolverProvenance | undefined {
+function resumeIdentity(value: SolverProvenance | undefined, compareSource: boolean): SolverProvenance | undefined {
   if (value === undefined) return undefined;
   // Installation recipes and the AgentX bridge include Evaluator-owned code.
   // Keep them for runtime caches and worker checks, but allow updates between sessions.
-  const { installation: _installation, bridgeDigest: _bridgeDigest, ...identity } = value;
-  return identity;
+  const { installation: _installation, bridgeDigest: _bridgeDigest,
+    runtimeContent, runtimeSourceContent, ...identity } = value;
+  if (compareSource && runtimeSourceContent !== undefined) return { ...identity, runtimeSourceContent };
+  return runtimeContent === undefined ? identity : { ...identity, runtimeContent };
 }
 
 export function assertResumeSolverProvenance(
   expected: SolverProvenance | undefined,
   actual: SolverProvenance | undefined,
 ): void {
-  assertSolverProvenance(resumeIdentity(expected), resumeIdentity(actual));
+  // A legacy manifest only has the recipe digest. Require that digest to match
+  // when there is no selected-source digest on record.
+  const compareSource = expected?.runtimeSourceContent !== undefined && actual?.runtimeSourceContent !== undefined;
+  assertSolverProvenance(resumeIdentity(expected, compareSource), resumeIdentity(actual, compareSource));
 }

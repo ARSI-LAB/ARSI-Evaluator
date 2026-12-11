@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { expect, test } from "vitest";
 import { HERMES_PIN, HERMES_VERSION, hermesRuntimeInstallation } from "../../src/runtimes/hermes/runtime.js";
 
@@ -85,6 +86,30 @@ test.skipIf(process.platform === "win32")("Docker supplies Hermes build tools be
   const probe = docker.probes[0]?.args[1];
   expect(probe).toContain('export HOME="$probe_home" HERMES_HOME="$probe_home"');
   expect(probe).toContain("bash ../hermes/run-provisioned.sh hermes --version");
+});
+
+test("Docker provisions a selected release and stamps its actual commit and version", async () => {
+  const installation = await hermesRuntimeInstallation(new AbortController().signal, undefined, true, { version: "0.22.0" });
+  expect(installation.commands[1]?.args).toContain("v0.22.0");
+  expect(installation.commands.at(-2)?.args[1]).toContain('pm.cli install --trust-recorded');
+  expect(installation.commands.at(-2)?.args[1]).toContain('--commit "$(git rev-parse HEAD)"');
+  expect(installation.commands.at(-2)?.args[1]).toContain('--base-version "0.22.0"');
+  expect(installation.commands.at(-2)?.args[1]).not.toContain(HERMES_PIN);
+  expect(installation.probes[0]?.args[1]).toContain("0.22.0");
+});
+
+test("Docker provisions a selected checkout without overwriting its install stamp", async () => {
+  const stamp = { source: fileURLToPath(import.meta.url), target: "hermes-agent/install-stamp.json" };
+  const installation = await hermesRuntimeInstallation(new AbortController().signal, undefined, true, {
+    version: HERMES_VERSION, files: [stamp],
+  });
+  expect(installation.files).toEqual(expect.arrayContaining([stamp, expect.objectContaining({ target: "hermes/run-provisioned.sh" })]));
+  expect(installation.commands.some(command => command.executable === "git")).toBe(false);
+  const provision = installation.commands.at(-2)?.args[1];
+  expect(provision).toContain("pm.cli install --trust-recorded");
+  expect(provision).not.toContain("git rev-parse");
+  expect(provision).not.toContain("write_install_stamp.py");
+  expect(installation.probes[0]?.args[1]).toContain("bash ../hermes/run-provisioned.sh hermes --version");
 });
 
 test.runIf(process.platform === "win32")("Windows explicitly rejects the POSIX Hermes installation", async () => {

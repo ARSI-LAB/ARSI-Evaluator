@@ -6,6 +6,8 @@ This guide describes current module responsibilities, calls, and resource owners
 
 Experiment commands dispatch diagnostics and offline previews to the selected component registrations. Plugins interpret their own configuration and own their probes and command arguments. [Extend doctor and inspect](plugins.en.md#extend-doctor-and-inspect)
 
+Solvers can register offline runtime inspection and an inventory of files to transfer with Ray. Runtime adapters identify the selected source and produce a `RuntimeInstallation`. Environments install it and run probes for the task platform. Ray distributes source files by content digest and resolves the input on each worker before creating the Solver.
+
 ## Directory Responsibilities
 
 | Location | Behavior and entry points |

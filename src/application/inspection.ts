@@ -7,6 +7,7 @@ import { exportConfig } from "../config/export.js";
 import { redactNetwork } from "../config/network-schema.js";
 import type { LoadedConfig } from "../config/loaded.js";
 import type { CliOverrides } from "../core/contracts/config.js";
+import type { SolverRuntimeInspection } from "../core/contracts/experiment-commands.js";
 import type { ProgressListener } from "../core/progress/progress.js";
 import { progressOperation } from "../core/progress/progress-operation.js";
 import { enumerateSelectedTasks } from "../core/selection/task-selection.js";
@@ -21,7 +22,7 @@ type InspectionOptions = {
   onLoaded?: (config: LoadedConfig) => void;
 };
 
-export async function inspectExperiment(options: InspectionOptions & { env?: NodeJS.ProcessEnv }) {
+export async function inspectExperiment(options: InspectionOptions & { env?: NodeJS.ProcessEnv; signal?: AbortSignal }) {
   const registry = await openPluginRegistry(options.patchPath, { plugins: (options.overrides.plugins ?? []).map(plugin => plugin.id) });
   const env = options.env ?? process.env;
   const secrets = [options.overrides.apiKey ?? ""];
@@ -41,10 +42,19 @@ export async function inspectExperiment(options: InspectionOptions & { env?: Nod
     const origins = config.resolution?.origins ?? {};
     const settings = config.experiment.benchmark.config;
     const context = { experiment: config.experiment, directory: dirname(resolve(options.file)), origins };
+    const signal = options.signal ?? new AbortController().signal;
     const previews = [];
     for (const entry of registry.ctx.evaluator.experimentCommands(config.experiment, "inspect")) {
       const preview = entry.commands.inspect?.(entry.config, context);
       if (preview) previews.push({ role: entry.role, name: entry.name, invocation: redactEvidence(preview, secrets) });
+    }
+    const selection = config.experiment.solver;
+    const environment = config.experiment.environment;
+    const platform = environment.config.platform;
+    let runtime: SolverRuntimeInspection = { source: "plugin", kind: "plugin", status: "recognized" };
+    for (const entry of registry.ctx.evaluator.experimentCommands(config.experiment, "inspectRuntime")) {
+      if (entry.role !== "solver" || !entry.commands.inspectRuntime) continue;
+      runtime = await entry.commands.inspectRuntime(entry.config, { ...context, environment: env, signal });
     }
     const [first] = previews;
     return {
@@ -56,10 +66,18 @@ export async function inspectExperiment(options: InspectionOptions & { env?: Nod
         } } : {}),
         ...(first && previews.length === 1 ? { invocation: first.invocation } : {}),
         ...(previews.length > 1 ? { invocations: previews } : {}),
+        solverRuntime: redactEvidence({
+          solver: selection.name, environment: environment.name,
+          ...(environment.name === "docker" ? {
+            platform: platform === "linux/amd64" || platform === "linux/arm64" ? platform : "pending",
+          } : {}),
+          ...runtime,
+        }, secrets),
         experiment: exportConfig(config),
         network: { configPath: config.network.origin, digest: config.network.digest, settings: redactNetwork(config.network.settings) },
       },
       runtimeCredentials: JSON.stringify(config.persisted).includes("[runtime-provided]"),
+      exitCode: runtime.status === "unavailable" ? 2 : 0,
     };
   } catch (error) {
     throw new Error(formatError(error, secrets));

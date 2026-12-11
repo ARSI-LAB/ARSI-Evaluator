@@ -97,6 +97,20 @@ export type RuntimeInventory = {
   probes: RuntimeInstallCommand[];
 };
 
+/** Identify selected input bytes independently of the Evaluator installation recipe. */
+export function runtimeSourceIdentity(
+  inventory: RuntimeInventory,
+  targets: readonly string[],
+  version?: string,
+): string {
+  const selected = new Set(targets);
+  return createHash("sha256").update(canonicalJson({
+    version: version ?? null,
+    files: inventory.files.filter(file => selected.has(file.target))
+      .map(({ target, digest }) => ({ target, digest })),
+  })).digest("hex");
+}
+
 function snapshotCommand(command: RuntimeInstallCommand): RuntimeInstallCommand {
   validateCommand(command);
   return {
@@ -149,22 +163,23 @@ export async function runtimeInventory(
   }
   for (const file of sources) await scan(file.source, file.target);
   files.sort((a, b) => (a.target < b.target ? -1 : a.target > b.target ? 1 : 0));
-  const targets = new Set<string>();
+  const targets = new Set(files.map(file => file.target.toLowerCase()));
+  if (targets.size !== files.length)
+    throw new RuntimeInstallationError("ENV_RUNTIME_INSTALL_FAILED", "overlapping runtime asset targets");
   for (const file of files) {
     const target = file.target.toLowerCase();
-    if (
-      targets.has(target) ||
-      [...targets].some(existing => target.startsWith(`${existing}/`) || existing.startsWith(`${target}/`))
-    ) {
+    for (let index = target.indexOf("/"); index !== -1; index = target.indexOf("/", index + 1)) {
+      if (!targets.has(target.slice(0, index))) continue;
       throw new RuntimeInstallationError("ENV_RUNTIME_INSTALL_FAILED", `overlapping runtime asset target: ${file.target}`);
     }
-    targets.add(target);
   }
   const identity = createHash("sha256")
     .update(
       canonicalJson({
         id,
         platform,
+        ...(installation.dockerPlatform === undefined ? {} : { dockerPlatform: installation.dockerPlatform }),
+        ...(installation.dockerPackages === undefined ? {} : { dockerPackages: installation.dockerPackages }),
         commands: commands.map(command => ({
           executable: command.executable,
           args: command.args,
@@ -177,7 +192,7 @@ export async function runtimeInventory(
           cwd: command.cwd ?? ".",
           env: command.env ?? {},
         })),
-        files: files.map(({ target, digest, mode }) => ({ target, digest, mode })),
+        files: files.map(({ target, digest, mode }) => ({ target, digest, ...(platform === "source" ? {} : { mode }) })),
       }),
     )
     .digest("hex");

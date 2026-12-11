@@ -20,6 +20,19 @@ export type DoctorContext<R extends PluginRole = "benchmark"> = R extends "metri
 export type ExperimentCommands<T, R extends PluginRole = "benchmark"> = {
   doctor?: (config: T, context: DoctorContext<R>) => Promise<void>;
   inspect?: (config: T, context: ExperimentCommandContext) => CommandPreview | undefined;
+  inspectRuntime?: (config: T, context: ExperimentCommandContext & {
+    environment: NodeJS.ProcessEnv;
+    signal: AbortSignal;
+  }) => Promise<SolverRuntimeInspection>;
+};
+export type SolverRuntimeInspection = {
+  harness?: string;
+  source: "default" | "version" | "path" | "local" | "plugin";
+  kind: "managed" | "checkout" | "package" | "binary" | "builtin" | "remote" | "plugin" | "unknown";
+  version?: string;
+  artifactPlatform?: string;
+  status: "recognized" | "unavailable";
+  diagnostic?: string;
 };
 export type CommandPreview = {
   executable: string;

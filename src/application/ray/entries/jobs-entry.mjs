@@ -9,6 +9,7 @@ import { openPluginRegistry } from "../../../../dist/application/plugins/open-re
 import { assertWorkerVersions, localizePortableSelection, validatePortablePluginActivations } from "../../../../dist/infrastructure/ray/protocol.js";
 import { PACKAGE_RUNTIME_ID } from "../../../../dist/core/results/runtime-identity.js";
 import { resolvePluginPatchPath } from "../../../../dist/infrastructure/ray/node-config.js";
+import { copyRuntimeArchive, runtimeArchivePath, solverRuntimeReference } from "../../../../dist/infrastructure/ray/solver-runtime-input.js";
 
 const id = process.argv[2];
 if (!/^[0-9a-f-]{36}$/u.test(id ?? "")) throw new Error("Invalid job ID");
@@ -76,6 +77,16 @@ try {
   for (const role of ["benchmark", "environment", "solver", "verifier", "store", "reporter"])
     if (config[role] !== undefined) config[role] = localizePortableSelection(config[role], role, host, lookup);
   if (Array.isArray(config.metrics)) config.metrics = config.metrics.map(item => localizePortableSelection(item, "metrics", host, lookup));
+  const reference = solverRuntimeReference(config.solver);
+  if (reference) {
+    if (config.environment?.name !== "docker" || !lookup("solver", config.solver.name)?.solverRuntimeInput)
+      throw new Error("A solver archive requires a supported Docker Solver");
+    const archives = join(host.outputRoot, "solver-runtime-archives");
+    const destination = join(host.outputRoot, "solver-runtime-inputs");
+    await copyRuntimeArchive(runtimeArchivePath(archives, reference.digest), destination, reference.digest, controller.signal);
+    process.env.EVALUATOR_RAY_SOLVER_ARCHIVES = archives;
+    process.env.EVALUATOR_RAY_SOLVER_INPUTS = destination;
+  }
   config.output = { directory: join(dir, "results") };
   // Resume recovery: materialize the seeded run metadata before the engine opens it.
   const resumeRunId = typeof input.resumeRunId === "string" ? input.resumeRunId : null;
@@ -118,7 +129,7 @@ try {
       },
     },
   };
-  // Only deployment-installed plugins are loaded. No client paths or uploaded code.
+  // Plugins come from the deployment. The solver snapshot is only consumed by its Docker runtime recipe.
   const configDirectory = process.env.EVALUATOR_WORKER_PROFILE === "builtin" ? "/builtin-experiment" : "/experiment";
   await mkdir(configDirectory, { recursive: true });
   configPath = join(configDirectory, `job-${id}.json`);

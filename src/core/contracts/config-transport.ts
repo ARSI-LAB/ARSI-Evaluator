@@ -1,3 +1,9 @@
+export type SolverRuntimeInput = {
+  entry: string;
+  files: { source: string; target: string }[];
+};
+export type SolverRuntimeBinding = { digest: string; entry: string; file: string; path: string };
+
 /** Trusted declaration from the installed plugin, never accepted from a job payload. */
 export type PluginConfigTransport = {
   /** Credential values omitted from dispatch and rebuilt from execution-host authentication. */
@@ -8,6 +14,8 @@ export type PluginConfigTransport = {
   containerPaths?: readonly (readonly string[])[];
   /** Pure component-specific checks, e.g. rejecting coordinator-local datasets. */
   validate?: (config: Record<string, unknown>) => void;
+  /** Files a Docker worker needs to prepare a selected host runtime. */
+  solverRuntimeInput?: (config: Record<string, unknown>, directory: string, signal: AbortSignal) => Promise<SolverRuntimeInput | undefined>;
 };
 
 export type ConfigTransportLookup = (role: string, name: string) => PluginConfigTransport | undefined;

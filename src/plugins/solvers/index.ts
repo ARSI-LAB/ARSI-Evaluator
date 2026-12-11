@@ -21,6 +21,12 @@ import { ZCodeSolver, parseZCodeConfig } from "./zcode.js";
 import { TraeSolver, parseTraeConfig } from "./trae.js";
 import { CodeBuddySolver, parseCodeBuddyConfig } from "./codebuddy.js";
 import { NativeCodeSolver, parseNativeCodeConfig } from "./native-code.js";
+import type { Solver } from "../../core/contracts/solver.js";
+import type { SolverRuntimeInspection } from "../../core/contracts/experiment-commands.js";
+import { inspectNativeSolver, nativeRuntimeInput, selectNativeRuntime, splitRuntimeConfig, type NativeSolverName } from "../../runtimes/shared/native-solver-source.js";
+import { parseRuntimeSource, type RuntimeSource } from "../../runtimes/shared/runtime-source.js";
+import { bundleRuntimeInput, inspectBundleHarness } from "../../runtimes/agentbundle/harness-source.js";
+import { inspectPiSdk, piRuntimeInput, PiSdkSelection } from "../../runtimes/pi/sdk-source.js";
 
 function solverArgs<T extends AgentLimits>(runtime: PluginFactoryContext, config: T) {
   const bound = bindSolverService(runtime);
@@ -28,27 +34,54 @@ function solverArgs<T extends AgentLimits>(runtime: PluginFactoryContext, config
   return [{ ...bound, model: modelWithLimits(bound.model, config) }, options] as const;
 }
 
+function registerNativeSolver<T extends AgentLimits>(ctx: Context, name: NativeSolverName, validate: (value: unknown) => T,
+  create: (config: T, runtime: PluginFactoryContext) => Solver): void {
+  ctx.evaluator.register("solver", name, value => {
+    const { runtime, config } = splitRuntimeConfig(value, name);
+    return { config: validate(config), source: parseRuntimeSource(runtime) };
+  }, ({ config, source }, runtime) => {
+    const solver = create(config, runtime);
+    if (source) {
+      const dispose = selectNativeRuntime(name, solver, source, runtime, { ...config });
+      ctx.effect(() => dispose, `${name} selected runtime`);
+    }
+    return solver;
+  }, { solverRuntimeInput: (config, directory, signal) => nativeRuntimeInput(name, parseRuntimeSource(config.runtime), directory, signal) }, {
+    inspectRuntime: ({ source }, context) => inspectNativeSolver(name, source, context),
+  });
+}
+
+function inspectBuiltin(kind: "builtin" | "remote") {
+  return async (): Promise<SolverRuntimeInspection> => ({ source: "default", kind, status: "recognized" });
+}
+
+function localizeRuntime(source: RuntimeSource, runtime: PluginFactoryContext): RuntimeSource {
+  if (!("version" in source) && runtime.solverRuntimeBinding) return { path: runtime.solverRuntimeBinding.path };
+  return "path" in source ? { path: runtime.resolvePath(source.path) } : source;
+}
+
 export function apply(ctx: Context): void {
   for (const name of ["qwencode", "kimicode", "minimaxcode", "opencode"] as const) {
-    ctx.evaluator.register("solver", name, value => parseNativeCodeConfig(name, value),
+    registerNativeSolver(ctx, name, value => parseNativeCodeConfig(name, value),
       (config, runtime) => new NativeCodeSolver(name, ...solverArgs(runtime, config)));
   }
-  ctx.evaluator.register("solver", "claudecode", parseClaudeCodeConfig, (config, runtime) => new ClaudeCodeSolver(...solverArgs(runtime, config)));
-  ctx.evaluator.register("solver", "codex", parseCodexConfig, (config, runtime) => new CodexSolver(...solverArgs(runtime, config)));
-  ctx.evaluator.register("solver", "zcode", parseZCodeConfig, (config, runtime) => new ZCodeSolver(...solverArgs(runtime, config)));
-  ctx.evaluator.register("solver", "trae", parseTraeConfig, (config, runtime) => new TraeSolver(...solverArgs(runtime, config)));
-  ctx.evaluator.register("solver", "codebuddy", parseCodeBuddyConfig, (config, runtime) => new CodeBuddySolver(...solverArgs(runtime, config)));
+  registerNativeSolver(ctx, "claudecode", parseClaudeCodeConfig, (config, runtime) => new ClaudeCodeSolver(...solverArgs(runtime, config)));
+  registerNativeSolver(ctx, "codex", parseCodexConfig, (config, runtime) => new CodexSolver(...solverArgs(runtime, config)));
+  registerNativeSolver(ctx, "zcode", parseZCodeConfig, (config, runtime) => new ZCodeSolver(...solverArgs(runtime, config)));
+  registerNativeSolver(ctx, "trae", parseTraeConfig, (config, runtime) => new TraeSolver(...solverArgs(runtime, config)));
+  registerNativeSolver(ctx, "codebuddy", parseCodeBuddyConfig, (config, runtime) => new CodeBuddySolver(...solverArgs(runtime, config)));
   ctx.evaluator.register("solver", "choice-logprobs", parseChoiceLogprobsConfig, (config, runtime) => {
     const { model, auth } = bindSolverService(runtime);
     return new ChoiceLogprobsSolver(config, model, auth, runtime.environmentName);
-  });
+  }, undefined, { inspectRuntime: inspectBuiltin("builtin") });
   ctx.evaluator.register("solver", "kernel-replay", (value: unknown) => {
     const config = expectRecord(value, "kernel-replay");
     rejectUnknown(config, [], "kernel-replay");
     return {};
-  }, () => new KernelReplaySolver());
+  }, () => new KernelReplaySolver(), undefined, { inspectRuntime: inspectBuiltin("builtin") });
   ctx.evaluator.register("solver", "agentx-replay", parseAgentXReplayConfig, (config, runtime) => new AgentXReplaySolver(config, runtime), undefined, {
     inferenceTarget: agentXTarget,
+    inspectRuntime: inspectBuiltin("remote"),
     async doctor(config, { experiment, signal, check }) {
       const environment = experiment.environment.name;
       if (environment === "local" && !config.loadNode)
@@ -60,7 +93,9 @@ export function apply(ctx: Context): void {
   });
   for (const engine of ["sglang", "vllm"] as const) {
     ctx.evaluator.register("solver", engine + "-gr", parseRecommendationSolverConfig, (config, runtime) =>
-      new RecommendationSolver({ ...config, tokenizerPath: config.tokenizerPath === null ? null : runtime.resolvePath(config.tokenizerPath) }, bindSolverService(runtime), engine), undefined, { inferenceTarget: recommendationTarget(engine) });
+      new RecommendationSolver({ ...config, tokenizerPath: config.tokenizerPath === null ? null : runtime.resolvePath(config.tokenizerPath) }, bindSolverService(runtime), engine), undefined, {
+        inferenceTarget: recommendationTarget(engine), inspectRuntime: inspectBuiltin("remote"),
+      });
   }
   ctx.evaluator.register(
     "solver",
@@ -75,6 +110,7 @@ export function apply(ctx: Context): void {
           ...(config.contextWindow === undefined ? {} : { contextWindow: config.contextWindow }),
         },
         environmentName: runtime.environmentName ?? "local",
+        ...(config.runtime === undefined ? {} : { runtime: localizeRuntime(config.runtime, runtime), configDirectory: runtime.configDirectory }),
         ...pickSolverToolPolicy(config),
         ...(config.dshhome === undefined ? {} : { dshhome: runtime.resolvePath(config.dshhome) }),
         ...(config.dshprofile === undefined ? {} : { dshprofile: config.dshprofile }),
@@ -89,8 +125,13 @@ export function apply(ctx: Context): void {
       ctx.effect(() => () => solver.dispose(), "AgentBundle staging lifecycle");
       return solver;
     },
-    undefined,
-    { async doctor(config, { experiment, directory, check }) {
+    { solverRuntimeInput: (config, directory, signal) => {
+      const parsed = parseAgentBundleConfig(config);
+      return bundleRuntimeInput(parsed.path, parsed.runtime, directory, signal);
+    } },
+    { inspectRuntime: (config, { experiment, directory, environment, signal }) =>
+      inspectBundleHarness(resolve(directory, config.path), config.runtime, directory, environment, experiment.environment.name, signal),
+    async doctor(config, { experiment, directory, check }) {
       if (experiment.scheduler.name !== "ray") await check("AgentBundle path", () => access(resolve(directory, config.path)));
     } },
   );
@@ -115,9 +156,12 @@ export function apply(ctx: Context): void {
           ...(config.bundle?.webSearchTools === undefined ? {} : { webSearchTools: config.bundle.webSearchTools }),
           ...(config.bundle?.webFetchTools === undefined ? {} : { webFetchTools: config.bundle.webFetchTools }),
         },
+        config.runtime === undefined ? undefined : new PiSdkSelection(localizeRuntime(config.runtime, runtime), runtime.configDirectory, runtime.network),
       );
       ctx.effect(() => () => solver.dispose(), "simpleagent staging lifecycle");
       return solver;
     },
+    { solverRuntimeInput: (config, directory, signal) => piRuntimeInput(parseRuntimeSource(config.runtime), directory, signal) },
+    { inspectRuntime: (config, { directory, environment }) => inspectPiSdk(config.runtime, directory, environment) },
   );
 }
