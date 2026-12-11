@@ -31,7 +31,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-      - name: Test bridge synchronization
+      - name: Test commit attribution
         run: python3 -m unittest discover -s .github/workflows/bridge/tests
       - name: Synchronize pull requests
         env:

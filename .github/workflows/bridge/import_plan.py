@@ -12,7 +12,6 @@ class ImportPlan:
     head: str
     count: int
     authors: dict
-    expected_tree: str
     topic_parents: dict | None = None
     native_merge: bool = False
 
@@ -20,7 +19,7 @@ class ImportPlan:
         if not self.native_merge:
             return self.head
         # Later groups in the same read-only check need the merged tree and both parents.
-        return bridge.git.rebuild(source, [master, self.head], bridge.bot, tree=self.expected_tree,
+        return bridge.git.rebuild(source, [master, self.head], bridge.bot,
                                   maintenance_message='Preview GitCode merge\n')
 
 
@@ -42,8 +41,7 @@ def is_outer_merge(bridge, original, batch, graph):
 def topic_boundaries(git, store, graph, master, history):
     _, base, topic = graph[-1]
     business = {row[0] for row in graph[:-1]}
-    if (git.source_tree(base) != git.shared_tree(git.tree(master)) or topic not in business
-            or any(len(row) == 1 for row in graph[:-1])):
+    if git.tree(base) != git.tree(master) or topic not in business or any(len(row) == 1 for row in graph[:-1]):
         return None
     boundaries = {}
     for _, *parents in graph[:-1]:
@@ -53,7 +51,7 @@ def topic_boundaries(git, store, graph, master, history):
             if parent == base:
                 target = master
             else:
-                candidates = history().get(git.source_tree(parent), [])
+                candidates = history().get(git.tree(parent), [])
                 if not candidates:
                     return None
                 target = store.confirmed_master(parent)
@@ -65,7 +63,7 @@ def topic_boundaries(git, store, graph, master, history):
     return boundaries
 
 
-def native_merge_failure(git, translated, master, head, expected_tree):
+def native_merge_failure(git, translated, master, head, source):
     if len(set(translated.values())) != len(translated):
         return 'distinct source commits translated to one destination commit'
     if git.is_ancestor(head, master):
@@ -73,8 +71,8 @@ def native_merge_failure(git, translated, master, head, expected_tree):
     tree = git.merge_tree(master, head)
     if tree is None:
         return 'automatic merge has conflicts'
-    if tree != expected_tree:
-        return 'automatic merge tree differs from the expected GitCode tree'
+    if tree != git.tree(source):
+        return 'automatic merge tree differs from the GitHub merge'
     return None
 
 
@@ -82,7 +80,6 @@ def plan_import(bridge, store, batch, master, *, original=None, topic_parents=No
                 pinned=None):
     git, source = bridge.git, batch[-1]
     base, graph = git.introduced_commits(batch[0], source)
-    expected_tree = git.import_tree(source, master)
 
     @cache
     def history():
@@ -103,21 +100,20 @@ def plan_import(bridge, store, batch, master, *, original=None, topic_parents=No
     for commit, *parents in graph:
         if commit == source and topic_parents is not None and try_native:
             head = translated[parents[1]]
-            reason = native_merge_failure(git, translated, master, head, expected_tree)
+            reason = native_merge_failure(git, translated, master, head, source)
             if reason is None:
                 print(f'NATIVE MERGE {source} | verified GitCode merge tree')
-                return ImportPlan(head, len(graph) - 1, authors, expected_tree, topic_parents, native_merge=True)
+                return ImportPlan(head, len(graph) - 1, authors, topic_parents, native_merge=True)
             print(f'FULL GRAPH {source} | {reason}')
         for parent in parents:
             if parent in translated:
                 continue
             # The full-graph path retains the original parent tree even for a pre-sync fork.
-            tree = git.source_tree(parent)
+            tree = git.tree(parent)
             by_tree = history()
             if tree not in by_tree:
                 message = f'Anchor imported branch at GitHub {parent}\n'
-                by_tree[tree] = [git.rebuild(parent, [master], bridge.bot, tree=git.import_tree(parent, master),
-                                             maintenance_message=message)]
+                by_tree[tree] = [git.rebuild(parent, [master], bridge.bot, maintenance_message=message)]
             translated[parent] = by_tree[tree][0]
         dest_parents = [translated[p] for p in parents]
         if not parents and commit == batch[0]:
@@ -130,8 +126,7 @@ def plan_import(bridge, store, batch, master, *, original=None, topic_parents=No
             chosen = pinned.get(commit, {})
         if chosen:
             authors[commit] = chosen
-        translated[commit] = git.rebuild(commit, dest_parents, tree=git.import_tree(commit, master),
-                                         signatures={k.encode(): v.encode() for k, v in chosen.items()})
+        translated[commit] = git.rebuild(commit, dest_parents, signatures={k.encode(): v.encode() for k, v in chosen.items()})
         if preview:
             print(f'{commit} | {"mapped" if chosen else "original"}')
-    return ImportPlan(translated[source], len(graph), authors, expected_tree, topic_parents)
+    return ImportPlan(translated[source], len(graph), authors, topic_parents)
