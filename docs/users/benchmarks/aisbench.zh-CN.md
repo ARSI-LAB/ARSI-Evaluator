@@ -14,7 +14,7 @@ Evaluator 始终使用 `target.load.aisbench.pythonExecutable` 指向的环境�
 
 使用 `workload.type: dataset` 和 `dataset: gsm8k_gen` 时，省略 `inputTokens` 会按原生 GSM8K 模板逐题发请求，长度随题目变化。要测固定输入长度，在同一层填写 `inputTokens`、`outputTokens` 和 `requests`。Evaluator 从该数据集名称确定 GSM8K 语料。生成器按随机种子确定的顺序拼接题目正文，截到指定的 token 数。流式和非流式均向 `/v1/completions` 发送纯文本 `prompt`。AISBench 官方生成器用发压机上的 tokenizer 对整条 prompt 重新编码。`inputTokens` 指定正文长度，`outputTokens` 设置每条请求的 `max_tokens`。请求携带 `ignore_eos: true` 和 `add_special_tokens: false`。发压机与服务端应使用相同的 tokenizer，实测长度以服务返回的 token 用量为准。[4096/512、并发 1 和 8 示例](../../../plugins/aisbench/playbook/08-gsm8k-completions.yaml)
 
-定长 GSM8K 可在 `benchmark.workload` 中设置 `warmups: 8`，每档正式测量前额外发送 8 条预热请求。`requests` 只统计正式请求。省略 `warmups` 或设为 `0` 即直接开始正式测量。诊断轮仍使用独立的单请求预热。
+定长 GSM8K 可在 `benchmark.workload` 中设置 `warmups: 8`，每档正式测量前额外发送 8 条预热请求。`requests` 只统计正式请求。省略 `warmups` 或设为 `0` 即直接开始正式测量。诊断轮仍使用独立的单请求预热。也可在同一层设置 `requestRate` 控制每秒发起的请求数；`requestRate: 0` 表示不限速，正数表示按该速率提交。
 
 在发压机的 AISBench Python 环境中，从 AISBench 源码根目录执行 `pip install -e ./plugins/prefix_cache` 安装官方生成器。`target.load.aisbench.aisbenchWorkPath` 指向该源码目录，`target.load.tokenizer` 指向模型的 tokenizer。固定长度 GSM8K 要求该源码目录下存在 `plugins/prefix_cache/ais_bench_prefix_cache/generation.py`，并把该目录加入作业模块路径，因此即使当前解释器没有加载环境的 editable-install 文件，也会使用同一份 AISBench 源码中的生成器；缺少文件会在测量前直接失败。需要控制共享前缀时，使用 `type: synthetic-text` 和 `workload.prefixCache`。已有共享前缀实验会自动选用 GSM8K。同时省略语料和共享前缀时，使用 AISBench 原生合成字符串数据集，可通过 `warmups` 设置预热条数。
 
