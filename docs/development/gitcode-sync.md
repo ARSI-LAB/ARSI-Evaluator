@@ -7,11 +7,7 @@ GitHub 的 `master` 是源分支。合并 PR 或直接推送到该分支后，Gi
 | 已启用映射的成员 | 该成员的 GitCode 账号 | 分别匹配 author 和 committer，仅替换名单中命中的署名 |
 | 其他成员、无源 PR 的直接推送 | 配置中的后备账号 | 保留所有提交的原始署名 |
 
-重建的提交保留源提交的公共文件、提交消息、作者时间和提交时间。文件树、父提交或署名变化会产生新的 SHA，原有的加密签名也无法沿用。两端独立产生合并提交。每批完成时，工作流核对 GitCode 合并人和实际合入的文件树。
-
-## GitCode 专属目录
-
-白名单为仓库根目录的 `.atomgit/`，其中包括 [GitCode PR #128](https://gitcode.com/Ascend/AscendAgent-Evaluator/pull/128) 新增的门禁。GitCode 可独立增删该目录下的配置。每批同步以读取到的 GitCode `master` 为基线，原样保留当时的 `.atomgit/`，其余文件与 GitHub 对应提交逐一保持一致。GitHub 提交占用根目录的 `.atomgit` 路径，或 GitCode 在白名单外出现未同步的差异时，工作流报错停止。
+重建的提交保留源文件树、提交消息、作者时间和提交时间。父提交或署名变化会产生新的 SHA，原有的加密签名也无法沿用。两端独立产生合并提交。每批完成时，工作流核对 GitCode 合并人和 GitHub、GitCode 的 Git tree ID。
 
 ## 配置成员
 
@@ -21,6 +17,4 @@ GitHub 的 `master` 是源分支。合并 PR 或直接推送到该分支后，Gi
 
 ## 恢复中断
 
-GitCode 的 `evaluator-sync-state` 分支保存已确认的源提交、目标提交及待处理的 PR。修复权限或网络问题后，从 `master` 运行 `apply`，工作流会读取进度并复用仍适用的 PR。同步 PR 走 GitCode 的普通合并流程，门禁阻止合并时会保留待处理记录。
-
-如果 GitCode 更新了 `.atomgit/`，导致待合入的 PR 已过期，先关闭该同步 PR，再运行 `apply`。工作流会从最新基线重新生成同步 PR。保留状态分支，避免手动改写两端的同步分支。
+GitCode 的 `evaluator-sync-state` 分支保存已确认的源提交、目标提交以及正在处理的 PR。修复权限或网络问题后，从 `master` 运行 `apply`，工作流会读取进度并复用已经创建的 PR。保留该状态分支，避免手动改写两端的同步分支。GitCode 出现独立文件改动时，先核对并协调两边的文件树，再继续同步。

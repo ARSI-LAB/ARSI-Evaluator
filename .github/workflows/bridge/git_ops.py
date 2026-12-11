@@ -12,7 +12,6 @@ from api import BridgeError
 STATE_REF = 'refs/heads/evaluator-sync-state'
 MASTER_BRANCH = 'master'
 MASTER_REF = 'refs/heads/' + MASTER_BRANCH
-GITCODE_ONLY_DIRECTORY = '.atomgit'
 
 
 def sha(value):
@@ -40,8 +39,6 @@ class Git:
     def __init__(self, directory):
         self.directory = Path(directory)
         self.directory.mkdir(parents=True, exist_ok=True)
-        self._gitcode_entries = {}
-        self._rewritten_trees = {}
         self.askpass = self.directory / 'askpass'
         self.askpass.write_text('#!/bin/sh\ncase "$1" in\n'
                                 '*Username*) printf "%s\\n" "$SYNC_GIT_HTTPS_USERNAME" ;;\n'
@@ -109,43 +106,6 @@ class Git:
     def tree(self, commit):
         return sha(self.run('rev-parse', sha(commit) + '^{tree}').stdout.strip())
 
-    def _gitcode_entry(self, tree):
-        if tree not in self._gitcode_entries:
-            self._gitcode_entries[tree] = self.run(
-                'ls-tree', '-z', sha(tree), '--', GITCODE_ONLY_DIRECTORY, binary=True).stdout
-        return self._gitcode_entries[tree]
-
-    def _replace_gitcode_entry(self, tree, entry):
-        key = (tree, entry)
-        if key not in self._rewritten_trees:
-            original = self._gitcode_entry(tree)
-            if entry == original:
-                return tree
-            rows = self.run('ls-tree', '-z', tree, binary=True).stdout.split(b'\0')[:-1]
-            data = b''.join(row + b'\0' for row in rows if row + b'\0' != original) + entry
-            rewritten = self.run('mktree', '-z', binary=True, input_data=data).stdout
-            self._rewritten_trees[key] = sha(rewritten.strip().decode('ascii'))
-        return self._rewritten_trees[key]
-
-    def source_tree(self, commit):
-        tree = self.tree(commit)
-        if self._gitcode_entry(tree):
-            raise BridgeError(f'GitHub commit {commit} uses the GitCode-only path {GITCODE_ONLY_DIRECTORY}')
-        return tree
-
-    def shared_tree(self, tree):
-        entry = self._gitcode_entry(tree)
-        if entry.startswith(b'040000 tree '):
-            return self._replace_gitcode_entry(tree, b'')
-        return tree
-
-    def import_tree(self, source, master):
-        tree = self.source_tree(source)
-        entry = self._gitcode_entry(self.tree(master))
-        if entry and not entry.startswith(b'040000 tree '):
-            raise BridgeError(f'GitCode path {GITCODE_ONLY_DIRECTORY} must be a directory')
-        return self._replace_gitcode_entry(tree, entry)
-
     def parents(self, commit):
         return self.run('show', '-s', '--format=%P', sha(commit)).stdout.split()
 
@@ -160,7 +120,7 @@ class Git:
         by_tree = {}
         for row in self.run('log', '--format=%T %H', sha(head)).stdout.splitlines():
             tree, commit = row.split()
-            by_tree.setdefault(self.shared_tree(tree), []).append(commit)
+            by_tree.setdefault(tree, []).append(commit)
         return by_tree
 
     def identity_fields(self, commit):
@@ -169,19 +129,16 @@ class Git:
 
     def matching_import(self, source, candidates):
         """Identify an older translated business commit, including its ordered parent trees."""
-        parents = [self.source_tree(p) for p in self.parents(source)]
-        tree = self.source_tree(source)
+        parents = [self.tree(p) for p in self.parents(source)]
         matches = []
         for candidate in candidates:
             target_parents = self.parents(candidate)
-            candidate_tree = self.tree(candidate)
-            if (self.shared_tree(candidate_tree) != tree
-                    or [self.shared_tree(self.tree(p)) for p in target_parents] != parents):
+            if [self.tree(p) for p in target_parents] != parents:
                 continue
             source_fields = self.identity_fields(source)
             target_fields = self.identity_fields(candidate)
             rules = dict(zip(source_fields, target_fields))
-            if self.rebuild(source, target_parents, tree=candidate_tree, signatures=rules) == candidate:
+            if self.rebuild(source, target_parents, signatures=rules) == candidate:
                 matches.append(candidate)
         return matches[0] if len(matches) == 1 else None
 
@@ -194,7 +151,7 @@ class Git:
             return None
         return first.decode('ascii')
 
-    def rebuild(self, source, parents, account=None, *, tree=None, maintenance_message=None, signatures=None):
+    def rebuild(self, source, parents, account=None, *, maintenance_message=None, signatures=None):
         raw = self.run('cat-file', 'commit', sha(source), binary=True).stdout
         headers, separator, message = raw.partition(b'\n\n')
         if not separator:
@@ -211,7 +168,8 @@ class Git:
             else:
                 signature = (signatures or {}).get(signature, signature)
             identities.append(b' '.join((field, signature, stamp, zone)))
-        new_headers = [f'tree {self.tree(source) if tree is None else sha(tree)}'.encode('ascii')]
+        # Use the source tree object itself, including deletions, modes and symlinks.
+        new_headers = [f'tree {self.tree(source)}'.encode('ascii')]
         new_headers.extend(f'parent {sha(p)}'.encode('ascii') for p in dict.fromkeys(parents))
         new_headers.extend(identities)
         if maintenance_message is not None:
