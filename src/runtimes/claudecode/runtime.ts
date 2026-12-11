@@ -12,7 +12,7 @@ export async function claudeCodeRuntimeInstallation(signal: AbortSignal): Promis
     cacheName: `claudecode-${CLAUDE_CODE_VERSION}`,
     files: [
       ...taskResourceFiles(),
-      ...["package.json", "package-lock.json", "launch.mjs", "search-hook.mjs"].map(target => ({
+      ...["package.json", "package-lock.json", "launch.mjs", "search-hook.mjs", "file-scope-hook.mjs"].map(target => ({
         source: fileURLToPath(new URL(`./assets/${target}`, import.meta.url)), target,
       })),
       { source: fileURLToPath(new URL("../shared/assets/model-relay.mjs", import.meta.url)), target: "runtimes/shared/assets/model-relay.mjs" },

@@ -1,5 +1,5 @@
 import { createServer } from "node:http";
-import { access, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { access, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
@@ -107,29 +107,37 @@ test.skipIf(!enabled("local"))("Claude Code uses Bash locally and limits native 
     try {
       const file = join(session.workdir, "proof.txt");
       const created = join(session.workdir, "created.txt");
+      const alias = join(session.workdir, "outside-alias");
+      await symlink(root, alias, "junction");
       steps.push({ name: "Read", input: { file_path: outside } },
         { name: "Edit", input: { file_path: outsideCreated, old_string: "", new_string: "forbidden" } },
         { name: "Read", input: { file_path: file } },
         { name: "Edit", input: { file_path: file, old_string: "before", new_string: "after" } },
         { name: "Edit", input: { file_path: created, old_string: "", new_string: "written" } },
+        { name: "Read", input: { file_path: join(alias, "outside.txt") } },
+        { name: "Write", input: { file_path: join(alias, "alias-created.txt"), content: "forbidden" } },
         { name: "Bash", input: {
           command: 'test -z "${ANTHROPIC_API_KEY:-}${ANTHROPIC_AUTH_TOKEN:-}" && printf answer > result.txt && echo written',
           description: "Write the answer",
         } });
       const result = await solver.solve({ id: key.taskId, prompt: "检查文件并给出结果" }, session, { key, paths, signal });
-      expect(result).toEqual({ finalText, usage: { inputTokens: 154, outputTokens: 49, totalTokens: 203 } });
+      expect(result).toEqual({ finalText, usage: { inputTokens: 198, outputTokens: 63, totalTokens: 261 } });
       expect(await readFile(file, "utf8")).toBe("after");
       expect(fixture.requests[5]?.input.slice(-600)).not.toContain('"is_error":true');
       expect(await readFile(created, "utf8")).toBe("written");
       await expect(access(outsideCreated)).rejects.toMatchObject({ code: "ENOENT" });
-      expect(fixture.requests).toHaveLength(7);
+      await expect(access(join(root, "alias-created.txt"))).rejects.toMatchObject({ code: "ENOENT" });
+      expect(fixture.requests).toHaveLength(9);
       expect(fixture.requests[0]).toMatchObject({ model, maxTokens: 1024, authenticated: true });
       expect(fixture.requests[0]?.input).toContain("检查文件");
       expect(fixture.requests[0]?.tools).toEqual(expect.arrayContaining(["Read", "Edit", "Bash"]));
       expect(fixture.requests[1]?.input).toContain('"is_error":true');
       expect(fixture.requests[1]?.input).not.toContain("outside-private-sentinel");
       expect(fixture.requests[2]?.input).toContain('"is_error":true');
-      expect(fixture.requests[6]?.input).toMatch(/"type":"tool_result","content":"written(?:\\n)?"/u);
+      expect(fixture.requests[6]?.input.slice(-600)).toContain('"is_error":true');
+      expect(fixture.requests[6]?.input).not.toContain("outside-private-sentinel");
+      expect(fixture.requests[7]?.input.slice(-600)).toContain('"is_error":true');
+      expect(fixture.requests[8]?.input).toMatch(/"type":"tool_result","content":"written(?:\\n)?"/u);
       expect(await readFile(join(session.workdir, "result.txt"), "utf8")).toBe("answer");
       await checkEvidence(paths.agent);
     } finally {

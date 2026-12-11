@@ -73,6 +73,10 @@ test.skipIf(process.platform === "win32")("Docker supplies Hermes build tools be
   expect(docker.commands[0]).toMatchObject({ executable: "bash" });
   expect(docker.commands[0]?.args[1]).toContain("apt-get install -y --no-install-recommends git curl xz-utils");
   expect(docker.commands[1]).toMatchObject({ executable: "git" });
+  expect(docker.files).toContainEqual(expect.objectContaining({ target: "hermes/run-provisioned.sh" }));
+  expect(docker.files).toContainEqual(expect.objectContaining({ target: "hermes/prepare-plugin-state.py" }));
+  expect(docker.commands.at(-1)?.args[1]).toContain("hermes/run-provisioned.sh");
+  expect(docker.probes[0]?.args).toEqual(["../hermes/run-provisioned.sh", "hermes", "--version"]);
 });
 
 test.runIf(process.platform === "win32")("Windows explicitly rejects the POSIX Hermes installation", async () => {

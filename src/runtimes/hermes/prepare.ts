@@ -199,7 +199,7 @@ export async function prepareHermes(
         return start(
           {
             executable: "bash",
-            args: [path(runtime.root, "hermes-agent", "scripts", "run-in-hermes-env"), "python",
+            args: [local ? path(runtime.root, "hermes-agent", "scripts", "run-in-hermes-env") : path(runtime.root, "hermes", "run-provisioned.sh"), "python",
               path(runtime.root, "hermes", "runner.py"), path(runtime.root, "hermes-agent"),
               "-z", input.prompt, "--usage-file", runtimeUsageFile, "--in", session.workdir, "-m", preparation.model.name,
               ...(preparation.model.reasoningEffort === undefined ? [] : ["--reasoning", preparation.model.reasoningEffort])],

@@ -42,7 +42,7 @@ async function collect(
 }
 
 test.skipIf(!dockerEnabled || !hostUv || checkout === "")(
-  "bakes the jiuwenswarm harness and installs the bundle inside the docker solver image",
+  "bakes the jiuwenswarm harness and prepares the bundle with an unprivileged Docker image user",
   async () => {
     const signal = AbortSignal.timeout(1_800_000);
     const root = await mkdtemp(join(tmpdir(), "evaluator-jiuwenswarm-docker-"));
@@ -52,7 +52,12 @@ test.skipIf(!dockerEnabled || !hostUv || checkout === "")(
       const context = join(root, "task-context");
       await mkdir(context, { recursive: true });
       const dockerfile = join(context, "Dockerfile");
-      await writeFile(dockerfile, "FROM debian:bookworm-slim\nRUN true\n");
+      await writeFile(dockerfile, [
+        "FROM debian:bookworm-slim",
+        "RUN mkdir /workspace && chown nobody:nogroup /workspace",
+        "USER nobody",
+        "",
+      ].join("\n"));
       const manifest = await buildFileManifest(context, []);
       const sourceHash = fingerprintConfig(manifest.files as unknown as JsonValue);
 
@@ -81,6 +86,14 @@ test.skipIf(!dockerEnabled || !hostUv || checkout === "")(
           persistent: false,
         });
         expect(session.metadata).toMatchObject({ kind: "docker", platform: "linux/amd64" });
+        const user = await collect(session, {
+          executable: "sh",
+          args: ["-c", "test ! -w /opt/evaluator-agent && id -u"],
+          cwd: "/workspace",
+          env: {},
+          input: null,
+        }, signal);
+        expect({ code: user.code, uid: user.stdout.trim() }).toEqual({ code: 0, uid: "65534" });
 
         const solver = new AgentBundleSolver(
           fixtureBundle,

@@ -174,7 +174,7 @@ export async function startDockerProcess(
       stopping = (async () => {
         if (settled) return;
         await options
-          .command(["exec", options.containerId, EVALUATOR_NODE_EXECUTABLE, PROCESS_HELPER, "signal", token, "SIGTERM"], {
+          .command(["exec", ...(spec.user === undefined ? [] : ["--user", spec.user]), options.containerId, EVALUATOR_NODE_EXECUTABLE, PROCESS_HELPER, "signal", token, "SIGTERM"], {
             signal: AbortSignal.timeout(FORCE_WAIT_MS),
           })
           .catch(() => {});

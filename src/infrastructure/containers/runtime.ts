@@ -46,7 +46,7 @@ async function openBeneath(base, target) {
   let current = await open(base, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
   try {
     for (let index = 0; index < parts.length; index++) {
-      const next = await open("/proc/self/fd/" + current.fd + "/" + parts[index], constants.O_RDONLY | constants.O_NOFOLLOW);
+      const next = await open("/proc/self/fd/" + current.fd + "/" + parts[index], constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
       const info = await next.stat();
       if (index < parts.length - 1 && !info.isDirectory()) { await next.close(); throw new Error("download ancestor is not a directory"); }
       await current.close(); current = next;
@@ -62,7 +62,7 @@ async function copyOpen(handle, target) {
   const names = (await readdir("/proc/self/fd/" + handle.fd)).sort();
   for (const name of names) {
     if (!name || name === "." || name === ".." || name.includes("/")) throw new Error("invalid directory entry");
-    const child = await open("/proc/self/fd/" + handle.fd + "/" + name, constants.O_RDONLY | constants.O_NOFOLLOW);
+    const child = await open("/proc/self/fd/" + handle.fd + "/" + name, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     try { await copyOpen(child, posix.join(target, name)); } finally { await child.close(); }
   }
 }
@@ -189,7 +189,7 @@ const runtimeDockerfile = [
   // Compose starts main before prepare() returns. Its NODE_OPTIONS preload
   // must exist in the image, including when the build process has umask 0077.
   `COPY --chmod=0444 cpu-view.cjs ${CPU_VIEW_PATH}`,
-  "RUN mkdir -p /opt/evaluator/processes /opt/evaluator/downloads /opt/evaluator/transfers && chmod 0755 /opt/evaluator && chmod 1777 /opt/evaluator/processes /opt/evaluator/downloads /opt/evaluator/transfers",
+  "RUN mkdir -p /opt/evaluator/processes /opt/evaluator/downloads /opt/evaluator/transfers /opt/evaluator/uploads && chmod 0755 /opt/evaluator && chmod 0700 /opt/evaluator/uploads && chmod 1777 /opt/evaluator/processes /opt/evaluator/downloads /opt/evaluator/transfers",
   'RUN ln -sf ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm && ln -sf ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx && test "$(uname -m)" = "x86_64" && bash --version | head -1 && /usr/local/bin/node --version && /usr/local/bin/node /usr/local/lib/node_modules/npm/bin/npm-cli.js --version',
 ].join("\n");
 

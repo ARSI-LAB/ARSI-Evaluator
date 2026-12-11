@@ -2,6 +2,7 @@ import type { ErrorCode } from "../../core/errors/registry.js";
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { copyFile, mkdir, mkdtemp, rm } from "node:fs/promises";
+import { dockerExecUser, type DockerExecutionOwner } from "../containers/file-access.js";
 import { tmpdir } from "node:os";
 import { dirname, join, posix } from "node:path";
 import { performance } from "node:perf_hooks";
@@ -296,11 +297,11 @@ async function cleanup(session: StateSession, token: string, staging: string, er
   // A successful PROCESS_HELPER run already reaps its child group and removes
   // the token. Launching another signal helper is only necessary after failure.
   if (error !== undefined) {
-    await execute(["exec", session.id, "node", PROCESS_HELPER, "signal", token, "SIGKILL"], 15_000, "stop workspace transfer process");
+    await execute([...dockerExecUser("0:0"), session.id, "node", PROCESS_HELPER, "signal", token, "SIGKILL"], 15_000, "stop workspace transfer process");
   }
   // Snapshots preserve read-only task directories for the verifier. Make only
   // the private staging copy removable; never change the source or archive.
-  await execute(["exec", session.id, EVALUATOR_NODE_EXECUTABLE, STATE_HELPER, "cleanup", token], 45_000, "remove workspace transfer staging");
+  await execute([...dockerExecUser("0:0"), session.id, EVALUATOR_NODE_EXECUTABLE, STATE_HELPER, "cleanup", token], 45_000, "remove workspace transfer staging");
   try {
     await rm(staging, { recursive: true, force: true });
   } catch (cause) {
@@ -329,7 +330,7 @@ export async function exportWorkspace(
   try {
     await session.command(
       [
-        "exec",
+        ...dockerExecUser("0:0"),
         session.id,
         "node",
         PROCESS_HELPER,
@@ -382,6 +383,7 @@ export async function exportWorkspace(
 export async function restoreWorkspace(
   session: StateSession,
   artifact: TransferArtifact,
+  owner: DockerExecutionOwner,
   signal: AbortSignal,
 ): Promise<void> {
   validateTransferSpec(artifact.spec, session.workdir);
@@ -395,11 +397,11 @@ export async function restoreWorkspace(
     await copyFile(artifact.path, path);
     await inspectWorkspaceArchive({ ...artifact, path }, session.workdir, signal);
     touched = true;
-    await session.command(["exec", session.id, "node", STATE_HELPER, "init", token], { signal });
+    await session.command([...dockerExecUser("0:0"), session.id, "node", STATE_HELPER, "init", token], { signal });
     await session.command(["cp", path, `${session.id}:/opt/evaluator/transfers/${token}/state.tar`], { signal });
     await session.command(
       [
-        "exec",
+        ...dockerExecUser("0:0"),
         session.id,
         "node",
         PROCESS_HELPER,
@@ -410,6 +412,7 @@ export async function restoreWorkspace(
         "restore",
         token,
         artifact.sha256,
+        JSON.stringify(owner),
       ],
       { signal },
     );
@@ -426,7 +429,7 @@ export async function restoreWorkspace(
 // Runs inside the Linux container. File descriptors anchor snapshots while symlinks
 // are copied as links; the host's tar reader validates every entry before extraction.
 export const workspaceHelperSource = String.raw`import { constants, createReadStream, createWriteStream } from "node:fs";
-import { open, readdir, readlink, symlink, mkdir, chmod, lstat, rm, readFile, writeFile, rename } from "node:fs/promises";
+import { open, readdir, readlink, symlink, mkdir, chmod, lstat, lchown, rm, readFile, writeFile, rename } from "node:fs/promises";
 import { pipeline } from "node:stream/promises";
 import { createHash } from "node:crypto";
 import { posix } from "node:path";
@@ -434,7 +437,7 @@ import { spawn } from "node:child_process";
 const unsafeSymlinkReason = ${unsafeSymlinkReason.toString()};
 const stateRoots = ${stateRoots.toString()};
 const artifactExcluded = ${artifactExcluded.toString()};
-const [mode, token, argument] = process.argv.slice(2);
+const [mode, token, argument, ownerJson] = process.argv.slice(2);
 if (!/^[a-f0-9-]+$/.test(token ?? "")) throw new Error("Invalid state token");
 const stage = "/opt/evaluator/transfers/" + token;
 const hashFile = async path => { const hash = createHash("sha256"); for await (const chunk of createReadStream(path)) hash.update(chunk); return hash.digest("hex"); };
@@ -446,9 +449,9 @@ async function openPath(path) {
 }
 const entries = [];
 const skippedSymlinks = [];
-async function snapshot(handle, path, target, patterns = [], relative = "") {
+async function snapshot(handle, path, target, patterns = [], relative = "", workspaceRoot = false) {
   const info = await handle.stat(); const mode = info.mode & 0o777;
-  if (info.mode & 0o7000) throw new Error("Special permissions are unsupported");
+  if (info.mode & (workspaceRoot && info.isDirectory() ? 0o4000 : 0o7000)) throw new Error("Special permissions are unsupported");
   if (info.isDirectory()) {
     await mkdir(target, { mode: 0o700 }); entries.push({ path, type: "Directory", mode, size: 0, sha256: null, link: null });
     for (const name of await readdir("/proc/self/fd/" + handle.fd)) {
@@ -496,7 +499,7 @@ else if (mode === "export") {
   const spec = JSON.parse(argument); await mkdir(stage + "/payload", { recursive: true, mode: 0o700 }); const present = [];
   for (const [index, root] of stateRoots(spec).entries()) {
     let handle; try { handle = await openPath(root); } catch (error) { if (error.code === "ENOENT" && (spec.kind !== "artifacts" || (spec.optionalPaths ?? []).includes(root))) { present.push(false); continue; } throw error; }
-    present.push(true); try { await snapshot(handle, "payload/" + index, stage + "/payload/" + index, spec.kind === "artifacts" ? spec.excludes?.[root] ?? [] : []); } finally { await handle.close(); }
+    present.push(true); try { await snapshot(handle, "payload/" + index, stage + "/payload/" + index, spec.kind === "artifacts" ? spec.excludes?.[root] ?? [] : [], "", root === "/workspace"); } finally { await handle.close(); }
   }
   await writeFile(stage + "/manifest.json", JSON.stringify({ version: 1, spec, present, entries, skippedSymlinks }));
   await tar(["--create", "--format=posix", "--hard-dereference", "--file", stage + "/state.tar", "--directory", stage, "manifest.json", "payload"]);
@@ -504,13 +507,16 @@ else if (mode === "export") {
   if (await hashFile(stage + "/state.tar") !== argument) throw new Error("TRANSFER_CHECKSUM_MISMATCH");
   await mkdir(stage + "/unpack"); await tar(["--extract", "--file", stage + "/state.tar", "--directory", stage + "/unpack", "--no-same-owner", "--same-permissions"]);
   const manifest = JSON.parse(await readFile(stage + "/unpack/manifest.json", "utf8"));
+  const owner = JSON.parse(ownerJson);
+  if (![owner.uid, owner.gid].every(id => Number.isSafeInteger(id) && id >= 0)) throw new Error("Invalid restore owner");
+  for (const entry of manifest.entries) await lchown(stage + "/unpack/" + entry.path, owner.uid, owner.gid);
   const roots = stateRoots(manifest.spec);
   const skipAbsentArtifact = index => manifest.spec.kind === "artifacts" && !manifest.present[index];
   // Preflight every parent before deleting any base-image state.
   for (const [index, root] of roots.entries()) {
     if (skipAbsentArtifact(index)) continue;
     let path = ""; for (const part of posix.dirname(root).split("/").filter(Boolean)) {
-      path += "/" + part; let stat; try { stat = await lstat(path); } catch (error) { if (error.code !== "ENOENT") throw error; await mkdir(path); stat = await lstat(path); }
+      path += "/" + part; let stat; try { stat = await lstat(path); } catch (error) { if (error.code !== "ENOENT") throw error; await mkdir(path, { mode: 0o755 }); await lchown(path, owner.uid, owner.gid); stat = await lstat(path); }
       if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error("Unsafe restore ancestor: " + path);
     }
   }
@@ -530,7 +536,17 @@ else if (mode === "export") {
       if (!["ENOENT", "ENOTDIR", "ELOOP"].includes(error.code)) throw error;
     } finally { if (parent) await parent.close(); }
   }
-  for (const [index, root] of roots.entries()) { if (skipAbsentArtifact(index)) continue; await rm(root, { recursive: true, force: true }); if (manifest.present[index]) await rename(stage + "/unpack/payload/" + index, root); }
+  for (const [index, root] of roots.entries()) {
+    if (skipAbsentArtifact(index)) continue;
+    const payload = stage + "/unpack/payload/" + index;
+    if (root === "/workspace" && manifest.present[index]) {
+      const workspace = await openPath(root);
+      try { const info = await workspace.stat(); await lchown(payload, info.uid, info.gid); await chmod(payload, info.mode & 0o3777); }
+      finally { await workspace.close(); }
+    }
+    await rm(root, { recursive: true, force: true });
+    if (manifest.present[index]) await rename(payload, root);
+  }
   for (const item of inheritedLinks) {
     const parent = await openPath(posix.join(roots[item.index], posix.dirname(item.relative)));
     try { await symlink(item.link, "/proc/self/fd/" + parent.fd + "/" + posix.basename(item.relative)); }

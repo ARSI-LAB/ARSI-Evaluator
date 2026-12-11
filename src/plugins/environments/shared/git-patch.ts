@@ -5,8 +5,9 @@ import { copyFile, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, posix } from "node:path";
 import type { TransferArtifact, TransferSpec } from "../../../core/contracts/environment.js";
-import { PROCESS_HELPER, type DockerCommand } from "../../../infrastructure/containers/runtime-contract.js";
+import type { DockerCommand } from "../../../infrastructure/containers/runtime-contract.js";
 import { STATE_HELPER } from "../../../infrastructure/filesystem/workspace-transfer.js";
+import { dockerExecUser, uploadDockerFile, type DockerExecutionOwner } from "../../../infrastructure/containers/file-access.js";
 
 export class GitPatchError extends Error {
   constructor(
@@ -53,11 +54,11 @@ async function digest(path: string, signal: AbortSignal): Promise<string> {
   return hash.digest("hex");
 }
 
-type PatchSession = { id: string; workdir: string; command: DockerCommand };
+type PatchSession = { id: string; workdir: string; command: DockerCommand; user: string | undefined };
 
 async function discardContainerStage(session: PatchSession, token: string): Promise<void> {
   try {
-    await session.command(["exec", session.id, "node", STATE_HELPER, "cleanup", token], {
+    await session.command([...dockerExecUser(session.user), session.id, "node", STATE_HELPER, "cleanup", token], {
       signal: AbortSignal.timeout(5_000),
     });
   } catch {
@@ -100,19 +101,17 @@ export async function exportGitPatch(
     const containerPatch = `/opt/evaluator/transfers/${token}/model.patch`;
     const attempt = async () => {
       await session.command(
-        ["exec", session.id, "node", PROCESS_HELPER, "mkdir", "/opt/evaluator", containerPatch, "file"],
+        [...dockerExecUser(session.user), session.id, "node", STATE_HELPER, "init", token],
         { signal },
       );
-      // The official collector marks foreign-owned checkouts safe before diffing.
-      await session.command(["exec", session.id, "git", "config", "--global", "--add", "safe.directory", spec.workdir], {
-        signal,
-      });
       try {
         await session.command(
           [
-            "exec",
+            ...dockerExecUser(session.user),
             session.id,
             "git",
+            "-c",
+            "safe.directory=" + spec.workdir,
             "-C",
             spec.workdir,
             "diff",
@@ -160,6 +159,7 @@ export async function exportGitPatch(
 export async function restoreGitPatch(
   session: PatchSession,
   artifact: TransferArtifact,
+  owner: DockerExecutionOwner,
   signal: AbortSignal,
 ): Promise<void> {
   validateGitPatchSpec(artifact.spec, session.workdir);
@@ -167,15 +167,11 @@ export async function restoreGitPatch(
   if (!/^[a-f0-9]{64}$/u.test(artifact.sha256) || (await digest(artifact.path, signal)) !== artifact.sha256)
     throw new GitPatchError("TRANSFER_CHECKSUM_MISMATCH", "Git patch digest does not match");
   const target = artifact.spec.target;
-  await session.command(
-    ["exec", session.id, "node", PROCESS_HELPER, "mkdir", posix.dirname(target), target, "file"],
-    { signal },
-  );
-  await session.command(["cp", artifact.path, `${session.id}:${target}`], { signal });
+  await uploadDockerFile(session.command, session.id, artifact.path, target, owner, signal, { restore: true });
   const verified = (
     await session.command(
       [
-        "exec",
+        ...dockerExecUser(session.user),
         session.id,
         "node",
         "-e",

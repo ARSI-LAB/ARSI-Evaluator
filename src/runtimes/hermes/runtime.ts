@@ -51,7 +51,9 @@ export async function hermesRuntimeInstallation(
     );
   }
   const files = [...await agentBundleRuntimeFiles(), ...bundleSearchFiles(),
-    { source: fileURLToPath(new URL("./assets/runner.py", import.meta.url)), target: "hermes/runner.py" }];
+    { source: fileURLToPath(new URL("./assets/runner.py", import.meta.url)), target: "hermes/runner.py" },
+    ...(docker ? ["run-provisioned.sh", "prepare-plugin-state.py"].map(name =>
+      ({ source: fileURLToPath(new URL(`./assets/${name}`, import.meta.url)), target: `hermes/${name}` })) : [])];
   const hash = createHash("sha256").update("hermes-runtime-sdk-1");
   for (const file of files) {
     hash.update(file.target);
@@ -120,11 +122,14 @@ export async function hermesRuntimeInstallation(
     `# root. Replace it with a location-independent wrapper that execs run-in-hermes-env (R10).`,
     `cat > .hermes/bin/hermes <<'EOF'`,
     `#!/bin/sh`,
-    `exec "$(cd "$(dirname "$0")/../.." && pwd)/scripts/run-in-hermes-env" hermes "$@"`,
+    docker
+      ? `exec bash "$(cd "$(dirname "$0")/../../.." && pwd)/hermes/run-provisioned.sh" hermes "$@"`
+      : `exec "$(cd "$(dirname "$0")/../.." && pwd)/scripts/run-in-hermes-env" hermes "$@"`,
     `EOF`,
     `chmod +x .hermes/bin/hermes`,
   ].join(`
 `);
+  const launcher = docker ? "../hermes/run-provisioned.sh" : "scripts/run-in-hermes-env";
 
   const recipe = {
     files,
@@ -142,20 +147,21 @@ export async function hermesRuntimeInstallation(
       { executable: "git", args: ["checkout", "FETCH_HEAD"], cwd: "hermes-agent" },
       { executable: "bash", args: ["-c", relockMirror], cwd: "hermes-agent", env: provisionEnv },
       { executable: "bash", args: ["setup-hermes.sh", "--runtime-only"], cwd: "hermes-agent", env: provisionEnv },
+      ...(docker ? [{ executable: "bash", args: ["-c", rewriteLauncher], cwd: "hermes-agent", env: provisionEnv }] : []),
     ],
     probes: [
-      { executable: "bash", args: ["scripts/run-in-hermes-env", "hermes", "--version"], cwd: "hermes-agent", env: provisionEnv },
+      { executable: "bash", args: [launcher, "hermes", "--version"], cwd: "hermes-agent", env: provisionEnv },
       {
         executable: "bash",
         args: [
           "-c",
-          `set -e; out="$(scripts/run-in-hermes-env hermes --version)"; case "$out" in *"${HERMES_VERSION}"*) ;; *) echo "$out" >&2; exit 1;; esac`,
+          `set -e; out="$(bash ${launcher} hermes --version)"; case "$out" in *"${HERMES_VERSION}"*) ;; *) echo "$out" >&2; exit 1;; esac`,
         ],
         cwd: "hermes-agent",
         env: provisionEnv,
       },
       agentBundleVersionProbe(),
-      { executable: "bash", args: ["-c", rewriteLauncher], cwd: "hermes-agent", env: provisionEnv },
+      ...(docker ? [] : [{ executable: "bash", args: ["-c", rewriteLauncher], cwd: "hermes-agent", env: provisionEnv }]),
     ],
   };
   hash.update(HERMES_VERSION);

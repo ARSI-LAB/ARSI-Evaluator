@@ -41,6 +41,7 @@ test("Hermes Docker install and solve use the provisioned tools under isolated h
     expect((await prepared.solve({ id: "task", prompt: "hello" }, context)).finalText).toBe("done\n");
     const install = start.mock.calls.find(([command]) => command.args.includes("install"))?.[0];
     const solve = start.mock.calls.find(([command]) => command.executable === "bash")?.[0];
+    expect(solve?.args[0]).toBe(`${runtimeRoot}/hermes/run-provisioned.sh`);
     expect(install?.env.HERMES_HOME).toBe(`${runtimeRoot}/.hermes`);
     expect(solve?.env.HERMES_HOME).toMatch(/^\/opt\/evaluator-agent\/state\//);
     expect(solve?.env.HOME).toBe(solve?.env.HERMES_HOME);

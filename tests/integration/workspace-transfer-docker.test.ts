@@ -30,7 +30,7 @@ const manifest = JSON.parse(await readFile(stage + "/manifest.json", "utf8"));
 const sha = createHash("sha256").update(await readFile(stage + "/state.tar")).digest("hex");
 await writeFile("/workspace/fixture", "trusted verifier fixture");
 await writeFile("/workspace/present", "base image output");
-call("restore", token, sha);
+call("restore", token, sha, JSON.stringify({uid:process.getuid(),gid:process.getgid()}));
 let absent = false; try { await access(missing[0]); } catch (error) { if (error.code !== "ENOENT") throw error; absent = true; }
 let strictFailed = false;
 try { call("export", "23456789-abcd", JSON.stringify({ ...spec, optionalPaths: [] })); }
@@ -61,7 +61,7 @@ const token = "12345678-1234-1234-1234-123456789abc";
 const call = (...args) => execFileSync(process.execPath, ["/proof/workspace-transfer.mjs", ...args]);
 call("export", token, JSON.stringify(spec));
 const sha = createHash("sha256").update(await readFile("/opt/evaluator/transfers/" + token + "/state.tar")).digest("hex");
-call("restore", token, sha);
+call("restore", token, sha, JSON.stringify({uid:process.getuid(),gid:process.getgid()}));
 console.log(JSON.stringify({ root: await readdir("/workspace/app"), src: await readdir("/workspace/app/src") }));
 `);
   const { stdout } = await run("docker", ["run", "--rm", "--network", "none", "--mount",
@@ -103,7 +103,7 @@ call("export", token, JSON.stringify({ kind: "workspace-archive", workdir: "/wor
 const archive = "/opt/evaluator/transfers/" + token + "/state.tar";
 const sha = createHash("sha256").update(readFileSync(archive)).digest("hex");
 await setup();
-call("restore", token, sha);
+call("restore", token, sha, JSON.stringify({uid:process.getuid(),gid:process.getgid()}));
 const exists = async path => { try { await lstat(path); return true; } catch (error) { if (error.code === "ENOENT") return false; throw error; } };
 console.log(JSON.stringify({
   unchanged: await readlink("/workspace/nested/unchanged"),
