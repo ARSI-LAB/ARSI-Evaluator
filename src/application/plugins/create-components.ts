@@ -1,5 +1,5 @@
 import { NetworkRuntime } from "../../infrastructure/network/runtime.js";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 
 import { assertServiceBindings } from "../../core/policies/service-bindings.js";
 import { type LoadedConfig } from "../../config/loaded.js";
@@ -10,11 +10,13 @@ import type { PluginRegistry } from "./open-registry.js";
 import type { PluginFactoryContext } from "../../core/contracts/plugin.js";
 import type { PluginActivation } from "../../core/contracts/plugin-extension.js";
 import { fingerprintImageConfig } from "../../core/policies/image-config.js";
-import type { ConfigTransportLookup } from "../../core/contracts/config-transport.js";
+import type { ConfigTransportLookup, SolverRuntimeBinding } from "../../core/contracts/config-transport.js";
+import { solverRuntimeReference } from "../../infrastructure/ray/solver-runtime-input.js";
 
 export type RunComponentOptions = {
   plugins?: PluginActivation[];
   signal?: AbortSignal;
+  solverRuntimeBinding?: SolverRuntimeBinding;
 };
 
 export function createPluginRuntime(config: LoadedConfig, experimentDir: string, pluginPatchPath?: string, onWarning?: (message: string) => void, configTransport?: ConfigTransportLookup, network = new NetworkRuntime(config.network)) {
@@ -43,7 +45,11 @@ export function createPluginRuntime(config: LoadedConfig, experimentDir: string,
     configDirectory,
     ...(pluginPatchPath === undefined ? {} : { pluginPatchPath }),
     ...(onWarning === undefined ? {} : { onWarning }),
-    resolvePath: (path: string) => resolve(configDirectory, path),
+    resolvePath: (path: string) => {
+      const inputRoot = process.env.EVALUATOR_RAY_SOLVER_INPUTS;
+      const reference = inputRoot && solverRuntimeReference({ name: config.experiment.solver.name, config: { runtime: { path } } });
+      return inputRoot && reference ? join(inputRoot, reference.digest, reference.entry) : resolve(configDirectory, path);
+    },
   };
 }
 
@@ -96,6 +102,7 @@ export async function createRunComponents(
   const createScheduler = ctx.evaluator.prepare("scheduler", config.experiment.scheduler);
 
   const runtime = { ...createPluginRuntime(config, experimentDir, patch.patchPath ?? undefined, onWarning, (role, name) => ctx.evaluator.configTransport(role, name)),
+    ...(options.solverRuntimeBinding === undefined ? {} : { solverRuntimeBinding: options.solverRuntimeBinding }),
     ...(options.signal ? { signal: options.signal } : {}),
     ...(imageConfigFingerprint ? { imageConfigFingerprint } : {}) };
   registry.ctx.effect(() => () => runtime.network.dispose(), "Network client lifecycle");

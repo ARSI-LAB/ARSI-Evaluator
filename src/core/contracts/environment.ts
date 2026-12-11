@@ -23,6 +23,10 @@ export type RuntimeInstallation = {
   commands: RuntimeInstallCommand[];
   probes: RuntimeInstallCommand[];
   localRoot?: string;
+  /** Target restriction for an existing native artifact. */
+  dockerPlatform?: ContainerPlatform;
+  /** Build tools installed in the solver stage, excluded from the task image. */
+  dockerPackages?: string[];
 };
 
 export type RuntimeLocation = {

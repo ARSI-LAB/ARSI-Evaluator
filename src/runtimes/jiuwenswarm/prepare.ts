@@ -190,7 +190,7 @@ function imageInputEnabled(preparation: BundlePreparation): boolean {
 }
 
 export async function prepareJiuwenswarm(
-  preparation: BundlePreparation,
+  preparation: BundlePreparation & { jiuwenswarmCommand?: string },
   session: EnvironmentSession,
   context: AttemptContext,
   candidate: VerifiedBundle,
@@ -271,7 +271,8 @@ export async function prepareJiuwenswarm(
       JSON.stringify({ ...installed, runtimeIdentity: runtime.identity, preparationIdentity: identity }),
       { mode: 0o600 },
     );
-    const jiuwenswarm = await resolveJiuwenswarmCommand(process.env);
+    const jiuwenswarm = preparation.jiuwenswarmCommand === undefined ? await resolveJiuwenswarmCommand(process.env)
+      : { command: preparation.jiuwenswarmCommand, source: "selected runtime" };
     if (jiuwenswarm === undefined) {
       throw new AgentBundleError(
         "ENV_RUNTIME_INSTALL_FAILED",

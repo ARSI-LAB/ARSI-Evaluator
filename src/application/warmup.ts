@@ -17,6 +17,7 @@ import { normalizeFailure } from "../core/errors/classify.js";
 import type { ProgressListener } from "../core/progress/progress.js";
 import { openPluginRegistry, type PluginRegistry } from "./plugins/open-registry.js";
 import { resolveSolverProvenance } from "../core/results/solver-provenance.js";
+import { prepareRaySolverRuntime } from "../infrastructure/ray/solver-runtime-input.js";
 import { assertJsonValue } from "../core/validation/input.js";
 import { parsePluginActivations } from "../core/plugins/activation.js";
 
@@ -125,6 +126,7 @@ export async function executeWarmup(options: { configPath: string; networkConfig
     catch (error) { controller.abort(error); throw error; }
   };
   let failure: unknown;
+  let rayRuntime: Awaited<ReturnType<typeof prepareRaySolverRuntime>>;
   try {
     signal.throwIfAborted();
     progress({ phase: "config", message: `Loading warmup configuration ${file}` });
@@ -152,8 +154,13 @@ export async function executeWarmup(options: { configPath: string; networkConfig
         log: message => progress({ phase: "deployment", message }) });
     }
     progress({ phase: "bootstrap", message: "Initializing plugins for image warmup" });
+    if (config.experiment.scheduler.name === "ray") {
+      const evaluator = registry.ctx.evaluator;
+      rayRuntime = await prepareRaySolverRuntime(config.experiment.solver, config.experiment.environment.name, dirname(file),
+        (role, name) => evaluator.configTransport(role, name), signal);
+    }
     const components = await createRunComponents(registry, config, dirname(file), undefined, undefined,
-      { plugins: pluginSelections, signal });
+      { plugins: pluginSelections, signal, ...(rayRuntime === undefined ? {} : { solverRuntimeBinding: rayRuntime.binding }) });
     const release = components.scheduler.executionLocation === "remote" ? undefined : await components.environment.acquireImageLease?.(signal);
     let result: WarmupSummary;
     try { result = await warmupSelectedTasks(components, config, signal, progress, secrets); }
@@ -167,6 +174,7 @@ export async function executeWarmup(options: { configPath: string; networkConfig
     if (!options.execution) {
       try { await registry?.dispose(); } catch (error) { cleanupErrors.push(error); }
     }
+    try { await rayRuntime?.dispose(); } catch (error) { cleanupErrors.push(error); }
     if (cleanupErrors.length) throw new AggregateError(failure === undefined ? cleanupErrors : [failure, ...cleanupErrors], "Warmup resource release failed");
   }
 }

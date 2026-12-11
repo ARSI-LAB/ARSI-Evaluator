@@ -25,7 +25,7 @@ import { localDshLauncher, type LocalDsh } from "./local-runtime.js";
 
 import { type BundlePreparation, sameCandidate, customHomeDirectory, writeHomeConfig, claimPersistentState, preparedAttempt } from "../agentbundle/preparation-state.js";
 export async function prepareDsh(
-  preparation: BundlePreparation & { localDsh?: LocalDsh },
+  preparation: BundlePreparation & { localDsh?: LocalDsh; dshEntry?: string },
   session: EnvironmentSession,
   context: AttemptContext,
   candidate: VerifiedBundle,
@@ -74,7 +74,8 @@ export async function prepareDsh(
   let state =
     configuredHome !== undefined ? await customHomeDirectory(configuredHome) : path(stateRoot, identity.slice(0, 24));
   let home = state;
-  let dsh = path(runtime.root, "node_modules", "@deepseek-ai", "dsh", "lib", "bin.js");
+  let dsh = preparation.dshEntry ? path(runtime.root, preparation.dshEntry)
+    : path(runtime.root, "node_modules", "@deepseek-ai", "dsh", "lib", "bin.js");
   const cli = path(runtime.root, "agentbundle", "run.mjs");
   const systemEnv = local
     ? runtimeProcessEnvironment()

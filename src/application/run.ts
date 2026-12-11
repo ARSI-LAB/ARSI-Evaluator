@@ -19,6 +19,7 @@ import { LiveOperation, safeProgress } from "../core/progress/live-progress.js";
 import { assertResumable, resolveResumeRun } from "../core/recovery/resume.js";
 import { ResumeError } from "../core/recovery/resume-error.js";
 import { openPluginRegistry, type PluginRegistry } from "./plugins/open-registry.js";
+import { prepareRaySolverRuntime } from "../infrastructure/ray/solver-runtime-input.js";
 import { saveReport } from "./report/index.js";
 import type { JobsExperimentResult } from "./ray/deployment.js";
 
@@ -114,6 +115,7 @@ export async function executeExperiment(options: ExecutionOptions): Promise<Exec
   let registry: PluginRegistry | undefined = options.execution?.registry;
   let config: LoadedConfig | undefined;
   let components: RunComponents | undefined;
+  let rayRuntime: Awaited<ReturnType<typeof prepareRaySolverRuntime>>;
   let result: EvaluationResult | null = null;
   let exitCode = 2;
   let reportAttempted = false;
@@ -184,9 +186,15 @@ export async function executeExperiment(options: ExecutionOptions): Promise<Exec
         diagnose(new Error(jobs.collectionError ?? jobs.reportError ?? "Ray Jobs result collection failed"));
       }
     } else {
-      components = await createRunComponents(registry, config, dirname(file), undefined, undefined, { plugins: pluginSelections, signal });
       if (resume !== undefined) progress({ phase: "resume", message: "Locating previous run" });
       const resumeDirectory = resume === undefined ? undefined : await resolveResumeRun(experiment.output.directory, resume);
+      if (experiment.scheduler.name === "ray") {
+        const evaluator = registry.ctx.evaluator;
+        rayRuntime = await prepareRaySolverRuntime(experiment.solver, experiment.environment.name, dirname(file),
+          (role, name) => evaluator.configTransport(role, name), signal, resumeDirectory ?? undefined);
+      }
+      components = await createRunComponents(registry, config, dirname(file), undefined, undefined, { plugins: pluginSelections, signal,
+        ...(rayRuntime === undefined ? {} : { solverRuntimeBinding: rayRuntime.binding }) });
       const snapshot = await runEngine({ components, config, signal, onProgress: progress,
         ...(options.execution?.runId ? { runId: options.execution.runId } : {}),
         ...(resumeDirectory === undefined ? {} : { resumeDirectory }) });
@@ -225,6 +233,8 @@ export async function executeExperiment(options: ExecutionOptions): Promise<Exec
       diagnose(error, "dispose");
       if (exitCode !== 130) exitCode = 1;
     }
+    try { await rayRuntime?.dispose(); }
+    catch (error) { diagnose(error, "dispose"); if (exitCode !== 130) exitCode = 1; }
     try { globalOperation?.finish(signal.aborted ? "cancelled" : "completed"); } catch (error) { diagnose(error); }
   }
   if (observerFailed) {

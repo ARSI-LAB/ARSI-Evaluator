@@ -19,6 +19,7 @@ import { rebuildReport } from "../report/index.js";
 import type { ProgressListener } from "../../core/progress/progress.js";
 import type { WarmupSummary } from "../warmup.js";
 import { parseWarmupSummary } from "./warmup-result.js";
+import { projectSolverRuntime, solverRuntimeReference, stageSolverRuntime } from "../../infrastructure/ray/solver-runtime-input.js";
 
 export type JobsSubmitOptions = { plugins?: PluginActivation[]; signal: AbortSignal; resume?: string | null; log(text: string): void; onProgress?: ProgressListener };
 
@@ -214,7 +215,7 @@ export class RayJobsDeployment {
     }
     if (live.length)
       throw new Error(`A cluster evaluation job is already running (job ${live[0]!.jobId}); wait for it to finish or use --resume to follow or resume it`);
-    const portable = this.portableConfig(config);
+    const portable = await this.stageJobRuntime(config, client, options.signal, resumeDirectory);
     const seed = resumeDirectory === undefined ? null : await buildResumeSeed(resumeDirectory);
     const id = randomUUID();
     const requestedRunId = seed?.runId ?? randomUUID();
@@ -292,11 +293,35 @@ export class RayJobsDeployment {
     return portable;
   }
 
+  private async stageJobRuntime(config: JsonValue, client: JobsClient, signal: AbortSignal, resumeDirectory?: string) {
+    const experiment = expectRecord(structuredClone(config), "experiment");
+    const configured = expectRecord(experiment.solver, "solver");
+    const solver = parseSelection({ name: configured.name, config: configured.config }, "solver");
+    const environment = parseSelection(experiment.environment, "environment");
+    const payload = await stageSolverRuntime(solver, environment.name, this.runtime.configDirectory, this.configTransport, signal);
+    try {
+      if (resumeDirectory) {
+        const saved = expectRecord(JSON.parse(await readFile(join(resumeDirectory, "config.yaml"), "utf8")), "saved experiment");
+        const original = expectRecord(saved.solver, "saved solver");
+        const previous = solverRuntimeReference(parseSelection({ name: original.name, config: original.config }, "solver"));
+        if (previous?.digest !== payload?.digest || previous?.entry !== payload?.entry) {
+          throw new ResumeError("SOURCE_CHANGED", "Ray Job solver source differs from the original run");
+        }
+      }
+      if (payload) {
+        const original = expectRecord(experiment.solver, "solver");
+        experiment.solver = { ...original, ...projectSolverRuntime(solver, payload) };
+        await client.uploadSolverRuntime(payload, signal);
+      }
+      return this.portableConfig(experiment as JsonValue);
+    } finally { await payload?.dispose(); }
+  }
+
   async warmupExperiment(config: JsonValue, pluginVersions: Record<string, string>,
     options: Omit<JobsSubmitOptions, "resume">): Promise<WarmupSummary> {
     await this.ensureCluster(config, options);
     const client = await JobsClient.create(this.config, this.runtime.resolvePath);
-    const portable = this.portableConfig(config);
+    const portable = await this.stageJobRuntime(config, client, options.signal);
     const services = expectRecord(portable.services, "services");
     for (const service of Object.values(services)) {
       const model = expectRecord(service, "service");
