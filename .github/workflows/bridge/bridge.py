@@ -407,6 +407,11 @@ class Bridge:
         if 'base' in pending and self.git.tip(self.target, MASTER_REF) != pending['base']:
             raise BridgeError('Destination master advanced before merge. Rerun to prepare the current base.')
 
+    def pending_tree(self, pending):
+        if 'expected_tree' in pending:
+            return pending['expected_tree']
+        return self.git.source_tree(pending['source'])
+
     def verify_landed_merge(self, pending, master, path):
         if path is None:
             raise BridgeError('Missing destination PR after merge')
@@ -415,8 +420,14 @@ class Bridge:
                 or not same_account(pull.get('merged_by') or {}, self.bot)
                 or not same_account(pull.get('user') or {}, pending['creator'])):
             raise BridgeError('Could not confirm the GitCode PR creator, merge account, and base branch')
-        if self.git.tree(master) != self.git.tree(pending['source']):
-            raise BridgeError('The GitCode merge tree differs from the GitHub landing')
+        landing = master
+        if 'base' in pending:
+            # A separate GitCode PR may have advanced master after this import landed.
+            landing = next((commit for commit in self.git.first_parent_range(master, pending['base'])
+                            if self.git.is_ancestor(pending['head'], commit)), None)
+        if landing is None or self.git.tree(landing) != self.pending_tree(pending):
+            raise BridgeError('The GitCode merge tree differs from the prepared import')
+        self.verify_baseline(pending['source'], master)
 
     def finish_pull(self, store, progress, original, number=None):
         path, merged = self.prepare_pull(store, progress, number, original)
@@ -454,7 +465,7 @@ class Bridge:
         head = plan.head
         branch = f'bridge/github-{source[:12]}-{head[:20]}'
         pending = {'source': source, 'previous': previous, 'head': head, 'branch': branch, 'github_pull': github_pull,
-                   'creator': creator, 'base': master}
+                   'creator': creator, 'base': master, 'expected_tree': plan.expected_tree}
         pending['authors'] = plan.authors
         if plan.topic_parents is not None:
             pending['topic_parents'] = plan.topic_parents
@@ -480,9 +491,9 @@ class Bridge:
         native = pending.get('native_merge', False)
         plan = plan_import(self, store, batch, master, topic_parents=pending.get('topic_parents'), try_native=native,
                            preview=check, pinned=pinned)
-        base_changed = 'topic_parents' in pending and pending['base'] != master
-        if (plan.head != pending['head'] or plan.native_merge != native
-                or (base_changed and not native and self.git.merge_tree(master, plan.head) != self.git.tree(source))):
+        base_changed = 'base' in pending and pending['base'] != master
+        if (plan.head != pending['head'] or plan.native_merge != native or plan.expected_tree != self.pending_tree(pending)
+                or (base_changed and not native and self.git.merge_tree(master, plan.head) != plan.expected_tree)):
             if number is not None:
                 pull = self.target_api.call('GET', f'/pulls/{number}')
                 if pull.get('state') != 'closed' or pull.get('merged_at'):
@@ -504,8 +515,8 @@ class Bridge:
         return self.finish_pull(store, progress, original, number), plan.count
 
     def verify_baseline(self, revision, master):
-        if self.git.tree(master) != self.git.tree(revision):
-            raise BridgeError('Destination master differs from the confirmed GitHub baseline; review its changes')
+        if self.git.shared_tree(self.git.tree(master)) != self.git.source_tree(revision):
+            raise BridgeError('Destination master differs from the GitHub baseline outside the GitCode-only directory')
 
     def source_range(self, start, after):
         if after == start:
@@ -538,8 +549,8 @@ class Bridge:
         master = self.git.fetch(self.target, MASTER_REF)
         progress = store.progress
         if check:
-            status = 'MATCH' if self.git.tree(master) == self.git.tree(after) else 'DIFF'
-            print(f'LIVE {status} against GitHub {after}')
+            status = 'MATCH' if self.git.shared_tree(self.git.tree(master)) == self.git.source_tree(after) else 'DIFF'
+            print(f'LIVE SHARED TREE {status} against GitHub {after}')
             for account in self.mapping.values():
                 self.credentials(account)
         if progress:
@@ -564,8 +575,8 @@ class Bridge:
             start = sha(pending['source'])
             self.git.ensure_commit(self.source, start)
         elif start is None:
-            if master != INITIAL_TARGET:
-                raise BridgeError('No checkpoint and GitCode master differs from the verified deployment baseline')
+            if not self.git.is_ancestor(INITIAL_TARGET, master):
+                raise BridgeError('No checkpoint and GitCode master lacks the verified deployment baseline')
             self.git.ensure_commit(self.source, INITIAL_SOURCE)
             start = INITIAL_SOURCE
 
@@ -589,10 +600,9 @@ class Bridge:
                                                      previous=progress['cursor'], check=check)
                 count += imported
                 progress = confirm(batch[-1], master)
-            if self.git.tree(after) != self.git.tree(master):
-                raise BridgeError('Destination tree does not match the selected GitHub revision')
+            self.verify_baseline(after, master)
             if not check:
-                print(f'VERIFIED master tree matches GitHub {after}')
+                print(f'VERIFIED master shared tree matches GitHub {after}')
         if check:
             print(f'CHECK {count} source commits')
         elif count:
