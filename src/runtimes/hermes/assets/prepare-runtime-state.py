@@ -1,4 +1,4 @@
-"""Give Hermes plugin admission a private copy of the staged PM state."""
+"""Give a Docker Hermes launch private, writable PM state."""
 
 import json
 import os
@@ -8,18 +8,17 @@ import tempfile
 from pathlib import Path
 
 
-def prepare(provisioned: Path, home: Path) -> None:
+def prepare_installs(provisioned_installs: Path, home: Path) -> None:
     installs = home / "installs"
-    if not installs.is_symlink():
-        return
-    provisioned_installs = provisioned / "installs"
-    if installs.resolve() != provisioned_installs.resolve():
+    borrowed = installs.is_symlink()
+    if borrowed and installs.resolve() != provisioned_installs.resolve():
         raise ValueError("Unexpected Hermes install state link")
+    if not borrowed and installs.is_dir():
+        return
 
     with tempfile.TemporaryDirectory(prefix=".pm-state-", dir=home) as stage:
         private = Path(stage)
         shutil.copytree(provisioned_installs, private / "installs", symlinks=True)
-        shutil.copytree(provisioned / "tools", private / "tools", symlinks=True)
         for facts in (private / "installs").glob("*/facts.json"):
             if facts.is_symlink():
                 raise ValueError("Unexpected link in Hermes runtime facts")
@@ -30,10 +29,17 @@ def prepare(provisioned: Path, home: Path) -> None:
                 venv["environment"] = str(installs / original.relative_to(provisioned_installs))
                 facts.write_text(json.dumps(data) + "\n", encoding="utf-8")
 
-        os.rename(private / "tools", home / "tools")
-        installs.unlink()
+        if borrowed:
+            installs.unlink()
         os.rename(private / "installs", installs)
 
 
 if __name__ == "__main__":
-    prepare(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve())
+    provisioned = Path(sys.argv[1]).resolve()
+    home = Path(sys.argv[2]).resolve()
+    prepare_installs(provisioned / "installs", home)
+    if sys.argv[3] == "plugin" and not (home / "tools").is_dir():
+        with tempfile.TemporaryDirectory(prefix=".pm-tools-", dir=home) as stage:
+            private_tools = Path(stage) / "tools"
+            shutil.copytree(provisioned / "tools", private_tools, symlinks=True)
+            os.rename(private_tools, home / "tools")

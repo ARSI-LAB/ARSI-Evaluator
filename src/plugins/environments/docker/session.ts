@@ -118,6 +118,7 @@ export class DockerSession implements EnvironmentSession {
     private readonly releaseImageLease: () => Promise<void>,
     gateway?: GatewayHandle,
     private readonly project?: DockerComposeProject,
+    private readonly resolvedWorkdir: string = workdir,
   ) {
     this.metadata = metadata;
     if (metadata.installation) this.runtime = metadata.installation;
@@ -170,7 +171,7 @@ export class DockerSession implements EnvironmentSession {
     const writableRuntimeRoots = this.runtime?.stateRoot === undefined ? [] : [this.runtime.stateRoot];
     const destination = privateTarget
       ? { root: privateTarget, target: posix.normalize(target) }
-      : containerFileTarget(this.workdir, target, writableRuntimeRoots);
+      : containerFileTarget(this.workdir, target, writableRuntimeRoots, this.resolvedWorkdir);
     if (privateTarget && destination.target !== privateRoot && !destination.target.startsWith(privateRoot + "/"))
       throw new DockerEnvironmentError("TRANSFER_UNSAFE", "private upload escapes /tests");
     if (destination.target === this.runtime?.stateRoot)

@@ -36,6 +36,7 @@ async function fixture() {
     else if (args[0] === "create") stdout = id;
     else if (args[0] === "inspect") stdout = "[]";
     else if (args[0] === "exec" && args.includes("process.stdout.write(process.platform + '/' + process.arch)")) stdout = "linux/x64";
+    else if (args[0] === "exec" && args[8] === "workdir") stdout = JSON.stringify(args[10]);
     else if (args[0] === "exec" && args.at(-1)?.includes("process.getuid()")) stdout = JSON.stringify({ uid: 2001, gid: 2002 });
     else if (args[0] === "exec" && args[7]?.includes("const owners = []")) {
       const mounts = JSON.parse(args[8]!) as string[];

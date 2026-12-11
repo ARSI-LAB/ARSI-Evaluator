@@ -40,7 +40,7 @@ export async function dockerExecutionOwner(
 
 const fileAccessSource = String.raw`
 import { constants, createReadStream, createWriteStream } from "node:fs";
-import { lstat, mkdir, open, readdir, rename, rm, stat } from "node:fs/promises";
+import { lstat, mkdir, open, readdir, realpath, rename, rm, stat } from "node:fs/promises";
 import { pipeline } from "node:stream/promises";
 import { posix } from "node:path";
 
@@ -126,6 +126,7 @@ else if (operation === "workdir") {
       if (target === "/workspace") await handle.chmod(((await handle.stat()).mode & 0o2000) | 0o1777);
     } finally { await handle.close(); }
   }
+  console.log(JSON.stringify(await realpath(target)));
 } else if (operation === "publish" || operation === "restore") {
   const handle = await directory(posix.dirname(target));
   try { await publish(stage + "/payload", fdPath(handle) + "/" + posix.basename(target), operation === "restore"); }
@@ -145,9 +146,12 @@ function fileAccess(
 
 export async function prepareDockerWorkdir(
   command: DockerCommand, id: string, workdir: string, owner: DockerExecutionOwner, signal: AbortSignal,
-): Promise<void> {
+): Promise<string> {
   try {
-    await fileAccess(command, id, "workdir", randomUUID(), workdir, owner, signal);
+    const { stdout } = await fileAccess(command, id, "workdir", randomUUID(), workdir, owner, signal);
+    const resolved: unknown = JSON.parse(stdout);
+    if (typeof resolved !== "string" || !resolved.startsWith("/")) throw new Error("Invalid resolved working directory");
+    return resolved;
   } catch (cause) {
     signal.throwIfAborted();
     throw new DockerEnvironmentError("ENV_PREPARATION_FAILED", `Cannot prepare working directory ${workdir} for UID:GID ${owner.uid}:${owner.gid}`, cause);

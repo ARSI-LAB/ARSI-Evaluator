@@ -1,10 +1,11 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, expect, test } from "vitest";
 import type { AttemptContext, ProcessHandle } from "../../src/index.js";
+import type { AtifTrajectory } from "../../src/core/artifacts/atif.js";
 import { consumeDsh } from "../../src/runtimes/dsh/protocol.js";
 import { consumeHermes } from "../../src/runtimes/hermes/protocol.js";
 
@@ -44,6 +45,54 @@ def build_agent_for_run(*, policy, mcp_servers, skills_directories, tools, middl
   expect(warnings).toHaveLength(reason === "stop" ? 0 : 1);
   expect(stdout).toContain(`"kind": "${reason === "stop" ? "completed" : "max-tokens"}"`);
 });
+
+test("DeepAgents delivers the final answer after replaying 36 MiB of live tool results", async () => {
+  const value = await context();
+  await writeFile(join(value.paths.root, "agent.py"), `
+from types import SimpleNamespace
+
+def build_agent_for_run(*, policy, mcp_servers, skills_directories, tools, middleware):
+    recorder = middleware[0]
+    calls = [{"id": str(i), "name": "read", "args": {}} for i in range(6)]
+    output = "x" * (6 * 1024 * 1024)
+
+    def invoke(state):
+        messages = [SimpleNamespace(type="ai", content="", tool_calls=calls)]
+        for call in calls:
+            result = SimpleNamespace(type="tool", tool_call_id=call["id"], content=output)
+            recorder.wrap_tool_call(SimpleNamespace(tool_call=call), lambda request: result)
+            if call["id"] == "5":
+                result = SimpleNamespace(type="tool", tool_call_id=call["id"], content="model-visible preview")
+            messages.append(result)
+        messages.append(SimpleNamespace(type="ai", content="complete", tool_calls=[]))
+        return {"messages": messages}
+    return SimpleNamespace(invoke=invoke)
+`);
+  const child = spawn(python, [resolve("src/runtimes/deepagents/assets/runner.py"),
+    "--bundle-dir", value.paths.root, "--factory-module", "agent.py"], { cwd: value.paths.root, stdio: ["pipe", "pipe", "pipe"] });
+  const processHandle: ProcessHandle = {
+    stdout: child.stdout,
+    stderr: child.stderr,
+    done: new Promise((done, reject) => {
+      child.once("error", reject);
+      child.once("close", (code, signal) => done({ code, signal }));
+    }),
+    async stop() { child.kill(); },
+  };
+  child.stdin.end(JSON.stringify({ prompt: "task" }));
+  try {
+    const result = await consumeDsh(processHandle, { ...value, signal: AbortSignal.timeout(60_000) }, "", undefined, "DEEPAGENTS");
+    expect(result.finalText).toBe("complete");
+    const trajectory = JSON.parse(await readFile(join(value.paths.agent, "trajectory.json"), "utf8")) as AtifTrajectory;
+    const observations = trajectory.steps.flatMap(step => step.observation?.results ?? []);
+    expect(observations).toHaveLength(6);
+    expect(observations[0]?.content).toHaveLength(6 * 1024 * 1024);
+    expect(observations[5]).toMatchObject({ content: "model-visible preview", extra: { timing_source: "runtime" } });
+  } finally {
+    await processHandle.stop(0);
+    await processHandle.done;
+  }
+}, 65_000);
 
 test.each(["length", "empty", "network", "no-reason", "auth", "cancelled", "context", "retry", "later-error", "report-error"])(
   "Hermes output capture preserves %s outcome", async scenario => {

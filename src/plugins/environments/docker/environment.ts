@@ -45,7 +45,7 @@ import { GATEWAY_SOCKET_TARGET, MODEL_FORWARDER_PORT, cleanupGatewayVolumes, cre
 import { classifyError } from "../../../core/errors/classify.js";
 import { EvaluatorError } from "../../../core/errors/evaluator-error.js";
 import { DockerSession, type DockerMetadata } from "./session.js";
-import { assertLinkFree, within, containerWorkdir, containerFileTarget } from "./paths.js";
+import { assertLinkFree, within, containerWorkdir, containerFileTarget, validateDockerWorkdir } from "./paths.js";
 
 // Direct egress to pypi.org/deb.debian.org is unreliable on CN networks, so the
 // Task builds receive explicit per-run network settings.
@@ -810,9 +810,9 @@ export class DockerEnvironment implements Environment {
     return { forwardedEnv, isolatedGateway, allowlist, modelPolicy, containerEnv };
   }
 
-  private async stageContainerFiles(containerId: string, spec: EnvironmentSpec, workdir: string, owner: DockerExecutionOwner, signal: AbortSignal): Promise<void> {
+  private async stageContainerFiles(containerId: string, spec: EnvironmentSpec, workdir: string, owner: DockerExecutionOwner, signal: AbortSignal): Promise<string> {
     if (workdir.startsWith("/workspace/")) await prepareDockerWorkdir(this.command, containerId, "/workspace", owner, signal);
-    await prepareDockerWorkdir(this.command, containerId, workdir, owner, signal);
+    const resolvedWorkdir = validateDockerWorkdir(await prepareDockerWorkdir(this.command, containerId, workdir, owner, signal));
     if (spec.executionUsers?.solve !== undefined)
       await this.command(["exec", "--user", "0:0", containerId, "git", "config", "--system", "--add", "safe.directory", workdir], { signal })
         .catch(error => { signal.throwIfAborted(); if (!(error instanceof DockerEnvironmentError)) throw error; });
@@ -820,9 +820,10 @@ export class DockerEnvironment implements Environment {
       const requested = resolve(file.source);
       await assertLinkFree(requested, "initial file source");
       const source = await realpath(requested);
-      const destination = containerFileTarget(workdir, file.target);
+      const destination = containerFileTarget(workdir, file.target, [], resolvedWorkdir);
       await uploadDockerFile(this.command, containerId, source, destination.target, owner, signal);
     }
+    return resolvedWorkdir;
   }
 
   private async readContainerResources(containerId: string, spec: EnvironmentSpec, cpuVisibility: Awaited<ReturnType<typeof constrainDockerCpus>> | undefined, signal: AbortSignal): Promise<DockerMetadata["resources"]> {
@@ -916,7 +917,7 @@ export class DockerEnvironment implements Environment {
         : await constrainDockerCpus(this.command, containerId, spec.resources.cpus, signal);
       const runtimes = await preflightRuntimes(this.command, containerId, spec.runtime, signal, platform);
       const executionOwner = await prepareDockerExecutionUser(this.command, containerId, spec.executionUsers?.[phase], signal);
-      await this.stageContainerFiles(containerId, spec, workdir, executionOwner, signal);
+      const resolvedWorkdir = await this.stageContainerFiles(containerId, spec, workdir, executionOwner, signal);
       if (gateway) {
         // The loopback forwarder bridges container-local HTTP to the shared
         // gateway socket; it dies with the container on dispose or recovery.
@@ -955,6 +956,7 @@ export class DockerEnvironment implements Environment {
         releaseImageLease,
         gateway,
         project,
+        resolvedWorkdir,
       );
     } catch (error) {
       let failure = error;

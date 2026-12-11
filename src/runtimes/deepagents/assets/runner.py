@@ -149,7 +149,7 @@ async def _run(bundle_dir: Path, factory_module: str, emitter: Emitter) -> int:
             super().__init__()
             self.messages = set()
             self.calls = set()
-            self.results = set()
+            self.result_digests: dict[str, bytes] = {}
             self.active = False
 
         def model_start(self, request):
@@ -207,7 +207,7 @@ async def _run(bundle_dir: Path, factory_module: str, emitter: Emitter) -> int:
         def tool_result(self, call_id, status, result):
             if call_id:
                 emitter.trace("tool_result", {"callId": call_id, "status": status, "result": result})
-                self.results.add(call_id)
+                self.result_digests[call_id] = hashlib.sha256(result.encode("utf-8")).digest()
 
         def wrap_tool_call(self, request, handler):
             call_id = self.tool_start(request)
@@ -346,13 +346,13 @@ async def _run(bundle_dir: Path, factory_module: str, emitter: Emitter) -> int:
                 raise RuntimeError(f"tool result {call_id!r} has no pending tool call")
             pending_calls.discard(call_id)
             status = "error" if getattr(msg, "status", "success") == "error" else "completed"
-            emitter.emit({
-                "type": "tool_result",
-                "callId": call_id,
-                "status": status,
-                "result": _serialize_content(getattr(msg, "content", "")),
-                "replayed": call_id in recorder.results,
-            })
+            result = _serialize_content(getattr(msg, "content", ""))
+            previous = recorder.result_digests.get(call_id)
+            record = {"type": "tool_result", "callId": call_id, "status": status, "replayed": previous is not None}
+            # Replay preserves the final message without spending the stdout budget twice.
+            if previous is None or previous != hashlib.sha256(result.encode("utf-8")).digest():
+                record["result"] = result
+            emitter.emit(record)
             continue
         if role != "ai":
             continue

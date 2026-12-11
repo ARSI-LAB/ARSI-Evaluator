@@ -71,12 +71,20 @@ test.skipIf(process.platform === "win32")("Docker supplies Hermes build tools be
   const signal = new AbortController().signal;
   const docker = await hermesRuntimeInstallation(signal, undefined, true);
   expect(docker.commands[0]).toMatchObject({ executable: "bash" });
-  expect(docker.commands[0]?.args[1]).toContain("apt-get install -y --no-install-recommends git curl xz-utils");
+  expect(docker.commands[0]?.args[1]).toContain("[ ! -s /etc/ssl/certs/ca-certificates.crt ]");
+  expect(docker.commands[0]?.args[1]).toContain("apt-get install -y --no-install-recommends git curl xz-utils ca-certificates");
   expect(docker.commands[1]).toMatchObject({ executable: "git" });
   expect(docker.files).toContainEqual(expect.objectContaining({ target: "hermes/run-provisioned.sh" }));
-  expect(docker.files).toContainEqual(expect.objectContaining({ target: "hermes/prepare-plugin-state.py" }));
+  expect(docker.files).toContainEqual(expect.objectContaining({ target: "hermes/prepare-runtime-state.py" }));
+  expect(docker.commands.at(-2)?.args[1]).toContain('"$boot_py" -m pm.cli install --trust-recorded');
+  expect(docker.commands.at(-2)?.args[1]).toContain('test "$(git rev-parse HEAD)" = "' + HERMES_PIN + '"');
+  expect(docker.commands.at(-2)?.args[1]).toContain("scripts/write_install_stamp.py --output install-stamp.json --source docker");
+  expect(docker.commands.at(-2)?.args[1]).not.toContain("--distribution docker");
+  expect(docker.commands.some(command => command.args.includes("setup-hermes.sh"))).toBe(false);
   expect(docker.commands.at(-1)?.args[1]).toContain("hermes/run-provisioned.sh");
-  expect(docker.probes[0]?.args).toEqual(["../hermes/run-provisioned.sh", "hermes", "--version"]);
+  const probe = docker.probes[0]?.args[1];
+  expect(probe).toContain('export HOME="$probe_home" HERMES_HOME="$probe_home"');
+  expect(probe).toContain("bash ../hermes/run-provisioned.sh hermes --version");
 });
 
 test.runIf(process.platform === "win32")("Windows explicitly rejects the POSIX Hermes installation", async () => {

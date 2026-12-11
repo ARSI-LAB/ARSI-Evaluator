@@ -52,7 +52,7 @@ export async function hermesRuntimeInstallation(
   }
   const files = [...await agentBundleRuntimeFiles(), ...bundleSearchFiles(),
     { source: fileURLToPath(new URL("./assets/runner.py", import.meta.url)), target: "hermes/runner.py" },
-    ...(docker ? ["run-provisioned.sh", "prepare-plugin-state.py"].map(name =>
+    ...(docker ? ["run-provisioned.sh", "prepare-runtime-state.py"].map(name =>
       ({ source: fileURLToPath(new URL(`./assets/${name}`, import.meta.url)), target: `hermes/${name}` })) : [])];
   const hash = createHash("sha256").update("hermes-runtime-sdk-1");
   for (const file of files) {
@@ -73,6 +73,7 @@ export async function hermesRuntimeInstallation(
   };
   const relockMirror = [
     `set -e`,
+    ...(docker ? [`test "$(git rev-parse HEAD)" = "${HERMES_PIN}"`] : []),
     `case "$(uname -s)" in Linux) os=linux ;; Darwin) os=darwin ;; *) echo "unsupported OS" >&2; exit 1 ;; esac`,
     `case "$(uname -m)" in arm64|aarch64) arch=arm64 ;; x86_64|amd64) arch=x64 ;; *) echo "unsupported arch" >&2; exit 1 ;; esac`,
     `store="$HERMES_RUNTIME_DIR"`,
@@ -113,6 +114,15 @@ export async function hermesRuntimeInstallation(
     `sed -i -E 's/= "[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z"/= false/g' pyproject.toml`,
     `# R8: re-lock uv.lock against the mirror before setup-hermes.sh's frozen sync`,
     `"$uv" lock --index-url="$UV_INDEX_URL"`,
+    ...(docker ? [
+      // Hermes installers use PM directly. The upstream setup script also builds a developer test environment.
+      `py_request="$(cat .python-version)"`,
+      `"$uv" python install --no-bin --no-registry "$py_request"`,
+      `boot_py="$("$uv" python find --managed-python "$py_request")"`,
+      `"$boot_py" -m pm.cli install --trust-recorded`,
+      // Record provenance for Git-free task images while retaining PM's source-checkout runtime.
+      `"$boot_py" scripts/write_install_stamp.py --output install-stamp.json --source docker --commit "${HERMES_PIN}" --update-mechanism external --base-version "${HERMES_VERSION}"`,
+    ] : []),
   ].join(`
 `);
   const rewriteLauncher = [
@@ -120,6 +130,7 @@ export async function hermesRuntimeInstallation(
     `# v0.21.6 has no venv/bin/hermes; setup-hermes.sh bakes ABSOLUTE store-python + checkout paths`,
     `# into .hermes/bin/hermes, which break when the provision staging dir is renamed to the runtime`,
     `# root. Replace it with a location-independent wrapper that execs run-in-hermes-env (R10).`,
+    `mkdir -p .hermes/bin`,
     `cat > .hermes/bin/hermes <<'EOF'`,
     `#!/bin/sh`,
     docker
@@ -130,15 +141,21 @@ export async function hermesRuntimeInstallation(
   ].join(`
 `);
   const launcher = docker ? "../hermes/run-provisioned.sh" : "scripts/run-in-hermes-env";
+  const probeSetup = docker ? [
+    'probe_home="$(mktemp -d "${TMPDIR:-/tmp}/hermes-probe.XXXXXX")"',
+    "trap 'rm -rf -- \"$probe_home\"' EXIT",
+    'export HOME="$probe_home" HERMES_HOME="$probe_home"',
+  ].join("\n") : "";
 
   const recipe = {
     files,
     commands: [
       ...(docker ? [{ executable: "bash", args: ["-c", [
         "set -e",
-        "if ! command -v git >/dev/null || ! command -v curl >/dev/null || ! command -v xz >/dev/null; then",
+        "if ! command -v git >/dev/null || ! command -v curl >/dev/null || ! command -v xz >/dev/null \\",
+        "  || [ ! -s /etc/ssl/certs/ca-certificates.crt ]; then",
         "  apt-get update",
-        "  apt-get install -y --no-install-recommends git curl xz-utils",
+        "  apt-get install -y --no-install-recommends git curl xz-utils ca-certificates",
         "fi",
       ].join("\n")] }] : []),
       { executable: "git", args: ["clone", "--depth", "1", (network?.sourceUrl("https://github.com/NousResearch/hermes-agent.git") ?? "https://github.com/NousResearch/hermes-agent.git")] },
@@ -146,16 +163,16 @@ export async function hermesRuntimeInstallation(
       { executable: "git", args: ["fetch", "--depth", "1", "origin", `refs/tags/v${HERMES_VERSION}:refs/tags/v${HERMES_VERSION}`], cwd: "hermes-agent" },
       { executable: "git", args: ["checkout", "FETCH_HEAD"], cwd: "hermes-agent" },
       { executable: "bash", args: ["-c", relockMirror], cwd: "hermes-agent", env: provisionEnv },
-      { executable: "bash", args: ["setup-hermes.sh", "--runtime-only"], cwd: "hermes-agent", env: provisionEnv },
+      ...(docker ? [] : [{ executable: "bash", args: ["setup-hermes.sh", "--runtime-only"], cwd: "hermes-agent", env: provisionEnv }]),
       ...(docker ? [{ executable: "bash", args: ["-c", rewriteLauncher], cwd: "hermes-agent", env: provisionEnv }] : []),
     ],
     probes: [
-      { executable: "bash", args: [launcher, "hermes", "--version"], cwd: "hermes-agent", env: provisionEnv },
+      ...(docker ? [] : [{ executable: "bash", args: [launcher, "hermes", "--version"], cwd: "hermes-agent", env: provisionEnv }]),
       {
         executable: "bash",
         args: [
           "-c",
-          `set -e; out="$(bash ${launcher} hermes --version)"; case "$out" in *"${HERMES_VERSION}"*) ;; *) echo "$out" >&2; exit 1;; esac`,
+          `set -e\n${probeSetup}\nout="$(bash ${launcher} hermes --version)"\ncase "$out" in *"${HERMES_VERSION}"*) ;; *) echo "$out" >&2; exit 1;; esac`,
         ],
         cwd: "hermes-agent",
         env: provisionEnv,

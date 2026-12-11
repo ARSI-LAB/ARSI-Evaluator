@@ -183,6 +183,7 @@ class DshStreamState {
   private nextTurn = 1;
   private nextStep = 1;
   private readonly pendingCalls = new Set<string>();
+  private readonly liveResults = new Set<string>();
   private readonly usages: StepUsage[] = [];
 
   constructor(
@@ -209,10 +210,19 @@ class DshStreamState {
     const replayed = this.label === "DEEPAGENTS" && value.replayed === true;
 
     switch (type) {
-      case "trajectory_event":
-        if (this.label === "DEEPAGENTS") await appendLiveTrajectory(this.trajectory, liveTrajectoryEvent(value, this.secret));
-        else await this.trajectory.append("event", redact(value, this.secret));
+      case "trajectory_event": {
+        if (this.label !== "DEEPAGENTS") {
+          await this.trajectory.append("event", redact(value, this.secret));
+          return;
+        }
+        const event = liveTrajectoryEvent(value, this.secret);
+        if (event.type === "tool_result") {
+          string(event.data.result, "tool_result.result");
+          this.liveResults.add(string(event.data.callId, "tool_result.callId", true));
+        }
+        await appendLiveTrajectory(this.trajectory, event);
         return;
+      }
       case "status":
         await this.status(value, replayed);
         this.activity?.({ message: "Agent execution step updated" });
@@ -244,10 +254,17 @@ class DshStreamState {
         if (value.status !== "completed" && value.status !== "error") {
           throw new DshProtocolError("SOLVER_PROTOCOL_INVALID", "tool_result.status must be completed or error");
         }
-        string(value.result, "tool_result.result");
+        const redactedId = redactText(callId, this.secret);
+        const live = replayed && this.liveResults.delete(redactedId);
         await this.toolOutput(value);
-        if (!replayed) await this.trajectory.append(type, eventData(value, this.secret));
-        this.activity?.({ message: "Tool result received", lines: String(value.result).split(/\r?\n/u).slice(-LIVE_LINES).map(line => safeLiveText(line, [this.secret])) });
+        if (live && value.result === undefined) return;
+        const result = string(value.result, "tool_result.result");
+        if (live) {
+          await this.trajectory.append("tool_result_content", { callId: redactedId, content: redactText(result, this.secret) });
+        } else {
+          await this.trajectory.append(type, eventData(value, this.secret));
+        }
+        this.activity?.({ message: "Tool result received", lines: result.split(/\r?\n/u).slice(-LIVE_LINES).map(line => safeLiveText(line, [this.secret])) });
         return;
       }
       case "final":
