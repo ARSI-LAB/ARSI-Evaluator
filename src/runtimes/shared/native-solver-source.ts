@@ -9,7 +9,7 @@ import type { ExperimentCommandContext, SolverRuntimeInspection } from "../../co
 import type { PluginFactoryContext } from "../../core/contracts/plugin.js";
 import type { Solver } from "../../core/contracts/solver.js";
 import { expectRecord } from "../../core/validation/input.js";
-import { copyRuntimeInventory, runtimeInventory, runRuntimeCommand } from "../../infrastructure/runtime-installation/install.js";
+import { copyRuntimeInventory, runtimeInventory, runtimeSourceIdentity, runRuntimeCommand } from "../../infrastructure/runtime-installation/install.js";
 import { CODEX_ENTRY, CODEX_VERSION } from "../codex/runtime.js";
 import { CLAUDE_CODE_ENTRY, CLAUDE_CODE_VERSION } from "../claudecode/runtime.js";
 import { CODEBUDDY_ENTRY, CODEBUDDY_VERSION } from "../codebuddy/runtime.js";
@@ -270,7 +270,7 @@ export function selectNativeRuntime(name: NativeSolverName, solver: Solver, sour
   const baseProvenance = solver.provenance?.bind(solver);
   if (!base) throw new TypeError("Native Solver has no default installation");
   let stage: string | undefined;
-  let selected: Promise<{ installation: RuntimeInstallation; identity?: string; version?: string }> | undefined;
+  let selected: Promise<{ installation: RuntimeInstallation; identity?: string; sourceIdentity?: string; version?: string }> | undefined;
 
   async function prepare(signal: AbortSignal) {
     const defaultInstallation = await base!(signal);
@@ -286,6 +286,7 @@ export function selectNativeRuntime(name: NativeSolverName, solver: Solver, sour
     const files = defaultInstallation.files.filter(file => !["package.json", "package-lock.json", "capability-patch.json",
       "apply-capability-patch.mjs", "source-lock.json", "release-lock.json", "install.mjs"].includes(file.target));
     files.push({ source: fileURLToPath(new URL("./assets/native-source-install.mjs", import.meta.url)), target: installer });
+    const sourceStart = files.length;
     let plan: Record<string, unknown>;
     let version: string | undefined;
     const commands: RuntimeInstallation["commands"] = [];
@@ -327,6 +328,7 @@ export function selectNativeRuntime(name: NativeSolverName, solver: Solver, sour
         if (found.kind === "checkout") dockerPackages = recipe.systemPackages;
       }
     }
+    const sourceTargets = files.slice(sourceStart).map(file => file.target);
     const planPath = join(stage, "selection.json");
     await writeFile(planPath, JSON.stringify(plan));
     files.push({ source: planPath, target: "selection.json" });
@@ -341,7 +343,8 @@ export function selectNativeRuntime(name: NativeSolverName, solver: Solver, sour
     const snapshot = join(stage, "snapshot");
     await copyRuntimeInventory(inventory, snapshot, signal);
     installation.files = inventory.files.map(file => ({ source: join(snapshot, file.target), target: file.target }));
-    return { installation, identity: inventory.identity, ...(version === undefined ? {} : { version }) };
+    return { installation, identity: inventory.identity, sourceIdentity: runtimeSourceIdentity(inventory, sourceTargets, version),
+      ...(version === undefined ? {} : { version }) };
   }
 
   function selection(signal: AbortSignal) {
@@ -357,10 +360,11 @@ export function selectNativeRuntime(name: NativeSolverName, solver: Solver, sour
   solver.provenance = async signal => {
     const original = await baseProvenance?.(signal) ?? {};
     const resolved = await selection(signal);
-    if (resolved.identity === undefined) return original;
+    if (resolved.identity === undefined || resolved.sourceIdentity === undefined) return original;
     const { capabilityPatchSha256: _patch, harnessVersion: _harnessVersion, codexVersion: _codex, claudeCodeVersion: _claude,
       codebuddyVersion: _codebuddy, zcodeVersion: _zcode, zcodeCommit: _commit, traeVersion: _trae, ...runtimeProvenance } = original;
-    return { ...runtimeProvenance, runtimeContent: resolved.identity, ...(resolved.version ? { harnessVersion: resolved.version } : {}) };
+    return { ...runtimeProvenance, runtimeContent: resolved.identity, runtimeSourceContent: resolved.sourceIdentity,
+      ...(resolved.version ? { harnessVersion: resolved.version } : {}) };
   };
   return async () => {
     await selected?.catch(() => undefined);

@@ -112,15 +112,18 @@ const excludedFile = /^(?:\.env(?:\..*)?|\.npmrc|\.pypirc|\.netrc|\.git-credenti
 
 export async function runtimeSourceFiles(
   root: string, target: string, signal: AbortSignal, kind: "checkout" | "package" = "checkout",
+  retainedDirectories: readonly string[] = [],
 ): Promise<RuntimeInstallation["files"]> {
   const files: RuntimeInstallation["files"] = [];
+  const retained = new Set(retainedDirectories.map(directory => `${target}/${directory}`));
   async function visit(directory: string, prefix: string): Promise<void> {
     signal.throwIfAborted();
     for (const entry of (await readdir(directory, { withFileTypes: true })).sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)) {
       const { name } = entry;
-      if (excludedFile.test(name) || (excludedDirectory.test(name) && !(kind === "package" && name === "dist"))) continue;
-      const source = join(directory, name);
       const destination = `${prefix}/${name}`;
+      if (excludedFile.test(name) || (excludedDirectory.test(name) && !retained.has(destination) &&
+        !(kind === "package" && name === "dist"))) continue;
+      const source = join(directory, name);
       if (entry.isDirectory()) await visit(source, destination);
       else if (entry.isFile()) files.push({ source, target: destination });
       else throw unavailable("Solver runtime", `unsupported snapshot entry ${destination}; use an ordinary checkout or portable artifact`);

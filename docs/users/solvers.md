@@ -29,6 +29,8 @@ You can also use `runtime: { path: ./my-codex }` or `runtime: { source: local }`
 | AgentBundle DSH, Hermes, DeepAgents, JiuwenSwarm | `config.path` selects the Bundle and `config.runtime.path` selects the harness. DSH accepts npm packages or recognized workspaces, Hermes supports compatible checkouts or release tags, DeepAgents supports Python projects and pure Python wheels, and a JiuwenSwarm checkout must provide `jiuwenswarm-process` plus the companion wheels needed by its Docker install. |
 | Dify, other built-in or remote solvers | Configure the corresponding service or register a custom Solver through a [Cordis patch](../development/external-plugins.en.md). |
 
+For JiuwenSwarm, use `runtime.path` or `runtime.source: local` to select a checkout with the headless entry point. The Local environment uses the checkout's Python environment prepared with `uv sync`. JiuwenSwarm has no verified headless release for `runtime.version`. The `inspect` command shows the Python distribution version, such as `0.2.5b1`. Bundle compatibility uses the corresponding release version, `0.2.5`.
+
 Run `arsi-evaluator inspect experiment.yaml` to see the source, detected layout, available version, and target platform in `solverRuntime`. Then run `arsi-evaluator warmup experiment.yaml` to prepare and verify the runtime in the task environment. In Docker-backed Ray or Ray Jobs experiments, Evaluator distributes the explicitly selected host runtime snapshot.
 
 ## Configure tools and web access

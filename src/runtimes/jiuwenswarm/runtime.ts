@@ -8,6 +8,7 @@ import type { RuntimeInstallation } from "../../core/contracts/environment.js";
 import { canonicalJson } from "../../core/results/run-manifest.js";
 import { agentBundleRuntimeFiles, agentBundleVersionProbe, hashRuntimeSource } from "../agentbundle/runtime-files.js";
 import { resolveLinuxUvBinary } from "../../infrastructure/runtime-installation/uv-binary.js";
+import { exactNpmVersion, runtimeSourceFiles, unavailable } from "../shared/runtime-source.js";
 
 export async function jiuwenswarmBundleRuntimeInstallation(path: string, environment: string | undefined, signal: AbortSignal): Promise<RuntimeInstallation> {
   return environment === "docker" ? jiuwenswarmDockerRuntimeInstallation(path, signal) : jiuwenswarmRuntimeInstallation(signal);
@@ -21,6 +22,24 @@ export async function jiuwenswarmBundleRuntimeInstallation(path: string, environ
  * compatibility range (`>=0.2,<0.3`).
  */
 export const JIUWENSWARM_VERSION = "0.2.5";
+export const JIUWENSWARM_LOCAL_SOURCE_TARGET = "jiuwenswarm-candidate";
+
+export function jiuwenswarmCheckoutFiles(checkout: string, target: string, signal: AbortSignal) {
+  // These are importable packages. Keep excluding session data elsewhere in the checkout.
+  return runtimeSourceFiles(checkout, target, signal, "checkout", ["jiuwenswarm/runtime/session", "jiuwenswarm/server/runtime/session"]);
+}
+
+/** Use the release segment for Bundle compatibility and the normalized PEP 440 version for installed metadata. */
+export function jiuwenswarmCheckoutVersion(version: string) {
+  const match = /^(\d+\.\d+\.\d+)(?:[._-]?(alpha|beta|preview|pre|rc|a|b|c)[._-]?(\d*))?$/iu.exec(version);
+  if (!match?.[1]) throw unavailable("jiuwenswarm", `unsupported Python checkout version ${JSON.stringify(version)}`);
+  const compatibility = exactNpmVersion(match[1], "jiuwenswarm");
+  const label = match[2]?.toLowerCase();
+  const stage = label === undefined ? "" : label.startsWith("a") ? "a" : label.startsWith("b") ? "b" : "rc";
+  const distribution = stage ? compatibility + stage + (match[3] ?? "").replace(/^0+(?=\d)/u, "").padStart(1, "0") : compatibility;
+  return { compatibility, distribution };
+}
+
 export const jiuwenswarmMultimodalRunner = fileURLToPath(new URL("./assets/multimodal-runner.py", import.meta.url));
 const jiuwenswarmToolPolicy = {
   source: fileURLToPath(new URL("./assets/tool_policy.py", import.meta.url)), target: "jiuwenswarm/tool_policy.py",
@@ -81,6 +100,18 @@ export function jiuwenswarmProcessCliProbe(executable: string): { executable: st
         `    print(${JSON.stringify(JIUWENSWARM_PROCESS_CLI_MARKER)})`,
       ].join("\n"),
     ],
+  };
+}
+
+export function jiuwenswarmDistributionProbe(executable: string, version: string) {
+  return {
+    executable,
+    args: ["-I", "-c", [
+      "import sys; from importlib import metadata",
+      "versions = {p.metadata['Name'].lower(): p.version for p in metadata.distributions()}",
+      "actual = versions.get('workswarm') or versions.get('jiuwenswarm')",
+      "assert actual == sys.argv[1], f'JiuwenSwarm distribution version mismatch: expected {sys.argv[1]}, got {actual}'",
+    ].join("; "), version],
   };
 }
 
@@ -316,8 +347,7 @@ export async function jiuwenswarmDockerRuntimeInstallation(
       args: ["-c", "import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)"],
     },
     jiuwenswarmProcessCliProbe(`${home}/bin/python`),
-    ...(selection === undefined ? [] : [{ executable: `${home}/bin/python`, args: ["-c",
-      `from importlib import metadata; d = {p.metadata['Name'].lower():p.version for p in metadata.distributions()}; assert (d.get('workswarm') or d.get('jiuwenswarm')) == ${JSON.stringify(selection.version)}`] }]),
+    ...(selection === undefined ? [] : [jiuwenswarmDistributionProbe(`${home}/bin/python`, selection.version)]),
     { executable: `${home}/bin/python`, args: ["{root}/jiuwenswarm/probe-rwlock.py"] },
   ];
   const hash = createHash("sha256").update("jiuwenswarm-docker-runtime-1").update(rewriteRequirements).update(uv.version);

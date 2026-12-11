@@ -1,4 +1,4 @@
-import { appendFile, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { appendFile, chmod, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
@@ -8,17 +8,18 @@ import { stringify } from "yaml";
 import { runCli } from "../../src/cli/main.js";
 import type { PluginFactoryContext } from "../../src/core/contracts/plugin.js";
 import type { Solver } from "../../src/core/contracts/solver.js";
+import { assertResumeSolverProvenance, assertSolverProvenance } from "../../src/core/results/solver-provenance.js";
 import { runDockerCommand } from "../../src/infrastructure/containers/command.js";
 import { DockerRuntime } from "../../src/infrastructure/containers/runtime.js";
 import { PINNED_NODE_IMAGE, type DockerCommand } from "../../src/infrastructure/containers/runtime-contract.js";
 import { copyRuntimeArchive, prepareRaySolverRuntime, readRunSolverRuntime, receiveRuntimeArchive, retainRunSolverRuntime, runtimeArchivePath,
   solverRuntimeReference, stageSolverRuntime } from "../../src/infrastructure/ray/solver-runtime-input.js";
-import { prepareLocalRuntime } from "../../src/infrastructure/runtime-installation/install.js";
+import { prepareLocalRuntime, runRuntimeCommand } from "../../src/infrastructure/runtime-installation/install.js";
 import { TransferClient } from "../../src/infrastructure/transfer/client.js";
 import { startTransferReceiver } from "../../src/infrastructure/transfer/https.js";
-import { discoverBundleHarness } from "../../src/runtimes/agentbundle/harness-source.js";
+import { BundleHarnessSelection, bundleRuntimeInput, discoverBundleHarness, inspectBundleHarness } from "../../src/runtimes/agentbundle/harness-source.js";
 import { codexRuntimeInstallation } from "../../src/runtimes/codex/runtime.js";
-import { inspectPiSdk } from "../../src/runtimes/pi/sdk-source.js";
+import { inspectPiSdk, PiSdkSelection } from "../../src/runtimes/pi/sdk-source.js";
 import { nativeCodeInstallation } from "../../src/runtimes/shared/native-code-runtime.js";
 import { discoverNativeSolver, nativeRuntimeInput, selectNativeRuntime } from "../../src/runtimes/shared/native-solver-source.js";
 import { parseRuntimeSource } from "../../src/runtimes/shared/runtime-source.js";
@@ -46,13 +47,14 @@ async function fixture() {
   return root;
 }
 
-function select(root: string, mode: "local" | "docker", source: NonNullable<ReturnType<typeof parseRuntimeSource>>) {
+function select(root: string, mode: "local" | "docker", source: NonNullable<ReturnType<typeof parseRuntimeSource>>,
+  runtimeInstallation: NonNullable<Solver["runtimeInstallation"]> = codexRuntimeInstallation) {
   const context: PluginFactoryContext = {
     environmentName: mode, configDirectory: root, services: {}, resolvePath: path => join(root, path),
   };
   const solver: Solver = {
     requirements: () => [],
-    runtimeInstallation: codexRuntimeInstallation,
+    runtimeInstallation,
     async solve() { throw new Error("this test prepares the CLI without calling a model"); },
   };
   const dispose = selectNativeRuntime("codex", solver, source, context, {});
@@ -159,6 +161,154 @@ test("Hermes recognizes the release stamped onto a checkout with placeholder pro
   await expect(detect()).resolves.toMatchObject({ kind: "checkout", version: "0.21.6" });
 });
 
+test.each(["package", "checkout"] as const)("DSH multimodal SDK probe resolves from the selected %s", async kind => {
+  const root = await fixture();
+  const candidate = join(root, "candidate");
+  const bundle = join(process.cwd(), "tests/fixtures/agentbundle/dsh-deepswe");
+  const version = "0.2.2-rc.1";
+  const workspace = kind === "checkout";
+  const cli = workspace ? join(candidate, "apps/cli") : candidate;
+  const sdkRoot = workspace ? "dsh-candidate/packages/sdk-client" : "dsh-candidate/node_modules/@deepseek-ai/dsh-sdk-client";
+  await mkdir(join(cli, "lib"), { recursive: true });
+  await writeFile(join(cli, "package.json"), JSON.stringify({ name: "@deepseek-ai/dsh", version }));
+  await writeFile(join(cli, "lib/bin.js"), `console.log(${JSON.stringify(version)});`);
+  if (workspace) {
+    await writeFile(join(candidate, "package.json"), JSON.stringify({ packageManager: "pnpm@11.7.0" }));
+    await writeFile(join(candidate, "pnpm-lock.yaml"), "");
+    await mkdir(join(candidate, "packages/sdk-client"), { recursive: true });
+    await writeFile(join(candidate, "packages/sdk-client/package.json"), '{"name":"@deepseek-ai/dsh-sdk-client"}');
+  }
+  const selected = new BundleHarnessSelection({ path: "candidate" }, root, "local");
+  try {
+    const { installation, dshSdkBase } = await selected.get({ name: "dsh", versionRange: version }, bundle, signal);
+    expect(dshSdkBase).toBe(workspace ? `${sdkRoot}/package.json` : "dsh-candidate/package.json");
+    if (!workspace) expect(installation.commands[0]?.args).toContain(`@deepseek-ai/dsh-sdk-client@${version}`);
+    const runner = installation.files.find(file => file.target === "dsh-multimodal-runner.mjs")!;
+    const probe = installation.probes.find(probe => probe.args.includes("--probe"))!;
+    await writeFile(join(root, runner.target), await readFile(runner.source));
+    const llmRoot = workspace ? `${sdkRoot}/node_modules/@deepseek-ai/dsh-llm` : "dsh-candidate/node_modules/@deepseek-ai/dsh-llm";
+    for (const [path, name, exports, code] of [
+      [sdkRoot, "@deepseek-ai/dsh-sdk-client", ".", "export class DeepSeekHarness {}"],
+      [llmRoot, "@deepseek-ai/dsh-llm", "./assistant-stream", "export function lastAssistantStreamChunk() {}"],
+    ] as const) {
+      await mkdir(join(root, path), { recursive: true });
+      await writeFile(join(root, path, "package.json"), JSON.stringify({ name, exports: { [exports]: "./index.mjs" } }));
+      await writeFile(join(root, path, "index.mjs"), code);
+    }
+    await expect(runRuntimeCommand(probe, root, signal)).resolves.toBeUndefined();
+  } finally { await selected.dispose(); }
+}, 30_000);
+
+test("JiuwenSwarm refuses an unverified release and uses a Python prerelease checkout across inspection, staging and preparation", async () => {
+  const root = await fixture();
+  const checkout = join(root, "candidate");
+  const bundle = join(process.cwd(), "tests/fixtures/agentbundle/jiuwenswarm");
+  const cli = join(checkout, "jiuwenswarm/channels/process_cli");
+  const bin = join(checkout, ".venv", process.platform === "win32" ? "Scripts" : "bin");
+  for (const directory of [cli, bin, join(checkout, ".evaluator-jiuwen-wheels")]) await mkdir(directory, { recursive: true });
+  await writeFile(join(checkout, "pyproject.toml"), '[project]\nname = "workswarm"\nversion = "0.2.5.beta1"\n');
+  await writeFile(join(cli, "main.py"), "");
+  for (const directory of ["jiuwenswarm/runtime/session", "jiuwenswarm/server/runtime/session", "sessions"]) {
+    await mkdir(join(checkout, directory), { recursive: true });
+    await writeFile(join(checkout, directory, "__init__.py"), "");
+  }
+  for (const name of process.platform === "win32" ? ["jiuwenswarm-process.exe", "python.exe"] : ["jiuwenswarm-process", "python"]) {
+    const executable = join(bin, name);
+    await writeFile(executable, "");
+    await chmod(executable, 0o755);
+  }
+  for (const distribution of ["openjiuwen", "intelli_router"])
+    await writeFile(join(checkout, `.evaluator-jiuwen-wheels/${distribution}-1.0.0-py3-none-any.whl`), "");
+  vi.stubEnv("JIUWENSWARM_CHECKOUT", checkout);
+  const harness = { name: "jiuwenswarm", versionRange: ">=0.2,<0.3" };
+  for (const environment of ["local", "docker"]) {
+    const source = { version: "0.2.5" };
+    const rejected = new BundleHarnessSelection(source, root, environment);
+    try {
+      await expect(inspectBundleHarness(bundle, source, root, process.env, environment, signal)).resolves.toMatchObject({
+        status: "unavailable", diagnostic: expect.stringContaining("no verified release"),
+      });
+      await expect(rejected.get(harness, bundle, signal)).rejects.toThrow("no verified release");
+    } finally { await rejected.dispose(); }
+  }
+  for (const source of [{ path: "candidate" }, { source: "local" as const }]) {
+    await expect(inspectBundleHarness(bundle, source, root, process.env, "local", signal)).resolves.toMatchObject({
+      status: "recognized", version: "0.2.5b1",
+    });
+    const input = await bundleRuntimeInput(bundle, source, root, signal);
+    expect(input?.files.map(file => file.target)).toEqual(expect.arrayContaining([
+      "runtime/jiuwenswarm/channels/process_cli/main.py", "runtime/.evaluator-jiuwen-wheels/openjiuwen-1.0.0-py3-none-any.whl",
+      "runtime/jiuwenswarm/runtime/session/__init__.py", "runtime/jiuwenswarm/server/runtime/session/__init__.py",
+    ]));
+    expect(input?.files.some(file => /\/(?:\.venv|sessions)\//u.test(file.target))).toBe(false);
+    const selected = new BundleHarnessSelection(source, root, "local");
+    try {
+      const prepared = await selected.get(harness, bundle, signal);
+      expect(prepared.version).toBe("0.2.5");
+      expect(prepared.distributionVersion).toBe("0.2.5b1");
+      expect(prepared.installation.probes.some(probe => probe.args.at(-1) === "0.2.5b1")).toBe(true);
+      expect(prepared.installation.probes.at(-1)?.env?.PYTHONPATH).toBe("{root}/jiuwenswarm-candidate");
+      expect(prepared.installation.files.map(file => file.target)).toContain("jiuwenswarm-candidate/jiuwenswarm/runtime/session/__init__.py");
+    } finally { await selected.dispose(); }
+  }
+}, 30_000);
+
+test("a changed Evaluator launcher preserves selected-runtime resume, while worker and legacy checks retain recipe validation", async () => {
+  const root = await fixture();
+  const launcher = join(root, "launcher.mjs");
+  const runtimeInstallation = async (active: AbortSignal) => {
+    const base = await codexRuntimeInstallation(active);
+    return { ...base, files: [...base.files, { source: launcher, target: "test-launcher.mjs" }] };
+  };
+  const original = select(root, "local", { path: "candidate" }, runtimeInstallation);
+  const updated = select(root, "local", { path: "candidate" }, runtimeInstallation);
+  try {
+    await writeFile(launcher, "export const launcher = 1;");
+    const locked = await original.solver.provenance!(signal);
+    const { runtimeSourceContent: _content, ...legacy } = locked;
+    expect(() => assertResumeSolverProvenance(legacy, locked)).not.toThrow();
+    await writeFile(launcher, "export const launcher = 2;");
+    const actual = await updated.solver.provenance!(signal);
+    expect(actual.runtimeContent).not.toBe(locked.runtimeContent);
+    expect(actual.runtimeSourceContent).toBe(locked.runtimeSourceContent);
+    expect(() => assertResumeSolverProvenance(locked, actual)).not.toThrow();
+    expect(() => assertResumeSolverProvenance(legacy, actual)).toThrow("SOURCE_CHANGED");
+    expect(() => assertSolverProvenance(locked, actual)).toThrow("SOURCE_CHANGED");
+  } finally { await Promise.all([original.dispose(), updated.dispose()]); }
+});
+
+test("Pi managed SDK provenance uses its locked dependencies independently of the recipe", async () => {
+  const root = await fixture();
+  const sdk = "@earendil-works/pi-coding-agent";
+  const manifest = join(root, "package.json");
+  const lock = join(root, "package-lock.json");
+  await writeFile(manifest, JSON.stringify({ dependencies: { [sdk]: "1.1.0" } }));
+  const writeLock = (integrity: string, dependency: string, other: string) => writeFile(lock, JSON.stringify({
+    packages: {
+      [`node_modules/${sdk}`]: { integrity, dependencies: { "sdk-dependency": "^1.0.0" } },
+      "node_modules/sdk-dependency": { version: dependency },
+      "node_modules/evaluator-dependency": { integrity: other },
+    },
+  }));
+  const get = async (id: string) => {
+    const selected = new PiSdkSelection({ version: "1.1.0" }, root);
+    try {
+      return await selected.get({ id, files: [{ source: manifest, target: "package.json" }, { source: lock, target: "package-lock.json" }],
+        commands: [], probes: [] }, signal);
+    } finally { await selected.dispose(); }
+  };
+  await writeLock("sha512-sdk", "1.0.0", "sha512-other");
+  const first = await get("evaluator-first");
+  await writeLock("sha512-sdk", "1.0.0", "sha512-updated");
+  const next = await get("evaluator-next");
+  expect(next.identity).not.toBe(first.identity);
+  expect(next.sourceIdentity).toBe(first.sourceIdentity);
+  await writeLock("sha512-sdk", "1.1.0", "sha512-updated");
+  expect((await get("evaluator-next")).sourceIdentity).not.toBe(first.sourceIdentity);
+  await writeLock("sha512-changed-sdk", "1.0.0", "sha512-updated");
+  expect((await get("evaluator-next")).sourceIdentity).not.toBe(first.sourceIdentity);
+});
+
 test("a local candidate is snapshotted and a same-version byte change gets a new identity", async () => {
   const root = await fixture();
   const npm = join(root, "node_modules", "@openai");
@@ -179,6 +329,7 @@ test("a local candidate is snapshotted and a same-version byte change gets a new
       const newIdentity = await updated.solver.provenance!(signal);
       expect(newIdentity.harnessVersion).toBe(locked.harnessVersion);
       expect(newIdentity.runtimeContent).not.toBe(locked.runtimeContent);
+      expect(() => assertResumeSolverProvenance(locked, newIdentity)).toThrow("SOURCE_CHANGED");
     } finally { await updated.dispose(); }
   } finally { await original.dispose(); }
 });

@@ -103,7 +103,8 @@ export class SimpleAgentSolver implements Solver {
         signal.throwIfAborted();
         if (selectedSdk) {
           const selected = await selectedSdk.get(await this.baseInstallation(signal), signal);
-          return { piSdkVersion: selected.version, runtimeContent: selected.identity, ...toolPolicyProvenance(policy, "pi-sdk") };
+          return { piSdkVersion: selected.version, runtimeContent: selected.identity,
+            runtimeSourceContent: selected.sourceIdentity, ...toolPolicyProvenance(policy, "pi-sdk") };
         }
         const entry = import.meta.resolve("@earendil-works/pi-coding-agent");
         const { version } = JSON.parse(await readFile(new URL("../package.json", entry), { encoding: "utf8", signal }));

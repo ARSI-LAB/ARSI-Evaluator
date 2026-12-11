@@ -7,12 +7,12 @@ import type { RuntimeInstallation } from "../../core/contracts/environment.js";
 import type { SolverRuntimeInput } from "../../core/contracts/config-transport.js";
 import type { SolverRuntimeInspection } from "../../core/contracts/experiment-commands.js";
 import type { NetworkAccess } from "../../core/contracts/network.js";
-import { copyRuntimeInventory, runtimeInventory } from "../../infrastructure/runtime-installation/install.js";
+import { copyRuntimeInventory, runtimeInventory, runtimeSourceIdentity } from "../../infrastructure/runtime-installation/install.js";
 import { DEEPAGENTS_VERSION, deepagentsDockerRuntimeInstallation, deepagentsRuntimeInstallation } from "../deepagents/runtime.js";
 import { selectLocalDsh } from "../dsh/local-runtime.js";
 import { DSH_VERSION, dshRuntimeInstallation, describeDshBundleRuntime } from "../dsh/runtime.js";
 import { HERMES_VERSION, hermesRuntimeInstallation } from "../hermes/runtime.js";
-import { JIUWENSWARM_DOCKER_SOURCE_TARGET, JIUWENSWARM_VERSION, jiuwenswarmDependencyWheels, jiuwenswarmDockerRuntimeInstallation, jiuwenswarmRuntimeInstallation, resolveJiuwenswarmCommand } from "../jiuwenswarm/runtime.js";
+import { JIUWENSWARM_DOCKER_SOURCE_TARGET, JIUWENSWARM_LOCAL_SOURCE_TARGET, JIUWENSWARM_VERSION, jiuwenswarmCheckoutFiles, jiuwenswarmCheckoutVersion, jiuwenswarmDependencyWheels, jiuwenswarmDistributionProbe, jiuwenswarmDockerRuntimeInstallation, jiuwenswarmProcessCliProbe, jiuwenswarmRuntimeInstallation, resolveJiuwenswarmCommand, resolveJiuwenswarmPython } from "../jiuwenswarm/runtime.js";
 import { inspectPiSdk, piRuntimeInput } from "../pi/sdk-source.js";
 import { PI_VERSION } from "../pi/agentbundle-runtime.js";
 import { exactNpmVersion, fileInfo, packageRoot, pathEntries, readPackage, runtimeSourceFiles, unavailable, type RuntimeSource } from "../shared/runtime-source.js";
@@ -132,9 +132,26 @@ export async function discoverBundleHarness(name: string, source: Exclude<Runtim
 }
 
 function validateVersion(name: string, version: string) {
+  if (name === "jiuwenswarm")
+    throw unavailable(name, "runtime.version is unavailable because there is no verified release providing jiuwenswarm-process; use runtime.path or runtime.source: local");
   exactNpmVersion(version, name);
-  if (name === "jiuwenswarm" && version !== JIUWENSWARM_VERSION)
-    throw unavailable(name, "no verified release with jiuwenswarm-process; use runtime.path with a checkout providing the headless CLI");
+}
+
+function candidateVersion(name: string, version: string) {
+  return name === "jiuwenswarm" ? jiuwenswarmCheckoutVersion(version)
+    : { compatibility: exactNpmVersion(version, name), distribution: undefined };
+}
+
+async function dshWorkspaceSdkBase(files: RuntimeInstallation["files"]): Promise<string> {
+  let sdk: string | undefined;
+  for (const file of files) {
+    if (!file.target.endsWith("/package.json") || (await readPackage(dirname(file.source)))?.name !== "@deepseek-ai/dsh-sdk-client")
+      continue;
+    if (sdk !== undefined) throw unavailable("dsh", "the selected workspace contains multiple @deepseek-ai/dsh-sdk-client packages");
+    sdk = file.target;
+  }
+  if (sdk === undefined) throw unavailable("dsh", "the selected workspace is missing @deepseek-ai/dsh-sdk-client");
+  return sdk;
 }
 
 export async function bundleRuntimeInput(bundle: string, source: RuntimeSource | undefined, directory: string,
@@ -143,12 +160,13 @@ export async function bundleRuntimeInput(bundle: string, source: RuntimeSource |
   const { harness } = await verifyBundleCandidate(resolve(directory, bundle));
   if (harness.name === "pi") return piRuntimeInput(source, directory, signal);
   const found = await discoverBundleHarness(harness.name, source, directory, process.env);
-  assertHarnessVersionCompatible(found.version, harness.versionRange);
+  assertHarnessVersionCompatible(candidateVersion(harness.name, found.version).compatibility, harness.versionRange);
   if ((await fileInfo(found.path))?.isFile()) {
     const entry = `runtime/${basename(found.path)}`;
     return { entry, files: [{ source: found.path, target: entry }] };
   }
-  const files = await runtimeSourceFiles(found.path, "runtime", signal, found.kind);
+  const files = harness.name === "jiuwenswarm" ? await jiuwenswarmCheckoutFiles(found.path, "runtime", signal)
+    : await runtimeSourceFiles(found.path, "runtime", signal, found.kind);
   if (harness.name === "jiuwenswarm") {
     files.push(...(await jiuwenswarmDependencyWheels(found.path)).map(file => ({
       source: file.source, target: `runtime/.evaluator-jiuwen-wheels/${basename(file.source)}`,
@@ -193,8 +211,9 @@ export async function inspectBundleHarness(bundle: string, source: RuntimeSource
       return { harness: name, source: selection, kind: "managed", version: source.version, status: "recognized" };
     }
     const found = await discoverBundleHarness(name, source ?? { source: "local" }, directory, env);
-    assertHarnessVersionCompatible(found.version, harness.versionRange);
-    return { harness: name, source: selection, kind: found.kind, version: found.version, status: "recognized" };
+    const version = candidateVersion(name, found.version);
+    assertHarnessVersionCompatible(version.compatibility, harness.versionRange);
+    return { harness: name, source: selection, kind: found.kind, version: version.distribution ?? version.compatibility, status: "recognized" };
   } catch (error) {
     signal.throwIfAborted();
     return { ...(name ? { harness: name } : {}), source: selection, kind: "unknown", status: "unavailable",
@@ -215,30 +234,43 @@ export class BundleHarnessSelection {
   }
 
   private async prepare({ name, versionRange }: { name: string; versionRange: string }, bundle: string, signal: AbortSignal): Promise<{
-    installation: RuntimeInstallation; version: string; identity: string; dshEntry?: string; deepagentsTarget?: string; jiuwenswarmCommand?: string;
+    installation: RuntimeInstallation; version: string; distributionVersion?: string; identity: string; sourceIdentity: string;
+    dshEntry?: string; dshSdkBase?: string; deepagentsTarget?: string; jiuwenswarmPython?: string;
   }> {
     signal.throwIfAborted();
     if (name === "dify") throw unavailable(name, "configure the remote workflow through agentbundle.dify");
-    const selectedVersion = "version" in this.source ? this.source.version : undefined;
-    if (selectedVersion) validateVersion(name, selectedVersion);
-    const candidate = "version" in this.source ? undefined : await discoverBundleHarness(name, this.source, this.directory, process.env);
-    const version = exactNpmVersion(selectedVersion ?? candidate!.version, name);
+    const source = this.source;
+    let candidate: Candidate | undefined;
+    let version: string;
+    let distributionVersion: string | undefined;
+    if ("version" in source) {
+      validateVersion(name, source.version);
+      version = source.version;
+    } else {
+      candidate = await discoverBundleHarness(name, source, this.directory, process.env);
+      const selectedVersion = candidateVersion(name, candidate.version);
+      version = selectedVersion.compatibility;
+      distributionVersion = selectedVersion.distribution;
+    }
     assertHarnessVersionCompatible(version, versionRange);
     const docker = this.environment === "docker";
     const stage = this.stage = await mkdtemp(join(tmpdir(), `evaluator-${name}-selection-`));
-    const extra: { dshEntry?: string; deepagentsTarget?: string; jiuwenswarmCommand?: string } = {};
+    const extra: { dshEntry?: string; dshSdkBase?: string; deepagentsTarget?: string; jiuwenswarmPython?: string } = {};
+    let sourceFiles: RuntimeInstallation["files"] = [];
     let installation: RuntimeInstallation;
     switch (name) {
       case "dsh": {
         if (!candidate) {
           this.dsh = await describeDshBundleRuntime("docker", signal, versionRange, undefined, this.network, version);
           installation = this.dsh.installation;
+          sourceFiles = installation.files.filter(file => file.target === "package-lock.json");
           break;
         }
         const defaults = await dshRuntimeInstallation(signal);
         const files = defaults.files.filter(file => !["package.json", "package-lock.json"].includes(file.target));
         const root = "dsh-candidate";
-        files.push(...await runtimeSourceFiles(candidate.path, root, signal, candidate.kind));
+        sourceFiles = await runtimeSourceFiles(candidate.path, root, signal, candidate.kind);
+        files.push(...sourceFiles);
         const commands: RuntimeInstallation["commands"] = [];
         if (candidate.kind === "checkout") {
           const manifest = await readPackage(candidate.path);
@@ -248,43 +280,58 @@ export class BundleHarnessSelection {
           commands.push({ executable: "npm", args: [...command, "install", "--frozen-lockfile"], cwd: root },
             { executable: "npm", args: [...command, "run", "build"], cwd: root });
           extra.dshEntry = `${root}/apps/cli/lib/bin.js`;
+          extra.dshSdkBase = await dshWorkspaceSdkBase(sourceFiles);
         } else {
-          commands.push({ executable: "npm", args: ["install", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund"], cwd: root });
+          // Published DSH lists the SDK as a dev dependency. The installed
+          // copy needs it in production for the Evaluator's multimodal runner.
+          commands.push({ executable: "npm", args: ["install", "--save-prod", "--omit=dev", "--ignore-scripts",
+            "--no-audit", "--no-fund", `@deepseek-ai/dsh-sdk-client@${version}`], cwd: root });
           extra.dshEntry = `${root}/lib/bin.js`;
+          extra.dshSdkBase = `${root}/package.json`;
         }
         installation = { ...defaults, files, commands, probes: [...defaults.probes.slice(1),
-          { executable: "node", args: [extra.dshEntry, "--version"] }] };
+          { executable: "node", args: [extra.dshEntry, "--version"] },
+          { executable: "node", args: ["dsh-multimodal-runner.mjs", "--probe", extra.dshSdkBase] }] };
         break;
       }
       case "deepagents": {
         const constraints = join(stage, "constraints.txt");
         await writeFile(constraints, `deepagents==${version}\n`);
         const target = candidate?.kind === "package" ? `deepagents-candidate/${basename(candidate.path)}` : "deepagents-candidate";
-        const files = !candidate ? [] : candidate.kind === "package" ? [{ source: candidate.path, target }]
+        sourceFiles = !candidate ? [] : candidate.kind === "package" ? [{ source: candidate.path, target }]
           : await runtimeSourceFiles(candidate.path, target, signal);
         if (candidate) extra.deepagentsTarget = target;
-        const options = { version, constraints, files, ...(candidate ? { target } : {}) };
+        const options = { version, constraints, files: sourceFiles, ...(candidate ? { target } : {}) };
         installation = docker ? await deepagentsDockerRuntimeInstallation(bundle, signal, options)
           : await deepagentsRuntimeInstallation(signal, options);
         break;
       }
-      case "hermes":
+      case "hermes": {
+        if (candidate) sourceFiles = await runtimeSourceFiles(candidate.path, "hermes-agent", signal);
         installation = await hermesRuntimeInstallation(signal, this.network, docker, { version,
-          ...(candidate ? { files: await runtimeSourceFiles(candidate.path, "hermes-agent", signal) } : {}) });
+          ...(candidate ? { files: sourceFiles } : {}) });
         break;
+      }
       case "jiuwenswarm": {
-        if (!candidate) installation = docker ? await jiuwenswarmDockerRuntimeInstallation(bundle, signal) : await jiuwenswarmRuntimeInstallation(signal);
-        else if (docker) {
-          const files = (await runtimeSourceFiles(candidate.path, JIUWENSWARM_DOCKER_SOURCE_TARGET, signal))
+        if (!candidate || distributionVersion === undefined) throw unavailable(name, "a headless checkout is required");
+        if (docker) {
+          sourceFiles = (await jiuwenswarmCheckoutFiles(candidate.path, JIUWENSWARM_DOCKER_SOURCE_TARGET, signal))
             .filter(file => /^(?:pyproject\.toml|MANIFEST\.in|LICENSE|OPEN_SOURCE_SOFTWARE_NOTICE\.md|jiuwenswarm\/|jiuwenbox\/)/u
               .test(file.target.slice(JIUWENSWARM_DOCKER_SOURCE_TARGET.length + 1)));
-          installation = await jiuwenswarmDockerRuntimeInstallation(bundle, signal, { checkout: candidate.path, files, version });
+          installation = await jiuwenswarmDockerRuntimeInstallation(bundle, signal, {
+            checkout: candidate.path, files: sourceFiles, version: distributionVersion,
+          });
+          sourceFiles = [...sourceFiles, ...installation.files.filter(file => file.target.startsWith("jiuwenswarm/deps/"))];
         } else {
           const command = await resolveJiuwenswarmCommand({ JIUWENSWARM_CHECKOUT: candidate.path });
           if (!command) throw unavailable(name, "the checkout has no prepared local jiuwenswarm-process; run uv sync in the checkout or use Docker");
-          extra.jiuwenswarmCommand = command.command;
+          const python = extra.jiuwenswarmPython = await resolveJiuwenswarmPython(command.command);
           const base = await jiuwenswarmRuntimeInstallation(signal);
-          installation = { ...base, files: [...base.files, ...await runtimeSourceFiles(candidate.path, "jiuwenswarm-candidate", signal)] };
+          sourceFiles = await jiuwenswarmCheckoutFiles(candidate.path, JIUWENSWARM_LOCAL_SOURCE_TARGET, signal);
+          installation = { ...base, files: [...base.files, ...sourceFiles], probes: [...base.probes,
+            jiuwenswarmDistributionProbe(python, distributionVersion),
+            { ...jiuwenswarmProcessCliProbe(python), env: { PYTHONPATH: `{root}/${JIUWENSWARM_LOCAL_SOURCE_TARGET}` } },
+          ] };
         }
         break;
       }
@@ -294,7 +341,8 @@ export class BundleHarnessSelection {
     const inventory = await runtimeInventory(installation, "source", signal);
     const snapshot = join(stage, "snapshot");
     await copyRuntimeInventory(inventory, snapshot, signal);
-    return { ...extra, version, identity: inventory.identity, installation: { ...installation,
+    return { ...extra, version, ...(distributionVersion === undefined ? {} : { distributionVersion }), identity: inventory.identity,
+      sourceIdentity: runtimeSourceIdentity(inventory, sourceFiles.map(file => file.target), distributionVersion ?? version), installation: { ...installation,
       id: `${name}:${inventory.identity}`,
       files: inventory.files.map(file => ({ source: join(snapshot, file.target), target: file.target })) } };
   }

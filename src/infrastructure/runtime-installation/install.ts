@@ -97,6 +97,20 @@ export type RuntimeInventory = {
   probes: RuntimeInstallCommand[];
 };
 
+/** Identify selected input bytes independently of the Evaluator installation recipe. */
+export function runtimeSourceIdentity(
+  inventory: RuntimeInventory,
+  targets: readonly string[],
+  version?: string,
+): string {
+  const selected = new Set(targets);
+  return createHash("sha256").update(canonicalJson({
+    version: version ?? null,
+    files: inventory.files.filter(file => selected.has(file.target))
+      .map(({ target, digest }) => ({ target, digest })),
+  })).digest("hex");
+}
+
 function snapshotCommand(command: RuntimeInstallCommand): RuntimeInstallCommand {
   validateCommand(command);
   return {

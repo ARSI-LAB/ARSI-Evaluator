@@ -29,6 +29,8 @@ benchmark:
 | AgentBundle DSH、Hermes、DeepAgents、JiuwenSwarm | `config.path` 指向 Bundle，`config.runtime.path` 指向 Harness。DSH 支持 npm 包和工作区，Hermes 支持 release tag 和兼容 checkout，DeepAgents 支持 Python 项目和纯 Python wheel，JiuwenSwarm checkout 须提供 `jiuwenswarm-process` 及 Docker 安装所需配套 wheel。 |
 | Dify、其他内置和远程 Solver | 使用对应服务或插件配置。自定义 Solver 通过 [Cordis patch](../development/external-plugins.md) 注册。 |
 
+JiuwenSwarm 请用 `runtime.path` 或 `runtime.source: local` 选择带 headless 入口的 checkout。Local 环境使用该 checkout 通过 `uv sync` 准备的 Python 环境。当前没有可验证的 headless 发布物，因此 `runtime.version` 不适用于 JiuwenSwarm。`inspect` 显示 Python 发行版版本，例如 `0.2.5b1`，Bundle 按对应的兼容版本 `0.2.5` 校验。
+
 运行 `arsi-evaluator inspect experiment.yaml`，查看 `solverRuntime` 的来源、布局、可读版本和目标平台。识别成功后运行 `arsi-evaluator warmup experiment.yaml`，在任务环境中准备并验证实际 CLI。在使用 Docker 的 Ray 或 Ray Jobs 实验中，Evaluator 会分发显式选择的宿主来源快照。
 
 ## 控制工具和网页访问

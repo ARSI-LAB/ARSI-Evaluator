@@ -262,6 +262,9 @@ export class AgentBundleSolver implements Solver {
     }
     if (this.selected !== undefined) {
       provenance.runtimeContent = this.selected.identity;
+      provenance.runtimeSourceContent = this.selected.sourceIdentity;
+      if ("distributionVersion" in this.selected && this.selected.distributionVersion !== undefined)
+        provenance.runtimeDistributionVersion = this.selected.distributionVersion;
       if (identified.harness.name === "pi") provenance.piSdkVersion = this.selected.version;
     }
     return provenance;
@@ -298,8 +301,9 @@ export class AgentBundleSolver implements Solver {
     const bundle = { network: this.network, path: this.path, model, auth: this.auth, options,
       harnessVersion: this.harnessVersion,
       ...(extra && "deepagentsTarget" in extra && extra.deepagentsTarget ? { deepagentsTarget: extra.deepagentsTarget } : {}),
-      ...(extra && "jiuwenswarmCommand" in extra && extra.jiuwenswarmCommand ? { jiuwenswarmCommand: extra.jiuwenswarmCommand } : {}),
+      ...(extra && "jiuwenswarmPython" in extra && extra.jiuwenswarmPython ? { jiuwenswarmPython: extra.jiuwenswarmPython } : {}),
       ...(extra && "dshEntry" in extra && extra.dshEntry ? { dshEntry: extra.dshEntry } : {}),
+      ...(extra && "dshSdkBase" in extra && extra.dshSdkBase ? { dshSdkBase: extra.dshSdkBase } : {}),
     };
     if (candidate.harness.name === "deepagents") {
       if (this.options.environmentName === "docker") return prepareDeepagentsDocker(bundle, session, context, candidate);
