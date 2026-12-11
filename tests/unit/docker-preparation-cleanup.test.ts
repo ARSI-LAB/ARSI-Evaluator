@@ -36,6 +36,8 @@ async function fixture() {
     else if (args[0] === "create") stdout = id;
     else if (args[0] === "inspect") stdout = "[]";
     else if (args[0] === "exec" && args.includes("process.stdout.write(process.platform + '/' + process.arch)")) stdout = "linux/x64";
+    else if (args[0] === "exec" && args[8] === "workdir") stdout = JSON.stringify(args[10]);
+    else if (args[0] === "exec" && args.at(-1)?.includes("process.getuid()")) stdout = JSON.stringify({ uid: 2001, gid: 2002 });
     else if (args[0] === "exec" && args[7]?.includes("const owners = []")) {
       const mounts = JSON.parse(args[8]!) as string[];
       stdout = JSON.stringify(mounts.map(path => ({ path, uid: 1000, gid: 1000, mode: 0o700 })));
@@ -86,6 +88,7 @@ test.each([false, true])("standalone launch uses a resolved image and transfers 
     try {
       expect(build).toHaveBeenCalledTimes(hasReceipt ? 0 : 1);
       expect(calls.find(args => args[0] === "create")).toEqual(expect.arrayContaining(["--pull", "never", digest]));
+      expect(session.metadata).toMatchObject({ executionOwner: { uid: 2001, gid: 2002 } });
       expect(calls.some(args => args[0] === "pull" || args[0] === "build")).toBe(false);
       expect(await leaseCount()).toBe(1);
     } finally { await Promise.all([session.dispose(signal), session.dispose(signal)]); }

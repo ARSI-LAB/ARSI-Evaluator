@@ -11,6 +11,36 @@ import { readProcess } from "../../src/infrastructure/process/output.js";
 
 const enabled = process.env.EVALUATOR_TEST_DOCKER === "1" && process.platform === "linux";
 
+test.skipIf(!enabled)("Docker uploads resolve the image workdir alias and reject descendant symlinks", async () => {
+  const root = await mkdtemp(join(tmpdir(), "evaluator-workdir-alias-"));
+  const image = `evaluator-workdir-alias:${randomUUID()}`;
+  const signal = AbortSignal.timeout(180_000);
+  let session: EnvironmentSession | undefined;
+  try {
+    await writeFile(join(root, "Dockerfile"), "FROM debian:bookworm-slim\n" +
+      "RUN mkdir -p /run/job && chown nobody:nogroup /run/job && ln -s /tmp /run/job/escape\nUSER nobody\n");
+    await runDockerCommand("docker", ["build", "--platform", "linux/amd64", "--tag", image, root], { signal });
+    const source = join(root, "payload");
+    await writeFile(source, "fixture\n", { mode: 0o600 });
+    const attempt = join(root, "attempt");
+    session = await new DockerEnvironment({ platform: "linux/amd64" }).prepare({
+      image, workdir: "/var/run/job", runtime: [], network: "none", initialFiles: [{ source, target: "input" }],
+    }, { root: attempt, agent: join(attempt, "agent"), verifier: join(attempt, "verifier"), artifacts: join(attempt, "artifacts") }, "solve", signal);
+    await session.upload(source, "/var/run/job/uploaded", signal);
+    const result = await readProcess(await session.start({
+      executable: "cat", args: ["input", "uploaded"], cwd: session.workdir, env: {}, input: null,
+    }, signal), signal);
+    expect(result).toMatchObject({ code: 0, stdout: "fixture\nfixture\n" });
+    await expect(session.upload(source, "escape/rejected", signal)).rejects.toMatchObject({ code: "TRANSFER_FAILED" });
+  } finally {
+    try { await session?.dispose(AbortSignal.timeout(30_000)); }
+    finally {
+      await runDockerCommand("docker", ["image", "rm", image], { signal: AbortSignal.timeout(30_000) }).catch(() => {});
+      await rm(root, { recursive: true, force: true });
+    }
+  }
+}, 200_000);
+
 test.skipIf(!enabled).each(["nobody", "dev"] as const)(
   "runtime uploads belong to the actual %s solver and leave other state untouched", async user => {
     const root = await mkdtemp(join(tmpdir(), "evaluator-runtime-upload-"));

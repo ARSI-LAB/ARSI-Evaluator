@@ -617,28 +617,33 @@ test("a trajectory inspection open failure is partial and still commits the hash
   expect(files.files).toContainEqual(expect.objectContaining({ path: "agent/trajectory.jsonl" }));
 });
 
-test("a task failure aborts the run and leaves the remaining tasks pending", async () => {
+test("run.onError=abort stops after a task-level permission failure", async () => {
   const { components, config } = await fixture(); components.scheduler = new LocalScheduler(1);
   const prepare = components.benchmark.prepare;
+  config.experiment.run.onError = "abort";
   components.benchmark.prepare = async (...args) => {
-    if (args[0].id === "b") throw new Error("bad row"); return prepare(...args);
+    if (args[0].id === "b") throw new Error("EACCES: permission denied reading the task fixture");
+    return prepare(...args);
   };
   const snapshot = await runEngine({ components, config, signal: new AbortController().signal });
   // Fail-fast is decided before the scheduler can replenish the completed slot.
   expect(snapshot.records.map(record => [record.key.taskId, record.executionStatus])).toEqual([["a", "completed"], ["b", "failed"]]);
   expect(snapshot.run.taskIds).toEqual(["a", "b", "c"]); expect(snapshot.run.status).toBe("error");
   expect(snapshot.pendingTaskIds).toEqual(["c"]);
+  expect(snapshot.records[1]?.errors).toContainEqual(expect.objectContaining({ message: expect.stringContaining("EACCES") }));
 });
 
-test("run.onError=continue keeps running the remaining tasks after a failure", async () => {
+test("run.onError=continue keeps running after a task-level permission failure", async () => {
   const { components, config } = await fixture(); const prepare = components.benchmark.prepare;
   config.experiment.run.onError = "continue";
   components.benchmark.prepare = async (...args) => {
-    if (args[0].id === "b") throw new Error("bad row"); return prepare(...args);
+    if (args[0].id === "b") throw new Error("EACCES: permission denied reading the task fixture");
+    return prepare(...args);
   };
   const snapshot = await runEngine({ components, config, signal: new AbortController().signal });
   expect(snapshot.records.map(record => [record.key.taskId, record.executionStatus])).toEqual([["a", "completed"], ["b", "failed"], ["c", "completed"]]);
   expect(snapshot.run.status).toBe("error"); expect(snapshot.pendingTaskIds).toEqual([]);
+  expect(snapshot.records[1]?.errors).toContainEqual(expect.objectContaining({ message: expect.stringContaining("EACCES") }));
 });
 
 test.each([false, true])("WorkBuddy submission zero or environment failure keeps later tasks and publishes the report: %s", async environmentFailure => {

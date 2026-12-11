@@ -16,7 +16,11 @@ test.skipIf(process.platform === "win32")("provisions Hermes via git clone + set
   ]);
 
   // self-provision + mirror re-lock both run under the provision env (self-contained HOME + mirror index)
-  const provisionEnv = { HOME: "{root}", PIP_INDEX_URL: "https://pypi.org/simple", UV_INDEX_URL: "https://pypi.org/simple" };
+  const provisionEnv = {
+    HOME: "{root}", HERMES_HOME: "{root}/.hermes", HERMES_RUNTIME_DIR: "{root}/.hermes/tools",
+    UV_PYTHON_INSTALL_DIR: "{root}/.local/share/uv/python",
+    PIP_INDEX_URL: "https://pypi.org/simple", UV_INDEX_URL: "https://pypi.org/simple",
+  };
   const relock = installation.commands[4]!;
   expect(relock).toMatchObject({ executable: "bash", cwd: "hermes-agent" });
   expect(relock.args![0]).toBe("-c");
@@ -61,6 +65,26 @@ test.skipIf(process.platform === "win32")("changing the pinned commit changes th
   // a different pin must yield a different digest (spot-check the inputs feed the hash)
   expect(installation.id).not.toContain(HERMES_PIN);
   expect(HERMES_PIN).toMatch(/^[0-9a-f]{40}$/);
+});
+
+test.skipIf(process.platform === "win32")("Docker supplies Hermes build tools before cloning", async () => {
+  const signal = new AbortController().signal;
+  const docker = await hermesRuntimeInstallation(signal, undefined, true);
+  expect(docker.commands[0]).toMatchObject({ executable: "bash" });
+  expect(docker.commands[0]?.args[1]).toContain("[ ! -s /etc/ssl/certs/ca-certificates.crt ]");
+  expect(docker.commands[0]?.args[1]).toContain("apt-get install -y --no-install-recommends git curl xz-utils ca-certificates");
+  expect(docker.commands[1]).toMatchObject({ executable: "git" });
+  expect(docker.files).toContainEqual(expect.objectContaining({ target: "hermes/run-provisioned.sh" }));
+  expect(docker.files).toContainEqual(expect.objectContaining({ target: "hermes/prepare-runtime-state.py" }));
+  expect(docker.commands.at(-2)?.args[1]).toContain('"$boot_py" -m pm.cli install --trust-recorded');
+  expect(docker.commands.at(-2)?.args[1]).toContain('test "$(git rev-parse HEAD)" = "' + HERMES_PIN + '"');
+  expect(docker.commands.at(-2)?.args[1]).toContain("scripts/write_install_stamp.py --output install-stamp.json --source docker");
+  expect(docker.commands.at(-2)?.args[1]).not.toContain("--distribution docker");
+  expect(docker.commands.some(command => command.args.includes("setup-hermes.sh"))).toBe(false);
+  expect(docker.commands.at(-1)?.args[1]).toContain("hermes/run-provisioned.sh");
+  const probe = docker.probes[0]?.args[1];
+  expect(probe).toContain('export HOME="$probe_home" HERMES_HOME="$probe_home"');
+  expect(probe).toContain("bash ../hermes/run-provisioned.sh hermes --version");
 });
 
 test.runIf(process.platform === "win32")("Windows explicitly rejects the POSIX Hermes installation", async () => {

@@ -1,7 +1,7 @@
 import { expectRecord } from "../../core/validation/input.js";
 import { resolveModelInput } from "../multimodal/model.js";
 import { loadAttachments, requireInputModalities } from "../multimodal/input.js";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { delimiter, dirname, join, posix } from "node:path";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
@@ -13,7 +13,7 @@ import type { AttemptContext, PreparedSolver } from "../../core/contracts/solver
 import { canonicalJson } from "../../core/results/run-manifest.js";
 import { AgentBundleError, cliJson, cliOutput, parseInstalledBundle, parseVerifiedBundle, type VerifiedBundle } from "../agentbundle/cli.js";
 
-import { HERMES_VERSION, hermesRuntimeInstallation } from "./runtime.js";
+import { HERMES_VERSION, hermesToolEnvironment } from "./runtime.js";
 import { HERMES_AUTH_ENV, hermesModelSettings } from "./model.js";
 import { consumeHermes } from "./protocol.js";
 
@@ -90,6 +90,7 @@ export async function prepareHermes(
   const hostPath = Object.entries(systemEnv).find(([key]) => key.toUpperCase() === "PATH")?.[1] ?? "";
   const env = {
     ...systemEnv,
+    ...hermesToolEnvironment(runtime.root),
     // agent-bundle install enables plugins by spawning `hermes` from PATH, so the
     // provisioned launcher dir (materialized by setup-hermes.sh --runtime-only into
     // hermes-agent/.hermes/bin — v0.21.6 has no venv/bin/hermes) must precede it.
@@ -162,6 +163,7 @@ export async function prepareHermes(
     );
     const usageFile = join(context.paths.agent, "usage.json");
     const runtimeUsageFile = local ? usageFile : path(session.agentOutputDir, "usage.json");
+    const liveEventId = randomUUID();
     let taskConfigWritten = false;
     return preparedAttempt(
       async () => {
@@ -197,7 +199,7 @@ export async function prepareHermes(
         return start(
           {
             executable: "bash",
-            args: [path(runtime.root, "hermes-agent", "scripts", "run-in-hermes-env"), "python",
+            args: [local ? path(runtime.root, "hermes-agent", "scripts", "run-in-hermes-env") : path(runtime.root, "hermes", "run-provisioned.sh"), "python",
               path(runtime.root, "hermes", "runner.py"), path(runtime.root, "hermes-agent"),
               "-z", input.prompt, "--usage-file", runtimeUsageFile, "--in", session.workdir, "-m", preparation.model.name,
               ...(preparation.model.reasoningEffort === undefined ? [] : ["--reasoning", preparation.model.reasoningEffort])],
@@ -207,6 +209,7 @@ export async function prepareHermes(
               HERMES_HOME: state,
               HERMES_YOLO_MODE: "1",
               OFFICE_AGENT_WORKDIR: path(state, "work", "office-agent"),
+              EVALUATOR_HERMES_LIVE_EVENT_ID: liveEventId,
               [HERMES_AUTH_ENV]: preparation.auth.value,
               ...(media.length ? { EVALUATOR_HERMES_MEDIA: "1" } : {}),
             },
@@ -222,7 +225,7 @@ export async function prepareHermes(
           model: preparation.model.name,
           inputModalities: preparation.model.inputModalities ?? ["text"],
           imageInputMode: preparation.model.inputModalities?.includes("image") ? "native" : "text",
-        }, local ? undefined : () => session.download(runtimeUsageFile, usageFile, signal)),
+        }, local ? undefined : () => session.download(runtimeUsageFile, usageFile, signal), liveEventId),
       ["text", "image"],
     );
   } catch (error) {

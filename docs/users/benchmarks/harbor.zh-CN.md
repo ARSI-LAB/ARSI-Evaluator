@@ -76,6 +76,8 @@ GitHub 来源的 `source.exclude` 精确匹配仓库相对路径及其子目录�
 
 支持旧式 Harbor `version = "1.0"` 或省略 version，以及使用非空 `schema_version` 标记的 Linux 任务。支持 shell verifier 的有序 `[[steps]]`：每步读取自己的指令、公开 workdir 和测试，使用步骤时限、奖励门槛及 `mean` / `final` 总分规则。共享测试先上传，步骤测试随后覆盖；步骤间保留工作区并清除私有验证材料。Python verifier 的多步骤、步骤 healthcheck 等尚未实现的字段明确拒绝。版本标记作为元数据保留，具体执行能力仍逐项检查。资源、环境变量和时限来自任务 TOML；YAML 的 `defaults` 补充缺省值。无法静态确定工作目录时，在 YAML 中设置 `defaults.workdir`。
 
+Docker 按任务声明的用户、阶段默认用户、镜像 `USER` 的顺序选择求解和评分身份。各阶段用户都可以在 `/workspace` 顶层创建条目，已有子项保留原有权限。Evaluator 上传的新文件归对应阶段的用户。共享评分按已有文件的权限访问同一工作区，独立评分容器以评分用户接收声明的产物副本。
+
 所有使用 `harbor` 的 Benchmark 共用镜像选择规则，不需要各自实现拉取逻辑：
 
 | 环境 | 选择顺序 |

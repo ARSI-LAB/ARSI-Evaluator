@@ -10,8 +10,9 @@ import { buildPackageSources, localPackageRelayBinding, openBuildPackageRelay } 
 import { constants } from "node:fs";
 import { access, chmod, cp, lstat, mkdir, mkdtemp, open, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import { captureDockerLogOwnership, makeDockerLogsWritable } from "../../../infrastructure/containers/log-ownership.js";
+import { prepareDockerExecutionUser, prepareDockerWorkdir, uploadDockerFile, type DockerExecutionOwner } from "../../../infrastructure/containers/file-access.js";
 import { assertDockerCapacity, readDockerCapacity, type DockerCapacity } from "../../../infrastructure/containers/resources.js";
 import { applyBuildPipConstraints, parseBuildPipConstraints } from "../../../infrastructure/containers/pip-constraints.js";
 import { readDirectoryModes, restoreDirectoryModes } from "../../../infrastructure/filesystem/directory-modes.js";
@@ -44,7 +45,7 @@ import { GATEWAY_SOCKET_TARGET, MODEL_FORWARDER_PORT, cleanupGatewayVolumes, cre
 import { classifyError } from "../../../core/errors/classify.js";
 import { EvaluatorError } from "../../../core/errors/evaluator-error.js";
 import { DockerSession, type DockerMetadata } from "./session.js";
-import { assertLinkFree, within, containerWorkdir, containerFileTarget } from "./paths.js";
+import { assertLinkFree, within, containerWorkdir, containerFileTarget, validateDockerWorkdir } from "./paths.js";
 
 // Direct egress to pypi.org/deb.debian.org is unreliable on CN networks, so the
 // Task builds receive explicit per-run network settings.
@@ -809,61 +810,20 @@ export class DockerEnvironment implements Environment {
     return { forwardedEnv, isolatedGateway, allowlist, modelPolicy, containerEnv };
   }
 
-  private async stageContainerFiles(containerId: string, spec: EnvironmentSpec, workdir: string, stateRoot: string | undefined, signal: AbortSignal): Promise<void> {
-    if (stateRoot) {
-      await this.command(
-        [
-          "exec",
-          containerId,
-          EVALUATOR_NODE_EXECUTABLE,
-          PROCESS_HELPER,
-          "mkdir",
-          stateRoot,
-          stateRoot,
-          "directory",
-        ],
-        { signal },
-      );
-    }
-    await this.command(
-      ["exec", containerId, EVALUATOR_NODE_EXECUTABLE, PROCESS_HELPER, "mkdir", workdir, `${workdir}/.evaluator-placeholder`],
-      { signal },
-    );
+  private async stageContainerFiles(containerId: string, spec: EnvironmentSpec, workdir: string, owner: DockerExecutionOwner, signal: AbortSignal): Promise<string> {
+    if (workdir.startsWith("/workspace/")) await prepareDockerWorkdir(this.command, containerId, "/workspace", owner, signal);
+    const resolvedWorkdir = validateDockerWorkdir(await prepareDockerWorkdir(this.command, containerId, workdir, owner, signal));
+    if (spec.executionUsers?.solve !== undefined)
+      await this.command(["exec", "--user", "0:0", containerId, "git", "config", "--system", "--add", "safe.directory", workdir], { signal })
+        .catch(error => { signal.throwIfAborted(); if (!(error instanceof DockerEnvironmentError)) throw error; });
     for (const file of spec.initialFiles) {
       const requested = resolve(file.source);
       await assertLinkFree(requested, "initial file source");
       const source = await realpath(requested);
-      const sourceStat = await lstat(source);
-      const destination = containerFileTarget(workdir, file.target);
-      await this.command(
-        [
-          "exec",
-          containerId,
-          EVALUATOR_NODE_EXECUTABLE,
-          PROCESS_HELPER,
-          "mkdir",
-          destination.root,
-          destination.target,
-          sourceStat.isDirectory() ? "directory" : "file",
-        ],
-        { signal },
-      );
-      await this.command(
-        ["cp", sourceStat.isDirectory() ? `${source}${sep}.` : source, `${containerId}:${destination.target}`],
-        { signal, maxBuffer: 8 * 1024 * 1024 },
-      );
+      const destination = containerFileTarget(workdir, file.target, [], resolvedWorkdir);
+      await uploadDockerFile(this.command, containerId, source, destination.target, owner, signal);
     }
-  }
-
-  private async prepareExecutionUsers(containerId: string, users: EnvironmentSpec["executionUsers"], signal: AbortSignal): Promise<void> {
-    for (const user of new Set(Object.values(users ?? {}))) {
-      if (!/^[a-z_][a-z0-9_-]*$/u.test(user)) throw new TypeError("Invalid environment execution user");
-      if (user === "root") continue;
-      // Match WorkBuddy ensure_agent_user: create the account and grant its
-      // workspace, leaving challenge ownership from the task image intact.
-      const setup = 'u="$1"; if ! id "$u" >/dev/null 2>&1; then if command -v useradd >/dev/null 2>&1; then useradd -m -s /bin/bash "$u"; elif command -v adduser >/dev/null 2>&1; then adduser -D -s /bin/sh "$u"; else exit 1; fi; fi; mkdir -p /workspace; chown -R "$u" /workspace; git config --system --add safe.directory /workspace 2>/dev/null || true; git config --system --add safe.directory "*" 2>/dev/null || true';
-      await this.command(["exec", "--user", "0", containerId, "sh", "-c", setup, "setup-user", user], { signal });
-    }
+    return resolvedWorkdir;
   }
 
   private async readContainerResources(containerId: string, spec: EnvironmentSpec, cpuVisibility: Awaited<ReturnType<typeof constrainDockerCpus>> | undefined, signal: AbortSignal): Promise<DockerMetadata["resources"]> {
@@ -956,13 +916,13 @@ export class DockerEnvironment implements Environment {
       const cpuVisibility = spec.resources?.cpus === undefined ? undefined
         : await constrainDockerCpus(this.command, containerId, spec.resources.cpus, signal);
       const runtimes = await preflightRuntimes(this.command, containerId, spec.runtime, signal, platform);
-      await this.stageContainerFiles(containerId, spec, workdir, solverImage?.runtime.stateRoot, signal);
+      const executionOwner = await prepareDockerExecutionUser(this.command, containerId, spec.executionUsers?.[phase], signal);
+      const resolvedWorkdir = await this.stageContainerFiles(containerId, spec, workdir, executionOwner, signal);
       if (gateway) {
         // The loopback forwarder bridges container-local HTTP to the shared
         // gateway socket; it dies with the container on dispose or recovery.
         await startModelForwarder(this.command, containerId, signal);
       }
-      await this.prepareExecutionUsers(containerId, spec.executionUsers, signal);
       if (spec.healthcheck) await waitTaskHealth(this.command, containerId, spec.healthcheck, signal);
       const resources = await this.readContainerResources(containerId, spec, cpuVisibility, signal);
       const modelEndpoint = this.modelEndpointMapping(spec, isolatedGateway, modelPolicy, gateway);
@@ -970,6 +930,7 @@ export class DockerEnvironment implements Environment {
       const metadata: DockerMetadata = {
         ...(spec.network === undefined ? {} : { solveNetwork: spec.network }),
         ...(spec.executionUsers === undefined ? {} : { executionUsers: spec.executionUsers }),
+        executionOwner,
         kind: "docker",
         phase,
         platform,
@@ -995,6 +956,7 @@ export class DockerEnvironment implements Environment {
         releaseImageLease,
         gateway,
         project,
+        resolvedWorkdir,
       );
     } catch (error) {
       let failure = error;

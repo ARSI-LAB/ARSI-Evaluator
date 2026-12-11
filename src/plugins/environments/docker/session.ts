@@ -1,11 +1,11 @@
 import { DockerEnvironmentError } from "../../../infrastructure/containers/error.js";
 import { randomUUID } from "node:crypto";
-import { cp, lstat, mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, posix, resolve, sep } from "node:path";
+import { dirname, join, posix, resolve } from "node:path";
 import { removeDockerContainer, stopDockerContainer } from "../../../infrastructure/containers/cleanup.js";
 import { captureDockerLogOwnership, makeDockerLogsWritable, restoreDockerLogOwnership } from "../../../infrastructure/containers/log-ownership.js";
-import { dockerExecutionOwner, ownDockerRuntimeUpload, type DockerExecutionOwner } from "../../../infrastructure/containers/runtime-upload.js";
+import { dockerExecUser, prepareDockerExecutionUser, uploadDockerFile, type DockerExecutionOwner } from "../../../infrastructure/containers/file-access.js";
 import type { ContainerPlatform, CommandSpec, EnvironmentSession, EnvironmentSpec, ModelEndpointMapping, ProcessHandle, RuntimeLocation, TransferArtifact, TransferSpec } from "../../../core/contracts/environment.js";
 import { validateNetworkPolicy } from "../../../core/policies/network-policy.js";
 import { EGRESS_PROXY_ENV } from "../../../infrastructure/network/egress-proxy.js";
@@ -22,6 +22,7 @@ import { assertLinkFree, containerTarget, containerFileTarget } from "./paths.js
 const PROCESS_STOP_GRACE_MS = 500;
 export type DockerMetadata = {
   executionUsers?: NonNullable<EnvironmentSpec["executionUsers"]>;
+  executionOwner: DockerExecutionOwner;
   solveNetwork?: NonNullable<EnvironmentSpec["network"]>;
   kind: "docker";
   phase: "solve" | "verify";
@@ -50,6 +51,7 @@ type DockerDownloadCleanup = {
   staging: string;
   snapshotAttempted: boolean;
   restoreStoppedState: boolean;
+  user: string | undefined;
 };
 
 type DockerDownloadOutcome = { ok: true } | { ok: false; error: unknown };
@@ -62,7 +64,7 @@ export async function completeDockerDownload(
   const failures: unknown[] = [];
   if (cleanup.snapshotAttempted) {
     try {
-      await command(["exec", cleanup.containerId, EVALUATOR_NODE_EXECUTABLE, PROCESS_HELPER, "remove-snapshot", cleanup.token], {
+      await command([...dockerExecUser(cleanup.user), cleanup.containerId, EVALUATOR_NODE_EXECUTABLE, PROCESS_HELPER, "remove-snapshot", cleanup.token], {
         signal: AbortSignal.timeout(5_000),
       });
     } catch (error) {
@@ -101,7 +103,6 @@ export class DockerSession implements EnvironmentSession {
   private readonly starting = new Set<Promise<ProcessHandle>>();
   private readonly gateway?: GatewayHandle;
   private processEnv: Record<string, string> = {};
-  private runtimeUploadOwner: { user: string | undefined; owner: DockerExecutionOwner } | undefined;
   private disposed = false;
   private quiesced = false;
   private disposal: Promise<void> | null = null;
@@ -117,6 +118,7 @@ export class DockerSession implements EnvironmentSession {
     private readonly releaseImageLease: () => Promise<void>,
     gateway?: GatewayHandle,
     private readonly project?: DockerComposeProject,
+    private readonly resolvedWorkdir: string = workdir,
   ) {
     this.metadata = metadata;
     if (metadata.installation) this.runtime = metadata.installation;
@@ -164,45 +166,18 @@ export class DockerSession implements EnvironmentSession {
     const requested = resolve(source);
     await assertLinkFree(requested, "upload source");
     const actual = await realpath(requested);
-    const sourceStat = await lstat(actual);
     const privateRoot = ["/tests", "/environment", "/logs/verifier"].find(root => target === root || target.startsWith(root + "/"));
     const privateTarget = this.metadata.phase === "verify" ? privateRoot : undefined;
     const writableRuntimeRoots = this.runtime?.stateRoot === undefined ? [] : [this.runtime.stateRoot];
     const destination = privateTarget
       ? { root: privateTarget, target: posix.normalize(target) }
-      : containerFileTarget(this.workdir, target, writableRuntimeRoots);
+      : containerFileTarget(this.workdir, target, writableRuntimeRoots, this.resolvedWorkdir);
     if (privateTarget && destination.target !== privateRoot && !destination.target.startsWith(privateRoot + "/"))
       throw new DockerEnvironmentError("TRANSFER_UNSAFE", "private upload escapes /tests");
-    const runtimeUpload = this.metadata.phase === "solve" && destination.root === this.runtime?.stateRoot;
-    let owner: DockerExecutionOwner | undefined;
-    if (runtimeUpload) {
-      if (destination.target === destination.root)
-        throw new DockerEnvironmentError("TRANSFER_UNSAFE", "runtime upload must be beneath the state root");
-      const user = this.metadata.executionUsers?.solve;
-      if (!this.runtimeUploadOwner || this.runtimeUploadOwner.user !== user)
-        this.runtimeUploadOwner = { user, owner: await dockerExecutionOwner(this.command, this.id, user, signal) };
-      owner = this.runtimeUploadOwner.owner;
-      await ownDockerRuntimeUpload(this.command, this.id, "prepare", destination.root, destination.target, sourceStat.isDirectory(), owner, signal);
-    } else await this.command(
-      [
-        "exec",
-        this.id,
-        EVALUATOR_NODE_EXECUTABLE,
-        PROCESS_HELPER,
-        "mkdir",
-        destination.root,
-        destination.target,
-        sourceStat.isDirectory() ? "directory" : "file",
-      ],
-      { signal },
-    );
-    const dockerSource = sourceStat.isDirectory() ? `${actual}${sep}.` : actual;
-    await this.command(["cp", dockerSource, `${this.id}:${destination.target}`], {
-      signal,
-      maxBuffer: 8 * 1024 * 1024,
-    });
-    if (owner)
-      await ownDockerRuntimeUpload(this.command, this.id, "complete", destination.root, destination.target, sourceStat.isDirectory(), owner, signal);
+    if (destination.target === this.runtime?.stateRoot)
+      throw new DockerEnvironmentError("TRANSFER_UNSAFE", "runtime upload must be beneath the state root");
+    await uploadDockerFile(this.command, this.id, actual, destination.target, this.metadata.executionOwner, signal,
+      { privateParents: privateTarget !== undefined || destination.root === this.runtime?.stateRoot });
     signal.throwIfAborted();
   }
   async download(source: string, target: string, signal: AbortSignal): Promise<void> {
@@ -211,6 +186,7 @@ export class DockerSession implements EnvironmentSession {
     const allowed = containerFileTarget(this.workdir, source,
       this.metadata.phase === "verify" ? ["/logs/verifier", "/tests"] : [this.agentOutputDir]);
     const origin = allowed.target;
+    const user = this.metadata.executionUsers?.[this.metadata.phase];
     const state = JSON.parse(
       (await this.command(["inspect", this.id, "--format", "{{json .State}}"], { signal })).stdout,
     ) as { Running?: boolean; Paused?: boolean };
@@ -229,7 +205,7 @@ export class DockerSession implements EnvironmentSession {
         await this.command(["start", this.id], { signal });
       }
       snapshotAttempted = true;
-      await this.command(["exec", this.id, EVALUATOR_NODE_EXECUTABLE, PROCESS_HELPER, "snapshot", token, allowed.root, origin], {
+      await this.command([...dockerExecUser(user), this.id, EVALUATOR_NODE_EXECUTABLE, PROCESS_HELPER, "snapshot", token, allowed.root, origin], {
         signal,
         maxBuffer: 8 * 1024 * 1024,
       });
@@ -248,7 +224,7 @@ export class DockerSession implements EnvironmentSession {
     }
     await completeDockerDownload(
       this.command,
-      { containerId: this.id, token, staging, snapshotAttempted, restoreStoppedState },
+      { containerId: this.id, token, staging, snapshotAttempted, restoreStoppedState, user },
       outcome,
     );
   }
@@ -275,7 +251,8 @@ export class DockerSession implements EnvironmentSession {
       }
       if (spec.kind === "artifacts" && spec.services && this.project) await this.project.snapshotArtifacts(this.id, spec, signal);
       if (spec.kind === "git-patch")
-        return await exportGitPatch({ id: this.id, workdir: this.workdir, command: this.command }, spec, target, signal);
+        return await exportGitPatch({ id: this.id, workdir: this.workdir, command: this.command,
+          user: this.metadata.executionUsers?.solve }, spec, target, signal);
       return await exportWorkspace({ id: this.id, workdir: this.workdir, command: this.command }, spec, target, signal);
     } catch (error) {
       exportFailure = error;
@@ -299,10 +276,14 @@ export class DockerSession implements EnvironmentSession {
     if (this.quiesced) throw new Error("Session is quiesced; new work is forbidden");
     this.active();
     if (artifact.spec.kind === "git-patch")
-      return await restoreGitPatch({ id: this.id, workdir: this.workdir, command: this.command }, artifact, signal);
-    return await restoreWorkspace({ id: this.id, workdir: this.workdir, command: this.command }, artifact, signal);
+      return await restoreGitPatch({ id: this.id, workdir: this.workdir, command: this.command,
+        user: this.metadata.executionUsers?.verify }, artifact, this.metadata.executionOwner, signal);
+    return await restoreWorkspace({ id: this.id, workdir: this.workdir, command: this.command }, artifact, this.metadata.executionOwner, signal);
   }
   async transitionToVerification(network: EnvironmentSpec["network"], signal: AbortSignal): Promise<void> {
+    await this.transitionPhase("verify", network, signal);
+  }
+  private async transitionPhase(phase: "solve" | "verify", network: EnvironmentSpec["network"], signal: AbortSignal): Promise<void> {
     this.active();
     validateNetworkPolicy(network);
     await Promise.allSettled(this.starting);
@@ -349,10 +330,9 @@ export class DockerSession implements EnvironmentSession {
       }
       await this.gateway?.suspend(signal);
     }
-    this.metadata.phase = "verify";
+    this.metadata.executionOwner = await prepareDockerExecutionUser(this.command, this.id, this.metadata.executionUsers?.[phase], signal);
+    this.metadata.phase = phase;
     await makeDockerLogsWritable(this.command, this.id, this.logOwners, signal);
-    // The task filesystem survives the phase transition.
-    await this.command(["exec", this.id, EVALUATOR_NODE_EXECUTABLE, PROCESS_HELPER, "mkdir", "/logs/verifier", "/logs/verifier/.evaluator-placeholder"], { signal });
   }
   async transitionToSolve(network: EnvironmentSpec["network"], signal: AbortSignal, users?: EnvironmentSpec["executionUsers"]): Promise<void> {
     this.active();
@@ -375,11 +355,11 @@ export class DockerSession implements EnvironmentSession {
         await this.command(["network", "connect", "bridge", this.id], { signal });
       }
     }
-    await this.transitionToVerification(network, signal);
-    if (users) this.metadata.executionUsers = users;
+    if (users === undefined) delete this.metadata.executionUsers;
+    else this.metadata.executionUsers = users;
+    await this.transitionPhase("solve", network, signal);
     if (network === undefined) delete this.metadata.solveNetwork;
     else this.metadata.solveNetwork = network;
-    this.metadata.phase = "solve";
   }
   async quiesce(signal: AbortSignal): Promise<void> {
     this.active();

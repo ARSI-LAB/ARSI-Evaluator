@@ -46,6 +46,11 @@ function message(value: JsonValue | undefined): Message {
   }
   return parts.some(part => part.type === "image") ? parts : parts.map(part => part.type === "text" ? part.text : "").join("\n");
 }
+function toolOutput(value: JsonValue | undefined): Message {
+  const raw = fields(value).content ?? value;
+  return Array.isArray(raw) && !raw.some(block => ["text", "image"].includes(String(fields(block).type)))
+    ? JSON.stringify(raw) : message(raw);
+}
 function args(value: JsonValue | undefined): Fields {
   if (typeof value === "string") {
     try { const parsed: JsonValue = JSON.parse(value); if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed; }
@@ -64,10 +69,10 @@ export function newTrajectory(key: AttemptKey, name = "evaluator"): AtifTrajecto
 export class AtifRecorder {
   readonly document: AtifTrajectory;
   private readonly calls = new Map<string, AtifStep>();
-  private readonly completedCalls = new Set<string>();
+  private readonly completedCalls = new Map<string, Observation>();
   private assistantStarted: string | undefined;
   private streamingStep: AtifStep | undefined;
-  private readonly toolStarted = new Map<string, string>();
+  private readonly toolStarted = new Map<string, { at: string; measured: boolean }>();
 
   constructor(key: AttemptKey, name?: string) {
     this.document = newTrajectory(key, name);
@@ -87,9 +92,9 @@ export class AtifRecorder {
     this.document.final_metrics.total_steps = steps.length;
     return step;
   }
-  private call(data: Fields, at: string, owner?: AtifStep): AtifStep {
+  private call(data: Fields, at: string, owner?: AtifStep, measured = false): AtifStep {
     const id = string(data.callId ?? data.id ?? data.tool_call_id) ?? `call-${this.document.extra.revision}-${this.calls.size + 1}`;
-    if (!owner && !this.toolStarted.has(id)) this.toolStarted.set(id, at);
+    if (!owner && !this.toolStarted.has(id)) this.toolStarted.set(id, { at, measured });
     const found = this.calls.get(id);
     if (found) {
       const call = found.tool_calls?.find(entry => entry.tool_call_id === id);
@@ -107,26 +112,25 @@ export class AtifRecorder {
     this.calls.set(id, step);
     return step;
   }
-  private result(data: Fields, at: string): void {
+  private result(data: Fields, at: string, measured = false): void {
     this.streamingStep = undefined;
     const id = string(data.callId ?? data.id ?? data.toolCallId ?? data.tool_call_id ?? data.tool_use_id);
     const owner = id && this.calls.get(id);
     // Some runtimes deliver both a tool completion and a message containing the same result.
     if (id && !owner && this.completedCalls.has(id)) return;
     const step = owner || this.step("system", "Tool result", at);
-    const result = data.result ?? data.content;
-    const raw = fields(result).content ?? result;
-    const content = Array.isArray(raw) && !raw.some(block => ["text","image"].includes(String(fields(block).type)))
-      ? JSON.stringify(raw) : message(raw);
-    const { result: _result, content: _content, ...metadata } = data;
+    const content = toolOutput(data.result ?? data.content);
+    const { result: _result, content: _content, timing_source: _timingSource, ...metadata } = data;
     const results = (step.observation ??= { results: [] }).results;
-    const start = id && this.toolStarted.get(id);
-    results.push({ ...(owner && id ? { source_call_id: id } : {}), content,
-      extra: { ...metadata, ...(start && { started_at: start }), ended_at: at } });
+    const start = id ? this.toolStarted.get(id) : undefined;
+    const observation: Observation = { ...(owner && id ? { source_call_id: id } : {}), content,
+      extra: { ...metadata, ...(start && { started_at: start.at }), ended_at: at,
+        ...(start?.measured && measured && { timing_source: "runtime" }) } };
+    results.push(observation);
     if (owner && id) {
       this.calls.delete(id);
       this.toolStarted.delete(id);
-      this.completedCalls.add(id);
+      this.completedCalls.set(id, observation);
     }
     if ((metadata.status === "error" || metadata.isError === true) && owner) {
       owner.extra = { ...owner.extra, invocation: { ...fields(owner.extra?.invocation), status: "error" } };
@@ -172,7 +176,7 @@ export class AtifRecorder {
     if (typeof cost === "number" && cost >= 0) metrics.cost_usd = cost;
     if (Object.keys(metrics).length) step.metrics = metrics;
   }
-  append(type: string, value: JsonValue, at: string): void {
+  append(type: string, value: JsonValue, at: string, measured = false): void {
     const doc = this.document;
     // A child that exits before its protocol handshake may only supply an error.
     if (!doc.extra.revision && type === "error") doc.extra.started_at = at;
@@ -208,8 +212,14 @@ export class AtifRecorder {
       if (data.phase === "step_start") { this.streamingStep = undefined; this.assistantStarted = at; }
       if (data.phase === "step_end") { this.streamingStep = undefined; this.assistantStarted = undefined; }
     }
-    if (type === "tool_start" || type === "tool_call") { this.call(data, at); return; }
-    if (type === "tool_result") { this.result(data, at); return; }
+    if (type === "tool_start" || type === "tool_call") { this.call(data, at, undefined, measured); return; }
+    if (type === "tool_result") { this.result(data, at, measured); return; }
+    if (type === "tool_result_content") {
+      const id = string(data.callId);
+      const observation = id === undefined ? undefined : this.completedCalls.get(id);
+      if (observation) observation.content = toolOutput(data.content);
+      return;
+    }
     if (type === "text" || type === "thinking") {
       this.fragment(type, string(data.text) ?? "", at);
       return;

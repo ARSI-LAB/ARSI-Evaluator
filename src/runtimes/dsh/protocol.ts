@@ -9,6 +9,7 @@ import type { AttemptContext } from "../../core/contracts/solver.js";
 import type { JsonValue } from "../../core/contracts/task.js";
 import { inspectFile } from "../../core/artifacts/artifacts.js";
 import { TrajectoryWriter } from "../../core/artifacts/trajectory.js";
+import { appendLiveTrajectory, liveTrajectoryEvent } from "../shared/live-trajectory.js";
 import type { ActivityListener } from "../../core/contracts/activity.js";
 import { LIVE_LINES, safeLiveText, toolActivity } from "../../core/progress/live-progress.js";
 
@@ -182,6 +183,7 @@ class DshStreamState {
   private nextTurn = 1;
   private nextStep = 1;
   private readonly pendingCalls = new Set<string>();
+  private readonly liveResults = new Set<string>();
   private readonly usages: StepUsage[] = [];
 
   constructor(
@@ -205,17 +207,31 @@ class DshStreamState {
     await this.trajectory.append("native_event", redact(value, this.secret));
     if (type === "session") throw malformed(this.label, "stream contains more than one session record");
     if (this.finalText !== null) throw malformed(this.label, "stream contains a record after final");
+    const replayed = this.label === "DEEPAGENTS" && value.replayed === true;
 
     switch (type) {
+      case "trajectory_event": {
+        if (this.label !== "DEEPAGENTS") {
+          await this.trajectory.append("event", redact(value, this.secret));
+          return;
+        }
+        const event = liveTrajectoryEvent(value, this.secret);
+        if (event.type === "tool_result") {
+          string(event.data.result, "tool_result.result");
+          this.liveResults.add(string(event.data.callId, "tool_result.callId", true));
+        }
+        await appendLiveTrajectory(this.trajectory, event);
+        return;
+      }
       case "status":
-        await this.status(value);
+        await this.status(value, replayed);
         this.activity?.({ message: "Agent execution step updated" });
         return;
       case "thinking":
       case "text":
         this.requireActiveStep(type);
         string(value.text, `${type}.text`);
-        await this.trajectory.append(type, eventData(value, this.secret));
+        if (!replayed) await this.trajectory.append(type, eventData(value, this.secret));
         this.activity?.({ message: "Receiving model response" });
         return;
       case "tool_call":
@@ -227,7 +243,7 @@ class DshStreamState {
         }
         string(value.tool, "tool_call.tool", true);
         if (value.input === undefined) throw new DshProtocolError("SOLVER_PROTOCOL_INVALID", "tool_call.input is required");
-        await this.trajectory.append(type, eventData(value, this.secret));
+        if (!replayed) await this.trajectory.append(type, eventData(value, this.secret));
         this.activity?.({ message: "Running tool", lines: [safeLiveText(toolActivity(String(value.tool), value.input), [this.secret])] });
         return;
       case "tool_result": {
@@ -238,10 +254,17 @@ class DshStreamState {
         if (value.status !== "completed" && value.status !== "error") {
           throw new DshProtocolError("SOLVER_PROTOCOL_INVALID", "tool_result.status must be completed or error");
         }
-        string(value.result, "tool_result.result");
+        const redactedId = redactText(callId, this.secret);
+        const live = replayed && this.liveResults.delete(redactedId);
         await this.toolOutput(value);
-        await this.trajectory.append(type, eventData(value, this.secret));
-        this.activity?.({ message: "Tool result received", lines: String(value.result).split(/\r?\n/u).slice(-LIVE_LINES).map(line => safeLiveText(line, [this.secret])) });
+        if (live && value.result === undefined) return;
+        const result = string(value.result, "tool_result.result");
+        if (live) {
+          await this.trajectory.append("tool_result_content", { callId: redactedId, content: redactText(result, this.secret) });
+        } else {
+          await this.trajectory.append(type, eventData(value, this.secret));
+        }
+        this.activity?.({ message: "Tool result received", lines: result.split(/\r?\n/u).slice(-LIVE_LINES).map(line => safeLiveText(line, [this.secret])) });
         return;
       }
       case "final":
@@ -297,7 +320,7 @@ class DshStreamState {
     await this.trajectory.append("start", { ...(this.modelName && { model: this.modelName }), ...eventData(value, this.secret), ...(this.prompt !== undefined && { prompt: redactText(this.prompt, this.secret) }) }, true, redact(value, this.secret));
   }
 
-  private async status(value: JsonRecord): Promise<void> {
+  private async status(value: JsonRecord, replayed: boolean): Promise<void> {
     const phase = string(value.phase, "status.phase", true);
     const turn = integer(value.turn, "status.turn", 1);
     if (phase === "turn_start") {
@@ -341,7 +364,7 @@ class DshStreamState {
     } else {
       throw malformed(this.label, `unrecognized status phase ${phase}`);
     }
-    await this.trajectory.append("status", eventData(value, this.secret));
+    if (!replayed) await this.trajectory.append("status", eventData(value, this.secret));
   }
 
   private requireTurn(turn: number, phase: string): void {

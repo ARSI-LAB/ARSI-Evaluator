@@ -259,7 +259,7 @@ export class LocalRunStore implements RunStore {
     try {
       handle = await open(join(directory, ".writer.lock"), "wx", 0o600);
     } catch (error) {
-      if (!errno(error, "EEXIST")) throw new StoreError("STORE_WRITE_FAILED", "Cannot create writer lock", error);
+      if (!errno(error, "EEXIST")) throw new StoreError("STORE_WRITE_FAILED", `Cannot create writer lock in ${directory}`, error);
       await reclaimDeadWriter(directory);
       try {
         handle = await open(join(directory, ".writer.lock"), "wx", 0o600);
@@ -288,12 +288,15 @@ export class LocalRunStore implements RunStore {
     return this.write(async () => {
       if (this.directory) throw new StoreError("STORE_STATE_INVALID", "Close the previous run first");
       validateRun(manifest);
-      await mkdir(resolve(root), { recursive: true });
-      const directory = join(await realpath(resolve(root)), safeId(manifest.runId));
+      const output = resolve(root);
+      const runId = safeId(manifest.runId);
+      let directory = join(output, runId);
       try {
+        await mkdir(output, { recursive: true });
+        directory = join(await realpath(output), runId);
         await mkdir(directory);
       } catch (error) {
-        throw new StoreError("STORE_WRITE_FAILED", "Cannot create unique run directory", error);
+        throw new StoreError("STORE_WRITE_FAILED", `Cannot create run directory ${directory}`, error);
       }
       await this.lock(directory);
       try {

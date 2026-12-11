@@ -2,7 +2,7 @@ import { nativeMcpConfig, stageSkills } from "./runtimes/shared/assets/task-reso
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { startModelRelay } from "./runtimes/shared/assets/model-relay.mjs";
@@ -25,8 +25,21 @@ try {
   const dockerRoot = root && input.docker === true;
   const permissionMode = root && !dockerRoot ? "dontAsk" : "bypassPermissions";
   args.push("--permission-mode", permissionMode);
+  const fileTools = ["Read", "Write", "Edit", "MultiEdit", "NotebookEdit", "Glob", "Grep", "LS"];
+  // The CLI requires named rules to allow Bash and edits in dontAsk mode.
   const settings = { sandbox: { enabled: false },
-    ...(permissionMode === "dontAsk" ? { permissions: { allow: ["*"] } } : {}) };
+    ...(permissionMode === "dontAsk" ? { permissions: { allow: ["Bash", ...fileTools] } } : {}) };
+  const hooks = {};
+  if (!input.docker && policy.tools !== "none") {
+    hooks.PreToolUse = [{
+      matcher: fileTools.join("|"),
+      hooks: [{
+        type: "command", command: process.execPath,
+        args: [fileURLToPath(new URL("./file-scope-hook.mjs", import.meta.url)), await realpath(process.cwd())],
+        onFailure: "block",
+      }],
+    }];
+  }
   // Fetch uses the task's network policy without a separate call to Anthropic's domain service.
   if (policy.tools !== "none" && policy.webFetch !== "disabled") settings.skipWebFetchPreflight = true;
   if (policy.tools !== "none") {
@@ -35,10 +48,12 @@ try {
       const handler = { type: "command", command: process.execPath,
         args: [fileURLToPath(new URL("./search-hook.mjs", import.meta.url)), input.outputDir ?? "",
           JSON.stringify(input.fetchNetwork ?? "bridge")], timeout: 100 };
-      const hooks = [{ matcher: allowed.join("|"), hooks: [handler] }];
-      settings.hooks = { PostToolUse: hooks, PostToolUseFailure: hooks };
+      const searchHooks = [{ matcher: allowed.join("|"), hooks: [handler] }];
+      hooks.PostToolUse = searchHooks;
+      hooks.PostToolUseFailure = searchHooks;
     }
   }
+  if (Object.keys(hooks).length) settings.hooks = hooks;
   args.push("--settings", JSON.stringify(settings));
   if (input.toolPolicy?.skills !== "disabled") {
     await stageSkills(input.skillsDirectories, join(home, ".claude", "skills"));

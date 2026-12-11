@@ -104,6 +104,8 @@ After a solve timeout, the verifier grades the remaining workspace by default if
 
 Workdirs may include runtime-containing parents such as `/opt`; they are not rewritten to `/workspace`. Transfers still cannot include/overwrite runtime directories, so archiving all of `/opt` is prohibited. Declare specific paths such as `/opt/task/output`. `/`, runtime directories themselves, and `/proc`, `/sys`, `/dev` are invalid workdirs.
 
+Docker runs each phase as the user declared by the task, the configured phase default, or the image's `USER`, in that order. All phase users can create entries directly under `/workspace`. Files already in the workspace retain their permissions, and uploads created by Evaluator belong to their intended phase user. Shared verification uses the same filesystem and respects permissions on existing files. Separate verification receives the declared output copies under its own user.
+
 ### Network Policies
 
 ![Local and Docker capabilities, with shared and separate verification after solving stops](../imgs/06-framework-environment-isolation.png)

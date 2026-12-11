@@ -9,6 +9,7 @@ import { EVALUATOR_NODE_EXECUTABLE, type DockerCommand } from "../../src/infrast
 import { restoreWorkspace, STATE_HELPER } from "../../src/infrastructure/filesystem/workspace-transfer.js";
 
 const roots: string[] = [];
+const owner = { uid: 2001, gid: 2002 };
 afterEach(async () => { for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }); });
 async function artifact(): Promise<TransferArtifact> {
   const root = await mkdtemp(join(tmpdir(), "evaluator-transfer-cleanup-"));
@@ -23,11 +24,11 @@ async function artifact(): Promise<TransferArtifact> {
 test("successful restore removes its staging without launching another Node signal helper", async () => {
   const calls: string[][] = [];
   const command: DockerCommand = async args => { calls.push(args); return { stdout: "", stderr: "" }; };
-  await restoreWorkspace({ id: "fixture-container", workdir: "/workspace", command }, await artifact(), new AbortController().signal);
+  await restoreWorkspace({ id: "fixture-container", workdir: "/workspace", command }, await artifact(), owner, new AbortController().signal);
   expect(calls.some(args => args.includes("signal"))).toBe(false);
   const cleanup = calls.at(-1)!;
-  expect(cleanup.slice(0, 5)).toEqual(["exec", "fixture-container", EVALUATOR_NODE_EXECUTABLE, STATE_HELPER, "cleanup"]);
-  expect(cleanup[5]).toMatch(/^[a-f0-9-]+$/u);
+  expect(cleanup.slice(0, -1)).toEqual(["exec", "--user", "0:0", "fixture-container", EVALUATOR_NODE_EXECUTABLE, STATE_HELPER, "cleanup"]);
+  expect(cleanup.at(-1)).toMatch(/^[a-f0-9-]+$/u);
 });
 
 test("failed restore still terminates the transfer process and cleans only its token directory", async () => {
@@ -38,11 +39,11 @@ test("failed restore still terminates the transfer process and cleans only its t
     if (args.includes(STATE_HELPER) && args.includes("restore")) throw failure;
     return { stdout: "", stderr: "" };
   };
-  await expect(restoreWorkspace({ id: "fixture-container", workdir: "/workspace", command }, await artifact(), new AbortController().signal))
+  await expect(restoreWorkspace({ id: "fixture-container", workdir: "/workspace", command }, await artifact(), owner, new AbortController().signal))
     .rejects.toBe(failure);
   const signal = calls.find(args => args.includes("signal"))!;
   expect(signal.at(-1)).toBe("SIGKILL");
-  expect(calls.at(-1)!.at(-1)).toBe(signal[5]);
+  expect(calls.at(-1)!.at(-1)).toBe(signal.at(-2));
 });
 
 test("cleanup errors retain both the failed restore and the specific cleanup operation", async () => {
@@ -53,7 +54,7 @@ test("cleanup errors retain both the failed restore and the specific cleanup ope
     return { stdout: "", stderr: "" };
   };
   try {
-    await restoreWorkspace({ id: "fixture-container", workdir: "/workspace", command }, await artifact(), new AbortController().signal);
+    await restoreWorkspace({ id: "fixture-container", workdir: "/workspace", command }, await artifact(), owner, new AbortController().signal);
     throw new Error("expected cleanup failure");
   } catch (error) {
     expect(error).toMatchObject({ code: "CLEANUP_FAILED", cause: expect.any(AggregateError) });

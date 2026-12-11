@@ -66,7 +66,20 @@ export function jiuwenswarmProcessCliProbe(executable: string): { executable: st
     executable,
     args: [
       "-c",
-      `import jiuwenswarm.channels.process_cli.main; import jiuwenswarm.channels.process_cli.client; import jiuwenswarm.server.runtime.agent_adapter.interface_deep; import jiuwenswarm.agents.swarm.assembly; print(${JSON.stringify(JIUWENSWARM_PROCESS_CLI_MARKER)})`,
+      [
+        "import os",
+        "from tempfile import TemporaryDirectory",
+        // Imports initialize SDK logs under cwd and harness logs under the data directory.
+        "with TemporaryDirectory(prefix='evaluator-jiuwenswarm-probe-') as workdir:",
+        "    os.chdir(workdir)",
+        "    os.environ['HOME'] = workdir",
+        "    os.environ['JIUWENSWARM_DATA_DIR'] = os.path.join(workdir, '.jiuwenswarm')",
+        "    import jiuwenswarm.channels.process_cli.main",
+        "    import jiuwenswarm.channels.process_cli.client",
+        "    import jiuwenswarm.server.runtime.agent_adapter.interface_deep",
+        "    import jiuwenswarm.agents.swarm.assembly",
+        `    print(${JSON.stringify(JIUWENSWARM_PROCESS_CLI_MARKER)})`,
+      ].join("\n"),
     ],
   };
 }

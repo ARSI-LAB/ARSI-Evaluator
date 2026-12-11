@@ -9,6 +9,8 @@ import { redactEvidence } from "../../core/errors/diagnostics.js";
 import { assertJsonValue } from "../../core/validation/input.js";
 import type { JsonValue } from "../../core/contracts/task.js";
 import { TrajectoryWriter } from "../../core/artifacts/trajectory.js";
+import { appendLiveTrajectory, liveTrajectoryEvent } from "../shared/live-trajectory.js";
+import { externalizeMedia } from "../multimodal/evidence.js";
 
 export type HermesProtocolLimits = {
   maxStdoutBytes: number;
@@ -65,6 +67,51 @@ async function collectText(source: AsyncIterable<Uint8Array>, maximum: number): 
   return { text: new TextDecoder().decode(Buffer.concat(chunks, retained)), truncated };
 }
 
+async function* readLiveOutput(source: AsyncIterable<Uint8Array>, id: string, maximum: number,
+  accept: (line: string) => Promise<void>): AsyncIterable<Uint8Array> {
+  const prefix = Buffer.from(`\x1e${id} `);
+  let pending = Buffer.alloc(0);
+  let eventBytes = 0;
+  let terminalOutput = false;
+  for await (const chunk of source) {
+    if (terminalOutput) { yield chunk; continue; }
+    let bytes = pending.length ? Buffer.concat([pending, chunk]) : Buffer.from(chunk);
+    pending = Buffer.alloc(0);
+    while (bytes.length) {
+      const length = Math.min(prefix.length, bytes.length);
+      if (!bytes.subarray(0, length).equals(prefix.subarray(0, length))) {
+        terminalOutput = true;
+        yield bytes;
+        break;
+      }
+      const end = bytes.indexOf(10, prefix.length);
+      if (eventBytes + (end < 0 ? bytes.length : end + 1) > maximum)
+        throw new HermesProtocolError("SOLVER_PROTOCOL_INVALID", "Hermes live trajectory exceeds the output limit");
+      if (end < 0) { pending = bytes; break; }
+      eventBytes += end + 1;
+      await accept(bytes.subarray(prefix.length, end).toString("utf8"));
+      bytes = bytes.subarray(end + 1);
+    }
+  }
+  if (pending.length >= prefix.length)
+    throw new HermesProtocolError("SOLVER_PROTOCOL_INVALID", "Incomplete Hermes live trajectory frame");
+  if (pending.length) yield pending;
+}
+
+function asRecord(value: JsonValue): Record<string, JsonValue> | undefined {
+  return value && typeof value === "object" && !Array.isArray(value) ? value : undefined;
+}
+
+function transcriptMessage(message: Record<string, JsonValue>, calls: Set<string>): JsonValue | undefined {
+  if (message.role !== "assistant" || !Array.isArray(message.tool_calls)) return message;
+  const toolCalls = message.tool_calls.filter(call => {
+    const id = asRecord(call)?.id;
+    return typeof id !== "string" || !calls.has(id);
+  });
+  if (toolCalls.length === message.tool_calls.length) return message;
+  return toolCalls.length || message.content || message.reasoning_content ? { ...message, tool_calls: toolCalls } : undefined;
+}
+
 function stderrEvidence(value: CollectedText, secret: string, maximum: number): string {
   const text = redactText(value.text, secret);
   if (!value.truncated) return text;
@@ -103,7 +150,7 @@ async function readUsageFile(path: string, secret: string): Promise<{ usage: Usa
     usage: { inputTokens: token(record["input_tokens"]),
       outputTokens: token(record["output_tokens"]),
       totalTokens: token(record["total_tokens"]) },
-    truncatedFinalText, messages, nativeUsage: redactEvidence(record, [secret]),
+    truncatedFinalText, messages: messages.map(message => redactEvidence(message, [secret])), nativeUsage: redactEvidence(record, [secret]),
   };
 }
 
@@ -121,8 +168,9 @@ export async function consumeHermes(
   limits: HermesProtocolLimits = DEFAULT_LIMITS,
   startData?: JsonValue,
   collectUsage?: () => Promise<void>,
+  liveEventId?: string,
 ): Promise<SolveResult> {
-  context.activity?.({ message: "Hermes is running; this executor does not provide live tool details", activity: false });
+  context.activity?.({ message: "Hermes is running", activity: false });
   limits = validatedLimits(limits);
   const sessionPath = join(context.paths.agent, "session.jsonl");
   const stderrPath = join(context.paths.agent, "stderr.log");
@@ -146,7 +194,29 @@ export async function consumeHermes(
   context.signal.addEventListener("abort", onAbort, { once: true });
   if (context.signal.aborted) void requestStop();
 
-  const stdout = collectText(handle.stdout, limits.maxStdoutBytes);
+  const liveCalls = new Set<string>();
+  const liveResults = new Set<string>();
+  const accept = async (line: string): Promise<void> => {
+    try {
+      const value: unknown = JSON.parse(line);
+      assertJsonValue(value);
+      const observedEvent = liveTrajectoryEvent(value, secret);
+      const event = { ...observedEvent, data: asRecord(externalizeMedia(observedEvent.data, context.paths.agent)) ?? observedEvent.data };
+      const id = event.data.callId;
+      const observed = event.type === "tool_call" ? liveCalls : event.type === "tool_result" ? liveResults : undefined;
+      if (observed && typeof id === "string") {
+        if (observed.has(id)) return;
+        observed.add(id);
+      }
+      const evidence = { type: "trajectory_event", event: event.type, at: event.at, data: event.data };
+      await session.appendFile(`${JSON.stringify(evidence)}\n`, "utf8");
+      await trajectory.append("native_event", evidence);
+      await appendLiveTrajectory(trajectory, event);
+    } catch (error) {
+      throw new HermesProtocolError("SOLVER_PROTOCOL_INVALID", "Cannot consume Hermes live trajectory event", { cause: error });
+    }
+  };
+  const stdout = collectText(liveEventId === undefined ? handle.stdout : readLiveOutput(handle.stdout, liveEventId, limits.maxStdoutBytes, accept), limits.maxStdoutBytes);
   const stderr = collectText(handle.stderr, limits.maxStderrBytes);
   try {
     const [exit, stderrText, stdoutText] = await Promise.all([handle.done, stderr, stdout]);
@@ -165,8 +235,16 @@ export async function consumeHermes(
     for (const message of messages) {
       await session.appendFile(`${JSON.stringify(message)}\n`, "utf8");
       await trajectory.append("native_event", message);
-      if (message && typeof message === "object" && !Array.isArray(message) && message.role &&
-          !(message.role === "user" && message.content === context.prompt)) await trajectory.append("message", message);
+      const native = asRecord(message);
+      if (!native?.role || (native.role === "user" && native.content === context.prompt)) continue;
+      const id = native.tool_call_id ?? native.toolCallId;
+      if ((native.role === "tool" || native.role === "toolResult") && typeof id === "string" && liveResults.has(id)) {
+        // Hermes can enrich the tool result between the execution hook and the model transcript.
+        if (native.content !== undefined) await trajectory.append("tool_result_content", { callId: id, content: native.content });
+        continue;
+      }
+      const remaining = transcriptMessage(native, liveCalls);
+      if (remaining !== undefined) await trajectory.append("message", remaining);
     }
     await session.appendFile(`${JSON.stringify(record)}\n`, "utf8");
     await trajectory.append("native_event", record);

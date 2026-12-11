@@ -22,6 +22,8 @@ Pass a URL after `--tracer` to override the Collector address for that run. To s
 
 Built-in solvers publish an ATIF-v1.7 document at `agent/trajectory.json`. Tracer reads the latest checkpoint during ordinary attempts. Runs using the measurement-point layout publish each phase trajectory, such as `performance/agent/trajectory.json`, when the attempt is committed. Both layouts support offline imports. Tool calls and their matching `observation.results` appear on the same step. The solver also records the sanitized JSON entries from `session.jsonl` in ATIF’s `extra.native_events`, preserving their order and backend-specific fields. Multi-step attempts keep each step’s native session separately. Media are referenced by relative path. Older result directories with `trajectory.jsonl` can still be imported.
 
+During ordinary attempts, Hermes and DeepAgents Bundles that use Evaluator's middleware publish trajectory updates as they run. A tool call can appear in **Trajectory** before its result arrives. The waterfall uses captured tool times when both endpoints came from the runtime. Otherwise it uses the existing timing for the step. DeepAgents Bundles that omit the middleware publish their trajectory from the final graph messages.
+
 **Feedback** shows rule-based diagnostics and suggested actions. When LLM analysis identifies a specific step, select **Locate step** to open it in the trajectory waterfall.
 
 ![Tracer Feedback showing suggested actions, rule diagnostics, and an LLM finding linked to a failed tool call](imgs/tracer-trajectory-analysis.png)

@@ -22,6 +22,8 @@ Tracer 默认按需启动本地 Collector，或复用使用同一数据库的健
 
 内置 Solver 生成的 `agent/trajectory.json` 是一个 ATIF-v1.7 文档。Tracer 直接读取这份文件。普通 attempt 运行期间可查看最近的检查点；按测量点存储的实验在 attempt 提交时上报各阶段轨迹，如 `performance/agent/trajectory.json`。两种布局都支持离线导入结果目录。工具调用位于 `steps[].tool_calls`，对应结果位于同一步的 `observation.results`。同次运行的 `session.jsonl` 保存后端会话记录。Solver 还会将这些脱敏后的 JSON 记录按原顺序写入 ATIF 的 `extra.native_events`，可在单份轨迹里核对后端特有字段。多步任务的原始会话按步骤保存，媒体内容通过相对路径引用。旧结果目录中的 `trajectory.jsonl` 仍可导入。
 
+Hermes 和接入 Evaluator 中间件的 DeepAgents Bundle 会在执行过程中更新普通 attempt 的轨迹。工具调用可先出现在 **Trajectory** 中，返回后补上结果。工具开始和返回时间均由运行时提供时，瀑布图使用实测区间。其余记录沿用原有的步骤时间展示。未接入中间件的 DeepAgents Bundle 在运行结束后从图的最终消息生成轨迹。
+
 **Feedback** 展示规则诊断和改进建议。LLM 分析指出具体步骤时，点击 **Locate step** 可跳到轨迹瀑布图中的对应位置。
 
 ![Tracer Feedback 页面展示改进建议、规则诊断，以及可跳转到失败工具调用的 LLM 分析结果](imgs/tracer-trajectory-analysis.png)

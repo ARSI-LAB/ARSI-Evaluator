@@ -59,8 +59,10 @@ function parseDocs(text){
   try{const o=JSON.parse(t);return Array.isArray(o)?o:[o];}catch(e){}
   return t.split(/\r?\n/).map(s=>s.trim()).filter(Boolean).map((line,i)=>{try{return JSON.parse(line);}catch(e){throw new Error("line "+(i+1)+": "+e.message);}});
 }
-function durOf(traj){const a=[];walkAll(traj,s=>{const x=stepStart(s),y=stepEnd(s);if(x!=null)a.push([x,y]);});
-  if(!a.length)return "—";const t0=Math.min(...a.map(x=>x[0])),t1=Math.max(...a.map(x=>x[1]));return (t1-t0).toFixed(2)+"s";}
+function durOf(traj){
+  const {start,end,hasRealTime}=traceTimeline(traj);
+  return hasRealTime?(end-start).toFixed(2)+"s":"—";
+}
 // Trace card summary: status dot + short model name + tokens, so a failing trace stands out at a glance
 function traceField(doc,key){return doc?.extra?.[key]??doc?.[key];}
 function traceTime(doc,key){const at=traceField(doc,key);return typeof at==="string"?Date.parse(at)/1000:at;}
@@ -241,7 +243,8 @@ function mdHTML(v){
   }
   return out+inline(esc(s.slice(last)));
 }
-const T=new WeakMap(),COLLAPSED=new Set();
+let T=new WeakMap();
+const COLLAPSED=new Set();
 const esc=s=>String(s==null?"":s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const fmtNum=n=>n==null?"—":Number(n).toLocaleString();
 // Aligned with delta.MIN_TASKS in the backend: below this sample count the statistics do not hold
@@ -289,21 +292,62 @@ function stepSub(st){
   return "";
 }
 
+function toolSpans(step){
+  const observations = new Map((step.observation?.results || []).map(result => [result.source_call_id, result.extra]));
+  const invocations = step.extra?.tool_invocations || [];
+  return (step.tool_calls || []).map((call, index) => {
+    const invocation = invocations[index];
+    if (Number.isFinite(invocation?.start_timestamp) && Number.isFinite(invocation?.end_timestamp) &&
+        invocation.end_timestamp >= invocation.start_timestamp) {
+      return { s: invocation.start_timestamp, e: invocation.end_timestamp };
+    }
+    const timing = observations.get(call.tool_call_id);
+    if (timing?.timing_source !== "runtime") return null;
+    const s = Date.parse(timing?.started_at) / 1000;
+    const e = Date.parse(timing?.ended_at) / 1000;
+    return Number.isFinite(s) && Number.isFinite(e) && e >= s ? { s, e } : null;
+  });
+}
+
+function traceTimeline(traj){
+  const steps=[],timings=new WeakMap(),spans=[];
+  walkAll(traj,step=>{
+    const span={s:stepStart(step),e:stepEnd(step),tools:toolSpans(step)};
+    steps.push(step);
+    spans.push(span);
+    timings.set(step,span);
+  });
+  const starts=spans.flatMap(span=>span.s==null?[]:[span.s]);
+  const hasRealTime=starts.length>0;
+  let start=hasRealTime?Math.min(...starts):0;
+  let previous=start,fallbackEnd=start,end=-Infinity;
+  for (const [index,span] of spans.entries()){
+    if(!hasRealTime){
+      span.s=index;span.e=index+1;span.synth=true;
+      continue;
+    }
+    if(span.s==null){span.s=previous;span.synth=true;}
+    if(span.e==null||span.e<=span.s){span.e=span.s+.6;span.inst=true;}
+    // An instantaneous step's display width does not count as elapsed time.
+    if(!span.inst&&!span.synth)end=Math.max(end,span.e);
+    fallbackEnd=Math.max(fallbackEnd,span.e);
+    previous=span.e;
+  }
+  if(!hasRealTime)return {steps,timings,hasRealTime,start,end:Math.max(1,steps.length)};
+  if(end===-Infinity)end=fallbackEnd;
+  for(const span of spans){
+    for(const tool of span.tools){
+      if(!tool)continue;
+      start=Math.min(start,tool.s);
+      end=Math.max(end,tool.e);
+    }
+  }
+  return {steps,timings,hasRealTime,start,end:end>start?end:start+1};
+}
+
 function build(traj){
-  TRAJ=Array.isArray(traj)?traj[0]:traj;ROWS=[];SEQ=0;STEPS=[];COLLAPSED.clear();
-  walkAll(TRAJ,s=>STEPS.push(s));
-  STEPS.forEach(s=>T.set(s,{s:stepStart(s),e:stepEnd(s)}));
-  const real=STEPS.map(s=>T.get(s).s).filter(v=>v!=null);ANYREAL=real.length>0;
-  let prev=ANYREAL?Math.min(...real):0;
-  STEPS.forEach((s,i)=>{const o=T.get(s);if(!ANYREAL){o.s=i;o.e=i+1;o.synth=true;}
-    else{if(o.s==null){o.s=prev;o.synth=true;}if(o.e==null||o.e<=o.s){o.e=o.s+.6;o.inst=true;}prev=o.e;}});
-  if(ANYREAL){
-    // End time uses only steps with real spans; the synthetic 0.6s of instant events must not inflate the total.
-    const ends=STEPS.map(s=>T.get(s)).filter(o=>!o.inst&&!o.synth).map(o=>o.e);
-    T0=Math.min(...STEPS.map(s=>T.get(s).s));
-    T1=ends.length?Math.max(...ends):Math.max(...STEPS.map(s=>T.get(s).e));
-  }else{T0=0;T1=Math.max(1,STEPS.length);}
-  if(T1<=T0)T1=T0+1;
+  TRAJ=Array.isArray(traj)?traj[0]:traj;ROWS=[];SEQ=0;COLLAPSED.clear();
+  ({steps:STEPS,timings:T,hasRealTime:ANYREAL,start:T0,end:T1}=traceTimeline(TRAJ));
   DATA0=T0;DATA1=T1;VS=T0;VE=T1;
   buildFor(TRAJ,0,null);
   const rootId=++SEQ,nTraj=(ACTIVE>=0&&TRACES[ACTIVE])?TRACES[ACTIVE].id:(TRACEID||1);
@@ -325,9 +369,11 @@ function buildFor(root,depth,parentId){
   (root.steps||[]).forEach(st=>{
     const o=T.get(st),anc=st.extra&&st.extra.ancestry,id=++SEQ,subs=subsOf(st);
     ROWS.push({id,parent:parentId,depth,kind:st.source||"agent",cat:stepCat(st),label:(anc&&anc.function_name)||st.source||"step",sub:stepSub(st),s:o.s,e:o.e,step:st,inst:!!(o.inst||o.synth),hasChildren:subs.length>0});
-    const tcs=st.tool_calls||[],tinvs=(st.extra&&st.extra.tool_invocations)||[];
-    tcs.forEach((tc,j)=>{const ti=tinvs[j]||{};let ts=ti.start_timestamp,te=ti.end_timestamp;
-      if(ts==null||te==null){const k=tcs.length;ts=o.s+(o.e-o.s)*j/k;te=o.s+(o.e-o.s)*(j+1)/k;}
+    const tcs=st.tool_calls||[];
+    tcs.forEach((tc,j)=>{
+      const span = o.tools[j];
+      const ts = span?.s ?? o.s + (o.e - o.s) * j / tcs.length;
+      const te = span?.e ?? o.s + (o.e - o.s) * (j + 1) / tcs.length;
       ROWS.push({id:++SEQ,parent:id,depth:depth+1,kind:"tool",cat:{k:"tool_req",t:tr("tool call")},label:tc.function_name,sub:argPreview(tc.arguments),s:ts,e:te,step:st,tool:j});});
     subs.forEach(sub=>{const sp=spanOf(sub.steps),sid=++SEQ;
       ROWS.push({id:sid,parent:id,depth:depth+1,kind:"subagent",label:"⤷ "+((sub.agent&&sub.agent.name)||"subagent"),sub:tr("{n} steps",{n:(sub.steps||[]).length}),s:sp.s,e:sp.e,subagent:sub,hasChildren:true});

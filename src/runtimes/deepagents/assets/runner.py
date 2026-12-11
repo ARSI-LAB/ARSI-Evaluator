@@ -27,7 +27,9 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 
 
@@ -82,10 +84,16 @@ class Emitter:
 
     def __init__(self) -> None:
         self._stream = os.fdopen(os.dup(1), "w", buffering=1, encoding="utf-8")
+        self._lock = threading.Lock()
         os.dup2(2, 1)
 
     def emit(self, record: dict) -> None:
-        self._stream.write(json.dumps(_media_evidence(record), ensure_ascii=False, default=str) + "\n")
+        line = json.dumps(_media_evidence(record), ensure_ascii=False, default=str) + "\n"
+        with self._lock:
+            self._stream.write(line)
+
+    def trace(self, event: str, data: dict) -> None:
+        self.emit({"type": "trajectory_event", "event": event, "at": datetime.now(timezone.utc).isoformat(), "data": data})
 
     def flush(self) -> None:
         self._stream.flush()
@@ -135,20 +143,89 @@ async def _run(bundle_dir: Path, factory_module: str, emitter: Emitter) -> int:
             pass
 
     class RecorderMiddleware(AgentMiddleware):
-        """Records each fully assembled system prompt, as seen by the model."""
+        """Project observed events as the graph runs, before retrieving final state."""
 
         def __init__(self) -> None:
             super().__init__()
-            self.system_prompts: list = []
+            self.messages = set()
+            self.calls = set()
+            self.result_digests: dict[str, bytes] = {}
+            self.active = False
 
-        def wrap_model_call(self, request, handler):
+        def model_start(self, request):
+            self.active = True
             system_message = getattr(request, "system_message", None)
             if system_message is not None:
-                self.system_prompts.append(system_message.content)
-            return handler(request)
+                emitter.trace("system_prompt", {"text": _serialize_content(system_message.content)})
+            emitter.trace("status", {"phase": "model_start", "message": "Model call started"})
+
+        @staticmethod
+        def message_key(message):
+            return getattr(message, "id", None) or id(message)
+
+        def model_end(self, response):
+            for message in getattr(response, "result", None) or []:
+                if _message_role(message) != "ai":
+                    continue
+                content = _serialize_content(message.content)
+                if content.strip():
+                    emitter.trace("message", {"role": "assistant", "content": content})
+                    self.messages.add(self.message_key(message))
+            return response
+
+        def wrap_model_call(self, request, handler):
+            self.model_start(request)
+            return self.model_end(handler(request))
 
         async def awrap_model_call(self, request, handler):
-            return await self.wrap_model_call(request, handler)
+            self.model_start(request)
+            return self.model_end(await handler(request))
+
+        def tool_start(self, request):
+            call = request.tool_call
+            call_id = call.get("id")
+            if call_id:
+                self.active = True
+                emitter.trace("tool_call", {"callId": call_id, "tool": str(call.get("name", "")), "input": call.get("args", {})})
+                self.calls.add(call_id)
+            return call_id
+
+        def tool_end(self, call_id, result):
+            update = getattr(result, "update", None)
+            if isinstance(update, list):
+                update = dict(update)
+            messages = update.get("messages", []) if isinstance(update, dict) else [result]
+            if not isinstance(messages, (list, tuple)):
+                messages = [messages]
+            for message in messages:
+                if call_id and getattr(message, "tool_call_id", None) == call_id:
+                    status = "error" if getattr(message, "status", "success") == "error" else "completed"
+                    self.tool_result(call_id, status, _serialize_content(message.content))
+                    break
+            return result
+
+        def tool_result(self, call_id, status, result):
+            if call_id:
+                emitter.trace("tool_result", {"callId": call_id, "status": status, "result": result})
+                self.result_digests[call_id] = hashlib.sha256(result.encode("utf-8")).digest()
+
+        def wrap_tool_call(self, request, handler):
+            call_id = self.tool_start(request)
+            try:
+                result = handler(request)
+            except (Exception, asyncio.CancelledError) as error:
+                self.tool_result(call_id, "error", str(error))
+                raise
+            return self.tool_end(call_id, result)
+
+        async def awrap_tool_call(self, request, handler):
+            call_id = self.tool_start(request)
+            try:
+                result = await handler(request)
+            except (Exception, asyncio.CancelledError) as error:
+                self.tool_result(call_id, "error", str(error))
+                raise
+            return self.tool_end(call_id, result)
 
     recorder = RecorderMiddleware()
     tools = []
@@ -236,18 +313,16 @@ async def _run(bundle_dir: Path, factory_module: str, emitter: Emitter) -> int:
     state = {"messages": [("user", content if media else task)]}
     result = await graph.ainvoke(state) if hasattr(graph, "ainvoke") else graph.invoke(state)
 
-    for system_prompt in recorder.system_prompts:
-        emitter.emit({"type": "system_prompt", "text": _serialize_content(system_prompt)})
-
     messages = list(result.get("messages", []))
     final_msg = None
     for msg in messages:
         if _message_role(msg) == "ai":
             final_msg = msg
 
-    emitter.emit({"type": "status", "phase": "turn_start", "turn": 1})
+    emitter.emit({"type": "status", "phase": "turn_start", "turn": 1, "replayed": recorder.active})
     step = 0
     step_open = False
+    step_replayed = False
     pending_calls: set[str] = set()
     usage: dict | None = None
 
@@ -255,7 +330,7 @@ async def _run(bundle_dir: Path, factory_module: str, emitter: Emitter) -> int:
         nonlocal step_open
         if pending_calls:
             raise RuntimeError(f"model round ended with {len(pending_calls)} unresolved tool calls")
-        record: dict = {"type": "status", "phase": "step_end", "turn": 1, "step": step}
+        record: dict = {"type": "status", "phase": "step_end", "turn": 1, "step": step, "replayed": step_replayed}
         if usage is not None:
             record["usage"] = usage
         emitter.emit(record)
@@ -271,12 +346,13 @@ async def _run(bundle_dir: Path, factory_module: str, emitter: Emitter) -> int:
                 raise RuntimeError(f"tool result {call_id!r} has no pending tool call")
             pending_calls.discard(call_id)
             status = "error" if getattr(msg, "status", "success") == "error" else "completed"
-            emitter.emit({
-                "type": "tool_result",
-                "callId": call_id,
-                "status": status,
-                "result": _serialize_content(getattr(msg, "content", "")),
-            })
+            result = _serialize_content(getattr(msg, "content", ""))
+            previous = recorder.result_digests.get(call_id)
+            record = {"type": "tool_result", "callId": call_id, "status": status, "replayed": previous is not None}
+            # Replay preserves the final message without spending the stdout budget twice.
+            if previous is None or previous != hashlib.sha256(result.encode("utf-8")).digest():
+                record["result"] = result
+            emitter.emit(record)
             continue
         if role != "ai":
             continue
@@ -284,12 +360,15 @@ async def _run(bundle_dir: Path, factory_module: str, emitter: Emitter) -> int:
             close_step()
         step += 1
         usage = _usage_record(getattr(msg, "usage_metadata", None))
-        emitter.emit({"type": "status", "phase": "step_start", "turn": 1, "step": step})
-        step_open = True
         content = _serialize_content(getattr(msg, "content", ""))
+        shown = recorder.message_key(msg) in recorder.messages
+        tool_calls = getattr(msg, "tool_calls", None) or []
+        step_replayed = recorder.active and (shown or not content.strip()) and all(call.get("id") in recorder.calls for call in tool_calls)
+        emitter.emit({"type": "status", "phase": "step_start", "turn": 1, "step": step, "replayed": step_replayed})
+        step_open = True
         if content.strip() and msg is not final_msg:
-            emitter.emit({"type": "text", "text": content})
-        for tool_call in getattr(msg, "tool_calls", None) or []:
+            emitter.emit({"type": "text", "text": content, "replayed": shown})
+        for tool_call in tool_calls:
             call_id = tool_call.get("id")
             if not call_id:
                 raise RuntimeError("model produced a tool call without an id")
@@ -301,6 +380,7 @@ async def _run(bundle_dir: Path, factory_module: str, emitter: Emitter) -> int:
                 "callId": call_id,
                 "tool": str(tool_call.get("name", "")),
                 "input": tool_call.get("args", {}),
+                "replayed": call_id in recorder.calls,
             })
     if step_open:
         close_step()
@@ -312,7 +392,7 @@ async def _run(bundle_dir: Path, factory_module: str, emitter: Emitter) -> int:
     reason = "max-tokens" if finish_reason in ("length", "max_tokens") else "completed"
     if reason == "completed" and not _serialize_content(final_msg.content).strip():
         raise RuntimeError("the run produced no final model text")
-    emitter.emit({"type": "status", "phase": "turn_end", "turn": 1, "reason": {"kind": reason}})
+    emitter.emit({"type": "status", "phase": "turn_end", "turn": 1, "reason": {"kind": reason}, "replayed": recorder.active})
     emitter.emit({"type": "final", "text": _serialize_content(final_msg.content)})
     emitter.flush()
     return 0

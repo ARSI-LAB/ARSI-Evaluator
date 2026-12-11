@@ -16,11 +16,15 @@ export function within(root: string, target: string): boolean {
 }
 
 export function containerWorkdir(value: string): string {
+  if (value.includes("\0")) throw new DockerEnvironmentError("TRANSFER_UNSAFE", "container path contains NUL");
   const normalized = posix.normalize(value.replaceAll("\\", "/"));
-  const target = posix.isAbsolute(normalized) ? normalized : posix.resolve("/workspace", normalized);
+  return validateDockerWorkdir(posix.isAbsolute(normalized) ? normalized : posix.resolve("/workspace", normalized));
+}
+
+export function validateDockerWorkdir(target: string): string {
   const reserved = RESERVED_STATE_ROOTS;
   if (
-    value.includes("\0") || target === "/" ||
+    target.includes("\0") || target === "/" ||
     reserved.some(root => target === root || target.startsWith(`${root}/`))
   ) {
     throw new DockerEnvironmentError("TRANSFER_UNSAFE", `unsafe Docker workdir: ${target}`);
@@ -42,8 +46,13 @@ export function containerTarget(
   return { root: runtimeRoot ?? workdir, target };
 }
 
-export function containerFileTarget(workdir: string, value: string, runtimeRoots: readonly string[] = []) {
+export function containerFileTarget(
+  workdir: string, value: string, runtimeRoots: readonly string[] = [], resolvedWorkdir = workdir,
+) {
   const destination = containerTarget(workdir, value, runtimeRoots);
+  if (destination.root === workdir && resolvedWorkdir !== workdir) {
+    destination.target = posix.join(resolvedWorkdir, posix.relative(workdir, destination.target));
+  }
   // A cwd may contain runtime directories; file transfers must never include
   // them. Explicit runtime/private roots retain their existing access rules.
   if (!runtimeRoots.includes(destination.root) && RESERVED_STATE_ROOTS.some(root =>

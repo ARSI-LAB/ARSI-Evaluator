@@ -17,11 +17,11 @@ test.skipIf(process.env.EVALUATOR_TEST_DOCKER !== "1" || process.platform !== "l
   const image = `evaluator-runtime-user:${process.pid}`;
   const command = (args: string[], options?: { signal?: AbortSignal; maxBuffer?: number }) => runDockerCommand("docker", args, options);
   const node = new DockerRuntime(command);
-  const environment = new DockerEnvironment();
   let session;
   const previous = process.umask(0o077);
   const previousPip = process.env.PIP_INDEX_URL;
   process.env.PIP_INDEX_URL = "https://packages.example.test/simple";
+  const environment = new DockerEnvironment();
   try {
     await node.nodeImageDigest(signal);
     await writeFile(join(context, "Dockerfile"), `FROM ${node.nodeImage}\nRUN mkdir /workspace && chown nobody:nogroup /workspace\nENV EXPECT_TASK_USER=1\nUSER nobody\n`);

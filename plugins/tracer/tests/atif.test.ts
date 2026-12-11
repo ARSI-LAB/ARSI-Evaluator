@@ -1,5 +1,6 @@
 import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { resolve, join } from "node:path";
+import { runInNewContext } from "node:vm";
 import { expect, test } from "vitest";
 import { TrajectoryWriter } from "arsi-evaluator";
 import { assertAtif } from "../../../src/core/artifacts/read-atif.js";
@@ -8,6 +9,27 @@ import { handleDoc } from "../collector/ingest.js";
 import { importStatic } from "../collector/importer.js";
 import { RT, State, type Cfg } from "../collector/runtime.js";
 import { TraceStore } from "../collector/trace-store.js";
+
+test.each([
+  ["legacy", {}, 1],
+  ["partially timed", { ended_at: "2026-12-09T09:36:00Z" }, 1],
+  ["measured", { timing_source: "runtime" }, 4],
+  ["invalid measured interval", { timing_source: "runtime", ended_at: "2026-12-09T09:34:58Z" }, 1],
+])("the waterfall and list use the correct time source for %s tool spans", async (_name, extra, expected) => {
+  const view = await readFile(new URL("../collector/view/core.js", import.meta.url), "utf8");
+  const stepTime = Date.parse("2026-12-09T09:35:00Z") / 1000;
+  const trace = { steps: [{ source: "agent", message: "", extra: { invocation: { start_timestamp: stepTime,
+    end_timestamp: stepTime + 1 } }, tool_calls: [{ tool_call_id: "read-1", function_name: "read", arguments: {} }],
+    observation: { results: [{ source_call_id: "read-1", content: "done", extra: {
+      started_at: "2026-12-09T09:35:00Z", ended_at: "2026-12-09T09:35:04Z", ...extra,
+    } }] } }] };
+  const timing = runInNewContext(`${view}
+    build(trace);
+    const tool = ROWS.find(row => row.kind === "tool");
+    ({ tool: tool.e - tool.s, total: T1 - T0, label: durOf(trace) });`,
+    { trace, tr: (label: string) => label, argPreview: () => "" });
+  expect(timing).toEqual({ tool: expected, total: expected, label: expected.toFixed(2) + "s" });
+});
 
 test("published ATIF checkpoints survive ingestion, outcome delivery and offline reimport unchanged", async () => {
   await mkdir(resolve(".scratch"), { recursive: true });
