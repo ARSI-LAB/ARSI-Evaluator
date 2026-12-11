@@ -20,6 +20,9 @@ def checkpoint(cursor, master, pending=None):
             raise StateError('Checkpoint contains an incomplete pending import')
         sha(pending['source'])
         sha(pending['head'])
+        if 'expected_tree' in pending:
+            sha(pending['expected_tree'])
+            sha(pending.get('base'))
         if 'topic_parents' in pending or 'native_merge' in pending:
             boundaries = pending.get('topic_parents')
             if type(pending.get('native_merge')) is not bool or not isinstance(boundaries, dict) or not boundaries:
