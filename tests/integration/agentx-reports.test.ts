@@ -166,6 +166,11 @@ test("report snapshot filters preparation, remote attempts and past attempts to 
     finishedAt: "2026-09-18T00:00:02.000Z" });
   expect(selected.run.preparationRounds?.[0]?.error).toBeUndefined();
   expect(selected.run.preparationRounds?.[0]?.tasks).toHaveLength(1);
+  expect(selected.run.pluginVersions).not.toBe(snapshot.run.pluginVersions);
+  expect(selected.records[0]?.key).not.toBe(snapshot.records[1]?.key);
+  expect(selected.attemptHistory?.[0]?.key).not.toBe(snapshot.attemptHistory?.[1]?.key);
+  expect(selected.run.remoteAttempts?.[0]).not.toBe(snapshot.run.remoteAttempts[1]);
+  expect(selected.run.preparationRounds?.[0]?.tasks?.[0]).not.toBe(snapshot.run.preparationRounds[0]?.tasks?.[1]);
   expect(snapshot.run.taskIds).toHaveLength(3);
   expect(snapshot.run.preparationRounds[0]?.tasks).toHaveLength(3);
 });

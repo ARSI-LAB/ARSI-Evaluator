@@ -67,8 +67,7 @@ Cordis 负责加载插件模块，模块通过 `ctx.evaluator.register()` 注册
 
 Reporter 可选实现 `taskReports(snapshot, metrics)`，返回 `{ id, taskId, title }` 列表，为单个任务生成独立报告。通用报告流程先筛选该任务的结果、历史 attempt 和准备记录，再重新计算所有指标，并向 `render` 传入可选的 `ReportContext`；其中 `evidenceRoot` 是报告到 run 根目录的相对路径，用于生成可打开的证据链接。声明独立报告时，根 `render` 应输出目录页。Store 需要实现 `saveReportBundle`，同时保存目录和 `points/<id>/report.md`、`metrics.json`，并检查 snapshot、版本和安全路径；Store 必须实现 `saveReportBundle`，单报告时接收空的文档数组；不再提供旧的 `RunStore.saveReport` 方法。Reporter 的 `render` 同时用于单报告和各任务报告。相关类型从包根导出。
 
-
-
+支持 Ray 的 Store 可实现 `remoteTaskResult(taskId)`。它返回该任务当前选中的 `record` 和同一次尝试的 `remote` 诊断，缺少任一项时返回 `null`。Ray 仍会核对运行、任务、尝试和上传回执。没有该方法时，Ray 从 `snapshot()` 读取相同信息。内置本地 Store 在导入和确认时只校验当前任务的证据，`listAttempts()` 和 `snapshot()` 仍校验整个运行。
 
 `runtime.phaseTimeouts` 携带 YAML 的可选解题、评分覆盖值，不注入阶段默认值。Benchmark 应先校验任务声明，再用覆盖值决定 `PreparedTask.phaseTimeoutSeconds`；验证器有内部计时器时，其描述也必须使用同一个最终时限。`VerificationTask.timeoutSeconds` 缺省时，不创建验证阶段计时器，只响应调用方传入的 signal；核心仍执行整题上限。Harbor 内置实现和 Ray 准备、执行均遵循这一规则。
 

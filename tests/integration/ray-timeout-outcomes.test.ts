@@ -171,8 +171,10 @@ test("Ray rejects lookahead in batch mode", async () => {
     new AbortController().signal)).rejects.toThrow("Ray batch preparation does not accept lookahead");
 });
 
-test("a collected Ray Agent timeout is a valid terminal result without retry", async () => {
+test.each([true, false])("a collected Ray Agent timeout is terminal without retry (task lookup %s)", async fast => {
   const { store, execute } = await fixture();
+  if (!fast) Object.defineProperty(store, "remoteTaskResult", { value: undefined });
+  const snapshot = vi.spyOn(store, "snapshot");
   bridge.submit.mockImplementation(async remote => {
     const key = { runId: remote.job.runId, taskId: remote.job.taskId, attemptId: remote.job.attemptId };
     const record = { ...storeRecord(key), executionStatus: "agent_timeout" as const, solve: null, verdict: null,
@@ -183,6 +185,7 @@ test("a collected Ray Agent timeout is a valid terminal result without retry", a
       result: { nodeId: "node", hostname: "host", receipt: { schemaVersion: 1, accepted: true, key, receipt: "receipt", transferId: "transfer", manifestDigest: "a".repeat(64) } } };
   });
   const result = await execute();
+  expect(snapshot).toHaveBeenCalledTimes(fast ? 0 : 1);
   expect(bridge.submit).toHaveBeenCalledTimes(1);
   expect(bridge.cleanupAttempt).not.toHaveBeenCalled();
   expect(result[0]).toMatchObject({ executionStatus: "agent_timeout", });

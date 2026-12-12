@@ -56,8 +56,7 @@ Record definitions live in `src/plugins/benchmarks/definitions/`: task files con
 
 Reporter may implement `taskReports(snapshot, metrics)` returning {id,taskId,title}. Common reporting filters task results/history/preparation, recomputes metrics, and passes optional `ReportContext` to render. `evidenceRoot` points relatively to run roots. With subreports, root `render` produces an index. Stores must implement `saveReportBundle` to save the index and each task's `points/<id>/report.md` and `metrics.json` together, checking snapshots, versions, and safe paths. Single reports pass an empty document array. The old `RunStore.saveReport` method is removed. `render` handles all reports; types are root exports.
 
-
-
+Stores that support Ray may implement `remoteTaskResult(taskId)` to return the selected `record` and the matching attempt's `remote` diagnostics, or `null` if either is missing. Ray checks the run, task, attempt and upload receipt. It falls back to `snapshot()` when the method is absent. The local store verifies evidence for the current task during import and confirmation. Both `listAttempts()` and `snapshot()` still verify the entire run.
 
 `runtime.phaseTimeouts` carries optional YAML solve/verify overrides without defaults. Validate declarations first, then compute `PreparedTask.phaseTimeoutSeconds`; internal verifier timers must use identical final values. Omitted `VerificationTask.timeoutSeconds` creates no phase timer and follows caller signal; whole-task caps remain. Harbor/Ray preparation/execution follow this rule.
 

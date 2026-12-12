@@ -63,10 +63,10 @@ export function assertPreparationDiagnostics(value: unknown): void {
   if (value.tasks === undefined) return;
   if (!Array.isArray(value.tasks) || !Array.isArray(value.taskIds) || value.tasks.length !== value.taskIds.length)
     throw new TypeError("Invalid preparation task timings");
-  const seen = new Set<string>();
+  const pending = new Set(value.taskIds);
   for (const task of value.tasks) {
     if (object(task)) assertEnvironmentTimeouts(task.environmentTimeouts);
-    if (!object(task) || typeof task.taskId !== "string" || !value.taskIds.includes(task.taskId) || seen.has(task.taskId) ||
+    if (!object(task) || typeof task.taskId !== "string" || !pending.delete(task.taskId) ||
       typeof task.status !== "string" || !["queued", "preparing", "ready", "error", "cancelled"].includes(task.status) ||
       !timestamp(task.queuedAt) || (task.startedAt !== null && !timestamp(task.startedAt)) ||
       (task.finishedAt !== null && !timestamp(task.finishedAt)) ||
@@ -80,6 +80,5 @@ export function assertPreparationDiagnostics(value: unknown): void {
       (task.imagePhaseDurationMs !== undefined && (!object(task.imagePhaseDurationMs) ||
         !Object.entries(task.imagePhaseDurationMs).every(([phase, timing]) => ["solve", "verify"].includes(phase) && imageTiming(timing)))))
       throw new TypeError("Invalid preparation task timing");
-    seen.add(task.taskId);
   }
 }

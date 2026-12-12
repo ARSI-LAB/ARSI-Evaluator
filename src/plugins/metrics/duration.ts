@@ -60,7 +60,7 @@ export function computeDuration(snapshot: ResultSnapshot) {
   const preparations = snapshot.run.preparationRounds?.flatMap(round => {
     const taskIds = round.taskIds.filter(taskId => latestRound.get(taskId) === round.id);
     if (!taskIds.length) return [];
-    const tasks = round.tasks?.filter(task => taskIds.includes(task.taskId));
+    const tasks = round.tasks?.filter(task => latestRound.get(task.taskId) === round.id);
     return [{ ...round, taskIds, ...(tasks ? { tasks, status: tasks.every(task => task.status === "ready") ? "ready" as const : round.status } : {}) }];
   });
   const values: Partial<Record<Phase, number[]>> = {};

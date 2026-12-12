@@ -7,7 +7,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { EffectiveConfig } from "../../../core/contracts/config.js";
 import type { PluginFactoryContext } from "../../../core/contracts/plugin.js";
 import type { SchedulerContext, SchedulerPreparationContext, TaskScheduler, TaskJob, TaskExecutor } from "../../../core/contracts/scheduler.js";
-import type { AttemptKey, AttemptRecord, AttemptSummary, Failure, PreparationRound } from "../../../core/contracts/result.js";
+import type { AttemptKey, AttemptRecord, Failure, PreparationRound } from "../../../core/contracts/result.js";
 import { PACKAGE_RUNTIME_ID } from "../../../core/results/runtime-identity.js";
 import { loadPackageDigest } from "../../../infrastructure/provenance/package.js";
 import { LocalScheduler } from "../local/scheduler.js";
@@ -41,7 +41,7 @@ export class RayScheduler implements TaskScheduler {
   private client: RayClient | undefined;
   private server: Awaited<ReturnType<typeof startTransferReceiver>> | undefined;
   private packageDigest = "";
-  private previous: AttemptSummary[] = [];
+  private previous = new Map<string, AttemptKey[]>();
   private readonly prepared = new Map<string, RemotePreparation>();
   constructor(
     private readonly config: RaySchedulerConfig,
@@ -54,7 +54,7 @@ export class RayScheduler implements TaskScheduler {
     if (!context.store.importAttempt || !context.store.updateRemoteAttempt)
       throw new Error("Ray requires a store with remote admission and lifecycle support");
     this.context = context;
-    this.previous = await context.store.listAttempts();
+    this.previous = Map.groupBy((await context.store.listAttempts()).map(item => item.key), key => key.taskId);
     const config = context.safeConfig as unknown as EffectiveConfig;
     await this.connect({ session: context.run, safeConfig: context.safeConfig,
       ...(context.log ? { log: context.log } : {}), ...(context.onProgress ? { onProgress: context.onProgress } : {}) }, signal,
@@ -261,14 +261,20 @@ export class RayScheduler implements TaskScheduler {
     } finally { combined.removeEventListener("abort", cancel); }
   }
   private async collected(key: AttemptKey, response?: RayResult): Promise<AttemptRecord | null> {
-    const snapshot = await this.context!.store.snapshot();
-    const remote = snapshot.run.remoteAttempts?.find(
-      item => item.key.attemptId === key.attemptId && item.key.taskId === key.taskId,
-    );
-    const record = snapshot.records.find(
-      item => item.key.attemptId === key.attemptId && item.key.taskId === key.taskId,
-    );
-    if (remote?.state !== "collected" || !remote.receipt || !record) return null;
+    const store = this.context!.store;
+    const matches = (item: { key: AttemptKey }) => item.key.runId === key.runId &&
+      item.key.taskId === key.taskId && item.key.attemptId === key.attemptId;
+    let record, remote;
+    if (store.remoteTaskResult) {
+      const result = await store.remoteTaskResult(key.taskId);
+      if (!result || !matches(result.record) || !matches(result.remote)) return null;
+      ({ record, remote } = result);
+    } else {
+      const snapshot = await store.snapshot();
+      record = snapshot.records.find(matches);
+      remote = snapshot.run.remoteAttempts?.find(matches);
+    }
+    if (!record || remote?.state !== "collected" || !remote.receipt) return null;
     if (response?.type === "result") {
       const receipt = response.result?.receipt;
       if (
@@ -298,7 +304,7 @@ export class RayScheduler implements TaskScheduler {
       config: { ...config, run: { ...config.run, timeoutSeconds } },
       packageDigest: this.packageDigest,
       uploadEndpoint: this.collectorUrl(),
-      previousAttempts: this.previous.filter(item => item.key.taskId === job.taskId).map(item => item.key),
+      previousAttempts: this.previous.get(job.taskId) ?? [],
       ...(this.configTransport ? { configTransport: this.configTransport } : {}),
     });
     const preparation = this.prepared.get(job.taskId);

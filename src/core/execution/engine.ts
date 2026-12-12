@@ -268,15 +268,17 @@ export async function executeEngine({
     return await components.store.snapshot();
   }
   const current = previous ? (await components.store.snapshot()).records : [];
-  const eligible = new Set(current.filter(isManualRetryEligible).map(record => record.key.taskId));
+  const eligible = new Map(current.filter(isManualRetryEligible).map(record => [record.key.taskId, record.key.attemptId]));
   if (retryTaskIds?.some(id => !eligible.has(id))) throw new Error("Retry selection contains a task without a current network failure");
   const restart = retryTaskIds ? new Set(retryTaskIds) : sourceWasLocked ? new Set(resume!.restartTaskIds) : null;
-  const jobs: TaskJob[] = selected.filter(ref => restart === null || restart.has(ref.id)).map(ref => ({
+  const originals = new Map<string, TaskJob>(selected.map(ref => [ref.id, {
     runId: manifest.runId, taskId: ref.id, attemptId: randomUUID(), ref, configFingerprint: manifest.configFingerprint,
-  }));
+  }]));
+  const jobs = [...originals.values()].filter(job => restart === null || restart.has(job.taskId));
   const taskNumbers = new Map(selected.map((ref, index) => [ref.id, index + 1]));
   const preparedTaskIds = new Set<string>();
-  const completedTaskIds = new Set(current.filter(record => !jobs.some(job => job.taskId === record.key.taskId)).map(record => record.key.taskId));
+  const completedTaskIds = new Set(current.map(record => record.key.taskId));
+  for (const job of jobs) completedTaskIds.delete(job.taskId);
   const taskProgress: ProgressListener = event => {
     const taskNumber = event.taskId === undefined ? undefined : taskNumbers.get(event.taskId);
     if (event.taskId && event.live?.status === "started") completedTaskIds.delete(event.taskId);
@@ -351,9 +353,6 @@ export async function executeEngine({
       return await components.store.snapshot();
     }
     pipeline = dispatch.pipeline;
-    const originals = new Map(selected.map(ref => [ref.id, jobs.find(job => job.taskId === ref.id) ?? {
-      runId: manifest.runId, taskId: ref.id, ref, attemptId: randomUUID(), configFingerprint: manifest.configFingerprint,
-    }]));
     const retry = new TaskQueue(async () => { await control?.stopAccepting(); return true; });
     const streamFailures = new Map<string, number>();
     for (const attempt of previousAttempts) {
@@ -396,7 +395,7 @@ export async function executeEngine({
     if (dispatch.pipeline) retry.setInitialSource(dispatch.entries);
     else {
       for (const entry of dispatch.entries)
-        retry.add(entry, retryTaskIds ? current.find(record => record.key.taskId === entry.job.taskId)?.key.attemptId : undefined);
+        retry.add(entry, retryTaskIds ? eligible.get(entry.job.taskId) : undefined);
       retry.initialComplete();
     }
     try {
