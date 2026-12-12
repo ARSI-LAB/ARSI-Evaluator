@@ -30,7 +30,7 @@ test.each(["", "nobody", "1001:1002"])("runtime helpers preserve USER %j when pl
       return { stdout: "", stderr: "" };
     }
     const image = args[4];
-    if (image === PINNED_NODE_IMAGE) return { stdout: PINNED_NODE_IMAGE.split("@")[1] + " []", stderr: "" };
+    if (image === PINNED_NODE_IMAGE) return { stdout: "sha256:" + "b".repeat(64) + ' ["NODE_VERSION=24.22.1"]', stderr: "" };
     if (image?.includes(":solve-runtime-") && !built) throw new Error("not cached");
     return { stdout: "sha256:" + "a".repeat(64), stderr: "" };
   };
@@ -54,7 +54,7 @@ test("runtime builds are shared across tasks and remain separate by phase", asyn
       return { stdout: "", stderr: "" };
     }
     if (args.at(-1) === "{{json .Config.User}}") return { stdout: '""', stderr: "" };
-    if (ref === PINNED_NODE_IMAGE) return { stdout: PINNED_NODE_IMAGE.split("@")[1] + " []", stderr: "" };
+    if (ref === PINNED_NODE_IMAGE) return { stdout: "sha256:" + "b".repeat(64) + ' ["NODE_VERSION=24.22.1"]', stderr: "" };
     if (ref.startsWith("arsi-evaluator/") && !images.has(ref)) throw new Error("No such image");
     return { stdout: "sha256:" + "a".repeat(64), stderr: "" };
   };

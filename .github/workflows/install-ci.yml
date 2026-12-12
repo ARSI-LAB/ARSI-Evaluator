@@ -1,0 +1,62 @@
+name: Evaluator Installation CI
+on:
+  pull_request:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: evaluator-install-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  dependency-policy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: "24.22.1"
+      - uses: pnpm/action-setup@v6.1.1
+        with:
+          cache: true
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm check:install-dependencies
+      - run: git diff --exit-code
+      - name: Validate production lock in isolation
+        run: |
+          mkdir "$RUNNER_TEMP/production"
+          cp dist/runtimes/pi/runtime-package.json "$RUNNER_TEMP/production/package.json"
+          cp dist/runtimes/pi/runtime-lock.json "$RUNNER_TEMP/production/package-lock.json"
+          cd "$RUNNER_TEMP/production"
+          npm ci --omit=dev --ignore-scripts --no-audit
+
+  source-install-linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: "24.22.1"
+      - uses: pnpm/action-setup@v6.1.1
+        with:
+          cache: true
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm check:dependencies
+      - run: pnpm typecheck
+      - run: pnpm dev --help
+      - run: pnpm dev benchmark list
+      - run: node dist/cli.js --help
+      - run: pnpm --dir plugins/aisbench install --frozen-lockfile
+      - run: pnpm --dir plugins/aisbench check
+      - run: pnpm --dir plugins/docops install --frozen-lockfile
+      - run: pnpm --dir plugins/docops build

@@ -7,7 +7,7 @@ import { vi } from "vitest";
 import { PlatformCapabilityDetector } from "../../src/infrastructure/containers/platform.js";
 import { createHash } from "node:crypto";
 import { DockerRuntime } from "../../src/infrastructure/containers/runtime.js";
-import { DOCKER_PLATFORM, PINNED_NODE_IMAGE, type DockerCommand } from "../../src/infrastructure/containers/runtime-contract.js";
+import { DOCKER_PLATFORM, type DockerCommand } from "../../src/infrastructure/containers/runtime-contract.js";
 import { DockerEnvironment, parseDockerContainerEnv, parseDockerImageOverrides } from "../../src/plugins/environments/docker/environment.js";
 import { redactConfig, redactSecrets } from "../../src/config/redact.js";
 
@@ -46,7 +46,7 @@ test("evaluator runtime builds, probes and checks images for fixed amd64", async
       images.set(tag, "sha256:" + createHash("sha256").update(tag).digest("hex"));
       return { stdout: "", stderr: "" };
     }
-    if (args.at(-1)?.includes("RepoDigests")) return { stdout: `${PINNED_NODE_IMAGE.split("@")[1]} []`, stderr: "" };
+    if (args.at(-1)?.includes(".Config.Env")) return { stdout: "sha256:" + "b".repeat(64) + ' ["NODE_VERSION=24.22.1"]', stderr: "" };
     const id = images.get(args[4]!);
     if (!id) throw new Error("No such image");
     return { stdout: id, stderr: "" };
