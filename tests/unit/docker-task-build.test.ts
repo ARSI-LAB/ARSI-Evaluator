@@ -96,6 +96,7 @@ else if (args[0] === "build") {
   const id = reference === "fixture/mutable" && process.env.EVALUATOR_TEST_MUTABLE_ID ||
     reference.includes("-runtime-") && process.env.EVALUATOR_TEST_RUNTIME_ID ||
     (isPin(reference) || isRegistryFixture(reference)) && fs.readFileSync(pinFile(reference), "utf8") || digest;
+  if (format.includes(".Config.Env")) { console.log(id + " " + JSON.stringify(["NODE_VERSION=24.22.1"])); process.exit(0); }
   if (format === "[{{json .Id}},{{json .RepoTags}},{{json .RepoDigests}}]") { console.log(JSON.stringify([id, [reference], []])); process.exit(0); }
   if (format === "[{{json .Id}},{{json .Os}},{{json .Architecture}}]") { console.log(JSON.stringify([id, ...actual.split("/")])); process.exit(0); }
   if (args.at(-1) === "{{json .Config.User}}") { console.log(JSON.stringify("")); process.exit(0); }

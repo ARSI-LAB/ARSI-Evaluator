@@ -118,12 +118,12 @@ test("Node runtime accepts a verified imported config ID without requiring regis
   const id = `sha256:${"b".repeat(64)}`;
   const command: DockerCommand = async args => {
     if (args[0] === "info") return { stdout: "[]", stderr: "" };
-    if (args.includes("imported:node")) return { stdout: `${id} []`, stderr: "" };
+    if (args.includes("imported:node")) return { stdout: id + ' ["NODE_VERSION=24.22.1"]', stderr: "" };
     throw new Error("No such image");
   };
   const runtime = new DockerRuntime(command, PINNED_NODE_IMAGE, "linux/amd64", async reference => {
     ref = reference;
-    return { reference: "imported:node", verifiedDigest: PINNED_NODE_IMAGE.split("@")[1]! };
+    return { reference: "imported:node", verifiedDigest: "sha256:" + "a".repeat(64) };
   });
   expect(await runtime.nodeImageDigest(AbortSignal.timeout(5000))).toBe(id);
   expect(ref).toBe(PINNED_NODE_IMAGE);
