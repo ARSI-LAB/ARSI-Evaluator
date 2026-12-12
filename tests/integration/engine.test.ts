@@ -693,6 +693,7 @@ test("new runs expose the actual evaluator package identity and host runtime", a
   const pkg = JSON.parse(await readFile(new URL("../../package.json", import.meta.url), "utf8")) as { name: string; version: string };
   const snapshot = await runEngine({ components, config, signal: new AbortController().signal });
   expect(snapshot.run.identity).toEqual({
+    installation: { mode: "source", status: "unverified" },
     evaluator: { name: pkg.name, version: pkg.version },
     runtime: { node: process.version, platform: process.platform, arch: process.arch },
   });

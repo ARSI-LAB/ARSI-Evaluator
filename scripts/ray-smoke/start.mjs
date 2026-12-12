@@ -1,4 +1,5 @@
-import { mkdir, readFile, writeFile, copyFile, access, symlink } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdir, readFile, writeFile, copyFile, access, symlink, lchown } from "node:fs/promises";
 import { randomBytes, X509Certificate } from "node:crypto";
 import { spawn, execFileSync } from "node:child_process";
 
@@ -9,6 +10,10 @@ if (role === "init") {
   catch { await writeFile("/security/token", randomBytes(32).toString("hex"), { mode: 0o600 }); }
   try { await access("/security/jobs-token"); }
   catch { await writeFile("/security/jobs-token", randomBytes(32).toString("hex"), { mode: 0o600 }); }
+  // Only the gateway token is needed by the submitting user. Keep it mode 0600.
+  const uid = Number(process.env.EVALUATOR_JOBS_UID ?? 0);
+  if (!Number.isSafeInteger(uid) || uid < 0) throw new Error("Invalid Jobs owner UID");
+  if (uid !== 0) await lchown("/security/jobs-token", uid, -1);
   try {
     await access("/security/key.pem");
     const cert = new X509Certificate(await readFile("/security/cert.pem"));
@@ -22,14 +27,18 @@ if (role === "init") {
   await mkdir("/experiment/node_modules", { recursive: true });
   try { await symlink("/opt/evaluator", "/experiment/node_modules/arsi-evaluator", "dir"); }
   catch (error) { if (error.code !== "EEXIST") throw error; }
-  for (const name of ["controlled.mjs", "office-solver.mjs"]) await copyFile(new URL(name, import.meta.url), `/experiment/${name}`);
-  await writeFile("/experiment/cordis.patch.yaml", JSON.stringify([{ insert: [{ id: "ray-smoke", name: "./controlled.mjs" }, { id: "office-smoke", name: "./office-solver.mjs" }] }]));
+  const controlled = existsSync(new URL("controlled.mjs", import.meta.url));
+  if (controlled) {
+    for (const name of ["controlled.mjs", "office-solver.mjs"]) await copyFile(new URL(name, import.meta.url), "/experiment/" + name);
+    await writeFile("/experiment/cordis.patch.yaml", JSON.stringify([{ insert: [{ id: "ray-smoke", name: "./controlled.mjs" }, { id: "office-smoke", name: "./office-solver.mjs" }] }]));
+  }
   process.env.EVALUATOR_TRANSFER_TOKEN = (await readFile("/security/token", "utf8")).trim();
   if (role === "worker") {
     await mkdir("/node", { recursive: true });
-    const configDirectory = process.env.EVALUATOR_WORKER_PROFILE === "builtin" ? "/builtin-experiment" : "/experiment";
+    const configDirectory = !controlled || process.env.EVALUATOR_WORKER_PROFILE === "builtin" ? "/builtin-experiment" : "/experiment";
+    const pluginPatchPath = process.env.EVALUATOR_PLUGIN_PATCH_PATH || (configDirectory === "/experiment" ? "/experiment/cordis.patch.yaml" : undefined);
     await mkdir(configDirectory, { recursive: true });
-    await writeFile("/node/config.json", JSON.stringify({ nodeExecutable: "/usr/local/bin/node", workerEntry: "/opt/evaluator/dist/application/ray/node-worker.js", configDirectory, outputRoot: "/node/evidence", caFile: "/security/cert.pem", ...(configDirectory === "/experiment" ? { pluginPatchPath: "/experiment/cordis.patch.yaml" } : {}), dockerExecutable: "/usr/local/bin/docker" }));
+    await writeFile("/node/config.json", JSON.stringify({ nodeExecutable: "/usr/local/bin/node", workerEntry: "/opt/evaluator/dist/application/ray/node-worker.js", configDirectory, outputRoot: "/node/evidence", caFile: "/security/cert.pem", ...(pluginPatchPath ? { pluginPatchPath } : {}), dockerExecutable: "/usr/local/bin/docker" }));
     process.env.EVALUATOR_NODE_CONFIG = "/node/config.json";
   }
   // Deployment-layer capacity: each worker offers EVALUATOR_NODE_SLOTS evaluator slots.

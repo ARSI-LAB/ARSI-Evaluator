@@ -1,3 +1,4 @@
+import { versionMatches } from "../runtime-installation/version.js";
 import type { ErrorCode } from "../../core/errors/registry.js";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -17,7 +18,7 @@ import { dockerBuildNetwork } from "./build-network.js";
 import { prepareSolverLayer } from "./solver-runtime.js";
 import type { DockerImageInventory } from "./image-inventory.js";
 
-import { PINNED_NODE_IMAGE, DOCKER_PLATFORM, EVALUATOR_NODE_EXECUTABLE, PROCESS_HELPER, type DockerCommand, type PreparedRuntimeImage } from "./runtime-contract.js";
+import { PINNED_NODE_VERSION, PINNED_NODE_IMAGE, DOCKER_PLATFORM, EVALUATOR_NODE_EXECUTABLE, PROCESS_HELPER, type DockerCommand, type PreparedRuntimeImage } from "./runtime-contract.js";
 
 export class DockerRuntimeError extends Error {
   constructor(
@@ -109,13 +110,6 @@ else if (mode === "run") {
 } else { throw new Error("unknown helper mode"); }
 `;
 
-function versionMatches(actual: string, expected: string): boolean {
-  const wanted = expected.trim().replace(/^v/u, "");
-  if (wanted === "" || wanted === "*" || wanted === "any") return true;
-  const normalized = wanted.replace(/\.x$/u, "");
-  return actual === normalized || actual.startsWith(`${normalized}.`);
-}
-
 function validateRequirements(requirements: RuntimeRequirement[], platform: ContainerPlatform): void {
   for (const requirement of requirements) {
     if (!["any", "*", "linux", platform, platform === "linux/amd64" ? "linux-x64" : "linux-arm64"].includes(requirement.platform)) {
@@ -124,10 +118,10 @@ function validateRequirements(requirements: RuntimeRequirement[], platform: Cont
         `${requirement.name} requires ${requirement.platform}; Docker target is ${platform}`,
       );
     }
-    if (requirement.name === "node" && !versionMatches("24.22.1", requirement.version)) {
+    if (requirement.name === "node" && !versionMatches(PINNED_NODE_VERSION, requirement.version)) {
       throw new DockerRuntimeError(
         "ENV_RUNTIME_INSTALL_FAILED",
-        `node ${requirement.version} is required; Docker runtime provides 24.22.1`,
+        `node ${requirement.version} is required; Docker runtime provides ${PINNED_NODE_VERSION}`,
       );
     }
     if (
@@ -233,17 +227,13 @@ export class DockerRuntime {
   }
 
   private async resolveNodeImage(signal: AbortSignal, preferred: string): Promise<string> {
-    const expected = PINNED_NODE_IMAGE.slice(PINNED_NODE_IMAGE.lastIndexOf("@") + 1);
-    const key = `node:${expected}:${this.platform}`;
+    const key = `node:${PINNED_NODE_IMAGE}:${this.platform}`;
     const saved = await this.inventory?.cached(key, this.platform, signal, preferred);
     if (saved) { this.nodeReference = saved.reference; return saved.digest; }
     let reference = PINNED_NODE_IMAGE;
-    let verifiedDigest: string | undefined;
-    // .Id semantics differ between containerd and classic image stores (manifest
-    // digest versus config digest); an image whose RepoDigests carry the pinned
-    // digest is the pinned image on either store.
+    let imported = false;
     const inspect = async () =>
-      await this.command(["image", "inspect", "--platform", this.platform, reference, "--format", "{{.Id}} {{json .RepoDigests}}"], { signal });
+      await this.command(["image", "inspect", "--platform", this.platform, reference, "--format", "{{.Id}} {{json .Config.Env}}"], { signal });
     let inspected;
     try {
       inspected = await inspect();
@@ -251,25 +241,21 @@ export class DockerRuntime {
       signal.throwIfAborted();
       const pulled = await this.pullImage(reference, this.platform, signal);
       reference = pulled.reference;
-      verifiedDigest = pulled.verifiedDigest;
+      imported = pulled.verifiedDigest !== undefined;
       inspected = await inspect();
     }
 
-    const match = /^(\S+) (\[[^\]]*\])$/u.exec(inspected.stdout.trim());
-    if (!match)
+    // A version tag can move. Keep the actual image ID in the build cache key.
+    const match = /^(sha256:[a-f0-9]{64}) (\[.*\])$/u.exec(inspected.stdout.trim());
+    const digest = match?.[1];
+    const env: unknown = JSON.parse(match?.[2] ?? "null");
+    if (!digest || !Array.isArray(env) || !env.includes("NODE_VERSION=" + PINNED_NODE_VERSION)) {
       throw new DockerRuntimeError(
         "ENV_RUNTIME_INSTALL_FAILED",
-        `pinned Node image resolved to unknown; expected ${expected}`,
-      );
-    const digest = match[1]!;
-    const repoDigests = JSON.parse(match[2]!) as string[];
-    if (digest !== expected && !repoDigests.some(entry => entry.endsWith(`@${expected}`)) && verifiedDigest !== expected) {
-      throw new DockerRuntimeError(
-        "ENV_RUNTIME_INSTALL_FAILED",
-        `pinned Node image resolved to ${digest}; expected ${expected}`,
+        "Expected Node " + PINNED_NODE_VERSION + " in image " + reference,
       );
     }
-    const retained = await this.inventory?.retain(reference, this.platform, signal, { key, preferred, removeAlias: verifiedDigest === expected });
+    const retained = await this.inventory?.retain(reference, this.platform, signal, { key, preferred, removeAlias: imported });
     this.nodeReference = retained?.reference ?? reference;
     return digest;
   }
@@ -401,7 +387,7 @@ export class DockerRuntime {
     validateRequirements(requirements, this.platform);
     return requirements.map(requirement =>
       requirement.name === "node"
-        ? { name: "node", version: "24.22.1", executable: "/usr/local/bin/node" }
+        ? { name: "node", version: PINNED_NODE_VERSION, executable: "/usr/local/bin/node" }
         : { name: "bash", version: "5.x", executable: "/bin/bash" },
     );
   }

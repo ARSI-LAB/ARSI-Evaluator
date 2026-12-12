@@ -1,7 +1,5 @@
-import { readFile, writeFile, mkdir, cp, mkdtemp, rm } from "node:fs/promises";
-import { join, dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-import { tmpdir } from "node:os";
+import { readFile, writeFile, mkdir } from "node:fs/promises";
+import { join } from "node:path";
 import { loadNetworkConfig } from "../../dist/config/network.js";
 import { storedNetworkTemplate } from "../../dist/config/network-schema.js";
 import { NetworkRuntime } from "../../dist/infrastructure/network/runtime.js";
@@ -43,22 +41,4 @@ export async function deploymentNetwork(configPath) {
     },
     dispose: () => network.dispose(),
   };
-}
-
-// Toolbox is built from a temporary copy; its original Dockerfile remains unchanged.
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  if (process.argv[2] !== "toolbox-build") throw new Error("Expected toolbox-build");
-  const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
-  const access = await deploymentNetwork();
-  const directory = await mkdtemp(join(tmpdir(), "evaluator-toolbox-build-"));
-  const controller = new AbortController();
-  const cancel = () => controller.abort();
-  process.once("SIGINT", cancel); process.once("SIGTERM", cancel);
-  try {
-    await cp(join(root, "scripts/toolbox"), directory, { recursive: true });
-    await access.rewriteDockerfile(join(directory, "Dockerfile"));
-    await runDockerCommand("docker", ["--host", "unix:///var/run/docker.sock", "build", ...access.build.buildArgs,
-      "--tag", "arsi-evaluator-toolbox:local", directory], { signal: controller.signal, env: access.build.environment,
-      onOutput: (stream, bytes) => process[stream].write(bytes) });
-  } finally { process.removeListener("SIGINT", cancel); process.removeListener("SIGTERM", cancel); await access.dispose(); await rm(directory, { recursive: true, force: true }); }
 }

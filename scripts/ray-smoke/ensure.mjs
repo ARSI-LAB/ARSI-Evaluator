@@ -9,12 +9,13 @@ import { setTimeout as delay } from "node:timers/promises";
 const execFileAsync = promisify(execFile);
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const bundleDirectory = process.env.EVALUATOR_BUNDLE_DIR?.trim() || null;
+const resources = basename(dirname(dirname(fileURLToPath(import.meta.url))));
 const composeFiles = [
   "scripts/ray-smoke/compose.yaml",
   "scripts/ray-smoke/jobs.yaml",
   ...(bundleDirectory === null ? [] : ["scripts/ray-smoke/jobs-agentbundle.yaml"]),
 ];
-const composeArgs = composeFiles.flatMap(file => ["-f", file]);
+const composeArgs = composeFiles.flatMap(file => ["-f", file.replace(/^scripts\//, resources + "/")]);
 const imageName = "evaluator-ray-smoke:local";
 const fingerprintLabel = "org.arsi.evaluator.source-fingerprint";
 const appServices = ["head", "worker-a", "worker-b", "gateway", "coordinator"];
@@ -33,10 +34,13 @@ export async function stageDeploymentBuildContext(workspace = root) {
     await rm(target, { recursive: true, force: true });
   };
   try {
-    for (const path of ["dist", "scripts", "tests/fixtures/ray/plugin.mjs"]) {
-      const destination = join(directory, path);
+    for (const path of ["dist", resources]) {
+      const destination = join(directory, path === resources ? "scripts" : path);
       await mkdir(dirname(destination), { recursive: true });
       await cp(join(workspace, path), destination, { recursive: true });
+    }
+    if (resources === "scripts") {
+      await cp(join(workspace, "tests/fixtures/ray/plugin.mjs"), join(directory, "scripts/ray-smoke/controlled.mjs"));
     }
     const sdk = await realpath(join(workspace, "node_modules/agent-bundle-core"));
     const destination = join(directory, "node_modules/agent-bundle-core");
@@ -62,8 +66,8 @@ export async function deploymentFingerprint(packageDigest, workspace = root) {
   if (!/^sha256:[a-f0-9]{64}$/u.test(packageDigest)) throw new Error("Invalid package digest");
   const files = [];
   for (const path of [
-    "scripts",
-    "tests/fixtures/ray/plugin.mjs",
+    resources,
+    ...(resources === "scripts" ? ["tests/fixtures/ray/plugin.mjs"] : []),
     "node_modules/agent-bundle-core/package.json",
     "node_modules/agent-bundle-core/dist",
   ]) await collectFiles(join(workspace, path), files);
@@ -199,10 +203,15 @@ async function main() {
   const { deploymentNetwork } = await import("../network/deployment.mjs");
   const access = await deploymentNetwork();
   try {
-  const fingerprint = createHash("sha256").update(await deploymentFingerprint(manifest.digest)).update(access.network.document.digest).digest("hex");
-  const override = await access.composeOverride(join(root, ".scratch/ray-smoke"), ["init", ...appServices], AbortSignal.timeout(300_000));
+  const { localRayStateDirectory } = await import("../../dist/config/jobs.js");
+  const state = localRayStateDirectory();
+  const uid = String(process.getuid?.() ?? 0);
+  // A different installation or user must not reuse a gateway with another token.
+  const fingerprint = createHash("sha256").update(await deploymentFingerprint(manifest.digest))
+    .update(access.network.document.digest).update(JSON.stringify([state, uid])).digest("hex");
+  const override = await access.composeOverride(state, ["init", ...appServices], AbortSignal.timeout(300_000));
   composeArgs.push("-f", override.path);
-  const env = { ...access.build.environment, ...override.env, EVALUATOR_SOURCE_FINGERPRINT: fingerprint };
+  const env = { ...access.build.environment, ...override.env, EVALUATOR_RAY_STATE_DIR: state, EVALUATOR_JOBS_UID: uid, EVALUATOR_SOURCE_FINGERPRINT: fingerprint };
   await capture(["info", "--format", "{{.ServerVersion}}"], env);
   const image = await imageState();
   const states = await serviceStates(env);
@@ -227,7 +236,9 @@ async function main() {
     const context = await stageDeploymentBuildContext();
     try {
       await access.rewriteDockerfile(join(context.directory, "scripts/ray-smoke/Dockerfile"));
-      await execute(["build", ...access.build.buildArgs, "--file", join(context.directory, "scripts/ray-smoke/Dockerfile"), "--tag", imageName,
+      await execute(["build", ...access.build.buildArgs,
+        "--build-arg", `RAY_BASE=${process.env.EVALUATOR_RAY_BASE || "ray-base"}`,
+        "--file", join(context.directory, "scripts/ray-smoke/Dockerfile"), "--tag", imageName,
         "--build-arg", `EVALUATOR_SOURCE_FINGERPRINT=${fingerprint}`, context.directory], env);
     } finally { await context.dispose(); }
     const built = await imageState();

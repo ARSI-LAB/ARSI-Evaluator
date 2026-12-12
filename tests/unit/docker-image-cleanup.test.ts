@@ -3,6 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { DockerImageInventory } from "../../src/infrastructure/containers/image-inventory.js";
+import { DockerRuntime } from "../../src/infrastructure/containers/runtime.js";
+import { PINNED_NODE_IMAGE, PINNED_NODE_VERSION } from "../../src/infrastructure/containers/runtime-contract.js";
 import type { DockerCommand } from "../../src/infrastructure/containers/runtime-contract.js";
 import { fingerprintImageConfig } from "../../src/core/policies/image-config.js";
 import { parseImageCleanupRequest, parseImageCleanupSummary } from "../../src/infrastructure/ray/image-cleanup.js";
@@ -58,6 +60,33 @@ async function acquire(fake: ReturnType<typeof docker>, existing = false, config
   });
 }
 const selected = (execute = true, configFingerprint = owner().configFingerprint) => ({ all: false, execute, configFingerprint });
+
+test("moving a user Node tag rechecks the version and refreshes the persistent cache", async () => {
+  const fake = docker();
+  let version = PINNED_NODE_VERSION;
+  const inspect: DockerCommand = async (args, options) => args.at(-1)?.includes(".Config.Env")
+    ? { stdout: fake.images.get(PINNED_NODE_IMAGE) + " " + JSON.stringify(["NODE_VERSION=" + version]), stderr: "" }
+    : fake.command(args, options);
+  const prepare = () => new DockerRuntime(inspect, PINNED_NODE_IMAGE, "linux/amd64", undefined, "docker", undefined,
+    new DockerImageInventory(fake.command, directory)).nodeImageDigest(signal());
+  fake.images.set(PINNED_NODE_IMAGE, id);
+  expect(await prepare()).toBe(id);
+  fake.images.set(PINNED_NODE_IMAGE, otherId);
+  version = "22.0.0";
+  await expect(prepare()).rejects.toThrow("Expected Node");
+  version = PINNED_NODE_VERSION;
+  expect(await prepare()).toBe(otherId);
+  expect(await prepare()).toBe(otherId);
+  expect(fake.images.get(PINNED_NODE_IMAGE)).toBe(otherId);
+});
+
+test("a moved Evaluator image still fails identity validation", async () => {
+  const fake = docker();
+  fake.images.set(base, id);
+  await fake.inventory.retain(base, "linux/amd64", signal(), { key: "managed" });
+  fake.images.set(base, otherId);
+  await expect(fake.inventory.cached("managed", "linux/amd64", signal())).rejects.toThrow("Cached image reference changed");
+});
 
 test("legacy cache hits rename in place, preserving both owners and a conflicting user tag", async () => {
   const fake = docker();

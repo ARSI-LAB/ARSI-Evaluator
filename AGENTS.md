@@ -83,7 +83,9 @@ docs/                       # 用户指南、设计、任务与经验记录，�
 5. **按影响范围验证。** 功能和 bug 修复应验证可观察行为，必要时补回归测试；纯文字和格式修改检查内容、链接和示例即可。不要仅为复述实现而增加测试。
 6. **交付说明实际结果。** 说明改动、验证命令与结果、剩余限制。未执行的测试和用户负责的手工验收明确标注待验收，不记为通过。影响用户操作的变化同步更新相关指南或 Playbook。
 
-使用 `package.json` 指定的 Node.js 和 pnpm 版本，通过 `pnpm install --frozen-lockfile` 安装本地依赖。Docker 内的 npm 和 `npm ci` 流程保持不变。常用验证命令：
+普通用户使用 `bash scripts/installer/install.sh` 或 `./scripts/installer/install.ps1`。安装器只维护一份正式环境，历史源码由 Git 管理，Agent 版本由 Solver Runtime 管理。修改依赖后运行 `pnpm check:install-dependencies`，工具链基线见 `scripts/toolchain.json`。
+
+开发与标准 CI 使用 `package.json` 指定的 Node.js 和 pnpm 版本，通过 `pnpm install --frozen-lockfile` 安装本地依赖。Docker 内的 npm 和 `npm ci` 流程保持不变。常用验证命令：
 
 ```bash
 pnpm check:dependencies

@@ -228,8 +228,19 @@ export class DockerImageInventory {
       }
     }
     if (!image) return undefined;
-    if (image.id !== found.id || await this.platformDigest(reference, platform, signal) !== record.digest)
+    if (image.id !== found.id || await this.platformDigest(reference, platform, signal) !== record.digest) {
+      // A user can pull a newer image under an existing tag. Invalidate only
+      // this lookup; retain() will publish a new key after caller validation.
+      if (!found.owned && !managed(reference) && !digest.test(reference) && !imageReference(reference).digest) {
+        await this.edit(signal, data => {
+          const stale = data.entries.find(item => item.reference === reference && item.id === found.id);
+          if (stale?.keys && !stale.owned)
+            stale.keys = stale.keys.filter(item => item.key !== key || item.digest !== record.digest);
+        });
+        return undefined;
+      }
       throw new DockerEnvironmentError("ENV_IMAGE_REFERENCE_INVALID", `Cached image reference changed: ${found.reference}`);
+    }
     if (preferred && replaceable(found) && reference === found.reference) {
       const retained = await this.retain(reference, platform, signal, { preferred });
       reference = retained.reference;

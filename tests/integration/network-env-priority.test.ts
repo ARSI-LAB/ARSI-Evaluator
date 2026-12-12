@@ -36,6 +36,35 @@ test("downloads use the environment proxy instead of YAML routes and noProxy", a
   }
 });
 
+test("Toolbox preflight and install commands use the build network without printing credentials", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "toolbox-build-"));
+  try {
+    const path = join(directory, "network.yaml");
+    await writeFile(path, JSON.stringify({
+      docker: { buildNetwork: "host" },
+      proxy: { overrides: { host: null, build: { https: "${BUILD_PROXY}" } } },
+      sources: { npm: { registry: "https://registry.example.test/npm" }, apt: { debian: "https://apt.example.test/debian" } },
+    }));
+    const script = fileURLToPath(new URL("../../scripts/network/bootstrap.mjs", import.meta.url));
+    const env = { EVALUATOR_NETWORK_CONFIG: path, BUILD_PROXY: "http://user:fixture@build.test:8080",
+      PATH: directory, ...(process.platform === "win32" ? { SystemRoot: process.env.SystemRoot } : {}) };
+    const run = (...args: string[]) => promisify(execFile)(process.execPath, [script, ...args], { env, windowsHide: true });
+    const plan = await run("--toolbox-network");
+    expect(plan.stdout.trim()).toMatch(/^host [0-9a-f]{64}$/);
+    expect(plan.stderr).toBe("");
+    const command = [process.execPath, "-e", "console.log(JSON.stringify([process.env.HTTPS_PROXY, process.env.npm_config_registry]))"];
+    expect(JSON.parse((await run("--build", "--", ...command)).stdout)).toEqual([env.BUILD_PROXY, "https://registry.example.test/npm"]);
+    expect(JSON.parse((await run("--", ...command)).stdout)).toEqual(["", "https://registry.example.test/npm"]);
+    if (process.platform !== "win32") {
+      // Capture the APT recipe without applying it to the machine running the tests.
+      await writeFile(join(directory, "sh"), '#!/bin/sh\nprintf "%s" "$2"\n', { mode: 0o755 });
+      const apt = await run("--build-apt", "--", "apt-get", "update");
+      expect(apt.stdout).toContain("https://apt.example.test/debian");
+      expect(apt.stdout).not.toContain("user:fixture");
+    }
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
 test("the dependency-free bootstrap forwards environment overrides to its child", async () => {
   const directory = await mkdtemp(join(tmpdir(), "network-env-bootstrap-"));
   try {

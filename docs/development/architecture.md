@@ -6,6 +6,20 @@
 
 实验命令复用组件注册表。宿主按展开后的组件选择分发诊断和命令预览，插件负责解释自身配置并执行探测或生成参数。[扩展 doctor 和 inspect](plugins.md#扩展-doctor-和-inspect)
 
+## 安装和运行边界
+
+[安装器](../../scripts/installer)在同一文件系统上构建和校验候选目录。只有替换阶段阻止新会话。启动器先写会话记录再检查事务，安装器先写替换意图再检查会话。有活跃会话就放弃替换。切换后的路径必须再次通过安装诊断，提交完成后才删除备份。Git 保存历史版本，Solver Runtime 管理 Agent 缓存，集群挂载的数据放在程序目录外。源码入口通过 esbuild 加载 TypeScript。
+
+[工具链清单](../../scripts/toolchain.json)和两套锁分别约束构建与生产环境。安装时只保留生产树。Chord 在执行时需要 esbuild。安装依赖检查和架构检查分别由 `pnpm check:install-dependencies` 和 `pnpm check:dependencies` 执行。
+
+### CI 环境和依赖缓存
+
+[基础环境工作流](../../.github/workflows/prepare-environment.yml)在 master 的构建输入变化时按摘要准备三个 Linux 镜像，也可手动触发。只有该发布作业需要 GHCR 写权限。测试优先恢复匹配的基础镜像，未命中时尝试拉取，镜像尚不可用时在 Runner 构建。无 Node 镜像只含系统工具。管理容器与 Ray 的基础镜像不包含当前应用构建结果。
+
+[安装缓存](../../.github/actions/install-cache/action.yml)按宿主系统、CPU 架构、工具链和锁文件区分。缓存 Node 压缩包、npm 内容缓存和 pnpm Store。Windows、macOS 和每日 Ray 验证可复用下载。每次 PR 的 managed-install-linux 在空用户目录从网络安装，不挂载包缓存。应用依赖仍冻结安装。常规检查只跑标准版本，其他版本通过[手动源码兼容检查](../../.github/workflows/node-compatibility.yml)选择。每日回归保留管理容器与 Ray 双 Worker。
+
+[安装工作流](../../.github/workflows/install-ci.yml)只汇总依赖策略、Linux 源码安装和 Linux 独立冷安装三项检查。工作流进入 master 且该提交的推送检查成功后，维护者可以执行 `node .github/scripts/require-install-check.mjs` 预检，再加 `--apply` 创建独立的必过规则。脚本保留已有规则，普通 PR 无写权限。
+
 ## 目录职责
 
 | 位置 | 负责的行为与主要入口 |

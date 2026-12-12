@@ -58,7 +58,7 @@ arsi-evaluator run playbook/deepswe/deepswe-simpleagent.yaml
 arsi-evaluator run '/path/to/arsi-evaluator/playbook/terminalbench/terminalbench-4.0.yaml'
 ```
 
-Playbook 省略 `output`，使用仓库根目录的 `results/<Benchmark 名>/<YAML 文件名（不含扩展名）>/<runId>/`。例如 `playbook/gsm8k/gsm8k-agentbundle.yaml` 的结果写入 `results/gsm8k/gsm8k-agentbundle/<runId>/`。显式填写 `output.directory` 时，其中的相对路径仍以 YAML 所在目录为基准。模型环境变量需要在实际运行命令的终端中设置。
+Playbook 省略 `output` 时，结果按 `results/<Benchmark 名>/<YAML 文件名（不含扩展名）>/<runId>/` 分组。独立安装从安装前缀开始，源码和 Toolbox 从宿主仓库根目录开始。例如 `playbook/gsm8k/gsm8k-agentbundle.yaml` 的结果写入 `results/gsm8k/gsm8k-agentbundle/<runId>/`。显式填写 `output.directory` 时，其中的相对路径仍以 YAML 所在目录为基准。模型环境变量需要在实际运行命令的终端中设置。
 
 运行前设置 YAML 中引用的模型环境变量。质量评测 YAML 默认全量运行；`run` 中保留的超时、重试等字段不限制题目范围。AgentX 标准测评按既有时间窗口和并发点运行，专用 replay 配置仍按 `benchmark.workload.traces` 回放指定数量的会话。新格式默认单题失败后继续其他任务，历史续跑由 CLI --resume 开启。
 
@@ -66,7 +66,7 @@ Playbook 省略 `output`，使用仓库根目录的 `results/<Benchmark 名>/<YA
 
 Ray 示例只写 scheduler.name: ray 和并发数；未指定连接地址时，框架在正式运行时准备并使用仓库配套本机集群，无需填写 deployment。查看配置不会启动集群。使用已部署的远端集群时，在 deployment 中指定 kind: ray-jobs、endpoint、caFile，并将 managedLocal 设为 false；nodes 可选择现有执行节点数量。
 
-用户提供的 AGENT_BUNDLE_PATH、DIFY_BUNDLE_PATH 等路径建议使用绝对路径。实验相对路径以 YAML 所在目录为基准；已有示例的输出仍位于仓库 results 下。Ray 示例中的 ./bundles 路径由配套集群挂载到执行节点，Local 的 pi 示例则指向相邻产品仓库。
+用户提供的 AGENT_BUNDLE_PATH、DIFY_BUNDLE_PATH 等路径建议使用绝对路径。实验相对路径以 YAML 所在目录为基准；已有示例的输出仍位于仓库 results 下。Evaluator 安装 AgentBundle SDK，实验使用的 Bundle 由用户另行提供。Local 的 Pi 示例通过 `AGENT_BUNDLE_PATH` 指定 Bundle。托管 Ray 示例请将 YAML 复制到实验目录，并将外部 Bundle 放在 YAML 旁的 `bundles/<名称>/` 下。框架会将 `bundles/` 只读挂载到执行节点。
 
 数据来源、校验摘要、任务解析、验证器和默认超时在插件 Profile 中维护。WorkBuddy Office 默认规则评分；Web 最简配置共享默认模型服务，已有独立 judge 服务的示例保留该路由。Security 必须在 Linux/WSL 使用原生 Linux 缓存目录。
 

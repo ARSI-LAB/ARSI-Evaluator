@@ -342,7 +342,7 @@ describe("AgentBundle Dify preparation", () => {
       bundle: (await verifyBundleCandidate(fixture)).digest, installation: expect.stringMatching(/^dify:/) });
     expect(provenance.harnessVersion).toBeUndefined();
     expect(requests).toHaveLength(0);
-    expect(solver.requirements()).toEqual([{ name: "node", version: "24.x", platform: "any" }]);
+    expect(solver.requirements()).toEqual([{ name: "node", version: ">=22.19.0", platform: "any" }]);
     const runtime = await solver.runtimeInstallation(signal);
     expect(runtime.id).toBe(provenance.installation);
     expect(runtime.files).toEqual([expect.objectContaining({ target: "dify/runner.mjs" })]);

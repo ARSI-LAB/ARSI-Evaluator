@@ -22,7 +22,7 @@ services:
     networks: [cluster]
     volumes:
       - jobs:/jobs
-      - ../../.scratch/ray-smoke/security:/security:ro
+      - ${EVALUATOR_RAY_STATE_DIR:-../../.scratch/ray-smoke}/security:/security:ro
     depends_on:
       head: {condition: service_healthy}
 volumes:

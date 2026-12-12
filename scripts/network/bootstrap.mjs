@@ -7366,6 +7366,71 @@ var require_dist = __commonJS({
   }
 });
 
+// src/infrastructure/containers/apt-sources.ts
+function aptSourceInstructions(sources) {
+  const defaults = [
+    ["Acquire::Retries", "3"],
+    ["Acquire::http::Timeout", "30"],
+    ["Acquire::https::Timeout", "30"],
+    ["APT::Update::Error-Mode", "any"]
+  ].map(([key, value]) => `configured=$(apt-config shell evaluator_value ${key}) || exit $?; if [ -z "$configured" ]; then printf '%s\\n' '${key} "${value}";' >> /etc/apt/apt.conf.d/00-evaluator-network-defaults; fi`).join("; ");
+  const downloads = `RUN if command -v apt-get >/dev/null 2>&1 && [ "$(id -u)" = 0 ]; then mkdir -p /etc/apt/apt.conf.d; ${defaults}; fi`;
+  const repositories = [
+    ["debianSecurity", "https\\?://deb\\.debian\\.org/debian-security"],
+    ["debianSecurity", "https\\?://security\\.debian\\.org/debian-security"],
+    ["debian", "https\\?://deb\\.debian\\.org/debian"],
+    ["ubuntu", "https\\?://archive\\.ubuntu\\.com/ubuntu"],
+    ["ubuntu", "https\\?://[[:alnum:].-]*\\.archive\\.ubuntu\\.com/ubuntu"],
+    ["ubuntuSecurity", "https\\?://security\\.ubuntu\\.com/ubuntu"],
+    ["ubuntuPorts", "https\\?://ports\\.ubuntu\\.com/ubuntu-ports"]
+  ];
+  const official = {
+    debian: "deb.debian.org/debian",
+    debianSecurity: "deb.debian.org/debian-security",
+    ubuntu: "archive.ubuntu.com/ubuntu",
+    ubuntuSecurity: "security.ubuntu.com/ubuntu",
+    ubuntuPorts: "ports.ubuntu.com/ubuntu-ports"
+  };
+  const repositoryPaths = {
+    debian: "debian",
+    debianSecurity: "debian-security",
+    ubuntu: "ubuntu",
+    ubuntuSecurity: "ubuntu",
+    ubuntuPorts: "ubuntu-ports"
+  };
+  const escapePattern = (value) => value.replace(/[.*[\]^$\\]/gu, "\\$&");
+  const rewrite = (bootstrap) => {
+    const directory = "/etc/apt/evaluator-mirrors";
+    const lists = [];
+    const aliases = /* @__PURE__ */ new Map();
+    for (const key of Object.keys(official)) {
+      const configured = sources[key];
+      if (!configured) continue;
+      const http = configured.replace(/^https:/u, "http:");
+      const primary = bootstrap ? http : configured;
+      const scheme = primary.startsWith("https:") ? "https" : "http";
+      const upstream = `${scheme}://${official[key]}`;
+      const repositoryMirror2 = `${scheme}://mirrors.aliyun.com/${repositoryPaths[key]}`;
+      const entries = primary === upstream ? [primary] : [.../* @__PURE__ */ new Set([primary, repositoryMirror2, upstream])];
+      lists.push(`printf '%s\\n' ${entries.map((url2, index) => `'${url2}/'"$(printf '\\t')"'priority:${index + 1}'`).join(" ")} > ${directory}/${key}.list`);
+      for (const alias of [configured, http]) if (!aliases.has(alias)) aliases.set(alias, key);
+    }
+    if (!lists.length) return ":";
+    const patterns = [
+      ...repositories.filter(([key]) => sources[key]),
+      ...[...aliases].map(([url2, key]) => [key, escapePattern(url2)])
+    ];
+    const replacements = patterns.map(([key, pattern]) => `-e 's#${pattern}\\(/\\)\\?\\([[:space:]]\\|$\\)#mirror+file:${directory}/${key}.list\\2#g'`);
+    return `if command -v apt-get >/dev/null 2>&1 && [ "$(id -u)" = 0 ]; then mkdir -p ${directory} && ${lists.join(" && ")} && for list in /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do if [ -f "$list" ]; then sed -i ${replacements.join(" ")} "$list" || exit $?; fi; done; fi`;
+  };
+  if (!Object.values(sources).some((value) => value.startsWith("https:"))) return [downloads, ...Object.keys(sources).length ? [`RUN ${rewrite(false)}`] : []];
+  return [
+    downloads,
+    `RUN if command -v apt-get >/dev/null 2>&1 && [ "$(id -u)" = 0 ] && [ ! -s /etc/ssl/certs/ca-certificates.crt ]; then ${rewrite(true)} && apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*; fi`,
+    `RUN ${rewrite(false)}`
+  ];
+}
+
 // src/infrastructure/network/package-manager.ts
 import { lstat, realpath } from "node:fs/promises";
 import { basename, delimiter, dirname, join } from "node:path";
@@ -7501,7 +7566,7 @@ function parseNetworkSettings(value) {
   const registry = packageAddress(npm.registry ?? "https://registry.npmjs.org", "network.sources.npm.registry");
   const node = record(sources.node, ["dist"], "network.sources.node");
   const github = record(sources.github, ["api", "raw", "repository"], "network.sources.github");
-  const apt = record(sources.apt, aptKeys, "network.sources.apt");
+  const apt2 = record(sources.apt, aptKeys, "network.sources.apt");
   const docker = record(raw.docker, ["pull", "mirrors", "benchmarks", "buildNetwork"], "network.docker");
   const pull = acquisition(docker.pull, "network.docker.pull", false);
   const mirrors = Object.fromEntries(Object.entries(dictionary(docker.mirrors, "network.docker.mirrors")).map(([registry2, value2]) => {
@@ -7541,7 +7606,7 @@ function parseNetworkSettings(value) {
         raw: url(github.raw ?? "https://raw.githubusercontent.com", "network.sources.github.raw"),
         repository: url(github.repository ?? "https://github.com", "network.sources.github.repository")
       },
-      apt: Object.fromEntries(aptKeys.flatMap((key) => apt[key] === void 0 ? [] : [[key, url(apt[key], `network.sources.apt.${key}`)]]))
+      apt: Object.fromEntries(aptKeys.flatMap((key) => apt2[key] === void 0 ? [] : [[key, url(apt2[key], `network.sources.apt.${key}`)]]))
     },
     docker: { pull, mirrors, benchmarks, buildNetwork },
     git: { ssh: { route } }
@@ -7593,14 +7658,14 @@ function applyNetworkEnvironment(template, env2) {
   if (npm) sources.npm = { registry: npm };
   if (env2.EVALUATOR_NODE_MIRROR) sources.node = { dist: "${EVALUATOR_NODE_MIRROR}" };
   if (env2.EVALUATOR_GITHUB_MIRROR) sources.github = { repository: "${EVALUATOR_GITHUB_MIRROR}" };
-  const apt = env2.EVALUATOR_DEBIAN_MIRROR;
-  if (apt) sources.apt = Object.fromEntries(Object.entries({
+  const apt2 = env2.EVALUATOR_DEBIAN_MIRROR;
+  if (apt2) sources.apt = Object.fromEntries(Object.entries({
     debian: "debian",
     debianSecurity: "debian-security",
     ubuntu: "ubuntu",
     ubuntuSecurity: "ubuntu",
     ubuntuPorts: "ubuntu-ports"
-  }).map(([key, path]) => [key, `\${EVALUATOR_DEBIAN_MIRROR}${apt.endsWith("/") ? "" : "/"}${path}`]));
+  }).map(([key, path]) => [key, `\${EVALUATOR_DEBIAN_MIRROR}${apt2.endsWith("/") ? "" : "/"}${path}`]));
   assign(docker, "buildNetwork", ["EVALUATOR_DOCKER_BUILD_NETWORK"]);
   const overrides = {};
   if (Object.keys(proxy2).length) {
@@ -7826,17 +7891,28 @@ async function withNpmRegistryFallback(env2, run2, signal, log) {
 
 // src/application/network/bootstrap.ts
 var args = process.argv.slice(2);
+if (args[0] === "--toolbox-network") {
+  const { settings, digest } = await loadNetworkConfig();
+  process.stdout.write(settings.docker.buildNetwork + " " + digest + "\n");
+  process.exit(0);
+}
+var build = args[0] === "--build" || args[0] === "--build-apt";
+var apt = build && args.shift() === "--build-apt";
 var separator = args.indexOf("--");
 if (separator < 0 || !args[separator + 1] || separator !== 0 && (separator !== 2 || args[0] !== "--network"))
   throw new Error("Usage: node scripts/network/bootstrap.mjs [--network network.yaml] -- executable [args...]");
 var document = await loadNetworkConfig(separator === 2 ? args[1] : void 0);
-var env = networkEnvironment(document.settings, "host", process.env);
+var env = networkEnvironment(document.settings, build ? "build" : "host", process.env, "host");
 env.EVALUATOR_NETWORK_CONFIG = document.origin;
 var command = args[separator + 1];
 var commandArgs = args.slice(separator + 2);
 var executable = command;
 var packageManagerArgs = [];
-if (process.platform === "win32" && (command === "npm" || command === "pnpm")) {
+if (apt) {
+  const setup = aptSourceInstructions(document.settings.sources.apt).map((line) => line.replace(/^RUN /u, ""));
+  executable = "sh";
+  packageManagerArgs = ["-ec", [...setup, 'exec "$@"'].join("\n"), "toolbox-apt", command];
+} else if (process.platform === "win32" && (command === "npm" || command === "pnpm")) {
   packageManagerArgs = [await packageManagerCli(command)];
   executable = process.execPath;
 }

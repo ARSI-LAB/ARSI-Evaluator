@@ -6,6 +6,20 @@ This guide describes current module responsibilities, calls, and resource owners
 
 Experiment commands dispatch diagnostics and offline previews to the selected component registrations. Plugins interpret their own configuration and own their probes and command arguments. [Extend doctor and inspect](plugins.en.md#extend-doctor-and-inspect)
 
+## Installation and runtime ownership
+
+The [installer](../../scripts/installer) builds and validates a candidate on the same filesystem. The launcher registers a session before checking the journal. The installer records its intent before checking for sessions and refuses replacement while sessions are active. It checks the new final path before committing and discarding the backup. Git owns revision history. Solver Runtime owns the Agent cache. Cluster mounts live outside the program directory. Source execution uses an esbuild TypeScript hook.
+
+The [toolchain manifest](../../scripts/toolchain.json) and two locks constrain build and production dependencies. Only the production tree remains, including esbuild for Chord. Run `pnpm check:install-dependencies` for lock consistency and `pnpm check:dependencies` for architecture boundaries.
+
+### CI environments and dependency caches
+
+The [base image workflow](../../.github/workflows/prepare-environment.yml) prepares three Linux images keyed by their inputs on master or by manual dispatch. Only the publishing job requires GHCR write access. Jobs restore the matching image, try the registry on a miss, and build locally if unavailable. The clean image contains OS tools without Node. The toolbox and Ray bases exclude the application build.
+
+The [installer cache](../../.github/actions/install-cache/action.yml) separates Node archives, npm content and pnpm stores by OS, CPU architecture, toolchain and lock inputs. Windows, macOS and daily Ray tests reuse downloads. Every PR keeps one cold installation in an empty home without package caches. Frozen installs still run. Use the [manual compatibility workflow](../../.github/workflows/node-compatibility.yml) for other Node versions. Daily tests cover the toolbox and two Ray workers.
+
+The [installation workflow](../../.github/workflows/install-ci.yml) requires dependency policy, Linux source installation and a clean Linux installation. Once the workflow lands on master and passes the push checks there, maintainers can preview the rule with `node .github/scripts/require-install-check.mjs` and add `--apply` to create a separate required check. Existing rules remain in place. Pull requests have read-only permissions.
+
 ## Directory Responsibilities
 
 | Location | Behavior and entry points |

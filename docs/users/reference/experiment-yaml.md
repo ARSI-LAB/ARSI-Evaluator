@@ -125,7 +125,7 @@ Preparation timeouts must fit within 2,147,483,647 milliseconds after applying a
 
 | Field | Type | Requirement or default | Purpose and constraints |
 | --- | --- | --- | --- |
-| `output.directory` | non-empty string | Optional, generated from the Benchmark and YAML filename | Defaults to `results/<benchmark>/<yaml-stem>/` under the Evaluator package or repository root. Run directories are created beneath it. Explicit relative paths resolve from the experiment YAML directory. |
+| `output.directory` | non-empty string | Optional, generated from the Benchmark and YAML filename | Defaults to `results/<benchmark>/<yaml-stem>/` under the installation prefix, or under the host repository for source and Toolbox runs. Run directories are created beneath it. Explicit relative paths resolve from the experiment YAML directory. |
 | `deployment.kind` | enum | Required when `deployment` is explicit | Use `ray-jobs` with the Ray scheduler. |
 | `deployment.endpoint` | HTTPS origin | Optional, `https://localhost:9443` | Ray Jobs gateway origin. Use an HTTPS host and optional port, with no embedded credentials, path beyond `/`, query, or fragment. |
 | `deployment.caFile` | non-empty path string | Required for an endpoint other than the default local endpoint | CA certificate used for the gateway. The default local endpoint uses the local Ray certificate path. |

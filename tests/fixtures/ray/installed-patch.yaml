@@ -1,0 +1,10 @@
+# Mount an external test plugin only for this runner's isolated deployment.
+x-test-plugin: &test-plugin
+  environment:
+    EVALUATOR_PLUGIN_PATCH_PATH: /test-plugin/plugin.patch.yaml
+  volumes:
+    - ${FIXTURE_DIR:?}:/test-plugin:ro
+services:
+  head: *test-plugin
+  worker-a: *test-plugin
+  worker-b: *test-plugin

@@ -20,7 +20,7 @@ function docker(images = new Map<string, string>(), user = "") {
   const command: DockerCommand = async args => {
     if (args[0] === "image" && args[1] === "inspect") {
       const image = args[4]!;
-      if (args.at(-1)!.includes("RepoDigests")) return { stdout: `${PINNED_NODE_IMAGE.split("@")[1]} []\n`, stderr: "" };
+      if (args.at(-1)!.includes(".Config.Env")) return { stdout: "sha256:" + "b".repeat(64) + ' ["NODE_VERSION=24.22.1"]', stderr: "" };
       const digest = images.get(image);
       if (!digest) throw new Error(`No such image: ${image}`);
       if (args.at(-1) === "{{json .Config.User}}") return { stdout: JSON.stringify(user), stderr: "" };

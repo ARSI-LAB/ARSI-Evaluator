@@ -3,12 +3,15 @@
 // The host verifies the packaged Agent runtime at bootstrap, so the runtime assets
 // are built once here for the commands that need them instead of a full `pnpm build`.
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const args = process.argv.slice(2);
+const { node } = JSON.parse(readFileSync(resolve(root, "scripts/toolchain.json"), "utf8"));
+if (process.versions.node !== node) process.stderr.write("[dev] Unverified Node " + process.versions.node + ", tested with " + node + ". Checking required capabilities.\n");
+if (typeof (await import("node:module")).registerHooks !== "function") throw Error("Source execution requires node:module registerHooks. Use Node " + node);
 const command = args[0] ?? "--help";
 
 function exec(executable, argv) {
@@ -49,9 +52,8 @@ if (!RUNTIME_FREE && runtimeAssets.some(path => !existsSync(path))) {
 }
 
 process.exit(await exec(process.execPath, [
-  "--experimental-transform-types",
   "--disable-warning=ExperimentalWarning",
-  "--import", resolve(root, "scripts/source-loader.mjs"),
+  "--import", new URL("./source-loader.mjs", import.meta.url).href,
   resolve(root, "src/cli.ts"),
   ...args,
 ]));

@@ -1,3 +1,4 @@
+import { versionMatches } from "../../../infrastructure/runtime-installation/version.js";
 import type { ErrorCode } from "../../../core/errors/registry.js";
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
@@ -110,13 +111,6 @@ async function assertNoLinks(path: string, label: string): Promise<void> {
   if (stat.isSymbolicLink()) throw new LocalEnvironmentError("TRANSFER_UNSAFE", `${label} contains a symlink`);
   if (!stat.isDirectory()) return;
   for (const entry of await readdir(path)) await assertNoLinks(join(path, entry), label);
-}
-
-function versionMatches(actual: string, expected: string): boolean {
-  const wanted = expected.trim().replace(/^v/u, "");
-  if (wanted === "" || wanted === "*" || wanted === "any") return true;
-  const normalized = wanted.replace(/\.x$/u, "");
-  return actual === normalized || actual.startsWith(`${normalized}.`);
 }
 
 function platformMatches(expected: string): boolean {

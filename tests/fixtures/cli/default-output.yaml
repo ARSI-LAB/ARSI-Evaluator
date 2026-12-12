@@ -1,0 +1,10 @@
+# Exercise the generated path with an offline, deterministic task.
+services:
+  default:
+    model: fixture
+    base_url: https://fixture.invalid
+    api_key: ${FIXTURE_MODEL_KEY}
+benchmark:
+  name: cli-fixture
+  solver: cli-fixture
+environment: local

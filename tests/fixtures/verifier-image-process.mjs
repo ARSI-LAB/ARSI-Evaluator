@@ -30,7 +30,7 @@ if (process.argv[3] === "runtime") {
     const reference = args[4];
     if (args[0] === "image" && args[1] === "inspect") {
       if (args.at(-1) === "{{json .Config.User}}") return { stdout: '""', stderr: "" };
-      if (reference === PINNED_NODE_IMAGE) return { stdout: PINNED_NODE_IMAGE.split("@")[1] + " []", stderr: "" };
+      if (reference === PINNED_NODE_IMAGE) return { stdout: "sha256:" + "b".repeat(64) + ' ["NODE_VERSION=24.22.1"]', stderr: "" };
       if (reference === "fixture/base") return { stdout: "sha256:" + "a".repeat(64), stderr: "" };
       await command(args, options.signal);
     } else if (args[0] === "build") await command(args, options.signal);

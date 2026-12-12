@@ -9,7 +9,7 @@ benchmark:
   solver:
     name: agentbundle
     config:
-      path: ../../../pi/bundles/pi
+      path: ${AGENT_BUNDLE_PATH}
       pi:
         settings:
           version: 1

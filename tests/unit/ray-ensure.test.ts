@@ -1,7 +1,8 @@
 import { mkdtemp, mkdir, rm, writeFile, symlink, lstat, readFile, access } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
+import { localRayStateDirectory, parseJobsConfig } from "../../src/config/jobs.js";
 import { deploymentFingerprint, deploymentPlan, stageDeploymentBuildContext, type ServiceState } from "../../scripts/ray-smoke/ensure.mjs";
 
 const digest = `sha256:${"a".repeat(64)}`;
@@ -16,6 +17,27 @@ function clusterStates(imageId: string): Record<string, ServiceState> {
     health: ["head", ...dependencies].includes(name) ? "healthy" : null,
   }]));
 }
+
+test("managed, checkout and toolbox Jobs clients share their deployment state directory", async () => {
+  const root = await mkdtemp(join(tmpdir(), "ray-state-"));
+  const app = join(root, "installation", "app");
+  try {
+    await mkdir(app, { recursive: true });
+    await writeFile(join(root, "installation/install-manifest.json"), "{}");
+    expect(localRayStateDirectory(app, "")).toBe(join(root, "ray-local"));
+    await mkdir(join(root, "src"));
+    await writeFile(join(root, "src/cli.ts"), "");
+    const state = join(root, ".scratch/ray-smoke");
+    expect(localRayStateDirectory(root, "")).toBe(state);
+    vi.stubEnv("EVALUATOR_RAY_STATE_DIR", state);
+    expect(parseJobsConfig({ managedLocal: true }).caFile).toBe(join(state, "security/cert.pem"));
+    expect(parseJobsConfig({ caFile: "custom.pem" }).caFile).toBe("custom.pem");
+    expect(() => localRayStateDirectory(app, "relative")).toThrow("absolute");
+  } finally {
+    vi.unstubAllEnvs();
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 describe("local Ray environment reuse", () => {
   test("Docker build staging copies the SDK behind a pnpm workspace link and removes only staging files", async () => {

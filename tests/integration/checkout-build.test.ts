@@ -12,6 +12,7 @@ async function fixture(): Promise<string> {
   for (const dir of ["src", "scripts", "dist", "bin", "src/infrastructure/ray/python", "src/application/ray/entries", "src/plugins/verifiers/python/runtime", "src/runtimes/pi", "src/runtimes/dsh/assets", "src/runtimes/deepagents/assets", "src/runtimes/dify/assets", "src/runtimes/jiuwenswarm/assets", "src/runtimes/agentbundle/assets", "src/plugins/benchmarks/agent-harness/profiles", "src/plugins/benchmarks/inference-engine/profiles", "src/plugins/benchmarks/operator/profiles"]) await mkdir(join(root, dir), { recursive: true });
   await writeFile(join(root, "package.json"), JSON.stringify({ type: "module" }));
   await writeFile(join(root, "package-lock.json"), JSON.stringify({ packages: { "": {} } }));
+  await cp(new URL("../../src/infrastructure/provenance/inventory.mjs", import.meta.url), join(root, "src/infrastructure/provenance/inventory.mjs"));
   await mkdir(join(root, "src/infrastructure/network"), { recursive: true });
   await writeFile(join(root, "src/infrastructure/network/package-mirror.mjs"), "export {};\n");
   for (const file of ["web-search.mjs", "web-fetch.mjs"]) {
