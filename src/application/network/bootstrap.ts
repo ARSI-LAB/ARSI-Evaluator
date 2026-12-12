@@ -1,3 +1,4 @@
+import { aptSourceInstructions } from "../../infrastructure/containers/apt-sources.js";
 import { packageManagerCli } from "../../infrastructure/network/package-manager.js";
 import { spawn } from "node:child_process";
 import { loadNetworkConfig } from "../../config/network.js";
@@ -5,18 +6,31 @@ import { networkEnvironment } from "../../infrastructure/network/environment.js"
 import { npmDependencyInstall, publicNpmMirror, withNpmRegistryFallback } from "../../infrastructure/network/package-mirror.mjs";
 
 const args = process.argv.slice(2);
+// Read the same YAML in a network-isolated Node container before Docker
+// chooses its build network. Only non-secret cache metadata crosses stdout.
+if (args[0] === "--toolbox-network") {
+  const { settings, digest } = await loadNetworkConfig();
+  process.stdout.write(settings.docker.buildNetwork + " " + digest + "\n");
+  process.exit(0);
+}
+const build = args[0] === "--build" || args[0] === "--build-apt";
+const apt = build && args.shift() === "--build-apt";
 const separator = args.indexOf("--");
 if (separator < 0 || !args[separator + 1] || separator !== 0 && (separator !== 2 || args[0] !== "--network"))
   throw new Error("Usage: node scripts/network/bootstrap.mjs [--network network.yaml] -- executable [args...]");
 const document = await loadNetworkConfig(separator === 2 ? args[1] : undefined);
-const env = networkEnvironment(document.settings, "host", process.env);
+const env = networkEnvironment(document.settings, build ? "build" : "host", process.env, "host");
 env.EVALUATOR_NETWORK_CONFIG = document.origin;
 const command = args[separator + 1]!;
 const commandArgs = args.slice(separator + 2);
 let executable = command;
 let packageManagerArgs: string[] = [];
 // Avoid cmd.exe interpolation of arguments on Windows. npm and pnpm ship JS entry points.
-if (process.platform === "win32" && (command === "npm" || command === "pnpm")) {
+if (apt) {
+  const setup = aptSourceInstructions(document.settings.sources.apt).map(line => line.replace(/^RUN /u, ""));
+  executable = "sh";
+  packageManagerArgs = ["-ec", [...setup, 'exec "$@"'].join("\n"), "toolbox-apt", command];
+} else if (process.platform === "win32" && (command === "npm" || command === "pnpm")) {
   packageManagerArgs = [await packageManagerCli(command)];
   executable = process.execPath;
 }

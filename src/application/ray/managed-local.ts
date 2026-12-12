@@ -1,27 +1,17 @@
+import { existsSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { access, lstat } from "node:fs/promises";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const script = fileURLToPath(new URL("../../../scripts/ray-smoke/ensure.mjs", import.meta.url));
-const builtInPlaybook = fileURLToPath(new URL("../../../playbook/", import.meta.url));
-const builtInBundles = fileURLToPath(new URL("../../../tests/fixtures/agentbundle/", import.meta.url));
-const arsiPiBundle = fileURLToPath(
-  new URL("../../../../pi/bundles/pi", import.meta.url),
-);
+const base = fileURLToPath(new URL("../../../", import.meta.url));
+const script = join(base, existsSync(join(base, "src/cli.ts")) ? "scripts" : "deployment", "ray-smoke/ensure.mjs");
 
 export function resolveManagedLocalBundlePath(configDirectory: string, configuredPath: string): string {
   if (!/^\.\/bundles\/[a-zA-Z0-9][a-zA-Z0-9_-]*$/u.test(configuredPath)) {
     throw new Error("Managed local Ray AgentBundle path must be ./bundles/<bundle-name> relative to the playbook");
   }
-  // Built-in playbooks use fixture bundles, mounted at the same container path as user bundles.
-  const location = relative(builtInPlaybook, resolve(configDirectory));
-  const builtin = location === "" || (!isAbsolute(location) && location !== ".." && !location.startsWith(`..${sep}`));
-  return builtin
-    ? basename(configuredPath) === "pi"
-      ? arsiPiBundle
-      : join(builtInBundles, basename(configuredPath))
-    : resolve(configDirectory, configuredPath);
+  return resolve(configDirectory, configuredPath);
 }
 
 export async function ensureManagedLocalCluster(
@@ -33,7 +23,7 @@ export async function ensureManagedLocalCluster(
   try {
     await access(script);
   } catch (cause) {
-    throw new Error("This managed local Ray playbook requires the repository checkout and scripts/ray-smoke/ensure.mjs", { cause });
+    throw new Error("Local Ray deployment is incomplete. Reinstall Evaluator or rebuild the checkout.", { cause });
   }
   if (bundlePath !== undefined) {
     try {
@@ -43,7 +33,7 @@ export async function ensureManagedLocalCluster(
       }
       await access(join(bundlePath, "bundle.yaml"));
     } catch (cause) {
-      throw new Error(`Managed local Ray AgentBundle is missing or invalid: ${bundlePath}`, { cause });
+      throw new Error(`Provide an external AgentBundle with bundle.yaml at ${bundlePath} for managed local Ray`, { cause });
     }
   }
   log("Checking the local Ray Jobs cluster...");

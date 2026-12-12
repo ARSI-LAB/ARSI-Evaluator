@@ -70,6 +70,7 @@ export async function checkInstallation() {
     match(inventory(join(root, "maintenance")), record.distribution, "maintenanceDigest");
     match(inventory(node), record.toolchain, "nodeDigest");
     match(inventory(join(app, "node_modules")), record.dependencies, "productionDigest");
+    match(inventory(join(app, "deployment")), record.distribution, "deploymentDigest");
     match(inventory(join(app, "playbook")), record.distribution, "assetsDigest");
   }
 }

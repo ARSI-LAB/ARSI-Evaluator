@@ -17,7 +17,7 @@ const packageRoot = fileURLToPath(new URL("../../", import.meta.url));
 const managed = basename(packageRoot) === "app" && existsSync(join(packageRoot, "..", "install-manifest.json"));
 const resultsRoot = managed
   ? join(packageRoot, "../..", "results")
-  : join(packageRoot, "results");
+  : process.env.EVALUATOR_TOOLBOX_RESULTS_DIR || join(packageRoot, "results");
 
 export type ConfigOrigins = Record<string, string>;
 export type ConfigResolution = { source: Record<string, unknown>; origins: ConfigOrigins };

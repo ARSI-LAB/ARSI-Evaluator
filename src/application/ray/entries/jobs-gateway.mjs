@@ -103,7 +103,7 @@ async function submit(id, input) {
   try {
     return await rayCall("", {
       submission_id: id,
-      entrypoint: `node /opt/evaluator/dist/infrastructure/ray/jobs-entry.js ${id}`,
+      entrypoint: `node /opt/evaluator/dist/application/ray/entries/jobs-entry.mjs ${id}`,
       entrypoint_num_cpus: 0,
       runtime_env: { env_vars: { EVALUATOR_JOBS_PROGRESS_ORIGIN: progressOrigin } },
     });
@@ -217,7 +217,7 @@ const server = createServer(
           await writeFile(authPath, JSON.stringify(input.serviceAuth), { mode: 0o600, flag: "wx" });
           try {
             await rayCall("", { submission_id: recovery,
-              entrypoint: `node /opt/evaluator/dist/infrastructure/ray/jobs-retry-entry.js ${id} ${input.runId} ${input.requestId}`,
+              entrypoint: `node /opt/evaluator/dist/application/ray/entries/jobs-retry-entry.mjs ${id} ${input.runId} ${input.requestId}`,
               entrypoint_num_cpus: 0, runtime_env: { env_vars: { EVALUATOR_JOBS_ROOT: root, EVALUATOR_JOBS_SECURITY: security,
                 EVALUATOR_JOBS_PROGRESS_ORIGIN: progressOrigin,
                 ...(process.env.EVALUATOR_PLUGIN_PATCH_PATH ? { EVALUATOR_PLUGIN_PATCH_PATH: process.env.EVALUATOR_PLUGIN_PATCH_PATH } : {}) } } });

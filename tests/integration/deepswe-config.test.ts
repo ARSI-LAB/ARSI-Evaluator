@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { dirname, resolve } from "node:path";
 import { expect, test } from "vitest";
 import { loadConfig } from "../../src/application/config.js";
@@ -5,12 +6,13 @@ import { bootstrap } from "../../src/application/plugins/bootstrap.js";
 import { solverBinding } from "../../src/core/policies/service-bindings.js";
 import { RayJobsDeployment } from "../../src/application/ray/deployment.js";
 import { RayScheduler } from "../../src/plugins/schedulers/ray/scheduler.js";
-import { resolveManagedLocalBundlePath } from "../../src/application/ray/managed-local.js";
+import { ensureManagedLocalCluster, resolveManagedLocalBundlePath } from "../../src/application/ray/managed-local.js";
 import { AgentBundleSolver, parseAgentBundleConfig } from "../../src/plugins/solvers/agentbundle.js";
 
 const playbook = (file: string) => resolve("playbook", file.startsWith("deepswe") ? "deepswe" : "workbuddy", file);
 
 const environment = {
+  AGENT_BUNDLE_PATH: resolve("tests/fixtures/pi-bundle"),
   JUDGE_MODEL_NAME: "judge",
   JUDGE_MODEL_ENDPOINT: "https://judge.invalid/v1",
   JUDGE_MODEL_API_KEY: "judge-secret",
@@ -78,16 +80,16 @@ test.each([
   ["workbuddy-office-agentbundle-ray.yaml", "dsh-workbuddy-office"],
   ["workbuddy-sec-agentbundle-ray.yaml", "dsh-workbuddy-sec"],
   ["workbuddy-web-agentbundle-ray.yaml", "dsh-workbuddy-web"],
-] as const)("built-in %s declares its fixture bundle path explicitly", async (file, bundle) => {
+] as const)("%s resolves a user-provided Bundle next to the experiment", async (file, bundle) => {
   const loaded = await loadConfig(playbook(file), {}, environment);
   const config = parseAgentBundleConfig(loaded.experiment.solver.config);
   expect(config.path).toBe(`./bundles/${bundle}`);
   expect(resolveManagedLocalBundlePath(dirname(playbook(file)), config.path)).toBe(
-    resolve("tests/fixtures/agentbundle", bundle),
+    resolve(dirname(playbook(file)), "bundles", bundle),
   );
 });
 
-test("the built-in pi Ray playbook resolves the sibling product bundle", async () => {
+test("the Pi Ray playbook resolves the external bundle next to the experiment", async () => {
   const loaded = await loadConfig(resolve("playbook/workbuddy/workbuddy-office-pi-ray.yaml"), {}, environment);
   const config = parseAgentBundleConfig(loaded.experiment.solver.config);
   expect(config).toMatchObject({
@@ -95,7 +97,7 @@ test("the built-in pi Ray playbook resolves the sibling product bundle", async (
     pi: { settings: { version: 1, office: { enabled: true, readOnly: false } } },
   });
   expect(resolveManagedLocalBundlePath(dirname(playbook("workbuddy-office-pi-ray.yaml")), config.path)).toBe(
-    resolve("../pi/bundles/pi"),
+    resolve("playbook/workbuddy/bundles/pi"),
   );
 });
 
@@ -103,17 +105,19 @@ test("the local pi playbook uses the same AgentBundle Pi adapter", async () => {
   const loaded = await loadConfig(resolve("playbook/workbuddy/workbuddy-office-pi.yaml"), {}, environment);
   expect(loaded.experiment.solver.name).toBe("agentbundle");
   expect(parseAgentBundleConfig(loaded.experiment.solver.config)).toMatchObject({
-    path: "../../../pi/bundles/pi",
+    path: environment.AGENT_BUNDLE_PATH,
     pi: { settings: { version: 1, office: { enabled: true, readOnly: false } } },
   });
   expect(loaded.experiment.scheduler).toMatchObject({ name: "local", config: { concurrency: 1 } });
 });
 
-test("managed local bundle mapping includes classified playbooks and excludes sibling directories", () => {
-  expect(resolveManagedLocalBundlePath(resolve("playbook/deepswe"), "./bundles/dsh-deepswe"))
-    .toBe(resolve("tests/fixtures/agentbundle/dsh-deepswe"));
-  expect(resolveManagedLocalBundlePath(resolve("playbook-other/deepswe"), "./bundles/dsh-deepswe"))
-    .toBe(resolve("playbook-other/deepswe/bundles/dsh-deepswe"));
+test("managed Ray fails before starting Docker if the external Bundle is missing", async () => {
+  const bundle = resolveManagedLocalBundlePath(resolve(".scratch", randomUUID()), "./bundles/dsh-deepswe");
+  const messages: string[] = [];
+  await expect(ensureManagedLocalCluster(AbortSignal.timeout(5000), line => messages.push(line), bundle))
+    .rejects.toThrow("Provide an external AgentBundle");
+  expect(messages).toEqual([]);
+  expect(() => resolveManagedLocalBundlePath(".", "../tests/fixtures/agentbundle/dsh-deepswe")).toThrow("relative to the playbook");
 });
 
 test.each(["workbuddy-web-simpleagent.yaml", "workbuddy-web-ray.yaml", "workbuddy-web-agentbundle-ray.yaml"])("%s binds an independent judge service and redacts both credentials", async file => {

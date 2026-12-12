@@ -1,8 +1,23 @@
+import { existsSync } from "node:fs";
+import { homedir } from "node:os";
+import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expectRecord, expectNonEmptyString, expectPositiveInteger, rejectUnknown } from "../core/validation/input.js";
 
 const LOCAL_JOBS_ENDPOINT = "https://localhost:9443";
-const LOCAL_JOBS_CA_FILE = fileURLToPath(new URL("../../.scratch/ray-smoke/security/cert.pem", import.meta.url));
+// Compose bind sources and Jobs client credentials must share a single location.
+export function localRayStateDirectory(
+  root = fileURLToPath(new URL("../../", import.meta.url)),
+  override = process.env.EVALUATOR_RAY_STATE_DIR,
+): string {
+  if (override) {
+    if (!isAbsolute(override)) throw new TypeError("EVALUATOR_RAY_STATE_DIR must be an absolute path");
+    return override;
+  }
+  if (existsSync(join(root, "src/cli.ts"))) return join(root, ".scratch/ray-smoke");
+  if (existsSync(join(root, "../install-manifest.json"))) return join(root, "../../ray-local");
+  return join(homedir(), ".arsi-evaluator/ray-local");
+}
 
 export type JobsConfig = {
   transport: "jobs";
@@ -31,7 +46,7 @@ export function parseJobsConfig(value: unknown): JobsConfig {
     transport: "jobs",
     endpoint: u.origin,
     caFile: expectNonEmptyString(
-      c.caFile ?? (u.origin === LOCAL_JOBS_ENDPOINT ? LOCAL_JOBS_CA_FILE : undefined),
+      c.caFile ?? (u.origin === LOCAL_JOBS_ENDPOINT ? join(localRayStateDirectory(), "security/cert.pem") : undefined),
       "Jobs caFile",
     ),
     tokenEnv,

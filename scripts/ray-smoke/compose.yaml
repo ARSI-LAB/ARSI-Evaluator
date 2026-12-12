@@ -12,14 +12,16 @@ services:
   init:
     <<: *runtime
     command: [init]
+    environment:
+      EVALUATOR_JOBS_UID: ${EVALUATOR_JOBS_UID:-0}
     volumes:
-      - ../../.scratch/ray-smoke/security:/security
+      - ${EVALUATOR_RAY_STATE_DIR:-../../.scratch/ray-smoke}/security:/security
   head:
     <<: *runtime
     command: [head]
     networks: [cluster]
     volumes:
-      - ../../.scratch/ray-smoke/security:/security:ro
+      - ${EVALUATOR_RAY_STATE_DIR:-../../.scratch/ray-smoke}/security:/security:ro
     depends_on:
       init: {condition: service_completed_successfully}
     healthcheck:
@@ -61,7 +63,7 @@ services:
     volumes:
       - node-a:/node
       - certs-a:/certs:ro
-      - ../../.scratch/ray-smoke/security:/security:ro
+      - ${EVALUATOR_RAY_STATE_DIR:-../../.scratch/ray-smoke}/security:/security:ro
     depends_on:
       head: {condition: service_healthy}
       docker-a: {condition: service_healthy}
@@ -77,7 +79,7 @@ services:
     volumes:
       - node-b:/node
       - certs-b:/certs:ro
-      - ../../.scratch/ray-smoke/security:/security:ro
+      - ${EVALUATOR_RAY_STATE_DIR:-../../.scratch/ray-smoke}/security:/security:ro
     depends_on:
       head: {condition: service_healthy}
       docker-b: {condition: service_healthy}
@@ -86,8 +88,8 @@ services:
     command: [coordinator]
     networks: [cluster]
     volumes:
-      - ../../.scratch/ray-smoke/security:/security:ro
-      - ../../.scratch/ray-smoke/results:/results
+      - ${EVALUATOR_RAY_STATE_DIR:-../../.scratch/ray-smoke}/security:/security:ro
+      - ${EVALUATOR_RAY_STATE_DIR:-../../.scratch/ray-smoke}/results:/results
     depends_on:
       head: {condition: service_healthy}
 networks:
