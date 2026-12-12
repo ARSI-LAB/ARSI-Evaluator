@@ -2,4 +2,4 @@
 
 src/adapters/agentbundle/assets/cli.mjs text eol=lf
 package-lock.json text eol=lf
-tests/fixtures/agentbundle/dsh-workbuddy-*/** text eol=lf
+deployment/bundles/** text eol=lf

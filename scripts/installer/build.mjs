@@ -13,7 +13,7 @@ const npm = join(nodeRoot, windows ? "" : "lib", "node_modules/npm/bin/npm-cli.j
 const json = path => JSON.parse(readFileSync(path, "utf8"));
 const tools = json(join(repo, "scripts/toolchain.json"));
 const hash = path => "sha256:" + createHash("sha256").update(readFileSync(path)).digest("hex");
-const inputs = ["src", "scripts", "plugins", "playbook", "package.json", "package-lock.json", "pnpm-lock.yaml",
+const inputs = ["src", "scripts", "plugins", "playbook", "deployment", "package.json", "package-lock.json", "pnpm-lock.yaml",
   "pnpm-workspace.yaml", "tsconfig.json", "tsconfig.build.json", "install.sh", "install.ps1", "uninstall.sh", "uninstall.ps1", "LICENSE"];
 const copy = (from, to) => cpSync(from, to, { recursive: true, verbatimSymlinks: true });
 const git = (...args) => execFileSync("git", ["-C", repo, ...args], { encoding: "utf8" }).trim();
@@ -70,6 +70,8 @@ export async function build(stage, candidate, live, force) {
   mkdirSync(app, { recursive: true });
   copy(nodeRoot, join(candidate, "node"));
   for (const file of ["dist", "playbook", "LICENSE"]) copy(join(work, file), join(app, file));
+  copy(join(work, "deployment"), join(app, "deployment"));
+  for (const dir of ["network", "ray-smoke"]) copy(join(work, "scripts", dir), join(app, "deployment", dir));
   for (const file of ["package", "lock"])
     copy(join(app, "dist/runtimes/pi/runtime-" + file + ".json"), join(app, file === "package" ? "package.json" : "package-lock.json"));
   network(app, npm, "ci", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund");
@@ -80,7 +82,7 @@ export async function build(stage, candidate, live, force) {
   const dependencies = { pnpmLockDigest: hash(join(work, "pnpm-lock.yaml")), npmLockDigest: hash(join(work, "package-lock.json")),
     productionDigest: inventory(join(app, "node_modules")) };
   const distribution = { platform: process.platform, arch: process.arch,
-    packageDigest: json(join(app, "dist/package-provenance.json")).digest, assetsDigest: inventory(join(app, "playbook")) };
+    deploymentDigest: inventory(join(app, "deployment")), packageDigest: json(join(app, "dist/package-provenance.json")).digest, assetsDigest: inventory(join(app, "playbook")) };
   writeFileSync(join(candidate, "install-manifest.json"), JSON.stringify({ owner: "arsi-evaluator", schemaVersion: 1, evaluator,
     toolchain: { node: tools.node, pnpm: tools.pnpm, npm: json(resolve(npm, "../../package.json")).version,
       nodeDigest: inventory(join(candidate, "node")) }, dependencies, distribution }, null, 2) + "\n");

@@ -9,12 +9,13 @@ import { setTimeout as delay } from "node:timers/promises";
 const execFileAsync = promisify(execFile);
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const bundleDirectory = process.env.EVALUATOR_BUNDLE_DIR?.trim() || null;
+const resources = basename(dirname(dirname(fileURLToPath(import.meta.url))));
 const composeFiles = [
   "scripts/ray-smoke/compose.yaml",
   "scripts/ray-smoke/jobs.yaml",
   ...(bundleDirectory === null ? [] : ["scripts/ray-smoke/jobs-agentbundle.yaml"]),
 ];
-const composeArgs = composeFiles.flatMap(file => ["-f", file]);
+const composeArgs = composeFiles.flatMap(file => ["-f", file.replace(/^scripts\//, resources + "/")]);
 const imageName = "evaluator-ray-smoke:local";
 const fingerprintLabel = "org.arsi.evaluator.source-fingerprint";
 const appServices = ["head", "worker-a", "worker-b", "gateway", "coordinator"];
@@ -33,10 +34,13 @@ export async function stageDeploymentBuildContext(workspace = root) {
     await rm(target, { recursive: true, force: true });
   };
   try {
-    for (const path of ["dist", "scripts", "tests/fixtures/ray/plugin.mjs"]) {
-      const destination = join(directory, path);
+    for (const path of ["dist", resources]) {
+      const destination = join(directory, path === resources ? "scripts" : path);
       await mkdir(dirname(destination), { recursive: true });
       await cp(join(workspace, path), destination, { recursive: true });
+    }
+    if (resources === "scripts") {
+      await cp(join(workspace, "tests/fixtures/ray/plugin.mjs"), join(directory, "scripts/ray-smoke/controlled.mjs"));
     }
     const sdk = await realpath(join(workspace, "node_modules/agent-bundle-core"));
     const destination = join(directory, "node_modules/agent-bundle-core");
@@ -62,8 +66,8 @@ export async function deploymentFingerprint(packageDigest, workspace = root) {
   if (!/^sha256:[a-f0-9]{64}$/u.test(packageDigest)) throw new Error("Invalid package digest");
   const files = [];
   for (const path of [
-    "scripts",
-    "tests/fixtures/ray/plugin.mjs",
+    resources,
+    ...(resources === "scripts" ? ["tests/fixtures/ray/plugin.mjs"] : []),
     "node_modules/agent-bundle-core/package.json",
     "node_modules/agent-bundle-core/dist",
   ]) await collectFiles(join(workspace, path), files);

@@ -1,0 +1,16 @@
+**
+!src/**
+!plugins/**
+!playbook/**
+!scripts/**
+!deployment/**
+!package.json
+!package-lock.json
+!pnpm-*.yaml
+!tsconfig*.json
+**/dist
+**/node_modules
+**/.scratch
+**/.cache
+**/.env*
+**/__pycache__

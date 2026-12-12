@@ -33,7 +33,7 @@ test.each([
   ["deepagents", "tests/fixtures/agentbundle/deepagents", "maxTurns"],
   ["deepagents", "tests/fixtures/agentbundle/deepagents", "maxTokens"],
   ["deepagents", "tests/fixtures/agentbundle/deepagents", "contextWindow"],
-  ["dsh", "tests/fixtures/agentbundle/dsh-deepswe", "maxTurns"],
+  ["dsh", "deployment/bundles/dsh-deepswe", "maxTurns"],
 ])("%s rejects %s's unsupported %s before runtime installation", async (name, path, field) => {
   const limits = { [field]: 100000 };
   const model = { name: "fixture", provider: null, endpoint: null, api: null, ...limits };

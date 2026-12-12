@@ -1,5 +1,5 @@
 FROM docker:28.5.1-cli AS docker-cli
-FROM node:24.22.1-bookworm-slim
+FROM node:24.22.1-bookworm-slim AS base
 
 ARG NPM_CONFIG_REGISTRY=https://registry.npmjs.org
 ENV NPM_CONFIG_REGISTRY=${NPM_CONFIG_REGISTRY}
@@ -12,14 +12,13 @@ COPY --from=docker-cli /usr/local/bin/docker /usr/local/bin/docker
 COPY --from=docker-cli /usr/local/libexec/docker/cli-plugins/ /usr/local/libexec/docker/cli-plugins/
 # Bootstrap HTTPS apt on node:slim before ca-certificates can be installed.
 COPY --from=docker-cli /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
-COPY docker-host.sh /opt/evaluator-toolbox/docker
-COPY entrypoint.sh /opt/evaluator-toolbox/entrypoint.sh
+COPY scripts/toolbox/docker-host.sh /opt/evaluator-toolbox/docker
+COPY scripts/toolbox/entrypoint.sh /opt/evaluator-toolbox/entrypoint.sh
 RUN chmod +x /opt/evaluator-toolbox/docker /opt/evaluator-toolbox/entrypoint.sh
 
 RUN apt-get update && \
     apt-get install -y --no-install-recommends bash git openssh-client ca-certificates python3 python3-venv python3-dev build-essential && \
-    rm -rf /var/lib/apt/lists/* && \
-    npm install --global pnpm@11.22.0 --ignore-scripts
+    rm -rf /var/lib/apt/lists/*
 
 ENV LANG=C.UTF-8 \
     LC_ALL=C.UTF-8
@@ -30,5 +29,22 @@ RUN printf '\n%s\n' \
     'set output-meta on' \
     'set convert-meta off' >> /etc/inputrc
 
+FROM base AS build
+WORKDIR /build
+COPY . .
+RUN --mount=type=secret,id=network --mount=type=secret,id=variables \
+    export EVALUATOR_NETWORK_CONFIG=/run/secrets/network && \
+    node --env-file=/run/secrets/variables scripts/network/bootstrap.mjs -- npm install -g pnpm@11.22.0 --ignore-scripts && \
+    node --env-file=/run/secrets/variables scripts/network/bootstrap.mjs -- pnpm install --frozen-lockfile && \
+    mkdir /production && cp dist/runtimes/pi/runtime-package.json /production/package.json && \
+    cp dist/runtimes/pi/runtime-lock.json /production/package-lock.json && \
+    cd /production && node --env-file=/run/secrets/variables /build/scripts/network/bootstrap.mjs -- npm ci --omit=dev --ignore-scripts --no-audit && \
+    mkdir node_modules/agent-bundle-core && cp -r /build/node_modules/agent-bundle-core/package.json /build/node_modules/agent-bundle-core/dist node_modules/agent-bundle-core/ && \
+    cp -r /build/dist /build/playbook /build/deployment /build/package.json . && \
+    cp -r /build/scripts/network /build/scripts/ray-smoke deployment/
+
+FROM base
+COPY --from=build /production /opt/evaluator
+RUN chmod +x /opt/evaluator/dist/cli.js && ln -s /opt/evaluator/dist/cli.js /usr/local/bin/arsi-evaluator
 ENTRYPOINT ["/opt/evaluator-toolbox/entrypoint.sh"]
 CMD ["bash"]

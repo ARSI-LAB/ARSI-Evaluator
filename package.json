@@ -10,7 +10,8 @@
   },
   "files": [
     "dist",
-    "playbook"
+    "playbook",
+    "deployment"
   ],
   "bin": {
     "arsi-evaluator": "./dist/cli.js"

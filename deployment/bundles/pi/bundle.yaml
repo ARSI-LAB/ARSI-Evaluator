@@ -1,0 +1,12 @@
+kind: pi-agent-bundle
+schemaVersion: 1
+name: evaluator-office
+harness:
+  name: pi
+  version: "0.1.0"
+extensionPolicy: run-v1
+instructions: ./instructions.md
+skills: ./skills
+settings: ./settings.json
+extensions:
+  - ./extensions/office

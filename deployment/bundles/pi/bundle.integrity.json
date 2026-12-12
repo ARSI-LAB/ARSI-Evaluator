@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "algorithm": "sha256",
+  "files": {
+    "bundle.yaml": "sha256:af19dc76dc1016f50991becc79b9aa569a98ad250a584b74758db7eb995a66f2",
+    "extensions/office/extension.js": "sha256:9cac13b08c091694e74e83df26e8bcf3478dcedae9f3f5075d366e4d47716be2",
+    "extensions/office/package.json": "sha256:0da580be563c168e5c92e323bc087a38b7d5e375a64d195c2e70e96c2f61f607",
+    "instructions.md": "sha256:39f8d412eb454c8bef19c2fba1993fe4db6456d168318970cfe629983d34c921",
+    "settings.json": "sha256:344d910f2416b4e2c1b13f3f6b6167af42fff6155f8ed28691e5eb8f486a8ff0",
+    "skills/office/SKILL.md": "sha256:6bcbc8737ed7cea489d5d1d92f67f05c9f064fe6a6be21bd546eab0903bb97bf"
+  },
+  "digest": "sha256:3b47516dbe8c782a66ec64ef6721673949646d76ec64828d1a1b36cec6a81f23"
+}

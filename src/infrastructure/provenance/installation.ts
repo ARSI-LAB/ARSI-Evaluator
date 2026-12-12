@@ -46,6 +46,7 @@ export async function checkInstallation() {
       throw Error("Expected managed Node executable");
     match(inventory(node), record.toolchain, "nodeDigest");
     match(inventory(join(app, "node_modules")), record.dependencies, "productionDigest");
+    match(inventory(join(app, "deployment")), record.distribution, "deploymentDigest");
     match(inventory(join(app, "playbook")), record.distribution, "assetsDigest");
   }
   return { mode: data ? "managed" : "source", version, gitCommit: data?.gitCommit ?? "unmanaged",
