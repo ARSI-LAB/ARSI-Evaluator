@@ -1,0 +1,42 @@
+name: Prepare CI base images
+on:
+  workflow_dispatch:
+  push:
+    branches: [master]
+    paths:
+      - .github/workflows/prepare-environment.yml
+      - .github/scripts/base-image.sh
+      - scripts/toolchain.json
+      - scripts/installer/clean.Dockerfile
+      - scripts/toolbox/Dockerfile*
+      - scripts/toolbox/docker-host.sh
+      - scripts/toolbox/entrypoint.sh
+      - scripts/ray-smoke/Dockerfile
+      - src/infrastructure/ray/python/requirements.txt
+
+permissions:
+  contents: read
+jobs:
+  prepare:
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [clean, toolbox, ray]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Publish changed base only
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          export DOCKER_CONFIG="$RUNNER_TEMP/registry"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          unset GH_TOKEN
+          bash .github/scripts/base-image.sh "${{ matrix.kind }}" publish

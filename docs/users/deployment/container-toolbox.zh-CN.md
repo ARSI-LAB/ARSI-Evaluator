@@ -2,7 +2,7 @@
 
 > [English](./container-toolbox.md) | 中文
 
-适用于已有 Docker Engine 的 Linux 服务器。宿主机需准备 Evaluator 仓库，并能访问 `/var/run/docker.sock`；Node.js、pnpm 和 Python 等依赖由管理容器提供。
+适用于已有 Docker Engine 的 Linux 服务器。宿主机需准备 Evaluator 仓库，并能访问 `/var/run/docker.sock`；Node.js 和 Python 等依赖由管理容器提供。
 
 ## 在宿主机启动管理容器
 
@@ -14,9 +14,9 @@ bash scripts/toolbox/run.sh
 
 首次启动会构建镜像，完成后进入容器终端。退出后，再执行同一命令即可重新进入。
 
-## 在管理容器安装 Evaluator
+## 验证容器中的 Evaluator
 
-在容器内的仓库根目录按[安装指南](../installation.zh-CN.md#直接安装)安装，确认 `arsi-evaluator --help` 正常输出。容器已配置好 pnpm。
+镜像构建时已安装 CLI，进入后执行 `arsi-evaluator doctor --installation`。也可直接在宿主机执行 `bash scripts/toolbox/run.sh arsi-evaluator benchmark list`。
 
 ## 在容器中运行实验
 
@@ -37,7 +37,7 @@ docker exec -it arsi-evaluator-toolbox bash
 
 ## 环境边界
 
-- 源码和评测结果与宿主机共享；依赖和 Git 配置保存在 Docker 卷中，退出容器后保留。
+- 源码和结果与宿主共享。程序依赖在镜像中，用户配置和缓存保存在 Docker 卷中。
 - 容器使用宿主机 Docker，可以管理其容器和镜像。
 - 保留启动脚本设置的挂载路径。本方案不适用于 Windows Docker Desktop 或远程 Docker daemon。
 - 退出管理容器不会自动停止 Ray 集群。

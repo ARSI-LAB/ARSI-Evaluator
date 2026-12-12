@@ -117,18 +117,15 @@ ARSI-Evaluator 覆盖以下三类评测场景，完整支持列表及运行条�
 
 #### 1. 安装 CLI
 
-需要 Node.js 24.x（至少 24.22.1）、pnpm 11 或 12 和 Git。未安装 pnpm 时，可执行 `npm install -g pnpm`。
+使用 Git 克隆仓库。安装器自动准备私有 Node.js 和锁定依赖。Windows 用户在克隆后改用 PowerShell 执行 `./install.ps1`。
 
 ```bash
 git clone https://github.com/ARSI-LAB/ARSI-Evaluator.git arsi-evaluator
 cd arsi-evaluator
-pnpm install --frozen-lockfile
-pnpm build
-pnpm add -g .
-arsi-evaluator --help
+bash install.sh
 ```
 
-成功显示帮助信息即完成安装。
+重新打开终端，运行 `arsi-evaluator doctor --installation` 验证。切换 Git 版本后重新安装即可替换当前程序。
 
 #### 2. 安装 Agent Skill（可选）
 

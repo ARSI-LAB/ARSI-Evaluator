@@ -117,18 +117,15 @@ Run arsi-evaluator --help to verify the CLI and confirm that you can discover an
 
 #### 1. Install the CLI
 
-You need Node.js 24.x (at least 24.22.1), pnpm 11 or 12, and Git. If pnpm is missing, run `npm install -g pnpm`.
+Clone with Git. The installer prepares a private Node.js runtime and locked dependencies. On Windows run `./install.ps1` from the checkout in PowerShell.
 
 ```bash
 git clone https://github.com/ARSI-LAB/ARSI-Evaluator.git arsi-evaluator
 cd arsi-evaluator
-pnpm install --frozen-lockfile
-pnpm build
-pnpm add -g .
-arsi-evaluator --help
+bash install.sh
 ```
 
-The help output confirms the CLI is installed.
+Open a new terminal and run `arsi-evaluator doctor --installation`. To replace the current installation, switch Git revisions and reinstall.
 
 #### 2. Install the Agent Skill (Optional)
 

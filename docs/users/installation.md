@@ -6,31 +6,53 @@
 
 ## Install from Source
 
-Prepare the Evaluator repository, Node.js **24.22.1 or later 24.x**, pnpm **11 or 12**, and Git.
+Clone the repository with Git. On Linux, WSL or macOS, prepare Bash, curl, tar and sha256sum or shasum. Windows x64 uses PowerShell. The installer downloads and verifies a private Node.js 24.22.1 distribution, builds with pnpm 11.22.0 and installs locked production dependencies. You do not need system Node.js, pnpm, Python, Docker or a model key for the basic CLI.
 
-If pnpm is missing, run `npm install --global pnpm`. Then run these commands from the **Evaluator repository root**:
+```bash
+git clone https://github.com/ARSI-LAB/ARSI-Evaluator.git
+cd ARSI-Evaluator
+bash install.sh
+```
+
+On Windows run `./install.ps1` in the cloned repository. Open a new terminal, run `arsi-evaluator doctor --installation --json` and check for `"mode":"managed"` and `"result":"PASS"`. Run `arsi-evaluator benchmark list` to list available benchmarks. Experiments may require Python, SSH, Docker or hardware.
+
+Linux x64 is the required CI platform. Windows x64, macOS and Linux ARM64 have bootstrap archives with varying test coverage. In WSL, clone, install and run within the same Linux distribution.
+
+## Manage the CLI
+
+The default prefix is `~/.arsi-evaluator` on Unix and `%LOCALAPPDATA%\arsi-evaluator` on Windows. The launcher in `bin` uses the only active program under `installation`. You can remove the checkout and clone again for updates and removal. Keep experiment files outside the program directory.
+
+| Operation | Bash | PowerShell |
+| --- | --- | --- |
+| Custom prefix | `bash install.sh --prefix /path/to/app` | `./install.ps1 -Prefix D:\Apps\Evaluator` |
+| Manage PATH yourself | `bash install.sh --no-modify-path` | `./install.ps1 -NoModifyPath` |
+| Force rebuild | `bash install.sh --force` | `./install.ps1 -Force` |
+| Uninstall | `bash uninstall.sh` | `./uninstall.ps1` |
+
+Reuse the same prefix for all operations. Put its `bin` on PATH if managing it manually. Check for old global links with `type -a arsi-evaluator` or `Get-Command arsi-evaluator -All`.
+
+Finish running experiments before upgrading. Run `git pull --ff-only` in a clean checkout and repeat the installation. To install a previous revision, run `git fetch --tags`, then `git switch --detach <tag-or-commit>` and reinstall. Use the original instructions for revisions predating the installer. A source change triggers a rebuild even if the package version stays the same. Allow space for a temporary build alongside the active installation. Retry after interruption to recover an unfinished replacement. Inspect lock ownership before intervening.
+
+Upgrades and removal preserve user settings, results and Solver Runtime caches. Select Agent versions per experiment. Use `EVALUATOR_NODE_MIRROR` for a Node mirror with matching checksums. See [network deployment](deployment/network.md) for other downloads.
+
+Copy editable Playbooks from `installation/app/playbook` to your experiment directory and set the output path there. Copy referenced Bundles and adjust relative paths as needed. The included `workbuddy-office-pi.yaml` uses a bundled Office guidance package. It does not include the external Office tools referenced by older examples. Supply the original Bundle and check its version to reproduce earlier experiments.
+
+Local Ray deployments keep their configuration, certificates and results under `ray-local/` in the installation prefix. They survive upgrades and removal. Finish active Ray Jobs before upgrading. The next managed launch checks the deployment fingerprint and updates the image and services when necessary.
+
+For repeated installs, set `EVALUATOR_INSTALL_CACHE_DIR` to a trusted absolute path outside the checkout and installation prefix. The installer reuses Node archives, npm downloads and the pnpm store. It still verifies checksums and uses frozen installs. You own this external cache and uninstalling leaves it intact. By default these downloads stay in temporary storage and are cleaned up after installation.
+
+## Development checkout
+
+Supply your own Node.js and pnpm. The reference environment uses Node.js 24.22.1 and pnpm 11.22.0. Other environments are best effort. Missing capabilities still fail.
 
 ```bash
 pnpm install --frozen-lockfile
-pnpm add -g .
-arsi-evaluator --help
+pnpm check:install-dependencies
+pnpm dev benchmark list
+pnpm dev run experiment.yaml
 ```
 
-The help output confirms installation. pnpm fetches the AgentBundle SDK from its public GitHub repository and builds it automatically. Keep the Evaluator directory and its dependencies. [AgentBundle on GitHub](https://github.com/ARSI-LAB/agentbundle)
-
-Top-level `--help` lists command purposes. Use `arsi-evaluator run --help` for run parameters, or `arsi-evaluator cleanup images --help` for nested commands. Each command describes its arguments and options.
-
-After updating the source, run `pnpm install --frozen-lockfile` again. When using WSL, install and run in the same WSL environment.
-
-## Register the Global CLI
-
-The `pnpm add -g .` command above registers the CLI. If the global directory is not configured or the command cannot be found, run:
-
-```bash
-pnpm setup
-```
-
-Reopen the terminal as instructed, return to the Evaluator repository, and retry `pnpm add -g .` and `arsi-evaluator --help`.
+The install lifecycle builds automatically. Optional `pnpm add -g .` registers a development link requiring the checkout and its dependencies. Running `pnpm dev` leaves the managed installation intact.
 
 ## Run from Any Directory
 

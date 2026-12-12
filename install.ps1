@@ -9,8 +9,19 @@ $tmp = New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) 
 try {
   if ($tmp.PSDrive.Free -lt 300MB) { throw "Insufficient bootstrap space" }
   $zip = Join-Path $tmp.FullName $file
-  Invoke-WebRequest -UseBasicParsing -Uri "$base/v$($tools.node)/$file" -OutFile $zip
-  if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $tools.archives.$file) { throw "Node SHA-256 mismatch" }
+  if ($env:EVALUATOR_INSTALL_CACHE_DIR) {
+    $dir = Join-Path $env:EVALUATOR_INSTALL_CACHE_DIR "node"
+    [IO.Directory]::CreateDirectory($dir) | Out-Null
+    $cached = Join-Path $dir $file
+    if (Test-Path -LiteralPath $cached -PathType Leaf) { Copy-Item -LiteralPath $cached -Destination $zip }
+  }
+  if ((Test-Path -LiteralPath $zip) -and (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -eq $tools.archives.$file) {
+    Write-Host "Verified cached $file"
+  } else {
+    Invoke-WebRequest -UseBasicParsing -Uri "$base/v$($tools.node)/$file" -OutFile $zip
+    if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $tools.archives.$file) { throw "Node SHA-256 mismatch" }
+    if ($env:EVALUATOR_INSTALL_CACHE_DIR) { Copy-Item -LiteralPath $zip -Destination $cached -Force }
+  }
   Expand-Archive -LiteralPath $zip -DestinationPath $tmp.FullName
   $options = @("--prefix", $Prefix)
   if ($Force) { $options += "--force" }

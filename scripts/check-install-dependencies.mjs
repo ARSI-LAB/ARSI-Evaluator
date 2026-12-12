@@ -24,6 +24,27 @@ for (const file of ["scripts/toolbox/Dockerfile", "scripts/ray-smoke/Dockerfile"
 assert(read("scripts/ray-smoke/Dockerfile").includes("ray[default]==" + tools.ray));
 assert(read("scripts/toolbox/Dockerfile").includes("pnpm@" + tools.pnpm));
 
+for (const [image, files] of [
+  [tools.dockerCliImage, ["scripts/toolbox/Dockerfile", "scripts/ray-smoke/Dockerfile"]],
+  [tools.dockerDaemonImage, ["scripts/ray-smoke/compose.yaml", "scripts/network/deployment.mjs"]],
+  [tools.pythonImage, ["scripts/ray-smoke/Dockerfile"]],
+  [tools.ubuntuImage, ["scripts/installer/clean.Dockerfile"]],
+]) {
+  assert.match(image, /^(?:docker|python|ubuntu):\d+\.\d+(?:\.\d+)?(?:-[a-z0-9.-]+)?$/u);
+  for (const file of files) checkImage(file, image);
+}
+// The temporary build snapshot contains only distribution inputs.
+const workflow = ".github/workflows/install-ci.yml";
+if (existsSync(workflow)) {
+  const { jobs } = parse(read(workflow));
+  for (const id of ["dependency-policy", "source-install-linux"]) {
+    const step = jobs[id].steps.find(step => step.uses?.startsWith("actions/setup-node@"));
+    assert.equal(step?.with?.["node-version"], tools.node, id + " Node version drift");
+  }
+}
+
+if (existsSync(".github/workflows/environment-ci.yml")) checkImage(".github/workflows/environment-ci.yml", tools.ubuntuImage);
+
 const fields = ["dependencies", "devDependencies", "optionalDependencies"];
 function npmLock(dir, filename) {
   const pkg = json(dir + "/package.json");

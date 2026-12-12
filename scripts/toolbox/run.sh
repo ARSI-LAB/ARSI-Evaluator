@@ -73,7 +73,7 @@ while IFS= read -r variable; do
 done < <({ grep -oE '\$\{[A-Za-z_][A-Za-z_0-9]*\}' "$network_file" | tr -d '${}' || true
   printf '%s\n' HTTP_PROXY HTTPS_PROXY NO_PROXY http_proxy https_proxy no_proxy HF_ENDPOINT
 } | sort -u)
-docker --host unix:///var/run/docker.sock build --file scripts/toolbox/Dockerfile \
+docker --host unix:///var/run/docker.sock build --build-arg "TOOLBOX_BASE=${EVALUATOR_TOOLBOX_BASE:-base}" --file scripts/toolbox/Dockerfile \
   --secret "id=network,src=$network_file" --secret "id=variables,src=$variables" \
   --tag arsi-evaluator-toolbox:local .
 terminal=(-i)

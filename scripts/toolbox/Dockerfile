@@ -1,3 +1,4 @@
+ARG TOOLBOX_BASE=base
 FROM docker:28.5.1-cli AS docker-cli
 FROM node:24.22.1-bookworm-slim AS base
 
@@ -29,7 +30,7 @@ RUN printf '\n%s\n' \
     'set output-meta on' \
     'set convert-meta off' >> /etc/inputrc
 
-FROM base AS build
+FROM ${TOOLBOX_BASE} AS build
 WORKDIR /build
 COPY . .
 RUN --mount=type=secret,id=network --mount=type=secret,id=variables \
@@ -43,7 +44,7 @@ RUN --mount=type=secret,id=network --mount=type=secret,id=variables \
     cp -r /build/dist /build/playbook /build/deployment /build/package.json . && \
     cp -r /build/scripts/network /build/scripts/ray-smoke deployment/
 
-FROM base
+FROM ${TOOLBOX_BASE}
 COPY --from=build /production /opt/evaluator
 RUN chmod +x /opt/evaluator/dist/cli.js && ln -s /opt/evaluator/dist/cli.js /usr/local/bin/arsi-evaluator
 ENTRYPOINT ["/opt/evaluator-toolbox/entrypoint.sh"]

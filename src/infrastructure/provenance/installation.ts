@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, realpathSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { inventory } from "./inventory.mjs";
 import { verifyPackageDirectory } from "./package.js";
@@ -21,7 +21,11 @@ function match(actual: string, record: unknown, key: string) {
   if (actual !== field(record, key)) throw Error("Installation mismatch: " + key);
 }
 export function installationMetadata() {
-  if (!existsSync(manifest)) return undefined;
+  if (!existsSync(manifest)) {
+    if (basename(app) === "app" && basename(root) === "installation" && existsSync(join(root, "node")))
+      throw Error("Missing managed installation manifest");
+    return undefined;
+  }
   const record = object(JSON.parse(readFileSync(manifest, "utf8")));
   if (record.owner !== "arsi-evaluator" || record.schemaVersion !== 1) throw Error("Invalid installation manifest");
   return { record, sourceDigest: field(record.evaluator, "sourceDigest"),

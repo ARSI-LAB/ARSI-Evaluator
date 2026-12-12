@@ -1,0 +1,59 @@
+name: Evaluator environment regression
+on:
+  schedule:
+    - cron: "0 19 * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+  packages: read
+jobs:
+  toolbox-smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/base-image
+        with:
+          kind: toolbox
+      - name: Build toolbox without a host JavaScript runtime
+        run: |
+          mkdir "$RUNNER_TEMP/host"
+          for cmd in bash dirname uname realpath mktemp grep tr sort rm docker; do
+            ln -s "$(command -v "$cmd")" "$RUNNER_TEMP/host/$cmd"
+          done
+          PATH="$RUNNER_TEMP/host" bash scripts/toolbox/run.sh bash -ec '
+            arsi-evaluator doctor --installation --json
+            arsi-evaluator benchmark list
+            docker run --rm --network none -v "$PWD:/repo:ro" ubuntu:24.04 test -f /repo/package.json
+          '
+          test -z "$(docker ps -aq --filter name=^/arsi-evaluator-toolbox$)"
+
+  ray-install-smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/base-image
+        with:
+          kind: ray
+      - uses: ./.github/actions/install-cache
+      - run: bash install.sh --prefix "$RUNNER_TEMP/evaluator" --no-modify-path
+      - name: Deploy from installed resources and test both workers
+        run: |
+          root="$RUNNER_TEMP/evaluator/installation"
+          cd "$root/app"
+          "$root/node/bin/node" deployment/ray-smoke/ensure.mjs
+          compose=(docker compose -f deployment/ray-smoke/compose.yaml -f deployment/ray-smoke/jobs.yaml)
+          "${compose[@]}" cp "$GITHUB_WORKSPACE/tests/fixtures/cli/plugin.mjs" head:/tmp/controlled.mjs
+          "${compose[@]}" exec -T head python - < "$GITHUB_WORKSPACE/tests/fixtures/ray/check-installed.py"
+          "$root/node/bin/node" deployment/ray-smoke/ensure.mjs | grep 'Reusing the local Ray'
+          test -d "$RUNNER_TEMP/evaluator/ray-local/security"
+      - name: Release isolated runner resources
+        if: always()
+        run: |
+          cd "$RUNNER_TEMP/evaluator/installation/app"
+          docker compose -f deployment/ray-smoke/compose.yaml -f deployment/ray-smoke/jobs.yaml down -v --remove-orphans

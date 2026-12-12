@@ -1,3 +1,4 @@
+import { homedir } from "node:os";
 import { createHash } from "node:crypto";
 import { execFile, spawn } from "node:child_process";
 import { readFile, readdir, lstat, mkdir, mkdtemp, cp, realpath, rm } from "node:fs/promises";
@@ -204,9 +205,14 @@ async function main() {
   const access = await deploymentNetwork();
   try {
   const fingerprint = createHash("sha256").update(await deploymentFingerprint(manifest.digest)).update(access.network.document.digest).digest("hex");
-  const override = await access.composeOverride(join(root, ".scratch/ray-smoke"), ["init", ...appServices], AbortSignal.timeout(300_000));
+  // Docker creates root-owned files in bind mounts. Their lifetime belongs
+  // to the cluster, independently of installation replacement and uninstall.
+  const state = resources === "scripts" ? join(root, ".scratch/ray-smoke")
+    : basename(dirname(root)) === "installation" ? resolve(root, "../../ray-local")
+    : join(homedir(), ".arsi-evaluator/ray-local");
+  const override = await access.composeOverride(state, ["init", ...appServices], AbortSignal.timeout(300_000));
   composeArgs.push("-f", override.path);
-  const env = { ...access.build.environment, ...override.env, EVALUATOR_SOURCE_FINGERPRINT: fingerprint };
+  const env = { ...access.build.environment, ...override.env, EVALUATOR_RAY_STATE_DIR: state, EVALUATOR_SOURCE_FINGERPRINT: fingerprint };
   await capture(["info", "--format", "{{.ServerVersion}}"], env);
   const image = await imageState();
   const states = await serviceStates(env);
@@ -231,7 +237,9 @@ async function main() {
     const context = await stageDeploymentBuildContext();
     try {
       await access.rewriteDockerfile(join(context.directory, "scripts/ray-smoke/Dockerfile"));
-      await execute(["build", ...access.build.buildArgs, "--file", join(context.directory, "scripts/ray-smoke/Dockerfile"), "--tag", imageName,
+      await execute(["build", ...access.build.buildArgs,
+        "--build-arg", `RAY_BASE=${process.env.EVALUATOR_RAY_BASE || "ray-base"}`,
+        "--file", join(context.directory, "scripts/ray-smoke/Dockerfile"), "--tag", imageName,
         "--build-arg", `EVALUATOR_SOURCE_FINGERPRINT=${fingerprint}`, context.directory], env);
     } finally { await context.dispose(); }
     const built = await imageState();

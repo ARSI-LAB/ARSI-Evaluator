@@ -68,6 +68,13 @@ function register(remove) {
   }
 }
 
-await transact(root, { uninstall: values.uninstall, register, verify,
-  build: (stage, candidate, live) => build(stage, candidate, live, values.force) });
+try {
+  await transact(root, { uninstall: values.uninstall, register, verify,
+    build: (stage, candidate, live) => build(stage, candidate, live, values.force) });
+} catch (error) {
+  // The transaction has finished its rollback. Do not dump child-process
+  // metadata or leave the bootstrap waiting for background handles on error.
+  console.error("Evaluator installation failed:", error.message.split("\n")[0]);
+  process.exit(1);
+}
 console.log(values.uninstall ? "Evaluator uninstalled" : "Installed " + file + ". Restart your shell if PATH changed.");

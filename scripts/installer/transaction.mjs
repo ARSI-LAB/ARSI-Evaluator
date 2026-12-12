@@ -1,3 +1,5 @@
+import { execFileSync } from "node:child_process";
+import { setTimeout as delay } from "node:timers/promises";
 import { randomUUID } from "node:crypto";
 import { hostname } from "node:os";
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -32,6 +34,25 @@ function owned(path) {
   const manifest = json(join(path, "install-manifest.json"));
   if (manifest.owner !== "arsi-evaluator" || manifest.schemaVersion !== 1)
     throw Error("Refusing to replace an unmanaged installation at " + path);
+}
+
+// Windows scanners can retain handles briefly after npm or a CLI probe exits.
+async function moveDirectory(from, to) {
+  for (let attempt = 0; ; attempt++) {
+    try { renameSync(from, to); return; }
+    catch (error) {
+      if (process.platform !== "win32" || !["EBUSY", "EPERM", "EACCES"].includes(error.code) || attempt >= 9) throw error;
+      await delay(Math.min(100 * 2 ** attempt, 1500));
+    }
+  }
+}
+
+function checkWindowsHandle(live) {
+  const node = join(live, "node/node.exe");
+  if (process.platform !== "win32" || !existsSync(node)) return;
+  execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
+    "$ErrorActionPreference='Stop'; [IO.File]::Open($env:ARSI_PRIVATE_NODE,'Open','Read','None').Dispose()"],
+  { env: { ...process.env, ARSI_PRIVATE_NODE: node }, windowsHide: true });
 }
 
 // Journal and installation share a filesystem. A durable committed record is
@@ -70,19 +91,19 @@ export async function transact(root, { build, verify, uninstall = false, registe
     const state = json(journal);
     const { stage, backup } = paths(state);
     if (state.phase === "switching") {
-      if (existsSync(backup) || !existsSync(join(stage, "candidate"))) checkSessions(root);
+      if (existsSync(backup) || (!state.uninstall && !existsSync(join(stage, "candidate")))) checkSessions(root);
       if (existsSync(live) && !existsSync(join(stage, "candidate")) && !state.uninstall) {
         owned(live);
         if (retry) {
           try { await verify(live); state.phase = "committed"; }
           catch (error) { console.error("Interrupted installation failed verification:", error.message); }
         }
-        if (state.phase !== "committed") renameSync(live, join(stage, "candidate"));
+        if (state.phase !== "committed") await moveDirectory(live, join(stage, "candidate"));
         else record(state);
       }
       if (state.phase !== "committed" && existsSync(backup)) {
         owned(backup);
-        renameSync(backup, live);
+        await moveDirectory(backup, live);
       }
     }
     if (existsSync(backup)) {
@@ -113,9 +134,12 @@ export async function transact(root, { build, verify, uninstall = false, registe
     state.phase = "switching";
     record(state);
     checkSessions(root);
-    if (existsSync(live)) renameSync(live, backup);
+    if (existsSync(live)) {
+      checkWindowsHandle(live);
+      await moveDirectory(live, backup);
+    }
     if (!uninstall) {
-      renameSync(candidate, live);
+      await moveDirectory(candidate, live);
       await verify(live);
     }
     await register(uninstall);
