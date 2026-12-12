@@ -109,7 +109,7 @@ export class SimpleAgentSolver implements Solver {
 
   requirements(): RuntimeRequirement[] {
     return [
-      { name: "node", version: "24.x", platform: "any" },
+      { name: "node", version: ">=22.19.0", platform: "any" },
       { name: "shell", version: "any", platform: "any" },
     ];
   }

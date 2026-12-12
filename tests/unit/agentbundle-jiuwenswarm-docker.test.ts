@@ -341,7 +341,7 @@ describe("agentbundle jiuwenswarm docker preparation", () => {
     const docker = dockerSolver();
     await docker.provenance(signal);
     expect(docker.requirements()).toEqual([
-      { name: "node", version: "24.x", platform: "any" },
+      { name: "node", version: ">=22.19.0", platform: "any" },
       { name: "shell", version: "any", platform: "any" },
     ]);
     const local = new AgentBundleSolver(

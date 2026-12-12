@@ -45,7 +45,8 @@ if (direct && process.argv[2] === "run" && existsSync(checkout)) {
   await ensureCheckoutBuild(fileURLToPath(new URL("../", import.meta.url)), async () => {
     process.stderr.write("Source changes detected; installing dependencies and rebuilding dist...\n");
     await pnpm("install", "--frozen-lockfile");
-    await pnpm("build");
+    // Frozen installs run prepare. Older checkouts may not have that lifecycle.
+    if (!JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).scripts?.prepare) await pnpm("build");
   });
 }
 

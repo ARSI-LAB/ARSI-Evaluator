@@ -51,7 +51,7 @@ export class NativeCodeSolver implements Solver {
   }
 
   requirements(): RuntimeRequirement[] {
-    return [{ name: "node", version: "24.x", platform: "any" }, { name: "shell", version: "any", platform: "any" }];
+    return [{ name: "node", version: ">=22.19.0", platform: "any" }, { name: "shell", version: "any", platform: "any" }];
   }
 
   runtimeInstallation = (signal: AbortSignal) => nativeCodeInstallation(this.name, signal);

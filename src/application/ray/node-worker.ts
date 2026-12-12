@@ -1,3 +1,4 @@
+import { versionMatches } from "../../infrastructure/runtime-installation/version.js";
 import { restoreNetworkTemplate, validateNetworkSnapshot } from "../../config/network-schema.js";
 import { parseRuntimeServices } from "../../infrastructure/ray/runtime-services.js";
 import { readFile, mkdir, writeFile, rename } from "node:fs/promises";
@@ -30,7 +31,7 @@ import { createTaskMaterializer } from "../../core/preparation/materialize-task.
 import type { TaskPreparation } from "../../core/preparation/task-preparation.js";
 
 export async function executeRemoteNode(input: unknown, node: NodeConfig, token: string, registry: PluginRegistry): Promise<unknown> {
-  if (Number(process.versions.node.split(".")[0]) !== 24) throw new Error("Ray node requires Node 24");
+  if (!versionMatches(process.versions.node, ">=22.19.0")) throw new Error("Ray worker dependencies require Node >=22.19.0");
   if (
     !input ||
     typeof input !== "object" ||

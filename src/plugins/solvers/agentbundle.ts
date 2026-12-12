@@ -137,11 +137,11 @@ export class AgentBundleSolver implements Solver {
     // one combination declares node the way DSH and deepagents do. DSH and
     // deepagents pin node 24.
     const harness = this.candidate?.harness.name;
-    if (harness === "dify") return [{ name: "node", version: "24.x", platform: "any" }];
+    if (harness === "dify") return [{ name: "node", version: ">=22.19.0", platform: "any" }];
     if (harness === "hermes" || harness === "jiuwenswarm" && this.options.environmentName !== "docker")
       return [{ name: "shell", version: "any", platform: "any" }];
     return [
-      { name: "node", version: "24.x", platform: "any" },
+      { name: "node", version: ">=22.19.0", platform: "any" },
       { name: "shell", version: "any", platform: "any" },
     ];
   }
