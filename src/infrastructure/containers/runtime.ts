@@ -1,3 +1,4 @@
+import { versionMatches } from "../runtime-installation/version.js";
 import type { ErrorCode } from "../../core/errors/registry.js";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -108,13 +109,6 @@ else if (mode === "run") {
   safeToken(token); await rm("/opt/evaluator/downloads/" + token, { recursive: true, force: true });
 } else { throw new Error("unknown helper mode"); }
 `;
-
-function versionMatches(actual: string, expected: string): boolean {
-  const wanted = expected.trim().replace(/^v/u, "");
-  if (wanted === "" || wanted === "*" || wanted === "any") return true;
-  const normalized = wanted.replace(/\.x$/u, "");
-  return actual === normalized || actual.startsWith(`${normalized}.`);
-}
 
 function validateRequirements(requirements: RuntimeRequirement[], platform: ContainerPlatform): void {
   for (const requirement of requirements) {

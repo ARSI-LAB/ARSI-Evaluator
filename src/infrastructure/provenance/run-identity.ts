@@ -1,3 +1,4 @@
+import { installationMetadata } from "./installation.js";
 import { readFile } from "node:fs/promises";
 import type { RunIdentity } from "../../core/contracts/result.js";
 
@@ -13,7 +14,13 @@ export async function loadRunIdentity(): Promise<RunIdentity> {
   };
   if (!nonEmpty(manifest.name) || !nonEmpty(manifest.version))
     throw new TypeError("Evaluator package.json lacks name/version");
+  const data = installationMetadata();
   return {
+    installation: data ? {
+      mode: "managed", status: data.record.toolchain && typeof data.record.toolchain === "object" &&
+        "node" in data.record.toolchain && data.record.toolchain.node === process.versions.node ? "verified" : "unverified",
+      sourceDigest: data.sourceDigest, productionDigest: data.productionDigest,
+    } : { mode: "source", status: "unverified" },
     evaluator: { name: manifest.name, version: manifest.version },
     runtime: { node: process.version, platform: process.platform, arch: process.arch },
   };

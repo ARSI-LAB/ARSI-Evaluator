@@ -140,6 +140,12 @@ export type RemoteAttemptUpdate = Pick<RemoteAttemptState, "key" | "state"> &
 
 /** Actual evaluator implementation and host runtime that produced a run; absent in historical runs. */
 export type RunIdentity = {
+  installation?: {
+    mode: "managed" | "source";
+    status: "verified" | "unverified";
+    sourceDigest?: string;
+    productionDigest?: string;
+  };
   evaluator: { name: string; version: string };
   runtime: { node: string; platform: string; arch: string };
 };

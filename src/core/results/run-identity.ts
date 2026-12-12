@@ -16,7 +16,12 @@ export function assertRunIdentity(value: unknown): asserts value is RunIdentity 
     });
   if (
     !object(value) ||
-    Object.keys(value).length !== 2 ||
+    Object.keys(value).some(key => !["evaluator", "runtime", "installation"].includes(key)) ||
+    ("installation" in value && (!object(value.installation) ||
+      !["managed", "source"].includes(String(value.installation.mode)) ||
+      !["verified", "unverified"].includes(String(value.installation.status)) ||
+      Object.entries(value.installation).some(([key, field]) => !nonEmpty(field) ||
+        (!["mode", "status"].includes(key) && (!["sourceDigest", "productionDigest"].includes(key) || !/^sha256:[a-f0-9]{64}$/u.test(field)))))) ||
     !exact(value.evaluator, ["name", "version"]) ||
     !exact(value.runtime, ["node", "platform", "arch"])
   )
