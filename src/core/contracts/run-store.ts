@@ -7,6 +7,7 @@ import type {
   FileManifest,
   ResultSnapshot,
   RunManifest,
+  RemoteAttemptState,
   RemoteAttemptUpdate,
   MeasurementLayout,
 } from "./result.js";
@@ -20,6 +21,8 @@ export interface RunStore {
   allocate(key: AttemptKey): Promise<AttemptPaths>;
   listAttempts(): Promise<AttemptSummary[]>;
   currentTaskResult?(taskId: string): Promise<AttemptRecord | null>;
+  /** Return the selected record and its matching remote diagnostics together, or null if either is absent. */
+  remoteTaskResult?(taskId: string): Promise<{ record: AttemptRecord; remote: RemoteAttemptState } | null>;
   updateRun(patch: Partial<Pick<RunManifest, "status" | "finishedAt" | "durationMs" | "preparationRounds" | "source" | "taskIds" | "failure" | "initializationFailures">> & { measurementPoints?: MeasurementLayout["points"] }): Promise<void>;
   commit(record: AttemptRecord, files: FileManifest): Promise<void>;
   /** Atomically admit only the currently allocated remote attempt; false keeps late evidence quarantined. */

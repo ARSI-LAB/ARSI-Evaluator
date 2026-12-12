@@ -23,7 +23,7 @@ function preparationForTask(round: PreparationRound, taskId: string): Preparatio
 /** Select before computing metrics, including accounting for previous attempts. */
 export function taskReportSnapshot(snapshot: ResultSnapshot, taskId: string): ResultSnapshot {
   if (!snapshot.run.taskIds.includes(taskId)) throw new TypeError(`Unknown report task: ${taskId}`);
-  const scoped = structuredClone(snapshot);
+  const scoped = { ...snapshot, run: { ...snapshot.run } };
   scoped.records = scoped.records.filter(record => record.key.taskId === taskId);
   scoped.pendingTaskIds = scoped.pendingTaskIds.filter(id => id === taskId);
   if (scoped.attemptHistory) scoped.attemptHistory = scoped.attemptHistory.filter(attempt => attempt.key.taskId === taskId);
@@ -43,5 +43,6 @@ export function taskReportSnapshot(snapshot: ResultSnapshot, taskId: string): Re
   const { digest: _digest, ...value } = scoped;
   assertJsonValue(value, "task report snapshot");
   scoped.digest = fingerprintConfig(value);
-  return scoped;
+  // Copy only this task's evidence, keeping nested metadata isolated from the parent.
+  return structuredClone(scoped);
 }

@@ -93,6 +93,7 @@ function serialized(value: unknown): string {
 function validateRun(run: RunManifest): void {
   safeId(run.runId);
   try {
+    const taskIds = new Set(run.taskIds);
     if (!["quality", "performance"].includes(run.evaluationKind)) throw new TypeError("Invalid evaluation kind");
     const layout = run.resultLayout;
     if (layout !== undefined) {
@@ -115,9 +116,10 @@ function validateRun(run: RunManifest): void {
       if (!Array.isArray(run.preparationRounds)) throw new TypeError("Invalid preparation history");
       const ids = new Set<string>();
       for (const round of run.preparationRounds) {
-        if (!round || typeof round.id !== "string" || ids.has(round.id) ||
-          !Array.isArray(round.taskIds) || round.taskIds.some(id => !run.taskIds.includes(id)) ||
-          new Set(round.taskIds).size !== round.taskIds.length ||
+        if (!round || !Array.isArray(round.taskIds)) throw new TypeError("Invalid preparation round");
+        const roundTasks = new Set(round.taskIds);
+        if (typeof round.id !== "string" || ids.has(round.id) ||
+          round.taskIds.some(id => !taskIds.has(id)) || roundTasks.size !== round.taskIds.length ||
           !round.policy || typeof round.policy.version !== "string" || typeof round.policy.source !== "string" ||
           !validPreparationBudget(round) || !Number.isFinite(Date.parse(round.startedAt)) ||
           !["preparing", "ready", "error", "cancelled"].includes(round.status) ||
@@ -131,7 +133,7 @@ function validateRun(run: RunManifest): void {
           if (!Array.isArray(round.placements) ||
             round.placements.length > round.taskIds.length ||
             new Set(round.placements.map(item => item.taskId)).size !== round.placements.length ||
-            round.placements.some(item => !round.taskIds.includes(item.taskId) || typeof item.nodeId !== "string" || !item.nodeId ||
+            round.placements.some(item => !roundTasks.has(item.taskId) || typeof item.nodeId !== "string" || !item.nodeId ||
               typeof item.digest !== "string" || !/^[a-f0-9]{64}$/u.test(item.digest)))
             throw new TypeError("Invalid preparation placement evidence");
         }
@@ -142,7 +144,7 @@ function validateRun(run: RunManifest): void {
       run.schemaVersion !== 1 ||
       !Array.isArray(run.taskIds) ||
       run.taskIds.some(id => typeof id !== "string") ||
-      new Set(run.taskIds).size !== run.taskIds.length ||
+      taskIds.size !== run.taskIds.length ||
       typeof run.configFingerprint !== "string" ||
       !["running", "completed", "cancelled", "error"].includes(run.status)
     )
@@ -167,7 +169,9 @@ function validateRun(run: RunManifest): void {
       if (!Array.isArray(run.remoteAttempts)) throw new TypeError("Invalid remote attempt diagnostics");
       const seen = new Set<string>();
       for (const item of run.remoteAttempts) {
-        validateRemoteState(run, item);
+        if (!item?.key || item.key.runId !== run.runId || !taskIds.has(item.key.taskId))
+          throw new StoreError("STORE_RECORD_INVALID", "Remote diagnostics differ from the run selection");
+        validateRemoteState(item);
         const key = JSON.stringify(item.key);
         if (seen.has(key)) throw new TypeError("Duplicate remote attempt diagnostics");
         seen.add(key);
@@ -179,9 +183,7 @@ function validateRun(run: RunManifest): void {
   }
 }
 
-function validateRemoteState(run: RunManifest, item: RemoteAttemptState): void {
-  if (!item || !item.key || item.key.runId !== run.runId || !run.taskIds.includes(item.key.taskId))
-    throw new StoreError("STORE_RECORD_INVALID", "Remote diagnostics differ from the run selection");
+function validateRemoteState(item: RemoteAttemptState): void {
   safeId(item.key.attemptId);
   if (
     !["queued", "running", "uploading", "collected", "uncollected", "quarantined"].includes(item.state) ||
@@ -360,7 +362,7 @@ export class LocalRunStore implements RunStore {
       // Ordinals belong to one task. Full-run integrity checks remain in
       // listAttempts/snapshot, rather than rescanning every scored artifact here.
       const attempts = await this.readAttempts([key.taskId]);
-      const ordinal = Math.max(0, ...attempts.map(attempt => attempt.ordinal)) + 1;
+      const ordinal = (attempts.at(-1)?.ordinal ?? 0) + 1;
       try {
         await mkdir(paths.root);
       } catch (error) {
@@ -406,6 +408,7 @@ export class LocalRunStore implements RunStore {
       const parent = `tasks/${safeTaskKey(taskId)}/attempts`;
       if (!(await exists(join(directory, parent)))) continue;
       await checkedPath(directory, parent);
+      const attempts: AttemptSummary[] = [];
       for (const attemptId of await readdir(join(directory, parent))) {
         safeId(attemptId);
         const root = await checkedPath(directory, `${parent}/${attemptId}`);
@@ -433,19 +436,31 @@ export class LocalRunStore implements RunStore {
           const files = await json<FileManifest>(await checkedPath(root, "files.json"));
           await verifyFileManifest(root, files);
         }
-        summaries.push({ ...allocation, record });
+        attempts.push({ ...allocation, record });
       }
+      // Tasks already follow manifest order. Only directory entries need sorting.
+      for (const attempt of attempts.sort((a, b) => a.ordinal - b.ordinal)) summaries.push(attempt);
     }
-    return summaries.sort(
-      (a, b) => run.taskIds.indexOf(a.key.taskId) - run.taskIds.indexOf(b.key.taskId) || a.ordinal - b.ordinal,
-    );
+    return summaries;
   }
 
   async currentTaskResult(taskId: string): Promise<AttemptRecord | null> {
     await this.queue;
-    const { run } = this.active();
+    return this.readTaskResult(this.active().run, taskId);
+  }
+
+  private async readTaskResult(run: RunManifest, taskId: string): Promise<AttemptRecord | null> {
     if (!run.taskIds.includes(taskId)) throw new StoreError("STORE_RECORD_INVALID", "Unknown task selection");
     return selectAttemptRecords({ ...run, taskIds: [taskId] }, await this.readAttempts([taskId]))[0] ?? null;
+  }
+
+  async remoteTaskResult(taskId: string): Promise<{ record: AttemptRecord; remote: RemoteAttemptState } | null> {
+    await this.queue;
+    const { run } = this.active();
+    const record = await this.readTaskResult(run, taskId);
+    if (!record) return null;
+    const remote = run.remoteAttempts?.find(item => sameKey(item.key, record.key));
+    return remote ? { record, remote: structuredClone(remote) } : null;
   }
 
   async listAttempts(): Promise<AttemptSummary[]> {
@@ -521,7 +536,7 @@ export class LocalRunStore implements RunStore {
     return this.write(async () => {
       assertAttemptRecord(record);
       const paths = this.paths(record.key);
-      const attempts = (await this.readAttempts()).filter(item => item.key.taskId === record.key.taskId);
+      const attempts = await this.readAttempts([record.key.taskId]);
       const allocation = attempts.find(item => sameKey(item.key, record.key));
       if (!allocation) throw new StoreError("STORE_RECORD_INVALID", "Remote attempt was not allocated by this coordinator");
       const latest = attempts.at(-1)!;
@@ -608,7 +623,7 @@ export class LocalRunStore implements RunStore {
         ...old,
         ...input,
       };
-      validateRemoteState(run, item);
+      validateRemoteState(item);
       if (item.state === "collected") {
         const committed = await json<AttemptRecord>(await checkedPath(paths.root, "result.json"));
         upgradeStoredResult(committed);
@@ -619,9 +634,10 @@ export class LocalRunStore implements RunStore {
       }
       if (old?.state === "collected" && (item.receipt !== old.receipt || item.transferId !== old.transferId))
         throw new StoreError("TRANSFER_CONFLICT", "Cannot replace an accepted receipt");
+      const order = new Map(run.taskIds.map((id, index) => [id, index]));
       const remoteAttempts = [...(run.remoteAttempts ?? []).filter(value => !sameKey(value.key, item.key)), item].sort(
         (a, b) =>
-          run.taskIds.indexOf(a.key.taskId) - run.taskIds.indexOf(b.key.taskId) ||
+          (order.get(a.key.taskId) ?? -1) - (order.get(b.key.taskId) ?? -1) ||
           a.key.attemptId.localeCompare(b.key.attemptId),
       );
       const next = { ...run, remoteAttempts };
@@ -708,12 +724,12 @@ export class LocalRunStore implements RunStore {
         await atomicWrite(join(root, "index.json"), serialized({ schemaVersion: 1, snapshotDigest: digest, files: index }));
         return;
       }
-      const ids = new Set<string>(), tasks = new Set<string>();
+      const ids = new Set<string>(), remaining = new Set(run.taskIds);
       for (const document of documents) {
         if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/u.test(document.id) || ids.has(document.id.toLowerCase()) ||
-            !run.taskIds.includes(document.taskId) || tasks.has(document.taskId) || !/^[a-f0-9]{64}$/u.test(document.snapshotDigest))
+            !remaining.delete(document.taskId) || !/^[a-f0-9]{64}$/u.test(document.snapshotDigest))
           throw new StoreError("REPORT_FAILED", "Unsafe or duplicate independent report target");
-        ids.add(document.id.toLowerCase()); tasks.add(document.taskId);
+        ids.add(document.id.toLowerCase());
       }
       const references = documents.map(({ id, taskId, title, snapshotDigest }) => ({ id, taskId, title, snapshotDigest }));
       let revision = 1;
