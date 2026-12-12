@@ -109,26 +109,27 @@ ARSI-Evaluator 覆盖以下三类评测场景，完整支持列表及运行条�
 
 ```text
 请从 https://github.com/ARSI-LAB/ARSI-Evaluator 安装 ARSI-Evaluator CLI 和配套的 arsi-evaluator Skill。
-参考 README 中的手动安装步骤完成 CLI 安装，并在当前项目中为自己安装 Skill。
+按 docs/users/installation.zh-CN.md 中对应平台的步骤安装 CLI，并在当前项目中为自己安装 Skill。
 执行 arsi-evaluator --help 验证 CLI，并确认 Skill 可以正常发现和读取。验证完成后结束任务。
 ```
 
 ### 手动安装
 
-#### 1. 安装 CLI
-
-需要 Node.js 24.x（至少 24.22.1）、pnpm 11 或 12 和 Git。未安装 pnpm 时，可执行 `npm install -g pnpm`。
+#### 1. 在 Linux 上安装 CLI
 
 ```bash
 git clone https://github.com/ARSI-LAB/ARSI-Evaluator.git arsi-evaluator
 cd arsi-evaluator
-pnpm install --frozen-lockfile
-pnpm build
-pnpm add -g .
+bash scripts/installer/install.sh
+```
+
+重新打开终端，查看可用命令。
+
+```bash
 arsi-evaluator --help
 ```
 
-成功显示帮助信息即完成安装。
+其他安装方式见[安装与部署](docs/users/installation.zh-CN.md)。
 
 #### 2. 安装 Agent Skill（可选）
 
@@ -140,8 +141,6 @@ npx skills add ARSI-LAB/ARSI-Evaluator --skill arsi-evaluator
 # 不想手写 YAML 时，通过分批问答生成配置、预检网络并运行
 npx skills add ARSI-LAB/ARSI-Evaluator --skill arsi-evaluator-setup
 ```
-
-如需了解其他安装方式或排查安装问题，请参阅[安装指南](docs/users/installation.zh-CN.md)。
 
 ## 🚀 快速入门
 

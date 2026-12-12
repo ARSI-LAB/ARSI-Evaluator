@@ -1,0 +1,28 @@
+name: Manual source compatibility
+on:
+  workflow_dispatch:
+    inputs:
+      node:
+        description: Node version to probe
+        required: true
+        default: "26.x"
+permissions:
+  contents: read
+jobs:
+  source-node-compatibility:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: ${{ inputs.node }}
+      - uses: pnpm/action-setup@v6.1.1
+        with:
+          cache: true
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm dev --help
+      - run: pnpm dev benchmark list
+      - run: pnpm exec vitest run tests/unit/runtime-version.test.ts tests/integration/agentbundle-dify.test.ts

@@ -1,0 +1,28 @@
+name: Prepare CI base
+description: Restore the exact system image or build it when unavailable
+inputs:
+  kind:
+    description: clean, toolbox or ray
+    required: true
+runs:
+  using: composite
+  steps:
+    - id: image
+      shell: bash
+      run: bash .github/scripts/base-image.sh "${{ inputs.kind }}" key
+    - uses: actions/cache@v5.1.0
+      with:
+        path: ${{ runner.temp }}/ci-${{ inputs.kind }}.tar
+        key: ${{ steps.image.outputs.key }}
+    - shell: bash
+      env:
+        REGISTRY_TOKEN: ${{ github.ref == 'refs/heads/master' && github.token || '' }}
+      run: |
+        if [[ -n "$REGISTRY_TOKEN" && ! -e "$RUNNER_TEMP/ci-${{ inputs.kind }}.tar" ]]; then
+          export DOCKER_CONFIG="$RUNNER_TEMP/registry"
+          if ! echo "$REGISTRY_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin; then
+            echo "Registry login unavailable. Will try anonymous pull and local build."
+          fi
+        fi
+        unset REGISTRY_TOKEN
+        bash .github/scripts/base-image.sh "${{ inputs.kind }}" load

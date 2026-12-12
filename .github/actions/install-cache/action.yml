@@ -1,0 +1,16 @@
+name: Installer downloads
+description: Reuse authenticated downloads outside the disposable installation
+runs:
+  using: composite
+  steps:
+    - uses: actions/cache@v5.1.0
+      with:
+        path: |
+          ${{ runner.temp }}/evaluator-downloads/node
+          ${{ runner.temp }}/evaluator-downloads/npm-cache/_cacache
+          ${{ runner.temp }}/evaluator-downloads/store
+        key: installer-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/toolchain.json') }}-${{ hashFiles('pnpm-lock.yaml', 'package-lock.json', 'pnpm-workspace.yaml') }}
+        restore-keys: |
+          installer-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/toolchain.json') }}-
+    - shell: bash
+      run: echo "EVALUATOR_INSTALL_CACHE_DIR=$RUNNER_TEMP/evaluator-downloads" >> "$GITHUB_ENV"

@@ -16,6 +16,13 @@ const root = realpathSync(prefix);
 mkdirSync(join(root, "bin"), { recursive: true });
 const { file, register } = registration(root, !values["no-modify-path"]);
 
-await transact(root, { register, verify,
-  build: (stage, candidate, live) => build(stage, candidate, live, values.force) });
+try {
+  await transact(root, { register, verify,
+    build: (stage, candidate, live) => build(stage, candidate, live, values.force) });
+} catch (error) {
+  // The transaction has finished its rollback. Do not dump child-process
+  // metadata or leave the bootstrap waiting for background handles on error.
+  console.error("Evaluator installation failed:", error.message.split("\n")[0]);
+  process.exit(1);
+}
 console.log("Installed " + file + ". Restart your shell if PATH changed.");

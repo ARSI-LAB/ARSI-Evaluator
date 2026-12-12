@@ -29,13 +29,17 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm check:install-dependencies
       - run: git diff --exit-code
+      - uses: actions/cache@v5.1.0
+        with:
+          path: ~/.npm/_cacache
+          key: production-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json', 'scripts/toolchain.json') }}
       - name: Validate production lock in isolation
         run: |
           mkdir "$RUNNER_TEMP/production"
           cp dist/runtimes/pi/runtime-package.json "$RUNNER_TEMP/production/package.json"
           cp dist/runtimes/pi/runtime-lock.json "$RUNNER_TEMP/production/package-lock.json"
           cd "$RUNNER_TEMP/production"
-          npm ci --omit=dev --ignore-scripts --no-audit
+          npm ci --omit=dev --ignore-scripts --no-audit --prefer-offline
 
   source-install-linux:
     runs-on: ubuntu-24.04
@@ -53,10 +57,89 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm check:dependencies
       - run: pnpm typecheck
+      - run: pnpm exec vitest run tests/unit/install-transaction.test.mjs tests/unit/docker-image-cleanup.test.ts tests/integration/network-env-priority.test.ts tests/integration/deepswe-config.test.ts tests/unit/ray-ensure.test.ts tests/unit/runtime-version.test.ts tests/integration/checkout-build.test.ts
       - run: pnpm dev --help
       - run: pnpm dev benchmark list
       - run: node dist/cli.js --help
+      - name: Reject uninstall in a checkout
+        run: |
+          if node dist/cli.js uninstall --yes >"$RUNNER_TEMP/refusal.log" 2>&1; then exit 1; fi
+          grep -F "Only an installer-managed Evaluator" "$RUNNER_TEMP/refusal.log"
       - run: pnpm --dir plugins/aisbench install --frozen-lockfile
       - run: pnpm --dir plugins/aisbench check
       - run: pnpm --dir plugins/docops install --frozen-lockfile
       - run: pnpm --dir plugins/docops build
+
+  managed-install-linux:
+    permissions:
+      contents: read
+      packages: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/base-image
+        with:
+          kind: clean
+      - run: bash scripts/installer/check-clean.sh
+
+  install-windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/install-cache
+      - shell: pwsh
+        run: |
+          $prefix = Join-Path $env:RUNNER_TEMP "CLI 验证"
+          ./scripts/installer/install.ps1 -Prefix $prefix
+          $cli = Join-Path $prefix "bin/arsi-evaluator.cmd"
+          Set-Location $env:RUNNER_TEMP
+          & $cli --help
+          if ($LASTEXITCODE) { throw "Windows installation failed" }
+          & $cli benchmark list
+          if ($LASTEXITCODE) { throw "Plugin discovery failed" }
+          $node = Join-Path $prefix "installation/node/node.exe"
+          $stream = [IO.File]::Open($node, 'Open', 'Read', 'Read')
+          try {
+            & $cli uninstall --yes
+            if ($LASTEXITCODE -eq 0 -or !(Test-Path $node)) { throw "Expected busy installation to survive" }
+          } finally { $stream.Dispose() }
+          & $cli uninstall --yes
+          if ($LASTEXITCODE -or (Test-Path "$prefix/installation") -or (Test-Path $cli)) { throw "CLI removal failed" }
+          if ([Environment]::GetEnvironmentVariable('Path','User') -split ';' -contains (Join-Path $prefix 'bin')) {
+            throw "Managed PATH registration was not removed"
+          }
+
+  install-macos:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/install-cache
+      - run: |
+          prefix="$RUNNER_TEMP/CLI 验证"
+          bash scripts/installer/install.sh --prefix "$prefix"
+          "$prefix/bin/arsi-evaluator" --help
+          "$prefix/bin/arsi-evaluator" benchmark list
+          cd "$RUNNER_TEMP"
+          "$prefix/bin/arsi-evaluator" uninstall --yes
+          test ! -e "$prefix/installation"
+          test ! -e "$prefix/bin/arsi-evaluator"
+          if grep -Fq "$prefix/bin" "$HOME"/.{profile,bashrc,bash_profile,zshrc} 2>/dev/null; then exit 1; fi
+
+  install-required:
+    runs-on: ubuntu-24.04
+    if: always()
+    needs: [dependency-policy, source-install-linux, managed-install-linux]
+    steps:
+      - name: Require all three installation jobs
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: jq -e 'length == 3 and all(.[]; .result == "success")' <<< "$RESULTS"

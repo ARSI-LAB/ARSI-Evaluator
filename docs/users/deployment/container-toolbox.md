@@ -2,7 +2,7 @@
 
 > English | [中文](./container-toolbox.zh-CN.md)
 
-For Linux servers with Docker Engine. The host needs the Evaluator repository and access to `/var/run/docker.sock`. The management container provides Node.js, pnpm, Python, and other dependencies.
+For Linux servers with Docker Engine. The host needs the Evaluator repository and access to `/var/run/docker.sock`. The management container provides Node.js, Python and the installed CLI. Only the build stage needs pnpm.
 
 ## Start from the Host
 
@@ -12,11 +12,15 @@ Run from the Evaluator repository root on the host:
 bash scripts/toolbox/run.sh
 ```
 
+The build uses the proxy, package mirrors and `docker.buildNetwork` from `network.yaml`. Docker uses its own daemon settings to pull base images.
+
+Managed Ray stores state and credentials in `.scratch/ray-smoke/` in the host checkout. The toolbox and host Docker daemon use the same absolute path. Keep the tokens private and out of Git.
+
 The first launch builds the image, then opens a container terminal. After exiting, run the same command to return.
 
-## Install Evaluator in the Container
+## Check the installed CLI
 
-From the repository root inside the container, follow the [installation guide](../installation.md#install-from-source) and confirm that `arsi-evaluator --help` prints usage. The container already has pnpm configured.
+The image includes the CLI. Run `arsi-evaluator --help` inside it or `bash scripts/toolbox/run.sh arsi-evaluator benchmark list` on the host.
 
 ## Run Experiments Inside the Container
 
@@ -37,7 +41,7 @@ docker exec -it arsi-evaluator-toolbox bash
 
 ## Environment Boundaries
 
-- Source files and results are shared with the host. Dependencies and Git settings persist in Docker volumes after exit.
+- By default, results go to `results/` in the host repository and remain available after the container exits. The image contains dependencies. The home volume persists settings and caches.
 - The container uses host Docker and can manage its containers and images.
 - Keep the mount paths set by the launcher. This setup does not support Windows Docker Desktop or remote Docker daemons.
 - Exiting the management container does not stop Ray clusters.

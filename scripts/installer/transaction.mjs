@@ -1,4 +1,6 @@
 import { rollbackRegistration } from "./registration.mjs";
+import { execFileSync } from "node:child_process";
+import { setTimeout as delay } from "node:timers/promises";
 import { randomUUID } from "node:crypto";
 import { hostname } from "node:os";
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -35,9 +37,32 @@ function owned(path) {
     throw Error("Refusing to replace an unmanaged installation at " + path);
 }
 
+// Windows scanners can retain handles briefly after npm or a CLI probe exits.
+async function moveDirectory(from, to) {
+  for (let attempt = 0; ; attempt++) {
+    try { renameSync(from, to); return; }
+    catch (error) {
+      if (process.platform !== "win32" || !["EBUSY", "EPERM", "EACCES"].includes(error.code) || attempt >= 9) throw error;
+      await delay(Math.min(100 * 2 ** attempt, 1500));
+    }
+  }
+}
+
+function checkWindowsHandle(live) {
+  const node = join(live, "node/node.exe");
+  if (process.platform !== "win32" || !existsSync(node)) return;
+  try {
+    execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
+      "$ErrorActionPreference='Stop'; [IO.File]::Open($env:ARSI_PRIVATE_NODE,'Open','Read','None').Dispose()"],
+    { env: { ...process.env, ARSI_PRIVATE_NODE: node }, windowsHide: true, stdio: "pipe" });
+  } catch (cause) {
+    throw Error("Cannot access the private Node executable. Close running processes and check permissions.", { cause });
+  }
+}
+
 // Earlier builds wrote runs inside app. Move the whole tree only after
 // commit so rollback keeps the original paths. Recovery can retry this step.
-function preserveLegacyResults(backup, root) {
+async function preserveLegacyResults(backup, root) {
   const app = join(backup, "app");
   const results = join(app, "results");
   const stat = path => lstatSync(path, { throwIfNoEntry: false });
@@ -46,7 +71,7 @@ function preserveLegacyResults(backup, root) {
   for (let index = 1; stat(target); index++) {
     target = join(root, index === 1 ? "results-recovered" : "results-recovered-" + index);
   }
-  renameSync(results, target);
+  await moveDirectory(results, target);
   console.warn("Preserved previous evaluation results in " + target);
 }
 
@@ -87,7 +112,7 @@ export async function transact(root, { build, verify, uninstall = false, registe
     const { stage, backup } = paths(state);
     if (state.phase !== "committed" && rollbackRegistration(root, stage)) retry = false;
     if (state.phase === "switching") {
-      if (existsSync(backup) || !existsSync(join(stage, "candidate"))) checkSessions(root);
+      if (existsSync(backup) || (!state.uninstall && !existsSync(join(stage, "candidate")))) checkSessions(root);
       if (existsSync(live) && !existsSync(join(stage, "candidate")) && !state.uninstall) {
         owned(live);
         if (retry) {
@@ -97,18 +122,18 @@ export async function transact(root, { build, verify, uninstall = false, registe
             console.error("Interrupted installation failed verification or registration:", error.message);
           }
         }
-        if (state.phase !== "committed") renameSync(live, join(stage, "candidate"));
+        if (state.phase !== "committed") await moveDirectory(live, join(stage, "candidate"));
         else record(state);
       }
       if (state.phase !== "committed" && existsSync(backup)) {
         owned(backup);
-        renameSync(backup, live);
+        await moveDirectory(backup, live);
       }
     }
     if (existsSync(backup)) {
       if (state.phase !== "committed") throw Error("Unexpected installation backup");
       owned(backup);
-      preserveLegacyResults(backup, root);
+      await preserveLegacyResults(backup, root);
       remove(backup);
     }
     remove(stage);
@@ -138,9 +163,12 @@ export async function transact(root, { build, verify, uninstall = false, registe
     state.phase = "switching";
     record(state);
     checkSessions(root);
-    if (existsSync(live)) renameSync(live, backup);
+    if (existsSync(live)) {
+      checkWindowsHandle(live);
+      await moveDirectory(live, backup);
+    }
     if (!uninstall) {
-      renameSync(candidate, live);
+      await moveDirectory(candidate, live);
       await verify(live);
     }
     await register(uninstall, stage);

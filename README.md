@@ -109,26 +109,27 @@ Give your coding agent the following instructions to install and verify the CLI 
 
 ```text
 Install the ARSI-Evaluator CLI and the accompanying arsi-evaluator Skill from https://github.com/ARSI-LAB/ARSI-Evaluator.
-Follow the manual installation steps in the README to install the CLI, then install the Skill for yourself in the current project.
+Follow the steps for your platform in docs/users/installation.md to install the CLI, then install the Skill in the current project.
 Run arsi-evaluator --help to verify the CLI and confirm that you can discover and read the Skill. Stop after verifying both.
 ```
 
 ### Manual Installation
 
-#### 1. Install the CLI
-
-You need Node.js 24.x (at least 24.22.1), pnpm 11 or 12, and Git. If pnpm is missing, run `npm install -g pnpm`.
+#### 1. Install the CLI on Linux
 
 ```bash
 git clone https://github.com/ARSI-LAB/ARSI-Evaluator.git arsi-evaluator
 cd arsi-evaluator
-pnpm install --frozen-lockfile
-pnpm build
-pnpm add -g .
+bash scripts/installer/install.sh
+```
+
+Open a new terminal to see the available commands.
+
+```bash
 arsi-evaluator --help
 ```
 
-The help output confirms the CLI is installed.
+For other platforms, see [Installation and Deployment](docs/users/installation.md).
 
 #### 2. Install the Agent Skill (Optional)
 
@@ -140,8 +141,6 @@ npx skills add ARSI-LAB/ARSI-Evaluator --skill arsi-evaluator
 # Generate the YAML through batched questions, preflight the network, and run
 npx skills add ARSI-LAB/ARSI-Evaluator --skill arsi-evaluator-setup
 ```
-
-For other installation methods and troubleshooting, see the [installation guide](docs/users/installation.md).
 
 ## 🚀 Quick Start
 

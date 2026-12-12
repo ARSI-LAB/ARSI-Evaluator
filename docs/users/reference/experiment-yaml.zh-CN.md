@@ -125,7 +125,7 @@ reporter:
 
 | 字段 | 类型 | 必填条件或默认值 | 用途与限制 |
 | --- | --- | --- | --- |
-| `output.directory` | 非空字符串 | 可选，按 Benchmark 名和 YAML 文件名生成 | 默认位于 Evaluator 包根目录或仓库根目录下的 `results/<benchmark>/<yaml-stem>/`，各 Run 目录在其下创建。显式相对路径以实验 YAML 所在目录为基准。 |
+| `output.directory` | 非空字符串 | 可选，按 Benchmark 名和 YAML 文件名生成 | 默认在安装前缀下使用 `results/<benchmark>/<yaml-stem>/`。源码和 Toolbox 以宿主仓库为根目录。每次运行创建独立子目录。显式相对路径以实验 YAML 所在目录为基准。 |
 | `deployment.kind` | 枚举 | 显式填写 `deployment` 时必填 | 与 Ray 调度器搭配使用，取 `ray-jobs`。 |
 | `deployment.endpoint` | HTTPS origin | 可选，默认 `https://localhost:9443` | Ray Jobs 网关地址。使用 HTTPS 主机和可选端口，仅允许根路径 `/`，地址不得带认证信息、查询参数或片段。 |
 | `deployment.caFile` | 非空路径字符串 | 使用默认本机地址之外的端点时必填 | 用于验证网关的 CA 证书。默认本机端点使用配套本机 Ray 的证书路径。 |

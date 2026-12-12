@@ -38,8 +38,10 @@ export async function build(stage, candidate, live, force) {
   const work = join(stage, "work");
   const app = join(candidate, "app");
   const bootstrap = join(work, "scripts/network/bootstrap.mjs");
+  const cache = process.env.EVALUATOR_INSTALL_CACHE_DIR ? resolve(process.env.EVALUATOR_INSTALL_CACHE_DIR) : stage;
   const env = { ...process.env, CI: "true", NODE_PATH: "", NODE_OPTIONS: "", NODE_ENV: "development",
-    npm_config_cache: join(stage, "npm-cache"), pnpm_config_store_dir: join(stage, "store"),
+    npm_config_cache: join(cache, "npm-cache"), pnpm_config_store_dir: join(cache, "store"),
+    ...(cache === stage ? {} : { npm_config_prefer_offline: "true", pnpm_config_prefer_offline: "true" }),
     PNPM_HOME: join(stage, "pnpm-home"), XDG_CACHE_HOME: join(stage, "cache"),
     PATH: [bin, join(stage, "tools", windows ? "" : "bin"), process.env.PATH].join(delimiter) };
   const run = (cwd, ...args) => execFileSync(process.execPath, args, { cwd, env, stdio: "inherit" });
