@@ -106,6 +106,7 @@ try {
 // reproduce the fixed hashes embedded in the AgentBundle CLI provenance.
 await normalizeRuntimeText(new URL("../dist/infrastructure/ray/python/", import.meta.url));
 const distribution = new URL("../dist/", import.meta.url);
+await cp(new URL("../src/infrastructure/provenance/inventory.mjs", import.meta.url), new URL("infrastructure/provenance/inventory.mjs", distribution));
 await cp(new URL("../src/infrastructure/network/package-mirror.mjs", import.meta.url),
   new URL("infrastructure/network/package-mirror.mjs", distribution));
 // Keep third-party notices with the copied scoring templates and ports.

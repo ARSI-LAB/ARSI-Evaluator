@@ -34,9 +34,9 @@ async function filesAt(path, files) {
   }
 }
 
-export async function sourceFingerprint(workspace = root) {
+export async function sourceFingerprint(workspace = root, inputs = buildInputs) {
   const files = [];
-  for (const input of buildInputs) await filesAt(join(workspace, input), files);
+  for (const input of inputs) await filesAt(join(workspace, input), files);
   files.sort((a, b) => a.localeCompare(b, "en"));
   const digest = createHash("sha256");
   for (const path of files) {

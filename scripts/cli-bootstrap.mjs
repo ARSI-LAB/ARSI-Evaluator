@@ -1,10 +1,25 @@
 #!/usr/bin/env node
-import { realpathSync, existsSync } from "node:fs";
+import { hostname } from "node:os";
+import { randomUUID } from "node:crypto";
+import { realpathSync, existsSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const direct = Boolean(process.argv[1] && pathToFileURL(realpathSync(process.argv[1])).href === import.meta.url);
 const checkout = new URL("../src/cli.ts", import.meta.url);
+
+// Publish the session before inspecting the journal, paired with the installer
+// publishing its intent before inspecting sessions.
+if (direct && existsSync(new URL("../../install-manifest.json", import.meta.url))) {
+  const root = new URL("../../../", import.meta.url);
+  const session = new URL(".cli-" + randomUUID(), root);
+  writeFileSync(session, JSON.stringify({ pid: process.pid, host: hostname() }), { flag: "wx" });
+  process.on("exit", () => rmSync(session, { force: true }));
+  try {
+    const transaction = JSON.parse(readFileSync(new URL(".install-transaction.json", root), "utf8"));
+    if (transaction.phase === "switching") throw Error("Evaluator installation is being replaced. Retry after installation.");
+  } catch (error) { if (error.code !== "ENOENT") throw error; }
+}
 
 async function pnpm(...args) {
   const windows = process.platform === "win32";

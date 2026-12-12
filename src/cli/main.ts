@@ -182,6 +182,18 @@ async function runCliCommand(
     return 2;
   }
   const networkOptions = command.networkConfigPath === undefined ? {} : { networkConfigPath: command.networkConfigPath };
+  if (command.kind === "installation") {
+    try {
+      const { checkInstallation } = await import("../application/check-installation.js");
+      const report = await checkInstallation();
+      io.out(command.json ? JSON.stringify(report) : Object.entries(report).map(([key, value]) => key + ": " + value).join("\n"));
+      return 0;
+    } catch (error) {
+      if (command.json) io.out(JSON.stringify({ result: "FAIL", error: formatError(error, secrets) }));
+      else failure(error);
+      return 1;
+    }
+  }
   if (command.kind === "help") {
     io.out(command.text);
     return command.exitCode ?? 0;

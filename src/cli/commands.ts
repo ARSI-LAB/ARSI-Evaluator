@@ -10,6 +10,7 @@ export type Command = (
   | { kind: "retry"; run: string; taskIds: string[]; requestId?: string; reason?: string }
   | { kind: "help"; text: string; exitCode?: number }
   | { kind: "init"; name: string; output: string; patchPath?: string }
+  | { kind: "installation"; json: boolean }
   | { kind: "doctor"; file: string; overrides: CliOverrides; patchPath?: string }
   | { kind: "inspect"; file: string; overrides: CliOverrides; patchPath?: string }
   | { kind: "compare-recommendation"; base: string; fast: string }
@@ -28,7 +29,7 @@ interface Options extends Omit<CliOverrides, "plugins"> {
   patch?: string; taskIdsFile?: string; resume?: boolean | string; dryRun?: boolean;
   all?: boolean; yes?: boolean; benchmark?: string; output?: string; json?: boolean;
   run?: string; taskId?: string[]; requestId?: string; reason?: string;
-  network?: string;
+  installation?: boolean; network?: string;
 }
 
 export class CommandUsageError extends TypeError {
@@ -65,7 +66,8 @@ export function parseCommand(argv: string[], extensions: CliExtensions = { comma
   };
   for (const name of ["run", "warmup", "doctor", "inspect"] as const) {
     const cmd = network(patch(program.command(name).description(name === "run" ? "Execute an experiment and save results" : name === "warmup" ? "Prepare task images and runtimes without solving tasks" : name === "inspect" ? "Show resolved experiment and network settings without download probes" : "Check experiment configuration, runtime prerequisites, and network connectivity")
-      .argument("<yaml>", "Experiment YAML file")));
+      .argument(name === "doctor" ? "[yaml]" : "<yaml>", "Experiment YAML file")));
+    if (name === "doctor") cmd.option("--installation", "Verify the CLI installation without an experiment").option("--json", "Print installation details as JSON");
     if (name === "run") model(cmd);
     if (name === "run" || name === "warmup") {
       progress(cmd).option("--task-ids-file <json>", "Select tasks from a JSON object containing a taskIds array; overrides sampling");
@@ -74,6 +76,12 @@ export function parseCommand(argv: string[], extensions: CliExtensions = { comma
       .addOption(new Option("--resume [run-id]", "Resume a saved run; omit the ID to select automatically").conflicts("dryRun"));
     cmd.addHelpText("after", `\nExample:\n  arsi-evaluator ${name} experiment.yaml`);
     cmd.action((file: string, opts: Options) => {
+      if (name === "doctor" && opts.installation) {
+        if (file || Object.keys(opts).some(key => !["installation", "json"].includes(key))) cmd.error("Use doctor --installation [--json] without a YAML file or experiment options");
+        result = { kind: "installation", json: !!opts.json };
+        return;
+      }
+      if (!file || opts.json) cmd.error("Expected an experiment YAML file or doctor --installation [--json]");
       result = { kind: name === "run" && opts.dryRun ? "dry-run" : name, file, ...common(opts),
         ...(opts.taskIdsFile === undefined ? {} : { taskIdsFile: opts.taskIdsFile }),
         ...(opts.resume === undefined ? {} : { resume: opts.resume === true ? null : String(opts.resume) }) };
