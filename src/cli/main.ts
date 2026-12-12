@@ -182,6 +182,33 @@ async function runCliCommand(
     return 2;
   }
   const networkOptions = command.networkConfigPath === undefined ? {} : { networkConfigPath: command.networkConfigPath };
+  if (command.kind === "uninstall") {
+    try {
+      const { managedUninstallTarget } = await import("../application/check-installation.js");
+      const target = managedUninstallTarget();
+      io.out(`Remove ARSI Evaluator ${target.version} at ${target.directory}, its launcher and managed PATH entry.`);
+      io.out("Settings, experiment results and independent caches will be preserved.");
+      if (!command.yes) {
+        if (!process.stdin.isTTY) throw Error("Uninstall requires confirmation. Use uninstall --yes for non-interactive removal.");
+        const { createInterface } = await import("node:readline/promises");
+        const prompt = createInterface({ input: process.stdin, output: process.stdout });
+        try {
+          const answer = await prompt.question("Continue? [y/N] ", { signal });
+          if (!/^(y|yes)$/i.test(answer.trim())) {
+            io.out("Uninstall cancelled.");
+            return 0;
+          }
+        } finally { prompt.close(); }
+      }
+      signal.throwIfAborted();
+      await target.remove();
+      io.out("Evaluator uninstalled. Restart your shell if PATH changed.");
+      return 0;
+    } catch (error) {
+      io.error(formatError(error));
+      return 1;
+    }
+  }
   if (command.kind === "help") {
     io.out(command.text);
     return command.exitCode ?? 0;

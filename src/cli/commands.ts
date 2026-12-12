@@ -10,6 +10,7 @@ export type Command = (
   | { kind: "retry"; run: string; taskIds: string[]; requestId?: string; reason?: string }
   | { kind: "help"; text: string; exitCode?: number }
   | { kind: "init"; name: string; output: string; patchPath?: string }
+  | { kind: "uninstall"; yes: boolean }
   | { kind: "doctor"; file: string; overrides: CliOverrides; patchPath?: string }
   | { kind: "inspect"; file: string; overrides: CliOverrides; patchPath?: string }
   | { kind: "compare-recommendation"; base: string; fast: string }
@@ -63,6 +64,9 @@ export function parseCommand(argv: string[], extensions: CliExtensions = { comma
     if (activations.size) overrides.plugins = [...activations.values()];
     return { overrides, ...networkOptions(opts), ...(opts.patch === undefined ? {} : { patchPath: resolve(opts.patch) }) };
   };
+  program.command("uninstall").description("Remove this managed installation and keep user data")
+    .option("--yes", "Skip the confirmation prompt")
+    .action((opts: Options) => { result = { kind: "uninstall", yes: !!opts.yes }; });
   for (const name of ["run", "warmup", "doctor", "inspect"] as const) {
     const cmd = network(patch(program.command(name).description(name === "run" ? "Execute an experiment and save results" : name === "warmup" ? "Prepare task images and runtimes without solving tasks" : name === "inspect" ? "Show resolved experiment and network settings without download probes" : "Check experiment configuration, runtime prerequisites, and network connectivity")
       .argument("<yaml>", "Experiment YAML file")));

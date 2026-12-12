@@ -1,4 +1,5 @@
 import { validateBenchmarkMode } from "./experiment-mode.js";
+import { existsSync } from "node:fs";
 import { basename, extname, join } from "node:path";
 import { DEFAULT_TASK_TIMEOUT_SECONDS } from "../core/policies/timeouts.js";
 import { fileURLToPath } from "node:url";
@@ -10,6 +11,13 @@ import { DEFAULT_LOCAL_CONCURRENCY } from "./defaults.js";
 import { expectNonEmptyString, expectRecord } from "../core/validation/input.js";
 import { type CliOverrides, type EffectiveConfig, type Selection } from "../core/contracts/config.js";
 import { normalizeComponentSelection, normalizeSelection, parseUserConfig, type UserConfig } from "./user-schema.js";
+
+// Only the prefix survives replacement of a managed installation/app.
+const packageRoot = fileURLToPath(new URL("../../", import.meta.url));
+const managed = basename(packageRoot) === "app" && existsSync(join(packageRoot, "..", "install-manifest.json"));
+const resultsRoot = managed
+  ? join(packageRoot, "../..", "results")
+  : join(packageRoot, "results");
 
 export type ConfigOrigins = Record<string, string>;
 export type ConfigResolution = { source: Record<string, unknown>; origins: ConfigOrigins };
@@ -184,8 +192,7 @@ export function resolveInput(configPath: string, input: UserConfig, profiles: Re
     const label = benchmark.name;
     if (!/^[A-Za-z0-9_.-]+$/u.test(label) || label === "." || label === "..") throw new TypeError("benchmark profile name must be a safe output directory name or supply output.directory");
     const filename = basename(configPath, extname(configPath));
-    // src/config and dist/config are both two levels below the Evaluator package root.
-    output.directory = join(fileURLToPath(new URL("../../", import.meta.url)), "results", label, filename);
+    output.directory = join(resultsRoot, label, filename);
     origins["output.directory"] = "generated";
   }
   source = { ...source, services, benchmark: pluginBenchmark, solver: { ...solver, ...(service === undefined ? {} : { service }) },
