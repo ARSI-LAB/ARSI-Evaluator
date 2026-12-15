@@ -286,3 +286,19 @@ SDK 先检查精度，再开始计时。候选入口缺失或签名不匹配时�
 RSI 的 `application.kernel` 封存候选源码，`proposer.operator` 生成改动，`evaluator.operatorbench` 通过完整 `Evaluator.run()` SDK 调用 kernel Benchmark 与 kernel-replay Solver。RSI 安装固定提交的 `arsi-evaluator`，通过实验配置选择相同的 Benchmark 操作。Measurement 证据链接原生结果与 verifier 产物；证据可用性及校准用于标记可信度，与候选生成区分。
 
 SDK 拥有运行资产、依赖和 prepare/build 生命周期。契约与计时验证通过公共导出消费。独立安装包测试只能证明打包和软件链路，真实精度与性能仍须在 NPU 验证。
+
+## 可选录制计时
+
+带有锁定回放适配器的单文件 Ascend C 任务可在清单条目中设置 `recordedTiming: { profileLayouts: true }`。evaluate 严格验收通过后，在同一会话中启动独立全调用进程，结果放在 `details.recordedTiming`。full-call 的证据保留在 `details.fullCall`。适配器实现 `layout_key(problem, invocation_id)`，按布局分组，评分后单独测量每组首个调用。关闭布局诊断可设置 `profileLayouts: false`。
+
+执行录制评测后，顶层状态、错误和候选均值对应全调用回放。回放失败时不报告候选耗时。单场景的严格验收计时保留在 `details.strictTiming`，用于诊断。由于没有同口径的参考计时，`referenceMs` 和 `speedup` 均为空。
+
+配对时在 recordedTiming 内增加 `incumbent: { source: incumbent.py, measurementRef: m1, candidateRef: c1 }`。锁定的适配器须实现 `isolate_incumbent(source)`，返回全局入口已隔离的等价源码。两路先按相同顺序独立验精度。预热和正式阶段均从 AB 开始，交替执行 AB 与 BA。复位计入窗口。采纳时使用同一份回执里的两路均值。
+
+配对时，SDK 在两版各自执行 `prepare_calls` 前重设 Python、PyTorch 和 NPU 的随机种子。请使用冻结输入，或自行固定其他随机数生成器的种子。动态生成输入的适配器可实现 `replay_input_sha256(invocation_id, invoke)`，对准备好的输入值和布局计算 SHA-256，返回小写十六进制字符串。计算时不要执行算子或纳入输出缓冲区。用 `bind_candidate_call` 绑定的调用可从 `invoke.args` 和 `invoke.keywords` 读取参数。回调未返回有效摘要或两版摘要不同，评测会在计时前停止。未实现回调时，适配器须自行保证输入值一致。
+
+计时出错时记录预热或正式阶段、从 1 开始的轮次、执行顺序、版本（A 为当前版本，B 为候选）和出错环节。这些信息只标识观察到错误的位置，异步故障可能发生得更早。
+
+缺少布局回调或无法识别布局时，回执记录 `layoutUnavailable`。初始化时缺少 profiler 支持则记录 `layoutTrace.status` 为 `unavailable`。这两种情况都保留已完成的计时样本。执行调用时发生设备故障仍判为评测失败。
+
+启用布局诊断时，适配器还可以提供 `matches_layout_kernel(name, kind)` 筛选设备记录。profiler 在同一次 CPU 和 NPU 采集中，将每个代表的复位和调用分成两个步骤。SDK 通过 `trace_view.json` 中的启动关系，将 `kernel_details.csv` 的设备记录关联到实际调用。每个代表调用须恰好命中一个设备 kernel，且所有命中记录位于同一条设备流，时间戳互不重复。关联证据缺失或有歧义时，`layoutTrace.status` 为 `unavailable`。设备和采集故障仍会终止评测。

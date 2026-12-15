@@ -209,7 +209,7 @@ def bench(request, profile_root):
     return {"status": "completed", "error": "", "candidateMs": candidate_ms}
 
 
-def full_call(request):
+def full_call(request, profile_root=Path(".")):
     """Replay a prepared task case within one NPU event window per complete round."""
     verify_hashes(request["hashes"])
     import torch
@@ -232,10 +232,17 @@ def full_call(request):
     problem = load_task_module(request["problem"], request["dataRoot"])
     adapter = load_task_module(request["replay"], request["dataRoot"])
     candidate = load_task_module(request["candidate"], request["candidateRoot"])
+    timer = None
+    candidate_inputs = None
+    if "recordedTiming" in request:
+        timer = load_module(Path(__file__).with_name("recorded_timing.py"), "kernel_recorded_timing")
     with torch.inference_mode():
         try:
-            units = list(adapter.prepare_calls(candidate, problem, case_id=case["caseId"], seed=seed,
-                                               rtol=case["rtol"], atol=case["atol"]))
+            if timer and "incumbent" in request["recordedTiming"]:
+                units, candidate_inputs = timer.prepare_paired_calls(adapter, candidate, problem, case, torch)
+            else:
+                units = list(adapter.prepare_calls(candidate, problem, case_id=case["caseId"], seed=seed,
+                                                   rtol=case["rtol"], atol=case["atol"]))
         except CandidateABIError as exc:
             case.update(invocationIds=[], candidateAbiFailure={"hook": exc.hook, "invocationId": exc.invocation_id})
             return {"status": "incorrect", "error": str(exc), "fullCall": case}
@@ -255,6 +262,11 @@ def full_call(request):
                 verify(result)
             except AssertionError as exc:
                 return {"status": "incorrect", "error": f"{name}: {exc}", "fullCall": case}
+        if timer:
+            timer.measure(request["recordedTiming"], torch, units, adapter, problem, case, load_task_module,
+                          positive_measurement, profile_root, candidate_inputs=candidate_inputs)
+            verify_hashes(request["hashes"])
+            return {"status": "passed", "error": "", "fullCall": case}
         torch.npu.synchronize()
         samples = []
         for index in range(case["warmup"] + case["repeat"]):
@@ -275,7 +287,7 @@ def evaluate(request, profile_root=Path(".")):
     """Run evaluation by default, correctness only, or candidate-only timing."""
     operation = request.get("operation", "evaluate")
     if operation == "full-call":
-        return full_call(request)
+        return full_call(request, profile_root)
     if operation == "bench":
         return bench(request, profile_root)
     if operation not in ("evaluate", "precision"):
