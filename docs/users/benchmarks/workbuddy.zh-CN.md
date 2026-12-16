@@ -2,7 +2,7 @@
 
 > [English](./workbuddy.md) | 中文
 
-WorkBuddy 包含 Code、Office、Web 和 Security 四种场景，通过 Harbor 任务协议执行。使用 `benchmark.name: workbuddy` 和 `benchmark.scenario` 选择场景，默认 `code`、版本 `1.0`。
+WorkBuddy 包含 Code、Office、Web 和 Security 四种场景，使用 `harness` 执行 Harbor 任务。使用 `benchmark.name: workbuddy` 和 `benchmark.scenario` 选择场景，默认 `code`、版本 `1.0`。
 
 [用户文档](../README.zh-CN.md) · [Benchmark 目录](README.zh-CN.md) · [Harbor 执行规则](harbor.zh-CN.md)
 
@@ -38,7 +38,7 @@ WorkBuddy Profile 不默认收集 `/logs/artifacts` 或 `/workspace/output`。�
 
 ### 提交错误与评分环境故障
 
-Code 的官方 `script_verifier` 任务在读取提交时，可能因 CSV 表头、空记录、编码或缺失输出触发未捕获异常。Evaluator 仅在官方 CompositeVerifier、code_lite manifest、原生 `build_error` 和 task verifier traceback 同时匹配时，将已识别的提交验证失败计 0 分、`passed:false`，并纳入指标分母。报告的“提交错误计零分”列出原因；`verdict.details.scoring` 为 `submission-failure-zero`，原始状态与奖励保持可查。该分数是 Evaluator 的失败处理，不是上游完整执行得到的原生分数。
+Code 的官方 `script_verifier` 任务在读取提交时，可能因 CSV 表头、空记录、编码或缺失输出触发未捕获异常。Evaluator 仅在官方 CompositeVerifier、code_lite manifest、原生 `build_error` 和 task verifier traceback 同时匹配时，将已识别的提交验证失败计 0 分、`passed:false`，并纳入指标分母。报告的“提交错误计零分”列出原因；`result.payload.verdict.details.scoring` 为 `submission-failure-zero`，原始状态与奖励保持可查。该分数是 Evaluator 的失败处理，不是上游完整执行得到的原生分数。
 
 依赖导入、pytest 收集、裁判服务、传输或原因不明的 `judge_error` 不会因状态名或任意 KeyError 自动变成零分。它们保留无效评分；`run.onError: continue` 下继续运行其他可执行任务，并生成包含失败记录的报告。认证、存储和清理未确认等要求停止调度的错误仍会停止。全部题目为正常评分或提交错误零分时，运行正常完成、退出码为 0；存在真实无效评分时，报告仍生成，退出码为非零。
 
@@ -60,12 +60,13 @@ judge:
   api_key: ${JUDGE_MODEL_API_KEY}
 ```
 
-在 `benchmark.verifier` 绑定裁判服务。保留当前 Benchmark 名称和其他配置；用户 YAML 不接受顶层 `verifier`：
+在 `evaluation.verifier` 绑定裁判服务。保留当前 Benchmark 名称和其他配置；用户 YAML 不接受顶层 `verifier`：
 
 ```yaml
 benchmark:
   name: workbuddy
   scenario: office
+evaluation:
   verifier:
     name: harbor-python
     service: judge
@@ -74,7 +75,7 @@ benchmark:
       requireService: true
 ```
 
-运行前设置 `JUDGE_MODEL_NAME`、`JUDGE_MODEL_ENDPOINT`、`JUDGE_MODEL_API_KEY`。不自动复用 Solver 凭据；需要同一个服务时，也应在 YAML 中显式绑定。`requireService: false` 只允许不绑定服务，若仍设置 `service: judge`，模型路由仍会注入并使 Office 开启 rubric 评分。关闭 Office 模型裁判时同时移除 service 绑定和未使用的 judge 服务块，避免配置加载仍要求其环境变量。比较结果时检查保存的实验配置及 `score.json` 中的 `llm_judge_enabled`、`score_merge`。
+运行前设置 `JUDGE_MODEL_NAME`、`JUDGE_MODEL_ENDPOINT`、`JUDGE_MODEL_API_KEY`。Web 默认将裁判绑定到默认服务。需要独立裁判时，显式指定 `evaluation.verifier.service: judge`。`requireService: false` 只允许不绑定服务，若仍设置 `service: judge`，模型路由仍会注入并使 Office 开启 rubric 评分。关闭 Office 模型裁判时同时移除 service 绑定和未使用的 judge 服务块，避免配置加载仍要求其环境变量。比较结果时检查保存的实验配置及 `score.json` 中的 `llm_judge_enabled`、`score_merge`。
 
 Python verifier 首次运行构建固定上游提交及冻结依赖的运行镜像，构建耗时计入验证时限；各执行节点需要 Docker 和对应的网络访问。这是执行上游 Python verifier 的运行时镜像：Code 和未开启模型裁判的 Office 也需要它，构建镜像本身不表示调用了裁判模型。镜像配方和 worker 随构建包发布并纳入包摘要。桥接 worker 通过进程与文件 RPC 调用 EnvironmentSession，不接触 Docker socket；启用时裁判凭据在验证阶段通过标准输入传入。
 
@@ -86,11 +87,11 @@ Sec 归档含安全样本，**不要解压到 Windows 目录或 WSL 的 `/mnt/c`
 
 Sec 枚举完整 60 题，包含 51 道单步骤和 9 道多步骤任务。多步骤的公开指令和验证入口分别位于 `steps/<name>/instruction.md`、`steps/<name>/tests/test.sh`；各步骤共享任务环境，逐步加载公开 `workdir` 文件，不会提前向 Agent 提供后续步骤材料。`dotnet-3stage-rat-loader` 分析三阶段加载器，但评测步骤为 `unpack`、`analyze` 两步。
 
-每步的奖励阈值和聚合规则采用固定上游 [Harbor `527d50d`](https://github.com/harbor-framework/harbor/blob/527d50deb63a5d279e8c20593c18a2cbc7f61f9e/src/harbor/trial/multi_step.py)。每步运行原生验证器，`min_reward` 不满足时停止后续步骤。默认对已有验证结果按奖励键取均值，缺失维度记 0。没有验证结果的步骤从均值分母中排除。`final` 使用最后执行步骤的验证结果。Agent 解题超时且整题还有时间时，默认验证已留下的文件。设置 `run.scoreAfterSolveTimeout: false` 时，整题计有效 0 分。其他求解错误或验证器执行失败会结束当前 attempt，并保存错误和已完成步骤的结果。
+每步的奖励阈值和聚合规则采用固定上游 [Harbor `527d50d`](https://github.com/harbor-framework/harbor/blob/527d50deb63a5d279e8c20593c18a2cbc7f61f9e/src/harbor/trial/multi_step.py)。每步运行原生验证器，`min_reward` 不满足时停止后续步骤。默认对已有验证结果按奖励键取均值，缺失维度记 0。没有验证结果的步骤从均值分母中排除。`final` 使用最后执行步骤的验证结果。Agent 解题超时且整题还有时间时，默认验证已留下的文件。设置 `evaluation.scoreAfterSolveTimeout: false` 时，整题计有效 0 分。其他求解错误或验证器执行失败会结束当前 attempt，并保存错误和已完成步骤的结果。
 
 Sec Profile 按[官方场景配置](https://github.com/Tencent/workbuddy-bench/blob/625b2233093ae4f23e76be28c1f341d41cc70373/configs/bench/wb-bench-sec-v1.0.yaml)将求解及验证时限乘 2，使用 `dev` 求解、`root` 验证。整题保护上限为 36000 秒，避免旧的 6000 秒上限提前截断官方阶段时限。阶段时限可被显式 run 配置覆盖，比较成绩时应保留实际配置。官方默认每题 3 次独立尝试；Evaluator 的任务故障重试不能替代独立尝试，应执行三次完整独立 run，分别保存结果。SimpleAgent 可通过 `services.default.contextWindow: 200000` 配置官方上下文阈值，该字段不限制单次回复长度；不同 Solver 的提示、工具及压缩实现仍由各自 harness 决定。
 
-任务的 HTTP/HTTPS 白名单与 `no-network` 验证策略按声明执行。下一步求解前停止验证进程、删除私有测试及验证日志，再恢复求解网络。每步的轨迹、原生 session、验证输出、用量及错误保存在 `steps/<name>/`；根轨迹供现有指标和离线报告使用。旧 51 题 run 的来源和配置与完整 60 题不同，不能混合续跑。
+任务的 HTTP/HTTPS 白名单和 `no-network` 验证策略按声明执行。进入下一步前，Evaluator 停止验证进程、删除私有测试和验证日志、恢复作答网络。一次尝试包含全部已执行的步骤。打开[单题结果](../reference/results.zh-CN.md)，在 `result.payload.steps` 中查看每步的作答、判定和错误。按 `evidencePath` 到 `steps/<name>/` 找对应文件。整题得分看 `assessment.score`。切换题目范围后新建运行。
 
 ## 下载与故障处理
 

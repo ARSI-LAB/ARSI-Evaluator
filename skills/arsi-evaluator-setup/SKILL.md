@@ -51,7 +51,7 @@ description: Use when the user wants to run an ARSI-Evaluator benchmark without 
 1. 运行 `arsi-evaluator benchmark list`（需要结构化处理时加 `--json`），确认目标 Benchmark 是否已注册，记录名称、版本、场景和默认组件。
 2. 运行 `arsi-evaluator benchmark info <name>`，查看该 Benchmark 的版本、场景、解析后的设置和数据来源要求。
 3. 运行 `mkdir -p .scratch/arsi-setup`，再运行 `arsi-evaluator init --benchmark <name> --output .scratch/arsi-setup/<name>.yaml` 生成最小配置。已有文件不会被覆盖；需要重新生成时换一个文件名。需要修改已有 YAML 时，先读取内容并核对它是否属于当前 Benchmark 与版本，再只改用户确认的字段，改完重新 `inspect`。Harness 模式的 `init` 会生成 `MODEL_NAME` / `MODEL_ENDPOINT` / `MODEL_API_KEY` 占位符；Profile 需要裁判时再生成 `JUDGE_NAME` / `JUDGE_ENDPOINT` / `JUDGE_API_KEY`。
-4. 在 [Playbook](../../playbook/README.md) 中找同名 Benchmark 的示例，优先复用其数据来源、版本、场景、Solver 和网络要求。只把示例当作该 Benchmark 的默认证据，不要照抄与本机环境无关的绝对路径或机器名。
+4. 在 [Playbook](../../playbook/README.md) 中找同名 Benchmark 的示例，优先复用其数据来源、版本、场景、Solver 和网络要求。默认值以实际加载的配置为准。把示例里的路径和机器名改成真实环境的值。
 5. 用户已有插件 patch 时，`benchmark list`、`benchmark info` 和 `init` 也要带同一个 `--patch`，否则插件中的 Benchmark 不会出现在注册表里。
 6. 把“已由原生配置确定”的字段列成简短清单，只对清单之外的必填项和用户决策提问。
 
@@ -59,11 +59,12 @@ Benchmark 未注册时，进入[回退流程](#回退流程)，不要先用通�
 
 ## 2. 分批访谈
 
-先从 `benchmark info` 读取生效的 `mode`，并沿用 `init` 的模板。
+先从 `benchmark info` 读取生效的 `protocol`，并沿用 `init` 的模板。
 
-- `infer-engine`（AgentX、AISBench）确认 target 和 workload。询问所需的并发档位和采集轮次，分别写入 `benchmark.concurrency` 与 `benchmark.collect`。使用已登记的 target 时复用服务和发压机信息。只制数或校验可只配发压机，并省略并发和采集轮次。
-- `operator`（Kernel）确认本地任务清单和算子操作，默认 `evaluate`。Profile 提供执行器和验证，直接使用清单即可。
-- `harness`（省略 mode）按下文收集模型、Harness 及按题选项。
+- `infer-engine` 包括 AgentX、AISBench 和推荐负载。用 `evaluation.target` 指定目标，用 `evaluation.workload` 指定负载。请将 `init` 示例中的 `my-target` 换成已登记的目标或直接填写机器信息。测量时按需填写 `evaluation.concurrency` 和 `evaluation.collect`。AISBench 单独准备或校验图文数据时只要发压机，省略这两项。
+- `operator` 先确认 `benchmark.config.manifest` 指向的清单、Python 解释器和设备。按需设置 `benchmark.config.operation`，默认 `evaluate`。不询问模型或判题服务。
+- `harness` 按下文收集模型、作答工具及按题选项。
+- 其他类型先读扩展提供的示例和规则，按其实际需要提问。
 
 完整问题、默认值和跳过条件见[问题清单](references/questions.md)。优先使用 Agent 自带的结构化提问工具；没有时用编号问题。下列三轮访谈示例用于 harness：
 
@@ -117,23 +118,18 @@ services:
     api_key: ${MODEL_API_KEY}
 
 benchmark:
-  name: <benchmark>
-  # version / scenario 按用户确认或 Profile 默认
-
-# 可选：只写用户明确选择的字段
-environment:
-  platform: linux/amd64
-scheduler:
-  concurrency: 4
+  name: gsm8k
+evaluation:
+  solver:
+    name: simpleagent
+    service: default
 run:
-  maxTasks: 5
-output:
-  directory: ./results/my-experiment
+  maxTasks: 2
 ```
 
 生成规则：
 
-- 模型服务至少一个；Benchmark 必填。其余字段仅在用户选择或目标 Benchmark 明确要求时写入。
+- 每份实验都选 `benchmark`。做题用 `services`，压测用 `evaluation.target`，算子使用本地清单。按所选类型填写，其他字段保留默认值。
 - 认证一律使用环境变量引用，例如 `${MODEL_API_KEY}`、`${HF_TOKEN}`、`${JUDGE_API_KEY}`。在最终摘要中列出需要导出的变量名。
 - 相对路径以实验 YAML 所在目录为基准；需要跨目录复用时优先写绝对路径。
 - 不写已废弃字段，不把旧版 `benchmarks` 数组、顶层 `model` 或 `solver` 混进新格式。
@@ -147,9 +143,9 @@ output:
 | 命令 | 职责 | 副作用 |
 | --- | --- | --- |
 | `inspect` | 解析和校验配置结构与内容 | 不下载、不启动组件、不发模型请求 |
-| `doctor` | 检查运行条件和下载连通性 | 可能产生临时下载探针和 Docker 可用性检查（如 `docker version`），但不构建镜像、不准备任务镜像 |
+| `doctor` | 检查运行条件和下载连通性 | 可能执行临时下载、构建探针或访问服务的模型列表，不能替代实际运行 |
 | `warmup` | 准备任务镜像和运行时依赖 | 拉取或构建镜像，不执行任务 |
-| `run` | 正式执行评测 | 调用模型、执行任务、产生费用 |
+| `run` | 正式执行评测 | 依实验调用模型、测量服务或运行算子，可能产生费用 |
 
 不要用 `doctor` 代替 `warmup`，也不要把 `warmup` 的资源准备描述成 `doctor` 的行为。
 
@@ -222,15 +218,15 @@ arsi-evaluator doctor  <experiment.yaml> --network <network.yaml>
 
 预检完成后，在启动正式评测前给出一份可审阅摘要，覆盖配置、并发能力、预算和执行范围。
 
-并发能力需要单独说明：结合 Profile 默认值、宿主机 CPU/内存/磁盘、Docker 或 Ray 的承载能力、模型服务限流和准备开销，给出建议并发及理由。并发是上限而不是容量承诺；小样本阶段和正式运行阶段可以使用不同并发，并在摘要中写清楚。
+说明并发建议的依据。做题时结合题库默认值、机器资源、Docker 或 Ray 容量、模型限流和准备开销。压测时核对服务和发压机的容量以及每档请求规模。内置算子评测一次执行一个候选。
 
 | 项目 | 内容 |
 | --- | --- |
-| Benchmark | 名称、版本、场景、数据来源、Solver（含绑定的服务） |
-| 模型服务 | 服务名、模型 ID、base_url、密钥变量名；独立裁判服务如有；自定义网关注明模型 ID 已核对或标记为“无法验证” |
-| 选题 | 全量或 `taskIds` / `offset` / `maxTasks` / 采样 |
-| 执行环境 | local 或 docker、platform、Docker 位置 |
-| 调度与并发 | scheduler、concurrency、准备模式/并发/时限 |
+| 评测对象 | 类型、名称、版本和数据来源。做题说明作答工具和判题方式，压测说明目标和负载，算子说明清单和操作 |
+| 模型服务 | 需要时列出服务名、模型 ID、地址和密钥变量名，标明独立裁判以及尚未核实的模型 ID |
+| 范围 | 题目 ID、数量或抽样规则，压测的请求数、回放数或测量时长，算子候选清单 |
+| 执行环境 | 环境、平台和实际执行位置，按需列出服务节点、发压机或 NPU |
+| 调度与并发 | 做题写调度和准备并发，压测写每档并发和采集轮次，内置算子评测单机串行 |
 | 准备 | 是否需要先 `warmup`；预计拉取或构建的镜像与运行时依赖 |
 | 预算 | 超时、最大题数、模型调用或外部花费上限（如有） |
 | 预检 | inspect 结果、doctor 的 passed/failed/not-checked、仍存在的风险 |
@@ -254,17 +250,17 @@ arsi-evaluator run <experiment.yaml> --progress plain
 arsi-evaluator run <experiment.yaml> --patch <cordis.patch.yaml> --network <network.yaml> --progress plain
 ```
 
-需要先枚举任务 ID 时可以用 `run <yaml> --dry-run`；它只输出解析后的 `taskIds`，不打印输出目录，也不校验路径。输出目录和相对路径语义以 `inspect` 的结果为准。
+需要预览题目或测量点时，可用 `run <yaml> --dry-run`。它可能读取、下载或生成数据，不会开始正式评测。输出目录和相对路径以 `inspect` 的结果为准。
 
-运行期间保持进程存活，不要 detach。结束后先判定运行状态，再交付：
+跟踪运行到结束。先按[结果说明](../../docs/users/reference/results.zh-CN.md)核对 `manifest.json`、各次尝试的 `result.json` 和 `report.md`。
 
-| 状态 | 判定依据 | 下一步建议 |
+| 要判断的事 | 去哪里看 | 怎么处理 |
 | --- | --- | --- |
-| 全部成功 | 所选任务全部完成且校验通过 | 交付报告，可按需扩大范围 |
-| 部分成功 | 部分任务失败、无效或跳过 | 交付成功/失败清单，失败题用 `retry --run <run-id>` |
-| 任务执行失败 | 环境就绪但解题或校验失败 | 附 result.json、agent/stderr.log 路径，先定位再决定 retry |
-| 未能开始 | 数据下载、镜像、网络或模型错误 | 先修对应配置或网络，再重新 `run` |
-| 用户中断 | 手动终止 | 先检查 run 状态与可恢复条件，已完成的任务不会重跑，再给出 `run <yaml> --resume <run-id>`；不可恢复时新建 run |
+| 是否执行完成 | `executionStatus` 和 `errors` | 记录未完成、失败、超时、取消及原因 |
+| 结论是否可用 | `assessment.status` | 分开统计有效、无效和没有数据的情况。有效零分保留 |
+| 实际测到了什么 | `assessment` 与 `result.payload` | 做题报成绩，压测按档列吞吐和延迟，算子按操作报告正确性、计时或采集结果 |
+| 资源和文件是否完整 | `cleanupStatus`、`collection` 和 `files.json` | 清理未确认时先核对资源，缺失的文件单列 |
+| 能否恢复 | `manifest.json` 中的 `protocol.recovery` | `single-run` 要重新开始。`resume` 可按原配置续跑。仅对符合[网络补测条件](../../docs/users/network-retry.zh-CN.md)的任务建议 `retry` |
 
 交付内容：
 
@@ -289,14 +285,14 @@ arsi-evaluator run <experiment.yaml> --patch <cordis.patch.yaml> --network <netw
 
 **doctor 阻塞且用户无法调整网络。** 交付已生成的 YAML、失败项和修复建议，不启动 run。
 
-**需要模型调用或镜像下载预算。** 在确认轮明确列出预计范围；无法给出可靠估算时标注“未验证”，并建议先用 `maxTasks` 小样本运行。
+**需要模型调用或镜像下载预算。** 在确认轮明确列出预计范围。无法可靠估算时标注“未验证”。做题可先限制 `run.maxTasks`，压测先选一个并发档，算子先试一个候选。
 
 ## 参考
 
 - [问题清单](references/questions.md)：分批提问、默认值、必填和选填判断。
 - [网络与 doctor](references/network-and-doctor.md)：失败分类、网络 YAML 模板和复检方法。
-- [实验 YAML 字段参考](../../../docs/users/reference/experiment-yaml.zh-CN.md)
-- [渐进式实验配置](../../../docs/users/config.zh-CN.md)
-- [并发与环境准备](../../../docs/users/concurrency.zh-CN.md)
-- [网络下载配置](../../../docs/users/network.zh-CN.md)
+- [实验 YAML 字段参考](../../docs/users/reference/experiment-yaml.zh-CN.md)
+- [渐进式实验配置](../../docs/users/config.zh-CN.md)
+- [并发与环境准备](../../docs/users/concurrency.zh-CN.md)
+- [网络下载配置](../../docs/users/network.zh-CN.md)
 - [Playbook 示例](../../playbook/README.md)

@@ -1,14 +1,22 @@
 # 实验配置示例
 
+先按想测的对象选一份 YAML。三类实验都使用 `arsi-evaluator run <yaml>`，可用同一套命令查看配置、检查环境和重建报告。各类实验需要填写的内容见[配置指南](../docs/users/config.zh-CN.md)。
+
 [原生订阅单题示例](../docs/users/native-auth.zh-CN.md)覆盖 Codex、Claude Code、Kimi Code、智谱 BigModel 的 Local 和 Docker 运行方式。
 
 正式 YAML 按 Benchmark 分类，均使用[渐进式配置](../docs/users/config.zh-CN.md)。正式质量评测配置默认运行所选版本、场景的全部题目；[GSM8K 快速入门](gsm8k/gsm8k-quick-start.yaml)运行两题，[Magpie + Codex](gsm8k/gsm8k-magpie-codex.yaml) 运行一题，用于检查安装和模型配置。
 
 通过 Magpie 使用订阅前，请先阅读[订阅使用与反向代理风险说明](../docs/users/gateways.zh-CN.md)。
 
-每个 Benchmark 使用一个子目录，YAML 直接放在 `playbook/<benchmark>/` 下，不再按 Solver、版本或场景建立更深目录；这些差异通过文件名区分。
+| 想测什么 | `protocol` | 先改哪里 |
+| --- | --- | --- |
+| 智能体能否做对题 | `harness` | 在 `services` 填模型服务，在 `evaluation.solver` 选智能体。需要独立判题工具时配置 `evaluation.verifier`。 |
+| 推理服务能承受多少并发 | `infer-engine` | 在 `evaluation.target` 选服务和发请求的机器，在 `evaluation.workload` 写负载，在 `evaluation.concurrency` 选并发档位。 |
+| 已有算子是否正确、跑得多快 | `operator` | 在 `benchmark.config.manifest` 指定候选清单和参考实现。 |
 
-此目录只放真实 Benchmark 使用的实验 YAML 及配套网络 YAML。自建测试题目、测试配置、插件、Bundle 和素材放在 `tests/fixtures/`，临时测试输出放在 `.scratch/`。
+内置题库通常已指定 `protocol`，示例可以省略这个字段。首次做题可用 [GSM8K 快速入门](gsm8k/gsm8k-quick-start.yaml) 跑两题。大多数正式做题示例默认跑全量。
+
+实验文件按题库放在 `playbook/<名称>/`，AISBench 的示例与插件一起维护。目录也包含配套网络和机器配置。自建测试数据放在 `tests/fixtures/`，临时输出放在 `.scratch/`。
 
 第一次使用先完成[安装说明](../docs/users/installation.zh-CN.md)，再按[两题快速上手](../docs/users/quick-start.zh-CN.md)检查环境。示例可能需要专用 Bundle、镜像、裁判或 Ray，运行前先阅读注释并执行 doctor。
 
@@ -62,11 +70,13 @@ arsi-evaluator run playbook/deepswe/deepswe-simpleagent.yaml
 arsi-evaluator run '/path/to/arsi-evaluator/playbook/terminalbench/terminalbench-4.0.yaml'
 ```
 
-Playbook 省略 `output`，使用仓库根目录的 `results/<Benchmark 名>/<YAML 文件名（不含扩展名）>/<runId>/`。例如 `playbook/gsm8k/gsm8k-agentbundle.yaml` 的结果写入 `results/gsm8k/gsm8k-agentbundle/<runId>/`。显式填写 `output.directory` 时，其中的相对路径仍以 YAML 所在目录为基准。模型环境变量需要在实际运行命令的终端中设置。
+Playbook 省略 `output`，使用 Evaluator 安装目录下的 `results/<Benchmark 名>/<YAML 文件名（不含扩展名）>/<runId>/`。例如 `playbook/gsm8k/gsm8k-agentbundle.yaml` 的结果写入 `results/gsm8k/gsm8k-agentbundle/<runId>/`。显式填写 `output.directory` 时，其中的相对路径仍以 YAML 所在目录为基准。模型环境变量需要在实际运行命令的终端中设置。
 
-运行前设置 YAML 中引用的模型环境变量。质量评测 YAML 默认全量运行；`run` 中保留的超时、重试等字段不限制题目范围。AgentX 标准测评按既有时间窗口和并发点运行，专用 replay 配置仍按 `benchmark.workload.traces` 回放指定数量的会话。新格式默认单题失败后继续其他任务，历史续跑由 CLI --resume 开启。
+运行前设置 YAML 实际引用的环境变量。用 `arsi-evaluator inspect <yaml>` 查看展开配置。启动新实验用 `run`，重建已有报告用 `report <运行目录>`。是否能够续跑以及结果保存在哪里，见[读取评测结果](../docs/users/reference/results.zh-CN.md)。
 
-需要小范围验证时，可自行添加 `run.maxTasks: 2`；需要指定范围时，可添加 `offset: 10`、`maxTasks: 5`，表示跳过前 10 题，再运行 5 题。从少量题目切换到全量时应新建 run。SimpleQA 和 HealthBench 另外声明 `services.judge`，用于评分，请同时设置 YAML 中的 `JUDGE_MODEL_NAME`、`JUDGE_MODEL_ENDPOINT` 和 `JUDGE_MODEL_API_KEY`。
+- **智能体做题**。用 `run.maxTasks: 2` 小范围试跑。`run.offset: 10` 和 `run.maxTasks: 5` 表示跳过前 10 题，再做 5 题。改为全量时新建运行。SimpleQA 和 HealthBench 的示例另配 `services.judge`，还要设置 `JUDGE_MODEL_NAME`、`JUDGE_MODEL_ENDPOINT` 和 `JUDGE_MODEL_API_KEY`。
+- **测推理服务**。AgentX 按时间窗口或 `evaluation.workload.traces` 回放会话。AISBench 用 `evaluation.workload.requests` 控制请求数。每档并发单独记录。要重新压测就新建运行。
+- **测算子**。为 [kernel](kernel/existing.yaml) 设置 `KERNEL_MANIFEST` 和 `KERNEL_EVAL_PYTHON`。用 `benchmark.config.operation` 选择操作，不需要模型密钥。
 
 Ray 示例只写 scheduler.name: ray 和并发数；未指定连接地址时，框架在正式运行时准备并使用仓库配套本机集群，无需填写 deployment。查看配置不会启动集群。使用已部署的远端集群时，在 deployment 中指定 kind: ray-jobs、endpoint、caFile，并将 managedLocal 设为 false；nodes 可选择现有执行节点数量。
 

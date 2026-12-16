@@ -20,13 +20,35 @@ Tracer 默认按需启动本地 Collector，或复用使用同一数据库的健
 
 ### 分析轨迹
 
-内置 Solver 生成的 `agent/trajectory.json` 是一个 ATIF-v1.7 文档。Tracer 直接读取这份文件。普通 attempt 运行期间可查看最近的检查点；按测量点存储的实验在 attempt 提交时上报各阶段轨迹，如 `performance/agent/trajectory.json`。两种布局都支持离线导入结果目录。工具调用位于 `steps[].tool_calls`，对应结果位于同一步的 `observation.results`。同次运行的 `session.jsonl` 保存后端会话记录。Solver 还会将这些脱敏后的 JSON 记录按原顺序写入 ATIF 的 `extra.native_events`，可在单份轨迹里核对后端特有字段。多步任务的原始会话按步骤保存，媒体内容通过相对路径引用。旧结果目录中的 `trajectory.jsonl` 仍可导入。
+一次运行里，同一个 `taskId` 可以有多次尝试。用 `attemptId` 对照保存的 `result.json`。Tracer 从 `assessment` 读取有效结论，未测量的通过状态或分数会留空。若只有耗时或吞吐，先查[测量结果和文件](reference/results.zh-CN.md)。
+
+内置 Solver 生成的 `agent/trajectory.json` 是一个 ATIF-v1.7 文档。Tracer 直接读取这份文件。普通 attempt 运行期间可查看最近的检查点；按测量点存储的实验在 attempt 提交时上报各阶段轨迹，如 `performance/agent/trajectory.json`。两种布局都支持离线导入结果目录。工具调用位于 `steps[].tool_calls`，对应结果位于同一步的 `observation.results`。同次运行的 `session.jsonl` 保存后端会话记录。Solver 还会将这些脱敏后的 JSON 记录按原顺序写入 ATIF 的 `extra.native_events`，可在单份轨迹里核对后端特有字段。多步任务的原始会话按步骤保存，媒体内容通过相对路径引用。
 
 Hermes 和接入 Evaluator 中间件的 DeepAgents Bundle 会在执行过程中更新普通 attempt 的轨迹。工具调用可先出现在 **Trajectory** 中，返回后补上结果。工具开始和返回时间均由运行时提供时，瀑布图使用实测区间。其余记录沿用原有的步骤时间展示。未接入中间件的 DeepAgents Bundle 在运行结束后从图的最终消息生成轨迹。
 
 **Feedback** 展示规则诊断和改进建议。LLM 分析指出具体步骤时，点击 **Locate step** 可跳到轨迹瀑布图中的对应位置。
 
 ![Tracer Feedback 页面展示改进建议、规则诊断，以及可跳转到失败工具调用的 LLM 分析结果](imgs/tracer-trajectory-analysis.png)
+
+### 比较两轮实验
+
+在 **Feedback** 中打开本轮运行，选择 **关联父轮次**，选中要比较的上轮运行并确认。页面会列出记录到的配置变化。例如，同一模型从 MiniMax Code 切换到 OpenCode 时，可以看到 Harness 的名称变化。评测协议或评测范围变了，结论会显示为待定。配置指纹有差异而摘要无法定位时，请对照两轮实际使用的配置。
+
+比较时，先看**判分覆盖率**，也就是本轮有多少题能判定对错。再看**整体成功率**，也就是这些题中有多少通过。最后看**共同判分题成功率**，它只比较两轮都能判定对错的同一批题。
+
+假设上轮答对了 40 道题中的 20 道。本轮这 20 道仍然答对，另外 20 道验证超时。
+
+| 指标 | 上轮 | 本轮 |
+| --- | --- | --- |
+| 判分覆盖率 | 40/40（100%） | 20/40（50%） |
+| 整体成功率 | 20/40（50%） | 20/20（100%） |
+| 共同判分题成功率 | 20/20（100%） | 20/20（100%） |
+
+这 20 道共同判分的题都没变，结论为**待定**。请检查验证超时的原因，补齐缺少的判分再比较。即使两轮判分覆盖率相同，也可能有不同的题目缺少判分。
+
+Tracer 只在两轮判了对错的题目完全相同、至少有 20 道题、成功率相差至少 2 个百分点且差值的 95% 置信区间不包含零时，才会把整体成功率变化标为显著。逐题由错变对、由对变错会单独列出。
+
+任务摘要里的执行异常和答题失败可能重叠。求解超时且判为未通过时，既记一次异常，也计入成功率的分母。验证超时且无法判分时，只记异常。只有分数、没有对错判定的题仍可参与平均分计算。
 
 ## Collector 配置
 
@@ -35,7 +57,7 @@ Hermes 和接入 Evaluator 中间件的 DeepAgents Bundle 会在执行过程中�
 | 环境变量 | 默认值 | 作用 |
 | --- | --- | --- |
 | `TRACER_URL` | `http://127.0.0.1:8787` | Collector 地址。`run --tracer` 或 `tracer serve --url` 显式传入的地址优先。 |
-| `TRACER_DB` | `.cache/tracer/trace.db` | SQLite 数据库。需要保留历史记录时，将它指向已有数据库文件。 |
+| `TRACER_DB` | `.cache/tracer/trace.db` | 使用新 SQLite 文件或 `user_version = 2` 的已有数据库。旧库保留给原 Tracer 读取。 |
 | `TRACER_SPOOL` | `.cache/tracer/spool` | 暂存待发送的 Attempt 数据。 |
 | `TRACER_LOG` | 数据库同级的 `collector.log` | 指定通过 `arsi-evaluator tracer serve` 启动的 Collector 日志路径。`run --tracer` 自动启动时，日志写在数据库同级目录。 |
 | `TRACER_COLLECTOR` | 随包发布的 Collector 入口 | 指定其他 Collector 入口路径。 |

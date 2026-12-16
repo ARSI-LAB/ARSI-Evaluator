@@ -4,7 +4,17 @@
 
 For developers modifying Evaluator. Record controlled tests separately from manual capacity tests; fixtures are not ordinary user defaults. Run commands from the repository root.
 
-[Development documentation](README.en.md) · [User concurrency guide](../users/concurrency.md)
+[Developer guides](README.en.md) · [Concurrency](../users/concurrency.md)
+
+## Check shared behavior and domain boundaries
+
+After building, run these controlled tests at the repository root.
+
+```bash
+pnpm exec vitest run tests/integration/domain-protocol.test.ts tests/integration/operator-protocol.test.ts tests/integration/inference-workload.test.ts tests/integration/benchmark-examples.test.ts
+```
+
+These cover the [external memory protocol](add-domain.en.md), operator evaluations, inference workloads and Harness benchmarks. Check unit dispatch, reading results after stopping services and rejection of resume for single-run protocols. Real inference services, NPUs and cross-machine networking need separate validation.
 
 ## SimpleAgent Controlled Integration Tests
 
@@ -45,4 +55,4 @@ Set `AGENTX_TEST_PYTHON` to an isolated Python with the harness/bridge installed
 
 ## Recording Validation Results
 
-Formal experiments belong in `docs/experiments/`; temporary logs/probes go in `.scratch/`, outside user guides.
+Formal experiments belong in `docs/experiment/`; temporary logs/probes go in `.scratch/`, outside user guides.

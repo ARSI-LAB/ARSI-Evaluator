@@ -13,13 +13,13 @@ doctor 先检查配置和运行前置条件，再探测下载连通性。它不�
 
 对每个失败项记录：
 
-- **操作**：下载数据集或相关文件、探测镜像仓库、访问运行时包管理器（pip/uv/npm/pnpm）、连接 Ray 或检查 Ray 前置条件。doctor 不构建镜像、不安装依赖。
+- **操作**：下载数据集或相关文件、探测镜像仓库、访问运行时包管理器（pip/uv/npm/pnpm）、连接 Ray 或检查 Ray 前置条件。检查可能包含临时构建探针，具体题目的镜像和依赖用 `warmup` 核实。
 - **端点**：实际请求的 URL 或主机。
 - **位置**：宿主机、Docker daemon、任务运行时、Ray 节点；doctor 未标明时记为“未知”，不要按端点自行推断。
 
 省略 `--network` 时，doctor 会加载用户级默认配置（例如当前用户目录下的 `.arsi-evaluator/network.yaml`）。它可能与实验目录里的网络文件不同；诊断时以输出中的 `network.configPath` 为准，需要可复现时始终显式传 `--network`。
 
-doctor 不访问模型服务（`model and task execution` 恒为 `not-checked`），模型连通性用后续独立的 `/models` 核对，不要混进网络失败分类。
+`model and task execution` 的 `not-checked` 表示没有实际做题或发起推理。对 `harness` 可单独核对模型列表。压测的检查可能从发压机读取模型列表或访问采集端点，要按 `evaluation.target` 确认请求来自哪台机器。算子评测先检查本地文件、Python 和设备。
 
 只有涉及端点、代理、镜像源或下载源的失败才进入网络访谈。缺少本地文件、路径错误、字段拼写错误和依赖缺失先按配置或环境问题处理。
 

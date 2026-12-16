@@ -2,7 +2,7 @@
 
 > [English](./sdk.md) | 中文
 
-Evaluator 同时提供 CLI 和 ESM SDK，要求 Node.js 24.22.1 或更新的 24.x。从包根导入 `Evaluator`，创建实例后即可调用 `run()`、`report()`、`doctor()` 和 `cleanup()`。现有 `loadConfig`、`bootstrap`、`runEngine` 等低层 API 继续保留。
+Evaluator 同时提供 CLI 和 ESM SDK，要求 Node.js 24.22.1 或更新的 24.x。从包根导入 `Evaluator`，创建实例后即可调用 `run()`、`report()`、`inspect()`、`doctor()` 和 `cleanup()`。现有 `loadConfig`、`bootstrap`、`runEngine` 等低层 API 继续保留。
 
 [用户文档](README.zh-CN.md) · [安装指南](installation.zh-CN.md) · [插件开发](../development/plugins.md)
 
@@ -59,7 +59,30 @@ try {
 }
 ```
 
-运行前在当前终端设置 YAML 引用的模型变量，方法见[快速上手](quick-start.zh-CN.md#3-设置模型变量)。配置、Benchmark、模型、Docker 和任务的条件与 CLI 相同，SDK 不绕过认证或准备检查。
+三种评测都调用 `run({ configPath })`。更换 YAML 就能改测[作答](quick-start.zh-CN.md)、[推理服务](benchmarks/inference-workloads.zh-CN.md)或[已有算子](benchmarks/kernel-npu.zh-CN.md)。请提供该文件引用的环境变量、数据和运行条件。算子无需模型密钥。
+
+### 读取每个任务的结论
+
+将下面的函数和导入放在同一模块的顶层，在上面的 `try` 内拿到 `result` 后调用 `listOutcomes(result)`。返回的 `directory` 相对 `result.runDirectory`。
+
+```js
+import { resultDirectory } from "arsi-evaluator";
+
+function listOutcomes(result) {
+  if (result.kind !== "local") return [];
+  const { run, records } = result.snapshot;
+  return records.map(record => ({
+    taskId: record.key.taskId,
+    attemptId: record.key.attemptId,
+    execution: record.executionStatus,
+    assessment: record.assessment,
+    cleanup: record.cleanupStatus,
+    directory: resultDirectory(run, record.key),
+  }));
+}
+```
+
+`snapshot.records` 保留每个任务当前选中的记录，`pendingTaskIds` 列出待处理任务。程序要查历次尝试时再读 `attemptHistory`。先判断 `assessment.status`，仅在有效且存在时使用 `passed`、`score`。包根导出 `harnessResult`、`inferenceResult` 和 `operatorResult`，它们接收单条记录并校验对应结果。没有匹配的数据会返回 `undefined`，匹配到不支持的版本会报错。[结果字段与目录](reference/results.zh-CN.md)
 
 ## 参数与路径
 
@@ -70,7 +93,7 @@ try {
 | `configPath` | 实验 YAML；相对路径以调用时的当前目录解析 |
 | `networkConfigPath` | 网络 YAML，路径相对当前工作目录；省略时读取 `EVALUATOR_NETWORK_CONFIG`，再读取 `~/.arsi-evaluator/network.yaml` |
 | `patchPath` | 在默认注册的随包插件之外追加插件。路径相对当前目录解析 |
-| `overrides` | 与 CLI 相同的模型覆盖项：`model`、`endpoint`、`apiKey`、`apiKeyEnv` |
+| `overrides` | 有绑定服务时可设置 `model`、`endpoint`、`apiKey` 或 `apiKeyEnv`。两个认证选项互斥。`plugins` 可启用已安装的运行扩展，如 [Tracer](tracer.zh-CN.md) |
 | `env` | 用于 YAML 变量展开和模型认证，省略时使用 `process.env`；显式传入时使用该对象，不自动合并 |
 | `signal` | 调用方的 `AbortSignal` |
 | `resume` | `true` 选择输出目录中唯一的已有 run；字符串指定 run ID；省略或 `false` 新建 run |
@@ -98,11 +121,13 @@ const result = await evaluator.run({
 
 ```js
 const configPath = "/path/to/experiment.yaml";
+const inspection = await evaluator.inspect({ configPath });
+console.log(inspection.protocol);
 const { checks, network } = await evaluator.doctor({ configPath });
 const preview = await evaluator.cleanup({ configPath });
 ```
 
-`doctor()` 返回逐项配置检查结果和网络诊断报告。要打印解析后的配置，可运行 `arsi-evaluator inspect experiment.yaml`。`cleanup()` 默认预览当前配置拥有的镜像引用。传入 `{ configPath, execute: true }` 即可执行清理，并在返回结果的 `nodes` 中查看各镜像引用的处理结果。
+`inspect()` 返回展开后的实验设置和来源信息，不做下载探测。`doctor()` 会实际检查依赖和网络。`cleanup()` 默认只预览本次配置拥有的镜像。明确传入 `{ configPath, execute: true }` 才执行清理，处理结果见 `nodes`。
 
 ## 取消、续跑与报告
 
@@ -117,13 +142,13 @@ const result = await evaluator.run({
 const reportPath = await evaluator.report("/path/to/results/saved-run-id");
 ```
 
-续跑使用相同的配置、来源、外部插件与 Solver 身份，允许使用更新并重新构建后的 Evaluator 代码，详见[续跑说明](usage.zh-CN.md#续跑与重建报告)；校验失败时拒绝执行，不重写原报告。`report()` 离线重建报告，不调用模型、不需要模型 key；第三方报告插件仍需可用，失败时透传 `rebuildReport()` 的异常。每次 `run()` 返回或抛出前都会释放本次资源，不需要调用 `evaluator.dispose()`。
+查 `manifest.json` 的 `protocol.recovery`。只有 `resume` 允许续跑。`single-run` 需要新建运行，但已有结果仍可用 `report()` 重建报告。保持配置、来源、协议身份和外部插件一致，详见[续跑说明](usage.zh-CN.md#续跑与重建报告)。离线报告需要相应的结果读取、指标和报告插件，无需模型密钥。`run()` 返回或抛出前会释放本次资源。
 
 进度回调应快速完成；异步消息可由业务方自行入队。同步回调抛错会中止本次运行并释放资源，SDK 抛出 `EvaluatorRunError`，保留已保存的部分结果。
 
 ## 结果和异常
 
-`EvaluationResult` 是按 `kind` 区分的联合类型：
+先看 `kind`，再决定怎么取数据。`local` 表示当前进程负责协调，包括用 Docker 或直接连接 Ray 的情况。`ray-jobs` 要看远端回执和结果收集状态。
 
 | 字段 | 含义 |
 | --- | --- |

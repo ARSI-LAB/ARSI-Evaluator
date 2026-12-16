@@ -34,9 +34,10 @@ pnpm setup
 
 ## 在任意目录运行
 
-按[快速上手](quick-start.zh-CN.md)准备评测配置和模型变量，再执行：
+按[配置指南](config.zh-CN.md)选择实验。做题时设置 YAML 引用的模型变量。压测时先启动推理服务，配置好发请求的机器。运行现有算子时准备候选清单、Python 和 NPU，无需模型密钥。可以先执行 `inspect` 查看最终配置。
 
 ```bash
+arsi-evaluator inspect '/path/to/config.yaml'
 arsi-evaluator doctor '/path/to/config.yaml'
 arsi-evaluator run '/path/to/config.yaml'
 ```

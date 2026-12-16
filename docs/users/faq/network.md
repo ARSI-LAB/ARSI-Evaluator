@@ -19,7 +19,7 @@ arsi-evaluator doctor experiment.yaml --network network.yaml
 
 `doctor` selects download sources it can identify from the resolved experiment and shows each check's location, destination, duration, and failure cause. For example, local SimpleAgent on public GSM8K only probes Hugging Face. Package source probes query the indexes directly, without requiring extra package managers on the host. Ray experiments send the same probe selection to the execution nodes.
 
-The task images, downloads in task Dockerfiles, and dependencies of external bundles or plugins are resolved during preparation. Use `warmup` below to check those dependencies. `doctor` does not call models.
+Use `warmup` below to check task images, build downloads and external dependencies. While `doctor` does not run inference, load test checks can read the model list and probe collection endpoints. Check connectivity from the load host as described in [inference workloads](../benchmarks/inference-workloads.md).
 
 | Status | Meaning |
 | --- | --- |
@@ -46,4 +46,4 @@ For Docker proxy and daemon connection issues, see [deployment networking](../de
 arsi-evaluator warmup experiment.yaml --network network.yaml
 ```
 
-`warmup` prepares images and dependencies without model calls. See [image warmup](../usage.md#warm-images-without-evaluation) for prerequisites and options. For eligible network failures in an existing run, see [network recovery](../network-retry.md).
+For agent tasks, `warmup` prepares images and dependencies. See [image warmup](../usage.md#warm-images-without-evaluation). For resumable runs, retry only tasks that meet the [network recovery criteria](../network-retry.md). After a live load test is interrupted, check for leftover work on the load host before starting another run.

@@ -27,7 +27,7 @@ arsi-evaluator doctor /path/to/config.yaml
 arsi-evaluator run /path/to/config.yaml
 ```
 
-See [Playbook](../../../playbook/README.md) for examples. Set model variables again when reentering the container. For Ray, see [Ray configuration](../config.md#ray-and-execution-nodes).
+Set the variables used by your example again when reentering the container. This container runs Evaluator. Docker can launch separate task containers for agent benchmarks. AgentX requires an existing service. Kernel evaluation requires direct NPU access from the evaluation process. Starting the management container alone does not provide these. See [Playbooks](../../../playbook/README.md) and [Ray configuration](../config.md#ray-and-execution-nodes).
 
 To open another terminal in the running container, run on the host:
 

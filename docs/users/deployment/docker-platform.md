@@ -19,7 +19,7 @@ Omitted `platform` means `auto`. Selection follows these rules:
 
 Only `linux/amd64` and `linux/arm64` are supported. Architecture is not guessed from benchmark names, and editing Dockerfiles does not convert architectures.
 
-Copyable WorkBuddy Playbooks supply their amd64 image requirement with this configuration; no additional platform options are needed:
+WorkBuddy Code, Office and Web default to amd64 task images. Other Docker experiments can specify a platform in the YAML as well.
 
 ```yaml
 environment:
@@ -38,6 +38,6 @@ Preparation receipts and result environment metadata `platformResolution` record
 
 Local and Ray share resolution/probing logic. Ray resolves `auto` on the worker Docker daemon rather than the coordinator. Prepared tasks remain bound to that node. Mixed-architecture clusters schedule by capacity, without preferring native matches. Use nodes matching task images to avoid emulation.
 
-External benchmarks can declare separate `platform` values in `solveEnv` and `verifyEnv` through public contracts, without dedicated options or core branches. Environments installing solvers early receive the task environment to prevent installation for an incorrect automatic architecture.
+For agent benchmarks, declare `platform` separately on a `harness` task's `solveEnv` and `verifyEnv`. The solver is installed for the selected task environment. Inference services and kernels have their own execution requirements. See [architecture](../../development/architecture.en.md).
 
 [User guide](../README.md) · [Quick start](../quick-start.md)

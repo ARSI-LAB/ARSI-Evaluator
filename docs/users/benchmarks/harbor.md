@@ -12,48 +12,60 @@ Checks cover solve environments, separate verifiers, multi-step tasks, and recog
 
 ## Add a Dataset with YAML Only
 
-For datasets containing `tasks/<directory>/task.toml`, `instruction.md`, `environment/`, and `tests/`, configure a pinned archive:
+A dataset with `task.toml`, `instruction.md`, `environment/` and `tests/` for each task can use `harness` directly. This one-task example uses the Terminal-Bench 4.0 archive to show where the source and scoring rules belong.
 
 ```yaml
+protocol: harness
+services:
+  default:
+    model: ${MODEL_NAME}
+    base_url: ${MODEL_ENDPOINT}
+    api_key: ${MODEL_API_KEY}
 benchmark:
   name: harbor
   config:
-    dataset: example@1.0
+    dataset: terminal-bench@4.0.0
     source:
       kind: archive
-      url: https://example.org/example-1.0.tar.gz
-      sha256: <64-character archive SHA-256>
-      root: example-1.0
-    tasks:
+      url: https://github.com/harbor-framework/terminal-bench/releases/download/v4.0.0/terminal-bench-prebuilt-v4.0.0.tar.gz
+      sha256: 6d2c57cbcb1a75b5cdc0b0f989747fa68cdc65df8ff0a6893045a70ced7e668e
       root: tasks
+    tasks:
+      root: .
       id: task.name
-      expectedCount: 100
-    defaults:
-      workdir: /workspace
+      expectedCount: 66
+    taskProfiles:
+      terminal-bench/vpp-loss-divergence:
+        workdir: /app
     scoring:
       primary: reward
       passThreshold: 1
-      errorValues: [-1]
-  verifier:
-    name: harbor-shell
+evaluation:
   solver:
     name: simpleagent
     service: default
+  verifier:
+    name: harbor-shell
+environment:
+  name: docker
+  config:
+    platform: linux/amd64
+run:
+  maxTasks: 1
+  timeoutSeconds: 86400
 ```
 
-Combine this fragment with existing `services`, `environment: docker`, scheduling, and output. Copy [single-machine DeepSWE](../../../playbook/deepswe/deepswe-simpleagent.yaml), [WorkBuddy Code](../../../playbook/workbuddy/workbuddy-code-simpleagent.yaml), or [WorkBuddy Office](../../../playbook/workbuddy/workbuddy-office-ray.yaml) and change the source.
+Use the [built-in experiment](../../../playbook/terminalbench/terminalbench-4.0.yaml) to run Terminal-Bench directly. For your own dataset, replace the archive URL, SHA-256, paths, expected count, task overrides and scoring rules. Select the agent in `evaluation.solver` and grading in `evaluation.verifier`.
 
-Omitting `source` uses the Harbor registry and `dataset` identifier. Other sources:
+Omit `source` to fetch tasks from Harbor by `dataset`. Alternatively use a fragment below under `benchmark.config`. The first uses the pinned [DeepSWE](../../../playbook/deepswe/deepswe-simpleagent.yaml) commit. Adjust `dataset`, task selection and scoring when switching sources.
 
 ```yaml
-# Pin a GitHub commit; path selects the dataset directory in the repository
 source:
   kind: github
-  repository: owner/repository
-  revision: <40-character commit>
+  repository: datacurve-ai/deep-swe
+  revision: 0b9fabbb63b9104d678fe965e1632f2dd9eaa2ea
   path: tasks
-  # Optional repository-relative exclusions for unrelated documents/directories.
-  # exclude: [tasks/README.md]
+  exclude: [tasks/README.md]
 tasks:
   root: .
   id: metadata.task_id
@@ -96,7 +108,7 @@ Collect only explicitly declared deliverables; `/logs/artifacts` is not appended
 
 Use `benchmark.config.defaults.artifactPaths` only when the protocol explicitly defines a delivery directory. Task `artifacts` takes precedence; an empty array disables defaults and explicitly configured `taskProfiles.extraPaths`. These settings do not change solver workdir or verification rules. Declare accurate paths when retaining deliverables. Missing declared paths still produce `ARTIFACT_COLLECTION_INCOMPLETE`; the official verifier determines reward.
 
-After a solve timeout, the verifier grades the remaining workspace by default if the task still has time. The attempt saves the actual reward and the timeout diagnostic. Set `run.scoreAfterSolveTimeout: false` to count solve timeouts as valid zeros for this run. Other solve errors end the attempt and preserve the error and available artifacts. [Run configuration](../config.md#whole-task-and-phase-timeouts)
+After a solve timeout, the verifier grades the remaining workspace by default if the task still has time. The attempt saves the actual reward and the timeout diagnostic. Set `evaluation.scoreAfterSolveTimeout: false` to count solve timeouts as valid zeros for this run. Other solve errors end the attempt and preserve the error and available artifacts. [Run configuration](../config.md#whole-task-and-phase-timeouts)
 
 `defaults.timeoutMultiplier` scales task solve and verify limits. Explicit run phase limits take precedence. `defaults.agentUser` and `defaults.verifierUser` fill missing users. Before multi-container collection, the Evaluator restarts a stopped main through its maintenance entry without replaying task startup. Sidecars stay running for `verifier.collect` and snapshots. The evaluator records collection command failures and exports existing files where possible after writers stop. Failure to stop writers or export remains a collection failure.
 
@@ -133,6 +145,8 @@ Plugin authors set `EnvironmentSpec.network` to `{ kind: "allowlist", allowedHos
 
 Shell verifiers execute dataset `tests/test.sh`, preferring `reward.json` over `reward.txt`. Reward map values must be finite. A nonzero exit with valid reward preserves both exit code and reward. Missing/malformed rewards and configured error sentinels are verification failures rather than ordinary zeros.
 
+For a zero score, inspect `assessment.status` and `result.payload.verdict` in the [attempt record](../reference/results.md). Then check the logs and reward files under `verifier/`. Some scripts write zero even when dependency installation fails. Verify that the tests actually ran.
+
 Remote solvers must deliver files into the environment. AgentBundle Dify Harness currently returns text without syncing workflow files to EnvironmentSession. Dify Office YAML demonstrates configuration only; full Office file evaluation requires simpleagent or file-capable AgentBundle.
 
 ## Ray, Metrics, and Extensions
@@ -141,10 +155,10 @@ Ray nodes rematerialize the same pinned source, without coordinator absolute pat
 
 `harbor-score` aggregates the main score; `config.dimensions: [f2p, p2p, partial]` aggregates saved reward dimensions with the same valid-task denominator. Missing dimensions in verified results are `null`. Metrics/Markdown support offline rebuilding without judge credentials or reruns. Resume requires matching sources, configuration, and plugin versions.
 
-YAML alone suffices for datasets using existing sources, supported task capabilities, and verifiers. New execution protocols or scoring mechanisms should extend external adapters or register Verifier components, without changing Engine/Solver.
+If only the dataset changes, edit the YAML. For custom grading, [register a verifier](../../development/plugins.en.md) with `registerComponent(verifierContract, …)` and select it in `evaluation.verifier`. Consider [adding an evaluation domain](../../development/add-domain.en.md) when the evaluation workflow itself changes.
 
 ## Progressive Profile Configuration
 
-Select built-in DeepSWE/WorkBuddy profiles through `benchmark.name: deepswe/workbuddy`. Profiles expand to generic Harbor configuration with the same source/scoring. New-format Web uses default service for judging; Office disables model scoring by default. See [progressive configuration](../config.md) for minimal YAML, independent judges, and custom datasets.
+Use `benchmark.name: deepswe` or `benchmark.name: workbuddy` to load the corresponding source and scoring rules. WorkBuddy Web uses the default service as its judge. Office disables model judging by default. See [WorkBuddy](workbuddy.md) for a separate judge and [configuration](../config.md) for common options.
 
 [User guide](../README.md) · [Quick start](../quick-start.md)

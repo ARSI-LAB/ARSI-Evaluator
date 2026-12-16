@@ -53,9 +53,9 @@ Docker 按题目要求准备环境，Agent 在任务容器中操作，任务内�
 
 ## 4. 查看报告与续跑
 
-示例的输出位于 `results/terminalbench-4.0/<RUN_ID>/`。打开 `report.md` 查看得分、耗时和失败原因，进入 `tasks/` 查看 attempt、轨迹与验证证据。
+以命令打印的运行目录为准。示例默认写到安装目录下的 `results/terminalbench/terminalbench-4.0/<RUN_ID>/`。先看 `report.md`，再到 `tasks/` 下查看[每次尝试的结果](../reference/results.zh-CN.md)、轨迹和测试日志。
 
-保持配置、来源、外部插件及待评测 Bundle、Harness 版本不变时，可继续未完成任务；Evaluator 代码允许更新并重新构建：
+保持实验配置、题目来源、插件和被测程序的版本一致，可以继续未完成的题目。输出目录有多次运行时，在 `--resume` 后加上运行 ID。
 
 ```bash
 arsi-evaluator run playbook/terminalbench/terminalbench-4.0.yaml --resume

@@ -4,6 +4,8 @@
 
 [网络配置入口](../network.zh-CN.md)
 
+先确认要访问网络的进程在哪里。Docker 任务要区分宿主机、镜像构建和任务容器。Ray 要分别检查各执行节点。压测服务时请从 `evaluation.target.load` 所在机器确认能访问 `evaluation.target.service`。配置示例见[推理压测](../benchmarks/inference-workloads.zh-CN.md)。
+
 ## Docker 构建与 daemon 代理
 
 ### 预热期间的镜像与依赖下载

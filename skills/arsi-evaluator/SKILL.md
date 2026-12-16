@@ -15,15 +15,22 @@ description: Use when an agent needs to configure, inspect, diagnose, warm up, r
 
 ## 新实验
 
-先看 `benchmark info` 的 `mode`。下文的选题、预热和续跑流程用于 harness。AgentX 和 AISBench 的实验用 `mode: infer-engine`，按 target、workload、concurrency、collect 配置并逐档测量。Kernel 使用 `mode: operator` 并提供清单。[三种模式的最小配置](../../docs/users/config.zh-CN.md#按场景选择配置)
+先查 `arsi-evaluator benchmark info <name>` 中的 `protocol`，再按[场景](../../docs/users/config.zh-CN.md#按场景选择配置)准备实验。
+
+- `harness` 做题时设置 `services`。通过 `evaluation.solver` 选择作答工具，需要独立判题时使用 `evaluation.verifier`。按题选样、预热和补测见下文。
+- `infer-engine` 包括 AgentX、AISBench 和推荐负载。配置 `evaluation.target`、`evaluation.workload`、`evaluation.concurrency`、`evaluation.collect`。`init` 生成的 `my-target` 需要替换为实际目标。单独准备或校验图文数据时省略并发和采集设置。
+- `operator` 读取 `benchmark.config.manifest`，`benchmark.config.operation` 选择操作。检查 Python 和 NPU，跳过模型配置。
+- 其他类型按插件提供的配置和规则运行，先确认其默认值和恢复方式。
 
 1. **写实验 YAML。** 用 `benchmark list` 和 `benchmark info <name>` 查版本、场景和默认组件。从 [Playbook](../../playbook/README.md) 选相近示例，或运行 `arsi-evaluator init --benchmark <name> --output experiment.yaml`。核对模型、数据来源、样本规模、并发和结果路径。认证使用环境变量引用，输出和共享材料里保留变量名即可。用户只要求生成配置或预检时，到相应步骤交付。
 2. **检查生效配置。** 运行 `arsi-evaluator inspect experiment.yaml`，确认展开后的配置与评测目标一致。inspect 不探测下载连通性。使用外部插件或显式网络配置时，为 inspect、doctor、dry-run、warmup 和正式 run 传入同一份 `--patch cordis.patch.yaml`、`--network network.yaml`。
 3. **检测网络和前置条件。** 运行 `arsi-evaluator doctor experiment.yaml`。下载慢或不通时，定位端点、操作和实际执行位置，再按网络排障参考调整。配置变更后重跑 inspect 和 doctor。必要前置条件仍失败时，报告具体阻塞。
-4. **确认选题并预热。** 如需核对选题，运行 `arsi-evaluator run experiment.yaml --dry-run`，它可能下载数据并列出任务 ID。运行 `arsi-evaluator warmup experiment.yaml --progress plain` 准备镜像和运行时，检查预热结果中的 `failures`，确认 `readyTaskIds` 覆盖所选的 `taskIds`。要求两阶段选题严格一致时，为 warmup 和 run 传同一个 `--task-ids-file tasks.json`，其中是形如 `{"taskIds":["实际任务ID"]}` 的对象。该参数覆盖 YAML 选题。
-5. **运行并交付。** 运行 `arsi-evaluator run experiment.yaml --progress plain`，跟踪到终止并核对保存的任务结果与报告。交付 Run ID、结果目录、报告路径、任务完成情况和失败原因。需要离线重建报告时执行 `arsi-evaluator report <run-dir>`。
+4. **预览和准备。** 做题时如需核对选题，运行 `arsi-evaluator run experiment.yaml --dry-run`，它可能下载数据并列出任务 ID。按需运行 `arsi-evaluator warmup experiment.yaml --progress plain` 准备镜像和运行时，检查预热结果中的 `failures`，确认 `readyTaskIds` 覆盖所选的 `taskIds`。要求两阶段选题严格一致时，为 warmup 和 run 传同一个 `--task-ids-file tasks.json`，其中是形如 `{"taskIds":["实际任务ID"]}` 的对象。该参数覆盖 YAML 选题。
+5. **运行并交付。** 运行 `arsi-evaluator run experiment.yaml --progress plain`，跟踪到结束。按[结果说明](../../docs/users/reference/results.zh-CN.md)检查 `executionStatus`、`assessment.status`、`cleanupStatus`。交付运行 ID、目录、报告、完成情况和失败原因。做题区分有效评分和答对，压测列出各档测量值，算子区分正确性与计时。只需离线重建时执行 `arsi-evaluator report <run-dir>`。
 
 ## 恢复已有实验
+
+先看 `manifest.json` 中的 `protocol.recovery`。`single-run` 需要新建运行，不能续跑或补测。`resume` 才适用下表，恢复前还要确认资源已清理。旧格式用原版本查看。
 
 | 目的 | 命令 | 选题 |
 | --- | --- | --- |

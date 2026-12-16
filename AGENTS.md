@@ -15,7 +15,7 @@ src/
 │   └── ray/                # Jobs、结果下载、worker 装配和进程入口
 ├── config/                 # YAML/patch 读取、展开、校验和脱敏
 ├── core/                   # 不依赖具体组件的公共契约和评测流程
-│   ├── contracts/          # 八类组件、任务、结果、工厂和配置契约
+│   ├── contracts/          # 评测单元、协议、资源、运行事实、结论和通用组件接口
 │   ├── execution/          # run 编排、attempt 执行与队列
 │   ├── preparation/        # 准备轮次、依赖物化、时限和验证环境
 │   ├── selection/          # 选题、采样
@@ -26,16 +26,15 @@ src/
 │   ├── policies/           # 超时、硬件、网络与错误处理规则
 │   ├── validation/         # 输入类型与字段校验
 │   └── errors/             # 错误码、错误归类与诊断
-├── plugins/                # 八类 Cordis 组件，各角色入口负责注册
-│   ├── benchmarks/
-│   │   ├── agent-harness/ # definitions、Harbor 与本类 profiles
-│   │   ├── inference-engine/ # AgentX、离线 evidence 与 profiles
-│   │   ├── operator/      # Kernel 执行/分析/评分与 profiles
-│   │   └── shared/        # 已有跨类别复用的选题准备与来源配置
+├── domains/                # 各领域协议、任务和结果解释
+│   ├── harness/            # contracts、benchmarks、solvers、verifiers、execution 和指标
+│   ├── inference-engine/   # benchmarks、drivers、指标和报告
+│   ├── operator/           # 候选校验、后端执行、指标和报告
+│   └── shared/             # 已有跨领域复用的准备和执行逻辑
+├── plugins/                # 组合入口与通用组件
+│   ├── benchmarks/        # 组合三个内置领域的注册入口
 │   ├── environments/      # local、Docker 准备和会话、共用环境逻辑
 │   ├── schedulers/        # local、Ray 与准备队列
-│   ├── solvers/            # 执行模型或 Agent 请求并返回求解结果
-│   ├── verifiers/          # 执行私有验证并提取评分证据
 │   ├── stores/             # 保存运行、任务结果和产物
 │   ├── metrics/            # 根据已保存的结果计算指标
 │   └── reporters/          # 将结果和指标渲染为报告
@@ -70,7 +69,7 @@ docs/                       # 用户指南、设计、任务与经验记录，�
 | `.scratch/` / `.superpowers/` | 本地临时材料和工具工作文件，不提交 |
 | `.cache/` / `results/` / `coverage/` | 本地缓存、默认示例结果和覆盖率输出，不提交；实际结果路径由配置决定 |
 
-公共契约放 `core/contracts`，可替换组件放 `plugins`，运行时安装与桥接放 `runtimes`，共用 I/O 工具放 `infrastructure`。应用层装配配置和插件；application/plugins/load-module.ts 负责插件模块定位、版本读取和导入，open-registry.ts 负责注册表创建与注册。config/plugin-patch.ts 只读取和校验 patch，不导入插件。CLI 处理用户交互。core 只依赖 core；config 不导入 application、plugins、runtimes 或 infrastructure；infrastructure/runtimes/plugins 只能使用 config 中明确列出的纯解析模块。通过 `pnpm check:dependencies` 检查静态、类型、动态导入、再导出及执行循环，违规清单必须为空。核心执行流程不增加按 Benchmark 名称或类别分支的业务逻辑。
+公共契约放 `core/contracts`，领域组件放 `domains`，通用组件放 `plugins`，运行时安装与桥接放 `runtimes`，共用 I/O 工具放 `infrastructure`。应用层装配配置和插件；application/plugins/load-module.ts 负责插件模块定位、版本读取和导入，open-registry.ts 负责注册表创建与注册。config/plugin-patch.ts 只读取和校验 patch，不导入插件。CLI 处理用户交互。core 只依赖 core；config 不导入 application、plugins、runtimes 或 infrastructure；infrastructure/runtimes/plugins 只能使用 config 中明确列出的纯解析模块。通过 `pnpm check:dependencies` 检查静态、类型、动态导入、再导出及执行循环，违规清单必须为空。核心执行流程不增加按 Benchmark 名称或类别分支的业务逻辑。领域实现只能引用本领域及 domains/shared 中的领域代码。运行时桥接可以纯类型引用 domains/harness/contracts，不能加载领域实现。
 
 ## 代码开发规范
 
@@ -109,20 +108,20 @@ pnpm test --run
 
 ### 插件开发规范
 
-- 支持八类组件：`benchmark`、`verifier`、`environment`、`solver`、`metrics`、`reporter`、`store`、`scheduler`。实现对应的 `src/core/contracts/` 契约；第三方插件从包根 `arsi-evaluator` 导入公共类型，不依赖未导出的内部路径。
-- Cordis 插件声明 `inject = ["evaluator"]`，在 `apply(ctx)` 中通过 `ctx.evaluator.register(role, name, validate, factory)` 注册组件。同一 role 下名称唯一；一个模块可以注册多个组件。
+- 公共组件通过 `ctx.evaluator.register(role, name, validate, factory)` 注册。六类公共角色为 `benchmark`、`environment`、`scheduler`、`store`、`metrics`、`reporter`，同一角色下名称唯一。Cordis 模块声明 `inject = ["evaluator"]`，在 `apply(ctx)` 内注册。第三方从包根 `arsi-evaluator` 导入公共接口。
+- 领域协议通过 `registerProtocol` 声明组件槽、配置解析、结果校验和执行工厂。领域组件用 `registerComponent` 按版本化契约及名称注册，Harness 使用 solverContract、verifierContract，推理使用 driverContract。新增领域或执行能力应先复用公共角色。实验用 `benchmark` 选择来源。评测方式由 Profile 默认的 `protocol` 或允许的显式选择确定，`evaluation` 配置该方式的参数。`components` 和 `protocolOptions` 只用于内部配置。
 - 插件默认配置通过 `ctx.evaluator.registerProfile()` 注册声明式 Profile，类型从包根导入。Profile 属于配置元数据，不增加执行组件类别；继承、版本和场景由解析层展开，避免在 Loader 或 Engine 中新增按 Benchmark 名称分支的默认值。内置 Harbor Profile YAML 随构建发布并纳入摘要，外部 Profile 随显式 patch 插件发布。
 - 配置校验与实例创建分开。`validate` 校验类型、范围和未知字段，并给出明确错误；校验阶段不启动进程、访问模型或分配运行资源。模块导入和注册阶段也不启动评测工作。
-- 工厂通过 `(config, runtime)` 获取组件参数、模型和运行时认证，使用 `runtime.resolvePath()` 解析相对实验目录的路径。不要硬编码模型、key、用户目录或机器地址，也不要用全局可变状态串联实验。
-- 内置组件在对应角色的 index.ts 注册，Metrics 和 Reporter 分别在 metrics/index.ts 和 reporters/index.ts 注册；Benchmark 在 agent-harness、inference-engine 或 operator 的 index.ts 注册，src/plugins/index.ts 只组合注册入口。构建将仓库插件入口汇总到 dist/bundled-plugins.patch.yaml，注册表默认加载这份列表。其他外部插件由 run --patch <path> 显式追加，--dry-run 也使用相同参数。CLI 的 patch 路径相对当前工作目录解析；patch 的本地 JavaScript 模块路径和 npm 包从 patch 文件目录解析。当前 patch 仅支持 insert，条目使用 id 和 name；TypeScript 入口必须先编译。
+- 执行组件工厂通过 `(config, runtime)` 获取组件参数及所需的模型和运行时认证。Metrics、Reporter 工厂仅接收报告所需的目录和路径解析能力，使用 `runtime.resolvePath()` 解析相对实验目录的路径。不要硬编码模型、key、用户目录或机器地址，也不要用全局可变状态串联实验。
+- 内置组件在对应角色的 index.ts 注册，Metrics 和 Reporter 分别在 metrics/index.ts 和 reporters/index.ts 注册；内置 Protocol 与 Benchmark 在 src/domains/<领域>/benchmarks/index.ts 注册，src/plugins/index.ts 只组合注册入口。构建将仓库插件入口汇总到 dist/bundled-plugins.patch.yaml，注册表默认加载这份列表。其他外部插件由 run --patch <path> 显式追加，--dry-run 也使用相同参数。CLI 的 patch 路径相对当前工作目录解析；patch 的本地 JavaScript 模块路径和 npm 包从 patch 文件目录解析。当前 patch 仅支持 insert，条目使用 id 和 name；TypeScript 入口必须先编译。
 - Ray 节点不接收协调端的本机 patch 路径；节点配置通过 EVALUATOR_NODE_CONFIG 的 pluginPatchPath 指向节点本地预装 patch，并以 patch 内容摘要和插件版本校验一致性。Ray Jobs 协调端通过部署环境变量 EVALUATOR_PLUGIN_PATCH_PATH 加载容器内预装 patch。
 - 区分 patch 模块标识与组件注册名：patch 的 `id` 用于标识模块，patch 的 `name` 用于定位模块；实验中的 `{ name, config }` 选择组件并提供参数。不要为每个新插件增加专属 CLI 加载逻辑。
-- 遵循求解与验证边界：Solver 只接收公开任务和执行环境，不能读取答案、隐藏测试或 verifier 私有材料；Benchmark 负责准备与验证，Scheduler 负责调度，Store 负责持久化，Metrics/Reporter 基于已保存结果工作。
-- 运行产物使用契约提供的 attempt 路径和文件清单，保留轨迹、错误及取消状态。Metrics/Reporter 应支持离线重建，不依赖模型 key 或重新执行任务。
+- Harness 遵循求解与验证边界：Solver 只接收公开任务和执行环境，不能读取答案、隐藏测试或 verifier 私有材料；Benchmark 负责准备与验证，Scheduler 负责调度，Store 负责持久化，Metrics/Reporter 基于已保存结果工作。
+- 运行使用 Run、EvaluationUnit、Attempt 三层。内部步骤归领域。使用宿主提供的取消信号、资源租约和证据写入接口。跨尝试共享资源须声明作用域、并发策略和重建能力。Store 只接受当前版本。执行事实、assessment 和领域 result 分开记录。离线重建使用同一结果编解码器，不需要模型认证或重新运行评测。
 - 有资源的组件接入 Cordis effect 或相应的 `dispose` / `close` 生命周期，验证正常完成、失败和取消时都能释放资源。分布式组件不能假定其他节点共享本机文件路径。
 - 插件改动检查配置校验、注册加载、契约行为及相关失败路径；涉及持久化或执行时还需检查产物和续跑。保持插件来源、版本记录和 Ray 节点部署一致，不绕过已有版本校验。
 
-可运行的外部插件和 patch 示例见 [插件开发与加载说明](docs/development/plugins.md)，配置细节见 [配置指南](docs/users/config.zh-CN.md)。
+可运行的外部插件和 patch 示例见 [插件开发与加载说明](docs/development/plugins.md)和[独立评测方式示例](docs/development/add-domain.md)，配置与结果分别见[配置指南](docs/users/config.zh-CN.md)和[结果指南](docs/users/reference/results.zh-CN.md)。
 
 ## Git Commit 规范
 

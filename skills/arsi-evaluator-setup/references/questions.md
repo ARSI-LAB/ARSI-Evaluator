@@ -1,6 +1,10 @@
 # 分批问题清单
 
-以下三轮问题适用于按题的 harness 模式。推理压测确认 target、负载、请求并发与采集轮次；Kernel 确认清单和操作。按 `init` 为所选模式生成的 YAML 填写。[各模式示例](../../../docs/users/config.zh-CN.md#按场景选择配置)
+先根据 `benchmark info <name>` 返回的 `protocol` 选择要问的问题。参考[各类实验的例子](../../../docs/users/config.zh-CN.md#按场景选择配置)，以 `init` 生成的文件为起点。
+
+- `infer-engine` 先找已登记的 `evaluation.target` 和 `evaluation.workload`。AgentX 确认回放会话数或时长，AISBench 确认数据集和请求数，推荐负载确认长度与输入文件。按需问并发档位和采集轮次。AISBench 只准备或校验图文时不问推理服务和并发。
+- `operator` 确认 `benchmark.config.manifest`、`benchmark.config.python` 和设备。操作默认 `evaluate`，也可选 `precision`、`bench`、`profile` 或 `full-call`。跳过模型服务和作答工具。
+- `harness` 按下面的三轮问题问。其他类型依据对应插件的要求。
 
 先完成 `benchmark list`、`benchmark info <name>` 和 `init`，把 Profile 已经确定的字段写成“已确认”，再只问下表中仍缺失或需要用户决策的项。访谈分三轮：三项必选 → 可选项开关 →（仅开关选择“需要配置”时）关键可选项。每轮最多 5 个问题。
 
@@ -38,14 +42,14 @@
 | 问题 | 标签 | 默认/推荐 | 说明与示例 |
 | --- | --- | --- | --- |
 | 选择要评估的 Benchmark。 | 必选 | 从 `benchmark list` 推荐与用户目标最接近的项 | 比如 `gsm8k`、`terminalbench`、`workbuddy`。展示名称可能与配置 ID 不同（例如展示 MATH-500，配置写 `math500`），写入 YAML 时一律使用原生 ID。更多候选通过 `arsi-evaluator benchmark list` 查询，细节通过 `benchmark info <name>` 查询。 |
-| Harness 采用默认配置，还是指定其他实现？ | 必选 | 取 Profile 或框架默认 `simpleagent` | 先看 `benchmark info` 是否提供多个 Harness；指定时写 `benchmark.solver.name`，例如 `codex`，并通常在同一对象里用 `service` 绑定模型服务。更换后要说明它是否支持所选场景（例如 WorkBuddy 的 Dify Harness 目前只返回文本，无法交付文件）。 |
+| Harness 采用默认配置，还是指定其他实现？ | 必选 | 取 Profile 或框架默认 `simpleagent` | 先看 `benchmark info` 是否提供多个 Harness；指定时写 `evaluation.solver.name`，例如 `codex`，并通常在同一对象里用 `service` 绑定模型服务。更换后要说明它是否支持所选场景（例如 WorkBuddy 的 Dify Harness 目前只返回文本，无法交付文件）。 |
 | 配置模型服务：模型名称与 API 地址。 | 必选 | `init` 生成的 `MODEL_NAME` / `MODEL_ENDPOINT` / `MODEL_API_KEY` | 模型名称写在 `services.<service_name>.model`，默认服务名 `default`。`base_url` 必须是非空字符串，设置 `provider` 也不能省略，例如 `https://api.example.com/v1`。密钥只收集变量名，不收集值。协议默认 `openai-completions`。 |
 
 执行要点：
 
 - 三项必选在同一轮完成，不拆分为多轮重复追问。
 - 条件必填项随所属必选项一并询问，不单独发起一轮：
-  - 独立裁判：是否需要 Judge、绑定在哪个字段，完全由对应 Benchmark 的 Profile 决定，不得跨 Benchmark 套用。例如 SimpleQA / HealthBench / MATH-500 用 `benchmark.config.judgeService`，WorkBuddy 用 `benchmark.verifier.service`。`benchmark.verifier` 还必须提供已注册的 verifier `name`；只有 Profile 已提供 `name` 时才能只覆盖 `service`，否则 `inspect` 会报 `CONFIG_INVALID`。
+  - 独立裁判：是否需要 Judge、绑定在哪个字段，完全由对应 Benchmark 的 Profile 决定，不得跨 Benchmark 套用。例如 SimpleQA / HealthBench / MATH-500 用 `benchmark.config.judgeService`，WorkBuddy 用 `evaluation.verifier.service`。`evaluation.verifier` 还必须提供已注册的 verifier `name`；只有 Profile 已提供 `name` 时才能只覆盖 `service`，否则 `inspect` 会报 `CONFIG_INVALID`。
   - 受限数据：GPQA、OfficeQA Pro V2 等需要先申请访问权限，再提供 `HF_TOKEN` 变量名；YAML 写 `benchmark.config.hfToken: ${HF_TOKEN}`。
 
 - 版本与场景默认使用 Profile 的 `defaultVersion` / `defaultScenario`，用户主动要求时才修改；版本号加引号，例如 `version: "4.0"`。
@@ -70,7 +74,7 @@
 
 | 问题 | 标签 | 默认/推荐 | 说明与示例 |
 | --- | --- | --- | --- |
-| 运行任务数量。 | 可选 | 全量；首次建议 2～10 条 | 写入 `run.maxTasks`；指定 ID 用 `run.taskIds`，跳过前 N 题用 `run.offset`；需要可复现抽样时将 `run.sampling.strategy` 设为 `random`、`run.sampling.seed` 设为 `42`。AISBench 的一次运行对应一个测量点（默认 160 条请求）。 |
+| 运行任务数量。 | 可选 | 全量；首次建议 2～10 条 | 写入 `run.maxTasks`；指定 ID 用 `run.taskIds`，跳过前 N 题用 `run.offset`；需要可复现抽样时将 `run.sampling.strategy` 设为 `random`、`run.sampling.seed` 设为 `42`。 |
 | 并发度。 | 可选 | `1` | 写入 `scheduler.concurrency`；首次保持 1，确认单题链路后再提高。并发受 CPU、内存、Docker、模型服务限流和磁盘影响。 |
 | 是否还有其他默认项需要修改？ | 可选 | 不需要 | 用户点名后再修改具体项，例如 `output.directory`、`run.timeoutSeconds`、`environment`、`run.preparation.*`、`run.onError`、`benchmark.config`、`services.<name>.api`。 |
 
@@ -93,7 +97,7 @@
 
 ## 访谈结束前的自检
 
-- [ ] 三项必选（Benchmark、Harness、模型服务）均已确认，问句使用规范书面语。
+- [ ] 已按评测类型确认必要信息。做题确认题库、作答工具和模型服务。压测确认目标、负载和规模。算子确认候选清单、操作和运行环境。
 - [ ] 第 2 轮可选项开关已询问；选择“采用默认值”时未追问其他项。
 - [ ] 所有 `[条件必填]` 项已确认。
 - [ ] YAML 中的认证字段全部是 `${ENV_NAME}` 引用。

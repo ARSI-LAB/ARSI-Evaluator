@@ -2,7 +2,7 @@
 
 > English | [中文](./sdk.zh-CN.md)
 
-`Evaluator` provides a CLI and ESM SDK, requiring Node.js 24.22.1 or later 24.x. Import `Evaluator` from the package root and create an instance to call `run()`, `report()`, `doctor()`, or `cleanup()`. Low-level APIs such as `loadConfig`, `bootstrap`, and `runEngine` remain available.
+`Evaluator` provides a CLI and ESM SDK, requiring Node.js 24.22.1 or later 24.x. Import `Evaluator` from the package root and create an instance to call `inspect()`, `run()`, `report()`, `doctor()`, or `cleanup()`. Low-level APIs such as `loadConfig`, `bootstrap`, and `runEngine` remain available.
 
 [User documentation](README.md) · [Installation](installation.md) · [Plugin development](../development/plugins.en.md)
 
@@ -59,7 +59,30 @@ try {
 }
 ```
 
-Set the YAML model variables in the current terminal as shown in [quick start](quick-start.md#3-set-model-variables). Configuration, benchmark, model, Docker, and task requirements match the CLI; SDK use retains authentication and preparation checks.
+All three methods use `run({ configPath })`. Choose YAML for [agent tasks](quick-start.md), [inference](benchmarks/inference-workloads.md) or [kernels](benchmarks/kernel-npu.md). Provide the variables, data and runtime required by the file. Kernel evaluation requires no model key.
+
+### Read each task's outcome
+
+Place this import and function at module scope and call `listOutcomes(result)` inside the `try` block above. Each `directory` is relative to `result.runDirectory`.
+
+```js
+import { resultDirectory } from "arsi-evaluator";
+
+function listOutcomes(result) {
+  if (result.kind !== "local") return [];
+  const { run, records } = result.snapshot;
+  return records.map(record => ({
+    taskId: record.key.taskId,
+    attemptId: record.key.attemptId,
+    execution: record.executionStatus,
+    assessment: record.assessment,
+    cleanup: record.cleanupStatus,
+    directory: resultDirectory(run, record.key),
+  }));
+}
+```
+
+`snapshot.records` contains current records, with outstanding tasks listed in `pendingTaskIds`. Use `attemptHistory` for earlier attempts. Check `assessment.status` before reading optional `passed` or `score`. The package exports `harnessResult`, `inferenceResult` and `operatorResult`. Each accepts a single record and validates the matching payload. Missing or unrelated results return `undefined`. An unsupported version of a matching schema throws. See [result fields and directories](reference/results.md).
 
 ## Options and Paths
 
@@ -70,7 +93,7 @@ Set the YAML model variables in the current terminal as shown in [quick start](q
 | `configPath` | Experiment YAML; relative to the working directory at call time |
 | `networkConfigPath` | Network YAML, relative to the working directory; defaults to `EVALUATOR_NETWORK_CONFIG`, then `~/.arsi-evaluator/network.yaml` |
 | `patchPath` | Adds plugins alongside bundled defaults. The path is relative to the current directory |
-| `overrides` | CLI-equivalent `model` `overrides`: `model`, `endpoint`, `apiKey`, `apiKeyEnv` |
+| `overrides` | For a bound service, use `model`, `endpoint`, `apiKey` or `apiKeyEnv`. The credential options are mutually exclusive. `plugins` enables installed extensions such as [Tracer](tracer.md) |
 | `env` | YAML variable expansion and model authentication; defaults to `process.env`; an explicit object replaces it without merging |
 | `signal` | Caller-provided `AbortSignal` |
 | `resume` | `true` selects the sole existing run in the output directory; a string selects a run ID; omitted or `false` starts a new run |
@@ -98,11 +121,13 @@ For record datasets, set `benchmark.config.localPath` in the experiment YAML. Fo
 
 ```js
 const configPath = "/path/to/experiment.yaml";
+const inspection = await evaluator.inspect({ configPath });
+console.log(inspection.protocol);
 const { checks, network } = await evaluator.doctor({ configPath });
 const preview = await evaluator.cleanup({ configPath });
 ```
 
-`doctor()` returns individual configuration checks and a network report. To print the resolved configuration, use `arsi-evaluator inspect experiment.yaml`. `cleanup()` previews the image references owned by the supplied configuration. Pass `{ configPath, execute: true }` to perform cleanup and read the outcome for each image reference in `nodes`.
+`inspect()` returns resolved settings and their origins without download probes. `doctor()` runs dependency and network checks. `cleanup()` previews the images owned by the configuration by default. Explicit `{ configPath, execute: true }` performs cleanup. Check `nodes` for the results.
 
 ## Cancellation, Resume, and Reports
 
@@ -117,13 +142,13 @@ const result = await evaluator.run({
 const reportPath = await evaluator.report("/path/to/results/saved-run-id");
 ```
 
-Resume requires identical configuration, sources, external plugins, and solver identity; updated and rebuilt Evaluator code is allowed. See [resume](usage.md#resume-and-rebuild-reports). Validation failure refuses execution without rewriting the original report. `report()` rebuilds offline without model calls or keys. Third-party reporting plugins must remain available; failures propagate `rebuildReport()` errors. Each `run()` releases its resources before returning or throwing; no `evaluator.dispose()` is required.
+Check `protocol.recovery` in `manifest.json`. Only `resume` allows recovery. For `single-run` start a fresh run. `report()` can still rebuild the saved report. Keep the configuration, source, protocol identity and external plugins consistent. See [resume requirements](usage.md#resume-and-rebuild-reports). Offline reports need matching result readers, metrics and reporters and no model credentials. `run()` releases resources before returning or throwing.
 
 Progress callbacks should return quickly; applications may queue asynchronous messages. A synchronous callback exception aborts the run, releases resources, and throws `EvaluatorRunError` while retaining saved partial results.
 
 ## Results and Errors
 
-`EvaluationResult` is a union discriminated by `kind`:
+Check `kind` before accessing results. `local` covers runs coordinated by the current process, including Docker and direct Ray. For `ray-jobs` check the remote receipt and collection status.
 
 | Field | Meaning |
 | --- | --- |

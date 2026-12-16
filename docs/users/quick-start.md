@@ -42,7 +42,7 @@ output:
 
 This selects GSM8K, default SimpleAgent, local execution, one concurrent task, and two questions. `timeoutSeconds` is the total per-task budget. Initial runtime installation and data reads add overhead beyond model response time.
 
-**Keep `environment: local` in this example.** The framework default is Docker; `init gsm8k` does not select local execution automatically.
+**Keep `environment: local` in this example.** The framework default is Docker; `init --benchmark gsm8k` does not select local execution automatically.
 
 ## 3. Set Model Variables
 
@@ -100,7 +100,7 @@ arsi-evaluator report results/first-run/<RUN_ID>
 
 Replace `<RUN_ID>` with the actual directory name. Offline reporting needs no model key and does not rerun questions. Keep the complete result directory, rather than copying only `result.json`.
 
-Check completion, scores/correctness for both questions, and errors or missing evidence. **A successful exit does not mean both answers were correct.**
+Open `report.md` and confirm both tasks ran. For their answers and grades, check each attempt's `result.json` under `tasks/`. `assessment.status: valid` indicates a usable assessment. `assessment.passed: true` means a correct answer. See the [result guide](reference/results.md).
 
 ## 6. Resume After Interruption
 
@@ -110,7 +110,7 @@ Keep the experiment configuration unchanged and use the same YAML:
 arsi-evaluator run first-run.yaml --resume
 ```
 
-Use `--resume <RUN_ID>` to select a run explicitly. Resume skips valid saved results and creates new attempts for unfinished or invalid tasks; it does not continue at a conversation turn. Evaluator code may be updated and rebuilt before resuming. Start a new run after changing models, tasks, concurrency, or similar settings. Configuration, source, external-plugin, and solver identity checks still apply; see [resume](usage.md#resume-and-rebuild-reports).
+The command above assumes exactly one run in the output directory. With multiple runs, use `--resume <RUN_ID>`. Completed evaluations are skipped. The remaining tasks start new attempts from the beginning. Start a fresh run after changing the model, tasks or concurrency. See [resume requirements](usage.md#resume-and-rebuild-reports).
 
 ## Next Steps
 

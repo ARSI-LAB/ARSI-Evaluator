@@ -2,7 +2,7 @@
 
 [English](multimodal.md) | 中文
 
-任务通过 `attachments` 指定公开附件；模型服务通过 `inputModalities` 声明接收能力。把文件放进工作区并不等于把图片交给模型。
+这里讲 `harness` 如何把题目里的公开图片和 PDF 交给模型。题库用 `attachments` 指定文件，服务用 `inputModalities` 声明支持的输入。还要确认模型请求确实带上了文件内容。推理服务压测使用[AISBench 多模态负载](benchmarks/aisbench.zh-CN.md)。
 
 ![公开附件通过兼容的 Solver 以图片字节、渲染后的 PNG 页面或原始 PDF 字节送入模型](imgs/11-flowchart-multimodal-input.png)
 
@@ -70,7 +70,7 @@ services:
 - DeepAgents 当前只适配 OpenAI-compatible Chat Completions。开启图片能力后，Runner 给候选增加 `view_image`，仅允许读取任务工作区内的图片，并把图片送给原目标模型。
 - Hermes 使用 `agent.image_input_mode: native` 和 `model.supports_vision: true`；候选显式要求文本图像路由时拒绝运行，不调用独立视觉模型。当前图片适配只接受 `openai-completions`。
 - JiuwenSwarm 图片使用 `openai-completions`，需显式声明 `inputModalities: [text, image]`。适配器启用 `react.enable_read_image_multimodal` 和 `model_client_config.supports_vision`；候选显式设置为 `false` 时失败。初始图片和 `read_file` 返回的图片一起保留，不调用独立视觉模型。固定版本每张初始图片最多 10 MiB，支持 PNG、JPEG、WebP；本地安装要求进程入口旁有对应环境的 Python。
-- Dify 设置 `solver.config.dify.filesInput`，与开始节点的文件变量一致。该变量须直接绑定到 LLM 的文件选择器或普通提示模板中的文件引用，LLM 必须位于通往结束节点的路径上，模型名须匹配服务声明。原生 PDF 以 `document` 上传绑定，不经过文本提取节点，也不自动转页图。上传和执行使用同一个 `user`。
+- Dify 设置 `evaluation.solver.config.dify.filesInput`，与开始节点的文件变量一致。该变量须直接绑定到 LLM 的文件选择器或普通提示模板中的文件引用，LLM 必须位于通往结束节点的路径上，模型名须匹配服务声明。原生 PDF 以 `document` 上传绑定，不经过文本提取节点，也不自动转页图。上传和执行使用同一个 `user`。
 - Dify 每次多模态执行都需要 Console 访问权限，使用 `DIFY_ADMIN_API_KEY` 或 `DIFY_EMAIL` / `DIFY_PASSWORD` 检查部署的 Provider：图片必须声明 `vision`，PDF 必须声明 `document`。不满足时提前失败，避免 Dify 静默删除文件。配置 Provider 后，修改 [Dify Bundle](../../tests/fixtures/multimodal/dify/workflow.yaml) 的 Provider 与模型名；模型凭证保存在 Dify 服务端。
 
 Dify 原生 PDF 测试夹具使用同一 Bundle 的 `files` 变量，设置 `DIFY_BASE`、`MODEL_NAME` 与 Console 认证后，在源码仓库根目录运行：
@@ -100,7 +100,7 @@ benchmark:
 
 ## 结果、重试与开发
 
-结果保存附件摘要、输入模式、页码和渲染参数；`agent/input-media/` 保存原文件、页图和输入清单。渲染缓存以摘要、版本、DPI、页码区分，复用前检查输出摘要。Dify 在当前 attempt 保存上传回执，已完成的同内容上传可复用。
+在单次尝试的 `result.json` 中，`result.payload.inputAttachments` 记录最后一步的附件摘要、输入模式和适用的渲染参数。各次输入清单及实际文件见 `agent/input-media/`。页图缓存按摘要、版本、DPI 和页码区分，复用前检查输出摘要。Dify 会在本次尝试中保存上传回执。[结果指南](reference/results.zh-CN.md)
 
 Pi 轨迹将图片保存到独立 `media/` 文件；会话执行期间保留 SDK 所需图片，结束后再把会话证据中的编码换成文件引用。DeepAgents 和 DSH 也避免将图像编码重复写进普通轨迹。Harness 自己的运行缓存仍遵循各自生命周期。
 

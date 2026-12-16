@@ -27,22 +27,20 @@
 
 ## ℹ️ Introduction
 
-**ARSI-Evaluator** is a unified, plugin-based framework for **agent harness capability evaluation, inference engine performance evaluation, and kernel performance evaluation**. It can be extended to support more evaluation scenarios.
+**ARSI-Evaluator** answers three different questions. Can an agent solve the task? How quickly does a service respond under load? Does a kernel compute the right values, and how long does it take?
 
-The framework uses YAML configuration and composable components to define evaluation workflows. It supports local, containerized, and distributed execution, records results, helps diagnose failures, and lets you resume interrupted runs.
+All three use the same machinery to prepare environments, schedule work, save results, and produce reports. Each defines its own work and evidence. An incorrect answer can earn zero, while a successful load test can produce latency and throughput without a score.
 
-![ARSI-Evaluator architecture and evaluation workflow](imgs/01-flowchart-evaluation-architecture.png)
+![Agent, inference and operator evaluations share preparation, scheduling, storage and reporting. Each defines its own steps and criteria](imgs/01-flowchart-evaluation-architecture.png)
 
-*ARSI-Evaluator architecture overview. For design details, see [Source architecture and execution flow](docs/development/architecture.en.md).*
+See [Source architecture and execution flow](docs/development/architecture.en.md) for the division of responsibilities.
 
 ## ⚙️ Features
 
-- **Evaluation scenarios**: Evaluate agent harnesses, inference engines, and kernels using supported benchmarks or custom tasks. [Benchmark list](docs/users/README.md#supported-benchmarks)
-- **Agent integrations**: Use the built-in SimpleAgent or connect agent harnesses such as DSH, Dify, Pi, and DeepAgents through AgentBundle. [Agent integrations](docs/users/solvers.md)
-- **Execution modes**: Run locally, in Docker, or across Ray nodes, with configurable concurrency, environment warmup, and network settings. [Execution modes](docs/users/usage.md#local-docker-and-ray)
-- **Reliable evaluation runs**: Save execution evidence, diagnose failures, resume interrupted runs, and retry tasks that failed due to network errors. [Resume and recovery](docs/users/usage.md#resume-and-rebuild-reports) · [Network retries](docs/users/network-retry.md)
-- **Metrics and trajectory analysis**: Calculate evaluation metrics, generate reports offline, and inspect execution trajectories and feedback with Tracer. [Results and reports](docs/users/usage.md#read-results)
-- **Plugins and SDK**: Add custom evaluation components or integrate evaluations using the Node.js SDK. [Plugin development](docs/development/README.en.md#add-your-first-component) · [SDK integration](docs/users/sdk.md)
+- Choose an experiment from the [Playbook](playbook/README.md). Use `benchmark` to select what to evaluate and `evaluation` for settings specific to that kind of evaluation. [Configuration guide](docs/users/config.md)
+- Choose local execution, Docker, or Ray where supported. Use `inspect` to check settings and `doctor` to check prerequisites. [Execution modes](docs/users/usage.md#local-docker-and-ray)
+- [Rebuild reports offline](docs/users/reference/results.md) and distinguish a failed run from an incorrect answer. For resumable runs, [continue interrupted work](docs/users/usage.md#resume-and-rebuild-reports) or [retry network failures](docs/users/network-retry.md).
+- [Write a plugin](docs/development/README.en.md#add-your-first-component) to add an evaluation, agent, or metric. Use the [Node.js SDK](docs/users/sdk.md) to run experiments in your own application.
 
 ## 🧪 Supported Benchmarks
 
@@ -50,9 +48,9 @@ ARSI-Evaluator covers three types of evaluation. See the [benchmark list](docs/u
 
 | Evaluation area | Representative benchmarks | What it evaluates |
 | --- | --- | --- |
-| Model and agent capabilities | GSM8K, MMLU, SWE-bench, Terminal-Bench, WorkBuddy, OfficeQA, and others | Evaluate question answering, coding, terminal, office, and web tasks. Custom Harbor tasks are also supported. |
-| Inference engine performance | AgentX, AISBench, [SGLang-GR recommendation](docs/users/benchmarks/recommendation.md) | Replay agent request traces and load-test model services to measure throughput, latency, and prefix cache metrics. [AgentX guide](docs/users/benchmarks/agentx.md) · [AISBench guide (Chinese)](plugins/aisbench/README.md) |
-| Kernel performance | kernel | Verify kernel correctness and measure execution time and speedup. [Kernel evaluation guide](docs/users/benchmarks/kernel-npu.md) |
+| Model and agent capabilities | GSM8K, MMLU, SWE-bench, Terminal-Bench, WorkBuddy, OfficeQA, DocOps | Evaluate an answer, a patch, or a submitted file for a question or session. [Benchmark guides](docs/users/benchmarks/README.md) |
+| Inference engine performance | [AgentX](docs/users/benchmarks/agentx.md), [AISBench](docs/users/benchmarks/aisbench.md), [Recommendation](docs/users/benchmarks/recommendation.md) | Vary the workload and concurrency to measure throughput, time to first token, and other service metrics. |
+| Kernel correctness and performance | [Kernel](docs/users/benchmarks/kernel-npu.md) | Compare an existing candidate with a reference implementation. Choose an operation to check correctness, time execution, or collect a profile. |
 
 ## 📊 Evaluation Results
 
@@ -117,7 +115,7 @@ Run arsi-evaluator --help to verify the CLI and confirm that you can discover an
 
 #### 1. Install the CLI
 
-You need Node.js 24.x (at least 24.22.1), pnpm 11 or 12, and Git. If pnpm is missing, run `npm install -g pnpm`.
+Use Git, Node.js 24.x (at least 24.22.1), and the repository's pinned pnpm 11.22.0. To install pnpm, run `npm install -g pnpm@11.22.0`.
 
 ```bash
 git clone https://github.com/ARSI-LAB/ARSI-Evaluator.git arsi-evaluator
@@ -158,7 +156,7 @@ arsi-evaluator run playbook/gsm8k/gsm8k-quick-start.yaml
 
 Use `inspect` to check the experiment configuration and `run` to start the evaluation. When it finishes, open `report.md` in the results directory. See the [quick-start guide](docs/users/quick-start.md) for the full walkthrough and command-line examples.
 
-For other evaluation scenarios, see the [Terminal-Bench 4.0 quick start](docs/users/quick-start/terminalbench.md) and the [AgentX performance quick start](docs/users/quick-start/agentx.md). Find more experiment configurations in the [Playbook examples](playbook/README.md).
+For terminal tasks, follow the [Terminal-Bench walkthrough](docs/users/quick-start/terminalbench.md). To measure a running service, choose a workload in the [AgentX walkthrough](docs/users/quick-start/agentx.md). For an existing kernel, start with the [NPU kernel guide](docs/users/benchmarks/kernel-npu.md) and skip the model variables above.
 
 ## 🔥 Warmup Before Evaluation (Optional)
 

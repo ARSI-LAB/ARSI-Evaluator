@@ -34,9 +34,10 @@ Reopen the terminal as instructed, return to the Evaluator repository, and retry
 
 ## Run from Any Directory
 
-Follow the [quick start](quick-start.md) to prepare your configuration and model variables, then run:
+Choose an experiment from the [configuration guide](config.md). For agent tasks, set the model variables referenced in the YAML. For load tests, start the inference service and configure the load host. For existing kernels, prepare the manifest, Python and NPU. No model key is required for kernels. Preview the resolved settings with `inspect`.
 
 ```bash
+arsi-evaluator inspect '/path/to/config.yaml'
 arsi-evaluator doctor '/path/to/config.yaml'
 arsi-evaluator run '/path/to/config.yaml'
 ```

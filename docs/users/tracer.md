@@ -18,15 +18,37 @@ By default, Tracer starts the local Collector on demand or reuses a healthy inst
 
 Pass a URL after `--tracer` to override the Collector address for that run. To start the Collector independently, check its status, view logs, or stop it, see the [CLI reference](reference/cli.md#tracer).
 
-### Analyze a Trajectory
+### Analyze trajectories
 
-Built-in solvers publish an ATIF-v1.7 document at `agent/trajectory.json`. Tracer reads the latest checkpoint during ordinary attempts. Runs using the measurement-point layout publish each phase trajectory, such as `performance/agent/trajectory.json`, when the attempt is committed. Both layouts support offline imports. Tool calls and their matching `observation.results` appear on the same step. The solver also records the sanitized JSON entries from `session.jsonl` in ATIF’s `extra.native_events`, preserving their order and backend-specific fields. Multi-step attempts keep each step’s native session separately. Media are referenced by relative path. Older result directories with `trajectory.jsonl` can still be imported.
+A `taskId` can have multiple attempts within a run. Match `attemptId` to the saved `result.json`. Tracer reads valid outcomes from `assessment`. Missing pass/fail values and scores remain unset. For timing or throughput, see [measurements and files](reference/results.md).
+
+Built-in solvers publish an ATIF-v1.7 document at `agent/trajectory.json`. Tracer reads the latest checkpoint during ordinary attempts. Runs using the measurement-point layout publish each phase trajectory, such as `performance/agent/trajectory.json`, when the attempt is committed. Both layouts support offline imports. Tool calls and their matching `observation.results` appear on the same step. The solver also records the sanitized JSON entries from `session.jsonl` in ATIF’s `extra.native_events`, preserving their order and backend-specific fields. Multi-step attempts keep each step’s native session separately. Media are referenced by relative path.
 
 During ordinary attempts, Hermes and DeepAgents Bundles that use Evaluator's middleware publish trajectory updates as they run. A tool call can appear in **Trajectory** before its result arrives. The waterfall uses captured tool times when both endpoints came from the runtime. Otherwise it uses the existing timing for the step. DeepAgents Bundles that omit the middleware publish their trajectory from the final graph messages.
 
 **Feedback** shows rule-based diagnostics and suggested actions. When LLM analysis identifies a specific step, select **Locate step** to open it in the trajectory waterfall.
 
 ![Tracer Feedback showing suggested actions, rule diagnostics, and an LLM finding linked to a failed tool call](imgs/tracer-trajectory-analysis.png)
+
+### Compare two runs
+
+Open the current run in **Feedback**, choose **Link parent**, select the earlier run and click **Confirm**. The page lists recorded configuration changes. For example, it shows a Harness switch from MiniMax Code to OpenCode even when the model stays the same. A change of evaluation protocol or benchmark scope makes the verdict inconclusive. If the fingerprints differ but the summaries cannot locate the change, compare the configurations used for both runs.
+
+Start with **Judgment coverage**, the share of recorded tasks with a pass/fail result. **Overall success rate** shows the share of those tasks that passed. **Matched success rate** compares both runs on the same tasks with pass/fail results in both.
+
+Suppose the parent passed 20 of 40 tasks. The current run passes the same 20 and verification times out on the others.
+
+| Metric | Parent | Current |
+| --- | --- | --- |
+| Judgment coverage | 40/40 (100%) | 20/40 (50%) |
+| Overall success rate | 20/40 (50%) | 20/20 (100%) |
+| Matched success rate | 20/20 (100%) | 20/20 (100%) |
+
+All 20 matched results stayed the same, so the verdict is **Inconclusive**. Check why verification timed out and obtain the missing judgments before comparing again. Even equal coverage can hide differences in which tasks were judged.
+
+Tracer marks an overall success-rate change as significant only when the same set of at least 20 tasks has pass/fail results in both runs, the difference is at least 2 percentage points and its 95% confidence interval excludes zero. Tracer reports changes from failure to success and from success to failure separately.
+
+Execution errors and failed answers can overlap in the task summary. A solver timeout judged as a failure counts as an error and contributes to the success-rate denominator. A verifier timeout without a judgment counts only as an error. A score without a pass/fail result still contributes to the mean score.
 
 ## Collector Configuration
 
@@ -35,7 +57,7 @@ Set these environment variables in the shell where you launch the evaluation or 
 | Variable | Default | What it controls |
 | --- | --- | --- |
 | `TRACER_URL` | `http://127.0.0.1:8787` | Collector address. A URL passed to `run --tracer` or `tracer serve --url` takes precedence. |
-| `TRACER_DB` | `.cache/tracer/trace.db` | SQLite database. To keep an existing history, point this at its database file. |
+| `TRACER_DB` | `.cache/tracer/trace.db` | Use a new SQLite database or an existing database with `user_version = 2`. Keep an older database with its original Tracer. |
 | `TRACER_SPOOL` | `.cache/tracer/spool` | Directory for queued attempt data. |
 | `TRACER_LOG` | `collector.log` next to the database | Overrides the log path for a Collector started with `arsi-evaluator tracer serve`. Automatic startup through `run --tracer` writes beside the database. |
 | `TRACER_COLLECTOR` | Bundled Collector entry point | Path to a different Collector entry point. |

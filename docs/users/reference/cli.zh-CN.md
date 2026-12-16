@@ -9,7 +9,7 @@
 | 完整命令 | 用途 | 可选参数 |
 | --- | --- | --- |
 | `arsi-evaluator --help` | 查看当前安装版本提供的命令。`-h` 是 `--help` 的简写。 | — |
-| `arsi-evaluator <command> --help` | 查看具体命令或子命令的帮助，例如 `arsi-evaluator kernel profile --help`。 | — |
+| `arsi-evaluator <command> --help` | 查看具体命令或子命令的帮助，例如 `arsi-evaluator run --help`。 | — |
 | `arsi-evaluator help [command]` | 查看某个顶层命令的帮助。直接运行 `arsi-evaluator` 或 `arsi-evaluator help` 会显示顶层帮助。 | — |
 
 ## 选择 Benchmark 和配置实验
@@ -38,12 +38,13 @@
 | `arsi-evaluator logout <harness>` | 删除本机独立登录，保留原系统账户。 | — |
 | `arsi-evaluator run <yaml>` | 执行评测并保存结果。 | `--patch <path>`, `--network <yaml>`, `--progress <mode>`, `--task-ids-file <json>`, `--model <name>`, `--endpoint <url>`, `--api-key <key>`, `--api-key-env <name>`, `--allow-native-auth-in-docker` |
 | `arsi-evaluator run <yaml> --dry-run` | 解析数据集并列出所选任务 ID，必要时会下载数据集。 | 见 `run` 一行 |
-| `arsi-evaluator run <yaml> --resume [run-id]` | 续跑已有评测。省略 ID 时自动选择可续跑的 Run。 | 见 `run` 一行 |
+| `arsi-evaluator run <yaml> --resume [run-id]` | 在支持续跑的运行中重新执行未完成或无效的任务。 | 见 `run` 一行 |
 | `arsi-evaluator run <yaml> --tracer [url]` | 运行评测并将 Attempt 证据同步到 Tracer。传入 URL 可指定本次使用的 Collector 地址。 | 见 `run` 一行 |
 | `arsi-evaluator retry --run <id-or-directory>` | 在原 Run 内补测符合条件的网络失败任务。可重复传入 `--task-id` 缩小范围，用 `--request-id` 避免重复提交，并用 `--reason` 记录原因。 | `--task-id <id>`, `--request-id <id>`, `--reason <text>`, `--network <yaml>`, `--progress <mode>` |
-| `arsi-evaluator report <run-dir>` | 从已保存结果离线重建指标和 `report.md`，无需模型 API key。 | — |
+| `arsi-evaluator report <run-dir>` | 按保存的记录和插件重建报告，无需模型密钥。 | — |
+| `arsi-evaluator compare-recommendation <base-run-dir> <fast-run-dir>` | [逐请求对比推荐候选和分数](../benchmarks/recommendation.zh-CN.md)，以 JSON 输出。 | — |
 
-`--dry-run` 与 `--resume` 互斥。 [网络补测条件](../network-retry.zh-CN.md#命令)
+`--dry-run` 与 `--resume` 互斥。`--resume` 后跟运行 ID。仅当输出目录下恰好有一份运行时才可省略 ID。`retry --run` 也接受运行目录。`manifest.json` 中的 `protocol.recovery` 为 `single-run` 时，这两种恢复方式都不可用。[结果指南](results.zh-CN.md) · [补测条件](../network-retry.zh-CN.md#命令)
 
 `inspect` 和 `run --dry-run` 离线识别显式来源，不执行自定义构建。`protocol: pending` 表示运行前还需探测。支持预热的 Benchmark 可用 `warmup` 验证安装。`run --resume` 会核对当前来源，若出现 `SOURCE_CHANGED`，请还原原始输入或新建实验。`retry` 对符合条件的失败任务读取原运行保留的快照和锁。详见 [Solver 配置](../solvers.zh-CN.md)。
 
@@ -69,19 +70,20 @@ arsi-evaluator tracer status
 
 ## 算子测量
 
-| 完整命令 | 用途 | 可选参数 |
-| --- | --- | --- |
-| `arsi-evaluator kernel precision --problem <path> --kernel <path> --out <json>` | 在 NPU 上对照参考结果验证候选算子。`--seeds` 接受带引号的空格分隔列表，默认 `"0 1"`。 | `--seeds <list>`, `--device <n>`, `--python <executable>` |
-| `arsi-evaluator kernel bench --problem <path> --kernel <path> --out <json>` | 测量候选算子在 NPU 上的运行耗时。精度验证使用 `kernel precision`。 | `--device <n>`, `--python <executable>` |
-| `arsi-evaluator kernel profile --problem <path> --kernel <path> --out <json>` | 单独采集候选算子的 NPU 性能数据。轮次、回放种子和采集前预热次数分别默认 `0`、`0`、`25`。 | `--round <n>`, `--seed <n>`, `--warmup <n>`, `--device <n>`, `--python <executable>` |
+使用同一个 `run` 命令。在 [kernel 实验文件](../../../playbook/kernel/existing.yaml)中提供候选清单，按[操作说明](../benchmarks/kernel-npu.zh-CN.md#选择操作)设置 `benchmark.config.operation`。可选 `evaluate`、`precision`、`bench`、`profile` 或 `full-call`。
 
-`kernel` 子命令的 `--problem` 指向问题和参考实现定义，`--kernel` 指向候选实现，`--out` 指定结果 JSON。`--device` 接收逻辑 NPU 编号，`--python` 指定 Python 可执行文件。设备值为 `0` 时由 worker 从环境中选择，环境未指定时使用设备 `0`。[算子命令示例](../benchmarks/kernel-npu.zh-CN.md#独立测量原子)
+```bash
+arsi-evaluator inspect playbook/kernel/existing.yaml
+arsi-evaluator run playbook/kernel/existing.yaml
+```
+
+运行前设置 `KERNEL_MANIFEST` 和 `KERNEL_EVAL_PYTHON`。查看结果时使用 `arsi-evaluator report <run-dir>` 重建报告，不会重新执行算子。
 
 ## 多个命令共用的选项
 
 - `--patch <path>` 加载指定的插件 patch，路径相对于当前工作目录。已安装的扩展和显式 patch 可以增加命令或 `run` 选项。插件命令也接受 `--patch` 以发现插件。[外部插件加载](../../development/add-external-plugin.md)
 - `--network <yaml>` 为本次命令指定网络配置。`--progress <mode>` 接受 `auto`（默认）、`tty` 或 `plain`。[网络配置](../network.zh-CN.md) · [实时执行预览](../usage.zh-CN.md#实时执行预览)
-- `--task-ids-file <json>` 读取含 `taskIds` 数组的 JSON 对象，替换配置里的选题 ID，并清除偏移、最大任务数和抽样设置。`--resume [run-id]` 省略 ID 时自动选择可续跑的 Run。`--dry-run` 与 `--resume` 互斥。[选题](../usage.zh-CN.md#查看并保存实际任务-id) · [续跑](../usage.zh-CN.md#续跑与重建报告)
+- `--task-ids-file <json>` 从 JSON 的 `taskIds` 读取选题，替换原有 ID 并清除抽样、偏移和题数限制。推理压测用负载配置选择请求。[选题方法](../usage.zh-CN.md#查看并保存实际任务-id)
 - `run --model` 和 `run --endpoint` 分别覆盖 Solver 模型和 API 地址。凭证可通过 `--api-key-env <name>` 或 `--api-key <key>` 提供，两者互斥。使用环境变量名可避免将 key 写在命令行中。[模型服务](../solvers.zh-CN.md)
 
 命令失败的退出码见[错误码与退出码](errors.zh-CN.md)。

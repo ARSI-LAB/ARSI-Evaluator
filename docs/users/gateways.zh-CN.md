@@ -81,6 +81,7 @@ services:
 
 benchmark:
   name: gsm8k
+evaluation:
   solver:
     name: codex
 
@@ -121,6 +122,7 @@ benchmark:
   name: simpleqa
   config:
     judgeService: judge
+evaluation:
   solver:
     name: codex
     service: candidate

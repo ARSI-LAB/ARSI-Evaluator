@@ -105,7 +105,7 @@ arsi-evaluator run playbook/terminalbench/terminalbench-4.0.yaml
 arsi-evaluator run playbook/terminalbench/terminalbench-4.0.yaml --resume
 ```
 
-续跑同样需要检查和准备环境。已有有效结果会跳过，未完成或无效任务按恢复规则重新执行；Evaluator 代码允许更新并重新构建，配置、来源、外部插件及待评测 Bundle、Harness 版本仍需匹配，详见[续跑与重建报告](../usage.zh-CN.md#续跑与重建报告)。不使用 `--resume` 的新运行也能复用镜像。
+续跑仍要检查环境。已经拿到有效结果的题会跳过。保持配置、来源、外部插件及被测程序的版本一致。多次运行共用同一个输出目录时，给 `--resume` 指定运行 ID。连接服务的压测即使使用 Docker 也需要新建运行。详见[续跑与重建报告](../usage.zh-CN.md#续跑与重建报告)。
 
 ## amd64 镜像能在 ARM64 节点运行吗？
 
@@ -196,7 +196,7 @@ Harbor 任务从 `task.toml` 读取 CPU 预算，传给求解和验证环境。D
 
 ## 清理超时或证据收集失败是否表示模型答错？
 
-不能据此判断。检查 attempt 的 `result.json`：`scoreStatus` 表示评分是否有效，`cleanupStatus` 表示资源是否确认释放；`files.json` 列出缺失或读取失败的证据。
+先看[每次尝试的结果](../reference/results.zh-CN.md)。`assessment.status` 说明这次判定能否采用，`cleanupStatus` 说明资源是否确认释放。`collection` 和 `files.json` 分别记录轨迹、产物收集情况及缺失文件。
 
 - `CLEANUP_TIMEOUT` / `CLEANUP_FAILED`：确认日志中的容器 ID、具体操作和 Docker daemon 状态。资源未确认释放时停止派发，先恢复清理再续跑；增加整题超时不会延长清理预算。
 - `ARTIFACT_COLLECTION_INCOMPLETE`：轨迹、session 或业务产物可能缺失；若已获得合法 verifier 结果，评分仍保留，并标记证据不完整。

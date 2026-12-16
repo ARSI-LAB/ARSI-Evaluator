@@ -77,21 +77,14 @@ work/
 
 ## 2. 实现并编译插件
 
-独立项目使用包根导出的组件类型。Cordis 的 `Context` 类型本身没有声明 Evaluator 注入的 `evaluator` 服务。在 `src/context.ts` 声明本例用到的 `register()` 签名，`inject` 会在运行时声明对该服务的依赖。
+在 `src/context.ts` 使用公开注册表类型，声明插件需要的接口。
 
 ```ts
 import type { Context } from "@deepseek-ai/cordis";
-import type { PluginConfigValidator, PluginFactory, PluginRole } from "arsi-evaluator";
+import type { EvaluatorRegistry } from "arsi-evaluator";
 
 export type EvaluatorPluginContext = Context & {
-  evaluator: {
-    register<R extends PluginRole, T>(
-      role: R,
-      name: string,
-      validate: PluginConfigValidator<T>,
-      factory: PluginFactory<R, T>,
-    ): () => Promise<void>;
-  };
+  evaluator: Pick<EvaluatorRegistry, "register" | "registerComponent">;
 };
 ```
 
@@ -118,7 +111,7 @@ export function apply(ctx: EvaluatorPluginContext): void {
       name: "valid-count",
       async compute(snapshot) {
         return {
-          valid: snapshot.records.filter(record => record.scoreStatus === "valid").length,
+          valid: snapshot.records.filter(record => record.assessment.status === "valid").length,
           selected: snapshot.run.taskIds.length,
         };
       },
@@ -127,7 +120,7 @@ export function apply(ctx: EvaluatorPluginContext): void {
 }
 ```
 
-`valid` 表示评分有效的任务数，不是答对数；性能评测的 `scoreStatus` 为 `not-applicable`，不会计入。插件只读取已保存的快照，不需要模型 key，也能用于离线报告重建。
+`valid` 统计所有有效结论，包括未判对错的有效测量。统计答对数时再检查 `record.assessment.passed === true`。该指标只读取保存的快照。
 
 首次安装并构建：
 
@@ -138,24 +131,25 @@ pnpm build
 
 首次安装后提交插件自己的 `pnpm-lock.yaml`，后续安装使用 `pnpm install --frozen-lockfile`。修改 TypeScript 后重新构建；Evaluator 拒绝直接加载 `.ts` 入口。Evaluator 根目录的构建不会自动编译这个独立项目。
 
-其他组件也使用相同的 `register(role, name, validate, factory)`。从包根导入公共类型，不导入 `arsi-evaluator/src/...`。`validate` 只校验配置，资源在工厂或运行阶段创建；工厂使用 `runtime.resolvePath()` 解析实验相对路径。持有长连接、临时目录等资源时，在插件作用域注册 `ctx.effect(() => () => resource.close())`；attempt 资源按对应 session 契约释放。详见[组件接口与生命周期](plugins.md)。
+公共角色使用 `register`，领域组件使用 `registerComponent` 和带版本的契约。通过包根 `arsi-evaluator` 导入公共类型。校验设置时不启动任务或分配资源。
 
 ### 独立项目中的 Solver
 
-沿用第 1 步的项目结构。把[固定回复 Solver 的实现](add-solver.md#最小示例)保存为独立项目中的 `src/fixed-answer.ts`，将 `Solver` 类型的导入改为 `import type { Solver } from "arsi-evaluator"`。将 `src/index.ts` 写成以下入口，并在独立项目中运行 `pnpm build`。
+沿用第 1 步的项目结构。把[固定回复 Solver 的实现](add-solver.md#最小示例)保存为独立项目中的 `src/fixed-answer.ts`，把 `TrajectoryWriter` 和 `Solver` 的导入合并为 `import { TrajectoryWriter, type Solver } from "arsi-evaluator"`。将 `src/index.ts` 写成以下入口，并在独立项目中运行 `pnpm build`。
 
 ```ts
+import { solverContract } from "arsi-evaluator";
 import type { EvaluatorPluginContext } from "./context.js";
 import { createFixedAnswerSolver, parseFixedAnswerConfig } from "./fixed-answer.js";
 
 export const inject = ["evaluator"];
 
 export function apply(ctx: EvaluatorPluginContext): void {
-  ctx.evaluator.register("solver", "external-fixed-answer", parseFixedAnswerConfig, createFixedAnswerSolver);
+  ctx.evaluator.registerComponent(solverContract, "external-fixed-answer", parseFixedAnswerConfig, createFixedAnswerSolver);
 }
 ```
 
-按第 3 步创建文件方式的 patch，`name` 指向 `./dist/index.js`，`id` 可用 `custom-solver`。将 Solver 示例里的 `experiment.yaml` 和 `gpqa.csv` 保存到独立项目，把 YAML 中的 `benchmark.solver.name` 改为 `external-fixed-answer`，并设置示例中的 `EXAMPLE_SOLVER_KEY`。在独立项目目录执行以下命令。
+按第 3 步创建文件方式的 patch，`name` 指向 `./dist/index.js`，`id` 可用 `custom-solver`。将 Solver 示例里的 `experiment.yaml` 和 `gpqa.csv` 保存到独立项目，把 YAML 中的 `evaluation.solver.name` 改为 `external-fixed-answer`，并设置示例中的 `EXAMPLE_SOLVER_KEY`。在独立项目目录执行以下命令。
 
 ```bash
 arsi-evaluator inspect experiment.yaml --patch cordis.patch.yaml
@@ -206,9 +200,6 @@ services:
     api_key: ${MODEL_API_KEY}
 benchmark:
   name: gsm8k
-  solver:
-    name: simpleagent
-    service: default
 environment: local
 scheduler:
   name: local
@@ -223,18 +214,22 @@ run:
   maxTasks: 1
 output:
   directory: ./results
+evaluation:
+  solver:
+    name: simpleagent
+    service: default
 ```
 
-显式 `metrics` 列表替换默认列表，需要的内置指标也要列出。其他 role 的配置位置如下；这些是字段路径，填写对应的 `{ name, config }`：
+显式 `metrics` 会替换默认列表。上例保留了三个通用指标，再加入自己的 `valid-count`。配置位置取决于你注册了什么。
 
-| role | 用户 YAML 位置 |
+| 注册方式 | 实验里写在哪里 |
 | --- | --- |
-| `benchmark` | `benchmark` |
-| `solver` / `verifier` | `benchmark.solver` / `benchmark.verifier` |
-| `environment` / `scheduler` / `store` / `reporter` | 同名顶层字段 |
-| `metrics` | 顶层 `metrics` 列表项 |
+| `register` 注册公共角色 | `benchmark`、`environment`、`scheduler`、`store`、`reporter` 使用同名顶层字段，`metrics` 是列表 |
+| `registerComponent` 提供 Harness 组件 | `evaluation.solver` 或 `evaluation.verifier`，需要模型时可用 `service` 选择已声明的服务 |
+| `registerComponent` 提供推理驱动 | 由推理协议和 Profile 选择，目标和负载见[推理配置](../users/benchmarks/inference-workloads.zh-CN.md) |
+| `registerProtocol` 定义新评测 | 顶层 `protocol` 选名称，`evaluation` 放该协议的配置，见[记忆示例](add-domain.md) |
 
-Solver 的模型服务通过 `benchmark.solver.service` 选择；需要模型的 Verifier 使用 `benchmark.verifier.service`。配置私有字段写在各自 `config` 中，不放进 patch。需要 Profile 默认组合时，另见[Benchmark 开发指南](benchmarks.md)。
+patch 只告诉宿主去哪里加载代码。默认组合见[Benchmark 开发指南](benchmarks.md)。
 
 ## 5. 验证加载并运行
 

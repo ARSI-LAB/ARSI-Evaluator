@@ -2,7 +2,7 @@
 
 English | [中文](multimodal.zh-CN.md)
 
-Tasks declare public files in `attachments`. Model services declare accepted inputs in `inputModalities`. A file in the workspace alone is not a model image input.
+For `harness`, the benchmark declares public image and PDF files in `attachments` and the service advertises `inputModalities`. Check that the request actually carries the file contents. For load tests use [AISBench multimodal workloads](benchmarks/aisbench.md).
 
 ![Public attachments reach the model through a compatible Solver as image bytes, rendered PNG pages, or original PDF bytes](imgs/11-flowchart-multimodal-input.png)
 
@@ -68,7 +68,7 @@ External Solvers default to text and must implement and declare their modalities
 - DeepAgents currently uses OpenAI-compatible Chat Completions. Declaring image capability enables `view_image`, restricted to the public workspace. Its output reaches the same target model.
 - Hermes uses native image routing and rejects an explicit text route. Images currently require `openai-completions`; the adapter does not substitute a separate vision model.
 - JiuwenSwarm images require `openai-completions` and an explicit `inputModalities: [text, image]`. The adapter enables `react.enable_read_image_multimodal` and `model_client_config.supports_vision`, rejecting an explicit `false`. Initial attachments and native `read_file` images are preserved together, without a separate vision model. The pinned runtime accepts PNG, JPEG and WebP initial images up to 10 MiB each. Local installations need the matching Python interpreter beside the process entry point.
-- Dify requires `solver.config.dify.filesInput` and an accepting start-node file variable bound directly to an LLM file selector or a file reference in its ordinary prompt template. The LLM must lead to an end node and use the declared target model name. Native PDFs are uploaded and bound as `document`, without text extraction or automatic page rendering. Upload and workflow calls use the same user.
+- Dify requires `evaluation.solver.config.dify.filesInput` and an accepting start-node file variable bound directly to an LLM file selector or a file reference in its ordinary prompt template. The LLM must lead to an end node and use the declared target model name. Native PDFs are uploaded and bound as `document`, without text extraction or automatic page rendering. Upload and workflow calls use the same user.
 - Every Dify multimodal execution needs Console access through `DIFY_ADMIN_API_KEY` or `DIFY_EMAIL` / `DIFY_PASSWORD`. The deployed Provider must advertise `vision` for images and `document` for PDFs; otherwise execution fails before Dify can silently drop files. Configure the Provider and model in the [example Bundle](../../tests/fixtures/multimodal/dify/workflow.yaml). Model credentials remain on the Dify server.
 
 For the native PDF test fixture, set `DIFY_BASE`, `MODEL_NAME` and Console credentials, then run from the source repository root:
@@ -98,8 +98,8 @@ benchmark:
 
 Use real names from the locked corpus. Selection never uses private answer/source columns. This adds visual inputs while retaining the corpus and must be reported as a separate experimental variant.
 
-Results and `agent/input-media/` retain attachment identities, PDF mode, rendering parameters, originals, and page images. Page caches use source digest, renderer version, DPI, and page number; cached output digests are checked before reuse. Dify saves upload receipts within the attempt.
+In an attempt's `result.json`, `result.payload.inputAttachments` records the final step's attachment digests, modes and applicable rendering settings. See `agent/input-media/` for input lists and files. Page caches use source digest, renderer version, DPI and page number. Output digests are checked before reuse. Dify saves upload receipts within the attempt. See [result files](reference/results.md).
 
 Pi keeps SDK session media during execution, then replaces encoded images in final evidence with independent artifact references. DeepAgents and DSH also avoid duplicating image bytes in ordinary trajectories. Harness runtime caches retain their native lifecycle.
 
-Benchmark authors must lock public attachment files in `SourceLock` and encode input policy in configuration or locked task metadata. Existing configuration/source/plugin consistency checks protect resume; do not change selection under an unchanged source version. See [multimodal development](../development/multimodal.md) for the contract and controlled tests.
+Lock public files in `SourceLock` and keep input selection in configuration or locked metadata. A changed input policy requires a new run. See [multimodal development](../development/multimodal.en.md) for contracts and controlled checks.

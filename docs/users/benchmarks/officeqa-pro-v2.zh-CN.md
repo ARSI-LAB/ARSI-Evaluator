@@ -68,7 +68,7 @@ benchmark:
 | `dockerExecutable` | `docker`，私有评分容器使用的 Docker 命令 |
 | `tolerance` | `0`，数值相对误差容忍值，范围 `[0, 1]`，例如 `0.01` 表示 1% |
 
-默认 Docker、simpleagent、本地单并发、单题 3600 秒，批量环境准备预算 3600 秒。可按[Solver 指南](../solvers.zh-CN.md)替换 Agent；不支持 local 宿主环境，也不配置额外 verifier 或裁判模型。
+OfficeQA Pro V2 使用 `harness`，默认用 Docker、SimpleAgent 和本地调度，每次运行一题。单题限时和默认环境准备时限各为 3600 秒。要更换 Agent，设置 [`evaluation.solver`](../solvers.zh-CN.md)。评分由题库自带的脚本完成，省略 `evaluation.verifier`，无需裁判模型。该题库不支持 local 环境。
 
 JSON 格式保留官方 `document.elements` 和页面结构。公开文档位于 `/corpus`，保留原始文件名，Agent 在 `/workspace` 工作；镜像提供 Python 3、ripgrep、`pdftotext` 和 `pdftoppm`。需要原始 PDF 输入时使用 [原始 PDF 示例](../../../playbook/officeqa-pro-v2/officeqa-pro-v2-original-pdf.yaml)。
 
@@ -80,9 +80,9 @@ JSON 格式保留官方 `document.elements` 和页面结构。公开文档位于
 
 Prompt 要求用 `<FINAL_ANSWER>…</FINAL_ANSWER>` 提交单行、简短答案，解释放在标签外。最终答案的提取、数值、货币、会计负数、单位、百分比、文本标签和列表匹配均遵循固定版本的官方脚本。`tolerance: 0` 表示数值零容忍度，不代表原始字符串逐字相等。官方函数在输入不符合其答案规则时可返回零分。
 
-每题得分为 0 或 1；报告使用现有成功率、耗时和 token usage 指标。验证详情保存脚本 revision、SHA-256、容忍度和语料格式。Python/Docker 启动失败、超时、取消或无效评分输出不会伪装成合法零分。不同语料格式或容忍度的成绩应分别注明；PDF 和解析 JSON 评测的输入条件不同。
+打开[每题结果](../reference/results.zh-CN.md)，先看 `assessment.status`。正常判分时，`assessment.score` 为 0 或 1。`result.payload.verdict.details` 记录评分脚本版本、SHA-256、容差和语料格式。评分容器启动失败、判分超时、取消或输出无效都要单独排查。比较成绩时注明文档格式和容差。
 
-默认不在结果中额外保存参考答案。需要审阅时可启用 `run.includeTaskAnswer: true`，该选项只在求解结束后写入结果，不向 Solver 提供答案。`/workspace` 作为任务产物收集，轨迹沿用现有结果目录。
+默认不额外保存参考答案。要复核答案，可启用 `evaluation.includeTaskAnswer: true`，作答结束后从 `result.payload.task.answer` 查看。Agent 无法事先读取这个答案。`/workspace` 作为任务产物收集。
 
 续跑与离线报告：
 

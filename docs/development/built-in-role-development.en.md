@@ -1,85 +1,81 @@
-# Developing a Built-in Component Role
+# Add a metric to an existing role
 
 > English | [中文](./built-in-role-development.md)
 
-This example adds `runGuard` alongside roles such as `environment` and `scheduler`. An experiment can select a guard. The built-in `task-limit` checks the configured `run.maxTasks` and rejects a run if the limit is missing or exceeds its policy. Experiments that omit `runGuard` follow the existing execution path.
+This example implements `assessed-count`. Suppose two tasks were selected. One answer was wrong and the other task's verifier never started. We want “2 selected, 1 assessed.” The wrong answer has a definite outcome. Accuracy is a separate metric.
 
-## 1. Define the role and contract
+The example name becomes available after you add the code and rebuild. To try an existing metric, see [extension points](add-built-in-plugin.en.md).
 
-Create `src/core/contracts/run-guard.ts`. The caller passes only the data the guard needs.
+## 1. Read saved results
+
+Create `src/plugins/metrics/assessed-count.ts`. `selectedRecords` checks the currently selected records. `isEvaluationComplete` uses both execution status and assessment. Superseded attempts stay in history without counting twice.
 
 ```ts
-export interface RunGuard {
-  assertAllowed(maxTasks: number | null): void;
+import type { Metrics } from "../../core/contracts/metrics.js";
+import type { ResultSnapshot } from "../../core/contracts/result.js";
+import { isEvaluationComplete } from "../../core/results/evaluation-outcome.js";
+import { selectedRecords } from "./records.js";
+
+export class AssessedCountMetrics implements Metrics {
+  readonly name = "assessed-count";
+
+  async compute(snapshot: ResultSnapshot) {
+    const current = selectedRecords(snapshot);
+    return {
+      selected: snapshot.run.taskIds.length,
+      assessed: current.filter(isEvaluationComplete).length,
+    };
+  }
 }
 ```
 
-Import `RunGuard` in [plugin.ts](../../src/core/contracts/plugin.ts). Add `"runGuard"` to `PluginRole` and `runGuard: RunGuard` to `RoleImplementations`. The factory uses the existing `PluginFactoryContext`. The [registry](../../src/application/plugins/registry.ts) already looks up components by role and name, so the example uses its existing `register()` and `prepare()`.
+`selected` includes pending tasks. `assessed` includes valid wrong answers, valid zeros from agent deadlines and valid unscored measurements. It preserves missing judgements as missing and does not require `passed`.
 
-## 2. Register a built-in implementation
+## 2. Register the implementation
 
-Create `src/plugins/run-guards/index.ts`. The validator checks plugin configuration. The factory creates the component, and `assertAllowed()` performs the run check.
-
-```ts
-import type { Context } from "@deepseek-ai/cordis";
-import type { RunGuard } from "../../core/contracts/run-guard.js";
-import { expectPositiveInteger, expectRecord, rejectUnknown } from "../../core/validation/input.js";
-
-export function apply(ctx: Context): void {
-  ctx.evaluator.register("runGuard", "task-limit", (value: unknown) => {
-    const config = expectRecord(value, "task-limit");
-    rejectUnknown(config, ["maxTasks"], "task-limit");
-    return { maxTasks: expectPositiveInteger(config.maxTasks, "task-limit.maxTasks") };
-  }, (config): RunGuard => ({
-    assertAllowed(maxTasks) {
-      if (maxTasks === null || maxTasks > config.maxTasks) {
-        throw new Error(`run.maxTasks must be at most ${config.maxTasks}`);
-      }
-    },
-  }));
-}
-```
-
-In [src/plugins/index.ts](../../src/plugins/index.ts), import `apply as runGuards` and call `runGuards(ctx)` from the existing `apply(ctx)`.
-
-## 3. Accept a selection in experiment configuration
-
-| File | Change |
-| --- | --- |
-| [user-schema.ts](../../src/config/user-schema.ts) | Add `runGuard?: string \| PluginSelection` to `UserConfig`. Allow `runGuard` as a top-level field. If `record.runGuard !== undefined`, set `result.runGuard` to `normalizeSelection(record.runGuard, "runGuard")`. |
-| [config.ts](../../src/core/contracts/config.ts) | Add `runGuard?: Selection` to `EffectiveConfig`. |
-| [effective.ts](../../src/config/effective.ts) | In the object returned by `parseEffectiveConfig()`, add `runGuard: parseSelection(source.runGuard, "runGuard")` when the input contains the field. Omit the property when the selection is absent. |
-| [load.ts](../../src/config/load.ts) | Add `if (experiment.runGuard) registry.validate("runGuard", experiment.runGuard);` inside the plugin validation block so `inspect` checks the registered name and private configuration. |
-
-The example uses an explicit YAML selection. The existing [resolve.ts](../../src/config/resolve.ts) merge carries the selection through. To support Benchmark Profile defaults, also allow the field in [profile-schema.ts](../../src/config/profile-schema.ts) and check how defaults and user selections merge.
-
-## 4. Create and invoke the component
-
-In [components.ts](../../src/core/contracts/components.ts), import the contract and add `runGuard?: RunGuard` to `RunComponents`. In `createRunComponents()` in [create-components.ts](../../src/application/plugins/create-components.ts), prepare the factory alongside the other roles.
+Add this import to the [metrics entry point](../../src/plugins/metrics/index.ts).
 
 ```ts
-const guardSelection = config.experiment.runGuard;
-const createRunGuard = guardSelection === undefined
-  ? undefined
-  : ctx.evaluator.prepare("runGuard", guardSelection);
+import { AssessedCountMetrics } from "./assessed-count.js";
 ```
 
-After factory validation, create the instance with the existing `runtime`.
+Add this line in `apply(ctx)` after the `empty` validator in that file. `empty` rejects unknown configuration fields.
 
 ```ts
-const runGuard = await createRunGuard?.(runtime);
+ctx.evaluator.register("metrics", "assessed-count", empty, () => new AssessedCountMetrics());
 ```
 
-Add `...(runGuard === undefined ? {} : { runGuard })` to the returned object. In `executeEngine()` in [engine.ts](../../src/core/execution/engine.ts), call the guard after the existing `signal.throwIfAborted()`, before opening a saved run or preparing tasks.
+This uses the existing `metrics` role and experiment field. The calculation only needs the snapshot, so rebuilding a report requires no model, container or accelerator.
 
-```ts
-components.runGuard?.assertAllowed(config.experiment.run.maxTasks);
+## 3. Select the metric
+
+At the repository root, copy the experiment and append the YAML fragment to the copy. Merge into an existing `metrics` list to avoid duplicate keys.
+
+```bash
+mkdir -p .scratch/metric-example
+cp playbook/gsm8k/gsm8k-quick-start.yaml .scratch/metric-example/experiment.yaml
 ```
 
-The guard runs on each entry to the Engine, including resumes and retries that start another Engine execution. It checks run configuration once, so online retries within the same run do not trigger it per task. `inspect` validates the selection and plugin options. The Engine performs the runtime check.
+```yaml
+metrics:
+  - name: success-rate
+  - name: assessed-count
+```
 
-## 5. Verify behavior and choose the scope
+Configure the model as in the [quick start](../users/quick-start.md). Check types, build, run the existing regression tests and try the example. The last command sends requests to the model.
 
-- Run `pnpm check:dependencies`, `pnpm typecheck`, and `pnpm build`, then follow the [minimal example](add-built-in-plugin.en.md#minimal-example). Try an unknown implementation or invalid `maxTasks` to verify that `inspect` rejects it. Run a controlled evaluation with an allowed limit to verify that the Engine proceeds.
-- Cover existing YAML and saved configurations when adding optional fields. Check that a run and resume still work with the field omitted. If a role owns processes or connections, register cleanup in its Cordis plugin scope with `ctx.effect()` and verify success, failure, and cancellation.
-- The example verifies local execution. Before adding Ray support, decide whether the role runs on the coordinator or worker, then check configuration transport, version checks, and credential redaction. Export the new contract from the [package root](../../src/index.ts) if independent TypeScript plugins will implement it.
+```bash
+pnpm typecheck
+pnpm build
+pnpm exec vitest run tests/unit/metrics.test.ts tests/integration/plugin-loading.test.ts
+node dist/cli.js inspect .scratch/metric-example/experiment.yaml
+node dist/cli.js run .scratch/metric-example/experiment.yaml
+```
+
+## 4. Verify the counts
+
+- Look for `assessed-count` in `experiment.metrics` in the inspection output. Check `metrics.json` in the run directory. Both counts should be 2 when both answers are graded, even if an answer was wrong.
+- Recompute with `node dist/cli.js report <run-dir>`. The counts should be identical with the model offline.
+- Add tests for a valid zero, unavailable verification, multiple attempts for one task, no records and a corrupt snapshot. Existing tests only cover existing implementations.
+
+When calculations need domain-specific data, put them in the corresponding `src/domains/<domain>/metrics/` directory and use the appropriate [result reader](../users/reference/results.md). Measurements with `resultLayout` use category files. Implement `measurementFiles` from the [Metrics interface](../../src/core/contracts/metrics.ts) to publish those files.

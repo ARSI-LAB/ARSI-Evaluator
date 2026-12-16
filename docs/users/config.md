@@ -4,7 +4,17 @@ With `services.<name>.auth: native`, the solver uses the official login. Omit `b
 
 > English | [中文](./config.zh-CN.md)
 
-For field paths, types, defaults, and plugin-specific options, see the [experiment YAML field reference](reference/experiment-yaml.md).
+Choose a `benchmark` first. All three protocols use `arsi-evaluator run <experiment.yaml>`.
+
+| Goal | Inputs | Scale |
+| --- | --- | --- |
+| Answer questions or use tools (`harness`) | A benchmark and `services`. Use `evaluation.solver` to change agents | `run.maxTasks` limits tasks and `scheduler.concurrency` limits tasks running together |
+| Test inference (`infer-engine`) | `evaluation.target` and `evaluation.workload` | Set requests or traces in the workload and select load levels with `evaluation.concurrency` |
+| Evaluate existing kernels (`operator`) | Point `benchmark.config.manifest` at the candidates | Select candidates and an operation for serial local execution |
+
+[Examples by protocol](#choose-an-experiment-mode) · [Fields, types and defaults](reference/experiment-yaml.md) · [Result files](reference/results.md)
+
+For example, WorkBuddy Office supplies its verification method and environment. Provide the model service and scenario.
 
 Harness experiments can declare shared gateways under `gateways` and reference them with `services.<name>.gateway`. The solver determines the default gateway protocol. See [Magpie setup and examples](gateways.md) for mixing gateway services with direct API keys.
 
@@ -26,17 +36,17 @@ Use the [Office](../../playbook/workbuddy/workbuddy-office.yaml) or [DeepSWE](..
 
 See [Playbook](../../playbook/README.md) for production YAML and [benchmark guides](benchmarks/README.md) for versions, scoring, and requirements.
 
-Terminal-Bench/SWE-bench Verified use `benchmark.name: terminalbench/swebench`, defaulting to 2.0/1.0. GSM8K, HumanEval, and MMLU profiles also supply cache defaults. YAML explicitly controls model budgets, task selection, judges, and custom solvers. Ray examples need scheduler.name: ray and concurrency only; without an address, actual runs prepare/use the managed local cluster.
+Use `benchmark.name: terminalbench` for Terminal-Bench (default `2.0`) and `benchmark.name: swebench` for SWE-bench Verified (default `1.0`). GSM8K, HumanEval and MMLU have default cache settings too. Set model budgets, task selection, judges and custom solvers in the experiment. Ray examples usually need only `scheduler.name: ray` and concurrency. With no address, the run prepares a managed local cluster.
 
 See [Terminal-Bench](benchmarks/terminalbench.md) for versions, task images, and requirements.
 
-![YAML expands through profiles and validation; bootstrap creates components through Cordis-registered factories](imgs/02-framework-config-plugins.png)
-
-`loadConfig` fills configuration from registered profiles; `bootstrap` selects factories by component names. Authentication is service-bound; saved configuration retains references only. Registration/validation start no tasks.
-
 ## Choose an experiment mode
 
-Omitting `mode` selects `harness`. This mode supports question selection, task scheduling and verification. To run one GSM8K question:
+A benchmark profile can supply the default `protocol` directly or inherit it. If it supplies no default, set `protocol` in your experiment. Choose from the profile's supported protocols when it lists them. Use `benchmark` for the source, version, scenario and benchmark settings. Use `evaluation` for the selected protocol's options. `run.preparation.mode` controls preparation.
+
+For an existing experiment, put the solver and verifier under `evaluation.solver` and `evaluation.verifier`. Inference targets, workloads, concurrency and collection settings belong under `evaluation`. Keep internal `components` and `protocolOptions` out of experiment YAML. Check the selection with `arsi-evaluator inspect <experiment.yaml>`. Read older run formats with the version that wrote them.
+
+This Harness example runs one GSM8K question.
 
 ```yaml
 services:
@@ -49,25 +59,26 @@ run:
   maxTasks: 1
 ```
 
-Select `infer-engine` to load-test a service. This example sends 100 TextVQA inputs per concurrency point, then collects a diagnostic pass. Use a named target or put the same target structure directly in the experiment. [Inference workloads and targets](benchmarks/inference-workloads.md)
+This AISBench configuration sends 100 TextVQA inputs per concurrency level, then collects diagnostics. Save the file alongside [targets.yaml](../../plugins/aisbench/playbook/targets.yaml). Update `vllm-tp2` for the actual service, load host and installation paths. You can also [inline a target](benchmarks/inference-workloads.md).
 
 ```yaml
-mode: infer-engine
-target: vllm-tp2
+protocol: infer-engine
 benchmark:
   name: aisbench
+evaluation:
+  target: vllm-tp2
   workload:
     type: dataset
     dataset: textvqa_gen_base64
     requests: 100
-  concurrency: [1, 8]
+  concurrency: [ 1, 8 ]
   collect: all
 ```
 
-Select `operator` to run a local Kernel candidate from its manifest. The default operation is `evaluate`. Select `precision`, `bench` or `profile` with `benchmark.config.operation`. No model credentials are needed.
+Kernel evaluation reads candidates and reference implementations from a manifest. The default operation is `evaluate`. Set `benchmark.config.operation` to `precision`, `bench`, `profile` or `full-call` for a specific check. Omit `services`, `benchmark.scenario` and `evaluation`. Prepare the manifest and device using the [kernel guide](benchmarks/kernel-npu.md).
 
 ```yaml
-mode: operator
+protocol: operator
 benchmark:
   name: kernel
   config:
@@ -93,29 +104,30 @@ User YAML overrides profile defaults; the framework default is NPU. `inspect`, s
 
 Model API calls do not require accelerators on the Evaluator host. GPU hardware telemetry and task device mounting are not supported. Incompatible tasks fail according to `run.onError`; their requirements are neither silently skipped nor rewritten.
 
-Historical configurations without this field mean NPU. Omitted hardware and explicit `npu` retain the same resume configuration fingerprint; changing to `gpu` requires a new run. Existing source and plugin version checks still apply. Offline reports do not access hardware.
+Omitting `hardware` in public YAML selects `npu`. The saved configuration always records the resolved value. Change hardware by starting a new run. Offline `report` never probes devices.
 
 ## Names and Defaults
 
 | Name | Decision | Examples |
 | --- | --- | --- |
-| Benchmark | Questions or load to evaluate | `gsm8k`, `workbuddy`, `agentx` |
-| Solver | Task executor | `simpleagent`, `agentbundle`, `agentx-replay` |
-| services | Model name, endpoint, authentication variable | `services.default`, `services.judge` |
-| environment | Agent execution location | Host `local` or isolated `docker` |
-| scheduler | Concurrent task count and Ray use | `local`, `ray` |
+| `benchmark` | Select a dataset, load tool or candidate source | `gsm8k`, `aisbench`, `kernel` |
+| `protocol` | Choose the evaluation method | `harness`, `infer-engine`, `operator` |
+| `evaluation` | Configure that method | A solver and verifier, or a load target and workload |
+| `services` | Model endpoints and credential references for Harness | `services.default`, `services.judge` |
+| `environment` | Where to execute | Host `local` or container `docker` |
+| `scheduler` | How to distribute work | `local` or `ray` where supported by the benchmark |
 
 A benchmark profile supplies defaults. WorkBuddy `office`, for example, supplies sources, verifiers, and budgets. Start with defaults and override as needed; `inspect` shows final values.
 
-Defaults: Docker Environment, Local Scheduler concurrency 1, Local Store, Markdown Reporter. Omitted `output`/`output.directory` uses repository-root `results/<benchmark-name>/<YAML-basename>/<runId>/`. `playbook/gsm8k/gsm8k-agentbundle.yaml` maps to `results/gsm8k/gsm8k-agentbundle/<runId>/`. Names come from configuration; all WorkBuddy scenarios use workbuddy. This default is independent of YAML/current directories; installed packages use the Evaluator package root.
+Framework defaults are Docker, local scheduling with concurrency 1, local storage and Markdown reports. Profiles can change them. For example, `kernel` runs locally. Without `output.directory`, each run goes under `results/<benchmark>/<YAML filename without extension>/` in the installation directory. Check the resolved location with `inspect`.
 
 Explicit `output.directory` overrides the location; relative values use the YAML directory. Keep original output settings for resume. Resolved/saved configurations record actual output paths, so file renaming does not regenerate them. Harbor defaults to system user cache, overridable by EVALUATOR_CACHE_DIR or benchmark.config.cacheDir. Security needs native Linux paths, not Windows or /mnt/c,/mnt/d.
 
-Local defaults to readiness pipelines, with preparation concurrency following `scheduler.concurrency`. Tasks start when solve/verify dependencies and execution slots are ready. Use `run.preparation.mode: batch` to wait for all, or `run.preparation.concurrency` for a separate cap. Ray retains batch; AgentX profiles retain serial batch. See [concurrency](concurrency.md).
+For local agent tasks with a preparation plan and no specified mode, ready tasks can start as slots become available. Set `run.preparation.mode: batch` to wait for the whole batch. Tasks without a plan prepare on demand. Built-in service measurements default to serial preparation. See [concurrency](concurrency.md) for limits and defaults.
 
 Components accept strings such as `reporter: markdown`, `metrics: [harbor-score, success-rate, duration, usage]`, or full `{ name, config }`. Environment platform and Scheduler concurrency/nodes may be flattened; duplicating fields in config fails. Changing plugin names clears previous implementation-specific settings.
 
-All tasks run by default; individual failures continue (`onError: continue`). Resume with `run experiment.yaml --resume [run-id]`. Harness configuration uses `services` and one `benchmark`; legacy `benchmarks` arrays/top-level `model` or `solver` are rejected.
+All tasks are selected by default and `run.onError: continue` allows work to proceed after a task failure. See [result files](reference/results.md) for how the saved `protocol.recovery` determines whether resume is allowed.
 
 ## Add Options as Needed
 
@@ -123,11 +135,6 @@ All tasks run by default; individual failures continue (`onError: continue`). Re
 benchmark:
   name: deepswe
   version: "1.1"
-  solver:
-    name: agentbundle
-    # service: default
-    config:
-      path: ./bundles/dsh-deepswe
 
 environment:
   platform: linux/amd64
@@ -142,15 +149,22 @@ run:
 
 output:
   directory: ./results/my-experiment
+evaluation:
+  solver:
+    name: agentbundle
+    # service: default
+    config:
+      path: ./bundles/dsh-deepswe
 ```
 
-Combine these fragments with services. The default solver is simpleagent. AgentBundle requires a prepared bundle path. Service selection prefers services.default, then the sole service. Otherwise set solver.service. Direct services default to openai-completions. Gateway services use the solver’s default protocol. The harness and services manage budgets.
+Combine the fragment above with `services`. Harness uses `simpleagent` by default. For `agentbundle`, set `evaluation.solver.config.path` to a prepared bundle. When `evaluation.solver.service` is omitted, Harness uses `services.default` or the only declared service. Choose explicitly when several services exist without a default. Direct services default to openai-completions. Gateway services use the solver’s default protocol. The harness and services manage budgets.
 
 ### Whole-Task and Phase Timeouts
 
 ```yaml
 run:
   timeoutSeconds: 7200        # Whole-task cap in seconds
+evaluation:
   solveTimeoutSeconds: 3600   # Optional solve-phase cap
   verifyTimeoutSeconds: 600   # Optional verification-phase cap
   # scoreAfterSolveTimeout: false   # Count a solve timeout as a valid zero
@@ -158,13 +172,13 @@ run:
 
 `run.timeoutSeconds` is the whole-attempt cap, defaulting to 7200 seconds (two hours). Explicit profile/YAML values take precedence; existing explicit example values are not rewritten.
 
-Solving/scoring use explicit `run.solveTimeoutSeconds`/`run.verifyTimeoutSeconds`, then task `agent.timeout_sec`/`verifier.timeout_sec`. If both corresponding values are absent, only the whole-task cap applies. New fields are optional positive integers; omission retains task declarations. `0`, `null`, and negatives do not disable limits.
+Solving/scoring use explicit `evaluation.solveTimeoutSeconds`/`evaluation.verifyTimeoutSeconds`, then task `agent.timeout_sec`/`verifier.timeout_sec`. If both corresponding values are absent, only the whole-task cap applies. New fields are optional positive integers; omission retains task declarations. `0`, `null`, and negatives do not disable limits.
 
 A phase timer starts when its phase begins and stops that phase when it expires. The whole-task timer remains active throughout the attempt and ends the evaluation when it expires. Early preparation and cleanup use separate budgets.
 
-`run.scoreAfterSolveTimeout` controls how the run handles solve timeouts in quality evaluations. Omit it or set it to `true` to grade surviving work within the remaining task budget. Set it to `false` to skip the verifier and count the task as a valid zero. If solving exhausts the whole-task deadline, the timed-out step has no time left to start its verifier.
+`evaluation.scoreAfterSolveTimeout` controls how the run handles solve timeouts in quality evaluations. Omit it or set it to `true` to grade surviving work within the remaining task budget. Set it to `false` to skip the verifier and count the task as a valid zero. If solving exhausts the whole-task deadline, the timed-out step has no time left to start its verifier.
 
-Use `run.verifyTimeoutSeconds` in place of the removed `benchmark.config.defaults.verifyTimeoutSeconds`. Update Ray coordinator, workers, and Jobs packages together when using new run fields.
+These four Harness options belong under `evaluation`. The whole-attempt timeout remains under `run`. Use the same evaluator release across the Ray coordinator, workers and Jobs.
 
 Configure download sources, proxies and image acquisition with a separate [network YAML](network.md), selected by `--network`.
 
@@ -212,9 +226,11 @@ No round cap applies by default. Explicit `roundTimeoutSeconds` measures wall ti
 
 Timeout saves `ENV_PREPARATION_TIMEOUT` without scores or automatic retries. `onError: continue` permits other tasks; cleanup/storage may still stop work. Base 600/concurrency 32 allows 6000 seconds; base 1800 allows18000. Reduce base or set a round cap to shorten waits.
 
-Old `benchmark.config.environmentBuildTimeoutMultiplier` is removed and cannot compound. Remove it; use `roundTimeoutSeconds` for round caps or `environmentTimeoutSeconds` for base values. Configuration identity checks after profile expansion remain. After upgrades, start new runs if configurations differ or resume with the original configuration; do not edit old manifests. Evaluator code may be updated and rebuilt before resuming. Historical batch budgets retain their meaning and are not interpreted as per-environment limits offline.
+Set `roundTimeoutSeconds` for a round cap and `environmentTimeoutSeconds` for the base environment preparation budget. Configuration identity includes profile expansion. Start a new run after a change. Never edit an existing manifest to bypass the check.
 
 ## Task Offset and Count
+
+The examples below select Harness tasks. For inference, use [workload and concurrency settings](benchmarks/inference-workloads.md).
 
 `run.offset` is a nonnegative safe integer skipping initial tasks; omitted/0 starts first. `run.maxTasks` is a positive integer limit; omitted/null runs all remaining tasks. Example: run questions 11–15:
 
@@ -257,19 +273,25 @@ Alternatively, read a token-only UTF-8 Windows file in WSL, e.g. `export HF_TOKE
 
 ## Local Model Services and Docker
 
+If the local service needs no authentication but the client requires `api_key`, choose a supported placeholder unlikely to occur in answers, such as `EMPTY`. The host checks strings and field names in results. For keys of one to three ASCII letters or digits, it looks for a standalone match. A placeholder of `x` preserves `finalText`, `linux` and `x64`. A standalone `x` in an answer can still be redacted or rejected.
+
 On native Linux Docker, including standalone WSL daemons, host/container `127.0.0.1` are different namespaces. Host loopback endpoints map to `host.docker.internal`, a host gateway alias that does not expose services bound only to loopback.
 
 Bind local LiteLLM/services to a Docker-private-bridge-accessible address or add a bridge-only forwarder. Keep loopback separately if needed. Preflight the actual path using the real Solver image, mapped endpoint, and harness. Host CLI success alone does not prove container access. For connection failure with zero usage, inspect bind addresses, gateway mapping, and proxy bypass.
 
 ## Verifiers and Judge Models
 
-DeepSWE/Security use shell verification; Code uses upstream program scoring; Office defaults to model scoring off. To enable model scoring for Office, add `services.judge` and set `benchmark.verifier.service` to `judge`.
+DeepSWE/Security use shell verification; Code uses upstream program scoring; Office defaults to model scoring off. To enable model scoring for Office, add `services.judge` and set `evaluation.verifier.service` to `judge`.
 
-Web requires a judge; minimal configuration binds the default service. Add services.judge and verifier.service for independence. Verifiers receive bound model, endpoint, and authentication. Advanced implementations replace benchmark.verifier.name/config.
+WorkBuddy Web requires a judge and uses the default service unless configured otherwise. To choose a separate judge, declare `services.judge` and set `evaluation.verifier.service: judge`. Use `evaluation.verifier.name` and `evaluation.verifier.config` for implementation and options.
 
 Default metrics: harbor-score, success-rate, duration, usage; DeepSWE adds f2p/p2p/partial. deepswe-score/workbuddy-score are profile aliases expanded to harbor-score in saved configuration.
 
 ## Inspect Effective Configuration
+
+Use `inspect` to check the resolved settings. Use `run --dry-run` to see the selected units. The dry run can download data as it resolves the source.
+
+![Evaluator uses registered plugins and the experiment YAML to select a protocol, apply defaults and validate settings before creating components](imgs/02-framework-config-plugins.png)
 
 ```bash
 arsi-evaluator inspect experiment.yaml
@@ -278,7 +300,7 @@ arsi-evaluator inspect experiment.yaml --patch ./patch.yaml
 
 `inspect` prints JSON containing the effective experiment and network settings, with credential references preserved. It validates configuration without factories, downloads, task enumeration, containers, or model calls. Model settings come from YAML; model override flags are supported only by run.
 
-Precedence: framework defaults, parent profile, version/scenario profile, YAML, CLI. Objects merge recursively; arrays replace wholesale. Origin metadata is excluded from fingerprints; equivalent shorthand/full forms match. Results save internal execution configuration; offline reports/user YAML have separate readers. Resume allows updated Evaluator code while configuration, sources, external plugins, and solver identity must still match; see [resume](usage.md#resume-and-rebuild-reports).
+Framework defaults are followed by inherited profiles, version and scenario settings, user YAML and applicable CLI overrides. Objects merge by key and arrays replace the previous list. Look at `origins` in `inspect` for the source of each setting. The run directory stores an internal configuration. Edit the original YAML for your next run. See [resume requirements](usage.md#resume-and-rebuild-reports) after rebuilding the program.
 
 ## Ray and Execution Nodes
 
@@ -349,7 +371,9 @@ Plugin authors: see [profile publication](../development/benchmarks.en.md#publis
 
 ## Network Failure Recovery
 
-`arsi-evaluator retry --run <run-id>` creates attempts for current network failures in the original run. Valid zeros, ordinary phase timeouts, and non-network errors are ineligible. Network operations retry within their own bounds rather than whole tasks; each manual request may add one eligible attempt. Removed `run.taskRetry` must be deleted from old YAML. Ray Jobs connects the original gateway through separate `deployment`, not a Scheduler plugin. See [network recovery](network-retry.md).
+Check `protocol.recovery` in the run's `manifest.json`. Start again for `single-run`. If recovery is allowed, `arsi-evaluator retry --run <run-id>` can retry eligible network failures. Valid zeros, cancellations, unconfirmed cleanup and mixed errors are ineligible.
+
+Harness has a specific rule for interrupted model responses. If a truncated stream is the only failure and cancellation and cleanup checks pass, the host can retry the whole task up to twice automatically. This repeats earlier tool calls. See [network retries](network-retry.md).
 
 [User guide](README.md) · [Quick start](quick-start.md)
 

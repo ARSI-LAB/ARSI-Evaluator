@@ -2,7 +2,7 @@
 
 > [English](./scoring.md) | 中文
 
-执行完成、分数、二元正确性和资源清理表达不同事实。质量结果的 score 可缺省；passed:null 表示没有测量二元正确性，可以同时有连续分数。性能结果必须 passed:null 且不含 score。无分数不能补为零，无正确性不能虚构通过阈值。
+判断某次评测先读[执行状态和结论](results.zh-CN.md)。本页主要讲 `harness` 如何对答案评分，以及汇总时哪些题进入分母。检查分数时要同时看覆盖数量。
 
 ## 记录型 Benchmark 评分
 
@@ -20,7 +20,7 @@
 | DROP | drop-official-annotations-v1 | 每份官方标注为一个候选，保留候选内的多个必答 span；按最优一对一对齐计算 F1，舍入遵循 Python；passed 表示 EM。 |
 | HumanEval | 单次 pass@1 | 捕获包含 SystemExit 在内的 Python 异常，要求测试正常结束并返回完成标记；容器退出码 0 本身不足以通过。测试在 Linux 容器内限时 3 秒，Docker 附加进程另有 30 秒上限。 |
 | SimpleQA | simpleqa-simple-evals-v1 | 使用固定版本完整裁判模板，按首个 A/B/C 分类；无匹配按上游记 NOT_ATTEMPTED。score/passed 表示 CORRECT，details 保留分类和裁判原文。请求失败仍属验证失败。 |
-| HealthBench | healthbench-simple-evals-v1 | 使用固定版本完整裁判模板；把完整对话、最终回复和带权重的单条 rubric 交给 Judge。满足条件计入正/负权重，除以正权重总和；单题可为负，passed:null。 |
+| HealthBench | healthbench-simple-evals-v1 | 裁判结合完整对话和最终答复，逐条判断评分要求。将满足的要求对应的正负权重相加，除以全部正权重之和。单题可得负分，省略 `assessment.passed`。 |
 | OfficeQA Pro V2 | 固定上游评分脚本 | 使用未经修改的官方 reward.py，默认数值容差为 0；详见 [OfficeQA 指南](../benchmarks/officeqa-pro-v2.zh-CN.md)。 |
 
 MATH-500、SimpleQA、HealthBench 的模板与裁判解析规则依据固定的 [OpenAI simple-evals 652c89d](https://github.com/openai/simple-evals/tree/652c89d0ca9df547706735883097e9537d40dc47)。Judge 由用户选择，HealthBench 的非法裁判输出保留为验证失败，不无限重试；HealthBench 的求解输入仍是由原始消息拼成的文本，裁判读取的对话保留各条消息。这些条件与原版运行器可能不同，证据中的 `officialComparable` 保持 false。
@@ -44,23 +44,24 @@ MATH-500、SimpleQA、HealthBench 的模板与裁判解析规则依据固定的 
 
 OfficeQA `reward.py` 的 SHA-256 为 `0d91698c87df6d889339aac36f63ae0966607f169890b0bf8b472b26bfe8138f`。运行时将完整预测直接传给 `score_answer`，最终答案提取与匹配由原始脚本执行；基础设施失败不产生分数，题库答案不随程序包分发。
 
-复制模板的 MIT 许可保存在 [LICENSE-MIT](../../../src/plugins/benchmarks/agent-harness/definitions/scoring/LICENSE-MIT)。OfficeQA 的原始 [LICENSE-APACHE](../../../src/plugins/benchmarks/agent-harness/definitions/officeqa-pro-v2/runtime/LICENSE-APACHE) 和 [NOTICE](../../../src/plugins/benchmarks/agent-harness/definitions/officeqa-pro-v2/runtime/NOTICE) 保留在评分脚本旁，并随构建打包。
+复制模板的 MIT 许可保存在 [LICENSE-MIT](../../../src/domains/harness/benchmarks/definitions/scoring/LICENSE-MIT)。OfficeQA 的原始 [LICENSE-APACHE](../../../src/domains/harness/benchmarks/definitions/officeqa-pro-v2/runtime/LICENSE-APACHE) 和 [NOTICE](../../../src/domains/harness/benchmarks/definitions/officeqa-pro-v2/runtime/NOTICE) 保留在评分脚本旁，并随构建打包。
 
 ## MMLU 概率评分与服务要求
 
 MMLU 默认使用 `choice-logprobs` Solver 和 `local` 环境，直接请求模型，不经过 Agent 或工具。服务必须支持 OpenAI Chat Completions 请求中的 `logprobs: true`、`top_logprobs`，并实际返回 `choices[0].logprobs.content[0]` 的 `token`、`logprob` 和非空 `top_logprobs` 候选列表。只有生成文本、返回 null 或缺少概率字段均不能评分，会记为失败；不回退到解析 `Answer: B`。
 
-每题请求 `max_tokens: 1`、`temperature: 0`、`stream: false`，候选数量由 `benchmark.solver.config.topLogprobs` 控制，默认 20，范围 1–20。此任务固定只请求一个输出位置，优先于服务中通用的 maxTokens 配置。默认不发送思考开关；服务若默认先思考，需要像示例一样配置 `thinking: disabled`。收到思考 token 会报错，避免把思考过程的概率当成答案概率。该 Solver 按 `services.<名称>.retry.maxAttempts` 重试单次模型请求，缺省最多 4 次（含首次）；耗尽后报告网络错误，不自动重新执行任务。
+每题请求 `max_tokens: 1`、`temperature: 0`、`stream: false`，候选数量由 `evaluation.solver.config.topLogprobs` 控制，默认 20，范围 1–20。此任务固定只请求一个输出位置，优先于服务中通用的 maxTokens 配置。默认不发送思考开关；服务若默认先思考，需要像示例一样配置 `thinking: disabled`。收到思考 token 会报错，避免把思考过程的概率当成答案概率。该 Solver 按 `services.<名称>.retry.maxAttempts` 重试单次模型请求，缺省最多 4 次（含首次）；耗尽后报告网络错误，不自动重新执行任务。
 
 ```yaml
 benchmark:
   name: mmlu
+environment: local
+evaluation:
   solver:
     name: choice-logprobs
     config:
       topLogprobs: 20
       thinking: disabled
-environment: local
 ```
 
 同一选项可能对应 `B`、` B` 等 token，本适配按去除首尾空白后的大写字母分组，取该组选项的最大 logprob；生成 token 本身的已知 logprob 也参与比较。没有出现在返回概率中的选项按[原作者脚本](https://github.com/hendrycks/test/blob/4450500f923c49f1fb1dd3d99108a0bd9717b660/evaluate.py)使用 -100，`missingChoices` 保存缺失项。平局取 A/B/C/D 中最靠前的选项。因此所有选项都缺失时仍会按原脚本选 A，结果会明确列出全部缺失项；这类结果不代表模型对四个选项都提供了有效概率。
@@ -124,14 +125,14 @@ MATH-500 的每份有效模型回答都会触发等价裁判请求，即使答�
 
 HealthBench 评分协议不要求本项目额外设置固定回复上限。上例未配置 `maxTokens`，显式 Chat Completions 服务的 Solver/Judge 请求均不发送输出 token 上限，由服务端决定。显式填写上限时仍会生效；服务端截断、非法 Judge 输出与调用失败均保留为失败，不伪装为合法得分。证据中的 `parameters.maxTokens:null` 与 `outputLimit:provider-default` 表示本次未发送客户端上限。
 
-HealthBench 中途失败时，`verdict.details.grades` 保留已完成的逐项判断，`failedRubric` 记录失败项索引、criterion、权重、原始裁判输出（调用失败时为 null）和错误原因；同时保留裁判身份与已尝试 Prompt 的哈希。认证值会脱敏。该 verdict 没有 score，passed 为 null，评分状态为 invalid；超时或取消沿用执行状态，离线指标不计入评分，续跑会重新执行该题。
+HealthBench 中途评分失败时，`result.payload.verdict.details.grades` 可保留已完成的逐项判断，`failedRubric` 记录失败项。裁判身份、Prompt 哈希和脱敏后的错误信息可供核对。未完成的判分没有可用分数，执行状态与结论状态分别查看。
 
 ## 指标分母
 
 quality-score 的 mean/rawMean 只基于有测量分数的有效结果，measured 明确给出覆盖数；HealthBench 对整体平均值截断到 [0,1]，原始平均值保留。SimpleQA 分类计数、未尝试率、已尝试正确率与 F1 分别汇总。
 
-success-rate 从正确率分母中排除 `passed: null` 的已验证样本。全部样本都未测二元正确性时，返回 `applicable: false` 和空分母。其他质量任务沿用所选任务扣除明确无效评测的保守分母，pending 会使报告保持未完成。Agent 解题超时后成功验证的任务按实际 verdict 计分，状态为 `agent_timeout` 的任务计有效零分。Judge 或基础设施超时的任务记为无效评测。
+`success-rate` 以选中数量为起点，扣除无效项和没有 `assessment.passed` 的有效测量。待处理项单独显示为 `pending`，可能仍在分母中。若有有效测量但没有可计入的二元判断，且分母为零，则返回 `applicable: false`。例如三题里有一道答对、一道答错、一道验证失败，且没有待处理项，正确率为 1/2。只有 `assessment` 明确判零分时才按零分统计。
 
-性能报告不计算质量分母。测量完整、请求错误率和可比性分别报告；Engine 总耗时、预热和清理不属于请求性能计时，详情见 [AgentX](../benchmarks/agentx.zh-CN.md)。
+推理压测关注请求是否测全、错误率、吞吐和延迟。把预热、清理和运行总耗时与请求计时分开看。详见 [AgentX](../benchmarks/agentx.zh-CN.md) 和 [AISBench](../benchmarks/aisbench.zh-CN.md)。算子按所选操作分别记录正确性和计时，单独测耗时不能证明正确性，详见[算子结果](../benchmarks/kernel-npu.zh-CN.md#指标与结果)。
 
 [返回用户手册](../README.zh-CN.md) · [快速上手](../quick-start.zh-CN.md)

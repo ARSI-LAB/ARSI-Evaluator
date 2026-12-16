@@ -2,7 +2,7 @@
 
 > English | [Simplified Chinese](./kernel-npu.zh-CN.md)
 
-`kernel` validates existing candidates on Ascend NPUs, returning correctness, reference/candidate duration, speedup, and optional detailed hardware profiling. `kernel-replay` submits fixed artifacts without generation, repair, or model calls. Standalone use needs Evaluator, inputs, and NPU runtime. RSI generates candidates through its Proposer and evaluates frozen artifacts through the full SDK. This protocol performs correctness/timing/profiling; optimizers handle source diagnostics, model bottleneck analysis, and edits.
+`kernel` validates existing candidates on Ascend NPUs, returning correctness, reference/candidate duration, speedup, and optional detailed hardware profiling. `operator` submits fixed artifacts without generation, repair, or model calls. Standalone use needs Evaluator, inputs, and NPU runtime. RSI generates candidates through its Proposer and evaluates frozen artifacts through the full SDK. This protocol performs correctness/timing/profiling; optimizers handle source diagnostics, model bottleneck analysis, and edits.
 
 ![NPU kernel evaluation checks candidate output against a reference before timing, reports runtime and speedup, and can collect optional profiling](imgs/01-flowchart-kernel-npu.png)
 
@@ -14,7 +14,7 @@ Use top-level `hardware: npu` in experiment YAML; omission also means NPU. `hard
 
 Prepare dependencies through [installation](../installation.md). pnpm downloads and builds the AgentBundle SDK from GitHub automatically; no sibling source repository is required. Built-in plugin imports need this dependency even when that Solver is not selected.
 
-Requires Linux, NPU, CANN, torch, torch_npu, triton-ascend; detailed collection also pandas/NumPy/Jinja2. Use a verified operator-capable Python and load CANN first. Only `local` environment/scheduler, concurrency 1; no competing timing workloads on the device. Built-in workers verify, so no benchmark.verifier. Run only trusted candidates. Python executes as the local OS user and can access that user's files and processes. For model-generated code, use a dedicated evaluation account or host with no model credentials or private files available to it.
+Requires Linux, NPU, CANN, torch, torch_npu, triton-ascend; detailed collection also pandas/NumPy/Jinja2. Use a verified operator-capable Python and load CANN first. Only `local` environment/scheduler, concurrency 1; no competing timing workloads on the device. Built-in workers verify, so no evaluation.verifier. Run only trusted candidates. Python executes as the local OS user and can access that user's files and processes. For model-generated code, use a dedicated evaluation account or host with no model credentials or private files available to it.
 
 Kernel workers inherit an explicit list of runtime settings, including the Python and CANN paths, compiler settings and device bindings. Keep API keys in the process that calls the model.
 
@@ -25,7 +25,7 @@ cp playbook/kernel/existing.yaml experiment.yaml
 arsi-evaluator run experiment.yaml
 ```
 
-Select `mode: operator` and set `benchmark.config.manifest`. Kernel uses the local executor and built-in verifier. Run, doctor and offline report work without model credentials.
+Select `protocol: operator` and `benchmark.name: kernel`. Supply the manifest in `benchmark.config.manifest` and the interpreter in `benchmark.config.python`. Evaluator runs the supplied candidate and checks its results directly. Omit `services`, `evaluation` and `benchmark.scenario`. Runs, diagnostics and offline reports require no model credentials.
 
 ## Choosing an Operation
 
@@ -48,7 +48,7 @@ Set `benchmark.config.operation` to select the work:
 For example, use this benchmark configuration within the complete experiment:
 
 ```yaml
-mode: operator
+protocol: operator
 benchmark:
   name: kernel
   config:
@@ -70,13 +70,13 @@ All operations use manifest task selection, declared multi-file candidate layout
 
 Use manifest-relative paths for the reference, candidate and dependencies. Every task declares a `candidateRoot` import directory, including tasks with a single candidate file. Place the candidate entry under that directory and the reference outside it. Declare the entry in `candidate` and list all other required files in `files`, including package initializers, reference dependencies and candidate resources. Paths must stay within the manifest directory. Candidate sources must be regular files, with no symbolic links in their paths.
 
-All four operations preserve the declared package layout. For example, an entry at `candidate/kernels/kernel.py` can import `.tiling` when `candidate/kernels/__init__.py` and `candidate/kernels/tiling.py` are listed. The reference imports from the manifest directory. Both modules run in one Python process, so use distinct names for top-level helpers.
+All operations preserve the declared package layout. For example, an entry at `candidate/kernels/kernel.py` can import `.tiling` when `candidate/kernels/__init__.py` and `candidate/kernels/tiling.py` are listed. The reference imports from the manifest directory. Both modules run in one Python process, so use distinct names for top-level helpers.
 
 Profiling stages the declared candidate files in a dedicated directory. `profiling.metadata.sources.candidateFiles` lists their root-relative paths and SHA-256 hashes in path order. The cache identity includes the entry path, every candidate file and the kernel selection policy. SDK captures also include the reference path and locked reference dependencies and runtime files. A change to a helper invalidates cached measurements. All operations use this declared source inventory.
 
 Profiling selects the first Triton `@jit` function in the entry, then checks declared Python helpers in path order. If none defines a Triton function, profiling uses the entry filename stem. `metadata.kernelSelection` records the policy, source path and selected name.
 
-Ascend C tasks (`format: ascendc`) require a strict contract and one seed. If neither the candidate nor the reference uses Triton, the recorded Triton version may be null. After `evaluate`, `verdict.details.hotspots` ranks candidate kernels by cumulative device time after warmup, breaking ties by name. Each entry includes the kernel name, launch count, duration in microseconds and fraction of candidate device time. To profile the top kernel with msprof, pass the complete hotspot receipt as `assessedHotspots` for the same candidate, case and seed. The receipt’s `candidateTreeSha256` identifies the entry path and all locked candidate files. Rerun `evaluate` if any candidate file changes or an older receipt lacks this digest.
+Ascend C tasks (`format: ascendc`) require a strict contract and one seed. If neither the candidate nor the reference uses Triton, the recorded Triton version may be null. After `evaluate`, `result.payload.details.hotspots` ranks candidate kernels by cumulative device time after warmup, breaking ties by name. Each entry includes the kernel name, launch count, duration in microseconds and fraction of candidate device time. To profile the top kernel with msprof, pass the complete hotspot receipt as `assessedHotspots` for the same candidate, case and seed. The receipt’s `candidateTreeSha256` identifies the entry path and all locked candidate files. Rerun `evaluate` if any candidate file changes or an older receipt lacks this digest.
 
 ```json
 {
@@ -118,7 +118,7 @@ For example, add this `contract` to a task whose actual inputs and output match 
 }
 ```
 
-A strict success requires every check to pass and observed identities for Python, torch, torch_npu, Triton, CANN, driver, device and visible devices. Missing environment identity invalidates measurement. `verdict.details.assessment` retains the checks and effective settings; the benchmark verifies the requested seeds and tolerances; `evaluate` also verifies warmup, repeat and timing evidence.
+A strict success requires every check to pass and observed identities for Python, torch, torch_npu, Triton, CANN, driver, device and visible devices. Missing environment identity invalidates measurement. `result.payload.details.assessment` retains the checks and effective settings; the benchmark verifies the requested seeds and tolerances; `evaluate` also verifies warmup, repeat and timing evidence.
 
 Strict timing uses schemaVersion 2 / `profiler-flow/v1` evidence and CPU-to-NPU flow associations to assign device kernels to profiler steps. Raw CSV Step Id values are retained, not rewritten or trusted as the sole association. The audit rejects incomplete/ambiguous evidence and excludes warmup steps. The reported iteration mean covers all device kernels, not host launch time. CSV and trace artifacts accompany timing results. Public SDK exports parse contracts, assessments and timing evidence, and audit each timing sample.
 
@@ -129,7 +129,7 @@ Successful strict `evaluate` operations record schema version 2 timing evidence 
 The NPU backend owns Python/msprof execution, device binding and cleanup. The benchmark owns task identity and verdict validation. Full evaluation (`operation: evaluate`, the default) can collect diagnostics after successful correctness/timing by enabling profiling. Independent `operation: profile` defaults to seed `[0]` and fresh capture, processing each selected manifest task serially. Explicit settings must retain one seed, `profiling.enabled: true` and `cacheEnabled: false`. It skips precision/timing and returns a performance result with no candidate score.
 
 ```yaml
-mode: operator
+protocol: operator
 benchmark:
   name: kernel
   config:
@@ -196,7 +196,7 @@ Missing required evidence produces unavailable diagnostics, distinct from incorr
 
 `KA_MSPROF_CACHE_DISABLED=1` disables disk caching even with an explicit `cacheDir`. Otherwise, the directory is `cacheDir`, then `KA_MSPROF_CACHE_DIR`, then `~/.kernel_agent/msprof_cache`. A hit requires matching candidate bytes, tree layout and member hashes, reference hash, case, seed, warmup, collection and device scope; cached replay metadata is validated and available cached profile evidence is copied into the current attempt. `profiling.metadata.cacheRequested`, `cacheEnabled` and `cacheHit` distinguish requested caching, actual availability and reuse.
 
-Before publishing a completed independent diagnostic, the benchmark checks the effective case/seed/warmup/collection, trace availability, frozen candidate/reference hashes, the full declared candidate tree, and replay logical device 0. A mismatch fails verification. A failed collection produces `verdict.details.status: unavailable`, `verdict.passed: null` and no candidate score. This differs from an incorrect candidate in a full evaluation.
+Evaluator checks the case, seed, warmup, collection settings, trace availability, candidate and reference digests, declared files and logical replay device 0. A mismatch invalidates the result. When a standalone diagnostic returns `result.payload.details.status: unavailable`, `assessment.status` is also `unavailable`. No measurement was obtained.
 
 Parsing retains ngo-agent-style block tables, final-row selection and three-decimal numeric rounding. Empty, nonnumeric and nonfinite CSV cells are omitted from per-block metrics; measured zero is preserved. Missing roofline inputs remain null. UB ratio and core utilization derived from hardcoded hardware assumptions are unavailable; hardware facts must come from verified context. Roofline classification checks underutilization first: maximum pipeline utilization below 0.8 yields `no`; otherwise pipelines at or above 0.4 are classified in scalar → vec → mte2 → mte3 order. Diagnostic roofline classifications are hints, not proof of speedup. Profiler durations do not replace referenceMs/candidateMs.
 
@@ -215,7 +215,11 @@ Parsing retains ngo-agent-style block tables, final-row selection and three-deci
 
 ## Metrics and Results
 
-`evaluate` and `precision` use the quality evaluation type; `bench` and `profile` use performance. For quality results, `passed/score` means output equivalence only: 1 on pass, 0 for candidate error or incorrectness. Correct slower candidates still pass with `speedup < 1`. Performance operations have `verdict.passed: null` and no candidate score; their results do not contribute correctness or speedup evidence.
+Find each candidate's result in `kernels/<task-key>/attempts/<attempt-id>/result.json`. The adjacent `candidate/identity.json` records the candidate digest. Check [result validity](../reference/results.md) before interpreting the measurements.
+
+- `evaluate`, `precision` and `full-call` check correctness. `assessment.passed` gives the verdict and `assessment.score` is 1 for a pass or 0 for a failure. A slower correct candidate still passes.
+- `bench` measures duration and `profile` collects diagnostics. Both omit `passed` and `score` from `assessment`. The raw `result.payload.passed` is `null`. Neither operation establishes correctness.
+- Read measurements under `result.payload.details`. For `evaluate`, `speedup` below 1 means the candidate was slower. For `full-call`, `fullCall.meanMs` is the mean duration of a complete round.
 
 The benchmark locks and uses the packaged NPU timer. `evaluate` uses `triton_only=False` for both reference and candidate, covering all device kernels per call and excluding CPU launch overhead. `bench` uses `triton_only=True`, preserving the candidate-only Triton timing scope. `precision` does not invoke the timer. Built-in timing retains real reductions such as ReduceSum and validates finite nonnegative CSV rows. Missing columns/data, incomplete records, or nonpositive totals invalidate timing. Warmup is excluded; units ms. `evaluate` timing uses the final seed's input; `bench` uses its sole seed. Separate shapes into tasks.
 
@@ -237,9 +241,9 @@ Missing NPUs, reference failures, missing/invalid timing, worker protocol errors
 
 `faster` means strictly>1, not statistically significant improvement; repeat near1 differences. Keep drivers/Python versions consistent; source locks do not manage environments.
 
-`evaluate`, `precision` and `bench` attempts save `verifier/kernel-result.json`; independent profiling saves the validated diagnostic receipt as `verifier/kernel-profile-result.json`. Profiling saves `verifier/kernel-profile.json`, `kernel-profile.raw.json` and a `kernel-profile_profiling_root/` artifact tree, including replay metadata, raw CSVs, trace when requested, `profiling/original-result.json` and logs. Use the saved `profiling.artifacts` list for verifier-relative paths. Each capture attempt has its own replay result, profiler output and Triton cache. The kernel's artifact list identifies its selected capture, and the top-level list also retains failed attempts for diagnosis. For failures, inspect `profiling.error`, `profiling/logs/profiler.log`, `console.log` for the first attempt and `console-attempt-N.log` for retries in the same log directory. For timeout without full results, inspect attempt `errors`; the framework stops worker process groups. Saved results rebuild offline.
+`evaluate`, `precision`, `bench` and `full-call` attempts save `verifier/kernel-result.json`; independent profiling saves the validated diagnostic receipt as `verifier/kernel-profile-result.json`. Profiling saves `verifier/kernel-profile.json`, `kernel-profile.raw.json` and a `kernel-profile_profiling_root/` artifact tree, including replay metadata, raw CSVs, trace when requested, `profiling/original-result.json` and logs. Use the saved `profiling.artifacts` list for verifier-relative paths. Each capture attempt has its own replay result, profiler output and Triton cache. The kernel's artifact list identifies its selected capture, and the top-level list also retains failed attempts for diagnosis. For failures, inspect `profiling.error`, `profiling/logs/profiler.log`, `console.log` for the first attempt and `console-attempt-N.log` for retries in the same log directory. For timeout without full results, inspect attempt `errors`; the framework stops worker process groups. Saved results rebuild offline.
 
-`report.md` shows the selected block, its metrics and L2 analysis, capture status and evidence links. `metrics.json` stores coverage and per-task summaries. RSI reads `verdict.details.profiling` from `tasks/<task-key>/attempts/<attempt-id>/result.json`:
+`report.md` shows the selected block, its metrics and L2 analysis, capture status and evidence links. `metrics.json` stores coverage and per-task summaries. RSI reads `result.payload.details.profiling` from `kernels/<task-key>/attempts/<attempt-id>/result.json`:
 
 ```text
 profiling.status / error                    # Collection status and error
@@ -260,7 +264,9 @@ profiling.artifacts                        # Raw evidence paths relative to veri
 
 Completed profiles require `kernel-original-f542-v1` in the profile and kernel metadata. The replay receipt and diagnostic protocol record the effective `inputUnmodified` setting.
 
-Check executionStatus/scoreStatus/verdict.passed for correctness/timing and `profiling.status` independently for collection. Profile failure does not imply incorrectness. Numeric consumers must verify actual required finite fields, not only exit codes. Uses existing CLI/Node SDK without HTTP services; Python may subprocess the CLI and read JSON. Offline reports call neither models nor NPUs.
+Check `executionStatus` and `assessment.status` first. Read `assessment.passed` when the operation checks correctness. For detailed capture, check `result.payload.details.profiling.status` separately. A capture failure can leave a valid precision result intact. Verify that the numbers you need are present and finite before calculating metrics.
+
+Use `operatorResult(record)` in Node.js, or invoke the CLI from Python and read the JSON. The `report` command reads current-format records without a model or NPU. Resume an interrupted run with unchanged settings and sources. Supply the run ID to `--resume` if the output directory contains multiple runs.
 
 ```bash
 # Use the directory printed by run; no model credentials or operator rerun needed.
@@ -279,10 +285,10 @@ The adapter exports `prepare_calls(candidate, problem, *, case_id, seed, rtol, a
 
 The SDK checks precision before timing. A missing or incompatible entry point produces a failed precision verdict with `candidateAbiFailure`. A precision failure yields no samples and a null mean. Build, reset and execution errors are reported as infrastructure failures.
 
-Each round uses one pair of NPU events around all resets and invocations. `verdict.details.fullCall` records the case, seed, invocation IDs, adapter digest, environment, tolerances, active samples in milliseconds and their arithmetic mean. Warmup rounds are excluded.
+Each round uses one pair of NPU events around all resets and invocations. `result.payload.details.fullCall` records the case, seed, invocation IDs, adapter digest, environment, tolerances, active samples in milliseconds and their arithmetic mean. Warmup rounds are excluded.
 
 ## RSI Integration
 
-RSI's `application.kernel` seals candidate source, `proposer.operator` generates changes, and `evaluator.operatorbench` invokes `Evaluator.run()` using the kernel benchmark and kernel-replay solver. RSI installs the pinned `arsi-evaluator` SDK and selects the same benchmark operations through experiment configuration. Measurement evidence links to the saved native result and verifier artifacts; evidence availability and calibration label confidence separately from candidate generation.
+RSI's `application.kernel` seals candidate source, `proposer.operator` generates changes, and `evaluator.operatorbench` invokes `Evaluator.run()` using the kernel benchmark and operator protocol. RSI installs the pinned `arsi-evaluator` SDK and selects the same benchmark operations through experiment configuration. Measurement evidence links to the saved native result and verifier artifacts; evidence availability and calibration label confidence separately from candidate generation.
 
 The SDK owns runtime assets, dependencies and prepare/build. Use the SDK package exports for contract and timing validation. An installed-consumer test can prove packaging and software integration without proving NPU correctness or performance; those require a real device run.

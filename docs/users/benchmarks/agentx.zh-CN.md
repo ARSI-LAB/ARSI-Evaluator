@@ -2,13 +2,13 @@
 
 > [English](./agentx.md) | 中文
 
-日常实验可以通过 `target`、`workload`、`concurrency` 和 `collect` 选择负载和采集模式。[推理引擎压测配置](./inference-workloads.zh-CN.md)
+日常实验可以通过 `evaluation.target`、`evaluation.workload`、`evaluation.concurrency` 和 `evaluation.collect` 选择负载和采集模式。[推理引擎压测配置](./inference-workloads.zh-CN.md)
 
-AgentX 使用脱敏 trace 重建请求长度、前缀复用、会话轮次、子 Agent 依赖和等待时间，测量模型服务的吞吐和延迟。它没有 ground truth，`passed` 为 `null`，不输出正确率或奖励分数。实现固定使用 [agentx-harness 1.0.7](https://inferencex.semianalysis.com/agentx/quickstart) 的 `agentx` 场景。
+AgentX 按脱敏记录重放一段对话中每次请求的长度、前缀复用、等待时间和子任务之间的依赖，用来测量模型服务的吞吐和延迟。它使用 [agentx-harness 1.0.7](https://inferencex.semianalysis.com/agentx/quickstart) 的 `agentx` 场景。
 
-![AgentX 按测量点回放固定 Trace，由 Python Harness 调用模型服务并生成性能摘要](../imgs/09-flowchart-agentx-performance-v2.png)
+例如 `evaluation.concurrency: [1, 8]` 会先测 1 个会话，再测 8 个并行会话。一个会话中的子任务也可能同时发出请求，所以这里的 8 指会话数。每一档单独保存结果。用 `assessment.status` 看测量是否有效。这里没有标准答案，结果中省略 `assessment.passed` 和 `assessment.score`。
 
-两种并发分别计数：外层 Scheduler 一次执行一个测量点，负载并发表示该点内的活动会话树数。子 Agent 可能增加实际请求并发，因此会话树数不等于同时发出的请求数。测量摘要进入性能报告，不产生质量分数。
+![AgentX 分别以 1 个和 8 个并发会话回放记录，逐档测量服务吞吐量与延迟](../imgs/09-flowchart-agentx-performance-v2.png)
 
 ## 硬件选择
 
@@ -59,80 +59,83 @@ Trace 数据集公开，原有示例无需额外设置 HF_TOKEN。需要为数�
 ## 并发与配置
 
 ```yaml
-mode: infer-engine
-target:
-  service:
-    model: ${MODEL_NAME}
-    base_url: ${MODEL_ENDPOINT}
-    api_key: ${MODEL_API_KEY}
-  load:
-    tokenizer: ${MODEL_NAME}
-    agentx:
-      trustRemoteCode: false
+protocol: infer-engine
 benchmark:
   name: agentx
+  config:
+    variant: 256k
+evaluation:
+  target:
+    service:
+      model: ${MODEL_NAME}
+      base_url: ${MODEL_ENDPOINT}
+      api_key: ${MODEL_API_KEY}
+    load:
+      tokenizer: ${MODEL_NAME}
+      agentx:
+        trustRemoteCode: false
   workload:
     type: time-window
   concurrency:
-  - 1
-  - 4
-  - 8
-  config:
-    variant: 256k
+    - 1
+    - 4
+    - 8
 ```
 
-每个并发档独立测量，依次执行。`benchmark.concurrency` 控制会话树并发；`workload.traces` 控制回放的完整会话数。
+每个并发档独立测量，依次执行。`evaluation.concurrency` 控制会话树并发；`evaluation.workload.traces` 控制回放的完整会话数。
 
 使用本地 `traces.jsonl` 时，Evaluator 按文件内容的 SHA-256 隔离回放缓存。在同一路径替换文件后，Harness 会按新内容准备数据。文件内容和 Harness 预处理参数都相同时，可以复用缓存，无需修改 YAML 或手动清缓存。
 
-standard 默认测量 3600 秒；在现有 YAML 的 `benchmark.config` 中设置 `durationSeconds` 即可调整每个并发点的测量窗口，值必须为正整数。例如改为 60 秒：
+选择 `evaluation.workload.type: time-window` 时，每档默认测量 3600 秒。可以把 `evaluation.workload.durationSeconds` 改成任意正整数。下例每档测 60 秒，`vllm-tp2` 需要先在 [targets.yaml](./inference-workloads.zh-CN.md) 中登记。
 
 ```yaml
-mode: infer-engine
-target: vllm-tp2
+protocol: infer-engine
 benchmark:
   name: agentx
+evaluation:
+  target: vllm-tp2
   workload:
     type: time-window
     durationSeconds: 60
   concurrency:
-  - 1
-  - 4
-  - 8
+    - 1
+    - 4
+    - 8
 ```
 
 seed 仍固定为 42，保留 0.25–0.75 起点窗口、官方预热及原始 Trace 等待处理。非 3600 秒时自动向 Harness 传入 `--unsafe-override`，保留上游有效性判断，并在本地标记 `comparable: false`、原因 `custom_duration`，不能作为正式一小时可比成绩。
 
 `durationSeconds` 只控制测量窗口，不包含准备、预热和收尾，因此设置 60 秒不代表整个命令在 60 秒内结束。默认任务总预算 `run.timeoutSeconds` 为 10800 秒，无需为 60 秒测量修改。总预算须至少为 `durationSeconds + 3900` 秒；延长测量导致默认预算不足时，需同时增大 `run.timeoutSeconds`，运行前会拒绝不足的预算。
 
-`replay` 用于完整执行文件前 N 个 trace，必须显式设置 `workload.traces`。例如上面的 replay Playbook 选择前 50 个会话，使用 8 个会话树并发，从每个会话的第 0 条请求开始，主 Agent 和子 Agent 的所有请求都完成后结束。仍沿用官方重建、依赖和等待处理；关闭额外的单 token 预热，完整请求均进入 profiling。这个场景包含冷启动和会话排空，始终不可比正式一小时结果。`durationSeconds` 默认为 86400，是安全上限；默认任务预算 172800 秒。若上限先到、请求缺失、重复或被取消，测量点失败并保留部分产物，可新建运行重新测量。并发不能大于选定会话数。
+`replay` 用于完整执行文件前 N 个 trace，必须显式设置 `evaluation.workload.traces`。例如上面的 replay Playbook 选择前 50 个会话，使用 8 个会话树并发，从每个会话的第 0 条请求开始，主 Agent 和子 Agent 的所有请求都完成后结束。仍沿用官方重建、依赖和等待处理；关闭额外的单 token 预热，完整请求均进入 profiling。这个场景包含冷启动和会话排空，始终不可比正式一小时结果。`durationSeconds` 默认为 86400，是安全上限；默认任务预算 172800 秒。若上限先到、请求缺失、重复或被取消，测量点失败并保留部分产物，可新建运行重新测量。并发不能大于选定会话数。
 
 replay 的时间参数是安全上限，完成有限请求后允许提前结束，因此使用源请求坐标覆盖率替代官方固定测量窗口的时长覆盖要求。实际测量窗口和指标仍由 Harness 导出，回放结果始终不可比正式场景；standard 保留官方时间窗口校验。
 
 Trace 数量少并不意味着回放很快：单条来源可包含数十个主请求、后台分支及数小时的原始等待。Harness 1.0.7 的全局空闲压缩仅在整个系统空闲时跳过部分等待，不等同于逐请求删除延迟。给两条 Trace 设置 600 秒安全上限，可能在请求均成功时仍因未派发全部来源请求而失败。排查时同时检查 `harness.log` 的 `timeout_triggered`、分支统计和 `replay-coverage.json`；先区分安全截止与请求/分支缺陷，保留原始负载后增加预算，不通过忽略延迟或删减分支制造完整回放。
 
-Solver 可设置 `tokenizerRevision`、`requestTimeoutSeconds`、`trustRemoteCode` 和下述 `networkLatency`。tokenizer 首次解析为具体 commit 和内容摘要，测评记录该版本。`trustRemoteCode` 缺省为 false。输出长度由 trace 控制，不设置 `services.maxTokens`。支持范围限定为 `agentx-replay`、本地调度、local/Docker 环境和每档一次测量，不支持 Ray、普通 Agent Solver 或正确性 Verifier。
+在 `evaluation.target.load.agentx` 下可以设置 `tokenizerRevision`、`requestTimeoutSeconds`、`trustRemoteCode` 和下文的 `networkLatency`。Evaluator 会记录 tokenizer 的版本和内容摘要。`trustRemoteCode` 默认为 `false`。每次请求输出多长由回放记录决定。AgentX 使用本地调度和 local 或 Docker 环境，每档测量一次。无需为它配置答题或判分工具。
 
 ### 网络延时校准
 
-在 `target.load.agentx` 中添加 `networkLatency`，使用官方 Harness 的 RTT 校准。省略整个对象时关闭，原始延迟和压测流程保持原有行为。local 和 Docker 均支持；探测由 Harness 在其执行环境中访问实际模型端点，`doctor` 与 `--dry-run` 不进行探测。
+在 `evaluation.target.load.agentx` 中添加 `networkLatency`，使用官方 Harness 的 RTT 校准。省略整个对象时关闭，原始延迟和压测流程保持原有行为。local 和 Docker 均支持；探测由 Harness 在其执行环境中访问实际模型端点，`doctor` 与 `--dry-run` 不进行探测。
 
 自动测量 TCP 握手 RTT：
 
 ```yaml
-mode: infer-engine
-target:
-  service:
-    model: "${MODEL_NAME}"
-    base_url: "${MODEL_ENDPOINT}"
-    api_key: "${MODEL_API_KEY}"
-  load:
-    agentx:
-      networkLatency:
-        mode: automatic
-        pingIntervalSeconds: 1
+protocol: infer-engine
 benchmark:
   name: agentx
+evaluation:
+  target:
+    service:
+      model: "${MODEL_NAME}"
+      base_url: "${MODEL_ENDPOINT}"
+      api_key: "${MODEL_API_KEY}"
+    load:
+      agentx:
+        networkLatency:
+          mode: automatic
+          pingIntervalSeconds: 1
   workload:
     type: time-window
 ```
@@ -140,7 +143,7 @@ benchmark:
 已知平均往返时间时，可改用手动设置，单位为毫秒：
 
 ```yaml
-networkLatency: # 放在 target.load.agentx 下
+networkLatency: # 放在 evaluation.target.load.agentx 下
   mode: manual
   meanMs: 5
 ```
@@ -168,19 +171,19 @@ networkLatency: # 放在 target.load.agentx 下
 | `metrics/hardware/` | `hbm.json`、`pmu.json`、`cache.json`，带宽、流水线和缓存 |
 | `metrics/parallelism/` | `communication.json`、`timeline.json`，卡间通信及其与计算的重叠 |
 
-在 `c1/`、`c8/` 等测量点目录中，`measurement.json` 保存轮次结果、状态和错误，`files.json` 保存原始文件清单、校验值与缺失项。各轮的 Harness 日志、逐请求导出和回放覆盖在 `performance/outputs/` 或 `profiling/outputs/`，诊断预热记录在 `profiling/outputs/warmup/`。各轮的会话与轨迹位于本轮的 `agent/`。
+每档并发使用独立目录，例如 `measurements/c1/attempts/<attemptId>/`。`result.json` 分别记录执行情况（`executionStatus`）、测量是否有效（`assessment.status`）、清理情况（`cleanupStatus`）和测量数据（`result.payload.measurement`），`files.json` 记录清单、校验值和缺失项。各轮的 Harness 日志、逐请求导出和回放覆盖在 `performance/outputs/` 或 `profiling/outputs/`，诊断预热在 `profiling/outputs/warmup/`。各轮的会话与轨迹位于本轮的 `agent/`。
 
 预热和正式测量分别统计。每档的分位数按该档请求计算，吞吐使用 Harness 的测量时长；token 用量汇总两个窗口中均有统计的字段。
 
-重新测量时再次执行同一 YAML，生成独立运行。离线执行 `arsi-evaluator report <run_dir>` 可从已保存的证据重建报告和全部分类文件；旧运行使用原有格式。
+要重新测量，请重新运行同一份 YAML。AgentX 每次都要连接模型服务，不能用 `--resume` 续跑或用 `retry` 补测。如果只想重建报告和分类文件，执行 `arsi-evaluator report <run-dir>` 即可。请保留当前格式的完整[运行目录](../reference/results.zh-CN.md)。
 
 ## vLLM 与 Ascend NPU 指标
 
-`target.service.telemetry` 可分别启用 vLLM 和 Ascend 采集；省略时只测会话性能，不探测监控端点、不调用设备工具。已有 AgentX Harness 负责 Prometheus 采集和 profiling/warmup 聚合，Evaluator 负责保存及展示各来源结果。
+`evaluation.target.service.telemetry` 可分别启用 vLLM 和 Ascend 采集；省略时只测会话性能，不探测监控端点、不调用设备工具。已有 AgentX Harness 负责 Prometheus 采集和 profiling/warmup 聚合，Evaluator 负责保存及展示各来源结果。
 
 这些监控配置用于有监控访问权限的自建服务。直接使用在线模型 API 时不配置 telemetry，不能采集服务端引擎与硬件指标；模型 API 的响应不是 Prometheus 监控端点。
 
-Evaluator 与 NPU 位于同一服务器、使用 `environment: local` 时，可以自动启动裸机采样，不需要提前运行 `ascend_metrics.py`。Evaluator 在管理容器中时通过 toolbox 控制通道调用裸机采样；直接在裸机运行时自动启动本机 Python 子进程，无需管理容器。在 `target.service` 中配置：
+Evaluator 与 NPU 位于同一服务器、使用 `environment: local` 时，可以自动启动裸机采样，不需要提前运行 `ascend_metrics.py`。Evaluator 在管理容器中时通过 toolbox 控制通道调用裸机采样；直接在裸机运行时自动启动本机 Python 子进程，无需管理容器。在 `evaluation.target.service` 中配置：
 
 ```yaml
 telemetry:
@@ -208,29 +211,30 @@ telemetry:
 外部已运行的采样服务继续使用 `endpoint` 配置；不能与 `mode: local` / `devices` 混用。Evaluator 只抓取外部端点，不启动或关闭该服务：
 
 ```yaml
-mode: infer-engine
-target:
-  service:
-    model: ${MODEL_NAME}
-    base_url: ${MODEL_ENDPOINT}
-    api_key: ${MODEL_API_KEY}
-    telemetry:
-      vllm:
-        endpoint: http://127.0.0.1:18094/metrics
-      ascend:
-        endpoint: http://127.0.0.1:18095/metrics
-        deviceId: 4
-        chipId: 0
-  load:
-    tokenizer: ${AGENTX_TOKENIZER}
-    agentx:
-      requestTimeoutSeconds: 1800
+protocol: infer-engine
 benchmark:
   name: agentx
+evaluation:
+  target:
+    service:
+      model: ${MODEL_NAME}
+      base_url: ${MODEL_ENDPOINT}
+      api_key: ${MODEL_API_KEY}
+      telemetry:
+        vllm:
+          endpoint: http://127.0.0.1:18094/metrics
+        ascend:
+          endpoint: http://127.0.0.1:18095/metrics
+          deviceId: 4
+          chipId: 0
+    load:
+      tokenizer: ${AGENTX_TOKENIZER}
+      agentx:
+        requestTimeoutSeconds: 1800
   workload:
     type: replay
     traces: 2
-  concurrency: [1]
+  concurrency: [ 1 ]
 ```
 
 可直接使用 [Ascend 两条 Trace 示例](../../../playbook/agentx/agentx-npu-replay.yaml)，额外设置 `VLLM_METRICS_ENDPOINT` 和 `ASCEND_METRICS_ENDPOINT`。这两个 URL 必须是 Harness 执行环境能够访问的完整 HTTP(S) 指标地址，不能包含用户名、密码、查询参数或认证值。Docker 内的 localhost 指向容器自身，需要另外安排端口访问。
@@ -266,13 +270,13 @@ SSH 认证属于部署操作，不写入实验 YAML。模型必须支持所选 T
 
 `agentx-summary.json` 保存各来源的状态、标签序列、缺失指标、profiling/warmup 窗口及样本数；样本数统计上游 JSONL 中窗口内的不同快照，不等于 HTTP 抓取次数。上游聚合窗口可能延伸至最终采样，报告显示实际边界。原始 `server_metrics_export.json` / `.jsonl` 随该轮保存。临时抓取失败后沿用 Harness 的下一周期采集，不中止请求测评，也不丢弃已获得的监控统计；数据完全不可用或所需指标缺失时仍明确标记。离线 `report` 不访问设备或指标端点。
 
-新结果保存 telemetry v2，支持多个设备/芯片和发现失败时的空端点；历史 v1 单卡结果在读取入口转成 v2 后离线重建，后续计算和报告只处理 v2，原始文件不回写。本机采样另在 Harness 产物中保存 `local-telemetry.json`，包含设备、芯片、动态端点和采样错误。来源状态表示所需统计的数据可用性：`complete` 表示所需指标有可用统计，不保证每次抓取成功；`partial` 表示部分数据或指标缺失；`unavailable` 表示无法获得可用统计。已有统计时，采样过程诊断保存在来源的可选 `warnings` 中，并在报告中展示。请求性能与监控状态分别判断，监控告警不改变 Harness 的 `submission_valid` 或请求性能可比性。
+遥测只接受 v2 格式，支持多个设备、芯片和发现失败时的空端点。本机采样另在 Harness 产物中保存 `local-telemetry.json`，包含设备、芯片、动态端点和采样错误。来源状态表示所需统计的数据可用性：`complete` 表示所需指标有可用统计，不保证每次抓取成功；`partial` 表示部分数据或指标缺失；`unavailable` 表示无法获得可用统计。已有统计时，采样过程诊断保存在来源的可选 `warnings` 中，并在报告中展示。请求性能与监控状态分别判断，监控告警不改变 Harness 的 `submission_valid` 或请求性能可比性。
 
-适配会把上游累计采集错误数写入原始导出的 `evaluator_collection_error_count`，并在摘要的可选 `telemetry.collectionErrors` 中保存。该计数是全部端点合计，只在报告中展示一次，不分配给每个来源，也不据此自动把所有来源改成 `partial`。历史摘要缺少该字段时显示“未记录”，不假定错误数为零。
+适配会把上游累计采集错误数写入原始导出的 `evaluator_collection_error_count`，并在摘要的可选 `telemetry.collectionErrors` 中保存。该计数是全部端点合计，只在报告中展示一次，不分配给每个来源，也不据此自动把所有来源改成 `partial`。摘要缺少该字段时显示“未记录”，不假定错误数为零。
 
 ## 用一份 YAML 切换性能测量和服务端诊断
 
-在 [AgentX 优化模板](../../../playbook/agentx/agentx-service-profiling.yaml) 中设置 `benchmark.collect`。配置好服务、tokenizer 和共享目录后，每次切换模式只需改这一项。
+在 [AgentX 优化模板](../../../playbook/agentx/agentx-service-profiling.yaml) 中设置 `evaluation.collect`。配置好服务、tokenizer 和共享目录后，每次切换模式只需改这一项。
 
 | 模式 | 每个并发档执行的工作 | 报告内容 |
 | --- | --- | --- |
@@ -284,11 +288,11 @@ SSH 认证属于部署操作，不写入实验 YAML。模型必须支持所选 T
 arsi-evaluator run playbook/agentx/agentx-service-profiling.yaml
 ```
 
-示例在正式和诊断两轮都使用相同的前 8 棵会话树，分别按并发 1 和 8 回放。省略 `benchmark.profiling.traces` 时，每个诊断档的树数等于会话并发数。一棵树可以发送多次请求。`workload.type: time-window` 保留 Harness 的预热和正式窗口，诊断始终使用有界回放。请求级 TPOT 为一次成功请求的（总时延 − 首 token 时延）除以（输出 token 数 − 1），仅纳入至少两个输出 token 的请求。
+示例在正式和诊断两轮都使用相同的前 8 棵会话树，分别按并发 1 和 8 回放。省略 `evaluation.profiling.traces` 时，每个诊断档的树数等于会话并发数。一棵树可以发送多次请求。`evaluation.workload.type: time-window` 保留 Harness 的预热和正式窗口，诊断始终使用有界回放。请求级 TPOT 为一次成功请求的（总时延 − 首 token 时延）除以（输出 token 数 − 1），仅纳入至少两个输出 token 的请求。
 
 正式轮从服务的 `/metrics` 每秒采样，并保留正式时间窗口内的原始 JSONL。默认读取 vLLM 的 KV Cache 使用率、运行和等待请求数。用 `engineMetrics` 可指定其他 Prometheus 名称。Gauge 显示每组标签的均值、峰值和样本数，Counter 显示增量；重置或缺失会标为 `partial`。省略时只执行正式轮。
 
-| `benchmark.profiling.preset` | 服务准备及采集内容 |
+| `evaluation.profiling.preset` | 服务准备及采集内容 |
 | --- | --- |
 | `full`（显式 collect 的默认值） | 在同一次诊断回放中开启服务 profiler，收集所有可用指标类型。在推理节点使用回环服务地址并指定物理卡号（例如 `devices: [0, 1]`），同时启动系统资源采样及 msprof 的 HBM、L2 计数器采集。 |
 | `timeline` | 为 vLLM Ascend 启用 torch profiler，并将服务启动参数 `--profiler-config` 中的 `torch_profiler_dir` 和 YAML 的 `traceDirectory` 指向同一共享目录。协调端通过 `/start_profile` 和 `/stop_profile` 控制服务，只读取本轮新增的 rank。SGLang 用户设 `engine: sglang`，服务会收到本档的独立输出目录。 |
@@ -309,21 +313,24 @@ arsi-evaluator run playbook/agentx/agentx-service-profiling.yaml
 
 模板中的 `devices: [0, 1]` 指向同机推理服务使用的两张物理卡，请按部署调整。如果压测端通过网络访问推理服务，移除本机卡号，使用共享 trace 目录和服务节点的 `nodeMetrics`。磁盘、网络的计数器同时提供窗口增量和按实际采样时长计算的每秒速率。
 
-时间线报告列出每个 rank 的热点算子、输入 Shape、Runtime 调用和 Memcpy，以及 HCCL 的执行时间和与计算重叠的时间。重叠按同一设备时钟上的区间求交；缺少相应事件时显示为缺失。多 rank 时报告标出未被计算覆盖的通信时间最长的 rank。能导出 Shape 的服务端 profiler 和 CANN 版本才能提供 Shape。只有主机事件时状态为 `host-only`。协调端需要 Python 3.11–3.13，原始 rank 需要离线解析时可用 `target.service.analysisPython` 指向安装了匹配 torch_npu 的解释器。
+时间线报告列出每个 rank 的热点算子、输入 Shape、Runtime 调用和 Memcpy，以及 HCCL 的执行时间和与计算重叠的时间。重叠按同一设备时钟上的区间求交；缺少相应事件时显示为缺失。多 rank 时报告标出未被计算覆盖的通信时间最长的 rank。能导出 Shape 的服务端 profiler 和 CANN 版本才能提供 Shape。只有主机事件时状态为 `host-only`。协调端需要 Python 3.11–3.13，原始 rank 需要离线解析时可用 `evaluation.target.service.analysisPython` 指向安装了匹配 torch_npu 的解释器。
 
-在同机使用回环地址时，设置 `target.service.devices: [1]` 也会在诊断期间读取服务主机的 CPU 忙碌率、可用内存、各网口收发字节，以及所选物理 NPU 的利用率和 HBM 占用。记录保留采集所在主机或容器可见的网络接口。服务在容器里时可用 `target.service.samplerPython` 指定在该容器中执行 Python 的程序，该程序需转发标准输入，且能以相同路径访问 evaluator 的 AgentX 脚本和结果目录。
+在同机使用回环地址时，设置 `evaluation.target.service.devices: [1]` 也会在诊断期间读取服务主机的 CPU 忙碌率、可用内存、各网口收发字节，以及所选物理 NPU 的利用率和 HBM 占用。记录保留采集所在主机或容器可见的网络接口。服务在容器里时可用 `evaluation.target.service.samplerPython` 指定在该容器中执行 Python 的程序，该程序需转发标准输入，且能以相同路径访问 evaluator 的 AgentX 脚本和结果目录。
 
 诊断轮还可指定服务节点的 Prometheus exporter。以下名称适用于 node_exporter；NPU 显存、利用率等需按设备 exporter 实际暴露的名称配置。同名序列按标签分开，保留 endpoint 及时间戳。
 
 ```yaml
-target:
-  service:
-    traceDirectory: /data/shared/agentx-traces
-    nodeMetrics:
-      endpoint: http://inference-node:9100/metrics
-      names: [node_cpu_seconds_total, node_memory_MemAvailable_bytes, node_network_receive_bytes_total]
+evaluation:
+  target:
+    service:
+      traceDirectory: /data/shared/agentx-traces
+      nodeMetrics:
+        endpoint: http://inference-node:9100/metrics
+        names: [node_cpu_seconds_total, node_memory_MemAvailable_bytes, node_network_receive_bytes_total]
 ```
 
-`concurrency: [1, 8]` 和 `collect: all` 会依次运行并发 1 的正式轮、诊断轮，再运行并发 8 的两轮。正式轮结果写入 `c1/performance/`、`c8/performance/`，诊断的原生 rank 导出在 `c1/profiling/trace/`、`c8/profiling/trace/`。若诊断失败，已验证的正式轮仍用于比较。单轮模式仅创建所选轮次。每档的 `run.timeoutSeconds` 须覆盖压测和 trace 导出。服务共享目录保留源 trace。
+`concurrency: [1, 8]` 和 `collect: all` 会依次运行并发 1 的正式轮、诊断轮，再运行并发 8 的两轮。正式轮结果写入 `measurements/c1/attempts/<attemptId>/performance/`、`measurements/c8/attempts/<attemptId>/performance/`，诊断的原生 rank 导出在 `measurements/c1/attempts/<attemptId>/profiling/trace/`、`measurements/c8/attempts/<attemptId>/profiling/trace/`。若诊断失败，已验证的正式轮仍用于比较。单轮模式仅创建所选轮次。每档的 `run.timeoutSeconds` 须覆盖压测和 trace 导出。服务共享目录保留源 trace。
+
+使用 `collect: all` 时，两轮都完成并通过检查，整档才有效。正式轮的必需文件缺失、轨迹未写完或归档失败时，会跳过诊断轮。在[结果文件](../reference/results.zh-CN.md#判断一次尝试)中可区分整档结论和已经保存的单轮数据。
 
 [返回用户手册](../README.zh-CN.md) · [快速上手](../quick-start.zh-CN.md)

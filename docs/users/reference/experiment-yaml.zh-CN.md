@@ -4,20 +4,20 @@
 
 本页列出实验 YAML 的公共字段。各组件 `config` 里的专属参数见[插件参数索引](#插件参数索引)。独立配置文件见[网络 YAML 参考](network.zh-CN.md)和[插件 patch 格式](../../development/plugins.md#用---patch-引用外部插件)。
 
-下文的默认值是框架兜底值，表中另有说明的除外。框架先应用 Benchmark Profile（含版本和场景）及 Solver Profile，再应用实验 YAML 和适用的 CLI 覆盖项。数组整体替换。`services.<name>.model` 等路径中的 `<name>` 指实际服务名。[渐进式实验配置](../config.zh-CN.md)
+`benchmark` 选择评测来源，`protocol` 选择评测方式，`evaluation` 放该方式的参数。框架先应用预设的默认值，再合并实验 YAML 和允许的命令行覆盖项。数组整体替换。字段路径中的 `<name>` 要换成实际服务名。`components` 和 `protocolOptions` 是内部字段。[三种方式的示例](../config.zh-CN.md#按场景选择配置)
 
-推理测评使用 `benchmark.concurrency` 控制发压，`run.maxTasks`、选题字段和 `scheduler.concurrency` 属于按任务调度。只制数或校验时省略并发和采集字段。[三种模式最小示例](../config.zh-CN.md#按场景选择配置)
+使用 `infer-engine` 时，省略 `services`、`benchmark.scenario`、`run.taskIds`、`run.maxTasks`、`run.offset`、`run.sampling` 和调度器的 `concurrency`，这些字段会被拒绝。只生成或校验数据时，还要省略 `evaluation.concurrency` 和 `evaluation.collect`。
 
 ## 顶层字段
 
 | 字段 | 类型 | 必填条件或默认值 | 用途与限制 |
 | --- | --- | --- | --- |
-| `mode` | harness, infer-engine, operator | 可选，默认 harness | 选择按题、推理引擎或本地算子测评。 |
+| `protocol` | 已注册的协议名 | 沿用 Benchmark Profile 的默认协议，无默认值时必填 | 内置 harness、infer-engine、operator。显式选择必须在 Profile 的兼容列表内。 |
 | `hardware` | 枚举 | 可选，框架默认 `npu` | 取 `npu` 或 `gpu`，作用于整个实验。实际支持范围由组件决定。 |
-| `target` | string / object | infer-engine | 命名 target 或内联的 service、load 配置。只制数和校验可仅写 load。 |
+| `evaluation` | 对象 | 由协议决定 | 配置 Harness 组件、推理负载或其他协议声明的选项。 |
+| `services` | 映射 | `harness` 绑定模型时必填 | 推理使用 `evaluation.target.service`。算子不接受此字段。 |
+| `benchmark` | 字符串或对象 | 必填 | 名称，或由 `name` 和可选的 `version`、`scenario`、`config` 组成的选择对象。 |
 | `gateways` | mapping | 仅 harness 可选 | [共享模型网关](../gateways.zh-CN.md)，服务通过名称引用。 |
-| `services` | mapping | harness | 按服务名配置模型地址与认证。 |
-| `benchmark` | 字符串或对象 | 必填 | Benchmark 名，或包含版本、场景和组件选择的对象。 |
 | `environment` | 字符串或对象 | 可选，框架默认 `docker` | 选择任务执行环境。 |
 | `scheduler` | 字符串或对象 | 可选，框架默认 `local` | 选择调度器。框架的本地调度并发默认 `1`。 |
 | `store` | 字符串或对象 | 可选，框架默认 `local` | 选择保存 Attempt 证据和运行结果的组件。 |
@@ -52,28 +52,51 @@
 
 Claude Code 等使用 Evaluator Messages 转发层的 CLI 只需设置 `model`、`base_url`、`api: anthropic-messages` 和 `api_key`。转发层持有服务 Key，先用 `x-api-key`，收到上游 HTTP 401 时改用 `Authorization: Bearer` 再尝试一次。成功后，本次转发生命周期内沿用该请求头。两种鉴权方式都使用原生 Messages 协议。接入网关时，同样在这几个字段中填写网关地址和 Key。
 
-## Benchmark、Solver 与 Verifier
+## 来源与评测方式
 
 | 字段 | 类型 | 必填条件或默认值 | 用途与限制 |
 | --- | --- | --- | --- |
 | `benchmark.name` | 非空字符串 | 使用对象写法时必填 | 选择已注册的 Benchmark 或 Benchmark Profile。`benchmark: gsm8k` 等同于将 `benchmark.name` 设为 `gsm8k`。 |
 | `benchmark.version` | 非空字符串 | 可选，采用 Profile 的 `defaultVersion`（如有） | 使用所选 Profile 声明的版本。给 `"1.0"` 这类版本号加引号。 |
-| `benchmark.workload` | object | infer-engine 必填 | 选择 type 和该负载的参数。 |
-| `benchmark.concurrency` | 正整数列表 | 结构化负载默认 `[1]`，原生入口采用原生并发 | 每档单独运行并保存结果。 |
-| `benchmark.collect` | performance、profiling、all | 新负载写法默认 performance | 选择正式轮、诊断轮或两轮。 |
 | `benchmark.scenario` | 非空字符串 | harness 可选，采用 Profile 的 `defaultScenario`（如有） | 使用所选 Profile 声明的场景。 |
-| `benchmark.profiling` | object | infer-engine | 仅适用于 collect 为 all 或 profiling，允许 preset、exportTimeoutSeconds 及 AgentX 的 traces 或 AISBench 的 requests。 |
 | `benchmark.config` | 对象 | 可选，由 Profile 提供或为空对象 | 所选 Benchmark 的专属参数。 |
-| `benchmark.solver` | 字符串或对象 | 可选，取 Profile 或框架默认 `simpleagent` | 选择本 Benchmark 使用的 Solver。对象支持 `name`、`config` 和 `service`。 |
-| `benchmark.solver.name` | 非空字符串 | 可选，取所选 Profile 或 `simpleagent` | 已注册的 Solver 名或 Solver Profile 名。 |
-| `benchmark.solver.config` | 对象 | 可选，取合并后的设置或空对象 | 所选 Solver 的专属参数。 |
-| `benchmark.solver.service` | 非空字符串 | 能确定默认服务时可选 | 引用 `services` 下的服务。合并后未指定时，使用 `services.default` 或唯一服务。多服务且无 `default` 时须显式指定。 |
-| `benchmark.verifier` | 字符串或对象 | 可选，取 Profile 或保持未设置 | 为使用独立 Verifier 的 Benchmark 选择验证器。对象支持 `name`、`config` 和 `service`。 |
-| `benchmark.verifier.name` | 非空字符串 | 选择 Verifier 时，合并后必须有值 | 已注册的 Verifier 名。 |
-| `benchmark.verifier.config` | 对象 | 可选，取合并后的设置或空对象 | 所选 Verifier 的专属参数。 |
-| `benchmark.verifier.service` | 非空字符串 | 可选，取 Profile 或保持未设置 | 需要模型的 Verifier 可绑定服务。显式设为 `$default` 时按 Solver 的默认服务规则查找。 |
 
 用 `arsi-evaluator benchmark list` 查看可用 Benchmark，用 `arsi-evaluator benchmark info <name>` 查看指定 Benchmark 的版本、场景和解析后的设置。
+
+### 智能体与模型作答（`harness`）
+
+只在使用独立验证器时设置 `evaluation.verifier`。SimpleQA 和 HealthBench 的裁判通过 `benchmark.config.judgeService` 选择。
+
+| 字段 | 类型 | 必填条件或默认值 | 用途与限制 |
+| --- | --- | --- | --- |
+| `evaluation.solver` | 字符串或对象 | 可选，取 Profile 或框架默认 `simpleagent` | 选择本 Benchmark 使用的 Solver。对象支持 `name`、`config` 和 `service`。 |
+| `evaluation.solver.name` | 非空字符串 | 可选，取所选 Profile 或 `simpleagent` | 已注册的 Solver 名或 Solver Profile 名。 |
+| `evaluation.solver.config` | 对象 | 可选，取合并后的设置或空对象 | 所选 Solver 的专属参数。 |
+| `evaluation.solver.service` | 非空字符串 | 能确定默认服务时可选 | 引用 `services` 下的服务。合并后未指定时，使用 `services.default` 或唯一服务。多服务且无 `default` 时须显式指定。 |
+| `evaluation.verifier` | 字符串或对象 | 可选，取 Profile 或保持未设置 | 为使用独立 Verifier 的 Benchmark 选择验证器。对象支持 `name`、`config` 和 `service`。 |
+| `evaluation.verifier.name` | 非空字符串 | 选择 Verifier 时，合并后必须有值 | 已注册的 Verifier 名。 |
+| `evaluation.verifier.config` | 对象 | 可选，取合并后的设置或空对象 | 所选 Verifier 的专属参数。 |
+| `evaluation.verifier.service` | 非空字符串 | 可选，取 Profile 或保持未设置 | 需要模型的 Verifier 可绑定服务。显式设为 `$default` 时按 Solver 的默认服务规则查找。 |
+| `evaluation.solveTimeoutSeconds` | 正整数 | 可选，省略时沿用任务声明或整题时限 | 覆盖任务的解题时限，单位为秒，仍受整题剩余时间限制。 |
+| `evaluation.verifyTimeoutSeconds` | 正整数 | 可选，省略时沿用任务声明或整题时限 | 覆盖任务的验证时限，单位为秒，仍受整题剩余时间限制。 |
+| `evaluation.scoreAfterSolveTimeout` | 布尔值 | 可选，等效默认 `true` | 质量评测解题超时后，在整题剩余时间内尝试用已有产物评分。设为 `false` 时跳过验证并记有效 0 分。 |
+| `evaluation.includeTaskAnswer` | 布尔值 | 可选，等效默认 `false` | 在结果中保存任务提示词，以及 Benchmark 允许公开的答案（如有）。 |
+
+### 推理服务（`infer-engine`）
+
+目标、负载和采集设置在 `evaluation` 下。无需填写顶层模型服务。并发档由 `evaluation.concurrency` 控制。[负载类型与目标配置](../benchmarks/inference-workloads.zh-CN.md)
+
+| 字段 | 类型 | 必填条件或默认值 | 用途与限制 |
+| --- | --- | --- | --- |
+| `evaluation.target` | string / object | infer-engine | 命名 target 或内联的 service、load 配置。只制数和校验可仅写 load。 |
+| `evaluation.workload` | object | infer-engine 必填 | 选择 type 和该负载的参数。 |
+| `evaluation.concurrency` | 正整数列表 | 结构化负载默认 `[1]`，原生入口采用原生并发 | 每档单独运行并保存结果。 |
+| `evaluation.collect` | performance、profiling、all | 新负载写法默认 performance | 选择正式轮、诊断轮或两轮。 |
+| `evaluation.profiling` | object | infer-engine | 仅适用于 collect 为 all 或 profiling，允许 preset、exportTimeoutSeconds 及 AgentX 的 traces 或 AISBench 的 requests。 |
+
+### 已有算子（`operator`）
+
+使用 `benchmark.name: kernel`。在 `benchmark.config.manifest` 指定清单。可在 `benchmark.config.operation` 选择 `evaluate`（默认）、`precision`、`bench`、`profile` 或 `full-call`。使用本机环境，单机并发为 1。省略 `services`、`benchmark.scenario` 和 `evaluation`。[清单、设备和结果](../benchmarks/kernel-npu.zh-CN.md)
 
 ## Environment、Scheduler、Store、Reporter 与 Metrics
 
@@ -106,11 +129,7 @@ reporter:
 | `run.offset` | 非负整数 | 可选，等效默认 `0` | 在筛选和抽样后跳过指定数量的题目。 |
 | `run.maxTasks` | 正整数或 null | 可选，框架默认 `null` | 限制应用偏移后运行的题数。`null` 表示不设此上限。 |
 | `run.timeoutSeconds` | 正整数 | 可选，框架默认 `7200` | 整题 Attempt 的时限，单位为秒。派发前已完成的环境准备单独计时。 |
-| `run.solveTimeoutSeconds` | 正整数 | 可选，省略时沿用任务声明或整题时限 | 覆盖任务的解题时限，单位为秒，仍受整题剩余时间限制。 |
-| `run.verifyTimeoutSeconds` | 正整数 | 可选，省略时沿用任务声明或整题时限 | 覆盖任务的验证时限，单位为秒，仍受整题剩余时间限制。 |
-| `run.scoreAfterSolveTimeout` | 布尔值 | 可选，等效默认 `true` | 质量评测解题超时后，在整题剩余时间内尝试用已有产物评分。设为 `false` 时跳过验证并记有效 0 分。 |
 | `run.onError` | 枚举 | 可选，框架默认 `continue` | 对受此配置控制的任务故障，选择继续 `continue` 或中止 `abort`。 |
-| `run.includeTaskAnswer` | 布尔值 | 可选，等效默认 `false` | 在结果中保存任务提示词，以及 Benchmark 允许公开的答案（如有）。 |
 
 选题顺序是先按任务 ID 筛选，再按需随机排列，最后应用偏移和题数上限。CLI 的 `--task-ids-file` 会替换配置里的任务 ID，并清除抽样、偏移和题数上限。部分基础设施故障会直接停止派发，具体行为见错误码说明。[选题示例](../usage.zh-CN.md#查看并保存实际任务-id) · [时限规则](../config.zh-CN.md#整题与阶段超时) · [错误码](errors.zh-CN.md)
 
@@ -119,7 +138,7 @@ reporter:
 | 字段 | 类型 | 必填条件或默认值 | 用途与限制 |
 | --- | --- | --- | --- |
 | `run.preparation` | 对象 | 可选 | 覆盖所选调度器的环境准备行为。 |
-| `run.preparation.mode` | 枚举 | 可选，Local 默认 `pipeline`，其他调度器默认 `batch` | 选择边准备边执行的 `pipeline`，或整批准备后执行的 `batch`。Profile 可选择其他受支持的模式。 |
+| `run.preparation.mode` | 枚举 | 可选，先看题库预设。本地做题通常为 `pipeline`，Ray 和内置推理压测为 `batch` | `pipeline` 边准备边执行，`batch` 等整批准备完再执行。没有准备计划时按需准备。见[并发指南](../concurrency.zh-CN.md)。 |
 | `run.preparation.concurrency` | 正整数 | 可选，跟随执行并发 | 限制同时准备的环境数，实际并发受可用槽位和题数限制。 |
 | `run.preparation.lookahead` | 正整数 | 流水线可选，默认 `max(10, preparation.concurrency)` | 限制准备中和已就绪但尚未执行的题数。仅用于 `pipeline`，且不得小于准备并发。 |
 | `run.preparation.environmentTimeoutSeconds` | 有限正数 | 可选，省略时取任务声明或 Benchmark 默认值 | 求解或验证环境的基础准备时限，单位为秒。实际时限随准备并发放宽，倍率最多为 10。 |
@@ -147,9 +166,9 @@ reporter:
 | YAML 路径 | 参数说明入口 |
 | --- | --- |
 | `benchmark.config` | [Benchmark 指南](../benchmarks/README.zh-CN.md) · [Harbor 默认配置](../benchmarks/harbor.zh-CN.md) · [AgentX 配置](../benchmarks/agentx.zh-CN.md#并发与配置) · [Kernel 性能采集](../benchmarks/kernel-npu.zh-CN.md#详细性能采集) · [OfficeQA Pro V2](../benchmarks/officeqa-pro-v2.zh-CN.md) |
-| `target.service.telemetry` | [AgentX 遥测](../benchmarks/agentx.zh-CN.md#vllm-与-ascend-npu-指标) |
-| `benchmark.solver.config` | [Solver 指南](../solvers.zh-CN.md) · [Solver 注册入口](../../../src/plugins/solvers/index.ts) |
-| `benchmark.verifier.config` | [验证器与裁判模型](../config.zh-CN.md#验证器与裁判模型) · [Harbor 验证说明](../benchmarks/harbor.zh-CN.md) · [Verifier 注册入口](../../../src/plugins/verifiers/index.ts) |
+| `evaluation.target.service.telemetry` | [AgentX 遥测](../benchmarks/agentx.zh-CN.md#vllm-与-ascend-npu-指标) |
+| `evaluation.solver.config` | [Solver 指南](../solvers.zh-CN.md) · [Solver 注册入口](../../../src/domains/harness/solvers/index.ts) |
+| `evaluation.verifier.config` | [验证器与裁判模型](../config.zh-CN.md#验证器与裁判模型) · [Harbor 验证说明](../benchmarks/harbor.zh-CN.md) · [Verifier 注册入口](../../../src/domains/harness/verifiers/index.ts) |
 | `environment.config` | [Docker 平台选择](../deployment/docker-platform.zh-CN.md) · [Local 与 Docker 校验器](../../../src/plugins/environments/index.ts) |
 | `scheduler.config` | [并发指南](../concurrency.zh-CN.md) · [Ray 连接示例](../config.zh-CN.md#ray-与执行节点) · [Ray Client 校验器](../../../src/config/ray.ts) |
 | `store.config` | [Local Store 校验器](../../../src/plugins/stores/index.ts)，包括 `runIndexDirectory` |

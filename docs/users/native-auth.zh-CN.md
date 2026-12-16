@@ -31,7 +31,7 @@ arsi-evaluator logout codex
 
 将对应环境变量设为订阅允许的官方模型 ID，保留原始拼写。下表每份示例最多运行一题。
 
-下表列出独立登录使用的版本，对应 `auth status --json` 的 `runtimeVersion`。新实验默认解析最新发行版，可通过 `benchmark.solver.config.runtime.version` 指定确切版本。实际执行版本见 `manifest.json` 的 `solverProvenance.harnessVersion`。为避免将凭据交给任意程序，原生认证禁止自定义运行时路径和 `runtime.source: local`。仍可用 `auth.source: system` 复用已有登录。
+下表列出独立登录使用的版本，对应 `auth status --json` 的 `runtimeVersion`。新实验默认解析最新发行版，可通过 `evaluation.solver.config.runtime.version` 指定确切版本。实际执行版本见 `manifest.json` 的 `runtimeProvenance.harnessVersion`。为避免将凭据交给任意程序，原生认证禁止自定义运行时路径和 `runtime.source: local`。仍可用 `auth.source: system` 复用已有登录。
 
 | Harness | 登录 CLI | ID | GSM8K |
 | --- | --- | --- | --- |
@@ -47,6 +47,7 @@ services:
     model: ${CODEX_MODEL}
 benchmark:
   name: gsm8k
+evaluation:
   solver:
     name: codex
 environment: local

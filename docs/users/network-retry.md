@@ -2,7 +2,7 @@
 
 > English | [中文](./network-retry.zh-CN.md)
 
-`arsi-evaluator retry` creates full new attempts for invalid tasks with explicit network failures in the original run. It preserves task set, sources, model, Solver, official limits, and scoring. Zeros, wrong answers, valid agent timeouts, and failures without network evidence are ineligible.
+Check `protocol.recovery` in `manifest.json` first. For `single-run`, as in service-bound load tests, start a new run. Where recovery is supported, `arsi-evaluator retry` re-executes tasks with confirmed network failures within the original run and preserves earlier records. Valid zeros, wrong answers and valid agent timeouts are ineligible.
 
 ![Three recovery paths show request retry within the same attempt, automatic reruns after stream truncation and confirmed cleanup, and manual recovery into a new attempt in the same run](imgs/10-flowchart-network-retry.png)
 
@@ -56,7 +56,7 @@ Recovery is blocked while a task is still running or resource release is unconfi
 
 ## Eligible Failures
 
-The error must be `NETWORK_FAILURE` with an explicit network cause. Evaluator also checks for an existing valid score and released resources; not every timeout or failure is eligible.
+First confirm `protocol.recovery` is `resume` in `manifest.json`. The current attempt must have no valid assessment, no cancellation and confirmed cleanup. All errors must have code `NETWORK_FAILURE`, with recognizable network evidence in at least one. A task that was graded successfully after a network error is ineligible.
 
 | Operation | Eligible evidence | Ineligible evidence |
 | --- | --- | --- |
@@ -74,7 +74,7 @@ Network errors inside model tools do not qualify a task that ultimately complete
 
 Each task uses one valid result, never the highest score. If an initial pull fails and recovery receives official zero, the latest report shows normal completion/zero and omits the old network error. Once all tasks have valid results and no unresolved cleanup/run faults remain, run status changes from `error` to completed.
 
-- `tasks/.../attempts/` retains original failures, trajectories, logs, and new attempts.
+- `<protocol.root>/<unit>/attempts/` keeps the original failure and later attempts with their records, trajectories and logs. Harness uses `tasks` as its root. See [result files](reference/results.md).
 - `manifest.json` retains initialization failures and preparation history.
 - `retry` updates root reports and, after prior resume, the report referenced by `reports/current.json`, without a new directory.
 - Explicit resume creates `reports/resume-N/`, preserving initial reports under `reports/initial/` and previous resume reports. If report generation was interrupted, rebuild it with the command below.

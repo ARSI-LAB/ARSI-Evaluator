@@ -16,9 +16,13 @@ Evaluator imports the AgentBundle SDK with its built-in plugins, so pnpm fetches
 
 [Register the global CLI](../installation.md#register-the-global-cli) and run in the same Linux, WSL, or Windows environment. Use an absolute YAML path. Internal relative paths use the YAML directory; `--patch` uses the current directory. See [running elsewhere](../installation.md#run-from-any-directory).
 
+### Where does the model go?
+
+For agent tasks, define models in `services` and select one with `evaluation.solver.service`. For service measurements, use `evaluation.target.service` or a named entry in `targets.yaml`. For existing kernels, provide the candidate manifest and runtime. See [configuration examples](../config.md).
+
 ### Why can execution fail after doctor passes?
 
-`doctor` checks selected downloads and Docker builds without model requests. `not-checked` means a check is incomplete. After checks pass, warm up and run a small task sample; see the [quick start](../quick-start.md#4-check-then-run).
+`doctor` checks the prerequisites it can probe for the selected experiment. `not-checked` indicates an outstanding check. Try one or two questions, a single load point or one candidate on the target device before a larger run. See [quick start](../quick-start.md#4-check-then-run).
 
 ## Downloads, Containers, and Resources
 
@@ -74,11 +78,11 @@ Replay completes finite traces, including startup, waits, and drain. Its samplin
 
 ### How do success, zero score, invalid results, and cleanup failures differ?
 
-Successful exit means the process completed, not that answers were correct. Inspect `executionStatus`, `scoreStatus`, and `cleanupStatus`, rather than only text or exit codes. See [scoring](../reference/scoring.md) and [error codes](../reference/errors.md) for valid zeros, agent timeouts, infrastructure failures, and missing scores.
+Open the [attempt result](../reference/results.md). `executionStatus` describes execution, `assessment.status` tells you whether the conclusion is usable, and `cleanupStatus` tells you whether resource release is confirmed. Only checks of correctness can have `assessment.passed`. For valid zeros, timeouts and missing grades, see [scoring](../reference/scoring.md) and [errors](../reference/errors.md).
 
 ### Why can I not resume after changing configuration?
 
-Resume requires matching sources, selection, model settings, external plugins, candidate bundles, and harness versions. Evaluator code may be updated and rebuilt before resuming; valid saved results remain, and other tasks use the new code. Start a new run after task count, concurrency, preparation, or model changes. Old results still support offline reports. See [resume](../usage.md#resume-and-rebuild-reports).
+Read `protocol.recovery` in `manifest.json`. A `single-run` service measurement requires a fresh run. A `resume` evaluation requires matching selection, sources, configuration, plugins and evaluated software. Start a new run after changing task count, model or concurrency. Use the original Evaluator version to view older result formats. See [resume](../usage.md#resume-and-rebuild-reports).
 
 ## Debug Logs
 

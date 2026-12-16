@@ -15,25 +15,27 @@ Ordinary commands show phase, task, standard code, domain, original cause, and g
 
 Full diagnostics automatically save in attempt result.json. Preparation diagnostics also appear in manifest preparationRounds[].failure/tasks[].failure. `report.md` summarizes codes/actions/cleanup. `EVALUATOR_DEBUG=1` enables additional details.
 
-`details` permits component, operation, original code/exception, HTTP status, exit/signal, `retryAfterMs`, network phase/cause/redacted evidence, excluding requests/arbitrary headers/environment. Cause chains have bounded depth/count/length and redaction. Plugins must also keep keys/tokens out of raw logs.
+`details` is limited to allowed diagnostics such as component, operation, HTTP status, exit code, network reason, container or CPU allocation. Cause chains are truncated and redacted. Inspect model inputs, tool output and external logs for credentials before sharing raw files.
 
 ## Handling and Scoring
 
 | Field | Meaning |
 | --- | --- |
-| `executionStatus` | `completed`, `agent_timeout`, `failed`, `cancelled`: execution outcome |
-| `scoreStatus` | quality valid/invalid or performance `not-applicable`, independent of cleanup |
+| `executionStatus` | `completed`, `timed-out`, `failed`, `cancelled`: execution outcome |
+| `assessment.status` | `valid` means usable, `invalid` means the domain rejected the evidence, `unavailable` means there is no assessment. The latter two require `reason`. |
 | `cleanupStatus` | `cleaned` means no `unconfirmed` resources found; `unconfirmed` means release is uncertain |
-| `evaluationKind` | Required: `quality` or `performance` |
+| `assessment.passed` / `assessment.score` | Optional only on valid assessments. Omit unmeasured values. A failed assertion can yield a valid zero, and a performance measurement can be valid without either field. |
+| `result` | Optional domain evidence with a schema, version and payload. Required for a valid assessment. |
 
-New attempts omit status/timeoutKind; CLI/report labels derive from these fields. Legacy results convert at local read boundaries without rewriting files. New submissions/remote uploads reject old fields.
+`manifest.json` and `result.json` use `schemaVersion: 2`. Individual errors use their own `errors[].schemaVersion` of `1`. CLI and report labels are derived from the fields above. Open older results with the release that produced them. See [result files](results.md).
 
-- **Agent timeout**: Grade existing work by default while the task still has time. When the task deadline expires or grading after timeout is disabled, `agent_timeout` counts as a valid zero and `verdict` remains null. [Timeouts and concurrency](../concurrency.md)
-- **System failure**: invalid without a reliable legal score, excluded from scoring denominator. Recoverable networking retries only failed operations; exhaustion records `NETWORK_FAILURE` without new attempts. Explicit Retry-After may extend operation backoff.
+- **Agent timeout**: Grade existing work by default while the task still has time. When the task deadline expires or grading after timeout is disabled, `timed-out` counts as a valid zero and `result.payload.verdict` remains null. [Timeouts and concurrency](../concurrency.md)
+- **System failures** leave an assessment unavailable or invalid when there is no usable conclusion. Eligible network operations retry within their own budgets. Harness can also repeat a whole unit after a truncated response. This requires a recoverable protocol, confirmed cleanup and remaining retry budget. See [network retries](../network-retry.md).
 - **Preparation failure**: pulls/non-build installs recover only safe network operations. Build failures do not rerun tasks; APT retries within commands. Platforms, permissions, compilation, and ordinary deadlines are ineligible. `run.onError` controls ordinary failures; agents do not execute before batch barriers pass.
 - **Global authentication/quota/storage/protocol failures**: stop the run even with continue.
-- **Unconfirmed cleanup**: stop dispatch without replacement/overlap. Valid benchmark verdicts survive; pure collection failures retain scores and mark evidence incomplete. Failures without verdicts never fabricate valid zeros.
-- **Resume**: first recover unfinished/unconfirmed environments, then unfinished/invalid tasks. Skip valid scores/agent timeouts. Original cleanup diagnostics remain; a run with all tasks valid but old cleanup diagnostics may still show error after recovery, without solving again.
+- **Unconfirmed cleanup** stops dispatch to prevent overlapping attempts. Resources created after a timeout still require release. A failed release records `CLEANUP_FAILED`. If the deadline expires before the host can confirm release, it records `CLEANUP_TIMEOUT`. Existing valid assessments are preserved.
+- **Incomplete evidence** preserves scores that have already been awarded. With `collect: all`, both the performance and profiling passes must finish archiving before the benchmark can certify the point. See [result files](results.md#interpret-an-attempt).
+- **Resume** requires `protocol.recovery: resume`. Reclaim resources first, then restart incomplete or invalid tasks. Skip valid outcomes, including agent timeouts with a valid assessment. Original cleanup diagnostics remain and can still cause an `error` status.
 
 Reported errors have exhausted operation retries and `retryable`:false. Manual recovery separately checks network evidence/scores/cleanup rather than automatically dispatching from that field. `abort_run` and `stop_dispatch` both halt dispatch/cancel active tasks; the latter requires node/resource repair, without background cleanup or reassignment.
 
@@ -43,7 +45,8 @@ CLI exits:`0` completed including wrong answers/valid agent timeouts;`1` runtime
 
 | Code | Scenario | Default handling |
 | --- | --- | --- |
-| `NETWORK_FAILURE` | Bounded request/download retries exhausted | Finalize; no automatic rerun; explicit recovery possible |
+| `NETWORK_FAILURE` | Bounded request or download retries exhausted | Check [retry eligibility](../network-retry.md). Harness can repeat a task up to twice for confirmed model stream truncation after cleanup |
+| `UNIT_TIMEOUT` | Overall attempt deadline expired without a more specific protocol error code | End the attempt and check `assessment` and timings before interpreting the outcome |
 | `CONFIG_INVALID` | Invalid configuration/arguments/component initialization | Abort run |
 | `SOURCE_CHANGED` | Source/selection/plugin/solver version differs from lock | Abort run |
 | `DATA_FETCH_FAILED` | Data access failure after downloader retries | Abort run |
@@ -72,7 +75,7 @@ CLI exits:`0` completed including wrong answers/valid agent timeouts;`1` runtime
 | `SOLVER_RESULT_INCOMPLETE` | Agent turn incomplete | Invalid; only explicit network evidence qualifies recovery |
 | `SOLVER_OUTPUT_LIMIT` | Token-truncated output | Invalid, no recovery; retain harness truncation error |
 | `MODEL_RATE_LIMIT` | HTTP 429/throttling | NETWORK_FAILURE only when explicitly recoverable; no recovery without evidence |
-| `MODEL_AUTH_FAILED` | Authentication failed, including expired logins and generic HTTP 401/403 | Abort run |
+| `MODEL_AUTH_FAILED` | Model service authentication failed or the login expired. Includes HTTP 401/403 from `start_profile` and required recommendation service requests | Check the endpoint, credentials and permissions. Dispatch stops even with `run.onError: continue` |
 | `MODEL_ACCESS_DENIED` | Provider explicitly refuses the selected model for this account | Abort run |
 | `MODEL_QUOTA_EXHAUSTED` | Exhausted quota | Abort run |
 | `MODEL_UPSTREAM_TIMEOUT` | Request/stream timeout | NETWORK_FAILURE for explicit transport timeout; ordinary budgets ineligible |

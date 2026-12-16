@@ -42,7 +42,7 @@ output:
 
 这里选了 GSM8K、默认 SimpleAgent、本机执行、一次一题、总共两题。`timeoutSeconds` 是每题总预算；首次安装运行时、读取数据也会花时间，因此首次运行通常比模型回答本身更久。
 
-**不要省略示例中的 `environment: local`。** 框架通用默认值是 Docker，`init gsm8k` 本身不会把环境改成本地。
+**不要省略示例中的 `environment: local`。** 框架通用默认值是 Docker，`init --benchmark gsm8k` 本身不会把环境改成本地。
 
 ## 3. 设置模型变量
 
@@ -100,7 +100,7 @@ arsi-evaluator report results/first-run/<RUN_ID>
 
 把 `<RUN_ID>` 换成实际目录名。离线报告不需要模型 key，不会再次发题；保持结果目录完整，不要只复制一个 `result.json`。
 
-对这次质量评测，先看三件事：是否运行完整、两题得分/正确性如何、是否有错误或证据缺失。**命令成功退出不代表模型两题都答对。**
+打开 `report.md`，确认两题都执行了，再看各自是否答对。想看具体作答和判分，查 `tasks/` 下各次尝试的 `result.json`。`assessment.status: valid` 表示判分有效，`assessment.passed: true` 才表示答对。详见[结果指南](reference/results.zh-CN.md)。
 
 ## 6. 中断后怎么办
 
@@ -110,7 +110,7 @@ arsi-evaluator report results/first-run/<RUN_ID>
 arsi-evaluator run first-run.yaml --resume
 ```
 
-也可用 `--resume <RUN_ID>` 明确指定。续跑跳过已有有效结果，未完成或无效任务会新建 attempt，不是从对话的某一轮继续。Evaluator 代码允许更新并重新构建后续跑；改了模型、题目、并发等配置后应开始新 run。配置、来源、外部插件和 Solver 身份检查仍然有效，详见[续跑说明](usage.zh-CN.md#续跑与重建报告)。
+上面的命令要求该输出目录下只有一次运行。运行过多次时，用 `--resume <RUN_ID>` 指定 ID。已得到有效结论的题会跳过，其余题从头开始新的尝试。改了模型、题目或并发请新建运行。[续跑条件](usage.zh-CN.md#续跑与重建报告)
 
 ## 下一步
 

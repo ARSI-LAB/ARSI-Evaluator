@@ -2,27 +2,27 @@
 
 > [English](./aisbench.md) | 中文
 
-日常实验可以通过 `target`、`workload`、`concurrency` 和 `collect` 选择负载和采集模式。[推理引擎压测配置](./inference-workloads.zh-CN.md)
+日常实验可以通过 `evaluation.target`、`evaluation.workload`、`evaluation.concurrency` 和 `evaluation.collect` 选择负载和采集模式。[推理引擎压测配置](./inference-workloads.zh-CN.md)
 
-AISBench 随 Evaluator 发布，CLI 和 SDK 默认注册。
+AISBench 随 Evaluator 发布，无需额外加载插件。一般选 `benchmark.name: aisbench`，可使用数据集、合成请求和原生命令。`aisbench-native` 只提供 `native`。连接服务的压测每次都要新建运行，不能续跑或补测。单独准备或校验图文数据可以续跑。详见[运行结果](../reference/results.zh-CN.md)。
 
-Evaluator 始终使用 `target.load.aisbench.pythonExecutable` 指向的环境，并通过该解释器加载 AISBench 包声明的 console entry point，不直接执行同目录的 `ais_bench` 包装脚本。这样包装脚本的 shebang 指向其他镜像中的 Python 时，不会导致远端执行报 `No such file or directory`。用户无需执行 `activate`、导出 PATH 或手工补充 AISBench 模块路径，也不会误用 PATH 中另一套环境。该环境仍需已安装配置声明的 AISBench 版本及其运行依赖。
+Evaluator 始终使用 `evaluation.target.load.aisbench.pythonExecutable` 指向的环境，并通过该解释器加载 AISBench 包声明的 console entry point，不直接执行同目录的 `ais_bench` 包装脚本。这样包装脚本的 shebang 指向其他镜像中的 Python 时，不会导致远端执行报 `No such file or directory`。用户无需执行 `activate`、导出 PATH 或手工补充 AISBench 模块路径，也不会误用 PATH 中另一套环境。该环境仍需已安装配置声明的 AISBench 版本及其运行依赖。
 
 安装、配置、执行、离线报告与限制统一见 [AISBench 插件说明](../../../plugins/aisbench/README.md)。
 
 ## 固定长度合成工作负载
 
-使用 `workload.type: dataset` 和 `dataset: gsm8k_gen` 时，省略 `inputTokens` 会按原生 GSM8K 模板逐题发请求，长度随题目变化。要测固定输入长度，在同一层填写 `inputTokens`、`outputTokens` 和 `requests`。Evaluator 从该数据集名称确定 GSM8K 语料。生成器按随机种子确定的顺序拼接题目正文，截到指定的 token 数。流式和非流式均向 `/v1/completions` 发送纯文本 `prompt`。AISBench 官方生成器用发压机上的 tokenizer 对整条 prompt 重新编码。`inputTokens` 指定正文长度，`outputTokens` 设置每条请求的 `max_tokens`。请求携带 `ignore_eos: true` 和 `add_special_tokens: false`。发压机与服务端应使用相同的 tokenizer，实测长度以服务返回的 token 用量为准。[4096/512、并发 1 和 8 示例](../../../plugins/aisbench/playbook/08-gsm8k-completions.yaml)
+使用 `evaluation.workload.type: dataset` 和 `dataset: gsm8k_gen` 时，省略 `inputTokens` 会按原生 GSM8K 模板逐题发请求，长度随题目变化。要测固定输入长度，在同一层填写 `inputTokens`、`outputTokens` 和 `requests`。Evaluator 从该数据集名称确定 GSM8K 语料。生成器按随机种子确定的顺序拼接题目正文，截到指定的 token 数。流式和非流式均向 `/v1/completions` 发送纯文本 `prompt`。AISBench 官方生成器用发压机上的 tokenizer 对整条 prompt 重新编码。`inputTokens` 指定正文长度，`outputTokens` 设置每条请求的 `max_tokens`。请求携带 `ignore_eos: true` 和 `add_special_tokens: false`。发压机与服务端应使用相同的 tokenizer，实测长度以服务返回的 token 用量为准。[4096/512、并发 1 和 8 示例](../../../plugins/aisbench/playbook/08-gsm8k-completions.yaml)
 
-定长 GSM8K 可在 `benchmark.workload` 中设置 `warmups: 8`，每档正式测量前额外发送 8 条预热请求。`requests` 只统计正式请求。省略 `warmups` 或设为 `0` 即直接开始正式测量。诊断轮仍使用独立的单请求预热。也可在同一层设置 `requestRate` 控制每秒发起的请求数；`requestRate: 0` 表示不限速，正数表示按该速率提交。
+定长 GSM8K 可在 `evaluation.workload` 中设置 `warmups: 8`，每档正式测量前额外发送 8 条预热请求。`requests` 只统计正式请求。省略 `warmups` 或设为 `0` 即直接开始正式测量。诊断轮仍使用独立的单请求预热。也可在同一层设置 `requestRate` 控制每秒发起的请求数；`requestRate: 0` 表示不限速，正数表示按该速率提交。
 
-在发压机的 AISBench Python 环境中，从 AISBench 源码根目录执行 `pip install -e ./plugins/prefix_cache` 安装官方生成器。`target.load.aisbench.aisbenchWorkPath` 指向该源码目录，`target.load.tokenizer` 指向模型的 tokenizer。固定长度 GSM8K 要求该源码目录下存在 `plugins/prefix_cache/ais_bench_prefix_cache/generation.py`，并把该目录加入作业模块路径，因此即使当前解释器没有加载环境的 editable-install 文件，也会使用同一份 AISBench 源码中的生成器；缺少文件会在测量前直接失败。需要控制共享前缀时，使用 `type: synthetic-text` 和 `workload.prefixCache`。已有共享前缀实验会自动选用 GSM8K。同时省略语料和共享前缀时，使用 AISBench 原生合成字符串数据集，可通过 `warmups` 设置预热条数。
+在发压机的 AISBench Python 环境中，从 AISBench 源码根目录执行 `pip install -e ./plugins/prefix_cache` 安装官方生成器。`evaluation.target.load.aisbench.aisbenchWorkPath` 指向该源码目录，`evaluation.target.load.tokenizer` 指向模型的 tokenizer。固定长度 GSM8K 要求该源码目录下存在 `plugins/prefix_cache/ais_bench_prefix_cache/generation.py`，并把该目录加入作业模块路径，因此即使当前解释器没有加载环境的 editable-install 文件，也会使用同一份 AISBench 源码中的生成器；缺少文件会在测量前直接失败。需要控制共享前缀时，使用 `type: synthetic-text` 和 `workload.prefixCache`。已有共享前缀实验会自动选用 GSM8K。同时省略语料和共享前缀时，使用 AISBench 原生合成字符串数据集，可通过 `warmups` 设置预热条数。
 
 定长 GSM8K 每次制数都会记录发压机实际导入的生成器。可在每档并发的 `performance/generator-provenance.json` 或诊断轮的 `profiling/generator-provenance.json` 查看模块名、安装包版本（如有）以及包内 Python 源文件的 SHA-256 摘要。即使版本号相同，也可以用摘要判断生成器源码是否变化。
 
 ## 用 YAML 运行原生压测
 
-使用 `workload.type: dataset` 或 `native` 运行原生 AISBench 时，设置 `benchmark.config.pressureSeconds: 30` 可做 30 秒压力测试。执行 `arsi-evaluator inspect <实验.yaml>`，在 `invocation.plannedCommands` 中查看每档并发的命令。`collect: all` 时，正式轮（`performance`）显示 `--pressure --pressure-time=30`，诊断轮（`profiling`）显示限定的请求数。`stream` 等依赖发压机 AISBench 版本解析的选项列在 `parserOptions`，运行时的最终参数记录在 `native-plan.json`。
+使用 `evaluation.workload.type: dataset` 或 `native` 运行原生 AISBench 时，设置 `benchmark.config.pressureSeconds: 30` 可做 30 秒压力测试。执行 `arsi-evaluator inspect <实验.yaml>`，在 `invocation.plannedCommands` 中查看每档并发的命令。`collect: all` 时，正式轮（`performance`）显示 `--pressure --pressure-time=30`，诊断轮（`profiling`）显示限定的请求数。`stream` 等依赖发压机 AISBench 版本解析的选项列在 `parserOptions`，运行时的最终参数记录在 `native-plan.json`。
 
 ### 在压测机上准备 MMMU 图片
 
@@ -36,51 +36,52 @@ hf download MMMU/MMMU \
   --local-dir /data/MMMU
 ```
 
-在 YAML 中填写 `target.load.data.mmmuParquetDir: /data/MMMU`。AISBench 会递归读取该目录下的 Parquet 文件。如果下载到其他位置，将这个字段改为压测机上的实际绝对路径。
+在 YAML 中填写 `evaluation.target.load.data.mmmuParquetDir: /data/MMMU`。AISBench 会递归读取该目录下的 Parquet 文件。如果下载到其他位置，将这个字段改为压测机上的实际绝对路径。
 
 ### 按图片规格生成数据
 
 在压测机运行 AISBench 的 Python 环境中，从匹配版本的 AISBench 源码根目录执行 `python -m pip install -e ./plugins/prefix_cache`。已验证 AISBench 3.1.0 与官方插件 0.5.0。若宿主 wheel 缺少 `ais_bench.benchmark.datasets.utils`，在同一源码根目录执行 `python -m pip install -e .` 以使用完整源码。准备含目标尺寸原图的 MMMU Parquet 目录和模型 tokenizer。复制[完整制数与压测 YAML](../../../plugins/aisbench/playbook/03-generated-multimodal.yaml)，填写模型服务、SSH 和远端路径。生成模式的核心字段如下。
 
 ```yaml
-mode: infer-engine
-target:
-  service:
-    model: "${MODEL_NAME}"
-    base_url: "${MODEL_ENDPOINT}"
-    api_key: "${MODEL_API_KEY}"
-  load:
-    ssh: load-host
-    tokenizer: /models/vision-model
-    aisbench:
-      version: "3.1.0"
-      pythonExecutable: /opt/aisbench/bin/python
-    data:
-      mmmuParquetDir: /data/MMMU
+protocol: infer-engine
 benchmark:
   name: aisbench
+  config:
+    warmups: 0
+evaluation:
+  target:
+    service:
+      model: "${MODEL_NAME}"
+      base_url: "${MODEL_ENDPOINT}"
+      api_key: "${MODEL_API_KEY}"
+    load:
+      ssh: load-host
+      tokenizer: /models/vision-model
+      aisbench:
+        version: "3.1.0"
+        pythonExecutable: /opt/aisbench/bin/python
+      data:
+        mmmuParquetDir: /data/MMMU
   workload:
     type: synthetic-multimodal
     images:
-    - single_1080p
-    - multi_720p_5
+      - single_1080p
+      - multi_720p_5
     textTokens: 32
     requests: 16
     outputTokens: 32
     backend: vllm_api_general_chat
     stream: true
   concurrency:
-  - 1
-  - 8
-  config:
-    warmups: 0
+    - 1
+    - 8
 ```
 
-`single_1080p` 每条请求带一张 1920×1080 原图。`multi_720p_5` 每条带五份相同的 1280×720 原图。生成器按 `target.load.tokenizer` 将每条请求的文本调整为指定 token 数；图像和对话模板占用的 token 另计。默认文本语料使用随 Evaluator 分发的 GSM8K。可用 `target.load.data.corpusPath` 指向压测机上的兼容 JSONL，其中需有足够多的不同问题。`workload.outputTokens` 为输出上限，生成模式默认 256。
+`single_1080p` 每条请求带一张 1920×1080 原图。`multi_720p_5` 每条带五份相同的 1280×720 原图。生成器按 `evaluation.target.load.tokenizer` 将每条请求的文本调整为指定 token 数；图像和对话模板占用的 token 另计。默认文本语料使用随 Evaluator 分发的 GSM8K。可用 `evaluation.target.load.data.corpusPath` 指向压测机上的兼容 JSONL，其中需有足够多的不同问题。`evaluation.workload.outputTokens` 为输出上限，生成模式默认 256。
 
 上述实验产生四组结果。每种图片规格在每档并发各发 16 条正式请求，共 64 条。各组使用相同文本，报告按规格和并发展示吞吐与时延。流式请求可测首 token 时延（TTFT）、每个输出 token 耗时（TPOT）及相邻 token 时延（ITL）。`images` 也接受单值，省略时使用单图 1080p。`requests: [4, 16]` 表示每种规格准备 16 条，并发 1 使用前 4 条，并发 8 使用全部 16 条。制数摘要保存在每档的 `performance/native-plan.json` 的 `multimodalGeneration.datasets`。[官方生成器说明](https://github.com/AISBench/benchmark/blob/7ace6948a3a2726578aed869db0d5885ace11d55/plugins/prefix_cache/MULTIMODAL.md)
 
-**只制数或校验**时仅需发压机，在 `benchmark.workload` 写 `action: prepare`，省略 `concurrency` 和 `collect`。Evaluator 分配生成路径；也可用 `target.load.data.outputDirectory` 指定持久化根目录。报告给出 manifest 的绝对路径。要校验已有清单，在 `benchmark` 下使用这段配置。
+**只制数或校验**时仅需发压机，在 `evaluation.workload` 写 `action: prepare`，省略 `concurrency` 和 `collect`。Evaluator 分配生成路径；也可用 `evaluation.target.load.data.outputDirectory` 指定持久化根目录。报告给出 manifest 的绝对路径。要校验已有清单，把下面这段放到 `evaluation` 下，与 `target` 并列。
 
 ```yaml
 workload:
@@ -93,15 +94,16 @@ workload:
 
 ### 使用现有图片、视频和音频数据集
 
-原生压测也接受 `workload.dataset: videomme_gen`（视频）或 `workload.dataset: vocalsound_gen_base64`（音频）。自备数据使用 `mm_custom_gen`，可配置 `mm_type: path` 或 `base64`，视频还可设置 `num_frames`。选择支持该媒体类型的模型后端，媒体文件按相应加载器要求部署。自动合成图片规格只用于上面的图文生成器。[上游多模态输入指南](https://github.com/AISBench/benchmark/blob/7ace6948a3a2726578aed869db0d5885ace11d55/docs/source_zh_cn/advanced_tutorials/multimodal_benchmark.md)
+原生压测也接受 `evaluation.workload.dataset: videomme_gen`（视频）或 `evaluation.workload.dataset: vocalsound_gen_base64`（音频）。自备数据使用 `mm_custom_gen`，可配置 `mm_type: path` 或 `base64`，视频还可设置 `num_frames`。选择支持该媒体类型的模型后端，媒体文件按相应加载器要求部署。自动合成图片规格只用于上面的图文生成器。[上游多模态输入指南](https://github.com/AISBench/benchmark/blob/7ace6948a3a2726578aed869db0d5885ace11d55/docs/source_zh_cn/advanced_tutorials/multimodal_benchmark.md)
 
-使用[完整 TextVQA 示例](../../../plugins/aisbench/playbook/02-native-textvqa.yaml)。在 `target.service` 指定已经启动的模型服务，在 `target.load` 指定安装 AISBench 的 Linux 压测机和 Python 环境。该环境需要有数据、tokenizer 和相应多模态依赖。公开数据集按其上游说明部署。[TextVQA 部署说明](https://github.com/AISBench/benchmark/blob/master/ais_bench/benchmark/configs/datasets/textvqa/README.md)
+使用[完整 TextVQA 示例](../../../plugins/aisbench/playbook/02-native-textvqa.yaml)。在 `evaluation.target.service` 指定已经启动的模型服务，在 `evaluation.target.load` 指定安装 AISBench 的 Linux 压测机和 Python 环境。该环境需要有数据、tokenizer 和相应多模态依赖。公开数据集按其上游说明部署。[TextVQA 部署说明](https://github.com/AISBench/benchmark/blob/master/ais_bench/benchmark/configs/datasets/textvqa/README.md)
 
 ```yaml
-mode: infer-engine
-target: vllm-tp2
+protocol: infer-engine
 benchmark:
   name: aisbench
+evaluation:
+  target: vllm-tp2
   workload:
     type: dataset
     dataset: textvqa_gen_base64
@@ -109,17 +111,18 @@ benchmark:
     stream: true
     requests: 100
   concurrency:
-  - 1
-  - 8
+    - 1
+    - 8
 ```
 
-这个实验由 AISBench 读取图片和问题，分别以 1 和 8 并发向服务发送真实请求，每档最多取 100 条数据。预热另算。换题库只需改 `workload.dataset`。例如自有图文数据可以这样写，绝对路径从压测机解释，样本格式和媒体的可访问性遵循上游数据集要求。[原生自定义多模态数据集](https://github.com/AISBench/benchmark/tree/master/ais_bench/benchmark/configs/datasets/mm_custom)
+这个实验由 AISBench 读取图片和问题，分别以 1 和 8 并发向服务发送真实请求，每档最多取 100 条数据。预热另算。换题库只需改 `evaluation.workload.dataset`。例如自有图文数据可以这样写，绝对路径从压测机解释，样本格式和媒体的可访问性遵循上游数据集要求。[原生自定义多模态数据集](https://github.com/AISBench/benchmark/tree/master/ais_bench/benchmark/configs/datasets/mm_custom)
 
 ```yaml
-mode: infer-engine
-target: vllm-tp2
+protocol: infer-engine
 benchmark:
   name: aisbench
+evaluation:
+  target: vllm-tp2
   workload:
     type: dataset
     dataset:
@@ -146,21 +149,21 @@ benchmark:
 
 | YAML 字段 | 对应 AISBench 参数 | 用法 |
 | --- | --- | --- |
-| `workload.backend`、`workload.dataset` | `--models`、`--datasets` | 任务名由远端安装解析。多个服务化后端共用所绑定的服务。 |
-| `benchmark.concurrency`、`workload.requests` | `--batch-size`、`--num-prompts` | 并发填写正整数列表。条数填单值时每档相同，填列表时与并发逐项对应。 |
-| `benchmark.config.requestRate`、`benchmark.config.warmups` | `--request-rate`、`--num-warmups` | 限定发请求的速率、预热次数。可显式填 0。 |
-| `workload.stream`、`workload.outputTokens` | `--stream` / `--no-stream`、`--max-out-len` | 首 token 等流式时延需要开启流式，输出上限以 token 计。 |
+| `evaluation.workload.backend`、`evaluation.workload.dataset` | `--models`、`--datasets` | 任务名由远端安装解析。多个服务化后端共用所绑定的服务。 |
+| `evaluation.concurrency`、`evaluation.workload.requests` | `--batch-size`、`--num-prompts` | 并发填写正整数列表。条数填单值时每档相同，填列表时与并发逐项对应。 |
+| `evaluation.workload.requestRate`、`benchmark.config.warmups` | `--request-rate`、`--num-warmups` | 原生数据集的请求速率和预热次数都可以填 0。用 `inputTokens` 制作定长 GSM8K 输入时，把预热次数写到 `evaluation.workload.warmups`。 |
+| `evaluation.workload.stream`、`evaluation.workload.outputTokens` | `--stream` / `--no-stream`、`--max-out-len` | 首 token 等流式时延需要开启流式，输出上限以 token 计。 |
 | `benchmark.config.pressureSeconds` | `--pressure --pressure-time` | 正整数秒，启用持续施压。例如 `60` 表示持续 60 秒。 |
 | `benchmark.config.speculativeDecoding` | `--spec-decode` | 启用上游投机解码指标采集，需要服务提供相应指标。 |
 | `benchmark.config.generationParams` | `--generation-kwargs` | 参数作为 JSON 对象传入，例如将 `temperature` 设为 `0.2`。 |
 | `benchmark.config.summarizer` | `--summarizer` | 命名任务默认 `default_perf`。 |
 | `benchmark.config.options` | 远端版本的其他性能参数 | 例如将 `cooldown` 设为 `0`。布尔、列表、对象按原生参数定义编码。服务、输出目录和已映射字段有冲突会报错。 |
 
-Solver 使用 `aisbench-ssh`。其中 `target.load.tokenizer` 映射到 `--path`。省略时使用原生模型配置的 tokenizer 设置。`target.load.aisbench.workingDirectory` 可指定上游执行时的当前目录，复用旧 SSH 配置时也可沿用 `target.load.aisbench.aisbenchWorkPath`。数据集覆盖作用于本次进程加载的原生配置，字典按键合并，数组整体替换。一个任务名包含多项时用 `datasets[].abbr` 选择需要修改的那项，其他项照常运行。`target.load.ssh.knownHostsFile` 和 `target.load.ssh.sshConfigFile` 可指定调用方托管的本地 SSH trust 文件，设置后仍保持严格主机校验。
+Evaluator 自动选择 `aisbench-ssh`。其中 `evaluation.target.load.tokenizer` 映射到 `--path`。省略时使用原生模型配置的 tokenizer 设置。`evaluation.target.load.aisbench.workingDirectory` 可指定上游执行时的当前目录，复用旧 SSH 配置时也可沿用 `evaluation.target.load.aisbench.aisbenchWorkPath`。数据集覆盖作用于本次进程加载的原生配置，字典按键合并，数组整体替换。一个任务名包含多项时用 `datasets[].abbr` 选择需要修改的那项，其他项照常运行。`evaluation.target.load.ssh.knownHostsFile` 和 `evaluation.target.load.ssh.sshConfigFile` 可指定调用方托管的本地 SSH trust 文件，设置后仍保持严格主机校验。
 
-已有完整原生配置时，可用 `workload.file: ./bench/run.py` 及可选 `files: [./bench/helper.py]`，或用 `workload.remoteFile: /bench/run.py` 替代 `backend` 和 `datasets`。配置文件自行定义模型和服务，可读环境变量 `EVALUATOR_AISBENCH_MODEL`、`EVALUATOR_AISBENCH_BASE_URL`、`EVALUATOR_AISBENCH_API_KEY`。本地 Python 文件按摘要核对并上传，数据与模型在远端准备。
+已有完整原生配置时，设置 `evaluation.workload.type: native`。可用 `evaluation.workload.file: ./bench/run.py` 及可选 `files: [./bench/helper.py]`，或用 `evaluation.workload.remoteFile: /bench/run.py` 替代 `backend` 和 `dataset`。配置文件自行定义模型和服务，可读环境变量 `EVALUATOR_AISBENCH_MODEL`、`EVALUATOR_AISBENCH_BASE_URL`、`EVALUATOR_AISBENCH_API_KEY`。本地 Python 文件按摘要核对并上传，数据与模型在远端准备。
 
-`run --dry-run` 在本地校验并列出任务。正式运行时检查远端版本，原生参数和数据集须由该版本支持。脱敏调用见 `cN/performance/native-plan.json`。并发由原生配置决定时，产物放在 `configured/` 下。仅制数或校验数据时使用原有的任务和 attempt 目录。对压测作业，文本产物在同目录的 `outputs/`，跳过的私有配置或不支持格式见 `collection.json`。报告按原生模型和数据集分组，保留请求数、吞吐和已有时延分位数的单位。缺组、请求失败或无法识别的结果在报告中单独标出。
+`run --dry-run` 在本地校验并列出任务。正式运行时检查远端版本，原生参数和数据集须由该版本支持。脱敏调用见 `measurements/cN/attempts/<attemptId>/performance/native-plan.json`。并发由原生配置决定时，产物放在 `measurements/configured/attempts/<attemptId>/` 下。仅制数或校验数据时按单元标识分配独立的尝试目录。对压测作业，文本产物在同目录的 `outputs/`，跳过的私有配置或不支持格式见 `collection.json`。报告按原生模型和数据集分组，保留请求数、吞吐和已有时延分位数的单位。缺组、请求失败或无法识别的结果在报告中单独标出。
 
 ## 一次运行采集推理性能和 Ascend profiling
 
@@ -170,4 +173,4 @@ Solver 使用 `aisbench-ssh`。其中 `target.load.tokenizer` 映射到 `--path`
 arsi-evaluator run plugins/aisbench/playbook/04-service-profiling.yaml
 ~~~
 
-AISBench 和 AgentX 使用同一个服务 profiler。日常实验用 `benchmark.collect: all` 或 `profiling` 选轮次，用 `target.service.engine` 选 `vllm` 或 `sglang`。用 `benchmark.profiling.requests` 覆盖每档诊断请求数。正式轮的时延与吞吐来自 AISBench。诊断轮先单独预热一个请求，再用同一模型服务采集有界负载，证据位于每档的 `profiling/trace/`。[统一配置与产物目录树](./inference-workloads.zh-CN.md#产物目录树)
+AISBench 和 AgentX 使用同一个服务 profiler。日常实验用 `evaluation.collect: all` 或 `profiling` 选轮次，用 `evaluation.target.service.engine` 选 `vllm` 或 `sglang`。用 `evaluation.profiling.requests` 覆盖每档诊断请求数。正式轮的时延与吞吐来自 AISBench。诊断轮先单独预热一个请求，再用同一模型服务采集有界负载，证据位于每档的 `profiling/trace/`。[统一配置与产物目录树](./inference-workloads.zh-CN.md#产物目录树)

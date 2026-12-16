@@ -2,9 +2,20 @@
 
 > [English](./architecture.en.md) | 中文
 
-本文说明当前实现的模块职责、调用关系和资源所有权，随代码变化维护。新增代码的仓库规则见 [AGENTS.md](../../AGENTS.md)，组件接口和加载方法见[插件开发与加载](plugins.md)，新增题库的具体步骤见 [Benchmark 开发指南](benchmarks.md)。
+拿三次评测作比较。测数学题时，一道题单独分配，智能体作答，再用参考答案判分。测推理服务时，一档负载可以单独分配，这一档里的许多请求一起计算吞吐和延迟。测算子时，选中一个候选实现，先检查计算结果，再按配置测量性能。
 
-实验命令复用组件注册表。宿主按展开后的组件选择分发诊断和命令预览，插件负责解释自身配置并执行探测或生成参数。[扩展 doctor 和 inspect](plugins.md#扩展-doctor-和-inspect)
+三者共用的是**安排一次运行、选择并分发任务、记录每次尝试**。任务里面做几步、需要什么工具、什么结果算有效，由各自的评测方式决定。
+
+| 要回答的问题 | 决定它的代码 | 具体例子 |
+| --- | --- | --- |
+| 测哪些对象 | 题库或负载来源 `TaskSource` | 将一道题、一个并发档或一个算子列为可选单元 |
+| 在哪跑、何时停、如何保存 | `core` 调用环境、调度和存储接口 | 分配尝试 ID，限制时长，收集文件，释放资源 |
+| 对一个对象怎样测 | 领域里的 `EvaluationProtocol` | 作答并验证、发请求并测量、执行候选并检查 |
+| 得到了什么结论 | 协议的 `assess`，以及读取已保存结果的指标和报告 | 答错可得有效零分，服务测量可以有效且没有分数 |
+
+例如要增加记忆评测，把一段对话当作一个任务。写入历史和提问都在协议中完成，公共流程仍然只分发一次对话。可直接运行[完整示例](add-domain.md)。
+
+[开发规范](../../AGENTS.md) · [插件开发与加载](plugins.md) · [接入题库](benchmarks.md) · [扩展诊断与配置预览](plugins.md#扩展-doctor-和-inspect)
 
 Solver 可提供离线运行时检查和 Ray 文件清单。运行时适配器识别来源并生成 `RuntimeInstallation`，环境负责在目标平台安装和运行探针。Ray 按内容摘要分发文件，工作节点在创建 Solver 前解析运行时来源。
 
@@ -17,13 +28,14 @@ Solver 可提供离线运行时检查和 Ray 文件清单。运行时适配器�
 | [application/](../../src/application) | 完成运行、报告、预热、补测、诊断等用户操作；创建和释放组件，选择本地执行或 Ray Jobs |
 | [config/](../../src/config) | 读取 YAML、展开环境变量和 Profile、校验与脱敏；不创建 Cordis Context 或运行组件 |
 | [core/](../../src/core) | 定义组件契约；执行来源锁定、选题、准备、调度、attempt、恢复、结果和产物处理 |
-| [plugins/](../../src/plugins) | 实现 Benchmark、Verifier、Environment、Solver、Metrics、Reporter、Store、Scheduler 八类组件 |
+| [domains/](../../src/domains) | 各领域的 Protocol、Benchmark、执行组件、专用指标及报告表格。shared 保存多个领域复用的分步执行逻辑。 |
+| [plugins/](../../src/plugins) | 组合注册入口及通用环境、调度、存储、指标和报告 |
 | [runtimes/](../../src/runtimes) | 保存特定外部程序的安装描述、调用桥接、输入输出协议和资源，如 Pi、DSH、AgentBundle、AgentX |
 | [infrastructure/](../../src/infrastructure) | 实现进程、Shell、容器、网络、数据下载、安装锁、IPC、传输和摘要读取等 I/O 能力 |
 
 core 的契约位于 `contracts/`；执行在 `execution/`，准备在 `preparation/`，恢复和补测资格在 `recovery/`，选题在 `selection/`，结果和来源规则在 `results/`，文件清单与轨迹在 `artifacts/`。完整目录树见[仓库目录结构](../../AGENTS.md#仓库目录结构)。
 
-运行时将模型消息和工具结果写入 ATIF 检查点。Core 负责产物的身份校验、用量读取和多步汇总；Tracer 从同一文档直接读取步骤，旧 JSONL 的适配保留在读取端。
+使用模型的运行时可以发布 ATIF 轨迹。内核校验产物身份并建立文件清单，Harness 负责汇总多步用量。Tracer 读取当前结果和 ATIF 文档。原始 `session.jsonl` 仅供诊断。
 
 config 负责配置文件读取和解析，不加载插件模块。[plugin-patch.ts](../../src/config/plugin-patch.ts) 读取 patch、校验条目并计算 patch 摘要；[load-module.ts](../../src/application/plugins/load-module.ts) 按 patch 所在目录定位模块、读取版本或计算文件摘要并执行动态 import。配置文件读取仍有 I/O，不能把整个 config 当作纯函数集合。core 也包含文件读写，并通过契约触发组件 I/O；其约束是不依赖应用装配和具体组件实现。infrastructure 可以使用 Evaluator 契约，但不决定题目得分、补测资格或调度策略。
 
@@ -36,12 +48,13 @@ config 负责配置文件读取和解析，不加载插件模块。[plugin-patch
 | core | core |
 | config | config、core |
 | infrastructure | infrastructure、core、允许清单中的 config 模块 |
-| runtimes | runtimes、infrastructure、core、允许清单中的 config 模块 |
-| plugins | plugins、runtimes、infrastructure、core、允许清单中的 config 模块 |
-| application | application、config、core、plugins、runtimes、infrastructure |
+| runtimes | runtimes、infrastructure、core、允许清单中的 config 模块及 Harness 契约的纯类型 |
+| domains | 同一领域、domains/shared、core、允许清单中的 config 模块、plugins、runtimes、infrastructure |
+| plugins | plugins、runtimes、infrastructure、core、允许清单中的 config 模块。只有注册和报告组合入口可以引用领域 |
+| application | application、config、core、plugins、runtimes、infrastructure。网络诊断和推荐对比入口可以引用相应领域 |
 | cli | cli、application、core |
 
-`src/index.ts` 和 `src/cli.ts` 是公开导出和进程入口，不受上表的目录限制。其他内部模块不得引用包根或用 `arsi-evaluator` 自引用绕过规则。config、infrastructure、runtimes 还禁止引用 `core/execution/`。
+`src/index.ts` 和 `src/cli.ts` 是公开导出和进程入口，不受上表的目录限制。其他内部模块不得引用包根或用 `arsi-evaluator` 自引用绕过规则。config、infrastructure、runtimes 还禁止引用 `core/execution/`。`domains/harness/contracts/` 只允许从 core、自身契约目录和 `domains/shared/verdict.ts` 导入类型。
 
 运行 `pnpm check:dependencies` 检查这些限制。规则和 config 允许清单维护在 [check-dependencies.mjs](../../scripts/check-dependencies.mjs)，[dependency-baseline.json](../../scripts/dependency-baseline.json) 必须保持为空。新增 config 文件不会自动获得其他层的引用权限。
 
@@ -62,15 +75,128 @@ CLI `run` 和 SDK `Evaluator.run()` 使用 [application/run.ts](../../src/applic
 4. core 处理来源、选题、恢复和准备，通过 Scheduler 调度，[run-task.ts](../../src/core/execution/run-task.ts) 执行 attempt。
 5. application 保存指标与报告，并在退出时关闭注册表，通过 Cordis effect 释放组件资源；失败和取消也进入清理流程。
 
-`runTask()` 准备任务、推进步骤、归档证据并保存结果。[run-attempt-step.ts](../../src/core/execution/run-attempt-step.ts) 执行单步求解、收集、传输和验证，失败后在求解环境关闭前补收集产物。[attempt-resources.ts](../../src/core/execution/attempt-resources.ts) 创建并释放环境会话、Solver 句柄和私有验证器，负责求解与验证之间的环境切换。多步任务在归档本步证据前关闭本步的私有验证器和独立验证环境，再把求解环境交给下一步。
+### 题库工厂能用哪些组件
 
-任务声明 `artifactDirectory` 时，执行器在求解环境静止后将同名工作目录发布到 attempt 的 `<name>/outputs/`。文件清单逐项校验原始文件；多步任务共用这份目录，失败或取消仍走相同的补收集流程。
+题库负责准备输入、组织验证。在 Harness 中，它可以使用 Verifier 检查答案。调用模型作答是 Solver 的工作，原生登录也只授权给选中的 Solver。如果题库工厂拿到了这个 Solver 实例，即使没收到登录参数，也能间接使用这项权限。因此，检查权限时还要看框架传给工厂的对象能做什么。
 
-实验顶层 `mode` 选择配置规则，省略时按 `harness` 解析。配置层先核对 Benchmark Profile 的 `mode`，再读取推理 target。Profile 可通过 `example.workload` 或 `example.config` 提供 `init` 写入新实验的字段。
+协议用 `runtime: true` 声明哪个组件负责执行。[注册表](../../src/application/plugins/registry.ts)检查配置中的 `runtimeSlot` 是否与实际选择一致。[装配入口](../../src/application/plugins/create-components.ts)为题库工厂单独创建一份组件表，去掉这个槽，也不传入原生登录绑定。协议仍能通过 `context.component` 取得执行组件。单独创建题库时，框架跳过执行组件的创建。新领域可以自行命名执行组件，这条规则仍然适用。
 
-Benchmark 的 YAML Profile 通过 `defaults.benchmark.evaluationScenario` 设置产物布局。AgentX 和 AISBench 压测使用 `inference-engine`。AISBench 的 native Profile 按 `benchmark.config.multimodalAction` 将只制数和校验归为 `task`。加载器在用户配置合并和变量展开后确定类别，运行配置保存最终值。GSM8K、算子测评和数据准备操作使用逐任务布局。
+这项限制控制框架交给插件的对象。插件与宿主在同一进程中运行，仍需信任所加载的代码。
 
-推理引擎 Benchmark 在每个 TaskRef 中给出 `measurementConcurrency`。框架将测量点随 source 锁入 manifest，每档并发写入一个 `cN/`。并发交由原生配置决定时，传入 null，使用 `configured/`。指标插件通过 `measurementFiles()` 提供分类结果。离线重建读取该次运行的 manifest。
+### 从一次运行到一次尝试
+
+```mermaid
+flowchart TD
+    R["一次运行 Run"] --> S["题库或负载来源列出可选对象"]
+    S --> U["选中的每个对象 EvaluationUnit"]
+    U --> A["为这次尝试分配 attemptId"]
+    A --> D["按评测类型执行步骤并判断结果"]
+    D --> F["记录执行情况、结论、清理状态和文件"]
+    F --> M["从已保存的尝试中选择结果，汇总并生成报告"]
+    F -. "符合续跑或补测条件" .-> A
+```
+
+例如选了两道题，第一题第一次就答完，第二题因网络中断而补测了一次。运行里仍然只有两道题，保留了三次尝试。报告按题选择结果，不会多算一道题。
+
+`Run` 记录配置、插件版本、协议身份、来源和选中的单元。`EvaluationUnit` 是可以单独分配的最小对象，含稳定的 `id`、来源引用 `recordKey` 和可选的 `dimensions`。命令行和节点之间用 `taskId` 表示其 ID。每执行一次产生一个 `Attempt`，有独立的 `attemptId`。是否允许重跑由协议决定。一次尝试内的步骤由协议组织，调度器不会单独分发。
+
+[TaskSource](../../src/core/contracts/protocol.ts) 枚举单元。实现 `planRun` 时可批量准备，在支持的本地调度器上也可流水准备。未实现时在执行节点按需准备。可选的 `validatePrerequisites` 可读取已提交结果，例如在运行诊断前确认测量已完成。
+
+[executeAttempt](../../src/core/execution/attempt.ts) 为所有协议创建相同的上下文。宿主管理取消、时限、资源、计时、脱敏、证据清单和结果提交。协议用 `parseTask` 验证准备产物，用 `execute` 编排任意步骤，用 `codec.parse` 校验领域输出，再由 `assess` 给出结论。领域只能提交自己的输出，不能改写执行事实。依赖创建、请求与子进程都要接收当前阶段的 `AbortSignal`。
+
+| 领域 | 执行与私有边界 | `result.payload` 内容 |
+| --- | --- | --- |
+| [Harness](../../src/domains/harness/benchmarks/protocol.ts) | Solver 只接收公开输入。题库或独立 Verifier 使用私有材料，可自行组织多步交互 | `solve`、`verdict`，按需记录 `steps` |
+| [推理引擎](../../src/domains/inference-engine/benchmarks/protocol.ts) | WorkloadDriver 发压，题库检查测量证据。驱动绑定服务时为 `single-run`，未绑定时协议允许续跑 | `measurement`、`verdict`，按需记录测量步骤 |
+| [算子](../../src/domains/operator/benchmarks/protocol.ts) | 通过 `OperatorBenchmark.evaluate` 在准备好的环境执行候选，记录候选摘要，校验正确性和性能证据 | 领域判定和 `details` |
+| [外部记忆评测](../../tests/fixtures/memory/plugin.mjs) | 在回环服务写入历史再提问，自定义后端、配置和指标 | `recalled` |
+
+### 哪些事由框架保证
+
+拿一次推理压测来说。性能测量通过后，要不要接着做性能分析，由题库判断。怎样恢复同一个容器、调用服务的 `stop_profile`、确认远端作业已经退出，由推理协议和驱动处理。框架只需知道这项工作还有没有在运行、能否继续派发，以及哪些结果可以保存。这样新增评测类型时，调度器仍能遵守同一套约定。
+
+| 时刻 | 领域负责 | 公共框架负责 |
+| --- | --- | --- |
+| 准备任务 | 识别哪条输入有问题，例如某个算子缺少回放文件 | 将单项失败和可执行项分开，按 `run.onError` 继续或停止。来源变化、整批配置错误和取消仍会中止准备 |
+| 准备环境 | 说明要安装什么、在哪个环境执行，使用框架传入的取消信号 | 在工作获得准备名额后开始计时。每个环境有自己的时限，等待共享安装描述占用该环境的时间。单项超时不取消其他任务共用的安装描述 |
+| 执行与判定 | 决定步骤、步骤间的状态交接和证据要求，判断测量或答题是否有效 | 记录实际执行状态和耗时。执行返回后停止整题计时，单独限时释放资源 |
+| 中断与收尾 | 停止请求和文件写入，确认远端作业已停止，交回已知用量 | 等待实际操作结束，再逆序执行清理。超时或无法确认清理时记录 `unconfirmed` 并停止后续派发 |
+| 保存与重读 | 定义结果的含义、校验方式和汇总方法 | 固定目录和标识，保存结论、清理状态、用量与文件清单。离线报告读取同一份记录 |
+
+例如，验证前把工作区交给验证器属于执行过程。验证完成后删除容器属于最终清理。如果后者失败，已验证的分数仍然有效，但继续使用这台机器的风险要单独处理。相反，若模型在回答中途被取消，已经记录的用量仍然有用，却不能据此推断回答正确或费用完整。
+
+实现入口见[逐项准备](../../src/core/preparation/plan-units.ts)、[环境准备](../../src/core/preparation/materialize-task.ts)和[尝试执行与收尾](../../src/core/execution/attempt.ts)。接入新领域时，还应验证一条坏输入、一次取消和一次清理失败对其他任务的影响。
+
+多阶段评测由领域决定何时可以结束。以 `collect: all` 为例，正式轮通过只表示可以进入诊断轮。归档出错时，推理协议保留各轮记录，只有题库明确给出结束决定才能提交整体结论。服务拒绝认证则由发起请求的组件识别，框架按错误码决定是否继续派发。同样发生在 `execute` 的文件或监控错误有各自的处理方式。
+
+### 超时后如何保留过程记录
+
+假设一道题有三步，第一步得了 0.8 分，第二步作答时整题时间用完了。读报告的人需要知道整题得了几分，也需要知道时间花在了哪里。这两个问题分别由 `assessment` 和 `result.payload` 回答。
+
+1. 框架记录整题时限在哪个阶段耗尽，并通知协议停止执行。协议的 `deadline` 定义该阶段超时如何判定。Harness 在求解中耗尽整题时限时给出有效零分。
+2. 协议在收尾时通过 `evidence.retain` 交回已有记录。Harness 将第一步的得分留在第一步，把框架记录的超时错误写进第二步。第三步没有执行，结果中只列出前两步。
+3. 框架在限定时间内等待收尾。协议可以用 `withEvidence` 选择要补入超时结果的内容。框架检查格式、排查凭据，并按协议核对结果与原结论是否一致。这个过程不会重新评分。补充失败时保留原来的超时判定，另记收集错误。
+
+在这个例子中，第一步的答案只属于第一步，整题的 `solve` 和 `verdict` 仍为空。换成推理压测，完成的几轮测量也可以单独留存，能否据此得出整体结论仍由推理协议判断。接入新领域时，应分别写清中断时能得出什么结论、哪些过程记录值得保存。公共框架无需识别步骤、题面或测量字段。
+
+### 谁来判断产物是否收齐
+
+沿用上面的三步任务。假设第一步的归档已经保存，第二步超时后导出失败。此时 `executionStatus` 记录整题超时，`assessment` 保留有效零分，`collection.artifacts` 是 `partial`。这三个字段分别说明执行怎样结束、整题如何计分、产物是否收齐。
+
+1. **题库定义要保留什么。** 例如 Harbor 任务可以指定工作区里的文件。允许某个源文件不存在时，归档仍然可以成功。文件内容是否符合题目要求，由验证器判断。
+2. **领域协议声明并采集产物。** [Harness](../../src/domains/harness/execution/run-attempt-step.ts) 用 `evidence.artifacts` 标出产物目录，用 `evidence.require` 登记最终应保存的文件。中断后协议用独立的清理时间尝试导出，已经登记的要求仍然有效。
+3. **公共框架核对实际文件。** [收集逻辑](../../src/core/execution/evidence.ts) 在收尾后生成 `files.json`，按登记的路径核对文件，记录缺失项和收集状态。框架无需知道怎样打包工作区，也不会根据某次导出报错推断文件最终丢失，因为收尾时可能已经补救成功。
+4. **报告展示保存下来的结果。** [Markdown 报告](../../src/plugins/reporters/markdown.ts) 将 `partial` 和 `missing` 都计入产物不完整的任务数。同一任务缺少多个文件也只计一次。
+
+[Harness 的步骤交接](../../src/domains/harness/execution/execute.ts)决定什么时候登记。求解环境就绪后，单步任务和多步任务的第一步都在求解器初始化前登记归档。多步任务复用工作目录，每步的归档最终保存在 `steps/<步骤名>/artifacts/`。清空上一轮的临时文件后，下一步才接管目录。若在交接前取消，第一步的文件只属于第一步。按目录交付的任务则在开始求解时登记 `<目录名>/outputs/` 下的必需文件。
+
+接入新领域时，先确定从哪个时刻开始要求交付文件，以及收尾后到哪个目录核对。若缺失的材料会影响结论是否有效，由领域协议明确规定评分条件。通用文件清单只说明哪些材料保存了下来。
+
+### 资源和恢复
+
+`resources.acquire` 默认只在本次尝试内有效。使用 `resources.defer` 注册额外的清理动作。跨尝试复用必须声明资源键、`run` 或 `worker` 作用域、`shared` 或 `exclusive` 访问策略以及 `recreatable` 或 `stateful` 状态。当前本地 worker 随一次运行结束。每次尝试独立启动进程的远端调度器拒绝这种复用。
+
+[资源池](../../src/core/execution/resource-pool.ts) 合并并发创建。独占资源按声明顺序取得，等待可以取消。私有资源逆序清理后才交还共享租约。清理无法确认时停止复用，同时保留已经产生的有效结论。资源所有者结束时按创建顺序的反序关闭。`stateful` 资源令协议成为 `single-run`，禁止自动重试、补测和续跑。可重建的协议仍可自行限制恢复。可自动重试的网络失败由协议声明，宿主先检查取消、清理、恢复资格和次数上限。
+
+取消后才创建成功的环境和私有资源会立即进入限时清理。框架分别记录申请中断和释放结果。即使释放很快就报错，也会标记 `unconfirmed` 并停止派发。资源若在等待时限之后才返回，框架仍会尝试释放，已经封存的未确认状态保持不变。
+
+### 结果与离线读取
+
+`manifest.json` 和每次尝试的 `result.json` 使用 `schemaVersion: 2`。协议身份锁定协议名、版本、被测对象、结果结构与版本、证据根目录、布局版本、恢复策略和共享资源声明摘要。切换身份须新建运行。历史结果只能交给写出它们的版本读取。当前 Store 在取得写锁之前检查格式，不转换旧目录。
+
+[AttemptRecord](../../src/core/contracts/result.ts) 单独记录执行状态、清理状态、计时、用量和错误。`assessment.status` 为 `valid`、`invalid` 或 `unavailable`。只有有效结论能包含布尔 `passed` 或有限的 `score`。未测量时省略相应字段。推理测量可以有效且没有分数。用户设定的验收阈值不改变这些原始事实。领域数据放在 `result: { schema, version, payload }` 中。
+
+每次尝试拥有独立目录 `<root>/<unit>/attempts/<attemptId>/`。默认用任务 ID 的 SHA-256 摘要作为单元目录名。协议也可通过 `evidenceName` 声明单个目录名，框架在首次分配前校验路径、大小写冲突与保留名，锁入 `resultLayout`。例如服务压测使用 `measurements/c8/attempts/<attemptId>/`。插件在尝试内通过 `evidence.write` 独占创建证据文件。使用包根的 `resultDirectory(manifest, key)` 定位目录，详见[结果文件](../users/reference/results.zh-CN.md)。
+
+Tracer 在选题完成、`resultLayout` 保存成功后使用确定的目录布局。一次服务压测中的 `performance` 和 `profiling` 各用自己的 `<attemptId>/<阶段名>` 关联轨迹与摘要。重开运行时从已保存的布局恢复相同的标识。
+
+### 谁来判断两轮评测能否比较
+
+领域协议决定一次执行能得出什么结论。比如，Harness 把求解超时判为未通过，验证服务失效时则可能无法判定对错。有些题只有连续分数。共享内核保存这些事实、任务标识和运行配置。Tracer 根据要回答的问题选择证据，保留缺失的判定，不替领域补分。
+
+| 要回答的问题 | Tracer 使用的记录 |
+| --- | --- |
+| 本轮覆盖了多少任务，平均每题花费多少 | 本轮记录的全部任务。单题成本以总任务数为分母 |
+| 哪些任务执行异常 | 根据执行状态统计失败和超时。求解超时可能同时计入异常和未通过，验证超时且没有判分时只计入异常 |
+| 判分覆盖率是多少 | 能判定对错的题数除以本轮记录的任务数 |
+| 整体成功率和区间是多少 | 通过数除以能判定对错的题数。用这两个原始计数计算区间 |
+| 两轮有哪些判分可以直接比较 | 按任务 ID 找到两轮都判了对错的题。在这组题上分别计算两轮成功率，并记录各有多少题只在一轮得到判分 |
+| 哪些题的表现发生了变化 | 统计由错变对、由对变错和对错不变的题数。连续分数下降另用两轮都有分数的题目判断 |
+| 延迟是否变化 | 有延迟记录的任务。延迟变化不能证明成功率变化 |
+
+[统计模块](../../plugins/tracer/collector/aggregate.ts)读取一次上轮结果，按[任务 ID 配对](../../plugins/tracer/collector/task-comparison.ts)。[指标比较](../../plugins/tracer/collector/delta.ts)和[自动结论](../../plugins/tracer/collector/conclusion.ts)共用这份配对结果。反馈页和导出报告只公布汇总数量、比率和必要的举例。
+
+例如，上轮 40 道题答对 20 道。本轮答对的 20 道题没变，其余 20 道验证超时。两轮整体成功率分别为 50% 和 100%，判分覆盖率从 100% 降到 50%。两轮都判了对错的 20 道题上，成功率始终是 100%。即使可比题数已达到 20，仍无法确认有提升。
+
+只要有题目仅在一轮判了对错，整体成功率之差和区间就只描述各轮的观测结果。即便两轮判分数相同，也要核对题目是否相同。共同判分的题目没有变化时，验证提前结束带来的提速也不能成为通过的理由。实测的性能回退仍可单独报告。
+
+明确的逐题变化沿用逐题规则，至少需要 3 道相应的可比题，并按可比题数标注置信度。要据此判定没有回退，至少需要 20 道可比题，且不能有单边的对错判定。只有连续分数的任务按两轮都有分数的题数判断。可选的模型分析可以对结论提出质疑。未启用模型时，页面展示的规则提示只算一份证据。
+
+[运行摘要](../../src/core/execution/engine.ts)记录 `protocol`，有运行时组件时还记录 `executor`。Harness 的执行组件是 Solver，推理引擎使用 Driver，当前算子协议不要求执行组件。[配置比较](../../plugins/tracer/collector/attribution.ts)检查两轮摘要中出现的所有字段。切换协议或评测范围后，Tracer 提示无法直接比较。新增协议即使没有专门的显示名称，执行组件的变化也会保留下来。
+
+摘要能定位具体差异，[续跑指纹](../../src/core/results/run-manifest.ts)可以发现摘要没有列出的配置变化。该指纹排除了输出目录和网络设置。指纹变了而摘要相同，Tracer 会说明无法定位变化。摘要或指纹不足时，Tracer 不会确认配置相同。即便两者都相同，外部服务和运行环境仍可能变化，单凭配置无法解释成绩变化的原因。
+
+### 注册表由谁关闭
 
 `createRunComponents` 和 `createBenchmark` 必须接收已有注册表，不负责打开或关闭注册表。前者返回不含 `dispose()` 的 `RunComponents`，后者直接返回 Benchmark；工厂创建的资源一直由该注册表管理，装配失败也由注册表所有者的 `finally` 清理。
 
@@ -78,11 +204,7 @@ Benchmark 的 YAML Profile 通过 `defaults.benchmark.evaluationScenario` 设置
 
 `executeExperiment` 负责关闭它使用的注册表，包括通过内部 `execution` 参数转交的注册表；`executeWarmup` 自建的注册表由它关闭，通过 `execution` 借用的注册表由 Jobs 入口关闭。预览、诊断和 Ray worker 入口在退出时关闭各自注册表。Worker 执行函数必须接收注册表，结果上传前不执行无效的组件释放调用。直接调用公开 `runEngine` 时，它只关闭自己创建的补测控制，不创建注册表、不替换组件，也不关闭调用方资源。
 
-Benchmark 准备公开输入和私有验证材料；Solver 只接收公开任务与执行环境；Benchmark.verify 或私有验证运行时使用验证材料评分；Store 保存结果和产物。`Benchmark.prepare()` 在环境创建前执行，现有接口不支持任意新增“环境就绪后”的生命周期阶段，具体限制见 [Benchmark 开发指南](benchmarks.md#未来记忆评测的接口边界)。
-
-可选的 `Benchmark.validatePrerequisites()` 在公开任务准备完成后、分配本次执行环境前读取 Store 快照。AgentX 用它确认正式测量已落盘，再允许依赖这些结果的诊断轮执行。
-
-离线报告通过 [application/report/](../../src/application/report) 单独加载 Metrics 和 Reporter 的注册入口，读取已保存结果并调用所选组件，不加载内置组件总入口，也不重新运行 Solver。第三方报告组件通过同一个 loadPluginModule 加载，并继续检查保存的插件版本。修改证据格式时需同时检查结果读取、续跑、Metrics 和 Reporter。
+[离线报告](../../src/application/report/index.ts) 按运行锁定的提供者加载协议编解码器、指标和报告。在线提交、远端导入、续跑和离线聚合都使用[相同的校验逻辑](../../src/core/results/codec.ts)。报告读取已保存的结论和证据，不启动模型、数据下载、设备探测或重新评分。缺失提供者、结果版本不符或内容不合法时停止聚合。
 
 ### Solver 运行时输入
 
@@ -117,13 +239,13 @@ Docker 读取构建目录中的文件和权限来计算镜像缓存键。缓存�
 
 ## Benchmark 与插件注册
 
-Benchmark 分为 `agent-harness/`、`inference-engine/`、`operator/`，各自保存所属 Profile 并在本类 `index.ts` 注册。分类不增加 YAML 类别字段，也不在核心执行流程中按类别分支。具体新增位置见 [Benchmark 开发指南](benchmarks.md#新需求的修改入口)。
+[注册入口](../../src/plugins/index.ts) 组合内置实现。六个公共角色为 `benchmark`、`environment`、`scheduler`、`store`、`metrics`、`reporter`。通过 `registerProtocol` 声明执行协议，通过 `registerComponent` 注册按契约标识和名称选择的领域组件。协议决定需要哪些角色，新增驱动或后端无需扩展公共枚举。
 
-[src/plugins/index.ts](../../src/plugins/index.ts) 组合现有内置组件的注册入口。Benchmark、Solver、Environment、Verifier、Store、Scheduler 使用各自入口，Metrics 和 Reporter 分别由 [metrics/index.ts](../../src/plugins/metrics/index.ts) 和 [reporters/index.ts](../../src/plugins/reporters/index.ts) 注册。仓库根目录下的 `plugins/<id>/` 使用下述清单发现机制。随包插件之外的第三方插件可通过显式的 `--patch` 加载，配置方法见[插件开发与加载](plugins.md)。
+用户在 `benchmark` 选择题库、版本、场景和来源，在 `evaluation` 配置该协议的行为。先用 Profile 的 `protocol` 或允许的覆盖选中协议，再由协议解析专有字段和引用。加载器在解析命名 target 之前检查兼容性。配置校验和注册不能分配执行资源。详见[插件开发与加载](plugins.md)。
 
-推荐场景按输入长度与并发绑定测量点，保存在 `L<length>-c<concurrency>/`。推荐、AgentX 和 AISBench 共用 `runtimes/agentx/service-profile.ts`。各 Solver 分别提供发压回调，服务 profiler 负责启停采集、在推理节点采样以及导出 trace。这些 Metrics 插件离线重建报告时，均通过 `plugins/benchmarks/inference-engine/shared/service-collections.ts` 读取诊断证据。
+推理测量也可按长度和并发绑定到 `measurements/L<length>-c<concurrency>/`，原生配置决定并发时使用 `measurements/configured/`。推荐、AgentX 和 AISBench 驱动复用 `runtimes/agentx/service-profile.ts`。
 
-同一功能可以跨角色目录。例如 AgentX 的输入和证据在 `plugins/benchmarks/inference-engine/agentx/`，负载调用在 `plugins/solvers/agentx-replay.ts`，安装和桥接在 `runtimes/agentx/`，指标与报告分别在 metrics 和 reporters。`evidence/` 直接解析保存的结果，不通过注册入口加载安装器或采样进程；共享版本信息来自无 I/O 的 `runtimes/agentx/versions.ts`。
+同一功能可以跨角色目录。例如 AgentX 的输入和证据在 `domains/inference-engine/benchmarks/agentx/`，负载调用在 `domains/inference-engine/drivers/agentx-replay.ts`，安装和桥接在 `runtimes/agentx/`，指标与报告分别在 metrics 和 reporters。`evidence/` 直接解析保存的结果，不通过注册入口加载安装器或采样进程；共享版本信息来自无 I/O 的 `runtimes/agentx/versions.ts`。
 
 ### 根目录插件如何接入 CLI
 
@@ -135,9 +257,7 @@ Benchmark 分为 `agent-harness/`、`inference-engine/`、`operator/`，各自�
 
 ## 构建、发布与维护
 
-[package-runtime.mjs](../../scripts/package-runtime.mjs) 在 TypeScript 编译后复制 Profile、Python、运行时资源及许可证，生成进程入口和完整性清单。源码没有 `adapters/`；发布包中的少量旧路径由构建生成，服务于已有部署。具体兼容路径和独立安装包的验证命令见[发布进程入口](plugins.md#发布进程入口)。
-
-Pi 构建只重写 runner 依赖副本，准备模块继续使用正式目录中的依赖和资源。兼容目录包含独立运行所需文件和清单。内置 Benchmark 的 Profile 和专属资源由打包脚本显式复制。兼容文件和仓库插件产物都在计算包摘要前生成。
+[package-runtime.mjs](../../scripts/package-runtime.mjs) 在编译后复制 Profile、Python 和运行时资源，生成完整性清单。安装包的 Ray worker 和 Jobs 入口位于 `dist/application/ray/`，Python driver 位于 `dist/infrastructure/ray/python/`，Pi 和 AgentX 桥接位于 `dist/runtimes/`。部署使用这些正式路径。通过 [verify-distribution.mjs](../../scripts/verify-distribution.mjs) 在仅安装生产依赖的解包目录中检查入口。
 
 修改跨模块调用时运行依赖检查、类型检查和相关测试；改动构建或运行时资源时还要构建并验证实际安装包。测试位置、组件验收和真实环境要求见[插件开发与加载](plugins.md)、[运行时与并发检查](runtime-validation.md)及[仓库开发规范](../../AGENTS.md#开发流程)。
 
@@ -145,4 +265,4 @@ Pi 构建只重写 runner 依赖副本，准备模块继续使用正式目录中
 
 ## 多模态输入传递
 
-Benchmark 在 `PublicTask.attachments` 声明公开文件及输入策略，并通过来源锁和环境初始文件准备字节。核心检查声明与 Solver 能力；`runtimes/multimodal` 从实际执行环境读取附件、验证摘要并渲染指定 PDF 页，各 Harness Runner 将内容转换成 SDK 消息。具体契约和验证见[多模态插件开发](multimodal.md)。
+在 `harness` 中，题库用 `PublicTask.attachments` 声明公开文件。来源锁保存摘要，执行环境准备文件。Harness [核对附件与来源](../../src/domains/harness/execution/attachments.ts)，在[作答前检查输入能力](../../src/domains/harness/execution/attempt-resources.ts)。`runtimes/multimodal` 从执行环境读文件，确认内容摘要并按需渲染 PDF 页。各作答工具把内容转换成自己的消息格式。见[多模态插件开发](multimodal.md)。推理压测中生成图片负载走[推理配置](../users/benchmarks/inference-workloads.zh-CN.md)。

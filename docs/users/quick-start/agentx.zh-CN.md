@@ -2,7 +2,7 @@
 
 > [English](./agentx.md) | 中文
 
-AgentX 使用与其他 Benchmark 相同的 `doctor → run --dry-run → run` 命令。推理服务由用户提前手动启动，Evaluator 只调用 YAML 中的 HTTP 接口；推荐 local 回放，不创建 AgentX 任务容器，硬件采样在 `run` 时自动在裸机启动，结束后停止。
+先启动推理服务，再用 `doctor → run --dry-run → run` 检查并运行实验。把服务地址填在 `evaluation.target.service` 下，回放方式填在 `evaluation.workload` 下。这里选择 local 回放，无需创建任务容器。启用硬件采样后，Evaluator 会在运行期间从宿主机采集数据。
 
 [项目主页](../../../README.zh-CN.md) · [用户文档](../README.zh-CN.md) · [AgentX 完整指南](../benchmarks/agentx.zh-CN.md)
 
@@ -29,7 +29,7 @@ arsi-evaluator --help
 
 ## 2. 填写 YAML 和模型变量
 
-先按模型服务的接入方式选择 YAML。标准场景每个并发点默认测量一小时；在 `benchmark.workload` 中设置 `durationSeconds: 60` 可改为 60 秒测量，准备、预热及收尾另外耗时。自定义时长的结果不能当作正式一小时可比成绩，详见[测量窗口配置](../benchmarks/agentx.zh-CN.md#并发与配置)。
+先按模型服务的接入方式选择 YAML。标准场景每个并发点默认测量一小时；在 `evaluation.workload` 中设置 `durationSeconds: 60` 可改为 60 秒测量，准备、预热及收尾另外耗时。自定义时长的结果不能当作正式一小时可比成绩，详见[测量窗口配置](../benchmarks/agentx.zh-CN.md#并发与配置)。
 
 | 配置项 | 自己部署的推理服务 | 直接调用在线模型 API |
 | --- | --- | --- |
@@ -88,29 +88,30 @@ export MODEL_NAME MODEL_ENDPOINT MODEL_API_KEY
 自建服务的采集配置示例（在线 API 不添加 `telemetry`）：
 
 ```yaml
-mode: infer-engine
-target:
-  service:
-    model: ${MODEL_NAME}
-    base_url: ${MODEL_ENDPOINT}
-    api_key: ${MODEL_API_KEY}
-    devices:
-    - 4
-    telemetry:
-      vllm:
-        endpoint: http://127.0.0.1:8000/metrics
-      ascend:
-        mode: local
-  load:
-    tokenizer: /path/to/tokenizer
+protocol: infer-engine
 benchmark:
   name: agentx
+evaluation:
+  target:
+    service:
+      model: ${MODEL_NAME}
+      base_url: ${MODEL_ENDPOINT}
+      api_key: ${MODEL_API_KEY}
+      devices:
+        - 4
+      telemetry:
+        vllm:
+          endpoint: http://127.0.0.1:8000/metrics
+        ascend:
+          mode: local
+    load:
+      tokenizer: /path/to/tokenizer
   workload:
     type: time-window
-  concurrency: [1, 4, 8]
+  concurrency: [ 1, 4, 8 ]
 ```
 
-需要同时保留原始延迟和扣除网络 RTT 后的延迟时，将 `target.load.agentx.networkLatency.mode` 设为 `automatic`。默认每秒探测一次，报告会显示 RTT、探测状态及两组延迟；手动 RTT 和字段说明见[网络延时校准](../benchmarks/agentx.zh-CN.md#网络延时校准)。省略该配置时关闭。
+需要同时保留原始延迟和扣除网络 RTT 后的延迟时，将 `evaluation.target.load.agentx.networkLatency.mode` 设为 `automatic`。默认每秒探测一次，报告会显示 RTT、探测状态及两组延迟；手动 RTT 和字段说明见[网络延时校准](../benchmarks/agentx.zh-CN.md#网络延时校准)。省略该配置时关闭。
 
 local 回放直接在 Evaluator 所在环境执行，不创建 AgentX 任务镜像或任务容器。管理容器不映射 NPU、不使用 privileged。硬件采样始终在裸机运行，只调用现成 `npu-smi info`，不安装裸机依赖、不改驱动参数或 device-share。toolbox 启动时仅准备空闲控制通道，不查询设备；实际 `run` 才按 YAML 卡号启动采样。直接在裸机运行时自动启动本机采样子进程，不要求管理容器。正常、失败、取消或客户端断开都会停止对应采样。
 
@@ -126,14 +127,14 @@ arsi-evaluator run "$EVALUATOR_CONFIG"
 
 按顺序执行，上一条失败时先处理错误。`doctor` 执行网络下载探针，不推理、不采样；`--dry-run` 按需读取或下载来源并列出测量点，不安装 Harness 或启动采样；`run` 自动准备 venv 和数据、启动已配置的采样、预热、测量并生成报告。首次安装和完整语料重建可能耗时较长。普通前台 CLI 运行期间保持终端连接；需要后台任务时使用调用方现有的任务管理方式。
 
-`[1, 4, 8]` 是三档活动会话树数，依次执行，每档默认一小时；配置 `durationSeconds: 60` 后每档测量 60 秒，另加准备、预热及收尾。不是固定的同时 HTTP 请求数。配置检查通过后执行测评。
+`[1, 4, 8]` 表示依次测量 1、4、8 个并行会话。每个会话都可能发出多条请求。每档默认测量一小时，把 `evaluation.workload.durationSeconds` 设为 `60` 后，每档测量一分钟，准备、预热及收尾时间另计。
 
 ## 4. 查看和离线重建报告
 
-在 YAML 的 `output.directory` 下打开 `<RUN_ID>/report.md`。例如，比较各档的 TTFT P95 时读取 `metrics/service/requests.json`，查询分类文件路径时读取 `metrics/index.json`。各档的原始文件在 `c1/`、`c4/`、`c8/`。报告记录 Harness 有效性、请求错误和采集覆盖。
+在 YAML 的 `output.directory` 下打开 `<RUN_ID>/report.md`。例如，比较各档的 TTFT P95 时读取 `metrics/service/requests.json`，查询分类文件路径时读取 `metrics/index.json`。各档的原始文件在 `measurements/c1/attempts/`、`measurements/c4/attempts/`、`measurements/c8/attempts/`。报告记录 Harness 有效性、请求错误和采集覆盖。
 
 ```bash
 arsi-evaluator report /path/to/results/RUN_ID
 ```
 
-离线重建仅需已保存的运行目录。重新测量时再次执行原 YAML。更多指标口径见[AgentX 指南](../benchmarks/agentx.zh-CN.md)。
+保留完整的[运行目录](../reference/results.zh-CN.md)就可以离线重建报告。要重新测量，请再次运行原 YAML。AgentX 不支持 `--resume` 或 `retry`。各指标的含义见 [AgentX 指南](../benchmarks/agentx.zh-CN.md)。

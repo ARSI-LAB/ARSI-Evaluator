@@ -15,25 +15,27 @@
 
 完整结构化诊断自动保存在每个 attempt 的 `result.json` 中，不需要另行开启。准备阶段诊断也保存在 manifest 的 `preparationRounds[].failure` 或 `tasks[].failure` 中；`report.md` 汇总错误码、处理建议及清理结果。`EVALUATOR_DEBUG=1` 仍可用于查看额外执行细节。
 
-`details` 只保存组件、操作、原始代码/异常名、HTTP 状态、退出码/信号、`retryAfterMs`，以及网络阶段、原因和脱敏证据；不保存请求、任意 headers 或环境变量。原因链限制深度、数量和长度，并脱敏。模型 key、访问令牌等敏感内容也不应由插件写入原始日志。
+`details` 只记录允许的诊断信息，例如组件、操作、HTTP 状态、退出码、网络原因、容器或 CPU 配额。原因链会截断和脱敏。分享原始文件前仍要检查模型输入、工具输出和外部日志，避免泄露凭据。
 
 ## 处理与评分
 
 | 字段 | 含义 |
 | --- | --- |
-| `executionStatus` | `completed`、`agent_timeout`、`failed` 或 `cancelled`，表示本次执行如何结束 |
-| `scoreStatus` | 质量评测为 `valid` 或 `invalid`，性能测量为 `not-applicable`，独立于清理是否成功 |
+| `executionStatus` | `completed`、`timed-out`、`failed` 或 `cancelled`，表示本次执行如何结束 |
+| `assessment.status` | `valid` 表示结论可用，`invalid` 表示领域判定证据无效，`unavailable` 表示没有可用结论。后两种必须有 `reason`。 |
 | `cleanupStatus` | `cleaned` 表示收尾未发现未确认资源；`unconfirmed` 表示不能确认释放 |
-| `evaluationKind` | 必需；`quality` 表示质量评测，`performance` 表示性能测量 |
+| `assessment.passed` 和 `assessment.score` | 只在有效结论中可选。未测量就省略。答错可得到有效零分，性能测量可以有效且没有这两个字段。 |
+| `result` | 带有 `schema`、`version` 和 `payload` 的领域证据。有效结论必须有此项。 |
 
-当前 attempt 不再保存 `status`、`timeoutKind`；CLI 和报告的状态文字从上述字段派生。旧结果只在本地读取入口转换，原文件不回写；新提交和远端上传拒绝旧字段。
+`manifest.json` 和 `result.json` 使用 `schemaVersion: 2`。单条错误的版本号独立，`errors[].schemaVersion` 为 `1`。命令行与报告根据上表字段生成便于阅读的状态。旧结果用生成它们的版本查阅。参见[结果文件](results.zh-CN.md)。
 
-- **Agent 解题超时**：整题还有时间时默认验证已有产物。总时限已耗尽或显式关闭超时后验证时，结果为 `agent_timeout`，计有效 0 分，`verdict` 为 null。[超时与并发](../concurrency.zh-CN.md)
-- **系统故障**：没有可靠的合法评分时记为无效，排除评分分母。可恢复网络故障只在失败的请求、下载或拉取操作内有限重试；耗尽后记录 `NETWORK_FAILURE`，不会自动创建新 Attempt。明确的 Retry-After 可延长对应操作的退避。
+- **Agent 解题超时**：整题还有时间时默认验证已有产物。总时限已耗尽或显式关闭超时后验证时，结果为 `timed-out`，计有效 0 分，`result.payload.verdict` 为 null。[超时与并发](../concurrency.zh-CN.md)
+- **系统故障**导致无法可靠判断时，结果为不可用或无效。可恢复的网络操作在各自预算内重试。Harness 还允许在模型流式响应截断时重跑整个单元，前提是协议允许恢复、已确认清理且重试预算尚未耗尽。见[网络重试](../network-retry.zh-CN.md)。
 - **环境准备失败**：镜像拉取及非构建操作的运行时安装只在可安全重试的网络操作内恢复；镜像构建失败不触发任务补测，APT 只在当前指令内重试下载。平台、权限、编译、普通阶段超时等不补测。`run.onError` 决定普通任务故障是否继续；批次准备屏障未通过时不会执行 Agent。
 - **认证、额度、存储或协议全局故障**：停止本次运行，即使 `run.onError: continue` 也不能继续盲目请求或派发。
-- **清理未确认**：停止派发，不补位、不重叠重试。已经得到合法 Benchmark verdict 的任务保留评分，不重新解题；纯证据收集故障也保留合法评分，并明确证据不完整。尚未得到 verdict 的失败不会凭空变成有效 0 分。
-- **续跑**：先恢复未完成或未确认释放的环境，再运行未完成/无效题；有效评分和 Agent 超时任务跳过。恢复不会改写原 attempt 的清理诊断；全部题已有效完成、仅残留清理诊断时，恢复后原 run 仍可显示 error，但不会再次解题。
+- **清理未确认**时停止派发，避免重试和旧任务同时占用资源。任务超时后才创建成功的资源也要释放。释放报错记为 `CLEANUP_FAILED`，等到时限仍无法确认则记为 `CLEANUP_TIMEOUT`。已经得到的有效结论会保留。
+- **证据不完整**时，已经完成评分的任务保留分数。多阶段测量有额外要求。使用 `collect: all` 时，正式轮和诊断轮都需要完成归档才能给出整档结论。详见[结果文件](results.zh-CN.md#判断一次尝试)。
+- **续跑**仅适用于 `protocol.recovery: resume`。先处理未确认释放的资源，再重做未完成或无效的任务。已经有效的结果会跳过，其中也包括有有效结论的智能体超时。原有的清理错误记录会保留，因而可能仍看到 `error`。
 
 错误上报时，对应操作的自动重试已结束，`retryable` 为 false；显式手动补测另外检查网络证据、评分和资源回收情况，不根据此字段自动重新派发。`abort_run` 与 `stop_dispatch` 当前都会停止后续派发并取消在途任务；后者表示需先修复节点或释放资源，不自动启动后台清理器或换节点。
 
@@ -43,7 +45,8 @@ CLI 退出码继续使用 `0`（运行完成，允许答错及有效 Agent 超�
 
 | 错误码 | 场景 | 默认处理 |
 | --- | --- | --- |
-| `NETWORK_FAILURE` | 对应请求或下载的有限重试耗尽 | 结束当前流程，不自动重跑；可显式手动补测 |
+| `NETWORK_FAILURE` | 请求或下载的有限重试耗尽 | 检查[补测条件](../network-retry.zh-CN.md)。Harness 确认模型响应截断且清理成功时可自动重跑整题，最多两次 |
+| `UNIT_TIMEOUT` | 一次尝试超出总时限，协议未指定更具体的错误码 | 结束本次尝试，查看 `assessment` 和耗时。不能直接按答错处理 |
 | `CONFIG_INVALID` | 配置、参数、组件初始化非法 | 中止运行 |
 | `SOURCE_CHANGED` | 来源、选题、插件或求解器版本与锁定状态不一致 | 中止运行 |
 | `DATA_FETCH_FAILED` | 数据源访问失败，下载器自身重试已耗尽 | 中止运行 |
@@ -72,7 +75,7 @@ CLI 退出码继续使用 `0`（运行完成，允许答错及有效 Agent 超�
 | `SOLVER_RESULT_INCOMPLETE` | Agent 未完整结束当前轮次 | 无效，只有明确网络故障才补测 |
 | `SOLVER_OUTPUT_LIMIT` | 输出被 token 上限截断 | 无效，不补测；按主仓 Harness 保留截断错误 |
 | `MODEL_RATE_LIMIT` | 模型服务 429 / 限流 | 明确可恢复时归类 NETWORK_FAILURE；缺少证据不补测 |
-| `MODEL_AUTH_FAILED` | 模型认证失败、登录过期或通用 HTTP 401/403 | 中止运行 |
+| `MODEL_AUTH_FAILED` | 模型服务认证失败或登录过期。包括 `start_profile` 和推荐评测服务的必需请求返回 HTTP 401/403 | 检查服务地址、凭据及访问权限。即使配置了 `run.onError: continue` 也会停止派发 |
 | `MODEL_ACCESS_DENIED` | 服务明确拒绝当前账户使用指定模型 | 中止运行 |
 | `MODEL_QUOTA_EXHAUSTED` | 模型额度耗尽 | 中止运行 |
 | `MODEL_UPSTREAM_TIMEOUT` | 模型服务请求或流式响应超时 | 明确传输超时时归类 NETWORK_FAILURE；普通预算耗尽不补测 |

@@ -2,13 +2,18 @@
 
 [English](./inference-workloads.md)
 
-下面的实验让 AISBench 向视觉模型发送 TextVQA 的前 100 条输入。并发 1 和 8 各测这 100 条，分别输出吞吐、TTFT 和 TPOT。
+AgentX、AISBench 和推荐负载都使用 `infer-engine`。先在下方的 `targets.yaml` 中登记模型服务和发请求的机器。然后在实验中用 `evaluation.target` 选择目标，用 `evaluation.workload` 指定请求，用 `evaluation.concurrency` 选择并发档位。`evaluation.collect` 决定每档采集哪些数据。
+
+这里无需填写顶层 `services`、`benchmark.scenario` 或调度器并发。用 `requests` 或 `traces` 控制规模。选题用的 `run.maxTasks`、`run.taskIds`、`run.offset` 和 `run.sampling` 在这里都不适用。
+
+下面的实验让 AISBench 向视觉模型发送 TextVQA 的前 100 条输入。并发 1 和 8 各测这 100 条，分别输出吞吐和延迟。
 
 ~~~yaml
-mode: infer-engine
-target: vllm-tp2
+protocol: infer-engine
 benchmark:
   name: aisbench
+evaluation:
+  target: vllm-tp2
   workload:
     type: dataset
     dataset: textvqa_gen_base64
@@ -19,11 +24,13 @@ benchmark:
   collect: all
 ~~~
 
-换成 AgentX 时，将上例的 `benchmark` 替换为下面这段配置。
+改测 AgentX 时，保留下方登记的 `vllm-tp2`，将实验换成下面这份。这个目标同时提供 `load.agentx` 和 `load.aisbench`。
 
 ~~~yaml
 benchmark:
   name: agentx
+evaluation:
+  target: vllm-tp2
   workload:
     type: replay
     traces: 8
@@ -35,7 +42,7 @@ benchmark:
 
 ## 登记机器
 
-把以下内容保存到实验 YAML 同级的 `targets.yaml`，或用 `EVALUATOR_TARGETS` 指定共享文件。相对路径从实验文件所在目录解析。密钥留在环境变量。也可将同结构的 `service`、`load` 直接写在实验的 `target` 下。
+把以下内容保存到实验 YAML 同级的 `targets.yaml`，或用 `EVALUATOR_TARGETS` 指定共享文件。相对路径从实验文件所在目录解析。密钥留在环境变量。也可将同结构的 `service`、`load` 直接写在实验的 `evaluation.target` 下。
 
 ~~~yaml
 targets:
@@ -63,13 +70,13 @@ targets:
         mmmuParquetDir: /data/MMMU
 ~~~
 
-AISBench 的指定 Python 环境需要已安装相应版本。AgentX 的 `target.load.ssh` 是可选 SSH 别名，省略时使用 evaluator 的执行环境，指定时在发压机缓存固定版本的 Harness。远端 Python 使用 3.11–3.13。SSH 别名需支持免交互认证、已验证的主机密钥和文件传输。
+AISBench 的指定 Python 环境需要已安装相应版本。AgentX 的 `evaluation.target.load.ssh` 是可选 SSH 别名，省略时使用 evaluator 的执行环境，指定时在发压机缓存固定版本的 Harness。远端 Python 使用 3.11–3.13。SSH 别名需支持免交互认证、已验证的主机密钥和文件传输。
 
-数据和 tokenizer 路径属于发压机。AgentX Harness 的可选监控端点放在 `target.service.telemetry`。同机采样时，将 `target.service.telemetry.ascend.mode` 设为 `local`，物理卡号统一读取 `target.service.devices`。`target.service.ssh` 是推理节点的 SSH 别名。vLLM 启动时需要启用 torch profiler，并将输出目录挂载到 `traceDirectory`。使用 SGLang 时选 `engine: sglang`。`devices` 取服务的物理 NPU 号。在服务节点直接运行 evaluator 时可省略 `target.service.ssh`，用回环地址和设备号启用本机采样。驱动和 CANN 工具的可见性决定能读取哪些硬件计数器。若 `msprof` 只装在推理容器里，可在 target 的 `service.samplerPython` 指向能在该容器中执行 Python 的入口。采样脚本和产物路径须在容器内以相同的绝对路径可见。`doctor` 会用该入口检查设备和 `msprof`。
+数据和 tokenizer 路径属于发压机。AgentX Harness 的可选监控端点放在 `evaluation.target.service.telemetry`。同机采样时，将 `evaluation.target.service.telemetry.ascend.mode` 设为 `local`，物理卡号统一读取 `evaluation.target.service.devices`。`evaluation.target.service.ssh` 是推理节点的 SSH 别名。vLLM 启动时需要启用 torch profiler，并将输出目录挂载到 `traceDirectory`。使用 SGLang 时选 `engine: sglang`。`devices` 取服务的物理 NPU 号。在服务节点直接运行 evaluator 时可省略 `evaluation.target.service.ssh`，用回环地址和设备号启用本机采样。驱动和 CANN 工具的可见性决定能读取哪些硬件计数器。若 `msprof` 只装在推理容器里，可在 target 的 `service.samplerPython` 指向能在该容器中执行 Python 的入口。采样脚本和产物路径须在容器内以相同的绝对路径可见。`doctor` 会用该入口检查设备和 `msprof`。
 
 ## 选择负载
 
-| 工具 | workload.type | 常用字段 |
+| 工具 | evaluation.workload.type | 常用字段 |
 | --- | --- | --- |
 | AgentX | time-window | `durationSeconds`，标准窗口 3600 秒 |
 | AgentX | replay | `traces`，前几个完整会话 |
@@ -77,8 +84,9 @@ AISBench 的指定 Python 环境需要已安装相应版本。AgentX 的 `target
 | AISBench | synthetic-text | `inputTokens`、`outputTokens`、`requests`。可用 `corpus: gsm8k` 生成 GSM8K Completions 负载，`prefixCache` 控制共享前缀 |
 | AISBench | synthetic-multimodal | `images`、`textTokens`、`outputTokens`、`requests`，或用 `manifest` 复用已有输入 |
 | 两者 | native | `args` 逐项传给原生工具。AISBench 可用 `file` 和 `files` 上传实验目录下的 Python 配置与配套模块 |
+| [推荐负载](./recommendation.zh-CN.md) | north-star、custom | `north-star` 使用固定档位。`custom` 可选输入、并发、`requests` 和 `warmup` |
 
-要生成 100 条图文请求，在 `benchmark` 下使用这段配置。
+要生成 100 条图文请求，在 `evaluation` 下使用这段配置。
 
 ~~~yaml
 workload:
@@ -89,9 +97,9 @@ workload:
   requests: 100
 ~~~
 
-`images` 也支持 `multi_720p_5` 或两种规格的列表。选 `action: prepare` 只制数，结果中会给出 manifest 的路径；用 `action: validate` 和 `manifest` 校验清单。只制数或校验时省略 `collect` 和 `concurrency`。GSM8K Completions 压测需要设置 `target.load.aisbench.aisbenchWorkPath`，并安装官方文本生成器。[GSM8K 配置说明](aisbench.zh-CN.md#固定长度合成工作负载)
+`images` 也支持 `multi_720p_5` 或两种规格的列表。选 `action: prepare` 只制数，结果中会给出 manifest 的路径；用 `action: validate` 和 `manifest` 校验清单。只制数或校验时省略 `collect` 和 `concurrency`。GSM8K Completions 压测需要设置 `evaluation.target.load.aisbench.aisbenchWorkPath`，并安装官方文本生成器。[GSM8K 配置说明](aisbench.zh-CN.md#固定长度合成工作负载)
 
-要把参数直接传给 AISBench，在 `benchmark` 下使用这段配置。
+要把参数直接传给 AISBench，在 `evaluation` 下使用这段配置。
 
 ~~~yaml
 workload:
@@ -99,22 +107,23 @@ workload:
   args: [--models, vllm_api_stream_chat, --datasets, textvqa_gen_base64, --debug]
 ~~~
 
-无值开关占一个元素，重复参数按顺序写入列表。支持 `--stream` 的版本可直接传这个开关；通过模板开启流式的版本可选 `vllm_api_stream_chat`。省略并发时沿用工具配置，结果落在 `configured/`。显式分档时会核对工具实际使用的并发。原生 Python 配置可能自带服务地址，文件入口仅支持 `collect: performance`。按题测 GSM8K 延用原有 Benchmark 和结果目录。
+无值开关占一个元素，重复参数按顺序写入列表。支持 `--stream` 的版本可直接传这个开关；通过模板开启流式的版本可选 `vllm_api_stream_chat`。省略并发时沿用工具配置，结果落在 `measurements/configured/attempts/<attemptId>/`。显式分档时会核对工具实际使用的并发。原生 Python 配置可能自带服务地址，文件入口仅支持 `collect: performance`。按题测 GSM8K 延用原有 Benchmark 和结果目录。
 
 已有 AISBench Python 配置时，可以直接上传文件。
 
 ~~~yaml
-mode: infer-engine
-target: vllm-tp2
+protocol: infer-engine
 benchmark:
   name: aisbench
+evaluation:
+  target: vllm-tp2
   workload:
     type: native
     file: ./perf.py
   collect: performance
 ~~~
 
-保留实验的 `target`。文件随每档作业上传，运行时可读取环境变量 `EVALUATOR_AISBENCH_MODEL`、`EVALUATOR_AISBENCH_BASE_URL` 和 `EVALUATOR_AISBENCH_API_KEY`。省略 `concurrency` 会使用文件中的 `batch_size`。需要核对实际调用时，查看 AISBench 的 `native-plan.json` 或 AgentX 的 `native-command.json`。
+保留实验的 `evaluation.target`。文件随每档作业上传，运行时可读取环境变量 `EVALUATOR_AISBENCH_MODEL`、`EVALUATOR_AISBENCH_BASE_URL` 和 `EVALUATOR_AISBENCH_API_KEY`。省略 `concurrency` 会使用文件中的 `batch_size`。需要核对实际调用时，查看 AISBench 的 `native-plan.json` 或 AgentX 的 `native-command.json`。
 
 ## 运行与读取结果
 
@@ -122,7 +131,7 @@ benchmark:
 arsi-evaluator inspect experiment.yaml
 arsi-evaluator doctor experiment.yaml
 arsi-evaluator run experiment.yaml
-arsi-evaluator report results/<run-id>
+arsi-evaluator report <run-dir>
 ~~~
 
 `inspect` 展示展开的配置与原生参数来源，实际 argv 随各档产物保存。`doctor` 检查发压机上的路径、模型可达性和服务节点的采集条件。
@@ -132,6 +141,10 @@ arsi-evaluator report results/<run-id>
 | performance（默认） | 正式压测 | 请求延迟、吞吐、服务公布的 KV Cache 和队列指标 |
 | profiling | 预热、开启 profiler、有界诊断负载、停止并导出 | 诊断原始证据和分类指标 |
 | all | 先正式压测，成功后执行 profiling | 保留两轮各自的来源 |
+
+连接服务测量时，`manifest.json` 中的 `protocol.recovery` 为 `single-run`。再次测量要启动新运行，不能用 `--resume` 或 `retry`。`report` 只读取已保存的[结果](../reference/results.zh-CN.md)，不再次发请求。
+
+AISBench 单独准备或校验图文数据时，只需配置 `evaluation.target.load`。选择 `synthetic-multimodal` 和 `action: prepare` 或 `action: validate`，省略 `evaluation.concurrency` 和 `evaluation.collect`。这种运行支持续跑，每个任务使用独立目录，汇总写入 `metrics.json`。
 
 ## 产物目录树
 
@@ -159,18 +172,19 @@ arsi-evaluator report results/<run-id>
 │   └── parallelism/
 │       ├── communication.json
 │       └── timeline.json
-├── c1/
-│   ├── measurement.json         # evaluator 保存的各轮结果、状态和错误
-│   ├── files.json               # 已收集的文件、校验值和缺失项
-│   ├── performance/             # 正式轮的发压工具输出和引擎采样
-│   │   └── outputs/             # AgentX Harness 导出或 AISBench 原生数据集报告
-│   └── profiling/               # 诊断轮的发压记录和服务端证据
-│       ├── outputs/             # 本轮的客户端输出
-│       └── trace/               # 推理服务的 rank 导出及推理节点采样
-└── c8/
+└── measurements/
+    ├── c1/attempts/<attemptId>/
+    │   ├── result.json
+    │   ├── files.json
+    │   ├── performance/
+    │   │   └── outputs/
+    │   └── profiling/
+    │       ├── outputs/
+    │       └── trace/
+    └── c8/attempts/<attemptId>/
 ~~~
 
-每个分类 JSON 按并发列出测量值，证据路径相对运行根目录。实际生成的分类文件以 `metrics/index.json` 为准。仅选 `performance` 或 `profiling` 时，每档只创建所选轮次。原生负载自行决定并发时，对应档位使用 `configured/`。诊断失败后，可继续读取已完成的正式轮；profiler 停止状态未确认时，后续档位会暂停。
+每个分类 JSON 按并发列出测量值，证据路径相对运行根目录。实际生成的分类文件以 `metrics/index.json` 为准。仅选 `performance` 或 `profiling` 时，每档只创建所选轮次。原生负载自行决定并发时，对应档位使用 `measurements/configured/attempts/<attemptId>/`。诊断失败后，可继续读取已完成的正式轮；profiler 停止状态未确认时，后续档位会暂停。
 
 | 分类 | 文件来源与可读指标 |
 | --- | --- |

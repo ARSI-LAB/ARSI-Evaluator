@@ -6,7 +6,7 @@
 
 ## 选择场景
 
-选择顶层 `mode: infer-engine`。用 `benchmark.workload.type` 选择 `dataset`、`synthetic-text`、`synthetic-multimodal` 或 `native`。服务写在 `target.service`，发压机和安装信息写在 `target.load`。[TextVQA 示例](playbook/02-native-textvqa.yaml) · [原生压测配置](../../docs/users/benchmarks/aisbench.zh-CN.md#用-yaml-运行原生压测)
+选择顶层 `protocol: infer-engine`。用 `evaluation.workload.type` 选择 `dataset`、`synthetic-text`、`synthetic-multimodal` 或 `native`。服务写在 `evaluation.target.service`，发压机和安装信息写在 `evaluation.target.load`。[TextVQA 示例](playbook/02-native-textvqa.yaml) · [原生压测配置](../../docs/users/benchmarks/aisbench.zh-CN.md#用-yaml-运行原生压测)
 
 [原生多模态制数示例](playbook/03-generated-multimodal.yaml)组合单图 1080p、五图 720p 与并发 1、8。报告按四个组合展示，支持在正式压测前单独生成、保存并校验请求清单。
 
@@ -25,7 +25,7 @@ pnpm build
 
 插件有独立的 package、lockfile、workspace、TypeScript 和 Vitest 配置；根目录构建会自动构建插件。独立插件测试可用 `pnpm --dir plugins/aisbench test`。`dist/index.js` 是单文件入口，`dist/profiles/` 和 `dist/runtime/` 是随包资源。构建将资源哈希写入入口，加载时检查完整性；修改 Python、上游脚本或 profile 后必须重新 build。不要手工修改 `dist`。
 
-使用 `pnpm --dir plugins/aisbench pack --out <plugin.tgz>` 创建本地分发包。旧版 Evaluator 可安装兼容的独立插件包，并用 `--patch` 指定其中的 `cordis.patch.yaml`。
+使用 `pnpm --dir plugins/aisbench pack --out <plugin.tgz>` 创建独立插件包。宿主和节点必须支持该版本的 `driverContract`。
 
 ## 准备和执行
 
@@ -53,7 +53,7 @@ arsi-evaluator run plugins/aisbench/playbook/01-ssh.yaml
 
 选 `type: dataset`、`dataset: gsm8k_gen` 可以按原题发压。在同一层填写 `inputTokens` 后，Evaluator 用 AISBench 官方 Prefix Cache 生成器把 GSM8K 题目拼成定长文本，直接发送到 `/v1/completions`。[安装说明与 4096/512 示例](../../docs/users/benchmarks/aisbench.zh-CN.md#固定长度合成工作负载)
 
-一个实验可以指定多个并发档位，Evaluator 按顺序发压。下表的负载选项位于 `benchmark.workload`，请求并发列表写在 `benchmark.concurrency`。
+一个实验可以指定多个并发档位，Evaluator 按顺序发压。下表的负载选项位于 `evaluation.workload`，请求并发列表写在 `evaluation.concurrency`。
 
 | 配置 | 含义 |
 | --- | --- |
@@ -72,25 +72,27 @@ arsi-evaluator run plugins/aisbench/playbook/01-ssh.yaml
 | `prefixCache.dp` | 预热使用的数据并行域数量 |
 | `prefixCache.seed` | 数据生成随机种子 |
 
-这些参数控制负载，不会打开服务端缓存，也不保证实际命中率。测量命中率时填写 `target.load.aisbench.podInfo`，其值为远端可访问的 vLLM 指标节点 `host:port`，与模型 API 地址分开。缺少指标不会伪造结果。不启用公共前缀时将 `enabled`、`warmup` 设为 false，并删除 `prefixRatio` 或设为 0。使用原生题库时选择 `workload.type: dataset`。
+这些参数控制负载，不会打开服务端缓存，也不保证实际命中率。测量命中率时填写 `evaluation.target.load.aisbench.podInfo`，其值为远端可访问的 vLLM 指标节点 `host:port`，与模型 API 地址分开。缺少指标不会伪造结果。不启用公共前缀时将 `enabled`、`warmup` 设为 false，并删除 `prefixRatio` 或设为 0。使用原生题库时选择 `evaluation.workload.type: dataset`。
 
-## 恢复、产物和离线报告
+## 中断处理、产物和离线报告
 
-每档并发的 `cN/performance/agent/session.jsonl` 记录 SSH 作业的配置指纹、启动确认、轮询观察到的状态变化和退出码。同目录下的 `trajectory.json` 记录 Solver 的开始时间，以及成功下载并解析性能结果后的结束时间。中断时可结合同目录下的 `remote.log` 定位最后执行的阶段。请求时延和整组吞吐见 AISBench 性能产物。
+用 `evaluation.target.service` 连接服务测量时，每次压测独立保存。遇到中断先检查远端进程，再开始新运行，不使用 `--resume` 或 `retry`。单独执行 `prepare` 或 `validate` 支持续跑。下文用 `cN` 表示显式指定的并发档。由原生配置决定并发时，目录名为 `configured`。详见[结果说明](../../docs/users/reference/results.zh-CN.md)。
+
+每档并发的 `measurements/cN/attempts/<attemptId>/performance/agent/session.jsonl` 记录 SSH 作业的配置指纹、启动确认、轮询观察到的状态变化和退出码。同目录下的 `trajectory.json` 记录发压程序的开始时间，以及成功下载并解析性能结果后的结束时间。中断时可结合同目录下的 `remote.log` 定位最后执行的阶段。请求时延和整组吞吐见 AISBench 性能产物。
 
 远端 supervisor 独立于单次 SSH 连接，Evaluator 轮询阶段、心跳和增量日志。同一次执行重连时核对配置指纹。需要重新压测时启动一个新 run，各次测量分别保留。`supervisor-lost` 不自动重启，需先确认远端是否仍有压测进程。
 
 取消或超时会尝试终止对应远端进程组。SSH 不可用时无法确认取消，应检查日志和服务器；Evaluator 意外退出也可能留下远端任务。每项任务使用独立目录，不修改共享 AISBench 安装。
 
-下载时验证原始输出、脱敏日志和执行元数据的大小与 SHA-256。每档的正式测量写入 `cN/performance/`；开启诊断时，同档的 `profiling/` 保存采集证据。请求时延、吞吐和服务指标按来源汇总到运行目录的 `metrics/`。已有 CSV 格式的历史结果仍可使用 `report` 离线重建。
+下载时验证原始输出、脱敏日志和执行元数据的大小与 SHA-256。每档的正式测量写入 `measurements/cN/attempts/<attemptId>/performance/`，同一尝试的 `profiling/` 保存诊断证据。请求时延、吞吐和服务指标按来源汇总到运行目录的 `metrics/`。
 
 ```bash
 arsi-evaluator report <run-directory>
 ```
 
-`report` 根据已保存的 provider 元数据加载插件，不接受 `--patch`，也不需要模型凭据、SSH 或重新压测。需保留原 patch 位置与匹配版本的插件资源；移动或修改插件后应先恢复原位置/版本。缺少 provider、入口版本变化或资源损坏会报错。报告器消费公开快照，不猜测宿主内部产物路径。
+`report` 从已保存的记录中找到当时使用的插件，不需要模型密钥、SSH 或新的测量。内置 AISBench 无需 `--patch`。如果实验还加载了外部插件，请保留当时的插件位置和版本。报告重建遇到插件缺失、版本变化或资源损坏时会报错。
 
-旧内置 AISBench 分支的 run 不自动转换为插件 run；它们缺少新 provider 记录，不能保证直接续跑或重建性能报告。保留旧版本查看旧 run，新的实验使用本插件。
+离线报告只读取当前运行格式。旧版本生成的结果请使用对应版本的 Evaluator 和插件查看。
 
 ## 目录与开发检查
 
@@ -98,7 +100,7 @@ arsi-evaluator report <run-directory>
 plugins/aisbench/
 ├── index.ts, cordis.patch.yaml      # 四类组件注册、显式加载
 ├── config.ts, validation.ts        # 插件配置校验
-├── benchmark.ts, solver.ts         # 测量点、SSH 生命周期
+├── benchmark.ts, driver.ts         # 测量点、SSH 生命周期
 ├── evidence.ts, metrics.ts, reporter.ts
 ├── ssh/{client,csv,bundle}.ts       # 传输、解析、资源完整性
 ├── profiles/aisbench.yaml          # 默认组合

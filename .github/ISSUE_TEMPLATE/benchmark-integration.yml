@@ -21,28 +21,28 @@ body:
     id: overview
     attributes:
       label: Overview
-      description: "What capability does the benchmark evaluate? Why should ARSI-Evaluator support it?"
+      description: "What do you want to measure? Describe the agent task, inference workload, operator or other evaluation and why it matters."
     validations:
       required: true
   - type: textarea
     id: dataset
     attributes:
-      label: Dataset and Input Format
-      description: "Source, version/revision, task IDs/splits, text/images/files, access restrictions."
+      label: Inputs and Selection
+      description: "How do you select one question, load point, candidate or other unit? Include the source, version, format and any access restrictions."
     validations:
       required: false
   - type: textarea
     id: runtime-scoring
     attributes:
       label: Execution, Verification and Scoring
-      description: "Runtime/environment requirements, solver tools, private references, official verifier/judge, metrics."
+      description: "Describe the environment, tools or devices, what happens in one attempt, which inputs stay private, and how to judge validity or measure performance."
     validations:
       required: false
   - type: textarea
     id: integration
     attributes:
       label: Suggested Integration Approach
-      description: "Can the existing Harbor protocol, dataset source, or multimodal task attachments be reused?"
+      description: "Could this use harness, infer-engine or operator? If it needs a different workflow, what steps, resources or result fields are missing?"
     validations:
       required: false
   - type: textarea
@@ -51,8 +51,8 @@ body:
       label: Acceptance Criteria
       description: "What should work at completion? Include smoke tests, results, and documentation."
       placeholder: |
-        - [ ] Pinned dataset can be loaded and enumerated
-        - [ ] Tasks execute and score using the intended protocol
+        - [ ] Inputs can be loaded and the intended evaluation units selected
+        - [ ] The example produces the expected verdict or measurements and an offline report
         - [ ] Example playbook and regression tests are included
     validations:
       required: true

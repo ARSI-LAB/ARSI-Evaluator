@@ -4,25 +4,21 @@ See [Native subscription login](native-auth.md) for Codex, Claude Code, Kimi Cod
 
 > English | [中文](./README.zh-CN.md)
 
-Install and complete one scenario before exploring common operations. `benchmarks/` describes versions, scoring, and limitations; `deployment/` covers deployment requirements; `faq/` covers troubleshooting.
+Start with [installation](installation.md), then choose the question you want to answer.
+
+| Question | Protocol | Try it |
+| --- | --- | --- |
+| Can a model or agent complete a task? | `harness` | [Two math questions](quick-start.md) · [Terminal tasks](quick-start/terminalbench.md) · [Images and PDFs](multimodal.md) |
+| How much traffic can a service handle and how fast does it respond? | `infer-engine` | [AgentX](quick-start/agentx.md) · [AISBench](benchmarks/aisbench.md) · [Recommendation](benchmarks/recommendation.md) |
+| Is a kernel correct and how fast is it on an NPU? | `operator` | [Measure an existing kernel](benchmarks/kernel-npu.md) |
+
+Start any of the three evaluations with `arsi-evaluator run <yaml>`. Choose a `benchmark` and normally keep its default `protocol`. Select questions for an agent, a workload and concurrency points for a service, or a candidate manifest for kernels. See the [configuration guide](config.md).
+
+![From YAML to a report, the scheduler dispatches work, the chosen protocol runs each attempt and saved results feed the metrics](../../imgs/01-framework-project-overview-v2.png)
+
+[Local datasets](local-datasets.md) · [Node.js SDK](sdk.md) · [Run with an agent](../../skills/arsi-evaluator/SKILL.md) · [Generate YAML interactively](../../skills/arsi-evaluator-setup/SKILL.md)
 
 [Project home](../../README.md) · [Benchmark guides](benchmarks/README.md) · [FAQ](faq/README.md) · [Development documentation](../development/README.en.md)
-
-## Installation and Quick Starts
-
-| Stage / scenario | Guide |
-| --- | --- |
-| Install and build both repositories, register the global CLI, and run from any directory | [Installation](installation.md) |
-| First quality evaluation | [Two GSM8K questions](quick-start.md) |
-| Docker terminal tasks | [Terminal-Bench 4.0](quick-start/terminalbench.md) |
-| Model service performance | [AgentX performance](quick-start/agentx.md) |
-| Load-test existing model services over SSH | [Standalone AISBench plugin](../../plugins/aisbench/README.md) |
-| Read downloaded dataset files | [Local datasets](local-datasets.md) |
-| Call evaluations from a Node.js project | [Node.js SDK](sdk.md) |
-| Run evaluations with an agent | [ARSI-Evaluator skill (中文)](../../skills/arsi-evaluator/SKILL.md) |
-| Generate a YAML through batched questions and run it | [ARSI-Evaluator setup skill](../../skills/arsi-evaluator-setup/SKILL.md) |
-
-[Image and PDF evaluation](multimodal.md): input modes, Harness matrix, and runnable examples.
 
 ## Common Operations
 
@@ -34,7 +30,8 @@ Install and complete one scenario before exploring common operations. `benchmark
 | Task selection, resume, reports, trajectories, and full DSH tool output | [Daily operations](usage.md) |
 | Inspect attempt trajectories, performance metrics, and feedback in the browser | [Tracer](tracer.md) |
 | Task concurrency, preparation, pipelines, and timeouts | [Concurrency](concurrency.md) |
-| Recover network failures in the original run | [Retrying network failures](network-retry.md) |
+| Downloads, proxies and image sources | [Network settings](network.md) · [Image downloads](image-downloads.md) |
+| Retry eligible network failures in a resumable run | [Network recovery](network-retry.md) |
 
 ## Browse by Topic
 
@@ -44,10 +41,8 @@ Install and complete one scenario before exploring common operations. `benchmark
 | Deployment | [Management container](deployment/container-toolbox.md), [Docker platforms](deployment/docker-platform.md); see [configuration](config.md#ray-and-execution-nodes) for Ray |
 | FAQ | [Common questions](faq/README.md), [downloads and mirrors](faq/downloads.md), [Docker and cross-architecture execution](faq/docker.md) |
 | Reference | [CLI commands](reference/cli.md), [experiment YAML fields](reference/experiment-yaml.md), [scoring](reference/scoring.md), [error and exit codes](reference/errors.md) |
-| Architecture | PNG architecture diagrams in module guides and source entry points in `src/` |
-| Development | [Development documentation](../development/README.en.md): plugins, benchmarks, structured errors, and controlled tests |
-
-![Evaluator architecture from configuration to task execution, result storage, and reporting](../../imgs/01-framework-project-overview-v2.png.png)
+| Results | [Find the files and check whether an evaluation is valid](reference/results.md) |
+| Development | [Architecture and execution](../development/architecture.en.md) · [Developer guides](../development/README.en.md) |
 
 ## Supported Benchmarks
 
@@ -67,8 +62,8 @@ These names are used by `benchmark info`, `init --benchmark`, and YAML. External
 | Terminal tasks | `terminalbench` | Version 2.0 by default; Docker and task verifiers |
 | Office, `code`, `web`, and `security` | `workbuddy` | `scenario`: `office`, `code`, `web`, or `security`; defaults to `code`; Docker required |
 | Custom Harbor task packages | `harbor` | Local directories, pinned archives, GitHub, or Harbor registry sources; executes the task protocol |
-| Service performance | `agentx` | Trace-driven streaming model API; `standard` and `replay`; no accuracy or quality score |
-| Remote service performance | `aisbench` (external plugin) | [SSH deployment and load testing](../../plugins/aisbench/README.md); loaded through a patch, with shared-prefix workloads and warmup |
+| Document tasks | `docops` | [Bundled plugin and sample](../../plugins/docops/README.md). Requires Docker. |
+| Inference engines | `agentx`, `aisbench`, `aisbench-native`, `recommendation` | [AgentX](benchmarks/agentx.md), [AISBench](benchmarks/aisbench.md), [recommendation](benchmarks/recommendation.md). Interpret throughput and latency by workload. |
 | Operators | `kernel` | [Correctness and NPU performance of existing kernels](benchmarks/kernel-npu.md); local serial execution without model calls |
 
 ```bash
@@ -80,5 +75,3 @@ arsi-evaluator init --benchmark workbuddy --output workbuddy.yaml
 WorkBuddy Web requires a judge; Office model scoring is optional. Store Security data and results on a native Linux filesystem. Do not extract under Windows or WSL `/mnt/c` or `/mnt/d`. See [WorkBuddy](benchmarks/workbuddy.md).
 
 Run a small sample before increasing tasks, concurrency, or nodes. See the [FAQ](faq/README.md) for installation, scoring, resume, and resource issues.
-
-- [Network downloads, proxies and image acquisition](network.md)
