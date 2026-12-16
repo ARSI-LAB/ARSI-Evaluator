@@ -375,7 +375,7 @@ def native_output(log):
 
 
 
-def main():
+def main(result_stream):
     """Run the requested kernel operation and emit one finite JSON result."""
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", required=True)
@@ -415,8 +415,13 @@ def main():
     temp = output.with_suffix(".tmp")
     temp.write_text(encoded + "\n")
     os.replace(temp, output)
-    sys.stdout.write(encoded + "\n")
+    result_stream.write(encoded + "\n")
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    # Native libraries can flush diagnostics to fd 1 during interpreter shutdown,
+    # after native_output has restored the standard streams. Reserve the original
+    # pipe for the JSON result and route any late writes to stderr.
+    with os.fdopen(os.dup(1), "w", encoding="utf-8") as result_stream:
+        os.dup2(2, 1)
+        sys.exit(main(result_stream))
