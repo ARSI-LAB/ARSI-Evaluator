@@ -2,7 +2,7 @@ import { createMcpExtension, type McpTransportFactory } from "@earendil-works/pi
 import { parseJsonRpcMessage, StreamableHttpTransport, type McpTransport, type JsonRpcMessage } from "@earendil-works/pi-mcp";
 import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
 import { JSONRPCMessageSchema } from "@modelcontextprotocol/sdk/types.js";
-import type { PublicTask } from "../../core/contracts/task.js";
+import type { PublicTask } from "../../domains/harness/contracts/task.js";
 
 /** Adapt upstream legacy SSE to Pi's message and lifecycle contract. */
 export class TaskSseTransport implements McpTransport {

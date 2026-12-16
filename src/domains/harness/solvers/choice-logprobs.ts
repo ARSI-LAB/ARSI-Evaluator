@@ -1,8 +1,10 @@
 import { TrajectoryWriter } from "../../../core/artifacts/trajectory.js";
-import type { Solver, AttemptContext } from "../../../core/contracts/solver.js";
-import type { PublicTask, JsonValue } from "../../../core/contracts/task.js";
+import type { Solver } from "../contracts/solver.js";
+import type { AttemptContext } from "../../../core/contracts/component.js";
+import type { PublicTask } from "../contracts/task.js";
+import type { JsonValue } from "../../../core/contracts/task.js";
 import type { EnvironmentSession, RuntimeRequirement } from "../../../core/contracts/environment.js";
-import type { SolveResult } from "../../../core/contracts/result.js";
+import type { SolveResult } from "../contracts/result.js";
 import type { ModelConfig, RuntimeAuth } from "../../../core/contracts/config.js";
 import { expectRecord, rejectUnknown } from "../../../core/validation/input.js";
 import { redactEvidence, formatError } from "../../../core/errors/diagnostics.js";

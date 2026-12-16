@@ -3,8 +3,9 @@ import { open, readFile, writeFile, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 
 import type { ProcessHandle } from "../../core/contracts/environment.js";
-import type { SolveResult, Usage } from "../../core/contracts/result.js";
-import type { AttemptContext } from "../../core/contracts/solver.js";
+import type { SolveResult } from "../../domains/harness/contracts/result.js";
+import type { Usage } from "../../core/contracts/result.js";
+import type { AttemptContext } from "../../core/contracts/component.js";
 import { redactEvidence } from "../../core/errors/diagnostics.js";
 import { assertJsonValue } from "../../core/validation/input.js";
 import type { JsonValue } from "../../core/contracts/task.js";

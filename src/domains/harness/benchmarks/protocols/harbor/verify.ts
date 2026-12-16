@@ -1,5 +1,5 @@
-import type { VerificationEvidence } from "../../../../../core/contracts/verifier.js";
-import type { VerifyResult } from "../../../../../core/contracts/result.js";
+import type { VerificationEvidence } from "../../../contracts/verifier.js";
+import type { VerifyResult } from "../../../../shared/verdict.js";
 import type { HarborConfig } from "./config.js";
 
 /** Map upstream verifier evidence without implementing a dataset-specific grader. */

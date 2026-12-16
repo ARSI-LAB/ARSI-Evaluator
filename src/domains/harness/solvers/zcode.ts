@@ -4,16 +4,18 @@ import { randomUUID } from "node:crypto";
 import { rm } from "node:fs/promises";
 import { join, posix } from "node:path";
 import type { EnvironmentSession, RuntimeRequirement } from "../../../core/contracts/environment.js";
-import { authenticationEvidence, subscription, type HarnessBinding } from "../../../runtimes/shared/subscription.js";
-import type { SolveResult } from "../../../core/contracts/result.js";
-import type { AttemptContext, Solver, SolverProvenance } from "../../../core/contracts/solver.js";
-import type { PublicTask } from "../../../core/contracts/task.js";
+import type { ServiceBinding } from "../../../core/contracts/plugin.js";
+import type { SolveResult } from "../contracts/result.js";
+import type { Solver } from "../contracts/solver.js";
+import type { AttemptContext, RuntimeProvenance } from "../../../core/contracts/component.js";
+import type { PublicTask } from "../contracts/task.js";
 import { EvaluatorError } from "../../../core/errors/evaluator-error.js";
 import { normalizeAllowedHosts } from "../../../core/policies/network-policy.js";
 import { sessionToolPolicy, toolPolicyProvenance, unsupportedToolPolicy, type SolverToolPolicy } from "../../../core/validation/solver-tool-policy.js";
 import { loadAttachments, requireInputModalities } from "../../../runtimes/multimodal/input.js";
 import { consumeZCode } from "../../../runtimes/zcode/protocol.js";
 import { readZCodeSourceLock, ZCODE_ENTRY, zcodeRuntimeInstallation } from "../../../runtimes/zcode/runtime.js";
+import { authenticationEvidence, subscription, type HarnessBinding } from "../../../runtimes/shared/subscription.js";
 
 export function parseZCodeConfig(value: unknown): SolverToolPolicy & AgentLimits {
   const policy = parseAgentOptions(value, "zcode");
@@ -55,7 +57,7 @@ export class ZCodeSolver implements Solver {
   runtimeInstallation = (signal: AbortSignal) =>
     this.provider?.runtimeInstallation(signal) ?? zcodeRuntimeInstallation(signal);
 
-  async provenance(signal: AbortSignal): Promise<SolverProvenance> {
+  async provenance(signal: AbortSignal): Promise<RuntimeProvenance> {
     if (this.provider) return { ...authenticationEvidence(this.binding), ...toolPolicyProvenance(this.policy, "zcode-native"), ...await this.provider.provenance(signal) };
     const { cliVersion, commit } = await readZCodeSourceLock(signal);
     return { ...authenticationEvidence(this.binding), ...toolPolicyProvenance(this.policy, "zcode-native"), zcodeVersion: cliVersion, zcodeCommit: commit };

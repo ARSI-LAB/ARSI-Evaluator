@@ -11,7 +11,7 @@ import type { SolverRuntimeInput } from "../../core/contracts/config-transport.j
 import type { ExperimentCommandContext, SolverRuntimeInspection } from "../../core/contracts/experiment-commands.js";
 import type { PluginFactoryContext } from "../../core/contracts/plugin.js";
 import { fingerprintConfig } from "../../core/results/run-manifest.js";
-import type { SolverProvenance } from "../../core/contracts/solver.js";
+import type { RuntimeProvenance } from "../../core/contracts/component.js";
 import { expectRecord } from "../../core/validation/input.js";
 import { copyRuntimeInventory, runtimeInventory, runtimeSourceIdentity, runRuntimeCommand } from "../../infrastructure/runtime-installation/install.js";
 import { adapter as codex } from "../codex/adapter.js";
@@ -338,7 +338,7 @@ export function splitRuntimeConfig(value: unknown, name: string) {
 
 export type NativeRuntimeProvider = {
   runtimeInstallation(signal: AbortSignal): Promise<RuntimeInstallation>;
-  provenance(signal: AbortSignal): Promise<SolverProvenance>;
+  provenance(signal: AbortSignal): Promise<RuntimeProvenance>;
   dispose(): Promise<void>;
 };
 
@@ -367,7 +367,7 @@ export function createNativeRuntimeProvider(name: NativeSolverName, source: Runt
   runtime: PluginFactoryContext, config: Record<string, unknown>, install = recipes[name].install): NativeRuntimeProvider {
   const recipe = recipes[name];
   let stage: string | undefined;
-  let pending: Promise<{ installation: RuntimeInstallation; provenance: SolverProvenance }> | undefined;
+  let pending: Promise<{ installation: RuntimeInstallation; provenance: RuntimeProvenance }> | undefined;
 
   async function prepare(signal: AbortSignal) {
     const frozenRelease = recipe.latest && "version" in source && runtime.solverRuntimeBinding
@@ -486,7 +486,7 @@ export function createNativeRuntimeProvider(name: NativeSolverName, source: Runt
       integrity: release?.integrity ?? (frozenRelease ? runtime.solverRuntimeBinding?.digest : null) }) :
       runtimeSourceIdentity(sourceInventory, selectedFiles.filter(f => !lockNames.test(f.target)).map(f => f.target), version);
     const patch = inventory.files.find(file => file.target === "capability-patch.json");
-    const provenance: SolverProvenance = {
+    const provenance: RuntimeProvenance = {
       harness: name, runtimeSelection: selection, runtimeKind: kind, runtimeContent: inventory.identity,
       runtimeRecipeContent: recipeIdentity(installation, inventory, pinned
         ? selectedFiles.filter(file => ["package.json", "package-lock.json"].includes(file.target)) : selectedFiles),

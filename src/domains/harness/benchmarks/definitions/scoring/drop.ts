@@ -1,4 +1,4 @@
-import type { VerifyResult } from "../../../../../core/contracts/result.js";
+import type { VerifyResult } from "../../../../shared/verdict.js";
 
 function numeric(token: string): boolean {
   return /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(token) && Number.isFinite(Number(token));

@@ -1,12 +1,9 @@
 import type { JsonValue } from "../contracts/task.js";
+import { redactCredentials } from "../validation/credentials.js";
 
 /** Human-readable diagnostics only; never serialize arbitrary error properties or request headers. */
 export function redactDiagnostic(text: string, secrets: readonly string[] = []): string {
-  for (const secret of secrets) {
-    if (!secret) continue;
-    text = text.replaceAll(secret, "[redacted]").replaceAll(encodeURIComponent(secret), "[redacted]");
-  }
-  return text
+  return redactCredentials(text, secrets)
     .replace(/\bBearer\s+[^\s"',;]+/gi, "Bearer [redacted]")
     .replace(/\b(api[ _-]?key|access[_-]?token|password)["']?\s*[:=]\s*["']?[^\s"',;]+/gi, "$1=[redacted]")
     .replace(/https?:\/\/[^\s<>"']+/gi, value => {

@@ -3,11 +3,12 @@ import { join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { TrajectoryWriter } from "../../core/artifacts/trajectory.js";
 import type { ExitResult, ProcessHandle } from "../../core/contracts/environment.js";
-import type { SolveResult } from "../../core/contracts/result.js";
-import type { AttemptContext } from "../../core/contracts/solver.js";
+import type { SolveResult } from "../../domains/harness/contracts/result.js";
+import type { AttemptContext } from "../../core/contracts/component.js";
 import type { JsonValue } from "../../core/contracts/task.js";
 import { redactDiagnostic, redactEvidence } from "../../core/errors/diagnostics.js";
 import { EvaluatorError } from "../../core/errors/evaluator-error.js";
+import { redactCredentials } from "../../core/validation/credentials.js";
 import { assertJsonValue } from "../../core/validation/input.js";
 
 const MAX_STDERR_BYTES = 1024 * 1024;
@@ -205,10 +206,7 @@ export async function consumeCliJsonl(
     const [exit, , stderrTail] = await Promise.all([handle.done, stdout, stderrOutput]);
     signal.throwIfAborted();
     const result = protocol.finish(exit, stderrTail);
-    let finalText = result.finalText;
-    for (const secret of secrets) {
-      if (secret) finalText = finalText.replaceAll(secret, "[redacted]").replaceAll(encodeURIComponent(secret), "[redacted]");
-    }
+    const finalText = redactCredentials(result.finalText, secrets);
     await trajectory.append("usage", result.usage);
     await trajectory.append("end", { status: "completed", finalText }, true);
     return { ...result, finalText };

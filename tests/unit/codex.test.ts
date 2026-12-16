@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
 import type { ExitResult, ProcessHandle } from "../../src/core/contracts/environment.js";
-import type { AttemptContext } from "../../src/core/contracts/solver.js";
+import type { AttemptContext } from "../../src/core/contracts/component.js";
 import type { ServiceBinding } from "../../src/core/contracts/plugin.js";
 import { CodexSolver, parseCodexConfig } from "../../src/domains/harness/solvers/codex.js";
 import { consumeCodex } from "../../src/runtimes/codex/protocol.js";
@@ -35,6 +35,18 @@ function processWith(stdout: ProcessHandle["stdout"], code = 0): ProcessHandle {
 const jsonl = (...events: object[]) => Buffer.from(events.map(event => JSON.stringify(event) + "\n").join(""));
 const message = (text: string) => ({ type: "item.completed", item: { type: "agent_message", text } });
 const complete = { type: "turn.completed", usage: { input_tokens: 13, cached_input_tokens: 5, output_tokens: 7, reasoning_output_tokens: 2 } };
+
+test("a short placeholder does not corrupt answer text, event fields or saved trajectories", async () => {
+  const context = await attempt();
+  const output = jsonl({ type: "turn.started" }, message("linux x64 / Bearer x"), complete);
+  const result = await consumeCodex(processWith(chunks(output)), context, "x");
+  expect(result.finalText).toBe("linux x64 / Bearer [redacted]");
+  for (const file of ["session.jsonl", "trajectory.json"]) {
+    const evidence = await readFile(join(context.paths.agent, file), "utf8");
+    expect(evidence).toContain(result.finalText);
+    expect(evidence).not.toContain("Bearer x");
+  }
+});
 
 test("Codex reads split UTF-8 events, selects the last answer and removes the key from all evidence", async () => {
   const context = await attempt();

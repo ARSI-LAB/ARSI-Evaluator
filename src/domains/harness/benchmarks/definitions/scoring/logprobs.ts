@@ -1,5 +1,5 @@
 import type { JsonValue } from "../../../../../core/contracts/task.js";
-import type { VerifyResult } from "../../../../../core/contracts/result.js";
+import type { VerifyResult } from "../../../../shared/verdict.js";
 import { object, required } from "../records.js";
 import { tokenLogprob } from "../../../../../infrastructure/models/chat-logprobs.js";
 

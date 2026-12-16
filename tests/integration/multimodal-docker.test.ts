@@ -7,7 +7,7 @@ import { DockerEnvironment } from "../../src/plugins/environments/docker/environ
 import { LocalEnvironment } from "../../src/plugins/environments/local/environment.js";
 import { PINNED_NODE_IMAGE } from "../../src/infrastructure/containers/runtime-contract.js";
 import { loadAttachments } from "../../src/runtimes/multimodal/input.js";
-import type { PublicTask } from "../../src/core/contracts/task.js";
+import type { PublicTask } from "../../src/domains/harness/contracts/task.js";
 import { fixturePNG } from "../fixtures/multimodal.js";
 
 for (const kind of ["local", "docker"] as const) {

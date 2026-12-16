@@ -7,7 +7,7 @@ import { lstat } from "node:fs/promises";
 import { join } from "node:path";
 import type { EnvironmentSession } from "../../../core/contracts/environment.js";
 import type { JsonValue } from "../../../core/contracts/task.js";
-import type { Verifier, VerificationTask, VerificationEvidence } from "../../../core/contracts/verifier.js";
+import type { Verifier, VerificationTask, VerificationEvidence } from "../contracts/verifier.js";
 
 export function parseShellVerifierConfig(value: unknown): Record<string, never> {
   const config = expectRecord(value, "harbor-shell");

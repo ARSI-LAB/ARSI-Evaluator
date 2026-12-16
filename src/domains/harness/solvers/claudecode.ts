@@ -4,10 +4,11 @@ import { randomUUID } from "node:crypto";
 import { rm } from "node:fs/promises";
 import { join, posix } from "node:path";
 import type { EnvironmentSession, RuntimeRequirement } from "../../../core/contracts/environment.js";
-import { authenticationEvidence, subscription, type HarnessBinding } from "../../../runtimes/shared/subscription.js";
-import type { SolveResult } from "../../../core/contracts/result.js";
-import type { AttemptContext, Solver, SolverProvenance } from "../../../core/contracts/solver.js";
-import type { PublicTask } from "../../../core/contracts/task.js";
+import type { ServiceBinding } from "../../../core/contracts/plugin.js";
+import type { SolveResult } from "../contracts/result.js";
+import type { Solver } from "../contracts/solver.js";
+import type { AttemptContext, RuntimeProvenance } from "../../../core/contracts/component.js";
+import type { PublicTask } from "../contracts/task.js";
 import { EvaluatorError } from "../../../core/errors/evaluator-error.js";
 import { normalizeAllowedHosts } from "../../../core/policies/network-policy.js";
 import { sessionToolPolicy, toolPolicyProvenance, type SolverToolPolicy } from "../../../core/validation/solver-tool-policy.js";
@@ -15,6 +16,7 @@ import { consumeClaudeCode } from "../../../runtimes/claudecode/protocol.js";
 import { CLAUDE_CODE_ENTRY, CLAUDE_CODE_VERSION, claudeCodeRuntimeInstallation } from "../../../runtimes/claudecode/runtime.js";
 import { loadAttachments, requireInputModalities } from "../../../runtimes/multimodal/input.js";
 import { record } from "../../../runtimes/shared/cli-jsonl.js";
+import { authenticationEvidence, subscription, type HarnessBinding } from "../../../runtimes/shared/subscription.js";
 
 export function parseClaudeCodeConfig(value: unknown): SolverToolPolicy & AgentLimits {
   return parseAgentOptions(value, "claudecode");
@@ -52,7 +54,7 @@ export class ClaudeCodeSolver implements Solver {
   runtimeInstallation = (signal: AbortSignal) =>
     this.provider?.runtimeInstallation(signal) ?? claudeCodeRuntimeInstallation(signal);
 
-  async provenance(signal: AbortSignal): Promise<SolverProvenance> {
+  async provenance(signal: AbortSignal): Promise<RuntimeProvenance> {
     signal.throwIfAborted();
     const { maxTurns, ...tools } = this.policy;
     return { ...authenticationEvidence(this.binding), ...toolPolicyProvenance(tools, "claudecode-native"),

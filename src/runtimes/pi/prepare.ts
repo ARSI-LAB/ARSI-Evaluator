@@ -5,7 +5,8 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join, posix } from "node:path";
 
 import type { EnvironmentSession } from "../../core/contracts/environment.js";
-import type { AttemptContext, PreparedSolver } from "../../core/contracts/solver.js";
+import type { PreparedSolver } from "../../domains/harness/contracts/solver.js";
+import type { AttemptContext } from "../../core/contracts/component.js";
 
 import type { JsonValue } from "../../core/contracts/task.js";
 import { canonicalJson } from "../../core/results/run-manifest.js";

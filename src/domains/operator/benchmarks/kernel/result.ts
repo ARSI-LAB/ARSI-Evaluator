@@ -5,7 +5,7 @@ import { parseKernelTimingEvidence } from "./timing.js";
 import { expectNonEmptyString, expectRecord } from "../../../../core/validation/input.js";
 import { VerificationError } from "../../../../core/errors/verification-error.js";
 import type { JsonValue } from "../../../../core/contracts/task.js";
-import type { VerifyResult } from "../../../../core/contracts/result.js";
+import type { VerifyResult } from "../../../shared/verdict.js";
 import { parseKernelAssessment, type KernelContract, type KernelEffectiveProtocol } from "./strict.js";
 import { isAbsolute, posix } from "node:path";
 

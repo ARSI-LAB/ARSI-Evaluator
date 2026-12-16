@@ -4,8 +4,9 @@ import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
 
 import type { EnvironmentSession, ProcessHandle } from "../../core/contracts/environment.js";
-import type { FileEntry, SolveResult, Usage } from "../../core/contracts/result.js";
-import type { AttemptContext } from "../../core/contracts/solver.js";
+import type { FileEntry, Usage } from "../../core/contracts/result.js";
+import type { SolveResult } from "../../domains/harness/contracts/result.js";
+import type { AttemptContext } from "../../core/contracts/component.js";
 import type { JsonValue } from "../../core/contracts/task.js";
 import { inspectFile } from "../../core/artifacts/artifacts.js";
 import { TrajectoryWriter } from "../../core/artifacts/trajectory.js";

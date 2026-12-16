@@ -1,5 +1,6 @@
-import type { PreparedTask, JsonValue } from "../../../../../core/contracts/task.js";
-import type { AttemptStepResult } from "../../../../../core/contracts/result.js";
+import type { PreparedTask } from "../../../contracts/task.js";
+import type { JsonValue } from "../../../../../core/contracts/task.js";
+import type { AttemptStepResult } from "../../../contracts/result.js";
 import type { HarborConfig } from "./config.js";
 import { scoreHarborEvidence } from "./verify.js";
 

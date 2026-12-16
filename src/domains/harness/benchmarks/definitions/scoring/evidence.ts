@@ -1,4 +1,4 @@
-import type { VerifyResult } from "../../../../../core/contracts/result.js";
+import type { VerifyResult } from "../../../../shared/verdict.js";
 import { createHash } from "node:crypto";
 import type { BenchmarkDefinitionContext } from "../benchmark-definition.js";
 import { expectRecord } from "../../../../../core/validation/input.js";

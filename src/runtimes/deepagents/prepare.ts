@@ -1,6 +1,6 @@
 import { normalizeAllowedHosts } from "../../core/policies/network-policy.js";
 import { pickSolverToolPolicy } from "../../core/validation/solver-tool-policy.js";
-import type { PublicTask } from "../../core/contracts/task.js";
+import type { PublicTask } from "../../domains/harness/contracts/task.js";
 import { resolveModelInput } from "../multimodal/model.js";
 import { loadAttachments, requireInputModalities } from "../multimodal/input.js";
 import { createHash } from "node:crypto";
@@ -10,7 +10,8 @@ import { pathToFileURL } from "node:url";
 import { parse as parseYaml } from "yaml";
 
 import type { EnvironmentSession } from "../../core/contracts/environment.js";
-import type { AttemptContext, PreparedSolver } from "../../core/contracts/solver.js";
+import type { PreparedSolver } from "../../domains/harness/contracts/solver.js";
+import type { AttemptContext } from "../../core/contracts/component.js";
 
 import { canonicalJson } from "../../core/results/run-manifest.js";
 import { AgentBundleError, cliJson, cliOutput, parseInstalledBundle, parseVerifiedBundle, type VerifiedBundle } from "../agentbundle/cli.js";

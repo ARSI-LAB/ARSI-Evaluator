@@ -24,7 +24,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import type { JsonValue } from "../../core/contracts/task.js";
-import type { SolveResult } from "../../core/contracts/result.js";
+import type { SolveResult } from "../../domains/harness/contracts/result.js";
 import { parseRunnerInput, type RunnerInput, type RunnerOutput } from "./protocol.js";
 import { TrajectoryWriter } from "../../core/artifacts/trajectory.js";
 import { findBash } from "../../infrastructure/shell/bash.js";

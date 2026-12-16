@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { CommandSpec, EnvironmentSession, ProcessHandle } from "../../src/core/contracts/environment.js";
-import type { AttemptContext } from "../../src/core/contracts/solver.js";
+import type { AttemptContext } from "../../src/core/contracts/component.js";
 import { verifyBundleCandidate } from "../../src/runtimes/agentbundle/sdk.js";
 import { JIUWENSWARM_VERSION } from "../../src/runtimes/jiuwenswarm/runtime.js";
 import { AgentBundleSolver } from "../../src/domains/harness/solvers/agentbundle.js";

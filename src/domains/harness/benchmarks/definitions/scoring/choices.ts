@@ -1,4 +1,4 @@
-import type { VerifyResult } from "../../../../../core/contracts/result.js";
+import type { VerifyResult } from "../../../../shared/verdict.js";
 import { verdict } from "./evidence.js";
 
 /** OpenAI simple-evals generative GPQA extraction. */

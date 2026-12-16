@@ -3,7 +3,7 @@ import { EvaluatorError } from "../../core/errors/evaluator-error.js";
 import { identifyNetworkFailure } from "../../core/errors/network-failure.js";
 import { writeFile } from "node:fs/promises";
 import type { ProcessHandle } from "../../core/contracts/environment.js";
-import type { SolveResult } from "../../core/contracts/result.js";
+import type { SolveResult } from "../../domains/harness/contracts/result.js";
 import { parseRunnerOutput, type RunnerOutput } from "./protocol.js";
 import { StringDecoder } from "node:string_decoder";
 import type { ActivityListener } from "../../core/contracts/activity.js";

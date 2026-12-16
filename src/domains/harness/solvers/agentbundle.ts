@@ -15,9 +15,11 @@ import { createHash } from "node:crypto";
 import type { ModelConfig, RuntimeAuth } from "../../../core/contracts/config.js";
 import { assertJsonValue, expectNonEmptyString, expectPositiveInteger, expectRecord, rejectUnknown } from "../../../core/validation/input.js";
 import type { EnvironmentSession, RuntimeInstallation, RuntimeRequirement } from "../../../core/contracts/environment.js";
-import type { AttemptContext, PreparedSolver, Solver, SolverProvenance } from "../../../core/contracts/solver.js";
-import type { SolveResult } from "../../../core/contracts/result.js";
-import type { JsonValue, PublicTask } from "../../../core/contracts/task.js";
+import type { PreparedSolver, Solver } from "../contracts/solver.js";
+import type { AttemptContext, RuntimeProvenance } from "../../../core/contracts/component.js";
+import type { SolveResult } from "../contracts/result.js";
+import type { JsonValue } from "../../../core/contracts/task.js";
+import type { PublicTask } from "../contracts/task.js";
 import { canonicalJson } from "../../../core/results/run-manifest.js";
 import { pickSolverToolPolicy, sessionToolPolicy, parseWebToolNames, toolPolicyProvenance, unsupportedToolPolicy, type SolverToolPolicy, type WebToolNames } from "../../../core/validation/solver-tool-policy.js";
 import { AgentBundleError, type VerifiedBundle } from "../../../runtimes/agentbundle/cli.js";
@@ -172,7 +174,7 @@ export class AgentBundleSolver implements Solver {
     ];
   }
 
-  async provenance(signal: AbortSignal, previous?: SolverProvenance): Promise<SolverProvenance> {
+  async provenance(signal: AbortSignal, previous?: RuntimeProvenance): Promise<RuntimeProvenance> {
     signal.throwIfAborted();
     const identified = await verifyBundleCandidate(this.path);
     const policy = pickSolverToolPolicy(this.options);
@@ -241,7 +243,7 @@ export class AgentBundleSolver implements Solver {
     }
     this.installationIdentity = installation.id;
     this.harnessVersion = harnessVersion;
-    const provenance: SolverProvenance = {
+    const provenance: RuntimeProvenance = {
       bundle: candidate.digest,
       harness: candidate.harness.name,
       ...(harnessVersion === undefined ? {} : { harnessVersion }),

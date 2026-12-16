@@ -5,9 +5,10 @@ import { rm } from "node:fs/promises";
 import { join, posix } from "node:path";
 import type { EnvironmentSession, RuntimeRequirement } from "../../../core/contracts/environment.js";
 import type { ServiceBinding } from "../../../core/contracts/plugin.js";
-import type { SolveResult } from "../../../core/contracts/result.js";
-import type { AttemptContext, Solver, SolverProvenance } from "../../../core/contracts/solver.js";
-import type { PublicTask } from "../../../core/contracts/task.js";
+import type { SolveResult } from "../contracts/result.js";
+import type { Solver } from "../contracts/solver.js";
+import type { AttemptContext, RuntimeProvenance } from "../../../core/contracts/component.js";
+import type { PublicTask } from "../contracts/task.js";
 import { EvaluatorError } from "../../../core/errors/evaluator-error.js";
 import { normalizeAllowedHosts } from "../../../core/policies/network-policy.js";
 import { sessionToolPolicy, toolPolicyProvenance, type SolverToolPolicy } from "../../../core/validation/solver-tool-policy.js";
@@ -70,7 +71,7 @@ export class TraeSolver implements Solver {
   runtimeInstallation = (signal: AbortSignal) =>
     this.provider?.runtimeInstallation(signal) ?? traeRuntimeInstallation(signal);
 
-  async provenance(signal: AbortSignal): Promise<SolverProvenance> {
+  async provenance(signal: AbortSignal): Promise<RuntimeProvenance> {
     signal.throwIfAborted();
     return { ...toolPolicyProvenance(this.policy, "trae-native"),
       ...(this.provider ? await this.provider.provenance(signal) : { traeVersion: TRAE_VERSION }) };

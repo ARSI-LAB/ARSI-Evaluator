@@ -1,8 +1,9 @@
-import type { PreparedTask, JsonValue, SourceLock } from "../../../../core/contracts/task.js";
-import type { VerifyResult } from "../../../../core/contracts/result.js";
+import type { PreparedTask } from "../../contracts/task.js";
+import type { JsonValue, SourceLock } from "../../../../core/contracts/task.js";
+import type { VerifyResult } from "../../../shared/verdict.js";
 import type { ModelConfig, RuntimeAuth } from "../../../../core/contracts/config.js";
 import type { DatasetRecordSource } from "../../../../infrastructure/datasets/record-source.js";
-import type { VerificationRuntime } from "../../../../core/contracts/verification-runtime.js";
+import type { VerificationRuntime } from "../../contracts/verification-runtime.js";
 
 export type BenchmarkRecord = { value: JsonValue; selection: string };
 export type BenchmarkDefinitionContext = {

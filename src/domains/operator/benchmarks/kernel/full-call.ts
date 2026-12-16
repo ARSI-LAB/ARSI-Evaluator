@@ -1,4 +1,4 @@
-import type { VerifyResult } from "../../../../core/contracts/result.js";
+import type { VerifyResult } from "../../../shared/verdict.js";
 import { VerificationError } from "../../../../core/errors/verification-error.js";
 import { expectNonEmptyString, expectRecord } from "../../../../core/validation/input.js";
 import { KERNEL_ENVIRONMENT_FIELDS } from "./strict.js";

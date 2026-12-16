@@ -4,10 +4,11 @@ import { randomUUID } from "node:crypto";
 import { rm } from "node:fs/promises";
 import { join, posix } from "node:path";
 import type { EnvironmentSession, RuntimeRequirement } from "../../../core/contracts/environment.js";
-import { authenticationEvidence, subscription, type HarnessBinding } from "../../../runtimes/shared/subscription.js";
-import type { SolveResult } from "../../../core/contracts/result.js";
-import type { AttemptContext, Solver, SolverProvenance } from "../../../core/contracts/solver.js";
-import type { PublicTask } from "../../../core/contracts/task.js";
+import type { ServiceBinding } from "../../../core/contracts/plugin.js";
+import type { SolveResult } from "../contracts/result.js";
+import type { Solver } from "../contracts/solver.js";
+import type { AttemptContext, RuntimeProvenance } from "../../../core/contracts/component.js";
+import type { PublicTask } from "../contracts/task.js";
 import { EvaluatorError } from "../../../core/errors/evaluator-error.js";
 import { expectRecord } from "../../../core/validation/input.js";
 import { normalizeAllowedHosts } from "../../../core/policies/network-policy.js";
@@ -15,6 +16,7 @@ import { sessionToolPolicy, toolPolicyProvenance, unsupportedToolPolicy, type So
 import { consumeCodex } from "../../../runtimes/codex/protocol.js";
 import { CODEX_ENTRY, CODEX_VERSION, codexRuntimeInstallation } from "../../../runtimes/codex/runtime.js";
 import { loadAttachments, requireInputModalities } from "../../../runtimes/multimodal/input.js";
+import { authenticationEvidence, subscription, type HarnessBinding } from "../../../runtimes/shared/subscription.js";
 
 type CodexConfig = SolverToolPolicy & AgentLimits & { shellTool?: "disabled" };
 
@@ -63,7 +65,7 @@ export class CodexSolver implements Solver {
   runtimeInstallation = (signal: AbortSignal) =>
     this.provider?.runtimeInstallation(signal) ?? codexRuntimeInstallation(signal);
 
-  async provenance(signal: AbortSignal): Promise<SolverProvenance> {
+  async provenance(signal: AbortSignal): Promise<RuntimeProvenance> {
     signal.throwIfAborted();
     return { ...authenticationEvidence(this.binding), ...toolPolicyProvenance(this.policy, "codex-native"),
       ...(this.policy.shellTool === undefined ? {} : { shellTool: this.policy.shellTool }),

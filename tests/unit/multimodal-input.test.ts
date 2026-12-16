@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { afterEach, expect, test } from "vitest";
 import type { EnvironmentSession } from "../../src/core/contracts/environment.js";
-import type { AttemptContext } from "../../src/core/contracts/solver.js";
+import type { AttemptContext } from "../../src/core/contracts/component.js";
 import type { TaskAttachment } from "../../src/core/contracts/task.js";
 import { parseInputModalities, parseTaskAttachments } from "../../src/core/validation/multimodal.js";
 import { loadAttachments, requireInputModalities } from "../../src/runtimes/multimodal/input.js";

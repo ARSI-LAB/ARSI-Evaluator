@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
-import type { VerificationRuntime } from "../../../../../../core/contracts/verification-runtime.js";
+import type { VerificationRuntime } from "../../../../contracts/verification-runtime.js";
 import { expectNonEmptyString, expectRecord } from "../../../../../../core/validation/input.js";
 import { createVerifierContainer, materializeVerifierImage, recoverVerifierContainers, verifierImageInventory } from "../../../../verifiers/shared/container.js";
 

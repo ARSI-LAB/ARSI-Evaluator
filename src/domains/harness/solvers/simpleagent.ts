@@ -10,18 +10,19 @@ import type {
   RuntimeInstallation,
   RuntimeRequirement,
 } from "../../../core/contracts/environment.js";
-import type { SolveResult } from "../../../core/contracts/result.js";
-import type { AttemptContext, PreparedSolver, Solver } from "../../../core/contracts/solver.js";
-import type { PublicTask } from "../../../core/contracts/task.js";
+import type { SolveResult } from "../contracts/result.js";
+import type { PreparedSolver, Solver } from "../contracts/solver.js";
+import type { AttemptContext } from "../../../core/contracts/component.js";
+import type { PublicTask } from "../contracts/task.js";
 import { createPiRuntimeInstallation } from "../../../runtimes/pi/package-runtime.js";
-import { parseRuntimeSource, type RuntimeSource } from "../../../runtimes/shared/runtime-source.js";
-import type { PiSdkSelection } from "../../../runtimes/pi/sdk-source.js";
 import { disposePiBundle, stagePiBundle, type PiBundleOptions, type StagedPiBundle } from "../../../runtimes/pi/bundle.js";
 import { piFetchOptions, projectRunnerInput } from "../../../runtimes/pi/protocol.js";
 import { consumePiRunner, PiRunnerError } from "../../../runtimes/pi/process.js";
 import { parseShellToolPolicy, type ShellToolPolicy } from "../../../runtimes/pi/tool-policy.js";
 import { expectNonEmptyString, expectRecord, rejectUnknown } from "../../../core/validation/input.js";
 import { sessionToolPolicy, parseWebToolNames, toolPolicyProvenance, type SolverToolPolicy, type WebToolNames } from "../../../core/validation/solver-tool-policy.js";
+import { parseRuntimeSource, type RuntimeSource } from "../../../runtimes/shared/runtime-source.js";
+import type { PiSdkSelection } from "../../../runtimes/pi/sdk-source.js";
 
 export class SimpleAgentError extends Error {
   constructor(
