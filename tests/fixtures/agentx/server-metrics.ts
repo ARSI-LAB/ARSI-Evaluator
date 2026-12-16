@@ -1,4 +1,4 @@
-import type { AgentXTelemetryConfig } from "../../../src/plugins/benchmarks/inference-engine/agentx/evidence/telemetry.js";
+import type { AgentXTelemetryConfig } from "../../../src/domains/inference-engine/benchmarks/agentx/evidence/telemetry.js";
 
 export const telemetryConfig = {
   vllm: { endpoint: "http://127.0.0.1:18094/metrics" },

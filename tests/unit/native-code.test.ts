@@ -5,7 +5,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import type { CommandSpec, EnvironmentSession, ProcessHandle } from "../../src/core/contracts/environment.js";
 import type { ServiceBinding } from "../../src/core/contracts/plugin.js";
 import type { AttemptContext } from "../../src/core/contracts/solver.js";
-import { NativeCodeSolver, parseNativeCodeConfig } from "../../src/plugins/solvers/native-code.js";
+import { NativeCodeSolver, parseNativeCodeConfig } from "../../src/domains/harness/solvers/native-code.js";
 import { consumeNativeCode } from "../../src/runtimes/shared/native-code-protocol.js";
 import { nativeCodeInstallation, nativeCodeVersions } from "../../src/runtimes/shared/native-code-runtime.js";
 

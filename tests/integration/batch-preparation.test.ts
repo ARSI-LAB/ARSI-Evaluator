@@ -5,7 +5,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { harness } from "../fixtures/engine/fakes.js";
 import { runEngine } from "../../src/application/run-engine.js";
 import { parseEffectiveConfig } from "../../src/config/effective.js";
-import { planBenchmarkRun } from "../../src/plugins/benchmarks/shared/plan-run.js";
+import { planBenchmarkRun } from "../../src/domains/harness/benchmarks/plan-run.js";
 import { LocalScheduler } from "../../src/plugins/schedulers/local/scheduler.js";
 import { consumeDsh } from "../../src/runtimes/dsh/protocol.js";
 import { dshStream, interruptedResponse } from "../fixtures/engine/dsh-stream.js";

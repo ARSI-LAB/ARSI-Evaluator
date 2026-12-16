@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[2]
-path = root / "src/plugins/benchmarks/operator/kernel/runtime/timing_evidence.py"
+path = root / "src/domains/operator/benchmarks/kernel/runtime/timing_evidence.py"
 spec = importlib.util.spec_from_file_location("timing_evidence", path)
 timing = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(timing)

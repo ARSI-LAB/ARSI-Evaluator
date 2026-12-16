@@ -23,12 +23,12 @@ def triton_errors(mlir=True):
                                     "triton.compiler.errors": errors}):
         yield errors
 
-path = Path(__file__).resolve().parents[2] / 'src/plugins/benchmarks/operator/kernel/runtime/strict.py'
+path = Path(__file__).resolve().parents[2] / 'src/domains/operator/benchmarks/kernel/runtime/strict.py'
 spec = importlib.util.spec_from_file_location('kernel_strict', path)
 strict = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(strict)
 
-precision_path = Path(__file__).resolve().parents[2] / 'src/plugins/benchmarks/operator/kernel/runtime/precision.py'
+precision_path = Path(__file__).resolve().parents[2] / 'src/domains/operator/benchmarks/kernel/runtime/precision.py'
 precision_spec = importlib.util.spec_from_file_location('kernel_precision', precision_path)
 precision = importlib.util.module_from_spec(precision_spec)
 precision_spec.loader.exec_module(precision)

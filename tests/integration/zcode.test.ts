@@ -10,7 +10,7 @@ import { PINNED_NODE_IMAGE } from "../../src/infrastructure/containers/runtime-c
 import { NetworkRuntime } from "../../src/infrastructure/network/runtime.js";
 import { Evaluator } from "../../src/index.js";
 import { LocalEnvironment } from "../../src/plugins/environments/local/environment.js";
-import { ZCodeSolver } from "../../src/plugins/solvers/zcode.js";
+import { ZCodeSolver } from "../../src/domains/harness/solvers/zcode.js";
 import { writeFixture } from "../fixtures/dataset-tasks.js";
 
 const secret = "fixture-zcode-service-secret";

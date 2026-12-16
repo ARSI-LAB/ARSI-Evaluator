@@ -3,7 +3,7 @@ import { cp, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promi
 import { join, resolve } from "node:path";
 import { expect, test } from "vitest";
 import { LocalEnvironment } from "../../src/plugins/environments/local/environment.js";
-import { AgentBundleSolver } from "../../src/plugins/solvers/agentbundle.js";
+import { AgentBundleSolver } from "../../src/domains/harness/solvers/agentbundle.js";
 
 // ── 可配置项（均可被环境变量覆盖，便于复用其它任务/模型）────────────────
 const bundlePath = process.env.HERMES_BUNDLE_PATH ?? resolve("tests/fixtures/agentbundle/hermes");

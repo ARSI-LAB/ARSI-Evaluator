@@ -1,11 +1,11 @@
 export type * from "./core/contracts/hardware.js";
 export { nativeArguments } from "./core/validation/native-args.js";
 export type { InferenceTargetAdapter } from "./core/contracts/inference-target.js";
-export { serviceDiagnosticSection } from "./plugins/metrics/agentx-measurement-files.js";
+export { serviceDiagnosticSection } from "./domains/inference-engine/metrics/agentx-measurement-files.js";
 export { inferenceServiceRoot } from "./runtimes/shared/inference-endpoint.js";
 export { checkInferenceService, runPythonProbe } from "./runtimes/agentx/service-probe.js";
 export { captureServiceProfile } from "./runtimes/agentx/service-profile.js";
-export { serviceProfileMeasurements, collectionEvidence as validateServiceEvidence, parseProfileConfig as parseServiceProfile, type AgentXProfileConfig as ServiceProfileConfig } from "./plugins/benchmarks/inference-engine/shared/service-collections.js";
+export { serviceProfileMeasurements, collectionEvidence as validateServiceEvidence, parseProfileConfig as parseServiceProfile, type AgentXProfileConfig as ServiceProfileConfig } from "./domains/inference-engine/benchmarks/shared/service-collections.js";
 export type * from "./core/contracts/task.js";
 export { parseTaskAttachments, parseInputModalities } from "./core/validation/multimodal.js";
 export type * from "./core/contracts/result.js";
@@ -73,16 +73,16 @@ export { GitHubLfsSource, type GitHubLfsSourceOptions, type GitHubLfsTransport }
 export { DockerImageArchiveLoader, type DockerImageArchive } from "./infrastructure/containers/image-archive.js";
 export { readRows } from "./infrastructure/datasets/input-readers/rows.js";
 export type { DatasetRecordSource } from "./infrastructure/datasets/record-source.js";
-export { DefinedBenchmark } from "./plugins/benchmarks/agent-harness/definitions/defined-benchmark.js";
-export { planBenchmarkRun } from "./plugins/benchmarks/shared/plan-run.js";
-export type { BenchmarkDefinition, BenchmarkRecord, DefinedTask, BenchmarkDefinitionContext } from "./plugins/benchmarks/agent-harness/definitions/benchmark-definition.js";
+export { DefinedBenchmark } from "./domains/harness/benchmarks/definitions/defined-benchmark.js";
+export { planBenchmarkRun } from "./domains/harness/benchmarks/plan-run.js";
+export type { BenchmarkDefinition, BenchmarkRecord, DefinedTask, BenchmarkDefinitionContext } from "./domains/harness/benchmarks/definitions/benchmark-definition.js";
 export { DockerEnvironment, type DockerEnvironmentOptions } from "./plugins/environments/docker/environment.js";
 export { PINNED_NODE_IMAGE, type DockerCommand } from "./infrastructure/containers/runtime-contract.js";
 export { runDockerCommand } from "./infrastructure/containers/command.js";
 export { runEngine, type EngineInput } from "./application/run-engine.js";
 export { rebuildReport, saveReport } from "./application/report/index.js";
-export { SimpleAgentSolver, SimpleAgentError } from "./plugins/solvers/simpleagent.js";
-export { AgentBundleSolver, parseAgentBundleConfig } from "./plugins/solvers/agentbundle.js";
+export { SimpleAgentSolver, SimpleAgentError } from "./domains/harness/solvers/simpleagent.js";
+export { AgentBundleSolver, parseAgentBundleConfig } from "./domains/harness/solvers/agentbundle.js";
 export { AgentBundleError } from "./runtimes/agentbundle/cli.js";
 export {
   HarborBenchmark,
@@ -90,8 +90,8 @@ export {
   parseHarborConfig,
   type HarborConfig,
   type HarborTransport,
-} from "./plugins/benchmarks/agent-harness/protocols/harbor/index.js";
-export { validateStateProfile, HarborTaskError, type HarborStateProfile } from "./plugins/benchmarks/agent-harness/protocols/harbor/compatibility.js";
+} from "./domains/harness/benchmarks/protocols/harbor/index.js";
+export { validateStateProfile, HarborTaskError, type HarborStateProfile } from "./domains/harness/benchmarks/protocols/harbor/compatibility.js";
 export { TransferClient, removeUploadedAttempt, type TransferClientOptions } from "./infrastructure/transfer/client.js";
 export { DirectoryReceiver, type AcceptUpload } from "./infrastructure/transfer/receiver.js";
 export { startTransferReceiver, type ReceiverServerOptions } from "./infrastructure/transfer/https.js";
@@ -107,9 +107,9 @@ export { createDistributedReceiver } from "./plugins/stores/distributed-receiver
 
 export { parseDockerPlatform, resolveDockerPlatform, PlatformCapabilityDetector, type DockerPlatformSelection, type PlatformResolution } from "./infrastructure/containers/platform.js";
 export type { Verifier, VerificationTask, VerificationEvidence } from "./core/contracts/verifier.js";
-export { HarborShellVerifier, parseRewardEvidence } from "./plugins/verifiers/shell.js";
-export { HarborPythonVerifier, parsePythonVerifierConfig } from "./plugins/verifiers/python/index.js";
-export { loadGenericHarborTask } from "./plugins/benchmarks/agent-harness/protocols/harbor/task.js";
+export { HarborShellVerifier, parseRewardEvidence } from "./domains/harness/verifiers/shell.js";
+export { HarborPythonVerifier, parsePythonVerifierConfig } from "./domains/harness/verifiers/python/index.js";
+export { loadGenericHarborTask } from "./domains/harness/benchmarks/protocols/harbor/task.js";
 
 export { identifyNetworkFailure, type NetworkStage, type NetworkEvidence } from "./core/errors/network-failure.js";
 export type { NetworkAccess, NetworkDocument, NetworkSettings, NetworkProxy, NetworkLocation, NetworkSnapshot, ImageAcquisition, ImageRequestContext } from "./core/contracts/network.js";
@@ -121,10 +121,10 @@ export { bindService, bindSolverService } from "./core/contracts/plugin.js";
 
 export { attemptStatus, attemptTimeoutKind } from "./core/results/evaluation-outcome.js";
 
-export { parseKernelContract, parseKernelAssessment, kernelContractDigest, KERNEL_CHECK_IDS, KERNEL_ENVIRONMENT_FIELDS, KERNEL_TENSOR_DTYPES } from "./plugins/benchmarks/operator/kernel/strict.js";
-export type { KernelContract, KernelAssessment, KernelCheck, KernelEffectiveProtocol, KernelEnvironment, KernelTensorDtype } from "./plugins/benchmarks/operator/kernel/strict.js";
+export { parseKernelContract, parseKernelAssessment, kernelContractDigest, KERNEL_CHECK_IDS, KERNEL_ENVIRONMENT_FIELDS, KERNEL_TENSOR_DTYPES } from "./domains/operator/benchmarks/kernel/strict.js";
+export type { KernelContract, KernelAssessment, KernelCheck, KernelEffectiveProtocol, KernelEnvironment, KernelTensorDtype } from "./domains/operator/benchmarks/kernel/strict.js";
 
-export { parseKernelTimingEvidence, auditKernelTimingSample } from "./plugins/benchmarks/operator/kernel/timing.js";
-export type { KernelTimingEvidence, KernelTimingSample, KernelTimingRow } from "./plugins/benchmarks/operator/kernel/timing.js";
+export { parseKernelTimingEvidence, auditKernelTimingSample } from "./domains/operator/benchmarks/kernel/timing.js";
+export type { KernelTimingEvidence, KernelTimingSample, KernelTimingRow } from "./domains/operator/benchmarks/kernel/timing.js";
 
 export { TrajectoryWriter } from "./core/artifacts/trajectory.js";

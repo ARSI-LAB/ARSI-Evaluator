@@ -12,7 +12,7 @@ import {
   jiuwenswarmDockerRuntimeInstallation,
 } from "../../src/runtimes/jiuwenswarm/runtime.js";
 import { resolveLinuxUvBinary } from "../../src/infrastructure/runtime-installation/uv-binary.js";
-import { AgentBundleSolver } from "../../src/plugins/solvers/agentbundle.js";
+import { AgentBundleSolver } from "../../src/domains/harness/solvers/agentbundle.js";
 import type { CommandSpec, EnvironmentSession } from "../../src/core/contracts/environment.js";
 import type { JsonValue } from "../../src/core/contracts/task.js";
 

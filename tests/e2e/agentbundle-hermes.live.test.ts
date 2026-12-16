@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { expect, test } from "vitest";
 import { LocalEnvironment } from "../../src/plugins/environments/local/environment.js";
-import { AgentBundleSolver } from "../../src/plugins/solvers/agentbundle.js";
+import { AgentBundleSolver } from "../../src/domains/harness/solvers/agentbundle.js";
 import { assertAtif } from "../../src/core/artifacts/read-atif.js";
 import type { EnvironmentSession } from "../../src/core/contracts/environment.js";
 

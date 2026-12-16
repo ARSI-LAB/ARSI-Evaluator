@@ -6,7 +6,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { Readable } from "node:stream";
 import { afterEach, expect, test, vi } from "vitest";
 import { checkHostTelemetry, startHostTelemetry } from "../../src/runtimes/agentx/host-telemetry.js";
-import { AgentXReplaySolver, parseAgentXReplayConfig } from "../../src/plugins/solvers/agentx-replay.js";
+import { AgentXReplaySolver, parseAgentXReplayConfig } from "../../src/domains/inference-engine/drivers/agentx-replay.js";
 import type { EnvironmentSession } from "../../src/core/contracts/environment.js";
 import { writeBridgeTrajectory, workload, profileExport } from "../fixtures/agentx/export.js";
 import { serverMetricsEvidence, telemetryConfig } from "../fixtures/agentx/server-metrics.js";

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { RayScheduler } from "../../src/plugins/schedulers/ray/scheduler.js";
 import { warmupSelectedTasks } from "../../src/application/warmup.js";
-import { planBenchmarkRun } from "../../src/plugins/benchmarks/shared/plan-run.js";
+import { planBenchmarkRun } from "../../src/domains/harness/benchmarks/plan-run.js";
 import type { RayResult } from "../../src/infrastructure/ray/client.js";
 import type { RemoteJob } from "../../src/infrastructure/ray/protocol.js";
 import type { ReceiverServerOptions } from "../../src/infrastructure/transfer/https.js";

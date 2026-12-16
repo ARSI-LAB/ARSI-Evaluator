@@ -3,7 +3,7 @@ import { expect, test } from "vitest";
 import { computeSuccessRate } from "../../src/plugins/metrics/success-rate.js";
 import { computeDuration } from "../../src/plugins/metrics/duration.js";
 import { computeUsage } from "../../src/plugins/metrics/usage.js";
-import { HarborScoreMetrics } from "../../src/plugins/metrics/harbor-score.js";
+import { HarborScoreMetrics } from "../../src/domains/harness/metrics/harbor-score.js";
 const harborScore = new HarborScoreMetrics({ dimensions: [] });
 import { aggregateMetrics } from "../../src/plugins/metrics/aggregate.js";
 import { renderMarkdown } from "../../src/plugins/reporters/markdown.js";

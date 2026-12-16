@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
 import { runCli } from "../../src/cli/main.js";
 import { executeWarmup, warmupSelectedTasks } from "../../src/application/warmup.js";
-import { planBenchmarkRun } from "../../src/plugins/benchmarks/shared/plan-run.js";
+import { planBenchmarkRun } from "../../src/domains/harness/benchmarks/plan-run.js";
 import { harness } from "../fixtures/engine/fakes.js";
 import { EvaluatorError } from "../../src/core/errors/evaluator-error.js";
 import type { EnvironmentSpec } from "../../src/core/contracts/environment.js";

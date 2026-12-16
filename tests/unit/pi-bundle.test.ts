@@ -6,7 +6,7 @@ import { afterAll, expect, test } from "vitest";
 import { disposePiBundle, PiBundleError, stagePiBundle, type StagedPiBundle } from "../../src/runtimes/pi/bundle.js";
 import { disposePiBundleRuntime } from "../../src/runtimes/pi/agentbundle-runtime.js";
 import { parseRunnerInput, projectRunnerInput } from "../../src/runtimes/pi/protocol.js";
-import { parseSimpleAgentConfig } from "../../src/plugins/solvers/simpleagent.js";
+import { parseSimpleAgentConfig } from "../../src/domains/harness/solvers/simpleagent.js";
 
 const fixtureBundle = resolve("tests/fixtures/pi-bundle");
 

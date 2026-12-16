@@ -5,12 +5,12 @@ import { resultDirectory, safeTaskKey } from "../../core/artifacts/artifacts.js"
 import { redactSecrets } from "../../config/redact.js";
 import { selectedRecords } from "../metrics/records.js";
 import { attemptStatus, attemptTimeoutKind, evaluationScore, isAgentTimeout, isEvaluationComplete, isInvalidEvaluation, hasUnconfirmedCleanup } from "../../core/results/evaluation-outcome.js";
-import { recommendationDataSource, profilingTable } from "./recommendation-collections.js";
-import { renderRecommendationTable } from "./recommendation-table.js";
-import { renderAgentXTables } from "./agentx-tables.js";
-import { renderKernelTables } from "./kernel-tables.js";
+import { recommendationDataSource, profilingTable } from "../../domains/inference-engine/reporters/recommendation-collections.js";
+import { renderRecommendationTable } from "../../domains/inference-engine/reporters/recommendation-table.js";
+import { renderAgentXTables } from "../../domains/inference-engine/reporters/agentx-tables.js";
+import { renderKernelTables } from "../../domains/operator/reporters/kernel-tables.js";
 import { expectRecord } from "../../core/validation/input.js";
-import { parseAgentXSummary } from "../benchmarks/inference-engine/agentx/evidence/summary.js";
+import { parseAgentXSummary } from "../../domains/inference-engine/benchmarks/agentx/evidence/summary.js";
 import { escaped, readableDuration, renderMetrics } from "./fields.js";
 
 export function renderMarkdown(snapshot: ResultSnapshot, metrics: MetricResults, evidenceRoot = ""): string {

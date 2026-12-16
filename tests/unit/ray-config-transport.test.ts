@@ -3,7 +3,7 @@ import { expect, test } from "vitest";
 import { Context } from "@deepseek-ai/cordis";
 import { apply as registryPlugin } from "../../src/application/plugins/registry.js";
 import { localizePortableSelection, projectPortableSelection, validatePortableSelection } from "../../src/infrastructure/ray/protocol.js";
-import { harborConfigTransport } from "../../src/plugins/benchmarks/agent-harness/protocols/harbor/config-transport.js";
+import { harborConfigTransport } from "../../src/domains/harness/benchmarks/protocols/harbor/config-transport.js";
 
 test("Ray transports only a resolved benchmark category", () => {
   const selection = { name: "custom", config: {}, evaluationScenario: "task" };

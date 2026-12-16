@@ -10,7 +10,7 @@ import { onDemand } from "../../src/core/preparation/task-preparation.js";
 import { planResume } from "../../src/core/recovery/resume.js";
 import { LocalScheduler } from "../../src/plugins/schedulers/local/scheduler.js";
 import { computeSuccessRate } from "../../src/plugins/metrics/success-rate.js";
-import { HarborScoreMetrics } from "../../src/plugins/metrics/harbor-score.js";
+import { HarborScoreMetrics } from "../../src/domains/harness/metrics/harbor-score.js";
 const harborScore = new HarborScoreMetrics({ dimensions: [] });
 import { renderMarkdown } from "../../src/plugins/reporters/markdown.js";
 import { harness, source } from "../fixtures/engine/fakes.js";

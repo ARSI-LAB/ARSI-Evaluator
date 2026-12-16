@@ -7,7 +7,7 @@ import { storeRun } from "../fixtures/results/store-fixture.js";
 import { runEngine } from "../../src/application/run-engine.js";
 import { runTask } from "../../src/core/execution/run-task.js";
 import { onDemand } from "../../src/core/preparation/task-preparation.js";
-import { planBenchmarkRun } from "../../src/plugins/benchmarks/shared/plan-run.js";
+import { planBenchmarkRun } from "../../src/domains/harness/benchmarks/plan-run.js";
 import type { VerificationRuntime, VerificationRuntimeSession } from "../../src/core/contracts/verification-runtime.js";
 import type { EnvironmentSpec } from "../../src/core/contracts/environment.js";
 import { createTaskPreparer } from "../../src/core/preparation/materialize-task.js";

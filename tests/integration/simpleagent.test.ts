@@ -13,7 +13,7 @@ import { LocalEnvironment } from "../../src/plugins/environments/local/environme
 import { parseRunnerInput, projectRunnerInput } from "../../src/runtimes/pi/protocol.js";
 import { run } from "../../src/runtimes/pi/runner.js";
 import { TrajectoryWriter } from "../../src/core/artifacts/trajectory.js";
-import { SimpleAgentSolver } from "../../src/plugins/solvers/simpleagent.js";
+import { SimpleAgentSolver } from "../../src/domains/harness/solvers/simpleagent.js";
 import { loadConfig } from "../../src/application/config.js";
 import { loadBuiltinRuntimeDigest } from "../../src/infrastructure/provenance/builtin-runtime.js";
 import { taskMcpServer } from "../fixtures/task-mcp-server.js";

@@ -9,7 +9,7 @@ import { DockerEnvironment } from "../../src/plugins/environments/docker/environ
 import { buildFileManifest } from "../../src/core/artifacts/artifacts.js";
 import { fingerprintConfig } from "../../src/core/results/run-manifest.js";
 import { deepagentsDockerRuntimeInstallation } from "../../src/runtimes/deepagents/runtime.js";
-import { AgentBundleSolver } from "../../src/plugins/solvers/agentbundle.js";
+import { AgentBundleSolver } from "../../src/domains/harness/solvers/agentbundle.js";
 import type { JsonValue } from "../../src/core/contracts/task.js";
 
 const execFileAsync = promisify(execFile);

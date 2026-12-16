@@ -2,8 +2,8 @@ import type { SpawnOptions } from "node:child_process";
 import { afterEach, expect, test, vi } from "vitest";
 import { recoverDockerAttempts } from "../../src/infrastructure/containers/recovery.js";
 import type { DockerCommand } from "../../src/infrastructure/containers/runtime-contract.js";
-import { humanevalDefinition } from "../../src/plugins/benchmarks/agent-harness/definitions/humaneval.js";
-import { createVerifierContainer, materializeVerifierImage } from "../../src/plugins/verifiers/shared/container.js";
+import { humanevalDefinition } from "../../src/domains/harness/benchmarks/definitions/humaneval.js";
+import { createVerifierContainer, materializeVerifierImage } from "../../src/domains/harness/verifiers/shared/container.js";
 
 const state = vi.hoisted(() => ({ calls: [] as string[][], missing: false, started: true, removalError: false,
   exitCode: 0, script: "", image: "sha256:" + "a".repeat(64) }));

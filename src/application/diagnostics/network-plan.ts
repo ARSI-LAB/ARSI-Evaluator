@@ -1,7 +1,7 @@
 import type { LoadedConfig } from "../../config/loaded.js";
 import { expectRecord, rejectUnknown } from "../../core/validation/input.js";
-import { DEFINED_BENCHMARKS } from "../../plugins/benchmarks/agent-harness/definitions/index.js";
-import { DROP_ARCHIVE_URL } from "../../plugins/benchmarks/agent-harness/definitions/drop.js";
+import { DEFINED_BENCHMARKS } from "../../domains/harness/benchmarks/definitions/index.js";
+import { DROP_ARCHIVE_URL } from "../../domains/harness/benchmarks/definitions/drop.js";
 
 const HOST_PROBES = ["huggingface", "github-api", "github-file", "npm", "python-index"] as const;
 type HostProbe = typeof HOST_PROBES[number];

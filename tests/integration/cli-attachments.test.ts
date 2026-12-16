@@ -12,9 +12,9 @@ import { PINNED_NODE_IMAGE } from "../../src/infrastructure/containers/runtime-c
 import { NetworkRuntime } from "../../src/infrastructure/network/runtime.js";
 import { DockerEnvironment } from "../../src/plugins/environments/docker/environment.js";
 import { LocalEnvironment } from "../../src/plugins/environments/local/environment.js";
-import { ClaudeCodeSolver } from "../../src/plugins/solvers/claudecode.js";
-import { CodexSolver } from "../../src/plugins/solvers/codex.js";
-import { ZCodeSolver } from "../../src/plugins/solvers/zcode.js";
+import { ClaudeCodeSolver } from "../../src/domains/harness/solvers/claudecode.js";
+import { CodexSolver } from "../../src/domains/harness/solvers/codex.js";
+import { ZCodeSolver } from "../../src/domains/harness/solvers/zcode.js";
 import { fixturePNG } from "../fixtures/multimodal.js";
 
 const secret = "fixture-cli-attachments-key";

@@ -1,5 +1,5 @@
 import { resolve } from "node:path";
-import { compareRecommendation } from "../../plugins/benchmarks/inference-engine/recommendation/compare.js";
+import { compareRecommendation } from "../../domains/inference-engine/benchmarks/recommendation/compare.js";
 import { LocalRunStore } from "../../plugins/stores/local.js";
 
 async function readRun(directory: string) {

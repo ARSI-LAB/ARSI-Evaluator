@@ -5,7 +5,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import type { ExitResult, ProcessHandle } from "../../src/core/contracts/environment.js";
 import type { AttemptContext } from "../../src/core/contracts/solver.js";
 import type { ServiceBinding } from "../../src/core/contracts/plugin.js";
-import { CodexSolver, parseCodexConfig } from "../../src/plugins/solvers/codex.js";
+import { CodexSolver, parseCodexConfig } from "../../src/domains/harness/solvers/codex.js";
 import { consumeCodex } from "../../src/runtimes/codex/protocol.js";
 
 const secret = "fixture-api-key";

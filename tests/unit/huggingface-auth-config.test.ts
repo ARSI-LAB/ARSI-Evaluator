@@ -4,14 +4,14 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { stringify } from "yaml";
 import { afterEach, expect, test, vi } from "vitest";
-import { DEFINED_BENCHMARKS } from "../../src/plugins/benchmarks/agent-harness/definitions/index.js";
+import { DEFINED_BENCHMARKS } from "../../src/domains/harness/benchmarks/definitions/index.js";
 import { openPluginRegistry } from "../../src/application/plugins/open-registry.js";
 import { loadConfig, loadSavedConfig } from "../../src/application/config.js";
 import { exportConfig } from "../../src/config/export.js";
 import { createBenchmark } from "../../src/application/plugins/create-components.js";
 import { localizePortableSelection, projectPortableSelection, validatePortableSelection } from "../../src/infrastructure/ray/protocol.js";
-import { parseAgentXConfig } from "../../src/plugins/benchmarks/inference-engine/agentx/agentx-benchmark.js";
-import { parseAgentXReplayConfig } from "../../src/plugins/solvers/agentx-replay.js";
+import { parseAgentXConfig } from "../../src/domains/inference-engine/benchmarks/agentx/agentx-benchmark.js";
+import { parseAgentXReplayConfig } from "../../src/domains/inference-engine/drivers/agentx-replay.js";
 
 const roots: string[] = [];
 afterEach(async () => { vi.restoreAllMocks(); vi.unstubAllEnvs(); await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });

@@ -92,10 +92,10 @@ await writeFile(new URL("builtin-provenance.json", root), JSON.stringify({ ...bo
 
 // Python is an explicit distributed runtime asset, not generated from a JS closure.
 const python = new URL("../src/infrastructure/ray/python/", import.meta.url);
-const verifierPython = new URL("../dist/plugins/verifiers/python/runtime/", import.meta.url);
+const verifierPython = new URL("../dist/domains/harness/verifiers/python/runtime/", import.meta.url);
 await mkdir(verifierPython, { recursive: true });
 for (const name of ["worker.py", "workbuddy.py", "Dockerfile", "build-runtime.py"]) {
-  await cp(new URL(`../src/plugins/verifiers/python/runtime/${name}`, import.meta.url), new URL(name, verifierPython));
+  await cp(new URL(`../src/domains/harness/verifiers/python/runtime/${name}`, import.meta.url), new URL(name, verifierPython));
   await normalizeRuntimeFile(new URL(name, verifierPython));
 }
 try {
@@ -109,22 +109,22 @@ const distribution = new URL("../dist/", import.meta.url);
 await cp(new URL("../src/infrastructure/network/package-mirror.mjs", import.meta.url),
   new URL("infrastructure/network/package-mirror.mjs", distribution));
 // Keep third-party notices with the copied scoring templates and ports.
-await cp(new URL("../src/plugins/benchmarks/agent-harness/definitions/scoring/LICENSE-MIT", import.meta.url),
-  new URL("plugins/benchmarks/agent-harness/definitions/scoring/LICENSE-MIT", distribution));
-const officeqaAssets = new URL("plugins/benchmarks/agent-harness/definitions/officeqa-pro-v2/runtime/", distribution);
+await cp(new URL("../src/domains/harness/benchmarks/definitions/scoring/LICENSE-MIT", import.meta.url),
+  new URL("domains/harness/benchmarks/definitions/scoring/LICENSE-MIT", distribution));
+const officeqaAssets = new URL("domains/harness/benchmarks/definitions/officeqa-pro-v2/runtime/", distribution);
 await mkdir(officeqaAssets, { recursive: true });
 for (const name of ["reward.py", "LICENSE-APACHE", "NOTICE"]) {
-  await cp(new URL(`../src/plugins/benchmarks/agent-harness/definitions/officeqa-pro-v2/runtime/${name}`, import.meta.url), new URL(name, officeqaAssets));
+  await cp(new URL(`../src/domains/harness/benchmarks/definitions/officeqa-pro-v2/runtime/${name}`, import.meta.url), new URL(name, officeqaAssets));
 }
 // kernel verification and profiling assets ride with the compiled protocol.
-const kernelKernelAssets = new URL("../dist/plugins/benchmarks/operator/kernel/runtime/", import.meta.url);
+const kernelKernelAssets = new URL("../dist/domains/operator/benchmarks/kernel/runtime/", import.meta.url);
 await mkdir(kernelKernelAssets, { recursive: true });
 for (const name of ["precision.py", "replay_contract.py", "timing.py", "msprof_replay.py", "strict.py", "timing_evidence.py"]) {
-  await cp(new URL(`../src/plugins/benchmarks/operator/kernel/runtime/${name}`, import.meta.url), new URL(name, kernelKernelAssets));
+  await cp(new URL(`../src/domains/operator/benchmarks/kernel/runtime/${name}`, import.meta.url), new URL(name, kernelKernelAssets));
   await normalizeRuntimeFile(new URL(name, kernelKernelAssets));
 }
-for (const category of ["agent-harness", "inference-engine", "operator"]) {
-  await cp(new URL(`../src/plugins/benchmarks/${category}/profiles/`, import.meta.url), new URL(`plugins/benchmarks/${category}/profiles/`, distribution), { recursive: true });
+for (const category of ["harness", "inference-engine", "operator"]) {
+  await cp(new URL(`../src/domains/${category}/benchmarks/profiles/`, import.meta.url), new URL(`domains/${category}/benchmarks/profiles/`, distribution), { recursive: true });
 }
 // Keep the checkout entrypoint stable so it can refresh stale compiled code.
 await rename(new URL("cli.js", distribution), new URL("cli-runtime.js", distribution));

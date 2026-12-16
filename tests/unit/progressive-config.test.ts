@@ -14,7 +14,7 @@ import { explainConfig } from "../../src/config/explain.js";
 import { assertJsonValue } from "../../src/core/validation/input.js";
 
 const services = { default: { model: "fixture", base_url: "https://model.invalid/v1", api_key: "${TEST_MODEL_KEY}" } };
-const profiles = (await Promise.all(["agent-harness", "inference-engine", "operator"].map(category => readProfileDirectory(new URL(`../../src/plugins/benchmarks/${category}/profiles/`, import.meta.url))))).flat();
+const profiles = (await Promise.all(["harness", "inference-engine", "operator"].map(category => readProfileDirectory(new URL(`../../src/domains/${category}/benchmarks/profiles/`, import.meta.url))))).flat();
 const directories: string[] = [];
 afterEach(async () => { await Promise.all(directories.splice(0).map(dir => rm(dir, { recursive: true, force: true }))); });
 async function file(value: unknown): Promise<string> {
@@ -218,5 +218,5 @@ test("Ray shorthand equals explicit local deployment, exports with provenance an
 
 test("packaged profiles participate in byte-level provenance", async () => {
   const manifest = JSON.parse(await readFile(resolve("dist/package-provenance.json"), "utf8"));
-  expect(Object.keys(manifest.files)).toContain("plugins/benchmarks/agent-harness/profiles/workbuddy.yaml");
+  expect(Object.keys(manifest.files)).toContain("domains/harness/benchmarks/profiles/workbuddy.yaml");
 });

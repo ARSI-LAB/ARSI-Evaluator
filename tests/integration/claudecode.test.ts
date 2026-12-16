@@ -7,7 +7,7 @@ import { Evaluator } from "../../src/index.js";
 import { safeTaskKey } from "../../src/core/artifacts/artifacts.js";
 import { PINNED_NODE_IMAGE } from "../../src/infrastructure/containers/runtime-contract.js";
 import { LocalEnvironment } from "../../src/plugins/environments/local/environment.js";
-import { ClaudeCodeSolver } from "../../src/plugins/solvers/claudecode.js";
+import { ClaudeCodeSolver } from "../../src/domains/harness/solvers/claudecode.js";
 import { CLAUDE_CODE_VERSION } from "../../src/runtimes/claudecode/runtime.js";
 import { writeFixture } from "../fixtures/dataset-tasks.js";
 

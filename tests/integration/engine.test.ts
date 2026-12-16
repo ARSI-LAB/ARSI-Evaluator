@@ -35,10 +35,10 @@ import { VerificationError } from "../../src/index.js";
 import { consumeDsh } from "../../src/runtimes/dsh/protocol.js";
 import { planResume } from "../../src/core/recovery/resume.js";
 import { QualityScoreMetrics } from "../../src/plugins/metrics/quality-score.js";
-import { HarborScoreMetrics } from "../../src/plugins/metrics/harbor-score.js";
+import { HarborScoreMetrics } from "../../src/domains/harness/metrics/harbor-score.js";
 import { SuccessRateMetrics } from "../../src/plugins/metrics/success-rate.js";
 import { MarkdownReporter } from "../../src/plugins/reporters/markdown.js";
-import { scoreHarborEvidence } from "../../src/plugins/benchmarks/agent-harness/protocols/harbor/verify.js";
+import { scoreHarborEvidence } from "../../src/domains/harness/benchmarks/protocols/harbor/verify.js";
 import { saveReport } from "../../src/application/report/index.js";
 
 const resources: { root: string; value: ReturnType<typeof harness> }[] = [];

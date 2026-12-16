@@ -1,14 +1,14 @@
 import { resolve } from "node:path";
 import { expect, test } from "vitest";
-import { checkAgentLimits } from "../../src/plugins/solvers/agent-limits.js";
-import { AgentBundleSolver } from "../../src/plugins/solvers/agentbundle.js";
-import { parseClaudeCodeConfig } from "../../src/plugins/solvers/claudecode.js";
-import { parseCodeBuddyConfig } from "../../src/plugins/solvers/codebuddy.js";
-import { parseCodexConfig } from "../../src/plugins/solvers/codex.js";
-import { parseNativeCodeConfig } from "../../src/plugins/solvers/native-code.js";
-import { parseSimpleAgentConfig } from "../../src/plugins/solvers/simpleagent.js";
-import { parseTraeConfig } from "../../src/plugins/solvers/trae.js";
-import { parseZCodeConfig } from "../../src/plugins/solvers/zcode.js";
+import { checkAgentLimits } from "../../src/domains/harness/solvers/agent-limits.js";
+import { AgentBundleSolver } from "../../src/domains/harness/solvers/agentbundle.js";
+import { parseClaudeCodeConfig } from "../../src/domains/harness/solvers/claudecode.js";
+import { parseCodeBuddyConfig } from "../../src/domains/harness/solvers/codebuddy.js";
+import { parseCodexConfig } from "../../src/domains/harness/solvers/codex.js";
+import { parseNativeCodeConfig } from "../../src/domains/harness/solvers/native-code.js";
+import { parseSimpleAgentConfig } from "../../src/domains/harness/solvers/simpleagent.js";
+import { parseTraeConfig } from "../../src/domains/harness/solvers/trae.js";
+import { parseZCodeConfig } from "../../src/domains/harness/solvers/zcode.js";
 
 test.each([
   ["codex", parseCodexConfig, ["contextWindow"]],

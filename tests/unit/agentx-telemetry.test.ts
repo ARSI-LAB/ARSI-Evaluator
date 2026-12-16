@@ -1,8 +1,8 @@
 import { expect, test } from "vitest";
-import { normalizeTelemetry, parseTelemetry, parseTelemetryConfig } from "../../src/plugins/benchmarks/inference-engine/agentx/evidence/telemetry.js";
-import { parseAgentXReplayConfig } from "../../src/plugins/solvers/agentx-replay.js";
-import { normalizeAgentXExport, parseAgentXSummary } from "../../src/plugins/benchmarks/inference-engine/agentx/evidence/summary.js";
-import { renderAgentXTables } from "../../src/plugins/reporters/agentx-tables.js";
+import { normalizeTelemetry, parseTelemetry, parseTelemetryConfig } from "../../src/domains/inference-engine/benchmarks/agentx/evidence/telemetry.js";
+import { parseAgentXReplayConfig } from "../../src/domains/inference-engine/drivers/agentx-replay.js";
+import { normalizeAgentXExport, parseAgentXSummary } from "../../src/domains/inference-engine/benchmarks/agentx/evidence/summary.js";
+import { renderAgentXTables } from "../../src/domains/inference-engine/reporters/agentx-tables.js";
 import { serverMetricsEvidence, telemetryConfig } from "../fixtures/agentx/server-metrics.js";
 import { profileExport, workload, lexicon } from "../fixtures/agentx/export.js";
 

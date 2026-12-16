@@ -11,7 +11,7 @@ import { runDockerCommand } from "../../src/infrastructure/containers/command.js
 import { PINNED_NODE_IMAGE } from "../../src/infrastructure/containers/runtime-contract.js";
 import { readProcess } from "../../src/infrastructure/process/output.js";
 import { DockerEnvironment } from "../../src/plugins/environments/docker/environment.js";
-import { OfficeQAProV2Benchmark, parseOfficeQAProV2Config } from "../../src/plugins/benchmarks/agent-harness/definitions/officeqa-pro-v2/index.js";
+import { OfficeQAProV2Benchmark, parseOfficeQAProV2Config } from "../../src/domains/harness/benchmarks/definitions/officeqa-pro-v2/index.js";
 import { officeQAFiles } from "../fixtures/officeqa.js";
 
 test.skipIf(process.env.EVALUATOR_RETAINED_IMAGES_TEST !== "1")(

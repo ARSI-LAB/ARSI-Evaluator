@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, vi } from "vitest";
-import { OfficeQAProV2Benchmark, parseOfficeQAProV2Config } from "../../src/plugins/benchmarks/agent-harness/definitions/officeqa-pro-v2/index.js";
+import { OfficeQAProV2Benchmark, parseOfficeQAProV2Config } from "../../src/domains/harness/benchmarks/definitions/officeqa-pro-v2/index.js";
 import { DockerEnvironment } from "../../src/plugins/environments/docker/environment.js";
 import { officeQAFiles, fixtureCSV } from "../fixtures/officeqa.js";
 import { harness } from "../fixtures/engine/fakes.js";

@@ -4,9 +4,9 @@ import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test } from "vitest";
-import { RecommendationBenchmark } from "../../src/plugins/benchmarks/inference-engine/recommendation/benchmark.js";
-import { northStarLengths, parseRecommendationConfig } from "../../src/plugins/benchmarks/inference-engine/recommendation/config.js";
-import { summarizeSamples } from "../../src/plugins/benchmarks/inference-engine/recommendation/evidence.js";
+import { RecommendationBenchmark } from "../../src/domains/inference-engine/benchmarks/recommendation/benchmark.js";
+import { northStarLengths, parseRecommendationConfig } from "../../src/domains/inference-engine/benchmarks/recommendation/config.js";
+import { summarizeSamples } from "../../src/domains/inference-engine/benchmarks/recommendation/evidence.js";
 
 const inputs = { promptDir: "prompts", prefix1File: "prefix1.json", prefix2File: "prefix2.json" };
 const signal = new AbortController().signal;

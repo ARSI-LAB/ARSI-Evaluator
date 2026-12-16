@@ -5,7 +5,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import type { ExitResult, ProcessHandle } from "../../src/core/contracts/environment.js";
 import type { AttemptContext } from "../../src/core/contracts/solver.js";
 import type { ServiceBinding } from "../../src/core/contracts/plugin.js";
-import { ClaudeCodeSolver, parseClaudeCodeConfig } from "../../src/plugins/solvers/claudecode.js";
+import { ClaudeCodeSolver, parseClaudeCodeConfig } from "../../src/domains/harness/solvers/claudecode.js";
 import { consumeClaudeCode } from "../../src/runtimes/claudecode/protocol.js";
 
 const secret = "fixture-claude-key";

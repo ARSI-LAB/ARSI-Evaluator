@@ -2,12 +2,12 @@ import { expect, test } from "vitest";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { NpuKernelBackend } from "../../src/plugins/benchmarks/operator/kernel/runtime/npu.js";
+import { NpuKernelBackend } from "../../src/domains/operator/benchmarks/kernel/runtime/npu.js";
 import { readProcess } from "../../src/infrastructure/process/output.js";
 import { startLocalProcess } from "../../src/infrastructure/process/local.js";
-import { parseKernelConfig } from "../../src/plugins/benchmarks/operator/kernel/index.js";
-import { MsProfCache } from "../../src/plugins/benchmarks/operator/kernel/msprof-cache.js";
-import { validateKernelExecOptions } from "../../src/plugins/benchmarks/operator/kernel/runtime/execution.js";
+import { parseKernelConfig } from "../../src/domains/operator/benchmarks/kernel/index.js";
+import { MsProfCache } from "../../src/domains/operator/benchmarks/kernel/msprof-cache.js";
+import { validateKernelExecOptions } from "../../src/domains/operator/benchmarks/kernel/runtime/execution.js";
 import type { EnvironmentSession } from "../../src/core/contracts/environment.js";
 
 test("kernel configuration accepts large seed sets and explicit resource limits", () => {

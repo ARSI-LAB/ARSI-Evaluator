@@ -6,7 +6,7 @@ import { solverBinding } from "../../src/core/policies/service-bindings.js";
 import { RayJobsDeployment } from "../../src/application/ray/deployment.js";
 import { RayScheduler } from "../../src/plugins/schedulers/ray/scheduler.js";
 import { resolveManagedLocalBundlePath } from "../../src/application/ray/managed-local.js";
-import { AgentBundleSolver, parseAgentBundleConfig } from "../../src/plugins/solvers/agentbundle.js";
+import { AgentBundleSolver, parseAgentBundleConfig } from "../../src/domains/harness/solvers/agentbundle.js";
 
 const playbook = (file: string) => resolve("playbook", file.startsWith("deepswe") ? "deepswe" : "workbuddy", file);
 

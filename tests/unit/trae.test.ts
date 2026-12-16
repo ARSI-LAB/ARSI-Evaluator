@@ -5,7 +5,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import type { CommandSpec, EnvironmentSession, ExitResult, ProcessHandle } from "../../src/core/contracts/environment.js";
 import type { ServiceBinding } from "../../src/core/contracts/plugin.js";
 import type { AttemptContext } from "../../src/core/contracts/solver.js";
-import { parseTraeConfig, TraeSolver } from "../../src/plugins/solvers/trae.js";
+import { parseTraeConfig, TraeSolver } from "../../src/domains/harness/solvers/trae.js";
 import { consumeTrae } from "../../src/runtimes/trae/protocol.js";
 
 const secret = "fixture-trae-auth-value";

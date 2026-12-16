@@ -1,13 +1,13 @@
 import { expect, test } from "vitest";
 import { storeKey, storeRecord, storeRun } from "../fixtures/results/store-fixture.js";
 import type { ResultSnapshot } from "../../src/core/contracts/result.js";
-import { northStarLengths } from "../../src/plugins/benchmarks/inference-engine/recommendation/config.js";
-import { lockedPoint } from "../../src/plugins/benchmarks/inference-engine/recommendation/evidence.js";
-import { RecommendationPerformanceMetrics } from "../../src/plugins/metrics/recommendation-performance.js";
-import { renderRecommendationTable } from "../../src/plugins/reporters/recommendation-table.js";
-import { compareRecommendation } from "../../src/plugins/benchmarks/inference-engine/recommendation/compare.js";
-import { currentBudget } from "../../src/plugins/benchmarks/inference-engine/recommendation/budgets.js";
-import { fastpathEvidence, sglangDiagnostics } from "../../src/plugins/benchmarks/inference-engine/recommendation/counters.js";
+import { northStarLengths } from "../../src/domains/inference-engine/benchmarks/recommendation/config.js";
+import { lockedPoint } from "../../src/domains/inference-engine/benchmarks/recommendation/evidence.js";
+import { RecommendationPerformanceMetrics } from "../../src/domains/inference-engine/metrics/recommendation-performance.js";
+import { renderRecommendationTable } from "../../src/domains/inference-engine/reporters/recommendation-table.js";
+import { compareRecommendation } from "../../src/domains/inference-engine/benchmarks/recommendation/compare.js";
+import { currentBudget } from "../../src/domains/inference-engine/benchmarks/recommendation/budgets.js";
+import { fastpathEvidence, sglangDiagnostics } from "../../src/domains/inference-engine/benchmarks/recommendation/counters.js";
 
 function snapshot(): ResultSnapshot {
   const records = northStarLengths.map(length => {

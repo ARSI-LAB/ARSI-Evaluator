@@ -7,7 +7,7 @@ import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { dockerBuildNetwork } from "../../src/infrastructure/containers/build-network.js";
-import { createPythonVerifierImage } from "../../src/plugins/verifiers/python/runtime/image.js";
+import { createPythonVerifierImage } from "../../src/domains/harness/verifiers/python/runtime/image.js";
 import { withDockerActivity } from "../../src/infrastructure/containers/progress.js";
 
 let cache: string;
@@ -225,6 +225,6 @@ test("Docker connection errors are propagated without attempting a build", async
 const pythonExecutable = process.platform === "win32" ? "python" : "python3";
 const pythonAvailable = spawnSync(pythonExecutable, ["-c", "import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)"], { timeout: 5000, windowsHide: true }).status === 0;
 test.skipIf(!pythonAvailable)("upstream checkout retries and frozen install preserve source and dependency pins", async () => {
-  const result = await promisify(execFile)(pythonExecutable, [resolve("tests/fixtures/harbor-verifier-build-tests.py"), resolve("src/plugins/verifiers/python/runtime/build-runtime.py")], { timeout: 10000, windowsHide: true });
+  const result = await promisify(execFile)(pythonExecutable, [resolve("tests/fixtures/harbor-verifier-build-tests.py"), resolve("src/domains/harness/verifiers/python/runtime/build-runtime.py")], { timeout: 10000, windowsHide: true });
   expect(result.stderr).toContain("Ran 10 tests"); expect(result.stderr).toContain("OK");
 });

@@ -7,9 +7,9 @@ import type { EnvironmentSession, TransferSpec } from "../../src/core/contracts/
 import { runDockerCommand } from "../../src/infrastructure/containers/command.js";
 import { PINNED_NODE_IMAGE } from "../../src/infrastructure/containers/runtime-contract.js";
 import { readProcess } from "../../src/infrastructure/process/output.js";
-import { loadGenericHarborTask, parseHarborConfig } from "../../src/plugins/benchmarks/agent-harness/protocols/harbor/index.js";
+import { loadGenericHarborTask, parseHarborConfig } from "../../src/domains/harness/benchmarks/protocols/harbor/index.js";
 import { DockerEnvironment } from "../../src/plugins/environments/docker/environment.js";
-import { HarborShellVerifier } from "../../src/plugins/verifiers/shell.js";
+import { HarborShellVerifier } from "../../src/domains/harness/verifiers/shell.js";
 
 const enabled = process.platform === "linux" && process.env.EVALUATOR_TEST_DOCKER === "1";
 const image = "evaluator-phase-users:" + randomUUID();

@@ -3,7 +3,7 @@ import { mkdtemp, rm, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
-import { ChoiceLogprobsSolver } from "../../src/plugins/solvers/choice-logprobs.js";
+import { ChoiceLogprobsSolver } from "../../src/domains/harness/solvers/choice-logprobs.js";
 import { LocalEnvironment } from "../../src/plugins/environments/local/environment.js";
 import { requestChatLogprobs } from "../../src/infrastructure/models/chat-logprobs.js";
 import { trajectoryType } from "../../src/core/results/record-validation.js";

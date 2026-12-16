@@ -3,12 +3,12 @@ import { expectRecord, rejectUnknown } from "../../core/validation/input.js";
 import { SuccessRateMetrics } from "./success-rate.js";
 import { DurationMetrics } from "./duration.js";
 import { UsageMetrics } from "./usage.js";
-import { HarborScoreMetrics, parseHarborScoreConfig } from "./harbor-score.js";
-import { AgentXPerformanceMetrics } from "./agentx-performance.js";
+import { HarborScoreMetrics, parseHarborScoreConfig } from "../../domains/harness/metrics/harbor-score.js";
+import { AgentXPerformanceMetrics } from "../../domains/inference-engine/metrics/agentx-performance.js";
 import { QualityScoreMetrics } from "./quality-score.js";
-import { KernelMetrics } from "./kernel.js";
-import { RecommendationProfilingMetrics } from "./recommendation-profiling.js";
-import { RecommendationPerformanceMetrics, parseRecommendationMetrics } from "./recommendation-performance.js";
+import { KernelMetrics } from "../../domains/operator/metrics/kernel.js";
+import { RecommendationProfilingMetrics } from "../../domains/inference-engine/metrics/recommendation-profiling.js";
+import { RecommendationPerformanceMetrics, parseRecommendationMetrics } from "../../domains/inference-engine/metrics/recommendation-performance.js";
 
 export const inject = ["evaluator"];
 export function apply(ctx: Context): void {

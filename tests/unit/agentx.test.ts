@@ -1,15 +1,15 @@
 import { classifyError } from "../../src/core/errors/classify.js";
 import { expect, test } from "vitest";
-import { normalizeAgentXExport, parseAgentXSummary, parseWorkload, agentXUsage } from "../../src/plugins/benchmarks/inference-engine/agentx/evidence/summary.js";
-import { parseAgentXConfig, AgentXBenchmark } from "../../src/plugins/benchmarks/inference-engine/agentx/agentx-benchmark.js";
-import { agentXEndpoint, parseAgentXReplayConfig } from "../../src/plugins/solvers/agentx-replay.js";
+import { normalizeAgentXExport, parseAgentXSummary, parseWorkload, agentXUsage } from "../../src/domains/inference-engine/benchmarks/agentx/evidence/summary.js";
+import { parseAgentXConfig, AgentXBenchmark } from "../../src/domains/inference-engine/benchmarks/agentx/agentx-benchmark.js";
+import { agentXEndpoint, parseAgentXReplayConfig } from "../../src/domains/inference-engine/drivers/agentx-replay.js";
 import { readProfileDirectory } from "../../src/infrastructure/profiles/read.js";
 import { resolveInput } from "../../src/config/resolve.js";
 import { assertAttemptRecord, assertVerifyResult } from "../../src/core/results/record-validation.js";
 import { finalizeAttemptOutcome, evaluationScore, isEvaluationComplete } from "../../src/core/results/evaluation-outcome.js";
 import { computeSuccessRate } from "../../src/plugins/metrics/success-rate.js";
-import { HarborScoreMetrics } from "../../src/plugins/metrics/harbor-score.js";
-import { AgentXPerformanceMetrics } from "../../src/plugins/metrics/agentx-performance.js";
+import { HarborScoreMetrics } from "../../src/domains/harness/metrics/harbor-score.js";
+import { AgentXPerformanceMetrics } from "../../src/domains/inference-engine/metrics/agentx-performance.js";
 import { renderMarkdown } from "../../src/plugins/reporters/markdown.js";
 import type { EffectiveConfig } from "../../src/core/contracts/config.js";
 import type { ResultSnapshot } from "../../src/core/contracts/result.js";
@@ -29,7 +29,7 @@ function snapshot(): ResultSnapshot {
 }
 
 test("AgentX profile exposes standard and replay, and rejects the removed smoke scenario", async () => {
-  const profiles = await readProfileDirectory(new URL("../../src/plugins/benchmarks/inference-engine/profiles/", import.meta.url));
+  const profiles = await readProfileDirectory(new URL("../../src/domains/inference-engine/benchmarks/profiles/", import.meta.url));
   const source = { mode: "infer-engine" as const, services: { default: { model: "fixture/model", base_url: "http://localhost:8000/v1" } }, benchmark: { name: "agentx" } };
   const standard = resolveInput("experiment.yaml", source, profiles).source;
   expect(standard.solver).toMatchObject({ name: "agentx-replay" });

@@ -9,7 +9,7 @@ import { text } from "node:stream/consumers";
 import { stringify } from "yaml";
 import { expect, test } from "vitest";
 import { runCli } from "../../src/cli/main.js";
-import { northStarLengths, parseRecommendationConfig } from "../../src/plugins/benchmarks/inference-engine/recommendation/config.js";
+import { northStarLengths, parseRecommendationConfig } from "../../src/domains/inference-engine/benchmarks/recommendation/config.js";
 
 test("generated mode keeps the north-star workload and rejects conflicting data sources", () => {
   const config = { dataMode: "generated", prefix1File: "a", prefix2File: "b" };

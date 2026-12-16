@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
-import { parseKernelConfig } from "../../src/plugins/benchmarks/operator/kernel/index.js";
-import { kernelBenchVerdict, kernelVerdict } from "../../src/plugins/benchmarks/operator/kernel/result.js";
+import { parseKernelConfig } from "../../src/domains/operator/benchmarks/kernel/index.js";
+import { kernelBenchVerdict, kernelVerdict } from "../../src/domains/operator/benchmarks/kernel/result.js";
 
 const sha = "a".repeat(64);
 const files = [{ path: "kernel.py", sha256: sha }];

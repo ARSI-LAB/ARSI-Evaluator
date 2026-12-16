@@ -6,7 +6,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import type { ExitResult, ProcessHandle } from "../../src/core/contracts/environment.js";
 import type { ServiceBinding } from "../../src/core/contracts/plugin.js";
 import type { AttemptContext } from "../../src/core/contracts/solver.js";
-import { CodeBuddySolver, parseCodeBuddyConfig } from "../../src/plugins/solvers/codebuddy.js";
+import { CodeBuddySolver, parseCodeBuddyConfig } from "../../src/domains/harness/solvers/codebuddy.js";
 import { consumeCodeBuddy } from "../../src/runtimes/codebuddy/protocol.js";
 
 const secrets = ["fixture-codebuddy-upstream", "fixture-codebuddy-relay"];

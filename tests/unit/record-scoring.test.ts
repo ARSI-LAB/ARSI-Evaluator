@@ -1,9 +1,9 @@
 import { beforeEach, expect, test, vi } from "vitest";
 import { completeJudge } from "../../src/infrastructure/models/judge.js";
-import { simpleqaDefinition } from "../../src/plugins/benchmarks/agent-harness/definitions/simpleqa.js";
-import { healthbenchDefinition } from "../../src/plugins/benchmarks/agent-harness/definitions/healthbench.js";
-import { scoreDrop } from "../../src/plugins/benchmarks/agent-harness/definitions/scoring/drop.js";
-import { dropDefinition } from "../../src/plugins/benchmarks/agent-harness/definitions/drop.js";
+import { simpleqaDefinition } from "../../src/domains/harness/benchmarks/definitions/simpleqa.js";
+import { healthbenchDefinition } from "../../src/domains/harness/benchmarks/definitions/healthbench.js";
+import { scoreDrop } from "../../src/domains/harness/benchmarks/definitions/scoring/drop.js";
+import { dropDefinition } from "../../src/domains/harness/benchmarks/definitions/drop.js";
 import { assertAttemptRecord, assertVerifyResult } from "../../src/core/results/record-validation.js";
 import { finalizeAttemptOutcome } from "../../src/core/results/evaluation-outcome.js";
 import { computeSuccessRate } from "../../src/plugins/metrics/success-rate.js";

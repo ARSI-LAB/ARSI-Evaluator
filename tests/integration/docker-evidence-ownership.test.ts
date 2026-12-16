@@ -20,7 +20,7 @@ import { restoreLogOwnersSource } from "../../src/infrastructure/containers/log-
 import { dshOutputRuntimeFile } from "../../src/runtimes/dsh/runtime.js";
 import type { EnvironmentSession } from "../../src/core/contracts/environment.js";
 import { readAtif } from "../../src/core/artifacts/read-atif.js";
-import { AgentXReplaySolver, parseAgentXReplayConfig } from "../../src/plugins/solvers/agentx-replay.js";
+import { AgentXReplaySolver, parseAgentXReplayConfig } from "../../src/domains/inference-engine/drivers/agentx-replay.js";
 import { profileExport, workload, writeBridgeTrajectory } from "../fixtures/agentx/export.js";
 
 const enabled = process.env.EVALUATOR_TEST_DOCKER === "1" && process.platform === "linux" && process.getuid?.() !== 0;

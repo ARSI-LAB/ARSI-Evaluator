@@ -1,12 +1,12 @@
 import { expect, test } from "vitest";
-import { prefixProfilingPaths } from "../../src/plugins/benchmarks/operator/kernel/runtime/npu.js";
-import { parseKernelProfiling, kernelVerdict } from "../../src/plugins/benchmarks/operator/kernel/result.js";
-import { parseKernelConfig, parseKernelManifest } from "../../src/plugins/benchmarks/operator/kernel/index.js";
-import { analyzeRoofline, DEFAULT_ROOFLINE_CONFIG } from "../../src/plugins/benchmarks/operator/kernel/roofline.js";
-import { analyzeTraceEvents, getNpuSpecs, DEFAULT_NPU_DEVICE } from "../../src/plugins/benchmarks/operator/kernel/msprof-analysis.js";
-import { KernelMetrics } from "../../src/plugins/metrics/kernel.js";
+import { prefixProfilingPaths } from "../../src/domains/operator/benchmarks/kernel/runtime/npu.js";
+import { parseKernelProfiling, kernelVerdict } from "../../src/domains/operator/benchmarks/kernel/result.js";
+import { parseKernelConfig, parseKernelManifest } from "../../src/domains/operator/benchmarks/kernel/index.js";
+import { analyzeRoofline, DEFAULT_ROOFLINE_CONFIG } from "../../src/domains/operator/benchmarks/kernel/roofline.js";
+import { analyzeTraceEvents, getNpuSpecs, DEFAULT_NPU_DEVICE } from "../../src/domains/operator/benchmarks/kernel/msprof-analysis.js";
+import { KernelMetrics } from "../../src/domains/operator/metrics/kernel.js";
 import { mixedSnapshot } from "../fixtures/results/mixed-run/fixture.js";
-import { renderKernelTables } from "../../src/plugins/reporters/kernel-tables.js";
+import { renderKernelTables } from "../../src/domains/operator/reporters/kernel-tables.js";
 
 const sha = "a".repeat(64);
 const outputPolicy = "kernel-original-f542-v1";

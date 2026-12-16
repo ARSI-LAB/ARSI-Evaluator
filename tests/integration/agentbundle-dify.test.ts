@@ -6,7 +6,7 @@ import { join, resolve } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 
 import type { AttemptContext, AttemptKey, AttemptPaths, CommandSpec, EnvironmentSession, ProcessHandle } from "../../src/index.js";
-import { AgentBundleSolver } from "../../src/plugins/solvers/agentbundle.js";
+import { AgentBundleSolver } from "../../src/domains/harness/solvers/agentbundle.js";
 import { EvaluatorError } from "../../src/core/errors/evaluator-error.js";
 import { verifyBundleCandidate } from "../../src/runtimes/agentbundle/sdk.js";
 import { classifyError } from "../../src/core/errors/classify.js";

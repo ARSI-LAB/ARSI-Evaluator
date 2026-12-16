@@ -3,8 +3,8 @@ import { spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
-import { kernelProfile } from "../../src/plugins/benchmarks/operator/kernel/runtime/profile.js";
-import { NpuKernelBackend } from "../../src/plugins/benchmarks/operator/kernel/runtime/npu.js";
+import { kernelProfile } from "../../src/domains/operator/benchmarks/kernel/runtime/profile.js";
+import { NpuKernelBackend } from "../../src/domains/operator/benchmarks/kernel/runtime/npu.js";
 import { LocalEnvironment } from "../../src/plugins/environments/local/environment.js";
 
 const python = process.env.PYTHON_BIN ?? "python3";
@@ -30,7 +30,7 @@ test.skipIf(!linuxPython).each(["evaluate", "precision", "bench", "profile", "di
     const keys = ["ASCEND_HOME_PATH", "ASCEND_OPP_PATH", "TOOLCHAIN_HOME", "ASCEND_RT_VISIBLE_DEVICES", "KERNEL_NPU_DEVICE",
       "OPENAI_API_KEY", "ASCEND_PRIVATE_TOKEN", "HTTPS_PROXY", "MY_KERNEL_SETTING"];
     const probe = `{k: os.environ.get(k) for k in ${JSON.stringify(keys)}}`;
-    vi.stubEnv("KERNEL_ATOM_DIR", resolve("src/plugins/benchmarks/operator/kernel/runtime"));
+    vi.stubEnv("KERNEL_ATOM_DIR", resolve("src/domains/operator/benchmarks/kernel/runtime"));
     vi.stubEnv("OPENAI_API_KEY", "fixture-key");
     vi.stubEnv("ASCEND_PRIVATE_TOKEN", "fixture-token");
     vi.stubEnv("HTTPS_PROXY", "http://fixture:password@localhost");

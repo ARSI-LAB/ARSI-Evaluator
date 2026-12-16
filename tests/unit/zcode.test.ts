@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
 import type { ExitResult, ProcessHandle } from "../../src/core/contracts/environment.js";
 import type { ServiceBinding } from "../../src/core/contracts/plugin.js";
-import { parseZCodeConfig, ZCodeSolver } from "../../src/plugins/solvers/zcode.js";
+import { parseZCodeConfig, ZCodeSolver } from "../../src/domains/harness/solvers/zcode.js";
 import { consumeZCode } from "../../src/runtimes/zcode/protocol.js";
 
 const secrets = ["fixture-service-secret", "fixture-relay-token"];

@@ -15,8 +15,8 @@ import { LocalEnvironment } from "../../src/plugins/environments/local/environme
 import { DockerEnvironment } from "../../src/plugins/environments/docker/environment.js";
 import { PINNED_NODE_IMAGE } from "../../src/infrastructure/containers/runtime-contract.js";
 import { LocalScheduler } from "../../src/plugins/schedulers/local/scheduler.js";
-import { SimpleAgentSolver } from "../../src/plugins/solvers/simpleagent.js";
-import { HarborBenchmark } from "../../src/plugins/benchmarks/agent-harness/protocols/harbor/index.js";
+import { SimpleAgentSolver } from "../../src/domains/harness/solvers/simpleagent.js";
+import { HarborBenchmark } from "../../src/domains/harness/benchmarks/protocols/harbor/index.js";
 import { mixedSnapshot } from "../fixtures/results/mixed-run/fixture.js";
 import { PACKAGE_RUNTIME_ID } from "../../src/core/results/runtime-identity.js";
 import { loadPackageDigest } from "../../src/infrastructure/provenance/package.js";

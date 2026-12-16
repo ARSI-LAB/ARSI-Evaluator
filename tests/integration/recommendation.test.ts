@@ -7,7 +7,7 @@ import { text } from "node:stream/consumers";
 import { parse, stringify } from "yaml";
 import { expect, test } from "vitest";
 import { runCli } from "../../src/cli/main.js";
-import { northStarLengths } from "../../src/plugins/benchmarks/inference-engine/recommendation/config.js";
+import { northStarLengths } from "../../src/domains/inference-engine/benchmarks/recommendation/config.js";
 
 test("five-length GR run uses single prompts, resets after warmup, and rebuilds the report offline", async () => {
   const dir = await mkdtemp(join(tmpdir(), "gr-north-star-"));

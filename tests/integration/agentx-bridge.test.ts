@@ -6,15 +6,15 @@ import { expect, test, vi } from "vitest";
 import { stringify } from "yaml";
 import { writeFile } from "node:fs/promises";
 import { startLocalProcess } from "../../src/infrastructure/process/local.js";
-import { normalizeAgentXExport, parseAgentXSummary, parseWorkload } from "../../src/plugins/benchmarks/inference-engine/agentx/evidence/summary.js";
+import { normalizeAgentXExport, parseAgentXSummary, parseWorkload } from "../../src/domains/inference-engine/benchmarks/agentx/evidence/summary.js";
 import { loadConfig } from "../../src/application/config.js";
 import { bootstrap } from "../../src/application/plugins/bootstrap.js";
 import { runEngine } from "../../src/application/run-engine.js";
 import { rebuildReport, saveReport } from "../../src/application/report/index.js";
 import { resultDirectory } from "../../src/core/artifacts/artifacts.js";
 import { planResume } from "../../src/core/recovery/resume.js";
-import { normalizeTelemetry, parseTelemetryConfig } from "../../src/plugins/benchmarks/inference-engine/agentx/evidence/telemetry.js";
-import { parseNetworkLatencyConfig } from "../../src/plugins/benchmarks/inference-engine/agentx/evidence/network-latency.js";
+import { normalizeTelemetry, parseTelemetryConfig } from "../../src/domains/inference-engine/benchmarks/agentx/evidence/telemetry.js";
+import { parseNetworkLatencyConfig } from "../../src/domains/inference-engine/benchmarks/agentx/evidence/network-latency.js";
 
 // Opt-in: default tests neither install Python packages nor download tokenizers.
 const python = process.env.AGENTX_TEST_PYTHON;
