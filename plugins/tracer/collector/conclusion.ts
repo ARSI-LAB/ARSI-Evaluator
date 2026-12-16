@@ -1,19 +1,18 @@
 /** Evaluation conclusion engine shared by the dashboard and the RSI optimizer. */
 import { tokenTotals } from "./aggregate.js";
-import { MIN_TASKS, SUCCESS_EPS } from "./delta.js";
+import { configSummary } from "./attribution.js";
+import { MIN_TASKS } from "./delta.js";
 import { type Lang, msg } from "./i18n.js";
 import { round } from "./num.js";
 import { ERR_STATUS } from "./signals.js";
+import { compareTasks, type TaskComparison } from "./task-comparison.js";
 
 export const SCHEMA_VERSION = "EvalConclusion";
-const RULES_VERSION = 2;
+const RULES_VERSION = 4;
 // Task-level comparison (pass -> fail) holds even on small samples, but confidence must be tiered by sample size.
 const TASK_SAMPLE_MEDIUM = 5;
 // Below this many common tasks a task-level flip cannot veto a whole round: one task moving is not a regression.
 const TASK_SAMPLE_MIN = 3;
-// success unchanged but reward clearly down: 20% relative plus 0.1 absolute, avoiding percentage noise on small baselines.
-const REWARD_REL_DROP = 0.2;
-const REWARD_ABS_DROP = 0.1;
 const MAX_ACTIONS = 5;
 const MAX_CHALLENGES = 4;
 const MAX_EVIDENCE_TASKS = 10;
@@ -30,11 +29,6 @@ const CONFIDENCE_LABEL: Record<Lang, Record<string, string>> = {
 
 type Obj = Record<string, unknown>;
 
-interface ParentRef {
-  epoch?: unknown;
-  outcomes?: Obj[] | null;
-}
-
 interface AnalysisLike {
   source?: unknown;
   model?: unknown;
@@ -48,10 +42,6 @@ function asObject(value: unknown): Obj {
 
 function isNumber(value: unknown): value is number {
   return typeof value === "number";
-}
-
-function isRecord(value: unknown): value is Obj {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
 function listOf(value: unknown): Obj[] {
@@ -72,49 +62,10 @@ function confidence(nTasks: number): string {
   return "low";
 }
 
-function taskMap(outcomes: Obj[] | null | undefined): Map<string, Obj> {
-  const map = new Map<string, Obj>();
-  for (const outcome of outcomes ?? []) {
-    if (outcome.task_id) map.set(String(outcome.task_id), outcome);
-  }
-  return map;
-}
-
-/** Compare per task: a pass/fail flip is a hard regression, a clear reward drop is a soft one (an early quality signal). */
-function taskDiff(current: Map<string, Obj>, parent: Map<string, Obj>): [string[], string[], Obj[]] {
-  const regressed: string[] = [];
-  const improved: string[] = [];
-  const drops: Obj[] = [];
-  for (const [taskId, outcome] of current) {
-    const previous = parent.get(taskId);
-    if (previous === undefined) continue;
-    const compared = outcome.success != null && previous.success != null;
-    const currentOk = compared && Boolean(outcome.success);
-    const previousOk = compared && Boolean(previous.success);
-    if (previousOk && !currentOk) {
-      regressed.push(taskId);
-      continue;
-    }
-    if (currentOk && !previousOk) {
-      improved.push(taskId);
-      continue;
-    }
-    // When pass/fail is unchanged, a continuous reward decline is invisible to the success boolean.
-    const before = previous.reward;
-    const after = outcome.reward;
-    if (!isNumber(before) || !isNumber(after)) continue;
-    const drop = before - after;
-    if (before > 0 && drop >= REWARD_ABS_DROP && drop / Math.abs(before) >= REWARD_REL_DROP) {
-      drops.push({ task_id: taskId, before: round(before, 4), after: round(after, 4), delta: round(-drop, 4) });
-    }
-  }
-  drops.sort((a, b) => Number(a.delta) - Number(b.delta));
-  return [regressed.sort(), improved.sort(), drops];
-}
-
-/** Split delta into worse / better buckets; only judge when the overall delta is significant. */
+/** A P95 change cannot establish significance for a separate change in pass rate. */
 function metricChanges(delta: Obj | null): [Obj[], Obj[]] {
   if (!delta || !delta.significant) return [[], []];
+  const significant = stringsOf(delta.significant_metrics);
   const values = asObject(delta.values);
   const current = asObject(values.current);
   const previous = asObject(values.parent);
@@ -125,12 +76,12 @@ function metricChanges(delta: Obj | null): [Obj[], Obj[]] {
   };
 
   const successRate = delta.success_rate;
-  if (isNumber(successRate) && Math.abs(successRate) >= SUCCESS_EPS) {
+  if (significant.includes("success_rate") && isNumber(successRate)) {
     add(successRate < 0 ? worse : better, "success_rate", previous.success_rate, current.success_rate, successRate);
   }
   const p95 = delta.p95_latency_ms;
   const p95Before = previous.p95_latency_ms;
-  if (isNumber(p95) && isNumber(p95Before) && p95Before > 0 && Math.abs(p95) / Math.abs(p95Before) >= 0.1) {
+  if (significant.includes("p95_latency_ms") && isNumber(p95)) {
     add(p95 > 0 ? worse : better, "p95_latency_ms", p95Before, current.p95_latency_ms, p95);
   }
   const cost = delta.cost_per_task;
@@ -146,9 +97,7 @@ function decide(
   run: Obj,
   metrics: Obj,
   delta: Obj | null,
-  regressed: string[],
-  improved: string[],
-  rewardDrops: Obj[],
+  matches: TaskComparison,
   nCommon: number,
   attribution: Obj,
   lang: Lang,
@@ -171,20 +120,8 @@ function decide(
       msg(lang, "This run has no task outcomes, so no conclusion can be drawn", "本轮没有任何任务结果，无法下结论"),
     );
   }
-  if (attribution.changed === "benchmark" || stringsOf(attribution.keys).includes("benchmark")) {
-    return verdict(
-      "inconclusive",
-      "low",
-      "benchmark_changed",
-      msg(
-        lang,
-        "The benchmark or its scope changed, so metrics are not directly comparable",
-        "本轮评测集/范围发生变更，前后指标不可直接比较",
-      ),
-      {
-        keys: attribution.keys,
-      },
-    );
+  if (typeof attribution.blocked_by === "string") {
+    return verdict("inconclusive", "low", attribution.blocked_by, String(attribution.note), { keys: attribution.keys });
   }
   if (delta === null) {
     if (run.parent_id) {
@@ -206,6 +143,7 @@ function decide(
     );
   }
 
+  const { improved, regressed, rewardDrops, paired } = matches;
   const level = confidence(nCommon);
   // Verdict strength must match sample size: with only 1~2 common tasks, a single flip cannot veto a whole round.
   if ((regressed.length > 0 || improved.length > 0 || rewardDrops.length > 0) && nCommon < TASK_SAMPLE_MIN) {
@@ -285,8 +223,8 @@ function decide(
       "reward_regression",
       msg(
         lang,
-        `${rewardDrops.length} tasks still pass but dropped clearly in reward`,
-        `${rewardDrops.length} 个任务通过状态未变，但 reward 明显下滑`,
+        `${rewardDrops.length} tasks have a clear drop in reward`,
+        `${rewardDrops.length} 个任务的得分明显下滑`,
       ),
       {
         tasks: rewardDrops.slice(0, MAX_EVIDENCE_TASKS),
@@ -296,6 +234,39 @@ function decide(
   }
 
   const [worse, better] = metricChanges(delta);
+  // A faster run may have skipped verification. Require enough matched evidence for acceptance
+  // or a quality judgment, while still surfacing measured performance regressions.
+  const needsMatchedTasks = !worse.length || stringsOf(delta.significant_metrics).includes("success_rate");
+  if (needsMatchedTasks && nCommon < MIN_TASKS) {
+    return verdict(
+      "inconclusive",
+      "low",
+      "insufficient_samples",
+      msg(
+        lang,
+        `The sample is too small to judge regression (${nCommon} comparable tasks)`,
+        `样本量不足以判断回归（${nCommon} 个可比任务）`,
+      ),
+      {
+        common_tasks: nCommon,
+        min_tasks: MIN_TASKS,
+      },
+    );
+  }
+  // Unchanged common tasks cannot rule out a regression on the tasks missing from one side.
+  if (!worse.length && (paired.parent_only || paired.current_only)) {
+    return verdict(
+      "inconclusive",
+      "low",
+      "judgment_set_changed",
+      msg(
+        lang,
+        `The ${paired.samples} tasks judged in both runs were unchanged. Recheck the missing judgments before accepting this run.`,
+        `共同判分的 ${paired.samples} 道题结果都没变。部分题目只有一轮判分，需补齐判分才能确认是否提升。`,
+      ),
+      { common_tasks: paired.samples, parent_only: paired.parent_only, current_only: paired.current_only },
+    );
+  }
   const joinMetrics = (items: Obj[]): string =>
     items.map(item => String(item.metric)).join(lang === "zh" ? "、" : ", ");
   if (worse.length > 0 && better.length === 0) {
@@ -329,22 +300,6 @@ function decide(
       {
         regressions: worse,
         improvements: better,
-      },
-    );
-  }
-  if (level === "low") {
-    return verdict(
-      "inconclusive",
-      "low",
-      "insufficient_samples",
-      msg(
-        lang,
-        `The sample is too small to judge regression (${nCommon} comparable tasks)`,
-        `样本量不足以判断回归（${nCommon} 个可比任务）`,
-      ),
-      {
-        common_tasks: nCommon,
-        min_tasks: MIN_TASKS,
       },
     );
   }
@@ -424,6 +379,9 @@ function metricsOf(pop: Obj | null | undefined, tokens: Obj | null): Obj {
   const cost = record.cost_usd;
   return {
     tasks: record.tasks,
+    successes: record.successes,
+    success_samples: record.success_samples,
+    missing_pass_fail: record.missing_pass_fail,
     success_rate: record.success_rate,
     reward_mean: record.reward_mean,
     p50_latency_ms: record.p50_latency_ms,
@@ -452,8 +410,9 @@ function challenges(
   const decision = verdictObj.decision;
   const code = asObject(listOf(verdictObj.reasons)[0]).code;
   const record = asObject(analysis);
-  const findings = listOf(record.findings);
   const llmReady = record.source === "llm";
+  // The dashboard can copy the same rule signals into findings when no model is configured.
+  const findings = llmReady ? listOf(record.findings) : [];
   const highFindings = findings.filter(finding => finding.severity === "high");
   const highSignals = (signals ?? []).filter(signal => signal.severity === "high");
   const out: Obj[] = [];
@@ -540,7 +499,7 @@ function challenges(
   return out;
 }
 
-/** Build the conclusion object for one run; parent only needs {epoch, outcomes}. */
+/** Build the verdict from the same task comparison used for the reported delta. */
 export function buildConclusion(
   epoch: string,
   run: Obj | null,
@@ -549,52 +508,29 @@ export function buildConclusion(
   outcomes: Obj[] | null,
   traces: Obj[] | null = null,
   delta: Obj | null = null,
-  parent: ParentRef | null = null,
+  comparison: TaskComparison | null = null,
   analysis: AnalysisLike | null = null,
   lang: Lang = "en",
 ): Obj {
   const runRecord = asObject(run);
   const metrics = metricsOf(population, tokenTotals(outcomes));
   const taskInfo = taskSummary(outcomes);
-  const parentRecord = asObject(parent);
-  let regressed: string[] = [];
-  let improved: string[] = [];
-  let rewardDrops: Obj[] = [];
-  let nCommon = 0;
-  if (parentRecord.outcomes !== null && parentRecord.outcomes !== undefined) {
-    const current = taskMap(outcomes);
-    const previous = taskMap(parentRecord.outcomes as Obj[]);
-    nCommon = [...current.keys()].filter(key => previous.has(key)).length;
-    [regressed, improved, rewardDrops] = taskDiff(current, previous);
-  }
-  const attribution = asObject(delta).attribution ?? {
+  const attribution = asObject(delta?.attribution ?? {
     changed: "unknown",
     keys: [],
     unchanged: [],
     note: msg(lang, "No parent run to compare against, so attribution is unavailable", "无父轮次可对比，无法归因"),
-  };
-  const verdictObj = decide(
-    runRecord,
-    metrics,
-    delta,
-    regressed,
-    improved,
-    rewardDrops,
-    nCommon,
-    asObject(attribution),
-    lang,
-  );
+  });
+  const matches = !comparison || attribution.blocked_by ? compareTasks([], []) : comparison;
+  const { regressed, improved, rewardDrops, paired, rewardPairs, hasBinaryResults } = matches;
+  const passFailPairs = paired.samples;
+  // Match the sample to the evidence. Reward-only measurements cannot increase confidence in pass/fail flips.
+  const useRewards = !regressed.length && !improved.length && (rewardDrops.length > 0 || !hasBinaryResults);
+  const nCommon = useRewards ? rewardPairs : passFailPairs;
+  const verdictObj = decide(runRecord, metrics, delta, matches, nCommon, attribution, lang);
   // Verdicts come only from rules; challenges merely flag that someone disagrees and never take part in the decision.
   verdictObj.decided_by = "rules";
   verdictObj.challenges = challenges(verdictObj, analysis, signals, nCommon, lang);
-  let config: unknown = runRecord.config;
-  if (typeof config === "string") {
-    try {
-      config = JSON.parse(config) as unknown;
-    } catch {
-      config = null;
-    }
-  }
   return {
     schema_version: SCHEMA_VERSION,
     engine: {
@@ -607,11 +543,11 @@ export function buildConclusion(
       status: runRecord.status,
       candidate_id: runRecord.candidate_id,
       parent_id: runRecord.parent_id,
-      config: isRecord(config) ? config : null,
+      config: configSummary(runRecord),
     },
     verdict: verdictObj,
     metrics,
-    task_summary: taskInfo,
+    task_summary: { ...taskInfo, comparable_pass_fail: passFailPairs, comparable_rewards: rewardPairs },
     delta_vs_parent: delta,
     attribution,
     next_actions: nextActions(signals),
@@ -677,6 +613,9 @@ export function conclusionMarkdown(conclusion: Obj, lang: Lang = "en"): string {
   const tokens = asObject(metrics.tokens);
   const rows: Array<[string, unknown]> = [
     ["tasks", metrics.tasks],
+    ["successes", metrics.successes],
+    ["success_samples", metrics.success_samples],
+    ["missing_pass_fail", metrics.missing_pass_fail],
     ["success_rate", num(metrics.success_rate, 4)],
     ["reward_mean", num(metrics.reward_mean, 4)],
     ["p50_latency_ms", num(metrics.p50_latency_ms, 0)],
@@ -727,40 +666,29 @@ export function conclusionMarkdown(conclusion: Obj, lang: Lang = "en"): string {
       if (key === "success_rate") value = Number(value) * 100;
       changes.push(`${key} ${signedFixed(Number(value), digits)}${unit}`);
     }
-    lines.push(
-      msg(lang, `## Versus parent ${String(delta.parent_epoch)}`, `## 对比父轮次 ${String(delta.parent_epoch)}`),
-      "",
-      msg(
-        lang,
-        `- ${changes.length > 0 ? changes.join(", ") : "Core metrics unchanged"}`,
-        `- ${changes.length > 0 ? changes.join("，") : "核心指标无变化"}`,
-      ),
-      msg(
-        lang,
-        `- Significance: ${delta.significant ? "significant" : "not significant"}`,
-        `- 显著性：${delta.significant ? "显著" : "不显著"}`,
-      ),
-    );
+    lines.push(msg(lang, `## Versus parent ${String(delta.parent_epoch)}`, `## 对比父轮次 ${String(delta.parent_epoch)}`), "");
+    if (changes.length) {
+      lines.push(`- ${changes.join(lang === "zh" ? "，" : ", ")}`);
+      const significant = stringsOf(delta.significant_metrics);
+      const paired = asObject(delta.paired_success_rate);
+      if (significant.length) {
+        lines.push(msg(lang, `- Significant changes in ${significant.join(", ")}`, `- 变化显著的指标为 ${significant.join("、")}`));
+      } else if (!paired.current_only && !paired.parent_only) {
+        lines.push(msg(lang, "- No significant changes detected", "- 未检出显著变化"));
+      }
+    }
+    if (delta.success_rate_note) lines.push(`- ${delta.success_rate_note}`);
     const diffCi = asObject(delta.success_rate_ci).diff;
     if (Array.isArray(diffCi)) {
-      lines.push(
-        msg(
-          lang,
-          `- Success-rate change 95% CI [${signedFixed(Number(diffCi[0]) * 100, 1)}pp, ${signedFixed(Number(diffCi[1]) * 100, 1)}pp]${
-            Number(diffCi[0]) <= 0 && Number(diffCi[1]) >= 0 ? ", crossing 0 means noise" : ""
-          }`,
-          `- 成功率变化 95% 区间 [${signedFixed(Number(diffCi[0]) * 100, 1)}pp, ${signedFixed(Number(diffCi[1]) * 100, 1)}pp]${
-            Number(diffCi[0]) <= 0 && Number(diffCi[1]) >= 0 ? "，跨 0 视为噪声" : ""
-          }`,
-        ),
-      );
+      const interval = `[${signedFixed(Number(diffCi[0]) * 100, 1)}pp, ${signedFixed(Number(diffCi[1]) * 100, 1)}pp]`;
+      lines.push(msg(lang, `- 95% CI for the overall success-rate change ${interval}`, `- 整体成功率变化的 95% 区间 ${interval}`));
     }
     const attribution = asObject(conclusion.attribution);
     lines.push(
       msg(
         lang,
-        `- Attribution: ${String(attribution.changed ?? "unknown")} ${String(attribution.note ?? "")}`,
-        `- 归因：${String(attribution.changed ?? "未知")} ${String(attribution.note ?? "")}`,
+        `- ${String(attribution.note ?? "Configuration comparison unavailable.")}`,
+        `- ${String(attribution.note ?? "无法比较配置。")}`,
       ),
     );
     lines.push("");

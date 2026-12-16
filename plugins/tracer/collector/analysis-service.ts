@@ -2,9 +2,8 @@
 import { mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { attachParentPerf, buildFeedback, isProfilingRun, population, profilingPerf } from "./aggregate.js";
+import { attachParentPerf, compareWithParent, isProfilingRun, population, prepareFeedback, profilingPerf } from "./aggregate.js";
 import { buildConclusion, conclusionMarkdown } from "./conclusion.js";
-import { computeDelta, findParent } from "./delta.js";
 import { findDirByName } from "./discovery.js";
 import { type Lang, msg, scopeOf } from "./i18n.js";
 import { analyzeEpoch } from "./llm-analysis.js";
@@ -24,7 +23,7 @@ interface ConclusionOptions {
   outcomes?: Obj[] | null;
   population?: Obj | null;
   signals?: Obj[] | null;
-  delta?: Obj | null;
+  comparison?: ReturnType<typeof compareWithParent>;
   analysis?: Obj | null;
   lang?: Lang;
 }
@@ -138,10 +137,12 @@ export function exportAnalysis(epoch: string, runDir: string | null = null, lang
     // viewing one language never overwrites the other on disk.
     const target = lang === "zh" ? join(out, "zh") : out;
     mkdirSync(target, { recursive: true });
-    const conclusion = conclusionOf(epoch, { lang });
-    const signals = signalsPayload(epoch, lang);
     const run = RT.db.getRun(epoch) ?? {};
-    const feedback = buildFeedback(epoch, run, RT.db.listTraces(epoch), RT.db.listOutcomes(epoch), RT.db, lang);
+    const traces = RT.db.listTraces(epoch);
+    const outcomes = RT.db.listOutcomes(epoch);
+    const { feedback, context } = prepareFeedback(epoch, run, traces, outcomes, RT.db, lang);
+    const conclusion = conclusionOf(epoch, { ...context, lang });
+    const signals = signalsPayload(epoch, lang);
     feedback.analysis = asObject(conclusion.analysis);
     feedback.conclusion = conclusion;
     const files: Record<string, string> = {
@@ -259,14 +260,6 @@ function stableJson(value: unknown): string {
   return JSON.stringify(value);
 }
 
-/** Task-level delta only needs the parent's outcomes, not a full population pass. */
-function parentContext(epoch: string, run: Obj | null): Obj | null {
-  if (!run || !run.parent_id) return null;
-  const [parentEpoch] = findParent(RT.db, epoch, run);
-  if (!parentEpoch) return null;
-  return { epoch: parentEpoch, outcomes: RT.db.listOutcomes(parentEpoch) };
-}
-
 /** Build the conclusion, reusing any intermediate results already computed. */
 export function conclusionOf(epoch: string, options: ConclusionOptions = {}): Obj {
   const store = RT.db;
@@ -276,16 +269,9 @@ export function conclusionOf(epoch: string, options: ConclusionOptions = {}): Ob
   const outcomes = options.outcomes ?? store.listOutcomes(epoch);
   const pop = options.population ?? population(traces, outcomes);
   const signals: Obj[] = options.signals ?? buildSignals(traces, outcomes, pop, lang);
-  let delta = options.delta ?? null;
-  if (delta === null && run.parent_id) {
-    const [parentEpoch, parentRun] = findParent(store, epoch, run);
-    if (parentEpoch) {
-      const parentPop = population(store.listTraces(parentEpoch), store.listOutcomes(parentEpoch));
-      delta = computeDelta(run, pop, parentRun, parentPop, parentEpoch, lang)[0];
-    }
-  }
+  const { delta, matches } = options.comparison ?? compareWithParent(epoch, run, pop, outcomes, store, lang);
   const analysis = options.analysis ?? (store.getLatestAnalysis(epoch, scopeOf("epoch", lang)) as Obj | null);
-  return buildConclusion(epoch, run, pop, signals, outcomes, traces, delta, parentContext(epoch, run), analysis, lang);
+  return buildConclusion(epoch, run, pop, signals, outcomes, traces, delta, matches, analysis, lang);
 }
 
 export function conclusionPayload(epoch: string, format = "json", lang: Lang = "en"): Obj | string {

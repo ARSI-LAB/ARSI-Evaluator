@@ -267,16 +267,26 @@ function fbHTML(d){
     const money=v=>v==null?"—":(Math.abs(v)<1e-9?"$0.0000":(v>0?"+":"-")+"$"+Math.abs(Number(v)).toFixed(4));
     const money0=v=>v==null?"—":"$"+Number(v).toFixed(4);
     const sgn=(v,u,n)=>v==null?"—":Math.abs(v)<1e-9?"0"+u:(v>0?"+":"")+Number(v).toFixed(n)+u;
+    const paired=dl&&dl.paired_success_rate, coverage=dl&&dl.judgment_coverage;
+    const unmatched=paired&&(paired.parent_only||paired.current_only);
+    const pp=v=>v==null?"—":sgn(v*100,"pp",1);
     // g: 1 means higher is better, -1 means lower is better, 0 means no coloring.
     const rows=[
-      {k:tr("Success rate"),key:"success_rate",c:pct(p.success_rate),p:dl?pct(pval.success_rate):"—",
-       d:dl?sgn(dl.success_rate*100,"pp",1):"—",raw:dl?dl.success_rate:null,g:1},
+      {k:tr(paired?"Overall success rate":"Success rate"),key:"success_rate",c:pct(p.success_rate),p:dl?pct(pval.success_rate):"—",
+       d:pp(dl&&dl.success_rate),raw:dl&&dl.success_rate,g:unmatched?0:1},
       {k:"tasks",key:"tasks",c:nn(p.tasks),p:dl?nn((dl.samples||{}).parent):"—",
        d:dl&&(dl.samples||{}).parent!=null?(()=>{const n=(p.tasks||0)-(dl.samples.parent||0);return n>0?"+"+n:String(n);})():"—",raw:null,g:0},
       {k:"P50",key:"p50_latency_ms",c:dur(p.p50_latency_ms),p:dl?dur(pval.p50_latency_ms):"—",
        d:dl?dur(dl.p50_latency_ms,true):"—",raw:dl?dl.p50_latency_ms:null,g:-1},
       {k:"P95",key:"p95_latency_ms",c:dur(p.p95_latency_ms),p:dl?dur(pval.p95_latency_ms):"—",
        d:dl?dur(dl.p95_latency_ms,true):"—",raw:dl?dl.p95_latency_ms:null,g:-1}];
+    if(paired&&coverage&&(paired.samples||unmatched)){
+      rows.splice(1,0,
+        {k:tr("Matched success rate"),key:"paired_success_rate",c:pct(paired.current),p:pct(paired.parent),
+         d:pp(paired.change),raw:paired.change,g:1},
+        {k:tr("Judgment coverage"),key:"judgment_coverage",c:pct(coverage.current),p:pct(coverage.parent),
+         d:pp(coverage.change),raw:coverage.change,g:1});
+    }
     if(noPrice){
       rows.push({k:"tokens",key:"tokens",c:tokFmt(tkn.total),p:"—",d:"—",raw:null,g:0});
     }else{
@@ -302,21 +312,13 @@ function fbHTML(d){
     // Fold the old Delta block's notes under the table: status chips on line one, plain-language explanation on line two.
     h+='<div class="cmpmeta">';
     if(dl){
-      const at=dl.attribution||{},dci=(dl.success_rate_ci||{}).diff,sm=dl.samples||{};
-      h+='<div class="cmpchips"><span class="stchip">'+esc(dl.significant?tr("significant change"):tr("no significant change"))+'</span>'+
+      const at=dl.attribution||{};
+      const status=at.blocked_by?tr("not comparable"):dl.significant?tr("significant change")+" ("+dl.significant_metrics.join(", ")+")":
+        unmatched?tr("Different tasks judged"):tr("no significant change");
+      h+='<div class="cmpchips"><span class="stchip">'+esc(status)+'</span>'+
         '<span class="hint" title="'+esc(dl.parent_epoch||"")+'">vs '+esc(String(dl.parent_epoch||"—").slice(0,8))+'</span>'+
         '<span class="hint" title="'+esc(at.keys?at.keys.join(", "):"")+'">'+tr("attribution")+' '+esc(at.changed||tr("unknown"))+(at.keys&&at.keys.length?" ("+esc(at.keys.join(", "))+")":"")+'</span></div>';
-      // Interval numbers stay in the API and artifacts; the panel explains in plain words whether a conclusion can be drawn.
-      let why="";
-      if(dci){
-        const cross=dci[0]<=0&&dci[1]>=0;
-        const small=(sm.current||0)<MIN_TASKS||(sm.parent||0)<MIN_TASKS;
-        why=cross?tr("The success-rate change could still be real or sampling noise")
-          :(dci[0]>0?tr("The success-rate gain exceeds sampling noise, so it is likely a real improvement"):tr("The success-rate drop exceeds sampling noise, so it is likely a real regression"));
-        if(small)why+=tr(" (this round {cur} / parent {parent} tasks; the sample is small, for reference only)",{cur:nn(sm.current),parent:nn(sm.parent)});
-      }
-      // The attribution note and the significance explanation are one layer of information; merge them so the two lines don't each tell half.
-      if(at.note)why+=(why?tr("; "):"")+at.note;
+      const why=[dl.success_rate_note,at.note].filter(Boolean).join(" ");
       if(why)h+='<div class="cmpwhy">'+esc(why)+'</div>';
     }else{
       h+='<div class="cmpwhy">'+(d.explain?esc(d.explain):tr("No parent to compare against; this round is recorded as the baseline"))+'</div>';

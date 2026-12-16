@@ -1,6 +1,6 @@
 /** HTTP routes for feedback, conclusions, signals and LLM analysis. */
 import * as LLM from "./llm-analysis.js";
-import { buildFeedback, population } from "./aggregate.js";
+import { population, prepareFeedback } from "./aggregate.js";
 import {
   analyzing,
   artifactsOf,
@@ -22,7 +22,7 @@ import { type Lang, langOfHeaders, msg, scopeOf } from "./i18n.js";
 import { analyzeEpoch, analyzeTrajectory } from "./llm-analysis.js";
 import { RT, authorized } from "./runtime.js";
 import { replyJson, unauthorized, type Router } from "./server.js";
-import { analyzeDigest, buildSignals, signalsToFindings, type Signal } from "./signals.js";
+import { analyzeDigest, buildSignals, signalsToFindings } from "./signals.js";
 
 type Obj = Record<string, unknown>;
 
@@ -30,10 +30,6 @@ const NO_STORE = { "Cache-Control": "no-store" };
 
 function asObject(value: unknown): Obj {
   return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Obj) : {};
-}
-
-function listOf(value: unknown): unknown[] {
-  return Array.isArray(value) ? value : [];
 }
 
 function requestLang(ctx: { query(name: string): string | null; req: { headers: Record<string, string | string[] | undefined> } }): Lang {
@@ -54,12 +50,10 @@ export function feedbackPayload(epoch: string | null, target: string | null, lan
   const run = RT.store.getRun(ep) ?? {};
   const traces = RT.store.listTraces(ep);
   const outcomes = RT.store.listOutcomes(ep);
-  const fb = buildFeedback(ep, run, traces, outcomes, RT.store, lang);
-  // target filtering only affects the panel; the verdict uses all signals.
-  const allSignals = fb.signals;
-  if (target) {
-    fb.signals = listOf(fb.signals).filter(signal => asObject(signal).target === target);
-  }
+  const { feedback: fb, context } = prepareFeedback(ep, run, traces, outcomes, RT.store, lang);
+  // Target filtering only affects the panel. The verdict uses all signals.
+  const visibleSignals = target ? context.signals.filter(signal => signal.target === target) : context.signals;
+  fb.signals = visibleSignals;
   // English is canonical; Chinese is only valid while it was translated from the current English
   // payload, so a stale translation is rebuilt instead of being served or mixed in.
   const configured = LLM.config() !== null;
@@ -88,22 +82,13 @@ export function feedbackPayload(epoch: string | null, target: string | null, lan
       source: "rules",
       model: null,
       digest_hash: null,
-      findings: signalsToFindings(fb.signals as Signal[]),
+      findings: signalsToFindings(visibleSignals),
     };
     if (LLM.STATS.last_error) analysis.llm_error = LLM.STATS.last_error;
   }
   fb.analysis = analysis;
   fb.artifacts = artifactsOf(run);
-  fb.conclusion = conclusionOf(ep, {
-    run,
-    traces,
-    outcomes,
-    population: fb.population as Obj,
-    signals: allSignals as Obj[],
-    delta: fb.delta_vs_parent as Obj | null,
-    analysis,
-    lang,
-  });
+  fb.conclusion = conclusionOf(ep, { ...context, analysis, lang });
   fb.lang = lang;
   fb.llm = {
     calls: LLM.STATS.calls,

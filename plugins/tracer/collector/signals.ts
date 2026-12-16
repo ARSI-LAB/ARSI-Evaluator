@@ -2,7 +2,7 @@
 import { type Lang, msg } from "./i18n.js";
 import { round } from "./num.js";
 
-export const ERR_STATUS = new Set(["error", "failed", "failure", "timeout"]);
+export const ERR_STATUS = new Set(["error", "failed", "failure", "timeout", "timed-out"]);
 const SEV_ORDER: Record<string, number> = { high: 0, medium: 1, low: 2 };
 
 const SUCCESS_RATE_MIN = 0.8;
@@ -100,11 +100,12 @@ function outcomeSignals(population: Obj, outcomes: Obj[], out: Signal[], lang: L
           "Inspect failed task trajectories; fix tool calls and the retry policy first",
           "抽查失败任务的轨迹，优先修工具调用与重试策略",
         ),
-        { tasks: population.tasks, success_rate: successRate, metric: "success_rate", failed_tasks: failed.slice(0, 10) },
+        { tasks: population.tasks, success_samples: population.success_samples, success_rate: successRate,
+          metric: "success_rate", failed_tasks: failed.slice(0, 10) },
         msg(
           lang,
-          `${failed.length} of ${Number(population.tasks ?? 0)} tasks failed`,
-          `${Number(population.tasks ?? 0)} 个任务中 ${failed.length} 个失败`,
+          `${failed.length} of ${population.success_samples} tasks with pass/fail results failed`,
+          `${population.success_samples} 个有对错判定的任务中，${failed.length} 个未通过`,
         ),
       ),
     );

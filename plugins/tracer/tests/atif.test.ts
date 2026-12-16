@@ -1,4 +1,4 @@
-import { fixtureTrajectory, inferenceIdentity, storeRun, storeRecord, measurementRecord } from "../../../tests/fixtures/results/store-fixture.js";
+import { fixtureFailure, fixtureTrajectory, inferenceIdentity, storeRun, storeRecord, measurementRecord } from "../../../tests/fixtures/results/store-fixture.js";
 import { buildFileManifest } from "../../../src/core/artifacts/artifacts.js";
 import { moveStepEvidence } from "../../../src/core/artifacts/step-evidence.js";
 import { LocalRunStore } from "../../../src/plugins/stores/local.js";
@@ -6,6 +6,8 @@ import { TracerClient } from "../client.js";
 import { parseTracerConfig } from "../config.js";
 import { TracerStore } from "../store.js";
 import { outcomeFromResult } from "../collector/outcome.js";
+import { conclusionOf, exportAnalysis } from "../collector/analysis-service.js";
+import { conclusionMarkdown } from "../collector/conclusion.js";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { resolve, join } from "node:path";
 import { runInNewContext } from "node:vm";
@@ -47,6 +49,72 @@ function collector(root: string) {
   RT.start(cfg, new State(cfg), db);
   return db;
 }
+
+test("execution timeouts count as errors independently of pass/fail and reward", async () => {
+  const db = collector(resolve(".scratch"));
+  const runId = "timeout-summary";
+  try {
+    await handleDoc(null, storeRecord({ runId, taskId: "pass", attemptId: "pass" }));
+    for (const [taskId, status, phase, code] of [
+      ["verify-timeout", "timed-out", "verify", "VERIFY_TIMEOUT"],
+      ["solver-timeout", "timed-out", "solve", "SOLVER_AGENT_TIMEOUT"],
+      ["failed", "failed", "verify", "VERIFY_EXEC_FAILED"],
+      ["cancelled", "cancelled", "execute", "RUN_CANCELLED"],
+    ] as const) {
+      const row = storeRecord({ runId, taskId, attemptId: taskId });
+      row.executionStatus = status;
+      row.errors = [fixtureFailure(phase, code, taskId)];
+      row.assessment = phase === "solve" ? { status: "valid", passed: false, score: 0 } : { status: "unavailable", reason: code };
+      row.result = { schema: "harness.result", version: 1, payload: { solve: null, verdict: null } };
+      await handleDoc(null, row);
+    }
+    db.finishRun(runId);
+    expect(db.getOutcome(runId, "verify-timeout")).toMatchObject({ status: "timed-out", success: null, reward: null });
+    expect(db.getOutcome(runId, "solver-timeout")).toMatchObject({ status: "timed-out", success: false, reward: 0 });
+    const report = conclusionOf(runId);
+    expect(report.metrics).toMatchObject({ tasks: 5, success_samples: 2, success_rate: 0.5, reward_mean: 0.5 });
+    expect(report.task_summary).toMatchObject({ passed: 1, failed: 1, errored: 3 });
+    expect(conclusionMarkdown(report)).toContain("Passed 1 / failed 1 / errored 3");
+    db.addOutcome(runId, { task_id: "external", status: "timeout", success: null });
+    expect(conclusionOf(runId).task_summary).toMatchObject({ errored: 4, failed: 1 });
+  } finally {
+    db.close();
+    RT.store = null;
+  }
+});
+
+test("exported feedback and verdict agree when timeouts remove the parent's failures", async () => {
+  await mkdir(resolve(".scratch"), { recursive: true });
+  const root = await mkdtemp(resolve(".scratch/tracer-judgments-"));
+  const db = collector(root);
+  try {
+    db.upsertRun("base", "base");
+    db.upsertRun("candidate", "candidate", "base");
+    for (let i = 0; i < 40; i++) {
+      const taskId = String(i);
+      db.addOutcome("base", { task_id: taskId, success: i < 20 });
+      db.addOutcome("candidate", {
+        task_id: taskId, success: i < 20 ? true : null, status: i < 20 ? "completed" : "timed-out",
+      });
+    }
+    db.finishRun("base");
+    db.finishRun("candidate");
+    const report = conclusionOf("candidate");
+    expect(report.task_summary).toMatchObject({ comparable_pass_fail: 20, errored: 20, failed: 0 });
+    expect(report.verdict).toMatchObject({ decision: "inconclusive", reasons: [{ code: "judgment_set_changed" }] });
+    exportAnalysis("candidate", root);
+    const saved: unknown = JSON.parse(await readFile(join(root, "analysis", "feedback.json"), "utf8"));
+    expect(saved).toMatchObject({
+      delta_vs_parent: report.delta_vs_parent,
+      conclusion: { delta_vs_parent: report.delta_vs_parent, verdict: report.verdict },
+    });
+    expect(await readFile(join(root, "analysis", "conclusion.md"), "utf8")).toContain("20 tasks judged in both runs");
+  } finally {
+    db.close();
+    RT.store = null;
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 test.each([false, true])("live measurement summaries join their own archived trajectories (reopen=%s)", async reopen => {
   await mkdir(resolve(".scratch"), { recursive: true });

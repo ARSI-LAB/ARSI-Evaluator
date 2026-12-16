@@ -73,7 +73,7 @@ function trajMeta(traj){
     ?(fm.total_prompt_tokens||0)+(fm.total_completion_tokens||0)
     :(fm.extra?.total_tokens??u.total_tokens??null);
   const stt=String(traceField(traj,"status")||"").toLowerCase();
-  const cls=(!stt?"none":/error|fail|timeout|invalid/.test(stt)?"bad":/run|pending|start|progress/.test(stt)?"warn":"");
+  const cls=(!stt?"none":/error|fail|timeout|timed-out|invalid/.test(stt)?"bad":/run|pending|start|progress/.test(stt)?"warn":"");
   const ag=traj.agent||{},raw=String(ag.model_name||ag.name||"");
   const model=raw?(raw.indexOf("/")>=0?raw.split("/").slice(-1)[0]:raw):"";
   return {steps,cls,model,tok};
@@ -97,7 +97,7 @@ function renderProfView(){
     ["seed",w.seed!=null?w.seed:"—"],["dataset",w.dataset||"—"],["harness",s.harnessVersion||"—"]]
     .map(x=>`<div><span>${esc(x[0])}</span><b>${esc(String(x[1]))}</b></div>`).join("");
   const rows=attempts.map(t=>{
-    const st=String(traceField(t,"status")||"—"),cls=/error|fail|timeout/.test(st)?"bad":/completed|ok|success/.test(st)?"ok":"";
+    const st=String(traceField(t,"status")||"—"),cls=/error|fail|timeout|timed-out/.test(st)?"bad":/completed|ok|success/.test(st)?"ok":"";
     const start=traceTime(t,"started_at"),end=traceTime(t,"ended_at"),dur=start!=null&&end!=null?durText(end-start):"—";
     const id=String(t.attempt_id||t.session_id||"—");
     return `<tr><td><code title="${esc(id)}">${esc(id.slice(0,8))}</code></td>`+
@@ -208,7 +208,7 @@ let TRAJ=null,ROWS=[],T0=0,T1=1,ANYREAL=false,SEQ=0,STEPS=[],VIEW="waterfall",DA
 let SEL_KEY=null,CUR_ROWS=[],CUR_ROW=null,CUR_STEP=null;
 // Once the user picked a trace manually, new live traces no longer steal the view; FILTER holds the current query
 let USER_PICKED=false,FILTER="";
-const ERR_STATUS=new Set(["error","failed","failure","timeout"]);
+const ERR_STATUS=new Set(["error","failed","failure","timeout","timed-out"]);
 // Row key: the name column and track column each hold a DOM node, highlighted together via this key.
 // Flame rows in aggregate/expanded views have no step field, so read it from occ;
 // otherwise every row becomes "rundefined", selecting one highlights the whole column and ↑↓ never leaves the first row.
@@ -247,8 +247,6 @@ let T=new WeakMap();
 const COLLAPSED=new Set();
 const esc=s=>String(s==null?"":s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const fmtNum=n=>n==null?"—":Number(n).toLocaleString();
-// Aligned with delta.MIN_TASKS in the backend: below this sample count the statistics do not hold
-const MIN_TASKS=20;
 // Adaptive time units: raw milliseconds such as 2270415ms are unreadable
 function dur(ms,signed){
   if(ms==null||isNaN(ms))return"—";
@@ -468,9 +466,10 @@ function render(){
   ensureRewards();
   const oc=outcomeOf(TRAJ),rw=oc&&oc.reward;
   // Green for a pass and red for a failure; a missing outcome stays neutral instead of pretending to be 0
-  const rwCls=!oc?"nul":(oc.success?"ok":"bad");
+  const rwCls=oc?.success==null?"nul":(oc.success?"ok":"bad");
   const rwTxt=rw==null?"—":String(Math.round(rw*1000)/1000);
-  const rwTitle=oc?tr("task {id} · reward {rw} · {status}",{id:String(traceField(TRAJ,"task_id")||"—"),rw:rwTxt,status:oc.success?tr("passed"):tr("failed")}):tr("no evaluation result");
+  const rwStatus=oc?.success==null?tr("no pass/fail result"):(oc.success?tr("passed"):tr("failed"));
+  const rwTitle=oc?tr("task {id} · reward {rw} · {status}",{id:String(traceField(TRAJ,"task_id")||"—"),rw:rwTxt,status:rwStatus}):tr("no evaluation result");
   const st=(l,v)=>`<div class="stat"><span>${l}</span><b class="${v==="—"?"nul":""}">${v}</b></div>`;
   // Group summary stats by time / tokens / cost; seven flat numbers are hard to scan
   $("#summary").innerHTML=

@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import { outcomeFromResult } from "./outcome.js";
 import { round } from "./num.js";
 import { BoundedDeque, RT } from "./runtime.js";
+import { ERR_STATUS } from "./signals.js";
 
 export const KNOWN_KINDS = new Set(["trajectory", "outcome", "summary"]);
 // External producers may label a summary differently (AgentX writes kind=agentx).
@@ -152,7 +153,7 @@ function trajectoryStats(data: unknown): Obj | null {
     const item = step as Obj;
     const invocation = asObject(asObject(item.extra).invocation);
     const status = String(invocation.status ?? item.status ?? "").toLowerCase();
-    if (status === "error" || status === "failed" || status === "failure" || status === "timeout") errors += 1;
+    if (ERR_STATUS.has(status)) errors += 1;
     const metrics = asObject(item.metrics);
     for (const name of ["prompt_tokens", "completion_tokens"]) {
       const value = metrics[name];
