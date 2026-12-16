@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile, appendFile } from "node:fs/promises";
 import { join, posix } from "node:path";
 import { setTimeout } from "node:timers/promises";
-import { TrajectoryWriter, bindService, bindComponentService, captureServiceProfile, validateServiceEvidence, fingerprintConfig, redactDiagnostic, redactEvidence } from "arsi-evaluator";
+import { EvaluatorError, TrajectoryWriter, bindService, bindComponentService, captureServiceProfile, validateServiceEvidence, fingerprintConfig, redactDiagnostic, redactEvidence } from "arsi-evaluator";
 import type { JsonValue, WorkloadDriver, AttemptContext, EnvironmentSession, Workload, Measurement, PluginFactoryContext } from "arsi-evaluator";
 import { expectNonEmptyString, expectPositiveInteger, expectRecord } from "./validation.js";
 import { AisbenchRemoteClient, aisbenchBaseUrl } from "./ssh/client.js";
@@ -255,12 +255,15 @@ export class AisbenchSshDriver implements WorkloadDriver {
       await writeFile(join(context.paths.agent, "aisbench-summary.json"), JSON.stringify(observations, null, 2) + "\n");
       return { summary: `AISBench completed ${workload.dataCount} requests at concurrency ${workload.concurrency}`, usage: { inputTokens: null, outputTokens: null, totalTokens: null }, observations };
     } catch (error) {
+      let failure = error;
       if (started && !terminal) {
         try {
           await client.call("cancel", jobDir, fingerprint, {}, AbortSignal.timeout(30000));
           const stopped = await client.status(jobDir, fingerprint, 0, AbortSignal.timeout(30000));
           if (!["completed", "failed", "cancelled"].includes(stopped.state)) throw new Error("Cancellation not terminal");
-        } catch {
+        } catch (cause) {
+          failure = new EvaluatorError("CLEANUP_FAILED", "Remote cancellation unconfirmed; inspect remote-job.json before restarting",
+            {}, { cause: new AggregateError([error, cause], "AISBench failed to confirm a terminal state") });
           await writeFile(join(root, "cleanup-unconfirmed.json"), JSON.stringify({ jobDir, fingerprint }));
           await log("\nRemote cancellation unconfirmed; inspect remote-job.json before restarting.\n");
         }
@@ -269,7 +272,7 @@ export class AisbenchSshDriver implements WorkloadDriver {
         try { await client.download(jobDir, fingerprint, root, AbortSignal.timeout(30000)); }
         catch { await log("\nRemote artifact collection incomplete; remote job retained for recovery.\n"); }
       }
-      throw error;
+      throw failure;
     }
   }
 }

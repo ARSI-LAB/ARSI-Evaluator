@@ -9,6 +9,7 @@ import { startHostTelemetry, type HostNpuSampling } from "../../../runtimes/agen
 import { parseTelemetryConfig } from "../benchmarks/agentx/evidence/telemetry.js";
 import { agentXBridgeDigest } from "../../../runtimes/agentx/runtime.js";
 import { captureServiceProfile } from "../../../runtimes/agentx/service-profile.js";
+import { inferenceHttpError } from "../../../runtimes/shared/inference-endpoint.js";
 import { parseProfileConfig, collectionEvidence } from "../benchmarks/shared/service-collections.js";
 import { text } from "node:stream/consumers";
 import { fileURLToPath } from "node:url";
@@ -21,6 +22,13 @@ import { redactDiagnostic } from "../../../core/errors/diagnostics.js";
 import { assertJsonValue, expectNonEmptyString, expectPositiveInteger, expectRecord, rejectUnknown } from "../../../core/validation/input.js";
 
 const runner = fileURLToPath(new URL("../../../runtimes/sglang-gr/assets/measure.py", import.meta.url));
+
+function clientFailure(label: string, stderr: string, key: string) {
+  const diagnostic = stderr.trimEnd();
+  const status = /(?:^|\n)GR_SERVICE_AUTH_HTTP=(401|403)$/u.exec(diagnostic)?.[1];
+  if (status) return inferenceHttpError("recommendation", Number(status));
+  return new Error(label + ": " + redactDiagnostic(diagnostic.slice(-1000), [key]));
+}
 
 export function parseRecommendationDriverConfig(value: unknown) {
   const v = expectRecord(value, "recommendation driver");
@@ -75,7 +83,7 @@ export class RecommendationDriver implements WorkloadDriver {
         child.stdin.on("error", () => {}); // Exit status and stderr carry broken-pipe failures.
         try {
           child.stdin.write(JSON.stringify({ ...request, diagnosticRequests }) + "\n");
-          const failure = async () => new Error("GR diagnostic client failed: " + redactDiagnostic((await stderr).slice(-1000), [service.auth.value]));
+          const failure = async () => clientFailure("GR diagnostic client failed", await stderr, service.auth.value);
           const captured = await captureServiceProfile({ ...profile, collectorPython: this.config.pythonExecutable, endpoint: expectNonEmptyString(service.model.endpoint, "endpoint"),
             key: service.auth.value, directory: profile.traceDirectory, destination: join(directory, "trace"),
             exportTimeoutSeconds: profile.exportTimeoutSeconds, signal }, async () => {
@@ -109,7 +117,7 @@ export class RecommendationDriver implements WorkloadDriver {
       try {
         const [exit, stdout, stderr] = await Promise.all([handle.done, text(handle.stdout), text(handle.stderr)]);
         signal.throwIfAborted();
-        if (exit.code !== 0 || exit.signal !== null) throw new Error(this.engine + "-gr measurement failed: " + redactDiagnostic(stderr.trim().slice(-1000), [service.auth.value]));
+        if (exit.code !== 0 || exit.signal !== null) throw clientFailure(this.engine + "-gr measurement failed", stderr, service.auth.value);
         const result = expectRecord(JSON.parse(stdout), "GR terminal evidence");
         const jsonl = await readFile(join(output, "session.jsonl"), { encoding: "utf8", signal });
         const samples: JsonValue[] = jsonl.trim().split("\n").filter(Boolean).map(line => {

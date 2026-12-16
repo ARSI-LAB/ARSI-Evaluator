@@ -1,3 +1,4 @@
+import { setTimeout as delay } from "node:timers/promises";
 import { inferenceCodec } from "../../src/domains/inference-engine/result.js";
 import "../fixtures/network-fetch.js";
 import { resultDirectory } from "../../src/core/artifacts/artifacts.js";
@@ -113,6 +114,37 @@ test("tokenizer resume reuses its pinned revision, and content changes alter its
   const second = await lockAgentXLexicon("tokenizer", undefined, join(path, "cache"), resolve, signal());
   expect(second.digest).not.toBe(first.digest);
   expect(await readFile(join(first.path, "tokenizer.json"), "utf8")).toBe("first");
+});
+
+test.each(["installation", "environment"] as const)("batch preparation limits the driver %s before execution", async slow => {
+  const value = measurementFixture(await root());
+  cleanup.push(() => value.dispose());
+  const { components, config, driver } = value;
+  config.experiment.run.onError = "continue";
+  config.experiment.run.preparation = { mode: "batch", concurrency: 1,
+    ...(slow === "environment" && { environmentTimeoutSeconds: 0.05 }) };
+  components.benchmark.planRun = async (refs, source, signal) => ({
+    tasks: await Promise.all(refs.map(ref => components.benchmark.prepare(ref, source, signal))),
+    preparation: { defaultTimeoutSeconds: slow === "installation" ? 0.05 : 5 }, policy: { version: "1", source: "test" },
+  });
+  driver.runtimeInstallation = async signal => {
+    if (slow === "installation") await delay(300, undefined, { signal });
+    return { id: "test", commands: [], files: [], probes: [] };
+  };
+  components.environment.supportsRuntimeInstallation = true;
+  const materialize = vi.fn<NonNullable<typeof components.environment.materialize>>(async (spec, active) => {
+    if (slow === "environment") await delay(300, undefined, { signal: active });
+    return spec;
+  });
+  components.environment.materialize = materialize;
+  const execute = vi.spyOn(driver, "runWorkload");
+  const result = await runEngine({ ...value, signal: signal() });
+  expect(result.records[0]).toMatchObject({ executionStatus: "failed", errors: [{ code: "ENV_PREPARATION_TIMEOUT" }] });
+  const timing = result.run.preparationRounds?.[0]?.tasks?.[0];
+  expect(timing?.environmentTimeouts?.solve).toMatchObject({ baseSeconds: 0.05, multiplier: 1, finishedAt: expect.any(String) });
+  expect(timing?.phaseDurationMs.solveEnvironment).toBeGreaterThan(0);
+  expect(materialize).toHaveBeenCalledTimes(slow === "environment" ? 1 : 0);
+  expect(execute).not.toHaveBeenCalled();
 });
 
 test("performance payload survives public projection; timeout remains incomplete and resume restarts it", async () => {

@@ -264,9 +264,12 @@ def measure(config, protocol=None):
         try:
             response = http(route, payload, config["timeout"])
         except (OSError, ValueError, HTTPException) as exc:
-            row["error"] = f"HTTP {exc.code}" if isinstance(exc, urllib.error.HTTPError) else type(exc).__name__
             if isinstance(exc, urllib.error.HTTPError):
                 exc.close()
+                if exc.code in (401, 403):
+                    # The same credentials apply to every point. Stop before the next request.
+                    raise
+            row["error"] = f"HTTP {exc.code}" if isinstance(exc, urllib.error.HTTPError) else type(exc).__name__
             return row
         elapsed = (time.perf_counter() - start) * 1000
         row.update(e2eMs=elapsed, ttftMs=elapsed)  # Historical GR first-visible-response proxy.
@@ -388,5 +391,8 @@ if __name__ == "__main__":
             if result is not None:
                 print(json.dumps(result, allow_nan=False), file=output_stream)
     except Exception as error:
-        print(f"{type(error).__name__}: {error}", file=sys.stderr)
+        if isinstance(error, urllib.error.HTTPError) and error.code in (401, 403):
+            print(f"GR_SERVICE_AUTH_HTTP={error.code}", file=sys.stderr)
+        else:
+            print(f"{type(error).__name__}: {error}", file=sys.stderr)
         sys.exit(1)

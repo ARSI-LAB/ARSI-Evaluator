@@ -24,7 +24,15 @@ test.each([true, false])("transport failure reconciles remote ownership; termina
     .mockRejectedValueOnce(new Error("transport disconnected"))
     .mockResolvedValueOnce(status(terminal ? "cancelled" : "running"));
   try {
-    await expect(solver.runWorkload({ id: "task", label: "fixture", payload: { kind: "aisbench", schemaVersion: 1, workload: parseWorkload({}), bundleDigest: await bundleDigest() } }, session, { key: { runId: "run", taskId: "task", attemptId: "attempt" }, paths: { root: directory, agent: join(directory, "agent"), artifacts: join(directory, "artifacts"), verifier: join(directory, "verifier") }, signal: new AbortController().signal })).rejects.toThrow("transport disconnected");
+    const work = solver.runWorkload({ id: "task", label: "fixture", payload: { kind: "aisbench", schemaVersion: 1,
+      workload: parseWorkload({}), bundleDigest: await bundleDigest() } }, session, {
+      key: { runId: "run", taskId: "task", attemptId: "attempt" },
+      paths: { root: directory, agent: join(directory, "agent"), artifacts: join(directory, "artifacts"), verifier: join(directory, "verifier") },
+      signal: new AbortController().signal,
+    });
+    if (terminal) await expect(work).rejects.toThrow("transport disconnected");
+    else await expect(work).rejects.toMatchObject({ code: "CLEANUP_FAILED", cause: { errors: [expect.objectContaining({
+      message: "transport disconnected" }), expect.any(Error)] } });
     expect(call.mock.calls.map(args => args[0])).toEqual(["start", "cancel"]);
     const trajectory = await readFile(join(directory, "agent/trajectory.json"), "utf8");
     const doc = JSON.parse(trajectory);

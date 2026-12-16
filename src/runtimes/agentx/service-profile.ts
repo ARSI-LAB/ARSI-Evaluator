@@ -1,4 +1,5 @@
-import { inferenceServiceRoot } from "../shared/inference-endpoint.js";
+import { EvaluatorError } from "../../core/errors/evaluator-error.js";
+import { inferenceHttpError, inferenceServiceRoot } from "../shared/inference-endpoint.js";
 import { execFile } from "node:child_process";
 import { chmod, mkdir, mkdtemp, realpath, writeFile } from "node:fs/promises";
 import { ProfileNode } from "./profile-node.js";
@@ -95,7 +96,9 @@ async function captureWindow<T>(options: ProfileOptions, node: ProfileNode | und
     try {
       const result = await post("stop_profile", fixed ? undefined : {}, AbortSignal.timeout(60000));
       if (!result.ok) throw new Error(`HTTP ${result.status}`);
-    } catch (cause) { throw new Error("Service stop_profile unconfirmed; check the service before collecting again", { cause }); }
+    } catch (cause) {
+      throw new EvaluatorError("CLEANUP_FAILED", "Service stop_profile unconfirmed; check the service before collecting again", {}, { cause });
+    }
   })();
   let measurement: T;
   let resources: Record<string, unknown> = {};
@@ -104,7 +107,7 @@ async function captureWindow<T>(options: ProfileOptions, node: ProfileNode | und
       with_stack: false, profile_by_stage: false }, AbortSignal.any([signal, AbortSignal.timeout(60000)]));
     if (!start.ok) {
       stop = start.status >= 500;
-      throw new Error(`Service start_profile returned HTTP ${start.status}`);
+      throw inferenceHttpError("start_profile", start.status);
     }
     // A loopback model URL may also be an SSH tunnel. Only sample the coordinator when node access was configured.
     const localHost = full && (!!node || (local && (!!options.devices || !!options.samplerPython)));

@@ -10,6 +10,46 @@ import { expect, test } from "vitest";
 import { runCli } from "../../src/cli/main.js";
 import { northStarLengths } from "../../src/domains/inference-engine/benchmarks/recommendation/config.js";
 
+test.each(["/v1/gr/catalog", "/v1/gr/beam_search"])("GR stops the sweep when %s rejects authentication", async route => {
+  const dir = await mkdtemp(join(tmpdir(), "gr-service-auth-"));
+  const calls: string[] = [];
+  const server = createServer((req, res) => {
+    calls.push(req.url ?? "");
+    req.resume();
+    if (req.url === route) res.writeHead(401);
+    res.end("{}");
+  });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Invalid fixture endpoint");
+    await writeFile(join(dir, "prompts.json"), '["prompt"]');
+    await writeFile(join(dir, "p1.json"), '{"0":[0]}');
+    await writeFile(join(dir, "p2.json"), '{"0,0":[0]}');
+    const config = join(dir, "auth.yaml");
+    const pythonExecutable = execFileSync(process.platform === "win32" ? "python" : "python3",
+      ["-c", "import sys; print(sys.executable)"], { encoding: "utf8" }).trim();
+    await writeFile(config, stringify({ benchmark: { name: "recommendation", config: { tag: "base" } },
+      evaluation: { target: { service: { model: "fixture", base_url: `http://127.0.0.1:${address.port}` },
+        load: { recommendation: { pythonExecutable } } }, concurrency: [1, 2],
+        workload: { type: "custom", inputs: [{ length: 128, file: "prompts.json" }],
+          prefix1File: "p1.json", prefix2File: "p2.json", warmup: 1, requests: 2 } },
+      output: { directory: join(dir, "results") } }));
+    const out: string[] = [], errors: string[] = [];
+    const code = await runCli(["run", config, "--api-key", "test-secret"],
+      { out: message => out.push(message), error: message => errors.push(message) });
+    expect(calls.filter(path => path === route), errors.join("\n")).toEqual([route]);
+    expect(code).not.toBe(0);
+    const path = await measurementPath(out.at(-1)!, "L128-c1");
+    const result = JSON.parse(await readFile(join(path, "result.json"), "utf8"));
+    expect(result.errors[0]).toMatchObject({ code: "MODEL_AUTH_FAILED", action: "abort_run", details: { httpStatus: 401 } });
+    expect(calls.filter(path => path === "/health")).toHaveLength(1);
+  } finally {
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 30000);
+
 test("five-length GR run uses single prompts, resets after warmup, and rebuilds the report offline", async () => {
   const dir = await mkdtemp(join(tmpdir(), "gr-north-star-"));
   const events: string[] = [];
