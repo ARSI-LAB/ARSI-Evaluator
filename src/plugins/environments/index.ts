@@ -44,7 +44,7 @@ export function apply(ctx: Context): void {
       };
     },
     (config, runtime) => new DockerEnvironment({ ...config, network: runtime.network, benchmarkName: runtime.benchmarkName,
-      ...(runtime.solverName ? { solverName: runtime.solverName } : {}), ...(runtime.imageConfigFingerprint ? { imageConfigFingerprint: runtime.imageConfigFingerprint } : {}), modelEndpoint: runtime.solverService ? runtime.services[runtime.solverService]?.model.endpoint ?? null : null,
+      ...(runtime.componentName ? { solverName: runtime.componentName } : {}), ...(runtime.imageConfigFingerprint ? { imageConfigFingerprint: runtime.imageConfigFingerprint } : {}), modelEndpoint: runtime.serviceName ? runtime.services[runtime.serviceName]?.model.endpoint ?? null : null,
       ...(runtime.onWarning === undefined ? {} : { onWarning: runtime.onWarning }) }),
     { nodeLocal: { dockerExecutable: "docker" } },
   );

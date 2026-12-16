@@ -187,8 +187,7 @@ test.skipIf(!enabled("docker"))("ZCode uses the Docker model gateway and scores 
     });
     await writeFile(configPath, JSON.stringify({
       services: { fixture: { model, base_url: mock.endpoint, api: "openai-completions", api_key: "${ZCODE_FIXTURE_KEY}" } },
-      benchmark: { name: "harbor", config: { source: { kind: "local", path: "./dataset" } },
-        solver: { name: "zcode", service: "fixture" } },
+      benchmark: { name: "harbor", config: { source: { kind: "local", path: "./dataset" } } }, evaluation: { solver: { name: "zcode", service: "fixture" } },
       environment: "docker",
       run: { maxTasks: 1, preparation: { environmentTimeoutSeconds: 1800, roundTimeoutSeconds: 1800 } },
       output: { directory: "./results" },
@@ -203,9 +202,8 @@ test.skipIf(!enabled("docker"))("ZCode uses the Docker model gateway and scores 
     const result = await new Evaluator().run({ ...options, env: { ZCODE_FIXTURE_KEY: secret } });
     if (result.kind !== "local") throw new Error("Expected evaluation on the local scheduler");
     const [attempt] = result.snapshot.records;
-    expect(attempt, JSON.stringify(attempt?.errors)).toMatchObject({ executionStatus: "completed", scoreStatus: "valid", verdict: { score: 1 },
-      collection: { trajectory: "complete" }, solve: { finalText: answer, usage: { inputTokens: 30, outputTokens: 14, totalTokens: 44 } } });
-    expect(result.snapshot.run.solverProvenance).toMatchObject({ zcodeVersion: "0.17.1" });
+    expect(attempt, JSON.stringify(attempt?.errors)).toMatchObject({ executionStatus: "completed", assessment: { status: "valid" }, result: { payload: { verdict: { score: 1 }, solve: { finalText: answer, usage: { inputTokens: 30, outputTokens: 14, totalTokens: 44 } } } }, collection: { trajectory: "complete" },  });
+    expect(result.snapshot.run.runtimeProvenance).toMatchObject({ zcodeVersion: "0.17.1" });
     expect(mock.requests).toHaveLength(2);
     for (const request of mock.requests) expect(request).toMatchObject({ model, authenticated: true });
     expect(mock.requests[1]?.input).toContain("written");

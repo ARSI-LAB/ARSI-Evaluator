@@ -1,3 +1,4 @@
+import { isWorkloadBenchmark } from "../../src/domains/inference-engine/contracts.js";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,16 +17,17 @@ const target = { service: { model: "vision", base_url: "http://localhost:9000/v1
 
 test("one target expands structured and native workloads, rejects legacy selectors and detects conflicting fields", async () => {
   const dir = await mkdtemp(join(tmpdir(), "inference-workload-"));
+  const registry = await openPluginRegistry();
   try {
     const file = join(dir, "experiment.yaml");
     await writeFile(join(dir, "targets.yaml"), stringify({ targets: { blue: target } }));
-    async function load(benchmark: object) {
-      await writeFile(file, stringify({ mode: "infer-engine", target: "blue", benchmark }));
-      return (await loadConfig(file, {}, { ...process.env, WORKLOAD_TEST_KEY: "fixture-reference" })).experiment;
+    async function load({ name, config, scenario, ...evaluation }: { name: string; config?: object; scenario?: string; [key: string]: unknown }) {
+      await writeFile(file, stringify({ protocol: "infer-engine", evaluation: { target: "blue", ...evaluation }, benchmark: { name, config, scenario } }));
+      return (await loadConfig(file, {}, { WORKLOAD_TEST_KEY: "fixture-reference" }, { registry })).experiment;
     }
     const request = { name: "aisbench", concurrency: [1, 8], collect: "all" };
     const named = await load({ ...request, workload: { type: "dataset", dataset: "textvqa_gen_base64", requests: 8 } });
-    expect(named.benchmark).toMatchObject({ name: "aisbench-native", evaluationScenario: "inference-engine",
+    expect(named.benchmark).toMatchObject({ name: "aisbench-native",
       config: { datasets: "textvqa_gen_base64", dataCount: 8, concurrency: [1, 8], measurementMode: "all", profiling: { serviceNode: "serving" } } });
     const paced = await load({ ...request, workload: { type: "dataset", dataset: "gsm8k_gen", inputTokens: 1024,
       outputTokens: 128, requests: 4, requestRate: 2, warmups: 2 } });
@@ -37,7 +39,7 @@ test("one target expands structured and native workloads, rejects legacy selecto
     const synthetic = await load({ ...request, workload: { type: "synthetic-text", inputTokens: 64, outputTokens: 8, requests: 16 } });
     expect(synthetic.benchmark.config).toMatchObject({ syntheticText: true, syntheticWorkload: { inputLength: 64, outputLength: 8 }, dataCount: 16 });
     const data = await load({ name: "aisbench", workload: { type: "synthetic-multimodal", action: "prepare", textTokens: 64, requests: 8 } });
-    expect(data.benchmark).toMatchObject({ evaluationScenario: "task", config: { multimodalAction: "prepare" } });
+    expect(data.benchmark).toMatchObject({ config: { multimodalAction: "prepare" } });
     const replay = await load({ name: "agentx", workload: { type: "replay", traces: 8 }, concurrency: [1,8] });
     expect(replay.benchmark.config).toMatchObject({ measurementMode: "performance", mode: "replay", traceCount: 8 });
     const args = ["--models", "vllm_api_stream_chat", "--datasets", "textvqa_gen_base64", "--debug", "--debug"];
@@ -47,22 +49,25 @@ test("one target expands structured and native workloads, rejects legacy selecto
     expect(fileConfig.benchmark.config).toMatchObject({ configFile: "./benchmark.py", nativeArgs: ["--debug"], nativeConcurrency: true });
     await expect(load({ name: "agentx", workload: { type: "replay", traces: 8 }, config: { mode: "standard" } })).rejects.toThrow("benchmark.config.mode");
     await expect(load({ ...request, workload: { type: "native", file: "./myconfig.py" } })).rejects.toThrow("service binding");
-  } finally { await rm(dir, { recursive: true, force: true }); }
+  } finally {
+    try { await registry.dispose(); }
+    finally { await rm(dir, { recursive: true, force: true }); }
+  }
 });
 
-test("mode validation precedes target I/O and names the field to change", async () => {
+test("protocol validation precedes target I/O and names the field to change", async () => {
   const directory = await mkdtemp(join(tmpdir(), "mode-validation-"));
   const file = join(directory, "experiment.yaml");
   const registry = await openPluginRegistry();
-  const infer = { mode: "infer-engine", target: "missing", benchmark: { name: "aisbench", workload: { type: "dataset", dataset: "gsm8k_gen" } } };
+  const infer = { protocol: "infer-engine", benchmark: { name: "aisbench" }, evaluation: { target: "missing", workload: { type: "dataset", dataset: "gsm8k_gen" } } };
   const cases: [object, string][] = [
-    ...["aisbench", "agentx", "kernel"].map((name): [object, string] => [{ benchmark: name }, "requires mode: " + (name === "kernel" ? "operator" : "infer-engine")]),
-    [{ benchmark: { name: "gsm8k", workload: { type: "dataset" } } }, "benchmark.workload"],
+    ...["aisbench", "agentx", "kernel"].map((name): [object, string] => [{ benchmark: name, protocol: "harness" }, "requires protocol: " + (name === "kernel" ? "operator" : "infer-engine")]),
+    [{ benchmark: "gsm8k", evaluation: { workload: { type: "dataset" } } }, "workload"],
     [{ ...infer, run: { maxTasks: 1 } }, "run.maxTasks"],
     [{ ...infer, scheduler: { concurrency: 8 } }, "scheduler.concurrency"],
     [{ ...infer, benchmark: { ...infer.benchmark, config: { measurementMode: "all" } } }, "benchmark.config.measurementMode"],
-    [{ ...infer, benchmark: { name: "aisbench", workload: { type: "synthetic-multimodal", action: "validate" }, collect: "performance" } }, "benchmark.collect"],
-    [{ mode: "operator", services: {}, benchmark: "kernel" }, "services"],
+    [{ ...infer, evaluation: { target: "missing", workload: { type: "synthetic-multimodal", action: "validate" }, collect: "performance" } }, "evaluation.collect"],
+    [{ protocol: "operator", services: {}, benchmark: "kernel" }, "services"],
   ];
   try {
     for (const [document, field] of cases) {
@@ -77,20 +82,20 @@ test("named targets, inline targets and the SDK resolve the same workload; expor
   const file = join(directory, "study.yaml");
   const registry = await openPluginRegistry();
   const env = { WORKLOAD_TEST_KEY: "original-private-key", NEW_KEY: "replacement-private-key" };
-  const settings = { mode: "infer-engine", benchmark: { name: "aisbench", workload: { type: "dataset", dataset: "gsm8k_gen" } } };
+  const settings = { protocol: "infer-engine", benchmark: "aisbench", evaluation: { workload: { type: "dataset", dataset: "gsm8k_gen" } } };
   try {
     await writeFile(join(directory, "targets.yaml"), stringify({ targets: { blue: target } }));
-    await writeFile(file, stringify({ ...settings, target: "blue" }));
+    await writeFile(file, stringify({ ...settings, evaluation: { ...settings.evaluation, target: "blue" } }));
     const overrides = { endpoint: "https://elsewhere.invalid/v1", model: "other", apiKeyEnv: "NEW_KEY" };
     const named = await loadConfig(file, overrides, env, { registry });
-    await writeFile(file, stringify({ ...settings, target }));
+    await writeFile(file, stringify({ ...settings, evaluation: { ...settings.evaluation, target } }));
     const inline = await loadConfig(file, overrides, env, { registry });
     expect(named.experiment).toEqual(inline.experiment);
     expect(named.experiment.benchmark.config).toMatchObject({ concurrency: [1], measurementMode: "performance" });
-    const sdk = resolveConfig(file, parseUserConfig({ ...settings, target }), registry.ctx.evaluator.profiles(), overrides);
+    const sdk = resolveConfig(file, parseUserConfig({ ...settings, evaluation: { ...settings.evaluation, target } }), registry.ctx.evaluator.profiles(), overrides);
     expect(sdk.benchmark).toEqual(inline.experiment.benchmark);
     const exported = exportConfig(named);
-    expect(exported).toHaveProperty("target.service.api_key", "${NEW_KEY}");
+    expect(exported).toHaveProperty("evaluation.target.service.api_key", "${NEW_KEY}");
     expect(JSON.stringify(exported)).not.toContain(env.NEW_KEY);
     const copy = join(directory, "exported.yaml");
     await writeFile(copy, stringify(exported));
@@ -100,7 +105,7 @@ test("named targets, inline targets and the SDK resolve the same workload; expor
       await initializeExperiment(registry, name, init);
       await writeFile(join(directory, "targets.yaml"), stringify({ targets: { "my-target": target } }));
       const loaded = await loadConfig(init, {}, env, { registry });
-      expect(loaded.experiment.mode).toBe(name === "kernel" ? "operator" : "infer-engine");
+      expect(loaded.experiment.protocol).toBe(name === "kernel" ? "operator" : "infer-engine");
     }
   } finally { await registry.dispose(); await rm(directory, { recursive: true, force: true }); }
 });
@@ -116,13 +121,14 @@ test("each public collect mode prepares the same one or two passes at c1 and c8 
       const load = name === "agentx" ? { workload: { type: "replay", traces: 8 }, config: { localPath: dir, cacheDir: join(dir, "cache") } }
         : { workload: { type: "dataset", dataset: "textvqa_gen_base64", requests: 16 } };
       for (const collect of ["performance", "profiling", "all"]) {
-        await writeFile(file, stringify({ mode: "infer-engine", target, benchmark: { name, ...load, concurrency: [1, 8], collect } }));
+        await writeFile(file, stringify({ protocol: "infer-engine", benchmark: { name, config: load.config }, evaluation: { target, workload: load.workload, concurrency: [1, 8], collect } }));
         const config = await loadConfig(file, {}, { WORKLOAD_TEST_KEY: "fixture-key" }, { registry });
         const benchmark = await createBenchmark(registry, config, dir);
+        if (!isWorkloadBenchmark(benchmark)) throw new Error("Unexpected benchmark contract");
         const source = await benchmark.resolveSource(null, signal);
         const points = [];
         for await (const ref of benchmark.enumerate(source, signal)) {
-          points.push(ref.measurementConcurrency);
+          points.push(ref.dimensions);
           const task = await benchmark.prepare(ref, source, signal);
           expect(task.steps?.map(step => step.name) ?? [task.artifactDirectory?.name]).toEqual(
             collect === "all" ? ["performance", "profiling"] : [collect]);

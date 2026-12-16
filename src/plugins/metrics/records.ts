@@ -13,8 +13,6 @@ export function selectedRecords(snapshot: ResultSnapshot): AttemptRecord[] {
   const seen = new Set<string>();
   if (selected.size !== snapshot.run.taskIds.length) throw new Error("Duplicate selected task ID");
   for (const record of snapshot.records) {
-    if (record.evaluationKind !== snapshot.run.evaluationKind)
-      throw new Error("Record evaluation kind differs from the run");
     if (!selected.has(record.key.taskId) || record.key.runId !== snapshot.run.runId)
       throw new Error("Record does not belong to the selected run");
     if (seen.has(record.key.taskId)) throw new Error("Duplicate task record in snapshot");
@@ -26,12 +24,11 @@ export function selectedRecords(snapshot: ResultSnapshot): AttemptRecord[] {
   return snapshot.records;
 }
 
-/** Historical unclassified failures retain their original conservative denominator. */
 export function scoringRecords(snapshot: ResultSnapshot) {
   const all = selectedRecords(snapshot);
-  if (snapshot.run.evaluationKind === "performance")
-    return { records: [], selected: snapshot.run.taskIds.length, denominator: 0, invalid: 0 };
-  const invalid = all.filter(isInvalidEvaluation).length;
+  const pending = new Set(snapshot.pendingTaskIds);
+  const invalid = all.filter(record => isInvalidEvaluation(record) ||
+    (record.executionStatus === "cancelled" && !pending.has(record.key.taskId))).length;
   return { records: all.filter(record => record.executionStatus !== "cancelled" && !isInvalidEvaluation(record)),
     selected: snapshot.run.taskIds.length, denominator: snapshot.run.taskIds.length - invalid, invalid };
 }

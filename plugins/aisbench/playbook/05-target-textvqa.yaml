@@ -1,10 +1,11 @@
-mode: infer-engine
-target: vllm-tp2
+protocol: infer-engine
 benchmark:
   name: aisbench
+evaluation:
+  target: vllm-tp2
   workload:
     type: dataset
     dataset: textvqa_gen_base64
     requests: 100
-  concurrency: [1, 8]
+  concurrency: [ 1, 8 ]
   collect: all

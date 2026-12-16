@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { bootstrap, fingerprintConfig, loadConfig, rebuildReport } from "arsi-evaluator";
+import { bootstrap, driverContract, runEngine, fingerprintConfig, loadConfig, rebuildReport } from "arsi-evaluator";
 
 const [scenario, directory] = process.argv.slice(2);
 assert(directory, "usage: consumer.mjs <scenario> <directory>");
@@ -47,11 +47,11 @@ async function cli(args, success = true) {
 }
 
 const config = {
-  mode: "infer-engine",
-  target: { service: { model: "fixture", base_url: "http://127.0.0.1:1/v1", api_key: "${AISBENCH_OFFLINE_KEY}" },
+  output: { directory: join(directory, "results") },
+  protocol: "infer-engine",
+  benchmark: { name: "aisbench" }, evaluation: { target: { service: { model: "fixture", base_url: "http://127.0.0.1:1/v1", api_key: "${AISBENCH_OFFLINE_KEY}" },
     load: { ssh: { host: "fixture.invalid", user: "benchmark", identityFile: "missing-identity" }, tokenizer: "/missing/tokenizer",
-      aisbench: { pythonExecutable: "/missing/python", aisbenchWorkPath: "/missing/aisbench", version: "1.0.0", workRoot: "/missing/jobs" } } },
-  benchmark: { name: "aisbench", workload: { type: "synthetic-text", inputTokens: 16, outputTokens: 4, requests: 4 }, concurrency: [2] },
+      aisbench: { pythonExecutable: "/missing/python", aisbenchWorkPath: "/missing/aisbench", version: "1.0.0", workRoot: "/missing/jobs" } } }, workload: { type: "synthetic-text", inputTokens: 16, outputTokens: 4, requests: 4 }, concurrency: [2] },
 };
 await writeFile(experiment, JSON.stringify(config));
 
@@ -69,13 +69,13 @@ async function checkConfig() {
   process.env.AISBENCH_OFFLINE_KEY = "fixture-secret";
   await cli(["run", experiment, "--dry-run"]);
   const loaded = await loadConfig(experiment, {}, {}, { networkConfigPath, allowMissingAuth: true });
-  assert.equal(loaded.experiment.solver.name, "aisbench-ssh");
+  assert.equal(loaded.experiment.components.driver.name, "aisbench-ssh");
   assert.equal(loaded.experiment.reporter.name, "aisbench-native-markdown");
   assert.deepEqual(loaded.experiment.metrics.map(item => item.name), ["aisbench-native-performance", "duration", "usage"]);
   const components = await bootstrap(loaded, directory);
   try {
     assert.equal(typeof components.benchmark.resolveSource, "function");
-    assert.equal(typeof components.solver.solve, "function");
+    assert.equal(typeof components.domain.get("driver").value.runWorkload, "function");
     assert.equal(typeof components.reporter.render, "function");
     assert.equal(components.metrics.length, 3);
     assert.deepEqual(components.pluginRuntime.reportingProviders, {
@@ -83,17 +83,15 @@ async function checkConfig() {
     });
   } finally { await components.dispose(); }
   await writeFile(experiment, JSON.stringify({ ...config, scheduler: { name: "local", concurrency: 2 } }));
-  assert.match(await cli(["run", experiment, "--dry-run"], false), /benchmark\.concurrency/iu);
-  await writeFile(experiment, JSON.stringify({ ...config, benchmark: { name: "aisbench",
-    workload: { type: "dataset", dataset: "textvqa_gen_base64", requests: 100 }, concurrency: [1, 8] } }));
+  assert.match(await cli(["run", experiment, "--dry-run"], false), /evaluation\.concurrency/iu);
+  await writeFile(experiment, JSON.stringify({ ...config, benchmark: { name: "aisbench" }, evaluation: { ...config.evaluation, workload: { type: "dataset", dataset: "textvqa_gen_base64", requests: 100 }, concurrency: [1, 8] } }));
   assert.match(await cli(["run", experiment, "--dry-run"]), /aisbench-native-/u);
   const native = await loadConfig(experiment, {}, {}, { networkConfigPath, allowMissingAuth: true });
   assert.equal(native.experiment.benchmark.name, "aisbench-native");
-  assert.equal(native.experiment.solver.name, "aisbench-ssh");
+  assert.equal(native.experiment.components.driver.name, "aisbench-ssh");
   assert.equal(native.experiment.reporter.name, "aisbench-native-markdown");
   assert.equal(native.experiment.benchmark.config.workload, undefined);
-  await writeFile(experiment, JSON.stringify({ ...config, benchmark: { name: "aisbench",
-    workload: { type: "dataset", dataset: "gsm8k_gen", inputTokens: 1024, outputTokens: 1024, requests: 208 }, concurrency: [1, 8] } }));
+  await writeFile(experiment, JSON.stringify({ ...config, benchmark: { name: "aisbench" }, evaluation: { ...config.evaluation, workload: { type: "dataset", dataset: "gsm8k_gen", inputTokens: 1024, outputTokens: 1024, requests: 208 }, concurrency: [1, 8] } }));
   const fixed = await loadConfig(experiment, {}, {}, { networkConfigPath, allowMissingAuth: true });
   const componentsWithFixedInput = await bootstrap(fixed, directory);
   try {
@@ -103,7 +101,7 @@ async function checkConfig() {
     const batches = [];
     for await (const ref of benchmark.enumerate(source, signal)) {
       const task = await benchmark.prepare(ref, source, signal);
-      const measured = task.input.payload.native;
+      const measured = task.workload.payload.native;
       assert.equal(measured.syntheticWorkload.dataset, "gsm8k");
       assert.equal(measured.syntheticWorkload.inputLength, 1024);
       assert.equal(measured.syntheticWorkload.outputLength, 1024);
@@ -112,12 +110,11 @@ async function checkConfig() {
     }
     assert.deepEqual(batches, [1, 8]);
   } finally { await componentsWithFixedInput.dispose(); }
-  const generated = { ...config, target: structuredClone(config.target), benchmark: { name: "aisbench",
-    concurrency: [1, 8], workload: { type: "synthetic-multimodal", images: "multi_720p_5", textTokens: 32, requests: 16 } } };
-  generated.target.load.data = { mmmuParquetDir: "/data/MMMU" };
+  const generated = { ...config, benchmark: { name: "aisbench" }, evaluation: { target: structuredClone(config.evaluation.target), concurrency: [1, 8], workload: { type: "synthetic-multimodal", images: "multi_720p_5", textTokens: 32, requests: 16 } } };
+  generated.evaluation.target.load.data = { mmmuParquetDir: "/data/MMMU" };
   await writeFile(experiment, JSON.stringify(generated));
   assert.match(await cli(["run", experiment, "--dry-run"]), /aisbench-native-/u);
-  delete generated.target.load.tokenizer;
+  delete generated.evaluation.target.load.tokenizer;
   await writeFile(experiment, JSON.stringify(generated));
   assert.match(await cli(["run", experiment, "--dry-run"], false), /target\.load\.tokenizer/u);
   delete process.env.AISBENCH_OFFLINE_KEY;
@@ -126,43 +123,30 @@ async function checkConfig() {
 async function checkReport() {
   // Persist only public contracts through the store returned by public bootstrap().
   const loaded = await loadConfig(experiment, {}, {}, { networkConfigPath, allowMissingAuth: true });
-  // Recreate a stored run written by the original CSV-based plugin.
-  for (const snapshot of [loaded.experiment, loaded.persisted]) {
-    delete snapshot.mode;
-    snapshot.benchmark = { name: "aisbench", evaluationScenario: "inference-engine",
-      config: { workload: { inputLength: 16, outputLength: 4, dataCount: 4, concurrency: 2 } } };
-    snapshot.metrics[0].name = "aisbench-performance";
-    snapshot.reporter.name = "aisbench-markdown";
-  }
   const components = await bootstrap(loaded, directory);
-  const signal = new AbortController().signal;
-  const source = await components.benchmark.resolveSource(null, signal);
-  const refs = [];
-  for await (const ref of components.benchmark.enumerate(source, signal)) refs.push(ref);
-  assert.equal(refs.length, 1);
-  const task = await components.benchmark.prepare(refs[0], source, signal);
-  const now = "2026-11-02T00:00:00.000Z";
-  const manifest = {
-    schemaVersion: 1, evaluationKind: "performance", executionVersion: 2, runId: "offline-run",
-    source, taskIds: [refs[0].id], configFingerprint: fingerprintConfig(loaded.persisted),
-    configSummary: { benchmark: loaded.experiment.benchmark, solver: { name: "aisbench-ssh" } },
-    pluginVersions: components.pluginVersions, pluginRuntime: components.pluginRuntime,
-    startedAt: now, finishedAt: now, durationMs: 1000, status: "completed",
+  // Use the current driver's public contract and the full execution/store path without SSH.
+  const measured = { model: "fixture", dataset: "synthetic", concurrency: 2, status: "measured", file: null,
+    totals: { qps: "2.5", "P99 TTFT": "8.1" }, statistics: [] };
+  const driver = {
+    requirements: () => [],
+    async runWorkload(workload, _session, { key, paths }) {
+      await mkdir(join(paths.root, "performance", "outputs"), { recursive: true });
+      await writeFile(join(paths.root, "performance", "outputs", "collection.json"), JSON.stringify(measured));
+      return { summary: "completed fixture", usage: { inputTokens: null, outputTokens: null, totalTokens: null },
+        observations: { kind: "aisbench-native", schemaVersion: 1, taskId: key.taskId,
+          taskDigest: fingerprintConfig(workload.payload), phase: "performance", bundleDigest: workload.payload.bundleDigest,
+          groups: [measured], collections: [] } };
+    },
   };
-  const observations = { ...task.input.payload, aisbenchVersion: "1.0.0", rows: [{ total_req: "4", qps: "2.5", "P99 TTFT": "8.1" }] };
-  const solve = { finalText: "completed fixture", usage: { inputTokens: null, outputTokens: null, totalTokens: null }, observations };
-  const verdict = await components.benchmark.verify(task, solve, null, signal);
-  const record = {
-    key: { runId: manifest.runId, taskId: refs[0].id, attemptId: "attempt-1" },
-    evaluationKind: "performance", executionStatus: "completed", scoreStatus: "not-applicable", cleanupStatus: "cleaned",
-    solve, verdict, errors: [], collection: { trajectory: "not-produced", artifacts: "complete" },
-    environments: { solve: {}, verify: null }, startedAt: now, finishedAt: now, durationMs: 1000, phaseDurationMs: { solve: 1000 },
-  };
-  const runDirectory = join(directory, manifest.runId);
+  components.domain = new Map([["driver", { contract: driverContract.id, value: driver }]]);
+  components.executor = driver;
+  let runDirectory;
   try {
-    await components.store.create(directory, manifest, loaded.persisted);
-    await components.store.allocate(record.key);
-    await components.store.commit(record, { files: [], missing: [] });
+    const snapshot = await runEngine({ components, config: loaded, signal: new AbortController().signal });
+    assert.equal(snapshot.run.status, "completed");
+    assert.deepEqual(snapshot.records[0].assessment, { status: "valid" });
+    assert.equal(snapshot.records[0].collection.artifacts, "complete");
+    runDirectory = join(loaded.experiment.output.directory, snapshot.run.runId);
   } finally {
     await components.store.close();
     await components.dispose();
@@ -173,8 +157,8 @@ async function checkReport() {
   const markdown = await readFile(join(runDirectory, "report.md"), "utf8");
   for (const value of ["AISBench", "2.5", "P99 TTFT", "8.1", "completed"]) assert(markdown.includes(value), `Report is missing ${value}`);
   assert(!markdown.includes("fixture-secret"));
-  const metrics = JSON.parse(await readFile(join(runDirectory, "metrics.json"), "utf8"));
-  assert.equal(metrics.metrics["aisbench-performance"].points[0].measurement.rows[0].qps, "2.5");
+  const metrics = JSON.parse(await readFile(join(runDirectory, "metrics", "service", "requests.json"), "utf8"));
+  assert.equal(metrics.points[0].performance.values.groups[0].totals.qps, "2.5");
   // The host must refuse to load a provider different from the one that produced the run.
   const manifestFile = join(runDirectory, "manifest.json");
   const saved = JSON.parse(await readFile(manifestFile, "utf8"));

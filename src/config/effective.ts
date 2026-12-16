@@ -1,21 +1,14 @@
+import { parseProtocol, parseProtocolOptions } from "../core/validation/input.js";
 import { parseNativeAuth } from "./user-schema.js";
-import { parseMode } from "../core/validation/input.js";
 import { parseInputModalities } from "../core/validation/multimodal.js";
 import { parseReasoningEffort, validateReasoningEffortApi } from "../core/validation/reasoning-effort.js";
 import { DEFAULT_LOCAL_CONCURRENCY, DEFAULT_METRICS, KNOWN_APIS, KNOWN_PROVIDERS } from "./defaults.js";
 import { expectRecord, rejectUnknown, expectNonEmptyString, expectPositiveInteger, parseSelection } from "../core/validation/input.js";
-import { type EffectiveConfig, type ModelConfig, type Selection, type VerifierSelection } from "../core/contracts/config.js";
+import { type EffectiveConfig, type ModelConfig, type Selection } from "../core/contracts/config.js";
 import { parseHardware } from "./hardware.js";
-import { resolveEvaluationScenario } from "./evaluation-scenario.js";
 import { DEFAULT_TASK_TIMEOUT_SECONDS } from "../core/policies/timeouts.js";
 import { preparationTimeoutMs } from "../core/preparation/preparation-timeout.js";
 
-export function parseVerifierSelection(value: unknown): VerifierSelection {
-  const selection = expectRecord(value, "verifier");
-  rejectUnknown(selection, ["name", "config", "service"], "verifier");
-  return { ...parseSelection({ name: selection.name, config: selection.config }, "verifier"),
-    ...(selection.service === undefined ? {} : { service: expectNonEmptyString(selection.service, "verifier.service") }) };
-}
 
 function parseModelRetry(value: unknown): { maxAttempts: number } {
   const retry = expectRecord(value, "model.retry");
@@ -70,8 +63,7 @@ function parseRun(value: unknown, executionConcurrency: number, defaultPreparati
     return { maxTasks: null, taskIds: null, timeoutSeconds: DEFAULT_TASK_TIMEOUT_SECONDS };
   }
   const run = expectRecord(value, "run");
-  rejectUnknown(run, ["maxTasks", "offset", "taskIds", "timeoutSeconds", "solveTimeoutSeconds", "verifyTimeoutSeconds",
-    "scoreAfterSolveTimeout", "sampling", "onError", "includeTaskAnswer", "preparation"], "run");
+  rejectUnknown(run, ["maxTasks", "offset", "taskIds", "timeoutSeconds", "sampling", "onError", "preparation"], "run");
   const maxTasks =
     run.maxTasks === undefined || run.maxTasks === null ? null : expectPositiveInteger(run.maxTasks, "run.maxTasks");
   const offset = run.offset;
@@ -87,17 +79,6 @@ function parseRun(value: unknown, executionConcurrency: number, defaultPreparati
   }
   const timeoutSeconds =
     run.timeoutSeconds === undefined ? DEFAULT_TASK_TIMEOUT_SECONDS : expectPositiveInteger(run.timeoutSeconds, "run.timeoutSeconds");
-  const phaseTimeouts = {
-    ...(run.solveTimeoutSeconds === undefined ? {} : { solveTimeoutSeconds: expectPositiveInteger(run.solveTimeoutSeconds, "run.solveTimeoutSeconds") }),
-    ...(run.verifyTimeoutSeconds === undefined ? {} : { verifyTimeoutSeconds: expectPositiveInteger(run.verifyTimeoutSeconds, "run.verifyTimeoutSeconds") }),
-  };
-  const scoreAfterSolveTimeout = run.scoreAfterSolveTimeout;
-  if (scoreAfterSolveTimeout !== undefined && typeof scoreAfterSolveTimeout !== "boolean")
-    throw new TypeError("run.scoreAfterSolveTimeout must be a boolean");
-  if (run.includeTaskAnswer !== undefined && typeof run.includeTaskAnswer !== "boolean") {
-    throw new TypeError("run.includeTaskAnswer must be a boolean");
-  }
-  const includeTaskAnswer = run.includeTaskAnswer === true ? { includeTaskAnswer: true as const } : {};
   let preparation: EffectiveConfig["run"]["preparation"];
   if (run.preparation !== undefined) {
     const settings = expectRecord(run.preparation, "run.preparation");
@@ -120,10 +101,7 @@ function parseRun(value: unknown, executionConcurrency: number, defaultPreparati
     preparation = { mode, concurrency, ...(lookahead === undefined ? {} : { lookahead }), ...timeouts };
   }
   const optional = {
-    ...phaseTimeouts,
-    ...(scoreAfterSolveTimeout === undefined ? {} : { scoreAfterSolveTimeout }),
     ...(offset === undefined ? {} : { offset }),
-    ...includeTaskAnswer,
     ...(preparation === undefined ? {} : { preparation }),
   };
   let onError: "abort" | "continue" | undefined;
@@ -172,19 +150,23 @@ function parseMetrics(value: unknown): Selection[] {
 }
 
 export function parseEffectiveConfig(source: Record<string, unknown>): EffectiveConfig {
-  const { evaluationScenario, ...selection } = expectRecord(source.benchmark, "benchmark");
-  const benchmark = parseSelection(selection, "benchmark");
+  const benchmark = parseSelection(source.benchmark, "benchmark");
   const services = Object.fromEntries(Object.entries(expectRecord(source.services, "services"))
     .map(([name, model]) => [name, parseModel(expectRecord(model, `services.${name}`))]));
-  const solver = expectRecord(source.solver, "solver");
-  rejectUnknown(solver, ["name", "config", "service"], "solver");
-  const layout = evaluationScenario === undefined ? undefined : resolveEvaluationScenario(evaluationScenario, benchmark.config);
-  const needsModel = Object.keys(services).length > 0 || !(source.mode === "operator" || source.mode === "infer-engine" && layout === "task");
-  const parsedSolver = { ...parseSelection({ name: solver.name, config: solver.config }, "solver"),
-    ...(solver.service !== undefined || needsModel ? { service: expectNonEmptyString(solver.service, "solver.service") } : {}) };
-  if (parsedSolver.service !== undefined && !Object.hasOwn(services, parsedSolver.service)) throw new TypeError(`solver.service references unknown service ${parsedSolver.service}`);
-  const verifier = source.verifier === undefined ? undefined : parseVerifierSelection(source.verifier);
-  if (verifier?.service !== undefined && !Object.hasOwn(services, verifier.service)) throw new TypeError(`verifier.service references unknown service ${verifier.service}`);
+  const components = Object.fromEntries(Object.entries(expectRecord(source.components, "components")).map(([key, value]) => {
+    const path = "components." + key;
+    const selection = expectRecord(value, path);
+    rejectUnknown(selection, ["name", "config", "service"], path);
+    const component = parseSelection({ name: selection.name, config: selection.config }, path);
+    if (selection.service === undefined) return [key, component];
+    const service = expectNonEmptyString(selection.service, path + ".service");
+    if (!Object.hasOwn(services, service)) throw new TypeError(path + ".service references unknown service " + service);
+    return [key, { ...component, service }];
+  }));
+  const fields: unknown = source.benchmarkServiceFields;
+  if (fields !== undefined && (!Array.isArray(fields) || fields.some(key => typeof key !== "string" || !Object.hasOwn(benchmark.config, key))))
+    throw new TypeError("Invalid benchmark service references");
+  const runtimeSlot = source.runtimeSlot === undefined ? undefined : expectNonEmptyString(source.runtimeSlot, "runtimeSlot");
   const output = expectRecord(source.output, "output");
   rejectUnknown(output, ["directory"], "output");
   const scheduler = source.scheduler === undefined ? { name: "local", config: { concurrency: DEFAULT_LOCAL_CONCURRENCY } } : parseSelection(source.scheduler, "scheduler");
@@ -192,19 +174,17 @@ export function parseEffectiveConfig(source: Record<string, unknown>): Effective
     scheduler.config.concurrency = DEFAULT_LOCAL_CONCURRENCY;
   if (scheduler.config.concurrency !== undefined) scheduler.config.concurrency = expectPositiveInteger(scheduler.config.concurrency, "scheduler.config.concurrency");
   return {
-    ...(source.mode === undefined ? {} : { mode: parseMode(source.mode) }),
-    hardware: parseHardware(source.hardware),
-    services,
-    benchmark: layout === undefined ? benchmark : { ...benchmark, evaluationScenario: layout },
-    ...(verifier === undefined ? {} : { verifier }),
-    solver: parsedSolver,
+    ...(source.protocolOptions === undefined ? {} : { protocolOptions: parseProtocolOptions(source.protocolOptions) }),
+    protocol: parseProtocol(expectNonEmptyString(source.protocol, "protocol")),
+    ...(fields?.length && { benchmarkServiceFields: fields }),
+    hardware: parseHardware(source.hardware), services, benchmark, components, ...(runtimeSlot && { runtimeSlot }),
     environment: parseSelection(source.environment, "environment"),
     scheduler,
     metrics: parseMetrics(source.metrics),
     reporter: source.reporter === undefined ? { name: "markdown", config: {} } : parseSelection(source.reporter, "reporter"),
     store: source.store === undefined ? { name: "local", config: {} } : parseSelection(source.store, "store"),
     run: parseRun(source.run, typeof scheduler.config.concurrency === "number" ? scheduler.config.concurrency : 1,
-      scheduler.name === "local" ? "pipeline" : "batch"),
+      runtimeSlot && scheduler.name === "local" ? "pipeline" : "batch"),
     output: { directory: expectNonEmptyString(output.directory, "output.directory") },
   };
 }

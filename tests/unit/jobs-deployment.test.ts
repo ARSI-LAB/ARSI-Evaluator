@@ -24,9 +24,9 @@ test.each([false, true])("Jobs image cleanup returns maintenance results without
   vi.spyOn(client, "attach").mockResolvedValue(0);
   const selected = { name: "fixture", config: {} };
   const deployment = new RayJobsDeployment(parseJobsConfig({ endpoint: "https://jobs.invalid", caFile: "cert.pem" }),
-    { services: {}, solverService: "", configDirectory: ".", resolvePath: path => path });
+    { services: {}, serviceName: "", configDirectory: ".", resolvePath: path => path });
   expect(await deployment.cleanupImages({ services: { default: { apiKey: "must-not-send" } }, benchmark: selected, environment: selected,
-    solver: { ...selected, service: "default" }, store: selected, reporter: selected, metrics: [], run: {}, output: {} }, {}, { all: false, execute },
+    protocol: "harness", runtimeSlot: "solver", components: { solver: { ...selected, service: "default" } }, store: selected, reporter: selected, metrics: [], run: {}, output: {} }, {}, { all: false, execute },
   { signal: AbortSignal.timeout(1000), log() {} })).toEqual(summary);
   expect(call.mock.calls[0]?.[1]).toMatchObject({ operation: "cleanup-images", serviceAuth: {}, cleanup: { all: false, execute } });
   expect(JSON.stringify(call.mock.calls)).not.toContain("must-not-send");
@@ -45,10 +45,10 @@ test.each([false, true])("Jobs warmup submits no model credentials and retrieves
     vi.spyOn(client, "attach").mockResolvedValue(fails ? 1 : 0);
     const model = { name: "fixture", endpoint: "https://model.invalid", provider: null, api: "openai-completions" };
     const deployment = new RayJobsDeployment(parseJobsConfig({ endpoint: "https://jobs.invalid", caFile: "cert.pem", nodes: 2 }),
-      { services: { default: { model, auth: { value: "", reference: null } } }, solverService: "default", configDirectory: root, resolvePath: path => path });
+      { services: { default: { model, auth: { value: "", reference: null } } }, serviceName: "default", configDirectory: root, resolvePath: path => path });
     const selected = { name: "fixture", config: {} };
     const config = { services: { default: { ...model, apiKey: "must-not-transfer" } }, benchmark: selected, environment: selected,
-      solver: { ...selected, service: "default" }, store: selected, reporter: selected, metrics: [], output: { directory: root } };
+      protocol: "harness", runtimeSlot: "solver", components: { solver: { ...selected, service: "default" } }, store: selected, reporter: selected, metrics: [], output: { directory: root } };
     const result = await deployment.warmupExperiment(config, {}, { signal: AbortSignal.timeout(10_000), log() {} });
     expect(result).toEqual(summary);
     const submission = call.mock.calls.find(([path]) => path.endsWith("/submit"))?.[1];
@@ -72,10 +72,10 @@ test("Jobs warmup cancellation requests stop and waits with an independent signa
   });
   const model = { name: "fixture", endpoint: null, provider: null, api: "openai-completions" };
   const deployment = new RayJobsDeployment(parseJobsConfig({ endpoint: "https://jobs.invalid", caFile: "cert.pem" }),
-    { services: { default: { model, auth: { value: "", reference: null } } }, solverService: "default", configDirectory: ".", resolvePath: path => path });
+    { services: { default: { model, auth: { value: "", reference: null } } }, serviceName: "default", configDirectory: ".", resolvePath: path => path });
   const selected = { name: "fixture", config: {} };
   await expect(deployment.warmupExperiment({ services: { default: model }, benchmark: selected, environment: selected,
-    solver: { ...selected, service: "default" }, store: selected, reporter: selected, metrics: [] }, {},
+    protocol: "harness", runtimeSlot: "solver", components: { solver: { ...selected, service: "default" } }, store: selected, reporter: selected, metrics: [] }, {},
   { signal: controller.signal, log() {} })).rejects.toThrow("cancelled");
   expect(signals).toHaveLength(2); expect(signals[1]).not.toBe(controller.signal);
   expect(call.mock.calls.some(([path]) => path.endsWith("/cancel"))).toBe(true);
@@ -99,12 +99,12 @@ test("Jobs submission uses external component declarations and restores host fie
     };
     const lookup = (role: string, name: string) => policies[`${role}:${name}`];
     const deployment = new RayJobsDeployment(parseJobsConfig({ endpoint: "https://jobs.invalid", caFile: "cert.pem" }),
-      { services: { default: { model, auth } }, solverService: "default", configDirectory: root, resolvePath: path => join(root, path) }, lookup);
+      { services: { default: { model, auth } }, serviceName: "default", configDirectory: root, resolvePath: path => join(root, path) }, lookup);
     const selected = { name: "fixture", config: {} };
     const config = { services: { default: model },
       benchmark: { name: "external", config: { dataCache: "C:\\client-cache", workdir: "/workspace", datasetToken: "private-dataset-credential" } },
       environment: { name: "external", config: { engine: "/client/docker" } },
-      solver: { ...selected, service: "default" }, store: selected, reporter: selected, metrics: [], output: { directory: root } };
+      protocol: "harness", runtimeSlot: "solver", components: { solver: { ...selected, service: "default" } }, store: selected, reporter: selected, metrics: [], output: { directory: root } };
     await deployment.runExperiment(config, {}, { signal: AbortSignal.timeout(10000), log() {} });
     const submission = calls.mock.calls.find(([route]) => route.endsWith("/submit"));
     expect(submission).toBeDefined();
@@ -143,11 +143,11 @@ test.each(["success", "download-error", "report-error"])("Jobs structured result
     else vi.mocked(rebuildReport).mockResolvedValue(undefined);
     const model = { name: "fixture", endpoint: "https://model.invalid", provider: null, api: "openai-completions" };
     const auth = { value: "model-key", reference: null };
-    const runtime: PluginFactoryContext = { services: { default: { model, auth } }, solverService: "default", configDirectory: root, resolvePath: path => join(root, path) };
+    const runtime: PluginFactoryContext = { services: { default: { model, auth } }, serviceName: "default", configDirectory: root, resolvePath: path => join(root, path) };
     const deployment = new RayJobsDeployment(parseJobsConfig({ endpoint: "https://jobs.invalid", caFile: "cert.pem" }), runtime);
     const selected = { name: "fixture", config: {} };
     const config = { services: { default: model }, benchmark: selected, environment: selected,
-      solver: { ...selected, service: "default" }, store: selected, reporter: selected, metrics: [], output: { directory: root } };
+      protocol: "harness", runtimeSlot: "solver", components: { solver: { ...selected, service: "default" } }, store: selected, reporter: selected, metrics: [], output: { directory: root } };
     const result = await deployment.runExperiment(config, {}, { signal: AbortSignal.timeout(10000), log() {} });
     expect(result.jobId).toMatch(/^[0-9a-f-]{36}$/u);
     expect(result.runId).toBeTruthy();
@@ -178,10 +178,10 @@ test.each([false, true])("Jobs cancellation collects partial evidence with an in
     vi.mocked(localizeRunPluginRuntime).mockResolvedValue(undefined);
     const model = { name: "fixture", endpoint: "https://model.invalid", provider: null, api: "openai-completions" };
     const auth = { value: "model-key", reference: null };
-    const runtime: PluginFactoryContext = { services: { default: { model, auth } }, solverService: "default", configDirectory: root, resolvePath: path => join(root, path) };
+    const runtime: PluginFactoryContext = { services: { default: { model, auth } }, serviceName: "default", configDirectory: root, resolvePath: path => join(root, path) };
     const deployment = new RayJobsDeployment(parseJobsConfig({ endpoint: "https://jobs.invalid", caFile: "cert.pem" }), runtime);
     const selected = { name: "fixture", config: {} };
-    const config = { services: { default: model }, benchmark: selected, environment: selected, solver: { ...selected, service: "default" }, store: selected, reporter: selected, metrics: [], output: { directory: root } };
+    const config = { services: { default: model }, benchmark: selected, environment: selected, protocol: "harness", runtimeSlot: "solver", components: { solver: { ...selected, service: "default" } }, store: selected, reporter: selected, metrics: [], output: { directory: root } };
     const logs: string[] = [];
     expect(await deployment.submitExperiment(config, {}, { signal: controller.signal, log: text => logs.push(text) })).toBe(130);
     expect(signals).toHaveLength(2);

@@ -1,20 +1,21 @@
 id: agentx
 role: benchmark
-mode: infer-engine
-example: { workload: { type: time-window } }
-workloads:
-  time-window:
-    scenario: standard
-    defaults: { mode: standard }
-    fields: { durationSeconds: durationSeconds }
-  replay:
-    scenario: replay
-    defaults: { mode: replay }
-    fields: { traces: traceCount, durationSeconds: durationSeconds }
-  native:
-    scenario: standard
-    fields: { args: nativeArgs }
-    defaults: { nativeArgsEnabled: true }
+protocol: infer-engine
+example: { evaluation: { workload: { type: time-window } } }
+evaluation:
+  workloads:
+    time-window:
+      scenario: standard
+      defaults: { mode: standard }
+      fields: { durationSeconds: durationSeconds }
+    replay:
+      scenario: replay
+      defaults: { mode: replay }
+      fields: { traces: traceCount, durationSeconds: durationSeconds }
+    native:
+      scenario: standard
+      fields: { args: nativeArgs }
+      defaults: { nativeArgsEnabled: true }
 defaultVersion: "1.0"
 defaultScenario: standard
 versions:
@@ -26,9 +27,8 @@ plugin:
     variant: 256k
     concurrency: [1]
 defaults:
-  benchmark:
-    evaluationScenario: inference-engine
-    solver:
+  components:
+    driver:
       name: agentx-replay
       config:
         cacheDir: ${EVALUATOR_CACHE_DIR}/agentx

@@ -7,7 +7,7 @@ const model = { name: "fixture", endpoint: null, api: "openai-completions", prov
 function scheduler() {
   return new RayJobsDeployment({ transport: "jobs", endpoint: "https://gateway.test", caFile: "ca.pem", tokenEnv: "JOBS_TOKEN" }, {
     services: { default: { model, auth: { value: "secret", reference: "MODEL_KEY" } } },
-    solverService: "default", configDirectory: "/experiment", resolvePath: value => value,
+    serviceName: "default", configDirectory: "/experiment", resolvePath: value => value,
   });
 }
 test("active Jobs retry targets the original gateway coordinator and does not submit a new experiment", async () => {

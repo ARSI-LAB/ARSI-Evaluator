@@ -3,7 +3,6 @@ import type { Usage } from "../../../../../core/contracts/result.js";
 import { collectionEvidence, parseCollection, type AgentXCollection } from "../../shared/service-collections.js";
 import type { JsonValue } from "../../../../../core/contracts/task.js";
 import { parseTelemetry, type AgentXTelemetry } from "./telemetry.js";
-import { parseMsprofSummary, type MsprofSummary } from "./legacy-msprof.js";
 import { parseNetworkLatencyConfig, parseNetworkLatencyProbes, type AgentXNetworkLatencyConfig, type AgentXNetworkLatencyProbes } from "./network-latency.js";
 
 import { AGENTX_VERSION } from "../../../../../runtimes/agentx/versions.js";
@@ -131,32 +130,10 @@ export type AgentXSummary = {
   telemetry?: AgentXTelemetry;
   engine?: Record<string, JsonValue>;
   deviceProfile?: Record<string, JsonValue>;
-  /** Attempt-relative public evidence directory. Historical runs used per-task point directories. */
+  /** Attempt-relative public evidence directory. */
   artifactDirectory?: "performance" | "profiling";
-  msprof?: MsprofSummary;
-  /** Persisted even when collection failed, to distinguish failure from not-enabled. */
-  msprofAttempt?: AgentXMsprofAttempt;
   networkLatency?: AgentXNetworkLatencySummary;
 };
-
-export type AgentXMsprofAttempt = {
-  requestedDevices: number[] | "all" | ["all"];
-  status: "completed" | "error";
-  code?: string;
-};
-
-function parseMsprofAttempt(value: unknown): AgentXMsprofAttempt {
-  const raw = expectRecord(value, "msprof attempt");
-  rejectUnknown(raw, ["requestedDevices", "status", "code"], "msprof attempt");
-  const devicesAll = raw.requestedDevices === "all" ||
-    (Array.isArray(raw.requestedDevices) && raw.requestedDevices.length === 1 && raw.requestedDevices[0] === "all");
-  if (!devicesAll && (!Array.isArray(raw.requestedDevices) || !raw.requestedDevices.length ||
-      raw.requestedDevices.some(entry => typeof entry !== "number" || !Number.isSafeInteger(entry) || entry < 0)))
-    throw new TypeError("Invalid msprof attempt requestedDevices");
-  if (raw.status !== "completed" && raw.status !== "error") throw new TypeError("Invalid msprof attempt status");
-  if (raw.code !== undefined && typeof raw.code !== "string") throw new TypeError("Invalid msprof attempt code");
-  return raw as unknown as AgentXMsprofAttempt;
-}
 
 const fields: Record<string, { tag: string; unit: string }> = {
   ttft: { tag: "time_to_first_token", unit: "ms" },
@@ -277,6 +254,9 @@ export function normalizeAgentXExport(value: unknown, workload: AgentXWorkload, 
 export function parseAgentXSummary(value: unknown): AgentXSummary {
   assertJsonValue(value, "AgentX observations");
   const raw = expectRecord(value, "AgentX observations");
+  rejectUnknown(raw, ["schemaVersion", "kind", "harnessVersion", "measuredConcurrency", "workload", "lexicon", "profiling", "warmup",
+    "upstreamSubmissionValid", "upstreamInvalidReasons", "comparable", "incomparableReasons", "replayCoverage", "telemetry", "engine",
+    "deviceProfile", "artifactDirectory", "networkLatency"], "AgentX observations");
   if (raw.schemaVersion !== 1 || raw.kind !== "agentx" || raw.harnessVersion !== AGENTX_VERSION ||
     typeof raw.comparable !== "boolean" || (raw.upstreamSubmissionValid !== null && typeof raw.upstreamSubmissionValid !== "boolean"))
     throw new TypeError("Invalid AgentX summary");
@@ -321,8 +301,6 @@ export function parseAgentXSummary(value: unknown): AgentXSummary {
     ...(raw.engine === undefined ? {} : { engine: collectionEvidence(raw.engine, "engine") }),
     ...(raw.deviceProfile === undefined ? {} : { deviceProfile: collectionEvidence(raw.deviceProfile, "profiling") }),
     ...(raw.telemetry === undefined ? {} : { telemetry: parseTelemetry(raw.telemetry) }),
-    ...(raw.msprof === undefined ? {} : { msprof: parseMsprofSummary(raw.msprof) }),
-    ...(raw.msprofAttempt === undefined ? {} : { msprofAttempt: parseMsprofAttempt(raw.msprofAttempt) }),
     ...(networkLatency === undefined ? {} : { networkLatency }) };
 }
 

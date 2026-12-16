@@ -1,4 +1,4 @@
-import { bindSolverService } from "arsi-evaluator";
+import { bindComponentService } from "arsi-evaluator";
 import type { Context } from "@deepseek-ai/cordis";
 import { DocOpsBenchmark, parseDocOpsConfig } from "./benchmark.js";
 import { DocOpsDockerEnvironment, parseDocOpsDockerConfig } from "./docker-environment.js";
@@ -19,6 +19,7 @@ export type {
 export const inject = ["evaluator"];
 
 export function apply(ctx: Context): void {
+  ctx.evaluator.registerProfile({ id: "docops", role: "benchmark", protocol: "harness" });
   ctx.evaluator.register(
     "benchmark",
     "docops",
@@ -33,7 +34,7 @@ export function apply(ctx: Context): void {
     (config, runtime) => new DocOpsDockerEnvironment({
       ...config,
       cacheDir: runtime.resolvePath(config.cacheDir),
-    }, undefined, undefined, { modelEndpoint: bindSolverService(runtime).model.endpoint,
+    }, undefined, undefined, { modelEndpoint: bindComponentService(runtime).model.endpoint,
       ...(runtime.onWarning === undefined ? {} : { onWarning: runtime.onWarning }) }),
     { nodeLocal: { cacheDir: "cache", dockerExecutable: "docker" } },
   );

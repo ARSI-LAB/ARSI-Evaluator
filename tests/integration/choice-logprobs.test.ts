@@ -6,7 +6,6 @@ import { expect, test } from "vitest";
 import { ChoiceLogprobsSolver } from "../../src/domains/harness/solvers/choice-logprobs.js";
 import { LocalEnvironment } from "../../src/plugins/environments/local/environment.js";
 import { requestChatLogprobs } from "../../src/infrastructure/models/chat-logprobs.js";
-import { trajectoryType } from "../../src/core/results/record-validation.js";
 
 test("choice-logprobs sends one direct request and retains probability evidence without credentials", async () => {
   let captured: Record<string, unknown> | undefined;
@@ -48,7 +47,11 @@ test("choice-logprobs sends one direct request and retains probability evidence 
       final_metrics: { total_prompt_tokens: 30, total_completion_tokens: 1 } });
     expect(doc.steps.at(-1)).toMatchObject({ source: "agent", message: "B" });
     const sessionEvents = (await readFile(join(paths.agent, "session.jsonl"), "utf8")).trim().split("\n").map(line => JSON.parse(line));
-    expect(sessionEvents.map((event, i) => trajectoryType(event, { runId: "run", taskId: "task", attemptId: "attempt" }, i + 1)))
+    for (const [index, event] of sessionEvents.entries()) {
+      expect(event).toMatchObject({ schemaVersion: 1, seq: index + 1, key: { runId: "run", taskId: "task", attemptId: "attempt" } });
+      expect(Number.isFinite(Date.parse(event.at))).toBe(true);
+    }
+    expect(sessionEvents.map(event => event.type))
       .toEqual(["start", "message", "usage", "end"]);
     expect(() => new ChoiceLogprobsSolver({ topLogprobs: 20, thinking: "omit" }, model, binding, "docker")).toThrow(/local/);
     rejected = true;

@@ -5,10 +5,11 @@ import { withDatasetActivity } from "../../../../../infrastructure/datasets/acti
 import { officeQAVerificationRuntime } from "./runtime/runtime.js";
 import { expectNonEmptyString, expectRecord } from "../../../../../core/validation/input.js";
 import { type EffectiveConfig } from "../../../../../core/contracts/config.js";
-import type { Benchmark } from "../../../../../core/contracts/benchmark.js";
-import type { PreparedTask, SourceLock, TaskRef, TaskAttachment } from "../../../../../core/contracts/task.js";
+import type { HarnessBenchmark } from "../../../contracts/benchmark.js";
+import type { PreparedTask } from "../../../contracts/task.js";
+import type { SourceLock, TaskRef, TaskAttachment } from "../../../../../core/contracts/task.js";
 import type { ActivityListener } from "../../../../../core/contracts/activity.js";
-import type { VerificationRuntime } from "../../../../../core/contracts/verification-runtime.js";
+import type { VerificationRuntime } from "../../../contracts/verification-runtime.js";
 import { fingerprintConfig } from "../../../../../core/results/run-manifest.js";
 import { planBenchmarkRun } from "../../plan-run.js";
 import { buildOfficeQAProV2CorpusContext } from "./corpus.js";
@@ -19,7 +20,7 @@ type Question = { uid: string; question: string; answer: string; source_docs: st
 type Loaded = { questions: Map<string, Question> };
 
 /** Official questions and scorer with parsed JSON or original PDFs, not an image-only harness. */
-export class OfficeQAProV2Benchmark implements Benchmark {
+export class OfficeQAProV2Benchmark implements HarnessBenchmark {
   readonly validateSourceOnCompletedResume = true;
   readonly verificationRuntime: VerificationRuntime;
   private readonly source: DatasetFileSource;
@@ -44,7 +45,7 @@ export class OfficeQAProV2Benchmark implements Benchmark {
 
   validateRun(config: EffectiveConfig): void {
     if (config.environment.name !== "docker") throw new TypeError("OfficeQA Pro V2 requires the Docker environment");
-    if (config.verifier) throw new TypeError("OfficeQA Pro V2 uses its private official scorer; remove verifier");
+    if (config.components.verifier) throw new TypeError("OfficeQA Pro V2 uses its private official scorer; remove verifier");
   }
 
   async resolveSource(previous: SourceLock | null, signal: AbortSignal, activity?: ActivityListener): Promise<SourceLock> {
@@ -117,7 +118,7 @@ export class OfficeQAProV2Benchmark implements Benchmark {
       }
     }
     return {
-      input: { id: row.uid, ...(attachments.length ? { attachments } : {}), prompt: `Answer the following question using the complete document corpus in /corpus (${this.config.corpusFormat}). You may search the corpus, run code, and obtain supplemental public information when necessary. Do not retrieve benchmark questions or reference answers online.\n\n${row.question}\n\nReturn a concise final answer on one line inside <FINAL_ANSWER>...</FINAL_ANSWER>. Put any explanation outside these tags.` },
+      id: row.uid, input: { id: row.uid, ...(attachments.length ? { attachments } : {}), prompt: `Answer the following question using the complete document corpus in /corpus (${this.config.corpusFormat}). You may search the corpus, run code, and obtain supplemental public information when necessary. Do not retrieve benchmark questions or reference answers online.\n\n${row.question}\n\nReturn a concise final answer on one line inside <FINAL_ANSWER>...</FINAL_ANSWER>. Put any explanation outside these tags.` },
       verification: { answer: row.answer, source_docs: row.source_docs, source_files: row.source_files,
         tolerance: this.config.tolerance, corpusFormat: this.config.corpusFormat },
       solveEnv: { workdir: "/workspace", image: null, imageScope: { dataset: "officeqa-pro-v2" }, initialFiles, runtime: [], build, network: "bridge" },
@@ -127,7 +128,7 @@ export class OfficeQAProV2Benchmark implements Benchmark {
     };
   }
 
-  readonly planRun: NonNullable<Benchmark["planRun"]> = (refs, lock, signal, activity) =>
+  readonly planRun: NonNullable<HarnessBenchmark["planRun"]> = (refs, lock, signal, activity) =>
     planBenchmarkRun(this, refs, lock, signal, { version: "officeqa-pro-v2-preparation-v2", source: "officeqa-pro-v2 profile" }, 3600, activity);
 
   discloseAnswer(task: PreparedTask): string { return expectNonEmptyString(expectRecord(task.verification, "OfficeQA verification").answer, "OfficeQA answer"); }

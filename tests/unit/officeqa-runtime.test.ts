@@ -1,7 +1,7 @@
 import { PassThrough } from "node:stream";
 import { afterEach, expect, test, vi } from "vitest";
 import { officeQAVerificationRuntime } from "../../src/domains/harness/benchmarks/definitions/officeqa-pro-v2/runtime/runtime.js";
-import type { PreparedTask } from "../../src/core/contracts/task.js";
+import type { PreparedTask } from "../../src/domains/harness/contracts/task.js";
 
 const mocks = vi.hoisted(() => ({ output: '{"score":1}', code: 0, create: vi.fn(), dispose: vi.fn(), input: "", command: [] as string[], cancelled: false }));
 vi.mock("../../src/domains/harness/verifiers/shared/container.js", () => ({
@@ -22,7 +22,7 @@ vi.mock("../../src/domains/harness/verifiers/shared/container.js", () => ({
   },
 }));
 afterEach(() => { vi.clearAllMocks(); mocks.output = '{"score":1}'; mocks.code = 0; mocks.input = ""; mocks.cancelled = false; });
-const task: PreparedTask = { input: { id: "qid_7", prompt: "question" }, verification: { answer: "private-value", tolerance: 0, corpusFormat: "pdf" },
+const task: PreparedTask = { id: "qid_7", input: { id: "qid_7", prompt: "question" }, verification: { answer: "private-value", tolerance: 0, corpusFormat: "pdf" },
   solveEnv: { workdir: "/workspace", image: null, initialFiles: [], runtime: [] }, verifyEnv: null, transfer: null };
 const result = { finalText: "prediction", usage: { inputTokens: null, outputTokens: null, totalTokens: null } };
 async function session() {

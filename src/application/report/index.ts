@@ -1,3 +1,6 @@
+import { assertCodec, validateSnapshot } from "../../core/results/codec.js";
+import type { ResultCodec } from "../../core/contracts/protocol.js";
+import * as benchmarks from "../../plugins/benchmarks/index.js";
 import { resolveRunStatus } from "../../core/results/task-result-resolver.js";
 import { Context, type Plugin } from "@deepseek-ai/cordis";
 import { readFile } from "node:fs/promises";
@@ -7,7 +10,6 @@ import type { Metrics } from "../../core/contracts/metrics.js";
 import type { Reporter } from "../../core/contracts/reporter.js";
 import type { RunStore } from "../../core/contracts/run-store.js";
 import type { RunManifest } from "../../core/contracts/result.js";
-import { DEFAULT_METRICS } from "../../config/defaults.js";
 import { expectRecord, parseSelection } from "../../core/validation/input.js";
 import { bundledPluginPatchPath } from "../../infrastructure/provenance/package.js";
 import { loadPluginModule } from "../plugins/load-module.js";
@@ -20,8 +22,9 @@ import { LocalRunStore } from "../../plugins/stores/local.js";
 import { taskReportSnapshot } from "./snapshot.js";
 import type { TaskReportDocument } from "../../core/contracts/reporter.js";
 
-export async function saveReport(store: RunStore, metrics: Metrics[], reporter: Reporter, mode: "update" | "resume" = "update"): Promise<void> {
+export async function saveReport(store: RunStore, metrics: Metrics[], reporter: Reporter, codec: ResultCodec, mode: "update" | "resume" = "update"): Promise<void> {
   const snapshot = await store.snapshot();
+  validateSnapshot(snapshot, codec);
   const values = await aggregateMetrics(snapshot, metrics);
   const targets = reporter.taskReports?.(structuredClone(snapshot), structuredClone(values)) ?? [];
   const documents: TaskReportDocument[] = [];
@@ -38,7 +41,7 @@ export async function saveReport(store: RunStore, metrics: Metrics[], reporter: 
         { taskId: target.taskId, evidenceRoot: "../../" }) });
   }
   const markdown = await reporter.render(structuredClone(snapshot), structuredClone(values));
-  const files = snapshot.run.resultLayout ? metrics.flatMap(plugin =>
+  const files = snapshot.run.resultLayout?.requestedMetrics.length ? metrics.flatMap(plugin =>
     plugin.measurementFiles?.(snapshot, values[plugin.name] ?? null) ?? []) : undefined;
   await store.saveReportBundle(snapshot.digest, values, markdown, documents, mode, files);
 }
@@ -48,18 +51,22 @@ async function loadReporting(manifest: RunManifest, runDir: string) {
     parse(await readFile(join(runDir, "config.yaml"), "utf8"), { maxAliasCount: 100 }),
     "saved configuration",
   );
-  const metrics = saved.metrics === undefined ? [...DEFAULT_METRICS] : saved.metrics;
+  const metrics = saved.metrics;
   if (!Array.isArray(metrics)) throw new TypeError("saved metrics must be a list");
   const selections = metrics.map((value, index) => parseSelection(value, `metrics[${index}]`));
-  const reporter = parseSelection(saved.reporter ?? { name: "markdown", config: {} }, "reporter");
+  const reporter = parseSelection(saved.reporter, "reporter");
   const ctx = new Context();
   try {
     await ctx.plugin(registry);
+    await ctx.plugin(benchmarks);
     await ctx.plugin(metricsPlugin);
     await ctx.plugin(reportersPlugin);
     const directory = resolve(manifest.pluginRuntime?.configDirectory ?? runDir);
     const patchPath = manifest.pluginRuntime?.patchPath ?? join(directory, "cordis.patch.yaml");
     const providers = new Set<string>();
+    const protocolName = manifest.protocol.name;
+    const protocolProvider = manifest.pluginRuntime?.reportingProviders?.["protocol:" + protocolName];
+    if (protocolProvider) providers.add(protocolProvider);
     for (const selection of [
       ...selections.map(selection => ({ role: "metrics" as const, name: selection.name })),
       { role: "reporter" as const, name: reporter.name },
@@ -85,6 +92,8 @@ async function loadReporting(manifest: RunManifest, runDir: string) {
         await ctx.plugin(await loadInstalledPlugin(installed) as Plugin);
       }
     }
+    const { codec } = ctx.evaluator.protocol(protocolName);
+    assertCodec(codec, manifest.protocol);
     const createMetrics = selections.map(selection => ctx.evaluator.prepare("metrics", selection));
     const createReporter = ctx.evaluator.prepare("reporter", reporter);
     const runtime = {
@@ -93,7 +102,7 @@ async function loadReporting(manifest: RunManifest, runDir: string) {
     };
     const instances: Metrics[] = [];
     for (const create of createMetrics) instances.push(await create(runtime));
-    return { metrics: instances, reporter: await createReporter(runtime), dispose: () => ctx.fiber.dispose() };
+    return { codec, metrics: instances, reporter: await createReporter(runtime), dispose: () => ctx.fiber.dispose() };
   } catch (error) {
     await ctx.fiber.dispose();
     throw error;
@@ -104,14 +113,15 @@ export async function rebuildReport(runDir: string): Promise<void> {
   const store = new LocalRunStore();
   try {
     const manifest = await store.open(resolve(runDir));
-    if (manifest.status !== "running" && manifest.status !== "cancelled") {
-      const snapshot = await store.snapshot();
-      const status = resolveRunStatus(snapshot);
-      if (status !== manifest.status) await store.updateRun({ status });
-    }
     const reporting = await loadReporting(manifest, resolve(runDir));
     try {
-      await saveReport(store, reporting.metrics, reporting.reporter);
+      if (manifest.status !== "running" && manifest.status !== "cancelled") {
+        const snapshot = await store.snapshot();
+        validateSnapshot(snapshot, reporting.codec);
+        const status = resolveRunStatus(snapshot);
+        if (status !== manifest.status) await store.updateRun({ status });
+      }
+      await saveReport(store, reporting.metrics, reporting.reporter, reporting.codec);
     } finally {
       await reporting.dispose();
     }

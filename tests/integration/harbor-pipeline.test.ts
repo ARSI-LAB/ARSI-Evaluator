@@ -222,9 +222,9 @@ test("a nonzero verifier exit still accepts valid reward evidence", async () => 
 });
 
 test("Ray transports verifier selection while rejecting host-only sources and inline secrets", () => {
-  expect(validatePortableSelection({ name: "harbor-python", service: "judge", config: { requireService: true } }, "verifier")).toMatchObject({ service: "judge" });
+  expect(validatePortableSelection({ name: "harbor-python", service: "judge", config: { requireService: true } }, "component/harness/verifier")).toMatchObject({ service: "judge" });
   expect(() => validatePortableSelection({ name: "harbor", config: { source: { kind: "local", path: "relative" } } }, "benchmark", () => harborConfigTransport)).toThrow(/cannot distribute/);
-  expect(() => validatePortableSelection({ name: "harbor-python", config: { apiKey: "secret" } }, "verifier")).toThrow(/Credentials/);
+  expect(() => validatePortableSelection({ name: "harbor-python", config: { apiKey: "secret" } }, "component/harness/verifier")).toThrow(/Credentials/);
 });
 
 
@@ -301,7 +301,7 @@ test("Python task declarations are preserved and cannot use a shell stub", async
   const root = await fixture('[verifier]\nimport_path = "fixture.verifier:Verifier"\n');
   const prepare = (verifier: Parameters<typeof loadGenericHarborTask>[4]) => loadGenericHarborTask(join(root, "tasks/example"), root, "example", parseHarborConfig({}), verifier, signal());
   await expect(prepare(new HarborShellVerifier())).rejects.toThrow(/Python/);
-  const privateVerifier = { async prepare(task: import("../../src/core/contracts/verifier.js").VerificationTask) { return { ...task }; }, async verify() { return { rewards: { reward: 1 }, details: {} }; } };
+  const privateVerifier = { async prepare(task: import("../../src/domains/harness/contracts/verifier.js").VerificationTask) { return { ...task }; }, async verify() { return { rewards: { reward: 1 }, details: {} }; } };
   expect((await prepare(privateVerifier)).verification).toMatchObject({ descriptor: { importPath: "fixture.verifier:Verifier" } });
 });
 

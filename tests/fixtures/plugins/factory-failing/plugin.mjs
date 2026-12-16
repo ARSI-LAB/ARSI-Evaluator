@@ -10,12 +10,12 @@ export function apply(ctx) {
     ctx.evaluator.register(role, name, config => config, factory);
   register("benchmark", "fixture-benchmark", () => {
     fixtureState().created.push("benchmark");
-    return {};
+    return { async verify() { throw new Error("Assembly fixture only"); } };
   });
   register("environment", "fixture-environment", () => {
     throw new Error("fixture environment factory failed");
   });
-  register("solver", "fixture-solver", () => ({}));
+  ctx.evaluator.registerComponent({ id: "harness.solver@1", accepts: value => typeof value?.solve === "function" }, "fixture-solver", value => value, () => ({ requirements: () => [], async solve() {} }));
   register("metrics", "fixture-metrics", () => ({ name: "fixture-metrics", async compute() { return null; } }));
   register("reporter", "fixture-reporter", () => ({ async render() { return "fixture"; } }));
   register("store", "fixture-store", () => ({}));

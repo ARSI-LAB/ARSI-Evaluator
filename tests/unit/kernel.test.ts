@@ -1,3 +1,4 @@
+import { kernelRecord, operatorIdentity } from "../fixtures/results/store-fixture.js";
 import { expect, test } from "vitest";
 import { prefixProfilingPaths } from "../../src/domains/operator/benchmarks/kernel/runtime/npu.js";
 import { parseKernelProfiling, kernelVerdict } from "../../src/domains/operator/benchmarks/kernel/result.js";
@@ -146,7 +147,8 @@ test("offline kernel reports use current profile metadata and link only declared
   const profiling = { ...validProfiling,
     kernels: [{ ...kernel, metadata: { outputPolicy, originalResultJson: "undeclared/unsafe.log" },
       artifacts: ["../outside.csv"] }] };
-  snapshot.records[0]!.verdict = { passed: true, score: 1, details: { protocol: "kernel-v1", profiling } };
+  snapshot.run.protocol = operatorIdentity;
+  snapshot.records = [kernelRecord(snapshot.records[0]!.key, { passed: true, score: 1, details: { protocol: "kernel-v1", profiling } })];
   const metrics = new KernelMetrics();
   const summary = await metrics.compute(snapshot);
   const report = renderKernelTables(summary).join("\n");

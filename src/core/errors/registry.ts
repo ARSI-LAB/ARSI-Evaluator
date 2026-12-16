@@ -73,6 +73,7 @@ export const ERROR_CODES = {
   CLEANUP_TIMEOUT: definition("cleanup", "resource", "stop_dispatch", "Resource cleanup is unconfirmed. Preserve existing native scores; stop dispatch until cleanup is recovered."),
   CLEANUP_FAILED: definition("cleanup", "resource", "stop_dispatch", "Resource cleanup failed. Preserve existing native scores and recover cleanup before resuming."),
   RUN_CANCELLED: definition("solver", "run", "finalize", "The user cancelled the run. Preserve partial results; resume unfinished tasks after cleanup completes."),
+  UNIT_TIMEOUT: definition("infrastructure", "attempt", "finalize", "The evaluation unit exceeded its wall clock budget."),
   INTERNAL_ERROR: definition("infrastructure", "attempt", "finalize", "An unknown component error occurred. Check original error codes and cause chains; do not retry blindly."),
 } as const satisfies Record<string, ErrorDefinition>;
 

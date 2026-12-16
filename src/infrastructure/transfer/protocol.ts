@@ -92,25 +92,6 @@ export function validateUploadManifest(value: unknown): UploadManifest {
     )
       throw new TransferError("CONFIG_INVALID", "Unsafe attempt identity");
   if (!object(value.result)) throw new TransferError("TRANSFER_PROTOCOL_INVALID", "Invalid uploaded attempt record");
-  const uploadedResult = value.result;
-  const optionalResultFields = ["accounting", "warnings", "trajectory", "readiness", "task"];
-  exact(value.result, [
-    "key",
-    "evaluationKind",
-    "executionStatus",
-    "scoreStatus",
-    "cleanupStatus",
-    "solve",
-    "verdict",
-    "errors",
-    "collection",
-    "environments",
-    "startedAt",
-    "finishedAt",
-    "durationMs",
-    "phaseDurationMs",
-    ...optionalResultFields.filter(field => Object.hasOwn(uploadedResult, field)),
-  ]);
   try {
     assertAttemptRecord(value.result);
   } catch (error) {

@@ -1,3 +1,4 @@
+import { harnessCodec, harnessResult } from "../../src/domains/harness/result.js";
 import { fixtureFailure } from "../fixtures/results/store-fixture.js";
 import { mkdtemp, mkdir, readFile, readdir, writeFile, rm, access, symlink, rename } from "node:fs/promises";
 import { join, dirname, resolve } from "node:path";
@@ -5,7 +6,7 @@ import { tmpdir } from "node:os";
 import { afterEach, expect, test } from "vitest";
 import { LocalRunStore } from "../../src/plugins/stores/local.js";
 import { buildFileManifest } from "../../src/core/artifacts/artifacts.js";
-import { storeRun, storeKey, storeRecord, trajectoryLines } from "../fixtures/results/store-fixture.js";
+import { storeRun, storeKey, storeRecord, fixtureTrajectory } from "../fixtures/results/store-fixture.js";
 import { loadConfig as readConfig } from "../../src/application/config.js";
 // These tests exercise assembly validation separately from structural configuration loading.
 const loadConfig = (path: string, overrides: Parameters<typeof readConfig>[1], env: Parameters<typeof readConfig>[2]) =>
@@ -195,8 +196,8 @@ test("reports share snapshot digest and stale snapshot publication is rejected",
 test("commit and remote import reject unversioned errors even on a record with current outcome fields", async () => {
   const { store } = await setup(); const paths = await store.allocate(storeKey);
   for (const code of ["INTERNAL_ERROR", "PLUGIN_PRIVATE_CODE"]) {
-    const value = { ...storeRecord(), solve: null, verdict: null,
-      executionStatus: "failed", scoreStatus: "invalid", cleanupStatus: "cleaned",
+    const value = { ...storeRecord(),
+      executionStatus: "failed", assessment: { status: "unavailable", reason: "failure" }, cleanupStatus: "cleaned",
       errors: [{ phase: "solve", code, message: "invalid new record" }] };
     // JSON is an untyped boundary; bypass TypeScript deliberately to check runtime rejection.
     await expect(Reflect.apply(store.commit, store, [value, { files: [], missing: [] }])).rejects.toThrow(/errors/);
@@ -205,17 +206,15 @@ test("commit and remote import reject unversioned errors even on a record with c
   expect((await store.listAttempts())[0]?.record).toBeNull();
 });
 
-test("local historical reads convert simple errors without rewriting the saved file", async () => {
+test("local reads reject historical errors without rewriting the saved file", async () => {
   const { store, runDir } = await setup(); const paths = await store.allocate(storeKey);
   await store.commit(storeRecord(), { files: [], missing: [] });
   await store.close();
-  const { executionStatus: _execution, scoreStatus: _score, cleanupStatus: _cleanup, ...oldRecord } = storeRecord();
-  const historical = JSON.stringify({ ...oldRecord, status: "invalid", solve: null, verdict: null,
+  const historical = JSON.stringify({ ...storeRecord(), schemaVersion: 1, status: "invalid",
     errors: [{ phase: "solve", code: "PRIVATE_OLD_CODE", message: "old evidence" }] });
   await writeFile(join(paths.root, "result.json"), historical);
   const reopened = instance(); await reopened.open(runDir);
-  const result = (await reopened.listAttempts())[0]?.record;
-  expect(result?.errors[0]).toMatchObject({ schemaVersion: 1, code: "INTERNAL_ERROR", details: { originalCode: "PRIVATE_OLD_CODE" } });
+  await expect(reopened.listAttempts()).rejects.toThrow(/invalid|malformed|record/i);
   expect(await readFile(join(paths.root, "result.json"), "utf8")).toBe(historical);
 });
 
@@ -224,9 +223,9 @@ test("partial collection preserves a valid verdict and explicit missing evidence
   const record = storeRecord();
   record.collection.trajectory = "missing";
   record.errors.push(fixtureFailure("collect", "ARTIFACT_COLLECTION_INCOMPLETE", "runner did not produce a trajectory"));
-  const manifest = await buildFileManifest(paths.root, ["agent/trajectory.jsonl"]);
+  const manifest = await buildFileManifest(paths.root, ["agent/trajectory.json"]);
   await store.commit(record, manifest);
-  expect((await store.snapshot()).records[0]).toMatchObject({ executionStatus: "completed", verdict: { passed: true } });
+  expect((await store.snapshot()).records[0]).toMatchObject({ executionStatus: "completed", result: { payload: { verdict: { passed: true } } } });
   await expect(access(join(paths.root, "files.json"))).resolves.toBeUndefined();
 });
 
@@ -246,14 +245,14 @@ test("commit cannot follow a task parent replaced with an external junction", as
   await expect(access(join(relocated, storeKey.attemptId, "result.json"))).rejects.toThrow();
 });
 
-test("a declared complete trajectory requires contiguous events, end and native session", async () => {
+test("a declared complete trajectory requires contiguous ATIF steps, completion and native session", async () => {
   const { store } = await setup(); const paths = await store.allocate(storeKey);
   const record = storeRecord(); record.collection.trajectory = "complete";
   await writeFile(join(paths.agent, "session.jsonl"), "{}\n");
-  await writeFile(join(paths.agent, "trajectory.jsonl"), trajectoryLines([1, 3]));
+  await writeFile(join(paths.agent, "trajectory.json"), fixtureTrajectory([1, 3]));
   await expect(store.commit(record, await buildFileManifest(paths.root, []))).rejects.toThrow(/STORE_RECORD_INVALID/);
   expect((await store.snapshot()).records).toEqual([]);
-  await writeFile(join(paths.agent, "trajectory.jsonl"), trajectoryLines());
+  await writeFile(join(paths.agent, "trajectory.json"), fixtureTrajectory());
   await store.commit(record, await buildFileManifest(paths.root, []));
   expect((await store.snapshot()).records[0]?.collection.trajectory).toBe("complete");
 });
@@ -281,12 +280,12 @@ test("malformed records are rejected before the final commit point", async () =>
 
 test.each([
   '{"seq":1,"type":"end"}\n',
-  trajectoryLines([1, 2], { ...storeKey, taskId: "another-task" }),
-  trajectoryLines().replaceAll('"schemaVersion":1', '"schemaVersion":99'),
-  trajectoryLines().replaceAll('"at":"2026-09-18T00:00:00.000Z"', '"at":"invalid"'),
+  fixtureTrajectory([1, 2], { ...storeKey, taskId: "another-task" }),
+  fixtureTrajectory().replaceAll("ATIF-v1.7", "unknown"),
+  fixtureTrajectory().replaceAll("2026-09-18T00:00:00.000Z", "invalid"),
 ])("incomplete or unrelated trajectory cannot claim complete (%#)", async contents => {
   const { store } = await setup(); const paths = await store.allocate(storeKey);
-  await writeFile(join(paths.agent, "trajectory.jsonl"), contents);
+  await writeFile(join(paths.agent, "trajectory.json"), contents);
   await writeFile(join(paths.agent, "session.jsonl"), "{}\n");
   const record = storeRecord(); record.collection.trajectory = "complete";
   await expect(store.commit(record, await buildFileManifest(paths.root, []))).rejects.toThrow(/STORE_RECORD_INVALID/);
@@ -308,32 +307,32 @@ test("resume preserves prior reports and updates keep evidence links usable with
   const { store, runDir } = await setup();
   const paths = await store.allocate(storeKey);
   const record = storeRecord();
-  await writeFile(join(paths.agent, "trajectory.jsonl"), trajectoryLines());
+  await writeFile(join(paths.agent, "trajectory.json"), fixtureTrajectory());
   await writeFile(join(paths.agent, "session.jsonl"), "{}\n");
   record.collection.trajectory = "complete";
-  record.trajectory = "agent/trajectory.jsonl";
+  record.trajectory = "agent/trajectory.json";
   await store.commit(record, await buildFileManifest(paths.root, []));
-  await saveReport(store, [], new MarkdownReporter());
+  await saveReport(store, [], new MarkdownReporter(), harnessCodec);
   const original = await readFile(join(runDir, "report.md"), "utf8");
   expect(await readdir(runDir)).not.toContain("reports");
-  await saveReport(store, [], new MarkdownReporter(), "resume");
+  await saveReport(store, [], new MarkdownReporter(), harnessCodec, "resume");
   for (const location of [runDir, join(runDir, "reports/initial"), join(runDir, "reports/resume-1")]) {
     const markdown = await readFile(join(location, "report.md"), "utf8");
     const links = [...markdown.matchAll(/\]\(([^)]+)\)/gu)].map(match => match[1]!).filter(link => !link.startsWith("#"));
     expect(links.some(link => link.endsWith("result.json"))).toBe(true);
     expect(links.some(link => link.endsWith("files.json"))).toBe(true);
-    expect(links.some(link => link.endsWith("agent/trajectory.jsonl"))).toBe(true);
+    expect(links.some(link => link.endsWith("agent/trajectory.json"))).toBe(true);
     for (const link of links) await access(resolve(location, link));
   }
-  await saveReport(store, [], new MarkdownReporter());
+  await saveReport(store, [], new MarkdownReporter(), harnessCodec);
   expect(await readFile(join(runDir, "reports/initial/report.md"), "utf8")).toContain("# Evaluator report");
   const archived = await readFile(join(runDir, "reports/resume-1/report.md"), "utf8");
   await store.updateRun({ durationMs: 12345 });
-  await saveReport(store, [], new MarkdownReporter());
+  await saveReport(store, [], new MarkdownReporter(), harnessCodec);
   expect(await readFile(join(runDir, "reports/resume-1/report.md"), "utf8")).not.toBe(archived);
   expect(await readFile(join(runDir, "reports/initial/report.md"), "utf8")).toBe(original.replace(/\]\((tasks\/|manifest.json|config.yaml)/gu, "](../../$1"));
   expect((await readdir(join(runDir, "reports"))).sort()).toEqual(["current.json", "initial", "resume-1"]);
-  await saveReport(store, [], new MarkdownReporter(), "resume");
+  await saveReport(store, [], new MarkdownReporter(), harnessCodec, "resume");
   expect(await readFile(join(runDir, "reports/resume-1/report.md"), "utf8")).not.toBe(archived);
   expect(await readdir(join(runDir, "reports"))).toContain("resume-2");
 });
@@ -350,7 +349,7 @@ test("builtin local store is selected through Cordis and disposal releases its w
     await components.store.commit(storeRecord(), { files: [], missing: [] });
   } finally { await components.dispose(); }
   const reopened = instance(); await reopened.open(join(root, storeRun.runId));
-  expect((await reopened.snapshot()).records[0]?.verdict?.passed).toBe(true);
+  expect(harnessResult((await reopened.snapshot()).records[0])?.verdict?.passed).toBe(true);
 });
 
 test("run identity is persisted, reopened and validated at the manifest boundary", async () => {

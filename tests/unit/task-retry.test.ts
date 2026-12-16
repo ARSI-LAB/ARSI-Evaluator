@@ -1,14 +1,14 @@
 import { PhaseTimeoutError } from "../../src/core/policies/phase-timeout.js";
 import { expect, test } from "vitest";
 import { isManualRetryEligible } from "../../src/core/recovery/manual-retry.js";
-import { isStreamTaskRetryEligible } from "../../src/core/recovery/automatic-task-retry.js";
+import { isStreamTaskRetryEligible } from "../../src/domains/harness/execution/automatic-retry.js";
 import { classifyError } from "../../src/core/errors/classify.js";
 import { TaskQueue } from "../../src/core/execution/task-queue.js";
 import { onDemand } from "../../src/core/preparation/task-preparation.js";
 import { storeRecord } from "../fixtures/results/store-fixture.js";
 const job = { runId: "run-1", taskId: "a", attemptId: "first", ref: { id: "a", recordKey: "a" }, configFingerprint: "config" };
 const failure = (error: unknown, context: Parameters<typeof classifyError>[1] = { phase: "solve" }) => ({
-  ...storeRecord(job), executionStatus: "failed" as const, scoreStatus: "invalid" as const, solve: null, verdict: null, errors: [classifyError(error, context)],
+  ...storeRecord(job), executionStatus: "failed" as const, assessment: { status: "unavailable" as const, reason: "failure" }, errors: [classifyError(error, context)],
 });
 test.each([
   "INVALID_REQUEST: litellm.MidStreamFallbackError: litellm.APIConnectionError: Response payload is not completed: <TransferEncodingError: 400, message='Not enough data to satisfy transfer length header.'>",
@@ -32,7 +32,7 @@ test("automatic retries require solve failure, invalid score and successful clea
   for (const phase of ["environment", "verify", "collect"] as const)
     expect(isStreamTaskRetryEligible(failure(new Error("Response payload is not completed"), { phase }))).toBe(false);
   expect(isStreamTaskRetryEligible({ ...record, cleanupStatus: "unconfirmed" })).toBe(false);
-  expect(isStreamTaskRetryEligible({ ...record, verdict: { score: 0, passed: false, details: {} }, scoreStatus: "valid" })).toBe(false);
+  expect(isStreamTaskRetryEligible({ ...record, assessment: { status: "valid", score: 0, passed: false } })).toBe(false);
   expect(isStreamTaskRetryEligible({ ...record, executionStatus: "cancelled" })).toBe(false);
 });
 test.each(["APIConnectionError", "APITimeoutError", "TransferEncodingError: 400", "ECONNRESET", "ECONNREFUSED", "ETIMEDOUT", "EAI_AGAIN", "ServerDisconnectedError", "socket hang up", "pi-ai stream idle timeout after 300000ms", "HTTP 503", "HTTP 429"])("recognizes explicit failed model transport: %s", message => {
@@ -52,7 +52,7 @@ test("build downloads, compilation and echoed recipes never retry the task", () 
 });
 test("valid zero, forged retryable flag, mixed failure and unconfirmed cleanup never retry", () => {
   const record = failure(new Error("ECONNRESET"));
-  expect(isManualRetryEligible({ ...record, verdict: { score: 0, passed: false, details: {} }, scoreStatus: "valid" })).toBe(false);
+  expect(isManualRetryEligible({ ...record, assessment: { status: "valid", score: 0, passed: false } })).toBe(false);
   expect(isManualRetryEligible({ ...record, errors: [{ ...classifyError(new Error("unknown"), { phase: "solve" }), code: "NETWORK_FAILURE", retryable: true }] })).toBe(false);
   for (const phase of ["cleanup", "collect", "store"] as const)
     expect(isManualRetryEligible({ ...record, errors: [...record.errors, classifyError(new Error("failed"), { phase })] })).toBe(false);

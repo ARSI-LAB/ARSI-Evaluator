@@ -18,12 +18,12 @@ async function build(): Promise<string> {
 async function load(): Promise<void> {
   // Registration validates resources before touching the supplied evaluator.
   await execute(process.execPath, ["--input-type=module", "-e",
-    'const plugin = await import("./dist/index.js"); await plugin.apply({evaluator:{registerProfile(){},register(){}}});'], { cwd: directory });
+    'const plugin = await import("./dist/index.js"); await plugin.apply({evaluator:{registerProfile(){},register(){},registerComponent(){}}});'], { cwd: directory });
 }
 beforeAll(async () => {
   await mkdir(scratch, { recursive: true });
   directory = await mkdtemp(join(scratch, "resource-build-"));
-  for (const name of ["index.ts", "experiment-commands.ts", "command-preview.ts", "inference-target.ts", "config.ts", "validation.ts", "benchmark.ts", "solver.ts", "native-benchmark.ts", "native-config.ts", "native-results.ts", "measurement-files.ts", "evidence.ts", "metrics.ts", "reporter.ts", "resources.json", "package.json", "ssh", "scripts", "profiles", "runtime"]) {
+  for (const name of ["index.ts", "experiment-commands.ts", "command-preview.ts", "inference-target.ts", "config.ts", "validation.ts", "benchmark.ts", "driver.ts", "native-benchmark.ts", "native-config.ts", "native-results.ts", "measurement-files.ts", "evidence.ts", "metrics.ts", "reporter.ts", "resources.json", "package.json", "ssh", "scripts", "profiles", "runtime"]) {
     await cp(join(pluginRoot, name), join(directory, name), { recursive: true });
   }
   entryFingerprint = await build();

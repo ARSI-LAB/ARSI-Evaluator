@@ -37,15 +37,14 @@ export function exportConfig(config: LoadedConfig): JsonValue {
       ...(model.retry === undefined ? {} : { retry: model.retry }),
     }];
   }));
-  const { solver: _solver, verifier: _verifier, network: _network, ...savedPublic } = saved;
+  const { components, protocolOptions, benchmarkServiceFields: _fields, runtimeSlot: _runtimeSlot, network: _network, ...savedPublic } = saved;
   const output = {
     ...savedPublic, services, ...(Object.keys(gateways).length ? { gateways } : {}),
     ...(config.deployment === undefined ? {} : { deployment: config.deployment }),
     benchmark: { name: effective.benchmark.name,
       config: expectRecord(saved.benchmark, "saved benchmark").config,
-      solver: saved.solver,
-      ...(effective.verifier === undefined ? {} : { verifier: saved.verifier }),
     },
+    evaluation: { ...expectRecord(components, "components"), ...expectRecord(protocolOptions ?? {}, "protocolOptions") },
     metrics: saved.metrics,
   };
   assertJsonValue(output);

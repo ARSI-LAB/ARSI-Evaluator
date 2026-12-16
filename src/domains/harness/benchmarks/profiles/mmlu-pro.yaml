@@ -1,0 +1,3 @@
+id: mmlu_pro
+role: benchmark
+protocol: harness

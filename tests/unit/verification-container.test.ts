@@ -62,7 +62,7 @@ test.each([0, 1])("HumanEval requires completed tests in a prepared, labelled of
     process.exit(${code}); });`;
   const runtime = humanevalDefinition.verificationRuntime!({ dockerExecutable: "fixture" });
   const defined = humanevalDefinition.prepare("task", { selection: "test", value: { prompt: "def answer():\n", test: "def check(f): assert f() == 42", entry_point: "answer" } }, 0, null);
-  const task = { ...defined, solveEnv: { workdir: ".", image: null, runtime: [], initialFiles: [] }, verifyEnv: null, transfer: null };
+  const task = { id: defined.input.id, ...defined, solveEnv: { workdir: ".", image: null, runtime: [], initialFiles: [] }, verifyEnv: null, transfer: null };
   const receipt = await runtime.materialize(task, signal());
   expect(state.calls.map(args => args[0])).toEqual(["image"]);
   const handle = await runtime.prepare(task, receipt, { key, paths, signal: signal() });
@@ -89,7 +89,7 @@ test("HumanEval exit zero without a completion marker is a failed answer", async
   const defined = humanevalDefinition.prepare("task", { selection: "test", value: {
     prompt: "def answer():\n", test: "def check(f): assert f() == 42", entry_point: "answer",
   } }, 0, null);
-  const task = { ...defined, solveEnv: { workdir: ".", image: null, runtime: [], initialFiles: [] }, verifyEnv: null, transfer: null };
+  const task = { id: defined.input.id, ...defined, solveEnv: { workdir: ".", image: null, runtime: [], initialFiles: [] }, verifyEnv: null, transfer: null };
   const receipt = await runtime.materialize(task, signal());
   const handle = await runtime.prepare(task, receipt, { key, paths, signal: signal() });
   try {

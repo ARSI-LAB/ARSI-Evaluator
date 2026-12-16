@@ -1,3 +1,4 @@
+import { componentValue, solverContract } from "../../src/index.js";
 import { spawn, type ChildProcess } from "node:child_process";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { copyFile, cp, mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -262,17 +263,17 @@ describe("AgentBundle Dify workflow", () => {
 describe("AgentBundle Dify preparation", () => {
   test("bootstrap resolves relative paths and rejects the removed solver registration", async () => {
     const configPath = join(root, "experiment.yaml");
-    await writeFile(configPath, `services:\n  default:\n    model: dify-internal-binding\n    base_url: http://127.0.0.1:9/v1\n    api_key: \${KEY}\nbenchmark:\n  name: gsm8k\n  solver:\n    name: agentbundle\n    config:\n      path: ./bundle\n      dify:\n        baseUrl: ${baseUrl}\n        registryPath: ./bootstrap-registry.json\n`);
+    await writeFile(configPath, `services:\n  default:\n    model: dify-internal-binding\n    base_url: http://127.0.0.1:9/v1\n    api_key: \${KEY}\nbenchmark:\n  name: gsm8k\nevaluation:\n  solver:\n    name: agentbundle\n    config:\n      path: ./bundle\n      dify:\n        baseUrl: ${baseUrl}\n        registryPath: ./bootstrap-registry.json\n`);
     await cp(fixture, join(root, "bundle"), { recursive: true });
     const loaded = await loadConfig(configPath, {}, { KEY: "unused-key" });
     const components = await bootstrap(loaded, root);
     try {
-      expect(components.solver).toBeInstanceOf(AgentBundleSolver);
+      expect(componentValue(components.domain, "solver", solverContract)).toBeInstanceOf(AgentBundleSolver);
       const context = await attemptContext("bootstrap");
-      await (await components.solver.prepare?.(fakeSession(context.paths.agent), context))?.dispose?.(signal);
+      await (await componentValue(components.domain, "solver", solverContract)?.prepare?.(fakeSession(context.paths.agent), context))?.dispose?.(signal);
       expect(await readFile(join(root, "bootstrap-registry.json"), "utf8")).toContain("app-installed-1");
     } finally { await components.dispose(); }
-    loaded.experiment.solver = { name: "dify", service: "default", config: {} };
+    loaded.experiment.components.solver = { name: "dify", service: "default", config: {} };
     await expect(bootstrap(loaded, root)).rejects.toThrow(/dify/);
   });
 

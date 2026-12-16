@@ -55,7 +55,7 @@ test.each([2, 4])("Ray Client forwards node count %s and exposes bounded startup
 test("Jobs submission preserves nodes and concurrency while projecting connection credentials away", async () => {
   const directory = await mkdtemp(join(tmpdir(), "ray-jobs-selection-"));
   const config = { services: { default: { name: "fixture", endpoint: "https://model.invalid", api: "openai-completions", provider: null } },
-    benchmark: { name: "gsm8k", config: {} }, solver: { name: "simpleagent", config: {}, service: "default" },
+    benchmark: { name: "gsm8k", config: {} }, protocol: "harness", runtimeSlot: "solver", components: { solver: { name: "simpleagent", config: {}, service: "default" } },
     environment: { name: "docker", config: {} }, store: { name: "local", config: {} }, reporter: { name: "markdown", config: {} },
     metrics: [], run: { maxTasks: null, taskIds: null, timeoutSeconds: 300 }, output: { directory }, scheduler: { name: "ray", config: {} } };
   const calls: unknown[] = [];
@@ -68,7 +68,7 @@ test("Jobs submission preserves nodes and concurrency while projecting connectio
   const model = config.services.default;
   const auth = { value: "model-secret", reference: "MODEL_KEY" };
   const scheduler = new RayJobsDeployment(parseJobsConfig({ endpoint: "https://cluster.invalid", caFile: "ca.pem", concurrency: 25, nodes: 2, managedLocal: false }),
-    { services: { default: { model, auth } }, solverService: "default", configDirectory: directory, resolvePath: path => join(directory, path) });
+    { services: { default: { model, auth } }, serviceName: "default", configDirectory: directory, resolvePath: path => join(directory, path) });
   try {
     assertJsonValue(config);
     await expect(scheduler.submitExperiment(config, {}, { signal: AbortSignal.timeout(10000), log: () => {} })).rejects.toThrow("submission captured");

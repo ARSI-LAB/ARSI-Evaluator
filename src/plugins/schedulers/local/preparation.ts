@@ -1,23 +1,22 @@
-import type { BenchmarkRunPlan } from "../../../core/contracts/benchmark.js";
+import { unitId } from "../../../core/preparation/task-preparation.js";
+import type { UnitPlan } from "../../../core/contracts/benchmark.js";
 import type { PreparationContext } from "../../../core/contracts/preparation.js";
 import { runPreparationRound } from "../../../core/preparation/preparation-round.js";
 import { classifyError } from "../../../core/errors/classify.js";
 import { runPreparationQueue } from "../shared/preparation-queue.js";
-import type { PreparedTask } from "../../../core/contracts/task.js";
+import type { UnitTask } from "../../../core/contracts/protocol.js";
 import { preparationConcurrency } from "../../../core/preparation/preparation-timeout.js";
 import { failureDecision } from "../../../core/policies/error-policy.js";
 
 /** Open the batch barrier only after all bounded preparation workers have settled. */
-export async function prepareBatch(plan: BenchmarkRunPlan, context: PreparationContext, signal: AbortSignal): Promise<PreparedTask[]> {
-  return runPreparationRound(plan, context, signal, async (round, preparationSignal) => {
+export async function prepareBatch(plan: UnitPlan, context: PreparationContext, signal: AbortSignal): Promise<UnitTask[]> {
+  return runPreparationRound(plan, context, signal, async (round, preparationSignal, startTask) => {
     const concurrency = preparationConcurrency(context.settings?.concurrency ?? 1, plan.tasks.length);
     if (concurrency !== 1) { round.mode = "batch"; round.concurrency = concurrency; }
-    const tasks: (PreparedTask | undefined)[] = new Array(plan.tasks.length);
+    const tasks: (UnitTask | undefined)[] = new Array(plan.tasks.length);
     await runPreparationQueue(plan.tasks, concurrency, preparationSignal, async (task, index, taskSignal) => {
       const timing = round.tasks![index]!;
-      timing.status = "preparing";
-      timing.startedAt = new Date().toISOString();
-      timing.queueDurationMs = Date.now() - Date.parse(timing.queuedAt);
+      const timer = startTask(timing);
       try {
         tasks[index] = await context.prepareTask(task, taskSignal, { roundId: round.id, timing, concurrency,
           defaultTimeoutSeconds: plan.preparation.defaultTimeoutSeconds, roundSignal: preparationSignal,
@@ -29,14 +28,13 @@ export async function prepareBatch(plan: BenchmarkRunPlan, context: PreparationC
         timing.error = failure.message;
         timing.failure = failure;
         if (taskSignal.aborted) throw error;
-        (plan.preparationFailures ??= []).push({ taskId: task.input.id, failure });
+        (plan.preparationFailures ??= []).push({ taskId: unitId(task), failure });
         if (["abort_run", "stop_dispatch"].includes(failureDecision(failure).action) ||
           (context.onError !== "continue")) throw error;
       } finally {
-        timing.finishedAt = new Date().toISOString();
-        timing.durationMs = Date.now() - Date.parse(timing.startedAt);
+        timer.finish();
       }
     });
-    return tasks.filter((task): task is PreparedTask => task !== undefined);
+    return tasks.filter((task): task is UnitTask => task !== undefined);
   });
 }

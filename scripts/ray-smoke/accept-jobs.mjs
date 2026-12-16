@@ -10,7 +10,7 @@ const file = "/experiment/jobs-controlled.json";
 const output = `/results/jobs-controlled-${Date.now()}`;
 const config = {
   services: { default: { model: "fixture", base_url: "https://fixture.invalid/v1", api: "openai-completions", api_key: "${EVALUATOR_SMOKE_MODEL_KEY}" } },
-  benchmark: { name: "ray-fixture", solver: { name: "ray-fixture", service: "default" } }, environment: "local",
+  benchmark: { name: "ray-fixture" }, evaluation: { solver: { name: "ray-fixture", service: "default" } }, environment: "local",
   deployment: { kind: "ray-jobs", endpoint: "https://gateway:9443", caFile: "/security/cert.pem", tokenEnv: "EVALUATOR_JOBS_TOKEN" },
   scheduler: { name: "ray", concurrency: 2 },
   metrics: [{ name: "success-rate" }, { name: "duration" }], run: { maxTasks: 2, timeoutSeconds: 120 }, output: { directory: output },
@@ -46,7 +46,7 @@ assert.equal(attempts.length, 2); assert.ok(attempts.every(a => a.state === "col
 assert.ok(new Set(attempts.map(a => a.nodeId)).size >= 2);
 for (const a of attempts) {
   const result = JSON.parse(await readFile(join(directory, "tasks", safeTaskKey(a.key.taskId), "attempts", a.key.attemptId, "result.json"), "utf8"));
-  assert.equal(result.executionStatus, "completed"); assert.equal(result.verdict.score, 1);
+  assert.equal(result.executionStatus, "completed"); assert.equal(result.assessment.score, 1);
 }
 // The follow CLI already rebuilt the report; `report` must reproduce it offline.
 await exitCode(spawnCli(["report", directory]));

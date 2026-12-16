@@ -48,7 +48,7 @@ async function fixture(count = 6) {
   const scheduler = new RayScheduler({ endpoint: "local", pythonExecutable: "unused", startupTimeoutMs: 1000,
     heartbeatTimeoutMs: 1000, cancelGraceMs: 1000, collector: { certFile: cert, keyFile: cert,
       tokenEnv: "WARMUP_RAY_TOKEN", host: "127.0.0.1", port: 0 } },
-  { configDirectory: root, solverService: "default", resolvePath: path => path,
+  { configDirectory: root, serviceName: "default", resolvePath: path => path,
     services: { default: { model: { name: "fixture", endpoint: null, provider: null, api: "openai-completions" },
       auth: { value: "", reference: "WARMUP_MODEL_API_KEY" } } } });
   components.scheduler = scheduler;

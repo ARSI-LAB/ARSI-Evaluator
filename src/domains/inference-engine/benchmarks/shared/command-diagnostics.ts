@@ -3,8 +3,9 @@ import { expectRecord } from "../../../../core/validation/input.js";
 import { checkInferenceService, localProbePython, probeSshArgs } from "../../../../runtimes/agentx/service-probe.js";
 
 export async function diagnoseServiceWorkload(_config: unknown, context: DoctorContext) {
-  const { benchmark, solver } = context.experiment;
-  if (!benchmark.config.measurementMode || benchmark.evaluationScenario !== "inference-engine") return;
+  const { benchmark, components: { driver: solver } } = context.experiment;
+  if (!solver) throw new TypeError("Missing inference driver");
+  if (!benchmark.config.measurementMode || !solver.service) return;
   const remote = typeof solver.config.loadNode === "string" ? solver.config.loadNode : undefined;
   const localPython = !remote && typeof solver.config.pythonExecutable === "string" ? solver.config.pythonExecutable : localProbePython();
   const python = typeof solver.config.pythonExecutable === "string" ? solver.config.pythonExecutable : remote ? "python3" : localPython;

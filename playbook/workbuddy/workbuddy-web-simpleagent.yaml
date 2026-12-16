@@ -10,5 +10,6 @@ services:
 benchmark:
   name: workbuddy
   scenario: web
+evaluation:
   verifier:
     service: judge

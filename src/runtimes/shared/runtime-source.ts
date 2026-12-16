@@ -29,7 +29,7 @@ function command(value: unknown, label: string, entry = false): RuntimeInstallCo
 
 export function parseRuntimeSource(value: unknown, native = false): RuntimeSource | undefined {
   if (value === undefined) return undefined;
-  const label = "benchmark.solver.config.runtime";
+  const label = "evaluation.solver.config.runtime";
   const config = expectRecord(value, label);
   rejectUnknown(config, native ? ["version", "path", "source", "build", "entry"] : ["version", "path", "source"], label);
   if (native && (config.build !== undefined || config.entry !== undefined)) {

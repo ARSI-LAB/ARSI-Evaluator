@@ -27,7 +27,7 @@ export function renderRecommendationTable(value: JsonValue | undefined): string[
   if (value.scenario === "north-star") {
     const north = fields(value.northStar);
     const missing = Array.isArray(north.missingLengths) && north.missingLengths.length ? `（缺档 ${north.missingLengths.join(" / ")}）` : "";
-    lines.push(`五档有效测量 ${value.complete ? "齐全" : "不完整"}${missing} · 预算 ${escaped(String(north.budgetVersion ?? "legacy-eager"))}（910B2 ${escaped(String(north.gate ?? "eager"))}）L=128 ${verdict[String(north.l128)] ?? "未判定"}，五档整体${verdict[String(north.overall)] ?? "未判定"} · 同 session L=128 ${verdict[String(value.l128)] ?? "未判定"}`, "");
+    lines.push(`五档有效测量 ${value.complete ? "齐全" : "不完整"}${missing} · 预算 ${escaped(String(north.budgetVersion))}（910B2 ${escaped(String(north.gate))}）L=128 ${verdict[String(north.l128)] ?? "未判定"}，五档整体${verdict[String(north.overall)] ?? "未判定"} · 同 session L=128 ${verdict[String(value.l128)] ?? "未判定"}`, "");
   }
   lines.push(...table(["目标长度 / 并发", "状态", "有效请求 / 计划", "正式 prompt 数", "E2E p50 (ms)", "同 session eager (ms)", "差额 (ms)", "快路状态", "快路 / decode forward", "快路 (%)"], rows.map(r => [
     r.length + " / " + (r.concurrency ?? 1), r.valid ? "有效" : (Array.isArray(r.invalidReasons) && r.invalidReasons.length ? r.invalidReasons.join("，") : "缺少有效测量"),

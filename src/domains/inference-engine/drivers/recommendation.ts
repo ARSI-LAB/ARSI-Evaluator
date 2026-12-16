@@ -1,3 +1,4 @@
+import type { Workload, WorkloadDriver, Measurement, PreparedDriver } from "../workload.js";
 import { createHash } from "node:crypto";
 import { copyFile, mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -13,18 +14,17 @@ import { text } from "node:stream/consumers";
 import { fileURLToPath } from "node:url";
 import { TrajectoryWriter } from "../../../core/artifacts/trajectory.js";
 import type { EnvironmentSession } from "../../../core/contracts/environment.js";
-import type { SolveResult } from "../../../core/contracts/result.js";
 import type { ServiceBinding } from "../../../core/contracts/plugin.js";
-import type { AttemptContext, Solver } from "../../../core/contracts/solver.js";
-import type { JsonValue, PublicTask } from "../../../core/contracts/task.js";
+import type { AttemptContext } from "../../../core/contracts/component.js";
+import type { JsonValue } from "../../../core/contracts/task.js";
 import { redactDiagnostic } from "../../../core/errors/diagnostics.js";
 import { assertJsonValue, expectNonEmptyString, expectPositiveInteger, expectRecord, rejectUnknown } from "../../../core/validation/input.js";
 
 const runner = fileURLToPath(new URL("../../../runtimes/sglang-gr/assets/measure.py", import.meta.url));
 
-export function parseRecommendationSolverConfig(value: unknown) {
-  const v = expectRecord(value, "recommendation solver");
-  rejectUnknown(v, ["pythonExecutable", "requestTimeoutSeconds", "tokenizerPath", "lengthToleranceTokens", "telemetry"], "recommendation solver");
+export function parseRecommendationDriverConfig(value: unknown) {
+  const v = expectRecord(value, "recommendation driver");
+  rejectUnknown(v, ["pythonExecutable", "requestTimeoutSeconds", "tokenizerPath", "lengthToleranceTokens", "telemetry"], "recommendation driver");
   if (v.lengthToleranceTokens !== undefined && v.tokenizerPath === undefined) throw new TypeError("lengthToleranceTokens requires tokenizerPath");
   return { telemetry: v.telemetry === undefined ? undefined : parseTelemetryConfig(v.telemetry), pythonExecutable: expectNonEmptyString(v.pythonExecutable ?? "python3", "pythonExecutable"),
     requestTimeoutSeconds: expectPositiveInteger(v.requestTimeoutSeconds ?? 600, "requestTimeoutSeconds"),
@@ -32,8 +32,9 @@ export function parseRecommendationSolverConfig(value: unknown) {
     tokenizerPath: v.tokenizerPath === undefined ? null : expectNonEmptyString(v.tokenizerPath, "tokenizerPath") };
 }
 
-export class RecommendationSolver implements Solver {
-  constructor(private readonly config: ReturnType<typeof parseRecommendationSolverConfig>, private readonly service: ServiceBinding, private readonly engine: "sglang" | "vllm") {}
+export class RecommendationDriver implements WorkloadDriver {
+  readonly trajectory = "atif";
+  constructor(private readonly config: ReturnType<typeof parseRecommendationDriverConfig>, private readonly service: ServiceBinding, private readonly engine: "sglang" | "vllm") {}
   requirements() { return []; }
   async provenance(signal: AbortSignal) {
     const hash = createHash("sha256");
@@ -42,7 +43,7 @@ export class RecommendationSolver implements Solver {
     return { clientSha256: hash.digest("hex"), collectorSha256: await agentXBridgeDigest(signal) };
   }
 
-  async solve(input: PublicTask, session: EnvironmentSession, context: AttemptContext): Promise<SolveResult> {
+  async runWorkload(input: Workload, session: EnvironmentSession, context: AttemptContext): Promise<Measurement> {
     const payload = input.payload;
     if (!payload || typeof payload !== "object" || Array.isArray(payload) || !payload.workload) throw new TypeError("Missing GR workload");
     const service = this.service;
@@ -92,7 +93,7 @@ export class RecommendationSolver implements Solver {
           const profileEvidence = { ...shared, deviceEvidence: shared.status === "measured", ...captured.measurement };
           assertJsonValue(profileEvidence, "GR diagnostic evidence");
           await trajectory.append("end", { collection: phase }, true);
-          return { observations: { workload: payload.workload, profile: profileEvidence }, finalText: "Captured GR diagnostic window",
+          return { observations: { workload: payload.workload, profile: profileEvidence }, summary: "Captured GR diagnostic window",
             usage: { inputTokens: null, outputTokens: null, totalTokens: null } };
         } finally {
           child.stdin.destroy();
@@ -127,7 +128,7 @@ export class RecommendationSolver implements Solver {
         const observations = { protocol: this.engine, npuTelemetry, version: 2, engine: collectionEvidence(result.engine, "engine"), wallSeconds, workload: payload.workload, samples, counters, inputTokens,
           promptPoolSize: expectPositiveInteger(result.promptPoolSize, "promptPoolSize"), resetOk: this.engine === "vllm" ? null : result.resetOk === true };
         await trajectory.append("end", { samples: samples.length, resetOk: observations.resetOk }, true);
-        return { observations, finalText: `${this.engine}-gr recorded ${samples.length} warmup and measured requests`,
+        return { observations, summary: `${this.engine}-gr recorded ${samples.length} warmup and measured requests`,
           usage: { inputTokens: null, outputTokens: null, totalTokens: null } };
       } catch (error) {
         await handle.stop(500);

@@ -230,21 +230,23 @@ export async function buildResumeSeed(runDirectory: string): Promise<{ runId: st
         /^(reports|points)\/.+\.(md|json)$/u.test(path)))
       seed[path] = await readFile(await checkedPath(runDirectory, path), "utf8");
   }
+  const root = expectNonEmptyString(expectRecord(manifest.protocol, "protocol").root, "protocol.root");
+  if (!/^[a-z][a-z0-9_-]{0,62}$/u.test(root)) throw new Error("Invalid protocol evidence root");
   let tasks: string[] = [];
   try {
-    tasks = await readdir(join(runDirectory, "tasks"));
+    tasks = await readdir(join(runDirectory, root));
   } catch (error) {
     if (!isMissingFile(error)) throw error;
   }
   for (const taskKey of tasks) {
     let attempts: string[] = [];
     try {
-      attempts = await readdir(join(runDirectory, "tasks", taskKey, "attempts"));
+      attempts = await readdir(join(runDirectory, root, taskKey, "attempts"));
     } catch (error) {
       if (!isMissingFile(error)) throw error;
     }
     for (const attemptId of attempts) {
-      const base = `tasks/${taskKey}/attempts/${attemptId}`;
+      const base = `${root}/${taskKey}/attempts/${attemptId}`;
       for (const name of ["allocation.json", "result.json"] as const) {
         try {
           seed[`${base}/${name}`] = await readFile(join(runDirectory, base, name), "utf8");

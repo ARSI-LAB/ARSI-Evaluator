@@ -46,8 +46,7 @@ test.skipIf(!enabled).each(["shared", "separate"] as const)("Harbor Docker %s gr
     await value.components.store.create(value.config.experiment.output.directory, { ...storeRun, source, taskIds: [ref.id] }, {});
     const record = await runTask(onDemand({ runId: storeRun.runId, taskId: ref.id, attemptId: "first", ref, configFingerprint: storeRun.configFingerprint }),
       value.components, source, signal());
-    expect(record).toMatchObject({ executionStatus: "completed", scoreStatus: "valid", verdict: { score: 1 },
-      cleanupStatus: "cleaned", collection: { artifacts: "not-produced", trajectory: "complete" } });
+    expect(record).toMatchObject({ executionStatus: "completed", assessment: { status: "valid" }, result: { payload: { verdict: { score: 1 } } }, cleanupStatus: "cleaned", collection: { artifacts: "not-produced", trajectory: "complete" } });
     expect(record.warnings ?? []).toEqual([]);
     const attempt = join(value.config.experiment.output.directory, storeRun.runId, "tasks", safeTaskKey(ref.id), "attempts/first");
     expect(JSON.parse(await readFile(join(attempt, "verifier/reward.json"), "utf8"))).toEqual({ reward: 1 });

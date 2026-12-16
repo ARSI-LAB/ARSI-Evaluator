@@ -3,7 +3,7 @@ import { readdirSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const RESULT_FILES = ["agentx-summary.json", "trajectory.json", "trajectory.jsonl"] as const;
+const RESULT_FILES = ["agentx-summary.json", "trajectory.json"] as const;
 const MAX_SCAN_DEPTH = 4;
 const SKIPPED_DIRS = new Set(["node_modules", "__pycache__"]);
 

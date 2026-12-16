@@ -239,7 +239,7 @@ export async function prepareRaySolverRuntime(selection: Selection, environment:
   const request = selection.config.runtime;
   const versionRequest = request && typeof request === "object" && "version" in request ? request : undefined;
   if (resume && !previous && (request === undefined || versionRequest?.version === "latest")) {
-    // Older runs used bundled resources without an archive. Never replace a lost archive with today's latest.
+    // A runtime without an archive must not silently switch to today's latest on resume.
     const manifest = JSON.parse(await readFile(join(resume, "manifest.json"), { encoding: "utf8", signal }));
     if (manifest.solverRuntime || versionRequest) throw new EvaluatorError("SOURCE_CHANGED", "Missing original solver runtime archive");
     return undefined;

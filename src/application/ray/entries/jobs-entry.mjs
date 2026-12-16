@@ -55,9 +55,11 @@ try {
   const scheduling = config.scheduler.config;
 
   process.env.EVALUATOR_TRANSFER_TOKEN = (await readFile(join(security, "token"), "utf8")).trim();
-  const service = config.services?.[config.solver?.service];
-  if (!service) throw new Error("Submitted experiment has no solver service");
-  if (!warmup && !Object.hasOwn(input.serviceAuth, config.solver.service)) throw new Error("Solver service credential is required");
+  for (const { service } of Object.values(config.components)) {
+    if (!service) continue;
+    if (!config.services?.[service]) throw new Error("Submitted experiment references an unknown service");
+    if (!warmup && !Object.hasOwn(input.serviceAuth, service)) throw new Error("Component service credential is required");
+  }
   for (const [index, [name, value]] of Object.entries(input.serviceAuth).entries()) {
     const selected = config.services?.[name];
     if (!selected || typeof value !== "string" || !value) throw new Error("Invalid service credential");
@@ -74,17 +76,21 @@ try {
     input.pluginVersions[PACKAGE_RUNTIME_ID], registry.pluginVersions[PACKAGE_RUNTIME_ID]);
   const lookup = (role, name) => registry.ctx.evaluator.configTransport(role, name);
   const host = { outputRoot: process.env.EVALUATOR_JOBS_ROOT ?? "/jobs" };
-  for (const role of ["benchmark", "environment", "solver", "verifier", "store", "reporter"])
+  for (const role of ["benchmark", "environment", "store", "reporter"])
     if (config[role] !== undefined) config[role] = localizePortableSelection(config[role], role, host, lookup);
+  for (const [slot, selection] of Object.entries(config.components))
+    config.components[slot] = localizePortableSelection(selection, "component/" + config.protocol + "/" + slot, host, lookup);
   if (Array.isArray(config.metrics)) config.metrics = config.metrics.map(item => localizePortableSelection(item, "metrics", host, lookup));
-  const reference = parseRuntimeReference(input.solverRuntime) ?? solverRuntimeReference(config.solver);
-  const selection = config.solver?.config?.runtime;
+  const solver = config.components[config.runtimeSlot];
+  const transport = solver && lookup("component/" + config.protocol + "/" + config.runtimeSlot, solver.name);
+  const reference = parseRuntimeReference(input.solverRuntime) ?? (solver && solverRuntimeReference(solver));
+  const selection = solver?.config?.runtime;
   if (!reference && selection && typeof selection === "object" && ("path" in selection || "source" in selection) &&
-      lookup("solver", config.solver.name)?.solverRuntimeInput)
+      transport?.solverRuntimeInput)
     throw new TypeError("Ray Jobs requires the submitted solver runtime archive");
   let solverRuntimeBinding;
   if (reference) {
-    if (config.environment?.name !== "docker" || !lookup("solver", config.solver.name)?.solverRuntimeInput)
+    if (config.environment?.name !== "docker" || !transport?.solverRuntimeInput)
       throw new Error("A solver archive requires a supported Docker Solver");
     const archives = join(host.outputRoot, "solver-runtime-archives");
     const destination = join(host.outputRoot, "solver-runtime-inputs");

@@ -1,3 +1,4 @@
+import { inferenceResult } from "arsi-evaluator";
 import { expect, test } from "vitest";
 import { classifyError, EvaluatorError, fingerprintConfig } from "arsi-evaluator";
 import type { AttemptRecord, JsonValue, MetricResults, ResultSnapshot } from "arsi-evaluator";
@@ -35,9 +36,11 @@ test.each(["failed", "cancelled"] as const)("%s attempts never reuse stale measu
 
 test.each(["solve", "verdict", "observations"] as const)("missing %s is an incomplete measurement", async missing => {
   const snapshot = aisbenchSnapshot(), record = recordOf(snapshot);
-  if (missing === "observations" && record.solve) delete record.solve.observations;
-  else if (missing === "solve") record.solve = null;
-  else if (missing === "verdict") record.verdict = null;
+  const result = inferenceResult(record)!;
+  if (missing === "observations" && result.measurement) result.measurement.observations = null;
+  else if (missing === "solve") result.measurement = null;
+  result.verdict = null;
+  record.assessment = { status: "invalid", reason: "Incomplete evidence" };
   expect(await compute(snapshot)).toMatchObject({ points: [{ status: "incomplete", measurement: null }] });
   const markdown = await render(snapshot);
   expect(markdown).toContain("未完成");
@@ -60,9 +63,9 @@ test("pending tasks and unknown source remain explicitly unmeasured", async () =
 
 test("quality and other source snapshots are not AISBench measurements", async () => {
   const snapshot = aisbenchSnapshot();
-  snapshot.run.evaluationKind = "quality";
+  snapshot.run.protocol.resultSchema = "harness.result";
   expect(await compute(snapshot)).toEqual({ applicable: false, points: [] });
-  snapshot.run.evaluationKind = "performance";
+  snapshot.run.protocol.resultSchema = "inference.measurement";
   if (snapshot.run.source) snapshot.run.source.source = "different-benchmark";
   expect(await compute(snapshot)).toEqual({ applicable: false, points: [] });
 });
@@ -72,7 +75,7 @@ test.each([
   ["foreign task", (s: ResultSnapshot) => { recordOf(s).key.taskId = "different"; }],
   ["duplicate record", (s: ResultSnapshot) => { s.records.push(aisbenchRecord()); }],
   ["duplicate task", (s: ResultSnapshot) => { s.run.taskIds.push(...s.run.taskIds); }],
-  ["wrong kind", (s: ResultSnapshot) => { recordOf(s).evaluationKind = "quality"; }],
+  ["wrong kind", (s: ResultSnapshot) => { recordOf(s).result!.schema = "harness.result"; }],
   ["foreign pending task", (s: ResultSnapshot) => { s.pendingTaskIds = ["different"]; }],
   ["duplicate pending task", (s: ResultSnapshot) => { s.pendingTaskIds = [...s.run.taskIds, ...s.run.taskIds]; }],
 ] as const)("rejects %s rather than changing the selected task set", async (_name, corrupt) => {
@@ -96,7 +99,7 @@ test.each<[string, JsonValue]>([
   ["malformed rows", { ...aisbenchSummary(), rows: [] }],
 ])("rejects %s in persisted evidence", async (_name, observations) => {
   const snapshot = aisbenchSnapshot();
-  const solve = recordOf(snapshot).solve;
+  const solve = inferenceResult(recordOf(snapshot))!.measurement;
   if (solve) solve.observations = observations;
   await expect(compute(snapshot)).rejects.toThrow();
 });
@@ -104,15 +107,15 @@ test.each<[string, JsonValue]>([
 test.each([{ passed: true, details: {} }, { passed: null, score: 0, details: {} }])(
   "performance evidence rejects a correctness verdict %j", async verdict => {
     const snapshot = aisbenchSnapshot();
-    recordOf(snapshot).verdict = verdict;
-    await expect(compute(snapshot)).rejects.toThrow(/performance|score|passed/iu);
+    inferenceResult(recordOf(snapshot))!.verdict = verdict;
+    await expect(compute(snapshot)).rejects.toThrow(/measurement|score|passed/iu);
   });
 
 test("report shows workload, prefix conditions, versions, source, CSV rows and collection without invented links", async () => {
   const snapshot = aisbenchSnapshot();
   const observations = aisbenchSummary();
   observations.rows = [{ total_req: "80", qps: "2", "P99 TTFT": "9" }, ...observations.rows];
-  const solve = recordOf(snapshot).solve;
+  const solve = inferenceResult(recordOf(snapshot))!.measurement;
   if (solve) solve.observations = observations;
   const markdown = await render(snapshot);
   for (const text of ["性能测量已完成", "fixture-model", "aisbench-ssh", "v24.22.1", "fixture-plugin-version",
@@ -151,7 +154,7 @@ test("Markdown escapes untrusted table cells, headings, diagnostic text and HTML
   const snapshot = aisbenchSnapshot(), record = recordOf(snapshot), summary = aisbenchSummary();
   summary.aisbenchVersion = "<script>x</script> [bad](https://bad)";
   summary.rows = [{ total_req: "160", qps: "3.4", "TTFT|P99": "10|20\n<script>bad</script>" }];
-  if (record.solve) record.solve.observations = summary;
+  inferenceResult(record)!.measurement!.observations = summary;
   snapshot.run.runId = record.key.runId = "run|bad\n# heading";
   snapshot.run.configSummary = { model: "[bad](https://bad)", apiKey: "do-not-print" };
   const markdown = await render(snapshot);
@@ -183,8 +186,7 @@ test("synthetic source produces measured points and a report without a dataset i
   const record = recordOf(snapshot);
   record.key.taskId = `aisbench-${fingerprintConfig(summary.workload).slice(-16)}`;
   snapshot.run.taskIds = [record.key.taskId];
-  if (!record.solve) throw new Error("Missing fixture solve");
-  record.solve.observations = summary;
+  inferenceResult(record)!.measurement!.observations = summary;
   expect(await compute(snapshot)).toMatchObject({ applicable: true, points: [{ status: "completed", measurement: summary }] });
   expect(await render(snapshot)).toContain("4096");
 });
@@ -201,8 +203,8 @@ test("normalized metrics retain units and final-row evidence while missing value
   expect(await compute(snapshot)).toMatchObject({ points: [{ status: "incomplete", workload: null, metrics: {} }] });
 });
 
-test("rejects solver provenance mismatches before emitting normalized metrics", async () => {
+test("rejects runtime provenance mismatches before emitting normalized metrics", async () => {
   const snapshot = aisbenchSnapshot();
-  snapshot.run.solverProvenance = { bundleDigest: "b".repeat(64), aisbenchVersion: "1.0.0" };
-  await expect(compute(snapshot)).rejects.toThrow(/solver provenance/);
+  snapshot.run.runtimeProvenance = { bundleDigest: "b".repeat(64), aisbenchVersion: "1.0.0" };
+  await expect(compute(snapshot)).rejects.toThrow(/runtime provenance/);
 });

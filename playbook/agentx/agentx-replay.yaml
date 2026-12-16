@@ -1,16 +1,17 @@
-mode: infer-engine
-target:
-  service:
-    model: ${MODEL_NAME}
-    base_url: ${MODEL_ENDPOINT}
-    api_key: ${MODEL_API_KEY}
-  load:
-    tokenizer: ${AGENTX_TOKENIZER}
-    agentx:
-      requestTimeoutSeconds: 600
+protocol: infer-engine
 benchmark:
   name: agentx
+evaluation:
+  target:
+    service:
+      model: ${MODEL_NAME}
+      base_url: ${MODEL_ENDPOINT}
+      api_key: ${MODEL_API_KEY}
+    load:
+      tokenizer: ${AGENTX_TOKENIZER}
+      agentx:
+        requestTimeoutSeconds: 600
   workload:
     type: replay
     traces: 50
-  concurrency: [8]
+  concurrency: [ 8 ]

@@ -6,6 +6,7 @@ import { dirname, join, resolve } from "node:path";
 import { createRunComponents, createBenchmark, createPluginRuntime } from "./plugins/create-components.js";
 import { loadConfig } from "./config.js";
 import { assertJsonValue } from "../core/validation/input.js";
+import { runtimeSelection } from "../core/policies/service-bindings.js";
 import { type CliOverrides } from "../core/contracts/config.js";
 import { type LoadedConfig } from "../config/loaded.js";
 import type { RunComponents } from "../core/contracts/components.js";
@@ -156,12 +157,13 @@ export async function executeExperiment(options: ExecutionOptions): Promise<Exec
     await registry.loadPlugins(pluginSelections.map(plugin => plugin.id));
     registry.prepareStoreDecorators(pluginSelections);
     const experiment = config.experiment;
-    const model = experiment.solver.service ? experiment.services[experiment.solver.service] : undefined;
+    const service = runtimeSelection(experiment)?.service;
+    const model = service ? experiment.services[service] : undefined;
     const nativeSolver = model?.nativeAuth
       ? await (await import("./native-auth.js")).resolveNativeSolver(experiment, model, options.allowNativeAuthInDocker === true, signal)
       : undefined;
-    const routing = nativeSolver ? `; model=${model?.name}; auth=native (${nativeSolver.native.source})` : model ? `; service=${experiment.solver.service}; model=${model.name}; endpoint=${model.endpoint ?? "provider default"}` : "";
-    progress({ phase: "bootstrap", message: `Initializing plugins: benchmark=${experiment.benchmark.name}, environment=${experiment.environment.name}, solver=${experiment.solver.name}, scheduler=${experiment.scheduler.name}${routing}` });
+    const routing = nativeSolver ? `; model=${model?.name}; auth=native (${nativeSolver.native.source})` : model ? `; service=${service}; model=${model.name}; endpoint=${model.endpoint ?? "provider default"}` : "";
+    progress({ phase: "bootstrap", message: `Initializing plugins: benchmark=${experiment.benchmark.name}, environment=${experiment.environment.name}, executor=${runtimeSelection(experiment)?.name}, scheduler=${experiment.scheduler.name}${routing}` });
     if (config.deployment) {
       const { RayJobsDeployment } = await import("./ray/deployment.js");
       const { parseJobsConfig } = await import("../config/jobs.js");
@@ -203,7 +205,7 @@ export async function executeExperiment(options: ExecutionOptions): Promise<Exec
       result = local;
       reportAttempted = true;
       progress({ phase: "report", message: `Computing metrics and generating the report; run status=${snapshot.run.status}` });
-      await saveReport(components.store, components.metrics, components.reporter, resume === undefined ? "update" : "resume");
+      await saveReport(components.store, components.metrics, components.reporter, components.protocol.codec, resume === undefined ? "update" : "resume");
       local.reportPath = join(local.runDirectory, "report.md");
     }
   } catch (error) {
@@ -221,7 +223,7 @@ export async function executeExperiment(options: ExecutionOptions): Promise<Exec
           try {
             reportAttempted = true;
             progress({ phase: "report", message: "Saving partial results report after failure" });
-            await saveReport(components.store, components.metrics, components.reporter, resume === undefined ? "update" : "resume");
+            await saveReport(components.store, components.metrics, components.reporter, components.protocol.codec, resume === undefined ? "update" : "resume");
             local.reportPath = join(local.runDirectory, "report.md");
           } catch (reportError) { diagnose(reportError); }
         }

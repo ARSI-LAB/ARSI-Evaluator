@@ -1,21 +1,23 @@
 import { planBenchmarkRun } from "../plan-run.js";
-import type { Benchmark } from "../../../../core/contracts/benchmark.js";
-import type { PreparedTask, JsonValue, SourceLock, TaskRef } from "../../../../core/contracts/task.js";
+import type { HarnessBenchmark } from "../../contracts/benchmark.js";
+import type { PreparedTask } from "../../contracts/task.js";
+import type { JsonValue, SourceLock, TaskRef } from "../../../../core/contracts/task.js";
 import type { EnvironmentSession } from "../../../../core/contracts/environment.js";
-import type { SolveResult, VerifyResult } from "../../../../core/contracts/result.js";
+import type { SolveResult } from "../../contracts/result.js";
+import type { VerifyResult } from "../../../shared/verdict.js";
 import { fingerprintConfig } from "../../../../core/results/run-manifest.js";
 import { textualAnswer } from "./records.js";
 import type { DatasetRecordSource } from "../../../../infrastructure/datasets/record-source.js";
 import type { BenchmarkDefinition, BenchmarkRecord, BenchmarkDefinitionContext } from "./benchmark-definition.js";
 import type { ActivityListener } from "../../../../core/contracts/activity.js";
 import { datasetActivity, withDatasetActivity } from "../../../../infrastructure/datasets/activity.js";
-import type { VerificationRuntime } from "../../../../core/contracts/verification-runtime.js";
+import type { VerificationRuntime } from "../../contracts/verification-runtime.js";
 
 type Loaded = { rows: BenchmarkRecord[]; setup: JsonValue };
 
-export class DefinedBenchmark implements Benchmark {
+export class DefinedBenchmark implements HarnessBenchmark {
   readonly verificationRuntime?: VerificationRuntime;
-  readonly planRun: NonNullable<Benchmark["planRun"]> = (refs, source, signal, activity) =>
+  readonly planRun: NonNullable<HarnessBenchmark["planRun"]> = (refs, source, signal, activity) =>
     planBenchmarkRun(this, refs, source, signal,
       { version: "task-preparation-v1", source: "DefinedBenchmark:environment-preparation" }, 600, activity);
   readonly validateSourceOnCompletedResume = true;
@@ -75,7 +77,7 @@ export class DefinedBenchmark implements Benchmark {
     const row = rows[index];
     if (!row) throw new RangeError(`${this.definition.name} task reference is out of range`);
     return {
-      ...this.definition.prepare(ref.id, row, index, setup),
+      id: ref.id, ...this.definition.prepare(ref.id, row, index, setup),
       solveEnv: { workdir: ".", image: null, initialFiles: [], runtime: [],
         ...(this.context.solveNetwork === undefined ? {} : { network: this.context.solveNetwork }) },
       verifyEnv: null,

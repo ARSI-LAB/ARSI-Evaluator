@@ -1,5 +1,5 @@
 import type { HardwareKind } from "./hardware.js";
-import type { InputModality, JsonValue, PhaseTimeoutOverrides } from "./task.js";
+import type { InputModality, JsonValue } from "./task.js";
 import type { PluginActivation } from "./plugin-extension.js";
 
 export type CliOverrides = {
@@ -31,46 +31,42 @@ export type ModelConfig = {
   retry?: { maxAttempts: number };
 };
 
-export type ExperimentMode = "harness" | "infer-engine" | "operator";
-
-export type EvaluationScenario = "task" | "inference-engine";
+export type ProtocolName = string;
 
 export type Selection = {
   name: string;
   config: Record<string, unknown>;
 };
 
-/** Solver selection plus the named entry in top-level `services` it should run. */
-export type SolverSelection = Selection & { service?: string };
-export type VerifierSelection = Selection & { service?: string };
+export type ComponentSelection = Selection & { service?: string };
 
 export type EffectiveConfig = {
-  mode?: ExperimentMode;
-  /** Defaults to NPU for existing callers and saved configurations. */
+  protocol: ProtocolName;
+  /** Explicit in persisted and remote configurations. */
   hardware?: HardwareKind;
   /** Every declared model service. Callers bind the one they reference. */
   services: Record<string, ModelConfig>;
-  benchmark: Selection & { evaluationScenario?: EvaluationScenario };
-  verifier?: VerifierSelection;
+  benchmark: Selection;
+  /** Active service references in benchmark.config, declared by the protocol. */
+  benchmarkServiceFields?: readonly string[];
+  protocolOptions?: Record<string, JsonValue>;
+  /** Name of the selected runtime component, absent when an optional slot is unused. */
+  runtimeSlot?: string;
+  components: Record<string, ComponentSelection>;
   environment: Selection;
-  solver: SolverSelection;
   metrics: Selection[];
   reporter: Selection;
   store: Selection;
   scheduler: Selection;
-  run: PhaseTimeoutOverrides & {
+  run: {
     maxTasks: number | null;
     /** Skip this many candidates after taskIds filtering and optional shuffling; absent means 0. */
     offset?: number;
     taskIds: string[] | null;
     timeoutSeconds: number;
-    /** Overrides whether quality tasks run verification after an Agent solve timeout. */
-    scoreAfterSolveTimeout?: boolean;
     sampling?: { strategy: "random"; seed: number };
-    /** Absent means "abort": failed/invalid tasks stop the run; valid Agent deadlines can refill the slot. */
+    /** Absent means "abort": incomplete evaluations stop further admission. */
     onError?: "abort" | "continue";
-    /** Absent or false omits the original prompt and textual answer from each result. */
-    includeTaskAnswer?: boolean;
     /** Local preparation defaults to pipeline, with preparation concurrency matching execution. */
     preparation?: { mode: "batch" | "pipeline"; concurrency: number; lookahead?: number;
       environmentTimeoutSeconds?: number; roundTimeoutSeconds?: number };

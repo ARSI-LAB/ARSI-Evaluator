@@ -14,7 +14,7 @@ import {
   checkedPath,
 } from "arsi-evaluator";
 import type {
-  Benchmark,
+  HarnessBenchmark,
   EnvironmentSession,
   EnvironmentSpec,
   JsonValue,
@@ -123,8 +123,8 @@ export function parseDocOpsConfig(value: unknown): DocOpsConfig {
   return { repository, revision, cacheDir: expectNonEmptyString(config.cacheDir ?? ".cache/docops", "docops.cacheDir") };
 }
 
-export class DocOpsBenchmark implements Benchmark {
-  readonly planRun: NonNullable<Benchmark["planRun"]> = (refs, source, signal, activity) =>
+export class DocOpsBenchmark implements HarnessBenchmark {
+  readonly planRun: NonNullable<HarnessBenchmark["planRun"]> = (refs, source, signal, activity) =>
     planBenchmarkRun(this, refs, source, signal,
       { version: "docops-preparation-v2", source: "DocOpsBenchmark:declared-build-timeouts" }, 600, activity);
   private readonly verifier = new HarborShellVerifier();
@@ -244,7 +244,7 @@ export class DocOpsBenchmark implements Benchmark {
       const timeoutSeconds = positiveNumber(document.verifier.timeout_sec, 300, "verifier.timeout_sec");
       const buildTimeoutSeconds = positiveNumber(document.environment.build_timeout_sec, 600, "environment.build_timeout_sec");
       return {
-        input: { id: ref.id, prompt: instruction },
+        id: ref.id, input: { id: ref.id, prompt: instruction },
         preparationTimeoutSeconds: { solve: buildTimeoutSeconds, verify: buildTimeoutSeconds },
         verification: { descriptor: await this.verifier.prepare({ id: ref.id, taskDir, datasetDir: taskDir, workdir: outputRoot, timeoutSeconds }, signal), env: {} },
         solveEnv: environment,

@@ -23,9 +23,11 @@ import { readRunSolverRuntime } from "../infrastructure/ray/solver-runtime-input
 async function requireCredentialReferences(path: string): Promise<void> {
   const saved = expectRecord(JSON.parse(await readFile(path, "utf8")), "saved configuration");
   const services = expectRecord(saved.services, "saved services");
-  const names = [expectRecord(saved.solver, "saved solver").service,
-    ...(saved.verifier ? [expectRecord(saved.verifier, "saved verifier").service] : []),
-    expectRecord(expectRecord(saved.benchmark, "saved benchmark").config, "saved benchmark.config").judgeService];
+  const settings = expectRecord(expectRecord(saved.benchmark, "saved benchmark").config, "saved benchmark.config");
+  const fields = saved.benchmarkServiceFields ?? [];
+  if (!Array.isArray(fields) || fields.some(key => typeof key !== "string")) throw new TypeError("Invalid benchmark service references");
+  const names = [...Object.values(expectRecord(saved.components, "components")).map(item => expectRecord(item, "component").service),
+    ...fields.map(key => settings[key])];
   for (const name of names) if (typeof name === "string" && expectRecord(services[name], "saved service").apiKey === "[runtime-provided]")
     throw new Error("Original run used a runtime-only credential without an environment reference");
 }
@@ -100,7 +102,7 @@ export async function retryRun(options: { networkConfigPath?: string; run: strin
     const result = await runEngine({ components, config, signal, resumeDirectory: directory,
       ...(sourceFailure ? {} : { retryTaskIds: selected.map(record => record.key.taskId) }), retryRequestId: submitted.request.requestId,
       ...(onProgress ? { onProgress } : {}) });
-    await saveReport(components.store, components.metrics, components.reporter);
+    await saveReport(components.store, components.metrics, components.reporter, components.protocol.codec);
     log(`Run ${result.run.runId}: ${result.run.status}; ${join(directory, "report.md")}`);
     return result.run.status === "completed" ? 0 : result.run.status === "cancelled" ? 130 : 1;
   } finally { await components.dispose(); }

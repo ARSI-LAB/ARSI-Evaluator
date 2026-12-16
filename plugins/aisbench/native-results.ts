@@ -1,3 +1,4 @@
+import { inferenceResult } from "arsi-evaluator";
 import { glob, readFile } from "node:fs/promises";
 import { dirname, join, posix } from "node:path";
 import type { AttemptRecord, JsonValue, Metrics, Reporter, ResultSnapshot } from "arsi-evaluator";
@@ -6,7 +7,7 @@ import { pointStatus, recordsByTask } from "./metrics.js";
 import { expectRecord } from "./validation.js";
 import { escaped } from "./reporter.js";
 import { aisbenchMeasurementFiles } from "./measurement-files.js";
-import { measurementDirectory } from "arsi-evaluator";
+import { resultDirectory } from "arsi-evaluator";
 import type { NativeConfig } from "./native-config.js";
 
 type Group = { model: string; dataset: string; concurrency: number | null; status: string; file: string | null;
@@ -87,11 +88,13 @@ export async function readNativeGroups(root: string, concurrency?: number[], exp
 
 function phaseResults(record: AttemptRecord | undefined, taskId: string, digest: unknown) {
   if (!record) return;
-  const steps = record.steps ?? [{ name: "", solve: record.solve, verdict: record.verdict, errors: record.errors }];
+  const result = inferenceResult(record);
+  if (!result) return;
+  const steps = result.steps ?? [{ name: "", measurement: result.measurement, verdict: result.verdict, errors: record.errors }];
   const groups: JsonValue[] = [], collections: JsonValue[] = [];
   let managed = false, formal = false;
   for (const step of steps) {
-    const raw = step.solve?.observations;
+    const raw = step.measurement?.observations;
     const data = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : undefined;
     const phase = step.name || data?.phase;
     if (phase !== "profiling" && phase !== "performance") continue;
@@ -110,7 +113,7 @@ function phaseResults(record: AttemptRecord | undefined, taskId: string, digest:
   const success = (!formal || groups.length > 0) && groups.every(g => expectRecord(g, "group").status === "measured") &&
     collections.every(c => { const p = expectRecord(c, "collection"); return [p.engine, p.profiling].every(s => s === undefined || expectRecord(s, "section").status === "measured"); });
   const state = pointStatus(record);
-  if (record.steps && !record.steps.some(s => s.name === "profiling"))
+  if (result.steps && !result.steps.some(s => s.name === "profiling"))
     collections.push({ dataset: "diagnostic", profiling: { status: "skipped", error: "Formal measurement did not complete" } });
   return { taskId, status: state === "completed" && (groups.length || collections.length) && success ? "measured"
     : groups.length || collections.length ? "partial" : state, groups, collections, managed: true };
@@ -120,7 +123,7 @@ export class NativePerformanceMetrics implements Metrics {
   readonly measurementFiles = aisbenchMeasurementFiles;
   readonly name = "aisbench-native-performance";
   async compute(snapshot: ResultSnapshot) {
-    if (snapshot.run.evaluationKind !== "performance" || snapshot.run.source?.source !== "aisbench:native") return { applicable: false, points: [] };
+    if (snapshot.run.protocol.resultSchema !== "inference.measurement" || snapshot.run.source?.source !== "aisbench:native") return { applicable: false, points: [] };
     const records = recordsByTask(snapshot);
     const digest = expectRecord(snapshot.run.source.metadata, "AISBench source").bundleDigest;
     const points = snapshot.run.taskIds.map((taskId): { taskId: string; status: string; groups: JsonValue[]; collections?: JsonValue[]; manifestPath?: string; managed?: boolean } => {
@@ -129,7 +132,7 @@ export class NativePerformanceMetrics implements Metrics {
       const phases = phaseResults(record, taskId, digest);
       if (phases) return phases;
       if (status !== "completed") return { taskId, status, groups: [] };
-      const evidence = expectRecord(record?.solve?.observations, "native AISBench evidence");
+      const evidence = expectRecord(inferenceResult(record)?.measurement?.observations, "native AISBench evidence");
       if (evidence.kind !== "aisbench-native" || evidence.schemaVersion !== 1 || evidence.bundleDigest !== digest ||
           evidence.taskId !== taskId || !Array.isArray(evidence.groups)) throw new TypeError("Invalid native AISBench evidence");
       const groups: JsonValue[] = evidence.groups;
@@ -160,7 +163,8 @@ export class NativeMarkdownReporter implements Reporter {
     const lines = ["# AISBench 原生性能报告", "", `Run ${escaped(snapshot.run.runId)} · ${escaped(snapshot.run.status)}`, ""];
     if (snapshot.run.resultLayout) lines.push("[分类指标](metrics/index.json)", "");
     for (const point of points) {
-      const root = snapshot.run.resultLayout ? measurementDirectory(snapshot.run.resultLayout.points[point.taskId]) + "/" : "";
+      const record = snapshot.records.find(r => r.key.taskId === point.taskId);
+      const root = record && snapshot.run.resultLayout ? resultDirectory(snapshot.run, record.key) + "/" : "";
       lines.push(`## ${escaped(point.taskId)} · ${escaped(point.status)}`, "");
       if (point.manifestPath) lines.push(`远端多模态数据清单 ${escaped(point.manifestPath)}`, "");
       else if (!point.groups.length && !point.collections?.some(c => expectRecord(c, "collection").profiling)) lines.push("未取得可识别的原生性能测量。请查看该测量点的日志和 outputs 目录。", "");

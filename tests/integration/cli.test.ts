@@ -26,7 +26,8 @@ function output() {
 }
 async function savedRun(config: JsonValue = { model: { apiKey: "${MISSING_KEY}" } }, manifest: RunManifest = mixedSnapshot.run) {
   const root = await mkdtemp(join(tmpdir(), "evaluator-cli-")); roots.push(root);
-  const store = new LocalRunStore(); await store.create(root, manifest, config);
+  const store = new LocalRunStore(); await store.create(root, manifest, { metrics: [{ name: "success-rate", config: {} }], reporter: { name: "markdown", config: {} },
+    ...(config && typeof config === "object" && !Array.isArray(config) ? config : {}) });
   for (const record of mixedSnapshot.records) {
     await store.allocate(record.key); await store.commit(record, { files: [], missing: [] });
   }
@@ -180,7 +181,7 @@ async function experiment(mode: string, options: { tasks?: string[]; run?: Recor
   vi.stubEnv("CLI_FIXTURE_KEY", "SENSITIVE_FOR_TEST_ONLY");
   const config = {
     services: { default: { model: "fixture", base_url: "https://fixture.invalid", api: "openai-completions", ...(options.missingModelApiKeyEnv ? { api_key: `\${${options.missingModelApiKeyEnv}}` } : options.omitModelApiKey ? {} : { api_key: "${CLI_FIXTURE_KEY}" }) } },
-    benchmark: { name: "cli-fixture", config: { mode, ...(options.tasks === undefined ? {} : { tasks: options.tasks }) }, solver: { name: "cli-fixture", service: "default", config: { mode } } }, environment: { name: "local" },
+    benchmark: { name: "cli-fixture", config: { mode, ...(options.tasks === undefined ? {} : { tasks: options.tasks }) } }, evaluation: { solver: { name: "cli-fixture", service: "default", config: { mode } } }, environment: { name: "local" },
     run: { onError: "abort", ...options.run },
     ...(mode === "report-error" ? { reporter: { name: "cli-error" } } : {}), output: { directory: "./runs" },
   };
@@ -367,7 +368,7 @@ test("CLI streams task phases before solve finishes and leaves stdout usable as 
   await entered.promise;
   const duringSolve = stderr.join("\n");
   controller.abort(); expect(await running).toBe(130);
-  expect(duringSolve).toContain("[info] [prepare] Task 1/1 task=task Preparing task");
+  expect(duringSolve).toContain("[info] [prepare] Task 1/1 task=task Preparing evaluation unit");
   expect(duringSolve).toContain("[environment]");
   expect(duringSolve).toContain("[solve]");
   expect(duringSolve).toContain("task=task");
@@ -454,7 +455,7 @@ test("CLI Agent deadline exits zero, persists its classification and rebuilds a 
   try {
     await store.open(runDirectory);
     expect(await store.listAttempts()).toHaveLength(1);
-    expect((await store.snapshot()).records[0]).toMatchObject({ executionStatus: "agent_timeout", verdict: null });
+    expect((await store.snapshot()).records[0]).toMatchObject({ executionStatus: "timed-out", result: { payload: { verdict: null } } });
   } finally { await store.close(); }
   expect(await runCli(["report", runDirectory], output().io)).toBe(0);
   const report = await readFile(join(runDirectory, "report.md"), "utf8");

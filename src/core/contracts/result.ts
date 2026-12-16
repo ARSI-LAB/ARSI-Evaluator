@@ -1,10 +1,8 @@
 import type { JsonValue, SourceLock } from "./task.js";
-import type { SolverProvenance } from "./solver.js";
+import type { RuntimeProvenance } from "./component.js";
 import type { EnvironmentPreparationTimings } from "./environment.js";
 import type { ErrorMetadata } from "./errors.js";
 import type { ErrorCode } from "../errors/registry.js";
-
-export type EvaluationKind = "quality" | "performance";
 
 export type RunPluginEntry = {
   id: string;
@@ -19,28 +17,8 @@ export type Usage = {
   totalTokens: number | null;
 };
 
-export type SolveResult = {
-  finalText: string;
-  usage: Usage;
-  /** Versioned, credential-free observations for verification and offline metrics. */
-  observations?: JsonValue;
-};
-
 /** Attempt-relative path of the collected solver trajectory. */
 export const TRAJECTORY_EVIDENCE_PATH = "agent/trajectory.json";
-export const LEGACY_TRAJECTORY_PATH = "agent/trajectory.jsonl";
-
-export type VerifyResult = {
-  /**
-   * Optional benchmark-specific reward. Absence means "no score measured", never zero;
-   * correctness is carried by `passed` and aggregate metrics must not treat a missing score as 0.
-   */
-  score?: number;
-  /** null means binary correctness was not measured. Performance results must also omit score. */
-  passed: boolean | null;
-  details: JsonValue;
-
-};
 
 export type AttemptKey = {
   runId: string;
@@ -49,14 +27,13 @@ export type AttemptKey = {
 };
 
 export type AttemptPaths = {
-  measurementPoint?: true;
   root: string;
   agent: string;
   verifier: string;
   artifacts: string;
 };
 
-export type Phase = "prepare" | "install" | "environment" | "solve" | "transfer" | "verify" | "collect" | "cleanup" | "store";
+export type Phase = "prepare" | "install" | "environment" | "execute" | "solve" | "transfer" | "verify" | "collect" | "cleanup" | "store";
 
 export type Failure = {
   phase: Phase;
@@ -72,47 +49,39 @@ export type Collection = {
   artifacts: "complete" | "partial" | "missing" | "not-produced";
 };
 
-export type AttemptRecord = {
-  steps?: AttemptStepResult[];
+export type Assessment =
+  | { status: "valid"; passed?: boolean; score?: number; reason?: string }
+  | { status: "invalid" | "unavailable"; reason: string };
+
+export type DomainResult = {
+  schema: string;
+  version: number;
+  payload: JsonValue;
+};
+
+export type ExecutionFacts = {
   key: AttemptKey;
-  evaluationKind: EvaluationKind;
-  executionStatus: "completed" | "agent_timeout" | "failed" | "cancelled";
-  scoreStatus: "valid" | "invalid" | "not-applicable";
+  executionStatus: "completed" | "timed-out" | "failed" | "cancelled";
   cleanupStatus: "cleaned" | "unconfirmed";
+  stages?: { name: string; durationMs: number }[];
   accounting?: { usage: Usage; cost: number | null; currency: string | null; complete: boolean };
-  solve: SolveResult | null;
-  verdict: VerifyResult | null;
   errors: Failure[];
-  /** Nonfatal diagnostics; absent in historical records. */
   warnings?: Warning[];
   collection: Collection;
-  /**
-   * Present whenever the trajectory file was collected, with or without a verdict
-   * (e.g. a solve timeout keeps its partial trajectory); absent in historical records.
-   */
-  trajectory?: typeof TRAJECTORY_EVIDENCE_PATH | typeof LEGACY_TRAJECTORY_PATH;
-  environments: { solve: JsonValue; verify: JsonValue; verificationRuntime?: JsonValue };
+  trajectory?: typeof TRAJECTORY_EVIDENCE_PATH;
+  environments: Record<string, JsonValue>;
   startedAt: string;
   finishedAt: string;
   durationMs: number;
   phaseDurationMs: Partial<Record<Phase, number>>;
-  /** Admission delay after this task's environments were ready; absent in historical attempts. */
   readiness?: { roundId: string; readyAt: string; queueDurationMs: number };
-  /** Original prompt and, when the benchmark has one, its textual reference answer. */
-  task?: { prompt: string; answer?: JsonValue };
-  /** Public input identity, independent of optional prompt/answer disclosure. */
-  inputAttachments?: import("./task.js").TaskAttachment[];
 };
 
-export type AttemptStepResult = {
-  accounting?: NonNullable<AttemptRecord["accounting"]>;
-  name: string;
-  solve: SolveResult | null;
-  verdict: VerifyResult | null;
-  errors: Failure[];
-  startedAt: string;
-  finishedAt: string;
-  evidencePath: string;
+/** The host owns facts. A protocol contributes a conclusion and a versioned payload. */
+export type AttemptRecord = ExecutionFacts & {
+  schemaVersion: 2;
+  assessment: Assessment;
+  result?: DomainResult;
 };
 
 export type FileEntry = {
@@ -138,29 +107,24 @@ export type RemoteAttemptState = {
 export type RemoteAttemptUpdate = Pick<RemoteAttemptState, "key" | "state"> &
   Partial<Omit<RemoteAttemptState, "key" | "state">>;
 
-/** Actual evaluator implementation and host runtime that produced a run; absent in historical runs. */
+/** Actual evaluator implementation and host runtime that produced a run. */
 export type RunIdentity = {
   evaluator: { name: string; version: string };
   runtime: { node: string; platform: string; arch: string };
 };
 
-export type MeasurementPoint = number | null | { concurrency: number; inputLength: number };
-
-export type MeasurementLayout = {
-  kind: "inference-engine";
-  version: 1 | 2;
-  /** Numeric concurrency, native configuration (null), or an input-length/concurrency pair. */
-  points: Record<string, MeasurementPoint>;
-  /** Category file stems requested by the benchmark, including failed captures. */
+export type ResultLayout = {
+  directories: Record<string, string>;
+  metadata: Record<string, JsonValue>;
   requestedMetrics: string[];
 };
 
 export type RunManifest = {
-  resultLayout?: MeasurementLayout;
-  schemaVersion: 1;
-  evaluationKind: EvaluationKind;
-  /** Absent in historical results; incompatible execution versions cannot resume. */
-  executionVersion?: 2;
+  protocol: import("./protocol.js").ProtocolIdentity;
+  resultLayout?: ResultLayout;
+  schemaVersion: 2;
+  /** Dependency planning is orthogonal to the persisted schema version. */
+  preparationKind: "planned" | "on-demand";
   preparationRounds?: PreparationRound[];
   runId: string;
   source: SourceLock | null;
@@ -172,7 +136,7 @@ export type RunManifest = {
   configSummary?: JsonValue;
   /** Evaluator package and runtime identity for downstream measurement conditions. */
   identity?: RunIdentity;
-  solverProvenance?: SolverProvenance;
+  runtimeProvenance?: RuntimeProvenance;
   solverRuntime?: { digest: string; entry: string };
   pluginVersions: Record<string, string>;
   /** Coordination diagnostics; uncollected work has no fabricated score. */
@@ -233,8 +197,7 @@ export type PreparationRound = {
   placements?: { taskId: string; nodeId: string; digest: string }[];
   id: string;
   taskIds: string[];
-  /** The multiplier is read only from historical batch policies; new plans never emit it. */
-  policy: { version: string; source: string; environmentBuildTimeoutMultiplier?: number };
+  policy: { version: string; source: string };
   budgetSeconds: number | null;
   startedAt: string;
   deadlineAt: string | null;

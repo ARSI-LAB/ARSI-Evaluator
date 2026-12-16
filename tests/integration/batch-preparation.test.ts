@@ -1,3 +1,5 @@
+import { unitId } from "../../src/core/preparation/task-preparation.js";
+import { harnessResult } from "../../src/domains/harness/result.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -183,7 +185,7 @@ test.each([undefined, 1, 2])("batch preparation concurrency %s preserves the bar
   expect(snapshot.run.status).toBe("completed");
   expect(maximum).toBe(concurrency ?? 2);
   const prepared: ScheduledPreparation = await prepareTasks.mock.results[0]?.value;
-  expect(prepared?.tasks?.map(task => task.input.id)).toEqual(["a", "b", "c"]);
+  expect(prepared?.tasks?.map(task => unitId(task))).toEqual(["a", "b", "c"]);
   expect(snapshot.run.preparationRounds?.[0]?.concurrency ?? 1).toBe(concurrency ?? 2);
 });
 
@@ -232,7 +234,7 @@ test("one failed concurrent batch task preserves successful preparations", async
   };
   const snapshot = await runEngine({ components, config, signal: new AbortController().signal });
   expect(inputs.map(input => input.id).sort()).toEqual(["a", "c"]);
-  expect(snapshot.records.find(record => record.key.taskId === "b")).toMatchObject({ executionStatus: "failed", solve: null });
+  expect(snapshot.records.find(record => record.key.taskId === "b")).toMatchObject({ executionStatus: "failed", assessment: { status: "unavailable" } });
   expect(snapshot.run.preparationRounds?.[0]?.tasks?.map(task => task.status)).toEqual(["ready", "error", "ready"]);
 });
 
@@ -279,7 +281,7 @@ test("a required environment failure aborts the batch without scores", async () 
   await runEngine({ components, config, signal: new AbortController().signal });
   const snapshot = await components.store.snapshot();
   expect(snapshot.records).toHaveLength(3);
-  expect(snapshot.records.every(record => record.executionStatus === "failed" && record.verdict === null)).toBe(true);
+  expect(snapshot.records.every(record => record.executionStatus === "failed" && harnessResult(record)?.verdict == null)).toBe(true);
   expect(snapshot.pendingTaskIds).toEqual([]);
   expect(snapshot.run.preparationRounds?.[0]?.tasks?.every(task => task.failure?.message.includes("build unavailable"))).toBe(true);
 });

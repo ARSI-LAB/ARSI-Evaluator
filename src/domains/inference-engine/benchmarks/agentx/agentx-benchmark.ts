@@ -1,12 +1,15 @@
+import type { WorkloadBenchmark, PreparedWorkload, Measurement, MeasurementStep } from "../../workload.js";
+import { inferenceResult } from "../../result.js";
 import { LocalRecordSource } from "../../../../infrastructure/datasets/sources/local/files-source.js";
 import { localDatasetConfig } from "../../../shared/benchmarks/local-data.js";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { expectNonEmptyString, expectPositiveInteger, expectRecord, rejectUnknown } from "../../../../core/validation/input.js";
 import type { EffectiveConfig } from "../../../../core/contracts/config.js";
-import type { Benchmark, BenchmarkRunPlan } from "../../../../core/contracts/benchmark.js";
-import type { PreparedTask, SourceLock, TaskRef } from "../../../../core/contracts/task.js";
-import type { AttemptStepResult, ResultSnapshot, SolveResult, VerifyResult } from "../../../../core/contracts/result.js";
+import type { BenchmarkRunPlan } from "../../../../core/contracts/benchmark.js";
+import type { SourceLock, TaskRef } from "../../../../core/contracts/task.js";
+import type { ResultSnapshot } from "../../../../core/contracts/result.js";
+import type { VerifyResult } from "../../../shared/verdict.js";
 import { parseEngineMetrics, parseProfileConfig, serviceProfileMeasurements, type AgentXProfileConfig } from "../shared/service-collections.js";
 import { fingerprintConfig } from "../../../../core/results/run-manifest.js";
 import { DatasetCache } from "../../../../infrastructure/datasets/cache.js";
@@ -86,8 +89,7 @@ export function parseAgentXConfig(value: unknown): AgentXConfig {
     ...(v.hfToken === undefined ? {} : { hfToken: expectNonEmptyString(v.hfToken, "agentx.hfToken") }) };
 }
 
-export class AgentXBenchmark implements Benchmark {
-  readonly evaluationKind = "performance";
+export class AgentXBenchmark implements WorkloadBenchmark {
   readonly validateSourceOnCompletedResume = true;
   private readonly source: DatasetRecordSource;
   private readonly cache: DatasetCache;
@@ -104,7 +106,7 @@ export class AgentXBenchmark implements Benchmark {
 
   requestedMeasurements(config: EffectiveConfig): string[] {
     const formal = this.config.measurementMode !== "profiling";
-    const telemetry = config.solver.config.telemetry === undefined ? {} : parseTelemetryConfig(config.solver.config.telemetry, config.hardware);
+    const telemetry = config.components.driver?.config.telemetry === undefined ? {} : parseTelemetryConfig(config.components.driver.config.telemetry, config.hardware);
     const requested = new Set<string>();
     if (formal) requested.add("service/requests");
     if (formal && (this.config.engineMetrics || telemetry.vllm)) requested.add("engine/engine");
@@ -114,19 +116,19 @@ export class AgentXBenchmark implements Benchmark {
   }
 
   validateRun(config: EffectiveConfig): void {
-    if (config.solver.name !== "agentx-replay" || config.verifier !== undefined)
+    if (config.components.driver?.name !== "agentx-replay" || config.components.verifier !== undefined)
       throw new TypeError("AgentX requires agentx-replay and has no correctness verifier");
     if (!["local", "docker"].includes(config.environment.name) || config.scheduler.name !== "local" ||
       config.scheduler.config.concurrency !== 1) throw new TypeError("AgentX supports local/Docker with local scheduler concurrency=1");
-    if (config.solver.config.telemetry !== undefined) {
-      const ascend = parseTelemetryConfig(config.solver.config.telemetry, config.hardware).ascend;
+    if (config.components.driver.config.telemetry !== undefined) {
+      const ascend = parseTelemetryConfig(config.components.driver.config.telemetry, config.hardware).ascend;
       if (ascend && "mode" in ascend && !["local", "docker"].includes(config.environment.name))
         throw new TypeError("Local Ascend telemetry requires a local Docker host or local environment");
     }
     const minimum = this.config.durationSeconds + 3600 + 300;
     if (config.run.timeoutSeconds < minimum) throw new TypeError(`AgentX run.timeoutSeconds must be at least ${minimum} (includes configuration, warmup and drain)`);
     if (config.run.preparation?.mode === "pipeline") throw new TypeError("AgentX does not support pipeline preparation");
-    const model = config.services[expectNonEmptyString(config.solver.service, "solver.service")];
+    const model = config.services[expectNonEmptyString(config.components.driver.service, "solver.service")];
     if (!model || model.api !== "openai-completions" || model.endpoint === null)
       throw new TypeError("AgentX requires an OpenAI Chat Completions endpoint");
     if (model.maxTokens !== undefined) throw new TypeError("AgentX output lengths come from traces; remove services maxTokens");
@@ -148,7 +150,7 @@ export class AgentXBenchmark implements Benchmark {
     for (const concurrency of this.config.concurrency) {
       signal.throwIfAborted();
       const id = this.id(concurrency) + (this.config.measurementMode === "profiling" ? "-profiling" : "");
-      yield { id, recordKey: { concurrency }, measurementConcurrency: this.config.nativeConcurrency ? null : concurrency };
+      yield { id, recordKey: { concurrency }, dimensions: this.config.nativeConcurrency ? null : concurrency };
     }
   }
 
@@ -156,7 +158,7 @@ export class AgentXBenchmark implements Benchmark {
     if (!this.config.profiling) return;
     const { records } = await snapshot();
     for (const record of records) {
-      const diagnostic = record.steps?.find(step => step.name === "profiling");
+      const diagnostic = inferenceResult(record)?.steps?.find(step => step.name === "profiling");
       if (!diagnostic && !record.key.taskId.endsWith("-profiling")) continue;
       if (record.errors.some(error => error.message.includes("stop_profile unconfirmed")) ||
           (record.executionStatus === "cancelled" && !diagnostic?.verdict) || record.cleanupStatus === "unconfirmed")
@@ -164,17 +166,17 @@ export class AgentXBenchmark implements Benchmark {
     }
   }
 
-  evaluateSteps(_task: PreparedTask, results: AttemptStepResult[]): { verdict: VerifyResult | null; continue: boolean } {
+  evaluateSteps(_task: PreparedWorkload, results: MeasurementStep[]): { verdict: VerifyResult | null; continue: boolean } {
     const last = results.at(-1);
-    if (!last?.verdict || !last.solve) return { verdict: null, continue: false };
-    if (last.name === "performance" && !successfulAgentXWindow(parseAgentXSummary(last.solve.observations)))
+    if (!last?.verdict || !last.measurement) return { verdict: null, continue: false };
+    if (last.name === "performance" && !successfulAgentXWindow(parseAgentXSummary(last.measurement.observations)))
       throw new Error("Profiling skipped: missing or failed requests in the formal measurement");
     return { verdict: last.verdict, continue: last.name === "performance" };
   }
 
   private id(concurrency: number): string { return `agentx-${this.config.variant}-${this.config.mode}-c${concurrency}`; }
 
-  async prepare(ref: TaskRef, source: SourceLock, signal: AbortSignal): Promise<PreparedTask> {
+  async prepare(ref: TaskRef, source: SourceLock, signal: AbortSignal): Promise<PreparedWorkload> {
     const key = expectRecord(ref.recordKey, "AgentX task key");
     const concurrency = expectPositiveInteger(key.concurrency, "AgentX task concurrency");
     const diagnostic = !!this.config.profiling && ref.id === this.id(concurrency) + "-profiling";
@@ -196,12 +198,12 @@ export class AgentXBenchmark implements Benchmark {
     const formal: AgentXWorkload = this.config.profiling || this.config.engineMetrics ? { ...base,
       collection: { type: "performance", ...(this.config.measurementMode ? { sampleWindow: true } : {}),
         ...(this.config.engineMetrics ? { engineMetrics: this.config.engineMetrics } : {}) } } : base;
-    const solveEnv: PreparedTask["solveEnv"] = { workdir: ".", image: null, initialFiles: [{ source: tracePath, target: base.tracePath }],
+    const environment: PreparedWorkload["environment"] = { workdir: ".", image: null, initialFiles: [{ source: tracePath, target: base.tracePath }],
       runtime: [], ...(this.environmentName === "docker" ? { network: "host", build: { context: agentXAssets,
         dockerfile: "Dockerfile", sourceHash: await agentXBridgeDigest(signal) } } : {}) };
-    const taskFor = (payload: AgentXWorkload): PreparedTask => {
-      return { input: { id: ref.id, prompt: `AgentX ${payload.variant} ${payload.mode}: ${concurrency} concurrent session trees`, payload },
-        verification: payload, solveEnv, verifyEnv: null, transfer: null, verificationMode: "none",
+    const taskFor = (payload: AgentXWorkload): PreparedWorkload => {
+      return { id: ref.id, workload: { id: ref.id, label: `AgentX ${payload.variant} ${payload.mode}: ${concurrency} concurrent session trees`, payload },
+        verification: payload, environment,
         artifactDirectory: { name: payload.collection?.type ?? "performance",
           requiredFiles: ["harness.log", ...(payload.mode === "replay" ? ["replay-coverage.json"] : [])] } };
     };
@@ -216,9 +218,9 @@ export class AgentXBenchmark implements Benchmark {
     return { ...performance, steps: [{ name: "performance", task: performance }, { name: "profiling", task: profiling }] };
   }
 
-  async planRun(refs: TaskRef[], source: SourceLock, signal: AbortSignal, activity?: ActivityListener): Promise<BenchmarkRunPlan> {
+  async planRun(refs: TaskRef[], source: SourceLock, signal: AbortSignal, activity?: ActivityListener): Promise<BenchmarkRunPlan<PreparedWorkload>> {
     await mkdir(join(this.config.cacheDir, "objects"), { recursive: true });
-    const tasks: PreparedTask[] = [];
+    const tasks: PreparedWorkload[] = [];
     for (const ref of refs) {
       activity?.({ message: `Planning task ${tasks.length + 1}/${refs.length} ${ref.id}` });
       tasks.push(await withDatasetActivity(activity, () => this.prepare(ref, source, signal)));
@@ -227,7 +229,7 @@ export class AgentXBenchmark implements Benchmark {
     return { tasks, preparation: { defaultTimeoutSeconds: 3600 }, policy: { version: "agentx-1.0.7-preparation-v3", source: "agentx profile" } };
   }
 
-  async verify(task: PreparedTask, result: SolveResult, _session: unknown, signal: AbortSignal): Promise<VerifyResult> {
+  async verifyMeasurement(task: PreparedWorkload, result: Measurement, signal: AbortSignal): Promise<VerifyResult> {
     signal.throwIfAborted();
     const summary = parseAgentXSummary(result.observations);
     if (fingerprintConfig(summary.workload) !== fingerprintConfig(task.verification))

@@ -18,9 +18,11 @@ export function aisbenchRecord(): AttemptRecord {
   const summary = aisbenchSummary();
   return {
     key: { runId: "run-1", taskId: `aisbench-${fingerprintConfig(summary.workload).slice(-16)}`, attemptId: "attempt-1" },
-    evaluationKind: "performance", executionStatus: "completed", scoreStatus: "not-applicable", cleanupStatus: "cleaned",
-    solve: { finalText: "AISBench completed", usage: { inputTokens: null, outputTokens: null, totalTokens: null }, observations: summary },
-    verdict: { passed: null, details: { measurement: "aisbench", rowCount: 1, aisbenchVersion: "1.0.0" } }, errors: [],
+    schemaVersion: 2, executionStatus: "completed", assessment: { status: "valid" }, cleanupStatus: "cleaned",
+    result: { schema: "inference.measurement", version: 1, payload: {
+      measurement: { summary: "AISBench completed", usage: { inputTokens: null, outputTokens: null, totalTokens: null }, observations: summary },
+      verdict: { passed: null, details: { measurement: "aisbench", rowCount: 1, aisbenchVersion: "1.0.0" } },
+    } }, errors: [],
     collection: { trajectory: "not-produced", artifacts: "complete" }, environments: { solve: null, verify: null },
     startedAt: "2026-11-02T00:00:00.000Z", finishedAt: "2026-11-02T00:00:02.000Z", durationMs: 2000,
     phaseDurationMs: { solve: 1500, verify: 100, collect: 200, cleanup: 200 },
@@ -31,11 +33,12 @@ export function aisbenchSnapshot(): ResultSnapshot {
   const record = aisbenchRecord();
   return {
     run: {
-      schemaVersion: 1, executionVersion: 2, evaluationKind: "performance", runId: "run-1",
+      schemaVersion: 2, preparationKind: "planned", protocol: { name: "infer-engine", version: "2", resultSchema: "inference.measurement",
+        resultVersion: 1, layoutVersion: 1, root: "measurements", recovery: "single-run", subject: "fixture-model" }, runId: "run-1",
       source: { source: "github:rayn-zzz/aisbench_auto_tools_prefix", revision: "ac06bd619726663ac8c7b0c84c9b3cdbb041b062",
         files: [], metadata: { bundleDigest: "a".repeat(64) } },
       taskIds: [record.key.taskId], configFingerprint: "fixture-config",
-      configSummary: { benchmark: "aisbench", solver: "aisbench-ssh", model: "fixture-model", environment: "local", scheduler: "local" },
+      configSummary: { benchmark: "aisbench", executor: "aisbench-ssh", model: "fixture-model", environment: "local", scheduler: "local" },
       identity: { evaluator: { name: "arsi-evaluator", version: "0.1.0" }, runtime: { node: "v24.22.1", platform: "linux", arch: "x64" } },
       pluginVersions: { "aisbench-plugin": "fixture-plugin-version" },
       startedAt: record.startedAt, finishedAt: record.finishedAt, durationMs: 2000, status: "completed",

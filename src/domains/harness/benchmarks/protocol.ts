@@ -1,0 +1,35 @@
+import type { EvaluationProtocol } from "../../../core/contracts/protocol.js";
+import type { PreparedTask } from "../contracts/task.js";
+import { EvaluatorError } from "../../../core/errors/evaluator-error.js";
+import { isStreamTaskRetryEligible } from "../execution/automatic-retry.js";
+import { materializeHarness } from "../execution/materialize.js";
+import { executeHarness } from "../execution/execute.js";
+import { harnessCodec, assessHarness, type HarnessResult } from "../result.js";
+import { isHarnessBenchmark, isHarnessTask } from "../contracts.js";
+
+export const harnessProtocol: EvaluationProtocol<PreparedTask, HarnessResult> = {
+  version: "2", layoutVersion: 1, root: "tasks", codec: harnessCodec,
+  recovery: () => "resume",
+  networkRetry: { maxRetries: 2, eligible: isStreamTaskRetryEligible,
+    message: "Model response truncated. Restarting the entire task. Previous tools will run again." },
+  subject: config => config.components.solver?.service ? config.services[config.components.solver.service]?.name ?? config.components.solver.service : config.benchmark.name,
+  validate(_config, benchmark) {
+    if (!isHarnessBenchmark(benchmark)) throw new TypeError("Harness requires a benchmark with verification");
+  },
+  parseTask(value) {
+    if (!isHarnessTask(value)) throw new TypeError("Invalid harness task");
+    return value;
+  },
+  materialize: materializeHarness,
+  async recover(benchmark, keys, signal, requireConfirmation) {
+    if (!isHarnessBenchmark(benchmark)) throw new TypeError("Invalid harness benchmark");
+    const runtime = benchmark.verificationRuntime;
+    if (runtime && !runtime.recoverAttempts && requireConfirmation)
+      throw new EvaluatorError("CLEANUP_FAILED", "The verifier cannot confirm recovery of previous resources");
+    await runtime?.recoverAttempts?.(keys, signal);
+  },
+  execute: executeHarness,
+  deadline: phase => phase === "solve" ? { code: "SOLVER_AGENT_TIMEOUT", result: { solve: null, verdict: null } }
+    : phase === "verify" ? { code: "VERIFY_TIMEOUT" } : undefined,
+  assess: assessHarness,
+};

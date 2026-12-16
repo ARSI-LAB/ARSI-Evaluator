@@ -1,12 +1,12 @@
-import { validateBenchmarkMode } from "./experiment-mode.js";
+import { selectBenchmarkProtocol } from "./protocol-selection.js";
 import { gatewayService } from "./model-gateway.js";
 import { basename, extname, join } from "node:path";
 import { DEFAULT_TASK_TIMEOUT_SECONDS } from "../core/policies/timeouts.js";
+import { selectedRuntimeSlot } from "../core/contracts/component.js";
 import { fileURLToPath } from "node:url";
 import { parseEffectiveConfig } from "./effective.js";
-import { expandWorkload } from "./inference-workload.js";
 import { parseDeployment } from "./deployment.js";
-import { benchmarkLayers, profileChain, validateProfiles, type ProfileLayer, type ResolvedProfiles } from "./profile-schema.js";
+import { benchmarkLayers, profileChain, validateProfiles, validateProtocolOptions, type ProfileLayer, type ResolvedProfiles } from "./profile-schema.js";
 import { DEFAULT_LOCAL_CONCURRENCY } from "./defaults.js";
 import { expectNonEmptyString, expectRecord } from "../core/validation/input.js";
 import { type CliOverrides, type EffectiveConfig, type Selection } from "../core/contracts/config.js";
@@ -23,7 +23,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function merge(base: unknown, patch: unknown): unknown {
   if (!isRecord(base) || !isRecord(patch)) return structuredClone(patch);
   const changedName = patch.name !== undefined && base.name !== undefined && patch.name !== base.name && ("config" in base || "config" in patch);
-  if (changedName) return { ...Object.fromEntries(["solver", "verifier"].filter(key => Object.hasOwn(base, key)).map(key => [key, structuredClone(base[key])])), ...structuredClone(patch) };
+  if (changedName) return structuredClone(patch);
   if (patch.kind !== undefined && base.kind !== undefined && patch.kind !== base.kind) return structuredClone(patch);
   return Object.fromEntries([...new Set([...Object.keys(base), ...Object.keys(patch)])].map(key => [key,
     Object.hasOwn(patch, key) ? merge(base[key], patch[key]) : structuredClone(base[key])]));
@@ -55,9 +55,12 @@ function partial(value: Record<string, unknown>): Record<string, unknown> {
     if (result[role] !== undefined) result[role] = normalizeComponentSelection(result[role], role);
   if (result.benchmark !== undefined) {
     const benchmark = typeof result.benchmark === "string" ? { name: result.benchmark } : expectRecord(result.benchmark, "benchmark");
-    for (const role of ["solver", "verifier"])
-      if (benchmark[role] !== undefined) benchmark[role] = normalizeSelection(benchmark[role], `benchmark.${role}`, [], true);
     result.benchmark = benchmark;
+  }
+  if (result.components !== undefined) {
+    const components = expectRecord(result.components, "components");
+    for (const key of Object.keys(components))
+      components[key] = normalizeSelection(components[key], "evaluation." + key, [], true);
   }
   if (Array.isArray(result.metrics)) result.metrics = result.metrics.map((item, index) => normalizeSelection(item, `metrics[${index}]`));
   return result;
@@ -67,7 +70,7 @@ function defaultService(services: Record<string, unknown>): string {
   if (Object.hasOwn(services, "default")) return "default";
   const names = Object.keys(services);
   if (names.length === 1 && names[0]) return names[0];
-  throw new TypeError("No default service: declare services.default or specify benchmark.solver.service");
+  throw new TypeError("No default service: declare services.default or set evaluation component service");
 }
 
 export function applyOverrides(services: Record<string, unknown>, serviceName: string, overrides: CliOverrides): void {
@@ -109,33 +112,30 @@ export function resolveInput(configPath: string, input: UserConfig, profiles: Re
   validateProfiles(profiles);
   const user = parseUserConfig(input);
   const inputBenchmark = typeof user.benchmark === "string" ? { name: user.benchmark } : user.benchmark;
-  const chain = validateBenchmarkMode(inputBenchmark.name, user.mode ?? "harness", profiles);
-  const benchmark = expandWorkload(inputBenchmark, chain);
+  const { protocol, chain } = selectBenchmarkProtocol(inputBenchmark.name, user.protocol, profiles);
+  const benchmark = inputBenchmark;
+  const definition = profiles.protocols?.get(protocol);
+  const slots = definition?.slots;
+  if (!slots) throw new TypeError("Unregistered protocol " + protocol);
+  const defaults = Object.fromEntries(Object.entries(slots).flatMap(([name, slot]) =>
+    slot.default ? [[name, { name: slot.default, config: {} }]] : []));
   const origins: ConfigOrigins = {};
   let source: Record<string, unknown> = {};
-  let evaluationScenario: unknown;
   const apply = (value: Record<string, unknown>, origin: string) => {
     const normalized = partial(value);
-    // A classification belongs to the profile, even when a layer switches implementations.
-    // Replace the whole rule and resolve it after benchmark.config is merged and expanded.
-    if (isRecord(normalized.benchmark) && normalized.benchmark.evaluationScenario !== undefined) {
-      evaluationScenario = normalized.benchmark.evaluationScenario;
-      origins["benchmark.evaluationScenario"] = origin;
-      delete normalized.benchmark.evaluationScenario;
-    }
     clearReplacedOrigins(source, normalized, "", origins);
     source = expectRecord(merge(source, normalized), "configuration");
     trace(normalized, "", origin, origins);
   };
-  apply({ hardware: "npu", benchmark: { name: benchmark.name, config: {}, solver: { name: "simpleagent", config: {} } },
+  apply({ protocol, hardware: "npu", benchmark: { name: benchmark.name, config: {} }, components: defaults,
     environment: { name: "docker", config: {} }, scheduler: { name: "local", config: { concurrency: DEFAULT_LOCAL_CONCURRENCY } },
     store: { name: "local", config: {} }, reporter: { name: "markdown", config: {} },
     metrics: ["success-rate", "duration", "usage"], run: { maxTasks: null, taskIds: null, timeoutSeconds: DEFAULT_TASK_TIMEOUT_SECONDS, onError: "continue" } }, "framework default");
   const aliases: Record<string, Selection> = {};
   const aliasOrigins: Record<string, string> = {};
-  const applyLayer = (layer: ProfileLayer, origin: string, role: "benchmark" | "solver" = "benchmark") => {
+  const applyLayer = (layer: ProfileLayer, origin: string, role: string = "benchmark") => {
     if (layer.defaults) apply(layer.defaults, origin);
-    if (layer.plugin) apply(role === "benchmark" ? { benchmark: layer.plugin } : { benchmark: { solver: layer.plugin } }, origin);
+    if (layer.plugin) apply(role === "benchmark" ? { benchmark: layer.plugin } : { components: { [role]: layer.plugin } }, origin);
     Object.assign(aliases, layer.metricAliases);
     for (const name of Object.keys(layer.metricAliases ?? {})) aliasOrigins[name] = origin;
   };
@@ -146,44 +146,52 @@ export function resolveInput(configPath: string, input: UserConfig, profiles: Re
       throw new TypeError(`unknown ${selector === "versions" ? "version" : "scenario"} ${selected} for benchmark ${benchmark.name}`);
   }
   for (const { layer, origin } of benchmarkLayers(chain, version, scenario)) applyLayer(layer, origin);
-  // Solver profiles have lower precedence than user YAML, including the selected solver's private config.
-  const baselineSolver = expectRecord(source.benchmark, "benchmark").solver;
-  const baselineSolverOrigin = origins["benchmark.solver.name"] ?? "framework default";
-  const selectedSolver = benchmark.solver === undefined ? baselineSolver : merge(baselineSolver, normalizeSelection(benchmark.solver, "benchmark.solver", [], true));
-  const solverName = normalizeSelection(selectedSolver, "benchmark.solver", [], true).name;
-  const solverProfiles = solverName !== undefined && profiles.some(profile => profile.role === "solver" && profile.id === solverName)
-    ? profileChain(profiles, "solver", solverName) : [];
-  for (const profile of solverProfiles) applyLayer(profile, `solver profile ${profile.id}`, "solver");
-  if (solverProfiles.length) {
-    const selected = normalizeSelection(selectedSolver, "benchmark.solver", [], true);
-    const implementation = expectRecord(expectRecord(source.benchmark, "benchmark").solver, "solver").name;
-    const implementationOrigin = origins["benchmark.solver.name"];
-    apply({ benchmark: { solver: { ...selected, name: implementation } } }, baselineSolverOrigin);
-    if (implementationOrigin) origins["benchmark.solver.name"] = implementationOrigin;
-  }
   const canonicalName = expectRecord(source.benchmark, "benchmark").name;
   const benchmarkNameOrigin = origins["benchmark.name"];
   const { name: _name, version: _version, scenario: _scenario, ...benchmarkOptions } = benchmark;
-  if (benchmarkOptions.solver !== undefined && solverProfiles.length) {
-    const selection = normalizeSelection(benchmarkOptions.solver, "benchmark.solver", [], true);
-    benchmarkOptions.solver = selection.name === undefined ? selection : { ...selection,
-      name: expectNonEmptyString(expectRecord(expectRecord(source.benchmark, "benchmark").solver, "solver").name, "solver.name") };
+  const overridesBySlot: Record<string, unknown> = {};
+  for (const key of Object.keys(slots)) {
+    const baseline = expectRecord(source.components, "components")[key];
+    const override = user.components?.[key];
+    const selected = override === undefined ? baseline : merge(baseline, normalizeSelection(override, "evaluation." + key, [], true));
+    if (selected === undefined) continue;
+    const selection = normalizeSelection(selected, "evaluation." + key, [], true);
+    if (!selection.name || !profiles.some(p => p.role === key && p.id === selection.name)) continue;
+    for (const profile of profileChain(profiles, key, selection.name)) applyLayer(profile, key + " profile " + profile.id, key);
+    const implementation = expectRecord(expectRecord(source.components, "components")[key], key).name;
+    const origin = origins["components." + key + ".name"];
+    apply({ components: { [key]: { ...selection, name: implementation } } }, "component selection");
+    if (origin) origins["components." + key + ".name"] = origin;
+    if (override !== undefined) overridesBySlot[key] = { ...normalizeSelection(override, key, [], true), name: implementation };
   }
-  apply({ ...user, benchmark: { name: canonicalName, ...benchmarkOptions } }, "user YAML");
+  apply({ ...user, components: { ...user.components, ...overridesBySlot }, benchmark: { name: canonicalName, ...benchmarkOptions } }, "user YAML");
   if (canonicalName !== benchmark.name && benchmarkNameOrigin) origins["benchmark.name"] = benchmarkNameOrigin;
-  const resolvedBenchmark = expectRecord(source.benchmark, "benchmark");
-  const { solver: rawSolver, verifier: rawVerifier, ...pluginBenchmark } = resolvedBenchmark;
-  if (evaluationScenario !== undefined) pluginBenchmark.evaluationScenario = evaluationScenario;
-  const solver = normalizeSelection(rawSolver, "benchmark.solver", [], true);
-  const service = solver.service ?? (Object.keys(user.services).length ? defaultService(user.services) : undefined);
-  const services = servicesInput(user, service, solver.name, origins);
+  const available = user.services;
+  const raw = expectRecord(source.components, "components");
+  const runtimeSlot = selectedRuntimeSlot(slots, raw);
+  let service: string | undefined;
+  const components = Object.fromEntries(Object.entries(raw).map(([key, value]) => {
+    const slot = slots[key];
+    if (!slot || !Object.hasOwn(slots, key)) throw new TypeError("Unknown evaluation component " + key);
+    const selection = normalizeSelection(value, "evaluation." + key, [], true);
+    const auto = slot.service === "required" || (slot.service === "auto" && Object.keys(available).length > 0);
+    if (selection.service === "$default" || (!selection.service && auto)) {
+      if (!Object.keys(available).length) throw new TypeError("services must declare at least one service for " + key);
+      selection.service = defaultService(available);
+      origins["components." + key + ".service"] = "framework default";
+    }
+    if (selection.service && !Object.hasOwn(available, selection.service))
+      throw new TypeError(key + ".service references unknown service " + selection.service);
+    if (key === runtimeSlot) service = selection.service;
+    return [key, selection];
+  }));
+  for (const [name, slot] of Object.entries(slots))
+    if (slot.required !== false && !Object.hasOwn(components, name)) throw new TypeError("Missing evaluation component " + name);
+  const solver = components[runtimeSlot ?? ""];
+  const verifier = components.verifier;
+  const services = servicesInput(user, service, solver?.name, origins);
   delete source.gateways;
-  if (service !== undefined && !Object.hasOwn(services, service)) throw new TypeError(`solver.service references unknown service ${service}`);
-  if (solver.service === undefined) origins["solver.service"] = "framework default";
-  let verifier: Record<string, unknown> | undefined;
-  if (rawVerifier !== undefined) {
-    verifier = { ...normalizeSelection(rawVerifier, "benchmark.verifier", [], true) };
-    if (verifier.service === "$default") verifier.service = defaultService(services);
+  if (solver && verifier) {
     // A Python verifier receives only a base URL, with no protocol negotiation.
     if (service && verifier.service === service && verifier.name === "harbor-python" &&
         user.services[service]?.gateway && user.services[service]?.api === undefined &&
@@ -211,11 +219,12 @@ export function resolveInput(configPath: string, input: UserConfig, profiles: Re
     output.directory = join(fileURLToPath(new URL("../../", import.meta.url)), "results", label, filename);
     origins["output.directory"] = "generated";
   }
-  source = { ...source, services, benchmark: pluginBenchmark, solver: { ...solver, ...(service === undefined ? {} : { service }) },
-    ...(verifier === undefined ? {} : { verifier }), metrics, output };
+  const settings = expectRecord(expectRecord(source.benchmark, "benchmark").config, "benchmark.config");
+  const fields = definition.benchmarkServiceFields?.filter(key => Object.hasOwn(settings, key));
+  source = { ...source, services, components, ...(runtimeSlot && { runtimeSlot }), metrics, output,
+    ...(fields?.length && { benchmarkServiceFields: fields }) };
   for (const [path, origin] of Object.entries({ ...origins })) {
-    for (const role of ["solver", "verifier"])
-      if (path.startsWith(`benchmark.${role}.`)) origins[path.slice("benchmark.".length)] = origin;
+    if (/^(components|protocolOptions)\./u.test(path)) origins[path.replace(/^(components|protocolOptions)\./u, "evaluation.")] = origin;
   }
   for (const [name, field] of [["model", "name"], ["endpoint", "endpoint"], ["apiKey", "apiKey"], ["apiKeyEnv", "apiKey"]] as const)
     if (overrides[name] !== undefined) origins[`services.${service}.${field}`] = "CLI override";
@@ -227,6 +236,7 @@ export function resolveInput(configPath: string, input: UserConfig, profiles: Re
   }
   if (service !== undefined) applyOverrides(services, service, overrides);
   else if ([overrides.model, overrides.endpoint, overrides.apiKey, overrides.apiKeyEnv].some(v => v !== undefined)) throw new TypeError("Model overrides require a service");
+  validateProtocolOptions(protocol, definition, source.protocolOptions === undefined ? undefined : expectRecord(source.protocolOptions, "protocolOptions"));
   const scheduler = expectRecord(source.scheduler, "scheduler");
   const scheduling = expectRecord(scheduler.config, "scheduler.config");
   // Public Ray shorthand uses the packaged local cluster. Saved coordinator configs

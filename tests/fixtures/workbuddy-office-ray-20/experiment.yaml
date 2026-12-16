@@ -42,6 +42,11 @@ benchmark:
     scoring:
       primary: reward
       passThreshold: 1
+deployment:
+  kind: ray-jobs
+  managedLocal: false
+  caFile: ../../../.scratch/ray-smoke/security/cert.pem
+evaluation:
   solver:
     name: simpleagent
     service: default
@@ -51,7 +56,3 @@ benchmark:
       importPath: workbuddy_bench.judge:CompositeVerifier
       requireService: true
     service: judge
-deployment:
-  kind: ray-jobs
-  managedLocal: false
-  caFile: ../../../.scratch/ray-smoke/security/cert.pem

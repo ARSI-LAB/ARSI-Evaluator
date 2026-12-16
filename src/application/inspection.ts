@@ -3,6 +3,7 @@ import { loadConfig, loadedConfigSecrets } from "./config.js";
 import { openPluginRegistry } from "./plugins/open-registry.js";
 import { createBenchmark } from "./plugins/create-components.js";
 import { formatError, redactEvidence } from "../core/errors/diagnostics.js";
+import { assertJsonValue, expectRecord } from "../core/validation/input.js";
 import { exportConfig } from "../config/export.js";
 import { redactNetwork } from "../config/network-schema.js";
 import type { LoadedConfig } from "../config/loaded.js";
@@ -26,7 +27,7 @@ async function inspectRuntime(registry: Awaited<ReturnType<typeof openPluginRegi
   context: import("../core/contracts/experiment-commands.js").ExperimentCommandContext, env: NodeJS.ProcessEnv, signal: AbortSignal) {
   let runtime: SolverRuntimeInspection = { source: "plugin", kind: "plugin", status: "recognized" };
   for (const entry of registry.ctx.evaluator.experimentCommands(context.experiment, "inspectRuntime")) {
-    if (entry.role !== "solver" || !entry.commands.inspectRuntime) continue;
+    if (entry.role !== context.experiment.runtimeSlot || !entry.commands.inspectRuntime) continue;
     runtime = await entry.commands.inspectRuntime(entry.config, { ...context, environment: env, signal });
   }
   if (runtime.status === "recognized" && runtime.harness && runtime.kind !== "remote") {
@@ -63,36 +64,36 @@ export async function inspectExperiment(options: InspectionOptions & { env?: Nod
       const preview = entry.commands.inspect?.(entry.config, context);
       if (preview) previews.push({ role: entry.role, name: entry.name, invocation: redactEvidence(preview, secrets) });
     }
-    const selection = config.experiment.solver;
+    const selection = config.experiment.components[config.experiment.runtimeSlot ?? ""];
     const environment = config.experiment.environment;
     const platform = environment.config.platform;
     const runtime = await inspectRuntime(registry, context, env, signal);
     const [first] = previews;
+    const details = registry.ctx.evaluator.protocol(config.experiment.protocol).inspect?.(settings) ?? {};
+    assertJsonValue(details);
     const gatewayBindings = Object.entries(config.serviceGateways ?? {}).map(([name, gateway]) => {
       const service = config.experiment.services[name];
       return [name, { gateway, model: service?.name, protocol: service?.api, endpoint: service?.endpoint }] as const;
     });
     return {
       document: {
-        mode: config.experiment.mode ?? "harness",
+        ...expectRecord(redactEvidence(details, secrets), "inspection"),
+        protocol: config.experiment.protocol,
         origins,
         ...(Object.values(config.experiment.services).some(service => service.nativeAuth) ? {
           nativeBindings: Object.fromEntries(Object.entries(config.experiment.services).filter(([, service]) => service.nativeAuth)
-            .map(([name, service]) => [name, { harness: config.experiment.solver.name, model: service.name, source: service.nativeAuth?.source ?? "auto" }])),
+            .map(([name, service]) => [name, { harness: selection?.name, model: service.name, source: service.nativeAuth?.source ?? "auto" }])),
         } : {}),
         ...(gatewayBindings.length ? { gatewayBindings: Object.fromEntries(gatewayBindings) } : {}),
-        ...(settings.measurementMode ? { measurement: {
-          collect: settings.measurementMode, concurrency: settings.nativeConcurrency ? "configured" : settings.concurrency,
-        } } : {}),
         ...(first && previews.length === 1 ? { invocation: first.invocation } : {}),
         ...(previews.length > 1 ? { invocations: previews } : {}),
-        solverRuntime: redactEvidence({
+        ...(selection && config.experiment.runtimeSlot === "solver" && { solverRuntime: redactEvidence({
           solver: selection.name, environment: environment.name,
           ...(environment.name === "docker" ? {
             platform: platform === "linux/amd64" || platform === "linux/arm64" ? platform : "pending",
           } : {}),
           ...runtime,
-        }, secrets),
+        }, secrets) }),
         experiment: exportConfig(config),
         network: { configPath: config.network.origin, digest: config.network.digest, settings: redactNetwork(config.network.settings) },
       },
@@ -143,7 +144,7 @@ export async function previewExperiment(options: InspectionOptions & {
       config.experiment.run = { ...run, maxTasks: null, taskIds: [...options.taskIds] };
     }
     options.onLoaded?.(config);
-    if (config.experiment.solver.config.runtime !== undefined) {
+    if (config.experiment.components[config.experiment.runtimeSlot ?? ""]?.config.runtime !== undefined) {
       const runtime = await inspectRuntime(registry, { experiment: config.experiment, directory: dirname(resolve(options.file)),
         origins: config.resolution?.origins ?? {} }, process.env, signal);
       if (runtime.status === "unavailable") throw new Error(runtime.diagnostic ?? "Solver runtime unavailable");

@@ -39,7 +39,7 @@ async function withNodeEnvironment<T>(input: unknown, node: NodeConfig,
     const selection = localizePortableSelection(expectRecord(payload.environment, "environment") as unknown as import("../../core/contracts/config.js").Selection,
       "environment", node, lookup);
     const environment = await registry.ctx.evaluator.prepare("environment", selection)({
-      services: {}, solverService: "", configDirectory: node.configDirectory,
+      services: {}, serviceName: "", configDirectory: node.configDirectory,
       resolvePath: path => resolve(node.configDirectory, path), ...(node.pluginPatchPath ? { pluginPatchPath: node.pluginPatchPath } : {}),
     });
     return await action(environment, payload);

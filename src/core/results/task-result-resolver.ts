@@ -20,9 +20,7 @@ export function selectAttemptRecords(run: RunManifest, attempts: AttemptSummary[
     if (group.some(previous => previous.key.attemptId === item.key.attemptId))
       throw new ResumeError("STORE_RECORD_INVALID", "Duplicate attempt identity");
     if (item.record) {
-      assertAttemptRecord(item.record, !!run.resultLayout);
-      if (item.record.evaluationKind !== run.evaluationKind)
-        throw new ResumeError("STORE_RECORD_INVALID", "Attempt evaluation kind differs from its run");
+      assertAttemptRecord(item.record, run.protocol);
       if (
         item.record.key.runId !== item.key.runId ||
         item.record.key.taskId !== item.key.taskId ||

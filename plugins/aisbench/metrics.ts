@@ -1,3 +1,4 @@
+import { inferenceResult } from "arsi-evaluator";
 import { attemptStatus, fingerprintConfig } from "arsi-evaluator";
 import type { AttemptRecord, JsonValue, Metrics, ResultSnapshot } from "arsi-evaluator";
 import { normalizedMetrics, parseAisbenchSummary } from "./evidence.js";
@@ -9,7 +10,7 @@ type AisbenchPoint = { taskId: string; status: string; measurement: AisbenchSumm
 type AisbenchMetric = { applicable: boolean; taskSetKnown?: false; points: AisbenchPoint[] };
 
 function applicable(snapshot: ResultSnapshot): boolean {
-  return snapshot.run.evaluationKind === "performance" &&
+  return snapshot.run.protocol.resultSchema === "inference.measurement" &&
     (!snapshot.run.source || ["github:rayn-zzz/aisbench_auto_tools_prefix", "aisbench:synthetic"].includes(snapshot.run.source.source));
 }
 
@@ -19,12 +20,11 @@ export function recordsByTask(snapshot: ResultSnapshot): Map<string, AttemptReco
   const records = new Map<string, AttemptRecord>();
   // The store owns retry selection. Attempt history must not change its selected records here.
   for (const record of snapshot.records) {
-    if (record.evaluationKind !== "performance") throw new TypeError("Record evaluation kind differs from the performance run");
+    if (record.result && record.result.schema !== snapshot.run.protocol.resultSchema) throw new TypeError("Record schema differs from the run");
     if (record.key.runId !== snapshot.run.runId || !selected.has(record.key.taskId))
       throw new TypeError("Record does not belong to the selected run/task");
     if (records.has(record.key.taskId)) throw new TypeError("Duplicate task record in snapshot");
-    if (record.verdict && (record.verdict.passed !== null || record.verdict.score !== undefined))
-      throw new TypeError("Performance evidence requires passed:null and no score");
+    inferenceResult(record);
     records.set(record.key.taskId, record);
   }
   const pending = new Set(snapshot.pendingTaskIds);
@@ -36,7 +36,7 @@ export function recordsByTask(snapshot: ResultSnapshot): Map<string, AttemptReco
 export function pointStatus(record: AttemptRecord | undefined): string {
   if (!record) return "pending";
   if (record.executionStatus !== "completed") return attemptStatus(record);
-  return record.collection.artifacts === "complete" && record.solve && record.verdict?.passed === null && record.solve.observations != null ? "completed" : "incomplete";
+  return record.collection.artifacts === "complete" && record.assessment.status === "valid" && inferenceResult(record)?.verdict?.passed === null && inferenceResult(record)?.measurement?.observations != null ? "completed" : "incomplete";
 }
 
 function sourceDigest(snapshot: ResultSnapshot): string {
@@ -64,10 +64,10 @@ export class AisbenchPerformanceMetrics implements Metrics {
     const digest = sourceDigest(snapshot);
     const points = snapshot.run.taskIds.map(taskId => {
       const record = records.get(taskId), status = pointStatus(record);
-      const summary = status === "completed" ? measurement(record?.solve?.observations, taskId, digest) : null;
-      const provenance = snapshot.run.solverProvenance;
+      const summary = status === "completed" ? measurement(inferenceResult(record)?.measurement?.observations, taskId, digest) : null;
+      const provenance = snapshot.run.runtimeProvenance;
       if (summary && provenance && (provenance.bundleDigest !== summary.bundleDigest || provenance.aisbenchVersion !== summary.aisbenchVersion))
-        throw new TypeError("AISBench measurement differs from solver provenance");
+        throw new TypeError("AISBench measurement differs from runtime provenance");
       if (summary && snapshot.run.source?.source !== (summary.workload.dataset === "synthetic" ? "aisbench:synthetic" : "github:rayn-zzz/aisbench_auto_tools_prefix"))
         throw new TypeError("AISBench workload differs from source");
       return { taskId, status, measurement: summary, workload: summary?.workload ?? null,
@@ -101,7 +101,7 @@ export function readAisbenchMetric(snapshot: ResultSnapshot, value: JsonValue): 
     if (point.status !== status || (status === "completed") !== (point.measurement !== null))
       throw new TypeError("AISBench report status or evidence differs from the selected attempt");
     const summary = point.measurement === null ? null : measurement(point.measurement, point.taskId, digest);
-    const observations = record?.solve?.observations;
+    const observations = inferenceResult(record)?.measurement?.observations;
     if (summary && (observations === undefined || fingerprintConfig(summary) !== fingerprintConfig(observations)))
       throw new TypeError("AISBench report measurement differs from saved observations");
     return { taskId: point.taskId, status, measurement: summary };

@@ -18,7 +18,7 @@ function factory(role, value) {
     state.factoryInputs.push({
       role,
       config,
-      auth: runtime.services?.[runtime.solverService]?.auth.value ?? null,
+      auth: runtime.services?.[runtime.serviceName]?.auth.value ?? null,
       configDirectory: runtime.configDirectory ?? null,
       resolvedPath: role === "benchmark" && typeof runtime.resolvePath === "function"
         ? runtime.resolvePath(config.cacheDir)
@@ -33,11 +33,11 @@ export const inject = ["evaluator"];
 export function apply(ctx) {
   ctx.effect(() => () => fixtureState().disposed.push("fixture-seven-roles"));
   ctx.evaluator.register("benchmark", "fixture-benchmark", validators.benchmark,
-    factory("benchmark", {}));
+    factory("benchmark", { async verify() { throw new Error("Assembly fixture only"); } }));
   ctx.evaluator.register("environment", "fixture-environment", validators.environment,
     factory("environment", {}));
-  ctx.evaluator.register("solver", "fixture-solver", validators.solver,
-    factory("solver", {}));
+  ctx.evaluator.registerComponent({ id: "harness.solver@1", accepts: value => typeof value?.solve === "function" }, "fixture-solver", validators.solver,
+    factory("solver", { requirements: () => [], async solve() {} }));
   ctx.evaluator.register("metrics", "fixture-metrics", validators.metrics,
     factory("metrics", { name: "fixture-metrics", async compute() { return null; } }));
   ctx.evaluator.register("reporter", "fixture-reporter", validators.reporter,

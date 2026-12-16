@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
 import { lstat, readFile, realpath, writeFile } from "node:fs/promises";
 import { dirname, join, relative, isAbsolute, posix, sep } from "node:path";
-import type { Benchmark } from "../../../../core/contracts/benchmark.js";
-import type { SourceLock, TaskRef, PreparedTask } from "../../../../core/contracts/task.js";
+import type { OperatorBenchmark, PreparedOperatorTask } from "../../contracts.js";
+import type { SourceLock, TaskRef } from "../../../../core/contracts/task.js";
 import type { EnvironmentSession, EnvironmentSpec } from "../../../../core/contracts/environment.js";
-import type { SolveResult, VerifyResult, EvaluationKind } from "../../../../core/contracts/result.js";
+import type { VerifyResult } from "../../../shared/verdict.js";
 import { expectRecord, expectNonEmptyString, expectPositiveInteger, rejectUnknown } from "../../../../core/validation/input.js";
 import { type EffectiveConfig } from "../../../../core/contracts/config.js";
 import type { HardwareKind } from "../../../../core/contracts/hardware.js";
@@ -135,21 +135,17 @@ export function parseKernelManifest(value: unknown) {
 export type KernelTask = ReturnType<typeof parseKernelManifest>[number];
 
 const digest = (value: Buffer | string) => createHash("sha256").update(value).digest("hex");
-export class KernelBenchmark implements Benchmark {
-  readonly evaluationKind: EvaluationKind;
+export class KernelBenchmark implements OperatorBenchmark {
   readonly validateSourceOnCompletedResume = true;
   private readonly backend: KernelBackend;
   constructor(private readonly config: KernelConfig, hardware: HardwareKind = "npu") {
     this.backend = createKernelBackend(hardware, config);
-    this.evaluationKind = (config.operation === "profile" || config.operation === "bench") ? "performance" : "quality";
   }
 
   validateRun(config: EffectiveConfig): void {
     assertKernelHardware(config.hardware ?? "npu");
     if (config.environment.name !== "local" || config.scheduler.name !== "local" || (config.scheduler.config.concurrency ?? 1) !== 1)
       throw new TypeError("kernel requires local environment and local scheduler concurrency 1");
-    if (config.solver.name !== "kernel-replay") throw new TypeError("kernel requires the locked kernel-replay solver");
-    if (config.verifier !== undefined) throw new TypeError("kernel uses its built-in verifier; remove benchmark.verifier");
   }
 
   private async dataFile(path: string, regular = false): Promise<string> {
@@ -195,7 +191,13 @@ export class KernelBenchmark implements Benchmark {
     }
   }
 
-  async prepare(ref: TaskRef, source: SourceLock, signal: AbortSignal): Promise<PreparedTask> {
+  async planRun(refs: TaskRef[], source: SourceLock, signal: AbortSignal) {
+    const tasks: PreparedOperatorTask[] = [];
+    for (const ref of refs) tasks.push(await this.prepare(ref, source, signal));
+    return { tasks, preparation: { defaultTimeoutSeconds: 3600 }, policy: { version: "1", source: "kernel" } };
+  }
+
+  async prepare(ref: TaskRef, source: SourceLock, signal: AbortSignal): Promise<PreparedOperatorTask> {
     await this.resolveSource(source, signal);
     const task = parseKernelManifest(source.metadata).find(t => t.id === ref.id && t.id === ref.recordKey);
     if (!task) throw new Error("Unknown kernel task reference");
@@ -227,7 +229,7 @@ export class KernelBenchmark implements Benchmark {
     const env = (initialFiles: EnvironmentSpec["initialFiles"]): EnvironmentSpec => ({ workdir: ".", image: null, runtime: [], initialFiles,
       env: this.backend.environment() });
     return {
-      input: { id: task.id, prompt: "Submit the frozen kernel artifact for independent evaluation.", payload: { candidateSha256: candidate.sha256 } },
+      id: task.id, candidateSha256: candidate.sha256,
       verification: { ...(task.format === undefined ? {} : { format: task.format }),
         ...(task.assessedHotspots === undefined ? {} : { assessedHotspots: task.assessedHotspots }), caseId: task.id, operation: this.config.operation, candidate: candidate.path, dataRoot: "data", candidateSha256: candidate.sha256,
         candidateRoot, ...(candidateTreeSha256 && { candidateTreeSha256 }), ...(task.replay ? { replay: `data/${task.replay}` } : {}),
@@ -237,23 +239,20 @@ export class KernelBenchmark implements Benchmark {
         profiling: this.config.profiling,
         ...(task.contract === undefined ? {} : { contract: task.contract, contractSha256: kernelContractDigest(task.contract) }),
         hashes },
-      solveEnv: env([{ source: candidate.origin, target: candidate.path }]),
-      verifyEnv: null, transfer: null, verificationMode: "shared",
-      artifactCollection: { kind: "artifacts", workdir: ".", paths: [candidate.path] },
-      phaseTimeoutSeconds: { verify: this.config.timeoutSeconds },
+      environment: env([{ source: candidate.origin, target: candidate.path }]),
     };
   }
 
-  async verify(task: PreparedTask, result: SolveResult, session: EnvironmentSession | null, signal: AbortSignal): Promise<VerifyResult> {
+  async evaluate(task: PreparedOperatorTask, session: EnvironmentSession | null, signal: AbortSignal): Promise<VerifyResult> {
     if (!session) throw new Error("Kernel verification requires a private environment session");
     const { files, ...descriptor } = expectRecord(task.verification, "kernel verification descriptor");
     const hashes = Object.fromEntries(Object.entries(expectRecord(descriptor.hashes, "kernel source hashes"))
       .map(([path, hash]) => [path, expectNonEmptyString(hash, "locked source hash")]));
     const request: KernelRequest = { ...descriptor, hashes, candidateRoot: expectNonEmptyString(descriptor.candidateRoot, "candidateRoot") };
-    if (result.finalText !== request.candidateSha256) throw new Error("Solver submitted a different kernel identity");
+    if (task.candidateSha256 !== request.candidateSha256 || hashes[String(request.candidate)] !== task.candidateSha256)
+      throw new Error("Kernel identity differs from the locked candidate");
     const active = AbortSignal.any([signal, AbortSignal.timeout(this.config.timeoutSeconds * 1000)]);
     if (!Array.isArray(files)) throw new Error("Missing verifier files");
-    // Local sessions cannot restore archives; inject private materials only after the Solver finishes.
     for (const item of files) {
       const file = expectRecord(item, "verifier file");
       if (typeof file.source !== "string" || typeof file.target !== "string") throw new Error("Invalid verifier file");

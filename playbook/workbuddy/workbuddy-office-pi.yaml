@@ -6,6 +6,7 @@ services:
 benchmark:
   name: workbuddy
   scenario: office
+evaluation:
   solver:
     name: agentbundle
     config:
@@ -16,5 +17,4 @@ benchmark:
           office:
             enabled: true
             readOnly: false
-run:
   includeTaskAnswer: true

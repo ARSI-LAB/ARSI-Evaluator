@@ -11,9 +11,6 @@ benchmark:
     repository: icip-cas/DocOps
     revision: main
     cacheDir: ../../.cache/docops
-  solver:
-    name: simpleagent
-    service: default
 environment:
   name: docops-docker
   config:
@@ -31,3 +28,7 @@ run:
   timeoutSeconds: 1800
 output:
   directory: ../../results/docops
+evaluation:
+  solver:
+    name: simpleagent
+    service: default

@@ -1,14 +1,15 @@
 id: recommendation
 role: benchmark
-mode: infer-engine
-example: { workload: { type: north-star, promptDir: /data/prompts, prefix1File: /data/catalog/prefix1.json, prefix2File: /data/catalog/prefix2.json } }
-workloads:
-  north-star:
-    scenario: north-star
-    fields: { promptDir: promptDir, prefix1File: prefix1File, prefix2File: prefix2File, dataMode: dataMode, generator: generator }
-  custom:
-    scenario: custom
-    fields: { inputs: inputs, prefix1File: prefix1File, prefix2File: prefix2File, dataMode: dataMode, generator: generator, beamWidth: beamWidth, decodeSteps: decodeSteps, requests: requests, warmup: warmup }
+protocol: infer-engine
+example: { evaluation: { workload: { type: north-star, promptDir: /data/prompts, prefix1File: /data/catalog/prefix1.json, prefix2File: /data/catalog/prefix2.json } } }
+evaluation:
+  workloads:
+    north-star:
+      scenario: north-star
+      fields: { promptDir: promptDir, prefix1File: prefix1File, prefix2File: prefix2File, dataMode: dataMode, generator: generator }
+    custom:
+      scenario: custom
+      fields: { inputs: inputs, prefix1File: prefix1File, prefix2File: prefix2File, dataMode: dataMode, generator: generator, beamWidth: beamWidth, decodeSteps: decodeSteps, requests: requests, warmup: warmup }
 defaultVersion: "1.0"
 defaultScenario: north-star
 versions:
@@ -16,9 +17,8 @@ versions:
 plugin:
   name: recommendation
 defaults:
-  benchmark:
-    evaluationScenario: inference-engine
-    solver: sglang-gr
+  components:
+    driver: sglang-gr
   environment: local
   scheduler:
     name: local

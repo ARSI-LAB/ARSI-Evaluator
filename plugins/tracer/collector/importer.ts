@@ -2,11 +2,11 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join, relative, sep } from "node:path";
 
-import { EVENT_STEP_SEQ, EVENT_TYPES, broadcast, handleDoc } from "./ingest.js";
+import { TRAJECTORY_SEQ, broadcast, handleDoc } from "./ingest.js";
 import { RT } from "./runtime.js";
 
 const UUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
-export const STATIC_NAMES = new Set(["agentx-summary.json", "trajectory.jsonl", "trajectory.json"]);
+export const STATIC_NAMES = new Set(["agentx-summary.json", "trajectory.json"]);
 const MAX_FILES = 5000;
 
 type Entry = [string, string];
@@ -71,18 +71,6 @@ function entryIdentities(entries: Entry[]) {
           documents.set(parts(rel).join("/"), { run, session });
         }
       } catch { /* Count invalid documents during import. */ }
-      continue;
-    }
-    if (basename(rel) !== "trajectory.jsonl") continue;
-    for (const line of text.split(/\r?\n/)) {
-      let key: unknown;
-      try {
-        key = asObject(JSON.parse(line) as unknown).key;
-      } catch {
-        continue;
-      }
-      const runId = asObject(key).runId;
-      if (runId && !ids.includes(String(runId))) ids.push(String(runId));
     }
   }
   return { ids, documents };
@@ -102,11 +90,8 @@ export async function importStatic(entries: Entry[], fixedEpoch: string, fallbac
     return epoch;
   };
 
-  const names = new Set(entries.map(([rel]) => rel));
   for (const [rel, text] of [...entries].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0))) {
     const name = basename(rel);
-    // A migrated directory may also contain the old JSONL. Import its canonical document once.
-    if (name === "trajectory.jsonl" && names.has(rel.slice(0, -1))) continue;
     if (name === "agentx-summary.json") {
       const directory = parts(rel).slice(0, -1);
       const identity = documents.get([...directory, "trajectory.json"].join("/"))
@@ -127,45 +112,6 @@ export async function importStatic(entries: Entry[], fixedEpoch: string, fallbac
         counts.summary += 1;
         broadcast(event);
       }
-    } else if (name === "trajectory.jsonl") {
-      const epoch = epochOf(rel);
-      const attempt = staticAttempt(rel);
-      // Skip a file already rebuilt from events to avoid double-counting steps.
-      if (parts(rel).length > 1 && RT.store !== null && RT.store.listEvents(epoch, attempt).length > 0) {
-        counts.skipped += 1;
-        continue;
-      }
-      let accepted = 0;
-      let skipped = 0;
-      for (const line of text.split(/\r?\n/)) {
-        if (!line.trim()) continue;
-        let parsed: unknown;
-        try {
-          parsed = JSON.parse(line) as unknown;
-        } catch {
-          counts.errors += 1;
-          continue;
-        }
-        const record = asObject(parsed);
-        if (Object.keys(record).length === 0 || typeof record.type !== "string" || !EVENT_TYPES.has(record.type)) {
-          skipped += 1;
-          continue;
-        }
-        const key = asObject(record.key);
-        const lineEpoch = fixedEpoch || String(key.runId ?? epoch);
-        const lineAttempt = String(key.attemptId ?? attempt);
-        if (!epochs.includes(lineEpoch)) epochs.push(lineEpoch);
-        record.epoch = lineEpoch;
-        const event = await handleDoc(lineAttempt, record);
-        if (event === null) {
-          skipped += 1;
-        } else {
-          accepted += 1;
-          broadcast(event);
-        }
-      }
-      counts.trajectory += accepted;
-      counts.skipped += skipped;
     } else if (name === "trajectory.json") {
       let data: unknown;
       try {
@@ -175,7 +121,7 @@ export async function importStatic(entries: Entry[], fixedEpoch: string, fallbac
         continue;
       }
       const record = asObject(data);
-      if (!Array.isArray(record.steps)) {
+      if (record.schema_version !== "ATIF-v1.7" || !Array.isArray(record.steps)) {
         counts.skipped += 1;
         continue;
       }
@@ -183,7 +129,7 @@ export async function importStatic(entries: Entry[], fixedEpoch: string, fallbac
       const epoch = fixedEpoch || (typeof meta.run_id === "string" ? meta.run_id : epochOf(rel));
       if (!epochs.includes(epoch)) epochs.push(epoch);
       const session = String(record.trajectory_id ?? record.session_id ?? staticAttempt(rel));
-      const event = await handleDoc(null, { session, epoch, seq: EVENT_STEP_SEQ, data });
+      const event = await handleDoc(null, { session, epoch, seq: TRAJECTORY_SEQ, data });
       if (event === null) {
         counts.skipped += 1;
       } else {

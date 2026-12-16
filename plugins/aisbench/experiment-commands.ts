@@ -11,7 +11,7 @@ export const aisbenchCommands: ExperimentCommands<NativeConfig> = {
   async doctor(config, context) {
     const dataOnly = config.multimodalAction === "prepare" || config.multimodalAction === "validate";
     if (!config.measurementMode && !dataOnly) return;
-    const { remote, tokenizerPath } = parseAisbenchSshConfig(context.experiment.solver.config);
+    const { remote, tokenizerPath } = parseAisbenchSshConfig(context.experiment.components.driver?.config);
     const ssh = { ...remote.ssh };
     if (ssh.identityFile) ssh.identityFile = resolve(context.directory, ssh.identityFile);
     if (ssh.knownHostsFile) ssh.knownHostsFile = resolve(context.directory, ssh.knownHostsFile);

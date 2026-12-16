@@ -1,3 +1,4 @@
+import { harnessCodec, harnessResult } from "../../src/domains/harness/result.js";
 import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -27,13 +28,13 @@ test("a single GSM8K answer and its score use the task layout", async () => {
     expect(snapshot.run.resultLayout).toBeUndefined();
     const record = snapshot.records[0]!;
     expect(record.errors).toEqual([]);
-    expect(record.verdict?.passed).toBe(true);
-    await saveReport(components.store, [], components.reporter);
+    expect(harnessResult(record)?.verdict?.passed).toBe(true);
+    await saveReport(components.store, [], components.reporter, harnessCodec);
     const run = join(config.experiment.output.directory, snapshot.run.runId);
     expect(await readdir(run)).toContain("metrics.json");
     expect(await readdir(run)).not.toContain("metrics");
     const attempt = join(run, "tasks", safeTaskKey(record.key.taskId), "attempts", record.key.attemptId);
-    expect(JSON.parse(await readFile(join(attempt, "result.json"), "utf8")).verdict.passed).toBe(true);
+    expect(JSON.parse(await readFile(join(attempt, "result.json"), "utf8")).result.payload.verdict.passed).toBe(true);
   } finally {
     await fixture.dispose();
     await rm(root, { recursive: true, force: true });

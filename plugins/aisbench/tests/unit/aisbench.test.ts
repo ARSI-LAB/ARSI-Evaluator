@@ -13,12 +13,12 @@ test("AISBench locks one measurement point and verifies observations against its
   const ref = refs[0];
   if (!ref) throw new Error("Missing AISBench point");
   const task = await benchmark.prepare(ref, source, signal);
-  const payload = task.input.payload;
+  const payload = task.workload.payload;
   if (payload === null || typeof payload !== "object" || Array.isArray(payload)) throw new Error("Missing AISBench payload");
   const summary = parseAisbenchSummary({ ...payload, aisbenchVersion: "1.0.0", rows: [{ total_req: "12", qps: "3.4", "P99 TTFT": "8.1" }] });
-  const solve = { finalText: "done", usage: { inputTokens: null, outputTokens: null, totalTokens: null }, observations: summary };
-  expect(await benchmark.verify(task, solve, null, signal)).toMatchObject({ passed: null });
-  await expect(benchmark.verify(task, { ...solve, observations: { ...summary, bundleDigest: "0".repeat(64) } }, null, signal)).rejects.toThrow(/locked|bundle/iu);
+  const solve = { summary: "done", usage: { inputTokens: null, outputTokens: null, totalTokens: null }, observations: summary };
+  expect(await benchmark.verifyMeasurement(task, solve, signal)).toMatchObject({ passed: null });
+  await expect(benchmark.verifyMeasurement(task, { ...solve, observations: { ...summary, bundleDigest: "0".repeat(64) } }, signal)).rejects.toThrow(/locked|bundle/iu);
   await expect(benchmark.resolveSource({ ...source, revision: "old" }, signal)).rejects.toThrow(/locked|source|bundle/iu);
   await expect(benchmark.prepare({ ...ref, id: "different" }, source, signal)).rejects.toThrow(/point|selection/iu);
 });

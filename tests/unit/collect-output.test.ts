@@ -1,3 +1,4 @@
+import { redactDiagnostic } from "../../src/core/errors/diagnostics.js";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -15,7 +16,7 @@ async function fixture(stderr: string[], stdout: string[], code: number) {
 }
 test("failed collect commands retain redacted stdout and stderr across chunk boundaries", async () => {
   const { root, handle } = await fixture(["bash: not found; fixture-", "key\n"], ["capture started\n"], 127);
-  const result = await readCollectOutput(handle, root, new AbortController().signal, ["fixture-key"]);
+  const result = await readCollectOutput(handle, root, new AbortController().signal, text => redactDiagnostic(text, ["fixture-key"]));
   expect(result).toMatchObject({ code: 127, stderr: "bash: not found; [redacted]\n" });
   expect(await readFile(join(root, "stderr.log"), "utf8")).toBe(result.stderr);
   expect(await readFile(join(root, "stdout.log"), "utf8")).toBe("capture started\n");

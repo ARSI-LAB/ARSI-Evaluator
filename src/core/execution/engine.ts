@@ -1,12 +1,13 @@
+import { unitId } from "../preparation/task-preparation.js";
 import type { RetryControlService, RetryController, RetryRequest, RetryAdmission } from "../contracts/retry-control.js";
 import { randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import type { RunComponents } from "../contracts/components.js";
-import { solverBinding } from "../policies/service-bindings.js";
+import { runtimeSelection, runtimeBinding } from "../policies/service-bindings.js";
 import { type ExecutionConfig } from "../contracts/config.js";
 import type { AttemptRecord, ResultSnapshot, RunManifest } from "../contracts/result.js";
 import type { TaskExecutor, TaskJob } from "../contracts/scheduler.js";
-import { fingerprintConfig, fingerprintResumeConfig } from "../results/run-manifest.js";
+import { fingerprintConfig, fingerprintResumeConfig, hasRunFormat } from "../results/run-manifest.js";
 import { runTask } from "./run-task.js";
 import { createTaskPreparer } from "../preparation/materialize-task.js";
 import { preparationConcurrency } from "../preparation/preparation-timeout.js";
@@ -17,18 +18,19 @@ import { onDemand, type DispatchEntry, type TaskPreparation } from "../preparati
 import { resolveRunStatus } from "../results/task-result-resolver.js";
 import { TaskQueue } from "./task-queue.js";
 import { isManualRetryEligible } from "../recovery/manual-retry.js";
-import { isStreamTaskRetryEligible, MAX_STREAM_TASK_RETRIES } from "../recovery/automatic-task-retry.js";
 import { assertResumePluginVersions, planResume } from "../recovery/resume.js";
 import { ResumeError } from "../recovery/resume-error.js";
 import { enumerateSelectedTasks } from "../selection/task-selection.js";
-import { assertResumeSolverProvenance, resolveSolverProvenance } from "../results/solver-provenance.js";
+import { assertResumeRuntimeProvenance, resolveRuntimeProvenance } from "../results/runtime-provenance.js";
 import type { ProgressListener } from "../progress/progress.js";
 import { progressOperation } from "../progress/progress-operation.js";
 import type { SourceLock } from "../contracts/task.js";
-import { attemptStatus, attemptTimeoutKind, evaluationScore, hasUnconfirmedCleanup, isAgentTimeout, isEvaluationComplete } from "../results/evaluation-outcome.js";
+import { attemptStatus, attemptTimeoutKind, evaluationScore, hasUnconfirmedCleanup, isEvaluationComplete } from "../results/evaluation-outcome.js";
 import { formatError, redactDiagnostic } from "../errors/diagnostics.js";
 import { classifyError, failureMessage } from "../errors/classify.js";
-import { scenarioLayout, selectedMeasurementPoints } from "../results/scenario-layout.js";
+import { ResourcePool } from "./resource-pool.js";
+import { validateDomainRecord } from "../results/codec.js";
+import { planLayout } from "../results/layout.js";
 import { requiresDispatchStop } from "../policies/error-policy.js";
 import { EvaluatorError } from "../errors/evaluator-error.js";
 
@@ -120,7 +122,7 @@ async function prepareRetryTask(
     const failure = plan.preparationFailures?.find(item => item.taskId === job.taskId)?.failure;
     if (failure) return { state: "failed", failure };
     const task = prepared.tasks[0];
-    if (prepared.tasks.length !== 1 || task?.input.id !== job.taskId)
+    if (prepared.tasks.length !== 1 || !task || unitId(task) !== job.taskId)
       throw new TypeError("Retry preparation differs from locked task plan");
     return { state: components.scheduler.executionLocation === "remote" ? "described" : "ready", task };
   } catch (error) {
@@ -143,7 +145,11 @@ export async function executeEngine({
   const progress = (phase: string, message: string) => onProgress?.({ phase, message });
   const started = performance.now();
   if (typeof components.scheduler.executeReady !== "function") throw new TypeError("Scheduler must implement executeReady() for dynamic attempt admission");
+  const scopes = components.protocol.resources ?? [];
+  if (scopes.length && components.scheduler.executionLocation === "remote")
+    throw new TypeError("This scheduler cannot retain shared resources between attempts");
   const batchPreparation = components.benchmark.planRun !== undefined;
+  const preparationKind = batchPreparation ? "planned" : "on-demand";
   const preparation = config.experiment.run.preparation;
   const streaming = preparation?.mode === "pipeline";
   if (streaming && (!batchPreparation || components.scheduler.executionLocation === "remote"))
@@ -151,19 +157,23 @@ export async function executeEngine({
   signal.throwIfAborted();
   if (resumeDirectory !== undefined) progress("resume", `Opening and validating ${resumeDirectory}`);
   const previous = resumeDirectory === undefined ? null : await components.store.open(resumeDirectory);
+  if (previous && !hasRunFormat(previous)) throw new ResumeError("STORE_RECORD_INVALID", "Unsupported run format");
+  if (previous && fingerprintConfig(previous.protocol) !== fingerprintConfig(components.protocolIdentity))
+    throw new ResumeError("SOURCE_CHANGED", "Protocol, result schema, layout, resources, recovery or subject changed");
+  if (previous && previous.preparationKind !== preparationKind)
+    throw new ResumeError("SOURCE_CHANGED", "Preparation kind differs from the locked run");
   const sourceWasLocked = Boolean(previous?.source);
-  if (previous && previous.evaluationKind !== (components.benchmark.evaluationKind ?? "quality"))
-    throw new ResumeError("SOURCE_CHANGED", "Resume evaluation kind differs from the original run");
   const previousAttempts = previous ? await components.store.listAttempts() : [];
+  for (const item of previousAttempts) if (item.record) validateDomainRecord(item.record, components.protocolIdentity, components.protocol.codec);
   const unconfirmedAttempts = previousAttempts.filter(attempt => attempt.record && hasUnconfirmedCleanup(attempt.record));
   const resume = previous ? planResume(previous, previousAttempts, fingerprintResumeConfig(config.persisted)) : null;
-  const service = config.experiment.solver.service;
+  const service = runtimeSelection(config.experiment)?.service;
   const solverModel = service && config.experiment.services[service];
-  const bound = solverModel && solverModel.nativeAuth ? { model: solverModel, auth: undefined } : service ? solverBinding(config) : undefined;
-  const solverProvenance = await resolveSolverProvenance(components.solver, signal, bound?.auth ? [bound.auth.value] : [], previous?.solverProvenance);
-  if (components.scheduler.executionLocation === "remote" && solverProvenance?.runtimeReproducibility === "limited")
+  const bound = solverModel && solverModel.nativeAuth ? { model: solverModel, auth: undefined } : service ? runtimeBinding(config) : undefined;
+  const runtimeProvenance = await resolveRuntimeProvenance(components.executor, signal, bound?.auth ? [bound.auth.value] : [], previous?.runtimeProvenance);
+  if (components.scheduler.executionLocation === "remote" && runtimeProvenance?.runtimeReproducibility === "limited")
     throw new TypeError("Distributed execution requires locked dependencies or a portable artifact");
-  if (previous) assertResumeSolverProvenance(previous.solverProvenance, solverProvenance);
+  if (previous) assertResumeRuntimeProvenance(previous.runtimeProvenance, runtimeProvenance);
   const elapsed = () =>
     previous ? Math.max(0, Date.now() - Date.parse(previous.startedAt)) : performance.now() - started;
   if (previous) {
@@ -185,8 +195,6 @@ export async function executeEngine({
       return await components.store.snapshot();
     }
   }
-  if (previous && batchPreparation !== (previous.executionVersion === 2))
-    throw new ResumeError("SOURCE_CHANGED", "Per-attempt and batch preparation runs cannot resume across execution versions");
   const experiment = config.experiment;
   const configSummary = JSON.parse(
     JSON.stringify(
@@ -198,7 +206,8 @@ export async function executeEngine({
         hardware: experiment.hardware ?? "npu",
         benchmark: experiment.benchmark.name,
         environment: experiment.environment.name,
-        solver: experiment.solver.name,
+        protocol: experiment.protocol,
+        executor: runtimeSelection(experiment)?.name,
         scheduler: experiment.scheduler.name,
         metrics: experiment.metrics.map(metric => metric.name),
         reporter: experiment.reporter.name,
@@ -208,12 +217,10 @@ export async function executeEngine({
         typeof value === "string" && bound?.auth?.value ? value.replaceAll(bound.auth.value, "[redacted]") : value,
     ),
   );
-  const resultLayout = previous ? previous.resultLayout : scenarioLayout(components.benchmark, experiment);
   const manifest: RunManifest = previous ?? {
-    schemaVersion: 1,
-    evaluationKind: components.benchmark.evaluationKind ?? "quality",
-    ...(resultLayout ? { resultLayout } : {}),
-    ...(batchPreparation ? { executionVersion: 2 as const } : {}),
+    schemaVersion: 2,
+    protocol: components.protocolIdentity,
+    preparationKind,
     runId: runId ?? randomUUID(),
     source: null,
     taskIds: [],
@@ -221,7 +228,7 @@ export async function executeEngine({
     pluginVersions: components.pluginVersions,
     configSummary,
     identity: await loadIdentity(),
-    ...(solverProvenance === undefined ? {} : { solverProvenance }),
+    ...(runtimeProvenance === undefined ? {} : { runtimeProvenance }),
     ...(components.runtimeReference ? { solverRuntime: components.runtimeReference } : {}),
     ...(components.pluginRuntime ? { pluginRuntime: structuredClone(components.pluginRuntime) } : {}),
     startedAt: new Date().toISOString(),
@@ -242,7 +249,7 @@ export async function executeEngine({
     });
   }
   const warnControl = (error: unknown) => warnRetryControl({ components, config, signal, ...(onProgress ? { onProgress } : {}) }, error);
-  if (!manifest.resultLayout && components.store.controlDirectory) {
+  if (manifest.protocol.recovery !== "single-run" && components.store.controlDirectory) {
     try { control = await retryControl.start(components.store.controlDirectory, warnControl); }
     catch (error) { warnControl(error); }
   }
@@ -259,10 +266,10 @@ export async function executeEngine({
     if (previous?.source && fingerprintConfig(selected.map(ref => ref.id)) !== fingerprintConfig(previous.taskIds))
       throw new ResumeError("SOURCE_CHANGED", "Resume source enumeration differs from the locked task selection");
     if (!manifest.source) {
-      const measurementPoints = selectedMeasurementPoints(manifest.resultLayout, selected);
+      const resultLayout = planLayout(components.protocol, selected);
       await components.store.updateRun({ source, taskIds: selected.map(ref => ref.id), failure: null,
-        ...(measurementPoints ? { measurementPoints } : {}) });
-      if (manifest.resultLayout && measurementPoints) manifest.resultLayout.points = measurementPoints;
+        ...(resultLayout ? { resultLayout } : {}) });
+      if (resultLayout) manifest.resultLayout = resultLayout;
       manifest.source = source; manifest.taskIds = selected.map(ref => ref.id);
     } else await components.store.updateRun({ failure: null });
   } catch (error) {
@@ -305,6 +312,8 @@ export async function executeEngine({
   };
   let pipeline: PreparationPipeline | undefined;
   let taskQueue: TaskQueue | undefined;
+  const pool = new ResourcePool(scopes, signal);
+  let poolClosing = false;
   let releaseImages: (() => Promise<void>) | undefined;
   try {
     if (components.scheduler.executionLocation !== "remote") releaseImages = await components.environment.acquireImageLease?.(signal);
@@ -319,7 +328,7 @@ export async function executeEngine({
       {
         // Preserve the original manifest, but dispatch this session with the current code/runtime.
         run: { ...manifest, pluginVersions: components.pluginVersions,
-          ...(solverProvenance === undefined ? {} : { solverProvenance }), status: "running", finishedAt: null },
+          ...(runtimeProvenance === undefined ? {} : { runtimeProvenance }), status: "running", finishedAt: null },
         safeConfig: structuredClone(config.persisted),
         store: components.store,
         log: message => progress("execute", message),
@@ -338,12 +347,8 @@ export async function executeEngine({
       else if (components.environment.recoverAttempts) await components.environment.recoverAttempts(keys, signal);
       else if (unconfirmedAttempts.length)
         throw new EvaluatorError("CLEANUP_FAILED", "The environment cannot confirm recovery of previous resources");
-      if (components.scheduler.executionLocation !== "remote" && components.benchmark.verificationRuntime) {
-        const runtime = components.benchmark.verificationRuntime;
-        if (!runtime.recoverAttempts && unconfirmedAttempts.length)
-          throw new EvaluatorError("CLEANUP_FAILED", "The verifier cannot confirm recovery of previous resources");
-        await runtime.recoverAttempts?.(keys, signal);
-      }
+      if (components.scheduler.executionLocation !== "remote")
+        await components.protocol.recover?.(components.benchmark, keys, signal, unconfirmedAttempts.length > 0);
       if (jobs.length === 0) {
         // Keep the original attempt's cleanup observation for audit; never solve
         // an already scored task merely to clear its housekeeping diagnosis.
@@ -361,19 +366,23 @@ export async function executeEngine({
     }
     pipeline = dispatch.pipeline;
     const retry = new TaskQueue(async () => { await control?.stopAccepting(); return true; });
-    const streamFailures = new Map<string, number>();
+    const policy = manifest.protocol.recovery === "single-run" ? undefined : components.protocol.networkRetry;
+    const maxRetries = policy?.maxRetries ?? 0;
+    const retryCounts = new Map<string, number>();
+    const eligibleForRetry = (record: AttemptRecord) => !!policy && isManualRetryEligible(record) &&
+      policy.eligible(structuredClone(record));
     for (const attempt of previousAttempts) {
-      if (attempt.record && isStreamTaskRetryEligible(attempt.record))
-        streamFailures.set(attempt.key.taskId, (streamFailures.get(attempt.key.taskId) ?? 0) + 1);
+      if (attempt.record && eligibleForRetry(attempt.record))
+        retryCounts.set(attempt.key.taskId, (retryCounts.get(attempt.key.taskId) ?? 0) + 1);
     }
-    const canRetryStream = (record: AttemptRecord) => !manifest.resultLayout && !schedulerSignal.aborted &&
-      (streamFailures.get(record.key.taskId) ?? 0) < MAX_STREAM_TASK_RETRIES && isStreamTaskRetryEligible(record);
+    const canRetry = (record: AttemptRecord) => !schedulerSignal.aborted &&
+      (retryCounts.get(record.key.taskId) ?? 0) < maxRetries && eligibleForRetry(record);
     taskQueue = retry;
     const cancelQueue = () => retry.close();
     schedulerSignal.addEventListener("abort", cancelQueue, { once: true });
     progress(
       "execute",
-      `Starting evaluation of ${jobs.length} tasks; solver=${config.experiment.solver.name}; environment=${config.experiment.environment.name}`,
+      `Starting evaluation of ${jobs.length} tasks; executor=${runtimeSelection(config.experiment)?.name ?? "none"}; environment=${config.experiment.environment.name}`,
     );
     // The public scheduler passes TaskJob back to the executor. Keep preparation private and keyed by attempt.
     const dispatched = new Map<string, DispatchEntry>();
@@ -383,22 +392,21 @@ export async function executeEngine({
         throw new TypeError("Scheduler executor received an unknown attempt");
       dispatched.delete(job.attemptId);
       const record = await runTask(entry, components, source, taskSignal, {
+        pool,
         preparationConcurrency: preparationConcurrency(
           Number(config.experiment.scheduler.config.concurrency ?? 1), selected.length),
         ...(config.experiment.run.preparation?.environmentTimeoutSeconds === undefined ? {} : { environmentTimeoutSeconds: config.experiment.run.preparation.environmentTimeoutSeconds }),
         timeoutSeconds: config.experiment.run.timeoutSeconds,
-        ...(config.experiment.run.solveTimeoutSeconds === undefined ? {} : { solveTimeoutSeconds: config.experiment.run.solveTimeoutSeconds }),
-        ...(config.experiment.run.verifyTimeoutSeconds === undefined ? {} : { verifyTimeoutSeconds: config.experiment.run.verifyTimeoutSeconds }),
-        ...(config.experiment.run.scoreAfterSolveTimeout === undefined ? {} : { scoreAfterSolveTimeout: config.experiment.run.scoreAfterSolveTimeout }),
-        includeTaskAnswer: config.experiment.run.includeTaskAnswer === true, sensitiveValues, onProgress: taskProgress,
+        ...(config.experiment.protocolOptions && { protocolOptions: structuredClone(config.experiment.protocolOptions) }),
+        sensitiveValues, onProgress: taskProgress,
       });
       // Abort before returning to a scheduler that may immediately refill a slot.
-      if ((!isEvaluationComplete(record) && config.experiment.run.onError !== "continue" && !canRetryStream(record)) || requiresDispatchStop(record) || hasUnconfirmedCleanup(record) ||
+      if ((!isEvaluationComplete(record) && config.experiment.run.onError !== "continue" && !canRetry(record)) || requiresDispatchStop(record) || hasUnconfirmedCleanup(record) ||
         record.errors.some(error => error.code === "ENV_PREPARED_IMAGE_LOST"))
         runController.abort(new Error(`Task ${job.taskId} failed; stopping queued dispatch`));
       return record;
     };
-    // Initial readiness, automatic stream recovery and manual reruns share slots.
+    // Initial readiness, automatic recovery and manual reruns share slots.
     if (dispatch.pipeline) retry.setInitialSource(dispatch.entries);
     else {
       for (const entry of dispatch.entries)
@@ -451,22 +459,22 @@ export async function executeEngine({
       const original = originals.get(record.key.taskId);
       // Enqueue synchronously with complete(), before the queue can close or a
       // manual retry can reserve the same task. The failed attempt is persisted.
-      const automaticRetry = canRetryStream(record) && original !== undefined &&
+      const automaticRetry = canRetry(record) && original !== undefined &&
         retry.add(onDemand({ ...original, attemptId: randomUUID() }), record.key.attemptId);
-      if (automaticRetry) streamFailures.set(record.key.taskId, (streamFailures.get(record.key.taskId) ?? 0) + 1);
+      if (automaticRetry) retryCounts.set(record.key.taskId, (retryCounts.get(record.key.taskId) ?? 0) + 1);
       else completedTaskIds.add(record.key.taskId);
       for (const error of record.errors)
         taskProgress({
           phase: error.phase,
           taskId: record.key.taskId,
           attemptId: record.key.attemptId,
-          error: !(isAgentTimeout(record) && (error.phase === "solve" || error.code === "ARTIFACT_COLLECTION_INCOMPLETE")),
+          error: !isEvaluationComplete(record),
           failure: error,
           message: failureMessage(error),
         });
       if (automaticRetry) {
         taskProgress({ phase: "retry", taskId: record.key.taskId, attemptId: record.key.attemptId, warning: true,
-          message: `Model response truncated; restarting the entire task (${streamFailures.get(record.key.taskId)}/${MAX_STREAM_TASK_RETRIES} automatic retries). Previous tools will run again.` });
+          message: (policy?.message ?? "Restarting evaluation unit.") + " (" + retryCounts.get(record.key.taskId) + "/" + maxRetries + " automatic retries)" });
         continue;
       }
       taskProgress({
@@ -481,8 +489,8 @@ export async function executeEngine({
           taskId: record.key.taskId,
           attemptId: record.key.attemptId,
           error: true,
-          message: manifest.resultLayout
-            ? `Measurement stopped (${attemptStatus(record)}). Check the service and start a new run to measure again.`
+          message: manifest.protocol.recovery === "single-run"
+            ? `Single-run evaluation stopped (${attemptStatus(record)}). Start a new run.`
             : requiresDispatchStop(record) || hasUnconfirmedCleanup(record)
             ? `Task requires dispatch to stop (${attemptStatus(record)}). Resolve authentication, storage or resource cleanup errors before continuing with --resume`
             : `Task failed (${attemptStatus(record)}); run.onError=abort stops the evaluation and remaining tasks will not run. Use --resume to continue`,
@@ -498,6 +506,8 @@ export async function executeEngine({
     retry.close();
     schedulerSignal.removeEventListener("abort", cancelQueue);
     await pipeline?.completion;
+    poolClosing = true;
+    await pool.close();
     progress("finalize", "Saving run status");
     const snapshot = await components.store.snapshot();
     const status = signal.aborted
@@ -507,6 +517,11 @@ export async function executeEngine({
     return await components.store.snapshot();
   } catch (error) {
     pipeline?.cancel(error);
+    if (!poolClosing) {
+      poolClosing = true;
+      try { await pool.close(); }
+      catch (cleanup) { error = new AggregateError([error, cleanup], "Run and shared resource cleanup failed"); }
+    }
     await pipeline?.completion.catch(() => {});
     try {
       if (pipeline && !signal.aborted) {
@@ -530,6 +545,7 @@ export async function executeEngine({
     throw error;
   } finally {
     taskQueue?.close();
-    await releaseImages?.();
+    try { if (!poolClosing) await pool.close(); }
+    finally { await releaseImages?.(); }
   }
 }

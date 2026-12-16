@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { expect, test } from "vitest";
-import { archiveStep, clearStepOutputs, combineStepTrajectories, sumStepSolves } from "../../src/core/artifacts/step-evidence.js";
+import { archiveStep, clearStepOutputs, combineStepTrajectories, sumStepSolves } from "../../src/domains/harness/execution/step-evidence.js";
 import { readAtif } from "../../src/core/artifacts/read-atif.js";
 import { TrajectoryWriter } from "../../src/core/artifacts/trajectory.js";
 import { storeRecord } from "../fixtures/results/store-fixture.js";
@@ -9,8 +9,7 @@ import { storeRecord } from "../fixtures/results/store-fixture.js";
 test("multi-step attempts keep independent documents and combine numbered steps and measured usage", async () => {
   await mkdir(resolve(".scratch"), { recursive: true });
   const root = await mkdtemp(resolve(".scratch/atif-steps-"));
-  const record = storeRecord();
-  record.steps = [];
+  const record = { ...storeRecord(), solve: null, verdict: null, steps: [] } as import("../../src/core/contracts/result.js").AttemptRecord & import("../../src/domains/harness/result.js").HarnessResult & { steps: import("../../src/domains/harness/contracts/result.js").AttemptStepResult[] };
   try {
     for (const name of ["first", "second"]) {
       const agent = join(root, "agent");

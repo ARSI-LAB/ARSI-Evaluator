@@ -1,8 +1,8 @@
 import { performance } from "node:perf_hooks";
-import type { BenchmarkRunPlan } from "../../../core/contracts/benchmark.js";
+import type { UnitPlan } from "../../../core/contracts/benchmark.js";
 import type { PreparationContext, PreparationPipeline, ReadyTask } from "../../../core/contracts/preparation.js";
 import type { Failure, TaskPreparationTiming } from "../../../core/contracts/result.js";
-import type { PreparedTask } from "../../../core/contracts/task.js";
+import type { UnitTask } from "../../../core/contracts/protocol.js";
 import { formatError, redactDiagnostic } from "../../../core/errors/diagnostics.js";
 import { createPreparationRound } from "../../../core/preparation/preparation-round.js";
 import { classifyError } from "../../../core/errors/classify.js";
@@ -12,13 +12,13 @@ import { failureDecision } from "../../../core/policies/error-policy.js";
 
 /** Independent preparation workers publish complete task environments in readiness order. */
 export function preparePipeline(
-  plan: BenchmarkRunPlan,
+  plan: UnitPlan,
   context: PreparationContext,
   signal: AbortSignal,
   settings: { concurrency: number; lookahead?: number },
 ): PreparationPipeline {
   const options = { ...context, ...settings };
-  const { round, rounds } = createPreparationRound(plan, context.previous, true, context.settings?.roundTimeoutSeconds);
+  const { round, rounds, startTask } = createPreparationRound(plan, context.previous, true, context.settings?.roundTimeoutSeconds);
   const budget = round.budgetSeconds;
   if (!Number.isSafeInteger(options.concurrency) || options.concurrency < 1)
     throw new TypeError("Invalid preparation concurrency");
@@ -26,7 +26,6 @@ export function preparePipeline(
   const lookahead = options.lookahead ?? Math.max(10, options.concurrency);
   if (!Number.isSafeInteger(lookahead) || lookahead < options.concurrency)
     throw new TypeError("Preparation lookahead must be at least concurrency");
-  const now = Date.parse(round.startedAt);
   const timings = round.tasks!;
   round.mode = "pipeline";
   round.deadlineAt = null;
@@ -103,13 +102,10 @@ export function preparePipeline(
           const timing = timings[index];
           if (!task || !timing) throw new Error("Invalid preparation plan index");
           if (preparing++ === 0) resumeBudget();
-          const started = performance.now();
-          timing.startedAt = new Date().toISOString();
-          timing.queueDurationMs = Math.max(0, Date.now() - now);
-          timing.status = "preparing";
+          const timer = startTask(timing);
           await persist();
-          progress(timing, `Starting environment preparation; queued for ${(timing.queueDurationMs / 1000).toFixed(1)}s`);
-          let prepared: PreparedTask | undefined;
+          progress(timing, `Starting environment preparation; queued for ${(timer.queueDurationMs / 1000).toFixed(1)}s`);
+          let prepared: UnitTask | undefined;
           let preparationFailure: Failure | undefined;
           try {
             prepared = await context.prepareTask(task, combined, { roundId: round.id, timing, concurrency,
@@ -129,16 +125,15 @@ export function preparePipeline(
               prepared = task;
             }
           }
-          timing.finishedAt = new Date().toISOString();
-          timing.durationMs = performance.now() - started;
+          const durationMs = timer.finish();
           await persist();
           if (--preparing === 0) pauseBudget();
           if (prepared && !consumerClosed && !signal.aborted && !streamError) {
             ready.push({ task: prepared, timing, ...(preparationFailure ? { failure: preparationFailure } : {}) });
-            progress(timing, preparationFailure ? `Environment preparation failed; task is invalid; ${timing.error}` : `Environment ready; preparation took ${(timing.durationMs / 1000).toFixed(1)}s`, !!preparationFailure);
+            progress(timing, preparationFailure ? `Environment preparation failed; task is invalid; ${timing.error}` : `Environment ready; preparation took ${(durationMs / 1000).toFixed(1)}s`, !!preparationFailure);
             notify();
           } else {
-            progress(timing, `Environment preparation ${timing.status}; elapsed ${(timing.durationMs / 1000).toFixed(1)}s; ${timing.error ?? "cancelled"}`, true);
+            progress(timing, `Environment preparation ${timing.status}; elapsed ${(durationMs / 1000).toFixed(1)}s; ${timing.error ?? "cancelled"}`, true);
           }
           notify();
         }

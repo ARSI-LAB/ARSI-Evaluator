@@ -1,3 +1,4 @@
+import { harnessCodec, harnessResult } from "../../src/domains/harness/result.js";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,7 +9,7 @@ import { officeQAFiles, fixtureCSV } from "../fixtures/officeqa.js";
 import { harness } from "../fixtures/engine/fakes.js";
 import { runEngine } from "../../src/application/run-engine.js";
 import { readProcess } from "../../src/infrastructure/process/output.js";
-import { trajectoryLines } from "../fixtures/results/store-fixture.js";
+import { fixtureTrajectory } from "../fixtures/results/store-fixture.js";
 import { saveReport, rebuildReport } from "../../src/application/report/index.js";
 import { SuccessRateMetrics } from "../../src/plugins/metrics/success-rate.js";
 import { MarkdownReporter } from "../../src/plugins/reporters/markdown.js";
@@ -42,7 +43,7 @@ test.skipIf(!enabled).each(["parsed-json", "pdf"] as const)("OfficeQA %s Docker 
         cwd: "/workspace", env: {}, input: null }, context.signal), context.signal);
       expect(output.code, output.stderr).toBe(0); expect(output.stdout).toContain("21.58");
       const answer = output.stdout.match(/\d+\.\d+/)?.[0]; if (!answer) throw new Error("No extracted answer");
-      await writeFile(join(context.paths.agent, "trajectory.jsonl"), trajectoryLines([1, 2], context.key));
+      await writeFile(join(context.paths.agent, "trajectory.json"), fixtureTrajectory([1, 2], context.key));
       await writeFile(join(context.paths.agent, "session.jsonl"), "{}\n");
       return { finalText: `<FINAL_ANSWER>${answer}</FINAL_ANSWER>`, usage: { inputTokens: null, outputTokens: null, totalTokens: null } };
     };
@@ -53,11 +54,11 @@ test.skipIf(!enabled).each(["parsed-json", "pdf"] as const)("OfficeQA %s Docker 
     for (let repeat = 0; repeat < 2; repeat++) {
       const snapshot = await runEngine({ components, config, signal: AbortSignal.timeout(600_000) });
       expect(snapshot.records[0]?.errors).toEqual([]);
-      expect(snapshot.records[0]).toMatchObject({ executionStatus: "completed", scoreStatus: "valid", verdict: { score: 1, passed: true, details: { corpusFormat } } });
+      expect(snapshot.records[0]).toMatchObject({ executionStatus: "completed", assessment: { status: "valid" }, result: { payload: { verdict: { score: 1, passed: true, details: { corpusFormat } } } },  });
       expect(snapshot.records).toHaveLength(2);
-      expect(snapshot.records.every(record => record.verdict?.passed === true)).toBe(true);
-      expect(snapshot.records[0]?.task).toBeUndefined();
-      await saveReport(components.store, components.metrics, components.reporter);
+      expect(snapshot.records.every(record => harnessResult(record)?.verdict?.passed === true)).toBe(true);
+      expect(harnessResult(snapshot.records[0])?.task).toBeUndefined();
+      await saveReport(components.store, components.metrics, components.reporter, harnessCodec);
       const runDir = join(config.experiment.output.directory, snapshot.run.runId);
       expect(await readFile(join(runDir, "report.md"), "utf8")).toContain('| 正确率 | 100.00% |');
       await components.store.close();

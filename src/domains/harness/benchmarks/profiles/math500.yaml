@@ -1,5 +1,6 @@
 id: math500
 role: benchmark
+protocol: harness
 plugin:
   name: math500
   config:

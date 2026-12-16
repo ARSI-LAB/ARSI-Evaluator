@@ -15,6 +15,8 @@ export function apply(ctx: Context): void {
       ctx.effect(() => () => scheduler.close(), "Ray scheduler lifecycle");
       return scheduler;
     },
+    undefined,
+    { executionLocation: "remote" },
   );
   ctx.evaluator.register(
     "scheduler",

@@ -1,3 +1,4 @@
+import { harnessCodec } from "../../src/domains/harness/result.js";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,7 +10,7 @@ import { runEngine } from "../../src/application/run-engine.js";
 import { saveReport, rebuildReport } from "../../src/application/report/index.js";
 import { SuccessRateMetrics } from "../../src/plugins/metrics/success-rate.js";
 import { MarkdownReporter } from "../../src/plugins/reporters/markdown.js";
-import { trajectoryLines } from "../fixtures/results/store-fixture.js";
+import { fixtureTrajectory } from "../fixtures/results/store-fixture.js";
 import { writeFile } from "node:fs/promises";
 
 test("OfficeQA controlled solver completes, persists answers only on request, reports offline and resumes", async () => {
@@ -28,21 +29,22 @@ test("OfficeQA controlled solver completes, persists answers only on request, re
     components.environment.prepare = async (...args) => ({ ...await prepare(...args), async quiesce() {} });
     const solves = vi.fn(async (input, _session, context) => {
       expect(input).not.toHaveProperty("verification"); expect(JSON.stringify(input)).not.toContain("private-");
-      await writeFile(join(context.paths.agent, "trajectory.jsonl"), trajectoryLines([1, 2], context.key));
+      await writeFile(join(context.paths.agent, "trajectory.json"), fixtureTrajectory([1, 2], context.key));
       await writeFile(join(context.paths.agent, "session.jsonl"), "{}\n");
       return { finalText: input.id === "qid_7" ? "21.58" : "$7,046,001.98", usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 } };
     });
     components.solver.solve = solves;
     components.metrics = [new SuccessRateMetrics()]; components.reporter = new MarkdownReporter();
     config.experiment.environment = { name: "docker", config: {} };
-    config.experiment.run = { ...config.experiment.run, maxTasks: 1, includeTaskAnswer: true };
+    config.experiment.run = { ...config.experiment.run, maxTasks: 1 };
+    config.experiment.protocolOptions = { includeTaskAnswer: true };
     config.persisted = { fixture: true, metrics: [{ name: "success-rate", config: {} }], reporter: { name: "markdown", config: {} } };
     const snapshot = await runEngine({ components, config, signal: AbortSignal.timeout(10_000) });
     expect(snapshot.run.status, JSON.stringify(snapshot.records.map(record => record.errors))).toBe("completed"); expect(snapshot.run.taskIds).toEqual(["qid_7"]);
-    expect(snapshot.records[0]).toMatchObject({ scoreStatus: "valid", verdict: { score: 1 }, task: { answer: "21.58" } });
+    expect(snapshot.records[0]).toMatchObject({ assessment: { status: "valid" }, result: { payload: { verdict: { score: 1 }, task: { answer: "21.58" } } } });
     expect(disposed).toHaveBeenCalledOnce();
     const runDir = join(config.experiment.output.directory, snapshot.run.runId);
-    await saveReport(components.store, components.metrics, components.reporter);
+    await saveReport(components.store, components.metrics, components.reporter, harnessCodec);
     expect(await readFile(join(runDir, "report.md"), "utf8")).toContain('| 正确率 | 100.00% |');
     await components.store.close();
     await rebuildReport(runDir);

@@ -5,8 +5,10 @@ import { join, posix } from "node:path";
 import { readComposeServices } from "./readers/compose.js";
 import { TomlError } from "smol-toml";
 import type { EnvironmentSpec } from "../../../../../core/contracts/environment.js";
-import type { PreparedTask, PreparedStep, JsonValue, PublicTask, PhaseTimeoutOverrides } from "../../../../../core/contracts/task.js";
-import type { Verifier } from "../../../../../core/contracts/verifier.js";
+import type { PreparedTask, PreparedStep, PublicTask } from "../../../contracts/task.js";
+import type { JsonValue } from "../../../../../core/contracts/task.js";
+import type { PhaseTimeoutOverrides } from "../../../contracts/task.js";
+import type { Verifier } from "../../../contracts/verifier.js";
 import { buildFileManifest, checkedPath } from "../../../../../core/artifacts/artifacts.js";
 import { normalizeAllowedHosts } from "../../../../../core/policies/network-policy.js";
 import { fingerprintConfig } from "../../../../../core/results/run-manifest.js";
@@ -341,7 +343,7 @@ async function prepareHarborStage(
     ...(typeof importPath === "string" ? { importPath } : {}) }, signal);
   const verification = { descriptor, imageScope, env: environmentVariables(declaredVerifier.env, "verifier.env"),
     ...(testsInImage ? { testsInImage: true } : {}) };
-  return { input: { id, prompt: await readPublicInstruction(stepDir ?? taskDir, () => new HarborTaskError("TASK_DATA_INVALID", "Empty instruction.md")),
+  return { id, input: { id, prompt: await readPublicInstruction(stepDir ?? taskDir, () => new HarborTaskError("TASK_DATA_INVALID", "Empty instruction.md")),
     ...(typeof declaredEnvironment.skills_dir === "string" ? { skillsDirectories: [declaredEnvironment.skills_dir] } : {}),
     ...(publicMcp.length ? { mcpServers: publicMcp } : {}) },
     solveEnv, verifyEnv, verification, verificationMode: mode,

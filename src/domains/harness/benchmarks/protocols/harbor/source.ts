@@ -2,8 +2,9 @@ import type { HardwareKind } from "../../../../../core/contracts/hardware.js";
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import type { Benchmark } from "../../../../../core/contracts/benchmark.js";
-import type { DataFile, JsonValue, SourceLock, PhaseTimeoutOverrides } from "../../../../../core/contracts/task.js";
+import type { HarnessBenchmark } from "../../../contracts/benchmark.js";
+import type { DataFile, JsonValue, SourceLock } from "../../../../../core/contracts/task.js";
+import type { PhaseTimeoutOverrides } from "../../../contracts/task.js";
 import { canonicalJson } from "../../../../../core/results/run-manifest.js";
 import { GitBlobCache } from "../../../../../infrastructure/datasets/sources/github/blob-cache.js";
 import { writeGitFile } from "../../../../../infrastructure/datasets/sources/github/files.js";
@@ -12,7 +13,7 @@ import { parseGitTree } from "../../../../../infrastructure/datasets/sources/git
 import { loadHarborTrees, repositoryKey, SCOPED_TREE_LAYOUT, type HarborTrees } from "../../../../../infrastructure/datasets/sources/github/directories.js";
 import { loadGenericHarborTask } from "./task.js";
 import { HarborShellVerifier } from "../../../verifiers/shell.js";
-import type { Verifier } from "../../../../../core/contracts/verifier.js";
+import type { Verifier } from "../../../contracts/verifier.js";
 import { HarborTaskError } from "./compatibility.js";
 import type { HarborConfig } from "./config.js";
 import { expectRecord } from "../../../../../core/validation/input.js";
@@ -33,7 +34,7 @@ export function createHarborSource(
   phaseTimeouts: PhaseTimeoutOverrides = {},
   hardware: HardwareKind = "npu",
   network?: import("../../../../../core/contracts/network.js").NetworkAccess,
-): Pick<Benchmark, "resolveSource" | "enumerate" | "prepare"> {
+): Pick<HarnessBenchmark, "resolveSource" | "enumerate" | "prepare"> {
   const root = resolve(config.cacheDir);
   const cache = new GitBlobCache(root, network);
   const inventories = new WeakMap<SourceLock, HarborTrees>();

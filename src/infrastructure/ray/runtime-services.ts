@@ -7,7 +7,7 @@ export function parseRuntimeServices(value: unknown, options: { preparation?: bo
   const root = expectRecord(value, "Ray runtime");
   rejectUnknown(root, ["services"], "Ray runtime");
   const services = expectRecord(root.services, "Ray runtime.services");
-  if (!Object.keys(services).length) throw new TypeError("Ray runtime requires services");
+  // A protocol can run without models. Component assembly checks every service reference.
   return Object.fromEntries(Object.entries(services).map(([name, value]) => {
     if (!/^[A-Za-z_][A-Za-z0-9_-]*$/u.test(name)) throw new TypeError("Invalid Ray service name");
     const binding = expectRecord(value, "Ray service binding");

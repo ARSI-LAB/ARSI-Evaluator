@@ -1,13 +1,17 @@
 import type { AttemptRecord, Failure } from "../contracts/result.js";
 import type { TaskJob } from "../contracts/scheduler.js";
-import type { PreparedTask } from "../contracts/task.js";
+import type { UnitTask } from "../contracts/protocol.js";
 
-export type DescribedTask = { state: "described"; task: PreparedTask };
+export function unitId(task: UnitTask): string {
+  return task.id;
+}
+
+export type DescribedTask = { state: "described"; task: UnitTask };
 
 /** Dependencies are ready on the execution node. The attempt still opens its sessions. */
 export type ReadyDependencies = {
   state: "ready";
-  task: PreparedTask;
+  task: UnitTask;
   readiness?: NonNullable<AttemptRecord["readiness"]>;
 };
 

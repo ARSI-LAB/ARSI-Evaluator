@@ -13,7 +13,7 @@ import { DockerEnvironment } from "../../src/plugins/environments/docker/environ
 import { runDockerCommand } from "../../src/infrastructure/containers/command.js";
 import { computeSuccessRate } from "../../src/plugins/metrics/success-rate.js";
 import { harness, source } from "../fixtures/engine/fakes.js";
-import { storeRun, trajectoryLines } from "../fixtures/results/store-fixture.js";
+import { storeRun, fixtureTrajectory } from "../fixtures/results/store-fixture.js";
 
 const enabled = process.env.EVALUATOR_COMPOSE_DOCKER_TESTS === "1";
 const image = process.env.EVALUATOR_COMPOSE_TEST_IMAGE ?? "node:24.22.1-bookworm-slim";
@@ -40,7 +40,7 @@ test.skipIf(!enabled).each(["timeout", "cancel"] as const)("multi-container %s p
   const environment = new DockerEnvironment({ dockerExecutable });
   value.components.environment = environment;
   value.components.benchmark.prepare = async () => ({
-    input: { id: "a", prompt: "Write a deliverable" }, verification: {}, verificationMode: "separate",
+    id: "a", input: { id: "a", prompt: "Write a deliverable" }, verification: {}, verificationMode: "separate",
     solveEnv: spec, verifyEnv: { image, workdir: "/app", runtime: [], initialFiles: [], network: "none" },
     transfer: { kind: "artifacts", workdir: "/app", paths: ["/app", "/tmp/snapshot"], services: { "/tmp/snapshot": "evidence" } },
     collect: [{ service: "evidence", executable: "node", args: ["-e", "fetch('http://localhost:8080').then(r=>r.text()).then(id=>require('fs').writeFileSync('/tmp/snapshot',id))"], cwd: "/", env: {}, timeoutSeconds: 15 }],
@@ -48,7 +48,7 @@ test.skipIf(!enabled).each(["timeout", "cancel"] as const)("multi-container %s p
   value.components.solver.requirements = () => [];
   let solveStarted = false;
   value.components.solver.solve = async (_input, session, context) => {
-    await writeFile(join(context.paths.agent, "trajectory.jsonl"), trajectoryLines([1], context.key));
+    await writeFile(join(context.paths.agent, "trajectory.json"), fixtureTrajectory([1], context.key));
     await writeFile(join(context.paths.agent, "session.jsonl"), '{"fixture":true}\n');
     const proof = await readProcess(await session.start({ executable: "node", args: ["-e",
       "fetch('http://evidence:8080').then(r=>r.text()).then(id=>{const fs=require('fs');fs.writeFileSync('/app/expected-boot',id);fs.writeFileSync('/app/deliverable','partial answer')})"], cwd: "/app", env: {}, input: null }, context.signal), context.signal);
@@ -72,13 +72,12 @@ test.skipIf(!enabled).each(["timeout", "cancel"] as const)("multi-container %s p
   try {
     await value.components.store.create(value.config.experiment.output.directory, { ...storeRun, runId, source, taskIds: ["a"] }, {});
     const record = await runTask(onDemand({ runId, taskId: "a", attemptId: "first", ref: { id: "a", recordKey: "a" }, configFingerprint: storeRun.configFingerprint }),
-      value.components, source, controller.signal, { timeoutSeconds: 180, solveTimeoutSeconds: 5 });
+      value.components, source, controller.signal, { timeoutSeconds: 180, protocolOptions: { solveTimeoutSeconds: 5 } });
     expect(solveStarted, JSON.stringify(record.errors)).toBe(true);
     expect(record.collection.artifacts, JSON.stringify(record.errors)).toBe("complete");
     expect(verified).toBe(mode === "timeout");
     expect(record).toMatchObject({ executionStatus: mode === "timeout" ? "completed" : "cancelled",
-      scoreStatus: mode === "timeout" ? "valid" : "invalid", verdict: mode === "timeout" ? { score: 1 } : null,
-      collection: { artifacts: "complete" }, cleanupStatus: "cleaned" });
+      assessment: { status: mode === "timeout" ? "valid" : "invalid" }, result: { payload: { verdict: mode === "timeout" ? { score: 1 } : null } }, collection: { artifacts: "complete" }, cleanupStatus: "cleaned" });
     expect(record.errors.map(error => error.code)).toEqual(mode === "timeout"
       ? ["SOLVER_AGENT_TIMEOUT"] : ["RUN_CANCELLED", "ARTIFACT_COLLECTION_INCOMPLETE"]);
     const attempt = join(value.config.experiment.output.directory, runId, "tasks", safeTaskKey("a"), "attempts", "first");

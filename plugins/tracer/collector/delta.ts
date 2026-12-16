@@ -58,34 +58,9 @@ function isNumber(value: unknown): value is number {
   return typeof value === "number";
 }
 
-// Prefer the structured config reported by the evaluator (manifest.configSummary),
-// which resolves down to individual domains; legacy rows only carry a whole-config
-// hash, where the only possible comparison is whether it changed.
 function fingerprint(run: Obj | null | undefined): Obj {
-  const record = asObject(run);
-  let config: unknown = record.config;
-  if (typeof config === "string") {
-    try {
-      config = JSON.parse(config) as unknown;
-    } catch {
-      config = null;
-    }
-  }
-  const configRecord = asObject(config);
-  if (Object.keys(configRecord).length > 0) return configRecord;
-
-  let fp: unknown = record.fingerprint;
-  if (typeof fp === "string") {
-    try {
-      fp = JSON.parse(fp) as unknown;
-    } catch {
-      // Keep the raw string below.
-    }
-  }
-  if (fp !== null && typeof fp === "object" && !Array.isArray(fp)) return fp as Obj;
-  // When the client only reports a whole-config hash, all we can compare is whether it changed.
-  if (typeof fp === "string" && fp) return { __config_hash__: fp };
-  return {};
+  const config = asObject(run).config;
+  return asObject(typeof config === "string" ? JSON.parse(config) : config);
 }
 
 function diff(current: unknown, previous: unknown): number | null {
@@ -128,18 +103,6 @@ function attribution(currentRun: Obj | null, parentRun: Obj | null, lang: Lang):
   const notes = NOTES[lang];
   const current = fingerprint(currentRun);
   const previous = fingerprint(parentRun);
-  if ("__config_hash__" in current && "__config_hash__" in previous) {
-    const same = current.__config_hash__ === previous.__config_hash__;
-    return {
-      changed: same ? "none" : "hash",
-      keys: same ? [] : ["config_hash"],
-      unchanged: same ? ["config_hash"] : [],
-      note: notes[same ? "none" : "hash"],
-    };
-  }
-  if ("__config_hash__" in current || "__config_hash__" in previous) {
-    return { changed: "hash", keys: [], unchanged: [], note: notes.hash };
-  }
   const changed: string[] = [];
   const unchanged: string[] = [];
   for (const [key] of DOMAIN_KEYS) {

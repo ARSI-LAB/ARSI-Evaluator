@@ -19,4 +19,4 @@ export async function loadRunIdentity(): Promise<RunIdentity> {
   };
 }
 
-/** Persisted manifests are a validation boundary; identity is optional for historical runs. */
+/** Persisted manifests are a validation boundary. */

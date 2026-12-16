@@ -1,7 +1,7 @@
 import type {
   Verifier,
   AttemptRecord,
-  Benchmark,
+  HarnessBenchmark,
   Environment,
   Metrics,
   Reporter,
@@ -20,7 +20,7 @@ export const benchmarkFixture = {
   enumerate: async function* () {},
   prepare: async () => unreachable(),
   verify: async () => unreachable(),
-} satisfies Benchmark;
+} satisfies HarnessBenchmark;
 
 export const environmentFixture = {
   prepare: async () => unreachable(),

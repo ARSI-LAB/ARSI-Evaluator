@@ -1,5 +1,6 @@
+import { inferenceResult } from "../../src/domains/inference-engine/result.js";
 import { expect, test } from "vitest";
-import { storeKey, storeRecord, storeRun } from "../fixtures/results/store-fixture.js";
+import { storeKey, measurementRecord, inferenceIdentity, storeRun } from "../fixtures/results/store-fixture.js";
 import type { ResultSnapshot } from "../../src/core/contracts/result.js";
 import { northStarLengths } from "../../src/domains/inference-engine/benchmarks/recommendation/config.js";
 import { lockedPoint } from "../../src/domains/inference-engine/benchmarks/recommendation/evidence.js";
@@ -11,23 +12,21 @@ import { fastpathEvidence, sglangDiagnostics } from "../../src/domains/inference
 
 function snapshot(): ResultSnapshot {
   const records = northStarLengths.map(length => {
-    const record = storeRecord({ ...storeKey, taskId: `recommendation-L${length}` });
-    record.evaluationKind = "performance";
-    record.verdict = { passed: null, details: {} };
-    record.solve!.observations = { version: 1, samples: [{ phase: "measure", index: 0, promptCount: 1, error: null, e2eMs: 15 }],
+    const record = measurementRecord({ ...storeKey, taskId: `recommendation-L${length}` });
+    inferenceResult(record)!.measurement!.observations = { version: 2, wallSeconds: 1, samples: [{ phase: "measure", index: 0, promptCount: 1, status: "ok", choiceCount: 1, sidValid: true, scoresFinite: true, outputTokens: 3, error: null, e2eMs: 15 }],
       resetOk: true, counters: { shared_prefix_forward: 3, decode_forward: 6, groups_admitted: 1, prefill_wait_us: 1500 } };
     return record;
   });
   const files = ["prefix1.json", "prefix2.json", ...northStarLengths.map(length => `prompts-${length}.json`)]
     .map(path => ({ path, origin: "fixture", sha256: "0".repeat(64) }));
-  const source = { source: "recommendation:local", files, revision: "fixed", metadata: { scenario: "north-star", tag: "fast",
+  const source = { source: "recommendation:local", files, revision: "fixed", metadata: { scenario: "north-star", budgetVersion: "legacy-eager", tag: "fast",
     requests: 1, warmup: 0, beamWidth: 128, decodeSteps: 3, concurrency: 1,
     comparison: { session: "A", machine: "host", devices: "0", modelRevision: "m1", tokenizerRevision: "t1" } } };
   records.forEach((record, index) => {
-    const obs = record.solve!.observations!;
+    const obs = inferenceResult(record)!.measurement!.observations!;
     if (typeof obs === "object" && obs && !Array.isArray(obs)) obs.workload = lockedPoint(source, northStarLengths[index]!);
   });
-  return { run: { ...storeRun, source, evaluationKind: "performance", taskIds: records.map(r => r.key.taskId) }, records, pendingTaskIds: [], digest: "test" };
+  return { run: { ...storeRun, source, protocol: inferenceIdentity, taskIds: records.map(r => r.key.taskId) }, records, pendingTaskIds: [], digest: "test" };
 }
 
 test("offline p50, fast evidence and matching eager baseline are independent decisions", async () => {
@@ -46,7 +45,7 @@ test("offline p50, fast evidence and matching eager baseline are independent dec
   expect(unmatched.l128).toBe("unassessed");
   expect(unmatched.points[0]).toMatchObject({ baselineStatus: "mismatch", baselineMs: null, deltaMs: null });
   for (const record of run.records.slice(0, 1)) {
-    const obs = record.solve!.observations!;
+    const obs = inferenceResult(record)!.measurement!.observations!;
     if (typeof obs === "object" && obs && !Array.isArray(obs)) obs.counters = { shared_prefix_forward: 0, decode_forward: 6 };
   }
   expect(await compare.compute(run)).toMatchObject({ fast: "miss", l128: "unassessed" });
@@ -70,9 +69,9 @@ test("server stages use admitted/finished group counts and preserve missing prob
 test("historical L=128 and overall budgets have independent verdicts; a missing snapshot removes coverage", async () => {
   const run = snapshot();
   const record = run.records.find(r => r.key.taskId === "recommendation-L512");
-  const obs = record?.solve?.observations;
+  const obs = inferenceResult(record)?.measurement?.observations;
   if (!obs || typeof obs !== "object" || Array.isArray(obs)) throw new Error("Missing fixture observations");
-  obs.samples = [{ phase: "measure", index: 0, promptCount: 1, error: null, e2eMs: 70 }];
+  obs.samples = [{ phase: "measure", index: 0, promptCount: 1, status: "ok", choiceCount: 1, sidValid: true, scoresFinite: true, outputTokens: 3, error: null, e2eMs: 70 }];
   const metrics = new RecommendationPerformanceMetrics([]);
   const measured = await metrics.compute(run);
   expect(measured).toMatchObject({ northStar: { valid: true, l128: "pass", overall: "fail", passedLengths: [128, 1024, 5120, 10240] } });
@@ -86,9 +85,9 @@ test("historical L=128 and overall budgets have independent verdicts; a missing 
 
 test("new graph and legacy eager gates can disagree on the same observations", async () => {
   const run = snapshot(), metrics = new RecommendationPerformanceMetrics([]);
-  const obs = run.records[0]?.solve?.observations, meta = run.run.source?.metadata;
+  const obs = inferenceResult(run.records[0])?.measurement?.observations, meta = run.run.source?.metadata;
   if (!obs || typeof obs !== "object" || Array.isArray(obs) || !meta || typeof meta !== "object" || Array.isArray(meta)) throw new Error("fixture");
-  obs.samples = [{ phase: "measure", index: 0, promptCount: 1, error: null, e2eMs: 50 }];
+  obs.samples = [{ phase: "measure", index: 0, promptCount: 1, status: "ok", choiceCount: 1, sidValid: true, scoresFinite: true, outputTokens: 3, error: null, e2eMs: 50 }];
   expect((await metrics.compute(run)).northStar).toMatchObject({ budgetVersion: "legacy-eager", l128: "pass" });
   meta.budgetVersion = currentBudget;
   const result = await metrics.compute(run);
@@ -113,7 +112,7 @@ function comparisonArm(tag: string) {
   if (!source.metadata || typeof source.metadata !== "object" || Array.isArray(source.metadata)) throw new Error("fixture source");
   source.metadata.tag = tag;
   for (const [i, record] of run.records.entries()) {
-    record.solve!.observations = { workload: lockedPoint(source, northStarLengths[i]!), resetOk: true, samples: [
+    inferenceResult(record)!.measurement!.observations = { version: 2, wallSeconds: 1, workload: lockedPoint(source, northStarLengths[i]!), resetOk: true, samples: [
       { phase: "warmup", index: 0 }, { phase: "measure", index: 0, promptIndex: 0, status: "ok", error: null,
         sidValid: true, scoresFinite: true, choiceCount: 1, candidates: [{ outputIds: [1, 2, 3], score: -1 }] }] };
   }
@@ -124,7 +123,7 @@ test("ordered candidates, score drift, missing evidence and input identity", () 
   const base = comparisonArm("base"), fast = comparisonArm("fast");
   const compare = () => compareRecommendation(base, fast);
   expect(compare().status).toBe("match");
-  const obs = fast.records[0]!.solve!.observations!;
+  const obs = inferenceResult(fast.records[0])!.measurement!.observations!;
   if (typeof obs !== "object" || Array.isArray(obs) || !Array.isArray(obs.samples)) throw new Error("fixture rows");
   const row = obs.samples[1];
   if (!row || typeof row !== "object" || Array.isArray(row) || !Array.isArray(row.candidates)) throw new Error("fixture row");

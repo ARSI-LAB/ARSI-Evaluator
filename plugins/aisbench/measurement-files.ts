@@ -1,4 +1,4 @@
-import { measurementDirectory, serviceDiagnosticSection } from "arsi-evaluator";
+import { resultDirectory, serviceDiagnosticSection } from "arsi-evaluator";
 import type { JsonValue, MeasurementMetricFile, ResultSnapshot } from "arsi-evaluator";
 
 type Row = Record<string, JsonValue>;
@@ -20,12 +20,13 @@ export function aisbenchMeasurementFiles(snapshot: ResultSnapshot, value: JsonVa
   return layout.requestedMetrics.map(path => {
     const file: MeasurementMetricFile = { path, status: {}, points: [] };
     for (const id of snapshot.run.taskIds) {
-      const point = points.get(id) ?? {}, concurrency = layout.points[id];
+      const point = points.get(id) ?? {}, concurrency = layout.metadata[id];
       if (concurrency === undefined) throw new Error(`Missing measurement point for ${id}`);
-      const label = measurementDirectory(concurrency);
+      const label = layout.directories[id]!;
+      const record = snapshot.records.find(r => r.key.taskId === id);
       const profiling = path !== "service/requests" && path !== "engine/engine";
       const phase = profiling ? "profiling" : "performance";
-      const source = label + "/" + phase;
+      const source = record ? resultDirectory(snapshot.run, record.key) + "/" + phase : phase;
       const collections = rows(point.collections);
       if (profiling && point.managed) {
         const profile = row(collections.find(c => c.profiling)?.profiling);

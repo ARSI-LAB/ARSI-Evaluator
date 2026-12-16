@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
 import { preparePythonVerifier } from "../../src/domains/harness/verifiers/python/runtime/bridge.js";
-import type { VerificationTask } from "../../src/core/contracts/verifier.js";
+import type { VerificationTask } from "../../src/domains/harness/contracts/verifier.js";
 import type { EnvironmentSession } from "../../src/core/contracts/environment.js";
 import type { PluginFactoryContext } from "../../src/core/contracts/plugin.js";
 import { HarborPythonVerifier, parsePythonVerifierConfig } from "../../src/domains/harness/verifiers/python/index.js";
@@ -126,8 +126,8 @@ test.each([false, true])("Python verifier injects a model route only with an exp
     auth: { value: "solver-secret", reference: "MODEL_API_KEY" },
   };
   const runtime: PluginFactoryContext = {
-    services: { default: binding }, solverService: "default", configDirectory: value.root,
-    resolvePath: path => join(value.root, path), ...(enabled ? { verifierService: "default" } : {}),
+    services: { default: binding }, configDirectory: value.root,
+    resolvePath: path => join(value.root, path), ...(enabled ? { serviceName: "default" } : {}),
   };
   const verifier = new HarborPythonVerifier(parsePythonVerifierConfig({
     dockerExecutable: "fixture-verifier", runtimeImage: "fixture@sha256:" + "a".repeat(64),

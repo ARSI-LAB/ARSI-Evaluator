@@ -1,10 +1,10 @@
-/** Spool buffering and ingestion of traces, events and task outcomes. */
+/** Spool buffering and ingestion of traces and task outcomes. */
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { open, readdir, rename, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 
-import { outcomeFromResult, stepsFromEvents } from "./evaluator-events.js";
+import { outcomeFromResult } from "./outcome.js";
 import { round } from "./num.js";
 import { BoundedDeque, RT } from "./runtime.js";
 
@@ -13,40 +13,11 @@ export const KNOWN_KINDS = new Set(["trajectory", "outcome", "summary"]);
 const KIND_ALIASES: Record<string, string> = { agentx: "summary" };
 const KNOWN_FORMAT_PREFIXES = ["atif", "agentx"];
 
-export const EVENT_TYPES = new Set([
-  "start",
-  "message_start",
-  "message",
-  "thinking",
-  "tool_call",
-  "tool_start",
-  "tool_result",
-  "agent_end",
-  "usage",
-  "end",
-  "error",
-]);
-const EVENT_TERMINAL_TYPES = new Set(["end", "error"]);
-// A rebuilt attempt is stored as a single row, so a fixed seq lets rebuilds overwrite it.
-export const EVENT_STEP_SEQ = 0;
-// Rebuild while a run is still streaming at most once per interval; terminal
-// events bypass the throttle so the final state always lands in the database.
-const MATERIALIZE_INTERVAL_S = 1.0;
+export const TRAJECTORY_SEQ = 0;
 // Values below are "not finished yet" for the purpose of background analysis.
 export const RUNNING_STATUSES = new Set(["running", "started", "in_progress", "pending"]);
 
 type Obj = Record<string, unknown>;
-
-const lastMaterialize = new Map<string, number>();
-const pendingMaterialize = new Map<string, ReturnType<typeof setTimeout>>();
-
-function keyOf(epoch: string, attempt: string): string {
-  return `${epoch}\u0000${attempt}`;
-}
-
-function monotonic(): number {
-  return performance.now() / 1000;
-}
 
 function truthy(value: unknown): boolean {
   if (value === null || value === undefined || value === false) return false;
@@ -275,32 +246,6 @@ export function broadcast(event: unknown): void {
   RT.st.metrics.broadcasts += 1;
 }
 
-/** True for a single line of an Evaluator trajectory.jsonl. */
-function isEventRow(obj: unknown): boolean {
-  const record = asObject(obj);
-  const key = record.key;
-  return (
-    key !== null &&
-    typeof key === "object" &&
-    !Array.isArray(key) &&
-    typeof record.type === "string" &&
-    (truthy((key as Obj).runId) || truthy((key as Obj).attemptId))
-  );
-}
-
-/** True for an Evaluator result.json document. */
-function isResultRow(obj: unknown): boolean {
-  const record = asObject(obj);
-  const key = record.key;
-  return (
-    key !== null &&
-    typeof key === "object" &&
-    !Array.isArray(key) &&
-    truthy((key as Obj).taskId) &&
-    ("executionStatus" in record || "verdict" in record)
-  );
-}
-
 /** Store result.json as an outcome keyed by runId. */
 function handleResult(obj: Obj): Obj | null {
   if (RT.store === null) return null;
@@ -308,105 +253,13 @@ function handleResult(obj: Obj): Obj | null {
   const outcome = outcomeFromResult(obj);
   if (outcome === null || !outcome.task_id) {
     RT.st.metrics.bad_lines += 1;
-    deadLetter(JSON.stringify(obj), "outcome without task_id");
+    deadLetter(JSON.stringify(obj), "Invalid Evaluator attempt record");
     return null;
   }
-  const epoch = String(obj.epoch ?? outcome.run_id ?? "adhoc");
+  const epoch = String(outcome.run_id);
   db.addOutcome(epoch, outcome);
   RT.st.metrics.outcomes_accepted += 1;
-  // A result forces one rebuild so traces missing an end event get their final shape.
-  const attempt = String(outcome.attempt_id ?? "");
-  if (!attempt) return null;
-  cancelMaterialize(epoch, attempt);
-  if (db.trajectoryRevision(epoch, attempt) !== null || !db.listEvents(epoch, attempt).length) return null;
-  lastMaterialize.set(keyOf(epoch, attempt), monotonic());
-  const payload = materializeAttempt(epoch, attempt);
-  return { session: attempt, kind: "trajectory", seq: EVENT_STEP_SEQ, epoch, at: Date.now() / 1000, text: JSON.stringify(payload) };
-}
-
-/** Rebuild stored events into an ATIF-style trajectory row. */
-export function materializeAttempt(epoch: string, attempt: string): Obj {
-  const db = RT.db;
-  const payload = stepsFromEvents(db.listEvents(epoch, attempt));
-  const stats = trajectoryStats(payload);
-  const created = db.putTrace(epoch, attempt, EVENT_STEP_SEQ, "trajectory", payload);
-  db.touchSession(epoch, attempt, "trajectory", stats, created);
-  return payload;
-}
-
-function allowMaterialize(epoch: string, attempt: string): boolean {
-  const last = lastMaterialize.get(keyOf(epoch, attempt));
-  return last === undefined || monotonic() - last >= MATERIALIZE_INTERVAL_S;
-}
-
-/** Rebuild once the throttle window ends, so the last event of a burst is not lost. */
-function scheduleMaterialize(epoch: string, attempt: string): void {
-  const key = keyOf(epoch, attempt);
-  if (pendingMaterialize.has(key)) return;
-  const delay = Math.max(0, MATERIALIZE_INTERVAL_S - (monotonic() - (lastMaterialize.get(key) ?? 0)));
-  const timer = setTimeout(() => {
-    pendingMaterialize.delete(key);
-    try {
-      lastMaterialize.set(key, monotonic());
-      const payload = materializeAttempt(epoch, attempt);
-      broadcast({
-        session: attempt,
-        kind: "trajectory",
-        seq: EVENT_STEP_SEQ,
-        epoch,
-        at: Date.now() / 1000,
-        text: JSON.stringify(payload),
-      });
-    } catch {
-      RT.st.metrics.processing_errors += 1;
-    }
-  }, delay * 1000);
-  timer.unref();
-  pendingMaterialize.set(key, timer);
-}
-
-function cancelMaterialize(epoch: string, attempt: string): void {
-  const key = keyOf(epoch, attempt);
-  const timer = pendingMaterialize.get(key);
-  if (timer !== undefined) {
-    clearTimeout(timer);
-    pendingMaterialize.delete(key);
-  }
-}
-
-/** Persist one trajectory event and rebuild the attempt when allowed. */
-function handleEvent(obj: Obj): Obj | null {
-  const eventType = String(obj.type);
-  if (!EVENT_TYPES.has(eventType)) {
-    RT.st.metrics.unknown_event_lines += 1;
-    deadLetter(JSON.stringify(obj), `unknown event type ${JSON.stringify(eventType)}`);
-    return null;
-  }
-  const key = asObject(obj.key);
-  // One epoch per run, one trajectory per attempt.
-  const epoch = String(obj.epoch ?? key.runId ?? "adhoc");
-  const attempt = String(key.attemptId ?? inferSession(obj) ?? "default");
-  if (RT.db.trajectoryRevision(epoch, attempt) !== null) return null;
-  if (!RT.db.addEvent(epoch, attempt, typeof obj.seq === "number" ? obj.seq : null, eventType, typeof obj.at === "string" ? obj.at : null, obj)) {
-    RT.st.metrics.deduped += 1;
-    return null;
-  }
-  RT.st.metrics.events_accepted += 1;
-  if (!EVENT_TERMINAL_TYPES.has(eventType) && !allowMaterialize(epoch, attempt)) {
-    scheduleMaterialize(epoch, attempt);
-    return null;
-  }
-  cancelMaterialize(epoch, attempt);
-  lastMaterialize.set(keyOf(epoch, attempt), monotonic());
-  const payload = materializeAttempt(epoch, attempt);
-  return {
-    session: attempt,
-    kind: "trajectory",
-    seq: EVENT_STEP_SEQ,
-    epoch,
-    at: Date.now() / 1000,
-    text: JSON.stringify(payload),
-  };
+  return null;
 }
 
 export async function handleDoc(sessionHint: string | null, doc: unknown): Promise<Obj | null> {
@@ -430,18 +283,16 @@ export async function handleDoc(sessionHint: string | null, doc: unknown): Promi
       Array.isArray(document.steps) && typeof extra.run_id === "string" && typeof document.trajectory_id === "string") {
     const epoch = String(obj.epoch ?? extra.run_id);
     const session = String(obj.session ?? document.trajectory_id);
-    cancelMaterialize(epoch, session);
     const previous = RT.store?.trajectoryRevision(epoch, session) ?? null;
     if (typeof extra.revision === "number" && previous !== null && extra.revision <= previous) return null;
     if (RT.store) {
-      const created = RT.store.putTrace(epoch, session, EVENT_STEP_SEQ, "trajectory", document);
+      const created = RT.store.putTrace(epoch, session, TRAJECTORY_SEQ, "trajectory", document);
       RT.store.touchSession(epoch, session, "trajectory", trajectoryStats(document), created);
-    } else store(session, "trajectory", EVENT_STEP_SEQ, document, { epoch });
+    } else store(session, "trajectory", TRAJECTORY_SEQ, document, { epoch });
     RT.st.metrics.accepted++;
-    return { session, epoch, seq: EVENT_STEP_SEQ, kind: "trajectory", at: Date.now() / 1000, text: JSON.stringify(document) };
+    return { session, epoch, seq: TRAJECTORY_SEQ, kind: "trajectory", at: Date.now() / 1000, text: JSON.stringify(document) };
   }
-  if (isResultRow(obj)) return handleResult(obj);
-  if (isEventRow(obj)) return handleEvent(obj);
+  if ("key" in obj && "executionStatus" in obj) return handleResult(obj);
 
   let session: string;
   let seq: number | null;
@@ -473,6 +324,11 @@ export async function handleDoc(sessionHint: string | null, doc: unknown): Promi
       task_id: obj.task_id,
     };
     kind = explicitKind ?? guessKind(obj);
+  }
+  if (!KNOWN_KINDS.has(kind)) {
+    RT.st.metrics.unknown_kind_lines += 1;
+    deadLetter(JSON.stringify(obj), "Unknown document kind");
+    return null;
   }
   const dedupe = eventId ? `e:${eventId}` : seq !== null ? `s:${seq}` : null;
   if (dedupe !== null) {

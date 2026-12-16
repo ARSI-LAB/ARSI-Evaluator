@@ -4,16 +4,12 @@ services:
     model: fixture-model
     base_url: https://example.invalid/v1
     api_key: ${UNSET_KEY}
+protocol: harness
 benchmark:
   name: fixture-benchmark
   config:
     marker: benchmark
     cacheDir: ./cache
-  solver:
-    name: fixture-solver
-    service: default
-    config:
-      marker: solver
 environment:
   name: fixture-environment
   config:
@@ -39,3 +35,9 @@ run:
   timeoutSeconds: 30
 output:
   directory: ./results
+evaluation:
+  solver:
+    name: fixture-solver
+    service: default
+    config:
+      marker: solver

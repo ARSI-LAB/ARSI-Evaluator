@@ -1,3 +1,4 @@
+import { driverContract, inferenceResult } from "arsi-evaluator";
 import { spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -6,7 +7,7 @@ import { basename, dirname, join, sep } from "node:path";
 import { bootstrap, loadConfig, rebuildReport, runEngine, saveReport } from "arsi-evaluator";
 import { expect, test, vi } from "vitest";
 import { parseAisbenchSshConfig } from "../../config.js";
-import { AisbenchSshSolver } from "../../solver.js";
+import { AisbenchSshDriver } from "../../driver.js";
 import { AisbenchRemoteClient } from "../../ssh/client.js";
 
 test("native data actions require only a load host, including action selected by environment", async () => {
@@ -18,15 +19,14 @@ test("native data actions require only a load host, including action selected by
         data: { mmmuParquetDir: "/data/MMMU", outputDirectory: "/data/out" } };
       const target = action === "run" ? { service: { model: "fixture", base_url: "http://fixture.invalid/v1" }, load } : { load };
       const input = action === "prepare" ? { requests: 2, images: "single_1080p", textTokens: 32 } : { manifest: "/data/manifest.json" };
-      await writeFile(path, JSON.stringify({ mode: "infer-engine", target, benchmark: { name: "aisbench",
+      await writeFile(path, JSON.stringify({ protocol: "infer-engine", benchmark: { name: "aisbench" }, evaluation: { target,
         workload: { type: "synthetic-multimodal", ...input, action: "${ACTION}" } } }));
       const config = await loadConfig(path, {}, { ACTION: action }, { allowMissingAuth: action === "run" });
-      const expected = action === "run" ? "inference-engine" : "task";
-      expect(config.experiment.benchmark).toMatchObject({ name: "aisbench-native", evaluationScenario: expected });
-      expect(config.persisted).toHaveProperty("benchmark.evaluationScenario", expected);
+      expect(config.experiment.benchmark.name).toBe("aisbench-native");
+      expect(config.persisted).toHaveProperty("protocol", "infer-engine");
       if (action !== "run") {
         expect(config.experiment.services).toEqual({});
-        expect(config.experiment.solver.service).toBeUndefined();
+        expect(config.experiment.components.driver?.service).toBeUndefined();
       }
     }
   } finally { await rm(root, { recursive: true, force: true }); }
@@ -72,20 +72,22 @@ test.for(["standard", "native", "configured"])("%s SSH measurements commit a com
     }
     await writeFile(networkConfigPath, "{}");
     await writeFile(experiment, JSON.stringify({
-      mode: "infer-engine",
-      target: { service: { model: service.name, base_url: service.endpoint, engine: "sglang", traceDirectory: join(root, "traces") },
+      protocol: "infer-engine",
+      evaluation: { target: { service: { model: service.name, base_url: service.endpoint, engine: "sglang", traceDirectory: join(root, "traces") },
         load: { ssh: sshConfig.remote.ssh, tokenizer: "/model", aisbench: { version: "fixture", pythonExecutable: "/python", workRoot: "/jobs" } } },
-      benchmark: { name: "aisbench", ...(scenario === "configured" ? { workload: { type: "native", remoteFile: "/native.py" } } :
+      ...(scenario === "configured" ? { workload: { type: "native", remoteFile: "/native.py" } } :
         { workload: { type: "dataset", dataset: "textvqa_gen_base64", requests: 2 }, concurrency: scenario === "native" ? [1, 8] : [16] }),
         ...(scenario === "native" ? { collect: "all", profiling: { exportTimeoutSeconds: 10 } } : {}),
-        config: { engineMetrics: ["vllm:running"] } },
+      }, benchmark: { name: "aisbench", config: { engineMetrics: ["vllm:running"] } },
       output: { directory: join(root, "runs") },
     }));
     const config = await loadConfig(experiment, {}, {}, { networkConfigPath, allowMissingAuth: true });
     const components = await bootstrap(config, root);
     try {
-      components.solver = new AisbenchSshSolver(parseAisbenchSshConfig(sshConfig), { services: { default: { model: service,
-        auth: { value: secret, reference: null } } }, solverService: "default", configDirectory: root, resolvePath: path => join(root, path) });
+      const driver = new AisbenchSshDriver(parseAisbenchSshConfig(sshConfig), { services: { default: { model: service,
+        auth: { value: secret, reference: null } } }, serviceName: "default", configDirectory: root, resolvePath: path => join(root, path) });
+      components.domain = new Map([["driver", { contract: driverContract.id, value: driver }]]);
+      components.executor = driver;
       vi.spyOn(AisbenchRemoteClient.prototype, "deploy").mockResolvedValue();
       const start = vi.spyOn(AisbenchRemoteClient.prototype, "call").mockResolvedValue({});
       const completed = { state: "completed", phase: "finished", exitCode: 0, offset: 0, log: "", heartbeat: null };
@@ -110,11 +112,11 @@ test.for(["standard", "native", "configured"])("%s SSH measurements commit a com
       });
       const allocate = vi.spyOn(components.store, "allocate");
       const snapshot = await runEngine({ components, config, signal });
-      expect(Object.values(snapshot.run.resultLayout?.points ?? {})).toEqual(scenario === "native" ? [1, 8] : scenario === "configured" ? [null] : [16]);
+      expect(Object.values(snapshot.run.resultLayout?.metadata ?? {})).toEqual(scenario === "native" ? [1, 8] : scenario === "configured" ? [null] : [16]);
       const [record] = snapshot.records;
       expect(record).toMatchObject({ executionStatus: "completed", errors: [],
         collection: { trajectory: "complete", artifacts: "complete" } });
-      if (scenario === "native") expect(record?.steps?.[0]?.solve?.observations).toMatchObject({
+      if (scenario === "native") expect(inferenceResult(record)?.steps?.[0]?.measurement?.observations).toMatchObject({
         groups: [{ concurrency: 1, status: "measured" }],
       });
       expect(start).toHaveBeenCalledTimes(scenario === "native" ? 1 : 0);
@@ -128,22 +130,23 @@ test.for(["standard", "native", "configured"])("%s SSH measurements commit a com
       const doc = JSON.parse(await readFile(join(paths.root, "performance/agent/trajectory.json"), "utf8"));
       expect(doc.extra.native_events).toEqual(session.trim().split("\n").map(line => JSON.parse(line)));
       expect(doc.steps.some((step: { extra?: { measurement?: unknown } }) => step.extra?.measurement)).toBe(true);
-      const run = dirname(paths.root);
+      const run = join(config.experiment.output.directory, snapshot.run.runId);
       expect(await readdir(run)).not.toContain("tasks");
-      await saveReport(components.store, components.metrics, components.reporter);
+      await saveReport(components.store, components.metrics, components.reporter, components.protocol.codec);
       const requests = join(run, "metrics/service/requests.json");
       const original = await readFile(requests, "utf8");
       const data = JSON.parse(original);
       expect(data.points.map((p: { status: string }) => p.status)).toEqual(scenario === "native" ? ["measured", "measured"] : ["measured"]);
       if (scenario === "configured") {
-        expect(basename(paths.root)).toBe("configured");
+        expect(basename(dirname(dirname(paths.root)))).toBe("configured");
         expect(data.points[0]).toMatchObject({ concurrency: null, performance: { values: { groups: [{ concurrency: 4 }] } } });
       }
       if (scenario === "native") {
         expect(controls).toEqual(["/start_profile", "/stop_profile", "/start_profile", "/stop_profile"]);
         for (const c of [1, 8]) {
-          const point = join(run, "c" + c);
-          expect((await readdir(point)).sort()).toEqual(["files.json", "measurement.json", "performance", "profiling"]);
+          const pointRoot = join(run, "measurements", "c" + c, "attempts");
+          const point = join(pointRoot, (await readdir(pointRoot))[0]!);
+          expect(await readdir(point)).toEqual(expect.arrayContaining(["allocation.json", "files.json", "result.json", "performance", "profiling"]));
           expect(await readdir(join(point, "performance"))).not.toContain("profiling");
           expect(await readFile(join(point, "profiling/trace/rank0/ASCEND_PROFILER_OUTPUT/op_statistic.csv"), "utf8")).toContain("MatMul");
         }

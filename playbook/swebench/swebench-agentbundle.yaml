@@ -9,6 +9,7 @@ services:
 benchmark:
   name: swebench
   version: "1.0"
+evaluation:
   solver:
     name: agentbundle
     config:

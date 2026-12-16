@@ -1,3 +1,4 @@
+import { unitId } from "../core/preparation/task-preparation.js";
 import type { SolverRuntimeBinding } from "../core/contracts/config-transport.js";
 import { networkSecrets } from "../config/network-schema.js";
 import { randomUUID } from "node:crypto";
@@ -17,7 +18,7 @@ import { safeProgress } from "../core/progress/live-progress.js";
 import { normalizeFailure } from "../core/errors/classify.js";
 import type { ProgressListener } from "../core/progress/progress.js";
 import { openPluginRegistry, type PluginRegistry } from "./plugins/open-registry.js";
-import { resolveSolverProvenance } from "../core/results/solver-provenance.js";
+import { resolveRuntimeProvenance } from "../core/results/runtime-provenance.js";
 import { assertJsonValue } from "../core/validation/input.js";
 import { parsePluginActivations } from "../core/plugins/activation.js";
 
@@ -50,11 +51,11 @@ export async function warmupSelectedTasks(components: RunComponents, config: Loa
     activity => components.benchmark.planRun!(selected, source, signal, activity));
   const initialFailures = plan.preparationFailures ?? [];
   const failedIds = new Set(initialFailures.map(item => item.taskId));
-  const plannedIds = [...plan.tasks.map(task => task.input.id), ...initialFailures.map(item => item.taskId)];
+  const plannedIds = [...plan.tasks.map(task => unitId(task)), ...initialFailures.map(item => item.taskId)];
   const plannedSelection = selected.filter(ref => !failedIds.has(ref.id));
   const valid = new Set(taskIds);
   if (plannedIds.length !== selected.length || new Set(plannedIds).size !== selected.length || plannedIds.some(id => !valid.has(id)) ||
-      plan.tasks.some((task, index) => task.input.id !== plannedSelection[index]?.id))
+      plan.tasks.some((task, index) => unitId(task) !== plannedSelection[index]?.id))
     throw new TypeError("Benchmark warmup plan differs from selected tasks");
   let preparationRounds: PreparationRound[] = [];
   let placements: TaskPlacement[] = [];
@@ -71,11 +72,11 @@ export async function warmupSelectedTasks(components: RunComponents, config: Loa
     attemptId: randomUUID(), configFingerprint }));
   if (!jobs.length) return summary();
   if (remote) {
-    const solverProvenance = await resolveSolverProvenance(components.solver, signal, sensitiveValues);
-    if (components.scheduler.executionLocation === "remote" && solverProvenance?.runtimeReproducibility === "limited")
+    const runtimeProvenance = await resolveRuntimeProvenance(components.executor, signal, sensitiveValues);
+    if (components.scheduler.executionLocation === "remote" && runtimeProvenance?.runtimeReproducibility === "limited")
       throw new TypeError("Distributed execution requires locked dependencies or a portable artifact");
-    await components.scheduler.setupPreparation!({ session: { runId, source, configFingerprint,
-      pluginVersions: components.pluginVersions, ...(solverProvenance ? { solverProvenance } : {}) },
+    await components.scheduler.setupPreparation!({ session: { runId, source, configFingerprint, protocol: components.protocolIdentity,
+      pluginVersions: components.pluginVersions, ...(runtimeProvenance ? { runtimeProvenance } : {}) },
       safeConfig: structuredClone(config.persisted), ...(onProgress ? { onProgress,
         log: message => onProgress({ phase: "prepare", message }) } : {}) }, signal);
   }
@@ -92,8 +93,8 @@ export async function warmupSelectedTasks(components: RunComponents, config: Loa
     const pipeline = scheduled.pipeline;
     try {
       for await (const item of pipeline.tasks) {
-        if (item.failure) failures.set(item.task.input.id, item.failure);
-        else ready.add(item.task.input.id);
+        if (item.failure) failures.set(unitId(item.task), item.failure);
+        else ready.add(unitId(item.task));
       }
       await pipeline.completion;
     } catch (error) {
@@ -102,7 +103,7 @@ export async function warmupSelectedTasks(components: RunComponents, config: Loa
       throw error;
     }
   } else {
-    for (const task of scheduled.tasks) ready.add(task.input.id);
+    for (const task of scheduled.tasks) ready.add(unitId(task));
     for (const item of plan.preparationFailures ?? []) failures.set(item.taskId, item.failure);
   }
   signal.throwIfAborted();

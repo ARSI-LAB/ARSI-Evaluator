@@ -1,5 +1,5 @@
 import type { ExecutionConfig } from "../contracts/config.js";
-import type { Benchmark } from "../contracts/benchmark.js";
+import type { TaskSource } from "../contracts/protocol.js";
 import type { SourceLock, TaskRef } from "../contracts/task.js";
 import { shuffleTasks } from "./task-sampling.js";
 import { EvaluatorError } from "../errors/evaluator-error.js";
@@ -11,7 +11,7 @@ export type SelectedTasks = { all: TaskRef[]; selected: TaskRef[] };
 
 /** Enumerate and select the same ordered task set for execution and dry-run. */
 export async function enumerateSelectedTasks(
-  benchmark: Benchmark,
+  benchmark: TaskSource,
   source: SourceLock,
   run: RunSelection,
   signal: AbortSignal,

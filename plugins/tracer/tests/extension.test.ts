@@ -1,3 +1,4 @@
+import { fixtureTrajectory } from "../../../tests/fixtures/results/store-fixture.js";
 import { createServer } from "node:http";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -69,15 +70,15 @@ test("tracer mirrors accepted remote evidence and preserves absent Store capabil
   expect(store.controlDirectory).toBe(root);
   try {
     await mkdir(paths.agent);
-    await writeFile(join(paths.agent, "trajectory.jsonl"), '{"seq":1,"type":"start"}\n');
     const record = mixedSnapshot.records[0]!;
+    await writeFile(join(paths.agent, "trajectory.json"), fixtureTrajectory([1, 2], record.key));
     const files = { schemaVersion: 1 as const, files: [], missing: [] };
     expect(await store.importAttempt!(record, files, root)).toBe(false);
     expect(requests).toEqual([]);
     accepted = true;
     expect(await store.importAttempt!(record, files, root)).toBe(true);
     await store.flush();
-    expect(requests.some(item => item.text.includes('"type":"start"'))).toBe(true);
+    expect(requests.some(item => item.text.includes('ATIF-v1.7'))).toBe(true);
     expect(requests.some(item => item.text.includes(record.key.taskId))).toBe(true);
   } finally {
     await store.close();

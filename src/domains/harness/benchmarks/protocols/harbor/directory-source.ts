@@ -2,9 +2,10 @@ import type { HardwareKind } from "../../../../../core/contracts/hardware.js";
 import { lstat, readdir, readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
-import type { Benchmark } from "../../../../../core/contracts/benchmark.js";
-import type { JsonValue, SourceLock, PhaseTimeoutOverrides } from "../../../../../core/contracts/task.js";
-import type { Verifier } from "../../../../../core/contracts/verifier.js";
+import type { HarnessBenchmark } from "../../../contracts/benchmark.js";
+import type { JsonValue, SourceLock } from "../../../../../core/contracts/task.js";
+import type { PhaseTimeoutOverrides } from "../../../contracts/task.js";
+import type { Verifier } from "../../../contracts/verifier.js";
 import { buildFileManifest, checkedPath } from "../../../../../core/artifacts/artifacts.js";
 import { fingerprintConfig } from "../../../../../core/results/run-manifest.js";
 import { expectRecord } from "../../../../../core/validation/input.js";
@@ -21,7 +22,7 @@ function compareText(left: string, right: string): number {
 
 export function createDirectoryBenchmarkSource(config: HarborConfig, verifier: Verifier, transport?: { apiBase: string; rawBase: string },
   phaseTimeouts: PhaseTimeoutOverrides = {}, hardware: HardwareKind = "npu",
-  network?: import("../../../../../core/contracts/network.js").NetworkAccess): Pick<Benchmark, "resolveSource" | "enumerate" | "prepare"> {
+  network?: import("../../../../../core/contracts/network.js").NetworkAccess): Pick<HarnessBenchmark, "resolveSource" | "enumerate" | "prepare"> {
   const snapshots = new WeakMap<SourceLock, DirectorySnapshot>();
   async function snapshot(signal: AbortSignal): Promise<DirectorySnapshot> {
     if (!config.source) throw new Error("Missing directory source");

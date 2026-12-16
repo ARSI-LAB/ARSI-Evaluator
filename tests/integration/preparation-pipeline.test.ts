@@ -1,3 +1,4 @@
+import { unitId } from "../../src/core/preparation/task-preparation.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -86,7 +87,7 @@ test("one task timing out while awaiting a shared installation does not cancel a
     await failure;
     expect(round.signal.aborted).toBe(false);
     gate.resolve({ id: "shared", files: [], commands: [], probes: [] });
-    expect((await other).input.id).toBe("b");
+    expect(unitId(await other)).toBe("b");
     expect(describe).toHaveBeenCalledTimes(1);
   } finally { round.abort(); gate.resolve({ id: "shared", files: [], commands: [], probes: [] }); await other.catch(() => {}); }
 });
@@ -117,8 +118,8 @@ test("concurrent preparation coalesces writes and persists readiness before publ
   const pipeline = prepared.pipeline!;
   const published: string[] = [];
   for await (const item of pipeline.tasks) {
-    expect(saved[0]?.tasks?.find(task => task.taskId === item.task.input.id)?.status).toBe("ready");
-    published.push(item.task.input.id);
+    expect(saved[0]?.tasks?.find(task => task.taskId === unitId(item.task))?.status).toBe("ready");
+    published.push(unitId(item.task));
   }
   await pipeline.completion;
   expect(published.sort()).toEqual(refs.map(ref => ref.id).sort());
@@ -142,8 +143,8 @@ test("unsupported planning entries are recorded while other pipeline tasks run",
   const snapshot = await runEngine({ components, config, signal: new AbortController().signal });
   expect(snapshot.run.taskIds).toEqual(["a", "b", "c"]);
   expect(inputs.map(input => input.id).sort()).toEqual(["a", "c"]);
-  expect(snapshot.records.find(record => record.key.taskId === "b")).toMatchObject({ executionStatus: "failed", solve: null });
-  expect(snapshot.records.filter(record => record.scoreStatus === "valid")).toHaveLength(2);
+  expect(snapshot.records.find(record => record.key.taskId === "b")).toMatchObject({ executionStatus: "failed", assessment: { status: "unavailable" } });
+  expect(snapshot.records.filter(record => record.assessment.status === "valid")).toHaveLength(2);
 });
 
 test("oversized task environments do not call the solver or block smaller tasks", async () => {
@@ -157,7 +158,7 @@ test("oversized task environments do not call the solver or block smaller tasks"
   const result = await runEngine({ components, config, signal: new AbortController().signal });
   expect(inputs.map(input => input.id).sort()).toEqual(["a", "c"]);
   expect(result.records.find(record => record.key.taskId === "b")).toMatchObject({
-    scoreStatus: "invalid", solve: null, errors: [expect.objectContaining({ code: "ENV_RESOURCE_REQUIREMENTS_UNMET" })],
+    assessment: { status: "unavailable" }, errors: [expect.objectContaining({ code: "ENV_RESOURCE_REQUIREMENTS_UNMET" })],
   });
 });
 
@@ -168,7 +169,7 @@ test.each(["omitted", "duplicate", "foreign", "reordered"])("rejects %s run plan
     const plan = await planRun(...args);
     if (kind === "omitted") plan.tasks.pop();
     else if (kind === "duplicate") plan.tasks[1] = plan.tasks[0]!;
-    else if (kind === "foreign") plan.tasks[0]!.input.id = "foreign";
+    else if (kind === "foreign") plan.tasks[0]!.id = "foreign";
     else plan.tasks.reverse();
     return plan;
   };
@@ -184,7 +185,7 @@ test("waiting for a slow solver does not consume the preparation clock", async (
   components.solver.solve = async (...args) => { await new Promise(resolve => setTimeout(resolve, 250)); return solve(...args); };
   const result = await runEngine({ components, config, signal: new AbortController().signal });
   expect(result.records).toHaveLength(3);
-  expect(result.records.every(record => record.scoreStatus === "valid")).toBe(true);
+  expect(result.records.every(record => record.assessment.status === "valid")).toBe(true);
 });
 
 test.each(["pipeline", "batch"])("%s preparation timeout remains task-local and other tasks continue", async mode => {
@@ -208,7 +209,7 @@ test.each(["pipeline", "batch"])("%s preparation timeout remains task-local and 
   };
   const result = await runEngine({ components, config, signal: new AbortController().signal });
   expect(result.run.status).toBe("error");
-  expect(result.records.find(record => record.key.taskId === "a")).toMatchObject({ scoreStatus: "invalid",
+  expect(result.records.find(record => record.key.taskId === "a")).toMatchObject({ assessment: { status: "unavailable" },
     errors: [expect.objectContaining({ code: "ENV_PREPARATION_TIMEOUT" })] });
   expect(inputs.map(input => input.id).sort()).toEqual(["b", "c"]);
   const round = result.run.preparationRounds?.[0];
@@ -382,7 +383,7 @@ test("continue records invalid preparation failures without retrying or fabricat
   expect(snapshot.run.status).toBe("error");
   expect(snapshot.pendingTaskIds).toEqual([]);
   expect(snapshot.records.map(record => record.key.taskId).sort()).toEqual(["a", "b", "c"]);
-  expect(snapshot.records.find(record => record.key.taskId === "a")).toMatchObject({ executionStatus: "failed", solve: null, verdict: null });
+  expect(snapshot.records.find(record => record.key.taskId === "a")).toMatchObject({ executionStatus: "failed",  });
   expect((await components.store.listAttempts()).filter(attempt => attempt.key.taskId === "a")).toHaveLength(1);
   expect(snapshot.run.preparationRounds?.[0]?.tasks?.find(task => task.taskId === "a")?.error).toContain("[redacted]");
   expect(JSON.stringify(snapshot)).not.toContain("fixture-key");

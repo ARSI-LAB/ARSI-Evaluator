@@ -9,8 +9,9 @@ test.each(["solver", "verifier", "benchmark-judge"])("retry rejects runtime-only
   try {
     const saved = {
       services: { default: { apiKey: role === "solver" ? "[runtime-provided]" : "${KEY}" }, judge: { apiKey: "[runtime-provided]" } },
-      solver: { service: "default" },
-      ...(role === "verifier" ? { verifier: { service: "judge" } } : {}),
+      protocol: "harness", runtimeSlot: "solver", components: { solver: { service: "default" },
+        ...(role === "verifier" ? { verifier: { service: "judge" } } : {}) },
+      ...(role === "benchmark-judge" ? { benchmarkServiceFields: ["judgeService"] } : {}),
       benchmark: { config: role === "benchmark-judge" ? { judgeService: "judge" } : {} },
     };
     await writeFile(join(root, "config.yaml"), JSON.stringify(saved));

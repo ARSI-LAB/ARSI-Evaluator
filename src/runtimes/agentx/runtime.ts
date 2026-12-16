@@ -6,7 +6,7 @@ import { isAbsolute, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import type { RuntimeInstallation } from "../../core/contracts/environment.js";
-import type { SolverProvenance } from "../../core/contracts/solver.js";
+import type { RuntimeProvenance } from "../../core/contracts/component.js";
 import { buildFileManifest } from "../../core/artifacts/artifacts.js";
 import { fingerprintConfig } from "../../core/results/run-manifest.js";
 import { expectRecord } from "../../core/validation/input.js";
@@ -74,7 +74,7 @@ async function directoryDigest(root: string, signal: AbortSignal): Promise<strin
 
 /** Fetch tokenizer assets only, never model weights; resume uses the original commit. */
 export async function lockAgentXLexicon(name: string, revision: string | undefined, cacheDir: string, resolvePath: (path: string) => string,
-  signal: AbortSignal, previous?: SolverProvenance, network?: import("../../core/contracts/network.js").NetworkAccess): Promise<AgentXLexicon> {
+  signal: AbortSignal, previous?: RuntimeProvenance, network?: import("../../core/contracts/network.js").NetworkAccess): Promise<AgentXLexicon> {
   const local = resolvePath(name);
   const info = await lstat(local).catch(error => {
     if (error && typeof error === "object" && "code" in error && error.code === "ENOENT") return null;

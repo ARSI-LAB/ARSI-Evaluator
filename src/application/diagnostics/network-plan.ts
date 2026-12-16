@@ -16,7 +16,7 @@ const npmSolvers = new Set(["claudecode", "codex", "codebuddy", "zcode"]);
 
 /** Plan probes from resolved selections without materializing tasks or installing runtimes. */
 export function networkProbePlan({ experiment }: LoadedConfig): NetworkProbePlan {
-  const { benchmark, environment, solver, verifier } = experiment;
+  const { benchmark, environment, components: { solver, verifier } } = experiment;
   const configuredSource = benchmark.config.source;
   const source = configuredSource && typeof configuredSource === "object" && !Array.isArray(configuredSource)
     ? configuredSource : undefined;
@@ -35,7 +35,7 @@ export function networkProbePlan({ experiment }: LoadedConfig): NetworkProbePlan
   const docker = environment.name === "docker";
   const pythonVerifier = docker && verifier?.name === "harbor-python";
   const dockerBuild = pythonVerifier || (docker && benchmark.name === "officeqa-pro-v2");
-  if ((docker && solver.name === "simpleagent") || npmSolvers.has(solver.name)) host.push("npm");
+  if ((docker && solver?.name === "simpleagent") || (solver && npmSolvers.has(solver.name))) host.push("npm");
   if (pythonVerifier) host.push("python-index");
   return { host, ...(datasetUrl === undefined ? {} : { datasetUrl }), docker, dockerBuild };
 }

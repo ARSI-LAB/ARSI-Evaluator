@@ -1,3 +1,4 @@
+import { harnessResult } from "../../src/domains/harness/result.js";
 import { execFile, spawn } from "node:child_process";
 import { mkdtemp, open, readFile, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { createConnection } from "node:net";
@@ -232,7 +233,7 @@ test.each(["startup", "shutdown"])("control persistence failure at %s leaves suc
     if (event.warning) warnings.push(event.message);
   } });
   expect(result.run.status).toBe("completed");
-  expect(result.records.every(record => record.verdict?.score === 1)).toBe(true);
+  expect(result.records.every(record => harnessResult(record)?.verdict?.score === 1)).toBe(true);
   expect(warnings.some(message => message.includes("injected file occupation"))).toBe(true);
 });
 

@@ -346,7 +346,7 @@ describe("simpleagent runner", () => {
       services: {
         default: { model: "fixture-model", base_url: endpoint, api: "openai-completions", api_key: "${LIMIT_KEY}", maxTokens },
       },
-      benchmark: { name: "gsm8k", solver: { name: "simpleagent", service: "default" } },
+      benchmark: { name: "gsm8k" }, evaluation: { solver: { name: "simpleagent", service: "default" } },
       environment: { name: "local" },
       output: { directory: "./out" },
     }));

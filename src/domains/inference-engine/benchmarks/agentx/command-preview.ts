@@ -5,7 +5,8 @@ import type { AgentXConfig } from "./agentx-benchmark.js";
 export const previewAgentX: NonNullable<ExperimentCommands<AgentXConfig>["inspect"]> = (config, { experiment, origins }) => {
   const args = config.nativeArgs;
   if (!args) return;
-  const { solver } = experiment;
+  const { driver: solver } = experiment.components;
+  if (!solver) throw new TypeError("Missing inference driver");
   const model = solver.service ? experiment.services[solver.service] : undefined;
   if (!model?.endpoint) throw new Error("AgentX preview requires a service endpoint");
   const endpoint = agentXEndpoint(model.endpoint);

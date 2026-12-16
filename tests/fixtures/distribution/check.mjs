@@ -36,17 +36,17 @@ for (const { parentPath, name } of packageFiles) {
   assert.ok(!hasObsoleteName(contents.replaceAll(archiveUrl, "")), `Obsolete evaluator name in ${packagePath}`);
 }
 record("installed files use ARSI-Evaluator except for the ModelScope archive URL");
-const paths = ["index.js", "index.d.ts", "cli.js", "cli-runtime.js", "adapters/ray/node-worker.js",
-  "adapters/ray/jobs-entry.js", "adapters/ray/jobs-retry-entry.js", "adapters/ray/jobs-gateway.js",
-  "adapters/ray/python/requirements.txt", "adapters/harness/pi/runner.js",
-  "adapters/harness/pi/runtime-package.json", "adapters/harness/pi/runtime-lock.json",
-  "adapters/harness/agentx/assets/ascend_metrics.py"];
+const paths = ["index.js", "index.d.ts", "cli.js", "cli-runtime.js", "application/ray/node-worker.js",
+  "application/ray/entries/jobs-entry.mjs", "application/ray/entries/jobs-retry-entry.mjs", "application/ray/entries/jobs-gateway.mjs",
+  "infrastructure/ray/python/requirements.txt", "runtimes/pi/runner.js",
+  "runtimes/pi/runtime-package.json", "runtimes/pi/runtime-lock.json",
+  "runtimes/agentx/assets/ascend_metrics.py"];
 for (const path of paths) await access(join(root, "dist", path));
 const digest = await verifyPackageDirectory(join(root, "dist"));
-const legacyPi = join(root, "dist/adapters/harness/pi");
-for (const name of await readdir(legacyPi)) {
+const piDirectory = join(root, "dist/runtimes/pi");
+for (const name of await readdir(piDirectory)) {
   if (!name.endsWith(".js")) continue;
-  const file = join(legacyPi, name), content = await readFile(file, "utf8");
+  const file = join(piDirectory, name), content = await readFile(file, "utf8");
   for (const match of content.matchAll(/(?:from\s+|import\s*\()(["'])(\.[^"']+)\1/g))
     await access(resolve(dirname(file), match[2]));
   for (const match of content.matchAll(/new URL\(\s*["'](\.[^"']*)["']\s*,\s*import.meta.url\s*\)/g))
@@ -97,7 +97,7 @@ const help = await run(bin[name], ["--help"]);
 assert.equal(help.code, 0, help.stderr);
 assert.match(help.stdout, /^Usage: arsi-evaluator\b/m);
 record("installed CLI name, help and exit code");
-const pi = await run("dist/adapters/harness/pi/runner.js", [], "{}\n");
+const pi = await run("dist/runtimes/pi/runner.js", [], "{}\n");
 assert.equal(pi.code, 1, pi.stderr);
 assert.equal(JSON.parse(pi.stdout.trim().split("\n").at(-1)).type, "error");
 record("standalone Pi entry rejects invalid protocol input");
@@ -117,7 +117,7 @@ try {
   const input = { schemaVersion: 1, key: { runId: "run", taskId: "task", attemptId: "attempt" }, input: { id: "task", prompt: "Return the controlled answer." },
     model: { name: "fixture", endpoint: `http://127.0.0.1:${model.address().port}/v1`, provider: "openai", api: "openai-completions" },
     auth: { value: "controlled-key", reference: null }, workdir, outputDir };
-  const completed = await run("dist/adapters/harness/pi/runner.js", [], JSON.stringify(input) + "\n");
+  const completed = await run("dist/runtimes/pi/runner.js", [], JSON.stringify(input) + "\n");
   assert.equal(completed.code, 0, completed.stderr + completed.stdout);
   const reply = completed.stdout.trim().split("\n").map(line => JSON.parse(line)).find(event => event.type === "result");
   assert.equal(reply.result.finalText, "controlled answer");
@@ -131,7 +131,7 @@ const fixture = join(dir, "plugin.mjs"), patch = join(dir, "patch.yaml");
 await writeFile(patch, JSON.stringify([{ insert: [{ id: "distribution-fixture", name: "./plugin.mjs" }] }]));
 const config = join(dir, "experiment.yaml");
 await writeFile(config, JSON.stringify({ services: { default: { model: "fixture", base_url: "https://fixture.invalid", api_key: "${DISTRIBUTION_MODEL_KEY}" } },
-  benchmark: { name: "cli-fixture", solver: { name: "cli-fixture" } }, environment: "local", output: { directory: "./results" } }));
+  benchmark: { name: "cli-fixture" }, evaluation: { solver: { name: "cli-fixture" } }, environment: "local", output: { directory: "./results" } }));
 const result = await new api.Evaluator().run({ configPath: config, patchPath: patch, networkConfigPath: network,
   env: { DISTRIBUTION_MODEL_KEY: "controlled-model-key" } });
 assert.equal(result.exitCode, 0);
@@ -144,12 +144,12 @@ await mkdir(join(jobsRoot, jobId), { recursive: true });
 await mkdir(security, { recursive: true });
 await writeFile(join(jobsRoot, jobId, "input.json"), JSON.stringify({ operation: "invalid-operation" }));
 const jobsEnv = { EVALUATOR_JOBS_ROOT: jobsRoot, EVALUATOR_JOBS_SECURITY: security, EVALUATOR_NETWORK_CONFIG: network };
-const job = await run("dist/adapters/ray/jobs-entry.js", [jobId], "", jobsEnv);
+const job = await run("dist/application/ray/entries/jobs-entry.mjs", [jobId], "", jobsEnv);
 assert.equal(job.code, 1); assert.match(job.stderr, /Invalid job operation/);
 await assert.rejects(access(join(jobsRoot, jobId, "input.json")), { code: "ENOENT" });
 const retryAuth = join(jobsRoot, jobId, "retry-auth-request.json");
 await writeFile(retryAuth, "{}");
-const retry = await run("dist/adapters/ray/jobs-retry-entry.js", [jobId, randomUUID(), "request"], "", jobsEnv);
+const retry = await run("dist/application/ray/entries/jobs-retry-entry.mjs", [jobId, randomUUID(), "request"], "", jobsEnv);
 assert.equal(retry.code, 1); assert.match(retry.stderr, /config.yaml/);
 await assert.rejects(access(retryAuth), { code: "ENOENT" });
 record("Jobs and retry process actual inputs, clean staged files and fail nonzero");
@@ -170,57 +170,58 @@ if (spawnSync(openssl, ["version"], { windowsHide: true }).status !== 0) {
   const registry = await openPluginRegistry(patch);
   try {
     const nodePath = join(dir, "node.json");
-    await writeFile(nodePath, JSON.stringify({ nodeExecutable: process.execPath, workerEntry: resolve("dist/adapters/ray/node-worker.js"), configDirectory: dir,
+    await writeFile(nodePath, JSON.stringify({ nodeExecutable: process.execPath, workerEntry: resolve("dist/application/ray/node-worker.js"), configDirectory: dir,
       outputRoot: join(dir, "worker"), caFile: join(security, "cert.pem"), pluginPatchPath: patch, tokenEnv: "DISTRIBUTION_TRANSFER_TOKEN" }));
     const workerEnv = { EVALUATOR_NODE_CONFIG: nodePath, DISTRIBUTION_TRANSFER_TOKEN: token };
-    const remote = { schemaVersion: 1, job: { runId: randomUUID(), taskId: "task", attemptId: randomUUID(), ref: { id: "task", recordKey: 0 }, configFingerprint: "a".repeat(64) },
+    const savedRun = JSON.parse(await readFile(join(result.runDirectory, "manifest.json"), "utf8"));
+    const remote = { schemaVersion: 3, preparation: null, protocolDigest: api.fingerprintConfig(savedRun.protocol), job: { runId: randomUUID(), taskId: "task", attemptId: randomUUID(), ref: { id: "task", recordKey: 0 }, configFingerprint: "a".repeat(64) },
       source: { source: "cli-fixture", revision: "fixed", files: [], metadata: {} },
-      safeConfig: { benchmark: { name: "cli-fixture", config: {} }, environment: { name: "local", config: {} }, solver: { name: "cli-fixture", service: "default", config: {} }, timeoutSeconds: 20 },
+      safeConfig: { hardware: "npu", benchmark: { name: "cli-fixture", config: {} }, environment: { name: "local", config: {} }, protocol: "harness", runtimeSlot: "solver", components: { solver: { name: "cli-fixture", service: "default", config: {} } }, timeoutSeconds: 20 },
       pluginVersions: registry.pluginVersions, packageDigest: digest, uploadEndpoint: collector.url, previousAttempts: [] };
-    const worker = await run("dist/adapters/ray/node-worker.js", [], JSON.stringify({ remote, nodeId: "controlled-node", hostname: "controlled-host" }), workerEnv);
+    const worker = await run("dist/application/ray/node-worker.js", [], JSON.stringify({ remote, nodeId: "controlled-node", hostname: "controlled-host" }), workerEnv);
     assert.equal(worker.code, 0, worker.stderr + worker.stdout);
     assert.equal(JSON.parse(worker.stdout).nodeId, "controlled-node");
     assert.equal(accepted.length, 1); assert.equal(accepted[0].result.executionStatus, "completed");
-    assert.equal(accepted[0].result.verdict.score, 1);
-    record("legacy workerEntry executes a real attempt and uploads evidence over HTTPS");
-    const batch = { ...remote, schemaVersion: 2, job: { ...remote.job, runId: randomUUID(), attemptId: randomUUID() },
+    assert.equal(accepted[0].result.assessment.score, 1);
+    record("workerEntry executes a real attempt and uploads evidence over HTTPS");
+    const batch = { ...remote, job: { ...remote.job, runId: randomUUID(), attemptId: randomUUID() },
       preparation: { mode: "prepare", roundId: randomUUID(), nodeId: "controlled-node", deadlineAt: null, digest: null,
         concurrency: 1, defaultTimeoutSeconds: 30, environmentTimeoutSeconds: null } };
     const workerInput = job => JSON.stringify({ remote: job, nodeId: "controlled-node", hostname: "controlled-host" });
-    const ready = await run("dist/adapters/ray/node-worker.js", [], workerInput(batch), workerEnv);
+    const ready = await run("dist/application/ray/node-worker.js", [], workerInput(batch), workerEnv);
     assert.equal(ready.code, 0, ready.stderr + ready.stdout);
     const { preparationDigest } = JSON.parse(ready.stdout);
     assert.match(preparationDigest, /^[a-f0-9]{64}$/u);
     assert.equal(accepted.length, 1);
     const execute = { ...batch, preparation: { ...batch.preparation, mode: "execute", digest: preparationDigest } };
-    const invalidReceipt = await run("dist/adapters/ray/node-worker.js", [],
+    const invalidReceipt = await run("dist/application/ray/node-worker.js", [],
       workerInput({ ...execute, preparation: { ...execute.preparation, digest: "0".repeat(64) } }), workerEnv);
     assert.equal(invalidReceipt.code, 1);
     assert.equal(JSON.parse(invalidReceipt.stdout).errorCode, "ENV_PREPARATION_FAILED");
     assert.equal(accepted.length, 1);
-    const preparedWorker = await run("dist/adapters/ray/node-worker.js", [], workerInput(execute), workerEnv);
+    const preparedWorker = await run("dist/application/ray/node-worker.js", [], workerInput(execute), workerEnv);
     assert.equal(preparedWorker.code, 0, preparedWorker.stderr + preparedWorker.stdout);
     assert.equal(accepted.length, 2);
     assert.equal(accepted[1].result.executionStatus, "completed");
-    assert.equal(accepted[1].result.verdict.score, 1);
+    assert.equal(accepted[1].result.assessment.score, 1);
     record("Ray worker prepares on-node dependencies, rejects the wrong receipt and executes the ready attempt");
-    const bad = await run("dist/adapters/ray/node-worker.js", [], JSON.stringify({ remote: { ...remote, packageDigest: "sha256:" + "0".repeat(64) }, nodeId: "controlled-node", hostname: "controlled-host" }), workerEnv);
+    const bad = await run("dist/application/ray/node-worker.js", [], JSON.stringify({ remote: { ...remote, packageDigest: "sha256:" + "0".repeat(64) }, nodeId: "controlled-node", hostname: "controlled-host" }), workerEnv);
     assert.equal(bad.code, 1); assert.equal(JSON.parse(bad.stdout).errorCode, "SOURCE_CHANGED");
     record("worker rejects a coordinator with a different package digest");
     const maintenance = { pluginVersions: registry.pluginVersions, packageDigest: digest, environment: { name: "distribution-maintenance", config: {} }, request: { all: true, execute: false } };
-    const cleanup = await run("dist/adapters/ray/node-worker.js", ["--image-cleanup"], JSON.stringify(maintenance), workerEnv);
+    const cleanup = await run("dist/application/ray/node-worker.js", ["--image-cleanup"], JSON.stringify(maintenance), workerEnv);
     assert.equal(cleanup.code, 0, cleanup.stderr); assert.equal(JSON.parse(cleanup.stdout).nodeId, "fixture-node");
     await rm(join(dir, "lease-released"), { force: true });
-    const lease = launch("dist/adapters/ray/node-worker.js", ["--image-lease"], workerEnv);
+    const lease = launch("dist/application/ray/node-worker.js", ["--image-lease"], workerEnv);
     lease.child.stdin.write(JSON.stringify(maintenance) + "\n");
     for (let i = 0; i < 100 && !lease.output().includes("ready"); i++) await delay(50);
     assert.match(lease.output(), /ready/); lease.child.stdin.end();
     assert.equal((await lease.done).code, 0);
     assert.equal(await readFile(join(dir, "lease-released"), "utf8"), "released");
-    record("legacy worker image cleanup and lease release");
+    record("worker image cleanup and lease release");
   } finally { await registry.dispose(); await collector.close(); }
   await writeFile(join(security, "jobs-token"), token);
-  const gateway = launch("dist/adapters/ray/jobs-gateway.js", [], { ...jobsEnv, EVALUATOR_JOBS_PORT: "0" });
+  const gateway = launch("dist/application/ray/entries/jobs-gateway.mjs", [], { ...jobsEnv, EVALUATOR_JOBS_PORT: "0" });
   try {
     for (let i = 0; i < 100 && !/HTTPS :(\d+)/.test(gateway.output()); i++) await delay(50);
     const port = /HTTPS :(\d+)/.exec(gateway.output())?.[1]; assert.ok(port, gateway.output());
@@ -229,18 +230,18 @@ if (spawnSync(openssl, ["version"], { windowsHide: true }).status !== 0) {
       req.on("error", fail); req.end();
     });
     assert.equal(status, 401);
-    record("legacy Jobs gateway listens and enforces authentication");
+    record("Jobs gateway listens and enforces authentication");
   } finally { gateway.child.kill(); await gateway.done; }
 }
 
 const python = process.env.PYTHON_BIN ?? "python";
 if (spawnSync(python, ["--version"], { windowsHide: true }).status !== 0) skipped.push("AgentX Python command: Python unavailable");
 else {
-  const help = await run("dist/adapters/harness/agentx/assets/ascend_metrics.py", ["--help"], "", {}, python);
+  const help = await run("dist/runtimes/agentx/assets/ascend_metrics.py", ["--help"], "", {}, python);
   assert.equal(help.code, 0, help.stderr); assert.match(help.stdout, /--device-id/);
-  const controlled = await run(join(dir, "telemetry.py"), [resolve("dist/adapters/harness/agentx/assets/ascend_metrics.py")], "", {}, python);
+  const controlled = await run(join(dir, "telemetry.py"), [resolve("dist/runtimes/agentx/assets/ascend_metrics.py")], "", {}, python);
   assert.equal(controlled.code, 0, controlled.stderr); assert.match(controlled.stdout, /ascend_npu_utilization_percent/);
-  record("AgentX legacy Python CLI, controlled sampler HTTP output and orderly shutdown");
+  record("AgentX Python CLI, controlled sampler HTTP output and orderly shutdown");
 }
 const report = { checks, skipped };
 await writeFile(join(dir, "verification.json"), JSON.stringify(report, null, 2) + "\n");

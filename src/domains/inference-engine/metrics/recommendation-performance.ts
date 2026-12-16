@@ -4,7 +4,7 @@ import { fingerprintConfig } from "../../../core/results/run-manifest.js";
 import { recommendationFiles } from "./recommendation-files.js";
 import type { JsonValue } from "../../../core/contracts/task.js";
 import { expectPositiveInteger, expectPositiveNumber, expectRecord, rejectUnknown } from "../../../core/validation/input.js";
-import { budgets, legacyBudget, parseBudgetVersion } from "../benchmarks/recommendation/budgets.js";
+import { budgets, currentBudget, legacyBudget, parseBudgetVersion } from "../benchmarks/recommendation/budgets.js";
 import { northStarLengths } from "../benchmarks/recommendation/config.js";
 import { lockedPoint, pointCoordinates, savedPhase, summarizeSamples } from "../benchmarks/recommendation/evidence.js";
 import { sglangDiagnostics } from "../benchmarks/recommendation/counters.js";
@@ -41,7 +41,7 @@ export class RecommendationPerformanceMetrics implements Metrics {
     const meta = source.metadata;
     if (!meta || typeof meta !== "object" || Array.isArray(meta)) throw new TypeError("Invalid recommendation source metadata");
     const vllm = meta.protocol === "vllm";
-    const budget = budgets[parseBudgetVersion(meta.budgetVersion ?? legacyBudget)];
+    const budget = budgets[parseBudgetVersion(meta.scenario === "north-star" ? meta.budgetVersion : currentBudget)];
     const records = new Map(selectedRecords(snapshot).map(item => [item.key.taskId, item]));
     const ids = snapshot.run.taskIds.filter(id => !id.startsWith("profiling-L"));
     if (meta.measurementMode === "profiling" || !ids.length) return { applicable: false, points: [] };

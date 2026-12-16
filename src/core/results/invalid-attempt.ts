@@ -1,4 +1,4 @@
-import type { AttemptKey, AttemptPaths, AttemptRecord, Failure, EvaluationKind } from "../contracts/result.js";
+import type { AttemptKey, AttemptPaths, AttemptRecord, Failure } from "../contracts/result.js";
 import type { RunStore } from "../contracts/run-store.js";
 import { buildFileManifest } from "../artifacts/artifacts.js";
 import { normalizeFailure } from "../errors/classify.js";
@@ -10,14 +10,12 @@ export async function saveInvalidAttempt(
   paths: AttemptPaths,
   startedAt: string,
   errors: Failure[],
-  evaluationKind: EvaluationKind,
 ): Promise<AttemptRecord> {
   const finishedAt = new Date().toISOString();
   const files = await buildFileManifest(paths.root, []);
   const record: AttemptRecord = {
-    key, evaluationKind,
-    solve: null, verdict: null, errors: errors.map(error => normalizeFailure(error)),
-    executionStatus: "failed", scoreStatus: evaluationKind === "performance" ? "not-applicable" : "invalid",
+    key, schemaVersion: 2, errors: errors.map(error => normalizeFailure(error)),
+    executionStatus: "failed", assessment: { status: "unavailable", reason: errors[0]?.code ?? "No worker result" },
     cleanupStatus: errors.some(error => error.phase === "cleanup") ? "unconfirmed" : "cleaned",
     collection: { trajectory: "missing", artifacts: "missing" },
     environments: { solve: null, verify: null }, startedAt, finishedAt,

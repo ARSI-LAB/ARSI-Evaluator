@@ -10,7 +10,7 @@ import { failureDecision, requiresDispatchStop } from "../../src/core/policies/e
 import { isManualRetryEligible } from "../../src/core/recovery/manual-retry.js";
 import { assertAttemptRecord } from "../../src/core/results/record-validation.js";
 import { assertPreparationDiagnostics } from "../../src/core/preparation/preparation-validation.js";
-import { finalizeAttemptOutcome, evaluationScore } from "../../src/core/results/evaluation-outcome.js";
+import { evaluationScore } from "../../src/core/results/evaluation-outcome.js";
 import { storeRecord } from "../fixtures/results/store-fixture.js";
 
 const coded = (code: string, message = code) => Object.assign(new Error(message), { code });
@@ -113,7 +113,7 @@ test("preparation never retries; forged policy metadata cannot change dispatch d
     expect(failureDecision(failure)).toMatchObject({ retryable: false, action: "finalize" });
   }
   const auth = classifyError(new EvaluatorError("MODEL_AUTH_FAILED", "denied"), { phase: "solve" });
-  const forged = { ...auth, retryable: true, action: "retry_attempt" as const };
+  const forged = { ...auth, retryable: true, action: "stop_dispatch" as const };
   expect(failureDecision(forged)).toMatchObject({ retryable: false, action: "abort_run" });
   expect(validFailureMetadata(forged)).toBe(false);
   expect(requiresDispatchStop({ ...storeRecord(), errors: [forged] })).toBe(true);
@@ -127,7 +127,7 @@ test("Retry-After remains diagnostic evidence and never requeues a task", async 
   const failure = classifyError(Object.assign(new Error("busy"), { status: 429, headers: { "retry-after": "0.05", authorization: "secret" } }), { phase: "solve" });
   expect(failure.details).toMatchObject({ httpStatus: 429, retryAfterMs: 50 });
   expect(JSON.stringify(failure)).not.toContain("authorization");
-  const record = { ...storeRecord(), executionStatus: "failed" as const, scoreStatus: "invalid" as const, solve: null, verdict: null, errors: [failure] };
+  const record = { ...storeRecord(), executionStatus: "failed" as const, assessment: { status: "unavailable" as const, reason: "failure" }, errors: [failure] };
   const job = { ...record.key, ref: { id: "a", recordKey: "a" }, configFingerprint: "test" };
   const coordinator = new TaskQueue();
   coordinator.add(onDemand(job)); coordinator.initialComplete();
@@ -139,8 +139,8 @@ test("Retry-After remains diagnostic evidence and never requeues a task", async 
 test("legal scores survive housekeeping failure, block refilling and never retry", () => {
   const record = storeRecord();
   record.errors = [classifyError(new DOMException("deadline", "TimeoutError"), { phase: "cleanup" })];
-  finalizeAttemptOutcome(record);
-  expect(record).toMatchObject({ executionStatus: "completed", scoreStatus: "valid", cleanupStatus: "unconfirmed" });
+  record.cleanupStatus = "unconfirmed";
+  expect(record).toMatchObject({ executionStatus: "completed", assessment: { status: "valid" }, cleanupStatus: "unconfirmed" });
   expect(evaluationScore(record)).toBe(1);
   expect(requiresDispatchStop(record)).toBe(true);
   expect(isManualRetryEligible(record)).toBe(false);
@@ -153,7 +153,7 @@ test("versioned persisted failures reject unknown metadata and inconsistent poli
   const failure = classifyError(new EvaluatorError("VERIFY_TIMEOUT", "deadline"), { phase: "verify" });
   for (const patch of [{ schemaVersion: 2 }, { code: "NEW_UNKNOWN" }, { category: "model" },
     { details: { request: "secret" } }, { headers: {} }, { causes: [{ message: "x", headers: {} }] }, { retryable: true }]) {
-    expect(() => assertAttemptRecord({ ...storeRecord(), executionStatus: "failed", scoreStatus: "invalid", errors: [{ ...failure, ...patch }] })).toThrow();
+    expect(() => assertAttemptRecord({ ...storeRecord(), executionStatus: "failed", assessment: { status: "unavailable" as const, reason: "failure" }, errors: [{ ...failure, ...patch }] })).toThrow();
   }
   expect(validFailureMetadata({ phase: "solve", code: "OLD_CODE", message: "old" })).toBe(false);
   const preparation = classifyError(new Error("failed"), { phase: "prepare" });

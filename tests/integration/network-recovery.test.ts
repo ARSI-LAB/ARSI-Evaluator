@@ -1,3 +1,4 @@
+import { harnessResult } from "../../src/domains/harness/result.js";
 import { mkdtemp, readFile, readdir, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -40,8 +41,7 @@ test.each(["solve", "verify"] as const)("a %s image build failure never starts a
   expect(builds).toBe(1);
   expect(value.inputs).toHaveLength(phase === "solve" ? 0 : 1);
   expect(result.attemptHistory).toHaveLength(1);
-  expect(result.records[0]).toMatchObject({ scoreStatus: "invalid", verdict: null,
-    errors: [expect.objectContaining({ code: "ENV_IMAGE_BUILD_FAILED", retryable: false, action: "finalize" })] });
+  expect(result.records[0]).toMatchObject({ assessment: { status: "unavailable" }, result: { payload: { verdict: null } }, errors: [expect.objectContaining({ code: "ENV_IMAGE_BUILD_FAILED", retryable: false, action: "finalize" })] });
   const directory = join(value.config.experiment.output.directory, result.run.runId);
   await value.components.store.close();
   await expect(runEngine({ ...value, signal: new AbortController().signal, resumeDirectory: directory,
@@ -66,7 +66,7 @@ test("100 tasks / 25 slots / three network failures yield 100 attempts and 97 sc
   expect(snapshot.attemptHistory).toHaveLength(100); expect(snapshot.records).toHaveLength(100);
   expect(snapshot.records.filter(isEvaluationComplete)).toHaveLength(97);
   expect(snapshot.records.flatMap(record => record.errors)).toHaveLength(3);
-  expect(snapshot.records.filter(record => record.verdict?.score === 0)).toHaveLength(0);
+  expect(snapshot.records.filter(record => harnessResult(record)?.verdict?.score === 0)).toHaveLength(0);
   expect(progress.at(-1)?.summary).toMatchObject({ total: 100, completed: 100 });
   expect(progress.at(-1)?.message).toContain("progress 100/100");
   expect(progress.every(event => (event.summary?.completed ?? 0) <= 100)).toBe(true);

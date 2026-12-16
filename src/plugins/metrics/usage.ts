@@ -6,7 +6,7 @@ export function computeUsage(snapshot: ResultSnapshot) {
   const records = selectedRecords(snapshot);
   const sum = (field: keyof Usage) => {
     const known = records
-      .map(record => record.solve?.usage[field])
+      .map(record => record.accounting?.usage[field])
       .filter((value): value is number => value !== null && value !== undefined);
     const total = known.reduce((sum, value) => sum + value, 0);
     if (!Number.isSafeInteger(total) || total < 0) throw new Error(`Invalid ${field} sum`);

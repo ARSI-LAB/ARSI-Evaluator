@@ -1,3 +1,4 @@
+import { inferenceResult } from "arsi-evaluator";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { classifyError } from "arsi-evaluator";
@@ -24,13 +25,16 @@ test("a diagnostic stop failure keeps verified formal measurements for offline r
   const digest = "a".repeat(64);
   snapshot.run.source = { source: "aisbench:native", revision: "2", files: [], metadata: { bundleDigest: digest } };
   const group = { model: "vision", dataset: "textvqa", concurrency: 8, status: "measured" };
-  const formal = { ...record.solve!, observations: { schemaVersion: 1, kind: "aisbench-native", bundleDigest: digest, taskId: record.key.taskId, phase: "performance", groups: [group] } };
+  const payload = inferenceResult(record)!;
+  const formal = { ...payload.measurement!, observations: { schemaVersion: 1, kind: "aisbench-native", bundleDigest: digest, taskId: record.key.taskId, phase: "performance", groups: [group] } };
   const common = { startedAt: record.startedAt, finishedAt: record.finishedAt, evidencePath: "c8" };
-  record.steps = [
-    { ...common, name: "performance", solve: formal, verdict: { passed: null, details: null }, errors: [] },
-    { ...common, name: "profiling", solve: null, verdict: null, errors: [classifyError(new Error("stop_profile unconfirmed"), { phase: "solve" })] },
+  payload.steps = [
+    { ...common, name: "performance", evidencePath: "performance", measurement: formal, verdict: { passed: null, details: null }, errors: [] },
+    { ...common, name: "profiling", evidencePath: "profiling", measurement: null, verdict: null, errors: [classifyError(new Error("stop_profile unconfirmed"), { phase: "solve" })] },
   ];
-  record.solve = null;
+  payload.measurement = null;
+  payload.verdict = null;
+  record.assessment = { status: "invalid", reason: "Diagnostic failure" };
   record.executionStatus = "failed";
   const metrics = await new NativePerformanceMetrics().compute(snapshot);
   expect(metrics.points[0]).toMatchObject({ status: "partial", groups: [group], collections: [{ profiling: { status: "failed", error: "stop_profile unconfirmed" } }] });

@@ -49,7 +49,6 @@ function imageTiming(value: unknown): boolean {
     ["memory", "shared", "image", "built", "reference"].includes(source));
 }
 
-/** Optional diagnostics remain compatible with historical batch manifests. */
 export function assertPreparationDiagnostics(value: unknown): void {
   if (!object(value)) throw new TypeError("Invalid preparation diagnostics");
   if (!failure(value.failure)) throw new TypeError("Invalid preparation failure");

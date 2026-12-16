@@ -39,7 +39,7 @@ async function experiment(mode = "pass") {
   ] }]));
   await writeFile(config, JSON.stringify({
     services: { default: { model: "fixture", base_url: "https://fixture.invalid", api_key: "${EXTENSION_KEY}" } },
-    benchmark: { name: "cli-fixture", solver: { name: "cli-fixture", config: { mode } } },
+    benchmark: { name: "cli-fixture" }, evaluation: { solver: { name: "cli-fixture", config: { mode } } },
     environment: "local", output: { directory: "./results" },
   }));
   vi.stubEnv("EXTENSION_KEY", "fixture-secret");

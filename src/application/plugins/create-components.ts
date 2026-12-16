@@ -3,7 +3,9 @@ import { resolve } from "node:path";
 
 import { assertServiceBindings } from "../../core/policies/service-bindings.js";
 import { type LoadedConfig } from "../../config/loaded.js";
-import type { Benchmark } from "../../core/contracts/benchmark.js";
+import { runtimeSelection } from "../../core/policies/service-bindings.js";
+import type { TaskSource } from "../../core/contracts/protocol.js";
+import { bindProtocol } from "../../core/execution/bind-protocol.js";
 import type { Metrics } from "../../core/contracts/metrics.js";
 import type { RunComponents } from "../../core/contracts/components.js";
 import type { PluginRegistry } from "./open-registry.js";
@@ -25,6 +27,7 @@ export type RunComponentOptions = {
 
 export function createPluginRuntime(config: LoadedConfig, experimentDir: string, pluginPatchPath?: string, onWarning?: (message: string) => void, configTransport?: ConfigTransportLookup, network = new NetworkRuntime(config.network)) {
   assertServiceBindings(config);
+  const selected = runtimeSelection(config.experiment);
   const configDirectory = resolve(experimentDir);
   const services = Object.fromEntries(
     Object.entries(config.auths).map(([name, auth]) => {
@@ -33,8 +36,7 @@ export function createPluginRuntime(config: LoadedConfig, experimentDir: string,
       return [name, { model, auth }];
     }),
   );
-  const selected = config.experiment.solver.service;
-  const model = selected ? config.experiment.services[selected] : undefined;
+  const model = selected?.service ? config.experiment.services[selected.service] : undefined;
   const offline: PluginFactoryContext["nativeSolver"] = model?.nativeAuth ? {
     model, native: { source: model.nativeAuth.source ?? "auto", async acquire() {
       throw new Error("Offline configuration cannot grant native credentials");
@@ -44,15 +46,12 @@ export function createPluginRuntime(config: LoadedConfig, experimentDir: string,
     ...(offline ? { nativeSolver: offline } : {}),
     network,
     benchmarkName: config.benchmarkName ?? config.experiment.benchmark.name,
-    solverName: config.experiment.solver.name,
+    ...(selected ? { componentName: selected.name } : {}),
     hardware: config.experiment.hardware ?? "npu",
-    phaseTimeouts: {
-      ...(config.experiment.run.solveTimeoutSeconds === undefined ? {} : { solveTimeoutSeconds: config.experiment.run.solveTimeoutSeconds }),
-      ...(config.experiment.run.verifyTimeoutSeconds === undefined ? {} : { verifyTimeoutSeconds: config.experiment.run.verifyTimeoutSeconds }),
-    },
+    ...(config.experiment.protocolOptions && { protocolOptions: structuredClone(config.experiment.protocolOptions) }),
     imageConfigFingerprint: fingerprintImageConfig(config.experiment as unknown as import("../../core/contracts/task.js").JsonValue, configTransport),
     services,
-    ...(config.experiment.solver.service === undefined ? {} : { solverService: config.experiment.solver.service }),
+    ...(selected?.service === undefined ? {} : { serviceName: selected.service }),
     environmentName: config.experiment.environment.name,
     configDirectory,
     ...(pluginPatchPath === undefined ? {} : { pluginPatchPath }),
@@ -62,20 +61,33 @@ export function createPluginRuntime(config: LoadedConfig, experimentDir: string,
 }
 
 async function instantiateBenchmark(
-  registry: PluginRegistry,
-  config: LoadedConfig,
-  runtime: PluginFactoryContext,
-): Promise<Benchmark> {
-  const createBenchmark = registry.ctx.evaluator.prepare("benchmark", config.experiment.benchmark);
-  const createVerifier = config.experiment.verifier ? registry.ctx.evaluator.prepare("verifier", config.experiment.verifier) : undefined;
-  const route = config.experiment.verifier?.service;
-  const boundVerifier = route === undefined ? undefined : runtime.services[route];
-  if (route !== undefined && !boundVerifier) throw new TypeError(`Verifier service ${route} is unavailable`);
-  const verifier = createVerifier ? await createVerifier({ ...runtime,
-    ...(route === undefined ? {} : { verifierService: route }) }) : undefined;
-  const benchmark = await createBenchmark({ ...runtime, ...(verifier ? { verifier } : {}) });
-  benchmark.validateRun?.(structuredClone(config.experiment));
-  return benchmark;
+  registry: PluginRegistry, config: LoadedConfig, runtime: PluginFactoryContext,
+  includeExecutor: boolean,
+  createDomain = registry.ctx.evaluator.prepareDomain(config.experiment),
+  createBenchmark = registry.ctx.evaluator.prepare("benchmark", config.experiment.benchmark),
+) {
+  const evaluator = registry.ctx.evaluator;
+  const input = config.experiment;
+  const registration = evaluator.protocol(input.protocol);
+  const domain = await createDomain(runtime, includeExecutor);
+  // The executor can hold a live login binding. Only the execution protocol needs it.
+  const components = new Map(domain);
+  if (input.runtimeSlot !== undefined) components.delete(input.runtimeSlot);
+  const { nativeSolver: _nativeSolver, ...benchmarkRuntime } = runtime;
+  const benchmark = await createBenchmark({ ...benchmarkRuntime, components });
+  benchmark.validateRun?.(structuredClone(input));
+  const protocol = registration.create(structuredClone(input), benchmark);
+  if (protocol.codec !== registration.codec) throw new TypeError("Execution and offline reporting must share the registered codec");
+  const protocolIdentity = bindProtocol(protocol, benchmark, input);
+  if (protocol.resources?.length && (config.deployment || evaluator.executionLocation(input.scheduler.name) === "remote"))
+    throw new TypeError("This scheduler cannot retain shared resources between attempts");
+  const selected = input.runtimeSlot && includeExecutor ? domain.get(input.runtimeSlot)?.value : undefined;
+  if (selected !== undefined && !isRuntime(selected)) throw new TypeError("Runtime component requires requirements()");
+  return { benchmark, protocol, protocolIdentity, domain, ...(selected && { executor: selected }) };
+}
+
+function isRuntime(value: unknown): value is import("../../core/contracts/component.js").RuntimeComponent {
+  return !!value && typeof value === "object" && "requirements" in value && typeof value.requirements === "function";
 }
 
 /** Resources created here belong to the caller's registry, including on failure. */
@@ -91,6 +103,7 @@ export async function createRunComponents(
   await registry.loadPlugins(plugins.map(plugin => plugin.id));
   const createDecorators = registry.prepareStoreDecorators(plugins);
   const reportingSelections = [
+    { role: "protocol" as const, name: config.experiment.protocol },
     ...config.experiment.metrics.map(selection => ({ role: "metrics" as const, name: selection.name })),
     { role: "reporter" as const, name: config.experiment.reporter.name },
   ];
@@ -102,8 +115,9 @@ export async function createRunComponents(
   }));
   // Resolve names and validate every private config before any factory can
   // allocate a workspace, start a process, or perform model I/O.
+  const createDomain = ctx.evaluator.prepareDomain(config.experiment, options.nativeSolver);
+  const createSource = ctx.evaluator.prepare("benchmark", config.experiment.benchmark);
   const createEnvironment = ctx.evaluator.prepare("environment", config.experiment.environment);
-  const createSolver = ctx.evaluator.prepare("solver", config.experiment.solver);
   const createMetrics = config.experiment.metrics.map(selection => ctx.evaluator.prepare("metrics", selection));
   const createReporter = ctx.evaluator.prepare("reporter", config.experiment.reporter);
   const createStore = ctx.evaluator.prepare("store", config.experiment.store);
@@ -113,12 +127,12 @@ export async function createRunComponents(
     ...(options.signal ? { signal: options.signal } : {}),
     ...(imageConfigFingerprint ? { imageConfigFingerprint } : {}) };
   registry.ctx.effect(() => () => runtime.network.dispose(), "Network client lifecycle");
-  const benchmark = await instantiateBenchmark(registry, config, runtime);
   let binding = options.solverRuntimeBinding;
-  if (options.prepareRuntime && !binding) {
-    const { solver, environment, scheduler } = config.experiment;
+  const solver = runtimeSelection(config.experiment);
+  if (options.prepareRuntime && !binding && solver) {
+    const { environment, scheduler } = config.experiment;
     const prepared = await prepareRaySolverRuntime(solver, environment.name, experimentDir,
-      (role, name) => ctx.evaluator.configTransport(role, name), options.signal ?? new AbortController().signal,
+      (_role, name) => ctx.evaluator.configTransport("component/" + config.experiment.protocol + "/" + config.experiment.runtimeSlot, name), options.signal ?? new AbortController().signal,
       options.resumeDirectory, runtime.network, scheduler.name !== "ray");
     if (prepared) {
       registry.ctx.effect(() => prepared.dispose, "Frozen solver runtime");
@@ -126,26 +140,31 @@ export async function createRunComponents(
     }
   }
   const bound = binding ? { ...runtime, solverRuntimeBinding: binding } : runtime;
+  const assembled = await instantiateBenchmark(registry, config, bound, true, createDomain, createSource);
+  const { protocolIdentity } = assembled;
+  if (Object.values(config.auths).some(({ value }) => value && Object.values(protocolIdentity).some(field =>
+      typeof field === "string" && (field === value || value.length >= 8 && field.includes(value)))))
+    throw new TypeError("Credential in protocol identity");
   const environment = await createEnvironment(bound);
-  const solver = await createSolver(options.nativeSolver ? { ...bound, nativeSolver: options.nativeSolver } : bound);
   const reportingRuntime = { configDirectory: runtime.configDirectory, resolvePath: runtime.resolvePath };
   const metrics: Metrics[] = [];
   for (const createMetric of createMetrics) metrics.push(await createMetric(reportingRuntime));
   const reporter = await createReporter(reportingRuntime);
-  let store = await createStore(runtime);
+  let store = await createStore({ ...runtime, resultCodec: assembled.protocol.codec });
   for (const createDecorator of createDecorators) store = await (await createDecorator(runtime))(store);
   const scheduler = await createScheduler(bound);
+  if (assembled.protocol.resources?.length && scheduler.executionLocation === "remote")
+    throw new TypeError("This scheduler cannot retain shared resources between attempts");
 
   return {
+    ...assembled,
     ...(binding ? {
       runtimeReference: { digest: binding.digest, entry: binding.entry },
       async retainRuntime(directory: string, signal: AbortSignal) {
         await retainRunSolverRuntime(directory, { ...binding, dispose: async () => undefined }, signal);
       },
     } : {}),
-    benchmark,
     environment,
-    solver,
     metrics,
     reporter,
     store,
@@ -166,8 +185,8 @@ export async function createBenchmark(
   registry: PluginRegistry,
   config: LoadedConfig,
   experimentDir: string,
-): Promise<Benchmark> {
+): Promise<TaskSource> {
   const runtime = createPluginRuntime(config, experimentDir, registry.patch.patchPath ?? undefined);
   registry.ctx.effect(() => () => runtime.network.dispose(), "Network client lifecycle");
-  return instantiateBenchmark(registry, config, runtime);
+  return (await instantiateBenchmark(registry, config, runtime, false)).benchmark;
 }

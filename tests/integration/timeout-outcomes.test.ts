@@ -1,3 +1,4 @@
+import { harnessResult } from "../../src/domains/harness/result.js";
 import { attemptTimeoutKind } from "../../src/core/results/evaluation-outcome.js";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -14,7 +15,7 @@ import { HarborScoreMetrics } from "../../src/domains/harness/metrics/harbor-sco
 const harborScore = new HarborScoreMetrics({ dimensions: [] });
 import { renderMarkdown } from "../../src/plugins/reporters/markdown.js";
 import { harness, source } from "../fixtures/engine/fakes.js";
-import { storeRun, trajectoryLines } from "../fixtures/results/store-fixture.js";
+import { storeRun, fixtureTrajectory } from "../fixtures/results/store-fixture.js";
 
 const fixtures: { root: string; value: ReturnType<typeof harness> }[] = [];
 afterEach(async () => {
@@ -44,7 +45,7 @@ test.each([
   const value = await fixture();
   value.config.experiment.run.taskIds = ["a"];
   value.config.experiment.run.timeoutSeconds = 2;
-  value.config.experiment.run[phase === "solve" ? "solveTimeoutSeconds" : "verifyTimeoutSeconds"] = override;
+  value.config.experiment.protocolOptions = { [phase === "solve" ? "solveTimeoutSeconds" : "verifyTimeoutSeconds"]: override };
   const prepare = value.components.benchmark.prepare.bind(value.components.benchmark);
   value.components.benchmark.prepare = async (...args) => ({ ...await prepare(...args), phaseTimeoutSeconds: { [phase]: taskLimit } });
   if (phase === "solve") {
@@ -57,18 +58,17 @@ test.each([
   const result = await runEngine({ ...value, signal: new AbortController().signal });
   expect(result.records[0]?.executionStatus).toBe(status);
   if (phase === "solve" && override < taskLimit)
-    expect(result.records[0]).toMatchObject({ scoreStatus: "valid", verdict: { score: 1 },
-      errors: expect.arrayContaining([expect.objectContaining({ code: "SOLVER_AGENT_TIMEOUT" })]) });
-  if (status === "failed") expect(result.records[0]).toMatchObject({ scoreStatus: "invalid", verdict: null });
+    expect(result.records[0]).toMatchObject({ assessment: { status: "valid" }, result: { payload: { verdict: { score: 1 } } }, errors: expect.arrayContaining([expect.objectContaining({ code: "SOLVER_AGENT_TIMEOUT" })]) });
+  if (status === "failed") expect(result.records[0]).toMatchObject({ assessment: { status: "unavailable" }, result: { payload: { verdict: null } },  });
 });
 
 test("a long phase override cannot extend a shorter whole-task deadline", async () => {
   const value = await fixture({ wait: true });
   value.config.experiment.run.taskIds = ["a"];
   value.config.experiment.run.timeoutSeconds = 0.05;
-  value.config.experiment.run.solveTimeoutSeconds = 100;
+  value.config.experiment.protocolOptions = { solveTimeoutSeconds: 100 };
   const result = await runEngine({ ...value, signal: new AbortController().signal });
-  expect(result.records[0]).toMatchObject({ executionStatus: "agent_timeout", verdict: null });
+  expect(result.records[0]).toMatchObject({ executionStatus: "timed-out", result: { payload: { verdict: null } } });
   expect(value.events).not.toContain("verify");
   expect(result.records[0]!.durationMs).toBeLessThan(2000);
 });
@@ -88,7 +88,7 @@ test("runTask without an explicit whole-task budget can solve past the old 300-s
 
 test("a run can force a valid zero after solve timeout and skip the task on resume", async () => {
   const value = await fixture();
-  value.config.experiment.run.scoreAfterSolveTimeout = false;
+  value.config.experiment.protocolOptions = { scoreAfterSolveTimeout: false };
   const prepare = value.components.benchmark.prepare.bind(value.components.benchmark);
   value.components.benchmark.prepare = async (...args) => ({ ...await prepare(...args), phaseTimeoutSeconds: { solve: 0.03 } });
   const solve = value.components.solver.solve.bind(value.components.solver);
@@ -102,7 +102,7 @@ test("a run can force a valid zero after solve timeout and skip the task on resu
   expect(calls).toEqual(["a", "b", "c"]);
   expect(value.events.filter(event => event === "verify")).toHaveLength(2);
   expect(result.run.status).toBe("completed");
-  expect(result.records[0]).toMatchObject({ executionStatus: "agent_timeout", solve: null, verdict: null });
+  expect(result.records[0]).toMatchObject({ executionStatus: "timed-out", result: { payload: { solve: null, verdict: null } },  });
   expect(computeSuccessRate(result)).toMatchObject({ selected: 3, denominator: 3, invalid: 0, passed: 2, rate: 2 / 3 });
   expect((await harborScore.compute(result)).meanReward).toBe(2 / 3);
   expect(renderMarkdown(result, {})).toContain("| a | timeout (agent) | 0 |");
@@ -125,7 +125,7 @@ test("a task-wide deadline reached during solving is also an Agent timeout", asy
   };
   const result = await runEngine({ ...value, signal: new AbortController().signal });
   expect(result.run.status).toBe("completed");
-  expect(result.records[0]).toMatchObject({ executionStatus: "agent_timeout", });
+  expect(result.records[0]).toMatchObject({ executionStatus: "timed-out", });
   expect(await value.components.store.listAttempts()).toHaveLength(1);
 });
 
@@ -138,7 +138,7 @@ test.each(["partial", "missing-session", "missing-trajectory", "export-failure"]
     value.components.benchmark.prepare = async (...args) => ({ ...await prepare(...args), phaseTimeoutSeconds: { solve: 0.15 } });
     value.components.solver.solve = async (_input, _session, context) => {
       if (evidence !== "missing-trajectory")
-        await writeFile(join(context.paths.agent, "trajectory.jsonl"), trajectoryLines([1], context.key));
+        await writeFile(join(context.paths.agent, "trajectory.json"), fixtureTrajectory([1], context.key));
       if (evidence !== "missing-session")
         await writeFile(join(context.paths.agent, "session.jsonl"), '{"fixture":true}\n');
       await untilAborted(context.signal);
@@ -147,10 +147,10 @@ test.each(["partial", "missing-session", "missing-trajectory", "export-failure"]
     const result = await runEngine({ ...value, signal: new AbortController().signal });
     const record = result.records[0]!;
     if (evidence === "export-failure") {
-      expect(record).toMatchObject({ executionStatus: "failed", scoreStatus: "invalid", verdict: null, cleanupStatus: "cleaned" });
+      expect(record).toMatchObject({ executionStatus: "failed", assessment: { status: "unavailable" }, result: { payload: { verdict: null } }, cleanupStatus: "cleaned" });
       expect(value.events).not.toContain("verify");
     } else {
-      expect(record).toMatchObject({ executionStatus: "completed", scoreStatus: "valid", verdict: { score: 1 }, cleanupStatus: "cleaned" });
+      expect(record).toMatchObject({ executionStatus: "completed", assessment: { status: "valid" }, result: { payload: { verdict: { score: 1 } } }, cleanupStatus: "cleaned" });
       expect(computeSuccessRate(result)).toMatchObject({ denominator: 1, passed: 1, invalid: 0, rate: 1 });
     }
     if (evidence === "partial") {
@@ -188,8 +188,8 @@ test("environment deadline is invalid immediately, even when task retries are en
   expect(drained).toBe(true);
   const attempts = await value.components.store.listAttempts();
   expect(attempts).toHaveLength(1);
-  expect(attempts[0]?.record).toMatchObject({ executionStatus: "failed", });
-  expect(result.records[0]?.executionStatus).toBe("failed");
+  expect(attempts[0]?.record).toMatchObject({ executionStatus: "timed-out", assessment: { status: "unavailable" } });
+  expect(result.records[0]?.executionStatus).toBe("timed-out");
 });
 
 test("exhausted verifier timeouts are invalid even with a successful solve; other tasks continue", async () => {
@@ -205,8 +205,8 @@ test("exhausted verifier timeouts are invalid even with a successful solve; othe
   };
   const result = await runEngine({ ...value, signal: new AbortController().signal });
   expect(failures).toBe(1);
-  expect(result.records[0]).toMatchObject({ executionStatus: "failed", verdict: null });
-  expect(result.records[0]?.solve).not.toBeNull();
+  expect(result.records[0]).toMatchObject({ executionStatus: "failed", result: { payload: { verdict: null } } });
+  expect(harnessResult(result.records[0])?.solve).not.toBeNull();
   expect(computeSuccessRate(result)).toMatchObject({ denominator: 2, invalid: 1, passed: 2, rate: 1 });
   expect((await harborScore.compute(result)).meanReward).toBe(1);
   expect(planResume(result.run, await value.components.store.listAttempts(), result.run.configFingerprint).restartTaskIds).toEqual(["a"]);
@@ -246,6 +246,6 @@ test("Ray infrastructure cancellation cannot be misclassified by an aborting har
   };
   const result = await runTask(onDemand({ runId: storeRun.runId, taskId: "a", attemptId: "first", ref: { id: "a", recordKey: "a" },
     configFingerprint: storeRun.configFingerprint }), value.components, source, controller.signal);
-  expect(result).toMatchObject({ executionStatus: "failed", verdict: null });
+  expect(result).toMatchObject({ executionStatus: "failed", result: { payload: { verdict: null } } });
   expect(computeSuccessRate(await value.components.store.snapshot())).toMatchObject({ denominator: 0, invalid: 1 });
 });

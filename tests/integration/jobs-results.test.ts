@@ -1,3 +1,4 @@
+import { storeRun } from "../fixtures/results/store-fixture.js";
 import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -44,7 +45,7 @@ test("downloading into an existing run directory merges manifests, reports, and 
       await attempt(attemptId, attemptStatus);
       await writeFile(
         join(remote, "manifest.json"),
-        JSON.stringify({ runId, remoteAttempts }),
+        JSON.stringify({ ...storeRun, taskIds: ["task-a"], runId, remoteAttempts }),
       );
       await writeFile(join(remote, "metrics.json"), JSON.stringify({ "success-rate": attemptStatus }));
       await writeFile(join(remote, "report.md"), `report for ${attemptId}`);

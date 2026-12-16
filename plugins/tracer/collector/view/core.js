@@ -78,7 +78,7 @@ function trajMeta(traj){
   const model=raw?(raw.indexOf("/")>=0?raw.split("/").slice(-1)[0]:raw):"";
   return {steps,cls,model,tok};
 }
-// trajectory.jsonl of an agentx profiling run only holds start/harness/end, with no agent steps.
+// The trajectory of an AgentX profiling run only holds start/harness/end, with no agent steps.
 // Such epochs show a run overview instead of a 0-step trace card, avoiding an empty waterfall on open.
 function profilingOnly(){
   if(!SUMMARIES.size||!TRACES.length)return false;

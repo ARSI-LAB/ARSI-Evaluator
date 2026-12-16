@@ -24,7 +24,7 @@ export async function checkInferenceService(context: DoctorContext, options: {
   load: ProbeNode; paths: string[]; dataOnly?: boolean; profile?: Record<string, unknown>; localPython?: string;
 }) {
   const { experiment, signal, check } = context;
-  const model = !options.dataOnly && experiment.solver.service ? experiment.services[experiment.solver.service] : undefined;
+  const model = !options.dataOnly && experiment.components.driver?.service ? experiment.services[experiment.components.driver.service] : undefined;
   const service = model?.endpoint ? { model: model.name, root: inferenceServiceRoot(model.endpoint), key: context.serviceKey } : {};
   const script = await readFile(join(agentXAssets, "check_inference.py"), "utf8");
   await check(options.dataOnly ? "Load generator: dataset tools and inputs" : "Load generator: model service and workload inputs",

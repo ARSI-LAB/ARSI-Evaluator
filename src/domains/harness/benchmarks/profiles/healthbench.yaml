@@ -1,5 +1,6 @@
 id: healthbench
 role: benchmark
+protocol: harness
 plugin:
   name: healthbench
   config:

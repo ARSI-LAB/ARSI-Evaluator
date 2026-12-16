@@ -51,7 +51,7 @@ async function loadExperimentPlugins(
     loaded.add(id);
     decorators.set(id, ctx.evaluator.storeDecoratorNames().filter(name => !before.has(name)));
     for (const selection of ctx.evaluator.entries()) {
-      if ((selection.role === "metrics" || selection.role === "reporter") && !previous.has(`${selection.role}:${selection.name}`)) {
+      if ((selection.role === "metrics" || selection.role === "reporter" || selection.role === "protocol") && !previous.has(`${selection.role}:${selection.name}`)) {
         reportingProviders[`${selection.role}:${selection.name}`] = id;
       }
     }

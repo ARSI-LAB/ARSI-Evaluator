@@ -25,7 +25,7 @@ export class TracerStore implements RunStore {
   private readonly allocations = new Map<string, AttemptPaths>();
   private readonly tails = new Map<string, TrajectoryTailer>();
   private readonly mirror: MirrorQueue;
-  private runId: string | null = null;
+  private run?: { id: string; schema: string; hasLayout: boolean };
   private runDirectory: string | null = null;
 
   constructor(
@@ -58,23 +58,29 @@ export class TracerStore implements RunStore {
 
   async create(root: string, manifest: RunManifest, safeConfig: JsonValue): Promise<void> {
     await this.inner.create(root, manifest, safeConfig);
-    this.runId = manifest.runId;
-    this.runDirectory = join(root, manifest.runId);
-    await this.client.begin(manifest.runId, manifest.configFingerprint, manifest.configSummary);
+    await this.begin(join(root, manifest.runId), manifest);
   }
 
   async open(runDir: string): Promise<RunManifest> {
     const manifest = await this.inner.open(runDir);
-    this.runId = manifest.runId;
-    this.runDirectory = runDir;
-    await this.client.begin(manifest.runId, manifest.configFingerprint, manifest.configSummary);
+    await this.begin(runDir, manifest);
     return manifest;
+  }
+
+  private async begin(directory: string, manifest: RunManifest) {
+    this.run = { id: manifest.runId, schema: manifest.protocol.resultSchema, hasLayout: !!manifest.resultLayout };
+    this.runDirectory = directory;
+    await this.client.begin(manifest.runId, manifest.configFingerprint, manifest.configSummary);
+  }
+
+  private get archived(): boolean {
+    return this.run?.schema === "inference.measurement" && this.run.hasLayout;
   }
 
   async allocate(key: AttemptKey): Promise<AttemptPaths> {
     const paths = await this.inner.allocate(key);
     this.allocations.set(keyOf(key), paths);
-    if (!paths.measurementPoint) this.tail(key, paths);
+    if (!this.archived) this.tail(key, paths);
     return paths;
   }
 
@@ -84,11 +90,13 @@ export class TracerStore implements RunStore {
 
   async updateRun(patch: Parameters<RunStore["updateRun"]>[0]): Promise<void> {
     await this.inner.updateRun(patch);
-    if (this.runId && patch.status !== undefined && patch.status !== "running") {
+    // New runs lock the evidence layout only when the task selection is saved.
+    if (this.run && patch.resultLayout) this.run.hasLayout = true;
+    if (this.run && patch.status !== undefined && patch.status !== "running") {
       await this.stopTails();
       // Finish must observe every attempt: the export reads what the Collector has already stored.
       await this.mirror.flush();
-      await this.client.finish(this.runId);
+      await this.client.finish(this.run.id);
       await this.exportArtifacts();
     }
   }
@@ -99,7 +107,7 @@ export class TracerStore implements RunStore {
    * the UI. Best effort: a failure here must never change the run outcome.
    */
   private async exportArtifacts(): Promise<void> {
-    const runId = this.runId;
+    const runId = this.run?.id;
     const base = this.runDirectory;
     if (!runId || !base) return;
     const epoch = encodeURIComponent(runId);
@@ -194,7 +202,7 @@ export class TracerStore implements RunStore {
       lines = await this.readTrajectory(record, paths);
     }
     const summaryPaths = files.files.map(entry => entry.path).filter(path => path.endsWith("/agentx-summary.json"));
-    const summaries = (await Promise.all((summaryPaths.length ? summaryPaths : ["agent/agentx-summary.json"])
+    const summaries = (await Promise.all(summaryPaths
       .map(path => this.readSummary(record, paths, path)))).filter(summary => summary !== null);
     const state = JSON.stringify(record);
     const bytes = lines.reduce((total, line) => total + line.length, 0) + summaries.reduce((total, entry) => total + entry.line.length, 0) + state.length;
@@ -218,7 +226,7 @@ export class TracerStore implements RunStore {
     try {
       const text = await readFile(join(paths.root, path), "utf8");
       const phase = path.slice(0, path.lastIndexOf("/"));
-      const session = paths.measurementPoint && phase !== "agent" ? record.key.attemptId + "/" + phase : record.key.attemptId;
+      const session = this.archived && phase !== "agent" ? record.key.attemptId + "/" + phase : record.key.attemptId;
       return { session, line: JSON.stringify({ session, epoch: record.key.runId, seq: 1, data: JSON.parse(text) as unknown }) };
     } catch (error) {
       if (!isMissing(error)) {
@@ -232,12 +240,8 @@ export class TracerStore implements RunStore {
   private async readTrajectory(record: AttemptRecord, paths: AttemptPaths | undefined, archivedPath?: string): Promise<string[]> {
     if (!paths) return [];
     try {
-      try {
-        const text = await readFile(archivedPath ? join(paths.root, archivedPath) : join(paths.agent, "trajectory.json"), "utf8");
-        return [JSON.stringify(JSON.parse(text))];
-      } catch (error) { if (!isMissing(error)) throw error; }
-      const text = await readFile(join(paths.agent, "trajectory.jsonl"), "utf8");
-      return text.split(/\r?\n/).filter(line => line.trim() !== "");
+      const text = await readFile(archivedPath ? join(paths.root, archivedPath) : join(paths.agent, "trajectory.json"), "utf8");
+      return [JSON.stringify(JSON.parse(text))];
     } catch (error) {
       if (!isMissing(error)) this.clientWarn(record, error);
       return [];

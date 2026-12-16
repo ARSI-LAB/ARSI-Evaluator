@@ -1,3 +1,5 @@
+import * as atif from "../../src/core/artifacts/read-atif.js";
+import { harnessCodec, harnessResult } from "../../src/domains/harness/result.js";
 import { attemptTimeoutKind } from "../../src/core/results/evaluation-outcome.js";
 import { afterEach, expect, test, vi } from "vitest";
 import { mkdtemp, rm, readFile, writeFile } from "node:fs/promises";
@@ -34,7 +36,7 @@ import { EvaluatorError } from "../../src/core/errors/evaluator-error.js";
 import { VerificationError } from "../../src/index.js";
 import { consumeDsh } from "../../src/runtimes/dsh/protocol.js";
 import { planResume } from "../../src/core/recovery/resume.js";
-import { QualityScoreMetrics } from "../../src/plugins/metrics/quality-score.js";
+import { QualityScoreMetrics } from "../../src/domains/harness/metrics/quality-score.js";
 import { HarborScoreMetrics } from "../../src/domains/harness/metrics/harbor-score.js";
 import { SuccessRateMetrics } from "../../src/plugins/metrics/success-rate.js";
 import { MarkdownReporter } from "../../src/plugins/reporters/markdown.js";
@@ -58,12 +60,39 @@ async function taskFixture(options: Parameters<typeof harness>[1] = {}) {
   return result;
 }
 
+test.each(["x", "a", "2"])("a short service key %s matching JSON structure cannot invalidate a verified answer", async value => {
+  const { components, config } = await fixture();
+  config.experiment.run.taskIds = ["a"];
+  config.auths.default = { value, reference: null };
+  components.solver.provenance = async () => ({ runtime: "linux-x64", version: "v24" });
+  const { records, run } = await runEngine({ components, config, signal: new AbortController().signal });
+  expect(run.runtimeProvenance).toMatchObject({ runtime: "linux-x64", version: "v24" });
+  expect(records[0]).toMatchObject({ executionStatus: "completed", cleanupStatus: "cleaned", errors: [],
+    environments: { solve: { fixture: true, phase: "solve" } },
+    result: { payload: { solve: { finalText: "Answer: 42" } } },
+    assessment: { status: "valid", score: 1 }, accounting: { complete: true, usage: { totalTokens: 5 } } });
+});
+
+test.each(["answer", "field", "escaped", "short", "header"])("credential in %s blocks protocol output", async mode => {
+  const { components } = await taskFixture();
+  const secret = mode === "escaped" ? 'fixture"key\\escaped' : mode === "short" || mode === "header" ? "x" : "secret-for-test";
+  const solve = components.solver.solve.bind(components.solver);
+  components.solver.solve = async (...args) => ({ ...await solve(...args),
+    finalText: mode === "field" ? "42" : mode === "short" ? secret : mode === "header" ? "Bearer " + secret : "before " + secret + " after",
+    observations: mode === "field" ? [{ ["prefix" + secret + "suffix"]: true }] : null,
+  });
+  const record = await runTask(onDemand(job), components, source, new AbortController().signal, { sensitiveValues: [secret] });
+  expect(record.executionStatus).toBe("failed");
+  expect(record.errors[0]?.message).toContain("Credential in protocol output");
+  expect(record.result).toBeUndefined();
+});
+
 test("includeTaskAnswer stores the prompt and only a textual answer", async () => {
   const { components } = await taskFixture();
   components.benchmark.discloseAnswer = () => "private-solution";
-  const disclosed = await runTask(onDemand(job), components, source, new AbortController().signal, { includeTaskAnswer: true });
-  expect(disclosed.task).toEqual({ prompt: "Public question", answer: "private-solution" });
-  expect(JSON.stringify(disclosed.task)).not.toContain("hidden");
+  const disclosed = await runTask(onDemand(job), components, source, new AbortController().signal, { protocolOptions: { includeTaskAnswer: true } });
+  expect(harnessResult(disclosed)?.task).toEqual({ prompt: "Public question", answer: "private-solution" });
+  expect(JSON.stringify(harnessResult(disclosed)?.task)).not.toContain("hidden");
 });
 
 test.each(["undeclared", "image", "unlocked"] as const)("multimodal tasks enforce source locks and external solver capabilities: %s", async mode => {
@@ -80,8 +109,8 @@ test.each(["undeclared", "image", "unlocked"] as const)("multimodal tasks enforc
   if (mode === "image") {
     expect(result.errors).toEqual([]);
     expect(inputs[0]?.attachments).toEqual([attachment]);
-    expect(result.inputAttachments).toEqual([attachment]);
-    expect(result.task).toBeUndefined();
+    expect(harnessResult(result)?.inputAttachments).toEqual([attachment]);
+    expect(harnessResult(result)?.task).toBeUndefined();
   } else {
     expect(inputs).toEqual([]);
     expect(result.errors).toContainEqual(expect.objectContaining({ code: mode === "unlocked" ? "TASK_DATA_INVALID" : "BENCHMARK_UNSUPPORTED" }));
@@ -124,7 +153,7 @@ test("Solver warnings preserve valid zero scores and do not interrupt verificati
   const result = await runTask(onDemand(job), components, source, new AbortController().signal,
     { sensitiveValues: ["fixture-key"], onProgress: event => progress.push(event) });
   expect(verify).toHaveBeenCalledOnce();
-  expect(result).toMatchObject({ executionStatus: "completed", scoreStatus: "valid", solve: { finalText: "" }, verdict: { score: 0 }, errors: [] });
+  expect(result).toMatchObject({ executionStatus: "completed", assessment: { status: "valid" }, result: { payload: { solve: { finalText: "" }, verdict: { score: 0 } } }, errors: [] });
   expect(result.warnings).toEqual([{ phase: "solve", code: "SOLVER_OUTPUT_LIMIT", message: "finish_reason=length [redacted]" }]);
   expect(progress).toContainEqual(expect.objectContaining({ warning: true, phase: "solve" }));
   expect(JSON.stringify(progress)).not.toContain("fixture-key");
@@ -156,7 +185,7 @@ test("DSH max-tokens exit 1 reaches benchmark verification with its partial outp
   const result = await runTask(onDemand(job), components, source, new AbortController().signal);
   expect(result.errors).toEqual([]);
   expect(verify).toHaveBeenCalledOnce();
-  expect(result).toMatchObject({ executionStatus: "completed", scoreStatus: "valid", verdict: { score: 0.25 }, errors: [],
+  expect(result).toMatchObject({ executionStatus: "completed", assessment: { status: "valid" }, result: { payload: { verdict: { score: 0.25 } } }, errors: [],
     warnings: [expect.objectContaining({ code: "SOLVER_OUTPUT_LIMIT" })] });
 });
 
@@ -187,15 +216,15 @@ test.each([0, 127, 126])("collect logs retain diagnostics and only successful ho
     expect(result.errors[0]?.message).toContain("collect/001");
   } else {
     expect(verify).toHaveBeenCalledOnce();
-    expect(result).toMatchObject({ scoreStatus: "valid", verdict: { score: 0 } });
+    expect(result).toMatchObject({ assessment: { status: "valid" }, result: { payload: { verdict: { score: 0 } } },  });
   }
 });
 
 test("includeTaskAnswer omits the answer when the benchmark does not disclose one", async () => {
   const { components } = await taskFixture();
-  const result = await runTask(onDemand(job), components, source, new AbortController().signal, { includeTaskAnswer: true });
-  expect(result.task).toEqual({ prompt: "Public question" });
-  expect(result.task).not.toHaveProperty("answer");
+  const result = await runTask(onDemand(job), components, source, new AbortController().signal, { protocolOptions: { includeTaskAnswer: true } });
+  expect(harnessResult(result)?.task).toEqual({ prompt: "Public question" });
+  expect(harnessResult(result)?.task).not.toHaveProperty("answer");
   expect(JSON.stringify(result)).not.toContain("private-solution");
   expect(JSON.stringify(result)).not.toContain("taskDir");
 });
@@ -228,9 +257,9 @@ test("single task projects only public input, keeps verdict and commits after cl
   const { components, events, inputs } = await taskFixture();
   const result = await runTask(onDemand(job), components, source, new AbortController().signal);
   expect(inputs).toEqual([{ id: "a", prompt: "Public question" }]);
-  expect(result.task).toBeUndefined();
-  expect(result).toMatchObject({ executionStatus: "completed", trajectory: "agent/trajectory.jsonl", verdict: { score: 1 }, collection: { trajectory: "complete", artifacts: "not-produced" } });
-  expect(result.verdict?.details).not.toHaveProperty("failedChecks");
+  expect(harnessResult(result)?.task).toBeUndefined();
+  expect(result).toMatchObject({ executionStatus: "completed", trajectory: "agent/trajectory.json", result: { payload: { verdict: { score: 1 } } }, collection: { trajectory: "complete", artifacts: "not-produced" } });
+  expect(harnessResult(result)?.verdict?.details).not.toHaveProperty("failedChecks");
   expect(events).toEqual(["prepare", "solve.environment", "solve", "verify", "solve.cleanup", "commit"]);
   expect((await components.store.snapshot()).records).toEqual([result]);
 });
@@ -256,9 +285,9 @@ test.each(["failure", "timeout", "judge-timeout", "cancel"])("incomplete verific
     { cause: mode === "judge-timeout" ? new DOMException("Judge request exceeded its deadline", "TimeoutError") : new SyntaxError("bad JSON") });
   };
   const record = await runTask(onDemand(job), components, source, controller.signal, { timeoutSeconds: mode === "timeout" ? 0.1 : 2, sensitiveValues: [secret] });
-  expect(record).toMatchObject({ executionStatus: mode === "cancel" ? "cancelled" : "failed", scoreStatus: "invalid",
-    verdict: { passed: null, details: { grades: [{ explanation: "completed [redacted]" }], failedRubric: { rawOutput: "invalid [redacted]" } } } });
-  expect(record.verdict).not.toHaveProperty("score");
+  expect(record).toMatchObject({ executionStatus: mode === "cancel" ? "cancelled" : mode === "timeout" ? "timed-out" : "failed", assessment: { status: "unavailable" }, result: { payload: { verdict: { passed: null, details: { grades: [{ explanation: "completed [redacted]" }], failedRubric: { rawOutput: "invalid [redacted]" } } } } },
+     });
+  expect(harnessResult(record)?.verdict).not.toHaveProperty("score");
   expect(record.errors[0]).toMatchObject({ phase: "verify" });
   if (mode === "timeout" || mode === "judge-timeout") {
     expect(attemptTimeoutKind(record)).toBe("infrastructure");
@@ -287,14 +316,14 @@ test.each([false, true])("persists redacted transfer warnings during normal or f
   expect(result.warnings).toEqual([{ phase: failed ? "collect" : "transfer", code: "TRANSFER_UNSAFE", message: expect.stringContaining("/app/link") }]);
   expect(JSON.stringify(result.warnings)).not.toContain("PRIVATE_VALUE");
   expect((await components.store.snapshot()).records[0]?.warnings).toEqual(result.warnings);
-  if (!failed) { expect(result.errors).toEqual([]); expect(result.verdict?.score).toBe(1); }
+  if (!failed) { expect(result.errors).toEqual([]); expect(harnessResult(result)?.verdict?.score).toBe(1); }
 });
 
 test.each(["prepare", "solve.environment", "solve", "verify", "restore", "verify.environment"])("%s failures retain an error record and release prepared environments", async fail => {
   const { components, events, inputs } = await taskFixture({ fail, transfer: true });
   const result = await runTask(onDemand(job), components, source, new AbortController().signal);
   expect(result.executionStatus).toBe("failed");
-  expect(result.scoreStatus).toBe("invalid");
+  expect(result.assessment.status).toBe("unavailable");
   expect(result.errors[0]?.message).toContain(`injected ${fail}`);
   expect(events.at(-1)).toBe("commit"); expect((await components.store.snapshot()).records).toHaveLength(1);
   if (fail === "prepare") expect(inputs).toEqual([]);
@@ -305,32 +334,32 @@ test.each(["prepare", "solve.environment", "solve", "verify", "restore", "verify
 test("cleanup failure retains a valid verdict and is classified separately", async () => {
   const { components } = await taskFixture({ fail: "solve.cleanup" });
   const result = await runTask(onDemand(job), components, source, new AbortController().signal);
-  expect(result).toMatchObject({ executionStatus: "completed", scoreStatus: "valid", cleanupStatus: "unconfirmed" });
-  expect(result.verdict?.score).toBe(1);
+  expect(result).toMatchObject({ executionStatus: "completed", assessment: { status: "valid" }, cleanupStatus: "unconfirmed" });
+  expect(harnessResult(result)?.verdict?.score).toBe(1);
   expect(result.errors).toEqual([expect.objectContaining({ phase: "cleanup" })]);
 });
 
 test("both environment cleanup failures accumulate without replacing the verdict", async () => {
   const { components } = await taskFixture({ transfer: true, fail: ["solve.cleanup", "verify.cleanup"] });
   const result = await runTask(onDemand(job), components, source, new AbortController().signal);
-  expect(result.verdict?.score).toBe(1);
+  expect(harnessResult(result)?.verdict?.score).toBe(1);
   expect(result.errors.filter(error => error.phase === "cleanup")).toHaveLength(2);
 });
 
 test("missing native session is collection failure without discarding the score", async () => {
   const { components } = await taskFixture({ missingSession: true });
   const result = await runTask(onDemand(job), components, source, new AbortController().signal);
-  expect(result).toMatchObject({ executionStatus: "completed", scoreStatus: "valid", cleanupStatus: "cleaned" });
-  expect(result.verdict?.score).toBe(1);
+  expect(result).toMatchObject({ executionStatus: "completed", assessment: { status: "valid" }, cleanupStatus: "cleaned" });
+  expect(harnessResult(result)?.verdict?.score).toBe(1);
   expect(result.errors).toContainEqual(expect.objectContaining({ phase: "collect" }));
 });
 
 test("deadline and user cancellation remain distinct and cleanup gets a fresh signal", async () => {
   const first = await taskFixture({ wait: true });
   const timeout = await runTask(onDemand(job), first.components, source, new AbortController().signal, { timeoutSeconds: 0.05, cleanupTimeoutMs: 1000 });
-  expect(timeout.executionStatus).toBe("agent_timeout"); expect(first.events).toContain("solve.cleanup");
+  expect(timeout.executionStatus).toBe("timed-out"); expect(first.events).toContain("solve.cleanup");
   expect(timeout.collection.trajectory).toBe("partial");
-  expect(timeout.verdict).toBeNull(); expect(timeout.trajectory).toBe("agent/trajectory.jsonl");
+  expect(harnessResult(timeout)?.verdict).toBeNull(); expect(timeout.trajectory).toBe("agent/trajectory.json");
   const second = await taskFixture({ wait: true }); const controller = new AbortController();
   const pending = runTask(onDemand(job), second.components, source, controller.signal);
   await second.entered.promise; controller.abort();
@@ -350,7 +379,7 @@ test("task-specific solve timeout grades transferred state after the solver stop
     }
   };
   const result = await runTask(onDemand(job), components, source, new AbortController().signal, { timeoutSeconds: 2, cleanupTimeoutMs: 1000 });
-  expect(result).toMatchObject({ executionStatus: "completed", scoreStatus: "valid", verdict: { score: 1 } });
+  expect(result).toMatchObject({ executionStatus: "completed", assessment: { status: "valid" }, result: { payload: { verdict: { score: 1 } } },  });
   expect(result.errors[0]).toMatchObject({ phase: "solve", code: "SOLVER_AGENT_TIMEOUT", details: { originalName: "PhaseTimeoutError" } });
   expect(events.filter(event => ["solve.settled", "export", "verify.environment", "restore", "verify"].includes(event)))
     .toEqual(["solve.settled", "export", "verify.environment", "restore", "verify"]);
@@ -367,7 +396,7 @@ test.each([false, true])("verifier deadline is invalid and cleans the session af
     else signal.addEventListener("abort", () => reject(signal.reason), { once: true });
   });
   const result = await runTask(onDemand(job), components, source, new AbortController().signal, { timeoutSeconds: 2, cleanupTimeoutMs: 1000 });
-  expect(result).toMatchObject({ executionStatus: "failed", scoreStatus: "invalid", verdict: null });
+  expect(result).toMatchObject({ executionStatus: "failed", assessment: { status: "unavailable" }, result: { payload: { verdict: null } },  });
   expect(attemptTimeoutKind(result)).toBe("infrastructure");
   expect(result.errors).toContainEqual(expect.objectContaining({ phase: "verify", code: "VERIFY_TIMEOUT" }));
   expect(events).toContain("verify.cleanup");
@@ -442,7 +471,7 @@ test("a solver that ignores abort cannot prevent disposal or exceed the cleanup 
   const { components, events } = await taskFixture();
   components.solver.solve = async () => new Promise(() => {});
   const result = await runTask(onDemand(job), components, source, new AbortController().signal, { timeoutSeconds: 0.03, cleanupTimeoutMs: 40 });
-  expect(result.executionStatus).toBe("agent_timeout");
+  expect(result.executionStatus).toBe("timed-out");
   expect(events).toContain("solve.cleanup");
   expect(result.errors).toContainEqual(expect.objectContaining({ code: "CLEANUP_TIMEOUT" }));
 });
@@ -512,7 +541,7 @@ test("late preparation during the final drain snapshot is disposed without admit
   expect(finalSnapshot).toBe(true); expect(value.disposeSignals).toHaveLength(1);
   expect(value.disposeWasAborted).toEqual([false]);
   expect(result.errors).toContainEqual(expect.objectContaining({ code: "CLEANUP_TIMEOUT" }));
-  expect(result.environments.verify).toBeNull();
+  expect(result.environments).not.toHaveProperty("verify");
   expect((await value.components.store.snapshot()).records).toEqual([result]);
 });
 
@@ -559,8 +588,8 @@ test("an unresponsive known session records its ID and unconfirmed cleanup witho
   };
   const result = await runTask(onDemand(job), components, source, new AbortController().signal, { cleanupTimeoutMs: 20 });
   expect(called).toBe(true);
-  expect(result).toMatchObject({ executionStatus: "completed", scoreStatus: "valid", cleanupStatus: "unconfirmed" });
-  expect(result.verdict?.score).toBe(1);
+  expect(result).toMatchObject({ executionStatus: "completed", assessment: { status: "valid" }, cleanupStatus: "unconfirmed" });
+  expect(harnessResult(result)?.verdict?.score).toBe(1);
   expect(result.errors).toContainEqual(expect.objectContaining({ phase: "cleanup", code: "CLEANUP_TIMEOUT", message: expect.stringContaining("solve-id") }));
   const published = structuredClone(result); releaseDisposal.resolve(); await new Promise<void>(done => setImmediate(done));
   expect(result).toEqual(published); expect((await components.store.snapshot()).records).toEqual([published]);
@@ -569,20 +598,20 @@ test("an unresponsive known session records its ID and unconfirmed cleanup witho
 test("a valid JSON end event without its final newline is partial evidence", async () => {
   const { components } = await taskFixture(); const solve = components.solver.solve;
   components.solver.solve = async (...args) => {
-    const result = await solve(...args); const path = join(args[2].paths.agent, "trajectory.jsonl");
-    await writeFile(path, (await readFile(path, "utf8")).trimEnd()); return result;
+    const result = await solve(...args); const path = join(args[2].paths.agent, "trajectory.json");
+    await writeFile(path, (await readFile(path, "utf8")).slice(0, -1)); return result;
   };
   const result = await runTask(onDemand(job), components, source, new AbortController().signal);
-  expect(result.executionStatus).toBe("completed"); expect(result.scoreStatus).toBe("valid"); expect(result.collection.trajectory).toBe("partial");
-  expect(result.verdict?.score).toBe(1);
+  expect(result.executionStatus).toBe("completed"); expect(result.assessment.status).toBe("valid"); expect(result.collection.trajectory).toBe("partial");
+  expect(harnessResult(result)?.verdict?.score).toBe(1);
 });
 
 test("an evidence checksum read failure becomes a missing entry and still commits the verdict", async () => {
   artifactReadFailure.suffix = "/agent/session.jsonl";
   const { components, events, root } = await taskFixture();
   const result = await runTask(onDemand(job), components, source, new AbortController().signal);
-  expect(result.verdict?.score).toBe(1);
-  expect(result.executionStatus).toBe("completed"); expect(result.scoreStatus).toBe("valid");
+  expect(harnessResult(result)?.verdict?.score).toBe(1);
+  expect(result.executionStatus).toBe("completed"); expect(result.assessment.status).toBe("valid");
   expect(result.collection.trajectory).toBe("partial");
   expect(result.errors).toContainEqual(expect.objectContaining({ phase: "collect" }));
   expect(events.at(-1)).toBe("commit");
@@ -595,8 +624,8 @@ test("an evidence read failure followed by disappearance still commits the verdi
   artifactReadFailure.suffix = "/agent/session.jsonl"; artifactReadFailure.removeOnFailure = true;
   const { components, events, root } = await taskFixture();
   const result = await runTask(onDemand(job), components, source, new AbortController().signal);
-  expect(result.verdict?.score).toBe(1);
-  expect(result.executionStatus).toBe("completed"); expect(result.scoreStatus).toBe("valid");
+  expect(harnessResult(result)?.verdict?.score).toBe(1);
+  expect(result.executionStatus).toBe("completed"); expect(result.assessment.status).toBe("valid");
   expect(result.errors).toContainEqual(expect.objectContaining({ phase: "collect" }));
   expect(events.at(-1)).toBe("commit");
   const files = JSON.parse(await readFile(join(root, "runs", job.runId, "tasks", safeTaskKey(job.taskId), "attempts", result.key.attemptId, "files.json"), "utf8"));
@@ -605,16 +634,17 @@ test("an evidence read failure followed by disappearance still commits the verdi
 });
 
 test("a trajectory inspection open failure is partial and still commits the hashed file", async () => {
-  artifactReadFailure.suffix = "/agent/trajectory.jsonl"; artifactReadFailure.failOnCall = 2;
+  const read = atif.readAtif;
+  vi.spyOn(atif, "readAtif").mockImplementationOnce(read).mockRejectedValueOnce(new Error("EIO reading trajectory"));
   const { components, events, root } = await taskFixture();
   const result = await runTask(onDemand(job), components, source, new AbortController().signal);
-  expect(result.verdict?.score).toBe(1);
-  expect(result.executionStatus).toBe("completed"); expect(result.scoreStatus).toBe("valid");
+  expect(harnessResult(result)?.verdict?.score).toBe(1);
+  expect(result.executionStatus).toBe("completed"); expect(result.assessment.status).toBe("valid");
   expect(result.collection.trajectory).toBe("partial");
   expect(result.errors).toContainEqual(expect.objectContaining({ phase: "collect" }));
   expect(events.at(-1)).toBe("commit");
   const files = JSON.parse(await readFile(join(root, "runs", job.runId, "tasks", safeTaskKey(job.taskId), "attempts", result.key.attemptId, "files.json"), "utf8"));
-  expect(files.files).toContainEqual(expect.objectContaining({ path: "agent/trajectory.jsonl" }));
+  expect(files.files).toContainEqual(expect.objectContaining({ path: "agent/trajectory.json" }));
 });
 
 test("run.onError=abort stops after a task-level permission failure", async () => {
@@ -661,10 +691,10 @@ test.each([false, true])("WorkBuddy submission zero or environment failure keeps
   };
   const snapshot = await runEngine({ components, config, signal: new AbortController().signal });
   expect(snapshot.pendingTaskIds).toEqual([]);
-  expect(snapshot.records[1]).toMatchObject({ key: { taskId: "b" }, executionStatus: "completed", scoreStatus: "valid" });
+  expect(snapshot.records[1]).toMatchObject({ key: { taskId: "b" }, executionStatus: "completed", assessment: { status: "valid" } });
   expect(snapshot.run.status).toBe(environmentFailure ? "error" : "completed");
   const metrics = [new HarborScoreMetrics({ dimensions: [] }), new SuccessRateMetrics()];
-  await saveReport(components.store, metrics, new MarkdownReporter());
+  await saveReport(components.store, metrics, new MarkdownReporter(), harnessCodec);
   const runDirectory = join(config.experiment.output.directory, snapshot.run.runId);
   const report = await readFile(join(runDirectory, "report.md"), "utf8");
   const values = JSON.parse(await readFile(join(runDirectory, "metrics.json"), "utf8"));
@@ -674,7 +704,7 @@ test.each([false, true])("WorkBuddy submission zero or environment failure keeps
     expect(report).toContain("未完成");
     expect(report).not.toContain("## 提交错误计零分");
   } else {
-    expect(snapshot.records[0]).toMatchObject({ executionStatus: "completed", scoreStatus: "valid", verdict: { score: 0, passed: false } });
+    expect(snapshot.records[0]).toMatchObject({ executionStatus: "completed", assessment: { status: "valid" }, result: { payload: { verdict: { score: 0, passed: false } } },  });
     expect(report).toContain("## 提交错误计零分");
     expect(report).toContain("KeyError: missing submission column");
   }
@@ -706,7 +736,7 @@ test("a benchmark verifier without a score still completes a score-free run", as
   expect(snapshot.run.status).toBe("completed");
   expect(snapshot.records.length).toBeGreaterThan(0);
   for (const record of snapshot.records) {
-    expect(record.verdict).toMatchObject({ passed: true, details: {} }); expect(record.verdict).not.toHaveProperty("score");
+    expect(harnessResult(record)?.verdict).toMatchObject({ passed: true, details: {} }); expect(harnessResult(record)?.verdict).not.toHaveProperty("score");
   }
 });
 
@@ -717,7 +747,7 @@ test("model authentication failure stops dispatch even with onError=continue", a
   components.solver.solve = async () => { events.push("auth-request"); throw new EvaluatorError("MODEL_AUTH_FAILED", "forbidden"); };
   const snapshot = await runEngine({ config, components, signal: new AbortController().signal });
   expect(events.filter(event => event === "auth-request")).toHaveLength(1);
-  expect(snapshot.records[0]).toMatchObject({ executionStatus: "failed", scoreStatus: "invalid" });
+  expect(snapshot.records[0]).toMatchObject({ executionStatus: "failed", assessment: { status: "unavailable" } });
   expect(snapshot.records[0]?.errors).toContainEqual(expect.objectContaining({ code: "MODEL_AUTH_FAILED", action: "abort_run" }));
   expect(snapshot.pendingTaskIds).toEqual(["b", "c"]);
   expect(snapshot.run.status).toBe("error");
@@ -739,7 +769,7 @@ test("transfer stage timeout does not qualify as network recovery", async () => 
   };
   const snapshot = await runEngine({ config, components, signal: new AbortController().signal });
   expect(snapshot.run.status).toBe("error");
-  expect(snapshot.records[0]?.verdict).toBeNull();
+  expect(harnessResult(snapshot.records[0])?.verdict).toBeNull();
   const attempts = await components.store.listAttempts();
   expect(attempts.map(attempt => attempt.record?.executionStatus)).toEqual(["failed"]);
   expect(events.filter(event => event === "solve")).toHaveLength(1);
@@ -749,7 +779,7 @@ test("resume recovers scored but unconfirmed resources without solving the task 
   const { config, components, events } = await fixture({ fail: "solve.cleanup" });
   config.experiment.run.taskIds = ["a"];
   const first = await runEngine({ config, components, signal: new AbortController().signal });
-  expect(first.records[0]).toMatchObject({ scoreStatus: "valid", cleanupStatus: "unconfirmed" });
+  expect(first.records[0]).toMatchObject({ assessment: { status: "valid" }, cleanupStatus: "unconfirmed" });
   const recover = vi.fn(async () => {});
   components.environment.recoverAttempts = recover;
   await components.store.close();
@@ -778,7 +808,7 @@ test.each(["solve", "verify"] as const)("malformed %s output becomes a task diag
     components.solver.solve = async (...args) => ({ ...await solve(...args), usage: { inputTokens: -1, outputTokens: 0, totalTokens: 0 } });
   } else components.benchmark.verify = async () => ({ score: NaN, passed: true, details: {} });
   const record = await runTask(onDemand(job), components, source, new AbortController().signal);
-  expect(record).toMatchObject({ executionStatus: "failed", scoreStatus: "invalid", verdict: null });
+  expect(record).toMatchObject({ executionStatus: "failed", assessment: { status: "unavailable" }, result: { payload: { verdict: null } },  });
   expect(record.errors[0]).toMatchObject({ phase, code: phase === "solve" ? "SOLVER_PROTOCOL_INVALID" : "VERIFY_RESULT_INVALID", retryable: false });
   expect(events.at(-1)).toBe("commit");
 });

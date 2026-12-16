@@ -40,6 +40,8 @@ if (mode === "resume" || mode === "check") {
     },
     benchmark: {
       ...(office ? { name: "workbuddy", scenario: "office", config: { cacheDir: "/results/cache/office" } } : { name: "ray-fixture", config: { failNodePreparation: mode === "prepare-fail" } }),
+    },
+    evaluation: {
       solver: mode === "live" ? { name: "simpleagent", service: "default" } : office ? { name: "office-smoke", service: "default", config: { waitOnce: mode === "office-cancel" } } : { name: "ray-fixture", service: "default", config: { waitOnce: mode === "fault" || mode === "cancel" } },
     },
     environment: { name: office ? "docker" : "local" },
@@ -115,10 +117,10 @@ if (mode === "prepare-fail") {
       const directory = join(run.directory, "tasks", safeTaskKey(taskId), "attempts", attempt.key.attemptId);
       const record = JSON.parse(await readFile(join(directory, "result.json"), "utf8"));
       if (record.executionStatus === "completed") {
-        assert.ok(record.verdict && Number.isFinite(record.verdict.score));
+        assert.ok(record.schemaVersion === 2 && record.assessment.status === "valid" && Number.isFinite(record.assessment.score));
         if (config.benchmark.name === "workbuddy") {
           const score = JSON.parse(await readFile(join(directory, "verifier/score.json"), "utf8"));
-          assert.equal(score.reward, record.verdict.score);
+          assert.equal(score.reward, record.assessment.score);
           assert.equal(score.scoring.implementation, "evaluator-workbuddy-office-rule");
         }
         completed.push(record);
@@ -127,7 +129,7 @@ if (mode === "prepare-fail") {
     assert.equal(completed.length, 1, "Task must have one completed attempt");
     records.push(completed[0]);
   }
-  if (run.manifest.executionVersion === 2) {
+  if (run.manifest.preparationKind === "planned") {
     const rounds = run.manifest.preparationRounds ?? [];
     assert.ok(rounds.some(round => round.status === "ready"), "Missing successful batch preparation");
     for (const record of records) {

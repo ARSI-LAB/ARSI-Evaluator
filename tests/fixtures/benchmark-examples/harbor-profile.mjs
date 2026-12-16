@@ -4,5 +4,5 @@ export function apply(ctx) {
     versions: { "1": { plugin: { name: "harbor", config: {
       dataset: "example-harbor@1", source: { kind: "local", path: "./harbor" },
       tasks: { expectedCount: 2, requireTestScript: true },
-    } } } }, defaults: { environment: "docker", benchmark: { verifier: "harbor-shell" } } });
+    } } } }, defaults: { environment: "docker", components: { verifier: "harbor-shell" } } });
 }

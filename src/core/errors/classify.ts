@@ -48,7 +48,7 @@ function timeout(values: unknown[]): boolean {
 }
 function phaseCode(phase: Phase): ErrorCode {
   return ({ prepare: "TASK_DATA_INVALID", install: "ENV_RUNTIME_INSTALL_FAILED", environment: "ENV_PREPARATION_FAILED",
-    solve: "INTERNAL_ERROR", transfer: "TRANSFER_FAILED", verify: "VERIFY_EXEC_FAILED",
+    execute: "INTERNAL_ERROR", solve: "INTERNAL_ERROR", transfer: "TRANSFER_FAILED", verify: "VERIFY_EXEC_FAILED",
     collect: "ARTIFACT_COLLECTION_INCOMPLETE", cleanup: "CLEANUP_FAILED", store: "STORE_WRITE_FAILED" } as const)[phase];
 }
 

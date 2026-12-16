@@ -9,7 +9,7 @@ import type {
   RunManifest,
   RemoteAttemptState,
   RemoteAttemptUpdate,
-  MeasurementLayout,
+  ResultLayout,
 } from "./result.js";
 import type { JsonValue } from "./task.js";
 import type { TaskReportDocument } from "./reporter.js";
@@ -23,7 +23,7 @@ export interface RunStore {
   currentTaskResult?(taskId: string): Promise<AttemptRecord | null>;
   /** Return the selected record and its matching remote diagnostics together, or null if either is absent. */
   remoteTaskResult?(taskId: string): Promise<{ record: AttemptRecord; remote: RemoteAttemptState } | null>;
-  updateRun(patch: Partial<Pick<RunManifest, "status" | "finishedAt" | "durationMs" | "preparationRounds" | "source" | "taskIds" | "failure" | "initializationFailures">> & { measurementPoints?: MeasurementLayout["points"] }): Promise<void>;
+  updateRun(patch: Partial<Pick<RunManifest, "status" | "finishedAt" | "durationMs" | "preparationRounds" | "source" | "taskIds" | "failure" | "initializationFailures">> & { resultLayout?: ResultLayout }): Promise<void>;
   commit(record: AttemptRecord, files: FileManifest): Promise<void>;
   /** Atomically admit only the currently allocated remote attempt; false keeps late evidence quarantined. */
   importAttempt?(record: AttemptRecord, files: FileManifest, sourceRoot: string): Promise<boolean>;

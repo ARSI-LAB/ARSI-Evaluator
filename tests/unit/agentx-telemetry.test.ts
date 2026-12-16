@@ -136,7 +136,7 @@ function localEvidence() {
 const localConfig = () => parseTelemetryConfig({ vllm: telemetryConfig.vllm, ascend: { mode: "local",
   devices: [{ deviceId: 4 }, { deviceId: 5, chipId: 1 }, { deviceId: 6 }] } });
 
-test("v2 preserves per-chip metrics and discovery failures and still reads historical v1", () => {
+test("v2 preserves per-chip metrics and discovery failures and rejects v1", () => {
   const telemetry = normalizeTelemetry(localConfig(), "fixture-model", localEvidence());
   expect(telemetry.schemaVersion).toBe(2);
   expect(telemetry.sources.map(source => source.status)).toEqual(["complete", "complete", "complete", "unavailable"]);
@@ -144,10 +144,10 @@ test("v2 preserves per-chip metrics and discovery failures and still reads histo
   expect(telemetry.sources[3]).toMatchObject({ deviceId: 6, endpoint: null, samples: 0, series: [] });
   expect(parseTelemetry(telemetry)).toEqual(telemetry);
   const legacy = { ...normalizeTelemetry(telemetryConfig, "fixture-model", serverMetricsEvidence()), schemaVersion: 1 };
-  expect(parseTelemetry(legacy)).toEqual({ ...legacy, schemaVersion: 2 });
+  expect(() => parseTelemetry(legacy)).toThrow(/telemetry/);
   expect(legacy.schemaVersion).toBe(1);
   const hardware = legacy.sources.find(source => source.kind === "ascend");
-  expect(() => parseTelemetry({ ...legacy, sources: [hardware, { ...hardware, deviceId: 5 }] })).toThrow(/historical/);
+  expect(() => parseTelemetry({ ...legacy, sources: [hardware, { ...hardware, deviceId: 5 }] })).toThrow(/telemetry/);
   expect(() => parseTelemetry({ ...telemetry, schemaVersion: 1 })).toThrow();
   const failed = normalizeTelemetry(localConfig(), "fixture-model", null);
   expect(failed.sources).toHaveLength(4);

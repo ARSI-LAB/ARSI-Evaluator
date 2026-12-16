@@ -1,3 +1,4 @@
+import { harnessResult } from "../../src/domains/harness/result.js";
 import { spawn } from "node:child_process";
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -122,7 +123,7 @@ async function exercise(solver: Solver, fault: Fault) {
     const summary = { solver, fault, root, requests: calls.filter(call => !call.title).length, calls,
       taskAttempts: attempts.length, automaticRetries: retries, status: result.run.status,
       attempts: attempts.map(item => ({ ordinal: item.ordinal, key: item.key, executionStatus: item.record?.executionStatus,
-        scoreStatus: item.record?.scoreStatus, cleanupStatus: item.record?.cleanupStatus, errors: item.record?.errors })) };
+        assessmentStatus: item.record?.assessment.status, cleanupStatus: item.record?.cleanupStatus, errors: item.record?.errors })) };
     await writeFile(join(root, "summary.json"), JSON.stringify(summary, null, 2));
     await writeFile(join(root, "processes.json"), JSON.stringify(processes, null, 2));
     console.log(JSON.stringify(summary));
@@ -137,8 +138,8 @@ async function exercise(solver: Solver, fault: Fault) {
     expect(new Set(attempts.map(item => item.key.attemptId)).size).toBe(expectedAttempts);
     expect(attempts.every(item => item.record?.cleanupStatus === "cleaned")).toBe(true);
     for (const item of attempts.filter(item => item.record?.executionStatus === "failed")) {
-      expect(item.record?.scoreStatus).toBe("invalid");
-      expect(item.record?.verdict).toBeNull();
+      expect(item.record?.assessment.status).toBe("unavailable");
+      expect(harnessResult(item.record)?.verdict).toBeNull();
     }
     if (fault.startsWith("sse-")) expect(attempts[0]?.record?.errors[0]?.details.networkReason).toBe("response-truncated");
     // Document the actual gap: Python harnesses erase the physical truncation

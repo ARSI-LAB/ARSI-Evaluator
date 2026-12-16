@@ -1,3 +1,6 @@
+import { inferenceCodec, inferenceResult } from "../../src/domains/inference-engine/result.js";
+import { componentValue } from "../../src/core/contracts/component.js";
+import { driverContract } from "../../src/domains/inference-engine/contracts.js";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { cp, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink } from "node:fs/promises";
@@ -172,17 +175,13 @@ test.skipIf(!python).each(["standard", "service-collections", "profile-failure",
     vi.stubEnv("HF_ENDPOINT", ready.url);
     const configPath = join(root, "experiment.yaml");
     await writeFile(configPath, stringify({
-      mode: "infer-engine",
-      target: {
+      protocol: "infer-engine",
+      benchmark: { name: "agentx", config: { cacheDir: join(root, "cache"), engineMetrics: ["fixture_requests_total"] } }, evaluation: { target: {
         service: { model: "fixture-model", base_url: ready.url, api_key: "${AGENTX_FIXTURE_KEY}",
           ...(dual && { engine: "vllm", traceDirectory: join(root, "traces") }) },
         load: { tokenizer: ready.tokenizer, agentx: { pythonExecutable: python, cacheDir: join(root, "cache"),
           requestTimeoutSeconds: dual ? 30 : 10, ...(!dual && { networkLatency: { mode: "automatic", pingIntervalSeconds: 0.2 } }) } },
-      },
-      benchmark: { name: "agentx", workload: dual ? { type: "replay", traces: 8 } : { type: "time-window", durationSeconds: 60 },
-        concurrency: dual && !rejected && !only ? [1, 8] : [1],
-        ...(dual && { collect: only ? "profiling" : "all", profiling: { preset: "timeline", exportTimeoutSeconds: 5 } }),
-        config: { cacheDir: join(root, "cache"), engineMetrics: ["fixture_requests_total"] } },
+      }, workload: dual ? { type: "replay", traces: 8 } : { type: "time-window", durationSeconds: 60 }, concurrency: dual && !rejected && !only ? [1, 8] : [1], ...(dual && { collect: only ? "profiling" : "all", profiling: { preset: "timeline", exportTimeoutSeconds: 5 } }) },
       environment: "local", output: { directory: join(root, "runs") },
     }));
     const config = await loadConfig(configPath, {}, { ...process.env, AGENTX_FIXTURE_KEY: ready.key });
@@ -192,14 +191,14 @@ test.skipIf(!python).each(["standard", "service-collections", "profile-failure",
     const runtime = join(root, "runtime"); await mkdir(runtime);
     await cp(resolve("src/runtimes/agentx/assets"), join(runtime, "bridge"), { recursive: true });
     await symlink(dirname(dirname(resolve(python ?? "python"))), join(runtime, "venv"), process.platform === "win32" ? "junction" : "dir");
-    components.solver.runtimeInstallation = async () => ({ id: "agentx-controlled-runtime", files: [], commands: [], probes: [], localRoot: runtime });
+    componentValue(components.domain, "driver", driverContract).runtimeInstallation = async () => ({ id: "agentx-controlled-runtime", files: [], commands: [], probes: [], localRoot: runtime });
     const snapshot = await runEngine({ components, config, signal: AbortSignal.timeout(dual ? 315000 : 90000) });
     if (!rejected) expect(snapshot.run.status, JSON.stringify(snapshot.records.flatMap(record => record.errors))).toBe("completed");
     if (only) {
       const directory = join(config.experiment.output.directory, snapshot.run.runId);
-      expect(await readdir(join(directory, "c1"))).toEqual(expect.arrayContaining(["measurement.json", "files.json", "profiling"]));
-      expect(await readdir(join(directory, "c1"))).not.toContain("performance");
-      await saveReport(components.store, components.metrics, components.reporter);
+      expect(await readdir(join(directory, resultDirectory(snapshot.run, snapshot.records[0]!.key)))).toEqual(expect.arrayContaining(["result.json", "files.json", "profiling"]));
+      expect(await readdir(join(directory, resultDirectory(snapshot.run, snapshot.records[0]!.key)))).not.toContain("performance");
+      await saveReport(components.store, components.metrics, components.reporter, inferenceCodec);
       const index = JSON.parse(await readFile(join(directory, "metrics/index.json"), "utf8"));
       expect(index.files["service/requests"]).toEqual({ path: null, status: { c1: "disabled" } });
       expect(index.files["execution/operators"].status.c1).toBe("measured");
@@ -224,13 +223,13 @@ test.skipIf(!python).each(["standard", "service-collections", "profile-failure",
           "performance/outputs/replay-coverage.json", ...(rejected ? [] : ["profiling/outputs/replay-coverage.json"]),
           "profiling/outputs/warmup/replay-coverage.json",
         ]);
-        expect(record.steps?.map(step => step.name)).toEqual(["performance", "profiling"]);
-        const [performance, profiling] = record.steps ?? [];
-        const formal = parseAgentXSummary(performance?.solve?.observations);
+        expect(inferenceResult(record)?.steps?.map(step => step.name)).toEqual(["performance", "profiling"]);
+        const [performance, profiling] = inferenceResult(record)?.steps ?? [];
+        const formal = parseAgentXSummary(performance?.measurement?.observations);
         expect(formal.replayCoverage?.successfulRequests).toBe(56);
         expect(formal.profiling.requests?.mean).toBe(56);
         expect(formal.engine).toBeDefined();
-        expect(record.solve?.usage).toEqual(performance?.solve?.usage);
+        expect(inferenceResult(record)?.measurement?.usage).toEqual(performance?.measurement?.usage);
         expect((await stat(join(directory, "performance", "outputs", "replay-coverage.json"))).size).toBeGreaterThan(0);
         const meta = await readFile(join(directory, "profiling", "collections.json"), "utf8");
         expect(meta).not.toContain(ready.key);
@@ -241,8 +240,8 @@ test.skipIf(!python).each(["standard", "service-collections", "profile-failure",
         } else {
           expect(record.errors).toEqual([]);
           expect(record.collection).toMatchObject({ artifacts: "complete", trajectory: "complete" });
-          const diagnostic = parseAgentXSummary(profiling?.solve?.observations);
-          expect(profiling?.solve?.usage.totalTokens).toBeNull();
+          const diagnostic = parseAgentXSummary(profiling?.measurement?.observations);
+          expect(profiling?.measurement?.usage.totalTokens).toBeNull();
           expect(diagnostic.replayCoverage?.successfulRequests).toBe(7 * formal.workload.concurrency);
           expect(diagnostic.deviceProfile?.status).toBe("measured");
           expect(await readFile(join(directory, "profiling", "trace", formal.workload.concurrency === 1 ? "capture-63" : "capture-133", "rank0", "ASCEND_PROFILER_OUTPUT", "op_statistic.csv"), "utf8")).toContain("MatMul");
@@ -253,7 +252,7 @@ test.skipIf(!python).each(["standard", "service-collections", "profile-failure",
       if (!Array.isArray(events)) throw new Error("Missing service events");
       expect(events.filter(event => Array.isArray(event) && event[0] !== "metrics")).toEqual(rejected ? [["/start_profile", 63]] : [
         ["/start_profile", 63], ["/stop_profile", 70], ["/start_profile", 133], ["/stop_profile", 189]]);
-      await saveReport(components.store, components.metrics, components.reporter);
+      await saveReport(components.store, components.metrics, components.reporter, inferenceCodec);
       const runDirectory = join(config.experiment.output.directory, snapshot.run.runId);
       const report = await readFile(join(runDirectory, "report.md"), "utf8");
       expect(report).toContain("fixture\\_requests\\_total");
@@ -283,8 +282,8 @@ test.skipIf(!python).each(["standard", "service-collections", "profile-failure",
     const record = snapshot.records[0]; if (!record) throw new Error("No measurement saved");
     expect(record).toMatchObject({ executionStatus: "completed", evaluationKind: "performance", scoreStatus: "not-applicable",
       verdict: { passed: null }, collection: { artifacts: "complete", trajectory: "complete" } });
-    expect(record.verdict).not.toHaveProperty("score");
-    const summary = parseAgentXSummary(record.solve?.observations);
+    expect(inferenceResult(record)?.verdict).not.toHaveProperty("score");
+    const summary = parseAgentXSummary(inferenceResult(record)?.measurement?.observations);
     expect(summary.workload).toMatchObject({ mode: "standard", durationSeconds: 60 });
     expect(summary.engine).toMatchObject({ status: "measured", series: [{ series: "fixture_requests_total", delta: expect.any(Number) }] });
     expect(summary.warmup.requests?.mean).toBe(11);
@@ -296,7 +295,7 @@ test.skipIf(!python).each(["standard", "service-collections", "profile-failure",
     expect(summary.networkLatency?.probes?.successful).toBeGreaterThan(0);
     const raw = join(config.experiment.output.directory, snapshot.run.runId, resultDirectory(snapshot.run, record.key), "performance", "outputs", "profile_export_aiperf.json");
     expect((await stat(raw)).size).toBeGreaterThan(0);
-    await saveReport(components.store, components.metrics, components.reporter);
+    await saveReport(components.store, components.metrics, components.reporter, inferenceCodec);
     const runDirectory = join(config.experiment.output.directory, snapshot.run.runId);
     const report = await readFile(join(runDirectory, "report.md"), "utf8");
     expect(report).toContain("#### 网络延时校准");

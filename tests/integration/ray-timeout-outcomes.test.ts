@@ -1,3 +1,4 @@
+import { unitId } from "../../src/core/preparation/task-preparation.js";
 import { PhaseTimeoutError } from "../../src/core/policies/phase-timeout.js";
 import { classifyError } from "../../src/core/errors/classify.js";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -33,7 +34,7 @@ async function fixture(taskIds = ["a"], concurrency?: number) {
   const run = { ...storeRun, taskIds, pluginVersions: { "arsi-evaluator:package": `sha256:${"a".repeat(64)}` } };
   const safeConfig = {
     benchmark: { name: "fixture", config: {} }, environment: { name: "docker", config: { platform: "auto" } },
-    solver: { name: "fixture", config: {}, service: "default" },
+    protocol: "harness", runtimeSlot: "solver", components: { solver: { name: "fixture", config: {}, service: "default" } },
     run: { maxTasks: null, taskIds, timeoutSeconds: 10, onError: "continue" },
     output: { directory: root },
   };
@@ -43,7 +44,7 @@ async function fixture(taskIds = ["a"], concurrency?: number) {
     heartbeatTimeoutMs: 1000, cancelGraceMs: 1000,
     collector: { certFile, keyFile: certFile, tokenEnv: "TEST_RAY_TIMEOUT_TOKEN", host: "127.0.0.1", port: 0 } },
     { services: { default: { model: { name: "fixture", api: "openai-completions", provider: null, endpoint: null },
-      auth: { value: "fixture-model-key", reference: null } } }, solverService: "default", configDirectory: root, resolvePath: path => path });
+      auth: { value: "fixture-model-key", reference: null } } }, serviceName: "default", configDirectory: root, resolvePath: path => path });
   const log = vi.fn();
   await scheduler.setup({ run, store, safeConfig, log }, new AbortController().signal);
   const job = { runId: run.runId, taskId: "a", attemptId: "first", ref: { id: "a", recordKey: "a" }, configFingerprint: run.configFingerprint };
@@ -54,7 +55,7 @@ async function fixture(taskIds = ["a"], concurrency?: number) {
     return records;
   };
   const prepare = async () => scheduler.prepareTasks(taskIds.map(taskId => ({ ...job, taskId, ref: { id: taskId, recordKey: taskId } })), {
-    tasks: taskIds.map(id => ({ input: { id, prompt: "question" }, verification: {},
+    tasks: taskIds.map(id => ({ id, input: { id, prompt: "question" }, verification: {},
       solveEnv: { workdir: ".", image: null, initialFiles: [], runtime: [] }, verifyEnv: null, transfer: null })),
     policy: { version: "1", source: "fixture" }, preparation: { defaultTimeoutSeconds: 60 },
   }, { previous: [], sensitiveValues: [], onError: "continue", store, prepareTask: async () => { throw new Error("Coordinator cannot prepare node resources"); } }, new AbortController().signal);
@@ -97,6 +98,24 @@ test("Ray batch preparation preserves a worker architecture failure code", async
   expect(bridge.submit).toHaveBeenCalledTimes(1);
 });
 
+test("Ray preparation records elapsed time even if the wall clock moves backwards", async () => {
+  const { prepare, store } = await fixture();
+  const wall = Date.now;
+  const now = vi.spyOn(Date, "now");
+  try {
+    bridge.submit.mockImplementation(async remote => {
+      now.mockImplementation(() => wall() - 60_000);
+      return { type: "prepared", attemptId: remote.job.attemptId,
+        result: { preparationDigest: "a".repeat(64), nodeId: "node", hostname: "host" } };
+    });
+    await prepare();
+    const task = (await store.snapshot()).run.preparationRounds?.[0]?.tasks?.[0];
+    expect(task?.status).toBe("ready");
+    expect(task?.durationMs).toBeGreaterThanOrEqual(0);
+    expect(task?.queueDurationMs).toBeGreaterThanOrEqual(0);
+  } finally { now.mockRestore(); }
+});
+
 test("Ray shows a worker emulation warning without failing preparation", async () => {
   const { prepare, log } = await fixture();
   const warning = "QEMU 模拟可能产生性能损耗";
@@ -111,7 +130,7 @@ test("Ray preparation entry records the node barrier without materializing on th
   const { scheduler, store } = await fixture();
   bridge.submit.mockImplementation(async remote => ({ type: "prepared", attemptId: remote.job.attemptId,
     result: { preparationDigest: "a".repeat(64), nodeId: "node", hostname: "host" } }));
-  const task = { input: { id: "a", prompt: "question" }, verification: {},
+  const task = { id: "a", input: { id: "a", prompt: "question" }, verification: {},
     solveEnv: { workdir: ".", image: null, initialFiles: [], runtime: [] }, verifyEnv: null, transfer: null };
   const plan = { tasks: [task], policy: { version: "1", source: "fixture" }, preparation: { defaultTimeoutSeconds: 60  }};
   const prepareTask = vi.fn(async () => { throw new Error("Coordinator cannot prepare node resources"); });
@@ -132,7 +151,7 @@ test.each([
   const { scheduler, store } = await fixture(["a", "b", "c"], execution);
   const jobs = ["a", "b", "c"].map(taskId => ({ runId: "run-1", taskId, attemptId: `first-${taskId}`,
     ref: { id: taskId, recordKey: taskId }, configFingerprint: "config-hash" }));
-  const plan = { tasks: jobs.map(job => ({ input: { id: job.taskId, prompt: "question" }, verification: {},
+  const plan = { tasks: jobs.map(job => ({ id: job.taskId, input: { id: job.taskId, prompt: "question" }, verification: {},
     solveEnv: { workdir: ".", image: null, initialFiles: [], runtime: [] }, verifyEnv: null, transfer: null })),
     policy: { version: "1", source: "fixture" }, preparation: { defaultTimeoutSeconds: 60  }};
   const gates = new Map(jobs.map(job => [job.taskId, Promise.withResolvers<void>()]));
@@ -159,7 +178,7 @@ test.each([
     }
     expect(settled).toBe(false);
   } finally { for (const gate of gates.values()) gate.resolve(); }
-  expect((await running).tasks?.map(task => task.input.id)).toEqual(["a", "b", "c"]);
+  expect((await running).tasks?.map(task => unitId(task))).toEqual(["a", "b", "c"]);
   expect(maximum).toBe(expected);
   expect((await store.snapshot()).run.preparationRounds?.[0]?.concurrency ?? 1).toBe(maximum);
 });
@@ -177,7 +196,8 @@ test.each([true, false])("a collected Ray Agent timeout is terminal without retr
   const snapshot = vi.spyOn(store, "snapshot");
   bridge.submit.mockImplementation(async remote => {
     const key = { runId: remote.job.runId, taskId: remote.job.taskId, attemptId: remote.job.attemptId };
-    const record = { ...storeRecord(key), executionStatus: "agent_timeout" as const, solve: null, verdict: null,
+    const record = { ...storeRecord(key), executionStatus: "timed-out" as const, assessment: { status: "valid" as const, passed: false, score: 0 },
+      result: { schema: "harness.result", version: 1, payload: { solve: null, verdict: null } },
       errors: [classifyError(new PhaseTimeoutError("solve", "solve time exhausted"), { phase: "solve" })] };
     await store.commit(record, { files: [], missing: [] });
     await store.updateRemoteAttempt!({ key, state: "collected", receipt: "receipt", transferId: "transfer" });
@@ -188,7 +208,7 @@ test.each([true, false])("a collected Ray Agent timeout is terminal without retr
   expect(snapshot).toHaveBeenCalledTimes(fast ? 0 : 1);
   expect(bridge.submit).toHaveBeenCalledTimes(1);
   expect(bridge.cleanupAttempt).not.toHaveBeenCalled();
-  expect(result[0]).toMatchObject({ executionStatus: "agent_timeout", });
+  expect(result[0]).toMatchObject({ executionStatus: "timed-out", });
 });
 
 
@@ -205,8 +225,8 @@ test("Ray keeps auto unresolved for the worker and preserves parallel scores aft
   });
   const results = await execute();
   expect(bridge.submit).toHaveBeenCalledTimes(2);
-  expect(results.find(record => record.key.taskId === "a")).toMatchObject({ executionStatus: "completed", verdict: { score: 1 } });
-  expect(results.find(record => record.key.taskId === "b")).toMatchObject({ executionStatus: "failed", verdict: null,
+  expect(results.find(record => record.key.taskId === "a")).toMatchObject({ executionStatus: "completed", result: { payload: { verdict: { score: 1 } } } });
+  expect(results.find(record => record.key.taskId === "b")).toMatchObject({ executionStatus: "failed", assessment: { status: "unavailable" },
     errors: [expect.objectContaining({ code: "ENV_ARCH_UNSUPPORTED", retryable: false })] });
   expect(await store.listAttempts()).toHaveLength(2);
   expect(computeSuccessRate(await store.snapshot())).toMatchObject({ denominator: 1, invalid: 1, rate: 1 });

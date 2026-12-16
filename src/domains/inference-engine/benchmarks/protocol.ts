@@ -1,0 +1,36 @@
+import type { EvaluationProtocol, TaskSource } from "../../../core/contracts/protocol.js";
+import type { EffectiveConfig } from "../../../core/contracts/config.js";
+import type { PreparedWorkload } from "../workload.js";
+import { isWorkloadBenchmark, parseWorkload } from "../contracts.js";
+import { inferenceCodec, type InferenceResult } from "../result.js";
+import { executeWorkload } from "../execute.js";
+import { measurementDirectory } from "./layout.js";
+
+export function inferenceProtocol(config: EffectiveConfig, benchmark: TaskSource): EvaluationProtocol<PreparedWorkload, InferenceResult> {
+  if (!isWorkloadBenchmark(benchmark)) throw new TypeError("Inference requires a workload benchmark");
+  const service = config.components.driver?.service;
+  return {
+    version: "2", layoutVersion: 1, root: "measurements", codec: inferenceCodec,
+    ...(service && {
+      evidenceName: unit => measurementDirectory(unit.dimensions),
+      metricFiles: benchmark.requestedMeasurements?.(config) ?? ["service/requests"],
+    }),
+    recovery: () => service ? "single-run" : "resume",
+    subject: () => service ? config.services[service]?.name ?? service : config.benchmark.name,
+    parseTask: parseWorkload,
+    execute: (task, context) => executeWorkload(task, context, benchmark, !!service),
+    assess(result, facts) {
+      if (facts.executionStatus === "completed" && result.verdict) return { status: "valid" };
+      return { status: result.measurement ? "invalid" : "unavailable", reason: facts.errors[0]?.code ?? "Missing measurement" };
+    },
+    async materialize(value, { executor, environment, signal, installation: describe }) {
+      const task = parseWorkload(value);
+      if (!executor || !environment.materialize) throw new TypeError("Invalid workload preparation");
+      const installation = await describe(signal);
+      if (installation && !environment.supportsRuntimeInstallation) throw new Error("Environment cannot install the workload runtime");
+      const spec = await environment.materialize({ ...task.environment,
+        runtime: [...task.environment.runtime, ...executor.requirements()], ...(installation && { installation }) }, signal);
+      return { ...task, environment: spec };
+    },
+  };
+}

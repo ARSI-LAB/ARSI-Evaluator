@@ -1,10 +1,9 @@
 import { lstat, mkdir, mkdtemp, rename, rm } from "node:fs/promises";
 import { join, toNamespacedPath } from "node:path";
-import type { PreparedTask } from "../contracts/task.js";
 import type { EnvironmentSession } from "../contracts/environment.js";
 import { checkedPath, evidencePath } from "./artifacts.js";
 
-type Directory = NonNullable<PreparedTask["artifactDirectory"]>;
+type Directory = { name: string; requiredFiles: string[] };
 const reserved = new Set(["agent", "artifacts", "collect", "logs", "steps", "verifier"]);
 
 export function validateArtifactDirectory(spec: Directory): void {

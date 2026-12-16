@@ -1,7 +1,8 @@
 import { writeFile } from "node:fs/promises";
 import { stringify } from "yaml";
 import type { PluginRegistry } from "./plugins/open-registry.js";
-import { profileChain, type ConfigProfile } from "../config/profile-schema.js";
+import { profileChain, type ResolvedProfiles } from "../config/profile-schema.js";
+import { selectBenchmarkProtocol } from "../config/protocol-selection.js";
 import { resolveInput } from "../config/resolve.js";
 import type { UserConfig } from "../config/user-schema.js";
 import { expectRecord } from "../core/validation/input.js";
@@ -9,9 +10,9 @@ import { isDeepStrictEqual } from "node:util";
 
 const service = (prefix: string) => ({ model: `\${${prefix}_NAME}`, base_url: `\${${prefix}_ENDPOINT}`, api_key: `\${${prefix}_API_KEY}` });
 
-function previewInput(name: string, chain: ConfigProfile[], version?: string): UserConfig {
-  const mode = chain.findLast(profile => profile.mode)?.mode ?? "harness";
-  return { mode, services: mode === "operator" ? {} : { default: service("MODEL") }, benchmark: { name, ...(version ? { version } : {}) } };
+function previewInput(registry: PluginRegistry, name: string, profiles: ResolvedProfiles, version?: string): UserConfig & { protocol: string } {
+  const { protocol } = selectBenchmarkProtocol(name, undefined, profiles);
+  return { protocol, services: Object.values(registry.ctx.evaluator.protocol(protocol).slots).some(s => s.service) ? { default: service("MODEL") } : {}, benchmark: { name, ...(version ? { version } : {}) } };
 }
 
 export function benchmarkNames(registry: PluginRegistry): string[] {
@@ -25,7 +26,7 @@ export function benchmarkList(registry: PluginRegistry) {
     const chain = profiles.some(item => item.role === "benchmark" && item.id === name) ? profileChain(profiles, "benchmark", name) : [];
     const versions = [...new Set(chain.flatMap(item => Object.keys(item.versions ?? {})))];
     const layers = Object.fromEntries(versions.map(version => [version,
-      resolveInput(`${name}.yaml`, previewInput(name, chain, version), profiles).source]));
+      resolveInput(`${name}.yaml`, previewInput(registry, name, profiles, version), profiles).source]));
     const versionGroups: { version: string; aliases: string[] }[] = [];
     for (const version of versions) {
       const group = versionGroups.find(item => isDeepStrictEqual(layers[item.version], layers[version]));
@@ -54,13 +55,13 @@ export function benchmarkInfo(registry: PluginRegistry, name: string) {
   const profile = profiles.find(item => item.role === "benchmark" && item.id === name);
   const chain = profile ? profileChain(profiles, "benchmark", name) : [];
   // Info has no experiment file; preview defaults using a file named after the benchmark.
-  const input = previewInput(name, chain);
+  const input = previewInput(registry, name, profiles);
   const resolution = resolveInput(`${name}.yaml`, input, profiles);
-  return { name, mode: input.mode, implementation: expectRecord(resolution.source.benchmark, "benchmark").name,
-    workloads: Object.fromEntries(chain.flatMap(profile => Object.entries(profile.workloads ?? {}))),
+  return { name, protocol: input.protocol, implementation: expectRecord(resolution.source.benchmark, "benchmark").name,
+    evaluation: chain.flatMap(profile => profile.evaluation ? [profile.evaluation] : []),
     example: chain.findLast(profile => profile.example)?.example,
     versionDetails: Object.fromEntries([...new Set(chain.flatMap(item => Object.keys(item.versions ?? {})))].map(version => [version,
-      resolveInput(`${name}.yaml`, previewInput(name, chain, version), profiles).source])),
+      resolveInput(`${name}.yaml`, previewInput(registry, name, profiles, version), profiles).source])),
     versions: [...new Set(chain.flatMap(item => Object.keys(item.versions ?? {})))],
     scenarios: [...new Set(chain.flatMap(item => Object.keys(item.scenarios ?? {})))],
     defaultVersion: chain.map(item => item.defaultVersion).filter(item => item !== undefined).at(-1) ?? null,
@@ -71,13 +72,16 @@ export function benchmarkInfo(registry: PluginRegistry, name: string) {
 export async function initializeExperiment(registry: PluginRegistry, name: string, path: string): Promise<void> {
   const info = benchmarkInfo(registry, name);
   const benchmark = expectRecord(info.resolved.benchmark, "benchmark");
-  const judge = expectRecord(benchmark.config, "benchmark.config").judgeService;
-  const verifier = info.resolved.verifier === undefined ? undefined : expectRecord(info.resolved.verifier, "verifier").service;
+  const settings = expectRecord(benchmark.config, "benchmark.config");
+  const definition = registry.ctx.evaluator.protocol(info.protocol);
+  const extra = definition.benchmarkServiceFields?.map(key => settings[key]) ?? [];
+  const slots = Object.values(expectRecord(info.resolved.components, "components")).map(item => expectRecord(item, "component").service);
   const services: UserConfig["services"] = { default: service("MODEL") };
-  for (const selected of [judge, verifier])
+  for (const selected of [...extra, ...slots])
     if (typeof selected === "string" && selected !== "default" && selected !== "$default") services[selected] = service(selected.toUpperCase().replace(/-/g, "_"));
-  const selection = { name, ...info.example };
-  const config = info.mode === "harness" ? { services, benchmark: info.example ? selection : name }
-    : { mode: info.mode, ...(info.mode === "infer-engine" ? { target: "my-target" } : {}), benchmark: selection };
+  const evaluation = definition.example?.(info.example) ?? info.example?.evaluation;
+  const selection = info.example?.config ? { name, config: info.example.config } : name;
+  const config = { protocol: info.protocol, benchmark: selection, ...(evaluation && { evaluation }),
+    ...((extra.some(Boolean) || Object.values(definition.slots).some(slot => slot.service === "required")) && { services }) };
   await writeFile(path, stringify(config), { flag: "wx", encoding: "utf8" });
 }

@@ -1,3 +1,6 @@
+import { harnessIdentity } from "../fixtures/results/store-fixture.js";
+import { harnessResult } from "../../src/domains/harness/result.js";
+import { harnessProtocol } from "../../src/domains/harness/benchmarks/protocol.js";
 import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -13,7 +16,7 @@ import { DocOpsBenchmark, DocOpsDockerEnvironment } from "../../plugins/docops/i
 import { runDockerCommand } from "arsi-evaluator";
 import { LocalScheduler } from "../../src/plugins/schedulers/local/scheduler.js";
 import { LocalRunStore } from "../../src/plugins/stores/local.js";
-import { storeRun, trajectoryLines } from "../fixtures/results/store-fixture.js";
+import { storeRun, fixtureTrajectory } from "../fixtures/results/store-fixture.js";
 import { startDocOpsFixtureSource } from "../fixtures/docops-source.js";
 
 const fixture = join(import.meta.dirname, "../fixtures/docops");
@@ -58,6 +61,7 @@ test.skipIf(process.env.EVALUATOR_TEST_DOCKER !== "1")(
   }, { apiBase: remote.transport.apiBase, lfsBase: remote.transport.rawBase });
   const containerIds: string[] = [];
   const components: RunComponents = {
+    protocol: harnessProtocol, protocolIdentity: harnessIdentity,
     benchmark,
     environment: {
       async prepare(spec, paths, phase, signal) {
@@ -66,15 +70,15 @@ test.skipIf(process.env.EVALUATOR_TEST_DOCKER !== "1")(
         return session;
       },
     },
-    solver: {
+    domain: new Map([["solver", { contract: "harness.solver@1", value: {
       requirements: () => [],
       async solve(_input, session, context) {
         await shell(session, "cat /root/input.txt > output.txt", context.signal);
-        await writeFile(join(context.paths.agent, "trajectory.jsonl"), trajectoryLines([1, 2], context.key));
+        await writeFile(join(context.paths.agent, "trajectory.json"), fixtureTrajectory([1, 2], context.key));
         await writeFile(join(context.paths.agent, "session.jsonl"), "{}\n");
         return { finalText: "created document", usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 } };
       },
-    },
+    } satisfies import("../../src/index.js").Solver }]]),
     store,
     scheduler: new LocalScheduler(1),
     metrics: [],
@@ -91,7 +95,7 @@ test.skipIf(process.env.EVALUATOR_TEST_DOCKER !== "1")(
 
   expect(record.errors).toEqual([]);
   expect(record.executionStatus).toBe("completed");
-  expect(record.verdict).toMatchObject({ score: 1, passed: true });
+  expect(harnessResult(record)?.verdict).toMatchObject({ score: 1, passed: true });
   expect(containerIds).toHaveLength(2);
   expect(new Set(containerIds).size).toBe(2);
   for (const id of containerIds) await expect(runDockerCommand("docker", ["inspect", id])).rejects.toThrow(/no such/iu);

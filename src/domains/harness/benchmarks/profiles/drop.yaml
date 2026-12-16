@@ -1,5 +1,6 @@
 id: drop
 role: benchmark
+protocol: harness
 plugin:
   name: drop
   config:

@@ -15,6 +15,7 @@ export type PublicTask = {
 };
 
 export type PreparedTask = {
+  id: string;
   /** Ordered phases sharing one solve environment; private plans never reach the Solver. */
   steps?: PreparedStep[];
   input: PublicTask;

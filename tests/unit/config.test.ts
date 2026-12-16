@@ -16,20 +16,19 @@ async function file(value: unknown, filename = "experiment.yaml") {
 }
 const load = (path: string) => loadConfig(path, {}, { KEY: "secret" });
 
-test("GSM8K's explicit task classification preserves the resume identity of historical task configs", async () => {
+test("saved GSM8K config preserves its protocol and resume identity", async () => {
   const current = await load(await file({ services, benchmark: "gsm8k" }));
-  expect(current.experiment.benchmark.evaluationScenario).toBe("task");
+  expect(current.experiment.protocol ?? "harness").toBe("harness");
   const path = await file({ ...current.experiment, services: { default: { ...current.experiment.services.default, apiKey: "${KEY}" } },
     benchmark: { name: "gsm8k", config: current.experiment.benchmark.config } });
   const historical = await loadSavedConfig(path, { KEY: "secret" });
-  expect(historical.experiment.benchmark.evaluationScenario).toBeUndefined();
+  expect(historical.experiment.benchmark).not.toHaveProperty("evaluationScenario");
   expect(fingerprintResumeConfig(current.persisted)).toBe(fingerprintResumeConfig(historical.persisted));
 });
 
 test("parsed inference experiments export a reloadable public target and retain their saved execution layout", async () => {
-  const input = { mode: "infer-engine", target: { service: services.default,
-    load: { ssh: "load", aisbench: { version: "fixture", pythonExecutable: "/python" } } },
-    benchmark: { name: "aisbench", workload: { type: "dataset", dataset: "gsm8k_gen" } } };
+  const input = { protocol: "infer-engine", benchmark: { name: "aisbench" }, evaluation: { target: { service: services.default,
+    load: { ssh: "load", aisbench: { version: "fixture", pythonExecutable: "/python" } } }, workload: { type: "dataset", dataset: "gsm8k_gen" } } };
   const loaded = await load(await file(input));
   const exported = exportConfig(loaded);
   expect(exported).toMatchObject(input);
@@ -37,7 +36,7 @@ test("parsed inference experiments export a reloadable public target and retain 
   const saved = await loadSavedConfig(await file(loaded.persisted), { KEY: "secret" });
   expect(reloaded.experiment.benchmark).toEqual(loaded.experiment.benchmark);
   expect(saved.experiment.benchmark).toEqual(loaded.experiment.benchmark);
-  expect(saved.experiment.benchmark.evaluationScenario).toBe("inference-engine");
+  expect(saved.experiment.protocol).toBe("infer-engine");
 });
 
 test.each(["minimal", "low", "medium", "high", "xhigh", "max"])("service reasoning effort %s survives export, save and resume identity", async reasoningEffort => {
@@ -85,36 +84,48 @@ test("explicit execution/preparation limits and saved serial configurations reta
   expect(saved.experiment.scheduler.config.concurrency).toBe(1);
 });
 
+test.each(["solveTimeoutSeconds", "verifyTimeoutSeconds", "scoreAfterSolveTimeout", "includeTaskAnswer"])("rejects domain option run.%s", async field => {
+  await expect(load(await file({ services, benchmark: "gsm8k", run: { [field]: true } }))).rejects.toThrow(field);
+});
+
 test("whole-task default is two hours and omitted phase overrides remain absent", async () => {
   const loaded = await load(await file({ services, benchmark: "gsm8k" }));
   expect(loaded.experiment.run.timeoutSeconds).toBe(7200);
   expect(loaded.experiment.run).not.toHaveProperty("solveTimeoutSeconds");
   expect(loaded.experiment.run).not.toHaveProperty("verifyTimeoutSeconds");
-  expect(loaded.persisted).not.toHaveProperty("run.solveTimeoutSeconds");
-  expect(loaded.persisted).not.toHaveProperty("run.verifyTimeoutSeconds");
+  expect(loaded.persisted).not.toHaveProperty("protocolOptions.solveTimeoutSeconds");
+  expect(loaded.persisted).not.toHaveProperty("protocolOptions.verifyTimeoutSeconds");
+});
+
+test("stored options cannot shadow a protocol component", async () => {
+  const { persisted } = await load(await file({ services, benchmark: "gsm8k" }));
+  const path = await file(Object.assign({}, persisted, { protocolOptions: { solver: "spoofed" } }), "saved.yaml");
+  await expect(loadSavedConfig(path, { KEY: "secret" })).rejects.toThrow("Protocol option conflicts with component: solver");
 });
 
 test("whole-task and the two phase ceilings are independently configured and saved", async () => {
-  const run = { timeoutSeconds: 100, solveTimeoutSeconds: 200, verifyTimeoutSeconds: 30 };
-  const loaded = await load(await file({ services, benchmark: "gsm8k", run }));
+  const run = { timeoutSeconds: 100 };
+  const evaluation = { solveTimeoutSeconds: 200, verifyTimeoutSeconds: 30 };
+  const loaded = await load(await file({ services, benchmark: "gsm8k", run, evaluation }));
+  expect(loaded.experiment.protocolOptions).toEqual(evaluation);
   expect(loaded.experiment.run).toMatchObject(run);
-  expect(loaded.persisted).toHaveProperty("run.solveTimeoutSeconds", 200);
-  expect(loaded.persisted).toHaveProperty("run.verifyTimeoutSeconds", 30);
+  expect(loaded.persisted).toHaveProperty("protocolOptions.solveTimeoutSeconds", 200);
+  expect(loaded.persisted).toHaveProperty("protocolOptions.verifyTimeoutSeconds", 30);
 });
 
-test.each([undefined, true, false])("run.scoreAfterSolveTimeout %j survives config save and reload", async scoreAfterSolveTimeout => {
-  const run = scoreAfterSolveTimeout === undefined ? {} : { scoreAfterSolveTimeout };
-  const loaded = await load(await file({ services, benchmark: "gsm8k", run }));
+test.each([undefined, true, false])("evaluation.scoreAfterSolveTimeout %j survives config save and reload", async scoreAfterSolveTimeout => {
+  const evaluation = scoreAfterSolveTimeout === undefined ? {} : { scoreAfterSolveTimeout };
+  const loaded = await load(await file({ services, benchmark: "gsm8k", evaluation }));
   const saved = await loadSavedConfig(await file(loaded.persisted, "saved.yaml"), { KEY: "secret" });
   for (const config of [loaded, saved]) {
-    expect(config.experiment.run.scoreAfterSolveTimeout).toBe(scoreAfterSolveTimeout);
-    expect(Object.hasOwn(config.experiment.run, "scoreAfterSolveTimeout")).toBe(scoreAfterSolveTimeout !== undefined);
+    expect(config.experiment.protocolOptions?.scoreAfterSolveTimeout).toBe(scoreAfterSolveTimeout);
+    expect(Object.hasOwn(config.experiment.protocolOptions ?? {}, "scoreAfterSolveTimeout")).toBe(scoreAfterSolveTimeout !== undefined);
   }
 });
 
-test.each([0, "false", null])("run.scoreAfterSolveTimeout rejects non-boolean value %j", async value => {
-  await expect(load(await file({ services, benchmark: "gsm8k", run: { scoreAfterSolveTimeout: value } })))
-    .rejects.toThrow("run.scoreAfterSolveTimeout must be a boolean");
+test.each([0, "false", null])("evaluation.scoreAfterSolveTimeout rejects non-boolean value %j", async value => {
+  await expect(load(await file({ services, benchmark: "gsm8k", evaluation: { scoreAfterSolveTimeout: value } })))
+    .rejects.toThrow("evaluation.scoreAfterSolveTimeout must be a boolean");
 });
 
 test("preparation base and optional round limit survive saving without injecting an omitted round limit", async () => {
@@ -135,7 +146,7 @@ test.each(["environmentTimeoutSeconds", "roundTimeoutSeconds"])("invalid prepara
 
 test.each(["solveTimeoutSeconds", "verifyTimeoutSeconds"])("phase ceiling %s rejects zero, negative and nonnumeric input", async field => {
   for (const value of [0, -1, "10", null, 1.5]) {
-    await expect(load(await file({ services, benchmark: "gsm8k", run: { [field]: value } }))).rejects.toThrow(`run.${field}`);
+    await expect(load(await file({ services, benchmark: "gsm8k", evaluation: { [field]: value } }))).rejects.toThrow(`evaluation.${field}`);
   }
 });
 
@@ -225,7 +236,7 @@ test("exports current YAML and explicitly reads saved execution configuration", 
 });
 
 test("sensitive plugin references survive nested config persistence but expanded values do not", async () => {
-  const path = await file({ services, benchmark: { name: "unregistered", config: {
+  const path = await file({ services, protocol: "harness", benchmark: { name: "unregistered", config: {
     accessToken: "${DATA_TOKEN}", nested: [{ secret: "${NESTED_SECRET}" }], literalSecret: "literal-sensitive-value",
   } } });
   const loaded = await loadConfig(path, {}, { KEY: "model-secret", DATA_TOKEN: "dataset-secret", NESTED_SECRET: "nested-value" }, { validatePlugins: false });
@@ -245,7 +256,7 @@ test("resolves only referenced credentials and preserves unused references", asy
 test("requires explicit routes with multiple non-default services", async () => {
   await expect(load(await file({ services: { a: services.default, b: services.default }, benchmark: "gsm8k" })))
     .rejects.toThrow(/No default service/);
-  await expect(load(await file({ services, benchmark: { name: "gsm8k", solver: { service: "missing" } } })))
+  await expect(load(await file({ services, benchmark: { name: "gsm8k" }, evaluation: { solver: { service: "missing" } } })))
     .rejects.toThrow(/unknown service missing/);
 });
 
@@ -282,6 +293,6 @@ test.each([0, -1, 1.5, "4"])("rejects invalid model retries %j", async maxAttemp
 });
 
 test.each([undefined, false, true])("includeTaskAnswer: %j", async includeTaskAnswer => {
-  const loaded = await load(await file({ services, benchmark: "gsm8k", run: { includeTaskAnswer } }));
-  expect(loaded.experiment.run.includeTaskAnswer).toBe(includeTaskAnswer === true ? true : undefined);
+  const loaded = await load(await file({ services, benchmark: "gsm8k", evaluation: { includeTaskAnswer } }));
+  expect(loaded.experiment.protocolOptions?.includeTaskAnswer).toBe(includeTaskAnswer === true ? true : undefined);
 });

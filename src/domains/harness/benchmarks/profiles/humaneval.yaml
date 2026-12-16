@@ -1,5 +1,6 @@
 id: humaneval
 role: benchmark
+protocol: harness
 plugin:
   name: humaneval
   config:

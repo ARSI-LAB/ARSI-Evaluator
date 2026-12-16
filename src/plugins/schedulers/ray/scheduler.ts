@@ -1,3 +1,4 @@
+import { unitId } from "../../../core/preparation/task-preparation.js";
 import { networkSnapshot } from "../../../config/network-schema.js";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -26,9 +27,9 @@ import { startTransferReceiver } from "../../../infrastructure/transfer/https.js
 import { createDistributedReceiver } from "../../stores/distributed-receiver.js";
 import type { RaySchedulerConfig } from "../../../config/ray.js";
 import type { ConfigTransportLookup } from "../../../core/contracts/config-transport.js";
-import type { BenchmarkRunPlan } from "../../../core/contracts/benchmark.js";
+import type { UnitPlan } from "../../../core/contracts/benchmark.js";
 import type { PreparationContext, ScheduledPreparation, TaskPlacement } from "../../../core/contracts/preparation.js";
-import { runPreparationRound } from "../../../core/preparation/preparation-round.js";
+import { runPreparationRound, type StartPreparationTask } from "../../../core/preparation/preparation-round.js";
 import { preparationConcurrency } from "../../../core/preparation/preparation-timeout.js";
 import type { ImageCleanupRequest, ImageCleanupNode } from "../../../core/contracts/image-cleanup.js";
 import type { Selection } from "../../../core/contracts/config.js";
@@ -149,23 +150,24 @@ export class RayScheduler implements TaskScheduler {
       env,
     });
   }
-  async prepareTasks(jobs: TaskJob[], plan: BenchmarkRunPlan, context: PreparationContext, signal: AbortSignal): Promise<ScheduledPreparation> {
+  async prepareTasks(jobs: TaskJob[], plan: UnitPlan, context: PreparationContext, signal: AbortSignal): Promise<ScheduledPreparation> {
     if (context.settings?.mode === "pipeline") throw new Error("Ray scheduler does not support pipeline preparation");
     if (context.settings?.lookahead !== undefined) throw new TypeError("Ray batch preparation does not accept lookahead");
     let placements: TaskPlacement[] = [];
-    const tasks = await runPreparationRound(plan, context, signal, async (round, preparationSignal) => {
-      placements = await this.prepareNodes(jobs, round, preparationSignal,
+    const tasks = await runPreparationRound(plan, context, signal, async (round, preparationSignal, startTask) => {
+      placements = await this.prepareNodes(jobs, round, startTask, preparationSignal,
         context.settings?.concurrency ?? this.config.concurrency ?? this.client?.slots ?? 1, context.sensitiveValues,
         plan, context);
       for (const item of round.tasks ?? [])
         if (item.failure) (plan.preparationFailures ??= []).push({ taskId: item.taskId, failure: item.failure });
       const failed = new Set((plan.preparationFailures ?? []).map(item => item.taskId));
-      return plan.tasks.filter(task => !failed.has(task.input.id));
+      return plan.tasks.filter(task => !failed.has(unitId(task)));
     });
     return { tasks, placements };
   }
-  private async prepareNodes(jobs: TaskJob[], round: PreparationRound, signal: AbortSignal, concurrency = 1,
-    secrets: readonly string[], plan: BenchmarkRunPlan, preparationContext: PreparationContext): Promise<TaskPlacement[]> {
+  private async prepareNodes(jobs: TaskJob[], round: PreparationRound, startTask: StartPreparationTask,
+    signal: AbortSignal, concurrency = 1,
+    secrets: readonly string[], plan: UnitPlan, preparationContext: PreparationContext): Promise<TaskPlacement[]> {
     if (!Number.isSafeInteger(concurrency) || concurrency < 1) throw new TypeError("Preparation concurrency must be a positive integer");
     if (!this.client || !this.control || !this.preparationContext) throw new Error("Ray scheduler setup is required");
     const client = this.client, control = this.control, context = this.preparationContext;
@@ -205,13 +207,11 @@ export class RayScheduler implements TaskScheduler {
         await runPreparationQueue(assigned, nodeConcurrency, combined, async job => {
           try {
             combined.throwIfAborted();
-            const started = Date.now();
-            const startedAt = new Date(started).toISOString();
             const preparationJob = { ...job, attemptId: randomUUID() };
             const key = { runId: job.runId, taskId: job.taskId, attemptId: preparationJob.attemptId };
             const timing = timings.get(job.taskId);
             if (!timing) throw new Error("Missing Ray preparation task timing");
-            Object.assign(timing, { status: "preparing", startedAt, queueDurationMs: started - Date.parse(round.startedAt) });
+            const timer = startTask(timing);
             const preparation: RemotePreparation = { roundId: round.id, deadlineAt: round.deadlineAt, nodeId, mode: "prepare", digest: null,
               concurrency: nodeConcurrency, defaultTimeoutSeconds: plan.preparation.defaultTimeoutSeconds,
               environmentTimeoutSeconds: preparationContext.settings?.environmentTimeoutSeconds ?? null };
@@ -221,7 +221,7 @@ export class RayScheduler implements TaskScheduler {
               job: preparationJob, run: context.session, config: this.portableExperiment(context.safeConfig as unknown as EffectiveConfig),
               packageDigest: this.packageDigest, uploadEndpoint: this.collectorUrl(), previousAttempts: [],
               ...(this.configTransport ? { configTransport: this.configTransport } : {}),
-            }), schemaVersion: 2, preparation }, this.configTransport);
+            }), preparation }, this.configTransport);
             control.register(key, this.packageDigest, context.session.pluginVersions, true);
             pendingKeys.add(key);
             try {
@@ -239,16 +239,19 @@ export class RayScheduler implements TaskScheduler {
               control.finishProgress(key, "completed");
               for (const warning of response.result.warnings ?? []) context.log?.(`[warn] [environment] ${job.taskId}: ${warning}`);
               this.prepared.set(job.taskId, { ...preparation, mode: "execute", digest: response.result.preparationDigest });
-              Object.assign(timing, { status: "ready", finishedAt: new Date().toISOString(), durationMs: Date.now() - started });
+              timing.status = "ready";
             } catch (error) {
               control.finishProgress(key, combined.aborted ? "cancelled" : "failed");
               if (combined.aborted) throw error;
-              const now = new Date().toISOString();
               const failure = classifyError(error, { phase: "prepare", component: "environment", secrets });
-              Object.assign(timing, { status: "error", finishedAt: now, durationMs: Date.now() - started, failure });
+              timing.status = "error";
+              timing.failure = failure;
               if (["abort_run", "stop_dispatch"].includes(failureDecision(failure).action)) throw error;
               if (preparationContext.onError !== "continue") throw error;
-            } finally { pendingKeys.delete(key); }
+            } finally {
+              timer.finish();
+              pendingKeys.delete(key);
+            }
           } catch (error) { controller.abort(error); throw error; }
         });
       }));
@@ -315,8 +318,8 @@ export class RayScheduler implements TaskScheduler {
       ...(this.configTransport ? { configTransport: this.configTransport } : {}),
     });
     const preparation = this.prepared.get(job.taskId);
-    if (context.run.executionVersion === 2 && !preparation) throw new Error("Ray task has not passed the preparation barrier");
-    const remote = preparation ? validateRemoteJob({ ...projected, schemaVersion: 2, preparation }, this.configTransport) : projected;
+    if (context.run.preparationKind === "planned" && !preparation) throw new Error("Ray task has not passed the preparation barrier");
+    const remote = preparation ? validateRemoteJob({ ...projected, preparation }, this.configTransport) : projected;
     const startedAt = new Date().toISOString();
     const paths = await context.store.allocate(key);
     control.register(key, this.packageDigest, context.run.pluginVersions);
@@ -407,7 +410,7 @@ export class RayScheduler implements TaskScheduler {
           errors.push(classifyError(Object.assign(new Error("Ray node process retirement is unconfirmed; refusing overlapping retries"), { code: "CLEANUP_TIMEOUT" }), { phase: "cleanup" }));
         else try { await client.cleanupAttempt(key, AbortSignal.timeout(185_000)); }
         catch (error) { errors.push(classifyError(Object.assign(new Error(formatError(error)), { code: "CLEANUP_TIMEOUT" }), { phase: "cleanup" })); }
-        return await saveInvalidAttempt(context.store, key, paths, startedAt, errors, context.run.evaluationKind);
+        return await saveInvalidAttempt(context.store, key, paths, startedAt, errors);
       }
       return null;
     } catch (error) {
@@ -420,7 +423,7 @@ export class RayScheduler implements TaskScheduler {
       return await saveInvalidAttempt(context.store, key, paths, startedAt, [
         classifyError(error, { phase: "environment", cancellation: "infrastructure" }),
         classifyError(Object.assign(new Error("Ray bridge did not confirm retirement; queued dispatch stopped"), { code: "CLEANUP_TIMEOUT" }), { phase: "cleanup" }),
-      ], context.run.evaluationKind);
+      ]);
     } finally {
       control.finishProgress(key, signal.aborted ? "cancelled" : progressOutcome);
       signal.removeEventListener("abort", cancel);
@@ -465,7 +468,10 @@ export class RayScheduler implements TaskScheduler {
     }
   }
   private portableExperiment(config: EffectiveConfig): EffectiveConfig {
-    return this.solverRuntime ? { ...config, solver: projectSolverRuntime(config.solver, this.solverRuntime) } : config;
+    const slot = config.runtimeSlot;
+    const selection = slot && config.components[slot];
+    if (!this.solverRuntime || !slot || !selection) return config;
+    return { ...config, components: { ...config.components, [slot]: projectSolverRuntime(selection, this.solverRuntime) } };
   }
   private collectorUrl(): string {
     if (!this.config.collector.publicUrl) return this.server!.url;

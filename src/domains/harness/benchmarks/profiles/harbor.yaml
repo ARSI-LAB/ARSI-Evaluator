@@ -1,5 +1,6 @@
 id: harbor
 role: benchmark
+protocol: harness
 plugin:
   name: harbor
   config:

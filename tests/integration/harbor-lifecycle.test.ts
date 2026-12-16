@@ -1,3 +1,4 @@
+import { harnessResult } from "../../src/domains/harness/result.js";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -49,7 +50,7 @@ test("separate verification without declared artifacts prepares grading without 
   const prepare = value.components.benchmark.prepare.bind(value.components.benchmark);
   value.components.benchmark.prepare = async (...args) => ({ ...await prepare(...args), transfer: null });
   const record = await value.run();
-  expect(record).toMatchObject({ executionStatus: "completed", scoreStatus: "valid", verdict: { score: 1 }, collection: { artifacts: "not-produced" } });
+  expect(record).toMatchObject({ executionStatus: "completed", assessment: { status: "valid" }, result: { payload: { verdict: { score: 1 } } }, collection: { artifacts: "not-produced" } });
   expect(value.events.filter(event => ["hook", "solve.cleanup", "verify.environment", "verify"].includes(event)))
     .toEqual(["hook", "solve.cleanup", "verify.environment", "verify"]);
   expect(value.events).not.toContain("export"); expect(value.events).not.toContain("restore");
@@ -73,7 +74,7 @@ test("unconfigured collection keeps a shared-workspace submission readable and p
     return { score: 1, passed: true, details: {} };
   };
   const record = await value.run();
-  expect(record).toMatchObject({ executionStatus: "completed", scoreStatus: "valid", collection: { trajectory: "complete", artifacts: "not-produced" } });
+  expect(record).toMatchObject({ executionStatus: "completed", assessment: { status: "valid" }, collection: { trajectory: "complete", artifacts: "not-produced" } });
   expect(record.warnings ?? []).toEqual([]);
   expect(value.events).not.toContain("export");
   expect(await readFile(verifierOutput, "utf8")).toContain('"reward":1');
@@ -92,7 +93,7 @@ test("solver failure still runs declared collect hooks when artifact collection 
 
 test("collect failure is an invalid attempt, preserves evidence and never verifies", async () => {
   const value = await setup(false, 4); const record = await value.run();
-  expect(record.executionStatus).toBe("failed"); expect(record.verdict).toBeNull();
+  expect(record.executionStatus).toBe("failed"); expect(harnessResult(record)?.verdict).toBeNull();
   expect(value.events.filter(event => event === "hook")).toHaveLength(1);
   expect(value.events).toContain("export"); expect(value.events).toContain("solve.cleanup");
 });
@@ -102,7 +103,7 @@ test("a solver failure still executes collect once and exports partial evidence"
   const solve = value.components.solver.solve.bind(value.components.solver);
   value.components.solver.solve = async (...args) => { await solve(...args); throw new Error("solver failed"); };
   const record = await value.run();
-  expect(record).toMatchObject({ executionStatus: "failed", verdict: null, collection: { artifacts: "complete" } });
+  expect(record).toMatchObject({ executionStatus: "failed", result: { payload: { verdict: null } }, collection: { artifacts: "complete" } });
   expect(value.events.filter(event => ["hook", "export", "solve.cleanup", "commit"].includes(event)))
     .toEqual(["hook", "export", "solve.cleanup", "commit"]);
 });
@@ -120,8 +121,8 @@ test.each(["hook", "transition", "quiesce"] as const)("a timeout followed by %s 
     await new Promise<void>((_resolve, reject) => context.signal.addEventListener("abort", () => reject(context.signal.reason), { once: true }));
     throw new Error("unreachable");
   };
-  const record = await value.run({ solveTimeoutSeconds: 0.05 });
-  expect(record).toMatchObject({ executionStatus: "failed", scoreStatus: "invalid", verdict: null, cleanupStatus: "cleaned" });
+  const record = await value.run({ protocolOptions: { solveTimeoutSeconds: 0.05 } });
+  expect(record).toMatchObject({ executionStatus: "failed", assessment: { status: "unavailable" }, result: { payload: { verdict: null } }, cleanupStatus: "cleaned" });
   expect(attemptTimeoutKind(record)).toBeNull();
   expect(record.errors[0]?.code).toBe("SOLVER_AGENT_TIMEOUT");
   expect(record.errors.some(error => error.phase === "collect")).toBe(true);

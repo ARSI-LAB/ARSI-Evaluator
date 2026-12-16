@@ -10,6 +10,7 @@ async function withRegistry<T>(options: LoadOptions, read: (options: ConfigReadO
   const registry = options.registry ?? await openPluginRegistry(options.patchPath, { plugins: (plugins ?? []).map(plugin => plugin.id) });
   try {
     return await read({ ...options, registry: {
+      validateDomain: config => { registry.ctx.evaluator.prepareDomain(config); },
       profiles: () => registry.ctx.evaluator.profiles(),
       validate: (role, selection) => { registry.ctx.evaluator.prepare(role, selection); },
     } });

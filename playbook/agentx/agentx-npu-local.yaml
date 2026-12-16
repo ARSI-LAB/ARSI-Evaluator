@@ -1,20 +1,21 @@
-mode: infer-engine
-target:
-  service:
-    model: ${MODEL_NAME}
-    base_url: ${MODEL_ENDPOINT}
-    api_key: ${MODEL_API_KEY}
-    devices:
-    - 4
-    telemetry:
-      vllm:
-        endpoint: http://127.0.0.1:8000/metrics
-      ascend:
-        mode: local
-  load:
-    tokenizer: ${MODEL_NAME}
+protocol: infer-engine
 benchmark:
   name: agentx
+evaluation:
+  target:
+    service:
+      model: ${MODEL_NAME}
+      base_url: ${MODEL_ENDPOINT}
+      api_key: ${MODEL_API_KEY}
+      devices:
+        - 4
+      telemetry:
+        vllm:
+          endpoint: http://127.0.0.1:8000/metrics
+        ascend:
+          mode: local
+    load:
+      tokenizer: ${MODEL_NAME}
   workload:
     type: time-window
-  concurrency: [1, 4, 8]
+  concurrency: [ 1, 4, 8 ]

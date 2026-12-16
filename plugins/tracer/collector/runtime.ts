@@ -136,8 +136,6 @@ export interface Metrics {
   processing_errors: number;
   dead_letter_lines: number;
   db_errors: number;
-  events_accepted: number;
-  unknown_event_lines: number;
   outcomes_accepted: number;
   sse_dropped: number;
   retention_purged_epochs: number;
@@ -163,8 +161,6 @@ export class State {
     processing_errors: 0,
     dead_letter_lines: 0,
     db_errors: 0,
-    events_accepted: 0,
-    unknown_event_lines: 0,
     outcomes_accepted: 0,
     sse_dropped: 0,
     retention_purged_epochs: 0,

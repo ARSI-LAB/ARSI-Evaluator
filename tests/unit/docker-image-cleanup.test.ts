@@ -280,7 +280,7 @@ test("derived images are removed before shared inputs; cached use records transi
 });
 
 test("configuration ownership ignores scheduling, outputs, credentials and declared node-local fields", () => {
-  const config = { benchmark: { name: "tasks", config: { cacheDir: "local-a", source: "test", token: "secret" } }, solver: { name: "solver", config: {} }, output: "a", services: { key: "secret" } };
+  const config = { benchmark: { name: "tasks", config: { cacheDir: "local-a", source: "test", token: "secret" } }, protocol: "harness", runtimeSlot: "solver", components: { solver: { name: "solver", config: {} } }, output: "a", services: { key: "secret" } };
   const lookup = () => ({ nodeLocal: { cacheDir: "cache" as const }, secretFields: ["token"] });
   expect(fingerprintImageConfig(config, lookup)).toBe(fingerprintImageConfig({ ...config, output: "b", services: {}, benchmark: { ...config.benchmark, config: { ...config.benchmark.config, cacheDir: "local-b", token: "other" } } }, lookup));
 });

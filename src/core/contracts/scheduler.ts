@@ -2,7 +2,7 @@ import type { AttemptKey, AttemptRecord, Failure, RunManifest } from "./result.j
 import type { JsonValue, TaskRef } from "./task.js";
 import type { RunStore } from "./run-store.js";
 import type { ProgressListener } from "../progress/progress.js";
-import type { BenchmarkRunPlan } from "./benchmark.js";
+import type { UnitPlan } from "./benchmark.js";
 import type { PreparationContext, ScheduledPreparation } from "./preparation.js";
 
 export type SchedulerContext = {
@@ -15,7 +15,7 @@ export type SchedulerContext = {
 
 /** Locked metadata for preparing dependencies, independent of result persistence. */
 export type SchedulerPreparationContext = {
-  session: Pick<RunManifest, "runId" | "source" | "configFingerprint" | "pluginVersions" | "solverProvenance">;
+  session: Pick<RunManifest, "runId" | "source" | "configFingerprint" | "pluginVersions" | "protocol" | "runtimeProvenance">;
   safeConfig: JsonValue;
   log?(message: string): void;
   onProgress?: ProgressListener;
@@ -37,7 +37,7 @@ export interface TaskScheduler {
   readonly executionLocation?: "remote";
   validateCapacity?(taskCount: number): void;
   /** Arrange planned preparation, including its barrier or readiness queue, before execution admission. */
-  prepareTasks?(jobs: TaskJob[], plan: BenchmarkRunPlan, context: PreparationContext, signal: AbortSignal): Promise<ScheduledPreparation>;
+  prepareTasks?(jobs: TaskJob[], plan: UnitPlan, context: PreparationContext, signal: AbortSignal): Promise<ScheduledPreparation>;
   /** Optional coordinator setup; this context must never be serialized wholesale. */
   setup?(context: SchedulerContext, signal: AbortSignal): Promise<void>;
   /** Prepare remote transport without admitting an evaluation run or result uploads. */

@@ -1,7 +1,8 @@
+import { resultDirectory } from "../../../core/artifacts/artifacts.js";
 import type { MeasurementMetricFile } from "../../../core/contracts/metrics.js";
 import type { ResultSnapshot } from "../../../core/contracts/result.js";
 import type { JsonValue } from "../../../core/contracts/task.js";
-import { measurementDirectory } from "../../../core/artifacts/artifacts.js";
+
 import { savedPhase } from "../benchmarks/recommendation/evidence.js";
 import { serviceDiagnosticSection } from "./agentx-measurement-files.js";
 
@@ -19,7 +20,9 @@ export function recommendationFiles(snapshot: ResultSnapshot, value: JsonValue, 
     .map(path => ({ path, points: [], status: {} }));
   for (const item of metric.points) {
     const p = row(item);
-    const directory = measurementDirectory(layout.points[String(p.taskId)]);
+    const label = layout.directories[String(p.taskId)]!;
+    const record = records.get(String(p.taskId));
+    const directory = record ? resultDirectory(snapshot.run, record.key) : "";
     const source = directory + "/" + phase;
     for (const file of files) {
       let values: JsonValue;
@@ -34,7 +37,7 @@ export function recommendationFiles(snapshot: ResultSnapshot, value: JsonValue, 
         const states = [perf?.status, diagnostic?.status].filter(Boolean);
         status = states.length && states.every(s => s === "measured") ? "measured" :
           states.some(s => s === "measured" || s === "partial") ? "partial" : "unavailable";
-        file.status[directory] = status;
+        file.status[label] = status;
         file.points.push({ length: p.length ?? null, concurrency: p.concurrency ?? null, status,
           ...(perf ? { performance: perf } : {}), ...(diagnostic ? { profiling: diagnostic } : {}) });
         continue;
@@ -50,11 +53,11 @@ export function recommendationFiles(snapshot: ResultSnapshot, value: JsonValue, 
       } else {
         const section = serviceDiagnosticSection(file.path, row(p.profile), source);
         status = section.status;
-        file.status[directory] = status;
+        file.status[label] = status;
         file.points.push({ length: p.length ?? null, concurrency: p.concurrency ?? null, status, profiling: { ...section, source } });
         continue;
       }
-      file.status[directory] = status;
+      file.status[label] = status;
       file.points.push({ length: p.length ?? null, concurrency: p.concurrency ?? null, status, [phase]: { status, source, values } });
     }
   }

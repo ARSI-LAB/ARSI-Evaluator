@@ -1,3 +1,4 @@
+import { harnessResult } from "../../src/domains/harness/result.js";
 import { copyFile, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -24,7 +25,7 @@ async function fixture(mode = "pass", extra: Record<string, unknown> = {}) {
   await writeFile(patchPath, JSON.stringify([{ insert: [{ id: "sdk-fixture", name: "./plugin.mjs" }] }]));
   await writeFile(configPath, JSON.stringify({
     services: { default: { model: "sdk-fixture", base_url: "https://fixture.invalid", api_key: "${SDK_KEY}" } },
-    benchmark: { name: "cli-fixture", config: { mode }, solver: { name: "cli-fixture", config: { mode } } },
+    benchmark: { name: "cli-fixture", config: { mode } }, evaluation: { solver: { name: "cli-fixture", config: { mode } } },
     environment: "local", run: { },
     output: { directory: "./results" },
     ...(mode === "report-error" ? { reporter: "cli-error" } : {}), ...extra,
@@ -46,7 +47,7 @@ test.each(["pass", "wrong", "error"])("public SDK runs %s with a persisted repor
   expect(result.runDirectory).toMatch(new RegExp("results"));
   if (result.kind !== "local") throw new Error("Expected a local result");
   expect(result.snapshot.run.status).toBe(mode === "error" ? "error" : "completed");
-  expect(result.snapshot.records[0]?.verdict?.passed).toBe(mode === "pass" ? true : mode === "wrong" ? false : undefined);
+  expect(harnessResult(result.snapshot.records[0])?.verdict?.passed).toBe(mode === "pass" ? true : mode === "wrong" ? false : undefined);
   expect(await readFile(result.reportPath!, "utf8")).toContain("sdk-fixture");
   expect(JSON.stringify(events)).not.toContain("SDK_SENSITIVE_TEST_VALUE");
   expect(await readFile(join(result.runDirectory, "config.yaml"), "utf8")).not.toContain("SDK_SENSITIVE_TEST_VALUE");
@@ -57,7 +58,7 @@ test.each(["pass", "wrong", "error"])("public SDK runs %s with a persisted repor
 
 test("SDK applies YAML offset and maxTasks", async () => {
   const { root, options } = await fixture("pass", {
-    benchmark: { name: "cli-fixture", config: { mode: "pass", tasks: ["a", "b", "c"] }, solver: { name: "cli-fixture", config: { mode: "pass" } } },
+    benchmark: { name: "cli-fixture", config: { mode: "pass", tasks: ["a", "b", "c"] } }, evaluation: { solver: { name: "cli-fixture", config: { mode: "pass" } } },
     run: { offset: 1, maxTasks: 1 },
   });
   const result = await new Evaluator().run(options);

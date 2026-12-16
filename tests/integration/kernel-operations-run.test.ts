@@ -1,3 +1,4 @@
+import { operatorResult } from "../../src/domains/operator/benchmarks/protocol.js";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { afterEach, expect, test } from "vitest";
@@ -46,31 +47,31 @@ process.stdin.on("end", () => {
     candidate: "candidate/kernel.py", files: ["candidate/helper.py"], ...(operation === "full-call" ? { replay: "replay.py" } : {}), referenceKind: "pytorch" }] }));
   const configPath = join(root, "experiment.yaml");
   await writeFile(configPath, JSON.stringify({
-    mode: "operator",
+    protocol: "operator",
     benchmark: { name: "kernel", config: { operation, manifest: "tasks.json", python: worker, seeds: [42], warmup: 7, repeat: 11 } },
     output: { directory: "./results" },
   }));
   const result = await new Evaluator().run({ configPath, env: {} });
   if (result.kind !== "local") throw new Error("expected local run");
-  const native = JSON.parse(await readFile(join(result.runDirectory, `tasks/${safeTaskKey("candidate")}/attempts/${result.snapshot.records[0]!.key.attemptId}/verifier/kernel-result.json`), "utf8"));
+  expect(result.snapshot.records[0]?.result?.payload).not.toHaveProperty("solve");
+  expect(result.snapshot.run.protocol).toMatchObject({ name: "operator", root: "kernels" });
+  const native = JSON.parse(await readFile(join(result.runDirectory, `kernels/${safeTaskKey("candidate")}/attempts/${result.snapshot.records[0]!.key.attemptId}/verifier/kernel-result.json`), "utf8"));
   return { ...result, native };
 }
 
 test.skipIf(process.platform === "win32").each([true, false])("YAML precision records correctness without performance (%s)", async passed => {
   const result = await runOperation("precision", passed ? "passed" : "incorrect", null);
-  expect(result.snapshot.run.evaluationKind).toBe("quality");
-  expect(result.snapshot.records[0]).toMatchObject({ executionStatus: "completed", scoreStatus: "valid",
-    verdict: { passed, score: passed ? 1 : 0, details: { operation: "precision", candidateMs: null, speedup: null } } });
+  expect(result.snapshot.records[0]).toMatchObject({ executionStatus: "completed", assessment: { status: "valid" },
+    result: { payload: { passed, score: passed ? 1 : 0, details: { operation: "precision", candidateMs: null, speedup: null } } } });
   expect(result.native.request).toMatchObject({ operation: "precision", seeds: [42], warmup: 7, repeat: 11 });
   expect(Object.keys(result.native.request.hashes)).toContain("data/candidate/helper.py");
 });
 
 test.skipIf(process.platform === "win32")("YAML bench publishes only candidate timing and no correctness score", async () => {
   const result = await runOperation("bench", "completed", 0.125);
-  expect(result.snapshot.run.evaluationKind).toBe("performance");
-  expect(result.snapshot.records[0]).toMatchObject({ executionStatus: "completed", scoreStatus: "not-applicable",
-    verdict: { passed: null, details: { operation: "bench", candidateMs: 0.125, timingScope: "triton-kernels" } } });
-  expect(result.snapshot.records[0]?.verdict).not.toHaveProperty("score");
+  expect(result.snapshot.records[0]).toMatchObject({ executionStatus: "completed", assessment: { status: "valid" },
+    result: { payload: { passed: null, details: { operation: "bench", candidateMs: 0.125, timingScope: "triton-kernels" } } } });
+  expect(operatorResult(result.snapshot.records[0]!)).not.toHaveProperty("score");
   const report = await readFile(join(result.runDirectory, "report.md"), "utf8");
   expect(report).toContain("0.125");
   const metrics = JSON.parse(await readFile(join(result.runDirectory, "metrics.json"), "utf8"));
@@ -79,14 +80,15 @@ test.skipIf(process.platform === "win32")("YAML bench publishes only candidate t
 
 test.skipIf(process.platform === "win32")("YAML bench rejects an invalid duration without turning it into a candidate zero score", async () => {
   const result = await runOperation("bench", "completed", 0);
-  expect(result.snapshot.records[0]).toMatchObject({ executionStatus: "failed", scoreStatus: "not-applicable", verdict: { passed: null, details: { status: "unavailable" } } });
+  expect(result.snapshot.records[0]).toMatchObject({ executionStatus: "failed", assessment: { status: "invalid" },
+    result: { payload: { passed: null, details: { status: "unavailable" } } } });
   expect(result.snapshot.records[0]?.errors).toEqual(expect.arrayContaining([expect.objectContaining({ phase: "verify" })]));
 });
 
 test.skipIf(process.platform === "win32")("omitting operation evaluates a local candidate and rebuilds its report without a service", async () => {
   const result = await runOperation(undefined, "incorrect", null);
   expect(result.native.request.operation).toBe("evaluate");
-  expect(result.snapshot.records[0]?.verdict).toMatchObject({ score: 0, passed: false });
+  expect(operatorResult(result.snapshot.records[0]!)).toMatchObject({ score: 0, passed: false });
   const file = join(result.runDirectory, "report.md");
   const report = await readFile(file, "utf8");
   await rm(file);
@@ -96,8 +98,8 @@ test.skipIf(process.platform === "win32")("omitting operation evaluates a local 
 
 test.skipIf(process.platform === "win32")("YAML full-call saves a locked replay and reports valid precision and complete-round latency", async () => {
   const result = await runOperation("full-call", "passed", 1.25);
-  expect(result.snapshot.records[0]).toMatchObject({ executionStatus: "completed", scoreStatus: "valid",
-    verdict: { passed: true, details: { fullCall: { meanMs: 1.25, invocationIds: ["i0"] } } } });
+  expect(result.snapshot.records[0]).toMatchObject({ executionStatus: "completed", assessment: { status: "valid" },
+    result: { payload: { passed: true, details: { fullCall: { meanMs: 1.25, invocationIds: ["i0"] } } } } });
   expect(result.native.request.hashes[result.native.request.replay]).toMatch(/^[0-9a-f]{64}$/);
   const metrics = JSON.parse(await readFile(join(result.runDirectory, "metrics.json"), "utf8"));
   expect(metrics.metrics.kernel).toMatchObject({ measured: 1, passed: 1, rows: [{ valid: true, candidateMs: 1.25, speedup: null }] });

@@ -1,3 +1,4 @@
+import { inferenceResult } from "arsi-evaluator";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -8,7 +9,7 @@ import type { PluginFactoryContext } from "arsi-evaluator";
 import { NativeBenchmark } from "../../native-benchmark.js";
 import { parseNativeConfig } from "../../native-config.js";
 import { NativePerformanceMetrics, NativeMarkdownReporter, readNativeGroups } from "../../native-results.js";
-import { AisbenchSshSolver } from "../../solver.js";
+import { AisbenchSshDriver } from "../../driver.js";
 import { parseAisbenchSshConfig } from "../../config.js";
 import { AisbenchRemoteClient } from "../../ssh/client.js";
 import { aisbenchSnapshot } from "../fixtures/results.js";
@@ -20,20 +21,20 @@ test("collects engine counter deltas independently of profiling", () => {
     .toContain("Service collection checks passed");
 });
 test("validates service collection parameters before accessing the benchmark host", () => {
-  const profiling = { traceDirectory: "/shared/traces", service: "diagnostic", requestsPerPoint: 2 };
-  const raw = { ...selection, dataCount: 2, profiling, engineMetrics: ["sglang:prompt_tokens_total"] };
+  const serviceProfiler = { provider: "sglang", traceDirectory: "/shared/traces", service: "diagnostic", traceCount: 2 };
+  const raw = { ...selection, measurementMode: "all", concurrency: [1], dataCount: 2, serviceProfiler, engineMetrics: ["sglang:prompt_tokens_total"] };
   const normalized = parseNativeConfig(raw);
   expect(normalized).toMatchObject({ measurementMode: "all", concurrency: [1],
     serviceProfiler: { provider: "sglang", preset: "full", traceDirectory: "/shared/traces", traceCount: 2 } });
   expect(normalized).not.toHaveProperty("profiling");
   expect(parseNativeConfig(normalized)).toEqual(normalized);
-  expect(() => parseNativeConfig({ ...raw, warmups: 0 })).toThrow(/warmup/u);
-  expect(() => parseNativeConfig({ ...raw, profiling: { ...profiling, traceCount: 3 } })).toThrow(/Conflicting/u);
-  for (const change of [{ engineMetrics: [] }, { engineMetrics: [""] }, { profiling: { traceDirectory: "local" } },
-    { dataCount: 1 }, { profiling: { ...profiling, unknown: true } }]) {
+  expect(() => parseNativeConfig({ ...selection, profiling: { traceDirectory: "/tmp", requestsPerPoint: 2 } })).toThrow(/collect/u);
+  expect(() => parseNativeConfig({ ...raw, profiling: {} })).toThrow(/Conflicting/u);
+  for (const change of [{ engineMetrics: [] }, { engineMetrics: [""] }, { serviceProfiler: { ...serviceProfiler, traceDirectory: "local" } },
+    { serviceProfiler: { ...serviceProfiler, traceCount: 0 } }, { serviceProfiler: { ...serviceProfiler, unknown: true } }]) {
     expect(() => parseNativeConfig({ ...raw, ...change })).toThrow();
   }
-  expect(() => parseNativeConfig({ configFile: "./config.py", profiling })).toThrow(/service binding/u);
+  expect(() => parseNativeConfig({ configFile: "./config.py", measurementMode: "all", serviceProfiler })).toThrow(/service binding/u);
 });
 const generated = { backend: selection.backend, concurrency: [1, 8], dataCount: 8,
   multimodalGeneration: { imageScenario: "single_1080p", textTokens: 32, mmmuParquetDir: "/data/MMMU" } };
@@ -90,7 +91,7 @@ test.each([{ concurrency: [1, 8], dataCount: [100] }, { dataCount: 0 }, { pressu
 
 function factory(directory: string): PluginFactoryContext {
   return { services: { default: { model: { name: "vl", endpoint: "http://model:8000/v1", api: "openai-completions", provider: null },
-    auth: { value: "private", reference: null } } }, solverService: "default", configDirectory: directory, resolvePath: path => resolve(directory, path) };
+    auth: { value: "private", reference: null } } }, serviceName: "default", configDirectory: directory, resolvePath: path => resolve(directory, path) };
 }
 
 test("hashes uploaded scripts and detects changes before execution", async () => {
@@ -106,32 +107,34 @@ test("hashes uploaded scripts and detects changes before execution", async () =>
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
-test.each([false, true])("reads a historical single-job native selection with service collection %s", async collect => {
+test.each([false, true])("runs one selected concurrency point with service collection %s", async collect => {
   const root = await mkdtemp(join(tmpdir(), "native-evidence-"));
   const signal = new AbortController().signal;
   const runtime = factory(root);
   const config = parseNativeConfig({ ...selection, concurrency: [1, 8], dataCount: 2,
     ...(collect ? { engineMetrics: ["engine:waiting"] } : {}) });
   const bench = new NativeBenchmark(config, runtime);
-  const source = { ...await bench.resolveSource(null, signal), revision: "1" };
+  const source = await bench.resolveSource(null, signal);
+  await expect(bench.resolveSource({ ...source, revision: "1" }, signal)).rejects.toThrow(/changed/);
   const refs = [];
   for await (const ref of bench.enumerate(source, signal)) refs.push(ref);
+  expect(refs).toHaveLength(2);
   const [ref] = refs;
   if (!ref) throw new Error("Missing native task");
   const task = await bench.prepare(ref, source, signal);
-  const solver = new AisbenchSshSolver(parseAisbenchSshConfig({ remote: { ssh: { host: "fixture", user: "u" },
+  const solver = new AisbenchSshDriver(parseAisbenchSshConfig({ remote: { ssh: { host: "fixture", user: "u" },
     pythonExecutable: "/python", aisbenchVersion: "fixture", workRoot: "/jobs" }, tokenizerPath: "/vl" }), runtime);
   vi.spyOn(AisbenchRemoteClient.prototype, "deploy").mockResolvedValue();
   const start = vi.spyOn(AisbenchRemoteClient.prototype, "call").mockResolvedValue({});
   vi.spyOn(AisbenchRemoteClient.prototype, "status").mockResolvedValueOnce({ state: "missing", phase: "", offset: 0, log: "", heartbeat: null, exitCode: null })
     .mockResolvedValue({ state: "completed", phase: "finished", offset: 0, log: "", heartbeat: null, exitCode: 0 });
   vi.spyOn(AisbenchRemoteClient.prototype, "download").mockImplementation(async (_job, _fingerprint, dir) => {
-    if (collect) await writeFile(join(dir, "collections.json"), JSON.stringify({ points: [1, 8].map(concurrency =>
+    if (collect) await writeFile(join(dir, "collections.json"), JSON.stringify({ points: [1].map(concurrency =>
       ({ dataset: "textvqa", concurrency, performanceStatus: concurrency === 1 ? "measured" : "partial",
         engine: { status: "measured", series: [] } })) }));
     const stamp = join(dir, "outputs", "timestamp");
     await mkdir(join(stamp, "performances", "vl-bs1"), { recursive: true });
-    await writeFile(join(stamp, "combos_manifest.json"), JSON.stringify({ combos: [1, 8].map(n => ({ batch_size: n, model_abbr: "vl-bs" + n, dataset_abbr: "textvqa" })) }));
+    await writeFile(join(stamp, "combos_manifest.json"), JSON.stringify({ combos: ["textvqa", "unavailable"].map(dataset => ({ batch_size: 1, model_abbr: "vl-bs1", dataset_abbr: dataset })) }));
     const group = join(stamp, "performances", "vl-bs1", "textvqa");
     await writeFile(group + ".json", JSON.stringify({ "Success Requests": { total: "2" }, "Failed Requests": { total: "0" }, "Request Throughput": { total: "1.4 req/s" } }));
     await writeFile(group + ".csv", "Performance Parameters,Stage,P99\nTTFT,total,33 ms\n");
@@ -142,22 +145,22 @@ test.each([false, true])("reads a historical single-job native selection with se
       start: unexpected, upload: unexpected, download: unexpected, exportState: unexpected, restoreState: unexpected, dispose: unexpected };
     const key = { runId: "run-1", taskId: ref.id, attemptId: "attempt-1" };
     const paths = { root, agent: join(root, "agent"), artifacts: join(root, "artifacts"), verifier: join(root, "verifier") };
-    const result = await solver.solve(task.input, session, { key, paths, signal });
-    expect(start.mock.calls[0]?.[3]).toMatchObject({ config: { native: config, endpoint: "http://model:8000/" } });
-    const verdict = await bench.verify(task, result, null, signal);
+    const result = await solver.runWorkload(task.workload, session, { key, paths, signal });
+    expect(start.mock.calls[0]?.[3]).toMatchObject({ config: { native: { ...config, concurrency: [1], dataCount: [2] }, endpoint: "http://model:8000/" } });
+    const verdict = await bench.verifyMeasurement(task, result, signal);
     const snapshot = aisbenchSnapshot();
     snapshot.run.source = source;
     snapshot.run.taskIds = [ref.id];
     const record = snapshot.records[0];
     if (!record) throw new Error("Missing fixture record");
-    Object.assign(record, { key, verdict, solve: result });
+    record.key = key;
+    Object.assign(inferenceResult(record)!, { verdict, measurement: result });
     const metrics = await new NativePerformanceMetrics().compute(snapshot);
-    expect(metrics.points[0]).toMatchObject({ status: "partial", groups: [{ concurrency: 1, status: "measured" }, { concurrency: 8, status: "missing" }] });
+    expect(metrics.points[0]).toMatchObject({ status: "partial", groups: [{ concurrency: 1, status: "measured" }, { concurrency: 1, status: "missing" }] });
     expect(await new NativeMarkdownReporter().render(snapshot)).toContain("33 ms");
     if (collect) {
-      expect(metrics.points[0]).toMatchObject({ collections: [{ concurrency: 1 }, { concurrency: 8 }] });
-      // A saved pre-migration diagnostic remains readable without invoking a collector.
-      const raw = record.solve?.observations;
+      expect(metrics.points[0]).toMatchObject({ collections: [{ concurrency: 1 }] });
+      const raw = inferenceResult(record)?.measurement?.observations;
       if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("Missing native observations");
       raw.collections = [{ dataset: "textvqa", concurrency: 1, performanceStatus: "measured",
         profiling: { status: "skipped", error: "Incomplete performance window" } }];
@@ -165,8 +168,8 @@ test.each([false, true])("reads a historical single-job native selection with se
     }
     expect(await readFile(join(paths.agent, "native-summary.json"), "utf8")).not.toContain("private");
     expect(await readNativeGroups(paths.agent)).toEqual([]);
-    expect(await readNativeGroups(join(paths.artifacts, "aisbench"), [1, 8], 3)).toMatchObject([
-      { concurrency: 1, status: "partial" }, { concurrency: 8, status: "missing" },
+    expect(await readNativeGroups(join(paths.root, "performance"), [1], 3)).toMatchObject([
+      { concurrency: 1, status: "partial" }, { concurrency: 1, status: "missing" },
     ]);
   } finally { vi.restoreAllMocks(); await rm(root, { recursive: true, force: true }); }
 });
@@ -176,7 +179,7 @@ test("generated inputs are shared across point jobs and each job gets its paired
   const root = await mkdtemp(join(tmpdir(), "native-shared-"));
   const signal = new AbortController().signal, runtime = factory(root);
   const bench = new NativeBenchmark(parseNativeConfig({ ...generated, dataCount: [2, 5] }), runtime);
-  const solver = new AisbenchSshSolver(parseAisbenchSshConfig({ remote: { ssh: { host: "fixture", user: "u" },
+  const solver = new AisbenchSshDriver(parseAisbenchSshConfig({ remote: { ssh: { host: "fixture", user: "u" },
     pythonExecutable: "/python", aisbenchVersion: "fixture", workRoot: "/jobs" }, tokenizerPath: "/vl" }), runtime);
   let batch = 0, count = 0;
   const manifest = "/jobs/first/generated-input/data/manifest.json";
@@ -195,14 +198,15 @@ test("generated inputs are shared across point jobs and each job gets its paired
   try {
     const source = await bench.resolveSource(null, signal);
     for await (const ref of bench.enumerate(source, signal)) {
-      batch = ref.measurementConcurrency!;
+      if (typeof ref.dimensions !== "number") throw new Error("Missing concurrency");
+      batch = ref.dimensions;
       count = batch === 1 ? 2 : 5;
       const task = await bench.prepare(ref, source, signal);
       const dir = join(root, "c" + batch);
-      const paths = { root: dir, agent: join(dir, "agent"), artifacts: join(dir, "artifacts"), verifier: join(dir, "verifier"), measurementPoint: true as const };
+      const paths = { root: dir, agent: join(dir, "agent"), artifacts: join(dir, "artifacts"), verifier: join(dir, "verifier") };
       const session = { id: "local", metadata: {}, workdir: ".", agentOutputDir: ".", verifierOutputDir: ".",
         start: unexpected, upload: unexpected, download: unexpected, exportState: unexpected, restoreState: unexpected, dispose: unexpected };
-      const result = await solver.solve(task.input, session, { key: { runId: "run", attemptId: "a", taskId: ref.id }, paths, signal });
+      const result = await solver.runWorkload(task.workload, session, { key: { runId: "run", attemptId: "a", taskId: ref.id }, paths, signal });
       expect(result.observations).toMatchObject({ groups: [{ concurrency: batch, status: "measured" }] });
     }
     expect(calls.mock.calls[0]?.[3]).toMatchObject({ config: { generationCount: 5, native: { dataCount: [2], concurrency: [1] } } });
@@ -220,8 +224,8 @@ test("native-owned concurrency and dataset-only operations retain their distinct
   for await (const ref of benchmark.enumerate(source, signal)) refs.push(ref);
   const point = refs[0];
   if (!point) throw new Error("Missing native-config measurement");
-  expect(point?.measurementConcurrency).toBeNull();
-  expect((await benchmark.prepare(point, source, signal)).input.payload).toMatchObject({ native: { remoteConfigFile: "/cfg.py" } });
+  expect(point?.dimensions).toBeNull();
+  expect((await benchmark.prepare(point, source, signal)).workload.payload).toMatchObject({ native: { remoteConfigFile: "/cfg.py" } });
   for (const config of [
     { ...generated, multimodalAction: "prepare", multimodalGeneration: { ...generated.multimodalGeneration, outputDirectory: "/data" } },
     { multimodalManifest: "/data/manifest.json", multimodalAction: "validate" },
@@ -235,9 +239,9 @@ test("native-owned concurrency and dataset-only operations retain their distinct
 });
 
 test("a missing stop_profile confirmation blocks the following baseline", async () => {
-  const benchmark = new NativeBenchmark(parseNativeConfig({ ...selection, concurrency: [1, 8], profiling: { traceDirectory: "/trace" } }), factory("."));
+  const benchmark = new NativeBenchmark(parseNativeConfig({ ...selection, concurrency: [1, 8], measurementMode: "all", serviceProfiler: { provider: "sglang", traceDirectory: "/trace" } }), factory("."));
   const snapshot = aisbenchSnapshot();
-  const solve = snapshot.records[0]!.solve!;
+  const solve = inferenceResult(snapshot.records[0])!.measurement!;
   solve.observations = { collections: [{ profiling: { status: "failed", error: "stop_profile unconfirmed" } }] };
   await expect(benchmark.validatePrerequisites({ id: "next", recordKey: 8 }, async () => snapshot)).rejects.toThrow(/stop_profile unconfirmed/u);
 });

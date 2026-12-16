@@ -23,7 +23,7 @@ async function fixture(run: Record<string, unknown> = {}, existingRoot?: string)
   const path = join(root, "experiment.yaml");
   await writeFile(path, stringify({
     services: { default: { model: "fixture", base_url: "https://fixture.invalid", api_key: "${FIXTURE_KEY}" } },
-    benchmark: { name: "gsm8k", solver: { name: "simpleagent", service: "default" } }, environment: { name: "local" },
+    benchmark: { name: "gsm8k" }, evaluation: { solver: { name: "simpleagent", service: "default" } }, environment: { name: "local" },
     run: { onError: "abort", ...run }, output: { directory: "./runs" },
   }));
   const config = await loadConfig(path, {}, { FIXTURE_KEY: "fixture-key" });

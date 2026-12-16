@@ -7,13 +7,12 @@ export function explainConfig(config: LoadedConfig): string {
   const lines: string[] = [];
   const origins = config.resolution?.origins ?? {};
   const origin = (path: string): string => {
-    if (path.startsWith("target.service.")) {
-      const field = SERVICE_FIELDS[path.slice("target.service.".length)];
+    if (path.startsWith("evaluation.target.service.")) {
+      const field = SERVICE_FIELDS[path.slice("evaluation.target.service.".length)];
       if (field && origins["services.default." + field] === "CLI override") return "CLI override";
     }
     let current = path.replace(/^services\.([^.]+)\.(model|base_url|api_key)$/, (_, name: string, field: string) =>
-      `services.${name}.${SERVICE_FIELDS[field]}`)
-      .replace(/^benchmark\.(solver|verifier)\./, "$1.");
+      `services.${name}.${SERVICE_FIELDS[field]}`);
     for (;;) {
       const found = origins[current];
       if (found) return found;

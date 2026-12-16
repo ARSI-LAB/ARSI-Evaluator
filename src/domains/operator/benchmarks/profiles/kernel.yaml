@@ -1,17 +1,15 @@
 id: kernel
 role: benchmark
-mode: operator
+protocol: operator
 example: { config: { manifest: ./kernels.json } }
 plugin:
   name: kernel
 defaults:
-  benchmark:
-    solver: kernel-replay
   environment: local
   scheduler:
     name: local
     concurrency: 1
-  metrics: [kernel, duration, usage]
+  metrics: [kernel, duration]
   reporter: markdown
   run:
     timeoutSeconds: 360

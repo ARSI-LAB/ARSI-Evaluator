@@ -10,8 +10,9 @@ services:
 benchmark:
   name: workbuddy
   scenario: web
-  verifier:
-    service: judge
 scheduler:
   name: ray
   concurrency: 2
+evaluation:
+  verifier:
+    service: judge

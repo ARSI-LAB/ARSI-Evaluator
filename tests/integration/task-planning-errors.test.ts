@@ -36,12 +36,11 @@ test.each(cases)("$mode / $code plans remaining tasks and obeys onError=$onError
   const snapshot = await runEngine({ components, config, signal: new AbortController().signal });
   expect(planned).toEqual(["a", "b", "c"]);
   expect(snapshot.records.find(record => record.key.taskId === "b")).toMatchObject({
-    executionStatus: "failed", scoreStatus: "invalid", solve: null, verdict: null,
-    errors: [expect.objectContaining({ code, scope: "attempt" })],
+    executionStatus: "failed", assessment: { status: "unavailable" }, errors: [expect.objectContaining({ code, scope: "attempt" })],
   });
   if (onError === "continue") {
     expect(inputs.map(input => input.id).sort()).toEqual(["a", "c"]);
-    expect(snapshot.records.filter(record => record.scoreStatus === "valid")).toHaveLength(2);
+    expect(snapshot.records.filter(record => record.assessment.status === "valid")).toHaveLength(2);
     expect(snapshot.pendingTaskIds).toEqual([]);
   } else {
     expect(inputs).toEqual([]);

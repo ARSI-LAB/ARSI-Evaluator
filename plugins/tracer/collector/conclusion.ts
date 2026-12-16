@@ -88,8 +88,9 @@ function taskDiff(current: Map<string, Obj>, parent: Map<string, Obj>): [string[
   for (const [taskId, outcome] of current) {
     const previous = parent.get(taskId);
     if (previous === undefined) continue;
-    const currentOk = Boolean(outcome.success);
-    const previousOk = Boolean(previous.success);
+    const compared = outcome.success != null && previous.success != null;
+    const currentOk = compared && Boolean(outcome.success);
+    const previousOk = compared && Boolean(previous.success);
     if (previousOk && !currentOk) {
       regressed.push(taskId);
       continue;
@@ -358,8 +359,8 @@ function decide(
 
 function taskSummary(outcomes: Obj[] | null | undefined): Obj {
   const list = outcomes ?? [];
-  const failed = list.filter(outcome => !outcome.success);
-  const errored = failed.filter(outcome => ERR_STATUS.has(String(outcome.status ?? "").toLowerCase()));
+  const failed = list.filter(outcome => outcome.success != null && !outcome.success);
+  const errored = list.filter(outcome => ERR_STATUS.has(String(outcome.status ?? "").toLowerCase()));
   const attempts = new Map<string, Set<string>>();
   for (const outcome of list) {
     const taskId = String(outcome.task_id ?? "undefined");
@@ -370,7 +371,7 @@ function taskSummary(outcomes: Obj[] | null | undefined): Obj {
   }
   const maxAttempts = Math.max(0, ...[...attempts.values()].map(set => set.size));
   return {
-    passed: list.length - failed.length,
+    passed: list.filter(outcome => outcome.success).length,
     failed: failed.length,
     errored: errored.length,
     failures: failed.slice(0, MAX_EVIDENCE_TASKS).map(outcome => ({

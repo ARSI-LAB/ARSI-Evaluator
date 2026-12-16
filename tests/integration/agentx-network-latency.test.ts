@@ -1,10 +1,11 @@
+import { inferenceCodec, inferenceResult } from "../../src/domains/inference-engine/result.js";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { afterEach, expect, test } from "vitest";
 import { stringify } from "yaml";
 import { loadConfig } from "../../src/application/config.js";
 import { expectRecord } from "../../src/core/validation/input.js";
-import { AgentXReplaySolver, parseAgentXReplayConfig } from "../../src/domains/inference-engine/drivers/agentx-replay.js";
+import { AgentXReplayDriver, parseAgentXReplayConfig } from "../../src/domains/inference-engine/drivers/agentx-replay.js";
 import { LocalEnvironment } from "../../src/plugins/environments/local/environment.js";
 import { normalizeAgentXExport } from "../../src/domains/inference-engine/benchmarks/agentx/evidence/summary.js";
 import { parseNetworkLatencyConfig } from "../../src/domains/inference-engine/benchmarks/agentx/evidence/network-latency.js";
@@ -13,7 +14,7 @@ import { AgentXPerformanceMetrics } from "../../src/domains/inference-engine/met
 import { MarkdownReporter } from "../../src/plugins/reporters/markdown.js";
 import { rebuildReport, saveReport } from "../../src/application/report/index.js";
 import { writeBridgeTrajectory, workload, lexicon, profileExport, networkProfileExport } from "../fixtures/agentx/export.js";
-import { storeRecord, storeRun } from "../fixtures/results/store-fixture.js";
+import { measurementRecord, storeRun, inferenceIdentity } from "../fixtures/results/store-fixture.js";
 
 const cleanup: (() => Promise<void>)[] = [];
 afterEach(async () => { for (const dispose of cleanup.splice(0).reverse()) await dispose(); });
@@ -32,10 +33,9 @@ test.each(["automatic", "manual"])("YAML %s calibration reaches saved local and 
   const networkLatency = parseNetworkLatencyConfig(mode === "automatic" ? { mode, pingIntervalSeconds: 0.5 } : { mode, meanMs: 4 });
   const file = join(directory, "experiment.yaml");
   await writeFile(file, stringify({
-    mode: "infer-engine",
-    target: { service: { model: "fixture-model", base_url: "http://localhost:8000/v1", api_key: "${AGENTX_NETWORK_KEY}" },
-      load: { tokenizer, agentx: { networkLatency, cacheDir: join(directory, "cache") } } },
-    benchmark: { name: "agentx", workload: { type: "time-window" } },
+    protocol: "infer-engine",
+    benchmark: { name: "agentx" }, evaluation: { target: { service: { model: "fixture-model", base_url: "http://localhost:8000/v1", api_key: "${AGENTX_NETWORK_KEY}" },
+      load: { tokenizer, agentx: { networkLatency, cacheDir: join(directory, "cache") } } }, workload: { type: "time-window" } },
   }));
   const loaded = await loadConfig(file, {}, { ...process.env, AGENTX_NETWORK_KEY: "controlled-secret" });
   for (const environmentName of ["local", "docker"]) {
@@ -55,10 +55,10 @@ test.each(["automatic", "manual"])("YAML %s calibration reaches saved local and 
       stderr: stream(""), done: Promise.resolve({ code: 0, signal: null }), stop: async () => {} };
     };
     const model = { name: "fixture-model", endpoint: "http://localhost:8000/v1", api: "openai-completions", provider: null };
-    const solver = new AgentXReplaySolver(parseAgentXReplayConfig(loaded.experiment.solver.config),
-      { services: { default: { model, auth: { value: "controlled-secret", reference: null } } }, solverService: "default", environmentName,
+    const solver = new AgentXReplayDriver(parseAgentXReplayConfig(loaded.experiment.components.driver?.config),
+      { services: { default: { model, auth: { value: "controlled-secret", reference: null } } }, serviceName: "default", environmentName,
         configDirectory: directory, resolvePath: name => resolve(directory, name) });
-    const result = await solver.solve({ id: "point", prompt: "", payload: workload }, session,
+    const result = await solver.runWorkload({ id: "point", label: "", payload: workload }, session,
       { key, paths, signal: signal() });
     const observations = expectRecord(result.observations, "observations");
     expect(observations.networkLatency).toMatchObject({ config: networkLatency, status: mode === "automatic" ? "partial" : "complete", rttMs: 4 });
@@ -71,26 +71,22 @@ test("per-point reports preserve raw and adjusted metrics, failed probes and off
   const directory = await root();
   const store = new LocalRunStore(); cleanup.push(() => store.close());
   const ids = ["point-1", "point-4", "point-8"];
-  await store.create(directory, { ...storeRun, taskIds: ids, evaluationKind: "performance", source: {
+  await store.create(directory, { ...storeRun, taskIds: ids, protocol: inferenceIdentity, source: {
     source: "fixture", revision: workload.revision, metadata: {},
     files: [{ path: "traces.jsonl", origin: "https://fixture.invalid/traces", sha256: workload.sha256 }] } },
   { metrics: [{ name: "agentx-performance", config: {} }], reporter: { name: "markdown", config: {} } });
   for (const [index, taskId] of ids.entries()) {
     const key = { runId: storeRun.runId, taskId, attemptId: "attempt-1" };
     await store.allocate(key);
-    const record = storeRecord(key);
-    record.evaluationKind = "performance"; record.scoreStatus = "not-applicable";
-    record.executionStatus = "completed"; record.cleanupStatus = "cleaned";
-    record.verdict = { passed: null, details: {} };
-    if (!record.solve) throw new Error("Missing fixture solve");
-    record.solve.observations = normalizeAgentXExport(index === 2 ? profileExport() : networkProfileExport(), { ...workload, concurrency: [1, 4, 8][index] ?? 1 }, lexicon, undefined,
+    const record = measurementRecord(key);
+    inferenceResult(record)!.measurement!.observations = normalizeAgentXExport(index === 2 ? profileExport() : networkProfileExport(), { ...workload, concurrency: [1, 4, 8][index] ?? 1 }, lexicon, undefined,
       index === 0 ? { config: { mode: "automatic", pingIntervalSeconds: 1 }, probes: { total: 3, successful: 2, failed: 1 } }
         : index === 1 ? { config: { mode: "manual", meanMs: 4 } }
           : { config: { mode: "automatic", pingIntervalSeconds: 1 }, probes: { total: 3, successful: 0, failed: 3 } });
     await store.commit(record, { files: [], missing: [] });
   }
   await store.updateRun({ status: "completed", finishedAt: "2026-10-29T00:00:00.000Z", durationMs: 1000 });
-  await saveReport(store, [new AgentXPerformanceMetrics()], new MarkdownReporter());
+  await saveReport(store, [new AgentXPerformanceMetrics()], new MarkdownReporter(), inferenceCodec);
   const runDirectory = join(directory, storeRun.runId);
   const automaticReport = await readFile(join(runDirectory, "points/c1/report.md"), "utf8");
   const manualReport = await readFile(join(runDirectory, "points/c4/report.md"), "utf8");

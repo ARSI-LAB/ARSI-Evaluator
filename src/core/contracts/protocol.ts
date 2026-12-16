@@ -1,0 +1,124 @@
+import type { EffectiveConfig } from "./config.js";
+import type { ActivityListener } from "./activity.js";
+import type { Environment, EnvironmentSession, EnvironmentSpec } from "./environment.js";
+import type { Assessment, AttemptKey, AttemptPaths, ExecutionFacts, Failure, Phase, ResultSnapshot, Warning } from "./result.js";
+import type { EvaluationUnit, JsonValue, SourceLock } from "./task.js";
+import type { BenchmarkRunPlan } from "./benchmark.js";
+import type { ComponentContract, RuntimeComponent } from "./component.js";
+import type { ProgressListener } from "../progress/progress.js";
+import type { ErrorCode } from "../errors/registry.js";
+import type { ErrorContext } from "../errors/classify.js";
+import type { ResourceDeclaration, ResourceHandle } from "./resources.js";
+
+export type UnitTask = { id: string };
+
+export interface TaskSource<T extends UnitTask = UnitTask> {
+  validateRun?(config: EffectiveConfig): void;
+  readonly validateSourceOnCompletedResume?: boolean;
+  resolveSource(previous: SourceLock | null, signal: AbortSignal, activity?: ActivityListener): Promise<SourceLock>;
+  enumerate(source: SourceLock, signal: AbortSignal, activity?: ActivityListener): AsyncIterable<EvaluationUnit>;
+  prepare(ref: EvaluationUnit, source: SourceLock, signal: AbortSignal, activity?: ActivityListener): Promise<T>;
+  planRun?(refs: EvaluationUnit[], source: SourceLock, signal: AbortSignal, activity?: ActivityListener): Promise<BenchmarkRunPlan<T>>;
+  validatePrerequisites?(ref: EvaluationUnit, snapshot: () => Promise<ResultSnapshot>): Promise<void>;
+}
+
+export type ProtocolIdentity = {
+  name: string;
+  version: string;
+  resultSchema: string;
+  resultVersion: number;
+  /** Shared resource declarations, in exclusive lock order. */
+  resourceDigest?: string;
+  layoutVersion: number;
+  root: string;
+  recovery: "resume" | "single-run";
+  subject: string;
+};
+
+export interface ResultCodec<R extends JsonValue = JsonValue> {
+  readonly schema: string;
+  readonly version: number;
+  parse(value: unknown): R;
+  /** Check consistency with persisted evidence without re-running the evaluation. */
+  validateAssessment?(value: R, assessment: Assessment, facts: Readonly<ExecutionFacts>): void;
+}
+
+export interface ProtocolContext {
+  readonly identity: Readonly<AttemptKey>;
+  readonly signal: AbortSignal;
+  readonly unit: EvaluationUnit;
+  readonly source: SourceLock;
+  readonly prepared: boolean;
+  readonly paths: Readonly<AttemptPaths>;
+  readonly benchmark: TaskSource;
+  readonly environment: Environment;
+  readonly options: {
+    cleanupTimeoutMs: number;
+    protocolOptions?: Readonly<Record<string, JsonValue>>;
+    preparationConcurrency?: number;
+    environmentTimeoutSeconds?: number;
+  };
+  component<T>(slot: string, contract: ComponentContract<T>): T;
+  stage<T>(name: string, work: (signal: AbortSignal, activity: ActivityListener) => Promise<T>,
+    options?: { phase?: Phase; message?: string; signal?: AbortSignal }): Promise<T>;
+  progress(message: string, phase?: Phase): void;
+  environments: {
+    acquire(spec: EnvironmentSpec, purpose?: "solve" | "verify"): Promise<EnvironmentSession>;
+    observe(name: string, metadata: JsonValue): void;
+  };
+  resources: {
+    defer(cleanup: (signal: AbortSignal) => Promise<void>): void;
+    acquire<T>(spec: ResourceHandle<T>): Promise<T>;
+  };
+  evidence: {
+    write(path: string, data: string | Uint8Array): Promise<void>;
+    require(...paths: string[]): void;
+    trajectory(prefix?: string): void;
+    artifacts(prefix: string): void;
+    /** Preserve partial observations on interruption. These cannot make a cancelled attempt valid. */
+    retain(value: JsonValue): void;
+    account(value: NonNullable<ExecutionFacts["accounting"]>): void;
+  };
+  warn(warning: Warning): void;
+  failure(phase: Phase, error: unknown, fallback?: ErrorCode, prefix?: string, cancellation?: ErrorContext["cancellation"],
+    effect?: "observed" | "failed" | "timed-out"): Failure;
+  redactText(value: string): string;
+  redact(value: JsonValue): JsonValue;
+}
+
+export interface EvaluationProtocol<T = unknown, R extends JsonValue = JsonValue> {
+  readonly version: string;
+  readonly codec: ResultCodec<R>;
+  readonly layoutVersion: number;
+  readonly root: string;
+  /** The host enforces network failure, cleanup, cancellation and recovery eligibility first. */
+  readonly networkRetry?: {
+    maxRetries: number;
+    eligible(record: Readonly<import("./result.js").AttemptRecord>): boolean;
+    message?: string;
+  };
+  readonly resources?: readonly ResourceDeclaration[];
+  readonly metricFiles?: readonly string[];
+  evidenceName?(unit: EvaluationUnit): string;
+  recovery(config: EffectiveConfig): ProtocolIdentity["recovery"];
+  subject(config: EffectiveConfig): string;
+  validate?(config: EffectiveConfig, benchmark: TaskSource): void;
+  parseTask(value: unknown): T;
+  execute(task: T, context: ProtocolContext): Promise<unknown>;
+  deadline?(phase: Phase): { code: ErrorCode; result?: R } | undefined;
+  assess(result: R, facts: Readonly<ExecutionFacts>): Assessment;
+  /** Recover protocol-owned resources on the node that ran the attempts. */
+  recover?(benchmark: TaskSource, keys: AttemptKey[], signal: AbortSignal, requireConfirmation: boolean): Promise<void>;
+  /** Optional node-local dependency materialization for a planned unit. */
+  materialize?(task: UnitTask, context: {
+    environment: Environment;
+    executor?: RuntimeComponent;
+    benchmark: TaskSource;
+    installation(signal: AbortSignal): Promise<import("./environment.js").RuntimeInstallation | undefined>;
+    onProgress?: ProgressListener;
+    signal: AbortSignal;
+    preparation: import("./preparation.js").TaskPreparationContext;
+  }): Promise<UnitTask>;
+}
+
+export type Protocol = EvaluationProtocol;

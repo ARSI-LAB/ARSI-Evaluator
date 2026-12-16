@@ -1,3 +1,4 @@
+import { inferenceCodec, inferenceResult } from "../../src/domains/inference-engine/result.js";
 import { fixtureFailure } from "../fixtures/results/store-fixture.js";
 import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
@@ -11,7 +12,7 @@ import { normalizeAgentXExport } from "../../src/domains/inference-engine/benchm
 import { normalizeTelemetry } from "../../src/domains/inference-engine/benchmarks/agentx/evidence/telemetry.js";
 import { saveReport, rebuildReport } from "../../src/application/report/index.js";
 import { taskReportSnapshot } from "../../src/application/report/snapshot.js";
-import { storeRun, storeRecord } from "../fixtures/results/store-fixture.js";
+import { storeRun, measurementRecord, inferenceIdentity } from "../fixtures/results/store-fixture.js";
 import { workload, lexicon, profileExport } from "../fixtures/agentx/export.js";
 import { serverMetricsEvidence, telemetryConfig } from "../fixtures/agentx/server-metrics.js";
 
@@ -26,9 +27,9 @@ async function setup(concurrencies = [1, 4, 8], failed?: number, pending?: numbe
   const root = await mkdtemp(resolve(".scratch/agentx-reports-")); roots.push(root);
   const store = new LocalRunStore(); stores.push(store);
   const ids = concurrencies.map(n => `agentx-256k-standard-c${n}`);
-  await store.create(root, { ...storeRun, taskIds: ids, evaluationKind: "performance",
-    ...(pointLayout ? { resultLayout: { kind: "inference-engine", version: 1,
-      points: Object.fromEntries(ids.map((id, i) => [id, concurrencies[i]!])),
+  await store.create(root, { ...storeRun, taskIds: ids, protocol: inferenceIdentity,
+    ...(pointLayout ? { resultLayout: { directories: Object.fromEntries(ids.map((id, i) => [id, "c" + concurrencies[i]!])),
+      metadata: Object.fromEntries(ids.map((id, i) => [id, concurrencies[i]!])),
       requestedMetrics: ["service/requests", "engine/engine", "resource/npu"] } } : {}),
     source: { source: "fixture", revision: workload.revision, metadata: {},
       files: [{ path: "traces.jsonl", origin: "https://fixture.invalid/traces", sha256: workload.sha256 }] } },
@@ -37,25 +38,21 @@ async function setup(concurrencies = [1, 4, 8], failed?: number, pending?: numbe
     if (n === pending) continue;
     const key = { runId: storeRun.runId, taskId: `agentx-256k-standard-c${n}`, attemptId: "attempt-1" };
     await store.allocate(key);
-    const record = storeRecord(key);
-    record.evaluationKind = "performance";
-    record.scoreStatus = "not-applicable";
-    record.executionStatus = "completed";
-    record.cleanupStatus = "cleaned";
-    record.verdict = { passed: null, details: {} };
+    const record = measurementRecord(key);
     record.durationMs = n * 1000;
     const summary = normalizeAgentXExport(profileExport(), { ...workload, concurrency: n }, lexicon);
     const evidence = serverMetricsEvidence();
     summary.telemetry = normalizeTelemetry(telemetryConfig, "fixture-model", evidence);
-    if (record.solve) {
-      record.solve.observations = summary;
-      record.solve.usage = { inputTokens: n * 100, outputTokens: n * 10, totalTokens: n * 110 };
-    }
+    const measurement = inferenceResult(record)!.measurement!;
+    measurement.observations = summary;
+    measurement.usage = { inputTokens: n * 100, outputTokens: n * 10, totalTokens: n * 110 };
+    record.accounting = { usage: measurement.usage, cost: null, currency: null, complete: true };
     if (failed === n) {
-      record.executionStatus = "failed"; record.scoreStatus = record.evaluationKind === "performance" ? "not-applicable" : "invalid";
+      record.assessment = { status: "unavailable", reason: "measurement failed" };
       record.executionStatus = "failed";
       record.errors = [fixtureFailure("solve", "INTERNAL_ERROR", `failed-c${n}`)];
-      record.solve = null; record.verdict = null;
+      delete record.result;
+      delete record.accounting;
     }
     await store.commit(record, { files: [], missing: [] });
   }
@@ -67,7 +64,7 @@ async function setup(concurrencies = [1, 4, 8], failed?: number, pending?: numbe
 
 test("three concurrency points publish independent reports, metrics and working evidence links", async () => {
   const { store, directory } = await setup();
-  await saveReport(store, plugins(), new MarkdownReporter());
+  await saveReport(store, plugins(), new MarkdownReporter(), inferenceCodec);
   const index = await readFile(join(directory, "report.md"), "utf8");
   expect(index).toContain("# AgentX 评测报告目录");
   expect(index).not.toContain("## Metrics");
@@ -96,7 +93,7 @@ test("three concurrency points publish independent reports, metrics and working 
 
 test("failed sibling does not change a completed point's status or include its diagnostics", async () => {
   const { store, directory } = await setup([1, 4, 8], 8);
-  await saveReport(store, plugins(), new MarkdownReporter());
+  await saveReport(store, plugins(), new MarkdownReporter(), inferenceCodec);
   const c1 = await readFile(join(directory, "points/c1/report.md"), "utf8");
   const c8 = await readFile(join(directory, "points/c8/report.md"), "utf8");
   expect(c1).toContain("Status: completed");
@@ -111,7 +108,7 @@ test("failed sibling does not change a completed point's status or include its d
 
 test("offline rebuild is identical and repairs a missing or modified point report", async () => {
   const { store, directory } = await setup();
-  await saveReport(store, plugins(), new MarkdownReporter());
+  await saveReport(store, plugins(), new MarkdownReporter(), inferenceCodec);
   const original = await readFile(join(directory, "points/c4/report.md"), "utf8");
   await store.close();
   await rebuildReport(directory);
@@ -128,7 +125,7 @@ test("offline rebuild is identical and repairs a missing or modified point repor
 
 test("single point retains the root detailed report", async () => {
   const { store, directory } = await setup([4]);
-  await saveReport(store, plugins(), new MarkdownReporter());
+  await saveReport(store, plugins(), new MarkdownReporter(), inferenceCodec);
   const report = await readFile(join(directory, "report.md"), "utf8");
   expect(report).toContain("### 测量点 agentx-256k-standard-c4");
   expect(report).not.toContain("评测报告目录");
@@ -136,7 +133,7 @@ test("single point retains the root detailed report", async () => {
 
 test("a pending point gets its own incomplete report with unknown usage", async () => {
   const { store, directory } = await setup([1, 4, 8], undefined, 8);
-  await saveReport(store, plugins(), new MarkdownReporter());
+  await saveReport(store, plugins(), new MarkdownReporter(), inferenceCodec);
   const report = await readFile(join(directory, "points/c8/report.md"), "utf8");
   expect(report).toContain("未完成");
   expect(report).toContain("agentx-256k-standard-c8 | pending");
@@ -183,17 +180,17 @@ test("point report publication rejects directory junctions and unsafe target IDs
   await expect(store.saveReportBundle(snapshot.digest, {}, "index", [base])).rejects.toMatchObject({ code: "REPORT_FAILED" });
   const outside = join(dirname(directory), "outside"); await mkdir(outside);
   await symlink(outside, join(directory, "points"), process.platform === "win32" ? "junction" : "dir");
-  await expect(saveReport(store, plugins(), new MarkdownReporter())).rejects.toThrow("Symlink evidence rejected");
+  await expect(saveReport(store, plugins(), new MarkdownReporter(), inferenceCodec)).rejects.toThrow("Symlink evidence rejected");
   expect(await readdir(outside)).toEqual([]);
 });
 
 test("resume preserves independent point reports and retry updates only the current directory", async () => {
   const { store, directory } = await setup();
-  await saveReport(store, plugins(), new MarkdownReporter());
-  await saveReport(store, plugins(), new MarkdownReporter(), "resume");
+  await saveReport(store, plugins(), new MarkdownReporter(), inferenceCodec);
+  await saveReport(store, plugins(), new MarkdownReporter(), inferenceCodec, "resume");
   const old = await readFile(join(directory, "reports/initial/points/c4/report.md"), "utf8");
   await store.updateRun({ durationMs: 12345 });
-  await saveReport(store, plugins(), new MarkdownReporter());
+  await saveReport(store, plugins(), new MarkdownReporter(), inferenceCodec);
   expect(await readFile(join(directory, "reports/initial/points/c4/report.md"), "utf8")).toBe(old);
   for (const name of ["initial", "resume-1"]) {
     const folder = join(directory, "reports", name, "points/c4");
@@ -203,15 +200,15 @@ test("resume preserves independent point reports and retry updates only the curr
     expect(JSON.parse(await readFile(resolve(folder, link), "utf8")).key.taskId).toBe("agentx-256k-standard-c4");
     expect(JSON.parse(await readFile(join(folder, "metrics.json"), "utf8")).metrics.usage.selected).toBe(1);
   }
-  await saveReport(store, plugins(), new MarkdownReporter(), "resume");
+  await saveReport(store, plugins(), new MarkdownReporter(), inferenceCodec, "resume");
   expect((await readdir(join(directory, "reports"))).sort()).toEqual(["current.json", "initial", "resume-1", "resume-2"]);
 });
 
 test("point layout compares request statistics and rebuilds a failed point without creating task directories", async () => {
   const { store, directory } = await setup([1, 8], 8, undefined, true);
-  await saveReport(store, plugins(), new MarkdownReporter());
+  await saveReport(store, plugins(), new MarkdownReporter(), inferenceCodec);
   const read = (path: string) => readFile(join(directory, path), "utf8");
-  expect((await readdir(directory)).sort()).toEqual(["c1", "c8", "config.yaml", "manifest.json", "metrics", "report.md", ".writer.lock"].sort());
+  expect((await readdir(directory)).sort()).toEqual(["measurements", "config.yaml", "manifest.json", "metrics", "report.md", ".writer.lock"].sort());
   const path = "metrics/service/requests.json";
   const original = await read(path);
   const index = JSON.parse(await read("metrics/index.json"));
@@ -219,7 +216,7 @@ test("point layout compares request statistics and rebuilds a failed point witho
   expect(index.files["execution/operators"]).toEqual({ path: null, status: { c1: "disabled", c8: "disabled" } });
   expect(JSON.parse(original).points[0].performance.values.statistics.ttft.unit).toBe("ms");
   expect(JSON.parse(original).points[1].reason).toContain("failed-c8");
-  expect(await read("report.md")).toContain("c1/measurement.json");
+  expect(await read("report.md")).toContain("measurements/c1/attempts/attempt-1/result.json");
   expect(await readdir(join(directory, "metrics"))).not.toContain("hardware");
   await store.close();
   await rm(join(directory, "metrics"), { recursive: true });
@@ -233,12 +230,12 @@ test("device coverage stays partial when only one of two ranks supplies HBM", as
   const { store } = await setup([1], undefined, undefined, true);
   const snapshot = await store.snapshot();
   snapshot.run.resultLayout!.requestedMetrics = ["hardware/hbm"];
-  const point = { taskId: snapshot.run.taskIds[0]!, collections: [{ profiling: { status: "measured", artifactDirectory: "c1/profiling",
+  const point = { taskId: snapshot.run.taskIds[0]!, collections: [{ profiling: { status: "measured", artifactDirectory: "measurements/c1/attempts/attempt-1/profiling",
     categories: { hbmBandwidth: { status: "partial", observed: 1, expected: 2, reason: "missing rank 1" } },
     exports: [{ artifactDirectory: "trace/rank0", native: { hbmChannels: [{ meanMBps: 351 }] },
       artifacts: { outputs: ["ascend_pytorch_profiler_0.db"] } }] } }] };
   const file = new AgentXPerformanceMetrics().measurementFiles(snapshot, { applicable: true, points: [point] }).find(f => f.path === "hardware/hbm");
   expect(file).toMatchObject({ status: { c1: "partial" }, points: [{ profiling: { status: "partial", values: {
-    coverage: { hbmBandwidth: { expected: 2, observed: 1 } }, ranks: [{ files: ["c1/profiling/trace/rank0/ascend_pytorch_profiler_0.db"],
+    coverage: { hbmBandwidth: { expected: 2, observed: 1 } }, ranks: [{ files: ["measurements/c1/attempts/attempt-1/profiling/trace/rank0/ascend_pytorch_profiler_0.db"],
       statistics: { hbmChannels: [{ meanMBps: 351 }] } }] } } }] });
 });

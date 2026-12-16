@@ -1,3 +1,7 @@
+import { harnessConfiguration, harnessOptions } from "../configuration.js";
+import { solverContract, verifierContract } from "../contracts.js";
+import { componentValue } from "../../../core/contracts/component.js";
+import { harnessProtocol } from "./protocol.js";
 import type { Context } from "@deepseek-ai/cordis";
 import { DefinedBenchmark } from "./definitions/defined-benchmark.js";
 import { DEFINED_BENCHMARKS } from "./definitions/index.js";
@@ -16,6 +20,12 @@ import { harborConfigTransport } from "./protocols/harbor/config-transport.js";
 import { OfficeQAProV2Benchmark, parseOfficeQAProV2Config } from "./definitions/officeqa-pro-v2/index.js";
 
 export async function apply(ctx: Context): Promise<void> {
+  ctx.evaluator.registerProtocol("harness", {
+    ...harnessConfiguration, benchmarkServiceFields: ["judgeService"],
+    slots: { solver: { contract: solverContract, runtime: true, default: "simpleagent", service: "required" },
+      verifier: { contract: verifierContract, required: false } },
+    codec: harnessProtocol.codec, create: () => harnessProtocol,
+  });
   for (const profile of await readProfileDirectory(new URL("./profiles/", import.meta.url))) ctx.evaluator.registerProfile(profile);
   ctx.evaluator.register("benchmark", "officeqa-pro-v2", parseOfficeQAProV2Config, (config, runtime) =>
     new OfficeQAProV2Benchmark({ ...config, cacheDir: runtime.resolvePath(config.cacheDir),
@@ -37,7 +47,7 @@ export async function apply(ctx: Context): Promise<void> {
     "harbor",
     parseHarborConfig,
     (config, runtime) => new HarborBenchmark({ ...config, cacheDir: runtime.resolvePath(config.cacheDir),
-      ...(config.source?.kind === "local" ? { source: { ...config.source, path: runtime.resolvePath(config.source.path) } } : {}) }, undefined, runtime.verifier, runtime.phaseTimeouts, runtime.hardware, runtime.network),
+      ...(config.source?.kind === "local" ? { source: { ...config.source, path: runtime.resolvePath(config.source.path) } } : {}) }, undefined, runtime.components?.has("verifier") ? componentValue(runtime.components, "verifier", verifierContract) : undefined, harnessOptions(runtime.protocolOptions), runtime.hardware, runtime.network),
     harborConfigTransport,
   );
   for (const { definition, source } of DEFINED_BENCHMARKS) {

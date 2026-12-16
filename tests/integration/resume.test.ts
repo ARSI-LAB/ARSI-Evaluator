@@ -1,3 +1,4 @@
+import { fixtureFailure } from "../fixtures/results/store-fixture.js";
 import { mkdtemp, mkdir, rm, writeFile, readdir, readFile, realpath } from "node:fs/promises";
 import { hostname, tmpdir } from "node:os";
 import { execFile } from "node:child_process";
@@ -33,7 +34,7 @@ test("resume locates an explicit run or the only candidate, never guesses latest
 test("reopened snapshot selects the new terminal attempt and preserves cancelled history", async () => {
   const directory = await root(); const store = new LocalRunStore(); stores.push(store);
   await store.create(directory, storeRun, {});
-  await store.allocate(storeKey); await store.commit({ ...storeRecord(), executionStatus: "cancelled", scoreStatus: "invalid" }, { files: [], missing: [] });
+  await store.allocate(storeKey); await store.commit({ ...storeRecord(), executionStatus: "cancelled", assessment: { status: "unavailable", reason: "cancelled" }, errors: [fixtureFailure("solve", "RUN_CANCELLED", "cancelled")] }, { files: [], missing: [] });
   const next = { ...storeKey, attemptId: "new-attempt" }; await store.allocate(next);
   expect((await store.snapshot()).records).toEqual([]);
   await store.commit(storeRecord(next), { files: [], missing: [] }); await store.close();
@@ -76,7 +77,7 @@ async function interrupted() {
   await store.create(value.config.experiment.output.directory, run, value.config.persisted);
   for (const taskId of run.taskIds) {
     const key = { runId: run.runId, taskId, attemptId: `${taskId}-old` }; await store.allocate(key);
-    if (taskId !== "c") await store.commit({ ...storeRecord(key), executionStatus: taskId === "a" ? "completed" : "cancelled", scoreStatus: taskId === "a" ? "valid" : "invalid" }, { files: [], missing: [] });
+    if (taskId !== "c") await store.commit({ ...storeRecord(key), executionStatus: taskId === "a" ? "completed" : "cancelled", ...(taskId === "a" ? {} : { assessment: { status: "unavailable" as const, reason: "cancelled" }, errors: [fixtureFailure("solve", "RUN_CANCELLED", "cancelled")] }) }, { files: [], missing: [] });
   }
   await store.close();
   return { ...value, resumeDirectory: join(value.config.experiment.output.directory, run.runId), run };
@@ -143,7 +144,7 @@ test.each([[], [BUILTIN_RUNTIME_ID], [PACKAGE_RUNTIME_ID], [BUILTIN_RUNTIME_ID, 
       ...Object.fromEntries(historicalIds.map(id => [id, `sha256:${"a".repeat(64)}`])) };
     const previousProvenance = { bundle: "same-candidate", harnessVersion: "1", installation: "old-installation", bridgeDigest: "old-bridge" };
     await writeFile(join(value.resumeDirectory, "manifest.json"), JSON.stringify({ ...value.run,
-      pluginVersions: previousVersions, solverProvenance: previousProvenance }));
+      pluginVersions: previousVersions, runtimeProvenance: previousProvenance }));
     const currentVersions = { ...value.components.pluginVersions,
       [BUILTIN_RUNTIME_ID]: `sha256:${"b".repeat(64)}`, [PACKAGE_RUNTIME_ID]: `sha256:${"c".repeat(64)}` };
     const currentProvenance = { ...previousProvenance, installation: "new-installation", bridgeDigest: "new-bridge" };
@@ -151,7 +152,7 @@ test.each([[], [BUILTIN_RUNTIME_ID], [PACKAGE_RUNTIME_ID], [BUILTIN_RUNTIME_ID, 
     value.components.solver.provenance = async () => currentProvenance;
     const setup = vi.fn(async (context: SchedulerContext) => {
       assertWorkerVersions(context.run.pluginVersions, currentVersions, context.run.pluginVersions[PACKAGE_RUNTIME_ID]!, currentVersions[PACKAGE_RUNTIME_ID]!);
-      expect(context.run.solverProvenance).toEqual(currentProvenance);
+      expect(context.run.runtimeProvenance).toEqual(currentProvenance);
     });
     value.components.scheduler.setup = setup;
     const solve = vi.spyOn(value.components.solver, "solve");
@@ -164,7 +165,7 @@ test.each([[], [BUILTIN_RUNTIME_ID], [PACKAGE_RUNTIME_ID], [BUILTIN_RUNTIME_ID, 
     expect(snapshot.records.find(record => record.key.taskId === "a")!.key.attemptId).toBe("a-old");
     expect(await value.components.store.listAttempts()).toHaveLength(5);
     expect(snapshot.run.pluginVersions).toEqual(previousVersions);
-    expect(snapshot.run.solverProvenance).toEqual(previousProvenance);
+    expect(snapshot.run.runtimeProvenance).toEqual(previousProvenance);
     await value.components.store.close();
     expect((await runEngine({ ...value, signal: new AbortController().signal })).digest).toBe(snapshot.digest);
     expect(solve).toHaveBeenCalledTimes(2);

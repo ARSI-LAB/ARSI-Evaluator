@@ -170,8 +170,7 @@ test.skipIf(!enabled("docker"))("Claude Code uses Bash and scores its file throu
     });
     await writeFile(configPath, JSON.stringify({
       services: { fixture: { model, base_url: fixture.endpoint, api: "anthropic-messages", api_key: "${CLAUDE_FIXTURE_KEY}" } },
-      benchmark: { name: "harbor", config: { source: { kind: "local", path: "./dataset" } },
-        solver: { name: "claudecode", service: "fixture" } },
+      benchmark: { name: "harbor", config: { source: { kind: "local", path: "./dataset" } } }, evaluation: { solver: { name: "claudecode", service: "fixture" } },
       environment: "docker",
       run: { maxTasks: 1, preparation: { environmentTimeoutSeconds: 900, roundTimeoutSeconds: 900 } },
       output: { directory: "./results" },
@@ -186,10 +185,9 @@ test.skipIf(!enabled("docker"))("Claude Code uses Bash and scores its file throu
     expect(fixture.requests[0]?.tools).toContain("Bash");
     expect(fixture.requests[1]?.input).toContain("VERSION_CODENAME=bookworm");
     expect(fixture.requests[2]?.input).toMatch(/"type":"tool_result","content":"written(?:\\n)?"/u);
-    expect(attempt, JSON.stringify(attempt?.errors)).toMatchObject({ executionStatus: "completed", scoreStatus: "valid", verdict: { score: 1 },
-      collection: { trajectory: "complete" }, solve: { finalText, usage: { inputTokens: 66, outputTokens: 21, totalTokens: 87 } } });
+    expect(attempt, JSON.stringify(attempt?.errors)).toMatchObject({ executionStatus: "completed", assessment: { status: "valid" }, result: { payload: { verdict: { score: 1 }, solve: { finalText, usage: { inputTokens: 66, outputTokens: 21, totalTokens: 87 } } } }, collection: { trajectory: "complete" },  });
     if (!attempt) throw new Error("Missing attempt");
-    expect(result.snapshot.run.solverProvenance).toMatchObject({ claudeCodeVersion: CLAUDE_CODE_VERSION });
+    expect(result.snapshot.run.runtimeProvenance).toMatchObject({ claudeCodeVersion: CLAUDE_CODE_VERSION });
     await checkEvidence(join(result.runDirectory, "tasks", safeTaskKey(attempt.key.taskId), "attempts", attempt.key.attemptId, "agent"));
   } finally {
     await fixture.close();

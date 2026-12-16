@@ -1,23 +1,24 @@
-mode: infer-engine
-target:
-  service:
-    model: ${MODEL_NAME}
-    base_url: ${MODEL_ENDPOINT}
-    api_key: ${MODEL_API_KEY}
-    telemetry:
-      vllm:
-        endpoint: ${VLLM_METRICS_ENDPOINT}
-      ascend:
-        endpoint: ${ASCEND_METRICS_ENDPOINT}
-        deviceId: 4
-        chipId: 0
-  load:
-    tokenizer: ${AGENTX_TOKENIZER}
-    agentx:
-      requestTimeoutSeconds: 1800
+protocol: infer-engine
 benchmark:
   name: agentx
+evaluation:
+  target:
+    service:
+      model: ${MODEL_NAME}
+      base_url: ${MODEL_ENDPOINT}
+      api_key: ${MODEL_API_KEY}
+      telemetry:
+        vllm:
+          endpoint: ${VLLM_METRICS_ENDPOINT}
+        ascend:
+          endpoint: ${ASCEND_METRICS_ENDPOINT}
+          deviceId: 4
+          chipId: 0
+    load:
+      tokenizer: ${AGENTX_TOKENIZER}
+      agentx:
+        requestTimeoutSeconds: 1800
   workload:
     type: replay
     traces: 2
-  concurrency: [1]
+  concurrency: [ 1 ]

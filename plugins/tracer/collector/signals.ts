@@ -88,7 +88,7 @@ function stepFn(step: Obj): string {
 function outcomeSignals(population: Obj, outcomes: Obj[], out: Signal[], lang: Lang): void {
   const successRate = population.success_rate;
   if (outcomes.length > 0 && isNumber(successRate) && successRate < SUCCESS_RATE_MIN) {
-    const failed = outcomes.filter(outcome => !outcome.success).map(outcome => outcome.task_id);
+    const failed = outcomes.filter(outcome => outcome.success != null && !outcome.success).map(outcome => outcome.task_id);
     out.push(
       sig(
         "high",

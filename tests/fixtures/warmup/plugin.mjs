@@ -6,6 +6,7 @@ const forbidden = () => { throw new Error("Evaluation must not start during warm
 export function apply(ctx) {
   const validate = value => value;
   ctx.effect(() => () => { event("dispose"); });
+  ctx.evaluator.registerProfile({ role: "benchmark", id: "warmup-fixture", protocol: "harness" });
   ctx.evaluator.register("benchmark", "warmup-fixture", validate, () => {
     const benchmark = {
       async resolveSource() {
@@ -16,7 +17,7 @@ export function apply(ctx) {
         for (const id of ["a", "b", "c"]) yield { id, recordKey: id };
       },
       async prepare(ref) {
-        return { input: { id: ref.id, prompt: "Question" }, verification: null,
+        return { id: ref.id, input: { id: ref.id, prompt: "Question" }, verification: null,
           solveEnv: { workdir: "/workspace", image: null, runtime: [], initialFiles: [] },
           verifyEnv: null, transfer: null };
       },
@@ -28,7 +29,7 @@ export function apply(ctx) {
     };
     return benchmark;
   });
-  ctx.evaluator.register("solver", "warmup-fixture", validate, () => ({
+  ctx.evaluator.registerComponent({ id: "harness.solver@1", accepts: value => typeof value?.solve === "function" }, "warmup-fixture", validate, () => ({
     requirements() { return []; },
     prepare: forbidden,
     solve: forbidden,

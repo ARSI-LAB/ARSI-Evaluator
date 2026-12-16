@@ -166,7 +166,7 @@ async function cliFixture() {
   const file = join(root, "experiment.yaml"), patch = join(root, "patch.yaml");
   const experiment = {
     services: { default: { model: "unused-model", base_url: "http://model.invalid", api_key: "${WARMUP_MISSING_KEY}" } },
-    benchmark: { name: "warmup-fixture", config: {}, solver: { name: "warmup-fixture", service: "default", config: {} } },
+    benchmark: { name: "warmup-fixture", config: {} }, evaluation: { solver: { name: "warmup-fixture", service: "default", config: {} } },
     environment: { name: "warmup-fixture", config: {} }, scheduler: { name: "local", config: { concurrency: 2 } },
     run: { maxTasks: 1 }, output: { directory: join(root, "results") },
   };
@@ -200,7 +200,7 @@ test.each([
   await writeFile(file, JSON.stringify({
     ...experiment,
     services: { default: { ...experiment.services.default, api } },
-    benchmark: { ...experiment.benchmark, solver: { name: solver, service: "default", config: { runtime: { version } } } },
+    benchmark: { ...experiment.benchmark }, evaluation: { solver: { name: solver, service: "default", config: { runtime: { version } } } },
   }));
   expect(await runCli(["warmup", file, "--patch", patch, "--progress", "plain"], io), stderr.join("\n")).toBe(0);
   expect(stdout).toEqual(["Image warmup: 1/1 tasks ready; 0 failed"]);

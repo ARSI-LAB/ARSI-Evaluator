@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { assertResumePluginVersions, planResume } from "../../src/core/recovery/resume.js";
-import { assertResumeSolverProvenance, assertSolverProvenance } from "../../src/core/results/solver-provenance.js";
+import { assertResumeRuntimeProvenance, assertRuntimeProvenance } from "../../src/core/results/runtime-provenance.js";
 import { selectAttemptRecords } from "../../src/core/results/task-result-resolver.js";
 import { attempt, attemptSummaries, cancelledRun } from "../fixtures/results/interrupted-run/fixture.js";
 
@@ -29,15 +29,15 @@ test.each([
 test("resume accepts updated runtime assets while worker provenance checks remain exact", () => {
   const previous = { bundle: "candidate", installation: "old-installation", bridgeDigest: "old-bridge" };
   const current = { ...previous, installation: "new-installation", bridgeDigest: "new-bridge" };
-  expect(() => assertResumeSolverProvenance(previous, current)).not.toThrow();
-  expect(() => assertSolverProvenance(previous, current)).toThrow(/runtime differs/i);
+  expect(() => assertResumeRuntimeProvenance(previous, current)).not.toThrow();
+  expect(() => assertRuntimeProvenance(previous, current)).toThrow(/runtime differs/i);
 });
 
 test.each(["bundle", "artifact", "configuration", "harnessVersion", "cliVersion", "runnerVersion", "pythonRuntime", "pythonVersion", "lexiconRevision", "lexiconDigest"])(
   "resume still rejects changed solver %s", field => {
-    expect(() => assertResumeSolverProvenance({ [field]: "old" }, { [field]: "new" })).toThrow(/differs/i);
-    expect(() => assertResumeSolverProvenance({ [field]: "old" }, undefined)).toThrow(/differs/i);
-    expect(() => assertResumeSolverProvenance(undefined, { [field]: "new" })).toThrow(/differs/i);
+    expect(() => assertResumeRuntimeProvenance({ [field]: "old" }, { [field]: "new" })).toThrow(/differs/i);
+    expect(() => assertResumeRuntimeProvenance({ [field]: "old" }, undefined)).toThrow(/differs/i);
+    expect(() => assertResumeRuntimeProvenance(undefined, { [field]: "new" })).toThrow(/differs/i);
   },
 );
 test("cancelled history does not duplicate a later verdict", () => {

@@ -7,7 +7,7 @@ const LOG_LIMIT_BYTES = 1024 * 1024;
 
 /** Keep bounded, private hook diagnostics while draining verbose commands fully. */
 export async function readCollectOutput(
-  handle: ProcessHandle, directory: string, signal: AbortSignal, secrets: readonly string[] = [],
+  handle: ProcessHandle, directory: string, signal: AbortSignal, redact: (text: string) => string = redactDiagnostic,
 ): Promise<ExitResult & { stdout: string; stderr: string }> {
   try { await mkdir(directory, { recursive: true, mode: 0o700 }); }
   catch (error) { await handle.stop(100); throw error; }
@@ -30,7 +30,7 @@ export async function readCollectOutput(
       text = Buffer.concat(chunks).toString("utf8");
       // Do not publish a partial credential or UTF-8 sequence at the cut edge.
       if (truncated) text = text.slice(0, text.lastIndexOf("\n") + 1);
-      text = redactDiagnostic(text, secrets) + (truncated ? "\n[output truncated]\n" : "");
+      text = redact(text) + (truncated ? "\n[output truncated]\n" : "");
       await writeFile(join(directory, name), text, { mode: 0o600 });
     }
     return text;

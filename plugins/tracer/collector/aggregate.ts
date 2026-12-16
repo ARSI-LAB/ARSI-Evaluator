@@ -123,7 +123,7 @@ export function population(traces: Obj[], outcomes: Obj[]): Obj {
     if (value !== null && value !== undefined) latencies.push(Number(value));
   }
   const rewards = outcomes.filter(outcome => outcome.reward !== null && outcome.reward !== undefined).map(outcome => Number(outcome.reward));
-  const successes = outcomes.map(outcome => (outcome.success ? 1 : 0));
+  const successes = outcomes.flatMap(outcome => outcome.success == null ? [] : [outcome.success ? 1 : 0]);
   const costs = outcomes.filter(outcome => outcome.cost_usd !== null && outcome.cost_usd !== undefined).map(outcome => Number(outcome.cost_usd));
   const stepsCounts: number[] = [];
   const spans = new Map<string, [number, number]>();

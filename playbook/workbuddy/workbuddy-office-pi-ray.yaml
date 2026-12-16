@@ -6,6 +6,10 @@ services:
 benchmark:
   name: workbuddy
   scenario: office
+scheduler:
+  name: ray
+  concurrency: 2
+evaluation:
   solver:
     name: agentbundle
     config:
@@ -16,8 +20,4 @@ benchmark:
           office:
             enabled: true
             readOnly: false
-scheduler:
-  name: ray
-  concurrency: 2
-run:
   includeTaskAnswer: true

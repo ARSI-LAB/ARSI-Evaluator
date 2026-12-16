@@ -1,6 +1,6 @@
 import { expectTypeOf, test } from "vitest";
 import type {
-  Benchmark,
+  HarnessBenchmark,
   Verifier,
   Environment,
   JsonValue,
@@ -42,7 +42,7 @@ test("JSON 协议排除不可序列化值", () => {
 
 test("fixture 覆盖八类插件角色", () => {
   expectTypeOf(verifierFixture).toMatchTypeOf<Verifier>();
-  expectTypeOf(benchmarkFixture).toMatchTypeOf<Benchmark>();
+  expectTypeOf(benchmarkFixture).toMatchTypeOf<HarnessBenchmark>();
   expectTypeOf(environmentFixture).toMatchTypeOf<Environment>();
   expectTypeOf(solverFixture).toMatchTypeOf<Solver>();
   expectTypeOf(metricsFixture).toMatchTypeOf<Metrics>();

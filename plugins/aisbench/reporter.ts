@@ -1,3 +1,4 @@
+import { inferenceResult } from "arsi-evaluator";
 import type { AttemptRecord, JsonValue, MetricResults, ReportContext, Reporter, ResultSnapshot } from "arsi-evaluator";
 import { AisbenchPerformanceMetrics, readAisbenchMetric } from "./metrics.js";
 
@@ -41,7 +42,7 @@ function renderDiagnostics(lines: string[], snapshot: ResultSnapshot): void {
 
 function renderAttempt(lines: string[], record: AttemptRecord | undefined): void {
   if (!record) return;
-  const usage = record.solve?.usage;
+  const usage = inferenceResult(record)?.measurement?.usage;
   table(lines, [
     ["Attempt", record.key.attemptId], ["执行状态", record.executionStatus], ["清理状态", record.cleanupStatus],
     ["开始 / 结束（UTC）", `${record.startedAt} / ${record.finishedAt}`], ["总耗时（毫秒）", record.durationMs],
@@ -75,7 +76,7 @@ export class AisbenchMarkdownReporter implements Reporter {
       return object(value)?.name ?? (typeof value === "string" ? value : undefined);
     };
     table(lines, [
-      ["Benchmark", selection("benchmark")], ["模型", selection("model")], ["Solver", selection("solver")],
+      ["Benchmark", selection("benchmark")], ["模型", selection("model")], ["驱动", selection("executor")],
       ["环境", selection("environment")], ["调度器", selection("scheduler")],
       ["开始 / 结束（UTC）", `${snapshot.run.startedAt} / ${snapshot.run.finishedAt ?? "未结束"}`],
       ["总耗时（毫秒）", snapshot.run.durationMs], ["Config fingerprint", snapshot.run.configFingerprint], ["Snapshot digest", snapshot.digest],

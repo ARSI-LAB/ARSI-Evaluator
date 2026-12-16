@@ -2,7 +2,7 @@ import { questionSource, sourceConfig } from "./source.mjs";
 
 export const inject = ["evaluator"];
 export function apply(ctx) {
-  ctx.evaluator.registerProfile({ id: "example-protocol", role: "benchmark",
+  ctx.evaluator.registerProfile({ id: "example-protocol", role: "benchmark", protocol: "harness",
     plugin: { name: "example-protocol", config: { path: "./questions.json" } }, defaults: { environment: "local" } });
   ctx.evaluator.register("benchmark", "example-protocol", sourceConfig, (config, runtime) => {
     const source = questionSource(runtime.resolvePath(config.path));
@@ -19,7 +19,7 @@ export function apply(ctx) {
         let index = 0;
         for await (const row of source.rows(lock, "test", signal)) {
           if (index++ === ref.recordKey) return {
-            input: { id: ref.id, prompt: row.question }, verification: { expected: row.answer },
+            id: ref.id, input: { id: ref.id, prompt: row.question }, verification: { expected: row.answer },
             solveEnv: { workdir: ".", image: null, initialFiles: [], runtime: [] }, verifyEnv: null, transfer: null,
           };
         }

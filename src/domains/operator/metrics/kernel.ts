@@ -1,7 +1,8 @@
+import { operatorResult } from "../benchmarks/protocol.js";
 import type { Metrics } from "../../../core/contracts/metrics.js";
 import type { ResultSnapshot } from "../../../core/contracts/result.js";
 import { isEvaluationComplete } from "../../../core/results/evaluation-outcome.js";
-import { safeTaskKey } from "../../../core/artifacts/artifacts.js";
+import { resultDirectory } from "../../../core/artifacts/artifacts.js";
 import type { JsonValue } from "../../../core/contracts/task.js";
 import { assertKernelProfileOutputPolicy } from "../benchmarks/kernel/result.js";
 import { selectedRecords } from "../../../plugins/metrics/records.js";
@@ -65,24 +66,26 @@ export class KernelMetrics implements Metrics {
   async compute(snapshot: ResultSnapshot) {
     const records = selectedRecords(snapshot);
     const rows = records.map(record => {
-      const details = record.verdict?.details;
+      const verdict = operatorResult(record);
+      const details = verdict?.details;
       const d = details && typeof details === "object" && !Array.isArray(details) ? details : {};
       const fullCall = d.protocol === "kernel-full-call/v1";
       const duration = fullCall ? object(d.fullCall).meanMs : d.candidateMs;
       const valid = isEvaluationComplete(record) && (d.protocol === "kernel-v1" || d.protocol === "kernel-bench/v1" || fullCall);
       const timingOnly = d.protocol === "kernel-bench/v1";
-      const speedup = valid && record.verdict?.passed === true && typeof d.speedup === "number" && Number.isFinite(d.speedup) && d.speedup > 0 ? d.speedup : null;
+      const speedup = valid && verdict?.passed === true && typeof d.speedup === "number" && Number.isFinite(d.speedup) && d.speedup > 0 ? d.speedup : null;
       const profiling = summarizeProfiling(d.profiling);
       const safeAttempt = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/u.test(record.key.attemptId) && !record.key.attemptId.endsWith(".");
       return { taskId: record.key.taskId, operation: d.operation ?? null, timingScope: d.timingScope ?? null, valid,
-        passed: record.evaluationKind === "performance" ? null : valid && record.verdict?.passed === true,
+        passed: verdict?.passed == null ? null : valid && verdict?.passed === true,
         referenceKind: d.referenceKind ?? null, status: d.status ?? record.executionStatus,
         referenceMs: speedup === null ? null : d.referenceMs ?? null,
-        candidateMs: valid && (timingOnly || (fullCall && record.verdict?.passed) || speedup !== null) && typeof duration === "number" &&
+        candidateMs: valid && (timingOnly || (fullCall && verdict?.passed) || speedup !== null) && typeof duration === "number" &&
           Number.isFinite(duration) && duration > 0 ? duration : null, speedup,
         profilingRequested: d.profilingRequested === true || profiling !== null, profiling,
-        evidencePath: safeAttempt ? `tasks/${safeTaskKey(record.key.taskId)}/attempts/${record.key.attemptId}` : null };
+        evidencePath: safeAttempt ? resultDirectory(snapshot.run, record.key) : null };
     });
+    const binary = rows.some(row => row.passed !== null);
     const valid = rows.filter(r => r.valid).length, passed = rows.filter(r => r.passed).length;
     const speedups = rows.flatMap(r => r.speedup === null ? [] : [r.speedup]);
     const selected = snapshot.run.taskIds.length, faster = speedups.filter(s => s > 1).length;
@@ -90,9 +93,9 @@ export class KernelMetrics implements Metrics {
     const profiled = rows.filter(row => row.profiling?.status === "completed").length;
     const profilingErrors = rows.filter(row => row.profiling?.status === "failed").length;
     return { selected, valid, invalid: rows.length - valid, pending: selected - rows.length, passed, measured: rows.filter(row => row.candidateMs !== null).length, faster,
-      passRateValid: snapshot.run.evaluationKind === "performance" || !valid ? null : passed / valid,
-      passCoverage: snapshot.run.evaluationKind === "performance" || !selected ? null : passed / selected,
-      fasterCoverage: snapshot.run.evaluationKind === "performance" || !selected ? null : faster / selected,
+      passRateValid: !binary || !valid ? null : passed / valid,
+      passCoverage: !binary || !selected ? null : passed / selected,
+      fasterCoverage: !binary || !selected ? null : faster / selected,
       geometricMeanSpeedup: speedups.length ? Math.exp(speedups.reduce((sum, s) => sum + Math.log(s), 0) / speedups.length) : null,
       profilingRequested, profiled, profilingErrors, profilingUncollected: profilingRequested - profiled - profilingErrors,
       profilingCoverage: selected ? profiled / selected : null,

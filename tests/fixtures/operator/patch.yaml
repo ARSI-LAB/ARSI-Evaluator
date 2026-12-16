@@ -1,0 +1,3 @@
+- insert:
+    - id: vector-sum
+      name: ./plugin.mjs

@@ -19,7 +19,7 @@ export function assertResumePluginVersions(previous: Record<string, string>, cur
 
 
 export function assertResumable(run: RunManifest): void {
-  if (run.resultLayout) throw new ResumeError("CONFIG_INVALID", "Inference measurements are single-run; start a new run to measure again.");
+  if (run.protocol.recovery === "single-run") throw new ResumeError("CONFIG_INVALID", "This protocol is single-run; start a new run to measure again.");
 }
 
 export function planResume(run: RunManifest, attempts: AttemptSummary[], configFingerprint: string): ResumePlan {

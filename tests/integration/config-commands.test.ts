@@ -27,7 +27,7 @@ test("inspect shows reloadable configuration without credentials or dataset I/O"
   expect(JSON.parse(stdout.at(-1) ?? "").experiment.services.default.model).toBe("fixture");
   expect(await runCli(["inspect", path], io)).toBe(0);
   const exported = JSON.parse(stdout.at(-1) ?? "").experiment;
-  expect(exported.benchmark.solver).toEqual({ name: "simpleagent", config: {}, service: "default" });
+  expect(exported.evaluation.solver).toEqual({ name: "simpleagent", config: {}, service: "default" });
   expect(exported.services.default.api_key).toBe("${UNSET_CONFIG_TEST_KEY}");
   expect(stderr.join("\n")).not.toMatch(/source|enumerate|bootstrap|ERROR/);
 });
@@ -101,11 +101,11 @@ test("inspect preserves credential references without exposing their values", as
 test("resolved relative paths retain the experiment-directory convention", async () => {
   const { root, path, config, stdout, io } = await setup();
   await cp("tests/fixtures/agentbundle/deepagents", join(root, "agent"), { recursive: true });
-  await writeFile(path, stringify({ ...config, benchmark: { name: "deepswe", solver: { name: "agentbundle", config: { path: "./agent" } } }, output: { directory: "./out" } }));
+  await writeFile(path, stringify({ ...config, benchmark: { name: "deepswe" }, evaluation: { solver: { name: "agentbundle", config: { path: "./agent" } } }, output: { directory: "./out" } }));
   expect(await runCli(["inspect", path], io)).toBe(0);
   const result = JSON.parse(stdout[0] ?? "").experiment;
   expect(result.output.directory).toBe(join(root, "out"));
-  expect(result.benchmark.solver.config.path).toBe("./agent");
+  expect(result.evaluation.solver.config.path).toBe("./agent");
   expect(await readFile(path, "utf8")).toContain("./agent");
 });
 
@@ -121,12 +121,12 @@ test("resolve preserves public credential-variable names without model budgets",
   const { root, path, config, stdout, io } = await setup();
   await cp("tests/fixtures/agentbundle/deepagents", join(root, "bundle"), { recursive: true });
   await writeFile(path, stringify({ ...config,
-    benchmark: { name: "deepswe", solver: { name: "agentbundle", config: { path: "./bundle", maxTokens: 12345 } } },
+    benchmark: { name: "deepswe" }, evaluation: { solver: { name: "agentbundle", config: { path: "./bundle", maxTokens: 12345 } } },
     scheduler: { name: "ray", nodes: 2 },
     deployment: { kind: "ray-jobs", endpoint: "https://cluster.invalid", caFile: "./ca.pem", tokenEnv: "GATEWAY_AUTH_KEY" },
   }));
   expect(await runCli(["inspect", path], io)).toBe(0);
   const result = JSON.parse(stdout[0] ?? "").experiment;
   expect(result.deployment.tokenEnv).toBe("GATEWAY_AUTH_KEY");
-  expect(result.benchmark.solver.config.maxTokens).toBe(12345);
+  expect(result.evaluation.solver.config.maxTokens).toBe(12345);
 });

@@ -1,3 +1,4 @@
+import { measurementPath } from "../fixtures/results/measurement-path.js";
 import { createServer } from "node:http";
 import { execFileSync } from "node:child_process";
 import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -47,12 +48,10 @@ test("five-length GR run uses single prompts, resets after warmup, and rebuilds 
     await writeFile(join(dir, "p1.json"), '{"0":[0]}');
     await writeFile(join(dir, "p2.json"), '{"0,0":[0]}');
     const config = join(dir, "experiment.yaml");
-    await writeFile(config, stringify({ mode: "infer-engine",
-      target: { service: { model: "fixture", base_url: `http://127.0.0.1:${addr.port}` },
+    await writeFile(config, stringify({ protocol: "infer-engine",
+      benchmark: { name: "recommendation", config: { tag: "fast" } }, evaluation: { target: { service: { model: "fixture", base_url: `http://127.0.0.1:${addr.port}` },
         load: { recommendation: { pythonExecutable: execFileSync(process.platform === "win32" ? "python" : "python3",
-          ["-c", "import sys; print(sys.executable)"], { encoding: "utf8" }).trim() } } },
-      benchmark: { name: "recommendation", workload: { type: "north-star", promptDir: ".", prefix1File: "p1.json", prefix2File: "p2.json" },
-        config: { tag: "fast" } },
+          ["-c", "import sys; print(sys.executable)"], { encoding: "utf8" }).trim() } } }, workload: { type: "north-star", promptDir: ".", prefix1File: "p1.json", prefix2File: "p2.json" } },
       output: { directory: join(dir, "results") } }));
     const out: string[] = [], errors: string[] = [];
     const io = { out: (line: string) => out.push(line), error: (line: string) => errors.push(line) };
@@ -62,6 +61,8 @@ test("five-length GR run uses single prompts, resets after warmup, and rebuilds 
     expect(rc, errors.join("\n") + "\n" + out.join("\n")).toBe(0);
     expect(events).toEqual(northStarLengths.flatMap(() => ["health", "catalog", ...prompts.slice(0, 2), "reset", ...prompts, ...prompts, "snapshot"]));
     const run = out.at(-1)!;
+    const trajectory = JSON.parse(await readFile(join(await measurementPath(run, "L128-c1"), "performance/agent/trajectory.json"), "utf8"));
+    expect(trajectory.extra.complete).toBe(true);
     const baseYaml = join(dir, "base.yaml");
     const baseConfig = parse(await readFile(config, "utf8"));
     baseConfig.benchmark.config.tag = "base";
@@ -69,12 +70,12 @@ test("five-length GR run uses single prompts, resets after warmup, and rebuilds 
     expect(await runCli(["run", baseYaml, "--api-key", "EMPTY"], io), errors.join("\n")).toBe(0);
     const base = out.at(-1)!;
     extraChoice = true;
-    baseConfig.benchmark.workload = { type: "custom", inputs: [{ length: 128, file: "prompts_128_batch_4.json" }],
+    baseConfig.evaluation.workload = { type: "custom", inputs: [{ length: 128, file: "prompts_128_batch_4.json" }],
       prefix1File: "p1.json", prefix2File: "p2.json", warmup: 0, requests: 1 };
     await writeFile(baseYaml, stringify(baseConfig));
     await runCli(["run", baseYaml, "--api-key", "EMPTY"], io);
     const invalidRun = out.at(-1)!;
-    const invalidSample = JSON.parse(await readFile(join(invalidRun, "L128-c1/performance/outputs/session.jsonl"), "utf8"));
+    const invalidSample = JSON.parse(await readFile(join(await measurementPath(invalidRun, "L128-c1"), "performance/outputs/session.jsonl"), "utf8"));
     expect(invalidSample).toMatchObject({ status: "error", expectedChoiceCount: 1, choiceCount: 2, outputTokens: 0 });
     expect(JSON.parse(invalidSample.responseJson).choices).toEqual([
       { output_ids: [151669, 159861, 168053], score: -0.75 }, { output_ids: [151669, 159861, 168053], score: -1 },

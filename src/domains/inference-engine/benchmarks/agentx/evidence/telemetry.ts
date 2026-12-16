@@ -22,7 +22,7 @@ export type AgentXTelemetrySource = {
 export type AgentXTelemetry = {
   schemaVersion: 2;
   sources: AgentXTelemetrySource[];
-  /** Harness aggregate across endpoints; absent in older saved results. */
+  /** Aggregate supplied only when the sampler publishes a collection error count. */
   collectionErrors?: number;
 };
 
@@ -253,23 +253,9 @@ export function normalizeTelemetry(config: AgentXTelemetryConfig, model: string,
   return { schemaVersion: 2, sources, ...(collectionErrors === undefined ? {} : { collectionErrors }) };
 }
 
-/** Convert the historical single-source-per-kind layout only at the saved-input boundary. */
-function currentTelemetry(value: unknown): Record<string, unknown> {
-  const raw = expectRecord(value, "AgentX telemetry");
-  if (raw.schemaVersion !== 1) return raw;
-  if (!Array.isArray(raw.sources) || raw.sources.length > 2) throw new TypeError("Invalid historical AgentX telemetry");
-  const kinds = new Set<unknown>();
-  for (const value of raw.sources) {
-    const source = expectRecord(value, "historical telemetry source");
-    if (kinds.has(source.kind) || source.endpoint === null) throw new TypeError("Invalid historical telemetry source identity");
-    kinds.add(source.kind);
-  }
-  return { ...raw, schemaVersion: 2 };
-}
-
 /** Validate saved observations without network access or re-running collectors. */
 export function parseTelemetry(value: unknown): AgentXTelemetry {
-  const raw = currentTelemetry(value);
+  const raw = expectRecord(value, "AgentX telemetry");
   if (raw.schemaVersion !== 2 || !Array.isArray(raw.sources) || raw.sources.length === 0) throw new TypeError("Invalid AgentX telemetry");
   const seen = new Set<string>();
   const sources = raw.sources.map(value => {

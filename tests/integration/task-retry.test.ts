@@ -1,3 +1,4 @@
+import { harnessResult } from "../../src/domains/harness/result.js";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -80,9 +81,8 @@ test("Local parallel architecture failures are unscored without retry and preser
   };
   const result = await runEngine({ ...value, signal: new AbortController().signal });
   const records = new Map(result.records.map(record => [record.key.taskId, record]));
-  expect(records.get("b")).toMatchObject({ scoreStatus: "invalid", verdict: null,
-    errors: [expect.objectContaining({ code: "ENV_ARCH_UNSUPPORTED", category: "infrastructure", retryable: false })] });
-  for (const id of ["a", "c"]) expect(records.get(id)).toMatchObject({ executionStatus: "completed", verdict: { score: 1 } });
+  expect(records.get("b")).toMatchObject({ assessment: { status: "unavailable" }, result: { payload: { verdict: null } }, errors: [expect.objectContaining({ code: "ENV_ARCH_UNSUPPORTED", category: "infrastructure", retryable: false })] });
+  for (const id of ["a", "c"]) expect(records.get(id)).toMatchObject({ executionStatus: "completed", result: { payload: { verdict: { score: 1 } } } });
   expect(await value.components.store.listAttempts()).toHaveLength(3);
   expect(computeSuccessRate(await value.components.store.snapshot())).toMatchObject({ denominator: 2, invalid: 1, rate: 1 });
 });
@@ -153,7 +153,7 @@ test("persistent truncation stops after three invalid attempts", async () => {
   const attempts = await value.components.store.listAttempts();
   expect(attempts.map(attempt => attempt.ordinal)).toEqual([1, 2, 3]);
   expect(new Set(attempts.map(attempt => attempt.key.attemptId)).size).toBe(3);
-  expect(attempts.every(attempt => attempt.record?.scoreStatus === "invalid" && attempt.record.verdict === null && attempt.record.cleanupStatus === "cleaned")).toBe(true);
+  expect(attempts.every(attempt => attempt.record?.assessment.status === "unavailable" && harnessResult(attempt.record)?.verdict === null && attempt.record.cleanupStatus === "cleaned")).toBe(true);
   expect(value.events.filter(event => event === "verify")).toHaveLength(0);
 });
 
@@ -162,7 +162,7 @@ test("Swarm truncation retries the entire task and succeeds on the third attempt
   const result = await runEngine({ ...value, signal: new AbortController().signal });
   expect(result.run.status).toBe("completed");
   expect(value.calls.get("a")).toBe(3);
-  expect((await value.components.store.listAttempts()).map(attempt => attempt.record?.scoreStatus)).toEqual(["invalid", "invalid", "valid"]);
+  expect((await value.components.store.listAttempts()).map(attempt => attempt.record?.assessment.status)).toEqual(["unavailable", "unavailable", "valid"]);
 });
 
 test("coordinator retries persisted scheduler results without relying on its local executor", async () => {
@@ -259,11 +259,10 @@ test("a process CLI Agent deadline keeps the verifier score and preserves partia
   expect(result.run.status).toBe("completed");
   expect(value.calls.get("a")).toBe(1);
   expect(result.records).toHaveLength(1);
-  expect(result.records[0]).toMatchObject({ executionStatus: "completed", scoreStatus: "valid" });
+  expect(result.records[0]).toMatchObject({ executionStatus: "completed", assessment: { status: "valid" } });
   const attempts = await value.components.store.listAttempts();
   expect(attempts.map(attempt => attempt.ordinal)).toEqual([1]);
-  expect(attempts[0]?.record).toMatchObject({ executionStatus: "completed", solve: { observations: { incomplete: true } }, verdict: { score: 1 },
-    errors: [{ phase: "solve", code: "SOLVER_AGENT_TIMEOUT", message: expect.stringContaining("process CLI execution timed out") }],
+  expect(attempts[0]?.record).toMatchObject({ executionStatus: "completed", result: { payload: { solve: { observations: { incomplete: true } }, verdict: { score: 1 } } }, errors: [{ phase: "solve", code: "SOLVER_AGENT_TIMEOUT", message: expect.stringContaining("process CLI execution timed out") }],
     warnings: [{ phase: "collect", code: "ARTIFACT_COLLECTION_INCOMPLETE" }] });
   for (const attempt of attempts) {
     const agent = join(value.config.experiment.output.directory, result.run.runId, "tasks",

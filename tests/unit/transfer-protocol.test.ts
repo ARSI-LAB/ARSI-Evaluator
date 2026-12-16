@@ -1,14 +1,15 @@
 import { expect, test } from "vitest";
 import { validateUploadManifest } from "../../src/infrastructure/transfer/protocol.js";
-import { finalizeAttemptOutcome } from "../../src/core/results/evaluation-outcome.js";
-import { storeRecord } from "../fixtures/results/store-fixture.js";
+import { validateDomainRecord } from "../../src/core/results/codec.js";
+import { harnessResult } from "../../src/domains/harness/result.js";
+import { inferenceCodec, inferenceResult } from "../../src/domains/inference-engine/result.js";
+import { inferenceIdentity, measurementRecord, setHarnessVerdict, storeRecord } from "../fixtures/results/store-fixture.js";
 
 function upload() {
   const result = storeRecord();
-  finalizeAttemptOutcome(result);
-  result.trajectory = "agent/trajectory.jsonl";
+  result.trajectory = "agent/trajectory.json";
   result.readiness = { roundId: "round", readyAt: result.startedAt, queueDurationMs: 0 };
-  result.task = { prompt: "public prompt" };
+  harnessResult(result)!.task = { prompt: "public prompt" };
   result.warnings = [];
   return { schemaVersion: 1, key: result.key, transferId: result.key.attemptId, files: [], missing: [], result };
 }
@@ -36,19 +37,18 @@ test("remote uploads reject malformed attempt accounting", () => {
 
 test("remote uploads preserve continuous quality and scoreless performance", () => {
   const value = upload();
-  value.result.verdict = { passed: null, score: 0.75, details: {} };
-  expect(validateUploadManifest(value).result.verdict).toMatchObject({ passed: null, score: 0.75 });
-  value.result.evaluationKind = "performance";
-  value.result.verdict = { passed: null, details: {} };
-  finalizeAttemptOutcome(value.result);
-  expect(validateUploadManifest(value).result.scoreStatus).toBe("not-applicable");
-  value.result.verdict.score = 1;
-  expect(() => validateUploadManifest(value)).toThrow(/Invalid uploaded attempt/);
+  setHarnessVerdict(value.result, { passed: null, score: 0.75, details: {} });
+  expect(harnessResult(validateUploadManifest(value).result)?.verdict).toMatchObject({ passed: null, score: 0.75 });
+  value.result = measurementRecord();
+  const check = () => validateDomainRecord(validateUploadManifest(value).result, inferenceIdentity, inferenceCodec);
+  expect(check).not.toThrow();
+  inferenceResult(value.result)!.verdict!.score = 1;
+  expect(check).toThrow(/measurement verdict/);
 });
 
 test("remote uploads still reject unknown fields and invalid outcomes", () => {
   const value = upload();
-  expect(() => validateUploadManifest({ ...value, result: { ...value.result, unknown: true } })).toThrow(/protocol fields/);
-  Reflect.set(value.result, "scoreStatus", "pending");
+  expect(() => validateUploadManifest({ ...value, result: { ...value.result, unknown: true } })).toThrow(/Invalid uploaded attempt/);
+  Reflect.set(value.result.assessment, "status", "pending");
   expect(() => validateUploadManifest(value)).toThrow(/Invalid uploaded attempt/);
 });

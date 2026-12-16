@@ -1,5 +1,5 @@
 import { fingerprintConfig } from "arsi-evaluator";
-import type { Benchmark, EffectiveConfig, PreparedTask, SourceLock, TaskRef, SolveResult, VerifyResult } from "arsi-evaluator";
+import type { WorkloadBenchmark, EffectiveConfig, PreparedWorkload, SourceLock, TaskRef, Measurement, VerifyResult } from "arsi-evaluator";
 import { expectNonEmptyString, expectRecord } from "./validation.js";
 import type { AisbenchConfig } from "./config.js";
 import { bundleDigest, upstreamRevision } from "./ssh/bundle.js";
@@ -10,16 +10,15 @@ export { parseAisbenchConfig, type AisbenchConfig } from "./config.js";
 
 const sourceName = "github:rayn-zzz/aisbench_auto_tools_prefix";
 
-export class AisbenchBenchmark implements Benchmark {
-  readonly evaluationKind = "performance";
+export class AisbenchBenchmark implements WorkloadBenchmark {
   readonly validateSourceOnCompletedResume = true;
   constructor(readonly config: AisbenchConfig) {}
 
   validateRun(config: EffectiveConfig): void {
     validateAisbenchRun(config);
-    if (!expectRecord(config.solver.config.remote, "remote").aisbenchWorkPath)
+    if (!expectRecord(config.components.driver.config.remote, "remote").aisbenchWorkPath)
       throw new TypeError("aisbenchWorkPath is required for the standard AISBench scenario");
-    if (!config.solver.config.tokenizerPath) throw new TypeError("tokenizerPath is required for the standard AISBench scenario");
+    if (!config.components.driver.config.tokenizerPath) throw new TypeError("tokenizerPath is required for the standard AISBench scenario");
   }
 
   async resolveSource(previous: SourceLock | null, signal: AbortSignal): Promise<SourceLock> {
@@ -33,22 +32,22 @@ export class AisbenchBenchmark implements Benchmark {
 
   async *enumerate(_source: SourceLock, signal: AbortSignal): AsyncIterable<TaskRef> {
     signal.throwIfAborted();
-    yield { id: this.id(), recordKey: this.config.workload, measurementConcurrency: this.config.workload.concurrency };
+    yield { id: this.id(), recordKey: this.config.workload, dimensions: this.config.workload.concurrency };
   }
 
-  async prepare(ref: TaskRef, source: SourceLock, signal: AbortSignal): Promise<PreparedTask> {
+  async prepare(ref: TaskRef, source: SourceLock, signal: AbortSignal): Promise<PreparedWorkload> {
     signal.throwIfAborted();
     if (ref.id !== this.id() || fingerprintConfig(ref.recordKey) !== fingerprintConfig(this.config.workload))
       throw new TypeError("Invalid AISBench measurement point selection");
     const locked = await this.resolveSource(source, signal);
     const metadata = expectRecord(locked.metadata, "AISBench source metadata");
     const payload = { schemaVersion: 1, kind: "aisbench", workload: this.config.workload, bundleDigest: String(metadata.bundleDigest) };
-    return { input: { id: ref.id, prompt: `AISBench: ${this.config.workload.concurrency} concurrent requests`, payload },
-      verification: payload, solveEnv: { workdir: ".", image: null, initialFiles: [], runtime: [] },
-      verifyEnv: null, transfer: null, verificationMode: "none" };
+    return { id: ref.id, workload: { id: ref.id, label: `AISBench: ${this.config.workload.concurrency} concurrent requests`, payload },
+      verification: payload, environment: { workdir: ".", image: null, initialFiles: [], runtime: [] },
+ };
   }
 
-  async verify(task: PreparedTask, result: SolveResult, _session: unknown, signal: AbortSignal): Promise<VerifyResult> {
+  async verifyMeasurement(task: PreparedWorkload, result: Measurement, signal: AbortSignal): Promise<VerifyResult> {
     signal.throwIfAborted();
     const summary = parseAisbenchSummary(result.observations);
     const evidence = { schemaVersion: summary.schemaVersion, kind: summary.kind, workload: summary.workload, bundleDigest: summary.bundleDigest };
@@ -57,14 +56,14 @@ export class AisbenchBenchmark implements Benchmark {
   }
 }
 
-export function validateAisbenchRun(config: EffectiveConfig, usesModel = true): void {
-  if (config.solver.name !== "aisbench-ssh" || config.verifier !== undefined)
+export function validateAisbenchRun(config: EffectiveConfig, usesModel = true): asserts config is EffectiveConfig & { components: { driver: NonNullable<EffectiveConfig["components"]["driver"]> } } {
+  if (config.components.driver?.name !== "aisbench-ssh" || config.components.verifier !== undefined)
     throw new TypeError("AISBench requires aisbench-ssh and has no correctness verifier");
   if (config.environment.name !== "local" || config.scheduler.name !== "local" || config.scheduler.config.concurrency !== 1)
     throw new TypeError("AISBench requires local environment and local scheduler concurrency=1");
   if (config.run.preparation?.mode === "pipeline") throw new TypeError("AISBench does not support pipeline preparation");
   if (!usesModel) return;
-  validateAisbenchService(config, expectNonEmptyString(config.solver.service, "solver.service"));
+  validateAisbenchService(config, expectNonEmptyString(config.components.driver.service, "solver.service"));
 }
 
 export function validateAisbenchService(config: EffectiveConfig, name: string): void {

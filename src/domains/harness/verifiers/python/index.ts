@@ -1,14 +1,14 @@
 import { checkedPath } from "../../../../core/artifacts/artifacts.js";
 import { expectRecord, expectNonEmptyString, rejectUnknown } from "../../../../core/validation/input.js";
 import { bindService, type PluginFactoryContext } from "../../../../core/contracts/plugin.js";
-import type { Verifier, VerificationTask, VerificationEvidence } from "../../../../core/contracts/verifier.js";
+import type { Verifier, VerificationTask, VerificationEvidence } from "../../contracts/verifier.js";
 import type { JsonValue } from "../../../../core/contracts/task.js";
 import type { EnvironmentSession } from "../../../../core/contracts/environment.js";
 import { preparePythonVerifier } from "./runtime/bridge.js";
 import { createPythonVerifierImage } from "./runtime/image.js";
 import type { EnvironmentSpec } from "../../../../core/contracts/environment.js";
 import { materializeVerifierImage, recoverVerifierContainers, verifierImageInventory } from "../shared/container.js";
-import type { VerificationRuntime } from "../../../../core/contracts/verification-runtime.js";
+import type { VerificationRuntime } from "../../contracts/verification-runtime.js";
 
 export type PythonVerifierConfig = { importPath: string; dockerExecutable: string; requireService: boolean; runtimeImage?: string; serviceEnv: { baseUrl: string; key: string; model: string } };
 export function parsePythonVerifierConfig(value: unknown): PythonVerifierConfig {
@@ -28,7 +28,7 @@ export class HarborPythonVerifier implements Verifier {
   private readonly image: (signal: AbortSignal, scope?: EnvironmentSpec["imageScope"]) => Promise<string>;
   private readonly imageInventory: ReturnType<typeof verifierImageInventory> | undefined;
   constructor(private readonly config: PythonVerifierConfig, private readonly factoryRuntime: PluginFactoryContext) {
-    if (config.requireService && !factoryRuntime.verifierService) throw new TypeError("This verifier requires an explicit verifier.service binding");
+    if (config.requireService && !factoryRuntime.serviceName) throw new TypeError("This verifier requires an explicit verifier.service binding");
     this.imageInventory = factoryRuntime.imageConfigFingerprint ? verifierImageInventory(config.dockerExecutable) : undefined;
     const command = this.imageInventory?.command;
     this.image = createPythonVerifierImage(config.dockerExecutable, command ? (args, signal, env) =>
@@ -73,8 +73,8 @@ export class HarborPythonVerifier implements Verifier {
         if (typeof value !== "string") throw new Error("Invalid verifier env");
         env[key] = value;
       }
-      if (this.factoryRuntime.verifierService) {
-        const binding = bindService(this.factoryRuntime, this.factoryRuntime.verifierService);
+      if (this.factoryRuntime.serviceName) {
+        const binding = bindService(this.factoryRuntime, this.factoryRuntime.serviceName);
         if (!binding.model.endpoint) throw new Error("Verifier service requires a model endpoint");
         Object.assign(env, { [this.config.serviceEnv.baseUrl]: binding.model.endpoint,
           [this.config.serviceEnv.key]: binding.auth.value, [this.config.serviceEnv.model]: binding.model.name });

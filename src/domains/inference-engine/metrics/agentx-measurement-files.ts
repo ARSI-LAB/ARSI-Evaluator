@@ -1,7 +1,8 @@
+import { resultDirectory } from "../../../core/artifacts/artifacts.js";
 import type { MeasurementMetricFile } from "../../../core/contracts/metrics.js";
 import type { ResultSnapshot } from "../../../core/contracts/result.js";
 import type { JsonValue } from "../../../core/contracts/task.js";
-import { evidencePath, measurementDirectory } from "../../../core/artifacts/artifacts.js";
+import { evidencePath } from "../../../core/artifacts/artifacts.js";
 
 type Row = Record<string, JsonValue>;
 type Status = "measured" | "partial" | "unavailable";
@@ -115,16 +116,18 @@ export function agentXMeasurementFiles(snapshot: ResultSnapshot, metric: JsonVal
   const layout = snapshot.run.resultLayout;
   if (!layout || row(metric).applicable !== true) return [];
   const results = new Map(rows(row(metric).points).map(point => [point.taskId, point]));
-  const ids = snapshot.run.source ? snapshot.run.taskIds : Object.keys(layout.points);
+  const ids = snapshot.run.source ? snapshot.run.taskIds : Object.keys(layout.metadata);
   return (Object.keys(groups) as Group[]).map(path => {
     const file: MeasurementMetricFile = { path, status: {}, points: [] };
     for (const id of ids) {
-      const concurrency = layout.points[id];
+      const concurrency = layout.metadata[id];
       if (concurrency === undefined) throw new Error(`Missing AgentX measurement point for ${id}`);
-      const label = measurementDirectory(concurrency);
+      const label = layout.directories[id]!;
       if (!layout.requestedMetrics.includes(path)) { file.status[label] = "disabled"; continue; }
       const point = results.get(id.replace(/-profiling$/u, "")) ?? {};
-      const summary = row(point.measurement), formalDir = label + "/performance", profileDir = label + "/profiling";
+      const record = snapshot.records.find(r => r.key.taskId === id);
+      const root = record ? resultDirectory(snapshot.run, record.key) : "";
+      const summary = row(point.measurement), formalDir = root + "/performance", profileDir = root + "/profiling";
       const collection = rows(point.collections)[0] ?? {}, profile = row(collection.profiling);
       const data: Record<string, Section> = {};
       const telemetry = rows(row(summary.telemetry).sources);
@@ -142,7 +145,6 @@ export function agentXMeasurementFiles(snapshot: ResultSnapshot, metric: JsonVal
       if (groups[path].length && collection.profiling) data.profiling = serviceDiagnosticSection(path, profile, profileDir);
       const state = status(Object.values(data).map(p => p.status));
       file.status[label] = state;
-      const record = snapshot.records.find(r => r.key.taskId === id);
       file.points.push({ concurrency, status: state, ...data, ...(state === "unavailable" ? { reason: String(profile.error ??
         record?.errors[0]?.message ?? snapshot.run.failure?.message ?? "No usable samples in the requested measurement") } : {}) });
     }

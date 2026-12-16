@@ -1,10 +1,11 @@
+import { harnessResult } from "../../domains/harness/result.js";
 import type { Reporter, ReportContext, TaskReportTarget } from "../../core/contracts/reporter.js";
 import type { MetricResults } from "../../core/contracts/metrics.js";
 import type { ResultSnapshot } from "../../core/contracts/result.js";
 import { resultDirectory, safeTaskKey } from "../../core/artifacts/artifacts.js";
 import { redactSecrets } from "../../config/redact.js";
 import { selectedRecords } from "../metrics/records.js";
-import { attemptStatus, attemptTimeoutKind, evaluationScore, isAgentTimeout, isEvaluationComplete, isInvalidEvaluation, hasUnconfirmedCleanup } from "../../core/results/evaluation-outcome.js";
+import { attemptStatus, attemptTimeoutKind, evaluationScore, evaluationPassed, isEvaluationComplete, isInvalidEvaluation, hasUnconfirmedCleanup } from "../../core/results/evaluation-outcome.js";
 import { recommendationDataSource, profilingTable } from "../../domains/inference-engine/reporters/recommendation-collections.js";
 import { renderRecommendationTable } from "../../domains/inference-engine/reporters/recommendation-table.js";
 import { renderAgentXTables } from "../../domains/inference-engine/reporters/agentx-tables.js";
@@ -15,7 +16,9 @@ import { escaped, readableDuration, renderMetrics } from "./fields.js";
 
 export function renderMarkdown(snapshot: ResultSnapshot, metrics: MetricResults, evidenceRoot = ""): string {
   const records = selectedRecords(snapshot);
-  const performance = snapshot.run.evaluationKind === "performance";
+  const performance = snapshot.run.protocol.resultSchema === "inference.measurement";
+  const harness = snapshot.run.protocol.resultSchema === "harness.result";
+  const duration = (value?: number) => value === undefined ? "—" : (value / 1000).toFixed(2);
   const byTask = new Map(records.map(record => [record.key.taskId, record]));
   const valid = records.filter(isEvaluationComplete).length;
   const coverage = snapshot.run.taskIds.length ? `${(valid / snapshot.run.taskIds.length * 100).toFixed(2)}%` : "未知";
@@ -40,41 +43,41 @@ export function renderMarkdown(snapshot: ResultSnapshot, metrics: MetricResults,
     `Run: ${escaped(snapshot.run.runId)} · Status: ${escaped(snapshot.run.status)}`, "",
     "## 运行概况", "", "| 项目 | 结果 |", "| --- | --- |",
     `| Benchmark | ${configField("benchmark")} |`, `| 模型 | ${configField("model")} |`,
-    `| Agent Harness | ${configField("solver")} |`, `| 环境 / 调度器 | ${configField("environment")} / ${configField("scheduler")} |`,
+    `| 执行组件 | ${configField("executor")} |`, `| 环境 / 调度器 | ${configField("environment")} / ${configField("scheduler")} |`,
     `| 开始 / 结束（UTC） | ${escaped(snapshot.run.startedAt)} / ${escaped(snapshot.run.finishedAt ?? "未结束")} |`,
     `| 总耗时 | ${snapshot.run.durationMs == null ? "—" : readableDuration(snapshot.run.durationMs)} |`,
-    ...(performance ? [] : [`| 答对 / 答错 / 解题超时 | ${records.filter(record => isEvaluationComplete(record) && record.verdict?.passed === true).length} / ${records.filter(record => isEvaluationComplete(record) && record.executionStatus === "completed" && record.verdict?.passed === false).length} / ${records.filter(isAgentTimeout).length} |`]),
+    ...(!harness ? [] : [`| 答对 / 答错 / 解题超时 | ${records.filter(record => isEvaluationComplete(record) && evaluationPassed(record) === true).length} / ${records.filter(record => isEvaluationComplete(record) && record.executionStatus === "completed" && evaluationPassed(record) === false).length} / ${records.filter(record => attemptTimeoutKind(record) === "agent").length} |`]),
     `| 清理未确认 | ${records.filter(hasUnconfirmedCleanup).length} |`,
     `| 轨迹不完整 / 产物不完整 | ${records.filter(record => ["partial", "missing"].includes(record.collection.trajectory)).length} / ${records.filter(record => ["partial", "missing"].includes(record.collection.artifacts)).length} |`, "",
-    snapshot.run.source ? `已选择 ${snapshot.run.taskIds.length} ${performance ? "个测量点" : "题"}；已保存 ${records.length} 条记录；待运行 ${snapshot.pendingTaskIds.length} 题。` : "来源准备尚未完成，任务集合未确定。",
+    snapshot.run.source ? `已选择 ${snapshot.run.taskIds.length} ${performance ? "个测量点" : harness ? "题" : "个评测单元"}；已保存 ${records.length} 条记录；待运行 ${snapshot.pendingTaskIds.length} 项。` : "来源准备尚未完成，任务集合未确定。",
     snapshot.run.source ? `有效${performance ? "测量" : "评分"}覆盖率：${valid}/${snapshot.run.taskIds.length}（${coverage}）。` : "覆盖率未知。",
     `执行失败 ${records.filter(record => record.executionStatus === "failed").length}；超时 ${records.filter(record => attemptStatus(record) === "timeout").length}；取消 ${records.filter(record => record.executionStatus === "cancelled").length}；不支持 ${records.filter(record => attemptStatus(record) === "unsupported").length}。`,
-    ...(performance ? [] : [`Agent 解题超时 ${records.filter(isAgentTimeout).length}（计 0 分）；无效 ${records.filter(isInvalidEvaluation).length}。`]), "",
+    ...(!harness ? [] : [`Agent 解题超时 ${records.filter(record => attemptTimeoutKind(record) === "agent").length}；无效 ${records.filter(isInvalidEvaluation).length}。`]), "",
     ...(snapshot.run.failure ? [`运行错误：${escaped(snapshot.run.failure.code)} ${escaped(snapshot.run.failure.message)}`, ""] : []),
     ...renderMetrics(metrics), ...renderAgentXTables(metrics["agentx-performance"]),
     ...recommendationDataSource(snapshot, evidenceRoot), ...renderRecommendationTable(metrics["recommendation-performance"]),
     ...profilingTable(metrics["recommendation-profiling"], evidenceRoot),
     ...renderKernelTables(metrics["kernel"], evidenceRoot),
     "## Tasks", "",
-    `| 任务 | 状态 | ${performance ? "评分（不适用）" : "评分"} | ${performance ? "测量" : "解题"}用时（秒） | 验证用时（秒） | 轨迹 / 产物 | 错误 | 证据 |`,
+    `| 任务 | 状态 | ${performance ? "评分（不适用）" : "评分"} | ${performance ? "测量" : harness ? "解题" : "执行"}用时（秒） | 验证用时（秒） | 轨迹 / 产物 | 错误 | 证据 |`,
     "| --- | --- | --- | --- | --- | --- | --- | --- |"];
   for (const id of snapshot.run.taskIds) {
     const record = byTask.get(id);
     if (!record) { lines.push(`| ${escaped(id)} | pending | — | — | — | — | — | — |`); continue; }
     const safe = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/.test(record.key.attemptId) && !record.key.attemptId.endsWith(".");
     const root = `${evidenceRoot}${resultDirectory(snapshot.run, record.key)}/`;
-    const evidence = safe ? `[result](${root}${snapshot.run.resultLayout ? "measurement.json" : "result.json"}) · [文件清单](${root}files.json)${record.trajectory ? ` · [轨迹](${root}${record.trajectory})` : ""}` : "无有效证据路径";
+    const evidence = safe ? `[result](${root}result.json) · [文件清单](${root}files.json)${record.trajectory ? ` · [轨迹](${root}${record.trajectory})` : ""}` : "无有效证据路径";
     const errors = [...new Set(record.errors.map(error => error.code))].join("; ");
-    lines.push(`| ${escaped(id)} | ${attemptStatus(record)}${attemptTimeoutKind(record) ? ` (${attemptTimeoutKind(record)})` : ""} | ${evaluationScore(record) ?? "—"} | ${record.phaseDurationMs.solve === undefined ? "—" : (record.phaseDurationMs.solve / 1000).toFixed(2)} | ${record.phaseDurationMs.verify === undefined ? "—" : (record.phaseDurationMs.verify / 1000).toFixed(2)} | ${record.collection.trajectory} / ${record.collection.artifacts} | ${escaped(errors) || "—"} | ${evidence} |`);
+    lines.push(`| ${escaped(id)} | ${attemptStatus(record)}${attemptTimeoutKind(record) ? ` (${attemptTimeoutKind(record)})` : ""} | ${evaluationScore(record) ?? "—"} | ${duration(record.phaseDurationMs.solve ?? record.phaseDurationMs.execute)} | ${record.phaseDurationMs.verify === undefined ? "—" : (record.phaseDurationMs.verify / 1000).toFixed(2)} | ${record.collection.trajectory} / ${record.collection.artifacts} | ${escaped(errors) || "—"} | ${evidence} |`);
   }
   const fallbackScores = records.flatMap(record => {
-    const details = record.verdict?.details;
+    const details = harnessResult(record)?.verdict?.details;
     return details && typeof details === "object" && !Array.isArray(details) && details.scoring === "submission-failure-zero"
       ? [{ record, details }] : [];
   });
   if (fallbackScores.length) {
     lines.push("", "## 提交错误计零分", "",
-      "以下任务的评分脚本在读取或检查提交时失败。Evaluator 按失败处理规则计 0 分并纳入指标分母；这不是上游正常完成评分返回的原生分数。原始状态与奖励保存在各任务 result.json 的 verdict.details 中。", "",
+      "以下任务的评分脚本在读取或检查提交时失败。Evaluator 按失败处理规则计 0 分并纳入指标分母；这不是上游正常完成评分返回的原生分数。原始状态与奖励保存在各任务 result.json 的 result.payload.verdict.details 中。", "",
       "| 任务 | 原始诊断 |", "| --- | --- |");
     for (const { record, details } of fallbackScores) {
       const evidence = details.evidence;
@@ -109,7 +112,7 @@ export function renderMarkdown(snapshot: ResultSnapshot, metrics: MetricResults,
       lines.push(`| ${escaped(item.key.taskId)} | ${escaped(item.nodeId ?? "unknown")} / ${escaped(item.hostname ?? "unknown")} | ${item.state} | ${escaped(item.message ?? "—")} |`);
   }
   lines.push("", "## 运行文件", "",
-    `[指标 JSON](${snapshot.run.resultLayout ? "metrics/index.json" : "metrics.json"}) · [运行清单](${evidenceRoot}manifest.json) · [保存配置](${evidenceRoot}config.yaml)`,
+    `[指标 JSON](${snapshot.run.resultLayout?.requestedMetrics.length ? "metrics/index.json" : "metrics.json"}) · [运行清单](${evidenceRoot}manifest.json) · [保存配置](${evidenceRoot}config.yaml)`,
     ...(snapshot.run.source ? ["", `数据来源：${escaped(snapshot.run.source.source)} @ ${escaped(snapshot.run.source.revision)}`] : []));
   return lines.join("\n") + "\n";
 }

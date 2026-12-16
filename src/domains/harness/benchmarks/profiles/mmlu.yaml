@@ -1,11 +1,12 @@
 id: mmlu
 role: benchmark
+protocol: harness
 plugin:
   name: mmlu
   config:
     cacheDir: ${EVALUATOR_CACHE_DIR}/huggingface
 defaults:
-  benchmark:
+  components:
     solver:
       name: choice-logprobs
   environment: local

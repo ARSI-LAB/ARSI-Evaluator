@@ -1,6 +1,7 @@
 # 默认提供可搜索的官方解析 JSON；pdf 为原始 PDF，不是禁止文本提取的纯图片测评。
 id: officeqa-pro-v2
 role: benchmark
+protocol: harness
 plugin:
   name: officeqa-pro-v2
   config:

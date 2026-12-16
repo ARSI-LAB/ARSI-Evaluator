@@ -191,13 +191,13 @@ describe("bootstrap", () => {
   });
   test("selects builtin simpleagent with runtime model/auth and rejects private config", async () => {
     const loaded = await loadConfig(fixture("valid", "experiment.yaml"), { apiKey: "fixture-secret" }, {});
-    loaded.experiment.solver = { name: "simpleagent", config: { runtime: { version: "1.1.0" } }, service: "default" };
+    loaded.experiment.components.solver = { name: "simpleagent", config: { runtime: { version: "1.1.0" } }, service: "default" };
     const components = await bootstrapWithPatch(loaded, fixture("valid"));
     try {
-      expect(components.solver).toBeInstanceOf(SimpleAgentSolver);
-      expect(components.solver.requirements().map(requirement => requirement.name)).toEqual(["node", "shell"]);
+      expect(components.executor).toBeInstanceOf(SimpleAgentSolver);
+      expect(components.executor?.requirements().map(requirement => requirement.name)).toEqual(["node", "shell"]);
     } finally { await components.dispose(); }
-    loaded.experiment.solver.config = { apiKey: "wrong-place" };
+    loaded.experiment.components.solver.config = { apiKey: "wrong-place" };
     await expect(bootstrapWithPatch(loaded, fixture("valid"))).rejects.toThrow(/simpleagent/);
   });
 
@@ -268,13 +268,13 @@ describe("bootstrap", () => {
     const loaded = await loadConfig(fixture("valid", "experiment.yaml"), { apiKey: "fixture-secret" }, {});
     loaded.experiment.benchmark = { name: "harbor", config: {} };
     for (const name of ["harbor-shell", "harbor-python"]) {
-      loaded.experiment.verifier = { name, config: {} };
+      loaded.experiment.components.verifier = { name, config: {} };
       const components = await bootstrapWithPatch(loaded, fixture("valid"));
       await components.dispose();
     }
-    loaded.experiment.verifier = { name: "harbor-python", config: { requireService: true } };
+    loaded.experiment.components.verifier = { name: "harbor-python", config: { requireService: true } };
     await expect(bootstrapWithPatch(loaded, fixture("valid"))).rejects.toThrow(/explicit verifier.service/);
-    delete loaded.experiment.verifier;
+    delete loaded.experiment.components.verifier;
     for (const name of ["workbuddybench", "deepswebench"]) {
       loaded.experiment.benchmark = { name, config: {} };
       await expect(bootstrapWithPatch(loaded, fixture("valid"))).rejects.toThrow(/unknown benchmark/);
@@ -285,7 +285,7 @@ describe("bootstrap", () => {
     const loaded = await loadConfig(fixture("valid", "experiment.yaml"), { apiKey: "fixture-secret" }, {});
     loaded.experiment.benchmark = { name: "harbor", config: { dataset: "terminal-bench@2.0", cacheDir: "./harbor-cache", taskProfiles: { custom: { workdir: "/app", extraPaths: ["/data"] } } } };
     const components = await bootstrapWithPatch(loaded, fixture("valid"));
-    try { expect(components.benchmark).toBeInstanceOf(HarborBenchmark); expect(typeof components.benchmark.verify).toBe("function"); }
+    try { expect(components.benchmark).toBeInstanceOf(HarborBenchmark); expect("verify" in components.benchmark && typeof components.benchmark.verify).toBe("function"); }
     finally { await components.dispose(); }
     for (const config of [{ dataset: "terminal-bench@2.0", unexpected: true }, { dataset: "terminal-bench@2.0", taskProfiles: { custom: { workdir: "/", extraPaths: [] } } }, { dataset: "terminal-bench@2.0", taskProfiles: { custom: { workdir: "/app", extraPaths: [], mounts: [] } } }]) {
       loaded.experiment.benchmark.config = config;
@@ -293,7 +293,7 @@ describe("bootstrap", () => {
     }
   });
 
-  test("instantiates third-party plugins for all seven roles", async () => {
+  test("instantiates the six common roles and a protocol-specific component", async () => {
     const loaded = await loadConfig(
       fixture("valid", "experiment.yaml"),
       { apiKey: "fixture-secret" },
@@ -303,9 +303,9 @@ describe("bootstrap", () => {
     const components = await bootstrapWithPatch(loaded, fixture("valid"));
 
     expect(state().created).toEqual([
+      "solver",
       "benchmark",
       "environment",
-      "solver",
       "metrics",
       "reporter",
       "store",

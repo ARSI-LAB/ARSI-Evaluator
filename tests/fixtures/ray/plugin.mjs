@@ -5,6 +5,7 @@ import { buildFileManifest, fingerprintConfig } from 'arsi-evaluator';
 export const inject = ['evaluator'];
 const source = { source: 'ray-fixture', revision: 'v1', files: [], metadata: {} };
 export function apply(ctx) {
+  ctx.evaluator.registerProfile({ id: 'ray-fixture', role: 'benchmark', protocol: 'harness' });
   ctx.evaluator.register('benchmark', 'ray-fixture', value => value, (config, runtime) => ({
     async planRun(refs, _source, signal) {
       const tasks = [];
@@ -20,28 +21,39 @@ export function apply(ctx) {
         await mkdir(context, { recursive: true });
         await writeFile(join(context, 'Dockerfile'), `FROM node:24.22.1-bookworm-slim\nWORKDIR /workspace\nRUN echo ${ref.id} > /task-marker\n`);
         const manifest = await buildFileManifest(context, []);
-        return { input: { id: ref.id, prompt: 'Write durable evidence' }, verification: {},
+        return { id: ref.id, input: { id: ref.id, prompt: 'Write durable evidence' }, verification: {},
           solveEnv: { workdir: '/workspace', image: null, initialFiles: [], runtime: [],
             build: { context, dockerfile: 'Dockerfile', sourceHash: fingerprintConfig(manifest.files) } }, verifyEnv: null, transfer: null };
       }
-      return { input: { id: ref.id, prompt: 'Write durable evidence' }, verification: {}, solveEnv: { workdir: '.', image: null, initialFiles: [], runtime: [] }, verifyEnv: null, transfer: null }; },
+      return { id: ref.id, input: { id: ref.id, prompt: 'Write durable evidence' }, verification: {}, solveEnv: { workdir: '.', image: null, initialFiles: [], runtime: [] }, verifyEnv: null, transfer: null }; },
     async verify() { return { score: 1, passed: true, details: {} }; },
   }));
-  ctx.evaluator.register('solver', 'ray-fixture', value => value, (config, runtime) => ({
+  ctx.evaluator.registerComponent({ id: "harness.solver@1", accepts: value => typeof value?.solve === "function" }, 'ray-fixture', value => value, (config, runtime) => ({
     requirements: () => [],
     ...(config.installRuntime ? { async runtimeInstallation() { return { id: 'ray-warmup-fixture', files: [],
       commands: [{ executable: 'node', args: ['-e', "require('node:fs').writeFileSync('installed', 'ready')"] }],
       probes: [{ executable: 'node', args: ['-e', "if(require('node:fs').readFileSync('installed','utf8')!=='ready') throw Error('missing installation')"] }] }; } } : {}),
     ...(config.candidate === undefined ? {} : { async provenance() { return { bundle: config.candidate }; } }),
     async solve(input, _session, context) {
-      if (Object.values(process.env).includes(runtime.services[runtime.solverService].auth.value)) throw new Error('Model credential inherited through worker environment');
+      if (Object.values(process.env).includes(runtime.services[runtime.serviceName].auth.value)) throw new Error('Model credential inherited through worker environment');
       if (config.countSolves) {
         const path = join(runtime.configDirectory, 'solve-count.txt');
         const count = Number(await readFile(path, 'utf8').catch(error => error.code === 'ENOENT' ? '0' : Promise.reject(error)));
         await writeFile(path, String(count + 1));
       }
-      const event = (seq, type) => JSON.stringify({ schemaVersion: 1, key: context.key, seq, at: new Date().toISOString(), type, data: null }) + '\n';
-      await writeFile(join(context.paths.agent, 'trajectory.jsonl'), event(1, 'start'));
+      const event = complete => {
+          const key = context.key;
+          const sequence = complete ? [1, 2] : [1];
+          const timestamp = "2026-09-18T00:00:00.000Z";
+          return JSON.stringify({
+            schema_version: "ATIF-v1.7", session_id: key.attemptId, trajectory_id: key.attemptId,
+            agent: { name: "fixture", version: "1" }, final_metrics: { total_steps: sequence.length },
+            steps: sequence.map(step_id => ({ step_id, timestamp, source: "agent", message: "fixture" })),
+            extra: { revision: sequence.length, started_at: timestamp, ended_at: timestamp, run_id: key.runId,
+              task_id: key.taskId, attempt_id: key.attemptId, complete, status: complete ? "completed" : "running" },
+          });
+        };
+      await writeFile(join(context.paths.agent, 'trajectory.json'), event(false));
       await writeFile(join(context.paths.artifacts, 'worker.json'), JSON.stringify({ hostname: hostname(), pid: process.pid, taskId: input.id }));
       if (config.crashOnce) {
         let crash = false;
@@ -58,7 +70,7 @@ export function apply(ctx) {
         if (context.signal.aborted) reject(context.signal.reason);
         else context.signal.addEventListener('abort', () => reject(context.signal.reason), { once: true });
       });
-      await writeFile(join(context.paths.agent, 'trajectory.jsonl'), event(1, 'start') + event(2, 'end'));
+      await writeFile(join(context.paths.agent, 'trajectory.json'), event(true));
       await writeFile(join(context.paths.agent, 'session.jsonl'), '{"fixture":true}\n');
       return { finalText: 'done', usage: { inputTokens: null, outputTokens: null, totalTokens: null } };
     },

@@ -4,14 +4,16 @@ services:
     model: fixture-model
     base_url: https://example.invalid/v1
     api_key: ${FIXTURE_KEY}
+protocol: harness
 benchmark:
   name: fixture-benchmark
   config: {}
-  solver:
-    name: simpleagent
-    service: default
 environment:
   name: unused
   config: {}
 output:
   directory: ./results
+evaluation:
+  solver:
+    name: simpleagent
+    service: default

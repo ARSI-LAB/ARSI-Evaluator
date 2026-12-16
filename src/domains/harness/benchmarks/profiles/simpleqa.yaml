@@ -1,5 +1,6 @@
 id: simpleqa
 role: benchmark
+protocol: harness
 plugin:
   name: simpleqa
   config:

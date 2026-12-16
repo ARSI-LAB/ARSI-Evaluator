@@ -5,7 +5,7 @@ import { DurationMetrics } from "./duration.js";
 import { UsageMetrics } from "./usage.js";
 import { HarborScoreMetrics, parseHarborScoreConfig } from "../../domains/harness/metrics/harbor-score.js";
 import { AgentXPerformanceMetrics } from "../../domains/inference-engine/metrics/agentx-performance.js";
-import { QualityScoreMetrics } from "./quality-score.js";
+import { QualityScoreMetrics } from "../../domains/harness/metrics/quality-score.js";
 import { KernelMetrics } from "../../domains/operator/metrics/kernel.js";
 import { RecommendationProfilingMetrics } from "../../domains/inference-engine/metrics/recommendation-profiling.js";
 import { RecommendationPerformanceMetrics, parseRecommendationMetrics } from "../../domains/inference-engine/metrics/recommendation-performance.js";

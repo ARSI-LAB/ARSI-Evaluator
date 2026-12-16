@@ -24,7 +24,7 @@ export async function aggregateMetrics(snapshot: ResultSnapshot, plugins: Metric
     const partialAttempts = records.filter(record => record.accounting?.complete === false).length;
     const usage: Record<string, JsonValue> = {};
     for (const field of ["inputTokens", "outputTokens", "totalTokens"] as const) {
-      const known = records.map(record => (record.accounting?.usage ?? record.solve?.usage)?.[field]).filter((value): value is number => typeof value === "number");
+      const known = records.map(record => record.accounting?.usage?.[field]).filter((value): value is number => typeof value === "number");
       usage[field] = {
         total: known.length ? known.reduce((sum, value) => sum + value, 0) : null,
         covered: known.length,

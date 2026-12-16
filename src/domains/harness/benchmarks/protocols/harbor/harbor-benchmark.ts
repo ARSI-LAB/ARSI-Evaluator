@@ -1,7 +1,7 @@
 import type { HardwareKind } from "../../../../../core/contracts/hardware.js";
-import type { PhaseTimeoutOverrides } from "../../../../../core/contracts/task.js";
-import type { Benchmark } from "../../../../../core/contracts/benchmark.js";
-import type { Verifier } from "../../../../../core/contracts/verifier.js";
+import type { PhaseTimeoutOverrides } from "../../../contracts/task.js";
+import type { HarnessBenchmark } from "../../../contracts/benchmark.js";
+import type { Verifier } from "../../../contracts/verifier.js";
 import { planBenchmarkRun } from "../../plan-run.js";
 import { createHarborSource, transportDefault, type HarborTransport } from "./source.js";
 import { createDirectoryBenchmarkSource } from "./directory-source.js";
@@ -9,16 +9,16 @@ import type { HarborConfig } from "./config.js";
 import { HarborShellVerifier } from "../../../verifiers/shell.js";
 import { scoreHarborEvidence } from "./verify.js";
 import { evaluateHarborSteps } from "./steps.js";
-import type { VerificationRuntime } from "../../../../../core/contracts/verification-runtime.js";
+import type { VerificationRuntime } from "../../../contracts/verification-runtime.js";
 
-export class HarborBenchmark implements Benchmark {
-  readonly evaluateSteps: NonNullable<Benchmark["evaluateSteps"]> = (task, results) => evaluateHarborSteps(task, results, this.config.scoring);
+export class HarborBenchmark implements HarnessBenchmark {
+  readonly evaluateSteps: NonNullable<HarnessBenchmark["evaluateSteps"]> = (task, results) => evaluateHarborSteps(task, results, this.config.scoring);
   readonly verificationRuntime?: VerificationRuntime;
   readonly validateSourceOnCompletedResume = true;
-  readonly resolveSource: Benchmark["resolveSource"];
-  readonly enumerate: Benchmark["enumerate"];
-  readonly prepare: Benchmark["prepare"];
-  readonly planRun: NonNullable<Benchmark["planRun"]> = (refs, source, signal, activity) =>
+  readonly resolveSource: HarnessBenchmark["resolveSource"];
+  readonly enumerate: HarnessBenchmark["enumerate"];
+  readonly prepare: HarnessBenchmark["prepare"];
+  readonly planRun: NonNullable<HarnessBenchmark["planRun"]> = (refs, source, signal, activity) =>
     planBenchmarkRun(this, refs, source, signal, { version: "task-preparation-v1", source: "HarborBenchmark:declared-build-timeouts" },
       this.config.defaults.buildTimeoutSeconds, activity);
   constructor(
@@ -44,7 +44,7 @@ export class HarborBenchmark implements Benchmark {
       },
     };
   }
-  readonly verify: Benchmark["verify"] = async (task, _result, session, signal) => {
+  readonly verify: HarnessBenchmark["verify"] = async (task, _result, session, signal) => {
     if (!session) throw new Error("Harbor verification requires an execution environment");
     return scoreHarborEvidence(await this.verifier.verify(task.verification, session, signal), this.config.scoring);
   };

@@ -16,6 +16,7 @@ test("retry reads the edited default network YAML after the original source down
     await writeFile(join(directory, "source.mjs"), `
 export const inject = ["evaluator"];
 export function apply(ctx) {
+  ctx.evaluator.registerProfile({ role: "benchmark", id: "network-fixture", protocol: "harness" });
   ctx.evaluator.register("benchmark", "network-fixture", value => value, (_config, runtime) => ({
     async resolveSource() {
       if (runtime.network.settings.sources.huggingface !== "https://repaired.test")
@@ -23,7 +24,7 @@ export function apply(ctx) {
       return { source: "fixture", revision: "fixed", files: [], metadata: {} };
     },
     async *enumerate() { yield { id: "one", recordKey: 0 }; },
-    async prepare() { return { input: { id: "one", prompt: "Question" }, verification: null,
+    async prepare() { return { id: "one", input: { id: "one", prompt: "Question" }, verification: null,
       solveEnv: { workdir: ".", image: null, initialFiles: [], runtime: [] }, verifyEnv: null, transfer: null }; },
     async verify() { return { score: 1, passed: true, details: {} }; }
   }));
@@ -35,7 +36,7 @@ export function apply(ctx) {
       { id: "solver", name: fileURLToPath(new URL("../fixtures/cli/plugin.mjs", import.meta.url)) },
     ] }]));
     await writeFile(file, stringify({ services: { default: { model: "fixture", base_url: "https://model.invalid", api_key: "${TEST_KEY}" } },
-      benchmark: { name: "network-fixture", solver: "cli-fixture" }, environment: "local", output: { directory: "./results" } }));
+      benchmark: { name: "network-fixture" }, evaluation: { solver: "cli-fixture" }, environment: "local", output: { directory: "./results" } }));
     const out: string[] = [], errors: string[] = [];
     const io = { out: (text: string) => out.push(text), error: (text: string) => errors.push(text) };
     expect(await runCli(["run", file, "--patch", patch], io), errors.join("\n")).toBe(1);

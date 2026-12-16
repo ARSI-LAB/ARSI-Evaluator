@@ -1,6 +1,7 @@
+export { assertAttemptRecord } from "./core/results/record-validation.js";
 export type * from "./core/contracts/hardware.js";
 export { nativeArguments } from "./core/validation/native-args.js";
-export type { InferenceTargetAdapter } from "./core/contracts/inference-target.js";
+export type { InferenceTargetAdapter } from "./domains/inference-engine/inference-target.js";
 export { serviceDiagnosticSection } from "./domains/inference-engine/metrics/agentx-measurement-files.js";
 export { inferenceServiceRoot } from "./runtimes/shared/inference-endpoint.js";
 export { checkInferenceService, runPythonProbe } from "./runtimes/agentx/service-probe.js";
@@ -16,25 +17,30 @@ export { ERROR_CODES, type ErrorCode, type ErrorDefinition } from "./core/errors
 export { classifyError, normalizeFailure, type ErrorContext } from "./core/errors/classify.js";
 export { failureDecision } from "./core/policies/error-policy.js";
 export type * from "./core/contracts/benchmark.js";
+export type * from "./domains/harness/contracts/benchmark.js";
+export type * from "./domains/harness/contracts/task.js";
+export type * from "./domains/harness/contracts/result.js";
+export type { VerifyResult } from "./domains/shared/verdict.js";
 export type * from "./core/contracts/experiment-commands.js";
 export type * from "./core/contracts/environment.js";
 export type * from "./core/contracts/image-cleanup.js";
-export type * from "./core/contracts/solver.js";
+export type * from "./domains/harness/contracts/solver.js";
 export type * from "./core/contracts/metrics.js";
-export { measurementDirectory } from "./core/artifacts/artifacts.js";
+export { resultDirectory } from "./core/artifacts/artifacts.js";
+export { measurementDirectory } from "./domains/inference-engine/benchmarks/layout.js";
 export type * from "./core/contracts/reporter.js";
 export type * from "./core/contracts/run-store.js";
 export type * from "./core/contracts/plugin-extension.js";
 export type * from "./core/contracts/scheduler.js";
 export type * from "./core/contracts/preparation.js";
 export { createPreparationRound, runPreparationRound } from "./core/preparation/preparation-round.js";
-export type * from "./core/contracts/verifier.js";
+export type * from "./domains/harness/contracts/verifier.js";
 export type * from "./core/contracts/config-transport.js";
-export type * from "./core/contracts/verification-runtime.js";
-export type { CliOverrides, ExperimentMode, EvaluationScenario, ModelConfig, ReasoningEffort, Selection, SolverSelection, VerifierSelection, EffectiveConfig, RuntimeAuth } from "./core/contracts/config.js";
+export type * from "./domains/harness/contracts/verification-runtime.js";
+export type { CliOverrides, ProtocolName, ModelConfig, ReasoningEffort, Selection, ComponentSelection, EffectiveConfig, RuntimeAuth } from "./core/contracts/config.js";
 export type { DEFAULT_LOCAL_CONCURRENCY, DEFAULT_METRICS, KNOWN_APIS, KNOWN_PROVIDERS } from "./config/defaults.js";
 export type { assertJsonValue, expectNonEmptyString, expectPositiveInteger, expectPositiveNumber, expectRecord, parseSelection, rejectUnknown } from "./core/validation/input.js";
-export type { assertServiceBindings, solverBinding } from "./core/policies/service-bindings.js";
+export type { assertServiceBindings, runtimeBinding, runtimeSelection } from "./core/policies/service-bindings.js";
 export type { LoadedConfig } from "./config/loaded.js";
 export { loadConfig } from "./application/config.js";
 export { resolveConfig, parseUserConfig, type UserConfig } from "./config/public-experiment.js";
@@ -106,7 +112,6 @@ export {
 export { createDistributedReceiver } from "./plugins/stores/distributed-receiver.js";
 
 export { parseDockerPlatform, resolveDockerPlatform, PlatformCapabilityDetector, type DockerPlatformSelection, type PlatformResolution } from "./infrastructure/containers/platform.js";
-export type { Verifier, VerificationTask, VerificationEvidence } from "./core/contracts/verifier.js";
 export { HarborShellVerifier, parseRewardEvidence } from "./domains/harness/verifiers/shell.js";
 export { HarborPythonVerifier, parsePythonVerifierConfig } from "./domains/harness/verifiers/python/index.js";
 export { loadGenericHarborTask } from "./domains/harness/benchmarks/protocols/harbor/task.js";
@@ -117,7 +122,7 @@ export { resolveRunStatus } from "./core/results/task-result-resolver.js";
 export type { ReportingFactoryContext, FactoryContext, ServiceBinding } from "./core/contracts/plugin.js";
 export type { Deployment } from "./config/deployment.js";
 
-export { bindService, bindSolverService } from "./core/contracts/plugin.js";
+export { bindService, bindComponentService } from "./core/contracts/plugin.js";
 
 export { attemptStatus, attemptTimeoutKind } from "./core/results/evaluation-outcome.js";
 
@@ -128,3 +133,16 @@ export { parseKernelTimingEvidence, auditKernelTimingSample } from "./domains/op
 export type { KernelTimingEvidence, KernelTimingSample, KernelTimingRow } from "./domains/operator/benchmarks/kernel/timing.js";
 
 export { TrajectoryWriter } from "./core/artifacts/trajectory.js";
+
+export type { TaskSource, Protocol, ProtocolContext, ProtocolIdentity, EvaluationProtocol, ResultCodec, UnitTask } from "./core/contracts/protocol.js";
+export type * from "./domains/inference-engine/workload.js";
+export type * from "./core/contracts/component.js";
+export type * from "./core/contracts/resources.js";
+export { componentValue } from "./core/contracts/component.js";
+export type { ProtocolInput, ProtocolRegistration, NormalizedEvaluation } from "./config/profile-schema.js";
+export { solverContract, verifierContract } from "./domains/harness/contracts.js";
+export { driverContract } from "./domains/inference-engine/contracts.js";
+export { inferenceResult, type InferenceResult } from "./domains/inference-engine/result.js";
+export { harnessResult, type HarnessResult } from "./domains/harness/result.js";
+export type { OperatorBenchmark, PreparedOperatorTask } from "./domains/operator/contracts.js";
+export { operatorResult } from "./domains/operator/benchmarks/protocol.js";

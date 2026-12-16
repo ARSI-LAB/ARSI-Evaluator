@@ -10,7 +10,8 @@ import { renderMarkdown } from "../../src/plugins/reporters/markdown.js";
 import { mixedSnapshot } from "../fixtures/results/mixed-run/fixture.js";
 import { safeTaskKey } from "../../src/core/artifacts/artifacts.js";
 import { classifyError } from "../../src/core/errors/classify.js";
-import { finalizeAttemptOutcome } from "../../src/core/results/evaluation-outcome.js";
+import { harnessResult } from "../../src/domains/harness/result.js";
+import { setHarnessVerdict } from "../fixtures/results/store-fixture.js";
 import type { PreparationRound } from "../../src/core/contracts/result.js";
 
 function preparationRound(id: string, startedAt = "2026-09-18T00:00:00.000Z"): PreparationRound {
@@ -31,7 +32,7 @@ test("scored cleanup failure remains in the denominator and reports its separate
   snapshot.run.status = "error";
   const record = snapshot.records[0]!;
   record.errors = [classifyError(new DOMException("cleanup deadline", "TimeoutError"), { phase: "cleanup" })];
-  finalizeAttemptOutcome(record);
+  record.cleanupStatus = "unconfirmed";
   expect(computeSuccessRate(snapshot)).toMatchObject({ denominator: 1, invalid: 0, passed: 1, rate: 1 });
   const report = renderMarkdown(snapshot, {});
   expect(report).toContain("| pass | completed | 1 |");
@@ -58,9 +59,10 @@ test("markdown distinguishes affected tasks from repeated errors and preserves h
   snapshot.records = snapshot.records.slice(0, 1);
   snapshot.run.taskIds = ["pass"]; snapshot.pendingTaskIds = []; snapshot.run.status = "completed";
   const record = snapshot.records[0]!;
-  record.executionStatus = "agent_timeout";
+  record.executionStatus = "timed-out";
   record.phaseDurationMs.solve = 1234;
-  record.solve = null; record.verdict = null;
+  Object.assign(harnessResult(record)!, { solve: null, verdict: null });
+  record.assessment = { status: "valid", score: 0, passed: false };
   record.collection = { trajectory: "partial", artifacts: "complete" };
   record.errors = [
     fixtureFailure("solve", "SOLVER_AGENT_TIMEOUT", "Task deadline exceeded"),
@@ -68,7 +70,7 @@ test("markdown distinguishes affected tasks from repeated errors and preserves h
     fixtureFailure("collect", "ARTIFACT_COLLECTION_INCOMPLETE", "Independent artifact export failed"),
     fixtureFailure("cleanup", "CLEANUP_FAILED", "Container cleanup failed"),
   ];
-  finalizeAttemptOutcome(record);
+  record.cleanupStatus = "unconfirmed";
   const before = structuredClone(snapshot);
   const report = renderMarkdown(snapshot, {});
   expect(report).toContain("异常任务 1；错误记录 4（主流程 1；证据收集 2；资源清理 1）");
@@ -91,19 +93,19 @@ test("success denominator excludes explicit invalid attempts and retains pending
 
 test("WorkBuddy reward averages partial scores and counts missing attempts as zero", async () => {
   const snapshot = structuredClone(mixedSnapshot);
-  snapshot.records[1]!.verdict = { score: 0.5, passed: false, details: { testStatus: "partial_pass" } };
+  setHarnessVerdict(snapshot.records[1]!, { score: 0.5, passed: false, details: { testStatus: "partial_pass" } });
   const metric = await harborScore.compute(snapshot);
   expect(metric).toMatchObject({ selected: 4, denominator: 3, invalid: 1, verified: 2, passed: 1, meanReward: 0.5 });
   const rebuilt = await aggregateMetrics(snapshot, [harborScore]);
   expect(renderMarkdown(snapshot, rebuilt)).toContain("| 平均奖励 | 0.5 |");
-  snapshot.records[0]!.executionStatus = "cancelled"; snapshot.records[0]!.scoreStatus = "invalid";
+  snapshot.records[0]!.executionStatus = "cancelled"; snapshot.records[0]!.assessment.status = "invalid";
   expect(await harborScore.compute(snapshot)).toMatchObject({ verified: 1, passed: 0, meanReward: 0.25 });
 });
 
 test("a run with pass, wrong, error, unsupported and pending preserves all five statuses", () => {
   const snapshot = structuredClone(mixedSnapshot);
   snapshot.run.taskIds.push("unsupported");
-  snapshot.records.push({ ...structuredClone(snapshot.records[2]!), key: { runId: snapshot.run.runId, taskId: "unsupported", attemptId: "a4" }, executionStatus: "failed", scoreStatus: "invalid", errors: [fixtureFailure("prepare", "BENCHMARK_UNSUPPORTED", "unsupported")] });
+  snapshot.records.push({ ...structuredClone(snapshot.records[2]!), key: { runId: snapshot.run.runId, taskId: "unsupported", attemptId: "a4" }, executionStatus: "failed", assessment: { status: "unavailable", reason: "unsupported" }, errors: [fixtureFailure("prepare", "BENCHMARK_UNSUPPORTED", "unsupported")] });
   const metrics = computeSuccessRate(snapshot);
   expect(metrics).toEqual({ selected: 5, denominator: 3, invalid: 2, passed: 1, rate: 1 / 3, verified: 2, pending: 1 });
   const report = renderMarkdown(snapshot, { "success-rate": metrics });
@@ -120,7 +122,7 @@ test("empty statistics are unknown rather than manufactured zeros", () => {
 
 test("markdown coverage distinguishes scored wrong answers from invalid and pending tasks", () => {
   const snapshot = structuredClone(mixedSnapshot);
-  snapshot.records[2]!.scoreStatus = "invalid";
+  snapshot.records[2]!.assessment.status = "invalid";
   const report = renderMarkdown(snapshot, {});
   expect(report).toContain("有效评分覆盖率：2/4（50.00%）");
   expect(report).toContain("| wrong | completed | 0 |");
@@ -129,9 +131,9 @@ test("markdown coverage distinguishes scored wrong answers from invalid and pend
 test("a valid score survives a later cleanup failure but cancelled attempts are not scored", () => {
   const changed = structuredClone(mixedSnapshot);
   changed.records[0]!.errors = [fixtureFailure("cleanup", "CLEANUP_FAILED", "cleanup failed")];
-  finalizeAttemptOutcome(changed.records[0]!);
+  changed.records[0]!.cleanupStatus = "unconfirmed";
   expect(computeSuccessRate(changed).passed).toBe(1);
-  changed.records[0]!.executionStatus = "cancelled"; changed.records[0]!.scoreStatus = "invalid"; changed.pendingTaskIds.push("pass");
+  changed.records[0]!.executionStatus = "cancelled"; changed.records[0]!.assessment.status = "invalid"; changed.pendingTaskIds.push("pass");
   expect(computeSuccessRate(changed)).toMatchObject({ passed: 0, verified: 1, pending: 2 });
 });
 
@@ -196,7 +198,7 @@ test("usage preserves field-specific coverage and does not infer missing totals"
     selected: 4, recorded: 3,
     inputTokens: { total: 5, covered: 1 }, outputTokens: { total: 5, covered: 2 }, totalTokens: { total: 7, covered: 1 },
   });
-  const unknown = structuredClone(mixedSnapshot); for (const record of unknown.records) record.solve = null;
+  const unknown = structuredClone(mixedSnapshot); for (const record of unknown.records) delete record.accounting;
   expect(computeUsage(unknown).totalTokens).toEqual({ total: null, covered: 0 });
 });
 
@@ -235,7 +237,7 @@ test("markdown shows incompleteness, snapshot identity and safe relative evidenc
 
 test("markdown includes a useful redacted configuration summary", () => {
   const snapshot = structuredClone(mixedSnapshot);
-  Object.assign(snapshot.run, { configSummary: { model: { name: "actual-model", apiKey: "NEVER_PRINT" }, benchmark: "gsm8k", solver: "simpleagent", scheduler: "local" } });
+  Object.assign(snapshot.run, { configSummary: { model: { name: "actual-model", apiKey: "NEVER_PRINT" }, benchmark: "gsm8k", executor: "simpleagent", scheduler: "local" } });
   const markdown = renderMarkdown(snapshot, {});
   expect(markdown).toContain("actual-model"); expect(markdown).toContain("gsm8k"); expect(markdown).toContain("simpleagent");
   expect(markdown).not.toContain("NEVER_PRINT");
@@ -243,27 +245,32 @@ test("markdown includes a useful redacted configuration summary", () => {
 
 test("score-free verdicts keep correctness metrics and leave reward unknown rather than zero", async () => {
   const snapshot = structuredClone(mixedSnapshot);
-  for (const record of snapshot.records) if (record.verdict) delete record.verdict.score;
+  for (const record of snapshot.records) if (record.assessment.status === "valid") {
+    delete record.assessment.score;
+    delete harnessResult(record)?.verdict?.score;
+  }
   expect(computeSuccessRate(snapshot)).toEqual(computeSuccessRate(mixedSnapshot));
   expect(await harborScore.compute(snapshot)).toMatchObject({ selected: 4, denominator: 3, invalid: 1, verified: 2, meanReward: null });
   const report = renderMarkdown(snapshot, { "success-rate": computeSuccessRate(snapshot) });
   expect(report).toContain("| pass | completed | — |"); expect(report).toContain("| wrong | completed | — |");
-  const mixed = structuredClone(mixedSnapshot); delete mixed.records[1]!.verdict!.score;
+  const mixed = structuredClone(mixedSnapshot); const partial = mixed.records[1]!;
+  if (partial.assessment.status === "valid") delete partial.assessment.score;
+  delete harnessResult(partial)?.verdict?.score;
   expect(await harborScore.compute(mixed)).toMatchObject({ verified: 2, meanReward: null });
 });
 
 
 test("Harbor reward dimensions use the run denominator and preserve missing dimensions as unknown", async () => {
   const snapshot = structuredClone(mixedSnapshot);
-  snapshot.records[0]!.verdict!.details = { rewards: { f2p: 1, p2p: 1 } };
-  snapshot.records[1]!.verdict!.details = { rewards: { f2p: 0.5 } };
+  harnessResult(snapshot.records[0])!.verdict!.details = { rewards: { f2p: 1, p2p: 1 } };
+  harnessResult(snapshot.records[1])!.verdict!.details = { rewards: { f2p: 0.5 } };
   const metric = new HarborScoreMetrics({ dimensions: ["f2p", "p2p", "missing"] });
   expect(await metric.compute(snapshot)).toMatchObject({ denominator: 3, dimensions: { f2p: 0.5, p2p: null, missing: null } });
 });
 
 test("overview excludes a retained verdict from an invalid result", () => {
   const snapshot = structuredClone(mixedSnapshot);
-  snapshot.records[0]!.scoreStatus = "invalid";
+  snapshot.records[0]!.assessment.status = "invalid";
   snapshot.records[0]!.executionStatus = "cancelled";
   const report = renderMarkdown(snapshot, { "success-rate": computeSuccessRate(snapshot) });
   expect(report).toContain("| 答对 / 答错 / 解题超时 | 0 / 1 / 0 |");

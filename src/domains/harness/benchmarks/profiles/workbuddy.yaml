@@ -38,7 +38,7 @@ scenarios:
               - anyio<4.15
       run:
         timeoutSeconds: 4500
-      benchmark:
+      components:
         verifier:
           name: harbor-python
           config:
@@ -68,7 +68,7 @@ scenarios:
           platform: linux/amd64
       run:
         timeoutSeconds: 4500
-      benchmark:
+      components:
         verifier:
           name: harbor-python
           config:
@@ -98,7 +98,7 @@ scenarios:
           platform: linux/amd64
       run:
         timeoutSeconds: 10000
-      benchmark:
+      components:
         verifier:
           name: harbor-python
           config:

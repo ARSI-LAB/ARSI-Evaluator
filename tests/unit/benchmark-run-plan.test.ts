@@ -1,7 +1,8 @@
 import { expect, test, vi } from "vitest";
 import { planBenchmarkRun } from "../../src/domains/harness/benchmarks/plan-run.js";
 import { parseHarborConfig } from "../../src/domains/harness/benchmarks/protocols/harbor/index.js";
-import type { PreparedTask, TaskRef } from "../../src/core/contracts/task.js";
+import type { PreparedTask } from "../../src/domains/harness/contracts/task.js";
+import type { TaskRef } from "../../src/core/contracts/task.js";
 import type { SourceLock } from "../../src/core/contracts/task.js";
 import { HarborTaskError } from "../../src/domains/harness/benchmarks/protocols/harbor/compatibility.js";
 import { EvaluatorError } from "../../src/core/errors/evaluator-error.js";
@@ -10,7 +11,7 @@ const source: SourceLock = { source: "test", revision: "1", files: [], metadata:
 const signal = new AbortController().signal;
 
 function task(id: string): PreparedTask {
-  return { input: { id, prompt: "public" }, verification: null,
+  return { id, input: { id, prompt: "public" }, verification: null,
     solveEnv: { workdir: ".", image: null, initialFiles: [], runtime: [] }, verifyEnv: null, transfer: null,
     preparationTimeoutSeconds: { solve: 80, verify: 120 } };
 }

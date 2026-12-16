@@ -115,8 +115,8 @@ test("AgentX prepares a local trace without downloading and carries a content re
   const lock = await benchmark.resolveSource(null, signal());
   const ref = (await collect(benchmark.enumerate(lock, signal())))[0]!;
   const task = await benchmark.prepare(ref, lock, signal());
-  expect(task.solveEnv.initialFiles[0]?.source).toBe(join(path, "traces.jsonl"));
-  expect(parseWorkload(task.input.payload).revision).toMatch(/^local:[a-f0-9]{64}$/);
+  expect(task.environment.initialFiles[0]?.source).toBe(join(path, "traces.jsonl"));
+  expect(parseWorkload(task.workload.payload).revision).toMatch(/^local:[a-f0-9]{64}$/);
 });
 
 test.each(["pdf", "parsed-json"] as const)("OfficeQA reads local questions and the complete %s corpus", async format => {

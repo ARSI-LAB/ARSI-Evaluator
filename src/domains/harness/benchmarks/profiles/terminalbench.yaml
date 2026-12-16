@@ -28,7 +28,7 @@ versions:
           id: task.name
           expectedCount: 66
     defaults:
-      benchmark:
+      components:
         verifier: harbor-shell
       run:
         timeoutSeconds: 86400

@@ -12,8 +12,9 @@ test("cleanup loads only scheduler and environment, without dataset, Solver, mod
 import { writeFile } from "node:fs/promises";
 export const inject = ["evaluator"];
 export function apply(ctx) {
+  ctx.evaluator.registerProfile({ role: "benchmark", id: "cleanup-fixture", protocol: "harness" });
   ctx.evaluator.register("benchmark", "cleanup-fixture", value => value, () => { throw Error("Benchmark factory must not run"); });
-  ctx.evaluator.register("solver", "cleanup-fixture", value => value, () => { throw Error("Solver factory must not run"); });
+  ctx.evaluator.registerComponent({ id: "harness.solver@1", accepts: value => typeof value?.solve === "function" }, "cleanup-fixture", value => value, () => { throw Error("Solver factory must not run"); });
   ctx.evaluator.register("environment", "cleanup-fixture", value => value, (_config, runtime) => ({
     async cleanupImages(request) {
       await writeFile(runtime.resolvePath("request.json"), JSON.stringify({request, fingerprint:runtime.imageConfigFingerprint}));
@@ -24,7 +25,7 @@ export function apply(ctx) {
 `);
     const file = join(root, "experiment.yaml"), patch = join(root, "patch.yaml");
     await writeFile(patch, JSON.stringify([{ insert: [{ id: "cleanup-fixture", name: "./plugin.mjs" }] }]));
-    await writeFile(file, JSON.stringify({ benchmark: { name: "cleanup-fixture", solver: { name: "cleanup-fixture" } },
+    await writeFile(file, JSON.stringify({ benchmark: { name: "cleanup-fixture" }, evaluation: { solver: { name: "cleanup-fixture" } },
       environment: { name: "cleanup-fixture" }, services: { default: { model: "fixture", base_url: "http://127.0.0.1:1", api_key: "${UNSET_CLEANUP_MODEL_KEY}" } }, output: { directory: "./results" } }));
     const output: string[] = [], errors: string[] = [];
     const code = await runCli(["cleanup", "images", file, "--patch", patch], { out: value => output.push(value), error: value => errors.push(value) });

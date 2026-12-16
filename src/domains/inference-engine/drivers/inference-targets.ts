@@ -1,15 +1,15 @@
-import type { InferenceTargetAdapter } from "../../../core/contracts/inference-target.js";
+import type { InferenceTargetAdapter } from "../inference-target.js";
 import { expectNonEmptyString, expectRecord, rejectUnknown } from "../../../core/validation/input.js";
 type Row = Record<string, unknown>;
 const sglangPerformance = { engineMetrics: ["sglang:token_usage", "sglang:num_running_reqs", "sglang:num_queue_reqs"] };
 
 export const agentXTarget: InferenceTargetAdapter = {
   loadKey: "agentx", profilingUnit: "traces",
-  bind({ settings: solver, load, service, engine }) {
-    rejectUnknown(solver, ["pythonExecutable", "requestTimeoutSeconds", "tokenizerRevision", "trustRemoteCode", "networkLatency", "cacheDir"], "target.load.agentx");
+  bind({ settings: driver, load, service, engine }) {
+    rejectUnknown(driver, ["pythonExecutable", "requestTimeoutSeconds", "tokenizerRevision", "trustRemoteCode", "networkLatency", "cacheDir"], "target.load.agentx");
     const telemetry = ascendTelemetry(load, service);
     return { ...(engine === "sglang" ? { performanceDefaults: sglangPerformance } : {}),
-      solverConfig: { ...solver, ...(telemetry ? { telemetry } : {}), ...(load.ssh === undefined ? {} : { loadNode: expectNonEmptyString(load.ssh, "target.load.ssh") }),
+      driverConfig: { ...driver, ...(telemetry ? { telemetry } : {}), ...(load.ssh === undefined ? {} : { loadNode: expectNonEmptyString(load.ssh, "target.load.ssh") }),
       ...(load.tokenizer === undefined ? {} : { tokenizer: load.tokenizer }) } };
   },
 };
@@ -35,10 +35,10 @@ export function recommendationTarget(defaultEngine: "sglang" | "vllm"): Inferenc
       if (telemetry?.vllm) throw new TypeError("Use benchmark.config.engineMetrics for recommendation engine metrics");
       rejectUnknown(settings, ["pythonExecutable", "requestTimeoutSeconds", "lengthToleranceTokens"], "target.load.recommendation");
       return {
-        ...(engine !== defaultEngine ? { solverName: engine + "-gr" } : {}),
+        ...(engine !== defaultEngine ? { driverName: engine + "-gr" } : {}),
         ...(engine === "sglang" ? { performanceDefaults: sglangPerformance } : {}),
         ...(engine === "vllm" ? { benchmarkDefaults: { protocol: "vllm", engineMetrics: ["vllm:num_requests_running", "vllm:num_requests_waiting", "vllm:kv_cache_usage_perc"] } } : {}),
-        solverConfig: { ...settings, ...(telemetry ? { telemetry } : {}), ...(load.tokenizer === undefined ? {} : { tokenizerPath: load.tokenizer }) },
+        driverConfig: { ...settings, ...(telemetry ? { telemetry } : {}), ...(load.tokenizer === undefined ? {} : { tokenizerPath: load.tokenizer }) },
       };
     },
   };

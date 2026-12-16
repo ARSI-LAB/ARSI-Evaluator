@@ -51,9 +51,8 @@ test("generated data can be replayed byte for byte and is verified before servic
     const python = process.env.GR_TEST_PYTHON ?? execFileSync(process.platform === "win32" ? "python" : "python3",
       ["-c", "import sys; print(sys.executable)"], { encoding: "utf8" }).trim();
     const save = async (source: Record<string, unknown>) => writeFile(yaml, stringify({
-      mode: "infer-engine", target: { service: { model: "test", base_url: "http://127.0.0.1:" + address.port },
-        load: { tokenizer, recommendation: { lengthToleranceTokens: 3, pythonExecutable: python } } },
-      benchmark: { name: "recommendation", workload: { type: "custom", prefix1File: "a", prefix2File: "b", warmup: 1, requests: 5, ...source } },
+      protocol: "infer-engine", benchmark: { name: "recommendation" }, evaluation: { target: { service: { model: "test", base_url: "http://127.0.0.1:" + address.port },
+        load: { tokenizer, recommendation: { lengthToleranceTokens: 3, pythonExecutable: python } } }, workload: { type: "custom", prefix1File: "a", prefix2File: "b", warmup: 1, requests: 5, ...source } },
       output: { directory: root } }));
     const generator = { seed: 42, lengths: [128, 256], samplesPerLength: 3 };
     const generate = (settings = generator) => save({ dataMode: "generated", generator: settings });

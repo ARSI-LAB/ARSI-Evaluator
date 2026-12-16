@@ -1,4 +1,6 @@
-import type { Benchmark, BenchmarkRunPlan } from "../../../core/contracts/benchmark.js";
+import type { HarnessBenchmark } from "../contracts/benchmark.js";
+import type { BenchmarkRunPlan } from "../../../core/contracts/benchmark.js";
+import type { PreparedTask } from "../contracts/task.js";
 import type { SourceLock, TaskRef } from "../../../core/contracts/task.js";
 import { classifyError, declaredErrorCode } from "../../../core/errors/classify.js";
 import { ERROR_CODES } from "../../../core/errors/registry.js";
@@ -7,16 +9,16 @@ import { preparationTimeoutMs } from "../../../core/preparation/preparation-time
 
 /** Versioned benchmark policy, deliberately independent of run timeout overrides. */
 export async function planBenchmarkRun(
-  benchmark: Pick<Benchmark, "prepare">,
+  benchmark: Pick<HarnessBenchmark, "prepare">,
   refs: TaskRef[],
   source: SourceLock,
   signal: AbortSignal,
   policy: BenchmarkRunPlan["policy"],
   fallbackSeconds: number,
   activity?: ActivityListener,
-): Promise<BenchmarkRunPlan> {
+): Promise<BenchmarkRunPlan<PreparedTask>> {
   preparationTimeoutMs(fallbackSeconds);
-  const tasks: BenchmarkRunPlan["tasks"] = [];
+  const tasks: PreparedTask[] = [];
   const preparationFailures: NonNullable<BenchmarkRunPlan["preparationFailures"]> = [];
   for (const ref of refs) {
     signal.throwIfAborted();
@@ -42,7 +44,7 @@ export async function planBenchmarkRun(
       report();
       continue;
     }
-    if (task.input.id !== ref.id) throw new TypeError(`Planned task identity differs: ${ref.id}`);
+    if (task.id !== ref.id || task.input.id !== ref.id) throw new TypeError(`Planned task identity differs: ${ref.id}`);
     tasks.push(task);
     report();
   }

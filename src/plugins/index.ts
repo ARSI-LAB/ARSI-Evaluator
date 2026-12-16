@@ -1,6 +1,6 @@
 import type { Context } from "@deepseek-ai/cordis";
 import { apply as benchmarks } from "./benchmarks/index.js";
-import { apply as solvers } from "./solvers/index.js";
+import { apply as solvers } from "../domains/harness/solvers/index.js";
 import { apply as schedulers } from "./schedulers/index.js";
 import { apply as environments } from "./environments/index.js";
 import { apply as verifiers } from "../domains/harness/verifiers/index.js";

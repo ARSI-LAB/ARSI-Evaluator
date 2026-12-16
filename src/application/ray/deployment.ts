@@ -233,12 +233,18 @@ export class RayJobsDeployment {
     });
     const { transport: _transport, concurrency: _concurrency, nodes: _nodes, ...connection } = this.config;
     const saved = structuredClone(expectRecord(config, "experiment"));
-    for (const role of ["benchmark", "environment", "solver", "verifier", "store", "reporter"] as const) {
+    for (const role of ["benchmark", "environment", "store", "reporter"] as const) {
       if (saved[role] === undefined) continue;
       const selection = expectRecord(saved[role], role);
       const name = expectNonEmptyString(selection.name, `${role}.name`);
       const settings = expectRecord(selection.config, `${role}.config`);
       for (const field of this.configTransport?.(role, name)?.secretFields ?? []) delete settings[field];
+    }
+    for (const [slot, item] of Object.entries(expectRecord(saved.components, "components"))) {
+      const component = expectRecord(item, "component");
+      const role = "component/" + saved.protocol + "/" + slot;
+      const fields = this.configTransport?.(role, expectNonEmptyString(component.name, role))?.secretFields ?? [];
+      for (const field of fields) delete expectRecord(component.config, role)[field];
     }
     saved.deployment = { kind: "ray-jobs", ...connection };
     const savedServices = expectRecord(saved.services, "services");
@@ -270,7 +276,8 @@ export class RayJobsDeployment {
 
   private async ensureCluster(config: JsonValue, options: Pick<JobsSubmitOptions, "signal" | "log">): Promise<void> {
     if (this.config.managedLocal !== true) return;
-    const solver = expectRecord(expectRecord(config, "experiment").solver, "solver");
+    const experiment = expectRecord(config, "experiment");
+    const solver = expectRecord(expectRecord(experiment.components, "components").solver ?? {}, "solver");
     const bundlePath = solver.name === "agentbundle"
       ? resolveManagedLocalBundlePath(this.runtime.configDirectory,
         expectNonEmptyString(expectRecord(solver.config, "solver config").path, "agentbundle.path")) : undefined;
@@ -280,10 +287,19 @@ export class RayJobsDeployment {
   private portableConfig(config: JsonValue): Record<string, unknown> {
     const portable = structuredClone(expectRecord(config, "experiment"));
     if (portable.network !== undefined) validateNetworkSnapshot(portable.network);
-    for (const role of ["benchmark", "environment", "solver", "verifier", "store", "reporter"] as const) {
-      if (role === "verifier" && portable[role] === undefined) continue;
+    for (const role of ["benchmark", "environment", "store", "reporter"] as const) {
       const selection = expectRecord(portable[role], role);
       portable[role] = projectPortableSelection({ ...selection,
+        ...parseSelection({ name: selection.name, config: selection.config }, role) }, role, this.configTransport);
+    }
+    if (portable.protocolOptions !== undefined)
+      portable.protocolOptions = projectPortableSelection({ name: expectNonEmptyString(portable.protocol, "protocol"),
+        config: expectRecord(portable.protocolOptions, "protocolOptions") }, "protocol", this.configTransport).config;
+    const components = expectRecord(portable.components, "components");
+    for (const [slot, item] of Object.entries(components)) {
+      const role = "component/" + portable.protocol + "/" + slot;
+      const selection = expectRecord(item, role);
+      components[slot] = projectPortableSelection({ ...selection,
         ...parseSelection({ name: selection.name, config: selection.config }, role) }, role, this.configTransport);
     }
     if (Array.isArray(portable.metrics)) portable.metrics = portable.metrics.map(item =>
@@ -297,13 +313,17 @@ export class RayJobsDeployment {
 
   private async stageJobRuntime(config: JsonValue, client: JobsClient, signal: AbortSignal, resumeDirectory?: string) {
     const experiment = expectRecord(structuredClone(config), "experiment");
-    const configured = expectRecord(experiment.solver, "solver");
+    if (!experiment.runtimeSlot) return { portable: this.portableConfig(config), solverRuntime: undefined };
+    const slot = expectNonEmptyString(experiment.runtimeSlot, "runtimeSlot");
+    const components = expectRecord(experiment.components, "components");
+    const configured = expectRecord(components[slot], slot);
+    const role = "component/" + experiment.protocol + "/" + slot;
     const solver = parseSelection({ name: configured.name, config: configured.config }, "solver");
     const environment = parseSelection(experiment.environment, "environment");
     let previous;
     if (resumeDirectory) {
       const saved = expectRecord(JSON.parse(await readFile(join(resumeDirectory, "config.yaml"), "utf8")), "saved experiment");
-      const original = expectRecord(saved.solver, "saved solver");
+      const original = expectRecord(expectRecord(saved.components, "components")[slot], "saved runtime");
       const manifest = expectRecord(JSON.parse(await readFile(join(resumeDirectory, "manifest.json"), "utf8")), "manifest");
       previous = parseRuntimeReference(manifest.solverRuntime) ??
         solverRuntimeReference(parseSelection({ name: original.name, config: original.config }, "solver"));
@@ -321,13 +341,13 @@ export class RayJobsDeployment {
         return { portable: this.portableConfig(experiment as JsonValue), solverRuntime: previous };
       }
     }
-    const payload = await stageSolverRuntime(solver, environment.name, this.runtime.configDirectory, this.configTransport, signal, this.runtime.network);
+    const payload = await stageSolverRuntime(solver, environment.name, this.runtime.configDirectory,
+      (_role, name) => this.configTransport?.(role, name), signal, this.runtime.network);
     try {
       if (resumeDirectory && (previous?.digest !== payload?.digest || previous?.entry !== payload?.entry))
         throw new ResumeError("SOURCE_CHANGED", "Ray Job solver source differs from the original run");
       if (payload) {
-        const original = expectRecord(experiment.solver, "solver");
-        experiment.solver = { ...original, ...projectSolverRuntime(solver, payload) };
+        components[slot] = { ...configured, ...projectSolverRuntime(solver, payload) };
         await client.uploadSolverRuntime(payload, signal);
       }
       return { portable: this.portableConfig(experiment as JsonValue),

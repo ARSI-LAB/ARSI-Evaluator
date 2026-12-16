@@ -5,6 +5,7 @@ services:
 
 benchmark:
   name: gsm8k
+evaluation:
   solver:
     name: kimicode
 

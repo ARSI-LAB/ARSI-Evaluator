@@ -1,20 +1,27 @@
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { afterEach, expect, test } from "vitest";
+import { afterAll, afterEach, expect, test } from "vitest";
 import { stringify } from "yaml";
 import { exportConfig } from "../../src/config/export.js";
 import { loadConfig, loadSavedConfig } from "../../src/application/config.js";
-import { resolveConfig, resolveInput } from "../../src/config/resolve.js";
-import { parseUserConfig } from "../../src/config/user-schema.js";
-import { readProfileDirectory } from "../../src/infrastructure/profiles/read.js";
+import { resolveInput } from "../../src/config/resolve.js";
+import { parseUserConfig as parseInput } from "../../src/config/user-schema.js";
+import { parseUserConfig, resolveConfig } from "../../src/config/public-experiment.js";
+import { openPluginRegistry } from "../../src/application/plugins/open-registry.js";
 import { type ConfigProfile } from "../../src/config/profile-schema.js";
 import { fingerprintConfig } from "../../src/core/results/run-manifest.js";
 import { explainConfig } from "../../src/config/explain.js";
 import { assertJsonValue } from "../../src/core/validation/input.js";
 
 const services = { default: { model: "fixture", base_url: "https://model.invalid/v1", api_key: "${TEST_MODEL_KEY}" } };
-const profiles = (await Promise.all(["harness", "inference-engine", "operator"].map(category => readProfileDirectory(new URL(`../../src/domains/${category}/benchmarks/profiles/`, import.meta.url))))).flat();
+const registry = await openPluginRegistry();
+afterAll(() => registry.dispose());
+const profiles = registry.ctx.evaluator.profiles();
+function catalog(...extra: ConfigProfile[]) {
+  if (!profiles.protocols || !profiles.bindings) throw new Error("Missing catalog");
+  return Object.assign([...profiles, ...extra], { protocols: profiles.protocols, bindings: profiles.bindings });
+}
 const directories: string[] = [];
 afterEach(async () => { await Promise.all(directories.splice(0).map(dir => rm(dir, { recursive: true, force: true }))); });
 async function file(value: unknown): Promise<string> {
@@ -22,16 +29,26 @@ async function file(value: unknown): Promise<string> {
   const path = join(dir, "experiment.yaml"); await writeFile(path, stringify(value)); return path;
 }
 function user(benchmark: unknown, rest = {}) { return parseUserConfig({ services, benchmark, ...rest }); }
+function bound(benchmark: string, rest = {}) { return parseInput({ services, benchmark, ...rest }); }
 function fingerprint(value: unknown): string { assertJsonValue(value); return fingerprintConfig(value); }
+
+test("unbound benchmarks must name a protocol and never inherit one from another domain", () => {
+  const config = { benchmark: "custom", services };
+  const unbound = catalog({ id: "custom", role: "benchmark" });
+  expect(() => resolveConfig("test.yaml", config, unbound)).toThrow("has no default protocol");
+  expect(() => resolveConfig("test.yaml", { ...config, benchmark: "unbound" }, profiles)).toThrow("has no default protocol");
+  expect(resolveConfig("test.yaml", { ...config, protocol: "harness" }, unbound).protocol).toBe("harness");
+  expect(() => parseUserConfig({ ...config, protocol: null })).toThrow("Invalid protocol name");
+});
 
 test("benchmark profiles classify results and retain that choice across an implementation change", () => {
   const other: ConfigProfile = { id: "custom", role: "benchmark", extends: "agentx", plugin: { name: "other", config: {} } };
-  const registered = [...profiles, other];
+  const registered = catalog(other);
   for (const name of ["agentx", "custom"]) {
-    expect(() => resolveConfig("experiment.yaml", user(name), registered)).toThrow("mode: infer-engine");
-    const selection = { name, workload: { type: "replay", traces: 1 } };
-    expect(resolveConfig("experiment.yaml", user(selection, { mode: "infer-engine" }), registered).benchmark.evaluationScenario).toBe("inference-engine");
-    expect(() => user({ ...selection, evaluationScenario: "task" })).toThrow(/evaluationScenario/);
+    const selection = parseUserConfig({ benchmark: name, evaluation: { workload: { type: "replay", traces: 1 }, target: { service: services.default } } });
+    expect(resolveConfig("experiment.yaml", selection, registered).protocol).toBe("infer-engine");
+    expect(() => resolveConfig("experiment.yaml", { ...selection, protocol: "harness" }, registered)).toThrow("protocol: infer-engine");
+    expect(() => user({ name, evaluationScenario: "task" })).toThrow(/evaluationScenario/);
   }
 });
 
@@ -42,7 +59,7 @@ test("Terminal-Bench 4 aliases pin all 66 tasks without changing the 2.0 default
   expect(short).toMatchObject({ benchmark: { name: "harbor", config: { dataset: "terminal-bench@4.0.0",
     source: { kind: "archive", url: "https://github.com/harbor-framework/terminal-bench/releases/download/v4.0.0/terminal-bench-prebuilt-v4.0.0.tar.gz",
       sha256: "6d2c57cbcb1a75b5cdc0b0f989747fa68cdc65df8ff0a6893045a70ced7e668e", root: "tasks" },
-    tasks: { root: ".", id: "task.name", expectedCount: 66 } } }, verifier: { name: "harbor-shell" },
+    tasks: { root: ".", id: "task.name", expectedCount: 66 } } }, components: { verifier: { name: "harbor-shell" } },
     run: { timeoutSeconds: 86400, taskIds: null, maxTasks: null } });
   expect(resolveConfig("experiment.yaml", user("terminalbench"), profiles)).toMatchObject({
     benchmark: { config: { dataset: "terminal-bench@2.0" } }, run: { timeoutSeconds: 900 } });
@@ -51,7 +68,7 @@ test("Terminal-Bench 4 aliases pin all 66 tasks without changing the 2.0 default
 test("minimal DeepSWE expands fixed version, defaults and score dimensions without model-token guesses", () => {
   const result = resolveConfig("experiment.yaml", user("deepswe"), profiles);
   expect(result).toMatchObject({ benchmark: { name: "harbor", config: { dataset: "deepswe@1.1", tasks: { expectedCount: 113 } } },
-    solver: { name: "simpleagent", service: "default" }, environment: { name: "docker" }, scheduler: { name: "local", config: { concurrency: 1 } },
+    components: { solver: { name: "simpleagent", service: "default" } }, environment: { name: "docker" }, scheduler: { name: "local", config: { concurrency: 1 } },
     run: { onError: "continue", taskIds: null, maxTasks: null, timeoutSeconds: 18000 }, output: { directory: resolve("results/deepswe/experiment") } });
   expect(result.services.default).not.toHaveProperty("maxTokens");
   expect(result.metrics[0]).toEqual({ name: "harbor-score", config: { dimensions: ["f2p", "p2p", "partial"] } });
@@ -61,8 +78,8 @@ test.each([["code", 4500, 80], ["office", 4500, 50], ["web", 10000, 70], ["secur
   const result = resolveConfig("experiment.yaml", user({ name: "workbuddy", scenario }), profiles);
   expect(result.run.timeoutSeconds).toBe(timeout);
   expect(result.benchmark.config.tasks).toMatchObject({ expectedCount: count });
-  if (scenario === "web") expect(result.verifier).toMatchObject({ name: "harbor-python", service: "default", config: { requireService: true } });
-  else expect(result.verifier?.service).toBeUndefined();
+  if (scenario === "web") expect(result.components.verifier).toMatchObject({ name: "harbor-python", service: "default", config: { requireService: true } });
+  else expect(result.components.verifier?.service).toBeUndefined();
   if (scenario === "security") expect(result.benchmark.config.source).toMatchObject({ hostPlatform: "linux" });
 });
 
@@ -73,10 +90,10 @@ test("default WorkBuddy selects code and rejects unsupported selectors", () => {
 });
 
 test("nested solver, flat fields and score alias normalize equivalently to explicit configuration", () => {
-  const a = resolveConfig("experiment.yaml", user({ name: "deepswe", solver: { name: "agentbundle", config: { path: "./bundle" } } },
-    { scheduler: { concurrency: 8 }, environment: { platform: "linux/amd64" }, metrics: ["deepswe-score", "usage"] }), profiles);
-  const b = resolveConfig("experiment.yaml", user({ name: "deepswe", version: "1.1", solver: { name: "agentbundle", service: "default", config: { path: "./bundle" } } },
-    { scheduler: { name: "local", config: { concurrency: 8 } }, environment: { name: "docker", config: { platform: "linux/amd64" } },
+  const a = resolveConfig("experiment.yaml", user({ name: "deepswe" },
+    { evaluation: { solver: { name: "agentbundle", config: { path: "./bundle" } } }, scheduler: { concurrency: 8 }, environment: { platform: "linux/amd64" }, metrics: ["deepswe-score", "usage"] }), profiles);
+  const b = resolveConfig("experiment.yaml", user({ name: "deepswe", version: "1.1" },
+    { evaluation: { solver: { name: "agentbundle", service: "default", config: { path: "./bundle" } } }, scheduler: { name: "local", config: { concurrency: 8 } }, environment: { name: "docker", config: { platform: "linux/amd64" } },
       metrics: [{ name: "harbor-score", config: { dimensions: ["f2p", "p2p", "partial"] } }, "usage"], run: { onError: "continue", timeoutSeconds: 18000 } }), profiles);
   expect(fingerprint(a)).toBe(fingerprint(b));
   expect(() => user("deepswe", { scheduler: { concurrency: 2, config: { concurrency: 3 } } })).toThrow(/duplicates/);
@@ -85,38 +102,38 @@ test("nested solver, flat fields and score alias normalize equivalently to expli
 
 test("default service chooses default, then unique, and errors for ambiguity or invalid routes", () => {
   const sole = parseUserConfig({ services: { main: services.default }, benchmark: "deepswe" });
-  expect(resolveConfig("experiment.yaml", sole, profiles).solver.service).toBe("main");
+  expect(resolveConfig("experiment.yaml", sole, profiles).components.solver?.service).toBe("main");
   const many = parseUserConfig({ services: { a: services.default, b: services.default }, benchmark: "deepswe" });
   expect(() => resolveConfig("experiment.yaml", many, profiles)).toThrow(/No default service/);
-  expect(() => resolveConfig("experiment.yaml", user({ name: "deepswe", solver: { service: "missing" } }), profiles)).toThrow(/unknown service/);
+  expect(() => resolveConfig("experiment.yaml", user("deepswe", { evaluation: { solver: { service: "missing" } } }), profiles)).toThrow(/unknown service/);
 });
 
 test("profile inheritance, implementation changes and CLI precedence are isolated across resolutions", () => {
   const extra: ConfigProfile = { id: "custom", role: "benchmark", extends: "deepswe", plugin: { name: "fixture", config: { flag: true } },
     defaults: { scheduler: { name: "local", config: { concurrency: 2 } } } };
-  const result = resolveConfig("experiment.yaml", user({ name: "custom", solver: { name: "agentbundle", config: { path: "./bundle" } } }, { scheduler: { concurrency: 4 } }), [...profiles, extra], { model: "override" });
+  const result = resolveConfig("experiment.yaml", user("custom", { evaluation: { solver: { name: "agentbundle", config: { path: "./bundle" } } }, scheduler: { concurrency: 4 } }), catalog(extra), { model: "override" });
   expect(result.benchmark).toEqual({ name: "fixture", config: { flag: true } });
   expect(result.scheduler.config.concurrency).toBe(4);
   expect(result.services.default?.name).toBe("override");
   expect(resolveConfig("experiment.yaml", user("deepswe"), profiles).services.default?.name).toBe("fixture");
-  expect(() => resolveConfig("experiment.yaml", user("custom"), [...profiles, { ...extra, extends: "custom" }])).toThrow(/cycle/);
-  expect(() => resolveConfig("experiment.yaml", user("custom"), [...profiles, { ...extra, extends: "absent" }])).toThrow(/unknown benchmark profile/);
-  expect(() => resolveConfig("experiment.yaml", user("custom"), [...profiles, extra, extra])).toThrow(/duplicate profile/);
+  expect(() => resolveConfig("experiment.yaml", user("custom"), catalog({ ...extra, extends: "custom" }))).toThrow(/cycle/);
+  expect(() => resolveConfig("experiment.yaml", user("custom"), catalog({ ...extra, extends: "absent" }))).toThrow(/unknown benchmark profile/);
+  expect(() => resolveConfig("experiment.yaml", user("custom"), catalog(extra, extra))).toThrow(/duplicate profile/);
 });
 
 test("solver profiles resolve public aliases into registered implementations", () => {
   const extra: ConfigProfile = { id: "my-agent", role: "solver", plugin: { name: "agentbundle", config: { path: "./default-bundle" } } };
-  expect(resolveConfig("experiment.yaml", user({ name: "deepswe", solver: { name: "my-agent", config: { path: "./override-bundle" } } }), [...profiles, extra]).solver)
+  expect(resolveConfig("experiment.yaml", user("deepswe", { evaluation: { solver: { name: "my-agent", config: { path: "./override-bundle" } } } }), catalog(extra)).components.solver)
     .toEqual({ name: "agentbundle", config: { path: "./override-bundle" }, service: "default" });
 });
 
 test("overriding only a service preserves Benchmark-owned solver defaults over the Solver profile", () => {
   const solver: ConfigProfile = { id: "default-agent", role: "solver", plugin: { name: "agentbundle", config: { path: "./solver-default" } } };
   const benchmark: ConfigProfile = { id: "with-agent", role: "benchmark", extends: "deepswe", defaults: {
-    benchmark: { solver: { name: "default-agent", config: { path: "./benchmark-default" } } },
+    components: { solver: { name: "default-agent", config: { path: "./benchmark-default" } } },
   } };
-  const config = parseUserConfig({ services: { ...services, other: services.default }, benchmark: { name: "with-agent", solver: { service: "other" } } });
-  expect(resolveConfig("experiment.yaml", config, [...profiles, solver, benchmark]).solver).toEqual({ name: "agentbundle", config: { path: "./benchmark-default" }, service: "other" });
+  const config = parseUserConfig({ services: { ...services, other: services.default }, benchmark: "with-agent", evaluation: { solver: { service: "other" } } });
+  expect(resolveConfig("experiment.yaml", config, catalog(solver, benchmark)).components.solver).toEqual({ name: "agentbundle", config: { path: "./benchmark-default" }, service: "other" });
 });
 
 test("metric aliases expose their inherited dimensions with accurate profile provenance", async () => {
@@ -127,8 +144,8 @@ test("metric aliases expose their inherited dimensions with accurate profile pro
 
 test("Office explicit judge route opts in while Web can use an independent service", () => {
   for (const scenario of ["office", "web"]) {
-    const config = parseUserConfig({ services: { ...services, judge: services.default }, benchmark: { name: "workbuddy", scenario, verifier: { service: "judge" } } });
-    expect(resolveConfig("experiment.yaml", config, profiles).verifier?.service).toBe("judge");
+    const config = parseUserConfig({ services: { ...services, judge: services.default }, benchmark: { name: "workbuddy", scenario }, evaluation: { verifier: { service: "judge" } } });
+    expect(resolveConfig("experiment.yaml", config, profiles).components.verifier?.service).toBe("judge");
   }
 });
 
@@ -165,37 +182,37 @@ test("loading and exporting preserve credentials as references and round trip fi
 test("rejects legacy YAML rather than maintaining a second parser", async () => {
   const path = await file({ services, benchmarks: [{ name: "gsm8k" }] });
   await expect(loadConfig(path, {}, {})).rejects.toThrow(/unknown field.*benchmarks/);
-  expect(resolveInput("experiment.yaml", user("workbuddy"), profiles).source.run).toMatchObject({ onError: "continue" });
+  expect(resolveInput("experiment.yaml", bound("workbuddy"), profiles).source.run).toMatchObject({ onError: "continue" });
 });
 
 test("Ray shorthand selects managed local Jobs and keeps scheduling parameters", () => {
-  const { source, origins } = resolveInput("experiment.yaml", user("deepswe", { scheduler: { name: "ray", concurrency: 4, nodes: 2 } }), profiles);
+  const { source, origins } = resolveInput("experiment.yaml", bound("deepswe", { scheduler: { name: "ray", concurrency: 4, nodes: 2 } }), profiles);
   expect(source.deployment).toMatchObject({ kind: "ray-jobs", managedLocal: true, endpoint: "https://localhost:9443" });
   expect(source.scheduler).toEqual({ name: "ray", config: { concurrency: 4, nodes: 2 } });
   expect(origins["deployment.managedLocal"]).toBe("framework default");
   expect(origins["scheduler.config.concurrency"]).toBe("user YAML");
-  expect(resolveInput("experiment.yaml", user("deepswe", { scheduler: "ray" }), profiles).source.deployment).toEqual(source.deployment);
+  expect(resolveInput("experiment.yaml", bound("deepswe", { scheduler: "ray" }), profiles).source.deployment).toEqual(source.deployment);
 });
 
 test("Local defaults and explicit Ray Client connections do not add a deployment", () => {
-  expect(resolveInput("experiment.yaml", user("deepswe"), profiles).source).not.toHaveProperty("deployment");
-  expect(resolveInput("experiment.yaml", user("deepswe", { scheduler: { concurrency: 4 } }), profiles).source.scheduler)
+  expect(resolveInput("experiment.yaml", bound("deepswe"), profiles).source).not.toHaveProperty("deployment");
+  expect(resolveInput("experiment.yaml", bound("deepswe", { scheduler: { concurrency: 4 } }), profiles).source.scheduler)
     .toEqual({ name: "local", config: { concurrency: 4 } });
-  const { source } = resolveInput("experiment.yaml", user("deepswe", { scheduler: { name: "ray", concurrency: 4, nodes: 2,
+  const { source } = resolveInput("experiment.yaml", bound("deepswe", { scheduler: { name: "ray", concurrency: 4, nodes: 2,
     config: { endpoint: "local", collector: { certFile: "./cert.pem", keyFile: "./key.pem" } } } }), profiles);
   expect(source).not.toHaveProperty("deployment");
   expect(source.scheduler).toMatchObject({ config: { concurrency: 4, nodes: 2, endpoint: "local" } });
 });
 
 test("explicit Jobs connections keep their endpoint and do not start managed local clusters by default", () => {
-  const { source, origins } = resolveInput("experiment.yaml", user("deepswe", { scheduler: "ray",
+  const { source, origins } = resolveInput("experiment.yaml", bound("deepswe", { scheduler: "ray",
     deployment: { kind: "ray-jobs", endpoint: "https://cluster.invalid", caFile: "./cluster-ca.pem" } }), profiles);
   expect(source.deployment).toMatchObject({ endpoint: "https://cluster.invalid", caFile: "./cluster-ca.pem", managedLocal: false });
   expect(origins["deployment.endpoint"]).toBe("user YAML");
-  expect(resolveInput("experiment.yaml", user("deepswe", { scheduler: "ray", deployment: { kind: "ray-jobs" } }), profiles).source.deployment)
+  expect(resolveInput("experiment.yaml", bound("deepswe", { scheduler: "ray", deployment: { kind: "ray-jobs" } }), profiles).source.deployment)
     .toMatchObject({ endpoint: "https://localhost:9443", managedLocal: false });
-  expect(() => resolveInput("experiment.yaml", user("deepswe", { deployment: { kind: "ray-jobs" } }), profiles)).toThrow(/requires scheduler: ray/);
-  expect(() => resolveInput("experiment.yaml", user("deepswe", { scheduler: { name: "ray", config: { collector: {} } } }), profiles))
+  expect(() => resolveInput("experiment.yaml", bound("deepswe", { deployment: { kind: "ray-jobs" } }), profiles)).toThrow(/requires scheduler: ray/);
+  expect(() => resolveInput("experiment.yaml", bound("deepswe", { scheduler: { name: "ray", config: { collector: {} } } }), profiles))
     .toThrow(/belongs to the coordinator/);
 });
 

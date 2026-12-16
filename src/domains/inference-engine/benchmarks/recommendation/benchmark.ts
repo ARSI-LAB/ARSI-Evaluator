@@ -1,3 +1,4 @@
+import type { WorkloadBenchmark, PreparedWorkload, Measurement, MeasurementStep } from "../../workload.js";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expectNonEmptyString, expectPositiveInteger, expectRecord } from "../../../../core/validation/input.js";
@@ -5,26 +6,25 @@ import { currentBudget, parseBudgetVersion } from "./budgets.js";
 import { fastpathEvidence } from "./counters.js";
 import { prepareDataset, type DatasetRuntime } from "./dataset.js";
 import type { ActivityListener } from "../../../../core/contracts/activity.js";
-import type { Benchmark } from "../../../../core/contracts/benchmark.js";
 import type { EffectiveConfig } from "../../../../core/contracts/config.js";
-import type { ResultSnapshot, SolveResult, VerifyResult } from "../../../../core/contracts/result.js";
-import type { PreparedTask, SourceLock, TaskRef } from "../../../../core/contracts/task.js";
+import type { ResultSnapshot } from "../../../../core/contracts/result.js";
+import type { VerifyResult } from "../../../shared/verdict.js";
+import type { SourceLock, TaskRef } from "../../../../core/contracts/task.js";
 import { VerificationError } from "../../../../core/errors/verification-error.js";
 import { serviceProfileMeasurements } from "../shared/service-collections.js";
-import type { AttemptStepResult } from "../../../../core/contracts/result.js";
 import { fingerprintConfig } from "../../../../core/results/run-manifest.js";
 import type { RecommendationConfig } from "./config.js";
 import { lockedPoint, summarizeSamples } from "./evidence.js";
 
-export class RecommendationBenchmark implements Benchmark {
-  readonly evaluationKind = "performance";
+export class RecommendationBenchmark implements WorkloadBenchmark {
   readonly validateSourceOnCompletedResume = true;
   constructor(private readonly config: RecommendationConfig, private readonly resolvePath: (path: string) => string) {}
 
   private dataset: DatasetRuntime = { python: process.platform === "win32" ? "python" : "python3", tokenizerPath: null, tolerance: 0, directory: "" };
 
   validateRun(run: EffectiveConfig) {
-    const solver = run.solver.config;
+    if (!run.components.driver) throw new TypeError("Missing recommendation driver");
+    const solver = run.components.driver.config;
     if (this.config.protocol && !solver.tokenizerPath) throw new TypeError("vLLM-GR requires target.load.tokenizer for SID and length validation");
     if (this.config.generator && !solver.tokenizerPath) throw new TypeError("generated data requires benchmark.solver.config.tokenizerPath");
     this.dataset = { python: expectNonEmptyString(solver.pythonExecutable ?? "python3", "pythonExecutable"),
@@ -32,7 +32,7 @@ export class RecommendationBenchmark implements Benchmark {
         expectPositiveInteger(solver.lengthToleranceTokens, "lengthToleranceTokens"),
       tokenizerPath: solver.tokenizerPath === undefined ? null : this.resolvePath(expectNonEmptyString(solver.tokenizerPath, "tokenizerPath")),
       directory: join(this.resolvePath(run.output.directory), "datasets") };
-    if (run.solver.name !== (this.config.protocol ? "vllm-gr" : "sglang-gr") || run.verifier || run.environment.name !== "local" ||
+    if (run.components.driver.name !== (this.config.protocol ? "vllm-gr" : "sglang-gr") || run.components.verifier || run.environment.name !== "local" ||
       run.scheduler.name !== "local" || run.scheduler.config.concurrency !== 1)
       throw new TypeError("recommendation requires its configured GR solver, local execution, scheduler concurrency=1 and no verifier");
     if (this.config.scenario === "north-star" && (run.run.sampling?.strategy === "random" || run.run.taskIds !== null ||
@@ -40,7 +40,7 @@ export class RecommendationBenchmark implements Benchmark {
       throw new TypeError("north-star requires all five lengths in order; use custom for partial measurements");
     if (run.run.preparation?.mode === "pipeline") throw new TypeError("Recommendation requires ordered batch preparation");
     if (this.config.profiling && (run.hardware ?? "npu") !== "npu") throw new TypeError("GR profiling requires NPU hardware");
-    const endpoint = run.services[expectNonEmptyString(run.solver.service, "solver service")]?.endpoint;
+    const endpoint = run.services[expectNonEmptyString(run.components.driver.service, "solver service")]?.endpoint;
     if (!endpoint) throw new TypeError("sglang-gr requires a service root URL");
     const url = new URL(endpoint);
     if (!["http:", "https:"].includes(url.protocol) || url.pathname !== "/" || url.search || url.hash || url.username || url.password)
@@ -49,7 +49,7 @@ export class RecommendationBenchmark implements Benchmark {
 
   requestedMeasurements(config: EffectiveConfig) {
     return [...new Set([...(this.config.measurementMode === "profiling" ? [] : ["service/requests", "engine/engine", "recommendation/performance"]),
-      ...(config.solver.config.telemetry && this.config.measurementMode !== "profiling" ? ["resource/npu"] : []),
+      ...(config.components.driver?.config.telemetry && this.config.measurementMode !== "profiling" ? ["resource/npu"] : []),
       ...(this.config.profiling ? ["recommendation/profiling", ...serviceProfileMeasurements(this.config.profiling)] : [])])];
   }
 
@@ -66,9 +66,8 @@ export class RecommendationBenchmark implements Benchmark {
     if (manifestSha256) activity?.({ lines: ["Generated dataset: " + join(this.dataset.directory, manifestSha256, "dataset.json")] });
     const { scenario, tag, beamWidth, decodeSteps, concurrency, requests, warmup, comparison } = this.config;
     const oldMeta = previous ? expectRecord(previous.metadata, "saved recommendation source") : null;
-    const previousBudget = oldMeta?.budgetVersion;
-    const defaultBudget = previous ? (previousBudget === undefined ? undefined : parseBudgetVersion(previousBudget)) : currentBudget;
-    const budgetVersion = scenario === "north-star" ? this.config.budgetVersion ?? defaultBudget : undefined;
+    const budgetVersion = scenario === "north-star" ? this.config.budgetVersion ??
+      (oldMeta ? parseBudgetVersion(oldMeta.budgetVersion) : currentBudget) : undefined;
     let table;
     if (this.config.constraintManifest) {
       const raw = await readFile(this.resolvePath(this.config.constraintManifest), { encoding: "utf8", signal });
@@ -96,7 +95,7 @@ export class RecommendationBenchmark implements Benchmark {
       for (const { length } of this.config.inputs) {
         signal.throwIfAborted();
         yield { id: `recommendation-L${length}-c${concurrency}`, recordKey: { length, concurrency },
-          measurementConcurrency: concurrency, measurementInputLength: length };
+          dimensions: { concurrency, inputLength: length } };
       }
     }
   }
@@ -111,18 +110,18 @@ export class RecommendationBenchmark implements Benchmark {
     }
   }
 
-  evaluateSteps(task: PreparedTask, steps: AttemptStepResult[]) {
+  evaluateSteps(task: PreparedWorkload, steps: MeasurementStep[]) {
     const last = steps.at(-1);
     const point = expectRecord(task.verification, "GR point");
     if (last?.name === "performance" && this.config.tag === "fast" && (this.config.scenario === "custom" || point.length === 128)) {
-      const obs = expectRecord(last.solve?.observations, "performance evidence");
+      const obs = expectRecord(last.measurement?.observations, "performance evidence");
       if (fastpathEvidence(obs.counters, obs.resetOk === true).fastpathStatus !== "hit")
         throw new Error("Profiling skipped: fast path unverified for L=" + point.length);
     }
     return { verdict: last?.verdict ?? null, continue: last?.name === "performance" && !!last.verdict && !last.errors.length };
   }
 
-  async prepare(ref: TaskRef, source: SourceLock, signal: AbortSignal): Promise<PreparedTask> {
+  async prepare(ref: TaskRef, source: SourceLock, signal: AbortSignal): Promise<PreparedWorkload> {
     signal.throwIfAborted();
     const key = expectRecord(ref.recordKey, "GR point");
     const length = expectPositiveInteger(key.length, "length");
@@ -132,19 +131,19 @@ export class RecommendationBenchmark implements Benchmark {
     const files = this.files(source).filter(file => ["prefix1.json", "prefix2.json", `prompts-${length}.json`].includes(file.path));
     const workload = lockedPoint(source, length, concurrency);
     const paths = Object.fromEntries(files.map(file => [file.path, file.source]));
-    const taskFor = (phase: "performance" | "profiling"): PreparedTask => ({
-      input: { id: ref.id, prompt: "Recommendation at L=" + length + ", concurrency " + concurrency,
+    const taskFor = (phase: "performance" | "profiling"): PreparedWorkload => ({
+      id: ref.id, workload: { id: ref.id, label: "Recommendation at L=" + length + ", concurrency " + concurrency,
         payload: { workload, files: paths, collection: phase, ...(phase === "profiling" && this.config.profiling
           ? { profiling: this.config.profiling } : { engineMetrics: this.config.engineMetrics }) } },
-      verification: workload, verificationMode: "none", solveEnv: { workdir: ".", image: null, runtime: [], initialFiles: [] },
-      transfer: null, verifyEnv: null, artifactDirectory: { name: phase, source: "solver", requiredFiles: ["session.jsonl"] },
+      verification: workload, environment: { workdir: ".", image: null, runtime: [], initialFiles: [] },
+      artifactDirectory: { name: phase, source: "driver", requiredFiles: ["session.jsonl"] },
     });
     if (this.config.measurementMode !== "all") return taskFor(this.config.measurementMode);
     const formal = taskFor("performance");
     return { ...formal, steps: [{ name: "performance", task: formal }, { name: "profiling", task: taskFor("profiling") }] };
   }
 
-  async verify(task: PreparedTask, result: SolveResult, _session: unknown, signal: AbortSignal): Promise<VerifyResult> {
+  async verifyMeasurement(task: PreparedWorkload, result: Measurement, signal: AbortSignal): Promise<VerifyResult> {
     signal.throwIfAborted();
     const observations = result.observations;
     if (!observations || typeof observations !== "object" || Array.isArray(observations) ||

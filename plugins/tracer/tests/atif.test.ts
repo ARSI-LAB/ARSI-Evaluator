@@ -1,7 +1,15 @@
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { fixtureTrajectory, inferenceIdentity, storeRun, storeRecord, measurementRecord } from "../../../tests/fixtures/results/store-fixture.js";
+import { buildFileManifest } from "../../../src/core/artifacts/artifacts.js";
+import { moveStepEvidence } from "../../../src/core/artifacts/step-evidence.js";
+import { LocalRunStore } from "../../../src/plugins/stores/local.js";
+import { TracerClient } from "../client.js";
+import { parseTracerConfig } from "../config.js";
+import { TracerStore } from "../store.js";
+import { outcomeFromResult } from "../collector/outcome.js";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { resolve, join } from "node:path";
 import { runInNewContext } from "node:vm";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { TrajectoryWriter } from "arsi-evaluator";
 import { assertAtif } from "../../../src/core/artifacts/read-atif.js";
 import { readTrajectoryPrefix } from "../../../src/core/artifacts/trajectory-recovery.js";
@@ -31,15 +39,62 @@ test.each([
   expect(timing).toEqual({ tool: expected, total: expected, label: expected.toFixed(2) + "s" });
 });
 
-test("published ATIF checkpoints survive ingestion, outcome delivery and offline reimport unchanged", async () => {
-  await mkdir(resolve(".scratch"), { recursive: true });
-  const root = await mkdtemp(resolve(".scratch/atif-ingest-"));
-  const key = { runId: "run", taskId: "task", attemptId: "try" };
+function collector(root: string) {
   const cfg: Cfg = { host: "localhost", port: 0, view: "", token: "", maxQueue: 2, maxBody: 65536, workers: 1,
     sampleRate: 1, maxBatches: 8, maxSeen: 8, subQueue: 2, db: ":memory:", spool: root,
     shutdownTimeout: 0, replayMax: 10, retentionDays: 0, retentionInterval: 1 };
   const db = new TraceStore(":memory:");
   RT.start(cfg, new State(cfg), db);
+  return db;
+}
+
+test.each([false, true])("live measurement summaries join their own archived trajectories (reopen=%s)", async reopen => {
+  await mkdir(resolve(".scratch"), { recursive: true });
+  const root = await mkdtemp(resolve(".scratch/tracer-measurement-"));
+  const db = collector(root);
+  const client = new TracerClient(parseTracerConfig({ autostart: false }), () => {});
+  vi.spyOn(client, "begin").mockResolvedValue();
+  vi.spyOn(client, "ingest").mockImplementation(async (session, lines) => {
+    for (const line of lines) await handleDoc(session, JSON.parse(line));
+  });
+  const store = new TracerStore(new LocalRunStore(), client, () => {});
+  const key = { runId: storeRun.runId, taskId: "point", attemptId: "try" };
+  try {
+    await store.create(root, { ...storeRun, source: null, taskIds: [], protocol: inferenceIdentity }, {});
+    await store.updateRun({ source: storeRun.source, taskIds: [key.taskId],
+      resultLayout: { directories: { point: "c1" }, metadata: { point: 1 }, requestedMetrics: ["service/requests"] } });
+    if (reopen) {
+      await store.close();
+      await store.open(join(root, key.runId));
+    }
+    const paths = await store.allocate(key);
+    const phases = ["performance", "profiling"];
+    for (const phase of phases) {
+      await writeFile(join(paths.agent, "trajectory.json"), fixtureTrajectory([1, 2], key));
+      await moveStepEvidence(paths.root, phase, key);
+      await writeFile(join(paths.root, phase, "agentx-summary.json"), JSON.stringify({ kind: "agentx", phase }));
+    }
+    await store.commit(measurementRecord(key), await buildFileManifest(paths.root, []));
+    await store.flush();
+    for (const phase of phases) {
+      const traces = db.listTraces(key.runId, key.attemptId + "/" + phase);
+      expect(traces.map(trace => trace.kind).sort()).toEqual(["summary", "trajectory"]);
+      expect(traces.find(trace => trace.kind === "summary")?.payload).toMatchObject({ phase });
+    }
+    expect(RT.st.metrics.deduped).toBe(0);
+  } finally {
+    await store.close();
+    db.close();
+    RT.store = null;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("published ATIF checkpoints survive ingestion, outcome delivery and offline reimport unchanged", async () => {
+  await mkdir(resolve(".scratch"), { recursive: true });
+  const root = await mkdtemp(resolve(".scratch/atif-ingest-"));
+  const key = { runId: "run", taskId: "task", attemptId: "try" };
+  const db = collector(root);
   await mkdir(join(root, "agent"));
   const path = join(root, "agent", "trajectory.json");
   const writer = new TrajectoryWriter(path, key);
@@ -63,12 +118,15 @@ test("published ATIF checkpoints survive ingestion, outcome delivery and offline
     expect(() => assertAtif(doc, { ...key, taskId: "different" })).toThrow();
     await handleDoc(null, doc);
     await handleDoc(null, partial);
-    await handleDoc(null, { key, executionStatus: "completed", verdict: { passed: true } });
+    await handleDoc(null, storeRecord(key));
+    expect(db.getOutcome("run", "try")).toMatchObject({ reward: 1, success: true });
+    const point = { ...key, taskId: "point", attemptId: "other" };
+    await handleDoc(null, measurementRecord(point));
+    expect(db.listOutcomes("run").find(o => o.task_id === "point")).toMatchObject({ success: null, reward: null });
+    expect(outcomeFromResult({ key, executionStatus: "completed", verdict: { passed: true } })).toBeNull();
     expect(db.listTraces("run", "try").map(trace => trace.payload)).toStrictEqual([doc]);
-    expect(db.listEvents("run", "try")).toEqual([]);
     expect(await importStatic([["agent/trajectory.json", text]], "offline", "")).toMatchObject({ trajectory: 1 });
     expect(db.listTraces("offline", "try").map(trace => trace.payload)).toStrictEqual([doc]);
-    expect(db.listEvents("offline", "try")).toEqual([]);
     const phase = { ...doc, trajectory_id: "try/performance", extra: { ...doc.extra, step_path: "performance" } };
     const imported = await importStatic([
       ["performance/agent/trajectory.json", JSON.stringify(phase)],

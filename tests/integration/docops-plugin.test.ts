@@ -34,7 +34,7 @@ test("DocOps remains external until its Cordis plugin is loaded", async () => {
     model,
     auth,
     services: { default: { model, auth } },
-    solverService: "default",
+    serviceName: "default",
     configDirectory: cache,
     resolvePath: (path: string) => join(cache, path),
   };

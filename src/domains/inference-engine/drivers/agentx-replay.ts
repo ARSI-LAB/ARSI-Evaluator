@@ -1,3 +1,4 @@
+import type { Workload, WorkloadDriver, Measurement, PreparedDriver } from "../workload.js";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -5,10 +6,9 @@ import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
 import { expectNonEmptyString, expectPositiveNumber, expectRecord, rejectUnknown } from "../../../core/validation/input.js";
 import type { EnvironmentSession, RuntimeInstallation, RuntimeRequirement } from "../../../core/contracts/environment.js";
-import { TRAJECTORY_EVIDENCE_PATH, type SolveResult } from "../../../core/contracts/result.js";
-import type { AttemptContext, PreparedSolver, Solver, SolverProvenance } from "../../../core/contracts/solver.js";
-import type { PublicTask } from "../../../core/contracts/task.js";
-import { bindService, bindSolverService, type ServiceBinding, type PluginFactoryContext } from "../../../core/contracts/plugin.js";
+import { TRAJECTORY_EVIDENCE_PATH } from "../../../core/contracts/result.js";
+import type { AttemptContext, RuntimeProvenance } from "../../../core/contracts/component.js";
+import { bindService, bindComponentService, type ServiceBinding, type PluginFactoryContext } from "../../../core/contracts/plugin.js";
 import { captureServiceProfile } from "../../../runtimes/agentx/service-profile.js";
 import { collectionEvidence } from "../benchmarks/shared/service-collections.js";
 import { dockerHostModelEndpoint } from "../../../infrastructure/network/model-gateway.js";
@@ -71,14 +71,15 @@ async function collect(stream: AsyncIterable<Uint8Array>, maxBytes: number): Pro
   return Buffer.concat(chunks).toString("utf8");
 }
 
-export class AgentXReplaySolver implements Solver {
+export class AgentXReplayDriver implements WorkloadDriver {
+  readonly trajectory = "atif";
   readonly runtimeInstallation?: (signal: AbortSignal) => Promise<RuntimeInstallation>;
   private readonly binding: ServiceBinding;
   private lexicon: Promise<AgentXLexicon> | undefined;
   private loadPythonVersion?: string;
   constructor(private readonly config: AgentXReplayConfig, private readonly runtime: PluginFactoryContext) {
     if (config.telemetry) parseTelemetryConfig(config.telemetry, runtime.hardware);
-    this.binding = bindSolverService(runtime);
+    this.binding = bindComponentService(runtime);
     if (config.telemetry?.ascend && "mode" in config.telemetry.ascend && !["local", "docker"].includes(runtime.environmentName ?? ""))
       throw new TypeError("Local Ascend telemetry requires a local Docker host or local environment");
     if (this.binding.model.endpoint === null || this.binding.model.api !== "openai-completions")
@@ -92,7 +93,7 @@ export class AgentXReplaySolver implements Solver {
   }
   requirements(): RuntimeRequirement[] { return []; }
 
-  private vocabulary(signal: AbortSignal, previous?: SolverProvenance): Promise<AgentXLexicon> {
+  private vocabulary(signal: AbortSignal, previous?: RuntimeProvenance): Promise<AgentXLexicon> {
     if (this.config.loadNode) return this.lexicon ??= this.remoteVocabulary(this.config.loadNode, signal);
     return this.lexicon ??= lockAgentXLexicon(this.config.tokenizer ?? this.binding.model.name, this.config.tokenizerRevision,
       this.runtime.resolvePath(this.config.cacheDir), this.runtime.resolvePath, signal, previous, this.runtime.network);
@@ -110,18 +111,18 @@ export class AgentXReplaySolver implements Solver {
     return { source: "local:" + digest, revision: "local", digest, path };
   }
 
-  async provenance(signal: AbortSignal, previous?: SolverProvenance): Promise<SolverProvenance> {
+  async provenance(signal: AbortSignal, previous?: RuntimeProvenance): Promise<RuntimeProvenance> {
     const lexicon = await this.vocabulary(signal, previous);
     const pythonVersion = this.loadPythonVersion ?? (this.runtime.environmentName === "local" ? (await resolveAgentXPython(this.config.pythonExecutable, signal)).version : "3.12.14");
     return { harnessVersion: AGENTX_VERSION, bridgeDigest: await agentXBridgeDigest(signal), pythonVersion,
       lexiconSource: lexicon.source, lexiconRevision: lexicon.revision, lexiconDigest: lexicon.digest };
   }
 
-  async prepare(session: EnvironmentSession, context: AttemptContext): Promise<PreparedSolver> {
+  async prepare(session: EnvironmentSession, context: AttemptContext): Promise<PreparedDriver> {
     const lexicon = await this.vocabulary(context.signal);
     if (this.config.loadNode) {
       const python = await resolveAgentXPython(undefined, context.signal);
-      return { solve: (input, active) => this.execute(input, session, python.executable, join(agentXAssets, "load_node.py"), lexicon, active) };
+      return { runWorkload: (input, active) => this.execute(input, session, python.executable, join(agentXAssets, "load_node.py"), lexicon, active) };
     }
     await session.upload(lexicon.path, "agentx-tokenizer", context.signal);
     const local = this.runtime.environmentName === "local";
@@ -130,11 +131,11 @@ export class AgentXReplaySolver implements Solver {
     const python = local && root ? join(root, "venv", process.platform === "win32" ? "Scripts" : "bin", process.platform === "win32" ? "python.exe" : "python")
       : "/opt/agentx/bin/python";
     const runner = local && root ? join(root, "bridge", "runner.py") : "/opt/agentx-bridge/runner.py";
-    return { solve: (input, active) => this.execute(input, session, python, runner, lexicon, active) };
+    return { runWorkload: (input, active) => this.execute(input, session, python, runner, lexicon, active) };
   }
 
-  async solve(input: PublicTask, session: EnvironmentSession, context: AttemptContext): Promise<SolveResult> {
-    return await (await this.prepare(session, context)).solve(input, context);
+  async runWorkload(input: Workload, session: EnvironmentSession, context: AttemptContext): Promise<Measurement> {
+    return await (await this.prepare(session, context)).runWorkload(input, context);
   }
 
   private async readBridgeTrajectory(session: EnvironmentSession, context: AttemptContext) {
@@ -154,8 +155,8 @@ export class AgentXReplaySolver implements Solver {
     }
   }
 
-  private async execute(input: PublicTask, session: EnvironmentSession, python: string, runner: string,
-    lexicon: AgentXLexicon, context: AttemptContext): Promise<SolveResult> {
+  private async execute(input: Workload, session: EnvironmentSession, python: string, runner: string,
+    lexicon: AgentXLexicon, context: AttemptContext): Promise<Measurement> {
     const workload = parseWorkload(input.payload);
     const collection = workload.collection;
     const profile = collection?.type === "profiling" ? collection.profiling : undefined;
@@ -210,7 +211,7 @@ export class AgentXReplaySolver implements Solver {
       if (usage.outputTokens !== null) document.final_metrics.total_completion_tokens = usage.outputTokens;
       if (usage.totalTokens !== null) document.final_metrics.extra = { total_tokens: usage.totalTokens };
       await publishTrajectory(join(context.paths.agent, "trajectory.json"), document);
-      return { finalText, usage, observations: summary };
+      return { summary: finalText, usage, observations: summary };
     } catch (error) {
       if (collection) {
         const failure = { status: "failed", error: redactDiagnostic(
@@ -226,7 +227,7 @@ export class AgentXReplaySolver implements Solver {
     }
   }
 
-  private async executeMeasurement(input: PublicTask, session: EnvironmentSession, python: string, runner: string,
+  private async executeMeasurement(input: Workload, session: EnvironmentSession, python: string, runner: string,
     lexicon: AgentXLexicon, context: AttemptContext, binding: ServiceBinding, sampling?: HostNpuSampling, warmup = false) {
     const workload = parseWorkload(input.payload);
     const diagnostic = workload.collection?.type === "profiling";
@@ -238,7 +239,7 @@ export class AgentXReplaySolver implements Solver {
     const envPath = this.runtime.environmentName === "local" ? join : posix.join;
     const tokenizerPath = envPath(session.workdir, "agentx-tokenizer");
     const phase = diagnostic ? "profiling" : "performance";
-    const request = { schemaVersion: 1, key: context.key, prompt: input.prompt, workload, ...endpoint,
+    const request = { schemaVersion: 1, key: context.key, prompt: input.label, workload, ...endpoint,
       ...(this.config.loadNode ? { remoteTokenizerDigest: lexicon.digest } : {}),
       ...(workload.collection?.type === "performance" && workload.collection.engineMetrics ? { engineMetrics: {
         sampleWindow: workload.collection.sampleWindow, names: workload.collection.engineMetrics, apiKey: binding.auth.value,

@@ -34,8 +34,8 @@ test("doctor uses the resolved generator and probes the selected load environmen
 
 test("doctor resolves all caller-managed SSH trust files", async () => {
   const ctx = await context();
-  const solverConfig = ctx.experiment.solver.config as Record<string, any>;
-  const ssh = solverConfig.remote.ssh as Record<string, unknown>;
+  const driverConfig = ctx.experiment.components.driver?.config as Record<string, any>;
+  const ssh = driverConfig.remote.ssh as Record<string, unknown>;
   ssh.identityFile = "trust/key";
   ssh.knownHostsFile = "trust/known_hosts";
   ssh.sshConfigFile = "trust/config";
@@ -71,7 +71,8 @@ test("fixed GSM8K previews the per-pass warmup count for every concurrency", asy
 test.each(["dataset", "native"])("%s pressure previews match the runner for each concurrency and pass", async type => {
   const ctx = await context();
   ctx.experiment.services.default = { ...ctx.experiment.services.default!, name: "vl", endpoint: "https://example.invalid/proxy/v1" };
-  ctx.experiment.solver.config.tokenizerPath = "/vl";
+  if (!ctx.experiment.components.driver) throw new Error("Expected driver");
+  ctx.experiment.components.driver.config.tokenizerPath = "/vl";
   const dataset = "textvqa_gen_base64";
   const backend = "vllm_api_general_chat";
   const selection = type === "native" ? { nativeArgs: ["--models", backend, "--datasets", dataset] } : { backend, datasets: dataset };
@@ -105,7 +106,8 @@ test.each(["dataset", "native"])("%s pressure previews match the runner for each
 test("native inspection and the Python runner agree on service binding, argument order and concurrency", async () => {
   const ctx = await context();
   ctx.experiment.services.default = { ...ctx.experiment.services.default!, name: "vl", endpoint: "https://[::1]:8443/proxy/v1/completions/" };
-  ctx.experiment.solver.config.tokenizerPath = "/vl";
+  if (!ctx.experiment.components.driver) throw new Error("Expected driver");
+  ctx.experiment.components.driver.config.tokenizerPath = "/vl";
   const nativeArgs = ["--models", "vllm_api_general", "--datasets", "gsm8k_gen", "--debug", "--debug"];
   const native = parseNativeConfig({ nativeArgs, concurrency: [1, 8] });
   const preview = aisbenchCommands.inspect!(native, ctx)!;

@@ -1,6 +1,6 @@
-import type { BenchmarkRunPlan } from "./benchmark.js";
+import type { UnitPlan } from "./benchmark.js";
 import type { Failure, PreparationRound, TaskPreparationTiming } from "./result.js";
-import type { PreparedTask } from "./task.js";
+import type { UnitTask } from "./protocol.js";
 import type { RunStore } from "./run-store.js";
 import type { ProgressListener } from "../progress/progress.js";
 import type { EffectiveConfig } from "./config.js";
@@ -16,9 +16,9 @@ export type TaskPreparationContext = {
   roundSignal: AbortSignal;
 };
 
-export type TaskPreparer = (task: PreparedTask, signal: AbortSignal, context: TaskPreparationContext) => Promise<PreparedTask>;
+export type TaskPreparer = (task: UnitTask, signal: AbortSignal, context: TaskPreparationContext) => Promise<UnitTask>;
 
-export type ReadyTask = { task: PreparedTask; timing: TaskPreparationTiming; failure?: Failure };
+export type ReadyTask = { task: UnitTask; timing: TaskPreparationTiming; failure?: Failure };
 
 export type PreparationPipeline = {
   tasks: AsyncIterable<ReadyTask>;
@@ -40,6 +40,6 @@ export type PreparationContext = {
 export type TaskPlacement = { taskId: string; nodeId: string };
 
 export type ScheduledPreparation = (
-  | { tasks: BenchmarkRunPlan["tasks"]; pipeline?: never }
+  | { tasks: UnitPlan["tasks"]; pipeline?: never }
   | { pipeline: PreparationPipeline; tasks?: never }
 ) & { placements?: TaskPlacement[] };

@@ -8,7 +8,7 @@ import { join, resolve, sep } from "node:path";
 import { exportAnalysis } from "./analysis-service.js";
 import { dirRoots, findDirByName, hasResults } from "./discovery.js";
 import { collectDirEntries, importStatic, parseFilesPayload } from "./importer.js";
-import { enqueue, materializeAttempt, spoolDir, spoolWrite } from "./ingest.js";
+import { enqueue, spoolDir, spoolWrite } from "./ingest.js";
 import { type Lang, langOfHeaders, msg } from "./i18n.js";
 import * as LLM from "./llm-analysis.js";
 import { RT, authorized, type Subscriber } from "./runtime.js";
@@ -208,7 +208,7 @@ export function registerIngestRoutes(router: Router): void {
     const entries = parseFilesPayload(files);
     if (entries.length === 0) {
       return replyJson(
-        { error: msg(lang, "No recognizable files (agentx-summary.json / trajectory.json / trajectory.jsonl)", "没有可识别的文件（agentx-summary.json / trajectory.json / trajectory.jsonl）") },
+        { error: msg(lang, "No recognizable files (agentx-summary.json / trajectory.json)", "没有可识别的文件（agentx-summary.json / trajectory.json）") },
         400,
       );
     }
@@ -235,25 +235,7 @@ export function registerIngestRoutes(router: Router): void {
     const burst: string[] = [": connected\n\n", `: ${" ".repeat(2048)}\n\n`];
     let count = 0;
     for (const trace of RT.db.replayTraces(session, epoch, RT.cfg.replayMax)) {
-      let payload = trace.payload;
-      // Old agentx traces lack started_at/ended_at; rebuild them from events when available
-      // so the overview shows real timings.
-      const body = trace.payload as Obj | null;
-      if (
-        trace.kind === "trajectory" &&
-        body !== null &&
-        typeof body === "object" &&
-        (body.started_at === null || body.started_at === undefined) &&
-        (!Array.isArray(body.steps) || body.steps.length === 0) &&
-        trace.session &&
-        RT.db.listEvents(String(trace.epoch), String(trace.session)).length > 0
-      ) {
-        try {
-          payload = materializeAttempt(String(trace.epoch), String(trace.session));
-        } catch {
-          RT.st.metrics.processing_errors += 1;
-        }
-      }
+      const payload = trace.payload;
       burst.push(
         sse("ingest", {
           session: trace.session,
@@ -391,9 +373,7 @@ export function registerIngestRoutes(router: Router): void {
       `trace_unknown_format_lines_total ${m.unknown_format_lines}`,
       `trace_processing_errors_total ${m.processing_errors}`,
       `trace_dead_letter_total ${m.dead_letter_lines}`,
-      `trace_events_accepted_total ${m.events_accepted}`,
       `trace_outcomes_accepted_total ${m.outcomes_accepted}`,
-      `trace_unknown_event_lines_total ${m.unknown_event_lines}`,
       `trace_db_errors_total ${m.db_errors}`,
       `trace_sse_dropped_total ${m.sse_dropped}`,
       `trace_retention_purged_epochs_total ${m.retention_purged_epochs}`,

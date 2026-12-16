@@ -14,7 +14,7 @@ export function apply(ctx: Context): void {
       return config.runIndexDirectory === undefined ? {} : { runIndexDirectory: String(config.runIndexDirectory) };
     },
     (config, runtime) => {
-      const store = new LocalRunStore(config.runIndexDirectory === undefined ? undefined : runtime.resolvePath(config.runIndexDirectory));
+      const store = new LocalRunStore(config.runIndexDirectory === undefined ? undefined : runtime.resolvePath(config.runIndexDirectory), runtime.resultCodec);
       ctx.effect(() => () => store.close(), "local store writer lock");
       return store;
     },

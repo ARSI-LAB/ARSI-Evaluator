@@ -74,7 +74,7 @@ export function inspectDependencies(directory = root) {
         violations.add("boundary:" + file + " -> " + target);
       if (to === "domains") {
         const domain = file.split("/")[1], dependency = target.split("/")[1];
-        const composition = ["application/diagnostics/network-plan.ts", "application/report/compare-recommendation.ts", "plugins/index.ts", "plugins/benchmarks/index.ts", "plugins/solvers/index.ts", "plugins/metrics/index.ts", "plugins/reporters/markdown.ts"].includes(file);
+        const composition = ["application/diagnostics/network-plan.ts", "application/report/compare-recommendation.ts", "plugins/index.ts", "plugins/benchmarks/index.ts", "plugins/metrics/index.ts", "plugins/reporters/markdown.ts"].includes(file);
         if (from === "domains" ? dependency !== domain && dependency !== "shared" : !composition)
           violations.add("boundary:" + file + " -> " + target);
       }

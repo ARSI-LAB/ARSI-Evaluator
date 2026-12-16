@@ -1,3 +1,4 @@
+import { harnessResult } from "../../src/domains/harness/result.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,7 +9,7 @@ import { runEngine } from "../../src/application/run-engine.js";
 import { runTask } from "../../src/core/execution/run-task.js";
 import { onDemand } from "../../src/core/preparation/task-preparation.js";
 import { planBenchmarkRun } from "../../src/domains/harness/benchmarks/plan-run.js";
-import type { VerificationRuntime, VerificationRuntimeSession } from "../../src/core/contracts/verification-runtime.js";
+import type { VerificationRuntime, VerificationRuntimeSession } from "../../src/domains/harness/contracts/verification-runtime.js";
 import type { EnvironmentSpec } from "../../src/core/contracts/environment.js";
 import { createTaskPreparer } from "../../src/core/preparation/materialize-task.js";
 
@@ -59,7 +60,7 @@ test.each(["direct", "batch", "pipeline"] as const)("%s waits for verifier depen
   finally { ready.resolve(); }
   const snapshot = await running;
   expect(snapshot.records[0]).toMatchObject({ executionStatus: "completed", cleanupStatus: "cleaned",
-    environments: { verificationRuntime: { image: "private-image" } }, verdict: { score: 1 } });
+    environments: { verificationRuntime: { image: "private-image" } }, result: { payload: { verdict: { score: 1 } } } });
   expect(events.filter(event => event.startsWith("runtime."))).toEqual(["runtime.materialize", "runtime.prepare", "runtime.verify", "runtime.cleanup"]);
   expect(events).not.toContain("verify");
   expect(JSON.stringify(inputs)).not.toMatch(/private-image|private-solution|verificationRuntime/);
@@ -97,7 +98,7 @@ test.each(["batch", "pipeline", "worker"] as const)("%s prepares solver, solve, 
       const task = await components.benchmark.prepare({ id, recordKey: id }, source, signal);
       return materialize(task, signal, { roundId: "worker-round", attemptId: id, concurrency: 3, defaultTimeoutSeconds: 5, roundSignal: signal });
     }));
-    expect(tasks.every(task => task.verificationRuntime !== undefined)).toBe(true);
+    expect(tasks.every(task => "verificationRuntime" in task && task.verificationRuntime !== undefined)).toBe(true);
   } else {
     const snapshot = await runEngine({ components, config, signal: new AbortController().signal });
     expect(snapshot.run.status).toBe("completed");
@@ -113,7 +114,7 @@ test.each(["direct", "batch", "pipeline"] as const)("%s preparation failure prev
   const snapshot = await runEngine({ components, config, signal: new AbortController().signal });
   expect(inputs).toHaveLength(0); expect(events).not.toContain("runtime.prepare");
   expect(snapshot.records[0]?.errors.some(error => error.message.includes("verifier dependency unavailable"))).toBe(true);
-  expect(snapshot.records[0]?.scoreStatus).toBe("invalid");
+  expect(snapshot.records[0]?.assessment.status).toBe("unavailable");
 });
 
 test.each(["verify-error", "cancel", "cleanup-error"] as const)("verifier lifecycle records %s and attempts all cleanup", async mode => {
@@ -125,7 +126,7 @@ test.each(["verify-error", "cancel", "cleanup-error"] as const)("verifier lifecy
   const snapshot = await runEngine({ components, config, signal: cancel.signal });
   expect(events).toContain("runtime.cleanup"); expect(events).toContain("solve.cleanup");
   expect(snapshot.records[0]?.errors.some(error => error.phase === (mode === "cleanup-error" ? "cleanup" : "verify"))).toBe(true);
-  if (mode === "cleanup-error") expect(snapshot.records[0]).toMatchObject({ scoreStatus: "valid", cleanupStatus: "unconfirmed", verdict: { score: 1 } });
+  if (mode === "cleanup-error") expect(snapshot.records[0]).toMatchObject({ assessment: { status: "valid" }, result: { payload: { verdict: { score: 1 } } }, cleanupStatus: "unconfirmed",  });
 });
 
 test("a verifier handle returned after cancellation and cleanup deadline is still disposed", async () => {
@@ -169,7 +170,7 @@ test("each step closes its private verifier before the next step can use the sol
   await components.store.create(join(root, "runs"), { ...storeRun, source, taskIds: ["a"] }, {});
   const record = await runTask(onDemand(job), components, source, new AbortController().signal);
   expect(record).toMatchObject({ executionStatus: "completed", cleanupStatus: "cleaned" });
-  expect(record.steps?.map(step => step.verdict?.score)).toEqual([1, 1]);
+  expect(harnessResult(record)?.steps?.map(step => step.verdict?.score)).toEqual([1, 1]);
   expect(events.filter(event => /^(verify:|close:|next\.solve|solve\.cleanup)/u.test(event))).toEqual([
     "verify:first", "close:first", "next.solve", "verify:second", "close:second", "solve.cleanup",
   ]);

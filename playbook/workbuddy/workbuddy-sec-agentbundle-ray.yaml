@@ -6,10 +6,11 @@ services:
 benchmark:
   name: workbuddy
   scenario: security
+scheduler:
+  name: ray
+  concurrency: 2
+evaluation:
   solver:
     name: agentbundle
     config:
       path: ./bundles/dsh-workbuddy-sec
-scheduler:
-  name: ray
-  concurrency: 2

@@ -1,3 +1,4 @@
+import { inferenceResult } from "../../result.js";
 import type { AttemptRecord } from "../../../../core/contracts/result.js";
 import { isEvaluationComplete } from "../../../../core/results/evaluation-outcome.js";
 import { expectPositiveInteger, expectRecord } from "../../../../core/validation/input.js";
@@ -35,14 +36,12 @@ function meanLatency(values: number[]): number {
 
 export function summarizeSamples(observations: Record<string, unknown>, workload: { requests: number; warmup: number }) {
   const vllm = observations.protocol === "vllm";
-  const legacy = observations.version === 1;
-  if ((!legacy && observations.version !== 2) || !Array.isArray(observations.samples)) throw new TypeError("Invalid recommendation observations");
+  if (observations.version !== 2 || !Array.isArray(observations.samples)) throw new TypeError("Invalid recommendation observations");
   const latencies: number[] = [];
   const indices = { warmup: new Set<number>(), measure: new Set<number>() };
   let consumedInputTokens = 0;
   let knownInputTokens = Array.isArray(observations.inputTokens);
   let prompts = 0, sidValidRequests = 0, finiteScoreRequests = 0, outputTokens = 0, validRequests = 0;
-  let knownTokens = true, knownStatus = true;
   let invalidChoiceCount = false;
   for (const value of observations.samples) {
     const sample = expectRecord(value, "recommendation sample");
@@ -55,12 +54,9 @@ export function summarizeSamples(observations: Record<string, unknown>, workload
     if (phase === "warmup") continue;
     prompts += expectPositiveInteger(sample.promptCount, "sample.promptCount");
     if (error !== null && typeof error !== "string") throw new TypeError("Invalid recommendation request error");
-    if (legacy && error !== null) knownStatus = false;
-    if (!legacy && sample.status !== "ok" && sample.status !== "error") throw new TypeError("Invalid recommendation request status");
-    // Older clients could mark multi-choice responses successful and sum every candidate's tokens.
-    const completed = legacy ? error === null : sample.status === "ok";
-    const countRequired = completed && (!legacy || sample.choiceCount !== undefined);
-    if ((countRequired || sample.expectedChoiceCount !== undefined) && sample.choiceCount !== 1) {
+    if (sample.status !== "ok" && sample.status !== "error") throw new TypeError("Invalid recommendation request status");
+    const completed = sample.status === "ok";
+    if ((completed || sample.expectedChoiceCount !== undefined) && sample.choiceCount !== 1) {
       invalidChoiceCount = true;
       continue;
     }
@@ -70,17 +66,14 @@ export function summarizeSamples(observations: Record<string, unknown>, workload
     if (typeof inputLength === "number" && Number.isSafeInteger(inputLength) && inputLength >= 0) consumedInputTokens += inputLength;
     else knownInputTokens = false;
     latencies.push(nonnegative(e2eMs, "latency"));
-    const tokens = legacy ? (Array.isArray(sample.outputIds) ? sample.outputIds.length : null) : sample.outputTokens;
-    if (tokens === null && legacy) knownTokens = false;
-    else {
-      if (typeof tokens !== "number" || !Number.isSafeInteger(tokens) || tokens < 0) throw new TypeError("Invalid recommendation output token count");
-      outputTokens += tokens;
-    }
-    if (!legacy && (typeof sample.sidValid !== "boolean" || (typeof sample.scoresFinite !== "boolean" && !(vllm && sample.scoresFinite === null))))
+    const tokens = sample.outputTokens;
+    if (typeof tokens !== "number" || !Number.isSafeInteger(tokens) || tokens < 0) throw new TypeError("Invalid recommendation output token count");
+    outputTokens += tokens;
+    if (typeof sample.sidValid !== "boolean" || (typeof sample.scoresFinite !== "boolean" && !(vllm && sample.scoresFinite === null)))
       throw new TypeError("Missing recommendation choice checks");
-    if (legacy || sample.sidValid) sidValidRequests++;
-    if (legacy || sample.scoresFinite) finiteScoreRequests++;
-    if (legacy || (sample.sidValid && (sample.scoresFinite || (vllm && sample.scoresFinite === null)))) validRequests++;
+    if (sample.sidValid) sidValidRequests++;
+    if (sample.scoresFinite) finiteScoreRequests++;
+    if ((sample.sidValid && (sample.scoresFinite || (vllm && sample.scoresFinite === null)))) validRequests++;
   }
   const attempted = indices.measure.size, ok = latencies.length;
   const invalidReasons: string[] = [];
@@ -91,22 +84,22 @@ export function summarizeSamples(observations: Record<string, unknown>, workload
   if (!vllm && observations.resetOk !== true) invalidReasons.push("计数器重置未确认");
   const valid = invalidReasons.length === 0;
   latencies.sort((a, b) => a - b);
-  const percentile = (q: number) => knownStatus ? latencies[Math.ceil(ok * q) - 1] ?? 0 : null;
-  const mean = knownStatus ? meanLatency(latencies) : null;
-  const total = knownStatus && knownTokens ? outputTokens : null;
-  const meanTokens = total === null ? null : ok ? total / ok : 0;
-  const wall = legacy ? null : nonnegative(observations.wallSeconds, "measurement window");
-  const client = { requests: attempted, success: knownStatus ? ok : null, failed: knownStatus ? attempted - ok : null,
-    sidValidRequests: knownStatus ? sidValidRequests : null, scoresFiniteRequests: knownStatus && (!vllm || finiteScoreRequests > 0) ? finiteScoreRequests : null,
+  const percentile = (q: number) => latencies[Math.ceil(ok * q) - 1] ?? 0;
+  const mean = meanLatency(latencies);
+  const total = outputTokens;
+  const meanTokens = ok ? total / ok : 0;
+  const wall = nonnegative(observations.wallSeconds, "measurement window");
+  const client = { requests: attempted, success: ok, failed: attempted - ok,
+    sidValidRequests: sidValidRequests, scoresFiniteRequests: (!vllm || finiteScoreRequests > 0) ? finiteScoreRequests : null,
     e2eMs: { mean, min: latencies[0] ?? null, max: latencies.at(-1) ?? null, p90: percentile(0.9), p50: percentile(0.5), p95: percentile(0.95), p99: percentile(0.99) },
     inputTokens: knownInputTokens ? consumedInputTokens : null,
     inputTokensPerSecond: knownInputTokens && wall ? consumedInputTokens / wall : null,
-    outputTokensPerSecond: total !== null && wall ? total / wall : null,
-    totalTokensPerSecond: knownInputTokens && total !== null && wall ? (consumedInputTokens + total) / wall : null,
-    successfulRequestsPerSecond: knownStatus && wall ? ok / wall : null,
+    outputTokensPerSecond: wall ? total / wall : null,
+    totalTokensPerSecond: knownInputTokens && wall ? (consumedInputTokens + total) / wall : null,
+    successfulRequestsPerSecond: wall ? ok / wall : null,
     streamingTtftMs: null, interTokenLatencyMs: null, streamingTpotMs: null,
-    outputTokens: total, meanOutputTokens: meanTokens, tpotMs: meanTokens === null || mean === null ? null : meanTokens ? mean / meanTokens : 0,
-    wallElapsedSeconds: wall === null ? null : Number(wall.toFixed(6)), qps: wall === null ? null : wall > 0 ? attempted / wall : 0 };
+    outputTokens: total, meanOutputTokens: meanTokens, tpotMs: meanTokens ? mean / meanTokens : 0,
+    wallElapsedSeconds: Number(wall.toFixed(6)), qps: wall > 0 ? attempted / wall : 0 };
   return { valid, invalidReasons, p50Ms: valid ? client.e2eMs.p50 : null, successfulRequests: validRequests, attemptedRequests: attempted, prompts, client };
 }
 
@@ -118,11 +111,13 @@ export function pointCoordinates(id: string) {
 }
 
 export function savedPhase(record: AttemptRecord | undefined, phase: "performance" | "profiling") {
-  const step = record?.steps?.find(item => item.name === phase);
-  const value = (record?.steps ? step?.solve : record?.solve)?.observations;
+  const result = inferenceResult(record);
+  const step = result?.steps?.find(item => item.name === phase);
+  const saved = result?.steps ? step : result;
+  const value = saved?.measurement?.observations;
   const evidence = value && typeof value === "object" && !Array.isArray(value) &&
     (phase === "profiling" ? !!value.profile : Array.isArray(value.samples)) ? value : null;
-  const valid = !!evidence && !!record && (record.steps ? !!step?.verdict && !step.errors.length :
+  const valid = !!evidence && !!record && (result?.steps ? !!step?.verdict && !step.errors.length :
     isEvaluationComplete(record) && ![record.collection.trajectory, record.collection.artifacts].some(state => state === "missing" || state === "partial"));
   return { evidence, valid };
 }
