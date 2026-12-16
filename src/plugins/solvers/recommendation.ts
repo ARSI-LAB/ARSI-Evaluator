@@ -48,7 +48,7 @@ export class RecommendationSolver implements Solver {
     const service = this.service;
     if (!service) throw new Error("Missing GR collection service or credentials");
     const { signal } = context;
-    const trajectory = new TrajectoryWriter(join(context.paths.agent, "trajectory.jsonl"), context.key);
+    const trajectory = new TrajectoryWriter(join(context.paths.agent, "trajectory.json"), context.key);
     const directory = join(context.paths.root, payload.collection === "profiling" ? "profiling" : "performance");
     const output = join(directory, "outputs");
     let sampling: HostNpuSampling | undefined;
