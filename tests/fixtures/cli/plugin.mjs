@@ -6,6 +6,19 @@ export function apply(ctx) {
   const config = value => value;
   ctx.evaluator.registerProfile({ role: "benchmark", id: "cli-fixture", protocol: "harness" });
   ctx.evaluator.register("benchmark", "cli-fixture", config, options => ({
+    ...(options.mode === "private-verifier" && { verificationRuntime: {
+      async materialize() { return { ready: true }; },
+      async prepare() {
+        return {
+          metadata: { private: true },
+          async verify(result) {
+            const passed = result.finalText === "42";
+            return { score: Number(passed), passed, details: {} };
+          },
+          async dispose() {},
+        };
+      },
+    } }),
     async resolveSource() {
       if (options.mode === "python-file-error") throw new Error("FileNotFoundError: [Errno 2] No such file or directory: reward.json");
       if (options.mode === "source-error") throw new TypeError("fetch failed", {

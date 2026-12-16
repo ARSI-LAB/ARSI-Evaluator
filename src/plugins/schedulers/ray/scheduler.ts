@@ -43,7 +43,7 @@ export class RayScheduler implements TaskScheduler {
   private client: RayClient | undefined;
   private server: Awaited<ReturnType<typeof startTransferReceiver>> | undefined;
   private packageDigest = "";
-  private previous = new Map<string, AttemptKey[]>();
+  private recoveryKeys = new Map<string, AttemptKey[]>();
   private solverRuntime: RuntimePayload | undefined;
   private readonly prepared = new Map<string, RemotePreparation>();
   constructor(
@@ -57,7 +57,8 @@ export class RayScheduler implements TaskScheduler {
     if (!context.store.importAttempt || !context.store.updateRemoteAttempt)
       throw new Error("Ray requires a store with remote admission and lifecycle support");
     this.context = context;
-    this.previous = Map.groupBy((await context.store.listAttempts()).map(item => item.key), key => key.taskId);
+    const unresolved = (await context.store.listAttempts()).filter(item => !item.record || hasUnconfirmedCleanup(item.record));
+    this.recoveryKeys = Map.groupBy(unresolved.map(item => item.key), key => key.taskId);
     const config = context.safeConfig as unknown as EffectiveConfig;
     await this.connect({ session: context.run, safeConfig: context.safeConfig,
       ...(context.log ? { log: context.log } : {}), ...(context.onProgress ? { onProgress: context.onProgress } : {}) }, signal,
@@ -314,7 +315,7 @@ export class RayScheduler implements TaskScheduler {
       config: { ...this.portableExperiment(config), run: { ...config.run, timeoutSeconds } },
       packageDigest: this.packageDigest,
       uploadEndpoint: this.collectorUrl(),
-      previousAttempts: this.previous.get(job.taskId) ?? [],
+      previousAttempts: this.recoveryKeys.get(job.taskId) ?? [],
       ...(this.configTransport ? { configTransport: this.configTransport } : {}),
     });
     const preparation = this.prepared.get(job.taskId);

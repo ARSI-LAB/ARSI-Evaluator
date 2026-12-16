@@ -41,6 +41,7 @@ export type RemoteJob = {
   pluginVersions: Record<string, string>;
   packageDigest: string;
   uploadEndpoint: string;
+  /** Only interrupted attempts and attempts whose cleanup was not confirmed. */
   previousAttempts: AttemptKey[];
   protocolDigest: string;
   runtimeProvenance?: RuntimeProvenance;

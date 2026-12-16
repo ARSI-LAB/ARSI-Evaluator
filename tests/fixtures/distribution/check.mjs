@@ -178,16 +178,26 @@ if (spawnSync(openssl, ["version"], { windowsHide: true }).status !== 0) {
       source: { source: "cli-fixture", revision: "fixed", files: [], metadata: {} },
       safeConfig: { hardware: "npu", benchmark: { name: "cli-fixture", config: {} }, environment: { name: "local", config: {} }, protocol: "harness", runtimeSlot: "solver", components: { solver: { name: "cli-fixture", service: "default", config: {} } }, timeoutSeconds: 20 },
       pluginVersions: registry.pluginVersions, packageDigest: digest, uploadEndpoint: collector.url, previousAttempts: [] };
-    const worker = await run("dist/application/ray/node-worker.js", [], JSON.stringify({ remote, nodeId: "controlled-node", hostname: "controlled-host" }), workerEnv);
+    const workerInput = job => JSON.stringify({ remote: job, nodeId: "controlled-node", hostname: "controlled-host" });
+    const first = { ...remote, safeConfig: { ...remote.safeConfig,
+      benchmark: { name: "cli-fixture", config: { mode: "private-verifier" } } } };
+    const worker = await run("dist/application/ray/node-worker.js", [], workerInput(first), workerEnv);
     assert.equal(worker.code, 0, worker.stderr + worker.stdout);
     assert.equal(JSON.parse(worker.stdout).nodeId, "controlled-node");
     assert.equal(accepted.length, 1); assert.equal(accepted[0].result.executionStatus, "completed");
     assert.equal(accepted[0].result.assessment.score, 1);
-    record("workerEntry executes a real attempt and uploads evidence over HTTPS");
+    assert.deepEqual(accepted[0].result.environments.verificationRuntime, { private: true });
+    record("workerEntry accepts a private verifier without recovery on first execution and uploads evidence over HTTPS");
+    const retryJob = { ...first.job, runId: randomUUID(), attemptId: randomUUID() };
+    const recovery = await run("dist/application/ray/node-worker.js", [], workerInput({ ...first, job: retryJob,
+      previousAttempts: [{ runId: retryJob.runId, taskId: retryJob.taskId, attemptId: randomUUID() }] }), workerEnv);
+    assert.equal(recovery.code, 1);
+    assert.equal(JSON.parse(recovery.stdout).errorCode, "CLEANUP_FAILED");
+    assert.equal(accepted.length, 1);
+    record("workerEntry requires recovery when a previous attempt may still own resources");
     const batch = { ...remote, job: { ...remote.job, runId: randomUUID(), attemptId: randomUUID() },
       preparation: { mode: "prepare", roundId: randomUUID(), nodeId: "controlled-node", deadlineAt: null, digest: null,
         concurrency: 1, defaultTimeoutSeconds: 30, environmentTimeoutSeconds: null } };
-    const workerInput = job => JSON.stringify({ remote: job, nodeId: "controlled-node", hostname: "controlled-host" });
     const ready = await run("dist/application/ray/node-worker.js", [], workerInput(batch), workerEnv);
     assert.equal(ready.code, 0, ready.stderr + ready.stdout);
     const { preparationDigest } = JSON.parse(ready.stdout);

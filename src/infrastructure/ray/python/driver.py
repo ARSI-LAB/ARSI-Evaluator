@@ -79,12 +79,13 @@ def run_node(job):
     try:
         child.stdin.write(json.dumps(payload).encode("utf-8"))
         child.stdin.close()
-        preparation = job.get("preparation", {})
-        if preparation.get("mode") == "prepare" and preparation.get("deadlineAt") is not None:
+        preparation = job["preparation"]
+        preparing = preparation is not None and preparation["mode"] == "prepare"
+        if preparing and preparation["deadlineAt"] is not None:
             from datetime import datetime
             remaining = datetime.fromisoformat(preparation["deadlineAt"].replace("Z", "+00:00")).timestamp() - time.time()
             deadline = time.monotonic() + max(0, remaining) + 30
-        elif preparation.get("mode") == "prepare":
+        elif preparing:
             deadline = float("inf")  # Stage timers and the coordinator own preparation cancellation.
         else:
             deadline = time.monotonic() + job["safeConfig"]["timeoutSeconds"] + 300
@@ -116,8 +117,8 @@ def run_node(job):
                     pass
             raise RuntimeError("Ray node worker failed; inspect retained node attempt evidence")
         result = json.loads(output.decode("utf-8"))
-        fields = {"preparationDigest", "nodeId", "hostname"} if preparation.get("mode") == "prepare" else {"receipt", "nodeId", "hostname"}
-        optional_fields = {"warnings", "environmentTimeouts"} if preparation.get("mode") == "prepare" else {"warnings"}
+        fields = {"preparationDigest", "nodeId", "hostname"} if preparing else {"receipt", "nodeId", "hostname"}
+        optional_fields = {"warnings", "environmentTimeouts"} if preparing else {"warnings"}
         if not isinstance(result, dict) or set(result) - optional_fields != fields:
             raise RuntimeError("Invalid Ray node worker response")
         warnings = result.get("warnings", [])

@@ -264,8 +264,10 @@ export async function executeRemoteNode(input: unknown, node: NodeConfig, token:
     if (!previous) {
       cancellation.signal.throwIfAborted();
       const source = await validateSource();
-      await components.environment.recoverAttempts?.(remote.previousAttempts, cancellation.signal);
-      await components.protocol.recover?.(components.benchmark, remote.previousAttempts, cancellation.signal, true);
+      if (remote.previousAttempts.length) {
+        await components.environment.recoverAttempts?.(remote.previousAttempts, cancellation.signal);
+        await components.protocol.recover?.(components.benchmark, remote.previousAttempts, cancellation.signal, true);
+      }
       await runTask({ job: remote.job, preparation }, components, source, cancellation.signal, {
         timeoutSeconds: remote.safeConfig.timeoutSeconds,
         ...(remote.safeConfig.protocolOptions && { protocolOptions: remote.safeConfig.protocolOptions }),

@@ -146,24 +146,10 @@ await cp(new URL("../src/runtimes/agentbundle/assets/run.mjs", import.meta.url),
   new URL("run.mjs", agentBundleAssets));
 // Cluster Jobs runtime is shipped and hashed with the same package as the CLI.
 await mkdir(new URL("application/ray/entries/", distribution), { recursive: true });
-await mkdir(new URL("adapters/ray/", distribution), { recursive: true });
 for (const name of ["jobs-entry", "jobs-gateway", "jobs-retry-entry"]) {
   const code = await readFile(new URL(`../src/application/ray/entries/${name}.mjs`, import.meta.url), "utf8");
   await writeFile(new URL(`application/ray/entries/${name}.mjs`, distribution), code.replaceAll("../../../../dist/", "../../../"));
-  await writeFile(new URL(`adapters/ray/${name}.js`, distribution), `await import("../../application/ray/entries/${name}.mjs");\n`);
 }
-await writeFile(new URL("adapters/ray/node-worker.js", distribution),
-  'import { startNodeWorker } from "../../application/ray/node-worker.js";\nawait startNodeWorker().catch(() => { process.stderr.write("Ray node execution failed; retained node evidence may contain details.\\n"); process.exitCode = 1; });\n');
-await cp(new URL("infrastructure/ray/python/", distribution), new URL("adapters/ray/python/", distribution), { recursive: true });
-// The legacy runner directory remains a complete, independently installable bundle.
-const legacyPi = new URL("adapters/harness/pi/", distribution);
-await mkdir(legacyPi, { recursive: true });
-const legacyNames = new Set([...copiedModules.values(), "model-defaults.json", "runtime-package.json", "runtime-lock.json"]);
-for (const name of legacyNames) await cp(new URL(name, root), new URL(name, legacyPi));
-const legacyBody = { schemaVersion: 1, algorithm: "sha256", files: Object.fromEntries(Object.entries(files).filter(([name]) => legacyNames.has(name))) };
-await writeFile(new URL("builtin-provenance.json", legacyPi), JSON.stringify({ ...legacyBody,
-  digest: `sha256:${createHash("sha256").update(JSON.stringify(legacyBody)).digest("hex")}` }, null, 2) + "\n");
-await cp(new URL("runtimes/agentx/assets/", distribution), new URL("adapters/harness/agentx/assets/", distribution), { recursive: true });
 // Source checkouts may use CRLF on Windows while Docker builds from LF files.
 // Canonicalize every packaged text file before computing byte-level provenance.
 await normalizeRuntimeText(distribution);

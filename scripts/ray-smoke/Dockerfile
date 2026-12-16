@@ -14,8 +14,8 @@ ARG PIP_INDEX_URL="https://pypi.org/simple"
 ENV PIP_INDEX_URL=${PIP_INDEX_URL}
 WORKDIR /opt/evaluator
 # Build the local dist and install dependencies before composing this smoke image.
-COPY dist/adapters/harness/pi/runtime-package.json ./package.json
-COPY dist/adapters/harness/pi/runtime-lock.json ./package-lock.json
+COPY dist/runtimes/pi/runtime-package.json ./package.json
+COPY dist/runtimes/pi/runtime-lock.json ./package-lock.json
 RUN npm ci --omit=dev --ignore-scripts --registry="${NPM_CONFIG_REGISTRY}"
 COPY node_modules/agent-bundle-core/package.json ./node_modules/agent-bundle-core/package.json
 COPY node_modules/agent-bundle-core/dist ./node_modules/agent-bundle-core/dist

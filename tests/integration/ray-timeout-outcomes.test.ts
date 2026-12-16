@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { RayResult } from "../../src/infrastructure/ray/client.js";
 import type { RemoteJob } from "../../src/infrastructure/ray/protocol.js";
+import type { AttemptSummary } from "../../src/core/contracts/result.js";
 import { RayScheduler } from "../../src/plugins/schedulers/ray/scheduler.js";
 import { LocalRunStore } from "../../src/plugins/stores/local.js";
 import { storeRun, storeRecord } from "../fixtures/results/store-fixture.js";
@@ -25,7 +26,7 @@ vi.mock("../../src/infrastructure/transfer/https.js", () => ({ startTransferRece
 const cleanups: (() => Promise<void>)[] = [];
 beforeEach(() => { vi.clearAllMocks(); vi.stubEnv("TEST_RAY_TIMEOUT_TOKEN", "fixture-transfer-token"); });
 afterEach(async () => { for (const cleanup of cleanups.splice(0)) await cleanup(); vi.unstubAllEnvs(); });
-async function fixture(taskIds = ["a"], concurrency?: number) {
+async function fixture(taskIds = ["a"], concurrency?: number, previous?: AttemptSummary[]) {
   const root = await mkdtemp(join(tmpdir(), "ray-timeout-outcomes-"));
   const store = new LocalRunStore();
   cleanups.push(async () => { await store.close(); await rm(root, { recursive: true, force: true }); });
@@ -46,6 +47,7 @@ async function fixture(taskIds = ["a"], concurrency?: number) {
     { services: { default: { model: { name: "fixture", api: "openai-completions", provider: null, endpoint: null },
       auth: { value: "fixture-model-key", reference: null } } }, serviceName: "default", configDirectory: root, resolvePath: path => path });
   const log = vi.fn();
+  if (previous) vi.spyOn(store, "listAttempts").mockResolvedValueOnce(previous);
   await scheduler.setup({ run, store, safeConfig, log }, new AbortController().signal);
   const job = { runId: run.runId, taskId: "a", attemptId: "first", ref: { id: "a", recordKey: "a" }, configFingerprint: run.configFingerprint };
   const execute = async () => {
@@ -61,6 +63,20 @@ async function fixture(taskIds = ["a"], concurrency?: number) {
   }, { previous: [], sensitiveValues: [], onError: "continue", store, prepareTask: async () => { throw new Error("Coordinator cannot prepare node resources"); } }, new AbortController().signal);
   return { store, execute, scheduler, log, prepare };
 }
+
+test("Ray requests recovery only for unfinished attempts and unconfirmed cleanup of this task", async () => {
+  function history(attemptId: string, ordinal: number, taskId = "a"): AttemptSummary {
+    const key = { runId: storeRun.runId, taskId, attemptId };
+    const record = storeRecord(key);
+    if (attemptId === "uncertain") record.cleanupStatus = "unconfirmed";
+    return { key, ordinal, allocatedAt: storeRun.startedAt, record: attemptId === "interrupted" ? null : record };
+  }
+  const { execute } = await fixture(["a"], 1, [history("clean", 1), history("interrupted", 2),
+    history("uncertain", 3), history("interrupted", 1, "b")]);
+  bridge.submit.mockImplementation(async remote => ({ type: "failed", attemptId: remote.job.attemptId, code: "RAY_WORKER_LOST", retired: true }));
+  await execute();
+  expect(bridge.submit.mock.calls[0]?.[0].previousAttempts.map(key => key.attemptId)).toEqual(["interrupted", "uncertain"]);
+});
 
 test("acknowledged non-network node failure is cleaned and never retried by the scheduler", async () => {
   const { store, execute } = await fixture();
