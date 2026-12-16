@@ -28,7 +28,8 @@ import { harness, source } from "../fixtures/engine/fakes.js";
 import { runTask } from "../../src/core/execution/run-task.js";
 import { onDemand } from "../../src/core/preparation/task-preparation.js";
 import { runEngine } from "../../src/application/run-engine.js";
-import { storeRun } from "../fixtures/results/store-fixture.js";
+import { fixtureTrajectory, storeRun } from "../fixtures/results/store-fixture.js";
+import { computeUsage } from "../../src/plugins/metrics/usage.js";
 import { LocalScheduler } from "../../src/plugins/schedulers/local/scheduler.js";
 import { safeTaskKey } from "../../src/core/artifacts/artifacts.js";
 import type { EnvironmentSession } from "../../src/core/contracts/environment.js";
@@ -329,6 +330,51 @@ test.each(["prepare", "solve.environment", "solve", "verify", "restore", "verify
   if (fail === "prepare") expect(inputs).toEqual([]);
   if (["restore", "verify.environment"].includes(fail)) expect(events).not.toContain("verify");
   if (!["prepare", "solve.environment"].includes(fail)) expect(events).toContain("solve.cleanup");
+});
+
+test("final disposal can cross the unit deadline without losing a verified score or blocking dispatch", async () => {
+  const { components, events } = await taskFixture();
+  const prepare = components.environment.prepare;
+  components.environment.prepare = async (...args) => {
+    const session = await prepare(...args);
+    const dispose = session.dispose.bind(session);
+    session.dispose = async active => {
+      expect(events).toContain("verify");
+      await new Promise(resolve => setTimeout(resolve, 400));
+      await dispose(active);
+    };
+    return session;
+  };
+  const result = await runTask(onDemand(job), components, source, new AbortController().signal,
+    { timeoutSeconds: 0.25, cleanupTimeoutMs: 2000 });
+  expect(result).toMatchObject({ executionStatus: "completed", cleanupStatus: "cleaned", errors: [],
+    assessment: { status: "valid", passed: true, score: 1 }, accounting: { complete: true } });
+  expect(result.phaseDurationMs.cleanup).toBeGreaterThan(250);
+  expect(events.slice(-2)).toEqual(["solve.cleanup", "commit"]);
+  expect((await components.store.snapshot()).records).toEqual([result]);
+});
+
+test.each(["timeout", "cancel"])("a %s preserves observed ATIF totals as partial usage in the saved result", async mode => {
+  const { components } = await taskFixture();
+  const controller = new AbortController();
+  components.solver.solve = async (_task, _session, context) => {
+    const doc = JSON.parse(fixtureTrajectory([1], context.key));
+    doc.steps[0].metrics = { prompt_tokens: 12, completion_tokens: 20, cost_usd: 0.01 };
+    await writeFile(join(context.paths.agent, "trajectory.json"), JSON.stringify(doc));
+    await writeFile(join(context.paths.agent, "session.jsonl"), "{}\n");
+    context.signal.throwIfAborted();
+    return new Promise<never>((_, reject) => {
+      context.signal.addEventListener("abort", () => reject(context.signal.reason), { once: true });
+      if (mode === "cancel") controller.abort();
+    });
+  };
+  const result = await runTask(onDemand(job), components, source, controller.signal, { timeoutSeconds: 0.25 });
+  expect(result.executionStatus).toBe(mode === "cancel" ? "cancelled" : "timed-out");
+  expect(result.accounting).toEqual({ usage: { inputTokens: 12, outputTokens: 20, totalTokens: 32 },
+    cost: 0.01, currency: "USD", complete: false });
+  const snapshot = await components.store.snapshot();
+  expect(computeUsage(snapshot).totalTokens).toEqual({ total: 32, covered: 1 });
+  expect(snapshot.records).toEqual([result]);
 });
 
 test("cleanup failure retains a valid verdict and is classified separately", async () => {

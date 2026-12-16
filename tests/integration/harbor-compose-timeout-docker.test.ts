@@ -77,7 +77,8 @@ test.skipIf(!enabled).each(["timeout", "cancel"] as const)("multi-container %s p
     expect(record.collection.artifacts, JSON.stringify(record.errors)).toBe("complete");
     expect(verified).toBe(mode === "timeout");
     expect(record).toMatchObject({ executionStatus: mode === "timeout" ? "completed" : "cancelled",
-      assessment: { status: mode === "timeout" ? "valid" : "invalid" }, result: { payload: { verdict: mode === "timeout" ? { score: 1 } : null } }, collection: { artifacts: "complete" }, cleanupStatus: "cleaned" });
+      assessment: mode === "timeout" ? { status: "valid", score: 1 } : { status: "unavailable", reason: "RUN_CANCELLED" },
+      result: { payload: { verdict: mode === "timeout" ? { score: 1 } : null } }, collection: { artifacts: "complete" }, cleanupStatus: "cleaned" });
     expect(record.errors.map(error => error.code)).toEqual(mode === "timeout"
       ? ["SOLVER_AGENT_TIMEOUT"] : ["RUN_CANCELLED", "ARTIFACT_COLLECTION_INCOMPLETE"]);
     const attempt = join(value.config.experiment.output.directory, runId, "tasks", safeTaskKey("a"), "attempts", "first");

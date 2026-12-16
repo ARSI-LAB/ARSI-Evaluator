@@ -1,7 +1,7 @@
 import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import type { TaskSource, EvaluationProtocol, ProtocolContext } from "../../src/core/contracts/protocol.js";
 import { executeAttempt } from "../../src/core/execution/attempt.js";
 import { onDemand } from "../../src/core/preparation/task-preparation.js";
@@ -17,7 +17,8 @@ const benchmark: TaskSource = {
 const roots: string[] = [];
 afterEach(async () => { for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }); });
 
-async function attempt(work: (context: ProtocolContext) => Promise<unknown>, controller = new AbortController()) {
+async function attempt(work: (context: ProtocolContext) => Promise<unknown>, controller = new AbortController(),
+  overrides: Partial<Pick<EvaluationProtocol, "deadline" | "assess" | "codec">> = {}) {
   const root = await mkdtemp(join(tmpdir(), "protocol-"));
   roots.push(root);
   const protocol: EvaluationProtocol = {
@@ -29,6 +30,7 @@ async function attempt(work: (context: ProtocolContext) => Promise<unknown>, con
       return value;
     } },
     assess: () => ({ status: "valid" }),
+    ...overrides,
   };
   const outcome = await executeAttempt(onDemand(job), { protocol, benchmark,
     protocolIdentity: { name: "test", subject: "test", version: "1", root: "samples", recovery: "resume",
@@ -56,9 +58,13 @@ test("cancellation seals evidence before returning, releases resources in revers
   }, controller);
   expect(events).toEqual(["second", "first"]);
   expect(() => late?.evidence.write("late.json", "too late")).toThrow();
+  expect(() => late?.evidence.account({ usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+    cost: null, currency: null, complete: true })).toThrow("Attempt is closed");
   finish.resolve("late");
   expect(await readdir(root)).toEqual([]);
   expect(record.executionStatus).toBe("cancelled");
+  expect(record.cleanupStatus).toBe("unconfirmed");
+  expect(record.accounting).toBeUndefined();
   expect(record.assessment?.status).toBe("unavailable");
 });
 
@@ -71,6 +77,55 @@ test("a cleanup error preserves the result and blocks capacity reuse", async () 
   expect(record.assessment).toEqual({ status: "valid" });
   expect(record.result?.payload).toBe("answer");
 });
+
+test.each([
+  { mode: "enabled", partial: "partial", addition: "interrupted", calls: 1, accepted: true },
+  { mode: "disabled", partial: "partial", addition: "ignored", calls: 0, accepted: false },
+  { mode: "malformed input", partial: 42, addition: "ignored", calls: 0, accepted: false },
+  { mode: "sensitive input", partial: "fixture-secret", addition: "ignored", calls: 0, accepted: false },
+  { mode: "sensitive output", partial: "partial", addition: "fixture-secret", calls: 1, accepted: false },
+  { mode: "conflicting verdict", partial: "partial", addition: "pass", calls: 1, accepted: false },
+])("only validated evidence can supplement a timeout, without rescoring ($mode)",
+  async ({ mode, partial, addition, calls, accepted }) => {
+    const decision = { status: "valid" as const, score: 0 };
+    const assess = vi.fn(() => decision);
+    const withEvidence = vi.fn(() => {
+      decision.score = 1; // A domain may reuse its own objects after returning them.
+      return addition;
+    });
+    const deadline = vi.fn(() => ({ code: "UNIT_TIMEOUT" as const, result: "timeout", ...(mode !== "disabled" && { withEvidence }) }));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const { record } = await attempt(async context => {
+        context.resources.defer(async () => { context.evidence.retain(partial); });
+        vi.advanceTimersByTime(5_001);
+        const failure = context.deadlineFailure;
+        if (failure) failure.message = "changed by protocol";
+        context.signal.throwIfAborted();
+      }, new AbortController(), {
+        deadline, assess,
+        codec: {
+          schema: "fixture.result", version: 1,
+          parse(value) {
+            if (typeof value !== "string") throw new TypeError("Expected text");
+            return value;
+          },
+          validateAssessment(value, decision) {
+            if (value === "pass" && decision.status === "valid" && decision.score !== 1) throw new TypeError("Wrong score");
+          },
+        },
+      });
+      expect(deadline).toHaveBeenCalledTimes(1);
+      expect(assess).toHaveBeenCalledTimes(1);
+      expect(withEvidence).toHaveBeenCalledTimes(calls);
+      expect(record).toMatchObject({ executionStatus: "timed-out", cleanupStatus: "cleaned", assessment: { status: "valid", score: 0 },
+        result: { payload: accepted ? "interrupted" : "timeout" } });
+      expect(record.errors.map(error => error.code)).toEqual(accepted || mode === "disabled"
+        ? ["UNIT_TIMEOUT"] : ["UNIT_TIMEOUT", "ARTIFACT_COLLECTION_INCOMPLETE"]);
+      expect(JSON.stringify(record)).not.toMatch(/fixture-secret|changed by protocol/);
+    } finally { vi.useRealTimers(); }
+  },
+);
 
 test.each([42, "fixture-secret"])("rejects malformed or sensitive results", async value => {
   const { record } = await attempt(async () => value);

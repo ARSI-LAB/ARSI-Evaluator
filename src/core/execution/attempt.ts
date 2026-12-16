@@ -1,6 +1,6 @@
 import { performance } from "node:perf_hooks";
 import type { RunComponents } from "../contracts/components.js";
-import type { AttemptPaths, AttemptRecord, ExecutionFacts, Phase } from "../contracts/result.js";
+import type { AttemptPaths, AttemptRecord, DomainResult, ExecutionFacts, Phase } from "../contracts/result.js";
 import type { ProtocolContext } from "../contracts/protocol.js";
 import type { SourceLock } from "../contracts/task.js";
 import type { DispatchEntry } from "../preparation/task-preparation.js";
@@ -17,7 +17,7 @@ import { VerificationError } from "../errors/verification-error.js";
 import { hasUnconfirmedCleanup } from "../results/evaluation-outcome.js";
 import { assertJsonValue } from "../validation/input.js";
 import { protocolCredentialCheck } from "../validation/credentials.js";
-import { assertAssessment } from "../results/record-validation.js";
+import { assertAccounting, assertAssessment } from "../results/record-validation.js";
 import { validateDomainRecord } from "../results/codec.js";
 import { unitId } from "../preparation/task-preparation.js";
 
@@ -40,7 +40,7 @@ export async function executeAttempt(
   const closed = new AbortController();
   const signal = AbortSignal.any([parent, deadline, closed.signal]);
   const pool = shared ?? new ResourcePool(protocol.resources ?? [], parent);
-  const cleanups: Array<(signal: AbortSignal) => Promise<void>> = [];
+  const cleanups: Array<{ release: (signal: AbortSignal) => Promise<void>; label: string }> = [];
   const pending = new Set<Promise<unknown>>();
   let sealed = false;
   let retained: unknown;
@@ -58,21 +58,58 @@ export async function executeAttempt(
     return work;
   }
   const { evidence, collect } = attemptEvidence(paths.root, signal, secrets, facts, track);
-  const defer = (cleanup: (active: AbortSignal) => Promise<void>) => {
+  const defer: ProtocolContext["resources"]["defer"] = (release, label = "") => {
     signal.throwIfAborted();
-    cleanups.push(cleanup);
+    cleanups.push({ release, label });
   };
-  const resources = pool.attempt(signal, defer);
+  // A late acquisition rejects because of cancellation even when its disposal succeeds.
+  // Record the disposal outcome here, independently of the acquisition promise.
+  async function releaseResource(release: (active: AbortSignal) => Promise<void>, label = "") {
+    const active = AbortSignal.timeout(limits.cleanupTimeoutMs);
+    try { await bounded(() => release(active), active); }
+    catch (error) {
+      if (!sealed) context.failure("cleanup", error, active.aborted ? "CLEANUP_TIMEOUT" : "CLEANUP_FAILED", label);
+    }
+  }
+  const resources = pool.attempt(signal, defer, releaseResource);
+  // The interrupted stage can see the deadline before the host's catch block.
+  // Resolve the policy once regardless of which side observes it first.
+  function describeDeadline() {
+    const policy = protocol.deadline?.(phase);
+    const cause = new EvaluatorError(policy?.code ?? "UNIT_TIMEOUT", "Unit deadline exceeded");
+    return { policy, failure: classifyError(cause, { phase, secrets, ...(phase === "prepare" && { component: "task-source" }) }) };
+  }
+  let expired: ReturnType<typeof describeDeadline> | undefined;
+  function unitDeadline() {
+    if (!deadline.aborted || signal.reason !== deadline.reason) return undefined;
+    return expired ??= describeDeadline();
+  }
   const context: ProtocolContext = {
     identity: key, signal, paths: Object.freeze({ ...paths }), options: Object.freeze(limits),
+    get deadlineFailure() { return structuredClone(unitDeadline()?.failure); },
     prepared: preparation.state === "ready", benchmark, environment, source: structuredClone(source), unit: structuredClone(job.ref),
     component: (slot, contract) => componentValue(components.domain, slot, contract),
-    evidence: { ...evidence, retain(value) {
-      if (sealed) throw new Error("Attempt is closed");
-      assertJsonValue(value, "partial result");
-      rejectCredentials(value);
-      retained = structuredClone(value);
-    } },
+    evidence: {
+      ...evidence,
+      retain(value) {
+        if (sealed) throw new Error("Attempt is closed");
+        try {
+          assertJsonValue(value, "partial result");
+          rejectCredentials(value);
+          retained = structuredClone(value);
+        } catch (error) {
+          if (!signal.aborted) throw error;
+          // Invalid observations during teardown say nothing about resource release.
+          context.failure("collect", error, "ARTIFACT_COLLECTION_INCOMPLETE");
+        }
+      },
+      account(value) {
+        if (sealed) throw new Error("Attempt is closed");
+        assertAccounting(value);
+        rejectCredentials(value);
+        facts.accounting = structuredClone(value);
+      },
+    },
     resources: { defer, acquire: spec => track(resources.acquire(spec)) },
     environments: {
       observe(name, metadata) {
@@ -84,7 +121,7 @@ export async function executeAttempt(
         signal.throwIfAborted();
         return track(environment.prepare(spec, paths, purpose, signal).then(async session => {
           if (signal.aborted) {
-            await session.dispose(AbortSignal.timeout(limits.cleanupTimeoutMs));
+            await releaseResource(active => session.dispose(active), "Late environment: ");
             signal.throwIfAborted();
           }
           defer(active => session.dispose(active));
@@ -119,16 +156,17 @@ export async function executeAttempt(
     async stage(name, work, settings = {}) {
       if (!/^[a-z][a-z0-9_-]{0,63}$/u.test(name)) throw new TypeError("Invalid stage name");
       const at = settings.phase ?? "execute";
-      phase = at;
       const active = settings.signal ? AbortSignal.any([signal, settings.signal]) : signal;
       active.throwIfAborted();
+      phase = at;
       const start = performance.now();
       const message = redactDiagnostic(settings.message ?? name, secrets);
       context.progress(message, at);
       const operation = new LiveOperation(onProgress, { phase: at, taskId: key.taskId, attemptId: key.attemptId, message },
         secrets, undefined, [key.runId, key.taskId, key.attemptId, name].join("/"), at === "environment");
       try {
-        const result = await bounded(() => work(active, operation.activity), active);
+        // Cancellation ends the foreground wait, not ownership of the adapter's work.
+        const result = await bounded(() => track(work(active, operation.activity)), active);
         operation.finish();
         return result;
       } catch (error) {
@@ -144,6 +182,20 @@ export async function executeAttempt(
     },
   };
 
+  function parseResult(value: unknown, label: string): DomainResult {
+    const payload = protocol.codec.parse(value);
+    assertJsonValue(payload, label);
+    rejectCredentials(payload);
+    return { schema: protocol.codec.schema, version: protocol.codec.version, payload: structuredClone(payload) };
+  }
+  function assess({ payload }: DomainResult) {
+    const decision = protocol.assess(structuredClone(payload), structuredClone(facts));
+    assertAssessment(decision);
+    rejectCredentials(decision);
+    protocol.codec.validateAssessment?.(structuredClone(payload), structuredClone(decision), structuredClone(facts));
+    return structuredClone(decision);
+  }
+
   let result: AttemptRecord["result"];
   let assessment: AttemptRecord["assessment"] | undefined;
   try {
@@ -155,38 +207,26 @@ export async function executeAttempt(
     await bounded(async () => benchmark.validatePrerequisites?.(job.ref, () => components.store.snapshot()), signal);
     const task = protocol.parseTask(raw);
     phase = "execute";
-    const output = await bounded(() => protocol.execute(task, context), signal);
+    const output = await bounded(() => track(protocol.execute(task, context)), signal);
     signal.throwIfAborted();
-    const payload = protocol.codec.parse(output);
-    assertJsonValue(payload, "protocol result");
-    rejectCredentials(payload);
-    result = { schema: protocol.codec.schema, version: protocol.codec.version, payload: structuredClone(payload) };
+    result = parseResult(output, "protocol result");
     facts.executionStatus = outcome;
-    assessment = protocol.assess(structuredClone(payload), structuredClone(facts));
-    assertAssessment(assessment);
-    rejectCredentials(assessment);
-    protocol.codec.validateAssessment?.(payload, structuredClone(assessment), structuredClone(facts));
+    assessment = assess(result);
   } catch (error) {
     const heartbeat = parent.aborted && parent.reason?.code === "RAY_HEARTBEAT_TIMEOUT";
-    const timedOut = deadline.aborted && signal.reason === deadline.reason;
-    const policy = timedOut ? protocol.deadline?.(phase) : undefined;
-    const cause = timedOut ? new EvaluatorError(policy?.code ?? "UNIT_TIMEOUT", "Unit deadline exceeded") : error;
+    const timedOut = parent.aborted ? undefined : unitDeadline();
+    const policy = timedOut?.policy;
     const code = error instanceof VerificationError ? "VERIFY_RESULT_INVALID" : undefined;
     if (preparation.state === "failed") facts.errors.push(normalizeFailure(preparation.failure, secrets));
-    else context.failure(phase, cause, code, undefined, heartbeat ? "infrastructure" : parent.aborted ? "user" : undefined);
+    else if (timedOut) facts.errors.push(timedOut.failure);
+    else context.failure(phase, error, code, undefined, heartbeat ? "infrastructure" : parent.aborted ? "user" : undefined);
     facts.executionStatus = heartbeat ? "failed" : parent.aborted ? "cancelled" : timedOut ? "timed-out" : "failed";
     assessment = undefined;
     result = undefined;
     if (policy?.result !== undefined) {
       try {
-        const payload = protocol.codec.parse(policy.result);
-        assertJsonValue(payload, "timeout result");
-        rejectCredentials(payload);
-        result = { schema: protocol.codec.schema, version: protocol.codec.version, payload };
-        assessment = protocol.assess(structuredClone(payload), structuredClone(facts));
-        assertAssessment(assessment);
-        rejectCredentials(assessment);
-        protocol.codec.validateAssessment?.(payload, structuredClone(assessment), structuredClone(facts));
+        result = parseResult(policy.result, "timeout result");
+        assessment = assess(result);
       } catch (cause) {
         context.failure("execute", cause);
         assessment = undefined;
@@ -195,30 +235,33 @@ export async function executeAttempt(
     }
   } finally {
     clearTimeout(timeout);
+    const cleanupStarted = performance.now();
     closed.abort();
     onProgress?.({ phase: "cleanup", taskId: key.taskId, attemptId: key.attemptId, message: "Releasing attempt resources" });
     const failed = (error: unknown) => context.failure("cleanup", error, "CLEANUP_FAILED");
     if (pending.size) {
       const drain = AbortSignal.timeout(limits.cleanupTimeoutMs);
-      await bounded(() => Promise.allSettled([...pending]), drain).catch(failed);
+      try { await bounded(() => Promise.allSettled([...pending]), drain); }
+      catch (error) { context.failure("cleanup", error, "CLEANUP_TIMEOUT", "Waiting for in-flight operations: "); }
     }
-    // Let cooperative adapters start their cancellation drain before imposing the release budget.
-    if (cleanups.length && (deadline.aborted || parent.aborted)) await new Promise<void>(resolve => setImmediate(resolve));
-    for (const release of cleanups.reverse()) {
-      const active = AbortSignal.timeout(limits.cleanupTimeoutMs);
-      try { await bounded(() => release(active), active); }
-      catch (error) { context.failure("cleanup", error, active.aborted ? "CLEANUP_TIMEOUT" : "CLEANUP_FAILED"); }
-    }
+    for (const { release, label } of cleanups.reverse()) await releaseResource(release, label);
     resources.release(!hasUnconfirmedCleanup(facts));
     if (!shared) await pool.close(limits.cleanupTimeoutMs).catch(failed);
-    if (!result && retained !== undefined) {
+    facts.phaseDurationMs.cleanup = (facts.phaseDurationMs.cleanup ?? 0) + performance.now() - cleanupStarted;
+    const policy = expired?.policy;
+    if (retained !== undefined && (!result || policy?.withEvidence)) {
       try {
-        const payload = protocol.codec.parse(retained);
-        assertJsonValue(payload, "interrupted result");
-        rejectCredentials(payload);
-        result = { schema: protocol.codec.schema, version: protocol.codec.version, payload: structuredClone(payload) };
+        const partial = parseResult(retained, "interrupted result");
+        if (!result) result = partial;
+        else if (policy?.withEvidence && assessment) {
+          const enriched = parseResult(policy.withEvidence(partial.payload), "timeout evidence");
+          protocol.codec.validateAssessment?.(structuredClone(enriched.payload), structuredClone(assessment), structuredClone(facts));
+          result = enriched;
+        }
       } catch (error) { context.failure("collect", error, "ARTIFACT_COLLECTION_INCOMPLETE"); }
     }
+    if (facts.accounting && (facts.executionStatus === "timed-out" || facts.executionStatus === "cancelled"))
+      facts.accounting.complete = false;
     sealed = true;
   }
 

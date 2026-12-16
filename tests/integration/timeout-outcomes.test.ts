@@ -1,12 +1,13 @@
 import { harnessResult } from "../../src/domains/harness/result.js";
 import { attemptTimeoutKind } from "../../src/core/results/evaluation-outcome.js";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
 import { setTimeout as delay } from "node:timers/promises";
 import { runEngine } from "../../src/application/run-engine.js";
 import { runTask } from "../../src/core/execution/run-task.js";
+import { resultDirectory } from "../../src/core/artifacts/artifacts.js";
 import { onDemand } from "../../src/core/preparation/task-preparation.js";
 import { planResume } from "../../src/core/recovery/resume.js";
 import { LocalScheduler } from "../../src/plugins/schedulers/local/scheduler.js";
@@ -116,17 +117,77 @@ test("a run can force a valid zero after solve timeout and skip the task on resu
   expect(calls).toHaveLength(3);
 });
 
-test("a task-wide deadline reached during solving is also an Agent timeout", async () => {
+test("a task-wide deadline during solving preserves the disclosed task and scores zero", async () => {
   const value = await fixture();
   value.config.experiment.run.taskIds = ["a"];
-  value.config.experiment.run.timeoutSeconds = 0.06;
+  value.config.experiment.run.timeoutSeconds = 0.25;
+  value.config.experiment.protocolOptions = { includeTaskAnswer: true };
+  value.components.benchmark.discloseAnswer = () => "reference";
   value.components.solver.solve = async (_input, _session, context) => {
     await untilAborted(context.signal); throw new Error("unreachable");
   };
   const result = await runEngine({ ...value, signal: new AbortController().signal });
   expect(result.run.status).toBe("completed");
-  expect(result.records[0]).toMatchObject({ executionStatus: "timed-out", });
-  expect(await value.components.store.listAttempts()).toHaveLength(1);
+  expect(result.records[0]).toMatchObject({ executionStatus: "timed-out",
+    assessment: { status: "valid", passed: false, score: 0 },
+    result: { payload: { solve: null, verdict: null, task: { prompt: "Public question", answer: "reference" } } } });
+  const attempts = await value.components.store.listAttempts();
+  expect(attempts).toHaveLength(1);
+  expect(attempts[0]?.record).toEqual(result.records[0]);
+  expect(planResume(result.run, attempts, result.run.configFingerprint).restartTaskIds).toEqual([]);
+});
+
+test.each([true, false])("a unit deadline in step two keeps step evidence and attachments (includeTaskAnswer=%s)", async includeTaskAnswer => {
+  const { components, config } = await fixture();
+  const { benchmark, environment, solver, store } = components;
+  const image = { kind: "image", mediaType: "image/png", path: "input.png", sha256: "a".repeat(64) } as const;
+  const locked = { ...source, files: [{ path: image.path, sha256: image.sha256, origin: "fixture" }] };
+  const prepare = benchmark.prepare.bind(benchmark);
+  benchmark.prepare = async (...args) => {
+    const base = await prepare(...args);
+    return { ...base, steps: ["first", "second", "third"].map(name => ({
+      name, task: { ...base, input: { id: base.id, prompt: name, ...(name === "second" && { attachments: [image] }) } },
+    })) };
+  };
+  benchmark.discloseAnswer = task => task.input.prompt + " answer";
+  benchmark.verify = async () => ({ score: 0.8, passed: false, details: {} });
+  benchmark.evaluateSteps = (_, steps) => ({ verdict: steps.at(-1)?.verdict ?? null, continue: true });
+  const open = environment.prepare.bind(environment);
+  environment.prepare = async (...args) => ({ ...await open(...args), async transitionToSolve() {} });
+  solver.inputModalities = ["text", "image"];
+  const solve = solver.solve.bind(solver);
+  const visited: string[] = [];
+  solver.solve = async (input, session, context) => {
+    visited.push(input.prompt);
+    if (input.prompt === "second") {
+      vi.advanceTimersByTime(10_001);
+      context.signal.throwIfAborted();
+    }
+    return solve(input, session, context);
+  };
+  const run = { ...storeRun, source: locked, taskIds: ["a"] };
+  await store.create(config.experiment.output.directory, run, {});
+  const job = { runId: run.runId, taskId: "a", attemptId: "interrupted", ref: { id: "a", recordKey: "a" }, configFingerprint: run.configFingerprint };
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const record = await runTask(onDemand(job), components, locked, new AbortController().signal,
+      { timeoutSeconds: 10, protocolOptions: { includeTaskAnswer } });
+    expect(visited).toEqual(["first", "second"]);
+    expect(record).toMatchObject({ executionStatus: "timed-out", cleanupStatus: "cleaned",
+      assessment: { status: "valid", passed: false, score: 0 }, accounting: { complete: false, usage: { totalTokens: 5 } } });
+    const timeouts = record.errors.filter(error => error.code === "SOLVER_AGENT_TIMEOUT");
+    expect(timeouts).toMatchObject([{ phase: "solve" }]);
+    const payload = harnessResult(record);
+    expect(payload).toMatchObject({ solve: null, verdict: null, inputAttachments: [image], steps: [
+      { name: "first", solve: { finalText: "Answer: 42" }, verdict: { score: 0.8 }, errors: [] },
+      { name: "second", solve: null, verdict: null, errors: timeouts },
+    ] });
+    expect(payload?.task).toEqual(includeTaskAnswer ? { prompt: "second", answer: "second answer" } : undefined);
+    const output = join(config.experiment.output.directory, run.runId, resultDirectory(run, record.key));
+    expect(JSON.parse(await readFile(join(output, "result.json"), "utf8"))).toEqual(record);
+    for (const step of payload?.steps ?? [])
+      expect(JSON.parse(await readFile(join(output, step.evidencePath, "result.json"), "utf8"))).toEqual(step);
+  } finally { vi.useRealTimers(); }
 });
 
 test.each(["partial", "missing-session", "missing-trajectory", "export-failure"] as const)(

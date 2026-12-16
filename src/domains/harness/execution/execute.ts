@@ -17,9 +17,9 @@ import { PhaseTimeoutError } from "../../../core/policies/phase-timeout.js";
 import { readCollectOutput } from "../../../core/artifacts/collect-output.js";
 import { AttemptResources, type RecordAttemptFailure, type RunAttemptStage } from "./attempt-resources.js";
 import { assertLockedAttachments } from "./attachments.js";
-import { createAttemptStep, expectedStepArtifact, recoverStepEvidence, runAttemptStep, type AttemptStep } from "./run-attempt-step.js";
+import { createAttemptStep, recoverStepEvidence, runAttemptStep, startAttemptStep, type AttemptStep } from "./run-attempt-step.js";
 
-export type HarnessDraft = HarnessResult & Pick<ExecutionFacts, "key" | "errors" | "startedAt" | "accounting">;
+export type HarnessDraft = HarnessResult & Pick<ExecutionFacts, "key" | "errors" | "startedAt">;
 
 class UnsupportedRuntimeInstallationError extends Error {
   readonly code = "ENV_RUNTIME_INSTALL_FAILED";
@@ -39,15 +39,15 @@ export async function executeHarness(input: PreparedTask, host: ProtocolContext)
   const progress = (at: Phase, message: string) => host.progress(message, at);
   host.evidence.artifacts("artifacts");
   host.evidence.artifacts("logs/artifacts");
-  const settled = Promise.withResolvers<void>();
-  host.resources.defer(() => settled.promise);
-  try {
-    await runSteps(input, host, components, record, progress, paths, source, dependenciesReady, { ...options, ...harnessOptions(options.protocolOptions) }, taskSignal, cleanupTimeoutMs);
-    const { key, errors, startedAt, accounting, ...result } = record;
-    if (taskSignal.aborted) host.evidence.retain(result);
-    else if (accounting) host.evidence.account(accounting);
-    return result;
-  } finally { settled.resolve(); }
+  // Read the final checkpoint after all writers have been stopped, including on cancellation.
+  host.resources.defer(async () => {
+    host.evidence.account(await collectAttemptAccounting(paths.root, record));
+  });
+  await runSteps(input, host, components, record, progress, paths, source, dependenciesReady,
+    { ...options, ...harnessOptions(options.protocolOptions) }, taskSignal, cleanupTimeoutMs);
+  const { key, errors, startedAt, ...result } = record;
+  if (taskSignal.aborted) host.evidence.retain(result);
+  return result;
 }
 
 async function runSteps(
@@ -66,8 +66,6 @@ async function runSteps(
   let step: AttemptStep | undefined;
   let activeStep: AttemptStepResult | undefined;
   let stepErrorStart = 0;
-  let stepArchived = false;
-  const artifactDirectories: NonNullable<PreparedTask["artifactDirectory"]>[] = [];
   const failure: RecordAttemptFailure = (at, error, fallback, prefix, cancellation, effect) => {
     record.errors.push(host.failure(at, error, error instanceof VerificationError ? "VERIFY_RESULT_INVALID" : fallback, prefix, cancellation, effect));
   };
@@ -136,7 +134,9 @@ async function runSteps(
       throw new TypeError("Shared verification must reuse the solve environment without state transfer");
     if (prepared.artifactCollection && prepared.transfer)
       throw new TypeError("Use one declared artifact snapshot or environment transfer");
-    step = createAttemptStep(prepared);
+    const first = prepared.steps?.[0];
+    const initialStep = createAttemptStep(first?.task ?? prepared);
+    step = initialStep;
     const solverEnvironment = prepared.solveEnv;
     await prepareEnvironment("solve", prepared, async preparationSignal => {
       const installation = !dependenciesReady && components.executor.runtimeInstallation
@@ -149,25 +149,31 @@ async function runSteps(
             return described;
           }, preparationSignal)
         : undefined;
-      await stage("environment", (active, activity) => resources.openSolve(solverEnvironment, installation, active, activity), preparationSignal);
+      await stage("environment", async (active, activity) => {
+        await resources.openSolve(solverEnvironment, installation, active, activity);
+        // A workspace can be exported even if solver setup is interrupted.
+        activeStep = startAttemptStep(initialStep, host.evidence, first?.name);
+        await resources.prepareSolver(active, activity);
+      }, preparationSignal);
     });
     for (const [index, descriptor] of (multiTask?.steps ?? [{ name: "", task: prepared }]).entries()) {
       if (multiTask) {
         const task = { ...descriptor.task, solveEnv: { ...multiTask.solveEnv, network: descriptor.task.solveEnv.network ?? "bridge",
           ...(descriptor.task.solveEnv.executionUsers ? { executionUsers: descriptor.task.solveEnv.executionUsers } : {}) },
           ...(index === 0 && multiTask.verificationRuntime !== undefined ? { verificationRuntime: multiTask.verificationRuntime } : {}) };
-        step = createAttemptStep(task);
-        stepErrorStart = record.errors.length;
-        stepArchived = false;
-        activeStep = { name: descriptor.name, solve: null, verdict: null, errors: [], startedAt: new Date().toISOString(),
-          finishedAt: new Date().toISOString(), evidencePath: `steps/${descriptor.name}` };
         record.solve = null;
         record.verdict = null;
         progress("prepare", `Starting step ${index + 1}/${multiTask.steps!.length}: ${descriptor.name}`);
-        if (index > 0) {
+        if (index === 0) step.task = task;
+        else {
+          const next = createAttemptStep(task);
           await stage("transfer", async (active, activity) => {
             await clearStepOutputs(paths.root);
             active.throwIfAborted();
+            // Until the previous outputs are cleared, only the previous step owns them.
+            step = next;
+            stepErrorStart = record.errors.length;
+            activeStep = startAttemptStep(next, host.evidence, descriptor.name);
             await resources.returnToSolve(task.solveEnv, active, activity);
           });
           if (components.benchmark.verificationRuntime)
@@ -186,7 +192,6 @@ async function runSteps(
           });
         }
       }
-      if (step.task.artifactDirectory) artifactDirectories.push(step.task.artifactDirectory);
       await runAttemptStep(step, stepContext, multiTask !== undefined);
       if (multiTask && activeStep) {
         activeStep.solve = record.solve;
@@ -196,7 +201,6 @@ async function runSteps(
         record.steps!.push(activeStep);
         await stage("cleanup", active => resources.finishStep(active));
         await stage("collect", () => archiveStep(paths.root, record, activeStep!));
-        stepArchived = true;
         activeStep = undefined;
         const decision = await stage("verify", async () => components.benchmark.evaluateSteps!(multiTask!, record.steps!));
         record.verdict = decision.verdict;
@@ -210,30 +214,24 @@ async function runSteps(
     }
   } finally {
     const cleanupSignal = AbortSignal.timeout(cleanupTimeoutMs);
-    if (step) await recoverStepEvidence(step, stepContext, cleanupSignal);
+    if (step && (!multiTask || activeStep)) await recoverStepEvidence(step, stepContext, cleanupSignal);
     await resources.close(stage, cleanupSignal);
   }
   if (multiTask && record.steps) {
     if (activeStep) {
+      const timeout = host.deadlineFailure;
+      if (timeout) record.errors.push(timeout);
       activeStep.solve = record.solve;
       activeStep.verdict = record.verdict;
       activeStep.errors = record.errors.slice(stepErrorStart);
       activeStep.finishedAt = new Date().toISOString();
       if (!record.steps.some(step => step.name === activeStep!.name)) record.steps.push(activeStep);
-      if (!stepArchived) await archiveStep(paths.root, record, activeStep).catch(error => failure("collect", error, "ARTIFACT_COLLECTION_INCOMPLETE"));
+      await archiveStep(paths.root, record, activeStep).catch(error => failure("collect", error, "ARTIFACT_COLLECTION_INCOMPLETE"));
     }
     if (record.steps.length) {
       record.solve = sumStepSolves(record.steps);
       await combineStepTrajectories(paths.root, record).catch(error => failure("collect", error, "ARTIFACT_COLLECTION_INCOMPLETE"));
     } else delete record.steps;
-  }
-  if (!taskSignal.aborted) {
-    const artifactName = step ? expectedStepArtifact(step) : null;
-    if (resources.hasSolveEnvironment && artifactName !== null) host.evidence.require("artifacts/" + artifactName);
-    for (const spec of artifactDirectories) {
-      host.evidence.artifacts(spec.name + "/outputs");
-      host.evidence.require(...spec.requiredFiles.map(file => [spec.name, "outputs", file].join("/")));
-    }
   }
   const lastTask = step?.task ?? prepared;
   if (options.includeTaskAnswer === true && lastTask) {
@@ -241,5 +239,4 @@ async function runSteps(
     record.task = answer === null || answer === undefined ? { prompt: lastTask.input.prompt } : { prompt: lastTask.input.prompt, answer };
   }
   if (lastTask?.input.attachments) record.inputAttachments = structuredClone(lastTask.input.attachments);
-  await collectAttemptAccounting(paths.root, record);
 }

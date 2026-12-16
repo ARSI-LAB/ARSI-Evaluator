@@ -14,7 +14,8 @@ function fixture(declarations: ResourceDeclaration[] = [service]) {
     async create() { events.push("open:" + item.scope); return {}; },
     async dispose() { events.push("close:" + item.scope); },
   });
-  const attempt = (active = signal) => pool.attempt(active, () => { throw new Error("Expected a shared handle"); });
+  const unexpected = () => { throw new Error("Expected a shared handle"); };
+  const attempt = (active = signal) => pool.attempt(active, unexpected, unexpected);
   return { attempt, events, handle, pool };
 }
 
@@ -92,7 +93,8 @@ test("undeclared resources and lock inversion are rejected before waiting", asyn
 test("private handles are attempt-owned and allocations that finish after cancellation are still disposed", async () => {
   const { pool, handle, events } = fixture([]);
   const controller = new AbortController();
-  const first = pool.attempt(controller.signal, () => { throw new Error("Cancelled handles cannot transfer ownership"); });
+  const first = pool.attempt(controller.signal, () => { throw new Error("Cancelled handles cannot transfer ownership"); },
+    release => release(signal));
   const allocated = Promise.withResolvers<object>();
   const spec = handle(service);
   const waiting = first.acquire({ key: spec.key, create: () => allocated.promise, dispose: spec.dispose });

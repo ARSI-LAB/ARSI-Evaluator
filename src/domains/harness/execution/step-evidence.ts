@@ -17,9 +17,7 @@ export async function archiveStep(root: string, record: Pick<AttemptRecord, "key
     for (const name of stepDirectories) if (present.has(name)) await cp(join(root, name), join(target, name), { recursive: true, dereference: false });
     await identifyStep(root, step.evidencePath, record.key);
   }
-  const accounting: Pick<AttemptRecord, "key" | "accounting"> & { solve: SolveResult | null } = { key: record.key, solve: step.solve };
-  await collectAttemptAccounting(target, accounting);
-  if (accounting.accounting) step.accounting = accounting.accounting;
+  step.accounting = await collectAttemptAccounting(target, { key: record.key, solve: step.solve });
   await writeFile(join(target, "result.json"), JSON.stringify(step, null, 2) + "\n");
 }
 

@@ -1,14 +1,12 @@
-import { performance } from "node:perf_hooks";
 import type { EnvironmentSpec } from "../../../core/contracts/environment.js";
 import type { EvaluationProtocol } from "../../../core/contracts/protocol.js";
 import { imagePreparationProgress } from "../../../core/preparation/preparation-progress.js";
 import { LiveOperation } from "../../../core/progress/live-progress.js";
-import { withPreparationTimeout } from "../../../core/preparation/preparation-timeout.js";
 import { materializeVerificationRuntime } from "./verification-runtime.js";
 import { isHarnessBenchmark, isHarnessTask } from "../contracts.js";
 
 export const materializeHarness: NonNullable<EvaluationProtocol["materialize"]> = async (task, {
-  environment, executor, benchmark, signal, preparation: context, onProgress, installation,
+  environment, executor, benchmark, signal, preparation: context, onProgress, installation, prepareEnvironment,
 }) => {
   if (!isHarnessTask(task) || !isHarnessBenchmark(benchmark)) throw new TypeError("Invalid harness preparation");
   if (!environment.materialize) throw new Error("Environment must implement materialize() for planned preparation");
@@ -17,7 +15,6 @@ export const materializeHarness: NonNullable<EvaluationProtocol["materialize"]> 
   const materialize = async (spec: EnvironmentSpec, purpose: "solve" | "verify", stageSignal: AbortSignal) => {
     stageSignal.throwIfAborted();
     const phase = purpose === "solve" ? "solveEnvironment" : "verifyEnvironment";
-    const started = performance.now();
     const operation = new LiveOperation(onProgress, { ...base,
       message: `Preparing ${purpose === "solve" ? "solve" : "verify"} image and runtime environment` }, undefined, undefined,
       `${roundId}/${task.input.id}/${phase}`, purpose === "verify" || task.verifyEnv === null);
@@ -34,26 +31,18 @@ export const materializeHarness: NonNullable<EvaluationProtocol["materialize"]> 
       operation.finish();
       return ready;
     } catch (error) { operation.finish(signal.aborted ? "cancelled" : "failed"); throw error; }
-    finally { if (timing) timing.phaseDurationMs[phase] = performance.now() - started; }
   };
-  const stage = <T>(purpose: "solve" | "verify", work: (signal: AbortSignal) => Promise<T>) =>
-    withPreparationTimeout(purpose,
-      context.environmentTimeoutSeconds ?? task.preparationTimeoutSeconds?.[purpose] ?? context.defaultTimeoutSeconds,
-      context.concurrency, signal, work, budget => {
-        if (timing) (timing.environmentTimeouts ??= {})[purpose] = budget;
-        onProgress?.({ ...base, message: `Preparing ${purpose} environment; timeout ${budget.timeoutSeconds}s (base ${budget.baseSeconds}s × ${budget.multiplier}; preparation concurrency ${budget.concurrency})` });
-      });
-  const solveEnv = await stage("solve", async stageSignal => {
+  const solveEnv = await prepareEnvironment("solve", async stageSignal => {
     const runtime = await installation(stageSignal);
     if (runtime && !environment.supportsRuntimeInstallation)
       throw new Error("Environment cannot install the solver runtime");
     return materialize({ ...task.solveEnv,
       runtime: [...task.solveEnv.runtime, ...(executor?.requirements() ?? [])], ...(runtime ? { installation: runtime } : {}),
     }, "solve", stageSignal);
-  });
+  }, task.preparationTimeoutSeconds?.solve);
   if (!task.verifyEnv && !task.steps?.some(step => step.task.verifyEnv) && !benchmark.verificationRuntime)
     return { ...task, solveEnv };
-  const preparedTask = await stage("verify", async stageSignal => {
+  return prepareEnvironment("verify", async stageSignal => {
     const verifyEnv = task.verifyEnv ? await materialize(task.verifyEnv, "verify", stageSignal) : null;
     const prepared = { ...task, solveEnv, verifyEnv };
     if (task.steps) {
@@ -64,7 +53,6 @@ export const materializeHarness: NonNullable<EvaluationProtocol["materialize"]> 
       }
     }
     if (!benchmark.verificationRuntime) return prepared;
-    const started = performance.now();
     const operation = new LiveOperation(onProgress, { ...base, message: "Preparing verifier runtime" }, undefined, undefined,
       `${roundId}/${task.input.id}/verification-runtime`, true);
     try {
@@ -73,9 +61,5 @@ export const materializeHarness: NonNullable<EvaluationProtocol["materialize"]> 
       operation.finish();
       return ready;
     } catch (error) { operation.finish(signal.aborted ? "cancelled" : "failed"); throw error; }
-    finally {
-      if (timing) timing.phaseDurationMs.verifyEnvironment = (timing.phaseDurationMs.verifyEnvironment ?? 0) + performance.now() - started;
-    }
-  });
-  return preparedTask;
+  }, task.preparationTimeoutSeconds?.verify);
 };

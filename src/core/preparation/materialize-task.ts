@@ -1,3 +1,4 @@
+import { performance } from "node:perf_hooks";
 import type { RunComponents } from "../contracts/components.js";
 import type { RuntimeInstallation } from "../contracts/environment.js";
 import type { TaskPreparationContext, TaskPreparer } from "../contracts/preparation.js";
@@ -5,6 +6,7 @@ import type { ProgressListener } from "../progress/progress.js";
 import type { DescribedTask, ReadyDependencies } from "./task-preparation.js";
 import { safeProgress } from "../progress/live-progress.js";
 import { bounded } from "../execution/bounded.js";
+import { withPreparationTimeout } from "./preparation-timeout.js";
 
 /** A round owns the runtime description. Cancelling a single waiter must not cancel its peers. */
 export function createTaskMaterializer(
@@ -20,6 +22,20 @@ export function createTaskMaterializer(
     const id = task.id;
     const prepared = protocol.materialize ? await protocol.materialize(task, {
       environment, benchmark, ...(executor && { executor }), signal, preparation, ...(onProgress && { onProgress }),
+      async prepareEnvironment(purpose, work, declaredSeconds) {
+        const { timing, attemptId, concurrency } = preparation;
+        const seconds = preparation.environmentTimeoutSeconds ?? declaredSeconds ?? preparation.defaultTimeoutSeconds;
+        const started = performance.now();
+        try {
+          return await withPreparationTimeout(purpose, seconds, concurrency, signal, work, budget => {
+            if (timing) (timing.environmentTimeouts ??= {})[purpose] = budget;
+            onProgress?.({ phase: "prepare", taskId: id, ...(attemptId && { attemptId }),
+              message: `Preparing ${purpose} environment; timeout ${budget.timeoutSeconds}s (base ${budget.baseSeconds}s × ${budget.multiplier}; preparation concurrency ${concurrency})` });
+          });
+        } finally {
+          if (timing) timing.phaseDurationMs[purpose === "solve" ? "solveEnvironment" : "verifyEnvironment"] = performance.now() - started;
+        }
+      },
       installation: active => bounded(() => {
         installation ??= executor?.runtimeInstallation?.(preparation.roundSignal) ?? Promise.resolve(undefined);
         return installation;

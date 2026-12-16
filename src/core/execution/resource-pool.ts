@@ -1,6 +1,8 @@
 import type { ResourceDeclaration, ResourceHandle } from "../contracts/resources.js";
 import { bounded } from "./bounded.js";
 
+type Release = (signal: AbortSignal) => Promise<void>;
+
 type Entry = {
   value: Promise<unknown>;
   dispose(signal: AbortSignal): Promise<void>;
@@ -57,7 +59,7 @@ export class ResourcePool {
     return entry;
   }
 
-  attempt(signal: AbortSignal, defer: (dispose: (signal: AbortSignal) => Promise<void>) => void) {
+  attempt(signal: AbortSignal, defer: (dispose: Release) => void, releaseLate: (dispose: Release, label: string) => Promise<void>) {
     const held = new Set<string>();
     const leases: Array<() => void> = [];
     const finished = new AbortController();
@@ -71,11 +73,12 @@ export class ResourcePool {
       held.add(name);
       if (spec.scope === undefined || spec.scope === "attempt") {
         const resource = await spec.create(active);
+        const release: Release = cleanup => spec.dispose(resource, cleanup);
         if (active.aborted) {
-          await spec.dispose(resource, AbortSignal.timeout(60_000));
+          await releaseLate(release, "Late resource " + spec.key + ": ");
           active.throwIfAborted();
         }
-        defer(cleanup => spec.dispose(resource, cleanup));
+        defer(release);
         return resource;
       }
       const declaration = this.declared.get(name);

@@ -1,6 +1,7 @@
 import { operatorResult } from "../../src/domains/operator/benchmarks/protocol.js";
+import { KernelBenchmark, parseKernelConfig } from "../../src/domains/operator/benchmarks/kernel/index.js";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { afterEach, expect, test } from "vitest";
 import { safeTaskKey } from "../../src/core/artifacts/artifacts.js";
 import { rebuildReport } from "../../src/application/report/index.js";
@@ -9,7 +10,8 @@ import { Evaluator } from "../../src/application/evaluator.js";
 const roots: string[] = [];
 afterEach(async () => { await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
 
-async function runOperation(operation: "precision" | "bench" | "full-call" | undefined, status: string, candidateMs: number | null) {
+async function prepareOperation(operation: "precision" | "bench" | "full-call" | undefined, status: string, candidateMs: number | null,
+  mixed?: "abort" | "continue") {
   await mkdir(".scratch", { recursive: true });
   const root = await mkdtemp(resolve(".scratch/kernel-operation-"));
   roots.push(root);
@@ -43,14 +45,51 @@ process.stdin.on("end", () => {
 });
 `, { mode: 0o755 });
   if (operation === "full-call") await writeFile(join(root, "replay.py"), "# synthetic adapter");
-  await writeFile(join(root, "tasks.json"), JSON.stringify({ tasks: [{ id: "candidate", problem: "problem.py", candidateRoot: "candidate",
-    candidate: "candidate/kernel.py", files: ["candidate/helper.py"], ...(operation === "full-call" ? { replay: "replay.py" } : {}), referenceKind: "pytorch" }] }));
+  const tasks = (mixed ? ["first", "missing-replay", "last"] : ["candidate"]).map(id => ({
+    id, problem: "problem.py", candidateRoot: "candidate", candidate: "candidate/kernel.py", files: ["candidate/helper.py"],
+    ...(operation === "full-call" && id !== "missing-replay" ? { replay: "replay.py" } : {}), referenceKind: "pytorch",
+  }));
+  await writeFile(join(root, "tasks.json"), JSON.stringify({ tasks }));
   const configPath = join(root, "experiment.yaml");
   await writeFile(configPath, JSON.stringify({
     protocol: "operator",
+    ...(mixed && { run: { onError: mixed } }),
     benchmark: { name: "kernel", config: { operation, manifest: "tasks.json", python: worker, seeds: [42], warmup: 7, repeat: 11 } },
     output: { directory: "./results" },
   }));
+  return configPath;
+}
+
+test.skipIf(process.platform === "win32").each(["continue", "abort"] as const)(
+  "full-call isolates a missing replay according to run.onError=%s", async onError => {
+    const configPath = await prepareOperation("full-call", "passed", 1.25, onError);
+    const result = await new Evaluator().run({ configPath, env: {} });
+    if (result.kind !== "local") throw new Error("expected local run");
+    const { records, pendingTaskIds, run } = result.snapshot;
+    expect(run.status).toBe("error");
+    expect(records.find(record => record.key.taskId === "missing-replay")).toMatchObject({
+      executionStatus: "failed", assessment: { status: "unavailable" },
+      errors: [{ code: "TASK_DATA_INVALID", phase: "prepare", message: expect.stringContaining("replay") }],
+    });
+    const valid = ["first", "last"];
+    expect(records.filter(record => record.assessment.status === "valid").map(record => record.key.taskId).sort())
+      .toEqual(onError === "continue" ? valid : []);
+    expect(pendingTaskIds).toEqual(onError === "continue" ? [] : valid);
+  });
+
+test("changing a locked kernel input invalidates the entire plan even with a task-local error", async () => {
+  const root = dirname(await prepareOperation("full-call", "passed", 1.25, "continue"));
+  const benchmark = new KernelBenchmark(parseKernelConfig({ operation: "full-call", manifest: join(root, "tasks.json") }));
+  const signal = new AbortController().signal;
+  const source = await benchmark.resolveSource(null, signal);
+  const refs = [];
+  for await (const ref of benchmark.enumerate(source, signal)) refs.push(ref);
+  await writeFile(join(root, "candidate/helper.py"), "def run(x): return x + 1\n");
+  await expect(benchmark.planRun(refs, source, signal)).rejects.toThrow(/source changed/i);
+});
+
+async function runOperation(...args: Parameters<typeof prepareOperation>) {
+  const configPath = await prepareOperation(...args);
   const result = await new Evaluator().run({ configPath, env: {} });
   if (result.kind !== "local") throw new Error("expected local run");
   expect(result.snapshot.records[0]?.result?.payload).not.toHaveProperty("solve");

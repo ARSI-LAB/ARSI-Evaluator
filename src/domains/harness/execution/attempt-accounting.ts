@@ -3,7 +3,9 @@ import type { AttemptRecord, Usage } from "../../../core/contracts/result.js";
 import type { SolveResult } from "../contracts/result.js";
 
 /** Sum only persisted provider usage, never infer server consumption from request duration. */
-export async function collectAttemptAccounting(root: string, record: Pick<AttemptRecord, "key" | "accounting"> & { solve: Pick<SolveResult, "usage" | "observations"> | null }): Promise<void> {
+export async function collectAttemptAccounting(
+  root: string, record: Pick<AttemptRecord, "key"> & { solve: Pick<SolveResult, "usage" | "observations"> | null },
+): Promise<NonNullable<AttemptRecord["accounting"]>> {
   const usage: Usage = { inputTokens: null, outputTokens: null, totalTokens: null };
   let cost: number | null = null;
   try {
@@ -30,5 +32,5 @@ export async function collectAttemptAccounting(root: string, record: Pick<Attemp
   }
   const observations = record.solve?.observations;
   const incomplete = observations && typeof observations === "object" && !Array.isArray(observations) && observations.incomplete === true;
-  record.accounting = { usage, cost, currency: cost === null ? null : "USD", complete: record.solve !== null && !incomplete };
+  return { usage, cost, currency: cost === null ? null : "USD", complete: record.solve !== null && !incomplete };
 }

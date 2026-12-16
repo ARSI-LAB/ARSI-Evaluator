@@ -93,7 +93,7 @@ export class AttemptResources {
     return session;
   }
 
-  private async prepareSolver(signal: AbortSignal, activity: ActivityListener): Promise<void> {
+  async prepareSolver(signal: AbortSignal, activity: ActivityListener): Promise<void> {
     const solver = this.components.executor;
     if (!solver.prepare) return;
     const handle = await solver.prepare(this.solveEnvironment, { key: this.context.identity, paths: this.paths, signal, activity });
@@ -109,7 +109,6 @@ export class AttemptResources {
     const session = await this.openEnvironment(environmentSpec, "solve", signal, activity);
     if (!this.closed) this.solveSession = session;
     signal.throwIfAborted();
-    await this.prepareSolver(signal, activity);
   }
 
   openVerification(spec: EnvironmentSpec, signal: AbortSignal, activity: ActivityListener): Promise<EnvironmentSession> {
@@ -219,6 +218,18 @@ export class AttemptResources {
   }
 
   async close(stage: RunAttemptStage, waitSignal: AbortSignal): Promise<void> {
+    // After the last verification, final disposal belongs to the host's cleanup budget.
+    // An interrupted handoff can still deliver resources, so it needs the drain below.
+    if (!this.context.signal.aborted && !this.pending.size) {
+      this.closed = true;
+      const defer = (resource: Resource, label: string) => {
+        if (resource.dispose) this.context.resources.defer(active => this.dispose(resource, active), label);
+      };
+      for (const session of this.sessions) defer(session, `Environment session ${session.id}: `);
+      for (const solver of this.preparedSolvers) defer(solver, "Prepared solver: ");
+      for (const verifier of this.verificationSessions) defer(verifier, "Verification runtime: ");
+      return;
+    }
     const disposeBatch = async <T extends Resource>(list: T[], label: (resource: T) => string) => {
       const signal = AbortSignal.timeout(this.cleanupTimeoutMs);
       await Promise.all(list.splice(0).reverse().map(async resource => {

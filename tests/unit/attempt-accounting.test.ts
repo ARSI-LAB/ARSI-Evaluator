@@ -26,8 +26,7 @@ async function fixture() {
   const read = async (complete = true) => {
     const record: Parameters<typeof collectAttemptAccounting>[1] = { key, solve: complete
       ? { usage: { inputTokens: 5, outputTokens: 6, totalTokens: 11 } } : null };
-    await collectAttemptAccounting(root, record);
-    return record.accounting;
+    return await collectAttemptAccounting(root, record);
   };
   return { save, read, root };
 }

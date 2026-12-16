@@ -46,6 +46,8 @@ export interface ResultCodec<R extends JsonValue = JsonValue> {
 export interface ProtocolContext {
   readonly identity: Readonly<AttemptKey>;
   readonly signal: AbortSignal;
+  /** A copy of the host's unit timeout, for attaching to the interrupted operation. */
+  readonly deadlineFailure?: Failure | undefined;
   readonly unit: EvaluationUnit;
   readonly source: SourceLock;
   readonly prepared: boolean;
@@ -67,7 +69,8 @@ export interface ProtocolContext {
     observe(name: string, metadata: JsonValue): void;
   };
   resources: {
-    defer(cleanup: (signal: AbortSignal) => Promise<void>): void;
+    /** Runs after execution, in reverse order, with a fresh cleanup deadline for each resource. */
+    defer(cleanup: (signal: AbortSignal) => Promise<void>, label?: string): void;
     acquire<T>(spec: ResourceHandle<T>): Promise<T>;
   };
   evidence: {
@@ -77,6 +80,7 @@ export interface ProtocolContext {
     artifacts(prefix: string): void;
     /** Preserve partial observations on interruption. These cannot make a cancelled attempt valid. */
     retain(value: JsonValue): void;
+    /** Known usage may be reported during cleanup, until the host seals the record. */
     account(value: NonNullable<ExecutionFacts["accounting"]>): void;
   };
   warn(warning: Warning): void;
@@ -105,7 +109,12 @@ export interface EvaluationProtocol<T = unknown, R extends JsonValue = JsonValue
   validate?(config: EffectiveConfig, benchmark: TaskSource): void;
   parseTask(value: unknown): T;
   execute(task: T, context: ProtocolContext): Promise<unknown>;
-  deadline?(phase: Phase): { code: ErrorCode; result?: R } | undefined;
+  deadline?(phase: Phase): {
+    code: ErrorCode;
+    result?: R;
+    /** Enrich a scored timeout after cleanup. The host keeps the original assessment. */
+    withEvidence?(retained: R): R;
+  } | undefined;
   assess(result: R, facts: Readonly<ExecutionFacts>): Assessment;
   /** Recover protocol-owned resources on the node that ran the attempts. */
   recover?(benchmark: TaskSource, keys: AttemptKey[], signal: AbortSignal, requireConfirmation: boolean): Promise<void>;
@@ -114,6 +123,8 @@ export interface EvaluationProtocol<T = unknown, R extends JsonValue = JsonValue
     environment: Environment;
     executor?: RuntimeComponent;
     benchmark: TaskSource;
+    /** One budget for all preparation work for a purpose, including the wait for shared installation. */
+    prepareEnvironment<T>(purpose: "solve" | "verify", work: (signal: AbortSignal) => Promise<T>, declaredSeconds?: number): Promise<T>;
     installation(signal: AbortSignal): Promise<import("./environment.js").RuntimeInstallation | undefined>;
     onProgress?: ProgressListener;
     signal: AbortSignal;

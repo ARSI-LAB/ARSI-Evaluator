@@ -4,6 +4,7 @@ import { checkedPath } from "../../../core/artifacts/artifacts.js";
 import { publishArtifactDirectory, validateArtifactDirectory } from "../../../core/artifacts/directory-collection.js";
 import { readCollectOutput } from "../../../core/artifacts/collect-output.js";
 import type { HarnessBenchmark } from "../contracts/benchmark.js";
+import type { AttemptStepResult } from "../contracts/result.js";
 import type { AttemptPaths, Phase } from "../../../core/contracts/result.js";
 import type { PreparedTask } from "../contracts/task.js";
 import { classifyError } from "../../../core/errors/classify.js";
@@ -48,9 +49,21 @@ type StepContext = {
   dependenciesReady: boolean;
 };
 
-export function expectedStepArtifact({ task }: AttemptStep): string | null {
+export function startAttemptStep(
+  { task }: AttemptStep, evidence: StepContext["host"]["evidence"], name?: string,
+): AttemptStepResult | undefined {
+  // The next step clears the shared output folders. Each step owns its archived copy.
+  const stepPath = name === undefined ? "" : `steps/${name}`;
+  const prefix = stepPath ? stepPath + "/" : "";
+  if (stepPath) {
+    evidence.artifacts(prefix + "artifacts");
+    evidence.artifacts(prefix + "logs/artifacts");
+  }
   const spec = task.transfer ?? task.artifactCollection;
-  return spec ? artifactName(spec) : null;
+  if (spec) evidence.require(prefix + "artifacts/" + artifactName(spec));
+  if (name === undefined) return;
+  const startedAt = new Date().toISOString();
+  return { name, solve: null, verdict: null, errors: [], startedAt, finishedAt: startedAt, evidencePath: stepPath };
 }
 
 async function exportStep(
@@ -114,6 +127,12 @@ export async function runAttemptStep(
   const { key } = record;
   step.solveStarted = true;
   host.evidence.trajectory();
+  const directory = task.artifactDirectory;
+  if (directory) {
+    const outputs = directory.name + "/outputs";
+    host.evidence.artifacts(outputs);
+    host.evidence.require(...directory.requiredFiles.map(file => outputs + "/" + file));
+  }
   try {
     record.solve = await stage("solve", async (signal, activity) => {
       const input = { id: task.input.id, prompt: task.input.prompt,
@@ -146,7 +165,6 @@ export async function runAttemptStep(
   if (!shared && (resources.canQuiesceSolve || dependenciesReady)) await stage("transfer", signal => resources.quiesceSolve(signal));
   let verifier = shared ? resources.shareSolveWithVerification() : null;
   const snapshot = task.artifactCollection;
-  const directory = task.artifactDirectory;
   if (directory) await stage("collect", signal => collectDirectory(step, context, directory, signal));
   if (snapshot) await stage("collect", signal => exportStep(step, context, snapshot, "collect", signal));
   const transfer = task.transfer;

@@ -40,13 +40,8 @@ export function operatorProtocol(benchmark: TaskSource): EvaluationProtocol<Prep
     async execute(task, context) {
       const session = await context.stage("environment", () => context.environments.acquire(task.environment), { phase: "environment" });
       await context.evidence.write("candidate/identity.json", JSON.stringify({ sha256: task.candidateSha256 }));
-      const stopped = Promise.withResolvers<void>();
-      context.resources.defer(() => stopped.promise);
       try {
-        return await context.stage("evaluate", async signal => {
-          try { return await benchmark.evaluate(task, session, signal); }
-          finally { stopped.resolve(); }
-        }, { phase: "verify" });
+        return await context.stage("evaluate", signal => benchmark.evaluate(task, session, signal), { phase: "verify" });
       } catch (error) {
         if (!(error instanceof VerificationError) || context.signal.aborted) throw error;
         context.failure("verify", error, "VERIFY_RESULT_INVALID");
@@ -60,10 +55,12 @@ export function operatorProtocol(benchmark: TaskSource): EvaluationProtocol<Prep
       return { status: "valid", ...(result.passed !== null && { passed: result.passed }),
         ...(result.score !== undefined && { score: result.score }) };
     },
-    async materialize(value, { environment, signal }) {
-      if (!isPreparedOperatorTask(value) || !environment.materialize) throw new TypeError("Invalid kernel preparation");
-      const spec = await environment.materialize(value.environment, signal);
-      return { ...value, environment: spec };
+    async materialize(value, { environment, prepareEnvironment }) {
+      return prepareEnvironment("verify", async signal => {
+        if (!isPreparedOperatorTask(value) || !environment.materialize) throw new TypeError("Invalid kernel preparation");
+        const spec = await environment.materialize(value.environment, signal);
+        return { ...value, environment: spec };
+      });
     },
   };
 }

@@ -23,14 +23,16 @@ export function inferenceProtocol(config: EffectiveConfig, benchmark: TaskSource
       if (facts.executionStatus === "completed" && result.verdict) return { status: "valid" };
       return { status: result.measurement ? "invalid" : "unavailable", reason: facts.errors[0]?.code ?? "Missing measurement" };
     },
-    async materialize(value, { executor, environment, signal, installation: describe }) {
+    async materialize(value, { executor, environment, prepareEnvironment, installation: describe }) {
       const task = parseWorkload(value);
-      if (!executor || !environment.materialize) throw new TypeError("Invalid workload preparation");
-      const installation = await describe(signal);
-      if (installation && !environment.supportsRuntimeInstallation) throw new Error("Environment cannot install the workload runtime");
-      const spec = await environment.materialize({ ...task.environment,
-        runtime: [...task.environment.runtime, ...executor.requirements()], ...(installation && { installation }) }, signal);
-      return { ...task, environment: spec };
+      return prepareEnvironment("solve", async signal => {
+        if (!executor || !environment.materialize) throw new TypeError("Invalid workload preparation");
+        const installation = await describe(signal);
+        if (installation && !environment.supportsRuntimeInstallation) throw new Error("Environment cannot install the workload runtime");
+        const spec = await environment.materialize({ ...task.environment,
+          runtime: [...task.environment.runtime, ...executor.requirements()], ...(installation && { installation }) }, signal);
+        return { ...task, environment: spec };
+      });
     },
   };
 }

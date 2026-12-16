@@ -4,6 +4,9 @@ import { dirname, join, relative, isAbsolute, posix, sep } from "node:path";
 import type { OperatorBenchmark, PreparedOperatorTask } from "../../contracts.js";
 import type { SourceLock, TaskRef } from "../../../../core/contracts/task.js";
 import type { EnvironmentSession, EnvironmentSpec } from "../../../../core/contracts/environment.js";
+import type { ActivityListener } from "../../../../core/contracts/activity.js";
+import { EvaluatorError } from "../../../../core/errors/evaluator-error.js";
+import { planUnits } from "../../../../core/preparation/plan-units.js";
 import type { VerifyResult } from "../../../shared/verdict.js";
 import { expectRecord, expectNonEmptyString, expectPositiveInteger, rejectUnknown } from "../../../../core/validation/input.js";
 import { type EffectiveConfig } from "../../../../core/contracts/config.js";
@@ -191,10 +194,8 @@ export class KernelBenchmark implements OperatorBenchmark {
     }
   }
 
-  async planRun(refs: TaskRef[], source: SourceLock, signal: AbortSignal) {
-    const tasks: PreparedOperatorTask[] = [];
-    for (const ref of refs) tasks.push(await this.prepare(ref, source, signal));
-    return { tasks, preparation: { defaultTimeoutSeconds: 3600 }, policy: { version: "1", source: "kernel" } };
+  planRun(refs: TaskRef[], source: SourceLock, signal: AbortSignal, activity?: ActivityListener) {
+    return planUnits(this, refs, source, signal, { version: "1", source: "kernel" }, 3600, activity);
   }
 
   async prepare(ref: TaskRef, source: SourceLock, signal: AbortSignal): Promise<PreparedOperatorTask> {
@@ -207,7 +208,8 @@ export class KernelBenchmark implements OperatorBenchmark {
       return item;
     };
     const candidate = file(`data/${task.candidate}`);
-    if (this.config.operation === "full-call" && task.replay === undefined) throw new Error("Full-call requires a task replay adapter");
+    if (this.config.operation === "full-call" && task.replay === undefined)
+      throw new EvaluatorError("TASK_DATA_INVALID", "Full-call requires a task replay adapter");
     const selected = [...new Set([task.problem, ...task.files, ...(task.replay ? [task.replay] : [])])].map(path => file(`data/${path}`))
       .filter(item => item.path !== candidate.path);
     selected.push(...this.backend.runtimeFiles().map(item => file(item.path)));
@@ -218,13 +220,14 @@ export class KernelBenchmark implements OperatorBenchmark {
     })) : undefined;
     if (task.format === "ascendc") {
       if (this.config.seeds.length !== 1) throw new Error("Ascend C assessment requires one timing seed per case");
-      if (this.config.operation === "evaluate" && !task.contract) throw new Error("Ascend C assessment requires a strict contract");
+      if (this.config.operation === "evaluate" && !task.contract)
+        throw new EvaluatorError("TASK_DATA_INVALID", "Ascend C assessment requires a strict contract");
       if (this.config.operation === "profile") {
         const observed = task.assessedHotspots;
         if (!observed || observed.candidateSha256 !== candidate.sha256 || observed.candidateTreeSha256 !== candidateTreeSha256 ||
             observed.caseId !== task.id || observed.seed !== this.config.seeds[0])
-          throw new Error("Ascend C profile requires assessed hotspots for this candidate tree, case and seed; rerun evaluate before profiling");
-      } else if (task.assessedHotspots) throw new Error("Only an independent profile accepts assessed hotspots");
+          throw new EvaluatorError("TASK_DATA_INVALID", "Ascend C profile requires assessed hotspots for this candidate tree, case and seed; rerun evaluate before profiling");
+      } else if (task.assessedHotspots) throw new EvaluatorError("TASK_DATA_INVALID", "Only an independent profile accepts assessed hotspots");
     }
     const env = (initialFiles: EnvironmentSpec["initialFiles"]): EnvironmentSpec => ({ workdir: ".", image: null, runtime: [], initialFiles,
       env: this.backend.environment() });

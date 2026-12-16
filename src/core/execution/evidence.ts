@@ -15,7 +15,7 @@ export function attemptEvidence(
   const required = new Set<string>();
   const artifacts = new Set<string>();
   const trajectories = new Set<string>();
-  const evidence: Omit<ProtocolContext["evidence"], "retain"> = {
+  const evidence: Omit<ProtocolContext["evidence"], "retain" | "account"> = {
     require(...names) {
       signal.throwIfAborted();
       for (const name of names) required.add(evidencePath(name));
@@ -30,7 +30,6 @@ export function attemptEvidence(
       trajectories.add(dir);
       evidence.require(dir + TRAJECTORY_EVIDENCE_PATH, dir + "agent/session.jsonl");
     },
-    account(value) { signal.throwIfAborted(); facts.accounting = structuredClone(value); },
     write(name, data) {
       signal.throwIfAborted();
       const relative = evidencePath(name);
