@@ -50,7 +50,9 @@ test.each([undefined, "memory-once"])("external protocol %s owns task shape, evi
   await rm(join(directory, "report.md"));
   expect(await runCli(["report", directory], io), errors.join("\n")).toBe(0);
   expect(await readFile(join(directory, "report.md"), "utf8")).toContain("# Memory Evaluation");
-  expect(await readFile(join(directory, "points/recall/report.md"), "utf8")).toContain("## Memory recall\n\n1");
+  const unitReport = await readFile(join(directory, "points/recall/report.md"), "utf8");
+  expect(unitReport).toContain("## Memory recall\n\n1");
+  expect(unitReport).toContain("## Memory Service");
   if (protocol) {
     expect(await run("--resume")).not.toBe(0);
     expect(errors.join("\n")).toContain("single-run");

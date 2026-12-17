@@ -9,6 +9,7 @@ import type { MetricResults } from "../../core/contracts/metrics.js";
 import type { ResultSnapshot } from "../../core/contracts/result.js";
 
 export const reporting = {
+  renderedMetrics: ["agentx-performance", "recommendation-performance", "recommendation-profiling"],
   id: "inference",
   labels: { unit: "个测量点", activity: "测量", assessment: "测量", score: "评分（不适用）", summary: "性能测量已完成。", index: "AgentX 评测报告目录" },
   sections({ snapshot, metrics, evidenceRoot }) {

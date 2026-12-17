@@ -18,7 +18,7 @@ class MonitorTests(unittest.TestCase):
         (self.root / 'errors').mkdir()
         self.run = self.root / 'results/run-id'
         self.run.mkdir(parents=True)
-        monitor.atomic_json(self.run / 'manifest.json', {'schemaVersion': 3, 'protocol': {'root': 'cases'},
+        monitor.atomic_json(self.run / 'manifest.json', {'schemaVersion': 4, 'protocol': {'root': 'cases'},
             'units': [{'id': name, 'directory': name} for name in ('zero', 'gpu', 'broken')], 'status': 'running', 'startedAt': '2026-10-14'})
 
     def record(self, task, status, score, errors):
@@ -27,7 +27,7 @@ class MonitorTests(unittest.TestCase):
         monitor.atomic_json(attempt / 'allocation.json', {'ordinal': 1, 'key': {'unitId': task}})
         monitor.atomic_json(attempt / 'result.json', {'executionStatus': status, 'errors': errors,
             'assessment': {'status': score, 'score': 0, 'passed': False} if score == 'valid' else {'status': score},
-            'accounting': {'usage': {'totalTokens': 10}} if score == 'valid' else None})
+            'accounting': {'observations': [{'id': 'totalTokens', 'value': 10, 'source': 'executor', 'unit': 'token', 'complete': True}]} if score == 'valid' else None})
 
     def test_valid_zero_is_not_failure_and_errors_are_redacted(self):
         self.record('zero', 'completed', 'valid', [])
@@ -62,7 +62,7 @@ class MonitorTests(unittest.TestCase):
     def test_explicit_run_directory_never_reports_another_experiment(self):
         target = self.root / 'results-deepseek-verified/new-run'
         target.mkdir(parents=True)
-        monitor.atomic_json(target / 'manifest.json', {'runId': 'new-run', 'schemaVersion': 3, 'protocol': {'root': 'cases'}, 'units': [], 'status': 'running'})
+        monitor.atomic_json(target / 'manifest.json', {'runId': 'new-run', 'schemaVersion': 4, 'protocol': {'root': 'cases'}, 'units': [], 'status': 'running'})
         summary, _ = monitor.snapshot(self.root, self.root / 'repo', self.root / 'new.yaml', 3, [], set(), target)
         self.assertEqual(summary['runId'], 'new-run')
         self.assertEqual(summary['terminal'], 0)

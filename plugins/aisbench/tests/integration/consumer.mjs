@@ -145,7 +145,7 @@ async function checkReport() {
     const snapshot = await runEngine({ components, config: loaded, signal: new AbortController().signal });
     assert.equal(snapshot.run.status, "completed");
     assert.deepEqual(snapshot.records[0].assessment, { status: "valid" });
-    assert.equal(snapshot.records[0].collection.groups["work-products"].status, "complete");
+    assert.equal(snapshot.records[0].collection.groups["performance"].status, "complete");
     runDirectory = join(loaded.experiment.output.directory, snapshot.run.runId);
   } finally {
     await components.store.close();

@@ -28,7 +28,7 @@ test.each(["failed", "cancelled", "incomplete", "pending"] as const)("%s attempt
   const snapshot = aisbenchSnapshot();
   const record = recordOf(snapshot);
   if (state === "pending") { snapshot.records = []; snapshot.pendingUnitIds = [record.key.unitId]; }
-  else if (state === "incomplete") record.collection.groups["work-products"]!.status = "partial";
+  else if (state === "incomplete") record.collection.status = record.collection.groups.performance!.status = "partial";
   else record.executionStatus = state;
   expect((await compute(snapshot)).points[0]).toMatchObject({ groups: [] });
   expect(await render(snapshot)).not.toContain("3.4");

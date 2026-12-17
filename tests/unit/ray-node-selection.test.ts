@@ -43,7 +43,7 @@ test.each([2, 4])("Ray Client forwards node count %s and exposes bounded startup
       if (input.type !== "start") return;
       if (input.nodes > 3) { process.stdout.write(JSON.stringify({type:"fatal", code:"RayNodeSelectionError", nodeSelection:{requested:input.nodes,available:3}})+"\\n"); return; }
       const nodes = ["a", "b", "c"].slice(0, input.nodes);
-      process.stdout.write(JSON.stringify({type:"ready",schemaVersion:2,rayVersion:"2.58.0",pythonVersion:"3.12.14",nodes,slots:nodes.length,nodeSlots:Object.fromEntries(nodes.map(id=>[id,1]))})+"\\n");
+      process.stdout.write(JSON.stringify({type:"ready",schemaVersion:3,rayVersion:"2.58.0",pythonVersion:"3.12.14",nodes,slots:nodes.length,nodeSlots:Object.fromEntries(nodes.map(id=>[id,1]))})+"\\n");
     });`);
   const client = new RayClient({ pythonExecutable: process.execPath, driverPath, endpoint: "auto", startupTimeoutMs: 10000, env: process.env, nodes });
   try {

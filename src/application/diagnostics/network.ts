@@ -80,6 +80,14 @@ export async function diagnoseNetwork(network: NetworkAccess, signal: AbortSigna
     return age > 0 ? { status: "not-checked" as const, evidence: `Received ${bytes} bytes; upstream cache age=${age}` } : `Downloaded ${bytes} bytes; HTTP ${response.status}`;
   };
   try {
+    for (const { name, url } of plan.endpoints ?? []) {
+      await probe("service-" + name, url, hostRoute, async active => {
+        const response = await network.fetch(url, { method: "HEAD", credentials: "omit", redirect: "error", signal: active });
+        await response.body?.cancel();
+        if (!response.ok) throw new Error("HTTP " + response.status);
+        return "HEAD HTTP " + response.status;
+      });
+    }
     if (plan.datasetUrl) {
       const target = network.sourceUrl(plan.datasetUrl);
       await probe("dataset-archive", target, hostRoute, async active => {

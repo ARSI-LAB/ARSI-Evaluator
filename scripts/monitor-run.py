@@ -61,7 +61,7 @@ def snapshot(root, repo, config, expected, secrets, seen, run_directory=None):
     if latest:
         manifest_path, manifest = latest
         run = manifest_path.parent
-        if manifest.get('schemaVersion') != 3:
+        if manifest.get('schemaVersion') != 4:
             raise ValueError('Unsupported manifest version')
         units = manifest['units']
         ids = [unit['id'] for unit in units]
@@ -138,8 +138,9 @@ def snapshot(root, repo, config, expected, secrets, seen, run_directory=None):
                 packets.append({'unitId': unit, 'packet': str(error_dir / 'error.json')})
         summary['statuses'], summary['failures'] = dict(statuses), dict(failures)
         for record in all_attempts:
-            usage = (record.get('accounting') or {}).get('usage') or {}
-            total = usage.get('totalTokens')
+            meters = (record.get('accounting') or {}).get('observations', [])
+            total = next((m['value'] for m in meters if m['source'] == 'executor' and m['id'] == 'totalTokens'
+                          and m['unit'] == 'token' and 'stage' not in m), None)
             if isinstance(total, (int, float)):
                 summary['tokens']['knownTotal'] += total
                 summary['tokens']['coveredAttempts'] += 1

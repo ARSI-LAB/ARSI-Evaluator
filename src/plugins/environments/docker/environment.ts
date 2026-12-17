@@ -1,3 +1,4 @@
+import { assertEnvironmentAccess } from "../../../core/validation/environment-access.js";
 import { runDockerCommand } from "../../../infrastructure/containers/command.js";
 import { DockerEnvironmentError } from "../../../infrastructure/containers/error.js";
 import { NetworkRuntime } from "../../../infrastructure/network/runtime.js";
@@ -724,8 +725,7 @@ export class DockerEnvironment implements Environment {
     signal: AbortSignal,
     activity?: ActivityListener,
   ): Promise<EnvironmentSession> {
-    if (!["public", "private"].includes(access) || (access === "public" && spec.build?.visibility === "verifier"))
-      throw new TypeError("Invalid environment access to private materials");
+    assertEnvironmentAccess(spec, access);
     const phase: "solve" | "verify" = access === "public" ? "solve" : "verify";
     signal.throwIfAborted();
     this.validatePreparation(spec, phase);

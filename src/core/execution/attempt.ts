@@ -1,3 +1,4 @@
+import { assertEnvironmentAccess } from "../validation/environment-access.js";
 import { join } from "node:path";
 import { evidencePath } from "../artifacts/artifacts.js";
 import { performance } from "node:perf_hooks";
@@ -79,8 +80,8 @@ export async function executeAttempt(
     void work.then(() => pending.delete(work), () => pending.delete(work));
     return work;
   }
-  const { evidence, collect } = attemptEvidence(paths.root, signal, secrets, facts, track);
-  const defer: ProtocolContext["resources"]["defer"] = (release, label = "") => {
+  const { evidence, collect } = attemptEvidence(paths.root, signal, secrets, facts, track, protocol.incompleteEvidence);
+  const defer = (release: (signal: AbortSignal) => Promise<void>, label = "") => {
     signal.throwIfAborted();
     cleanups.push({ release, label });
   };
@@ -94,9 +95,22 @@ export async function executeAttempt(
     }
   }
   const resources = pool.attempt(signal, defer, releaseResource);
+  // Normal stage handoffs use the business window. At cancellation, pending
+  // callbacks keep their identity and are bounded by the one remaining budget.
+  const handoff = new AbortController(), collectionHandoff = new AbortController();
+  const bridge = () => {
+    const { signal: end, collection } = cleanupBudget();
+    for (const [from, to] of [[end, handoff], [collection, collectionHandoff]] as const) {
+      if (from.aborted) to.abort(from.reason);
+      else from.addEventListener("abort", () => to.abort(from.reason), { once: true });
+    }
+  };
+  if (signal.aborted) bridge();
+  else signal.addEventListener("abort", bridge, { once: true });
   function cleanupContext(at: CleanupPhase) {
     if (budget || signal.aborted) return cleanupBudget().context(facts.executionStatus, at);
-    return { signal, reason: "completed" as const, remainingMs: () => Math.max(0, started + limits.timeoutSeconds * 1000 - performance.now()) };
+    return { signal: at === "collect" ? collectionHandoff.signal : handoff.signal, reason: "completed" as const,
+      remainingMs: () => budget?.remainingMs() ?? Math.max(0, started + limits.timeoutSeconds * 1000 - performance.now()) };
   }
   function observe(event: CleanupEvent, error?: unknown) {
     if (sealed) return;
@@ -132,9 +146,11 @@ export async function executeAttempt(
       const began = performance.now();
       const stageScope = new ResourceScope("stage", active, cleanupContext, observe, resources.acquire, spec => resources.returnLease(spec, !hasUnconfirmedCleanup(facts)));
       let closing: Promise<void> | undefined;
-      const stage = {
+      const stage: import("../contracts/protocol.js").StageContext = {
         identity: { id, sequence: ++sequence }, signal: active, resources: stageScope, evidence: context.evidence,
-        activity: context.activity,
+        activity: (name, action, settings = {}) => context.activity(name, action, {
+          ...settings, signal: settings.signal ? AbortSignal.any([active, settings.signal]) : active,
+        }),
         close: () => closing ??= track(stageScope.close().finally(() => {
           if (!sealed) facts.stages?.push({ name: id, sequence: stage.identity.sequence, durationMs: performance.now() - began });
           controller.abort();
@@ -183,7 +199,7 @@ export async function executeAttempt(
         facts.accounting = { observations: [...readings.values()], complete: value.complete };
       },
     },
-    resources: { defer, plan: actions => scope.plan(actions), acquire: spec => track(scope.acquire(spec)) },
+    resources: { plan: actions => scope.plan(actions), acquire: spec => track(scope.acquire(spec)) },
     environments: {
       observe(name, metadata) {
         if (sealed) throw new Error("Attempt is closed");
@@ -192,15 +208,24 @@ export async function executeAttempt(
       },
       async acquire({ spec, stage, access, scope: owner, signal: requested, activity }) {
         signal.throwIfAborted();
-        if (!/^[a-z][a-z0-9_-]{0,63}$/u.test(stage) || !["public", "private"].includes(access) || (access === "public" && spec.build?.visibility === "verifier"))
+        if (!/^[a-z][a-z0-9_-]{0,63}$/u.test(stage))
           throw new TypeError("Invalid environment request");
-        const active = requested ? AbortSignal.any([signal, requested]) : signal;
+        assertEnvironmentAccess(spec, access);
+        if (owner && !stages.has(owner)) throw new TypeError("Unknown environment stage owner");
+        const active = AbortSignal.any([signal, ...(owner ? [owner.signal] : []), ...(requested ? [requested] : [])]);
+        let journal: Awaited<ReturnType<typeof work.record>> | undefined;
         const lease = await (owner?.resources ?? context.resources).acquire({
           ownership: "owned", key: "environment-" + stage,
           create: () => environment.prepare(spec, paths, access, active, activity),
-          cleanup: { release: (session, cleanup) => session.dispose(cleanup.signal) },
+          cleanup: { async release(session, cleanup) {
+            await session.dispose(cleanup.signal);
+            await journal?.finish();
+          } },
         });
         sessionNames.set("environment-" + stage + ".release", lease.value.id);
+        journal = await work.record({ ownership: "owned", provider: "environment",
+          ...(owner ? { scope: "stage", stage: owner.identity } : { scope: "attempt" }) }, lease.value.id);
+        active.throwIfAborted();
         context.environments.observe(stage, lease.value.metadata);
         return lease;
       },

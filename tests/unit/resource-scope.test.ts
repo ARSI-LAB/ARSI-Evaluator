@@ -1,5 +1,5 @@
-import { expect, test } from "vitest";
-import { CleanupBudget, runCleanup } from "../../src/core/resources/cleanup.js";
+import { expect, test, vi } from "vitest";
+import { CleanupBudget, defaultCleanupMs, runCleanup } from "../../src/core/resources/cleanup.js";
 import { ResourceScope } from "../../src/core/resources/scope.js";
 import type { CleanupEvent, CleanupPhase } from "../../src/core/contracts/resources.js";
 
@@ -80,4 +80,34 @@ test("published copies cannot be modified through late file handles", async () =
     await fd.close();
     await rm(target, { recursive: true, force: true });
   }
+});
+
+test("two ordered 33 second releases fit a single default cleanup budget", async () => {
+  vi.useFakeTimers();
+  try {
+    const budget = new CleanupBudget(defaultCleanupMs);
+    const events: CleanupEvent[] = [];
+    const run = () => new Promise<void>(resolve => setTimeout(resolve, 33_000));
+    const done = runCleanup([{ id: "first", phase: "release", run },
+      { id: "second", phase: "release", after: ["first"], run }],
+    phase => budget.context("timed-out", phase), event => events.push(event));
+    await vi.advanceTimersByTimeAsync(66_000);
+    await done;
+    expect(events.map(e => e.status)).toEqual(["completed", "completed"]);
+    expect(budget.remainingMs()).toBe(54_000);
+  } finally { vi.useRealTimers(); }
+});
+
+test("returning an attempt lease closes active stage operations before returning the target", async () => {
+  const { context, observe, stage } = fixture();
+  const attempt = new ResourceScope("attempt", new AbortController().signal, context, observe);
+  const events: string[] = [];
+  const target = await attempt.acquire({ key: "service", ownership: "borrowed",
+    async acquire() { return "address"; }, async returnLease() { events.push("return"); } });
+  await stage.acquire({ key: "capture", target, ownership: "operation", async control() { return target.active; },
+    async start() { return "capture-id"; }, cleanup: { async stop(id) { events.push(id); } } });
+  await target.release();
+  await Promise.all([stage.close(), attempt.close()]);
+  expect(events).toEqual(["capture-id", "return"]);
+  expect(target.active).toBe(false);
 });

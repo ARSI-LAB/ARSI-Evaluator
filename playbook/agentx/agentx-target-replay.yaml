@@ -8,3 +8,4 @@ evaluation:
     traces: 8
   concurrency: [ 1, 8 ]
   collect: all
+  profiling: { exclusive: true }

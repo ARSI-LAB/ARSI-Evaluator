@@ -25,7 +25,12 @@ export type ReportSection = {
 export type ReportContributionContext = { snapshot: ResultSnapshot; metrics: MetricResults; evidenceRoot: string };
 export interface ReportContributor {
   readonly id: string;
-  readonly labels?: { unit: string; activity: string; assessment: string; score?: string; summary?: string; index?: string };
+  readonly renderedMetrics?: readonly string[];
+  readonly labels?: {
+    unit: string; activity: string; assessment: string; score?: string; summary?: string; index?: string;
+    durations?: readonly { phase: import("./result.js").Phase; label: string }[];
+    groups?: Readonly<Record<string, string>>;
+  };
   sections(context: ReportContributionContext): ReportSection[] | Promise<ReportSection[]>;
   unitReports?(snapshot: ResultSnapshot, metrics: MetricResults): UnitReportTarget[];
 }

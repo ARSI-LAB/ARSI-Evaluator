@@ -18,6 +18,7 @@ import { fingerprintImageConfig } from "../../core/policies/image-config.js";
 export type RemoteConfig = Pick<EffectiveConfig, "protocol" | "benchmark" | "environment" | "components" | "runtimeSlot" | "protocolOptions"> & {
   hardware: NonNullable<EffectiveConfig["hardware"]>;
   timeoutSeconds: number;
+  cleanupTimeoutSeconds: number;
   network?: NetworkSnapshot;
 };
 export type RemotePreparation = {
@@ -33,7 +34,7 @@ export type RemotePreparation = {
 export type RemoteJob = {
   solverRuntime?: { digest: string; entry: string };
   imageConfigFingerprint?: string;
-  schemaVersion: 4;
+  schemaVersion: 5;
   preparation: RemotePreparation | null;
   job: UnitJob;
   source: SourceLock;
@@ -177,7 +178,7 @@ export function validateRemoteJob(value: unknown, lookup?: ConfigTransportLookup
   }
   if (record.imageConfigFingerprint !== undefined && (typeof record.imageConfigFingerprint !== "string" || !/^[a-f0-9]{64}$/u.test(record.imageConfigFingerprint))) throw new TypeError("Invalid image configuration fingerprint");
   if (Object.hasOwn(record, "runtimeProvenance")) validateRuntimeProvenance(record.runtimeProvenance);
-  if (record.schemaVersion !== 4) throw new TypeError("Unsupported Ray protocol version");
+  if (record.schemaVersion !== 5) throw new TypeError("Unsupported Ray protocol version");
   if (record.preparation !== null) {
     const preparation = object(record.preparation, ["roundId", "deadlineAt", "nodeId", "mode", "digest", "concurrency", "defaultTimeoutSeconds", "environmentTimeoutSeconds"]);
     safeId(preparation.roundId);
@@ -211,7 +212,7 @@ export function validateRemoteJob(value: unknown, lookup?: ConfigTransportLookup
   if (ref.dimensions !== undefined) portable(ref.dimensions, "dimensions");
   assertSourceLock(record.source);
   portable(record.source, "source");
-  const configFields = ["benchmark", "environment", "timeoutSeconds", "protocol", "components", "hardware"];
+  const configFields = ["benchmark", "environment", "timeoutSeconds", "cleanupTimeoutSeconds", "protocol", "components", "hardware"];
   for (const key of ["runtimeSlot", "protocolOptions", "network"])
     if (Object.hasOwn(object(record.safeConfig), key)) configFields.push(key);
   const config = object(record.safeConfig, configFields);
@@ -232,6 +233,7 @@ export function validateRemoteJob(value: unknown, lookup?: ConfigTransportLookup
   }
   for (const role of ["benchmark", "environment"]) validatePortableSelection(config[role], role, lookup);
   if (
+    typeof config.cleanupTimeoutSeconds !== "number" || !Number.isSafeInteger(config.cleanupTimeoutSeconds) || config.cleanupTimeoutSeconds <= 0 ||
     typeof config.timeoutSeconds !== "number" ||
     !Number.isFinite(config.timeoutSeconds) ||
     config.timeoutSeconds <= 0
@@ -291,7 +293,7 @@ export function projectRemoteJob(input: {
   const components = Object.fromEntries(Object.entries(input.config.components).map(([slot, entry]) =>
     [slot, projectPortableSelection(entry, "component/" + input.config.protocol + "/" + slot, input.configTransport)]));
   return validateRemoteJob({
-    schemaVersion: 4,
+    schemaVersion: 5,
     preparation: null,
     ...(input.solverRuntime ? { solverRuntime: input.solverRuntime } : {}),
     job: input.job,
@@ -303,7 +305,7 @@ export function projectRemoteJob(input: {
       benchmark,
       environment,
       protocol: input.config.protocol, components, ...(input.config.runtimeSlot && { runtimeSlot: input.config.runtimeSlot }),
-      timeoutSeconds: input.config.run.timeoutSeconds,
+      timeoutSeconds: input.config.run.timeoutSeconds, cleanupTimeoutSeconds: input.config.run.cleanupTimeoutSeconds ?? 120,
       ...(input.config.protocolOptions && { protocolOptions: structuredClone(input.config.protocolOptions) }),
     },
     protocolDigest: fingerprintConfig(input.run.protocol),

@@ -3,6 +3,8 @@ export type HostProbe = typeof HOST_PROBES[number];
 export type NetworkProbePlan = {
   host: readonly HostProbe[];
   datasetUrl?: string;
+  /** Public, credential-free endpoints supporting a read-only HEAD check. */
+  endpoints?: readonly { name: string; url: string }[];
   docker: boolean;
   dockerBuild: boolean;
 };

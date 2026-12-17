@@ -1,5 +1,5 @@
 import { normalizeAllowedHosts } from "../../core/policies/network-policy.js";
-import { pickSolverToolPolicy } from "../../core/validation/solver-tool-policy.js";
+import { pickSolverToolPolicy } from "../shared/solver-tool-policy.js";
 import type { PublicTask } from "../../domains/harness/contracts/task.js";
 import { resolveModelInput } from "../multimodal/model.js";
 import { loadAttachments, requireInputModalities } from "../multimodal/input.js";

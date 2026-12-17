@@ -64,7 +64,7 @@ if (mode === "resume" || mode === "check") {
       solver: mode === "live" ? { name: "simpleagent", service: "default" } : office ? { name: "office-smoke", service: "default", config: { waitOnce: mode === "office-cancel" } } : { name: "ray-fixture", service: "default", config: { waitOnce: mode === "fault" || mode === "cancel" } },
     },
     environment: { name: office ? "docker" : "local" },
-    scheduler: { name: "ray", config: { endpoint: "ray://head:10001", pythonExecutable: "/usr/local/bin/python", concurrency: 2, heartbeatTimeoutMs: 30000, cancelGraceMs: 10000, startupTimeoutMs: 120000,
+    scheduler: { name: "ray", config: { endpoint: "ray://head:10001", pythonExecutable: "/usr/local/bin/python", concurrency: 2, heartbeatTimeoutMs: 30000, cancelGraceMs: 150000, startupTimeoutMs: 120000,
       collector: { host: "0.0.0.0", port: 9443, publicUrl: "https://coordinator:9443", certFile: "/security/cert.pem", keyFile: "/security/key.pem" } } },
     metrics: [{ name: "harbor-score" }, { name: "duration" }],
     run: { maxUnits: 2, timeoutSeconds: office ? 4500 : 120, ...(mode === "prepare-fail" ? { onError: "abort" } : {}) },
@@ -124,7 +124,7 @@ if (mode === "prepare-fail") {
     const ids = await readdir(directory);
     assert.equal(ids.length, 1, "Expected one preparation failure record per task");
     const record = JSON.parse(await readFile(join(directory, ids[0], "result.json"), "utf8"));
-    assert.equal(record.schemaVersion, 3);
+    assert.equal(record.schemaVersion, 4);
     assert.equal(record.key.unitId, unitId);
     assert.equal(record.executionStatus, "failed");
     assert.deepEqual(record.assessment, { status: "unavailable", reason: "ENV_PREPARATION_FAILED" });
@@ -163,7 +163,7 @@ if (mode === "prepare-fail") {
       const directory = join(run.directory, unitDirectory(run.manifest, unitId), "attempts", attempt.key.attemptId);
       const record = JSON.parse(await readFile(join(directory, "result.json"), "utf8"));
       if (record.executionStatus === "completed") {
-        assert.ok(record.schemaVersion === 3 && record.assessment.status === "valid" && Number.isFinite(record.assessment.score));
+        assert.ok(record.schemaVersion === 4 && record.assessment.status === "valid" && Number.isFinite(record.assessment.score));
         if (config.benchmark.name === "workbuddy") {
           const score = JSON.parse(await readFile(join(directory, "verifier/score.json"), "utf8"));
           assert.equal(score.reward, record.assessment.score);

@@ -118,6 +118,6 @@ export function savedPhase(record: AttemptRecord | undefined, phase: "performanc
   const evidence = value && typeof value === "object" && !Array.isArray(value) &&
     (phase === "profiling" ? !!value.profile : Array.isArray(value.samples)) ? value : null;
   const valid = !!evidence && !!record && (result?.steps ? !!step?.verdict && !step.errors.length :
-    isEvaluationComplete(record) && ![(record.collection.groups["execution-trace"]?.status ?? "not-produced"), (record.collection.groups["work-products"]?.status ?? "not-produced")].some(state => state === "missing" || state === "partial"));
+    isEvaluationComplete(record) && !["partial", "missing"].includes(record.collection.status));
   return { evidence, valid };
 }

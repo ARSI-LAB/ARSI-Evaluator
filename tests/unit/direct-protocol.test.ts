@@ -45,15 +45,17 @@ async function attempt(work: (context: ProtocolContext) => Promise<unknown>, con
   return { ...outcome, root };
 }
 
-test("cancellation seals evidence before returning, releases resources in reverse order and ignores late completion", async () => {
+test("cancellation seals evidence before returning, releases resources in dependency order and ignores late completion", async () => {
   const controller = new AbortController();
   const events: string[] = [];
   const finish = Promise.withResolvers<string>();
   let late: ProtocolContext | undefined;
   const { record, root } = await attempt(async context => {
     late = context;
-    context.resources.defer(async () => { events.push("first"); });
-    context.resources.defer(async () => { events.push("second"); });
+    context.resources.plan([
+      { id: "first", phase: "release", after: ["second"], async run() { events.push("first"); } },
+      { id: "second", phase: "release", async run() { events.push("second"); } },
+    ]);
     controller.abort();
     return finish.promise;
   }, controller);
@@ -71,7 +73,7 @@ test("cancellation seals evidence before returning, releases resources in revers
 
 test("a cleanup error preserves the result and blocks capacity reuse", async () => {
   const { record } = await attempt(async context => {
-    context.resources.defer(async () => { throw new Error("unclean"); });
+    context.resources.plan([{ id: "fail", phase: "release", async run() { throw new Error("unclean"); } }]);
     return "answer";
   });
   expect(record.cleanupStatus).toBe("unconfirmed");
@@ -98,7 +100,7 @@ test.each([
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
       const { record } = await attempt(async context => {
-        context.resources.defer(async () => { context.evidence.retain(partial); });
+        context.resources.plan([{ id: "partial", phase: "collect", async run() { context.evidence.retain(partial); } }]);
         vi.advanceTimersByTime(5_001);
         const failure = context.deadlineFailure;
         if (failure) failure.message = "changed by protocol";
@@ -142,4 +144,16 @@ test("case-folded evidence collisions cannot overwrite the original artifact", a
   });
   expect(record.executionStatus).toBe("failed");
   expect(files.files).toMatchObject([{ path: "first.json", size: 2 }]);
+});
+
+test("a verification stage name does not grant public requests access to private service images", async () => {
+  const { record } = await attempt(async context => {
+    const build = { visibility: "verifier" as const, context: "hidden", dockerfile: "Dockerfile", sourceHash: "secret" };
+    await expect(context.environments.acquire({ stage: "verify", access: "public", spec: {
+      workdir: "/work", initialFiles: [], image: null, runtime: [],
+      services: { worker: { image: null, build, properties: {} } },
+    } })).rejects.toThrow("private materials");
+    return "answer";
+  });
+  expect(record.executionStatus).toBe("completed");
 });

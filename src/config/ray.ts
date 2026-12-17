@@ -10,6 +10,10 @@ export type RaySchedulerConfig = {
   cancelGraceMs: number;
   collector: { certFile: string; keyFile: string; tokenEnv: string; host: string; port: number; publicUrl?: string };
 };
+export function cancelGraceMs(cleanupSeconds = 120): number {
+  return Math.max(90_000, (cleanupSeconds + 30) * 1000);
+}
+
 export function parseRayConfig(value: unknown): RaySchedulerConfig {
   const config = expectRecord(value, "ray scheduler");
   rejectUnknown(
@@ -67,7 +71,7 @@ export function parseRayConfig(value: unknown): RaySchedulerConfig {
     pythonExecutable: expectNonEmptyString(config.pythonExecutable ?? "python", "Ray pythonExecutable"),
     startupTimeoutMs: positive("startupTimeoutMs", 120000),
     heartbeatTimeoutMs: positive("heartbeatTimeoutMs", 120000),
-    cancelGraceMs: positive("cancelGraceMs", 90000),
+    cancelGraceMs: positive("cancelGraceMs", cancelGraceMs()),
     collector: {
       certFile: expectNonEmptyString(collector.certFile, "Ray certFile"),
       keyFile: expectNonEmptyString(collector.keyFile, "Ray keyFile"),

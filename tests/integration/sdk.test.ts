@@ -69,7 +69,7 @@ test("SDK applies YAML offset and maxUnits", async () => {
 });
 
 test("SDK uses bundled reporting alongside an explicit plugin and rebuilds the report", async () => {
-  const { options } = await fixture("pass", { metrics: ["aisbench-performance"], reporter: "aisbench-markdown" });
+  const { options } = await fixture("pass", { metrics: ["aisbench-performance"], reporter: "markdown" });
   const sdk = new Evaluator();
   const result = await sdk.run(options);
   if (result.kind !== "local") throw new Error("Expected a local result");

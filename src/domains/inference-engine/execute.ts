@@ -67,8 +67,8 @@ async function measure(task: PreparedWorkload, name: string, session: Environmen
   if (driver.trajectory) evidence.trajectory(prefix + "driver/trajectory.json", prefix + "driver/session.jsonl",
     service ? { stage: name } : { primary: true });
   evidence.register(name + "/agentx-summary.json", { kind: "agentx-summary", ...(service && { stage: name }) });
-  evidence.register(name + "/outputs", { kind: "measurement", stage: name }, true);
-  evidence.register(name + "/outputs/session.jsonl", { kind: "request-records", stage: name, format: "jsonl" });
+  evidence.register(name + "/outputs", { kind: "measurement", stage: name, group: name }, true);
+  evidence.register(name + "/outputs/session.jsonl", { kind: "request-records", stage: name, group: "request-records", format: "jsonl" });
   evidence.artifacts(spec || service ? name + "/outputs" : "artifacts");
   const required = spec?.requiredFiles.map(file => [name, "outputs", file].join("/")) ?? [];
   if (required.length) evidence.require(...required);
@@ -105,9 +105,9 @@ async function measure(task: PreparedWorkload, name: string, session: Environmen
   // Do not move files if a driver is still writing when the drain budget expires.
   let writing = false;
   let deferred = false;
-  context.resources.defer(async cleanup => {
-    if (deferred && !writing) await collect(cleanup);
-  });
+  context.resources.plan([{ id: name + ".export", phase: "collect", async run({ signal }) {
+    if (deferred && !writing) await collect(signal);
+  } }]);
   let phase: Phase = "execute";
   try {
     const measured = await context.activity(name, async (signal, activity) => {

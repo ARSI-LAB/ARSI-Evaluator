@@ -121,7 +121,7 @@ test("each public collect mode prepares the same one or two passes at c1 and c8 
       const load = name === "agentx" ? { workload: { type: "replay", traces: 8 }, config: { localPath: dir, cacheDir: join(dir, "cache") } }
         : { workload: { type: "dataset", dataset: "textvqa_gen_base64", requests: 16 } };
       for (const collect of ["performance", "profiling", "all"]) {
-        await writeFile(file, stringify({ protocol: "infer-engine", benchmark: { name, config: load.config }, evaluation: { target, workload: load.workload, concurrency: [1, 8], collect } }));
+        await writeFile(file, stringify({ protocol: "infer-engine", benchmark: { name, config: load.config }, evaluation: { target, workload: load.workload, concurrency: [1, 8], ...(collect !== "performance" && { profiling: { exclusive: true } }), collect } }));
         const config = await loadConfig(file, {}, { WORKLOAD_TEST_KEY: "fixture-key" }, { registry });
         const benchmark = await createBenchmark(registry, config, dir);
         if (!isWorkloadBenchmark(benchmark)) throw new Error("Unexpected benchmark contract");

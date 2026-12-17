@@ -143,7 +143,7 @@ test.each(["installation", "environment"] as const)("batch preparation limits th
   const result = await runEngine({ ...value, signal: signal() });
   expect(result.records[0]).toMatchObject({ executionStatus: "failed", errors: [{ code: "ENV_PREPARATION_TIMEOUT" }] });
   const timing = result.run.preparationRounds?.[0]?.units?.[0];
-  expect(timing?.environmentTimeouts?.solve).toMatchObject({ baseSeconds: 0.05, multiplier: 1, finishedAt: expect.any(String) });
+  expect(timing?.environmentTimeouts?.load).toMatchObject({ baseSeconds: 0.05, multiplier: 1, finishedAt: expect.any(String) });
   expect(timing?.phaseDurationMs.load).toBeGreaterThan(0);
   expect(materialize).toHaveBeenCalledTimes(slow === "environment" ? 1 : 0);
   expect(execute).not.toHaveBeenCalled();
@@ -347,7 +347,7 @@ test("a failed measurement publishes the surviving raw files and inventories mis
   };
   const snapshot = await runEngine({ ...value, signal: signal() });
   const record = snapshot.records[0];
-  expect(record, JSON.stringify(record?.errors)).toMatchObject({ executionStatus: "failed", collection: { groups: { "work-products": { status: "partial" } } } });
+  expect(record, JSON.stringify(record?.errors)).toMatchObject({ executionStatus: "failed", collection: { groups: { performance: { status: "partial" } } } });
   if (!record) throw new Error("Missing attempt");
   const attempt = join(value.config.experiment.output.directory, snapshot.run.runId, resultDirectory(snapshot.run, record.key));
   const manifest = JSON.parse(await readFile(join(attempt, "files.json"), "utf8"));

@@ -20,7 +20,7 @@ import { inspectPiSdk, piRuntimeInput } from "../pi/sdk-source.js";
 import { PI_VERSION } from "../pi/agentbundle-runtime.js";
 import { recipeIdentity } from "../shared/runtime-resolver.js";
 import { exactNpmVersion, fileInfo, packageRoot, pathEntries, readPackage, runtimeSourceFiles, unavailable, type RuntimeSource } from "../shared/runtime-source.js";
-import type { SolverToolPolicy } from "../../core/validation/solver-tool-policy.js";
+import type { SolverToolPolicy } from "../shared/solver-tool-policy.js";
 import { assertHarnessVersionCompatible, verifyBundleCandidate } from "./sdk.js";
 
 type Candidate = { kind: "checkout" | "package"; version: string; path: string };

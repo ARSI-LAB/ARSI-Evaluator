@@ -146,6 +146,7 @@ export async function executeRemoteNode(input: unknown, node: NodeConfig, token:
           unitIds: [key.unitId],
           maxUnits: null,
           timeoutSeconds: remote.safeConfig.timeoutSeconds,
+          cleanupTimeoutSeconds: remote.safeConfig.cleanupTimeoutSeconds,
         },
         output: { directory: root },
       },
@@ -271,6 +272,7 @@ export async function executeRemoteNode(input: unknown, node: NodeConfig, token:
       }
       await runTask({ job: remote.job, preparation }, components, source, cancellation.signal, {
         timeoutSeconds: remote.safeConfig.timeoutSeconds,
+        cleanupTimeoutMs: remote.safeConfig.cleanupTimeoutSeconds * 1000,
         ...(remote.safeConfig.protocolOptions && { protocolOptions: remote.safeConfig.protocolOptions }),
         sensitiveValues: secrets,
         onProgress: progress.observe,

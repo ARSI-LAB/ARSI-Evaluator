@@ -1,4 +1,4 @@
-import { pickSolverToolPolicy } from "../../core/validation/solver-tool-policy.js";
+import { pickSolverToolPolicy } from "../shared/solver-tool-policy.js";
 import { loadAttachments } from "../multimodal/input.js";
 import { createHash } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";

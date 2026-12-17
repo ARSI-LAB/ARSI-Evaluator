@@ -78,7 +78,10 @@ test("unconfigured collection keeps a shared-workspace submission readable and p
   expect(record).toMatchObject({ executionStatus: "completed", assessment: { status: "valid" }, collection: { groups: { "execution-trace": { status: "complete" } } } });
   expect(record.warnings ?? []).toEqual([]);
   expect(value.events).not.toContain("export");
-  expect(await readFile(verifierOutput, "utf8")).toContain('"reward":1');
+  await expect(readFile(verifierOutput)).rejects.toMatchObject({ code: "ENOENT" });
+  const published = join(value.config.experiment.output.directory, storeRun.runId, "tasks",
+    testUnits(["a"])[0]!.directory, "attempts", "first", "verifier", "score.json");
+  expect(await readFile(published, "utf8")).toContain('"reward":1');
 });
 
 test("solver failure still runs declared collect hooks when artifact collection is disabled", async () => {

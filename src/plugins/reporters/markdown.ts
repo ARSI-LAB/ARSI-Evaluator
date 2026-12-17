@@ -7,9 +7,12 @@ import { selectedRecords } from "../metrics/records.js";
 import { attemptStatus, attemptTimeoutKind, evaluationScore, evaluationPassed, isEvaluationComplete, isInvalidEvaluation, hasUnconfirmedCleanup } from "../../core/results/evaluation-outcome.js";
 import { escaped, readableDuration, renderMetrics } from "./fields.js";
 
-export function renderMarkdown(snapshot: ResultSnapshot, metrics: MetricResults, evidenceRoot = "", sections: ReportSection[] = [], labels?: ReportContributor["labels"]): string {
+export function renderMarkdown(snapshot: ResultSnapshot, metrics: MetricResults, evidenceRoot = "", sections: ReportSection[] = [], labels?: ReportContributor["labels"], rendered: readonly string[] = []): string {
   const records = selectedRecords(snapshot);
   const duration = (value?: number) => value === undefined ? "—" : (value / 1000).toFixed(2);
+  const durations = labels?.durations?.length ? labels.durations : [{ phase: "execute" as const, label: labels?.activity ?? "执行" }];
+  const groups = Object.entries(labels?.groups ?? Object.fromEntries(
+    [...new Set(records.flatMap(record => Object.keys(record.collection.groups)))].sort().map(key => [key, key])));
   const byTask = new Map(records.map(record => [record.key.unitId, record]));
   const valid = records.filter(isEvaluationComplete).length;
   const coverage = snapshot.run.units.length ? `${(valid / snapshot.run.units.length * 100).toFixed(2)}%` : "未知";
@@ -38,24 +41,26 @@ export function renderMarkdown(snapshot: ResultSnapshot, metrics: MetricResults,
     `| 开始 / 结束（UTC） | ${escaped(snapshot.run.startedAt)} / ${escaped(snapshot.run.finishedAt ?? "未结束")} |`,
     `| 总耗时 | ${snapshot.run.durationMs == null ? "—" : readableDuration(snapshot.run.durationMs)} |`,
     `| 清理未确认 | ${records.filter(hasUnconfirmedCleanup).length} |`,
-    `| 轨迹不完整 / 产物不完整 | ${records.filter(record => ["partial", "missing"].includes((record.collection.groups["execution-trace"]?.status ?? "not-produced"))).length} / ${records.filter(record => ["partial", "missing"].includes((record.collection.groups["work-products"]?.status ?? "not-produced"))).length} |`, "",
+    `| 证据不完整 | ${records.filter(record => ["partial", "missing"].includes(record.collection.status)).length} |`,
+    ...(groups.length ? [`| ${groups.map(([, name]) => escaped(name) + "不完整").join(" / ")} | ${groups.map(([key]) =>
+      records.filter(record => ["partial", "missing"].includes(record.collection.groups[key]?.status ?? "")).length).join(" / ")} |`] : []), "",
     snapshot.run.source ? `已选择 ${snapshot.run.units.length} ${labels?.unit ?? "个评测单元"}；已保存 ${records.length} 条记录；待运行 ${snapshot.pendingUnitIds.length} 项。` : "来源准备尚未完成，任务集合未确定。",
     snapshot.run.source ? `有效${labels?.assessment ?? "评分"}覆盖率：${valid}/${snapshot.run.units.length}（${coverage}）。` : "覆盖率未知。",
     `执行失败 ${records.filter(record => record.executionStatus === "failed").length}；超时 ${records.filter(record => attemptStatus(record) === "timeout").length}；取消 ${records.filter(record => record.executionStatus === "cancelled").length}；不支持 ${records.filter(record => attemptStatus(record) === "unsupported").length}。`,
     ...(snapshot.run.failure ? [`运行错误：${escaped(snapshot.run.failure.code)} ${escaped(snapshot.run.failure.message)}`, ""] : []),
-    ...renderMetrics(metrics),
+    ...renderMetrics(metrics, rendered),
     ...sections.slice().sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || a.id.localeCompare(b.id)).flatMap(section => section.lines),
     "## Tasks", "",
-    `| 任务 | 状态 | ${labels?.score ?? "评分"} | ${labels?.activity ?? "执行"}用时（秒） | 验证用时（秒） | 轨迹 / 产物 | 错误 | 证据 |`,
-    "| --- | --- | --- | --- | --- | --- | --- | --- |"];
+    `| 任务 | 状态 | ${labels?.score ?? "评分"} | ${durations.map(d => escaped(d.label) + "用时（秒）").join(" | ")} | ${groups.map(([, name]) => escaped(name)).join(" / ") || "采集状态"} | 错误 | 证据 |`,
+    "| " + Array(6 + durations.length).fill("---").join(" | ") + " |"];
   for (const id of snapshot.run.units.map(unit => unit.id)) {
     const record = byTask.get(id);
-    if (!record) { lines.push(`| ${escaped(id)} | pending | — | — | — | — | — | — |`); continue; }
+    if (!record) { lines.push(`| ${escaped(id)} | pending | ${Array(4 + durations.length).fill("—").join(" | ")} |`); continue; }
     const safe = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/.test(record.key.attemptId) && !record.key.attemptId.endsWith(".");
     const root = `${evidenceRoot}${resultDirectory(snapshot.run, record.key)}/`;
     const evidence = safe ? `[result](${root}result.json) · [文件清单](${root}files.json)${record.trajectory ? ` · [轨迹](${root}${record.trajectory})` : ""}` : "无有效证据路径";
     const errors = [...new Set(record.errors.map(error => error.code))].join("; ");
-    lines.push(`| ${escaped(id)} | ${attemptStatus(record)}${attemptTimeoutKind(record) ? ` (${attemptTimeoutKind(record)})` : ""} | ${evaluationScore(record) ?? "—"} | ${duration(record.phaseDurationMs.solve ?? record.phaseDurationMs.execute)} | ${record.phaseDurationMs.verify === undefined ? "—" : (record.phaseDurationMs.verify / 1000).toFixed(2)} | ${(record.collection.groups["execution-trace"]?.status ?? "not-produced")} / ${(record.collection.groups["work-products"]?.status ?? "not-produced")} | ${escaped(errors) || "—"} | ${evidence} |`);
+    lines.push(`| ${escaped(id)} | ${attemptStatus(record)}${attemptTimeoutKind(record) ? ` (${attemptTimeoutKind(record)})` : ""} | ${evaluationScore(record) ?? "—"} | ${durations.map(d => duration(record.phaseDurationMs[d.phase])).join(" | ")} | ${groups.map(([key]) => record.collection.groups[key]?.status ?? "not-produced").join(" / ") || record.collection.status} | ${escaped(errors) || "—"} | ${evidence} |`);
   }
   for (const record of records) if (record.cleanup?.quarantine)
     lines.push("", "Isolated evidence · " + escaped(record.key.unitId) + " · " + escaped(record.cleanup.quarantine));
@@ -102,7 +107,7 @@ export class MarkdownReporter implements Reporter {
     if (!targets.length) {
       const evidenceRoot = context?.evidenceRoot ?? "";
       const sections = await Promise.all(this.contributors.map(p => p.sections({ snapshot, metrics, evidenceRoot })));
-      return renderMarkdown(snapshot, metrics, evidenceRoot, sections.flat(), labels);
+      return renderMarkdown(snapshot, metrics, evidenceRoot, sections.flat(), labels, this.contributors.flatMap(p => p.renderedMetrics ?? []));
     }
     const records = new Map(selectedRecords(snapshot).map(record => [record.key.unitId, record]));
     return ["# " + (labels?.index ?? "评测报告目录"), "",

@@ -1,3 +1,4 @@
+import { assertEnvironmentAccess } from "../../../core/validation/environment-access.js";
 import type { ErrorCode } from "../../../core/errors/registry.js";
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
@@ -443,8 +444,7 @@ export class LocalEnvironment implements Environment {
     permission: "public" | "private",
     signal: AbortSignal,
   ): Promise<EnvironmentSession> {
-    if (!["public", "private"].includes(permission) || (permission === "public" && spec.build?.visibility === "verifier"))
-      throw new TypeError("Invalid environment access to private materials");
+    assertEnvironmentAccess(spec, permission);
     const phase = permission === "public" ? "solve" : "verify";
     aborted(signal);
     if (spec.services) throw new LocalEnvironmentError("ENV_CAPABILITY_UNSUPPORTED", "local environment cannot create container services");

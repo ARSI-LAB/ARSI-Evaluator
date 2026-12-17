@@ -1,4 +1,4 @@
-"""Read a completed v3 publication using only the Python standard library."""
+"""Read a completed v4 publication using only the Python standard library."""
 import argparse
 import hashlib
 import json
@@ -18,7 +18,7 @@ def read_run(root):
         return json.loads(file(name).read_text(encoding="utf-8"))
 
     manifest = read("manifest.json")
-    if manifest["schemaVersion"] != 3:
+    if manifest["schemaVersion"] != 4:
         raise ValueError("Unsupported manifest version")
     marker = read("publication.json")
     if not marker["complete"] or marker["rows"] != len(manifest["units"]):
@@ -34,11 +34,14 @@ def read_run(root):
     with file("results.jsonl").open(encoding="utf-8") as index:
         for unit, line in zip(manifest["units"], index, strict=True):
             row = json.loads(line)
-            if row["unitId"] != unit["id"] or row["schemaVersion"] != 1:
+            if row["unitId"] != unit["id"] or row["schemaVersion"] != 2:
                 raise ValueError("Unexpected unit or index version")
             if row["path"]:
                 attempt = row["attemptId"]
                 path = "/".join([manifest["protocol"]["root"], unit["directory"], "attempts", attempt, "result.json"])
+                directory = path.rsplit("/", 1)[0]
+                if read(path)["schemaVersion"] != 4 or read(directory + "/files.json")["schemaVersion"] != 3:
+                    raise ValueError("Unexpected attempt or evidence version")
                 if row["path"] != path or read(path)["key"] != dict(runId=manifest["runId"], unitId=unit["id"], attemptId=attempt):
                     raise ValueError("Attempt identity mismatch")
             assessment = row["assessment"]

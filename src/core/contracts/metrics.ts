@@ -9,6 +9,8 @@ export type MetricDefinition = {
   population: string;
   aggregation: string;
   samples: number | null;
+  source?: string;
+  stage?: string;
   direction?: "higher" | "lower";
 };
 export type MetricFile = {

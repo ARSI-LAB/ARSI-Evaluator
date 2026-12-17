@@ -21,7 +21,7 @@ import type { SolveResult } from "../contracts/result.js";
 import type { JsonValue } from "../../../core/contracts/task.js";
 import type { PublicTask } from "../contracts/task.js";
 import { canonicalJson } from "../../../core/results/run-manifest.js";
-import { pickSolverToolPolicy, sessionToolPolicy, parseWebToolNames, toolPolicyProvenance, unsupportedToolPolicy, type SolverToolPolicy, type WebToolNames } from "../../../core/validation/solver-tool-policy.js";
+import { pickSolverToolPolicy, sessionToolPolicy, parseWebToolNames, toolPolicyProvenance, unsupportedToolPolicy, type SolverToolPolicy, type WebToolNames } from "../../../runtimes/shared/solver-tool-policy.js";
 import { AgentBundleError, type VerifiedBundle } from "../../../runtimes/agentbundle/cli.js";
 import { DSH_VERSION, describeDshBundleRuntime, type DshBundleRuntime } from "../../../runtimes/dsh/runtime.js";
 import { AGENT_BUNDLE_CORE_VERSION, assertHarnessVersionCompatible, verifyBundleCandidate } from "../../../runtimes/agentbundle/sdk.js";

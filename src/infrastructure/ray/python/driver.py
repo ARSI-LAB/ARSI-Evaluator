@@ -10,7 +10,7 @@ import sys
 import threading
 import time
 
-PROTOCOL = 2
+PROTOCOL = 3
 RAY_VERSION = "2.58.0"
 PYTHON_VERSION = (3, 12, 14)
 MAX_MESSAGE = 2 * 1024 * 1024
@@ -88,7 +88,7 @@ def run_node(job):
         elif preparing:
             deadline = float("inf")  # Stage timers and the coordinator own preparation cancellation.
         else:
-            deadline = time.monotonic() + job["safeConfig"]["timeoutSeconds"] + 300
+            deadline = time.monotonic() + job["safeConfig"]["timeoutSeconds"] + max(300, job["safeConfig"]["cleanupTimeoutSeconds"] + 30)
         interrupted = False
         while child.poll() is None:
             try:
@@ -100,7 +100,7 @@ def run_node(job):
                 # Coordinator control has already requested cancellation. Leave bounded
                 # time for the independently polling Node process to collect and clean up.
                 if not interrupted:
-                    deadline = min(deadline, time.monotonic() + 90)
+                    deadline = min(deadline, time.monotonic() + max(90, job["safeConfig"]["cleanupTimeoutSeconds"] + 30))
                     interrupted = True
         reader.join(timeout=5)
         if child.returncode != 0 or len(output) > 65536 or reader.is_alive():

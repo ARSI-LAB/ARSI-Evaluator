@@ -245,3 +245,12 @@ test("copying profile data preserves protocol bindings without exposing factorie
   expect(copy.protocols.get("harness")).not.toHaveProperty("create");
   expect(resolveInput("experiment.yaml", bound("deepswe"), copy).source.protocol).toBe("harness");
 });
+
+test("Ray cancellation includes the configured cleanup and receipt window", () => {
+  const resolve = (cleanupTimeoutSeconds: number, cancelGraceMs?: number) => resolveInput("experiment.yaml",
+    bound("deepswe", { run: { cleanupTimeoutSeconds }, scheduler: { name: "ray", config: {
+      endpoint: "local", ...(cancelGraceMs !== undefined && { cancelGraceMs }) } } }), profiles).source.scheduler;
+  expect(resolve(120)).toMatchObject({ config: { cancelGraceMs: 150_000 } });
+  expect(resolve(5)).toMatchObject({ config: { cancelGraceMs: 90_000 } });
+  expect(() => resolve(180, 200_000)).toThrow(/cancelGraceMs/);
+});

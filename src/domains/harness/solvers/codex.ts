@@ -12,7 +12,7 @@ import type { PublicTask } from "../contracts/task.js";
 import { EvaluatorError } from "../../../core/errors/evaluator-error.js";
 import { expectRecord } from "../../../core/validation/input.js";
 import { normalizeAllowedHosts } from "../../../core/policies/network-policy.js";
-import { sessionToolPolicy, toolPolicyProvenance, unsupportedToolPolicy, type SolverToolPolicy } from "../../../core/validation/solver-tool-policy.js";
+import { sessionToolPolicy, toolPolicyProvenance, unsupportedToolPolicy, type SolverToolPolicy } from "../../../runtimes/shared/solver-tool-policy.js";
 import { consumeCodex } from "../../../runtimes/codex/protocol.js";
 import { CODEX_ENTRY, CODEX_VERSION, codexRuntimeInstallation } from "../../../runtimes/codex/runtime.js";
 import { loadAttachments, requireInputModalities } from "../../../runtimes/multimodal/input.js";

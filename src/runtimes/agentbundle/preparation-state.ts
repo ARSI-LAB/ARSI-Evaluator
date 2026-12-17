@@ -11,7 +11,7 @@ import type { SolveResult } from "../../domains/harness/contracts/result.js";
 import type { JsonValue } from "../../core/contracts/task.js";
 import type { PublicTask } from "../../domains/harness/contracts/task.js";
 import { canonicalJson } from "../../core/results/run-manifest.js";
-import type { SolverToolPolicy, WebToolNames } from "../../core/validation/solver-tool-policy.js";
+import type { SolverToolPolicy, WebToolNames } from "../shared/solver-tool-policy.js";
 import { AgentBundleError, type VerifiedBundle } from "./cli.js";
 
 

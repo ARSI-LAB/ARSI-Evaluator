@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { ResourcePool } from "../../src/core/execution/resource-pool.js";
 import type { ResourceDeclaration, ResourceHandle } from "../../src/core/contracts/resources.js";
 
@@ -113,4 +113,18 @@ test("one failed close does not stop the remaining resources from being released
   owner.release(true);
   await expect(pool.close()).rejects.toThrow(/cleanup failed/);
   expect(events).toEqual(["open:run", "open:worker", "close:run"]);
+});
+
+test("run cancellation does not reset the cleanup clock after an attempt drains", async () => {
+  vi.useFakeTimers();
+  try {
+    const controller = new AbortController();
+    const pool = new ResourcePool([service], controller.signal, 1000);
+    const holder = pool.attempt(signal, () => {}, async () => {});
+    await holder.acquire({ ...service, async create() { return 1; }, async dispose() {} });
+    controller.abort();
+    await vi.advanceTimersByTimeAsync(1001);
+    holder.release(false);
+    await expect(pool.close(1000)).rejects.toThrow("Shared resource cleanup failed");
+  } finally { vi.useRealTimers(); }
 });

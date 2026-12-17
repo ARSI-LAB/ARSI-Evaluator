@@ -25,7 +25,7 @@ function percent(value: JsonValue | undefined): string {
 }
 const time = (value: JsonValue | undefined) => typeof value === "number" ? readableDuration(value) : "—";
 
-export function renderMetrics(metrics: MetricResults): string[] {
+export function renderMetrics(metrics: MetricResults, rendered: readonly string[] = []): string[] {
   const lines: string[] = ["## Metrics", ""];
   const scoreRows: string[] = [];
   const success = object(metrics["success-rate"]);
@@ -93,10 +93,14 @@ export function renderMetrics(metrics: MetricResults): string[] {
 
   const usage = object(metrics.usage);
   const cumulative = object(metrics["attempt-accounting"]);
-  if (usage || cumulative) {
+  const tokens = Array.isArray(cumulative?.meters) ? cumulative.meters.map(object).filter(m =>
+    m?.source === "executor" && m.unit === "token" && !m.stage && typeof m.id === "string") : [];
+  const cumulativeTokens = tokens.length ? Object.fromEntries(tokens.map(m => [String(m?.id),
+    { ...m, partialAttempts: cumulative?.partialAttempts ?? null }])) : undefined;
+  if (usage || cumulativeTokens) {
     lines.push("### 模型用量", "", "| 范围 | 输入 token | 输出 token | 总 token | 覆盖记录 | 不完整记录 |",
       "| --- | --- | --- | --- | --- | --- |");
-    for (const [label, value, selected] of [["最终结果", usage, usage?.selected], ["运行累计", object(cumulative?.usage), cumulative?.attempts]] as const) {
+    for (const [label, value, selected] of [["最终结果", usage, usage?.selected], ["运行累计", cumulativeTokens, cumulative?.attempts]] as const) {
       if (!value) continue;
       const input = object(value.inputTokens), output = object(value.outputTokens), total = object(value.totalTokens);
       lines.push(`| ${label} | ${number(input?.total)} | ${number(output?.total)} | ${number(total?.total)} | ${number(total?.covered)} / ${number(selected)} | ${number(total?.partialAttempts)} |`);
@@ -104,7 +108,7 @@ export function renderMetrics(metrics: MetricResults): string[] {
     lines.push("");
   }
 
-  const builtins = new Set(["success-rate", "harbor-score", "quality-score", "duration", "usage", "attempt-accounting", "agentx-performance", "recommendation-performance", "recommendation-profiling", "kernel"]);
+  const builtins = new Set(["success-rate", "harbor-score", "quality-score", "duration", "usage", "attempt-accounting", ...rendered]);
   const extraRows: string[] = [];
   const extra = (name: string, value: JsonValue) => {
     if (value !== null && typeof value === "object" && Object.keys(value).length) {

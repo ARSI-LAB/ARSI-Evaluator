@@ -1,6 +1,6 @@
-import type { EnvironmentSpec } from "../contracts/environment.js";
-import { EvaluatorError } from "../errors/evaluator-error.js";
-import { expectNonEmptyString, expectRecord, rejectUnknown } from "./input.js";
+import type { EnvironmentSpec } from "../../core/contracts/environment.js";
+import { EvaluatorError } from "../../core/errors/evaluator-error.js";
+import { expectNonEmptyString, expectRecord, rejectUnknown } from "../../core/validation/input.js";
 
 type WebToolMode = "default" | "disabled" | "enabled";
 export type SolverToolPolicy = {

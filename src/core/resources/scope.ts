@@ -6,6 +6,16 @@ type Context = (phase: CleanupPhase) => CleanupContext;
 type Observe = (event: CleanupEvent, error?: unknown) => void;
 type Shared = <T>(spec: ResourceHandle<T>) => Promise<T>;
 
+// Track use by lease identity, including a stage borrowing its attempt's target.
+// A target stays active for existing operations while refusing new ones during return.
+type TargetState = {
+  scope: "stage" | "attempt";
+  returning: boolean;
+  children: Set<ResourceLease<unknown>>;
+  opening: Set<Promise<unknown>>;
+};
+const targets = new WeakMap<ResourceLease<unknown>, TargetState>();
+
 function actionsFor<T>(spec: ResourceDefinition<T>, value: T): CleanupAction[] {
   if (spec.ownership === "borrowed")
     return [{ id: spec.key + ".return", phase: "release", run: async active => spec.returnLease?.(value, active) }];
@@ -29,7 +39,6 @@ export class ResourceScope implements ResourceScopeManager {
   private closing?: Promise<void>;
   private readonly keys = new Set<string>();
   private readonly leases = new Set<ResourceLease<unknown>>();
-  private readonly dependents = new Map<ResourceLease<unknown>, Set<ResourceLease<unknown>>>();
   private readonly inflight = new Set<Promise<unknown>>();
   private readonly planActions: CleanupAction[] = [];
 
@@ -57,13 +66,21 @@ export class ResourceScope implements ResourceScopeManager {
     if (!["owned", "borrowed", "operation"].includes(spec.ownership) || "dispose" in spec ||
         (spec.ownership === "borrowed" && ("cleanup" in spec || "create" in spec)))
       throw new TypeError("Invalid resource ownership");
-    if (spec.ownership === "operation" && (!spec.target.active || !await spec.control()))
-      throw new Error("External operation control unconfirmed");
-    this.assertOpen();
+    const parent = spec.ownership === "operation" ? targets.get(spec.target) : undefined;
+    if (spec.ownership === "operation" && (!parent || parent.returning || !spec.target.active ||
+        (parent.scope === "stage" && this.kind !== "stage"))) throw new Error("Invalid operation target");
+    if (spec.ownership !== "borrowed" && (!spec.cleanup || Object.entries(spec.cleanup).some(([phase, action]) =>
+      !["stop", "confirm", "collect", "release"].includes(phase) || typeof action !== "function")))
+      throw new TypeError("Invalid resource cleanup");
     this.keys.add(key);
     const create = (signal: AbortSignal) => spec.ownership === "owned" ? spec.create(signal)
       : spec.ownership === "operation" ? spec.start(signal) : spec.acquire(signal);
     const opening = (async () => {
+      if (spec.ownership === "operation") {
+        if (!await spec.control() || parent?.returning || !spec.target.active)
+          throw new Error("External operation control unconfirmed");
+        this.assertOpen();
+      }
       let value: T;
       const pooled = scope === "worker" || scope === "run";
       if (pooled) {
@@ -78,45 +95,49 @@ export class ResourceScope implements ResourceScopeManager {
       // A handoff after expiry gets a bounded orphan reaper. It never prolongs the attempt.
       const orphan = this.signal.aborted && this.context("release").signal.aborted
         ? new CleanupBudget(1000) : undefined;
+      const state: TargetState = { scope: this.kind, returning: false, children: new Set(), opening: new Set() };
+      let active = true;
       let released: Promise<void> | undefined;
       const lease: ResourceLease<T> = {
-        value, get active() { return !released; },
+        value, get active() { return active; },
         release: () => released ??= (async () => {
-          const children = this.dependents.get(lease);
-          if (children) await Promise.allSettled([...children].map(child => child.release()));
+          state.returning = true;
+          if (state.opening.size) await Promise.allSettled([...state.opening]);
+          await Promise.allSettled([...state.children].map(child => child.release()));
+          active = false;
+          targets.delete(lease);
           const failures: unknown[] = [];
           if (!pooled) await runCleanup(actionsFor(spec, value), phase => orphan?.context("cancelled", phase) ?? this.context(phase), (event, error) => {
             this.observe(event, error);
             if (event.phase !== "collect" && event.status !== "completed") failures.push(error);
           });
           if (pooled) this.returnLease?.({ key: spec.key, scope }, true);
+          parent?.children.delete(lease);
           this.leases.delete(lease);
           if (failures.length) throw new AggregateError(failures, "Resource cleanup failed: " + key);
         })(),
       };
       this.leases.add(lease);
-      if (spec.ownership === "operation") {
-        const operations = this.dependents.get(spec.target) ?? new Set<ResourceLease<unknown>>();
-        operations.add(lease);
-        this.dependents.set(spec.target, operations);
-      }
-      if (this.signal.aborted || this.closing) {
+      targets.set(lease, state);
+      parent?.children.add(lease);
+      if (this.signal.aborted || this.closing || parent?.returning) {
         await lease.release();
         this.assertOpen();
+        throw new Error("Operation target is closing");
       }
       return lease;
     })();
     this.inflight.add(opening);
+    parent?.opening.add(opening);
     try { return await opening; }
-    finally { this.inflight.delete(opening); }
+    finally { this.inflight.delete(opening); parent?.opening.delete(opening); }
   }
 
   close(): Promise<void> {
     return this.closing ??= Promise.resolve().then(async () => {
       await runCleanup(this.planActions, this.context, this.observe);
       const leases = [...this.leases].reverse();
-      await Promise.allSettled(leases.filter(lease => !this.dependents.has(lease)).map(lease => lease.release()));
-      const releases = leases.filter(lease => this.dependents.has(lease)).map(lease => lease.release());
+      const releases = leases.map(lease => lease.release());
       await Promise.allSettled([...this.inflight, ...releases]);
       this.planActions.length = 0;
       this.keys.clear();

@@ -313,7 +313,7 @@ export async function executeEngine({
   };
   let pipeline: PreparationPipeline | undefined;
   let taskQueue: TaskQueue | undefined;
-  const pool = new ResourcePool(scopes, signal);
+  const pool = new ResourcePool(scopes, signal, (config.experiment.run.cleanupTimeoutSeconds ?? 120) * 1000);
   let poolClosing = false;
   let releaseImages: (() => Promise<void>) | undefined;
   try {
@@ -344,12 +344,23 @@ export async function executeEngine({
         attempt.record && hasUnconfirmedCleanup(attempt.record)).map(attempt => attempt.key);
       // Distributed schedulers clean their own execution nodes; the coordinator
       // itself has no runtime (e.g. the Ray head has no Docker daemon).
-      if (components.scheduler.recoverAttempts) await components.scheduler.recoverAttempts(keys, signal);
-      else if (components.environment.recoverAttempts) await components.environment.recoverAttempts(keys, signal);
-      else if (unconfirmedAttempts.length)
-        throw new EvaluatorError("CLEANUP_FAILED", "The environment cannot confirm recovery of previous resources");
-      if (components.scheduler.executionLocation !== "remote")
-        await components.protocol.recover?.(components.benchmark, keys, signal, unconfirmedAttempts.length > 0);
+      const recordRecovery = async (status: "confirmed" | "unconfirmed") => {
+        if (!keys.length) return;
+        await components.store.updateRun({ resourceRecoveries: [...previous?.resourceRecoveries ?? [],
+          { at: new Date().toISOString(), attempts: keys, status }] });
+      };
+      try {
+        if (components.scheduler.recoverAttempts) await components.scheduler.recoverAttempts(keys, signal);
+        else if (components.environment.recoverAttempts) await components.environment.recoverAttempts(keys, signal);
+        else if (unconfirmedAttempts.length)
+          throw new EvaluatorError("CLEANUP_FAILED", "The environment cannot confirm recovery of previous resources");
+        if (components.scheduler.executionLocation !== "remote")
+          await components.protocol.recover?.(components.benchmark, keys, signal, unconfirmedAttempts.length > 0);
+      } catch (error) {
+        await recordRecovery("unconfirmed");
+        throw error;
+      }
+      await recordRecovery("confirmed");
       if (jobs.length === 0) {
         // Keep the original attempt's cleanup observation for audit; never solve
         // an already scored task merely to clear its housekeeping diagnosis.

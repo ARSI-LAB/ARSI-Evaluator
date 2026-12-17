@@ -6,7 +6,7 @@ import { assertAttemptRecord } from "../../core/results/record-validation.js";
 import { fingerprintConfig } from "../../core/results/run-manifest.js";
 
 export type UploadManifest = {
-  schemaVersion: 2;
+  schemaVersion: 3;
   key: AttemptKey;
   transferId: string;
   files: FileEntry[];
@@ -73,7 +73,7 @@ export function validateTransferPath(value: unknown, missing = false): string {
 }
 export function validateUploadManifest(value: unknown): UploadManifest {
   exact(value, ["schemaVersion", "key", "transferId", "files", "missing", "result"]);
-  if (value.schemaVersion !== 2) throw new TransferError("TRANSFER_PROTOCOL_INVALID", "Unsupported transfer protocol version");
+  if (value.schemaVersion !== 3) throw new TransferError("TRANSFER_PROTOCOL_INVALID", "Unsupported transfer protocol version");
   transferId(value.transferId);
   exact(value.key, ["runId", "unitId", "attemptId"]);
   const key = value.key;
@@ -128,7 +128,7 @@ export function validateUploadManifest(value: unknown): UploadManifest {
     leaves.add(folded);
   }
   function checkEntry(entry: unknown, required: string[]) {
-    const fields = ["kind", "stage", "format", "required", "primary", "sessionPath"];
+    const fields = ["kind", "group", "stage", "format", "required", "primary", "sessionPath"];
     exact(entry, [...required, ...fields.filter(field => Object.hasOwn(entry as object, field))]);
     for (const field of fields) {
       if (!Object.hasOwn(entry, field)) continue;

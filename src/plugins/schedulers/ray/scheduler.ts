@@ -354,7 +354,7 @@ export class RayScheduler implements UnitScheduler {
       }
     };
     const overallDeadline =
-      Date.now() + remote.safeConfig.timeoutSeconds * 1000 + this.config.startupTimeoutMs + 300000;
+      Date.now() + remote.safeConfig.timeoutSeconds * 1000 + this.config.startupTimeoutMs + Math.max(300000, (remote.safeConfig.cleanupTimeoutSeconds + 30) * 1000);
     signal.addEventListener("abort", cancel, { once: true });
     try {
       if (signal.aborted) cancel();
@@ -368,7 +368,7 @@ export class RayScheduler implements UnitScheduler {
           cancelAt !== null &&
           retained === null &&
           forceAt === null &&
-          Date.now() - cancelAt > this.config.cancelGraceMs
+          Date.now() - cancelAt > Math.max(this.config.cancelGraceMs, (remote.safeConfig.cleanupTimeoutSeconds + 30) * 1000)
         ) {
           forceAt = Date.now();
           try {

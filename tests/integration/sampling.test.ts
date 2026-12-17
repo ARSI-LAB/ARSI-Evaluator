@@ -42,7 +42,7 @@ const execute = (value: Awaited<ReturnType<typeof fixture>>) =>
 
 test("omitting sampling preserves source order and the existing saved run config", async () => {
   const value = await fixture({ maxUnits: 3 });
-  expect(value.config.experiment.run).toEqual({ maxUnits: 3, unitIds: null, timeoutSeconds: 7200, onError: "abort" });
+  expect(value.config.experiment.run).toEqual({ maxUnits: 3, unitIds: null, timeoutSeconds: 7200, cleanupTimeoutSeconds: 120, onError: "abort" });
   expect((await execute(value)).run.units.map(unit => unit.id)).toEqual(["task-0", "task-1", "task-2"]);
 });
 

@@ -17,14 +17,19 @@ function validateContract(contract: ComponentContract<unknown>) {
     throw new TypeError("Expected a versioned component contract");
 }
 
-type Registration<R extends PluginRole = PluginRole> = {
+type Contributions = {
+  reporting?: import("../../core/contracts/reporter.js").ReportContributor;
+  diagnostics?: import("../../core/contracts/diagnostics.js").DiagnosticContributor;
+};
+
+type Registration<R extends PluginRole = PluginRole> = Contributions & {
   role: R;
   name: string;
   validate: PluginConfigValidator<unknown>;
   factory: PluginFactory<R, unknown>;
   transport?: PluginConfigTransport;
   commands?: ExperimentCommands<unknown, PluginRole>;
-  deployment?: (options: Record<string, unknown>, deployment: unknown) => unknown;
+  deployment?: (options: Record<string, unknown>, deployment: unknown, cleanupSeconds?: number) => unknown;
   executionLocation?: "remote";
 };
 
@@ -193,7 +198,7 @@ export class EvaluatorRegistry extends Service {
     validate: PluginConfigValidator<T>,
     factory: PluginFactory<R, T>,
     transport?: PluginConfigTransport,
-    extensions?: ExperimentCommands<T, R> & { deployment?: (options: Record<string, unknown>, deployment: unknown) => unknown; executionLocation?: R extends "scheduler" ? "remote" : never },
+    extensions?: ExperimentCommands<T, R> & Contributions & { deployment?: (options: Record<string, unknown>, deployment: unknown, cleanupSeconds?: number) => unknown; executionLocation?: R extends "scheduler" ? "remote" : never },
   ): () => Promise<void> {
     if (name.trim() === "") throw new TypeError("plugin registration name must not be empty");
     const key = `${role}:${name}`;
@@ -214,6 +219,8 @@ export class EvaluatorRegistry extends Service {
           ...(transport === undefined ? {} : { transport }),
           ...(extensions === undefined ? {} : { commands: extensions as ExperimentCommands<unknown, PluginRole> }),
           ...(role === "scheduler" && extensions?.deployment && { deployment: extensions.deployment }),
+          ...(extensions?.reporting && { reporting: extensions.reporting }),
+          ...(extensions?.diagnostics && { diagnostics: extensions.diagnostics }),
           ...(extensions?.executionLocation ? { executionLocation: extensions.executionLocation } : {}),
         };
         this.registrations.set(key, registration);
@@ -225,6 +232,21 @@ export class EvaluatorRegistry extends Service {
       },
       `evaluator.register(${JSON.stringify(role)}, ${JSON.stringify(name)})`,
     );
+  }
+
+  benchmarkReport(name: string) {
+    return this.registrations.get("benchmark:" + name)?.reporting;
+  }
+
+  diagnosticRequirements(config: EffectiveConfig) {
+    const contributors = [this.protocol(config.protocol).diagnostics];
+    for (const item of this.registrations.values()) {
+      if (!item.diagnostics) continue;
+      const selection = config[item.role];
+      if ((Array.isArray(selection) ? selection : [selection]).some(s => s?.name === item.name))
+        contributors.push(item.diagnostics);
+    }
+    return contributors.flatMap(c => c ? [c.requirements(structuredClone(config))] : []);
   }
 
   entries(): { role: string; name: string }[] {

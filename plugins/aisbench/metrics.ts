@@ -23,5 +23,5 @@ export function recordsByTask(snapshot: ResultSnapshot): Map<string, AttemptReco
 export function pointStatus(record: AttemptRecord | undefined): string {
   if (!record) return "pending";
   if (record.executionStatus !== "completed") return attemptStatus(record);
-  return (record.collection.groups["work-products"]?.status ?? "not-produced") === "complete" && record.assessment.status === "valid" && inferenceResult(record)?.verdict?.passed === null && inferenceResult(record)?.measurement?.observations != null ? "completed" : "incomplete";
+  return record.collection.status === "complete" && record.assessment.status === "valid" && inferenceResult(record)?.verdict?.passed === null && inferenceResult(record)?.measurement?.observations != null ? "completed" : "incomplete";
 }

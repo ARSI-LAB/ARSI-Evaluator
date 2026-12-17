@@ -1,7 +1,7 @@
 import type { ModelConfig } from "../../../core/contracts/config.js";
 import { EvaluatorError } from "../../../core/errors/evaluator-error.js";
 import { expectPositiveInteger, expectRecord } from "../../../core/validation/input.js";
-import { parseSolverToolPolicy } from "../../../core/validation/solver-tool-policy.js";
+import { parseSolverToolPolicy } from "../../../runtimes/shared/solver-tool-policy.js";
 
 const fields = ["maxTokens", "maxTurns", "contextWindow"] as const;
 export type AgentLimits = Partial<Record<typeof fields[number], number>>;

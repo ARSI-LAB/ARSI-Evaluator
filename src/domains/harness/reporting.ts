@@ -5,7 +5,11 @@ import { escaped } from "../../plugins/reporters/fields.js";
 
 export const reporting = {
   id: "harness",
-  labels: { unit: "题", activity: "解题", assessment: "评分" },
+  labels: {
+    unit: "题", activity: "解题", assessment: "评分",
+    durations: [{ phase: "solve", label: "解题" }, { phase: "verify", label: "验证" }],
+    groups: { "execution-trace": "轨迹", "work-products": "产物" },
+  },
   sections({ snapshot }) {
     const records = snapshot.records;
     const lines = [

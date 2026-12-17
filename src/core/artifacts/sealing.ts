@@ -1,5 +1,7 @@
+import { createHash, randomUUID } from "node:crypto";
+import type { ResourceIdentity } from "../contracts/resources.js";
 import { constants } from "node:fs";
-import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { hostname, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import type { AttemptKey } from "../contracts/result.js";
@@ -17,6 +19,19 @@ export async function workspace(target: string, key: AttemptKey) {
   await mkdir(stable);
   return {
     root, stable,
+    // This node-only journal is never scanned as evidence. Keep the provider identifier
+    // opaque. Recovery must still verify live identity through the provider.
+    async record(resource: Pick<ResourceIdentity, "scope" | "ownership" | "provider" | "stage">, externalId: string) {
+      const dir = join(base, "resource-state");
+      await mkdir(dir, { recursive: true, mode: 0o700 });
+      const identity: ResourceIdentity = {
+        schemaVersion: 1, resourceId: randomUUID(), owner: key, ...resource,
+        targetDigest: createHash("sha256").update(externalId).digest("hex"),
+      };
+      const entry = join(dir, identity.resourceId);
+      await writeFile(entry + ".active", JSON.stringify(identity), { flag: "wx", mode: 0o600 });
+      return { identity, finish: () => rename(entry + ".active", entry + ".released") };
+    },
     async seal(prefix: string) {
       let directory: string;
       try { directory = await checkedPath(root, prefix); }

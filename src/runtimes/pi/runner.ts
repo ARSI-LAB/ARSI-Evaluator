@@ -1,4 +1,4 @@
-import { pickSolverToolPolicy, PI_WEB_FETCH_TOOL_NAMES } from "../../core/validation/solver-tool-policy.js";
+import { pickSolverToolPolicy, PI_WEB_FETCH_TOOL_NAMES } from "../shared/solver-tool-policy.js";
 import { searchWeb } from "../../infrastructure/network/web-search.mjs";
 import { fetchWebPage } from "../../infrastructure/network/web-fetch.mjs";
 import { requireInputModalities } from "../multimodal/input.js";

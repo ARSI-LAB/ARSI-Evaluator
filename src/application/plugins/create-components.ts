@@ -104,6 +104,7 @@ export async function createRunComponents(
   const createDecorators = registry.prepareStoreDecorators(plugins);
   const reportingSelections = [
     { role: "protocol" as const, name: config.experiment.protocol },
+    { role: "benchmark" as const, name: config.experiment.benchmark.name },
     ...config.experiment.metrics.map(selection => ({ role: "metrics" as const, name: selection.name })),
     { role: "reporter" as const, name: config.experiment.reporter.name },
   ];
@@ -151,7 +152,8 @@ export async function createRunComponents(
   for (const createMetric of createMetrics) metrics.push(await createMetric(reportingRuntime));
   const reporter = await createReporter(reportingRuntime);
   const provider = ctx.evaluator.protocol(config.experiment.protocol).reporting;
-  reporter.configure?.([...(provider ? [provider] : []), ...metrics.flatMap(m => m.reporting ?? [])]);
+  const content = ctx.evaluator.benchmarkReport(config.experiment.benchmark.name);
+  reporter.configure?.([...(provider ? [provider] : []), ...(content ? [content] : []), ...metrics.flatMap(m => m.reporting ?? [])]);
   let store = await createStore({ ...runtime, resultCodec: assembled.protocol.codec });
   for (const createDecorator of createDecorators) store = await (await createDecorator(runtime))(store);
   const scheduler = await createScheduler(bound);

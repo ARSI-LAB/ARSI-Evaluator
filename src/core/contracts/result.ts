@@ -96,6 +96,7 @@ export type AttemptRecord = ExecutionFacts & {
 
 export type EvidenceDescription = {
   kind: string;
+  group?: string;
   stage?: string;
   format?: string;
   required?: boolean;
@@ -150,6 +151,7 @@ export type RunManifest = {
   source: SourceLock | null;
   failure?: Failure | null;
   initializationFailures?: Failure[];
+  resourceRecoveries?: { at: string; attempts: AttemptKey[]; status: "confirmed" | "unconfirmed" }[];
   units: UnitEntry[];
   configFingerprint: string;
   /** Credential-free runtime selections for human-readable reporting. */

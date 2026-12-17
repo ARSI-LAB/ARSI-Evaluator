@@ -64,6 +64,18 @@ export function assertAttemptRecord(value: unknown, protocol?: import("../contra
   if (!object(key) || Object.keys(key).length !== 3 || !["runId", "unitId", "attemptId"].every(name => text(key[name]) && key[name] !== "")) invalid("key");
   if (!text(value.executionStatus) || !["completed", "timed-out", "failed", "cancelled"].includes(value.executionStatus) ||
     value.cleanupStatus !== "cleaned" && value.cleanupStatus !== "unconfirmed") invalid("outcome");
+  if (value.cleanup !== undefined) {
+    const c = value.cleanup;
+    if (!object(c) || Object.keys(c).some(k => !["budgetMs", "completed", "issues", "quarantine"].includes(k)) ||
+        !elapsed(c.budgetMs) || c.budgetMs === 0 || !Number.isSafeInteger(c.completed) || Number(c.completed) < 0 ||
+        (c.quarantine !== undefined && (value.cleanupStatus !== "unconfirmed" || !text(c.quarantine) ||
+          !/^[^/\\\s]+\/arsi-[a-zA-Z0-9_-]+$/u.test(c.quarantine))) ||
+        !Array.isArray(c.issues) || c.issues.some(event => !object(event) ||
+          Object.keys(event).some(k => !["id", "phase", "durationMs", "status", "blockedBy"].includes(k)) ||
+          !text(event.id) || !text(event.phase) || !["stop", "confirm", "collect", "release"].includes(event.phase) ||
+          !text(event.status) || !["skipped", "failed", "timed-out", "unconfirmed"].includes(event.status) ||
+          !elapsed(event.durationMs) || (event.blockedBy !== undefined && !text(event.blockedBy)))) invalid("cleanup");
+  }
   assertAssessment(value.assessment);
   const result = value.result;
   if (result !== undefined && (!object(result) || Object.keys(result).length !== 3 ||

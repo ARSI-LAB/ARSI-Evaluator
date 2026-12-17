@@ -452,7 +452,7 @@ export class LocalRunStore implements RunStore {
   async updateRun(patch: Parameters<RunStore["updateRun"]>[0]): Promise<void> {
     return this.write(async () => {
       const { directory, run } = this.active();
-      if (Object.keys(patch).some(key => !["status", "finishedAt", "durationMs", "preparationRounds", "source", "units", "requestedMetrics", "failure", "initializationFailures"].includes(key)))
+      if (Object.keys(patch).some(key => !["status", "finishedAt", "durationMs", "preparationRounds", "source", "units", "requestedMetrics", "failure", "initializationFailures", "resourceRecoveries"].includes(key)))
         throw new StoreError("STORE_RECORD_INVALID", "Immutable run fields cannot change");
       if (run.source !== null && (patch.source !== undefined || patch.units !== undefined))
         throw new StoreError("STORE_RECORD_INVALID", "Locked source and task selection cannot change");

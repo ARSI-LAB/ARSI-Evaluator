@@ -64,7 +64,11 @@ export function apply(ctx) {
       return { units: tasks, preparation: { defaultTimeoutSeconds: 10 }, policy: { source: "sessions", version: "1" } };
     },
     async prepare({ id }) { return { id, history: [["city", "Shanghai"]], query: "city" }; },
-  }));
+  }), undefined, {
+    doctor: async (_, { check }) => check("Memory Service", async () => "Loopback listener available during execution"),
+    reporting: { id: "memory-service", sections() { return [{ id: "service", lines: ["## Memory Service"] }]; } },
+    diagnostics: { requirements() { return { host: [] }; } },
+  });
 
   for (const name of ["memory", "memory-once"]) registry.registerDomain({ name, version: "3",
     diagnostics: { requirements() { return { host: [] }; } },

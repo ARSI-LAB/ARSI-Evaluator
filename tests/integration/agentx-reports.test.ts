@@ -241,3 +241,11 @@ test("device coverage stays partial when only one of two ranks supplies HBM", as
     coverage: { hbmBandwidth: { expected: 2, observed: 1 } }, ranks: [{ files: ["measurements/c1/attempts/attempt-1/profiling/trace/rank0/ascend_pytorch_profiler_0.db"],
       statistics: { hbmChannels: [{ meanMBps: 351 }] } }] } } }] });
 });
+
+test("a partial sampler inventory preserves the diagnostic and raw series location", async () => {
+  const { renderAgentXTables } = await import("../../src/domains/inference-engine/reporters/agentx-tables.js");
+  const lines = renderAgentXTables({ applicable: true, points: [{ unitId: "c1", measurement: null,
+    collections: [{ profiling: { status: "partial", localMetrics: { endpoint: "local", rawSeries: "trace/node.jsonl" } } }] }] });
+  expect(lines.join("\n")).toContain("缺少汇总数据");
+  expect(lines.join("\n")).toContain("trace/node.jsonl");
+});

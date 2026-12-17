@@ -73,6 +73,9 @@ async function loadReporting(manifest: RunManifest, runDir: string) {
     const protocolName = manifest.protocol.name;
     const protocolProvider = manifest.pluginRuntime?.reportingProviders?.["protocol:" + protocolName];
     if (protocolProvider) providers.add(protocolProvider);
+    const benchmark = saved.benchmark === undefined ? undefined : parseSelection(saved.benchmark, "benchmark");
+    const benchmarkProvider = benchmark && manifest.pluginRuntime?.reportingProviders?.["benchmark:" + benchmark.name];
+    if (benchmarkProvider) providers.add(benchmarkProvider);
     for (const selection of [
       ...selections.map(selection => ({ role: "metrics" as const, name: selection.name })),
       { role: "reporter" as const, name: reporter.name },
@@ -110,7 +113,9 @@ async function loadReporting(manifest: RunManifest, runDir: string) {
     for (const create of createMetrics) instances.push(await create(runtime));
     const provider = ctx.evaluator.protocol(protocolName).reporting;
     const renderer = await createReporter(runtime);
-    renderer.configure?.([...(provider ? [provider] : []), ...instances.flatMap(m => m.reporting ?? [])]);
+    const content = benchmark && ctx.evaluator.benchmarkReport(benchmark.name);
+    if (benchmarkProvider && !content) throw new Error("Saved benchmark reporting extension is unavailable");
+    renderer.configure?.([...(provider ? [provider] : []), ...(content ? [content] : []), ...instances.flatMap(m => m.reporting ?? [])]);
     return { codec, metrics: instances, reporter: renderer, dispose: () => ctx.fiber.dispose() };
   } catch (error) {
     await ctx.fiber.dispose();

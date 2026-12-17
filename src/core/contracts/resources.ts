@@ -16,11 +16,23 @@ export interface ResourceHandle<T> {
 
 export type ResourceScope = "stage" | "attempt" | "worker" | "run";
 export type ResourceOwnership = "owned" | "borrowed" | "operation";
+export type ResourceIdentity = {
+  schemaVersion: 1;
+  resourceId: string;
+  scope: ResourceScope;
+  ownership: ResourceOwnership;
+  provider: string;
+  owner: import("./result.js").AttemptKey;
+  targetDigest: string;
+  stage?: import("./protocol.js").StageIdentity;
+};
+
 export type CleanupPhase = "stop" | "confirm" | "collect" | "release";
 export type CleanupReason = "completed" | "failed" | "timed-out" | "cancelled";
 export type CleanupContext = {
   signal: AbortSignal;
   reason: CleanupReason;
+  resource?: ResourceIdentity;
   remainingMs(): number;
 };
 export interface CleanupAction {

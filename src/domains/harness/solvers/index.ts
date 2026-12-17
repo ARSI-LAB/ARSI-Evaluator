@@ -3,7 +3,7 @@ import { frozenSource } from "../../../runtimes/shared/latest.js";
 import { access } from "node:fs/promises";
 import { resolve } from "node:path";
 import { modelWithLimits, type AgentLimits } from "./agent-limits.js";
-import { pickSolverToolPolicy } from "../../../core/validation/solver-tool-policy.js";
+import { pickSolverToolPolicy } from "../../../runtimes/shared/solver-tool-policy.js";
 import type { Context } from "@deepseek-ai/cordis";
 import { SimpleAgentSolver, parseSimpleAgentConfig } from "./simpleagent.js";
 import { ChoiceLogprobsSolver, parseChoiceLogprobsConfig } from "./choice-logprobs.js";

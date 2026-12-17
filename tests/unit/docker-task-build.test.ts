@@ -619,7 +619,7 @@ test("private verifier build receipts cannot launch a solve environment", async 
   const { environment, spec } = await fixture("FROM fixture/base\n");
   const privateSpec = { ...spec, build: { ...spec.build, visibility: "verifier" as const } };
   const root = join(spec.build.context, "attempt");
-  await expect(environment.prepare(privateSpec, { root, execution: join(root, "agent"), validation: join(root, "verifier"), products: join(root, "artifacts") }, "public", AbortSignal.timeout(1000))).rejects.toThrow(/Private verifier/);
+  await expect(environment.prepare(privateSpec, { root, execution: join(root, "agent"), validation: join(root, "verifier"), products: join(root, "artifacts") }, "public", AbortSignal.timeout(1000))).rejects.toThrow(/private/i);
 });
 
 test.skipIf(process.platform === "win32")("task image cache distinguishes file and directory modes without changing the content source lock", async () => {

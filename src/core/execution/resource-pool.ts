@@ -33,12 +33,19 @@ export class ResourcePool {
   private readonly closing = new AbortController();
   private readonly signal: AbortSignal;
   private drain?: Promise<void>;
+  private shutdownDeadline?: number;
   private readonly declared: Map<string, ResourceDeclaration & { index: number }>;
 
-  constructor(declarations: readonly ResourceDeclaration[], parent: AbortSignal) {
+  constructor(declarations: readonly ResourceDeclaration[], parent: AbortSignal, cancellationBudgetMs?: number) {
     validateResources(declarations);
     this.declared = new Map(declarations.map((item, index) => [resourceKey(item), { ...item, index }]));
     this.signal = AbortSignal.any([parent, this.closing.signal]);
+    if (cancellationBudgetMs !== undefined) {
+      // A run cancellation starts the same clock for active attempts and their shared resources.
+      const start = () => { this.shutdownDeadline = performance.now() + cancellationBudgetMs; };
+      if (parent.aborted) start();
+      else parent.addEventListener("abort", start, { once: true, signal: this.closing.signal });
+    }
   }
 
   private shared<T>(key: string, spec: ResourceHandle<T>): Entry {
@@ -128,7 +135,9 @@ export class ResourcePool {
 
   private async release(timeoutMs: number) {
     const errors: unknown[] = [];
-    const cleanup = AbortSignal.timeout(Math.max(1, Math.ceil(timeoutMs)));
+    const remaining = this.shutdownDeadline === undefined ? timeoutMs : Math.min(timeoutMs, this.shutdownDeadline - performance.now());
+    const cleanup = remaining <= 0 ? AbortSignal.abort(new Error("Shared cleanup deadline expired"))
+      : AbortSignal.timeout(Math.ceil(remaining));
     for (const entry of [...this.entries.values()].reverse()) {
       try { await bounded(() => entry.dispose(cleanup), cleanup); }
       catch (error) { errors.push(error); }

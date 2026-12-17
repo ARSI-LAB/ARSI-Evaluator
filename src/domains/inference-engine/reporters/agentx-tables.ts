@@ -30,6 +30,11 @@ function renderDiagnostics(p: Record<string, unknown>): string[] {
   for (const evidence of [p.localMetrics, p.nodeMetrics]) {
     if (!evidence) continue;
     const node = expectRecord(evidence, "AgentX node metrics");
+    if (node.series == null) {
+      lines.push("服务节点采样 · " + escape(String(node.endpoint)) + " · 缺少汇总数据", "");
+      if (typeof node.rawSeries === "string") lines.push("原始时序 · " + escape(node.rawSeries), "");
+      continue;
+    }
     lines.push("服务节点采样 · " + escape(String(node.endpoint)) + " · " + escape(String(node.status)), "",
       "| 序列 | 均值 | 峰值 | 计数器增量 | 每秒增量 | 样本 |", "| --- | ---: | ---: | ---: | ---: | ---: |");
     for (const [series, sample] of Object.entries(expectRecord(node.series, "node metrics series"))) {

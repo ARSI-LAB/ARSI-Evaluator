@@ -75,7 +75,7 @@ test("100 tasks / 25 slots / three network failures yield 100 attempts and 97 sc
   expect(progress.at(-1)?.message).toContain("progress 100/100");
   expect(progress.every(event => (event.summary?.completed ?? 0) <= 100)).toBe(true);
   const metrics = await aggregateMetrics(snapshot, []);
-  expect(metrics["attempt-accounting"]).toMatchObject({ attempts: 100, cost: { unknownAttempts: 100 } });
+  expect(metrics["attempt-accounting"]).toMatchObject({ attempts: 100, uncollectedAttempts: 0, meters: expect.any(Array) });
   expect(renderMarkdown(snapshot, metrics)).toContain("NETWORK_FAILURE");
 }, 30_000);
 test("terminal retry keeps run ID, never redoes zero scores and updates the report without stale errors", async () => {

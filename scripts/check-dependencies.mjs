@@ -50,7 +50,17 @@ export function inspectDependencies(directory = root) {
   const graph = new Map(files.map(file => [file, []]));
   const violations = new Set();
   try { for (const file of files) {
-    for (const edge of imports(program.getSourceFile(resolve(src, file)))) {
+    const source = program.getSourceFile(resolve(src, file));
+    const contracts = [
+      [/^core\/(execution|resources)\//u, /(?:benchmark|protocol)\.name\s*={2,3}\s*["']/u],
+      [/^application\/plugins\/registry\.ts$/u, /Object\.defineProperties\s*\(/u],
+      [/^plugins\/reporters\//u, /resultSchema|["'](?:agentx-performance|aisbench-performance|operator\.evaluation)["']/u],
+      [/^application\/diagnostics\/network-plan\.ts$/u, /(?:benchmark|solver)\.name|npmSolvers/u],
+      [/^core\/execution\/evidence\.ts$/u, /agent\/(?:trajectory|session)\./u],
+    ];
+    if (contracts.some(([where, disallowed]) => where.test(file) && disallowed.test(source.text)))
+      violations.add("domain coupling:" + file);
+    for (const edge of imports(source)) {
       const name = edge.specifier;
       if (name === "arsi-evaluator" || name.startsWith("arsi-evaluator/")) {
         violations.add(`boundary:${file} -> ${name}`); continue;

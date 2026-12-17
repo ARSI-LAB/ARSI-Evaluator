@@ -233,7 +233,8 @@ export function resolveInput(configPath: string, input: UserConfig, profiles: Co
   const scheduling = expectRecord(scheduler.config, "scheduler.config");
   const deployment = profiles.deployments.get(String(scheduler.name));
   if (!deployment && source.deployment !== undefined) throw new TypeError("Deployment requires scheduler: " + [...profiles.deployments.keys()].join(", "));
-  const resolved = deployment?.(scheduling, source.deployment);
+  const cleanup = expectRecord(source.run, "run").cleanupTimeoutSeconds;
+  const resolved = deployment?.(scheduling, source.deployment, typeof cleanup === "number" ? cleanup : undefined);
   if (resolved !== undefined && source.deployment === undefined) {
     source.deployment = parseDeployment(resolved);
     trace(resolved, "deployment", "framework default", origins);

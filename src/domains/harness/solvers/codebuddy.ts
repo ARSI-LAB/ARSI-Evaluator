@@ -12,7 +12,7 @@ import type { AttemptContext, RuntimeProvenance } from "../../../core/contracts/
 import type { PublicTask } from "../contracts/task.js";
 import { EvaluatorError } from "../../../core/errors/evaluator-error.js";
 import { normalizeAllowedHosts } from "../../../core/policies/network-policy.js";
-import { sessionToolPolicy, toolPolicyProvenance, type SolverToolPolicy } from "../../../core/validation/solver-tool-policy.js";
+import { sessionToolPolicy, toolPolicyProvenance, type SolverToolPolicy } from "../../../runtimes/shared/solver-tool-policy.js";
 import { consumeCodeBuddy } from "../../../runtimes/codebuddy/protocol.js";
 import { CODEBUDDY_ENTRY, CODEBUDDY_VERSION, codeBuddyRuntimeInstallation } from "../../../runtimes/codebuddy/runtime.js";
 import { loadAttachments, requireInputModalities } from "../../../runtimes/multimodal/input.js";

@@ -85,7 +85,7 @@ setInterval(() => {}, 1000);
   const result = await run();
   if (result.kind !== "local") throw new Error("expected a local result");
   expect(result.snapshot.records[0]).toMatchObject({ executionStatus: "timed-out", assessment: { status: "unavailable" }, cleanupStatus: "cleaned" });
-  expect(result.snapshot.records[0]?.errors).toEqual(expect.arrayContaining([expect.objectContaining({ phase: "verify" })]));
+  expect(result.snapshot.records[0]?.errors).toEqual(expect.arrayContaining([expect.objectContaining({ phase: "execute" })]));
   const pid = Number(await readFile(stopped, "utf8"));
   expect(() => process.kill(pid, 0)).toThrowError(expect.objectContaining({ code: "ESRCH" }));
 }, 15000);

@@ -6,7 +6,7 @@ import type { JsonValue } from "../../core/contracts/task.js";
 import { classifyError } from "../../core/errors/classify.js";
 import { redactDiagnostic } from "../../core/errors/diagnostics.js";
 import { EvaluatorError } from "../../core/errors/evaluator-error.js";
-import { unsupportedToolPolicy } from "../../core/validation/solver-tool-policy.js";
+import { unsupportedToolPolicy } from "../shared/solver-tool-policy.js";
 import { consumeCliJsonl, record, tokenCount, type CliEvent } from "../shared/cli-jsonl.js";
 
 function usageFrom(value: JsonValue | undefined): Usage {

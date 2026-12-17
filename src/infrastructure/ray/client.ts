@@ -12,7 +12,7 @@ import type { AttemptKey } from "../../core/contracts/result.js";
 
 export type RayReady = {
   type: "ready";
-  schemaVersion: 2;
+  schemaVersion: 3;
   rayVersion: string;
   pythonVersion: string;
   nodes: string[];
@@ -105,7 +105,7 @@ export class RayClient {
           bytes = bytes.subarray(newline + 1);
           if (value.type === "ready") {
             if (
-              value.schemaVersion !== 2 ||
+              value.schemaVersion !== 3 ||
               value.rayVersion !== "2.58.0" ||
               value.pythonVersion !== "3.12.14" ||
               !Array.isArray(value.nodes) ||
@@ -200,7 +200,7 @@ export class RayClient {
       this.send({
         type: "start",
         ...(this.options.imageGuard === undefined ? {} : { imageGuard: this.options.imageGuard }),
-        schemaVersion: 2,
+        schemaVersion: 3,
         endpoint: this.options.endpoint,
         ...(this.options.concurrency === undefined ? {} : { concurrency: this.options.concurrency }),
         ...(this.options.nodes === undefined ? {} : { nodes: this.options.nodes }),

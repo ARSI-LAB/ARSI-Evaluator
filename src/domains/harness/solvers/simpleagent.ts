@@ -20,7 +20,7 @@ import { piFetchOptions, projectRunnerInput } from "../../../runtimes/pi/protoco
 import { consumePiRunner, PiRunnerError } from "../../../runtimes/pi/process.js";
 import { parseShellToolPolicy, type ShellToolPolicy } from "../../../runtimes/pi/tool-policy.js";
 import { expectNonEmptyString, expectRecord, rejectUnknown } from "../../../core/validation/input.js";
-import { sessionToolPolicy, parseWebToolNames, toolPolicyProvenance, type SolverToolPolicy, type WebToolNames } from "../../../core/validation/solver-tool-policy.js";
+import { sessionToolPolicy, parseWebToolNames, toolPolicyProvenance, type SolverToolPolicy, type WebToolNames } from "../../../runtimes/shared/solver-tool-policy.js";
 import { parseRuntimeSource, type RuntimeSource } from "../../../runtimes/shared/runtime-source.js";
 import type { PiSdkSelection } from "../../../runtimes/pi/sdk-source.js";
 

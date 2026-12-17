@@ -97,7 +97,7 @@ test.each(["npu", "gpu"] as const)("Ray job preserves %s and rejects invalid wir
   expect(() => validateRemoteJob({ ...job, safeConfig: incomplete })).toThrow();
 });
 
-test("a schema v2 snapshot needs only reporting settings for offline reconstruction", async () => {
+test("a schema v4 snapshot needs only reporting settings for offline reconstruction", async () => {
   const { root } = await configFile({});
   const runId = randomUUID(), store = new LocalRunStore();
   const saved = { metrics: [{ name: "duration", config: {} }], reporter: { name: "markdown", config: {} } };

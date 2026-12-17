@@ -10,6 +10,7 @@ import type { ProtocolContext } from "../contracts/protocol.js";
 export function attemptEvidence(
   root: string, signal: AbortSignal, secrets: readonly string[], facts: ExecutionFacts,
   track: <T>(work: Promise<T>) => Promise<T>,
+  incomplete: import("../contracts/protocol.js").EvaluationProtocol["incompleteEvidence"],
 ) {
   const claimed = new Set<string>();
   const required = new Set<string>();
@@ -31,7 +32,8 @@ export function attemptEvidence(
       signal.throwIfAborted();
       const name = evidencePath(path);
       const target = directory ? directories : entries;
-      if (Object.keys(description).some(key => !["kind", "stage", "format", "required", "primary", "sessionPath"].includes(key)) ||
+      if (Object.keys(description).some(key => !["kind", "group", "stage", "format", "required", "primary", "sessionPath"].includes(key)) ||
+          (description.group !== undefined && (typeof description.group !== "string" || !/^[a-z][a-z0-9-]*$/u.test(description.group))) ||
           typeof description.kind !== "string" || !/^[a-z][a-z0-9-]*$/u.test(description.kind) ||
           [description.stage, description.format].some(value => value !== undefined && (typeof value !== "string" || !value.trim())) ||
           [description.primary, description.required].some(value => value !== undefined && typeof value !== "boolean") ||
@@ -102,7 +104,8 @@ export function attemptEvidence(
     }));
     const groups = facts.collection.groups;
     const observe = (name: string, state: string) => {
-      const group = groups[name] ??= { status: "not-produced", expected: 0, collected: 0, missing: 0, incomplete: 0 };
+      if (!Object.hasOwn(groups, name)) groups[name] = { status: "not-produced", expected: 0, collected: 0, missing: 0, incomplete: 0 };
+      const group = groups[name]!;
       group.expected++;
       if (state === "missing") group.missing++;
       else if (state === "partial") group.incomplete++;
@@ -113,21 +116,19 @@ export function attemptEvidence(
     for (const file of [...files.files, ...files.missing]) {
       if (file.kind === "trajectory" || file.kind === "session") continue;
       const product = file.kind === "artifact" || [...artifacts].some(prefix => file.path.startsWith(prefix));
-      const group = product ? "work-products" : file.kind ?? (file.required || claimed.has(file.path.toLowerCase()) ? "work-products" : null);
+      const group = file.group ?? (product ? "work-products" : file.kind ??
+        (file.required || claimed.has(file.path.toLowerCase()) ? "work-products" : null));
       if (group) observe(group, present.has(file.path) ? "complete" : "missing");
     }
     const values = Object.values(groups);
     facts.collection.status = !values.length ? "not-produced" : values.every(g => g.status === "complete") ? "complete"
       : values.every(g => g.status === "missing") ? "missing" : "partial";
     if (files.missing.length || states.some(state => state !== "complete")) {
-      const interrupted = facts.errors.some(error => error.code === "NETWORK_FAILURE") &&
-        files.missing.every(file => file.kind === "trajectory" || file.kind === "session");
-      if (interrupted || (!files.missing.length && (facts.executionStatus === "timed-out" ||
-          facts.errors.some(error => error.code.endsWith("_TIMEOUT"))))) {
+      if (incomplete?.(structuredClone(facts), structuredClone(files.missing)) === "warning") {
         (facts.warnings ??= []).push({ phase: "collect", code: "ARTIFACT_COLLECTION_INCOMPLETE",
-          message: "Execution ended before trajectory completion" });
+          message: "Execution ended with incomplete evidence" });
       } else {
-        facts.errors.push(classifyError(new Error("Task evidence is missing or partial"), {
+        facts.errors.push(classifyError(new Error("Unit evidence is missing or partial"), {
           phase: "collect", fallbackCode: "ARTIFACT_COLLECTION_INCOMPLETE",
         }));
       }

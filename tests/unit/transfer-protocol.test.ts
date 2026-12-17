@@ -12,7 +12,7 @@ function upload() {
   result.readiness = { roundId: "round", readyAt: result.startedAt, queueDurationMs: 0 };
   harnessResult(result)!.task = { prompt: "public prompt" };
   result.warnings = [];
-  return { schemaVersion: 2, key: result.key, transferId: result.key.attemptId, files: [], missing: [], result };
+  return { schemaVersion: 3, key: result.key, transferId: result.key.attemptId, files: [], missing: [], result };
 }
 
 test("remote uploads preserve current outcome, readiness and task evidence", () => {
@@ -58,4 +58,14 @@ test("transport accepts protocol-defined evidence roots but never control files"
     expect(validateUploadManifest(entry(path))).toEqual(entry(path));
   for (const path of ["result.json", ".writer.lock", "queries/../file", "custom/.ssh/key", "logs/.env"])
     expect(() => validateUploadManifest(entry(path))).toThrow();
+});
+
+test("the worker and collector use the same evidence schema and reject invalid cleanup facts", () => {
+  const value = upload();
+  const files = [{ path: "data.json", size: 0, sha256: "0".repeat(64), kind: "measurement", group: "performance" }];
+  const payload = { ...value, files };
+  expect(validateUploadManifest(payload).files).toEqual(files);
+  expect(() => validateUploadManifest({ ...payload, schemaVersion: 2 })).toThrow(/version/u);
+  expect(() => validateUploadManifest({ ...payload, result: { ...value.result,
+    cleanup: { budgetMs: -1, completed: 0, issues: [] } } })).toThrow(/attempt record/u);
 });

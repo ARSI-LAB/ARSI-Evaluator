@@ -11,7 +11,7 @@ import type { AttemptContext, RuntimeProvenance } from "../../../core/contracts/
 import type { PublicTask } from "../contracts/task.js";
 import { EvaluatorError } from "../../../core/errors/evaluator-error.js";
 import { normalizeAllowedHosts } from "../../../core/policies/network-policy.js";
-import { sessionToolPolicy, toolPolicyProvenance, unsupportedToolPolicy, type SolverToolPolicy } from "../../../core/validation/solver-tool-policy.js";
+import { sessionToolPolicy, toolPolicyProvenance, unsupportedToolPolicy, type SolverToolPolicy } from "../../../runtimes/shared/solver-tool-policy.js";
 import { loadAttachments, requireInputModalities } from "../../../runtimes/multimodal/input.js";
 import { consumeZCode } from "../../../runtimes/zcode/protocol.js";
 import { readZCodeSourceLock, ZCODE_ENTRY, zcodeRuntimeInstallation } from "../../../runtimes/zcode/runtime.js";

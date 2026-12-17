@@ -1,3 +1,4 @@
+import { cancelGraceMs } from "../../config/ray.js";
 import { registerGatewayRun } from "../../infrastructure/filesystem/run-index.js";
 import { validateNetworkSnapshot } from "../../config/network-schema.js";
 import { LOCAL_MAGPIE_AUTH, MAGPIE_APP_ID } from "../../config/model-gateway.js";
@@ -45,6 +46,12 @@ export async function rebuildDownloadedReport(
 ): Promise<void> {
   await localizeRunPluginRuntime(destination, runtime.configDirectory, runtime.pluginPatchPath);
   await rebuildReport(destination);
+}
+
+function jobGrace(config: JsonValue) {
+  const run = expectRecord(config, "experiment").run;
+  const seconds = run && typeof run === "object" && "cleanupTimeoutSeconds" in run ? run.cleanupTimeoutSeconds : undefined;
+  return cancelGraceMs(typeof seconds === "number" ? seconds : undefined);
 }
 
 export class RayJobsDeployment {
@@ -113,7 +120,7 @@ export class RayJobsDeployment {
     jobId: string,
     outputRoot: string,
     runId: string | null,
-    options: JobsSubmitOptions,
+    options: JobsSubmitOptions, graceMs: number,
   ): Promise<JobsExperimentResult> {
     let code: number;
     try {
@@ -127,7 +134,7 @@ export class RayJobsDeployment {
     if (options.signal.aborted) {
       // Cancellation is asynchronous. Retain partial evidence before returning so
       // --resume can seed the cancelled run instead of losing its run identity.
-      collectionSignal = AbortSignal.timeout(210_000);
+      collectionSignal = AbortSignal.timeout(graceMs + 60_000);
       try {
         await client.call(`/jobs/${jobId}/cancel`, {}, collectionSignal);
         options.log("Cluster job cancellation requested; waiting for partial results to be saved.");
@@ -203,7 +210,7 @@ export class RayJobsDeployment {
       } catch (error) {
         // A run that never reached a terminal download can still be followed live.
         if (error instanceof ResumeError && error.code === "CONFIG_INVALID" && live.length === 1) {
-          return await this.follow(client, live[0]!.jobId, outputRoot, live[0]!.runId ?? null, options);
+          return await this.follow(client, live[0]!.jobId, outputRoot, live[0]!.runId ?? null, options, jobGrace(config));
         }
         throw error;
       }
@@ -211,7 +218,7 @@ export class RayJobsDeployment {
       const matching = live.filter(state => state.runId === runId);
       if (matching.length) {
         options.log(`Resuming run ${runId}...`);
-        return await this.follow(client, matching[0]!.jobId, outputRoot, runId, options);
+        return await this.follow(client, matching[0]!.jobId, outputRoot, runId, options, jobGrace(config));
       }
     }
     if (live.length)
@@ -271,7 +278,7 @@ export class RayJobsDeployment {
       },
       options.signal,
     );
-    return await this.follow(client, id, outputRoot, requestedRunId, options);
+    return await this.follow(client, id, outputRoot, requestedRunId, options, jobGrace(config));
   }
 
   private async ensureCluster(config: JsonValue, options: Pick<JobsSubmitOptions, "signal" | "log">): Promise<void> {
@@ -378,7 +385,7 @@ export class RayJobsDeployment {
     } catch (error) {
       // The gateway admits by ID, so an interrupted acknowledgement cannot cause a second job.
       try {
-        const cleanupSignal = AbortSignal.timeout(90_000);
+        const cleanupSignal = AbortSignal.timeout(jobGrace(config));
         await client.call(`/jobs/${id}/cancel`, {}, cleanupSignal);
         await client.attach(id, text => { try { options.log(text); } catch { /* Cleanup must survive a presentation failure. */ } }, cleanupSignal);
       } catch (cleanupError) {
@@ -410,7 +417,7 @@ export class RayJobsDeployment {
       if (code !== 0 && !summary.nodes.some(node => node.error || node.items.some(item => item.status === "failed"))) throw new Error("Image cleanup job failed without failure diagnostics");
       return summary;
     } catch (error) {
-      const cleanupSignal = AbortSignal.timeout(90_000);
+      const cleanupSignal = AbortSignal.timeout(jobGrace(config));
       try {
         await client.call(`/jobs/${id}/cancel`, {}, cleanupSignal);
         await client.attach(id, () => {}, cleanupSignal);

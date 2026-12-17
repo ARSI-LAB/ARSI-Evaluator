@@ -11,7 +11,7 @@ import type { AttemptContext, RuntimeProvenance } from "../../../core/contracts/
 import type { PublicTask } from "../contracts/task.js";
 import { EvaluatorError } from "../../../core/errors/evaluator-error.js";
 import { normalizeAllowedHosts } from "../../../core/policies/network-policy.js";
-import { sessionToolPolicy, toolPolicyProvenance, type SolverToolPolicy } from "../../../core/validation/solver-tool-policy.js";
+import { sessionToolPolicy, toolPolicyProvenance, type SolverToolPolicy } from "../../../runtimes/shared/solver-tool-policy.js";
 import { loadAttachments, requireInputModalities } from "../../../runtimes/multimodal/input.js";
 import { consumeTrae } from "../../../runtimes/trae/protocol.js";
 import { TRAE_VERSION, traeRuntimeInstallation } from "../../../runtimes/trae/runtime.js";

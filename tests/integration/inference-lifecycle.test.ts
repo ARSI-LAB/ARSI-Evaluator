@@ -196,7 +196,7 @@ test.each([
   const measure = value.driver.runWorkload;
   value.driver.runWorkload = async (input, session, context) => {
     if (input.id === "c2") return measure(input, session, context);
-    await captureServiceProfile({ endpoint: `http://127.0.0.1:${address.port}/v1`, key: "", directory: value.root,
+    await captureServiceProfile({ exclusive: true, endpoint: `http://127.0.0.1:${address.port}/v1`, key: "", directory: value.root,
       destination: join(value.root, "trace"), collectorPython: "unused", exportTimeoutSeconds: 1, signal: context.signal },
       async () => { throw new Error("Unexpected measurement"); });
     throw new Error("Expected profile rejection");
@@ -242,7 +242,7 @@ test.each([200, 500])("a timed-out point waits for stop_profile (HTTP %s) before
     events.push("start " + input.id);
     if (input.id !== "c1") return original(input, session, context);
     try {
-      await captureServiceProfile({ endpoint: `http://127.0.0.1:${address.port}/v1`, key: "", directory: root,
+      await captureServiceProfile({ exclusive: true, endpoint: `http://127.0.0.1:${address.port}/v1`, key: "", directory: root,
         destination: join(root, "trace"), collectorPython: "unused", exportTimeoutSeconds: 1, signal: context.signal },
         () => delay(3000, undefined, { signal: context.signal }));
       throw new Error("Expected cancellation");
@@ -262,8 +262,11 @@ test.each([200, 500])("a timed-out point waits for stop_profile (HTTP %s) before
   expect(first).toMatchObject({ executionStatus: "timed-out", cleanupStatus: status === 200 ? "cleaned" : "unconfirmed" });
   if (!first) throw new Error("Missing first point");
   const attempt = join(value.config.experiment.output.directory, result.run.runId, resultDirectory(result.run, first.key));
-  expect(await readFile(join(attempt, "performance/driver/final.log"), "utf8")).toBe("stopped");
+  const log = join(attempt, "performance/driver/final.log");
+  if (status === 200) expect(await readFile(log, "utf8")).toBe("stopped");
   if (status === 500) {
+    await expect(readFile(log)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(first.cleanup?.quarantine).toMatch(/\/arsi-/u);
     expect(first.errors).toContainEqual(expect.objectContaining({ phase: "cleanup", code: "CLEANUP_FAILED" }));
     expect(result.pendingUnitIds).toEqual(["c2"]);
   }

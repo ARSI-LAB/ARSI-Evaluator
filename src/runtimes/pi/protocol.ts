@@ -10,7 +10,7 @@ import type { SolveResult } from "../../domains/harness/contracts/result.js";
 import type { PublicTask } from "../../domains/harness/contracts/task.js";
 import type { JsonValue } from "../../core/contracts/task.js";
 import { parseShellToolPolicy, type ShellToolPolicy } from "./tool-policy.js";
-import { parseSolverToolPolicy, parseWebToolNames, type SolverToolPolicy, type WebToolNames } from "../../core/validation/solver-tool-policy.js";
+import { parseSolverToolPolicy, parseWebToolNames, type SolverToolPolicy, type WebToolNames } from "../shared/solver-tool-policy.js";
 import type { ComponentActivity } from "../../core/contracts/activity.js";
 import { LIVE_LINES } from "../../core/progress/live-progress.js";
 

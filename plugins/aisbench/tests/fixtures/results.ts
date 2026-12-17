@@ -29,7 +29,7 @@ export function aisbenchRecord(): AttemptRecord {
       } },
       verdict: { passed: null, details: { measurement: "aisbench", rowCount: 1, aisbenchVersion: "1.0.0" } },
     } }, errors: [],
-    collection: { status: "complete", groups: { "work-products": { status: "complete", expected: 1, collected: 1, incomplete: 0, missing: 0 } } }, environments: { solve: null, verify: null },
+    collection: { status: "complete", groups: { "performance": { status: "complete", expected: 1, collected: 1, incomplete: 0, missing: 0 } } }, environments: { solve: null, verify: null },
     startedAt: "2026-11-02T00:00:00.000Z", finishedAt: "2026-11-02T00:00:02.000Z", durationMs: 2000,
     phaseDurationMs: { solve: 1500, verify: 100, collect: 200, cleanup: 200 },
   };

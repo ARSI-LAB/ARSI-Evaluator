@@ -173,6 +173,7 @@ export class AisbenchPerformanceMetrics implements Metrics {
 }
 
 export const aisbenchReport: ReportContributor = {
+  renderedMetrics: ["aisbench-performance"],
   id: "aisbench",
   async sections({ snapshot, evidenceRoot }) {
     const { points } = await new AisbenchPerformanceMetrics().calculate(snapshot);

@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { parseSolverToolPolicy, sessionToolPolicy } from "../../src/core/validation/solver-tool-policy.js";
+import { parseSolverToolPolicy, sessionToolPolicy } from "../../src/runtimes/shared/solver-tool-policy.js";
 import { parseAgentBundleConfig } from "../../src/domains/harness/solvers/agentbundle.js";
 import { parseClaudeCodeConfig } from "../../src/domains/harness/solvers/claudecode.js";
 import { parseCodeBuddyConfig } from "../../src/domains/harness/solvers/codebuddy.js";

@@ -21,6 +21,12 @@ export function inferenceProtocol(config: EffectiveConfig, benchmark: UnitSource
     subject: () => service ? config.services[service]?.name ?? service : config.benchmark.name,
     parseTask: parseWorkload,
     execute: (task, context) => executeWorkload(task, context, benchmark, !!service),
+    incompleteEvidence(facts, missing) {
+      const interrupted = facts.errors.some(error => error.code === "NETWORK_FAILURE") &&
+        missing.every(file => file.kind === "trajectory" || file.kind === "session");
+      const timedOut = facts.executionStatus === "timed-out" || facts.errors.some(error => error.code.endsWith("_TIMEOUT"));
+      return interrupted || (!missing.length && timedOut) ? "warning" : "error";
+    },
     assess(result, facts) {
       if (facts.executionStatus === "completed" && result.verdict) return { status: "valid" };
       return { status: result.measurement ? "invalid" : "unavailable", reason: facts.errors[0]?.code ?? "Missing measurement" };

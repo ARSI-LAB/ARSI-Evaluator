@@ -29,7 +29,7 @@ export type ConfigProfile = ProfileLayer & {
 export type ConfigCatalog = {
   readonly profiles: readonly ConfigProfile[];
   readonly nativeAdapters: readonly string[];
-  readonly deployments: ReadonlyMap<string, (options: Record<string, unknown>, deployment: unknown) => unknown>;
+  readonly deployments: ReadonlyMap<string, (options: Record<string, unknown>, deployment: unknown, cleanupSeconds?: number) => unknown>;
   readonly protocols: ReadonlyMap<string, ProtocolConfiguration>;
   /** Pure component bindings, indexed by versioned contract and implementation name. */
   readonly bindings: ReadonlyMap<string, ReadonlyMap<string, unknown>>;

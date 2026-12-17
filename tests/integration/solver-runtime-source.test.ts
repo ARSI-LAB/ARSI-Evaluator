@@ -781,7 +781,7 @@ test("the latest DSH release cannot bypass the bundle version constraint", async
 
 test("a missing latest archive cannot trigger fresh resolution on resume", async () => {
   const root = await fixture();
-  await writeFile(join(root, "manifest.json"), JSON.stringify({ solverRuntime: { entry: "runtime", digest: "a".repeat(64) } }));
+  await writeFile(join(root, "manifest.json"), JSON.stringify({ executorRuntime: { name: "codex", slot: "solver", entry: "runtime", digest: "a".repeat(64) } }));
   for (const config of [{}, { runtime: { version: "latest" } }]) {
     await expect(prepareRaySolverRuntime({ name: "codex", config }, "docker", root, () => {
       throw Error("Unexpected registry query");

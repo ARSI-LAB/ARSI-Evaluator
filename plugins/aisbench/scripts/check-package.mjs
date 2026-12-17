@@ -68,8 +68,9 @@ try {
   pnpm(["install", "--ignore-scripts", "--config.auto-install-peers=false", ...(values.offline ? ["--offline"] : [])], consumer);
   const installedHost = await realpath(join(consumer, "node_modules", host.name));
   const installedPlugin = await realpath(join(consumer, "node_modules", plugin.name));
+  const canonicalConsumer = await realpath(consumer);
   for (const installed of [installedHost, installedPlugin]) {
-    const path = relative(consumer, installed);
+    const path = relative(canonicalConsumer, installed);
     assert(path && !isAbsolute(path) && !path.startsWith(".."), "Installed packages must resolve inside the isolated consumer");
   }
   const installedMetadata = JSON.parse(await readFile(join(installedPlugin, "package.json"), "utf8"));

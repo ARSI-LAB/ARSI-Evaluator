@@ -86,11 +86,7 @@ export interface ProtocolContext {
     }): Promise<import("./resources.js").ResourceLease<EnvironmentSession>>;
     observe(name: string, metadata: JsonValue): void;
   };
-  resources: ResourceScopeManager & {
-    /** Runs after execution, in reverse order, within the common cleanup deadline. */
-    defer(cleanup: (signal: AbortSignal) => Promise<void>, label?: string): void;
-
-  };
+  resources: ResourceScopeManager;
   evidence: {
     write(path: string, data: string | Uint8Array): Promise<void>;
     require(...paths: string[]): void;
@@ -138,6 +134,7 @@ export interface EvaluationProtocol<T = unknown, R extends JsonValue = JsonValue
     /** Enrich a scored timeout after cleanup. The host keeps the original assessment. */
     withEvidence?(retained: R): R;
   } | undefined;
+  incompleteEvidence?(facts: Readonly<ExecutionFacts>, missing: Readonly<import("./result.js").FileManifest["missing"]>): "warning" | "error";
   assess(result: R, facts: Readonly<ExecutionFacts>): Assessment;
   /** Recover protocol-owned resources on the node that ran the attempts. */
   recover?(benchmark: UnitSource, keys: AttemptKey[], signal: AbortSignal, requireConfirmation: boolean): Promise<void>;

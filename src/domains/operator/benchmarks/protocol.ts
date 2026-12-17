@@ -41,22 +41,30 @@ export function operatorProtocol(benchmark: UnitSource): EvaluationProtocol<Prep
       return value;
     },
     async execute(task, context) {
-      context.resources.defer(async () => {
+      context.resources.plan([{ id: "empty-directories", phase: "release", async run() {
         for (const dir of [context.paths.execution, context.paths.validation]) {
           await rmdir(dir).catch(error => {
             if (!["ENOENT", "ENOTEMPTY", "EEXIST"].includes(error.code)) throw error;
           });
         }
-      }, "Remove unused kernel output directories");
+      } }]);
       const session = await context.activity("environment", async () => (await context.environments.acquire({ spec: task.environment, stage: "kernel", access: "private" })).value, { phase: "environment" });
-      context.evidence.register("candidate/identity.json", { kind: "candidate-identity", format: "json", required: true });
+      context.evidence.register("candidate/identity.json", { kind: "candidate-identity", group: "candidate", format: "json", required: true });
       context.evidence.register("logs", { kind: "log" }, true);
-      context.evidence.register("profiling/raw", { kind: "profiler-trace", stage: "profiling" }, true);
-      context.evidence.register("profiling/raw.json", { kind: "profile-data", stage: "profiling", format: "json" });
-      context.evidence.register("profiling/summary.json", { kind: "profile-summary", stage: "profiling", format: "json" });
+      context.evidence.register("profiling/raw", { kind: "profiler-trace", stage: "profiling", group: "profiler-trace" }, true);
+      context.evidence.register("profiling/raw.json", { kind: "profile-data", stage: "profiling", group: "profiler-trace", format: "json" });
+      context.evidence.register("profiling/summary.json", { kind: "profile-summary", stage: "profiling", group: "profiler-trace", format: "json" });
       await context.evidence.write("candidate/identity.json", JSON.stringify({ sha256: task.candidateSha256 }));
       try {
-        return await context.activity("evaluate", signal => benchmark.evaluate(task, session, signal, value => archiveKernel(context, value)), { phase: "verify" });
+        return await context.runStage({ id: "evaluate" }, async stage => {
+          const candidate = await stage.resources.acquire({
+            ownership: "borrowed", key: "candidate", acquire: async () => task,
+          });
+          const result = await stage.activity("kernel", signal =>
+            benchmark.evaluate(candidate.value, session, signal, value => archiveKernel(context, value)));
+          stage.evidence.checkpoint(result);
+          return result;
+        });
       } catch (error) {
         if (!(error instanceof VerificationError) || context.signal.aborted) throw error;
         context.failure("verify", error, "VERIFY_RESULT_INVALID");
@@ -86,7 +94,7 @@ async function archiveKernel(context: ProtocolContext, value: Record<string, unk
   const save = async (stage: string, data: Record<string, unknown>) => {
     const path = stage + "/result.json";
     context.evidence.register(path, { kind: stage === "performance" ? "timing-samples" : "precision",
-      stage, format: "json", required: true });
+      stage, group: stage === "performance" ? "timing" : "correctness", format: "json", required: true });
     await context.evidence.write(path, JSON.stringify(data));
   };
   if (value.operation === "precision" || value.operation === "evaluate") await save("correctness", check);
