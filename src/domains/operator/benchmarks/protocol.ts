@@ -1,3 +1,5 @@
+import { rmdir } from "node:fs/promises";
+import type { ProtocolContext } from "../../../core/contracts/protocol.js";
 import { readDomainResult } from "../../../core/results/codec.js";
 import { VerificationError } from "../../../core/errors/verification-error.js";
 import type { EvaluationProtocol, ResultCodec, UnitSource } from "../../../core/contracts/protocol.js";
@@ -14,7 +16,7 @@ function isPreparedOperatorTask(value: unknown): value is PreparedOperatorTask {
 }
 
 export const operatorCodec: ResultCodec<VerifyResult> = {
-  schema: "operator.evaluation", version: 1,
+  schema: "operator.evaluation", version: 2,
   parse(value) { assertVerifyResult(value); return value; },
   validateAssessment(result, assessment) {
     if (assessment.status === "valid" &&
@@ -31,6 +33,7 @@ export function operatorProtocol(benchmark: UnitSource): EvaluationProtocol<Prep
   if (!isOperatorBenchmark(benchmark)) throw new TypeError("Operator protocol requires a benchmark with evaluate()");
   return {
     codec: operatorCodec, version: "2", layoutVersion: 2, root: "kernels", evidenceName: unit => unit.id,
+    outputs: { execution: "profiling", validation: "logs", products: "outputs" },
     subject: config => config.benchmark.name, recovery: () => "resume",
     parseTask(value) {
       if (!isPreparedOperatorTask(value)) throw new TypeError("Invalid kernel candidate");
@@ -38,10 +41,22 @@ export function operatorProtocol(benchmark: UnitSource): EvaluationProtocol<Prep
       return value;
     },
     async execute(task, context) {
+      context.resources.defer(async () => {
+        for (const dir of [context.paths.agent, context.paths.verifier]) {
+          await rmdir(dir).catch(error => {
+            if (!["ENOENT", "ENOTEMPTY", "EEXIST"].includes(error.code)) throw error;
+          });
+        }
+      }, "Remove unused kernel output directories");
       const session = await context.stage("environment", () => context.environments.acquire(task.environment), { phase: "environment" });
+      context.evidence.register("candidate/identity.json", { kind: "candidate-identity", format: "json", required: true });
+      context.evidence.register("logs", { kind: "log" }, true);
+      context.evidence.register("profiling/raw", { kind: "profiler-trace", stage: "profiling" }, true);
+      context.evidence.register("profiling/raw.json", { kind: "profile-data", stage: "profiling", format: "json" });
+      context.evidence.register("profiling/summary.json", { kind: "profile-summary", stage: "profiling", format: "json" });
       await context.evidence.write("candidate/identity.json", JSON.stringify({ sha256: task.candidateSha256 }));
       try {
-        return await context.stage("evaluate", signal => benchmark.evaluate(task, session, signal), { phase: "verify" });
+        return await context.stage("evaluate", signal => benchmark.evaluate(task, session, signal, value => archiveKernel(context, value)), { phase: "verify" });
       } catch (error) {
         if (!(error instanceof VerificationError) || context.signal.aborted) throw error;
         context.failure("verify", error, "VERIFY_RESULT_INVALID");
@@ -63,4 +78,22 @@ export function operatorProtocol(benchmark: UnitSource): EvaluationProtocol<Prep
       });
     },
   };
+}
+
+/** Archive the verified worker response once, without replaying the candidate. */
+async function archiveKernel(context: ProtocolContext, value: Record<string, unknown>) {
+  const { timingScope, referenceMs, candidateMs, speedup, ...check } = value;
+  const save = async (stage: string, data: Record<string, unknown>) => {
+    const path = stage + "/result.json";
+    context.evidence.register(path, { kind: stage === "performance" ? "timing-samples" : "precision",
+      stage, format: "json", required: true });
+    await context.evidence.write(path, JSON.stringify(data));
+  };
+  if (value.operation === "precision" || value.operation === "evaluate") await save("correctness", check);
+  if (value.operation === "evaluate") {
+    if (candidateMs != null || referenceMs != null) {
+      const { operation, candidateSha256, referenceKind, status, error } = check;
+      await save("performance", { operation, candidateSha256, referenceKind, status, error, timingScope, referenceMs, candidateMs, speedup });
+    }
+  } else if (value.operation !== "precision") await save("performance", value);
 }

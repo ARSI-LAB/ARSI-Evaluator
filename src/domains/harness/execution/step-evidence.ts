@@ -6,8 +6,10 @@ import { collectAttemptAccounting } from "./attempt-accounting.js";
 import { newTrajectory } from "../../../core/artifacts/atif.js";
 import { publishTrajectory } from "../../../core/artifacts/trajectory.js";
 import { readAtif } from "../../../core/artifacts/read-atif.js";
-import { stepDirectories, identifyStep } from "../../../core/artifacts/step-evidence.js";
+import { identifyStep } from "../../../core/artifacts/step-evidence.js";
 import { checkedPath } from "../../../core/artifacts/artifacts.js";
+
+const stepDirectories = ["agent", "verifier", "logs", "artifacts", "collect"];
 
 export async function archiveStep(root: string, record: Pick<AttemptRecord, "key" | "startedAt"> & { steps?: AttemptStepResult[]; solve: SolveResult | null }, step: AttemptStepResult): Promise<void> {
   const target = join(root, step.evidencePath);
@@ -15,7 +17,7 @@ export async function archiveStep(root: string, record: Pick<AttemptRecord, "key
   {
     const present = new Set(await readdir(root));
     for (const name of stepDirectories) if (present.has(name)) await cp(join(root, name), join(target, name), { recursive: true, dereference: false });
-    await identifyStep(root, step.evidencePath, record.key);
+    await identifyStep(root, step.evidencePath, record.key, "agent/trajectory.json");
   }
   step.accounting = await collectAttemptAccounting(target, { key: record.key, solve: step.solve });
   await writeFile(join(target, "result.json"), JSON.stringify(step, null, 2) + "\n");

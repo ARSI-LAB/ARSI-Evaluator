@@ -94,7 +94,7 @@ async function runOperation(...args: Parameters<typeof prepareOperation>) {
   if (result.kind !== "local") throw new Error("expected local run");
   expect(result.snapshot.records[0]?.result?.payload).not.toHaveProperty("solve");
   expect(result.snapshot.run.protocol).toMatchObject({ name: "operator", root: "kernels" });
-  const native = JSON.parse(await readFile(join(result.runDirectory, `kernels/${"candidate"}/attempts/${result.snapshot.records[0]!.key.attemptId}/verifier/kernel-result.json`), "utf8"));
+  const native = JSON.parse(await readFile(join(result.runDirectory, `kernels/candidate/attempts/${result.snapshot.records[0]!.key.attemptId}/${args[0] === "precision" || args[0] === undefined ? "correctness" : "performance"}/result.json`), "utf8"));
   return { ...result, native };
 }
 

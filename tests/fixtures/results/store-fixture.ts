@@ -16,7 +16,7 @@ export const inferenceIdentity: import("../../../src/index.js").ProtocolIdentity
 };
 export const operatorIdentity: import("../../../src/index.js").ProtocolIdentity = {
   name: "operator", version: "2", root: "kernels", recovery: "resume", subject: "fixture",
-  resultSchema: "operator.evaluation", resultVersion: 1, layoutVersion: 2,
+  resultSchema: "operator.evaluation", resultVersion: 2, layoutVersion: 2,
 };
 
 export const storeRun: RunManifest = {
@@ -62,7 +62,7 @@ export function measurementRecord(key: AttemptKey = storeKey): AttemptRecord {
 export function kernelRecord(key: AttemptKey, verdict: import("../../../src/index.js").VerifyResult): AttemptRecord {
   return { ...storeRecord(key), assessment: { status: "valid", ...(verdict.passed !== null && { passed: verdict.passed }),
       ...(verdict.score !== undefined && { score: verdict.score }) },
-    result: { schema: "operator.evaluation", version: 1, payload: verdict } };
+    result: { schema: "operator.evaluation", version: 2, payload: verdict } };
 }
 
 export function setHarnessVerdict(record: AttemptRecord, verdict: import("../../../src/index.js").VerifyResult): void {

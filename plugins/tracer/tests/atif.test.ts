@@ -140,7 +140,7 @@ test.each([false, true])("live measurement summaries join their own archived tra
     for (const phase of phases) {
       await mkdir(join(paths.root, "driver"), { recursive: true });
       await writeFile(join(paths.root, "driver", "trajectory.json"), fixtureTrajectory([1, 2], key));
-      await moveStepEvidence(paths.root, phase, key);
+      await moveStepEvidence(paths.root, phase, key, ["driver"], "driver/trajectory.json");
       await writeFile(join(paths.root, phase, "agentx-summary.json"), JSON.stringify({ kind: "agentx", phase }));
     }
     const inventory = await buildFileManifest(paths.root, []);

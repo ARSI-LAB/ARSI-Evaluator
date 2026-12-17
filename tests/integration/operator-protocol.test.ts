@@ -25,7 +25,7 @@ test("an external operator source supplies its own candidate and evaluator witho
     const record = JSON.parse(await readFile(join(parent, attempt, "result.json"), "utf8"));
     expect(record).toMatchObject({
       executionStatus: "completed", cleanupStatus: "cleaned", assessment: { status: "valid", passed: true },
-      result: { schema: "operator.evaluation", version: 1, payload: { passed: true, details: { observed: 5 } } },
+      result: { schema: "operator.evaluation", version: 2, payload: { passed: true, details: { observed: 5 } } },
     });
     expect(record.assessment).not.toHaveProperty("score");
     expect(await runCli(["report", directory], io), errors.join("\n")).toBe(0);

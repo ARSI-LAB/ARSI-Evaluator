@@ -1,4 +1,4 @@
-import { lstat } from "node:fs/promises";
+import { lstat, mkdir } from "node:fs/promises";
 import type { AttemptContext } from "../../core/contracts/component.js";
 import type { ProtocolContext } from "../../core/contracts/protocol.js";
 import type { EnvironmentSession } from "../../core/contracts/environment.js";
@@ -15,6 +15,7 @@ import { assertMeasurement, type InferenceResult } from "./result.js";
 async function openSession(input: PreparedWorkload, context: ProtocolContext) {
   const driver = context.component("driver", driverContract);
   const { environment, prepared } = context;
+  await mkdir(context.paths.agent, { recursive: true });
   const spec = input.environment;
   if (prepared) return context.environments.acquire(spec, "solve");
   const installation = await driver.runtimeInstallation?.(context.signal);
@@ -83,7 +84,8 @@ async function measure(task: PreparedWorkload, name: string, session: Environmen
     if (spec && spec.source !== "driver") await publishArtifactDirectory(session, paths.root, spec, cleanup).catch(collectError);
     let trajectoryComplete = false;
     if (service && !cleanup.aborted) {
-      try { trajectoryComplete = await moveStepEvidence(paths.root, name, key); }
+      try { trajectoryComplete = await moveStepEvidence(paths.root, name, key,
+        ["driver", "validation", "logs", "artifacts", "collect"], "driver/trajectory.json"); }
       catch (error) { collectError(error); }
     }
     // The final file inventory runs after assessment. Check mandatory outputs before advancing to another step.

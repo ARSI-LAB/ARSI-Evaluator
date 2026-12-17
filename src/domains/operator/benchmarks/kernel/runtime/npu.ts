@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readFile, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
@@ -28,7 +28,8 @@ export class NpuKernelBackend implements KernelBackend {
       .map(name => ({ path: `runtime/${name}`, origin: asset(name) }));
   }
 
-  async execute(request: KernelRequest, session: EnvironmentSession, signal: AbortSignal): Promise<unknown> {
+  async execute(request: KernelRequest, session: EnvironmentSession, signal: AbortSignal,
+    archive?: (value: Record<string, unknown>) => Promise<void>): Promise<unknown> {
     if (request.operation === "profile") {
       const profile: Record<string, unknown> = {};
       await this.collectProfiling(request, session, signal, profile);
@@ -47,6 +48,10 @@ export class NpuKernelBackend implements KernelBackend {
     const persisted: unknown = JSON.parse(await readFile(join(session.verifierOutputDir, "kernel-result.json"), "utf8"));
     if (!isDeepStrictEqual(value, persisted))
       throw new VerificationError("Native kernel evidence differs from the worker result", {});
+    if (archive) {
+      await archive(record);
+      await unlink(join(session.verifierOutputDir, "kernel-result.json"));
+    }
     if (this.config.profiling.enabled && record.status === "passed")
       await this.collectProfiling(request, session, signal, record);
     return value;
@@ -59,7 +64,6 @@ export class NpuKernelBackend implements KernelBackend {
       value.profiling = { status: "failed", error, kernels: [], metadata: {}, artifacts: [] };
     };
     try {
-      const stem = "kernel-profile";
       const inputUnmodified = request.contract === undefined ? true : expectRecord(request.contract, "kernel contract").inputUnmodified;
       if (typeof inputUnmodified !== "boolean") throw new TypeError("contract.inputUnmodified must be a boolean");
       const { enabled: _enabled, roundNum, ...capture } = this.config.profiling;
@@ -75,7 +79,7 @@ export class NpuKernelBackend implements KernelBackend {
         problem: join(session.workdir, String(request.problem)),
         kernel: join(session.workdir, String(request.candidate)),
         candidateRoot: join(session.workdir, request.candidateRoot), candidateFiles: lockedCandidateFiles(request),
-        out: join(session.verifierOutputDir, `${stem}.json`),
+        out: join(session.agentOutputDir, "summary.json"),
         round: roundNum,
         caseId: String(request.caseId),
         seed: (request.seeds as number[])[0]!, inputUnmodified,
@@ -85,10 +89,10 @@ export class NpuKernelBackend implements KernelBackend {
         ...(this.config.cleanupGraceMs === undefined ? {} : { cleanupGraceMs: this.config.cleanupGraceMs }),
         ...(this.config.cleanupTimeoutMs === undefined ? {} : { cleanupTimeoutMs: this.config.cleanupTimeoutMs }),
         env: this.environment() },
-        { session, atomDirectory: join(session.workdir, "runtime"),
+        { session, attemptOutput: true, atomDirectory: join(session.workdir, "runtime"),
           sourceContext: { dataRoot: join(session.workdir, expectNonEmptyString(request.dataRoot, "kernel dataRoot")),
             hashes: Object.fromEntries(Object.entries(request.hashes).map(([path, hash]) => [join(session.workdir, path), hash])) } });
-      const raw = expectRecord(JSON.parse(await readFile(join(session.verifierOutputDir, `${stem}.raw.json`), "utf8")), "kernel profile");
+      const raw = expectRecord(JSON.parse(await readFile(join(session.agentOutputDir, "raw.json"), "utf8")), "kernel profile");
       const metadata = expectRecord(raw.metadata, "kernel profile metadata");
       value.profiling = prefixProfilingPaths(raw, expectNonEmptyString(metadata.artifactRoot, "profile artifact root"));
     } catch (error) {
@@ -99,7 +103,7 @@ export class NpuKernelBackend implements KernelBackend {
   }
 }
 
-/** Prefix profiling artifact paths relative to the verifier directory for report evidence links. */
+/** Prefix profiling artifact paths relative to the profiling directory for report evidence links. */
 export function prefixProfilingPaths<T>(raw: T, prefix: string): T {
   const prefixed = (v: unknown): unknown => typeof v === "string" && v !== "" && !v.startsWith("/") ? `${prefix}/${v}` : v;
   const out = structuredClone(raw) as Record<string, unknown>;

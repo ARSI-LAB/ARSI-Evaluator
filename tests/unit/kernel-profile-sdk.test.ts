@@ -131,7 +131,7 @@ test("failed profiler preserves complete native console output", async () => {
   try {
     const verdict = await f.benchmark.evaluate(f.task, f.session, f.signal);
     expect(verdict).toMatchObject({ passed: null, details: { status: "unavailable" } });
-    const consoleText = await readFile(join(f.session.verifierOutputDir, "kernel-profile_profiling_root/profiling/logs/console.log"), "utf8");
+    const consoleText = await readFile(join(f.session.agentOutputDir, "raw/profiling/logs/console.log"), "utf8");
     expect(consoleText).toBe("x".repeat(5000));
   } finally { await rm(f.dir, { recursive: true, force: true }); }
 });
@@ -150,7 +150,7 @@ test("independent profile uses the SDK session and frozen seed without running p
     expect(f.commands).toHaveLength(1); expect(f.stopped()).toBeGreaterThanOrEqual(1);
     expect(f.commands[0]?.args).toContain("--mstx=on");
     expect(f.commands[0]?.args).toContain("--mstx-include=rsi_operator_profile");
-    const raw = await readFile(join(f.session.verifierOutputDir, "kernel-profile.raw.json"), "utf8");
+    const raw = await readFile(join(f.session.agentOutputDir, "raw.json"), "utf8");
     expect(raw).not.toContain('"core_utilization"'); expect(raw).not.toContain('"ub_ratio"');
   } finally { await rm(f.dir, { recursive: true, force: true }); }
 });
@@ -189,11 +189,11 @@ test("a retry publishes evidence from the successful attempt and retains both lo
 test("a repeated capture links evidence from its own output directory", async () => {
   const f = await fixture();
   try {
-    const firstRoot = join(f.session.verifierOutputDir, "kernel-profile_profiling_root");
-    await mkdir(firstRoot);
+    const firstRoot = join(f.session.agentOutputDir, "raw");
+    await mkdir(firstRoot, { recursive: true });
     const verdict = await f.benchmark.evaluate(f.task, f.session, f.signal);
     expect(verdict.details).toMatchObject({ profiling: {
-      artifacts: expect.arrayContaining(["kernel-profile_profiling_root_1/profiling/result.json"]),
+      artifacts: expect.arrayContaining(["raw_1/profiling/result.json"]),
     } });
   } finally { await rm(f.dir, { recursive: true, force: true }); }
 });
@@ -204,7 +204,7 @@ test("missing diagnostic artifacts are unavailable, not candidate failure, and r
     const verdict = await f.benchmark.evaluate(f.task, f.session, f.signal);
     expect(verdict).toMatchObject({ passed: null, details: { status: "unavailable", cleanup: "confirmed", profiling: { status: "failed" } } });
     expect(verdict).not.toHaveProperty("score");
-    expect(await readFile(join(f.session.verifierOutputDir, "kernel-profile.raw.json"), "utf8")).toContain("msprof did not create");
+    expect(await readFile(join(f.session.agentOutputDir, "raw.json"), "utf8")).toContain("msprof did not create");
   } finally { await rm(f.dir, { recursive: true, force: true }); }
 });
 
@@ -306,7 +306,7 @@ test.each(["no-trace", "complete"] as const)("explicit Default diagnostics use P
     expect(f.commands).toHaveLength(1);
     expect(f.commands[0]?.args).toContain("--aic-metrics=Default");
     expect(f.stopped()).toBeGreaterThanOrEqual(1);
-    const output: unknown = JSON.parse(await readFile(join(f.session.verifierOutputDir, "kernel-profile.json"), "utf8"));
+    const output: unknown = JSON.parse(await readFile(join(f.session.agentOutputDir, "summary.json"), "utf8"));
     expect(output).toMatchObject({ trace_analysis: null, roofline: { vec_rate: 0.7 } });
   } finally { await rm(f.dir, { recursive: true, force: true }); }
 });
@@ -417,7 +417,7 @@ test("SDK profiling stages the declared candidate tree and binds every helper ha
         "runtime/precision.py", "runtime/replay_contract.py", "runtime/timing.py", "runtime/strict.py", "runtime/timing_evidence.py", "runtime/msprof_replay.py"]
         .map(path => join(f.session.workdir, path)),
       join(request.candidateRoot, "kernels/__init__.py"), request.candidate, join(request.candidateRoot, "kernels/tiling.py")].sort());
-    const raw = JSON.parse(await readFile(join(f.session.verifierOutputDir, "kernel-profile.raw.json"), "utf8"));
+    const raw = JSON.parse(await readFile(join(f.session.agentOutputDir, "raw.json"), "utf8"));
     expect(raw.metadata.sources.candidateFiles).toEqual(await treeFiles(join(f.dir, "candidate")));
   } finally { await rm(f.dir, { recursive: true, force: true }); }
 });
@@ -487,7 +487,7 @@ test("explicit tree profiling selects the declared helper Triton kernel in the a
     const verdict = await f.benchmark.evaluate(f.task, f.session, f.signal);
     expect(verdict).toMatchObject({ details: { status: "completed" } });
     expect(f.commands[0]?.args).toContain("--kernel-name=vector_add_impl");
-    const raw = JSON.parse(await readFile(join(f.session.verifierOutputDir, "kernel-profile.raw.json"), "utf8"));
+    const raw = JSON.parse(await readFile(join(f.session.agentOutputDir, "raw.json"), "utf8"));
     expect(raw.metadata.kernelSelection).toMatchObject({ policy: "entry-first-then-declared-python/v1", sourcePath: "kernels/tiling.py", kernelName: "vector_add_impl" });
     const candidateRoot = join(f.dir, "candidate");
     const kernel = join(candidateRoot, "kernels/problem.py");

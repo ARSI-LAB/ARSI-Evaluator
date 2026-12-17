@@ -96,7 +96,7 @@ export function renderKernelTables(value: JsonValue | undefined, evidenceRoot = 
       if (!safePath(file)) continue;
       // 二进制采集片段仍在完整证据清单中，正文只列便于复核的表、trace 和日志。
       if (!/(?:\.csv|\.log|\/(?:trace|result|original-result)\.json)$/iu.test(file)) continue;
-      const target = encodePath(`${row.evidencePath}/verifier/${file}`);
+      const target = encodePath(`${row.evidencePath}/profiling/${file}`);
       links.push(`[${escape(file)}](${evidenceRoot}${target})`);
     }
     lines.push(`| ${escape(String(row.unitId))} | ${escape(String(profile?.status ?? (row.profilingRequested ? "未采集" : "未启用")))} | ${escape(String(profile?.error || "—"))} | ${links.join(" · ")} |`);

@@ -19,6 +19,7 @@ import { kernelProcessEnvironment } from "./environment.js";
 export type KernelProfileExecution = {
   session: Pick<EnvironmentSession, "start" | "workdir">;
   atomDirectory: string;
+  attemptOutput?: boolean;
   /** SDK-only source context, including reference dependencies and locked runtime files. */
   sourceContext?: { dataRoot: string; hashes: Record<string, string> };
 };
@@ -209,13 +210,14 @@ export async function kernelProfile(args: KernelProfileArgs, options: KernelExec
   const dir = dirname(outPath);
   const stem = (args.out.split(/[/\\]/).pop() ?? "profile").replace(/\.json$/, "");
   const requestPath = join(dir, `${stem}.request.json`);
-  const rawPath = join(dir, `${stem}.raw.json`);
+  const rawPath = join(dir, execution?.attemptOutput ? "raw.json" : `${stem}.raw.json`);
 
   // Capture workspace: {stem}_profiling_root/profiling/{artifacts,logs}, preserving _collect_main naming.
-  let root = join(dir, `${stem}_profiling_root`);
+  const captureRoot = execution?.attemptOutput ? "raw" : `${stem}_profiling_root`;
+  let root = join(dir, captureRoot);
   for (let suffix = 0; existsSync(root);) {
     suffix += 1;
-    root = join(dir, `${stem}_profiling_root_${suffix}`);
+    root = join(dir, `${captureRoot}_${suffix}`);
   }
   const profilingDir = join(root, "profiling");
   const artifactsDir = join(profilingDir, "artifacts");

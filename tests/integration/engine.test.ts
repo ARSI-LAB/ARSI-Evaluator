@@ -663,7 +663,7 @@ test("an evidence checksum read failure becomes a missing entry and still commit
   expect(result.errors).toContainEqual(expect.objectContaining({ phase: "collect" }));
   expect(events.at(-1)).toBe("commit");
   const files = JSON.parse(await readFile(join(root, "runs", job.runId, "tasks", safeTaskKey(job.unitId), "attempts", result.key.attemptId, "files.json"), "utf8"));
-  expect(files.missing).toContainEqual({ path: "agent/session.jsonl", reason: expect.stringContaining("EIO") });
+  expect(files.missing).toContainEqual(expect.objectContaining({ path: "agent/session.jsonl", kind: "session", reason: expect.stringContaining("EIO") }));
   expect((await components.store.snapshot()).records).toEqual([result]);
 });
 
@@ -676,7 +676,7 @@ test("an evidence read failure followed by disappearance still commits the verdi
   expect(result.errors).toContainEqual(expect.objectContaining({ phase: "collect" }));
   expect(events.at(-1)).toBe("commit");
   const files = JSON.parse(await readFile(join(root, "runs", job.runId, "tasks", safeTaskKey(job.unitId), "attempts", result.key.attemptId, "files.json"), "utf8"));
-  expect(files.missing).toContainEqual({ path: "agent/session.jsonl", reason: expect.stringContaining("EIO") });
+  expect(files.missing).toContainEqual(expect.objectContaining({ path: "agent/session.jsonl", kind: "session", reason: expect.stringContaining("EIO") }));
   expect((await components.store.snapshot()).records).toEqual([result]);
 });
 

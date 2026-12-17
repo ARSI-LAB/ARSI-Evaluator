@@ -11,7 +11,8 @@ export type PreparedOperatorTask = {
 };
 
 export interface OperatorBenchmark extends UnitSource<PreparedOperatorTask> {
-  evaluate(task: PreparedOperatorTask, session: EnvironmentSession, signal: AbortSignal): Promise<VerifyResult>;
+  evaluate(task: PreparedOperatorTask, session: EnvironmentSession, signal: AbortSignal,
+    archive?: (value: Record<string, unknown>) => Promise<void>): Promise<VerifyResult>;
 }
 
 export function isOperatorBenchmark(source: UnitSource): source is OperatorBenchmark {

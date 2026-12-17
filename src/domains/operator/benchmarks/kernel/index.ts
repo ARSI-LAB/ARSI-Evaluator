@@ -246,7 +246,8 @@ export class KernelBenchmark implements OperatorBenchmark {
     };
   }
 
-  async evaluate(task: PreparedOperatorTask, session: EnvironmentSession | null, signal: AbortSignal): Promise<VerifyResult> {
+  async evaluate(task: PreparedOperatorTask, session: EnvironmentSession | null, signal: AbortSignal,
+    archive?: (value: Record<string, unknown>) => Promise<void>): Promise<VerifyResult> {
     if (!session) throw new Error("Kernel verification requires a private environment session");
     const { files, ...descriptor } = expectRecord(task.verification, "kernel verification descriptor");
     const hashes = Object.fromEntries(Object.entries(expectRecord(descriptor.hashes, "kernel source hashes"))
@@ -261,7 +262,7 @@ export class KernelBenchmark implements OperatorBenchmark {
       if (typeof file.source !== "string" || typeof file.target !== "string") throw new Error("Invalid verifier file");
       await session.upload(file.source, file.target, active);
     }
-    const value = await this.backend.execute(request, session, active);
+    const value = await this.backend.execute(request, session, active, archive);
     const candidateFiles = lockedCandidateFiles(request);
     if (this.config.operation === "profile") {
       const verdict = kernelProfileVerdict(value, String(request.candidateSha256), String(request.referenceKind), {
@@ -273,7 +274,7 @@ export class KernelBenchmark implements OperatorBenchmark {
         candidateFiles,
         ...(request.contractSha256 === undefined ? {} : { contractSha256: String(request.contractSha256) }),
       });
-      await writeFile(join(session.verifierOutputDir, "kernel-profile-result.json"), JSON.stringify(verdict.details, null, 2), "utf8");
+      await writeFile(join(session.agentOutputDir, "receipt.json"), JSON.stringify(verdict.details, null, 2), "utf8");
       return verdict;
     }
     if (this.config.operation === "full-call")

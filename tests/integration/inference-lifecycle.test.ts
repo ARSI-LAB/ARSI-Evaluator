@@ -105,7 +105,7 @@ async function runPaired(name: string,
         if (mode !== "missing-session") await writeFile(join(paths.agent, "session.jsonl"), "{}\n");
         if (mode === "archive") {
           await mkdir(join(paths.root, label), { recursive: true });
-          await writeFile(join(paths.root, label, "agent"), "blocks trajectory archive");
+          await writeFile(join(paths.root, label, "driver"), "blocks trajectory archive");
         }
         return { summary: label, usage: { inputTokens: null, outputTokens: null, totalTokens: null },
           observations: normalizeAgentXExport(profileExport(), { ...workload, collection: { type: "performance" } }, lexicon) };

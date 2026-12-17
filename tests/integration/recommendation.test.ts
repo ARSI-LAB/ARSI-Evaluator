@@ -133,7 +133,7 @@ test("five-length GR run uses single prompts, resets after warmup, and rebuilds 
     const metrics = JSON.parse(await readFile(join(run, "metrics/recommendation/performance.json"), "utf8"));
     expect(metrics.data.points).toHaveLength(5);
     expect(metrics.data.points[0].performance.values).toMatchObject({ fast: "hit", northStar: { budgetVersion: "gr-a2-2026-11-23" } });
-    const sessions = (await readdir(run, { recursive: true })).filter(file => file.endsWith(join("agent", "session.jsonl")));
+    const sessions = (await readdir(run, { recursive: true })).filter(file => file.endsWith(join("driver", "session.jsonl")));
     expect(sessions).toHaveLength(5);
     for (const file of sessions) {
       const records = (await readFile(join(run, file), "utf8")).trim().split("\n").map(line => JSON.parse(line));

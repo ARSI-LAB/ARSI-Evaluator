@@ -17,7 +17,8 @@ export type KernelExecutionOptions = {
 export interface KernelBackend {
   environment(): Record<string, string>;
   runtimeFiles(): { path: string; origin: string }[];
-  execute(request: KernelRequest, session: EnvironmentSession, signal: AbortSignal): Promise<unknown>;
+  execute(request: KernelRequest, session: EnvironmentSession, signal: AbortSignal,
+    archive?: (value: Record<string, unknown>) => Promise<void>): Promise<unknown>;
 }
 
 export function assertKernelHardware(hardware: HardwareKind): void {
