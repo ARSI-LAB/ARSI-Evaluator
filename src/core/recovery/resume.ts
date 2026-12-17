@@ -34,8 +34,8 @@ export function planResume(run: RunManifest, attempts: AttemptSummary[], configF
       .map(record => record.key.unitId),
   );
   return {
-    skipUnitIds: run.unitIds.filter(id => completed.has(id)),
-    restartUnitIds: run.unitIds.filter(id => !completed.has(id)),
+    skipUnitIds: run.units.map(unit => unit.id).filter(id => completed.has(id)),
+    restartUnitIds: run.units.map(unit => unit.id).filter(id => !completed.has(id)),
   };
 }
 

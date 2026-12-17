@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { harnessResult } from "../../../../src/domains/harness/result.js";
 import type { ResultSnapshot } from "../../../../src/index.js";
 import { storeRecord, fixtureFailure, harnessIdentity } from "../store-fixture.js";
@@ -20,8 +21,8 @@ third.errors = [fixtureFailure("environment", "ENV_PREPARATION_FAILED", "fixture
 
 export const mixedSnapshot: ResultSnapshot = {
   run: {
-    schemaVersion: 2, preparationKind: "on-demand", protocol: harnessIdentity, runId: "mixed", source: { source: "fixture", revision: "locked", files: [], metadata: {} },
-    unitIds: ["pass", "wrong", "error", "pending"], configFingerprint: "config-fingerprint", pluginVersions: { fixture: "1" },
+    schemaVersion: 3, preparationKind: "on-demand", protocol: harnessIdentity, runId: "mixed", source: { source: "fixture", revision: "locked", files: [], metadata: {} },
+    units: ["pass", "wrong", "error", "pending"].map(id => ({ id, directory: createHash("sha256").update(id).digest("hex"), dimensions: null })), configFingerprint: "config-fingerprint", pluginVersions: { fixture: "1" },
     startedAt: "2026-09-18T00:00:00Z", finishedAt: "2026-09-18T00:00:00.100Z", durationMs: 100, status: "cancelled",
   },
   records: [first, second, third], pendingUnitIds: ["pending"], digest: "snapshot-digest",

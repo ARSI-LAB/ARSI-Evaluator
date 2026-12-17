@@ -43,7 +43,7 @@ export class RecommendationPerformanceMetrics implements Metrics {
     const vllm = meta.protocol === "vllm";
     const budget = budgets[parseBudgetVersion(meta.scenario === "north-star" ? meta.budgetVersion : currentBudget)];
     const records = new Map(selectedRecords(snapshot).map(item => [item.key.unitId, item]));
-    const ids = snapshot.run.unitIds.filter(id => !id.startsWith("profiling-L"));
+    const ids = snapshot.run.units.map(unit => unit.id).filter(id => !id.startsWith("profiling-L"));
     if (meta.measurementMode === "profiling" || !ids.length) return { applicable: false, points: [] };
     const points = ids.map(id => {
       const coordinates = pointCoordinates(id);

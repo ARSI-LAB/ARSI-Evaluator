@@ -30,7 +30,7 @@ export function operatorResult(record: AttemptRecord) {
 export function operatorProtocol(benchmark: UnitSource): EvaluationProtocol<PreparedOperatorTask, VerifyResult> {
   if (!isOperatorBenchmark(benchmark)) throw new TypeError("Operator protocol requires a benchmark with evaluate()");
   return {
-    codec: operatorCodec, version: "2", layoutVersion: 1, root: "kernels",
+    codec: operatorCodec, version: "2", layoutVersion: 2, root: "kernels", evidenceName: unit => unit.id,
     subject: config => config.benchmark.name, recovery: () => "resume",
     parseTask(value) {
       if (!isPreparedOperatorTask(value)) throw new TypeError("Invalid kernel candidate");

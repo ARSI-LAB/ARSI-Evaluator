@@ -1,3 +1,4 @@
+import { testUnits } from "../fixtures/results/units.js";
 import * as atif from "../../src/core/artifacts/read-atif.js";
 import { harnessCodec, harnessResult } from "../../src/domains/harness/result.js";
 import { attemptTimeoutKind } from "../../src/core/results/evaluation-outcome.js";
@@ -57,7 +58,7 @@ afterEach(async () => {
 const job = { runId: "run-1", unitId: "a", attemptId: "attempt-1", ref: { id: "a", recordKey: "a" }, configFingerprint: "config-hash" };
 async function taskFixture(options: Parameters<typeof harness>[1] = {}) {
   const result = await fixture(options);
-  await result.components.store.create(join(result.root, "runs"), { ...storeRun, source, unitIds: ["a"] }, {});
+  await result.components.store.create(join(result.root, "runs"), { ...storeRun, source, units: testUnits(["a"]) }, {});
   return result;
 }
 
@@ -491,7 +492,7 @@ test("runtime installation failures are recorded in the install phase", async ()
 test("engine locks selection in source order before any solver starts", async () => {
   const { config, components, events } = await fixture(); config.experiment.run.unitIds = ["c", "a"];
   const snapshot = await runEngine({ components, config, signal: new AbortController().signal });
-  expect(snapshot.run.unitIds).toEqual(["a", "c"]); expect(snapshot.records.map(record => record.key.unitId)).toEqual(["a", "c"]);
+  expect(snapshot.run.units.map(unit => unit.id)).toEqual(["a", "c"]); expect(snapshot.records.map(record => record.key.unitId)).toEqual(["a", "c"]);
   expect(snapshot.run.status).toBe("completed"); expect(snapshot.pendingUnitIds).toEqual([]);
   expect(events.filter(event => event === "solve")).toHaveLength(2);
 });
@@ -704,7 +705,7 @@ test("run.onError=abort stops after a task-level permission failure", async () =
   const snapshot = await runEngine({ components, config, signal: new AbortController().signal });
   // Fail-fast is decided before the scheduler can replenish the completed slot.
   expect(snapshot.records.map(record => [record.key.unitId, record.executionStatus])).toEqual([["a", "completed"], ["b", "failed"]]);
-  expect(snapshot.run.unitIds).toEqual(["a", "b", "c"]); expect(snapshot.run.status).toBe("error");
+  expect(snapshot.run.units.map(unit => unit.id)).toEqual(["a", "b", "c"]); expect(snapshot.run.status).toBe("error");
   expect(snapshot.pendingUnitIds).toEqual(["c"]);
   expect(snapshot.records[1]?.errors).toContainEqual(expect.objectContaining({ message: expect.stringContaining("EACCES") }));
 });

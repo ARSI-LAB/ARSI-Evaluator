@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { harnessIdentity } from "../fixtures/results/store-fixture.js";
 import { harnessProtocol } from "../../src/domains/harness/benchmarks/protocol.js";
 import { randomUUID } from "node:crypto";
@@ -129,7 +130,7 @@ test.skipIf(!enabled).each(["success", "failure", "cancel"] as const)(
       } satisfies import("../../src/index.js").Solver }]]),
     };
     try {
-      await store.create(root, { schemaVersion: 2, preparationKind: "on-demand", protocol: harnessIdentity, runId, source, unitIds: ids, configFingerprint: "fixture",
+      await store.create(root, { schemaVersion: 3, preparationKind: "on-demand", protocol: harnessIdentity, runId, source, units: ids.map(id => ({ id, directory: createHash("sha256").update(id).digest("hex"), dimensions: null })), configFingerprint: "fixture",
         pluginVersions: { fixture: "1" }, startedAt: new Date().toISOString(), finishedAt: null, durationMs: null, status: "running" }, {});
       const records = await Promise.all(ids.map(unitId => runTask(onDemand({ runId, unitId, attemptId: randomUUID(),
         configFingerprint: "fixture", ref: { id: unitId, recordKey: unitId } }), components, source, controller.signal, { timeoutSeconds: 120 })));

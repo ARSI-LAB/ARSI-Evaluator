@@ -1,3 +1,4 @@
+import { testUnits } from "../../../../tests/fixtures/results/units.js";
 import { inferenceResult } from "arsi-evaluator";
 import { expect, test } from "vitest";
 import { classifyError, EvaluatorError, fingerprintConfig } from "arsi-evaluator";
@@ -19,7 +20,7 @@ async function render(snapshot: ResultSnapshot, extra: MetricResults = {}): Prom
 test("saved performance observations rebuild every CSV field without producing scores", async () => {
   const snapshot = aisbenchSnapshot();
   const result = await compute(snapshot);
-  expect(result).toMatchObject({ applicable: true, points: [{ unitId: snapshot.run.unitIds[0], status: "completed",
+  expect(result).toMatchObject({ applicable: true, points: [{ unitId: snapshot.run.units.map(unit => unit.id)[0], status: "completed",
     measurement: { rows: [{ total_req: "160", qps: "3.4", "P99 TTFT": "8.1" }] } }] });
   expect(JSON.stringify(result)).not.toMatch(/"score"|"passed"/u);
 });
@@ -51,11 +52,11 @@ test.each(["solve", "verdict", "observations"] as const)("missing %s is an incom
 test("pending tasks and unknown source remain explicitly unmeasured", async () => {
   const snapshot = aisbenchSnapshot();
   snapshot.records = [];
-  snapshot.pendingUnitIds = [...snapshot.run.unitIds];
+  snapshot.pendingUnitIds = [...snapshot.run.units.map(unit => unit.id)];
   expect(await compute(snapshot)).toMatchObject({ points: [{ status: "pending", measurement: null }] });
   expect(await render(snapshot)).toContain("pending");
   snapshot.run.source = null;
-  snapshot.run.unitIds = [];
+  snapshot.run.units = testUnits([]);
   snapshot.pendingUnitIds = [];
   expect(await compute(snapshot)).toMatchObject({ applicable: true, taskSetKnown: false, points: [] });
   expect(await render(snapshot)).toContain("任务集合未确定");
@@ -74,10 +75,10 @@ test.each([
   ["foreign run", (s: ResultSnapshot) => { recordOf(s).key.runId = "different"; }],
   ["foreign task", (s: ResultSnapshot) => { recordOf(s).key.unitId = "different"; }],
   ["duplicate record", (s: ResultSnapshot) => { s.records.push(aisbenchRecord()); }],
-  ["duplicate task", (s: ResultSnapshot) => { s.run.unitIds.push(...s.run.unitIds); }],
+  ["duplicate task", (s: ResultSnapshot) => { s.run.units.push(...s.run.units); }],
   ["wrong kind", (s: ResultSnapshot) => { recordOf(s).result!.schema = "harness.result"; }],
   ["foreign pending task", (s: ResultSnapshot) => { s.pendingUnitIds = ["different"]; }],
-  ["duplicate pending task", (s: ResultSnapshot) => { s.pendingUnitIds = [...s.run.unitIds, ...s.run.unitIds]; }],
+  ["duplicate pending task", (s: ResultSnapshot) => { s.pendingUnitIds = [...s.run.units.map(unit => unit.id), ...s.run.units.map(unit => unit.id)]; }],
 ] as const)("rejects %s rather than changing the selected task set", async (_name, corrupt) => {
   const snapshot = aisbenchSnapshot();
   corrupt(snapshot);
@@ -185,7 +186,7 @@ test("synthetic source produces measured points and a report without a dataset i
   snapshot.run.source.source = "aisbench:synthetic";
   const record = recordOf(snapshot);
   record.key.unitId = `aisbench-${fingerprintConfig(summary.workload).slice(-16)}`;
-  snapshot.run.unitIds = [record.key.unitId];
+  snapshot.run.units = testUnits([record.key.unitId]);
   inferenceResult(record)!.measurement!.observations = summary;
   expect(await compute(snapshot)).toMatchObject({ applicable: true, points: [{ status: "completed", measurement: summary }] });
   expect(await render(snapshot)).toContain("4096");

@@ -41,7 +41,7 @@ export async function saveReport(store: RunStore, metrics: Metrics[], reporter: 
         { unitId: target.unitId, evidenceRoot: "../../" }) });
   }
   const markdown = await reporter.render(structuredClone(snapshot), structuredClone(values));
-  const files = snapshot.run.resultLayout?.requestedMetrics.length ? metrics.flatMap(plugin =>
+  const files = snapshot.run.requestedMetrics?.length ? metrics.flatMap(plugin =>
     plugin.measurementFiles?.(snapshot, values[plugin.name] ?? null) ?? []) : undefined;
   await store.saveReportBundle(snapshot.digest, values, markdown, documents, mode, files);
 }

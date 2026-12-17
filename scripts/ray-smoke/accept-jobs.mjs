@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { join } from "node:path";
 import assert from "node:assert/strict";
 import { JobsClient } from "../../dist/infrastructure/ray/jobs-client.js";
-import { safeTaskKey } from "../../dist/core/artifacts/artifacts.js";
+import { unitDirectory } from "../../dist/core/artifacts/artifacts.js";
 
 process.env.EVALUATOR_JOBS_TOKEN = (await readFile("/security/jobs-token", "utf8")).trim();
 process.env.EVALUATOR_SMOKE_MODEL_KEY = "smoke-only-not-a-model-key";
@@ -60,12 +60,12 @@ assert.equal(await exitCode(spawnCli(["run", file, "--resume"])), 0);
 const runs = (await readdir(output)).filter(name => !name.startsWith(".")); assert.equal(runs.length, 1);
 const directory = join(output, runs[0]); const manifest = JSON.parse(await readFile(join(directory, "manifest.json"), "utf8"));
 assert.equal(manifest.runId, receipt.runId);
-assert.equal(manifest.status, "completed"); assert.equal(manifest.unitIds.length, 2);
+assert.equal(manifest.status, "completed"); assert.equal(manifest.units.map(unit => unit.id).length, 2);
 const attempts = manifest.remoteAttempts ?? [];
 assert.equal(attempts.length, 2); assert.ok(attempts.every(a => a.state === "collected" && a.receipt));
 assert.ok(new Set(attempts.map(a => a.nodeId)).size >= 2);
 for (const a of attempts) {
-  const result = JSON.parse(await readFile(join(directory, "tasks", safeTaskKey(a.key.unitId), "attempts", a.key.attemptId, "result.json"), "utf8"));
+  const result = JSON.parse(await readFile(join(directory, unitDirectory(manifest, a.key.unitId), "attempts", a.key.attemptId, "result.json"), "utf8"));
   assert.equal(result.executionStatus, "completed"); assert.equal(result.assessment.score, 1);
 }
 // The follow CLI already rebuilt the report; `report` must reproduce it offline.

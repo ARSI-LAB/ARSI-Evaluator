@@ -256,7 +256,7 @@ test("CLI run stores the explicit task set despite YAML filters", async () => {
 
   const [runId] = await readdir(join(root, "runs"));
   const manifest = JSON.parse(await readFile(join(root, "runs", runId!, "manifest.json"), "utf8")) as RunManifest;
-  expect(manifest.unitIds).toEqual(["a", "c"]);
+  expect(manifest.units.map(unit => unit.id)).toEqual(["a", "c"]);
 });
 
 test.each([

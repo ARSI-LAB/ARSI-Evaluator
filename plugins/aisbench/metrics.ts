@@ -15,8 +15,8 @@ function applicable(snapshot: ResultSnapshot): boolean {
 }
 
 export function recordsByTask(snapshot: ResultSnapshot): Map<string, AttemptRecord> {
-  const selected = new Set(snapshot.run.unitIds);
-  if (selected.size !== snapshot.run.unitIds.length) throw new TypeError("Duplicate selected task ID");
+  const selected = new Set(snapshot.run.units.map(unit => unit.id));
+  if (selected.size !== snapshot.run.units.map(unit => unit.id).length) throw new TypeError("Duplicate selected task ID");
   const records = new Map<string, AttemptRecord>();
   // The store owns retry selection. Attempt history must not change its selected records here.
   for (const record of snapshot.records) {
@@ -62,7 +62,7 @@ export class AisbenchPerformanceMetrics implements Metrics {
     const records = recordsByTask(snapshot);
     if (!snapshot.run.source) return { applicable: true, taskSetKnown: false, points: [] };
     const digest = sourceDigest(snapshot);
-    const points = snapshot.run.unitIds.map(unitId => {
+    const points = snapshot.run.units.map(unit => unit.id).map(unitId => {
       const record = records.get(unitId), status = pointStatus(record);
       const summary = status === "completed" ? measurement(inferenceResult(record)?.measurement?.observations, unitId, digest) : null;
       const provenance = snapshot.run.runtimeProvenance;
@@ -91,7 +91,7 @@ export function readAisbenchMetric(snapshot: ResultSnapshot, value: JsonValue): 
     if (metric.taskSetKnown !== false || metric.points.length) throw new TypeError("AISBench task set is unknown");
     return { applicable: true, taskSetKnown: false, points: [] };
   }
-  const digest = sourceDigest(snapshot), selected = new Set(snapshot.run.unitIds), seen = new Set<string>();
+  const digest = sourceDigest(snapshot), selected = new Set(snapshot.run.units.map(unit => unit.id)), seen = new Set<string>();
   const points = metric.points.map(value => {
     const point = expectRecord(value, "AISBench report point");
     if (typeof point.unitId !== "string" || !selected.has(point.unitId) || seen.has(point.unitId))

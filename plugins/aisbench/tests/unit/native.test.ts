@@ -1,3 +1,4 @@
+import { testUnits } from "../../../../tests/fixtures/results/units.js";
 import { inferenceResult } from "arsi-evaluator";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -150,7 +151,7 @@ test.each([false, true])("runs one selected concurrency point with service colle
     const verdict = await bench.verifyMeasurement(task, result, signal);
     const snapshot = aisbenchSnapshot();
     snapshot.run.source = source;
-    snapshot.run.unitIds = [ref.id];
+    snapshot.run.units = testUnits([ref.id]);
     const record = snapshot.records[0];
     if (!record) throw new Error("Missing fixture record");
     record.key = key;

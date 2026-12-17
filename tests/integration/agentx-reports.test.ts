@@ -1,3 +1,4 @@
+import { testUnits } from "../fixtures/results/units.js";
 import { inferenceCodec, inferenceResult } from "../../src/domains/inference-engine/result.js";
 import { fixtureFailure } from "../fixtures/results/store-fixture.js";
 import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
@@ -27,10 +28,9 @@ async function setup(concurrencies = [1, 4, 8], failed?: number, pending?: numbe
   const root = await mkdtemp(resolve(".scratch/agentx-reports-")); roots.push(root);
   const store = new LocalRunStore(); stores.push(store);
   const ids = concurrencies.map(n => `agentx-256k-standard-c${n}`);
-  await store.create(root, { ...storeRun, unitIds: ids, protocol: inferenceIdentity,
-    ...(pointLayout ? { resultLayout: { directories: Object.fromEntries(ids.map((id, i) => [id, "c" + concurrencies[i]!])),
-      metadata: Object.fromEntries(ids.map((id, i) => [id, concurrencies[i]!])),
-      requestedMetrics: ["service/requests", "engine/engine", "resource/npu"] } } : {}),
+  await store.create(root, { ...storeRun, protocol: { ...inferenceIdentity, recovery: pointLayout ? "single-run" : "resume" },
+    units: pointLayout ? ids.map((id, i) => ({ id, directory: "c" + concurrencies[i]!, dimensions: concurrencies[i]! })) : testUnits(ids),
+    ...(pointLayout ? { requestedMetrics: ["service/requests", "engine/engine", "resource/npu"] } : {}),
     source: { source: "fixture", revision: workload.revision, metadata: {},
       files: [{ path: "traces.jsonl", origin: "https://fixture.invalid/traces", sha256: workload.sha256 }] } },
   { metrics: plugins().map(metric => ({ name: metric.name, config: {} })), reporter: { name: "markdown", config: {} } });
@@ -147,11 +147,11 @@ test("report snapshot filters preparation, remote attempts and past attempts to 
   const { store } = await setup();
   const snapshot = await store.snapshot();
   const unitId = "agentx-256k-standard-c4";
-  snapshot.run.preparationRounds = [{ id: "shared", unitIds: snapshot.run.unitIds,
+  snapshot.run.preparationRounds = [{ id: "shared", unitIds: snapshot.run.units.map(unit => unit.id),
     policy: { version: "fixture", source: "fixture" }, budgetSeconds: 3600,
     startedAt: snapshot.run.startedAt, deadlineAt: "2026-09-18T01:00:00.000Z",
     finishedAt: "2026-09-18T00:00:09.000Z", status: "error", error: "sibling preparation failed",
-    tasks: snapshot.run.unitIds.map(id => ({ unitId: id, status: "ready", queuedAt: snapshot.run.startedAt,
+    tasks: snapshot.run.units.map(unit => unit.id).map(id => ({ unitId: id, status: "ready", queuedAt: snapshot.run.startedAt,
       startedAt: snapshot.run.startedAt, finishedAt: "2026-09-18T00:00:02.000Z",
       queueDurationMs: 0, durationMs: 2000, phaseDurationMs: {} })) }];
   snapshot.run.remoteAttempts = snapshot.records.map(record => ({ key: record.key,
@@ -168,14 +168,14 @@ test("report snapshot filters preparation, remote attempts and past attempts to 
   expect(selected.attemptHistory?.[0]?.key).not.toBe(snapshot.attemptHistory?.[1]?.key);
   expect(selected.run.remoteAttempts?.[0]).not.toBe(snapshot.run.remoteAttempts[1]);
   expect(selected.run.preparationRounds?.[0]?.tasks?.[0]).not.toBe(snapshot.run.preparationRounds[0]?.tasks?.[1]);
-  expect(snapshot.run.unitIds).toHaveLength(3);
+  expect(snapshot.run.units.map(unit => unit.id)).toHaveLength(3);
   expect(snapshot.run.preparationRounds[0]?.tasks).toHaveLength(3);
 });
 
 test("point report publication rejects directory junctions and unsafe target IDs", async () => {
   const { store, directory } = await setup();
   const snapshot = await store.snapshot();
-  const base = { id: "../escape", unitId: snapshot.run.unitIds[0] ?? "", title: "test",
+  const base = { id: "../escape", unitId: snapshot.run.units.map(unit => unit.id)[0] ?? "", title: "test",
     snapshotDigest: snapshot.digest, metrics: {}, markdown: "test" };
   await expect(store.saveReportBundle(snapshot.digest, {}, "index", [base])).rejects.toMatchObject({ code: "REPORT_FAILED" });
   const outside = join(dirname(directory), "outside"); await mkdir(outside);
@@ -229,8 +229,8 @@ test("point layout compares request statistics and rebuilds a failed point witho
 test("device coverage stays partial when only one of two ranks supplies HBM", async () => {
   const { store } = await setup([1], undefined, undefined, true);
   const snapshot = await store.snapshot();
-  snapshot.run.resultLayout!.requestedMetrics = ["hardware/hbm"];
-  const point = { unitId: snapshot.run.unitIds[0]!, collections: [{ profiling: { status: "measured", artifactDirectory: "measurements/c1/attempts/attempt-1/profiling",
+  snapshot.run.requestedMetrics = ["hardware/hbm"];
+  const point = { unitId: snapshot.run.units.map(unit => unit.id)[0]!, collections: [{ profiling: { status: "measured", artifactDirectory: "measurements/c1/attempts/attempt-1/profiling",
     categories: { hbmBandwidth: { status: "partial", observed: 1, expected: 2, reason: "missing rank 1" } },
     exports: [{ artifactDirectory: "trace/rank0", native: { hbmChannels: [{ meanMBps: 351 }] },
       artifacts: { outputs: ["ascend_pytorch_profiler_0.db"] } }] } }] };

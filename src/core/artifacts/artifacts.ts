@@ -1,3 +1,4 @@
+import { findUnit } from "../results/layout.js";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { lstat, readdir } from "node:fs/promises";
@@ -31,7 +32,7 @@ export function safeTaskKey(unitId: string): string {
   return createHash("sha256").update(unitId).digest("hex");
 }
 export function unitDirectory(run: RunManifest, unitId: string): string {
-  const name = run.resultLayout ? run.resultLayout.directories[unitId] : safeTaskKey(unitId);
+  const name = findUnit(run, unitId)?.directory;
   if (!name) throw new TypeError("No locked directory for unit");
   return evidencePath(run.protocol.root + "/" + name);
 }

@@ -43,13 +43,13 @@ const execute = (value: Awaited<ReturnType<typeof fixture>>) =>
 test("omitting sampling preserves source order and the existing saved run config", async () => {
   const value = await fixture({ maxUnits: 3 });
   expect(value.config.experiment.run).toEqual({ maxUnits: 3, unitIds: null, timeoutSeconds: 7200, onError: "abort" });
-  expect((await execute(value)).run.unitIds).toEqual(["task-0", "task-1", "task-2"]);
+  expect((await execute(value)).run.units.map(unit => unit.id)).toEqual(["task-0", "task-1", "task-2"]);
 });
 
 test("offset and maxUnits run the requested source range and save offset", async () => {
   const value = await fixture({ offset: 10, maxUnits: 5 });
   const snapshot = await execute(value);
-  expect(snapshot.run.unitIds).toEqual(ids.slice(10, 15));
+  expect(snapshot.run.units.map(unit => unit.id)).toEqual(ids.slice(10, 15));
   expect(value.inputs.map(input => input.id)).toEqual(ids.slice(10, 15));
   const stored = JSON.parse(await readFile(join(value.root, "runs", snapshot.run.runId, "manifest.json"), "utf8"));
   expect(stored.configSummary.run.offset).toBe(10);
@@ -63,19 +63,19 @@ test.each([
   { offset: 19, maxUnits: 5, expected: ids.slice(19) },
 ])("offset $offset with maxUnits $maxUnits respects available tasks", async ({ expected, ...run }) => {
   const value = await fixture(run);
-  expect((await execute(value)).run.unitIds).toEqual(expected);
+  expect((await execute(value)).run.units.map(unit => unit.id)).toEqual(expected);
 });
 
 test("unitIds filtering precedes offset and preserves source order", async () => {
   const value = await fixture({ unitIds: ["task-19", "task-15", "task-11", "task-7"], offset: 1, maxUnits: 2 });
-  expect((await execute(value)).run.unitIds).toEqual(["task-11", "task-15"]);
+  expect((await execute(value)).run.units.map(unit => unit.id)).toEqual(["task-11", "task-15"]);
 });
 
 test("offset selects a slice of the reproducible shuffled order", async () => {
   const unitIds = ["task-2", "task-5", "task-9", "task-15", "task-19"];
   const all = await execute(await fixture({ unitIds, sampling: random() }));
   const value = await fixture({ unitIds, offset: 2, maxUnits: 2, sampling: random() });
-  expect((await execute(value)).run.unitIds).toEqual(all.run.unitIds.slice(2, 4));
+  expect((await execute(value)).run.units.map(unit => unit.id)).toEqual(all.run.units.map(unit => unit.id).slice(2, 4));
 });
 
 test.each([20, 21, Number.MAX_SAFE_INTEGER])("offset %s rejects an empty selection before solving", async offset => {
@@ -91,19 +91,19 @@ test.each([-1, 1.5, "2", null, true, [], {}, Number.MAX_SAFE_INTEGER + 1])("reje
 test("random sampling is reproducible, without replacement, and reaches beyond the source prefix", async () => {
   const first = await fixture({ maxUnits: 5, sampling: random() });
   const snapshot = await execute(first);
-  expect(snapshot.run.unitIds).toHaveLength(5);
-  expect(new Set(snapshot.run.unitIds).size).toBe(5);
-  expect(snapshot.run.unitIds.every(id => ids.includes(id))).toBe(true);
-  expect(snapshot.run.unitIds.some(id => !ids.slice(0, 5).includes(id))).toBe(true);
-  expect(first.inputs.map(input => input.id)).toEqual(snapshot.run.unitIds);
+  expect(snapshot.run.units.map(unit => unit.id)).toHaveLength(5);
+  expect(new Set(snapshot.run.units.map(unit => unit.id)).size).toBe(5);
+  expect(snapshot.run.units.map(unit => unit.id).every(id => ids.includes(id))).toBe(true);
+  expect(snapshot.run.units.map(unit => unit.id).some(id => !ids.slice(0, 5).includes(id))).toBe(true);
+  expect(first.inputs.map(input => input.id)).toEqual(snapshot.run.units.map(unit => unit.id));
 
   const again = await execute(await fixture({ maxUnits: 5, sampling: random() }));
-  expect(again.run.unitIds).toEqual(snapshot.run.unitIds);
+  expect(again.run.units.map(unit => unit.id)).toEqual(snapshot.run.units.map(unit => unit.id));
   const changed = await execute(await fixture({ maxUnits: 5, sampling: random(43) }));
-  expect([...changed.run.unitIds].sort()).not.toEqual([...snapshot.run.unitIds].sort());
+  expect([...changed.run.units.map(unit => unit.id)].sort()).not.toEqual([...snapshot.run.units.map(unit => unit.id)].sort());
 
   const stored = JSON.parse(await readFile(join(first.root, "runs", snapshot.run.runId, "manifest.json"), "utf8"));
-  expect(stored.unitIds).toEqual(snapshot.run.unitIds);
+  expect(stored.unitIds).toEqual(snapshot.run.units.map(unit => unit.id));
   expect(stored.configSummary.run.sampling).toEqual(random());
   expect(first.config.persisted).toMatchObject({ run: { sampling: random() } });
 });
@@ -112,15 +112,15 @@ test("unitIds restricts the sampling population before maxUnits is applied", asy
   const unitIds = ["task-19", "task-15", "task-11", "task-7"];
   const value = await fixture({ unitIds, maxUnits: 3, sampling: random() });
   const snapshot = await execute(value);
-  expect(snapshot.run.unitIds).toHaveLength(3);
-  expect(snapshot.run.unitIds.every(id => unitIds.includes(id))).toBe(true);
-  expect(new Set(snapshot.run.unitIds).size).toBe(3);
+  expect(snapshot.run.units.map(unit => unit.id)).toHaveLength(3);
+  expect(snapshot.run.units.map(unit => unit.id).every(id => unitIds.includes(id))).toBe(true);
+  expect(new Set(snapshot.run.units.map(unit => unit.id)).size).toBe(3);
 });
 
 test.each([undefined, 100])("random sampling retains all candidates when maxUnits is %s", async maxUnits => {
   const value = await fixture({ unitIds: ["task-2", "task-9", "task-15"], maxUnits, sampling: random(0) });
   const snapshot = await execute(value);
-  expect([...snapshot.run.unitIds].sort()).toEqual(["task-15", "task-2", "task-9"]);
+  expect([...snapshot.run.units.map(unit => unit.id)].sort()).toEqual(["task-15", "task-2", "task-9"]);
 });
 
 test("random sampling still rejects unknown task IDs before solving", async () => {
@@ -167,8 +167,8 @@ test.each([{}, { offset: 4 }])("resume keeps the sampled task order and skips co
 
   const resumed = await fixture(run, first.root);
   const snapshot = await runEngine({ ...resumed, resumeDirectory: join(first.root, "runs", partial.run.runId), signal: new AbortController().signal });
-  expect(snapshot.run.unitIds).toEqual(partial.run.unitIds);
-  expect(resumed.inputs.map(input => input.id)).toEqual(partial.run.unitIds.slice(1));
+  expect(snapshot.run.units.map(unit => unit.id)).toEqual(partial.run.units.map(unit => unit.id));
+  expect(resumed.inputs.map(input => input.id)).toEqual(partial.run.units.map(unit => unit.id).slice(1));
   expect(snapshot.records[0]?.key).toEqual(partial.records[0]?.key);
   expect(snapshot.run.status).toBe("completed");
   expect(await resumed.components.store.listAttempts()).toHaveLength(5);

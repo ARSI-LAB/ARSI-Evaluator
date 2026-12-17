@@ -79,7 +79,7 @@ export type ExecutionFacts = {
 
 /** The host owns facts. A protocol contributes a conclusion and a versioned payload. */
 export type AttemptRecord = ExecutionFacts & {
-  schemaVersion: 2;
+  schemaVersion: 3;
   assessment: Assessment;
   result?: DomainResult;
 };
@@ -113,16 +113,16 @@ export type RunIdentity = {
   runtime: { node: string; platform: string; arch: string };
 };
 
-export type ResultLayout = {
-  directories: Record<string, string>;
-  metadata: Record<string, JsonValue>;
-  requestedMetrics: string[];
+export type UnitEntry = {
+  id: string;
+  directory: string;
+  dimensions: JsonValue;
 };
 
 export type RunManifest = {
   protocol: import("./protocol.js").ProtocolIdentity;
-  resultLayout?: ResultLayout;
-  schemaVersion: 2;
+  requestedMetrics?: string[];
+  schemaVersion: 3;
   /** Dependency planning is orthogonal to the persisted schema version. */
   preparationKind: "planned" | "on-demand";
   preparationRounds?: PreparationRound[];
@@ -130,7 +130,7 @@ export type RunManifest = {
   source: SourceLock | null;
   failure?: Failure | null;
   initializationFailures?: Failure[];
-  unitIds: string[];
+  units: UnitEntry[];
   configFingerprint: string;
   /** Credential-free runtime selections for human-readable reporting. */
   configSummary?: JsonValue;

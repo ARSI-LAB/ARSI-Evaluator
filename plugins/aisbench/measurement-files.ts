@@ -1,3 +1,4 @@
+import { findUnit } from "arsi-evaluator";
 import { resultDirectory, serviceDiagnosticSection } from "arsi-evaluator";
 import type { JsonValue, MeasurementMetricFile, ResultSnapshot } from "arsi-evaluator";
 
@@ -14,15 +15,15 @@ function coverage(states: JsonValue[]): string {
 }
 
 export function aisbenchMeasurementFiles(snapshot: ResultSnapshot, value: JsonValue): MeasurementMetricFile[] {
-  const metric = row(value), layout = snapshot.run.resultLayout;
-  if (!layout || metric.applicable !== true) return [];
+  const metric = row(value), layout = snapshot.run;
+  if (!layout.requestedMetrics || metric.applicable !== true) return [];
   const points = new Map(rows(metric.points).map(p => [p.unitId, p]));
   return layout.requestedMetrics.map(path => {
     const file: MeasurementMetricFile = { path, status: {}, points: [] };
-    for (const id of snapshot.run.unitIds) {
-      const point = points.get(id) ?? {}, concurrency = layout.metadata[id];
+    for (const id of snapshot.run.units.map(unit => unit.id)) {
+      const point = points.get(id) ?? {}, concurrency = findUnit(layout, id)!.dimensions;
       if (concurrency === undefined) throw new Error(`Missing measurement point for ${id}`);
-      const label = layout.directories[id]!;
+      const label = findUnit(layout, id)!.directory;
       const record = snapshot.records.find(r => r.key.unitId === id);
       const profiling = path !== "service/requests" && path !== "engine/engine";
       const phase = profiling ? "profiling" : "performance";

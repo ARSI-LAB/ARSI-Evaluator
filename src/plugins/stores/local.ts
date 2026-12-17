@@ -24,7 +24,7 @@ import type {
 import type { JsonValue } from "../../core/contracts/task.js";
 import type { MeasurementMetricFile, MetricResults } from "../../core/contracts/metrics.js";
 import { fingerprintConfig, hasRunFormat } from "../../core/results/run-manifest.js";
-import { validateLayout } from "../../core/results/layout.js";
+import { validateLayout, findUnit } from "../../core/results/layout.js";
 import { checkedPath, unitDirectory, resultDirectory, verifyFileManifest } from "../../core/artifacts/artifacts.js";
 import { readAtif } from "../../core/artifacts/read-atif.js";
 import { assertAttemptRecord } from "../../core/results/record-validation.js";
@@ -96,11 +96,11 @@ function serialized(value: unknown): string {
 function validateRun(run: RunManifest): void {
   safeId(run.runId);
   try {
-    const unitIds = new Set(run.unitIds);
+    const unitIds = new Set(run.units.map(unit => unit.id));
     assertProtocolIdentity(run.protocol);
-    if (run.resultLayout !== undefined) validateLayout(run.resultLayout, run.unitIds);
+    validateLayout(run.units);
     if (run.source !== null) assertSourceLock(run.source);
-    else if (run.unitIds.length) throw new TypeError("Uninitialized run cannot declare tasks");
+    else if (run.units.map(unit => unit.id).length) throw new TypeError("Uninitialized run cannot declare tasks");
     for (const failure of [...(run.initializationFailures ?? []), ...(run.failure ? [run.failure] : [])])
       if (!failure || !validFailureMetadata(failure)) throw new TypeError("Invalid run failure evidence");
     if (run.runtimeProvenance !== undefined) validateRuntimeProvenance(run.runtimeProvenance);
@@ -136,9 +136,9 @@ function validateRun(run: RunManifest): void {
     if (run.identity !== undefined) assertRunIdentity(run.identity);
     if (
       !hasRunFormat(run) ||
-      !Array.isArray(run.unitIds) ||
-      run.unitIds.some(id => typeof id !== "string") ||
-      unitIds.size !== run.unitIds.length ||
+      !Array.isArray(run.units.map(unit => unit.id)) ||
+      run.units.map(unit => unit.id).some(id => typeof id !== "string") ||
+      unitIds.size !== run.units.map(unit => unit.id).length ||
       typeof run.configFingerprint !== "string" ||
       !["running", "completed", "cancelled", "error"].includes(run.status)
     )
@@ -338,7 +338,7 @@ export class LocalRunStore implements RunStore {
 
   private paths(key: AttemptKey): AttemptPaths {
     const { directory, run } = this.active();
-    if (key.runId !== run.runId || !run.unitIds.includes(key.unitId))
+    if (key.runId !== run.runId || !findUnit(run, key.unitId))
       throw new StoreError("STORE_RECORD_INVALID", "Attempt not selected in this run");
     safeId(key.attemptId);
     const root = join(directory, resultDirectory(run, key));
@@ -387,7 +387,7 @@ export class LocalRunStore implements RunStore {
   private async readAttempts(unitIds?: readonly string[]): Promise<AttemptSummary[]> {
     const { directory, run } = this.active();
     const summaries: AttemptSummary[] = [];
-    for (const unitId of unitIds ?? run.unitIds) {
+    for (const unitId of unitIds ?? run.units.map(unit => unit.id)) {
       const parent = unitDirectory(run, unitId) + "/attempts";
       if (!(await exists(join(directory, parent)))) continue;
       await checkedPath(directory, parent);
@@ -432,8 +432,8 @@ export class LocalRunStore implements RunStore {
   }
 
   private async readUnitResult(run: RunManifest, unitId: string): Promise<AttemptRecord | null> {
-    if (!run.unitIds.includes(unitId)) throw new StoreError("STORE_RECORD_INVALID", "Unknown task selection");
-    return selectAttemptRecords({ ...run, unitIds: [unitId] }, await this.readAttempts([unitId]))[0] ?? null;
+    if (!findUnit(run, unitId)) throw new StoreError("STORE_RECORD_INVALID", "Unknown task selection");
+    return selectAttemptRecords({ ...run, units: [findUnit(run, unitId)!] }, await this.readAttempts([unitId]))[0] ?? null;
   }
 
   async remoteUnitResult(unitId: string): Promise<{ record: AttemptRecord; remote: RemoteAttemptState } | null> {
@@ -450,21 +450,17 @@ export class LocalRunStore implements RunStore {
     return this.readAttempts();
   }
 
-  async updateRun({ resultLayout, ...patch }: Parameters<RunStore["updateRun"]>[0]): Promise<void> {
+  async updateRun(patch: Parameters<RunStore["updateRun"]>[0]): Promise<void> {
     return this.write(async () => {
       const { directory, run } = this.active();
-      if (Object.keys(patch).some(key => !["status", "finishedAt", "durationMs", "preparationRounds", "source", "unitIds", "failure", "initializationFailures"].includes(key)))
+      if (Object.keys(patch).some(key => !["status", "finishedAt", "durationMs", "preparationRounds", "source", "units", "requestedMetrics", "failure", "initializationFailures"].includes(key)))
         throw new StoreError("STORE_RECORD_INVALID", "Immutable run fields cannot change");
-      if (run.source !== null && (patch.source !== undefined || patch.unitIds !== undefined))
+      if (run.source !== null && (patch.source !== undefined || patch.units !== undefined))
         throw new StoreError("STORE_RECORD_INVALID", "Locked source and task selection cannot change");
-      if ((patch.source !== undefined) !== (patch.unitIds !== undefined))
+      if ((patch.source !== undefined) !== (patch.units !== undefined))
         throw new StoreError("STORE_RECORD_INVALID", "Source and task selection must be admitted together");
       const next = { ...run, ...patch };
-      if (resultLayout !== undefined) {
-        if (run.resultLayout || !patch.source || !patch.unitIds)
-          throw new StoreError("STORE_RECORD_INVALID", "Evidence layout must be locked with the initial selection");
-        next.resultLayout = structuredClone(resultLayout);
-      }
+      if (patch.requestedMetrics && !patch.source) throw new StoreError("STORE_RECORD_INVALID", "Locked metric requests");
       validateRun(next);
       await atomicWrite(join(directory, "manifest.json"), serialized(next));
       this.run = next;
@@ -601,7 +597,7 @@ export class LocalRunStore implements RunStore {
       }
       if (old?.state === "collected" && (item.receipt !== old.receipt || item.transferId !== old.transferId))
         throw new StoreError("TRANSFER_CONFLICT", "Cannot replace an accepted receipt");
-      const order = new Map(run.unitIds.map((id, index) => [id, index]));
+      const order = new Map(run.units.map(unit => unit.id).map((id, index) => [id, index]));
       const remoteAttempts = [...(run.remoteAttempts ?? []).filter(value => !sameKey(value.key, item.key)), item].sort(
         (a, b) =>
           (order.get(a.key.unitId) ?? -1) - (order.get(b.key.unitId) ?? -1) ||
@@ -630,7 +626,7 @@ export class LocalRunStore implements RunStore {
     const attempts = await this.readAttempts();
     const records = selectAttemptRecords(run, attempts);
     const finished = new Set(records.filter(record => record.executionStatus !== "cancelled").map(record => record.key.unitId));
-    const value = { run: structuredClone(run), records, attemptHistory: attempts, pendingUnitIds: run.unitIds.filter(id => !finished.has(id)) };
+    const value = { run: structuredClone(run), records, attemptHistory: attempts, pendingUnitIds: run.units.map(unit => unit.id).filter(id => !finished.has(id)) };
     return { ...value, digest: fingerprintConfig(value as unknown as JsonValue) };
   }
   async snapshot(): Promise<ResultSnapshot> {
@@ -643,7 +639,7 @@ export class LocalRunStore implements RunStore {
       const { directory, run } = this.active();
       if ((await this.readSnapshot()).digest !== digest)
         throw new StoreError("STORE_SNAPSHOT_CHANGED", "Cannot publish a stale snapshot");
-      if (run.resultLayout?.requestedMetrics.length) {
+      if (run.requestedMetrics?.length) {
         if (mode === "resume" || documents.length) throw new StoreError("REPORT_FAILED", "Measurement runs use one run report");
         const root = join(directory, "metrics");
         await mkdir(root, { recursive: true });
@@ -651,13 +647,13 @@ export class LocalRunStore implements RunStore {
         const files = new Map(measurementFiles.map(file => [file.path, file]));
         if (files.size !== measurementFiles.length) throw new StoreError("REPORT_FAILED", "Duplicate metric category file");
         const index: Record<string, JsonValue> = {};
-        const names = new Set([...run.resultLayout.requestedMetrics, ...files.keys()]);
+        const names = new Set([...run.requestedMetrics, ...files.keys()]);
         for (const name of names) {
           if (!/^[a-z]+\/[a-z]+$/u.test(name)) throw new StoreError("REPORT_FAILED", "Invalid metric category path");
           const file = files.get(name);
           if (!file) {
-            index[name] = { path: null, status: Object.fromEntries(run.unitIds.map(id =>
-              [run.resultLayout!.directories[id]!, "unavailable"])) };
+            index[name] = { path: null, status: Object.fromEntries(run.units.map(unit => unit.id).map(id =>
+              [findUnit(run, id)!.directory, "unavailable"])) };
             continue;
           }
           if (!file.points.length) {
@@ -675,7 +671,7 @@ export class LocalRunStore implements RunStore {
         await atomicWrite(join(root, "index.json"), serialized({ schemaVersion: 1, snapshotDigest: digest, files: index }));
         return;
       }
-      const ids = new Set<string>(), remaining = new Set(run.unitIds);
+      const ids = new Set<string>(), remaining = new Set(run.units.map(unit => unit.id));
       for (const document of documents) {
         if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/u.test(document.id) || ids.has(document.id.toLowerCase()) ||
             !remaining.delete(document.unitId) || !/^[a-f0-9]{64}$/u.test(document.snapshotDigest))

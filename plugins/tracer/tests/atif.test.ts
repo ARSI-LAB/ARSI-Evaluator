@@ -1,3 +1,4 @@
+import { testUnits } from "../../../tests/fixtures/results/units.js";
 import { fixtureFailure, fixtureTrajectory, inferenceIdentity, storeRun, storeRecord, measurementRecord } from "../../../tests/fixtures/results/store-fixture.js";
 import { buildFileManifest } from "../../../src/core/artifacts/artifacts.js";
 import { moveStepEvidence } from "../../../src/core/artifacts/step-evidence.js";
@@ -128,9 +129,8 @@ test.each([false, true])("live measurement summaries join their own archived tra
   const store = new TracerStore(new LocalRunStore(), client, () => {});
   const key = { runId: storeRun.runId, unitId: "point", attemptId: "try" };
   try {
-    await store.create(root, { ...storeRun, source: null, unitIds: [], protocol: inferenceIdentity }, {});
-    await store.updateRun({ source: storeRun.source, unitIds: [key.unitId],
-      resultLayout: { directories: { point: "c1" }, metadata: { point: 1 }, requestedMetrics: ["service/requests"] } });
+    await store.create(root, { ...storeRun, source: null, units: testUnits([]), protocol: inferenceIdentity }, {});
+    await store.updateRun({ source: storeRun.source, units: [{id: key.unitId, directory:"c1", dimensions:1}], requestedMetrics: ["service/requests"] });
     if (reopen) {
       await store.close();
       await store.open(join(root, key.runId));

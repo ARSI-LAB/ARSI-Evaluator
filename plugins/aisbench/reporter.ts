@@ -61,7 +61,7 @@ export class AisbenchMarkdownReporter implements Reporter {
     const metric = readAisbenchMetric(snapshot, value);
     const measured = metric.points.filter(point => point.measurement !== null).length;
     const complete = metric.applicable && metric.taskSetKnown !== false && snapshot.run.status === "completed" &&
-      snapshot.pendingUnitIds.length === 0 && measured === snapshot.run.unitIds.length && measured > 0;
+      snapshot.pendingUnitIds.length === 0 && measured === snapshot.run.units.map(unit => unit.id).length && measured > 0;
     const incompleteCollection = snapshot.records.some(record => [record.collection.trajectory, record.collection.artifacts]
       .some(state => state === "partial" || state === "missing"));
     const diagnostics = snapshot.records.some(record => record.cleanupStatus === "unconfirmed" || record.errors.length || record.warnings?.length) ||
@@ -70,7 +70,7 @@ export class AisbenchMarkdownReporter implements Reporter {
       incompleteCollection || diagnostics ? "性能测量已完成；存在诊断或证据收集不完整，请核对下方状态。" : "性能测量已完成。";
     const lines = ["# AISBench 性能报告", "", summary, "", `Run: ${escaped(snapshot.run.runId)} · Status: ${escaped(snapshot.run.status)}`, "", "## 运行概况", ""];
     const configuration = object(snapshot.run.configSummary);
-    if (snapshot.run.resultLayout) lines.push("[分类指标](metrics/index.json)", "");
+    lines.push("[分类指标](metrics/index.json)", "");
     const selection = (key: string): JsonValue | undefined => {
       const value = configuration?.[key];
       return object(value)?.name ?? (typeof value === "string" ? value : undefined);
@@ -83,7 +83,7 @@ export class AisbenchMarkdownReporter implements Reporter {
     ]);
     if (metric.taskSetKnown === false) lines.push("来源准备尚未完成，任务集合未确定。", "");
     else if (!metric.applicable) lines.push("本次运行不适用 AISBench 性能测量。", "");
-    else lines.push(`有效测量覆盖率：${measured}/${snapshot.run.unitIds.length}；已保存 ${snapshot.records.length} 条记录；待运行 ${snapshot.pendingUnitIds.length} 个测量点。`, "");
+    else lines.push(`有效测量覆盖率：${measured}/${snapshot.run.units.map(unit => unit.id).length}；已保存 ${snapshot.records.length} 条记录；待运行 ${snapshot.pendingUnitIds.length} 个测量点。`, "");
     lines.push("## 版本与来源", "");
     const identity = snapshot.run.identity;
     table(lines, [
@@ -117,7 +117,7 @@ export class AisbenchMarkdownReporter implements Reporter {
     }
     renderDiagnostics(lines, snapshot);
     const remote = (snapshot.run.remoteAttempts ?? []).filter(item => item.key.runId === snapshot.run.runId &&
-      snapshot.run.unitIds.includes(item.key.unitId) && (!records.has(item.key.unitId) || records.get(item.key.unitId)?.key.attemptId === item.key.attemptId));
+      snapshot.run.units.map(unit => unit.id).includes(item.key.unitId) && (!records.has(item.key.unitId) || records.get(item.key.unitId)?.key.attemptId === item.key.attemptId));
     if (remote.length) {
       lines.push("## Remote collection", "", "| 任务 | 节点 / 主机 | 收集状态 | 说明 |", "| --- | --- | --- | --- |");
       for (const item of remote)

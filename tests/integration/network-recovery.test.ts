@@ -62,7 +62,7 @@ test("100 tasks / 25 slots / three network failures yield 100 attempts and 97 sc
   const progress: ProgressEvent[] = [];
   const snapshot = await runEngine({ ...value, signal: new AbortController().signal,
     onProgress: event => { if (event.phase === "unit") progress.push(event); } });
-  expect(snapshot.run.status).toBe("error"); expect(snapshot.run.unitIds).toHaveLength(100);
+  expect(snapshot.run.status).toBe("error"); expect(snapshot.run.units.map(unit => unit.id)).toHaveLength(100);
   expect(snapshot.attemptHistory).toHaveLength(100); expect(snapshot.records).toHaveLength(100);
   expect(snapshot.records.filter(isEvaluationComplete)).toHaveLength(97);
   expect(snapshot.records.flatMap(record => record.errors)).toHaveLength(3);
@@ -121,7 +121,7 @@ test("initial download failure leaves a Run ID with no invented tasks and recove
   const resolve = value.components.benchmark.resolveSource;
   value.components.benchmark.resolveSource = async (...args) => { if (fail) throw Object.assign(new Error("dataset connect failed"), { code: "ECONNRESET" }); return resolve(...args); };
   const first = await runEngine({ ...value, signal: new AbortController().signal });
-  expect(first.run.source).toBeNull(); expect(first.run.failure?.code).toBe("NETWORK_FAILURE"); expect(first.run.unitIds).toEqual([]);
+  expect(first.run.source).toBeNull(); expect(first.run.failure?.code).toBe("NETWORK_FAILURE"); expect(first.run.units.map(unit => unit.id)).toEqual([]);
   expect(renderMarkdown(first, {})).toContain("任务集合未确定");
   const directory = join(value.config.experiment.output.directory, first.run.runId);
   await value.components.store.close(); fail = false;

@@ -218,12 +218,12 @@ export async function executeEngine({
     ),
   );
   const manifest: RunManifest = previous ?? {
-    schemaVersion: 2,
+    schemaVersion: 3,
     protocol: components.protocolIdentity,
     preparationKind,
     runId: runId ?? randomUUID(),
     source: null,
-    unitIds: [],
+    units: [],
     configFingerprint: fingerprintResumeConfig(config.persisted),
     pluginVersions: components.pluginVersions,
     configSummary,
@@ -263,14 +263,14 @@ export async function executeEngine({
     const selection = await progressOperation(onProgress, { phase: "enumerate", message: `Reading tasks from ${source.source} revision=${source.revision}` }, signal,
       activity => enumerateSelectedTasks(components.benchmark, source, config.experiment.run, signal, activity));
     selected = selection.selected;
-    if (previous?.source && fingerprintConfig(selected.map(ref => ref.id)) !== fingerprintConfig(previous.unitIds))
+    if (previous?.source && fingerprintConfig(selected.map(ref => ref.id)) !== fingerprintConfig(previous.units.map(unit => unit.id)))
       throw new ResumeError("SOURCE_CHANGED", "Resume source enumeration differs from the locked task selection");
     if (!manifest.source) {
-      const resultLayout = planLayout(components.protocol, selected);
-      await components.store.updateRun({ source, unitIds: selected.map(ref => ref.id), failure: null,
-        ...(resultLayout ? { resultLayout } : {}) });
-      if (resultLayout) manifest.resultLayout = resultLayout;
-      manifest.source = source; manifest.unitIds = selected.map(ref => ref.id);
+      const units = planLayout(components.protocol, selected);
+      const requestedMetrics = [...(components.protocol.metricFiles ?? [])];
+      await components.store.updateRun({ source, units, requestedMetrics, failure: null });
+      Object.assign(manifest, { source, units, requestedMetrics });
+
     } else await components.store.updateRun({ failure: null });
   } catch (error) {
     const failure = classifyError(error, { phase: "prepare", component: "source", secrets: Object.values(config.auths).map(auth => auth.value) });
@@ -285,7 +285,8 @@ export async function executeEngine({
   const eligible = new Map(current.filter(isManualRetryEligible).map(record => [record.key.unitId, record.key.attemptId]));
   if (retryUnitIds?.some(id => !eligible.has(id))) throw new Error("Retry selection contains a task without a current network failure");
   const restart = retryUnitIds ? new Set(retryUnitIds) : sourceWasLocked ? new Set(resume!.restartUnitIds) : null;
-  const originals = new Map<string, TaskJob>(selected.map(ref => [ref.id, {
+  const originals = new Map<string, TaskJob>(selected.map((ref, i) => [ref.id, {
+    unit: manifest.units[i]!,
     runId: manifest.runId, unitId: ref.id, attemptId: randomUUID(), ref, configFingerprint: manifest.configFingerprint,
   }]));
   const jobs = [...originals.values()].filter(job => restart === null || restart.has(job.unitId));

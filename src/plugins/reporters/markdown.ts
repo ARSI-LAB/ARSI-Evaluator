@@ -21,7 +21,7 @@ export function renderMarkdown(snapshot: ResultSnapshot, metrics: MetricResults,
   const duration = (value?: number) => value === undefined ? "—" : (value / 1000).toFixed(2);
   const byTask = new Map(records.map(record => [record.key.unitId, record]));
   const valid = records.filter(isEvaluationComplete).length;
-  const coverage = snapshot.run.unitIds.length ? `${(valid / snapshot.run.unitIds.length * 100).toFixed(2)}%` : "未知";
+  const coverage = snapshot.run.units.map(unit => unit.id).length ? `${(valid / snapshot.run.units.map(unit => unit.id).length * 100).toFixed(2)}%` : "未知";
   const warnings = records.flatMap(record => (record.warnings ?? []).map(warning => ({ unitId: record.key.unitId, warning })));
   const incomplete = snapshot.run.status !== "completed" || snapshot.pendingUnitIds.length > 0 || records.some(record => !isEvaluationComplete(record));
   const incompleteEvidence = records.some(record => [record.collection.trajectory, record.collection.artifacts].some(state => state === "missing" || state === "partial"));
@@ -49,8 +49,8 @@ export function renderMarkdown(snapshot: ResultSnapshot, metrics: MetricResults,
     ...(!harness ? [] : [`| 答对 / 答错 / 解题超时 | ${records.filter(record => isEvaluationComplete(record) && evaluationPassed(record) === true).length} / ${records.filter(record => isEvaluationComplete(record) && record.executionStatus === "completed" && evaluationPassed(record) === false).length} / ${records.filter(record => attemptTimeoutKind(record) === "agent").length} |`]),
     `| 清理未确认 | ${records.filter(hasUnconfirmedCleanup).length} |`,
     `| 轨迹不完整 / 产物不完整 | ${records.filter(record => ["partial", "missing"].includes(record.collection.trajectory)).length} / ${records.filter(record => ["partial", "missing"].includes(record.collection.artifacts)).length} |`, "",
-    snapshot.run.source ? `已选择 ${snapshot.run.unitIds.length} ${performance ? "个测量点" : harness ? "题" : "个评测单元"}；已保存 ${records.length} 条记录；待运行 ${snapshot.pendingUnitIds.length} 项。` : "来源准备尚未完成，任务集合未确定。",
-    snapshot.run.source ? `有效${performance ? "测量" : "评分"}覆盖率：${valid}/${snapshot.run.unitIds.length}（${coverage}）。` : "覆盖率未知。",
+    snapshot.run.source ? `已选择 ${snapshot.run.units.map(unit => unit.id).length} ${performance ? "个测量点" : harness ? "题" : "个评测单元"}；已保存 ${records.length} 条记录；待运行 ${snapshot.pendingUnitIds.length} 项。` : "来源准备尚未完成，任务集合未确定。",
+    snapshot.run.source ? `有效${performance ? "测量" : "评分"}覆盖率：${valid}/${snapshot.run.units.map(unit => unit.id).length}（${coverage}）。` : "覆盖率未知。",
     `执行失败 ${records.filter(record => record.executionStatus === "failed").length}；超时 ${records.filter(record => attemptStatus(record) === "timeout").length}；取消 ${records.filter(record => record.executionStatus === "cancelled").length}；不支持 ${records.filter(record => attemptStatus(record) === "unsupported").length}。`,
     ...(!harness ? [] : [`Agent 解题超时 ${records.filter(record => attemptTimeoutKind(record) === "agent").length}；无效 ${records.filter(isInvalidEvaluation).length}。`]), "",
     ...(snapshot.run.failure ? [`运行错误：${escaped(snapshot.run.failure.code)} ${escaped(snapshot.run.failure.message)}`, ""] : []),
@@ -61,7 +61,7 @@ export function renderMarkdown(snapshot: ResultSnapshot, metrics: MetricResults,
     "## Tasks", "",
     `| 任务 | 状态 | ${performance ? "评分（不适用）" : "评分"} | ${performance ? "测量" : harness ? "解题" : "执行"}用时（秒） | 验证用时（秒） | 轨迹 / 产物 | 错误 | 证据 |`,
     "| --- | --- | --- | --- | --- | --- | --- | --- |"];
-  for (const id of snapshot.run.unitIds) {
+  for (const id of snapshot.run.units.map(unit => unit.id)) {
     const record = byTask.get(id);
     if (!record) { lines.push(`| ${escaped(id)} | pending | — | — | — | — | — | — |`); continue; }
     const safe = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/.test(record.key.attemptId) && !record.key.attemptId.endsWith(".");
@@ -112,7 +112,7 @@ export function renderMarkdown(snapshot: ResultSnapshot, metrics: MetricResults,
       lines.push(`| ${escaped(item.key.unitId)} | ${escaped(item.nodeId ?? "unknown")} / ${escaped(item.hostname ?? "unknown")} | ${item.state} | ${escaped(item.message ?? "—")} |`);
   }
   lines.push("", "## 运行文件", "",
-    `[指标 JSON](${snapshot.run.resultLayout?.requestedMetrics.length ? "metrics/index.json" : "metrics.json"}) · [运行清单](${evidenceRoot}manifest.json) · [保存配置](${evidenceRoot}config.yaml)`,
+    `[指标 JSON](${snapshot.run.requestedMetrics?.length ? "metrics/index.json" : "metrics.json"}) · [运行清单](${evidenceRoot}manifest.json) · [保存配置](${evidenceRoot}config.yaml)`,
     ...(snapshot.run.source ? ["", `数据来源：${escaped(snapshot.run.source.source)} @ ${escaped(snapshot.run.source.revision)}`] : []));
   return lines.join("\n") + "\n";
 }
@@ -120,7 +120,7 @@ export function renderMarkdown(snapshot: ResultSnapshot, metrics: MetricResults,
 export class MarkdownReporter implements Reporter {
   unitReports(snapshot: ResultSnapshot, metrics: MetricResults): UnitReportTarget[] {
     const value = metrics["agentx-performance"];
-    if (snapshot.run.resultLayout || snapshot.run.unitIds.length < 2 || value === undefined) return [];
+    if (snapshot.run.protocol.recovery === "single-run" || snapshot.run.units.map(unit => unit.id).length < 2 || value === undefined) return [];
     const metric = expectRecord(value, "agentx-performance metric");
     if (metric.applicable !== true) return [];
     if (!Array.isArray(metric.points)) throw new TypeError("Invalid AgentX report points");
@@ -128,7 +128,7 @@ export class MarkdownReporter implements Reporter {
     // A collection joins results from multiple attempts. Render the full snapshot
     // so a point's baseline and device evidence stay together in the same report.
     if (points.some(point => Array.isArray(point.collections))) return [];
-    return snapshot.run.unitIds.map(unitId => {
+    return snapshot.run.units.map(unit => unit.id).map(unitId => {
       const point = points.find(point => point.unitId === unitId);
       const summary = point?.measurement == null ? null : parseAgentXSummary(point.measurement);
       const concurrency = summary?.measuredConcurrency ?? summary?.workload.concurrency ?? /-c([1-9]\d*)$/u.exec(unitId)?.[1];

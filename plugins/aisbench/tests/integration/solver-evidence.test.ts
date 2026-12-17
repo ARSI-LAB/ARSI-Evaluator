@@ -112,7 +112,7 @@ test.for(["standard", "native", "configured"])("%s SSH measurements commit a com
       });
       const allocate = vi.spyOn(components.store, "allocate");
       const snapshot = await runEngine({ components, config, signal });
-      expect(Object.values(snapshot.run.resultLayout?.metadata ?? {})).toEqual(scenario === "native" ? [1, 8] : scenario === "configured" ? [null] : [16]);
+      expect(snapshot.run.units.map(unit => unit.dimensions)).toEqual(scenario === "native" ? [1, 8] : scenario === "configured" ? [null] : [16]);
       const [record] = snapshot.records;
       expect(record).toMatchObject({ executionStatus: "completed", errors: [],
         collection: { trajectory: "complete", artifacts: "complete" } });

@@ -43,7 +43,7 @@ function arm(snapshot: ResultSnapshot, tag: "base" | "fast") {
   if (meta.tag !== tag) throw new Error("Expected " + tag + " run in this position");
   const { model } = expectRecord(snapshot.run.configSummary, "saved model configuration");
   if (typeof model !== "string" || !model) throw new Error("Missing saved model name");
-  const ids = snapshot.run.unitIds.filter(id => /^recommendation-L\d+(?:-c\d+)?$/u.test(id));
+  const ids = snapshot.run.units.map(unit => unit.id).filter(id => /^recommendation-L\d+(?:-c\d+)?$/u.test(id));
   const lengthOf = (id: string) => pointCoordinates(id).length;
   ids.sort((a, b) => lengthOf(a) - lengthOf(b));
   if (!ids.length) throw new Error("No selected performance tasks");

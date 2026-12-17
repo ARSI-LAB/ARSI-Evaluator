@@ -88,7 +88,7 @@ export class KernelMetrics implements Metrics {
     const binary = rows.some(row => row.passed !== null);
     const valid = rows.filter(r => r.valid).length, passed = rows.filter(r => r.passed).length;
     const speedups = rows.flatMap(r => r.speedup === null ? [] : [r.speedup]);
-    const selected = snapshot.run.unitIds.length, faster = speedups.filter(s => s > 1).length;
+    const selected = snapshot.run.units.map(unit => unit.id).length, faster = speedups.filter(s => s > 1).length;
     const profilingRequested = rows.filter(row => row.profilingRequested).length;
     const profiled = rows.filter(row => row.profiling?.status === "completed").length;
     const profilingErrors = rows.filter(row => row.profiling?.status === "failed").length;

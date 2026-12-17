@@ -1,3 +1,4 @@
+import { testUnits } from "../fixtures/results/units.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -73,7 +74,7 @@ for (const kind of ["environment", "private"] as const) {
 
   test(`blocked late ${kind} release has an independent deadline`, async () => {
     const { components, root, events } = await lateAllocation(kind, "block");
-    await components.store.create(root, { ...storeRun, protocol: components.protocolIdentity, unitIds: ["a"] }, {});
+    await components.store.create(root, { ...storeRun, protocol: components.protocolIdentity, units: testUnits(["a"]) }, {});
     const job = { runId: storeRun.runId, configFingerprint: storeRun.configFingerprint, unitId: "a", attemptId: "attempt",
       ref: { id: "a", recordKey: "a" } };
     const record = await runTask(onDemand(job), components, source, new AbortController().signal,

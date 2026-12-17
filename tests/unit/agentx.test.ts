@@ -1,3 +1,4 @@
+import { testUnits } from "../fixtures/results/units.js";
 import { inferenceCodec } from "../../src/domains/inference-engine/result.js";
 import { validateDomainRecord } from "../../src/core/results/codec.js";
 import { fixtureFailure } from "../fixtures/results/store-fixture.js";
@@ -25,7 +26,7 @@ function snapshot(): ResultSnapshot {
   const summary = normalizeAgentXExport(profileExport(), workload, lexicon);
   const record = measurementRecord({ runId: "run-1", unitId: "point-1", attemptId: "attempt-1" });
   inferenceResult(record)!.measurement!.observations = summary;
-  return { run: { ...storeRun, protocol: inferenceIdentity, unitIds: ["point-1"], status: "completed",
+  return { run: { ...storeRun, protocol: inferenceIdentity, units: testUnits(["point-1"]), status: "completed",
     source: { source: "fixture", revision: workload.revision, files: [{ path: "traces.jsonl", sha256: workload.sha256, origin: "https://fixture.invalid/traces" }], metadata: {} } },
     records: [record], pendingUnitIds: [], digest: "snapshot" };
 }
@@ -187,8 +188,8 @@ test("concurrency points retain their own percentiles in metrics and reports", a
   inferenceResult(second)!.measurement!.observations = normalizeAgentXExport({ ...raw,
     time_to_first_token: { unit: "ms", avg: 80, p50: 60, p95: 140, p99: 200, count: 80 },
   }, { ...workload, concurrency: 8 }, lexicon);
-  value.run.unitIds.push("point-8");
-  value.run.unitIds.push("pending-point");
+  value.run.units.push({id: "point-8", directory: "point-8", dimensions: null});
+  value.run.units.push({id: "pending-point", directory: "pending-point", dimensions: null});
   value.pendingUnitIds.push("pending-point");
   value.records.push(second);
   const metrics = await new AgentXPerformanceMetrics().compute(value);
@@ -218,7 +219,7 @@ test("each independent measurement links to its own attempt directory", async ()
     profiling: { traceDirectory: "/shared", exportTimeoutSeconds: 5 } } }, lexicon),
     deviceProfile: { status: "measured", traceDirectory: "/shared", exports: [{ deviceEvidence: true }] } };
   value.records.push(profiling);
-  value.run.unitIds = value.records.map(r => r.key.unitId);
+  value.run.units = testUnits(value.records.map(r => r.key.unitId));
   const metrics = await new AgentXPerformanceMetrics().compute(value);
   expect(metrics).toMatchObject({ points: [{ status: "measured", collections: [{
     performanceDirectory: expect.stringContaining("/attempt-1/performance/outputs"),
@@ -267,7 +268,7 @@ test.each([
     expect(config.profiling?.preset).toBe("full");
     await bench.validatePrerequisites(first, async () => data);
     data.records = [];
-    data.run.unitIds = tasks.map(t => t.id);
+    data.run.units = testUnits(tasks.map(t => t.id));
     const metric = await new AgentXPerformanceMetrics().compute(data);
     expect(metric).toMatchObject({ points: [{ measurement: null }, { measurement: null }] });
     const report = renderMarkdown(data, { "agentx-performance": metric });

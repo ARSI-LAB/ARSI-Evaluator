@@ -1,3 +1,4 @@
+import { testUnits } from "../fixtures/results/units.js";
 import { access, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -43,7 +44,7 @@ test.skipIf(!enabled).each(["shared", "separate"] as const)("Harbor Docker %s gr
       expect((await exec(session, "mkdir -p /workspace/output; printf answer > /workspace/output/result.md; echo solve-log")).code).toBe(0);
       return solve(input, session, context);
     };
-    await value.components.store.create(value.config.experiment.output.directory, { ...storeRun, source, unitIds: [ref.id] }, {});
+    await value.components.store.create(value.config.experiment.output.directory, { ...storeRun, source, units: testUnits([ref.id]) }, {});
     const record = await runTask(onDemand({ runId: storeRun.runId, unitId: ref.id, attemptId: "first", ref, configFingerprint: storeRun.configFingerprint }),
       value.components, source, signal());
     expect(record).toMatchObject({ executionStatus: "completed", assessment: { status: "valid" }, result: { payload: { verdict: { score: 1 } } }, cleanupStatus: "cleaned", collection: { artifacts: "not-produced", trajectory: "complete" } });

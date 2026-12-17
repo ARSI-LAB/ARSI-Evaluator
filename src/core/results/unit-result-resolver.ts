@@ -5,7 +5,7 @@ import { ResumeError } from "../recovery/resume-error.js";
 
 /** Allocation ordinals, never filesystem timestamps, select the current attempt. */
 export function selectAttemptRecords(run: RunManifest, attempts: AttemptSummary[]): AttemptRecord[] {
-  const selected = new Set(run.unitIds);
+  const selected = new Set(run.units.map(unit => unit.id));
   const groups = new Map<string, AttemptSummary[]>();
   for (const item of attempts) {
     if (item.key.runId !== run.runId || !selected.has(item.key.unitId) || !item.key.attemptId)
@@ -32,7 +32,7 @@ export function selectAttemptRecords(run: RunManifest, attempts: AttemptSummary[
     groups.set(item.key.unitId, group);
   }
   const records: AttemptRecord[] = [];
-  for (const unitId of run.unitIds) {
+  for (const unitId of run.units.map(unit => unit.id)) {
     const group = groups.get(unitId) ?? [];
     // Retries keep the full attempt history, so several terminal records per
     // task are legitimate; the completed one wins and must stay the latest.
@@ -56,6 +56,6 @@ export function selectAttemptRecords(run: RunManifest, attempts: AttemptSummary[
 
 export function resolveRunStatus(snapshot: { run: RunManifest; records: AttemptRecord[]; pendingUnitIds: string[] }): RunManifest["status"] {
   if (!snapshot.run.source || snapshot.run.failure || snapshot.pendingUnitIds.length ||
-      snapshot.records.length !== snapshot.run.unitIds.length || snapshot.records.some(record => !isEvaluationComplete(record) || hasUnconfirmedCleanup(record))) return "error";
+      snapshot.records.length !== snapshot.run.units.map(unit => unit.id).length || snapshot.records.some(record => !isEvaluationComplete(record) || hasUnconfirmedCleanup(record))) return "error";
   return "completed";
 }

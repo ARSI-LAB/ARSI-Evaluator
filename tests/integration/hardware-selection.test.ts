@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { openPluginRegistry } from "../../src/application/plugins/open-registry.js";
 import { harnessIdentity } from "../fixtures/results/store-fixture.js";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -102,7 +103,7 @@ test("a schema v2 snapshot needs only reporting settings for offline reconstruct
   const saved = { metrics: [{ name: "duration", config: {} }], reporter: { name: "markdown", config: {} } };
   const fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Unexpected network access"));
   try {
-    await store.create(root, { schemaVersion: 2, preparationKind: "on-demand", protocol: harnessIdentity, runId, source: null, unitIds: [],
+    await store.create(root, { schemaVersion: 3, preparationKind: "on-demand", protocol: harnessIdentity, runId, source: null, units: [].map(id => ({ id, directory: createHash("sha256").update(id).digest("hex"), dimensions: null })),
       configFingerprint: fingerprint(saved), pluginVersions: {}, startedAt: new Date().toISOString(),
       finishedAt: null, durationMs: null, status: "cancelled" }, saved);
   } finally { await store.close(); }

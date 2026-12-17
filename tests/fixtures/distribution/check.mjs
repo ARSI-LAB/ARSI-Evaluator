@@ -174,7 +174,7 @@ if (spawnSync(openssl, ["version"], { windowsHide: true }).status !== 0) {
       outputRoot: join(dir, "worker"), caFile: join(security, "cert.pem"), pluginPatchPath: patch, tokenEnv: "DISTRIBUTION_TRANSFER_TOKEN" }));
     const workerEnv = { EVALUATOR_NODE_CONFIG: nodePath, DISTRIBUTION_TRANSFER_TOKEN: token };
     const savedRun = JSON.parse(await readFile(join(result.runDirectory, "manifest.json"), "utf8"));
-    const remote = { schemaVersion: 3, preparation: null, protocolDigest: api.fingerprintConfig(savedRun.protocol), job: { runId: randomUUID(), unitId: "task", attemptId: randomUUID(), ref: { id: "task", recordKey: 0 }, configFingerprint: "a".repeat(64) },
+    const remote = { schemaVersion: 4, preparation: null, protocolDigest: api.fingerprintConfig(savedRun.protocol), job: { runId: randomUUID(), unitId: "task", attemptId: randomUUID(), unit: { id: "task", directory: "task", dimensions: null }, ref: { id: "task", recordKey: 0 }, configFingerprint: "a".repeat(64) },
       source: { source: "cli-fixture", revision: "fixed", files: [], metadata: {} },
       safeConfig: { hardware: "npu", benchmark: { name: "cli-fixture", config: {} }, environment: { name: "local", config: {} }, protocol: "harness", runtimeSlot: "solver", components: { solver: { name: "cli-fixture", service: "default", config: {} } }, timeoutSeconds: 20 },
       pluginVersions: registry.pluginVersions, packageDigest: digest, uploadEndpoint: collector.url, previousAttempts: [] };

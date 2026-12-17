@@ -6,7 +6,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import assert from "node:assert/strict";
 import { loadConfig } from "../../dist/application/config.js";
 import { bootstrap } from "../../dist/application/plugins/bootstrap.js";
-import { safeTaskKey } from "../../dist/core/artifacts/artifacts.js";
+import { unitDirectory } from "../../dist/core/artifacts/artifacts.js";
 
 const mode = process.argv[2] ?? "controlled";
 if (!["controlled", "office", "office-cancel", "live", "fault", "resume", "cancel", "check", "prepare-fail"].includes(mode)) throw new Error("Use controlled, office, office-cancel, live, fault, resume, cancel, check, or prepare-fail");
@@ -119,8 +119,8 @@ if (mode === "prepare-fail") {
   assert.equal(attempts.length, 0, "Preparation failure must not dispatch attempts");
   assert.equal(run.manifest.preparationRounds?.at(-1)?.status, "error");
   // An aborted preparation round persists local failure evidence without dispatching workers.
-  for (const unitId of run.manifest.unitIds) {
-    const directory = join(run.directory, "tasks", safeTaskKey(unitId), "attempts");
+  for (const unitId of run.manifest.units.map(unit => unit.id)) {
+    const directory = join(run.directory, unitDirectory(run.manifest, unitId), "attempts");
     const ids = await readdir(directory);
     assert.equal(ids.length, 1, "Expected one preparation failure record per task");
     const record = JSON.parse(await readFile(join(directory, ids[0], "result.json"), "utf8"));
@@ -138,7 +138,7 @@ if (mode === "prepare-fail") {
   if (mode === "cancel" || mode === "office-cancel") {
     let cancelled = 0;
     for (const attempt of attempts.filter(a => a.state === "collected")) {
-      const record = JSON.parse(await readFile(join(run.directory, "tasks", safeTaskKey(attempt.key.unitId), "attempts", attempt.key.attemptId, "result.json"), "utf8"));
+      const record = JSON.parse(await readFile(join(run.directory, unitDirectory(run.manifest, attempt.key.unitId), "attempts", attempt.key.attemptId, "result.json"), "utf8"));
       if (record.executionStatus === "cancelled") cancelled++;
     }
     assert.ok(cancelled > 0, "Expected a collected cancelled attempt; reset markers and retry");
@@ -148,19 +148,19 @@ if (mode === "prepare-fail") {
   assert.equal(run.manifest.status, "completed");
   const collected = attempts.filter(a => a.state === "collected");
   const unitIds = new Set(collected.map(a => a.key.unitId));
-  assert.equal(unitIds.size, run.manifest.unitIds.length);
+  assert.equal(unitIds.size, run.manifest.units.map(unit => unit.id).length);
   assert.ok(collected.every(a => a.receipt));
   // A lost worker participated even if its replacement ran on the surviving node.
   const nodes = [...new Set(attempts.filter(a => a.state === "collected" || a.state === "uncollected")
     .map(a => a.nodeId).filter(Boolean))];
   assert.ok(nodes.length >= 2, "Expected attempts on two different Ray nodes");
-  if (["controlled", "office", "live"].includes(mode)) assert.equal(attempts.length, run.manifest.unitIds.length, "Unexpected duplicate attempts");
+  if (["controlled", "office", "live"].includes(mode)) assert.equal(attempts.length, run.manifest.units.map(unit => unit.id).length, "Unexpected duplicate attempts");
   const records = [];
-  for (const unitId of run.manifest.unitIds) {
+  for (const unitId of run.manifest.units.map(unit => unit.id)) {
     const candidates = collected.filter(a => a.key.unitId === unitId);
     const completed = [];
     for (const attempt of candidates) {
-      const directory = join(run.directory, "tasks", safeTaskKey(unitId), "attempts", attempt.key.attemptId);
+      const directory = join(run.directory, unitDirectory(run.manifest, unitId), "attempts", attempt.key.attemptId);
       const record = JSON.parse(await readFile(join(directory, "result.json"), "utf8"));
       if (record.executionStatus === "completed") {
         assert.ok(record.schemaVersion === 2 && record.assessment.status === "valid" && Number.isFinite(record.assessment.score));
@@ -190,7 +190,7 @@ if (mode === "prepare-fail") {
   for (const event of events) { active += event.delta; assert.ok(active <= 2, "Concurrency exceeded two"); }
   if (before) for (const old of before.manifest.remoteAttempts ?? []) if (old.state === "collected") {
     // Collected cancellation results may legitimately be replaced on resume.
-    const recordPath = join(before.directory, "tasks", safeTaskKey(old.key.unitId), "attempts", old.key.attemptId, "result.json");
+    const recordPath = join(before.directory, unitDirectory(before.manifest, old.key.unitId), "attempts", old.key.attemptId, "result.json");
     const record = JSON.parse(await readFile(recordPath, "utf8"));
     if (record.executionStatus === "completed")
       assert.ok(records.some(r => r.key.unitId === old.key.unitId && r.key.attemptId === old.key.attemptId), "Completed task reran");

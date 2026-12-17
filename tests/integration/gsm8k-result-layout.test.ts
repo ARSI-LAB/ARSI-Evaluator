@@ -25,7 +25,7 @@ test("a single GSM8K answer and its score use the task layout", async () => {
     components.solver.solve = async (...args) => ({ ...await solve(...args), finalText: "#### 42" });
     config.experiment.run.maxUnits = 1;
     const snapshot = await runEngine({ components, config, signal: new AbortController().signal });
-    expect(snapshot.run.resultLayout).toBeUndefined();
+    expect(snapshot.run.units).toHaveLength(1);
     const record = snapshot.records[0]!;
     expect(record.errors).toEqual([]);
     expect(harnessResult(record)?.verdict?.passed).toBe(true);

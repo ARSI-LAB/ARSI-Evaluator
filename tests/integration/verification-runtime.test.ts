@@ -1,3 +1,4 @@
+import { testUnits } from "../fixtures/results/units.js";
 import { harnessResult } from "../../src/domains/harness/result.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -131,7 +132,7 @@ test.each(["verify-error", "cancel", "cleanup-error"] as const)("verifier lifecy
 
 test("a verifier handle returned after cancellation and cleanup deadline is still disposed", async () => {
   const { components, root, runtime, handle } = await fixture();
-  await components.store.create(join(root, "runs"), { ...storeRun, source, unitIds: ["a"] }, {});
+  await components.store.create(join(root, "runs"), { ...storeRun, source, units: testUnits(["a"]) }, {});
   const cancel = new AbortController(), released = Promise.withResolvers<void>(), disposed = Promise.withResolvers<void>();
   runtime.prepare = async () => { cancel.abort(new Error("cancel while opening verifier")); await released.promise; return handle; };
   handle.dispose = async signal => { signal.throwIfAborted(); disposed.resolve(); };
@@ -167,7 +168,7 @@ test("each step closes its private verifier before the next step can use the sol
     },
     async dispose() { events.push(`close:${task.input.prompt}`); },
   });
-  await components.store.create(join(root, "runs"), { ...storeRun, source, unitIds: ["a"] }, {});
+  await components.store.create(join(root, "runs"), { ...storeRun, source, units: testUnits(["a"]) }, {});
   const record = await runTask(onDemand(job), components, source, new AbortController().signal);
   expect(record).toMatchObject({ executionStatus: "completed", cleanupStatus: "cleaned" });
   expect(harnessResult(record)?.steps?.map(step => step.verdict?.score)).toEqual([1, 1]);
@@ -178,7 +179,7 @@ test("each step closes its private verifier before the next step can use the sol
 
 test("ready tasks missing verifier receipts fail without rerunning preparation or the model", async () => {
   const { components, root, runtime, inputs } = await fixture();
-  await components.store.create(join(root, "runs"), { ...storeRun, source, unitIds: ["a"] }, {});
+  await components.store.create(join(root, "runs"), { ...storeRun, source, units: testUnits(["a"]) }, {});
   const task = await components.benchmark.prepare(job.ref, source, new AbortController().signal);
   const materialize = vi.spyOn(runtime, "materialize");
   const record = await runTask({ job, preparation: { state: "ready", task } }, components, source, new AbortController().signal);

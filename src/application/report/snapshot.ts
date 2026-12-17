@@ -22,12 +22,12 @@ function preparationForTask(round: PreparationRound, unitId: string): Preparatio
 
 /** Select before computing metrics, including accounting for previous attempts. */
 export function unitReportSnapshot(snapshot: ResultSnapshot, unitId: string): ResultSnapshot {
-  if (!snapshot.run.unitIds.includes(unitId)) throw new TypeError(`Unknown report task: ${unitId}`);
+  if (!snapshot.run.units.map(unit => unit.id).includes(unitId)) throw new TypeError(`Unknown report task: ${unitId}`);
   const scoped = { ...snapshot, run: { ...snapshot.run } };
   scoped.records = scoped.records.filter(record => record.key.unitId === unitId);
   scoped.pendingUnitIds = scoped.pendingUnitIds.filter(id => id === unitId);
   if (scoped.attemptHistory) scoped.attemptHistory = scoped.attemptHistory.filter(attempt => attempt.key.unitId === unitId);
-  scoped.run.unitIds = [unitId];
+  scoped.run.units = snapshot.run.units.filter(unit => unit.id === unitId);
   if (scoped.run.preparationRounds) scoped.run.preparationRounds = scoped.run.preparationRounds
     .filter(round => round.unitIds.includes(unitId)).map(round => preparationForTask(round, unitId));
   if (scoped.run.remoteAttempts) scoped.run.remoteAttempts = scoped.run.remoteAttempts.filter(attempt => attempt.key.unitId === unitId);

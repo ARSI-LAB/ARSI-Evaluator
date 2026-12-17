@@ -53,7 +53,7 @@ writeFileSync(replay, JSON.stringify({ seed: 0, warmup: 25, inputUnmodified: tru
 `, { mode: 0o755 });
   const result = await run();
   if (result.kind !== "local") throw new Error("expected a local result");
-  expect(result.snapshot.run.unitIds).toEqual(["first", "last"]);
+  expect(result.snapshot.run.units.map(unit => unit.id)).toEqual(["first", "last"]);
   expect(result.snapshot.records).toHaveLength(2);
   const report = await readFile(join(result.runDirectory, "report.md"), "utf8");
   expect(report).toContain("| first / kernel | 0 | 0.5 |");

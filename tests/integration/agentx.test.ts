@@ -1,3 +1,4 @@
+import { testUnits } from "../fixtures/results/units.js";
 import { setTimeout as delay } from "node:timers/promises";
 import { inferenceCodec } from "../../src/domains/inference-engine/result.js";
 import "../fixtures/network-fetch.js";
@@ -190,7 +191,7 @@ test.each(["none", "v2", "custom-duration"] as const)("offline reporting reprodu
   value.driver.runWorkload = async (...args) => ({ ...await solve(...args), observations: summary });
   const locked: SourceLock = { ...source, revision: workload.revision,
     files: [{ path: "traces.jsonl", origin: "https://fixture.invalid/traces", sha256: workload.sha256 }] };
-  await value.components.store.create(join(path, "runs"), { ...storeRun, source: locked, unitIds: ["a"], protocol: value.components.protocolIdentity },
+  await value.components.store.create(join(path, "runs"), { ...storeRun, source: locked, units: testUnits(["a"]), protocol: value.components.protocolIdentity },
     { metrics: [{ name: "agentx-performance", config: {} }], reporter: { name: "markdown", config: {} } });
   const job = { runId: "run-1", unitId: "a", attemptId: "attempt-1", ref: { id: "a", recordKey: "a" }, configFingerprint: "config-hash" };
   const record = await runTask(onDemand(job), value.components, locked, signal());

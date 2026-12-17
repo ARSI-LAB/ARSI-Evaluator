@@ -64,7 +64,7 @@ test("SDK applies YAML offset and maxUnits", async () => {
   const result = await new Evaluator().run(options);
   if (result.kind !== "local") throw new Error("Expected a local result");
   expect(result.exitCode).toBe(0);
-  expect(result.snapshot.run.unitIds).toEqual(["b"]);
+  expect(result.snapshot.run.units.map(unit => unit.id)).toEqual(["b"]);
   await released(root);
 });
 

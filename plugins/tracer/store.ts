@@ -68,7 +68,7 @@ export class TracerStore implements RunStore {
   }
 
   private async begin(directory: string, manifest: RunManifest) {
-    this.run = { id: manifest.runId, schema: manifest.protocol.resultSchema, hasLayout: !!manifest.resultLayout };
+    this.run = { id: manifest.runId, schema: manifest.protocol.resultSchema, hasLayout: !!manifest.requestedMetrics?.length };
     this.runDirectory = directory;
     await this.client.begin(manifest.runId, manifest.configFingerprint, manifest.configSummary);
   }
@@ -91,7 +91,7 @@ export class TracerStore implements RunStore {
   async updateRun(patch: Parameters<RunStore["updateRun"]>[0]): Promise<void> {
     await this.inner.updateRun(patch);
     // New runs lock the evidence layout only when the task selection is saved.
-    if (this.run && patch.resultLayout) this.run.hasLayout = true;
+    if (this.run && patch.requestedMetrics?.length) this.run.hasLayout = true;
     if (this.run && patch.status !== undefined && patch.status !== "running") {
       await this.stopTails();
       // Finish must observe every attempt: the export reads what the Collector has already stored.

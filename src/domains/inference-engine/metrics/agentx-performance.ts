@@ -27,12 +27,12 @@ export class AgentXPerformanceMetrics implements Metrics {
     };
     const stepMeasurement = (step: MeasurementStep | undefined) =>
       step?.verdict && !step.errors.length ? read(step.measurement) : null;
-    const selected = new Set(snapshot.run.unitIds);
+    const selected = new Set(snapshot.run.units.map(unit => unit.id));
     const artifact = (id: string, tail: string) => {
       const record = byTask.get(id);
       return record ? `${resultDirectory(snapshot.run, record.key)}/${tail}` : null;
     };
-    const points = [...new Set(snapshot.run.unitIds.map(id => id.replace(/-profiling$/u, "")))].map(unitId => {
+    const points = [...new Set(snapshot.run.units.map(unit => unit.id).map(id => id.replace(/-profiling$/u, "")))].map(unitId => {
       const formal = byTask.get(unitId);
       const saved = inferenceResult(formal);
       const steps = saved?.steps;

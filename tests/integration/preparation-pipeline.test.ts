@@ -141,7 +141,7 @@ test("unsupported planning entries are recorded while other pipeline tasks run",
     return prepare(...args);
   };
   const snapshot = await runEngine({ components, config, signal: new AbortController().signal });
-  expect(snapshot.run.unitIds).toEqual(["a", "b", "c"]);
+  expect(snapshot.run.units.map(unit => unit.id)).toEqual(["a", "b", "c"]);
   expect(inputs.map(input => input.id).sort()).toEqual(["a", "c"]);
   expect(snapshot.records.find(record => record.key.unitId === "b")).toMatchObject({ executionStatus: "failed", assessment: { status: "unavailable" } });
   expect(snapshot.records.filter(record => record.assessment.status === "valid")).toHaveLength(2);

@@ -1,3 +1,4 @@
+import { testUnits } from "../fixtures/results/units.js";
 import { isHarnessBenchmark } from "../../src/domains/harness/contracts.js";
 import { harnessResult } from "../../src/domains/harness/result.js";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -99,7 +100,7 @@ test("a longer YAML verification ceiling also replaces the Shell verifier's inte
     return session;
   };
   try {
-    await value.components.store.create(value.config.experiment.output.directory, { ...storeRun, source, unitIds: ["a"] }, {});
+    await value.components.store.create(value.config.experiment.output.directory, { ...storeRun, source, units: testUnits(["a"]) }, {});
     const result = await runTask(onDemand({ runId: storeRun.runId, unitId: "a", attemptId: "yaml-grading-override", ref: { id: "a", recordKey: "a" }, configFingerprint: storeRun.configFingerprint }),
       value.components, source, new AbortController().signal, { timeoutSeconds: 2, protocolOptions: { verifyTimeoutSeconds: 1 } });
     expect(result.executionStatus, JSON.stringify(result.errors)).toBe("completed");

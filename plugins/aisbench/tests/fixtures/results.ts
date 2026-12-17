@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { fingerprintConfig } from "arsi-evaluator";
 import type { AttemptRecord, ResultSnapshot } from "arsi-evaluator";
 import type { AisbenchSummary } from "../../evidence.js";
@@ -18,7 +19,7 @@ export function aisbenchRecord(): AttemptRecord {
   const summary = aisbenchSummary();
   return {
     key: { runId: "run-1", unitId: `aisbench-${fingerprintConfig(summary.workload).slice(-16)}`, attemptId: "attempt-1" },
-    schemaVersion: 2, executionStatus: "completed", assessment: { status: "valid" }, cleanupStatus: "cleaned",
+    schemaVersion: 3, executionStatus: "completed", assessment: { status: "valid" }, cleanupStatus: "cleaned",
     result: { schema: "inference.measurement", version: 1, payload: {
       measurement: { summary: "AISBench completed", usage: { inputTokens: null, outputTokens: null, totalTokens: null }, observations: summary },
       verdict: { passed: null, details: { measurement: "aisbench", rowCount: 1, aisbenchVersion: "1.0.0" } },
@@ -33,11 +34,11 @@ export function aisbenchSnapshot(): ResultSnapshot {
   const record = aisbenchRecord();
   return {
     run: {
-      schemaVersion: 2, preparationKind: "planned", protocol: { name: "infer-engine", version: "2", resultSchema: "inference.measurement",
-        resultVersion: 1, layoutVersion: 1, root: "measurements", recovery: "single-run", subject: "fixture-model" }, runId: "run-1",
+      schemaVersion: 3, preparationKind: "planned", protocol: { name: "infer-engine", version: "2", resultSchema: "inference.measurement",
+        resultVersion: 1, layoutVersion: 2, root: "measurements", recovery: "single-run", subject: "fixture-model" }, runId: "run-1",
       source: { source: "github:rayn-zzz/aisbench_auto_tools_prefix", revision: "ac06bd619726663ac8c7b0c84c9b3cdbb041b062",
         files: [], metadata: { bundleDigest: "a".repeat(64) } },
-      unitIds: [record.key.unitId], configFingerprint: "fixture-config",
+      units: [record.key.unitId].map(id => ({ id, directory: createHash("sha256").update(id).digest("hex"), dimensions: null })), configFingerprint: "fixture-config",
       configSummary: { benchmark: "aisbench", executor: "aisbench-ssh", model: "fixture-model", environment: "local", scheduler: "local" },
       identity: { evaluator: { name: "arsi-evaluator", version: "0.1.0" }, runtime: { node: "v24.22.1", platform: "linux", arch: "x64" } },
       pluginVersions: { "aisbench-plugin": "fixture-plugin-version" },

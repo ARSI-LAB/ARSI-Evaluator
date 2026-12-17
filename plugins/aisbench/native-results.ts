@@ -126,7 +126,7 @@ export class NativePerformanceMetrics implements Metrics {
     if (snapshot.run.protocol.resultSchema !== "inference.measurement" || snapshot.run.source?.source !== "aisbench:native") return { applicable: false, points: [] };
     const records = recordsByTask(snapshot);
     const digest = expectRecord(snapshot.run.source.metadata, "AISBench source").bundleDigest;
-    const points = snapshot.run.unitIds.map((unitId): { unitId: string; status: string; groups: JsonValue[]; collections?: JsonValue[]; manifestPath?: string; managed?: boolean } => {
+    const points = snapshot.run.units.map(unit => unit.id).map((unitId): { unitId: string; status: string; groups: JsonValue[]; collections?: JsonValue[]; manifestPath?: string; managed?: boolean } => {
       const record = records.get(unitId);
       const status = pointStatus(record);
       const phases = phaseResults(record, unitId, digest);
@@ -161,10 +161,10 @@ export class NativeMarkdownReporter implements Reporter {
   async render(snapshot: ResultSnapshot) {
     const { points } = await new NativePerformanceMetrics().compute(snapshot);
     const lines = ["# AISBench 原生性能报告", "", `Run ${escaped(snapshot.run.runId)} · ${escaped(snapshot.run.status)}`, ""];
-    if (snapshot.run.resultLayout) lines.push("[分类指标](metrics/index.json)", "");
+    lines.push("[分类指标](metrics/index.json)", "");
     for (const point of points) {
       const record = snapshot.records.find(r => r.key.unitId === point.unitId);
-      const root = record && snapshot.run.resultLayout ? resultDirectory(snapshot.run, record.key) + "/" : "";
+      const root = record ? resultDirectory(snapshot.run, record.key) + "/" : "";
       lines.push(`## ${escaped(point.unitId)} · ${escaped(point.status)}`, "");
       if (point.manifestPath) lines.push(`远端多模态数据清单 ${escaped(point.manifestPath)}`, "");
       else if (!point.groups.length && !point.collections?.some(c => expectRecord(c, "collection").profiling)) lines.push("未取得可识别的原生性能测量。请查看该测量点的日志和 outputs 目录。", "");

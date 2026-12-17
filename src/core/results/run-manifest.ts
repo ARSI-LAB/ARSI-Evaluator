@@ -3,7 +3,7 @@ import type { JsonValue } from "../contracts/task.js";
 
 /** This checks only the envelope. Each store must validate the complete manifest. */
 export function hasRunFormat(header: unknown): boolean {
-  return !!header && typeof header === "object" && "schemaVersion" in header && header.schemaVersion === 2;
+  return !!header && typeof header === "object" && "schemaVersion" in header && header.schemaVersion === 3;
 }
 
 /** Stable JSON for configuration and snapshot identity, independent of object insertion order. */

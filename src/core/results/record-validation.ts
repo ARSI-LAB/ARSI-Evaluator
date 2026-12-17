@@ -50,7 +50,7 @@ const recordFields = new Set(["schemaVersion", "key", "executionStatus", "cleanu
   "durationMs", "phaseDurationMs", "readiness"]);
 
 export function assertAttemptRecord(value: unknown, protocol?: import("../contracts/protocol.js").ProtocolIdentity): asserts value is AttemptRecord {
-  if (!object(value) || value.schemaVersion !== 2 || Object.keys(value).some(field => !recordFields.has(field))) invalid("attempt schema");
+  if (!object(value) || value.schemaVersion !== 3 || Object.keys(value).some(field => !recordFields.has(field))) invalid("attempt schema");
   const key = value.key;
   if (!object(key) || Object.keys(key).length !== 3 || !["runId", "unitId", "attemptId"].every(name => text(key[name]) && key[name] !== "")) invalid("key");
   if (!text(value.executionStatus) || !["completed", "timed-out", "failed", "cancelled"].includes(value.executionStatus) ||

@@ -1,3 +1,4 @@
+import { testUnits } from "../fixtures/results/units.js";
 import { harnessResult } from "../../src/domains/harness/result.js";
 import { createServer } from "node:http";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -48,7 +49,7 @@ test.skipIf(process.env.EVALUATOR_HARBOR_DOCKER_TESTS !== "1")("native shared st
     const source = await value.components.benchmark.resolveSource(null, signal());
     const refs = []; for await (const ref of value.components.benchmark.enumerate(source, signal())) refs.push(ref);
     const ref = refs[0]!;
-    await value.components.store.create(value.config.experiment.output.directory, { ...storeRun, source, unitIds: [ref.id] }, {});
+    await value.components.store.create(value.config.experiment.output.directory, { ...storeRun, source, units: testUnits([ref.id]) }, {});
     const record = await runTask(onDemand({ runId: storeRun.runId, unitId: ref.id, attemptId: "first", ref, configFingerprint: storeRun.configFingerprint }), value.components, source, signal(), { timeoutSeconds: 240 });
     expect(record.errors).toEqual([]);
     expect(record).toMatchObject({ executionStatus: "completed", result: { payload: { verdict: { score: 0.9 }, solve: { usage: { totalTokens: 4 } } } },  });

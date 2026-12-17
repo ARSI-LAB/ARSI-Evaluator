@@ -33,7 +33,7 @@ export type RemotePreparation = {
 export type RemoteJob = {
   solverRuntime?: { digest: string; entry: string };
   imageConfigFingerprint?: string;
-  schemaVersion: 3;
+  schemaVersion: 4;
   preparation: RemotePreparation | null;
   job: TaskJob;
   source: SourceLock;
@@ -177,7 +177,7 @@ export function validateRemoteJob(value: unknown, lookup?: ConfigTransportLookup
   }
   if (record.imageConfigFingerprint !== undefined && (typeof record.imageConfigFingerprint !== "string" || !/^[a-f0-9]{64}$/u.test(record.imageConfigFingerprint))) throw new TypeError("Invalid image configuration fingerprint");
   if (Object.hasOwn(record, "runtimeProvenance")) validateRuntimeProvenance(record.runtimeProvenance);
-  if (record.schemaVersion !== 3) throw new TypeError("Unsupported Ray protocol version");
+  if (record.schemaVersion !== 4) throw new TypeError("Unsupported Ray protocol version");
   if (record.preparation !== null) {
     const preparation = object(record.preparation, ["roundId", "deadlineAt", "nodeId", "mode", "digest", "concurrency", "defaultTimeoutSeconds", "environmentTimeoutSeconds"]);
     safeId(preparation.roundId);
@@ -196,10 +196,14 @@ export function validateRemoteJob(value: unknown, lookup?: ConfigTransportLookup
         typeof preparation.digest !== "string" || !/^[a-f0-9]{64}$/u.test(preparation.digest)))
       throw new TypeError("Invalid Ray preparation receipt");
   }
-  const job = object(record.job, ["runId", "unitId", "attemptId", "ref", "configFingerprint"]);
+  const job = object(record.job, ["runId", "unitId", "attemptId", "ref", "unit", "configFingerprint"]);
   safeId(job.runId);
   safeId(job.attemptId);
   text(job.unitId);
+  const assigned = object(job.unit, ["id", "directory", "dimensions"]);
+  if (assigned.id !== job.unitId) throw new TypeError("Ray unit identity mismatch");
+  text(assigned.directory);
+  portable(assigned.dimensions, "dimensions");
   text(job.configFingerprint);
   const ref = object(job.ref, ["id", "recordKey", ...(Object.hasOwn(object(job.ref), "dimensions") ? ["dimensions"] : [])]);
   if (ref.id !== job.unitId) throw new TypeError("Ray task reference differs from task identity");
@@ -287,7 +291,7 @@ export function projectRemoteJob(input: {
   const components = Object.fromEntries(Object.entries(input.config.components).map(([slot, entry]) =>
     [slot, projectPortableSelection(entry, "component/" + input.config.protocol + "/" + slot, input.configTransport)]));
   return validateRemoteJob({
-    schemaVersion: 3,
+    schemaVersion: 4,
     preparation: null,
     ...(input.solverRuntime ? { solverRuntime: input.solverRuntime } : {}),
     job: input.job,

@@ -25,6 +25,7 @@ export type TaskJob = {
   runId: string;
   unitId: string;
   ref: EvaluationUnit;
+  unit?: import("./result.js").UnitEntry;
   attemptId: string;
   configFingerprint: string;
   preparationFailure?: Failure;

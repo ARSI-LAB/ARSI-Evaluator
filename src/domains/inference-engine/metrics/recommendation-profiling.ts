@@ -16,7 +16,7 @@ export class RecommendationProfilingMetrics implements Metrics {
     if (!meta || typeof meta !== "object" || Array.isArray(meta) || !["all", "profiling"].includes(String(meta.measurementMode)))
       return { applicable: false, points: [] };
     const records = new Map(selectedRecords(snapshot).map(record => [record.key.unitId, record]));
-    const points = snapshot.run.unitIds.map(unitId => {
+    const points = snapshot.run.units.map(unit => unit.id).map(unitId => {
       const record = records.get(unitId);
       const phase = savedPhase(record, "profiling");
       const profile = phase.evidence?.profile;

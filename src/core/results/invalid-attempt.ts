@@ -14,7 +14,7 @@ export async function saveInvalidAttempt(
   const finishedAt = new Date().toISOString();
   const files = await buildFileManifest(paths.root, []);
   const record: AttemptRecord = {
-    key, schemaVersion: 2, errors: errors.map(error => normalizeFailure(error)),
+    key, schemaVersion: 3, errors: errors.map(error => normalizeFailure(error)),
     executionStatus: "failed", assessment: { status: "unavailable", reason: errors[0]?.code ?? "No worker result" },
     cleanupStatus: errors.some(error => error.phase === "cleanup") ? "unconfirmed" : "cleaned",
     collection: { trajectory: "missing", artifacts: "missing" },

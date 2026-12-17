@@ -1,3 +1,4 @@
+import { findUnit } from "../../../core/results/layout.js";
 import { resultDirectory } from "../../../core/artifacts/artifacts.js";
 import type { MeasurementMetricFile } from "../../../core/contracts/metrics.js";
 import type { ResultSnapshot } from "../../../core/contracts/result.js";
@@ -11,8 +12,8 @@ function row(value: JsonValue | undefined) {
 }
 
 export function recommendationFiles(snapshot: ResultSnapshot, value: JsonValue, phase: "performance" | "profiling"): MeasurementMetricFile[] {
-  const layout = snapshot.run.resultLayout, metric = row(value);
-  if (!layout || !Array.isArray(metric.points) || metric.applicable !== true) return [];
+  const layout = snapshot.run, metric = row(value);
+  if (!layout.requestedMetrics || !Array.isArray(metric.points) || metric.applicable !== true) return [];
   const formal = ["service/requests", "engine/engine", "recommendation/performance"];
   if (!layout.requestedMetrics.includes("recommendation/profiling")) formal.push("resource/npu");
   const records = new Map(snapshot.records.map(record => [record.key.unitId, record]));
@@ -20,7 +21,7 @@ export function recommendationFiles(snapshot: ResultSnapshot, value: JsonValue, 
     .map(path => ({ path, points: [], status: {} }));
   for (const item of metric.points) {
     const p = row(item);
-    const label = layout.directories[String(p.unitId)]!;
+    const label = findUnit(layout, String(p.unitId))!.directory;
     const record = records.get(String(p.unitId));
     const directory = record ? resultDirectory(snapshot.run, record.key) : "";
     const source = directory + "/" + phase;

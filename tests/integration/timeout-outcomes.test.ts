@@ -1,3 +1,4 @@
+import { testUnits } from "../fixtures/results/units.js";
 import { harnessResult } from "../../src/domains/harness/result.js";
 import { attemptTimeoutKind } from "../../src/core/results/evaluation-outcome.js";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -76,7 +77,7 @@ test("a long phase override cannot extend a shorter whole-task deadline", async 
 
 test("runTask without an explicit whole-task budget can solve past the old 300-second default", async () => {
   const value = await fixture();
-  await value.components.store.create(value.config.experiment.output.directory, { ...storeRun, source, unitIds: ["a"] }, {});
+  await value.components.store.create(value.config.experiment.output.directory, { ...storeRun, source, units: testUnits(["a"]) }, {});
   const solve = value.components.solver.solve.bind(value.components.solver);
   value.components.solver.solve = async (...args) => { const result = await solve(...args); vi.advanceTimersByTime(301_000); return result; };
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
@@ -300,7 +301,7 @@ test("user cancellation stays cancelled and never launches another attempt", asy
 test("Ray infrastructure cancellation cannot be misclassified by an aborting harness's SOLVER_AGENT_TIMEOUT label", async () => {
   const value = await fixture();
   const controller = new AbortController();
-  await value.components.store.create(value.config.experiment.output.directory, { ...storeRun, source, unitIds: ["a"] }, {});
+  await value.components.store.create(value.config.experiment.output.directory, { ...storeRun, source, units: testUnits(["a"]) }, {});
   value.components.solver.solve = async () => {
     controller.abort(Object.assign(new Error("Ray coordinator heartbeat unavailable"), { code: "RAY_HEARTBEAT_TIMEOUT" }));
     throw Object.assign(new Error("harness stopped"), { code: "SOLVER_AGENT_TIMEOUT" });

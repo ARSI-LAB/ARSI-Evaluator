@@ -270,7 +270,7 @@ export async function executeAttempt(
   facts.cleanupStatus = hasUnconfirmedCleanup(facts) ? "unconfirmed" : "cleaned";
   facts.durationMs = performance.now() - started;
   facts.finishedAt = new Date().toISOString();
-  const record: AttemptRecord = { schemaVersion: 2, ...facts,
+  const record: AttemptRecord = { schemaVersion: 3, ...facts,
     assessment: assessment ?? { status: "unavailable", reason: facts.errors[0]?.code ?? "No assessment" },
     ...(result && { result }) };
   validateDomainRecord(record, protocolIdentity, protocol.codec);

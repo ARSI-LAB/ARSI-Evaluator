@@ -1,3 +1,4 @@
+import { testUnits } from "../fixtures/results/units.js";
 import { inferenceCodec, inferenceResult } from "../../src/domains/inference-engine/result.js";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -71,7 +72,7 @@ test("per-point reports preserve raw and adjusted metrics, failed probes and off
   const directory = await root();
   const store = new LocalRunStore(); cleanup.push(() => store.close());
   const ids = ["point-1", "point-4", "point-8"];
-  await store.create(directory, { ...storeRun, unitIds: ids, protocol: inferenceIdentity, source: {
+  await store.create(directory, { ...storeRun, units: testUnits(ids), protocol: inferenceIdentity, source: {
     source: "fixture", revision: workload.revision, metadata: {},
     files: [{ path: "traces.jsonl", origin: "https://fixture.invalid/traces", sha256: workload.sha256 }] } },
   { metrics: [{ name: "agentx-performance", config: {} }], reporter: { name: "markdown", config: {} } });

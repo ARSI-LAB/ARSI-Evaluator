@@ -1,3 +1,4 @@
+import { findUnit } from "../../../core/results/layout.js";
 import { resultDirectory } from "../../../core/artifacts/artifacts.js";
 import type { MeasurementMetricFile } from "../../../core/contracts/metrics.js";
 import type { ResultSnapshot } from "../../../core/contracts/result.js";
@@ -113,17 +114,17 @@ export function serviceDiagnosticSection(path: string, profile: Row, directory: 
 
 /** Classify already verified observations. Source paths are relative to the run, including per-rank evidence. */
 export function agentXMeasurementFiles(snapshot: ResultSnapshot, metric: JsonValue): MeasurementMetricFile[] {
-  const layout = snapshot.run.resultLayout;
-  if (!layout || row(metric).applicable !== true) return [];
+  const layout = snapshot.run;
+  if (!layout.requestedMetrics || row(metric).applicable !== true) return [];
   const results = new Map(rows(row(metric).points).map(point => [point.unitId, point]));
-  const ids = snapshot.run.source ? snapshot.run.unitIds : Object.keys(layout.metadata);
+  const ids = snapshot.run.source ? snapshot.run.units.map(unit => unit.id) : layout.units.map(unit => unit.id);
   return (Object.keys(groups) as Group[]).map(path => {
     const file: MeasurementMetricFile = { path, status: {}, points: [] };
     for (const id of ids) {
-      const concurrency = layout.metadata[id];
+      const concurrency = findUnit(layout, id)!.dimensions;
       if (concurrency === undefined) throw new Error(`Missing AgentX measurement point for ${id}`);
-      const label = layout.directories[id]!;
-      if (!layout.requestedMetrics.includes(path)) { file.status[label] = "disabled"; continue; }
+      const label = findUnit(layout, id)!.directory;
+      if (!layout.requestedMetrics?.includes(path)) { file.status[label] = "disabled"; continue; }
       const point = results.get(id.replace(/-profiling$/u, "")) ?? {};
       const record = snapshot.records.find(r => r.key.unitId === id);
       const root = record ? resultDirectory(snapshot.run, record.key) : "";

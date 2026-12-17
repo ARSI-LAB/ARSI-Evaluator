@@ -20,7 +20,7 @@ import { EvaluatorError } from "../../core/errors/evaluator-error.js";
 import type { FileManifest, RunManifest, UnitPreparationTiming } from "../../core/contracts/result.js";
 import type { UnitTask } from "../../core/contracts/protocol.js";
 import type { JsonValue } from "../../core/contracts/task.js";
-import { planLayout } from "../../core/results/layout.js";
+import { validateLayout } from "../../core/results/layout.js";
 import { resultDirectory, safeTaskKey } from "../../core/artifacts/artifacts.js";
 import { TransferClient } from "../../infrastructure/transfer/client.js";
 import { validateUploadManifest } from "../../infrastructure/transfer/protocol.js";
@@ -224,14 +224,15 @@ export async function executeRemoteNode(input: unknown, node: NodeConfig, token:
         throw new Error("Node preparation receipt differs from dispatch");
       preparation = { state: "ready", task: receipt.task };
     }
-    const resultLayout = planLayout(components.protocol, [remote.job.ref]);
+    const unit = remote.job.unit;
+    if (!unit || unit.id !== key.unitId) throw new Error("Missing assigned Ray unit");
+    validateLayout([unit]);
     const manifest: RunManifest = {
-      ...(resultLayout && { resultLayout }),
-      schemaVersion: 2,
+      units: [unit],
+      schemaVersion: 3,
       preparationKind: remote.preparation ? "planned" : "on-demand",
       protocol: components.protocolIdentity,
       runId: key.runId,
-      unitIds: [key.unitId],
       source: remote.source,
       configFingerprint: remote.job.configFingerprint,
       pluginVersions: remote.pluginVersions,

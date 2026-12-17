@@ -1,3 +1,4 @@
+import { testUnits } from "../fixtures/results/units.js";
 import { createServer } from "node:http";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -277,7 +278,7 @@ test("an unresponsive driver cannot hold the run forever or report a clean relea
     await release.promise;
     throw controller.signal.reason;
   };
-  await components.store.create(root, { ...storeRun, protocol: components.protocolIdentity, unitIds: ["c1"] }, {});
+  await components.store.create(root, { ...storeRun, protocol: components.protocolIdentity, units: testUnits(["c1"]) }, {});
   const job = { runId: storeRun.runId, configFingerprint: storeRun.configFingerprint, unitId: "c1", attemptId: "attempt",
     ref: { id: "c1", recordKey: 1, dimensions: 1 } };
   try {

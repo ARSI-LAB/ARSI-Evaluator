@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { harnessResult } from "../../../src/domains/harness/result.js";
 import { classifyError } from "../../../src/core/errors/classify.js";
 import { EvaluatorError } from "../../../src/core/errors/evaluator-error.js";
@@ -7,20 +8,20 @@ import type { AttemptKey, AttemptRecord, RunManifest } from "../../../src/index.
 
 export const harnessIdentity: import("../../../src/index.js").ProtocolIdentity = {
   name: "harness", version: "2", root: "tasks", recovery: "resume", subject: "fixture",
-  resultSchema: "harness.result", resultVersion: 1, layoutVersion: 1,
+  resultSchema: "harness.result", resultVersion: 1, layoutVersion: 2,
 };
 export const inferenceIdentity: import("../../../src/index.js").ProtocolIdentity = {
   name: "infer-engine", version: "2", root: "measurements", recovery: "single-run", subject: "fixture",
-  resultSchema: "inference.measurement", resultVersion: 1, layoutVersion: 1,
+  resultSchema: "inference.measurement", resultVersion: 1, layoutVersion: 2,
 };
 export const operatorIdentity: import("../../../src/index.js").ProtocolIdentity = {
   name: "operator", version: "2", root: "kernels", recovery: "resume", subject: "fixture",
-  resultSchema: "operator.evaluation", resultVersion: 1, layoutVersion: 1,
+  resultSchema: "operator.evaluation", resultVersion: 1, layoutVersion: 2,
 };
 
 export const storeRun: RunManifest = {
-  schemaVersion: 2, preparationKind: "on-demand", protocol: harnessIdentity, runId: "run-1", source: { source: "fixture", revision: "fixed", files: [], metadata: {} },
-  unitIds: ["../../题目 a", "b"], configFingerprint: "config-hash", pluginVersions: { fixture: "1" },
+  schemaVersion: 3, preparationKind: "on-demand", protocol: harnessIdentity, runId: "run-1", source: { source: "fixture", revision: "fixed", files: [], metadata: {} },
+  units: ["../../题目 a", "b"].map(id => ({ id, directory: createHash("sha256").update(id).digest("hex"), dimensions: null })), configFingerprint: "config-hash", pluginVersions: { fixture: "1" },
   startedAt: "2026-09-18T00:00:00.000Z", finishedAt: null, durationMs: null, status: "running",
 };
 export const storeKey: AttemptKey = { runId: "run-1", unitId: "../../题目 a", attemptId: "attempt-1" };
@@ -37,7 +38,7 @@ export function fixtureTrajectory(sequence: number[] = [1, 2], key: AttemptKey =
 }
 export function storeRecord(key: AttemptKey = storeKey): AttemptRecord {
   return {
-    key, schemaVersion: 2, executionStatus: "completed", assessment: { status: "valid", passed: true, score: 1 }, cleanupStatus: "cleaned",
+    key, schemaVersion: 3, executionStatus: "completed", assessment: { status: "valid", passed: true, score: 1 }, cleanupStatus: "cleaned",
     result: { schema: "harness.result", version: 1, payload: {
       solve: { finalText: "Answer: 42", usage: { inputTokens: null, outputTokens: null, totalTokens: null } },
       verdict: { score: 1, passed: true, details: {} },

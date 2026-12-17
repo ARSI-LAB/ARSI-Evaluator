@@ -1,3 +1,4 @@
+import { testUnits } from "../fixtures/results/units.js";
 import { inferenceResult } from "../../src/domains/inference-engine/result.js";
 import { expect, test } from "vitest";
 import { storeKey, measurementRecord, inferenceIdentity, storeRun } from "../fixtures/results/store-fixture.js";
@@ -26,7 +27,7 @@ function snapshot(): ResultSnapshot {
     const obs = inferenceResult(record)!.measurement!.observations!;
     if (typeof obs === "object" && obs && !Array.isArray(obs)) obs.workload = lockedPoint(source, northStarLengths[index]!);
   });
-  return { run: { ...storeRun, source, protocol: inferenceIdentity, unitIds: records.map(r => r.key.unitId) }, records, pendingUnitIds: [], digest: "test" };
+  return { run: { ...storeRun, source, protocol: inferenceIdentity, units: testUnits(records.map(r => r.key.unitId)) }, records, pendingUnitIds: [], digest: "test" };
 }
 
 test("offline p50, fast evidence and matching eager baseline are independent decisions", async () => {

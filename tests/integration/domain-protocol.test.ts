@@ -36,7 +36,7 @@ test.each([undefined, "memory-once"])("external protocol %s owns task shape, evi
   const [id] = await readdir(parent);
   if (!id) throw new Error("No saved attempt");
   const result = JSON.parse(await readFile(join(parent, id, "result.json"), "utf8"));
-  expect(result).toMatchObject({ schemaVersion: 2, executionStatus: "completed", cleanupStatus: "cleaned",
+  expect(result).toMatchObject({ schemaVersion: 3, executionStatus: "completed", cleanupStatus: "cleaned",
     assessment: { status: "valid", passed: true }, result: { schema: "memory.recall", version: 1, payload: { recalled: true } } });
   expect(result).not.toHaveProperty("solve");
   expect(result).not.toHaveProperty("verdict");

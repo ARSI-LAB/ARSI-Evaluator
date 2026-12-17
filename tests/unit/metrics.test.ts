@@ -1,3 +1,4 @@
+import { testUnits } from "../fixtures/results/units.js";
 import { fixtureFailure } from "../fixtures/results/store-fixture.js";
 import { expect, test } from "vitest";
 import { computeSuccessRate } from "../../src/plugins/metrics/success-rate.js";
@@ -27,7 +28,7 @@ function preparationRound(id: string, startedAt = "2026-09-18T00:00:00.000Z"): P
 test("scored cleanup failure remains in the denominator and reports its separate resource failure", () => {
   const snapshot = structuredClone(mixedSnapshot);
   snapshot.records = snapshot.records.slice(0, 1);
-  snapshot.run.unitIds = ["pass"];
+  snapshot.run.units = testUnits(["pass"]);
   snapshot.pendingUnitIds = [];
   snapshot.run.status = "error";
   const record = snapshot.records[0]!;
@@ -42,7 +43,7 @@ test("scored cleanup failure remains in the denominator and reports its separate
 
 test("markdown exposes nonfatal transfer warnings without changing metrics or claiming complete evidence", () => {
   const snapshot = structuredClone(mixedSnapshot);
-  snapshot.records = snapshot.records.slice(0, 1); snapshot.run.unitIds = ["pass"];
+  snapshot.records = snapshot.records.slice(0, 1); snapshot.run.units = testUnits(["pass"]);
   snapshot.pendingUnitIds = []; snapshot.run.status = "completed";
   const expected = computeSuccessRate(snapshot);
   Object.assign(snapshot.records[0]!, { warnings: [{ phase: "transfer", code: "TRANSFER_UNSAFE", message: '/app/venv/bin/python3 -> /usr/bin/python3 (absolute-target) <script>|[link](bad)' }] });
@@ -57,7 +58,7 @@ test("markdown exposes nonfatal transfer warnings without changing metrics or cl
 test("markdown distinguishes affected tasks from repeated errors and preserves historical timeout evidence", () => {
   const snapshot = structuredClone(mixedSnapshot);
   snapshot.records = snapshot.records.slice(0, 1);
-  snapshot.run.unitIds = ["pass"]; snapshot.pendingUnitIds = []; snapshot.run.status = "completed";
+  snapshot.run.units = testUnits(["pass"]); snapshot.pendingUnitIds = []; snapshot.run.status = "completed";
   const record = snapshot.records[0]!;
   record.executionStatus = "timed-out";
   record.phaseDurationMs.solve = 1234;
@@ -104,7 +105,7 @@ test("WorkBuddy reward averages partial scores and counts missing attempts as ze
 
 test("a run with pass, wrong, error, unsupported and pending preserves all five statuses", () => {
   const snapshot = structuredClone(mixedSnapshot);
-  snapshot.run.unitIds.push("unsupported");
+  snapshot.run.units.map(unit => unit.id).push("unsupported");
   snapshot.records.push({ ...structuredClone(snapshot.records[2]!), key: { runId: snapshot.run.runId, unitId: "unsupported", attemptId: "a4" }, executionStatus: "failed", assessment: { status: "unavailable", reason: "unsupported" }, errors: [fixtureFailure("prepare", "BENCHMARK_UNSUPPORTED", "unsupported")] });
   const metrics = computeSuccessRate(snapshot);
   expect(metrics).toEqual({ selected: 5, denominator: 3, invalid: 2, passed: 1, rate: 1 / 3, verified: 2, pending: 1 });
@@ -113,7 +114,7 @@ test("a run with pass, wrong, error, unsupported and pending preserves all five 
 });
 
 test("empty statistics are unknown rather than manufactured zeros", () => {
-  const empty = structuredClone(mixedSnapshot); empty.run.unitIds = []; empty.records = []; empty.pendingUnitIds = [];
+  const empty = structuredClone(mixedSnapshot); empty.run.units = testUnits([]); empty.records = []; empty.pendingUnitIds = [];
   expect(computeSuccessRate(empty)).toEqual({ selected: 0, denominator: 0, invalid: 0, passed: 0, rate: null, verified: 0, pending: 0 });
   expect(computeDuration(empty).tasks).toEqual({ count: 0, minMs: null, maxMs: null, meanMs: null });
   expect(computeUsage(empty).inputTokens).toEqual({ total: null, covered: 0 });
@@ -217,16 +218,16 @@ test("duplicate metric names fail before any plugin runs", async () => {
 
 test("each metric sees the same snapshot even if another plugin mutates its input", async () => {
   const metrics = await aggregateMetrics(mixedSnapshot, [
-    { name: "mutates", async compute(snapshot) { snapshot.run.unitIds.length = 0; return null; } },
-    { name: "count", async compute(snapshot) { return snapshot.run.unitIds.length; } },
+    { name: "mutates", async compute(snapshot) { snapshot.run.units.map(unit => unit.id).length = 0; return null; } },
+    { name: "count", async compute(snapshot) { return snapshot.run.units.map(unit => unit.id).length; } },
   ]);
-  expect(metrics.count).toBe(4); expect(mixedSnapshot.run.unitIds).toHaveLength(4);
+  expect(metrics.count).toBe(4); expect(mixedSnapshot.run.units.map(unit => unit.id)).toHaveLength(4);
 });
 
 test("markdown shows incompleteness, snapshot identity and safe relative evidence links", () => {
   const malicious = structuredClone(mixedSnapshot);
   const unitId = "[click](file:///secret)|<script>\nnext";
-  malicious.run.unitIds[0] = unitId; malicious.records[0]!.key.unitId = unitId;
+  malicious.run.units[0]!.id = unitId; malicious.records[0]!.key.unitId = unitId;
   const markdown = renderMarkdown(malicious, { "success-rate": computeSuccessRate(malicious) });
   expect(markdown).toContain("未完成"); expect(markdown).toContain("locked");
   expect(markdown).toContain(`tasks/${safeTaskKey(unitId)}/attempts/a1/result.json`);

@@ -8,7 +8,7 @@ import { harnessCodec, assessHarness, type HarnessResult } from "../result.js";
 import { isHarnessBenchmark, isHarnessTask } from "../contracts.js";
 
 export const harnessProtocol: EvaluationProtocol<PreparedTask, HarnessResult> = {
-  version: "2", layoutVersion: 1, root: "tasks", codec: harnessCodec,
+  version: "2", layoutVersion: 2, root: "tasks", evidenceName: unit => unit.id, codec: harnessCodec,
   recovery: () => "resume",
   networkRetry: { maxRetries: 2, eligible: isStreamTaskRetryEligible,
     message: "Model response truncated. Restarting the entire task. Previous tools will run again." },

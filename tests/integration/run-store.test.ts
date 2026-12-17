@@ -30,7 +30,7 @@ afterEach(async () => {
 test("uncommitted attempts do not score, committed results survive reopen", async () => {
   const { store, runDir } = await setup(); const paths = await store.allocate(storeKey);
   await writeFile(join(paths.agent, "stderr.log"), "persisted");
-  expect((await store.snapshot()).pendingUnitIds).toEqual(storeRun.unitIds);
+  expect((await store.snapshot()).pendingUnitIds).toEqual(storeRun.units.map(unit => unit.id));
   expect((await store.listAttempts())[0]).toMatchObject({ key: storeKey, ordinal: 1, record: null });
   await store.commit(storeRecord(), await buildFileManifest(paths.root, []));
   await store.close(); const reopened = instance(); await reopened.open(runDir);
