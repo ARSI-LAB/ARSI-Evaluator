@@ -103,7 +103,7 @@ Each execution node keeps private version 1 receipts under `$HOME/.arsi-evaluato
 
 1. Inspect the original node and validate attempt identity and directory permissions. An absent receipt alone cannot confirm termination.
 2. On Linux, verify boot ID, process group, session and creation time before signalling the process group. Windows uses job objects. AISBench also checks the job fingerprint, restart token and supervisor identity, including immediately before escalation.
-3. Confirm writers first, then check the identity of the temporary workspace. Preserve unresolved resources. Never reclaim by PID, path prefix or lock age alone.
+3. Confirm writers first, then check the canonical path, owner, inode and creation time of the temporary workspace. Docker can change device numbers across restarts. Use a device number as a fallback only when creation time is unavailable. Preserve unresolved resources. Never reclaim by PID, path prefix or lock age alone.
 4. Global profiling requires explicit exclusivity and a matching lease version, target and owner. A controller crash does not transfer control. Have the service owner check the previous controller and recording window before reconciling a stranded lease.
 
 A provider implements `recoverResource(record, signal)` and returns `confirmed`, `unknown` or `unhandled`. Only confirmation retires the receipt. Collection errors are recorded separately from release failures.

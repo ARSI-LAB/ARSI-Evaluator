@@ -413,7 +413,15 @@ class LocalSession implements EnvironmentSession {
 async function workspaceDigest(path: string) {
   const stat = await lstat(path, { bigint: true });
   if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error("Unsafe workspace identity");
-  return identityDigest([path, stat.dev, stat.ino, stat.birthtimeNs].join("/"));
+  return workspaceIdentity(path, stat);
+}
+
+/** Docker may remount the same writable layer under another device number.
+ * A canonical path, inode and creation time survive that remount. On file
+ * systems without birth time, retain the stricter device check. */
+export function workspaceIdentity(path: string, stat: { ino: bigint; dev: bigint; birthtimeNs: bigint; uid: bigint }) {
+  const generation = stat.birthtimeNs > 0n ? "birth-" + stat.birthtimeNs : "device-" + stat.dev;
+  return identityDigest(JSON.stringify([path, String(stat.uid), String(stat.ino), generation]));
 }
 
 export class LocalEnvironment implements Environment {

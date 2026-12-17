@@ -1,3 +1,4 @@
+import { workspaceIdentity } from "../../src/plugins/environments/local/environment.js";
 import { afterEach, expect, test } from "vitest";
 import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { spawn } from "node:child_process";
@@ -81,4 +82,16 @@ test("report cells preserve raw data, reject malformed rows and resolve evidence
   expect(report[2]).toContain("../../observations/log%20%281%29.txt");
   expect(() => renderReportSection({ id: "bad", blocks: [{ type: "table", columns, rows: [["short"]] }] })).toThrow(/width/);
   expect(() => renderReportSection({ id: "bad", blocks: [{ type: "evidence", label: "file", path: "../private" }] })).toThrow();
+});
+
+test("a worker remount preserves workspace ownership but a replacement directory loses it", () => {
+  const path = "/tmp/arsi-evaluator-local-BAXpBN";
+  const stat = { dev: 171n, uid: 0n, ino: 7256604n, birthtimeNs: 1797506645108459548n };
+  const expected = workspaceIdentity(path, stat);
+  expect(workspaceIdentity(path, { ...stat, dev: 134n })).toBe(expected);
+  for (const change of [{ uid: 1n }, { ino: stat.ino + 1n }, { birthtimeNs: stat.birthtimeNs + 1n }])
+    expect(workspaceIdentity(path, { ...stat, ...change })).not.toBe(expected);
+  expect(workspaceIdentity(path + "2", stat)).not.toBe(expected);
+  expect(workspaceIdentity(path, { ...stat, birthtimeNs: 0n })).not.toBe(
+    workspaceIdentity(path, { ...stat, birthtimeNs: 0n, dev: 134n }));
 });
