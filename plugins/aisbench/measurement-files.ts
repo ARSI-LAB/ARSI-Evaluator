@@ -1,6 +1,6 @@
 import { findUnit } from "arsi-evaluator";
 import { resultDirectory, serviceDiagnosticSection } from "arsi-evaluator";
-import type { JsonValue, MeasurementMetricFile, ResultSnapshot } from "arsi-evaluator";
+import type { JsonValue, MeasurementSeries, ResultSnapshot } from "arsi-evaluator";
 
 type Row = Record<string, JsonValue>;
 function row(value: JsonValue | undefined): Row {
@@ -14,12 +14,12 @@ function coverage(states: JsonValue[]): string {
   return states.some(s => s === "measured" || s === "partial" || s === "host-only") ? "partial" : "unavailable";
 }
 
-export function aisbenchMeasurementFiles(snapshot: ResultSnapshot, value: JsonValue): MeasurementMetricFile[] {
+export function aisbenchMeasurementFiles(snapshot: ResultSnapshot, value: JsonValue): MeasurementSeries[] {
   const metric = row(value), layout = snapshot.run;
   if (!layout.requestedMetrics || metric.applicable !== true) return [];
   const points = new Map(rows(metric.points).map(p => [p.unitId, p]));
   return layout.requestedMetrics.map(path => {
-    const file: MeasurementMetricFile = { path, status: {}, points: [] };
+    const file: MeasurementSeries = { path, status: {}, points: [] };
     for (const id of snapshot.run.units.map(unit => unit.id)) {
       const point = points.get(id) ?? {}, concurrency = findUnit(layout, id)!.dimensions;
       if (concurrency === undefined) throw new Error(`Missing measurement point for ${id}`);

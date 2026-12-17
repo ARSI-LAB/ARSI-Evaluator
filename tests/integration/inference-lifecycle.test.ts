@@ -160,7 +160,7 @@ test.each(archiveFailures)("incomplete %s archive cannot certify a paired measur
   expect(saved?.steps?.[0]).toMatchObject({ name: "performance", measurement: { summary: "performance" }, verdict: { passed: null } });
   expect(saved?.steps?.at(-1)?.errors).toContainEqual(expect.objectContaining({ phase: "collect", code: "ARTIFACT_COLLECTION_INCOMPLETE" }));
   if (failure !== "profiling") {
-    const metrics = await new AgentXPerformanceMetrics().compute(result);
+    const metrics = await new AgentXPerformanceMetrics().calculate(result);
     expect(metrics).toMatchObject({ points: [{ status: "invalid", measurement: null, collections: [{ profiling: { status: "skipped" } }] }] });
   }
 });

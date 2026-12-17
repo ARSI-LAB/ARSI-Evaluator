@@ -75,7 +75,7 @@ test("SDK uses bundled reporting alongside an explicit plugin and rebuilds the r
   if (result.kind !== "local") throw new Error("Expected a local result");
   expect(result.exitCode).toBe(0);
   expect(await sdk.report(result.runDirectory)).toBe(result.reportPath);
-  expect(await readFile(join(result.runDirectory, "metrics.json"), "utf8")).toContain("aisbench-performance");
+  expect(await readFile(join(result.runDirectory, "metrics/index.json"), "utf8")).toContain("aisbench-performance");
 });
 
 test("SDK rejects a different plugin using a bundled plugin ID", async () => {

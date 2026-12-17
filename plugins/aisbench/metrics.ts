@@ -1,3 +1,4 @@
+import { serviceMetricFiles } from "arsi-evaluator";
 import { inferenceResult } from "arsi-evaluator";
 import { attemptStatus, fingerprintConfig } from "arsi-evaluator";
 import type { AttemptRecord, JsonValue, Metrics, ResultSnapshot } from "arsi-evaluator";
@@ -54,10 +55,15 @@ function measurement(value: unknown, unitId: string, digest: string): AisbenchSu
 }
 
 export class AisbenchPerformanceMetrics implements Metrics {
-  readonly measurementFiles = aisbenchMeasurementFiles;
+  readonly series = aisbenchMeasurementFiles;
   readonly name = "aisbench-performance";
 
-  async compute(snapshot: ResultSnapshot): Promise<JsonValue> {
+  async compute(snapshot: ResultSnapshot) {
+    const value = await this.calculate(snapshot);
+    return { value, files: serviceMetricFiles(this.series(snapshot, value)) };
+  }
+
+  async calculate(snapshot: ResultSnapshot): Promise<JsonValue> {
     if (!applicable(snapshot)) return { applicable: false, points: [] };
     const records = recordsByTask(snapshot);
     if (!snapshot.run.source) return { applicable: true, taskSetKnown: false, points: [] };

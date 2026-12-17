@@ -1,17 +1,32 @@
 import type { ResultSnapshot } from "./result.js";
 import type { JsonValue } from "./task.js";
 
-export type MeasurementMetricFile = {
-  path: string;
-  /** Point status keyed by concurrency, also included in the lightweight index. */
-  status: Record<string, string>;
-  points: JsonValue[];
+export type MetricStatus = "complete" | "partial" | "unavailable" | "disabled" | "not-applicable";
+export type MetricDefinition = {
+  id: string;
+  version: number;
+  unit: string;
+  population: string;
+  aggregation: string;
+  samples: number | null;
+  direction?: "higher" | "lower";
 };
+export type MetricFile = {
+  category: string;
+  group: string;
+  version: number;
+  status: MetricStatus;
+  definitions: MetricDefinition[];
+  scope: "selected-results" | "all-attempts";
+  reason?: string;
+  data: JsonValue;
+};
+export type PublishedMetric = MetricFile & { provider: string };
+export type MetricComputation = { value: JsonValue; files: MetricFile[] };
 
 export interface Metrics {
-  measurementFiles?(snapshot: ResultSnapshot, value: JsonValue): MeasurementMetricFile[];
-  name: string;
-  compute(snapshot: ResultSnapshot): Promise<JsonValue>;
+  readonly name: string;
+  compute(snapshot: ResultSnapshot): Promise<MetricComputation>;
 }
 
 export type MetricResults = Record<string, JsonValue>;

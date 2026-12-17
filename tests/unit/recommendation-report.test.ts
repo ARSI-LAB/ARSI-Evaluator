@@ -33,27 +33,27 @@ function snapshot(): ResultSnapshot {
 test("offline p50, fast evidence and matching eager baseline are independent decisions", async () => {
   const run = snapshot();
   const metrics = new RecommendationPerformanceMetrics([]);
-  const measured = await metrics.compute(run);
+  const measured = await metrics.calculate(run);
   expect(measured).toMatchObject({ complete: true, fast: "hit", l128: "unassessed", northStar: { valid: true, l128: "pass", overall: "pass" } });
   const baseline = [{ length: 128, comparisonKey: String(measured.points[0]!.comparisonKey), p50Ms: 14 }];
   const compare = new RecommendationPerformanceMetrics(baseline);
-  const result = await compare.compute(run);
+  const result = await compare.calculate(run);
   expect(result).toMatchObject({ l128: "fail" });
   expect(result.points[0]).toMatchObject({ valid: true, deltaMs: 1 });
   expect(renderRecommendationTable(result).join("\n")).toContain("未达标");
   const otherSession = new RecommendationPerformanceMetrics([{ length: 128, comparisonKey: "1".repeat(64), p50Ms: 100 }]);
-  const unmatched = await otherSession.compute(run);
+  const unmatched = await otherSession.calculate(run);
   expect(unmatched.l128).toBe("unassessed");
   expect(unmatched.points[0]).toMatchObject({ baselineStatus: "mismatch", baselineMs: null, deltaMs: null });
   for (const record of run.records.slice(0, 1)) {
     const obs = inferenceResult(record)!.measurement!.observations!;
     if (typeof obs === "object" && obs && !Array.isArray(obs)) obs.counters = { shared_prefix_forward: 0, decode_forward: 6 };
   }
-  expect(await compare.compute(run)).toMatchObject({ fast: "miss", l128: "unassessed" });
+  expect(await compare.calculate(run)).toMatchObject({ fast: "miss", l128: "unassessed" });
   run.records.pop();
-  expect(await compare.compute(run)).toMatchObject({ complete: false, fast: "miss", northStar: { missingLengths: [10240], overall: "invalid" } });
+  expect(await compare.calculate(run)).toMatchObject({ complete: false, fast: "miss", northStar: { missingLengths: [10240], overall: "invalid" } });
   run.records.shift();
-  expect(await compare.compute(run)).toMatchObject({ complete: false, fast: "unverified" });
+  expect(await compare.calculate(run)).toMatchObject({ complete: false, fast: "unverified" });
 });
 
 test("server stages use admitted/finished group counts and preserve missing probes", () => {
@@ -74,12 +74,12 @@ test("historical L=128 and overall budgets have independent verdicts; a missing 
   if (!obs || typeof obs !== "object" || Array.isArray(obs)) throw new Error("Missing fixture observations");
   obs.samples = [{ phase: "measure", index: 0, promptCount: 1, status: "ok", choiceCount: 1, sidValid: true, scoresFinite: true, outputTokens: 3, error: null, e2eMs: 70 }];
   const metrics = new RecommendationPerformanceMetrics([]);
-  const measured = await metrics.compute(run);
+  const measured = await metrics.calculate(run);
   expect(measured).toMatchObject({ northStar: { valid: true, l128: "pass", overall: "fail", passedLengths: [128, 1024, 5120, 10240] } });
   expect(measured.points[1]?.historical?.deltaEagerMs).toBeCloseTo(3.3);
   expect(measured.points[1]?.historical?.graphRatio).toBeCloseTo(70 / 39.6);
   obs.counters = null;
-  const partial = await metrics.compute(run);
+  const partial = await metrics.calculate(run);
   expect(partial).toMatchObject({ complete: false, fast: "hit", northStar: { valid: false, missingLengths: [512], overall: "invalid" } });
   expect(partial.points[1]).toMatchObject({ valid: false, p50Ms: null, diagnostics: null, client: { e2eMs: { p50: 70 } } });
 });
@@ -89,9 +89,9 @@ test("new graph and legacy eager gates can disagree on the same observations", a
   const obs = inferenceResult(run.records[0])?.measurement?.observations, meta = run.run.source?.metadata;
   if (!obs || typeof obs !== "object" || Array.isArray(obs) || !meta || typeof meta !== "object" || Array.isArray(meta)) throw new Error("fixture");
   obs.samples = [{ phase: "measure", index: 0, promptCount: 1, status: "ok", choiceCount: 1, sidValid: true, scoresFinite: true, outputTokens: 3, error: null, e2eMs: 50 }];
-  expect((await metrics.compute(run)).northStar).toMatchObject({ budgetVersion: "legacy-eager", l128: "pass" });
+  expect((await metrics.calculate(run)).northStar).toMatchObject({ budgetVersion: "legacy-eager", l128: "pass" });
   meta.budgetVersion = currentBudget;
-  const result = await metrics.compute(run);
+  const result = await metrics.calculate(run);
   expect(result.northStar).toMatchObject({ gate: "graph", l128: "fail", overall: "fail" });
   expect(result.points.map(p => p.historical?.gateMs)).toEqual([35.22, 36.90, 41.01, 84.58, 169.99]);
   expect(renderRecommendationTable(result).join("\n")).toContain(currentBudget);

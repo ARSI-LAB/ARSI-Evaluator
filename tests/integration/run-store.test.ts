@@ -185,12 +185,12 @@ test("snapshots detect tampered committed evidence", async () => {
 
 test("reports share snapshot digest and stale snapshot publication is rejected", async () => {
   const { store, runDir } = await setup(); const snapshot = await store.snapshot();
-  await store.saveReportBundle(snapshot.digest, { rate: null }, "# Result", []);
-  const metrics = JSON.parse(await readFile(join(runDir, "metrics.json"), "utf8")) as { snapshotDigest: string };
+  await store.saveReportBundle({ snapshotDigest: snapshot.digest, markdown: "# Result", documents: [], files: [], mode: "update" });
+  const metrics = JSON.parse(await readFile(join(runDir, "metrics/index.json"), "utf8")) as { snapshotDigest: string };
   expect(metrics.snapshotDigest).toBe(snapshot.digest);
   expect(await readFile(join(runDir, "report.md"), "utf8")).toContain(snapshot.digest);
   await store.updateRun({ durationMs: 1000 });
-  await expect(store.saveReportBundle(snapshot.digest, {}, "stale", [])).rejects.toThrow(/snapshot|stale/i);
+  await expect(store.saveReportBundle({ snapshotDigest: snapshot.digest, markdown: "stale", documents: [], files: [], mode: "update" })).rejects.toThrow(/snapshot|stale/i);
 });
 
 test("commit and remote import reject unversioned errors even on a record with current outcome fields", async () => {
@@ -293,11 +293,11 @@ test.each([
 
 test("rebuilding after interrupted report publication records the mixed digests", async () => {
   const { store, runDir } = await setup(); const first = await store.snapshot();
-  await store.saveReportBundle(first.digest, {}, "# First", []);
+  await store.saveReportBundle({ snapshotDigest: first.digest, markdown: "# First", documents: [], files: [], mode: "update" });
   await store.updateRun({ durationMs: 20 }); const second = await store.snapshot();
   // Disk state after metrics B was renamed but the process died before publishing report B.
-  await writeFile(join(runDir, "metrics.json"), JSON.stringify({ schemaVersion: 1, snapshotDigest: second.digest, metrics: {} }));
-  await store.saveReportBundle(second.digest, {}, "# Rebuilt", []);
+  await writeFile(join(runDir, "metrics/index.json"), JSON.stringify({ schemaVersion: 1, snapshotDigest: second.digest, metrics: {} }));
+  await store.saveReportBundle({ snapshotDigest: second.digest, markdown: "# Rebuilt", documents: [], files: [], mode: "update" });
   const recovery = JSON.parse(await readFile(join(runDir, "report-recovery.json"), "utf8")) as Record<string, unknown>;
   expect(recovery).toMatchObject({ reason: "mixed-snapshots", metricsDigest: second.digest, reportDigest: first.digest, rebuiltDigest: second.digest });
   expect(await readFile(join(runDir, "report.md"), "utf8")).toContain(second.digest);
@@ -371,7 +371,7 @@ test("resume reports reject a directory junction outside the run", async () => {
   const outside = await mkdtemp(join(tmpdir(), "report-outside-")); roots.push(outside);
   await symlink(outside, join(runDir, "reports"), process.platform === "win32" ? "junction" : "dir");
   const snapshot = await store.snapshot();
-  await expect(store.saveReportBundle(snapshot.digest, {}, "# Report", [], "resume")).rejects.toThrow("Symlink evidence rejected");
+  await expect(store.saveReportBundle({ snapshotDigest: snapshot.digest, markdown: "# Report", documents: [], files: [], mode: "resume" })).rejects.toThrow("Symlink evidence rejected");
   await expect(access(join(outside, "resume-1"))).rejects.toThrow();
 });
 
@@ -379,19 +379,19 @@ test("resume relocates custom evidence links but keeps bundle links and external
   const { store, runDir } = await setup();
   await writeFile(join(runDir, "custom.log"), "saved evidence");
   const snapshot = await store.snapshot();
-  const markdown = "[custom](custom.log) [metrics](metrics.json) [section](#details) [external](https://example.com/)";
-  await store.saveReportBundle(snapshot.digest, {}, markdown, [], "resume");
+  const markdown = "[custom](custom.log) [metrics](metrics/index.json) [section](#details) [external](https://example.com/)";
+  await store.saveReportBundle({ snapshotDigest: snapshot.digest, markdown: markdown, documents: [], files: [], mode: "resume" });
   const report = await readFile(join(runDir, "reports/resume-1/report.md"), "utf8");
   expect(report).toContain("[custom](../../custom.log)");
-  expect(report).toContain("[metrics](metrics.json)");
+  expect(report).toContain("[metrics](metrics/index.json)");
   expect(report).toContain("[section](#details)");
   expect(report).toContain("[external](https://example.com/)");
   await rm(join(runDir, "reports/resume-1"), { recursive: true });
-  await store.saveReportBundle(snapshot.digest, {}, markdown, []);
+  await store.saveReportBundle({ snapshotDigest: snapshot.digest, markdown: markdown, documents: [], files: [], mode: "update" });
   expect(await readFile(join(runDir, "reports/resume-1/report.md"), "utf8")).toBe(report);
   const outside = await mkdtemp(join(tmpdir(), "report-current-outside-")); roots.push(outside);
   await rm(join(runDir, "reports/resume-1"), { recursive: true });
   await symlink(outside, join(runDir, "reports/resume-1"), process.platform === "win32" ? "junction" : "dir");
-  await expect(store.saveReportBundle(snapshot.digest, {}, markdown, [])).rejects.toThrow("Symlink evidence rejected");
+  await expect(store.saveReportBundle({ snapshotDigest: snapshot.digest, markdown: markdown, documents: [], files: [], mode: "update" })).rejects.toThrow("Symlink evidence rejected");
   expect(await readdir(outside)).toEqual([]);
 });

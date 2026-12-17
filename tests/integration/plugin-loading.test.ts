@@ -62,7 +62,7 @@ describe("Cordis evaluator registry", () => {
           "metrics",
           "orphan",
           () => ({}),
-          () => ({ name: "orphan", async compute() { return null; } }),
+          () => ({ name: "orphan", async compute() { return { value: null, files: [] }; } }),
         );
         throw new Error("apply failed after register");
       },
@@ -83,7 +83,7 @@ describe("Cordis evaluator registry", () => {
           "metrics",
           "temporary",
           () => ({}),
-          () => ({ name: "temporary", async compute() { return null; } }),
+          () => ({ name: "temporary", async compute() { return { value: null, files: [] }; } }),
         );
       },
     };
@@ -106,7 +106,7 @@ describe("Cordis evaluator registry", () => {
           "metrics",
           "duplicate",
           () => ({}),
-          () => ({ name: "first", async compute() { return null; } }),
+          () => ({ name: "first", async compute() { return { value: null, files: [] }; } }),
         );
       },
     });
@@ -119,7 +119,7 @@ describe("Cordis evaluator registry", () => {
           "metrics",
           "duplicate",
           () => ({}),
-          () => ({ name: "second", async compute() { return null; } }),
+          () => ({ name: "second", async compute() { return { value: null, files: [] }; } }),
         );
       },
     })).rejects.toThrow(/duplicate/i);
@@ -208,7 +208,7 @@ describe("bootstrap", () => {
     const components = await bootstrapWithPatch(loaded, fixture("valid"));
     try {
       expect(components.metrics.map(metric => metric.name)).toEqual(["success-rate", "duration", "usage"]);
-      expect(await components.metrics[0]!.compute(mixedSnapshot)).toMatchObject({ selected: 4, passed: 1, rate: 1 / 3 });
+      expect((await components.metrics[0]!.compute(mixedSnapshot)).value).toMatchObject({ selected: 4, passed: 1, rate: 1 / 3 });
       expect(await components.reporter.render(mixedSnapshot, {})).toContain("未完成");
     } finally { await components.dispose(); }
   });

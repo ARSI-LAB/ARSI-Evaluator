@@ -73,12 +73,12 @@ test("three concurrency points publish independent reports, metrics and working 
     expect(index).toContain(`points/c${n}/report.md`);
     const location = join(directory, "points", `c${n}`);
     const report = await readFile(join(location, "report.md"), "utf8");
-    const saved = JSON.parse(await readFile(join(location, "metrics.json"), "utf8"));
-    expect(saved.metrics["agentx-performance"].points).toHaveLength(1);
-    expect(saved.metrics["agentx-performance"].points[0].measurement.workload.concurrency).toBe(n);
-    expect(saved.metrics.usage).toMatchObject({ selected: 1, recorded: 1, totalTokens: { total: n * 110 } });
-    expect(saved.metrics.duration).toMatchObject({ runWallTimeMs: n * 1000, tasks: { count: 1 } });
-    expect(saved.metrics["attempt-accounting"]).toMatchObject({ attempts: 1, durationMs: n * 1000 });
+    const saved = JSON.parse(await readFile(join(location, "metrics/service/requests.json"), "utf8"));
+    expect(saved.data.points).toHaveLength(1);
+    expect(saved.data.points[0].measurement.workload.concurrency).toBe(n);
+    expect(JSON.parse(await readFile(join(location, "metrics/efficiency/tokens.json"), "utf8")).data).toMatchObject({ selected: 1, recorded: 1, totalTokens: { total: n * 110 } });
+    expect(JSON.parse(await readFile(join(location, "metrics/efficiency/duration.json"), "utf8")).data).toMatchObject({ runWallTimeMs: n * 1000, tasks: { count: 1 } });
+    expect(JSON.parse(await readFile(join(location, "metrics/execution/accounting.json"), "utf8")).data).toMatchObject({ attempts: 1, durationMs: n * 1000 });
     expect(report).toContain("#### NPU 4 / chip 0");
     expect(report).toContain(`snapshotDigest: ${saved.snapshotDigest}`);
     expect(report).toContain("有效测量覆盖率：1/1");
@@ -115,11 +115,11 @@ test("offline rebuild is identical and repairs a missing or modified point repor
   expect(await readFile(join(directory, "points/c4/report.md"), "utf8")).toBe(original);
   expect(await readdir(directory)).not.toContain("reports");
   await rm(join(directory, "points/c4/report.md"));
-  await writeFile(join(directory, "points/c8/metrics.json"), "damaged");
+  await writeFile(join(directory, "points/c8/metrics/index.json"), "damaged");
   await rebuildReport(directory);
   const repaired = await readFile(join(directory, "points/c4/report.md"), "utf8");
   expect(repaired).toBe(original);
-  expect(JSON.parse(await readFile(join(directory, "points/c8/metrics.json"), "utf8")).revision).toBe(1);
+  expect(JSON.parse(await readFile(join(directory, "points/c8/metrics/index.json"), "utf8")).revision).toBe(1);
   expect(await readdir(directory)).not.toContain("reports");
 });
 
@@ -138,9 +138,9 @@ test("a pending point gets its own incomplete report with unknown usage", async 
   expect(report).toContain("未完成");
   expect(report).toContain("agentx-256k-standard-c8 | pending");
   expect(report).not.toContain("agentx-256k-standard-c1");
-  const saved = JSON.parse(await readFile(join(directory, "points/c8/metrics.json"), "utf8"));
-  expect(saved.metrics.usage).toMatchObject({ selected: 1, recorded: 0, totalTokens: { total: null } });
-  expect(saved.metrics.duration.runWallTimeMs).toBeNull();
+  const location = join(directory, "points/c8");
+  expect(JSON.parse(await readFile(join(location, "metrics/efficiency/tokens.json"), "utf8")).data).toMatchObject({ selected: 1, recorded: 0, totalTokens: { total: null } });
+  expect(JSON.parse(await readFile(join(location, "metrics/efficiency/duration.json"), "utf8")).data.runWallTimeMs).toBeNull();
 });
 
 test("report snapshot filters preparation, remote attempts and past attempts to its task", async () => {
@@ -176,8 +176,8 @@ test("point report publication rejects directory junctions and unsafe target IDs
   const { store, directory } = await setup();
   const snapshot = await store.snapshot();
   const base = { id: "../escape", unitId: snapshot.run.units.map(unit => unit.id)[0] ?? "", title: "test",
-    snapshotDigest: snapshot.digest, metrics: {}, markdown: "test" };
-  await expect(store.saveReportBundle(snapshot.digest, {}, "index", [base])).rejects.toMatchObject({ code: "REPORT_FAILED" });
+    snapshotDigest: snapshot.digest, files: [], markdown: "test" };
+  await expect(store.saveReportBundle({ snapshotDigest: snapshot.digest, markdown: "index", documents: [base], files: [], mode: "update" })).rejects.toMatchObject({ code: "REPORT_FAILED" });
   const outside = join(dirname(directory), "outside"); await mkdir(outside);
   await symlink(outside, join(directory, "points"), process.platform === "win32" ? "junction" : "dir");
   await expect(saveReport(store, plugins(), new MarkdownReporter(), inferenceCodec)).rejects.toThrow("Symlink evidence rejected");
@@ -198,7 +198,7 @@ test("resume preserves independent point reports and retry updates only the curr
     const link = /\[result\]\(([^)]+)\)/u.exec(markdown)?.[1];
     if (!link) throw new Error("Missing archived evidence link");
     expect(JSON.parse(await readFile(resolve(folder, link), "utf8")).key.unitId).toBe("agentx-256k-standard-c4");
-    expect(JSON.parse(await readFile(join(folder, "metrics.json"), "utf8")).metrics.usage.selected).toBe(1);
+    expect(JSON.parse(await readFile(join(folder, "metrics/efficiency/tokens.json"), "utf8")).data.selected).toBe(1);
   }
   await saveReport(store, plugins(), new MarkdownReporter(), inferenceCodec, "resume");
   expect((await readdir(join(directory, "reports"))).sort()).toEqual(["current.json", "initial", "resume-1", "resume-2"]);
@@ -212,10 +212,10 @@ test("point layout compares request statistics and rebuilds a failed point witho
   const path = "metrics/service/requests.json";
   const original = await read(path);
   const index = JSON.parse(await read("metrics/index.json"));
-  expect(index.files["service/requests"]).toEqual({ path: "service/requests.json", status: { c1: "measured", c8: "unavailable" } });
-  expect(index.files["execution/operators"]).toEqual({ path: null, status: { c1: "disabled", c8: "disabled" } });
-  expect(JSON.parse(original).points[0].performance.values.statistics.ttft.unit).toBe("ms");
-  expect(JSON.parse(original).points[1].reason).toContain("failed-c8");
+  expect(index.files["service/requests"]).toMatchObject({ path: "service/requests.json", status: "partial" });
+  expect(index.files["execution/operators"]).toMatchObject({ path: null, status: "disabled" });
+  expect(JSON.parse(original).data.points[0].performance.values.statistics.ttft.unit).toBe("ms");
+  expect(JSON.parse(original).data.points[1].reason).toContain("failed-c8");
   expect(await read("report.md")).toContain("measurements/c1/attempts/attempt-1/result.json");
   expect(await readdir(join(directory, "metrics"))).not.toContain("hardware");
   await store.close();
@@ -234,7 +234,7 @@ test("device coverage stays partial when only one of two ranks supplies HBM", as
     categories: { hbmBandwidth: { status: "partial", observed: 1, expected: 2, reason: "missing rank 1" } },
     exports: [{ artifactDirectory: "trace/rank0", native: { hbmChannels: [{ meanMBps: 351 }] },
       artifacts: { outputs: ["ascend_pytorch_profiler_0.db"] } }] } }] };
-  const file = new AgentXPerformanceMetrics().measurementFiles(snapshot, { applicable: true, points: [point] }).find(f => f.path === "hardware/hbm");
+  const file = new AgentXPerformanceMetrics().series(snapshot, { applicable: true, points: [point] }).find(f => f.path === "hardware/hbm");
   expect(file).toMatchObject({ status: { c1: "partial" }, points: [{ profiling: { status: "partial", values: {
     coverage: { hbmBandwidth: { expected: 2, observed: 1 } }, ranks: [{ files: ["measurements/c1/attempts/attempt-1/profiling/trace/rank0/ascend_pytorch_profiler_0.db"],
       statistics: { hbmChannels: [{ meanMBps: 351 }] } }] } } }] });

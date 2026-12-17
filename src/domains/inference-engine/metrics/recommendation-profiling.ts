@@ -1,3 +1,4 @@
+import { serviceMetricFiles } from "./files.js";
 import { resultDirectory } from "../../../core/artifacts/artifacts.js";
 import type { Metrics } from "../../../core/contracts/metrics.js";
 import type { ResultSnapshot } from "../../../core/contracts/result.js";
@@ -9,9 +10,14 @@ import { recommendationFiles } from "./recommendation-files.js";
 
 export class RecommendationProfilingMetrics implements Metrics {
   readonly name = "recommendation-profiling";
-  measurementFiles(snapshot: ResultSnapshot, value: JsonValue) { return recommendationFiles(snapshot, value, "profiling"); }
+  series(snapshot: ResultSnapshot, value: JsonValue) { return recommendationFiles(snapshot, value, "profiling"); }
 
   async compute(snapshot: ResultSnapshot) {
+    const value = await this.calculate(snapshot);
+    return { value, files: serviceMetricFiles(this.series(snapshot, value)) };
+  }
+
+  async calculate(snapshot: ResultSnapshot) {
     const meta = snapshot.run.source?.metadata;
     if (!meta || typeof meta !== "object" || Array.isArray(meta) || !["all", "profiling"].includes(String(meta.measurementMode)))
       return { applicable: false, points: [] };

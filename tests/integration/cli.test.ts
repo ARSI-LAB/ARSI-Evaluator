@@ -37,13 +37,13 @@ async function savedRun(config: JsonValue = { model: { apiKey: "${MISSING_KEY}" 
 test("report rebuilds stored results without model authentication and preserves the digest", async () => {
   const runDir = await savedRun(); const { io, stdout, stderr } = output();
   expect(await runCli(["report", runDir], io)).toBe(0);
-  const metrics = JSON.parse(await readFile(join(runDir, "metrics.json"), "utf8"));
-  expect(metrics.metrics["success-rate"]).toMatchObject({ selected: 4, rate: 1 / 3 });
+  const metrics = JSON.parse(await readFile(join(runDir, "metrics/quality/success-rate.json"), "utf8"));
+  expect(metrics.data).toMatchObject({ selected: 4, rate: 1 / 3 });
   const report = await readFile(join(runDir, "report.md"), "utf8");
   expect(report).toContain(metrics.snapshotDigest); expect(report).toContain("未完成");
   expect(stderr.join("\n")).toContain("[report]"); expect(stderr.join("\n")).not.toContain("ERROR"); expect(stdout.join("\n")).toContain("report.md");
   expect(await runCli(["report", runDir], io)).toBe(0);
-  expect(await readFile(join(runDir, "metrics.json"), "utf8")).toBe(JSON.stringify(metrics, null, 2) + "\n");
+  expect(await readFile(join(runDir, "metrics/quality/success-rate.json"), "utf8")).toBe(JSON.stringify(metrics, null, 2) + "\n");
 });
 
 test("offline built-in reports ignore unavailable unrelated inserted modules", async () => {

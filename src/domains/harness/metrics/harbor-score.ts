@@ -1,3 +1,4 @@
+import { coverage, definition, metricFile } from "../../../plugins/metrics/files.js";
 import { harnessResult } from "../result.js";
 import type { Metrics } from "../../../core/contracts/metrics.js";
 import type { ResultSnapshot } from "../../../core/contracts/result.js";
@@ -15,6 +16,12 @@ export class HarborScoreMetrics implements Metrics {
   readonly name = "harbor-score";
   constructor(private readonly config: { dimensions: string[] }) {}
   async compute(snapshot: ResultSnapshot) {
+    const value = await this.calculate(snapshot);
+    return { value, files: [metricFile("quality", this.name, value, value.applicable === false ? "not-applicable" : coverage(value.verified, value.selected),
+      definition("meanReward", "score", "mean", "scoring-denominator", value.denominator, "higher"))] };
+  }
+
+  async calculate(snapshot: ResultSnapshot) {
     const { records, selected, denominator, invalid } = scoringRecords(snapshot);
     if (snapshot.run.protocol.resultSchema !== "harness.result")
       return { applicable: false, selected, denominator: null, invalid: 0, verified: 0, passed: null,

@@ -156,7 +156,7 @@ test.each([false, true])("runs one selected concurrency point with service colle
     if (!record) throw new Error("Missing fixture record");
     record.key = key;
     Object.assign(inferenceResult(record)!, { verdict, measurement: result });
-    const metrics = await new NativePerformanceMetrics().compute(snapshot);
+    const metrics = await new NativePerformanceMetrics().calculate(snapshot);
     expect(metrics.points[0]).toMatchObject({ status: "partial", groups: [{ concurrency: 1, status: "measured" }, { concurrency: 1, status: "missing" }] });
     expect(await new NativeMarkdownReporter().render(snapshot)).toContain("33 ms");
     if (collect) {

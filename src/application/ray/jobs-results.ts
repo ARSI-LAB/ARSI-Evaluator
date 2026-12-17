@@ -11,6 +11,11 @@ function isMissingFile(error: unknown): boolean {
 
 // Writer locks and staging temporaries are coordinator-local state; they must
 // never travel with results or they would poison the next store.open/report.
+function isPublished(path: string) {
+  return ["report.md", "publication.json", "results.jsonl", "report-recovery.json"].includes(path) ||
+    /^(reports|points|metrics)\/.+\.(md|json|jsonl)$/u.test(path);
+}
+
 function travelsWithResults(relative: string): boolean {
   return relative.split("/").every(segment => segment && !segment.startsWith("."));
 }
@@ -74,7 +79,7 @@ async function mergeInto(destination: string, staging: string, log: (text: strin
       );
       continue;
     }
-    if (["report.md", "metrics.json", "report-recovery.json", "reports/current.json"].includes(relative)) {
+    if (isPublished(relative)) {
       await copyFile(source, target);
       continue;
     }
@@ -226,8 +231,7 @@ export async function buildResumeSeed(runDirectory: string): Promise<{ runId: st
   const seed: Record<string, string> = { "manifest.json": JSON.stringify(manifest) + "\n" };
   // Resume preserves report directories and their counter without transferring task evidence.
   for (const path of await directoryTree(runDirectory)) {
-    if (travelsWithResults(path) && (["report.md", "metrics.json"].includes(path) ||
-        /^(reports|points)\/.+\.(md|json)$/u.test(path)))
+    if (travelsWithResults(path) && isPublished(path))
       seed[path] = await readFile(await checkedPath(runDirectory, path), "utf8");
   }
   const root = expectNonEmptyString(expectRecord(manifest.protocol, "protocol").root, "protocol.root");
@@ -255,7 +259,7 @@ export async function buildResumeSeed(runDirectory: string): Promise<{ runId: st
         }
       }
       if (seed[`${base}/result.json`] !== undefined)
-        seed[`${base}/files.json`] = JSON.stringify({ files: [], missing: [] });
+        seed[`${base}/files.json`] = JSON.stringify({ schemaVersion: 2, files: [], missing: [] });
     }
   }
   return { runId, seed };

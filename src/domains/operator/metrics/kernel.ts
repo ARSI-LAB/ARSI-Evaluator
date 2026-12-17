@@ -1,3 +1,4 @@
+import { coverage, definition, metricFile } from "../../../plugins/metrics/files.js";
 import { operatorResult } from "../benchmarks/protocol.js";
 import type { Metrics } from "../../../core/contracts/metrics.js";
 import type { ResultSnapshot } from "../../../core/contracts/result.js";
@@ -64,6 +65,39 @@ function summarizeProfiling(value: JsonValue | undefined) {
 export class KernelMetrics implements Metrics {
   readonly name = "kernel";
   async compute(snapshot: ResultSnapshot) {
+    const value = await this.calculate(snapshot);
+    const { selected, valid, invalid, pending, rows, passed, measured, faster, passRateValid, passCoverage,
+      geometricMeanSpeedup, fasterCoverage, profilingRequested, profiled, profilingErrors, profilingUncollected, profilingCoverage } = value;
+    const counts = { selected, valid, invalid, pending };
+    const samples = rows.filter(r => r.speedup !== null).length;
+    const files = [
+      metricFile("correctness", "precision", { ...counts, passed, passRateValid, passCoverage,
+        rows: rows.map(({unitId, passed, valid}) => ({ unitId, passed, valid })) },
+        rows.some(r => r.passed !== null) ? coverage(valid, selected) : "not-applicable",
+        definition("passRateValid", "ratio", "ratio", "valid-units", valid, "higher")),
+      metricFile("performance", "latency", { ...counts, passed, measured, rows: rows.map(({profiling, ...row}) => row) },
+        coverage(measured, selected), definition("candidateMs", "ms", "per-unit", "timed-units", measured, "lower")),
+      metricFile("performance", "speedup", { ...counts, faster, fasterCoverage, geometricMeanSpeedup,
+        rows: rows.map(({unitId, speedup}) => ({ unitId, speedup })) },
+        coverage(samples, selected), definition("speedup", "ratio", "geometric-mean", "correct-timed-units", samples, "higher")),
+      metricFile("execution", "profiling", { selected, profilingRequested, profiled, profilingErrors, profilingUncollected,
+        profilingCoverage, rows: rows.map(({ unitId, profiling, evidencePath }) => ({ unitId, profiling, evidencePath })) },
+        profilingRequested ? coverage(profiled, profilingRequested) : "disabled",
+        definition("profilingCoverage", "ratio", "ratio", "selected-units", selected)),
+    ];
+    for (const group of ["hbm", "pmu", "cache"]) {
+      const data = rows.flatMap(row => row.profiling?.kernels.flatMap(kernel => {
+        const values = Object.fromEntries(Object.entries(kernel.values).filter(([name]) =>
+          name.toLowerCase().split(/[^a-z0-9]+/u).includes(group)));
+        return Object.keys(values).length ? [{ unitId: row.unitId, kernel: kernel.name, values }] : [];
+      }) ?? []);
+      if (data.length) files.push(metricFile("hardware", group, data, coverage(profiled, profilingRequested),
+        definition(group, "source-defined", "range", "profiled-kernels", data.length)));
+    }
+    return { value, files };
+  }
+
+  async calculate(snapshot: ResultSnapshot) {
     const records = selectedRecords(snapshot);
     const rows = records.map(record => {
       const verdict = operatorResult(record);

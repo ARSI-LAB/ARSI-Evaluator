@@ -1,3 +1,4 @@
+import { serviceMetricFiles } from "./files.js";
 import type { Metrics } from "../../../core/contracts/metrics.js";
 import type { ResultSnapshot } from "../../../core/contracts/result.js";
 import { fingerprintConfig } from "../../../core/results/run-manifest.js";
@@ -33,9 +34,14 @@ export class RecommendationPerformanceMetrics implements Metrics {
   readonly name = "recommendation-performance";
   constructor(private readonly baseline: Baseline[]) {}
 
-  measurementFiles(snapshot: ResultSnapshot, value: JsonValue) { return recommendationFiles(snapshot, value, "performance"); }
+  series(snapshot: ResultSnapshot, value: JsonValue) { return recommendationFiles(snapshot, value, "performance"); }
 
   async compute(snapshot: ResultSnapshot) {
+    const value = await this.calculate(snapshot);
+    return { value, files: serviceMetricFiles(this.series(snapshot, value)) };
+  }
+
+  async calculate(snapshot: ResultSnapshot) {
     const source = snapshot.run.source;
     if (source?.source !== "recommendation:local") return { applicable: false, points: [] };
     const meta = source.metadata;

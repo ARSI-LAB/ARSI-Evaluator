@@ -1,3 +1,4 @@
+import { coverage, definition, metricFile } from "./files.js";
 import type { Metrics } from "../../core/contracts/metrics.js";
 import type { Phase, PreparationRound, ResultSnapshot } from "../../core/contracts/result.js";
 import { selectedRecords } from "./records.js";
@@ -85,6 +86,12 @@ export function computeDuration(snapshot: ResultSnapshot) {
 export class DurationMetrics implements Metrics {
   readonly name = "duration";
   async compute(snapshot: ResultSnapshot) {
+    const value = await this.calculate(snapshot);
+    return { value, files: [metricFile("efficiency", this.name, value, coverage(snapshot.records.length, snapshot.run.units.length),
+      definition("duration", "ms", "distribution", "selected-results", snapshot.records.length, "lower"))] };
+  }
+
+  async calculate(snapshot: ResultSnapshot) {
     return computeDuration(snapshot);
   }
 }

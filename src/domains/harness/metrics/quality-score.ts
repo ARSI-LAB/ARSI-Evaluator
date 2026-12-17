@@ -1,3 +1,4 @@
+import { coverage, definition, metricFile } from "../../../plugins/metrics/files.js";
 import { harnessResult } from "../result.js";
 import type { Metrics } from "../../../core/contracts/metrics.js";
 import type { ResultSnapshot } from "../../../core/contracts/result.js";
@@ -8,6 +9,12 @@ import { selectedRecords } from "../../../plugins/metrics/records.js";
 export class QualityScoreMetrics implements Metrics {
   readonly name = "quality-score";
   async compute(snapshot: ResultSnapshot) {
+    const value = await this.calculate(snapshot);
+    return { value, files: [metricFile("quality", this.name, value, coverage(value.measured, snapshot.run.units.length),
+      definition(this.name, "score", "mean", "scored-units", value.measured, "higher"))] };
+  }
+
+  async calculate(snapshot: ResultSnapshot) {
     const records = selectedRecords(snapshot).filter(isEvaluationComplete);
     const scores = records.flatMap(record => { const score = evaluationScore(record); return score === undefined ? [] : [score]; });
     const categories = { CORRECT: 0, INCORRECT: 0, NOT_ATTEMPTED: 0 };

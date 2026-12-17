@@ -2,6 +2,7 @@ export { assertAttemptRecord } from "./core/results/record-validation.js";
 export type * from "./core/contracts/hardware.js";
 export { nativeArguments } from "./core/validation/native-args.js";
 export type { InferenceTargetAdapter } from "./domains/inference-engine/inference-target.js";
+export { serviceMetricFiles, type MeasurementSeries } from "./domains/inference-engine/metrics/files.js";
 export { serviceDiagnosticSection } from "./domains/inference-engine/metrics/agentx-measurement-files.js";
 export { inferenceServiceRoot } from "./runtimes/shared/inference-endpoint.js";
 export { checkInferenceService, runPythonProbe } from "./runtimes/agentx/service-probe.js";

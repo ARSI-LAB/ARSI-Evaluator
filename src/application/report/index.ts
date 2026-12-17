@@ -6,7 +6,7 @@ import { Context, type Plugin } from "@deepseek-ai/cordis";
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { parse } from "yaml";
-import type { Metrics } from "../../core/contracts/metrics.js";
+import type { Metrics, PublishedMetric } from "../../core/contracts/metrics.js";
 import type { Reporter } from "../../core/contracts/reporter.js";
 import type { RunStore } from "../../core/contracts/run-store.js";
 import type { RunManifest } from "../../core/contracts/result.js";
@@ -25,25 +25,31 @@ import type { UnitReportDocument } from "../../core/contracts/reporter.js";
 export async function saveReport(store: RunStore, metrics: Metrics[], reporter: Reporter, codec: ResultCodec, mode: "update" | "resume" = "update"): Promise<void> {
   const snapshot = await store.snapshot();
   validateSnapshot(snapshot, codec);
-  const values = await aggregateMetrics(snapshot, metrics);
-  const targets = reporter.unitReports?.(structuredClone(snapshot), structuredClone(values)) ?? [];
+  const files: PublishedMetric[] = [];
   const documents: UnitReportDocument[] = [];
-  if (typeof store.saveReportBundle !== "function") throw new TypeError("RunStore must implement saveReportBundle()");
-  const ids = new Set<string>(), tasks = new Set<string>();
-  for (const target of targets) {
-    if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/u.test(target.id) || ids.has(target.id.toLowerCase()) || tasks.has(target.unitId))
-      throw new TypeError("Invalid or duplicate task report target");
-    ids.add(target.id.toLowerCase()); tasks.add(target.unitId);
-    const scoped = unitReportSnapshot(snapshot, target.unitId);
-    const selected = await aggregateMetrics(scoped, metrics);
-    documents.push({ ...target, snapshotDigest: scoped.digest, metrics: selected,
-      markdown: await reporter.render(structuredClone(scoped), structuredClone(selected),
-        { unitId: target.unitId, evidenceRoot: "../../" }) });
+  let markdown: string;
+  try {
+    const values = await aggregateMetrics(snapshot, metrics, files);
+    const targets = reporter.unitReports?.(structuredClone(snapshot), structuredClone(values)) ?? [];
+    if (typeof store.saveReportBundle !== "function") throw new TypeError("RunStore must implement saveReportBundle()");
+    const ids = new Set<string>(), tasks = new Set<string>();
+    for (const target of targets) {
+      if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/u.test(target.id) || ids.has(target.id.toLowerCase()) || tasks.has(target.unitId))
+        throw new TypeError("Invalid or duplicate task report target");
+      ids.add(target.id.toLowerCase()); tasks.add(target.unitId);
+      const scoped = unitReportSnapshot(snapshot, target.unitId);
+      const scopedFiles: PublishedMetric[] = [];
+      const selected = await aggregateMetrics(scoped, metrics, scopedFiles);
+      documents.push({ ...target, snapshotDigest: scoped.digest, files: scopedFiles,
+        markdown: await reporter.render(structuredClone(scoped), structuredClone(selected),
+          { unitId: target.unitId, evidenceRoot: "../../" }) });
+    }
+    markdown = await reporter.render(structuredClone(snapshot), structuredClone(values));
+  } catch (error) {
+    await store.saveReportBundle({ snapshotDigest: snapshot.digest, mode, files: [], documents: [], markdown: null });
+    throw error;
   }
-  const markdown = await reporter.render(structuredClone(snapshot), structuredClone(values));
-  const files = snapshot.run.requestedMetrics?.length ? metrics.flatMap(plugin =>
-    plugin.measurementFiles?.(snapshot, values[plugin.name] ?? null) ?? []) : undefined;
-  await store.saveReportBundle(snapshot.digest, values, markdown, documents, mode, files);
+  await store.saveReportBundle({ snapshotDigest: snapshot.digest, mode, files, markdown, documents });
 }
 
 async function loadReporting(manifest: RunManifest, runDir: string) {

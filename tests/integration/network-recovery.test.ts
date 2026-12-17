@@ -81,13 +81,13 @@ test("terminal retry keeps run ID, never redoes zero scores and updates the repo
   const first = await runEngine({ ...value, signal: new AbortController().signal });
   const directory = join(value.config.experiment.output.directory, first.run.runId);
   expect(await locateRun(first.run.runId)).toBe(await realpath(directory));
-  await value.components.store.saveReportBundle(first.digest, {}, renderMarkdown(first, {}), []);
+  await value.components.store.saveReportBundle({ snapshotDigest: first.digest, markdown: renderMarkdown(first, {}), documents: [], files: [], mode: "update" });
   await value.components.store.close(); fail = false;
   const request = await submitRetry(directory, { unitIds: ["a"], requestId: "terminal" });
   const final = await runEngine({ ...value, signal: new AbortController().signal, resumeDirectory: directory, retryUnitIds: ["a"], retryRequestId: request.request.requestId });
   expect(final.run.runId).toBe(first.run.runId); expect(final.run.status).toBe("completed");
   expect(final.attemptHistory).toHaveLength(4);
-  await value.components.store.saveReportBundle(final.digest, {}, renderMarkdown(final, {}), []);
+  await value.components.store.saveReportBundle({ snapshotDigest: final.digest, markdown: renderMarkdown(final, {}), documents: [], files: [], mode: "update" });
   expect(await readFile(join(directory, "report.md"), "utf8")).not.toContain("NETWORK_FAILURE");
   expect(final.attemptHistory?.some(attempt => attempt.record?.errors.some(error => error.code === "NETWORK_FAILURE"))).toBe(true);
   expect(await readdir(directory)).not.toContain("reports");

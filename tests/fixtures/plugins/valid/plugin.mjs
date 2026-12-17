@@ -39,7 +39,7 @@ export function apply(ctx) {
   ctx.evaluator.registerComponent({ id: "harness.solver@1", accepts: value => typeof value?.solve === "function" }, "fixture-solver", validators.solver,
     factory("solver", { requirements: () => [], async solve() {} }));
   ctx.evaluator.register("metrics", "fixture-metrics", validators.metrics,
-    factory("metrics", { name: "fixture-metrics", async compute() { return null; } }));
+    factory("metrics", { name: "fixture-metrics", async compute() { return { value: null, files: [] }; } }));
   ctx.evaluator.register("reporter", "fixture-reporter", validators.reporter,
     factory("reporter", { async render() { return "fixture"; } }));
   ctx.evaluator.register("store", "fixture-store", validators.store,

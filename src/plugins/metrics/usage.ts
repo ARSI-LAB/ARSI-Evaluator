@@ -1,3 +1,4 @@
+import { coverage, definition, metricFile } from "./files.js";
 import type { Metrics } from "../../core/contracts/metrics.js";
 import type { ResultSnapshot, Usage } from "../../core/contracts/result.js";
 import { selectedRecords } from "./records.js";
@@ -24,6 +25,13 @@ export function computeUsage(snapshot: ResultSnapshot) {
 export class UsageMetrics implements Metrics {
   readonly name = "usage";
   async compute(snapshot: ResultSnapshot) {
+    const value = await this.calculate(snapshot);
+    const keys = ["inputTokens", "outputTokens", "totalTokens"] as const;
+    return { value, files: [metricFile("efficiency", "tokens", value, coverage(value.totalTokens.covered, value.selected),
+      ...keys.map(key => definition(key, "token", "sum", "selected-results", value[key].covered)))] };
+  }
+
+  async calculate(snapshot: ResultSnapshot) {
     return computeUsage(snapshot);
   }
 }

@@ -106,7 +106,7 @@ test("a run can force a valid zero after solve timeout and skip the task on resu
   expect(result.run.status).toBe("completed");
   expect(result.records[0]).toMatchObject({ executionStatus: "timed-out", result: { payload: { solve: null, verdict: null } },  });
   expect(computeSuccessRate(result)).toMatchObject({ selected: 3, denominator: 3, invalid: 0, passed: 2, rate: 2 / 3 });
-  expect((await harborScore.compute(result)).meanReward).toBe(2 / 3);
+  expect((await harborScore.calculate(result)).meanReward).toBe(2 / 3);
   expect(renderMarkdown(result, {})).toContain("| a | timeout (agent) | 0 |");
   expect(renderMarkdown(result, {})).not.toContain("**未完成");
   const attempts = await value.components.store.listAttempts();
@@ -270,7 +270,7 @@ test("exhausted verifier timeouts are invalid even with a successful solve; othe
   expect(result.records[0]).toMatchObject({ executionStatus: "failed", result: { payload: { verdict: null } } });
   expect(harnessResult(result.records[0])?.solve).not.toBeNull();
   expect(computeSuccessRate(result)).toMatchObject({ denominator: 2, invalid: 1, passed: 2, rate: 1 });
-  expect((await harborScore.compute(result)).meanReward).toBe(1);
+  expect((await harborScore.calculate(result)).meanReward).toBe(1);
   expect(planResume(result.run, await value.components.store.listAttempts(), result.run.configFingerprint).restartUnitIds).toEqual(["a"]);
 });
 
@@ -283,7 +283,7 @@ test("model service timeout is infrastructure, not an Agent deadline", async () 
   expect(calls).toBe(1);
   expect(result.records[0]).toMatchObject({ executionStatus: "failed", });
   expect(computeSuccessRate(result)).toMatchObject({ denominator: 0, invalid: 1, rate: null });
-  expect((await harborScore.compute(result)).meanReward).toBeNull();
+  expect((await harborScore.calculate(result)).meanReward).toBeNull();
 });
 
 test("user cancellation stays cancelled and never launches another attempt", async () => {

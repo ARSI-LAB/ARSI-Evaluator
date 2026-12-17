@@ -33,7 +33,7 @@ export const solverFixture = {
 
 export const metricsFixture = {
   name: "fixture",
-  compute: async () => null,
+  compute: async () => ({ value: null, files: [] }),
 } satisfies Metrics;
 
 export const reporterFixture = {

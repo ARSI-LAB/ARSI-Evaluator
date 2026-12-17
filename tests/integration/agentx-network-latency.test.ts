@@ -103,9 +103,9 @@ test("per-point reports preserve raw and adjusted metrics, failed probes and off
   expect(unavailableReport).toContain("平均 RTT：— ms");
   expect(unavailableReport).toContain("| point-8 | TTFT 原始 | ms | 12 | 10 | 25 | 31 | 120 |");
   expect(unavailableReport).toContain("| point-8 | TTFT 扣除 RTT 后 | — | — | — | — | — | — |");
-  const metricsFile = join(runDirectory, "points/c1/metrics.json");
+  const metricsFile = join(runDirectory, "points/c1/metrics/service/requests.json");
   const metrics = await readFile(metricsFile, "utf8");
-  expect(JSON.parse(metrics).metrics["agentx-performance"].points[0].measurement.networkLatency.rttMs).toBe(4);
+  expect(JSON.parse(metrics).data.points[0].measurement.networkLatency.rttMs).toBe(4);
   await store.close();
   await rebuildReport(runDirectory);
   expect(await readFile(join(runDirectory, "points/c1/report.md"), "utf8")).toBe(automaticReport);

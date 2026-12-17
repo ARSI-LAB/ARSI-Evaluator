@@ -36,6 +36,6 @@ test("a diagnostic stop failure keeps verified formal measurements for offline r
   payload.verdict = null;
   record.assessment = { status: "invalid", reason: "Diagnostic failure" };
   record.executionStatus = "failed";
-  const metrics = await new NativePerformanceMetrics().compute(snapshot);
+  const metrics = await new NativePerformanceMetrics().calculate(snapshot);
   expect(metrics.points[0]).toMatchObject({ status: "partial", groups: [group], collections: [{ profiling: { status: "failed", error: "stop_profile unconfirmed" } }] });
 });

@@ -199,12 +199,12 @@ test.each(["none", "v2", "custom-duration"] as const)("offline reporting reprodu
   await value.components.store.updateRun({ status: "completed", finishedAt: new Date().toISOString(), durationMs: 1000 });
   await saveReport(value.components.store, [new AgentXPerformanceMetrics()], new MarkdownReporter(), inferenceCodec);
   const directory = join(path, "runs", "run-1");
-  const originalMetrics = await readFile(join(directory, "metrics.json"), "utf8");
+  const originalMetrics = await readFile(join(directory, "metrics/index.json"), "utf8");
   const originalReport = await readFile(join(directory, "report.md"), "utf8");
   await value.components.store.close();
   vi.stubEnv("MODEL_API_KEY", undefined); vi.stubEnv("PYTHON_BIN", "missing-python");
   await rebuildReport(directory);
-  expect(await readFile(join(directory, "metrics.json"), "utf8")).toBe(originalMetrics);
+  expect(await readFile(join(directory, "metrics/index.json"), "utf8")).toBe(originalMetrics);
   expect(await readFile(join(directory, "report.md"), "utf8")).toBe(originalReport);
   expect(originalReport).not.toContain("fixture-key");
   expect(originalReport).not.toContain("| agentx-performance |");

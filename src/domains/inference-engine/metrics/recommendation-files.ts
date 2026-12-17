@@ -1,6 +1,6 @@
 import { findUnit } from "../../../core/results/layout.js";
 import { resultDirectory } from "../../../core/artifacts/artifacts.js";
-import type { MeasurementMetricFile } from "../../../core/contracts/metrics.js";
+import type { MeasurementSeries } from "./files.js";
 import type { ResultSnapshot } from "../../../core/contracts/result.js";
 import type { JsonValue } from "../../../core/contracts/task.js";
 
@@ -11,13 +11,13 @@ function row(value: JsonValue | undefined) {
   return value && typeof value === "object" && !Array.isArray(value) ? value : {};
 }
 
-export function recommendationFiles(snapshot: ResultSnapshot, value: JsonValue, phase: "performance" | "profiling"): MeasurementMetricFile[] {
+export function recommendationFiles(snapshot: ResultSnapshot, value: JsonValue, phase: "performance" | "profiling"): MeasurementSeries[] {
   const layout = snapshot.run, metric = row(value);
   if (!layout.requestedMetrics || !Array.isArray(metric.points) || metric.applicable !== true) return [];
   const formal = ["service/requests", "engine/engine", "recommendation/performance"];
   if (!layout.requestedMetrics.includes("recommendation/profiling")) formal.push("resource/npu");
   const records = new Map(snapshot.records.map(record => [record.key.unitId, record]));
-  const files: MeasurementMetricFile[] = layout.requestedMetrics.filter(path => formal.includes(path) === (phase === "performance"))
+  const files: MeasurementSeries[] = layout.requestedMetrics.filter(path => formal.includes(path) === (phase === "performance"))
     .map(path => ({ path, points: [], status: {} }));
   for (const item of metric.points) {
     const p = row(item);

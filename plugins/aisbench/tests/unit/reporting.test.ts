@@ -7,7 +7,7 @@ import { AisbenchPerformanceMetrics } from "../../metrics.js";
 import { AisbenchMarkdownReporter } from "../../reporter.js";
 import { aisbenchRecord, aisbenchSnapshot, aisbenchSummary } from "../fixtures/results.js";
 
-const compute = (snapshot: ResultSnapshot) => new AisbenchPerformanceMetrics().compute(snapshot);
+const compute = (snapshot: ResultSnapshot) => new AisbenchPerformanceMetrics().calculate(snapshot);
 const recordOf = (snapshot: ResultSnapshot): AttemptRecord => {
   const record = snapshot.records[0];
   if (!record) throw new Error("Missing fixture record");

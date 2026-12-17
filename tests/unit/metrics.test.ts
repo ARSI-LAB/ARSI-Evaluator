@@ -95,12 +95,12 @@ test("success denominator excludes explicit invalid attempts and retains pending
 test("WorkBuddy reward averages partial scores and counts missing attempts as zero", async () => {
   const snapshot = structuredClone(mixedSnapshot);
   setHarnessVerdict(snapshot.records[1]!, { score: 0.5, passed: false, details: { testStatus: "partial_pass" } });
-  const metric = await harborScore.compute(snapshot);
+  const metric = await harborScore.calculate(snapshot);
   expect(metric).toMatchObject({ selected: 4, denominator: 3, invalid: 1, verified: 2, passed: 1, meanReward: 0.5 });
   const rebuilt = await aggregateMetrics(snapshot, [harborScore]);
   expect(renderMarkdown(snapshot, rebuilt)).toContain("| 平均奖励 | 0.5 |");
   snapshot.records[0]!.executionStatus = "cancelled"; snapshot.records[0]!.assessment.status = "invalid";
-  expect(await harborScore.compute(snapshot)).toMatchObject({ verified: 1, passed: 0, meanReward: 0.25 });
+  expect(await harborScore.calculate(snapshot)).toMatchObject({ verified: 1, passed: 0, meanReward: 0.25 });
 });
 
 test("a run with pass, wrong, error, unsupported and pending preserves all five statuses", () => {
@@ -211,15 +211,15 @@ test("duplicate or foreign records cannot inflate aggregate scores", () => {
 });
 
 test("duplicate metric names fail before any plugin runs", async () => {
-  let calls = 0; const plugin = { name: "duplicate", async compute() { calls++; return null; } };
+  let calls = 0; const plugin = { name: "duplicate", async compute() { calls++; return { value: null, files: [] }; } };
   await expect(aggregateMetrics(mixedSnapshot, [plugin, plugin])).rejects.toThrow(/duplicate/i);
   expect(calls).toBe(0);
 });
 
 test("each metric sees the same snapshot even if another plugin mutates its input", async () => {
   const metrics = await aggregateMetrics(mixedSnapshot, [
-    { name: "mutates", async compute(snapshot) { snapshot.run.units.map(unit => unit.id).length = 0; return null; } },
-    { name: "count", async compute(snapshot) { return snapshot.run.units.map(unit => unit.id).length; } },
+    { name: "mutates", async compute(snapshot) { snapshot.run.units.length = 0; return { value: null, files: [] }; } },
+    { name: "count", async compute(snapshot) { return { value: snapshot.run.units.length, files: [] }; } },
   ]);
   expect(metrics.count).toBe(4); expect(mixedSnapshot.run.units.map(unit => unit.id)).toHaveLength(4);
 });
@@ -251,13 +251,13 @@ test("score-free verdicts keep correctness metrics and leave reward unknown rath
     delete harnessResult(record)?.verdict?.score;
   }
   expect(computeSuccessRate(snapshot)).toEqual(computeSuccessRate(mixedSnapshot));
-  expect(await harborScore.compute(snapshot)).toMatchObject({ selected: 4, denominator: 3, invalid: 1, verified: 2, meanReward: null });
+  expect(await harborScore.calculate(snapshot)).toMatchObject({ selected: 4, denominator: 3, invalid: 1, verified: 2, meanReward: null });
   const report = renderMarkdown(snapshot, { "success-rate": computeSuccessRate(snapshot) });
   expect(report).toContain("| pass | completed | — |"); expect(report).toContain("| wrong | completed | — |");
   const mixed = structuredClone(mixedSnapshot); const partial = mixed.records[1]!;
   if (partial.assessment.status === "valid") delete partial.assessment.score;
   delete harnessResult(partial)?.verdict?.score;
-  expect(await harborScore.compute(mixed)).toMatchObject({ verified: 2, meanReward: null });
+  expect(await harborScore.calculate(mixed)).toMatchObject({ verified: 2, meanReward: null });
 });
 
 
@@ -266,7 +266,7 @@ test("Harbor reward dimensions use the run denominator and preserve missing dime
   harnessResult(snapshot.records[0])!.verdict!.details = { rewards: { f2p: 1, p2p: 1 } };
   harnessResult(snapshot.records[1])!.verdict!.details = { rewards: { f2p: 0.5 } };
   const metric = new HarborScoreMetrics({ dimensions: ["f2p", "p2p", "missing"] });
-  expect(await metric.compute(snapshot)).toMatchObject({ denominator: 3, dimensions: { f2p: 0.5, p2p: null, missing: null } });
+  expect(await metric.calculate(snapshot)).toMatchObject({ denominator: 3, dimensions: { f2p: 0.5, p2p: null, missing: null } });
 });
 
 test("overview excludes a retained verdict from an invalid result", () => {

@@ -151,8 +151,8 @@ test("performance records have no correctness verdict, zero score or scoring den
   inferenceResult(invalid)!.verdict!.score = 0;
   expect(() => validateDomainRecord(invalid, inferenceIdentity, inferenceCodec)).toThrow();
   expect(computeSuccessRate(value)).toMatchObject({ applicable: false, denominator: null, rate: null, passed: null });
-  expect(await new HarborScoreMetrics({ dimensions: [] }).compute(value)).toMatchObject({ applicable: false, meanReward: null });
-  const metrics = await new AgentXPerformanceMetrics().compute(value);
+  expect(await new HarborScoreMetrics({ dimensions: [] }).calculate(value)).toMatchObject({ applicable: false, meanReward: null });
+  const metrics = await new AgentXPerformanceMetrics().calculate(value);
   const markdown = renderMarkdown(value, { "agentx-performance": metrics });
   expect(markdown).toContain("评分（不适用）");
   expect(markdown).not.toContain("| 计分题数 |");
@@ -176,7 +176,7 @@ test("incomplete performance measurements are retriable and corrupted source ide
   const corrupt = snapshot();
   if (!corrupt.run.source) throw new Error("fixture source missing");
   corrupt.run.source.revision = "e".repeat(40);
-  await expect(new AgentXPerformanceMetrics().compute(corrupt)).rejects.toThrow(/source lock/);
+  await expect(new AgentXPerformanceMetrics().calculate(corrupt)).rejects.toThrow(/source lock/);
 });
 
 test("concurrency points retain their own percentiles in metrics and reports", async () => {
@@ -192,7 +192,7 @@ test("concurrency points retain their own percentiles in metrics and reports", a
   value.run.units.push({id: "pending-point", directory: "pending-point", dimensions: null});
   value.pendingUnitIds.push("pending-point");
   value.records.push(second);
-  const metrics = await new AgentXPerformanceMetrics().compute(value);
+  const metrics = await new AgentXPerformanceMetrics().calculate(value);
   const markdown = renderMarkdown(value, { "agentx-performance": metrics });
   expect(markdown).toContain("| point-1 | TTFT | ms | 12 | 10 | 25 | 31 | 120 |");
   expect(markdown).toContain("| point-8 | TTFT | ms | 80 | 60 | 140 | 200 | 80 |");
@@ -220,7 +220,7 @@ test("each independent measurement links to its own attempt directory", async ()
     deviceProfile: { status: "measured", traceDirectory: "/shared", exports: [{ deviceEvidence: true }] } };
   value.records.push(profiling);
   value.run.units = testUnits(value.records.map(r => r.key.unitId));
-  const metrics = await new AgentXPerformanceMetrics().compute(value);
+  const metrics = await new AgentXPerformanceMetrics().calculate(value);
   expect(metrics).toMatchObject({ points: [{ status: "measured", collections: [{
     performanceDirectory: expect.stringContaining("/attempt-1/performance/outputs"),
     profiling: { status: "measured", artifactDirectory: expect.stringContaining("/diagnostic/profiling/outputs") }
@@ -269,7 +269,7 @@ test.each([
     await bench.validatePrerequisites(first, async () => data);
     data.records = [];
     data.run.units = testUnits(tasks.map(t => t.id));
-    const metric = await new AgentXPerformanceMetrics().compute(data);
+    const metric = await new AgentXPerformanceMetrics().calculate(data);
     expect(metric).toMatchObject({ points: [{ measurement: null }, { measurement: null }] });
     const report = renderMarkdown(data, { "agentx-performance": metric });
     expect(report).toContain("serving diagnostics");

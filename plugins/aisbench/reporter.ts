@@ -57,7 +57,7 @@ function renderAttempt(lines: string[], record: AttemptRecord | undefined): void
 
 export class AisbenchMarkdownReporter implements Reporter {
   async render(snapshot: ResultSnapshot, metrics: MetricResults, _context?: ReportContext): Promise<string> {
-    const value = metrics["aisbench-performance"] ?? await new AisbenchPerformanceMetrics().compute(snapshot);
+    const value = metrics["aisbench-performance"] ?? await new AisbenchPerformanceMetrics().calculate(snapshot);
     const metric = readAisbenchMetric(snapshot, value);
     const measured = metric.points.filter(point => point.measurement !== null).length;
     const complete = metric.applicable && metric.taskSetKnown !== false && snapshot.run.status === "completed" &&

@@ -1,12 +1,20 @@
-import type { MetricResults } from "./metrics.js";
+import type { MetricResults, PublishedMetric } from "./metrics.js";
 import type { ResultSnapshot } from "./result.js";
 
 export type UnitReportTarget = { id: string; unitId: string; title: string };
 export type ReportContext = { unitId: string; evidenceRoot: string };
 export type UnitReportDocument = UnitReportTarget & {
   snapshotDigest: string;
-  metrics: MetricResults;
+  files: PublishedMetric[];
   markdown: string;
+};
+
+export type ReportBundle = {
+  snapshotDigest: string;
+  files: PublishedMetric[];
+  markdown: string | null;
+  documents: UnitReportDocument[];
+  mode: "update" | "resume";
 };
 
 export interface Reporter {

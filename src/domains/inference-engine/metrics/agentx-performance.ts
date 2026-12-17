@@ -1,3 +1,5 @@
+import { definition, metricFile } from "../../../plugins/metrics/files.js";
+import { serviceMetricFiles } from "./files.js";
 import { inferenceResult } from "../result.js";
 import type { MeasurementStep, Measurement } from "../workload.js";
 import type { Metrics } from "../../../core/contracts/metrics.js";
@@ -10,9 +12,19 @@ import { resultDirectory } from "../../../core/artifacts/artifacts.js";
 import { agentXMeasurementFiles } from "./agentx-measurement-files.js";
 
 export class AgentXPerformanceMetrics implements Metrics {
-  readonly measurementFiles = agentXMeasurementFiles;
+  readonly series = agentXMeasurementFiles;
   readonly name = "agentx-performance";
-  async compute(snapshot: ResultSnapshot): Promise<JsonValue> {
+  async compute(snapshot: ResultSnapshot) {
+    const value = await this.calculate(snapshot);
+    if (!snapshot.run.requestedMetrics?.length) {
+      return { value, files: [metricFile("service", "requests", value,
+        snapshot.records.length ? "complete" : "unavailable",
+        definition("requests", "source-defined", "per-measurement", "measurements", snapshot.records.length))] };
+    }
+    return { value, files: serviceMetricFiles(this.series(snapshot, value)) };
+  }
+
+  async calculate(snapshot: ResultSnapshot): Promise<JsonValue> {
     const records = selectedRecords(snapshot);
     if (snapshot.run.protocol.resultSchema !== "inference.measurement") return { applicable: false, points: [] };
     const source = snapshot.run.source;

@@ -1,3 +1,4 @@
+import { coverage, definition, metricFile } from "./files.js";
 import { evaluationPassed } from "../../core/results/evaluation-outcome.js";
 import type { Metrics } from "../../core/contracts/metrics.js";
 import type { ResultSnapshot } from "../../core/contracts/result.js";
@@ -24,6 +25,14 @@ export function computeSuccessRate(snapshot: ResultSnapshot) {
 export class SuccessRateMetrics implements Metrics {
   readonly name = "success-rate";
   async compute(snapshot: ResultSnapshot) {
+    const value = await this.calculate(snapshot);
+    const included = value.denominator ?? 0;
+    const data = { ...value, included, failed: value.passed === null ? null : included - value.passed, value: value.rate };
+    return { value, files: [metricFile("quality", this.name, data, value.applicable === false ? "not-applicable" : coverage(value.verified, value.selected),
+      definition(this.name, "ratio", "ratio", "scoring-denominator", included, "higher"))] };
+  }
+
+  async calculate(snapshot: ResultSnapshot) {
     return computeSuccessRate(snapshot);
   }
 }

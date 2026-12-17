@@ -1,3 +1,4 @@
+import { serviceMetricFiles } from "arsi-evaluator";
 import { inferenceResult } from "arsi-evaluator";
 import { glob, readFile } from "node:fs/promises";
 import { dirname, join, posix } from "node:path";
@@ -120,9 +121,14 @@ function phaseResults(record: AttemptRecord | undefined, unitId: string, digest:
 }
 
 export class NativePerformanceMetrics implements Metrics {
-  readonly measurementFiles = aisbenchMeasurementFiles;
+  readonly series = aisbenchMeasurementFiles;
   readonly name = "aisbench-native-performance";
   async compute(snapshot: ResultSnapshot) {
+    const value = await this.calculate(snapshot);
+    return { value, files: serviceMetricFiles(this.series(snapshot, value)) };
+  }
+
+  async calculate(snapshot: ResultSnapshot) {
     if (snapshot.run.protocol.resultSchema !== "inference.measurement" || snapshot.run.source?.source !== "aisbench:native") return { applicable: false, points: [] };
     const records = recordsByTask(snapshot);
     const digest = expectRecord(snapshot.run.source.metadata, "AISBench source").bundleDigest;
@@ -159,7 +165,7 @@ export class NativePerformanceMetrics implements Metrics {
 
 export class NativeMarkdownReporter implements Reporter {
   async render(snapshot: ResultSnapshot) {
-    const { points } = await new NativePerformanceMetrics().compute(snapshot);
+    const { points } = await new NativePerformanceMetrics().calculate(snapshot);
     const lines = ["# AISBench 原生性能报告", "", `Run ${escaped(snapshot.run.runId)} · ${escaped(snapshot.run.status)}`, ""];
     lines.push("[分类指标](metrics/index.json)", "");
     for (const point of points) {

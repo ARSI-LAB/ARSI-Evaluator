@@ -1,6 +1,6 @@
 import { findUnit } from "../../../core/results/layout.js";
 import { resultDirectory } from "../../../core/artifacts/artifacts.js";
-import type { MeasurementMetricFile } from "../../../core/contracts/metrics.js";
+import type { MeasurementSeries } from "./files.js";
 import type { ResultSnapshot } from "../../../core/contracts/result.js";
 import type { JsonValue } from "../../../core/contracts/task.js";
 import { evidencePath } from "../../../core/artifacts/artifacts.js";
@@ -113,13 +113,13 @@ export function serviceDiagnosticSection(path: string, profile: Row, directory: 
 }
 
 /** Classify already verified observations. Source paths are relative to the run, including per-rank evidence. */
-export function agentXMeasurementFiles(snapshot: ResultSnapshot, metric: JsonValue): MeasurementMetricFile[] {
+export function agentXMeasurementFiles(snapshot: ResultSnapshot, metric: JsonValue): MeasurementSeries[] {
   const layout = snapshot.run;
   if (!layout.requestedMetrics || row(metric).applicable !== true) return [];
   const results = new Map(rows(row(metric).points).map(point => [point.unitId, point]));
   const ids = snapshot.run.source ? snapshot.run.units.map(unit => unit.id) : layout.units.map(unit => unit.id);
   return (Object.keys(groups) as Group[]).map(path => {
-    const file: MeasurementMetricFile = { path, status: {}, points: [] };
+    const file: MeasurementSeries = { path, status: {}, points: [] };
     for (const id of ids) {
       const concurrency = findUnit(layout, id)!.dimensions;
       if (concurrency === undefined) throw new Error(`Missing AgentX measurement point for ${id}`);

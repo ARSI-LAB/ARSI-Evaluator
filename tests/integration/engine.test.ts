@@ -300,7 +300,7 @@ test.each(["failure", "timeout", "judge-timeout", "cancel"])("incomplete verific
   const snapshot = await components.store.snapshot();
   expect(snapshot.records).toEqual([record]);
   expect(JSON.stringify(snapshot)).not.toContain("private");
-  expect(await new QualityScoreMetrics().compute(snapshot)).toMatchObject({ measured: 0, mean: null });
+  expect(await new QualityScoreMetrics().calculate(snapshot)).toMatchObject({ measured: 0, mean: null });
   expect(planResume(snapshot.run, await components.store.listAttempts(), job.configFingerprint)).toEqual({ skipUnitIds: [], restartUnitIds: ["a"] });
 });
 
@@ -744,8 +744,8 @@ test.each([false, true])("WorkBuddy submission zero or environment failure keeps
   await saveReport(components.store, metrics, new MarkdownReporter(), harnessCodec);
   const runDirectory = join(config.experiment.output.directory, snapshot.run.runId);
   const report = await readFile(join(runDirectory, "report.md"), "utf8");
-  const values = JSON.parse(await readFile(join(runDirectory, "metrics.json"), "utf8"));
-  expect(values.metrics["harbor-score"]).toMatchObject({ denominator: environmentFailure ? 1 : 2,
+  const values = JSON.parse(await readFile(join(runDirectory, "metrics/quality/harbor-score.json"), "utf8"));
+  expect(values.data).toMatchObject({ denominator: environmentFailure ? 1 : 2,
     invalid: environmentFailure ? 1 : 0, meanReward: environmentFailure ? 1 : 0.5 });
   if (environmentFailure) {
     expect(report).toContain("未完成");

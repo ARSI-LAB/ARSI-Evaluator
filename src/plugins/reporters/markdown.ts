@@ -112,7 +112,7 @@ export function renderMarkdown(snapshot: ResultSnapshot, metrics: MetricResults,
       lines.push(`| ${escaped(item.key.unitId)} | ${escaped(item.nodeId ?? "unknown")} / ${escaped(item.hostname ?? "unknown")} | ${item.state} | ${escaped(item.message ?? "—")} |`);
   }
   lines.push("", "## 运行文件", "",
-    `[指标 JSON](${snapshot.run.requestedMetrics?.length ? "metrics/index.json" : "metrics.json"}) · [运行清单](${evidenceRoot}manifest.json) · [保存配置](${evidenceRoot}config.yaml)`,
+    `[指标 JSON](metrics/index.json) · [运行清单](${evidenceRoot}manifest.json) · [保存配置](${evidenceRoot}config.yaml)`,
     ...(snapshot.run.source ? ["", `数据来源：${escaped(snapshot.run.source.source)} @ ${escaped(snapshot.run.source.revision)}`] : []));
   return lines.join("\n") + "\n";
 }
@@ -149,7 +149,7 @@ export class MarkdownReporter implements Reporter {
       "| 测量点 | 状态 | 报告 | 指标 |", "| --- | --- | --- | --- |",
       ...targets.map(target => {
         const record = records.get(target.unitId);
-        return `| ${escaped(target.unitId)} | ${record ? attemptStatus(record) : "pending"} | [${escaped(target.title)}](points/${target.id}/report.md) | [metrics.json](points/${target.id}/metrics.json) |`;
+        return `| ${escaped(target.unitId)} | ${record ? attemptStatus(record) : "pending"} | [${escaped(target.title)}](points/${target.id}/report.md) | [metrics/index.json](points/${target.id}/metrics/index.json) |`;
       }),
       "", "测量点完成与正式可比性分别记录，请在各自报告中核对上游有效性、请求错误和采集状态。", ""].join("\n");
   }

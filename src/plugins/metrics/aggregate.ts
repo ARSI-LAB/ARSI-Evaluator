@@ -1,9 +1,10 @@
-import type { Metrics, MetricResults } from "../../core/contracts/metrics.js";
+import { metricFile, definition } from "./files.js";
+import type { Metrics, MetricResults, PublishedMetric } from "../../core/contracts/metrics.js";
 import type { ResultSnapshot } from "../../core/contracts/result.js";
 import type { JsonValue } from "../../core/contracts/task.js";
 import { assertJsonValue } from "../../core/validation/input.js";
 
-export async function aggregateMetrics(snapshot: ResultSnapshot, plugins: Metrics[]): Promise<MetricResults> {
+export async function aggregateMetrics(snapshot: ResultSnapshot, plugins: Metrics[], files: PublishedMetric[] = []): Promise<MetricResults> {
   if (!snapshot.run.source) return { initialization: { taskSet: "undetermined", selected: null, valid: null, coverage: null,
     error: snapshot.run.failure?.code ?? null } };
   const names = new Set<string>();
@@ -14,7 +15,14 @@ export async function aggregateMetrics(snapshot: ResultSnapshot, plugins: Metric
   }
   const metrics: MetricResults = Object.create(null) as MetricResults;
   for (const plugin of plugins) {
-    const value = await plugin.compute(structuredClone(snapshot));
+    const output = await plugin.compute(structuredClone(snapshot));
+    if (!output || !Array.isArray(output.files) || !Object.hasOwn(output, "value"))
+      throw new TypeError("Metrics plugin must return { value, files }: " + plugin.name);
+    const { value } = output;
+    for (const file of output.files) {
+      assertJsonValue(file, "metric file");
+      files.push({ ...file, provider: plugin.name });
+    }
     assertJsonValue(value, `metrics.${plugin.name}`);
     metrics[plugin.name] = value;
   }
@@ -44,6 +52,11 @@ export async function aggregateMetrics(snapshot: ResultSnapshot, plugins: Metric
       usage,
       cost: { knownTotal, unknownAttempts, currency: "USD" },
     };
+    files.push({ ...metricFile("execution", "accounting", metrics["attempt-accounting"],
+      !attempts.length ? "unavailable" : records.length < attempts.length || partialAttempts ? "partial" : "complete",
+      definition("duration", "ms", "sum", "committed-attempts", records.length),
+      definition("cost", "USD", "sum", "known-cost-attempts", attempts.length - unknownAttempts)),
+      scope: "all-attempts", provider: "attempt-accounting" });
   }
   return metrics;
 }

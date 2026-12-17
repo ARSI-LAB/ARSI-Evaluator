@@ -1,4 +1,3 @@
-import type { MeasurementMetricFile, MetricResults } from "./metrics.js";
 import type {
   AttemptKey,
   AttemptPaths,
@@ -12,7 +11,7 @@ import type {
   UnitEntry,
 } from "./result.js";
 import type { JsonValue } from "./task.js";
-import type { UnitReportDocument } from "./reporter.js";
+import type { ReportBundle } from "./reporter.js";
 
 export interface RunStore {
   readonly controlDirectory?: string;
@@ -30,6 +29,6 @@ export interface RunStore {
   updateRemoteAttempt?(update: RemoteAttemptUpdate): Promise<void>;
   snapshot(): Promise<ResultSnapshot>;
   /** Resume starts a separate report directory; updates replace the current reports. */
-  saveReportBundle(snapshotDigest: string, metrics: MetricResults, markdown: string, reports: UnitReportDocument[], mode?: "update" | "resume", measurementFiles?: MeasurementMetricFile[]): Promise<void>;
+  saveReportBundle(bundle: ReportBundle): Promise<void>;
   close(): Promise<void>;
 }

@@ -22,20 +22,19 @@ import type {
   RunManifest,
 } from "../../core/contracts/result.js";
 import type { JsonValue } from "../../core/contracts/task.js";
-import type { MeasurementMetricFile, MetricResults } from "../../core/contracts/metrics.js";
 import { fingerprintConfig, hasRunFormat } from "../../core/results/run-manifest.js";
 import { validateLayout, findUnit } from "../../core/results/layout.js";
 import { checkedPath, unitDirectory, resultDirectory, verifyFileManifest } from "../../core/artifacts/artifacts.js";
 import { readAtif } from "../../core/artifacts/read-atif.js";
 import { assertAttemptRecord } from "../../core/results/record-validation.js";
-import { inspectReportPair } from "./report-state.js";
+import { publishReport } from "./report-state.js";
 import { selectAttemptRecords } from "../../core/results/unit-result-resolver.js";
 import { isEvaluationComplete } from "../../core/results/evaluation-outcome.js";
 import { assertSourceLock } from "../../core/results/source-lock.js";
 import { validateRuntimeProvenance } from "../../core/results/runtime-provenance.js";
 import { assertRunIdentity } from "../../core/results/run-identity.js";
 import { assertPreparationDiagnostics, validPreparationBudget } from "../../core/preparation/preparation-validation.js";
-import type { UnitReportDocument } from "../../core/contracts/reporter.js";
+import type { ReportBundle } from "../../core/contracts/reporter.js";
 
 
 export class StoreError extends Error {
@@ -634,147 +633,16 @@ export class LocalRunStore implements RunStore {
     return this.readSnapshot();
   }
 
-  async saveReportBundle(digest: string, metrics: MetricResults, markdown: string, documents: UnitReportDocument[], mode: "update" | "resume" = "update", measurementFiles: MeasurementMetricFile[] = []): Promise<void> {
+  async saveReportBundle(bundle: ReportBundle): Promise<void> {
     return this.write(async () => {
-      const { directory, run } = this.active();
-      if ((await this.readSnapshot()).digest !== digest)
+      const { directory } = this.active();
+      const snapshot = await this.readSnapshot();
+      if (snapshot.digest !== bundle.snapshotDigest)
         throw new StoreError("STORE_SNAPSHOT_CHANGED", "Cannot publish a stale snapshot");
-      if (run.requestedMetrics?.length) {
-        if (mode === "resume" || documents.length) throw new StoreError("REPORT_FAILED", "Measurement runs use one run report");
-        const root = join(directory, "metrics");
-        await mkdir(root, { recursive: true });
-        await checkedPath(directory, "metrics");
-        const files = new Map(measurementFiles.map(file => [file.path, file]));
-        if (files.size !== measurementFiles.length) throw new StoreError("REPORT_FAILED", "Duplicate metric category file");
-        const index: Record<string, JsonValue> = {};
-        const names = new Set([...run.requestedMetrics, ...files.keys()]);
-        for (const name of names) {
-          if (!/^[a-z]+\/[a-z]+$/u.test(name)) throw new StoreError("REPORT_FAILED", "Invalid metric category path");
-          const file = files.get(name);
-          if (!file) {
-            index[name] = { path: null, status: Object.fromEntries(run.units.map(unit => unit.id).map(id =>
-              [findUnit(run, id)!.directory, "unavailable"])) };
-            continue;
-          }
-          if (!file.points.length) {
-            index[name] = { status: file.status, path: null };
-            continue;
-          }
-          const path = name + ".json";
-          const group = name.split("/")[0]!;
-          await mkdir(join(root, group), { recursive: true });
-          await checkedPath(root, group);
-          await atomicWrite(join(root, path), serialized({ schemaVersion: 1, snapshotDigest: digest, points: file.points }));
-          index[name] = { path, status: file.status };
-        }
-        await atomicWrite(join(directory, "report.md"), `<!-- snapshotDigest: ${digest} -->\n<!-- revision: 1 -->\n${markdown}\n`);
-        await atomicWrite(join(root, "index.json"), serialized({ schemaVersion: 1, snapshotDigest: digest, files: index }));
-        return;
+      try { await publishReport(directory, snapshot, bundle, atomicWrite); }
+      catch (error) {
+        throw new StoreError("REPORT_FAILED", error instanceof Error ? error.message : "Report publication failed", error);
       }
-      const ids = new Set<string>(), remaining = new Set(run.units.map(unit => unit.id));
-      for (const document of documents) {
-        if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/u.test(document.id) || ids.has(document.id.toLowerCase()) ||
-            !remaining.delete(document.unitId) || !/^[a-f0-9]{64}$/u.test(document.snapshotDigest))
-          throw new StoreError("REPORT_FAILED", "Unsafe or duplicate independent report target");
-        ids.add(document.id.toLowerCase());
-      }
-      const references = documents.map(({ id, unitId, title, snapshotDigest }) => ({ id, unitId, title, snapshotDigest }));
-      let revision = 1;
-      const documentTexts = (document: UnitReportDocument) => ({
-        metrics: serialized({ schemaVersion: 1, revision, snapshotDigest: document.snapshotDigest,
-          parentSnapshotDigest: digest, unitId: document.unitId, metrics: document.metrics }),
-        report: `<!-- snapshotDigest: ${document.snapshotDigest} -->\n<!-- revision: ${revision} -->\n<!-- parentSnapshotDigest: ${digest} -->\n${document.markdown}\n`,
-      });
-      try {
-        const current = await json<{ revision?: number }>(join(directory, "metrics.json"));
-        // Retain existing envelope metadata when replacing a report.
-        if (Number.isSafeInteger(current.revision) && current.revision !== undefined && current.revision > 0) revision = current.revision;
-      } catch (error) { if (!errno(error, "ENOENT") && !(error instanceof SyntaxError)) throw error; }
-      const recovery = await inspectReportPair(directory, digest);
-      if (recovery) await atomicWrite(join(directory, "report-recovery.json"), serialized(recovery));
-      const metricsText = serialized({ schemaVersion: 1, revision, snapshotDigest: digest, metrics,
-        ...(documents.length ? { reports: references } : {}) });
-      const reportText = `<!-- snapshotDigest: ${digest} -->\n<!-- revision: ${revision} -->\n${markdown}\n`;
-      const files = new Map<string, string>([["metrics.json", metricsText], ["report.md", reportText]]);
-      for (const document of documents) {
-        const texts = documentTexts(document);
-        files.set(`points/${document.id}/metrics.json`, texts.metrics);
-        files.set(`points/${document.id}/report.md`, texts.report);
-      }
-      // Only explicit resume creates a directory. Retries and offline rebuilds update it.
-      const reports = join(directory, "reports");
-      let current: string | undefined;
-      if (await exists(reports)) {
-        await checkedPath(directory, "reports");
-        try {
-          const state = await json<{ directory: unknown }>(await checkedPath(directory, "reports/current.json"));
-          if (typeof state.directory !== "string" || !/^resume-[1-9]\d*$/u.test(state.directory))
-            throw new StoreError("REPORT_FAILED", "Invalid current report directory");
-          current = state.directory;
-        } catch (error) { if (!errno(error, "ENOENT")) throw error; }
-      }
-      const publish = async (name: string, contents: Map<string, string>, create: boolean) => {
-        const target = join(reports, name);
-        const temporary = create ? join(reports, `.report-${randomUUID()}`) : target;
-        await mkdir(temporary, { recursive: true });
-        await checkedPath(directory, relative(directory, temporary).replaceAll("\\", "/"));
-        try {
-          for (const [path, text] of contents) {
-            let parent = temporary;
-            for (const segment of path.split("/").slice(0, -1)) {
-              parent = join(parent, segment);
-              await mkdir(parent, { recursive: true });
-              await checkedPath(directory, relative(directory, parent).replaceAll("\\", "/"));
-            }
-            const relocated = path.endsWith(".md") ? text.replace(/\]\(([^)]+)\)/gu, (match, link: string) => {
-              if (/^(?:[a-z][a-z\d+.-]*:|[/#])/iu.test(link)) return match;
-              const target = relative(directory, resolve(directory, dirname(path), link.replace(/[?#].*$/u, ""))).replaceAll("\\", "/");
-              return contents.has(target) ? match : `](../../${link})`;
-            }) : text;
-            await atomicWrite(join(temporary, path), relocated);
-          }
-          if (create) await rename(temporary, target);
-        } finally { if (create) await rm(temporary, { recursive: true, force: true }); }
-      };
-      if (mode === "resume") {
-        await mkdir(reports, { recursive: true });
-        await checkedPath(directory, "reports");
-        if (current === undefined && !await exists(join(reports, "initial")) && await exists(join(directory, "report.md"))) {
-          const previous = new Map<string, string>();
-          for (const name of ["report.md", "metrics.json"]) {
-            if (await exists(join(directory, name))) previous.set(name, await readFile(await checkedPath(directory, name), "utf8"));
-          }
-          const saved = JSON.parse(previous.get("metrics.json") ?? "{}") as { reports?: { id: string }[] };
-          for (const report of saved.reports ?? []) {
-            if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/u.test(report.id)) throw new StoreError("REPORT_FAILED", "Unsafe saved report ID");
-            for (const file of ["report.md", "metrics.json"]) {
-              const path = `points/${report.id}/${file}`;
-              if (await exists(join(directory, path))) previous.set(path, await readFile(await checkedPath(directory, path), "utf8"));
-            }
-          }
-          await publish("initial", previous, true);
-        }
-        const names = (await readdir(reports)).filter(name => /^resume-[1-9]\d*$/u.test(name));
-        current = `resume-${Math.max(0, ...names.map(name => Number(name.slice(7)))) + 1}`;
-        await publish(current, files, true);
-        await atomicWrite(join(reports, "current.json"), serialized({ directory: current }));
-      } else if (current !== undefined) await publish(current, files, false);
-      if (documents.length) {
-        await mkdir(join(directory, "points"), { recursive: true });
-        await checkedPath(directory, "points");
-        for (const document of documents) {
-          const target = join(directory, "points", document.id);
-          await mkdir(target, { recursive: true });
-          await checkedPath(directory, "points/" + document.id);
-          const texts = documentTexts(document);
-          await atomicWrite(join(target, "metrics.json"), texts.metrics);
-          await atomicWrite(join(target, "report.md"), texts.report);
-        }
-      }
-      await atomicWrite(join(directory, "metrics.json"), metricsText);
-      await atomicWrite(join(directory, "report.md"), reportText);
-      if (recovery) await atomicWrite(join(directory, "report-recovery.json"),
-        serialized({ ...recovery, status: "repaired", rebuiltDigest: digest, repairedAt: new Date().toISOString() }));
     });
   }
 

@@ -113,7 +113,7 @@ test("continuous quality scores complete without a correctness denominator", asy
   setHarnessVerdict(record, { score: -0.5, passed: null, details: { protocol: "healthbench-custom-v1" } });
   expect(() => assertAttemptRecord(record)).not.toThrow();
   expect(computeSuccessRate(snapshot)).toMatchObject({ applicable: false, denominator: null, rate: null });
-  expect(await new QualityScoreMetrics().compute(snapshot)).toMatchObject({ measured: 1, rawMean: -0.5, mean: 0 });
+  expect(await new QualityScoreMetrics().calculate(snapshot)).toMatchObject({ measured: 1, rawMean: -0.5, mean: 0 });
   record.assessment = { status: "unavailable", reason: "No score" };
   Reflect.set(record.assessment, "score", -0.5);
   expect(() => assertAttemptRecord(record)).toThrow();
@@ -124,7 +124,7 @@ test("quality metrics report zero attempted accuracy for all NOT_ATTEMPTED answe
   snapshot.run.units = testUnits(["pass"]); snapshot.records = snapshot.records.slice(0, 1); snapshot.pendingUnitIds = [];
   const record = snapshot.records[0]!;
   setHarnessVerdict(record, { score: 0, passed: false, details: { protocol: "simpleqa-simple-evals-v1", grade: "NOT_ATTEMPTED" } });
-  expect(await new QualityScoreMetrics().compute(snapshot)).toMatchObject({ simpleqa: { accuracyGivenAttempted: 0, f1: 0, notAttemptedRate: 1 } });
+  expect(await new QualityScoreMetrics().calculate(snapshot)).toMatchObject({ simpleqa: { accuracyGivenAttempted: 0, f1: 0, notAttemptedRate: 1 } });
 });
 
 test("quality metrics keep TriviaQA EM and partial token F1 separately", async () => {
@@ -132,5 +132,5 @@ test("quality metrics keep TriviaQA EM and partial token F1 separately", async (
   snapshot.run.units = testUnits(["pass"]); snapshot.records = snapshot.records.slice(0, 1); snapshot.pendingUnitIds = [];
   const record = snapshot.records[0]!;
   setHarnessVerdict(record, { score: 0, passed: false, details: { method: "trivia", exactMatch: false, f1: 2 / 3 } });
-  expect(await new QualityScoreMetrics().compute(snapshot)).toMatchObject({ mean: 0, triviaqa: { measured: 1, exactMatch: 0, f1: 2 / 3 } });
+  expect(await new QualityScoreMetrics().calculate(snapshot)).toMatchObject({ mean: 0, triviaqa: { measured: 1, exactMatch: 0, f1: 2 / 3 } });
 });

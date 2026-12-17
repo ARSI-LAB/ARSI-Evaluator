@@ -150,12 +150,12 @@ test("offline kernel reports use current profile metadata and link only declared
   snapshot.run.protocol = operatorIdentity;
   snapshot.records = [kernelRecord(snapshot.records[0]!.key, { passed: true, score: 1, details: { protocol: "kernel-v1", profiling } })];
   const metrics = new KernelMetrics();
-  const summary = await metrics.compute(snapshot);
+  const summary = await metrics.calculate(snapshot);
   const report = renderKernelTables(summary).join("\n");
   expect(report).toContain("/profiling/original-result.json)");
   expect(report).not.toMatch(/undeclared|unsafe\.log|outside\.csv/u);
   profiling.kernels[0]!.metadata.outputPolicy = "kernel-last-block-v1";
-  await expect(metrics.compute(snapshot)).rejects.toThrow(/outputPolicy/);
+  await expect(metrics.calculate(snapshot)).rejects.toThrow(/outputPolicy/);
 });
 
 test("roofline picks the busiest pipe with underutilized priority", () => {

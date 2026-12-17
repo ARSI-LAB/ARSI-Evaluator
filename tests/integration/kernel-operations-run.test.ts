@@ -113,8 +113,8 @@ test.skipIf(process.platform === "win32")("YAML bench publishes only candidate t
   expect(operatorResult(result.snapshot.records[0]!)).not.toHaveProperty("score");
   const report = await readFile(join(result.runDirectory, "report.md"), "utf8");
   expect(report).toContain("0.125");
-  const metrics = JSON.parse(await readFile(join(result.runDirectory, "metrics.json"), "utf8"));
-  expect(metrics.metrics.kernel).toMatchObject({ measured: 1, passed: 0, rows: [{ candidateMs: 0.125, speedup: null, passed: null }] });
+  const metrics = JSON.parse(await readFile(join(result.runDirectory, "metrics/performance/latency.json"), "utf8"));
+  expect(metrics.data).toMatchObject({ measured: 1, passed: 0, rows: [{ candidateMs: 0.125, speedup: null, passed: null }] });
 });
 
 test.skipIf(process.platform === "win32")("YAML bench rejects an invalid duration without turning it into a candidate zero score", async () => {
@@ -140,7 +140,7 @@ test.skipIf(process.platform === "win32")("YAML full-call saves a locked replay 
   expect(result.snapshot.records[0]).toMatchObject({ executionStatus: "completed", assessment: { status: "valid" },
     result: { payload: { passed: true, details: { fullCall: { meanMs: 1.25, invocationIds: ["i0"] } } } } });
   expect(result.native.request.hashes[result.native.request.replay]).toMatch(/^[0-9a-f]{64}$/);
-  const metrics = JSON.parse(await readFile(join(result.runDirectory, "metrics.json"), "utf8"));
-  expect(metrics.metrics.kernel).toMatchObject({ measured: 1, passed: 1, rows: [{ valid: true, candidateMs: 1.25, speedup: null }] });
+  const metrics = JSON.parse(await readFile(join(result.runDirectory, "metrics/performance/latency.json"), "utf8"));
+  expect(metrics.data).toMatchObject({ measured: 1, passed: 1, rows: [{ valid: true, candidateMs: 1.25, speedup: null }] });
   expect(await readFile(join(result.runDirectory, "report.md"), "utf8")).toContain("Full-call");
 });
