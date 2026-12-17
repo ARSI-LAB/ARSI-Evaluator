@@ -164,7 +164,7 @@ Supports --model/--endpoint/--api-key-env or literal --api-key. Last two are mut
 
 ## Resume and Rebuild Reports
 
-Only runs using `schemaVersion: 3` and `protocol.recovery: resume` can resume. Use the release that created older runs to inspect or report them. Start a fresh run when switching to this format. A single-run protocol still supports offline reporting.
+Only runs using `schemaVersion: 4` and `protocol.recovery: resume` can resume. Use the release that created older runs to inspect or report them. Start a fresh run when switching to this format. A single-run protocol still supports offline reporting.
 
 ```bash
 arsi-evaluator run first-run.yaml --resume
@@ -208,7 +208,7 @@ Open `report.md` in the run directory. If a score is missing, check selection an
 
 Harness omits full prompts and reference answers from the result summary by default. To retain them, set `evaluation.includeTaskAnswer: true` and inspect `result.payload.task`. The `answer` field is only present if the benchmark discloses it. Multi-step tasks retain the last step. Check sessions, trajectories and files for task content before sharing.
 
-SimpleAgent records reported model calls, compaction, auxiliary calls and cache reads and writes. `usage` aggregates `accounting.usage` for currently selected records. With attempt history, `attempt-accounting` includes all attempts, including usage saved before failure, timeout or cancellation. `covered` counts records with a known value. `partialAttempts` counts attempts with incomplete accounting. Trajectory checkpoints are cumulative. Adding them double-counts usage. Preserve unknowns and verify billing with the provider.
+SimpleAgent records reported model calls, compaction, auxiliary calls and cache reads and writes. `usage` aggregates `accounting.observations` for currently selected records. With attempt history, `attempt-accounting` includes all attempts, including usage saved before failure, timeout or cancellation. `covered` counts records with a known value. `partialAttempts` counts attempts with incomplete accounting. Trajectory checkpoints are cumulative. Adding them double-counts usage. Preserve unknowns and verify billing with the provider.
 
 ### DSH Tool Output
 
@@ -332,3 +332,7 @@ arsi-evaluator benchmark list --patch ./patch.yaml
 `list --json` preserves all version names and alias groups. `info` prints JSON including resolved settings per version. External plugins require an explicit `--patch`. Running `benchmark` without a subcommand shows group help.
 
 [Artifact specification](reference/artifacts.md)
+
+## Cleanup after cancellation
+
+Set `run.cleanupTimeoutSeconds` to change the single cleanup budget per attempt (default 120 seconds). Unconfirmed cleanup stops dispatch. Inspect `result.json` and follow the [node recovery procedure](../development/resource-lifecycle.en.md) before resuming.

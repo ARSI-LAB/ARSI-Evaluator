@@ -27,7 +27,7 @@
 | `assessment.passed` 和 `assessment.score` | 只在有效结论中可选。未测量就省略。答错可得到有效零分，性能测量可以有效且没有这两个字段。 |
 | `result` | 带有 `schema`、`version` 和 `payload` 的领域证据。有效结论必须有此项。 |
 
-`manifest.json` 和 `result.json` 使用 `schemaVersion: 3`。单条错误的版本号独立，`errors[].schemaVersion` 为 `1`。命令行与报告根据上表字段生成便于阅读的状态。旧结果用生成它们的版本查阅。参见[结果文件](results.zh-CN.md)。
+`manifest.json` 和 `result.json` 使用 `schemaVersion: 4`。单条错误的版本号独立，`errors[].schemaVersion` 为 `1`。命令行与报告根据上表字段生成便于阅读的状态。旧结果用生成它们的版本查阅。参见[结果文件](results.zh-CN.md)。
 
 - **Agent 解题超时**：整题还有时间时默认验证已有产物。总时限已耗尽或显式关闭超时后验证时，结果为 `timed-out`，计有效 0 分，`result.payload.verdict` 为 null。[超时与并发](../concurrency.zh-CN.md)
 - **系统故障**导致无法可靠判断时，结果为不可用或无效。可恢复的网络操作在各自预算内重试。Harness 还允许在模型流式响应截断时重跑整个单元，前提是协议允许恢复、已确认清理且重试预算尚未耗尽。见[网络重试](../network-retry.zh-CN.md)。

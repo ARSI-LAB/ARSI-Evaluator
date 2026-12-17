@@ -64,7 +64,7 @@ These names are used by `benchmark info`, `init --benchmark`, and YAML. External
 | Office, `code`, `web`, and `security` | `workbuddy` | `scenario`: `office`, `code`, `web`, or `security`; defaults to `code`; Docker required |
 | Custom Harbor task packages | `harbor` | Local directories, pinned archives, GitHub, or Harbor registry sources; executes the task protocol |
 | Document tasks | `docops` | [Bundled plugin and sample](../../plugins/docops/README.md). Requires Docker. |
-| Inference engines | `agentx`, `aisbench`, `aisbench-native`, `recommendation` | [AgentX](benchmarks/agentx.md), [AISBench](benchmarks/aisbench.md), [recommendation](benchmarks/recommendation.md). Interpret throughput and latency by workload. |
+| Inference engines | `agentx`, `aisbench`, `recommendation` | [AgentX](benchmarks/agentx.md), [AISBench](benchmarks/aisbench.md), [recommendation](benchmarks/recommendation.md). Interpret throughput and latency by workload. |
 | Operators | `kernel` | [Correctness and NPU performance of existing kernels](benchmarks/kernel-npu.md); local serial execution without model calls |
 
 ```bash

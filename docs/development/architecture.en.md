@@ -141,7 +141,7 @@ In this example the first answer belongs to step one. The task's `solve` and `ve
 
 ### Who checks whether artifacts were saved
 
-In the three-step example, suppose the first archive was saved and the second export failed after the timeout. The task has `executionStatus` set to `timed-out`, a valid zero in `assessment`, and `partial` in `collection.artifacts`. These fields describe how execution ended, how the task scored and what remains available for review.
+In the three-step example, suppose the first archive was saved and the second export failed after the timeout. The task has `executionStatus` set to `timed-out`, a valid zero in `assessment`, and `partial` in `collection.groups["work-products"].status`. These fields describe how execution ended, how the task scored and what remains available for review.
 
 1. **The benchmark defines what to keep.** A Harbor task can list files in the workspace. The archive can still be created if an optional source is absent. The verifier decides whether the submission satisfies the task.
 2. **The protocol declares and collects artifacts.** [Harness](../../src/domains/harness/execution/run-attempt-step.ts) identifies artifact directories with `evidence.artifacts` and registers expected files at their final paths with `evidence.require`. On interruption, the protocol gets a separate cleanup budget to try the export. Existing requirements still apply.
@@ -154,15 +154,15 @@ When adding a domain, define when each file becomes required and where it should
 
 ### Resource ownership and recovery
 
-`resources.acquire` defaults to private attempt ownership. Register other cleanup with `resources.defer`. To share resources across attempts, declare a key, a `run` or `worker` scope, `shared` or `exclusive` access, and `recreatable` or `stateful` state. Local workers live for one run. Remote schedulers starting a process per attempt reject these shared scopes.
+`resources.acquire` defaults to the enclosing stage or attempt. Specify ownership explicitly. Use `resources.plan` to declare cleanup dependencies. Declare shared keys, scopes, access and state in advance. See [resource ownership, cleanup and recovery](resource-lifecycle.en.md).
 
 The [pool](../../src/core/execution/resource-pool.ts) coalesces allocations. Obtain exclusive leases in declaration order. Waiters can cancel. Private resources close in reverse order before shared leases return. Unconfirmed cleanup blocks reuse while preserving an existing valid assessment. The owner closes shared resources in reverse creation order. Stateful resources imply `single-run` and disable automatic retries, manual retries and resume. A protocol can restrict recovery further. The host checks cancellation, cleanup, recovery and retry limits before applying the protocol's network retry policy.
 
-If an environment or private resource arrives after cancellation, the host immediately releases it under a fresh deadline. It tracks the release separately from the interrupted acquisition. Even an immediate release failure sets `unconfirmed` and stops dispatch. A resource arriving after the wait deadline still gets a release attempt, and the sealed record keeps its unconfirmed status.
+All remaining actions share one cleanup deadline after cancellation. The framework still attempts to release late allocations. When the deadline expires, dispatch stops and files with unconfirmed writers are quarantined. Late releases cannot change a sealed record.
 
 ### Results and offline reads
 
-`manifest.json` and attempt `result.json` require `schemaVersion: 3`. Protocol identity locks the name, version, subject, payload schema and version, directory root, layout version, recovery policy and digest of shared resource declarations. Start a new run if identity changes. Read old runs with the release that wrote them. The current Store checks the version before acquiring a writer lock and never upgrades a directory.
+`manifest.json` and attempt `result.json` require `schemaVersion: 4`. Protocol identity locks the name, version, subject, payload schema and version, directory root, layout version, recovery policy and digest of shared resource declarations. Start a new run if identity changes. Read old runs with the release that wrote them. The current Store checks the version before acquiring a writer lock and never upgrades a directory.
 
 [AttemptRecord](../../src/core/contracts/result.ts) separates execution, cleanup, timing, usage and failures from `assessment.status`. A `valid` assessment may include a boolean `passed` or a finite `score`. Omit either if unmeasured. An `invalid` or `unavailable` assessment must explain why. Inference can produce a valid measurement without a score. User acceptance thresholds leave these observations intact. Domain data lives in `result: { schema, version, payload }`.
 
@@ -239,7 +239,7 @@ When `taskImage()` builds a local task snapshot, it starts a [package relay](../
 
 ## Benchmarks and Plugin Registration
 
-The [composition entry](../../src/plugins/index.ts) combines built-ins. Six host roles cover `benchmark`, `environment`, `scheduler`, `store`, `metrics` and `reporter`. Use `registerProtocol` to declare execution semantics and `registerComponent` to provide a domain component identified by contract and name. Each protocol defines the slots it needs. New backends and drivers require no changes to the host role list.
+The [composition entry](../../src/plugins/index.ts) combines built-ins. Six host roles cover `benchmark`, `environment`, `scheduler`, `store`, `metrics` and `reporter`. Use `registerDomain` to declare execution semantics and `registerComponent` to provide a domain component identified by contract and name. Each protocol defines the slots it needs. New backends and drivers require no changes to the host role list.
 
 Select a benchmark, version, scenario and source in `benchmark`. Configure protocol behavior in `evaluation`. Resolution selects the profile default or an allowed override before reading named targets. The protocol resolves domain fields and references. Registration and validation must allocate no execution resources. See [Plugin Development](plugins.en.md).
 
@@ -268,3 +268,5 @@ Update both language versions when responsibilities, calls, or ownership change.
 In `harness`, the benchmark declares public files through `PublicTask.attachments`. The source lock records digests and the execution environment stages files. Harness [checks attachments against the source](../../src/domains/harness/execution/attachments.ts) and [checks input support before solving](../../src/domains/harness/execution/attempt-resources.ts). `runtimes/multimodal` reads the actual files, verifies digests and renders requested PDF pages. Adapters build messages for each solver. See [multimodal development](multimodal.en.md). For images in load tests, see [inference workloads](../users/benchmarks/inference-workloads.md).
 
 [Artifact specification](../users/reference/artifacts.md)
+
+[Resource lifecycle and extension points](resource-lifecycle.en.md)

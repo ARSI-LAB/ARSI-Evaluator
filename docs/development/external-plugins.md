@@ -231,7 +231,7 @@ evaluation:
 | `register` 注册公共角色 | `benchmark`、`environment`、`scheduler`、`store`、`reporter` 使用同名顶层字段，`metrics` 是列表 |
 | `registerComponent` 提供 Harness 组件 | `evaluation.solver` 或 `evaluation.verifier`，需要模型时可用 `service` 选择已声明的服务 |
 | `registerComponent` 提供推理驱动 | 由推理协议和 Profile 选择，目标和负载见[推理配置](../users/benchmarks/inference-workloads.zh-CN.md) |
-| `registerProtocol` 定义新评测 | 顶层 `protocol` 选名称，`evaluation` 放该协议的配置，见[记忆示例](add-domain.md) |
+| `registerDomain` 定义新评测 | 顶层 `protocol` 选名称，`evaluation` 放该协议的配置，见[记忆示例](add-domain.md) |
 
 patch 只告诉宿主去哪里加载代码。默认组合见[Benchmark 开发指南](benchmarks.md)。
 
@@ -302,3 +302,5 @@ Ray 不会把提交端的插件源码、`node_modules` 或本机 patch 路径自
 交付外部插件前，至少检查编译、patch 加载、未知字段拒绝、一次受控运行、结果中的自定义字段和离线报告重建。有资源的插件还要验证失败与取消后的释放；接入 Ray 时单独验证节点部署。可参考仓库已有的独立插件 [DocOps](../../plugins/docops/README.md) 和[插件错误处理](diagnostics.md)。
 
 [产物规范](../users/reference/artifacts.zh-CN.md)
+
+[资源生命周期和扩展接口](resource-lifecycle.md)

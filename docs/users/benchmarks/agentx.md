@@ -1,5 +1,7 @@
 # AgentX Performance Evaluation
 
+> Global service profiling requires `evaluation.profiling.exclusive: true`. Reserve the profiling window for this run and use the same trace directory for all controllers. See [ownership and recovery](../../development/resource-lifecycle.en.md).
+
 > English | [中文](./agentx.zh-CN.md)
 
 Use `evaluation.target`, `evaluation.workload`, `evaluation.concurrency` and `evaluation.collect` to select a load and measurement mode. [Inference workload configuration](./inference-workloads.md)

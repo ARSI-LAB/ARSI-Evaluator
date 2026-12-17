@@ -120,7 +120,7 @@ flowchart TD
 | 准备任务 | 识别哪条输入有问题，例如某个算子缺少回放文件 | 将单项失败和可执行项分开，按 `run.onError` 继续或停止。来源变化、整批配置错误和取消仍会中止准备 |
 | 准备环境 | 说明要安装什么、在哪个环境执行，使用框架传入的取消信号 | 在工作获得准备名额后开始计时。每个环境有自己的时限，等待共享安装描述占用该环境的时间。单项超时不取消其他任务共用的安装描述 |
 | 执行与判定 | 决定步骤、步骤间的状态交接和证据要求，判断测量或答题是否有效 | 记录实际执行状态和耗时。执行返回后停止整题计时，单独限时释放资源 |
-| 中断与收尾 | 停止请求和文件写入，确认远端作业已停止，交回已知用量 | 等待实际操作结束，再逆序执行清理。超时或无法确认清理时记录 `unconfirmed` 并停止后续派发 |
+| 中断与收尾 | 停止请求和文件写入，确认远端作业已停止，交回已知用量 | 按资源依赖停止工作、确认停止、回收证据和释放资源。超时或无法确认清理时记录 `unconfirmed` 并停止后续派发 |
 | 保存与重读 | 定义结果的含义、校验方式和汇总方法 | 固定目录和标识，保存结论、清理状态、用量与文件清单。离线报告读取同一份记录 |
 
 例如，验证前把工作区交给验证器属于执行过程。验证完成后删除容器属于最终清理。如果后者失败，已验证的分数仍然有效，但继续使用这台机器的风险要单独处理。相反，若模型在回答中途被取消，已经记录的用量仍然有用，却不能据此推断回答正确或费用完整。
@@ -141,7 +141,7 @@ flowchart TD
 
 ### 谁来判断产物是否收齐
 
-沿用上面的三步任务。假设第一步的归档已经保存，第二步超时后导出失败。此时 `executionStatus` 记录整题超时，`assessment` 保留有效零分，`collection.artifacts` 是 `partial`。这三个字段分别说明执行怎样结束、整题如何计分、产物是否收齐。
+沿用上面的三步任务。假设第一步的归档已经保存，第二步超时后导出失败。此时 `executionStatus` 记录整题超时，`assessment` 保留有效零分，`collection.groups["work-products"].status` 是 `partial`。这三个字段分别说明执行怎样结束、整题如何计分、产物是否收齐。
 
 1. **题库定义要保留什么。** 例如 Harbor 任务可以指定工作区里的文件。允许某个源文件不存在时，归档仍然可以成功。文件内容是否符合题目要求，由验证器判断。
 2. **领域协议声明并采集产物。** [Harness](../../src/domains/harness/execution/run-attempt-step.ts) 用 `evidence.artifacts` 标出产物目录，用 `evidence.require` 登记最终应保存的文件。中断后协议用独立的清理时间尝试导出，已经登记的要求仍然有效。
@@ -154,15 +154,15 @@ flowchart TD
 
 ### 资源和恢复
 
-`resources.acquire` 默认只在本次尝试内有效。使用 `resources.defer` 注册额外的清理动作。跨尝试复用必须声明资源键、`run` 或 `worker` 作用域、`shared` 或 `exclusive` 访问策略以及 `recreatable` 或 `stateful` 状态。当前本地 worker 随一次运行结束。每次尝试独立启动进程的远端调度器拒绝这种复用。
+`resources.acquire` 默认跟随当前阶段或尝试，调用时必须显式声明所有权。`resources.plan` 按依赖组织清理。预先声明跨尝试资源的键、范围、共享方式和状态。详见[资源的归属、清理和恢复](resource-lifecycle.md)。
 
 [资源池](../../src/core/execution/resource-pool.ts) 合并并发创建。独占资源按声明顺序取得，等待可以取消。私有资源逆序清理后才交还共享租约。清理无法确认时停止复用，同时保留已经产生的有效结论。资源所有者结束时按创建顺序的反序关闭。`stateful` 资源令协议成为 `single-run`，禁止自动重试、补测和续跑。可重建的协议仍可自行限制恢复。可自动重试的网络失败由协议声明，宿主先检查取消、清理、恢复资格和次数上限。
 
-取消后才创建成功的环境和私有资源会立即进入限时清理。框架分别记录申请中断和释放结果。即使释放很快就报错，也会标记 `unconfirmed` 并停止派发。资源若在等待时限之后才返回，框架仍会尝试释放，已经封存的未确认状态保持不变。
+取消后所有剩余动作共用清理截止时间。迟到的资源仍会尝试释放。超过预算时停止派发，隔离未确认稳定的文件。后台释放成功也不会改写已封存的记录。
 
 ### 结果与离线读取
 
-`manifest.json` 和每次尝试的 `result.json` 使用 `schemaVersion: 3`。协议身份锁定协议名、版本、被测对象、结果结构与版本、证据根目录、布局版本、恢复策略和共享资源声明摘要。切换身份须新建运行。历史结果只能交给写出它们的版本读取。当前 Store 在取得写锁之前检查格式，不转换旧目录。
+`manifest.json` 和每次尝试的 `result.json` 使用 `schemaVersion: 4`。协议身份锁定协议名、版本、被测对象、结果结构与版本、证据根目录、布局版本、恢复策略和共享资源声明摘要。切换身份须新建运行。历史结果只能交给写出它们的版本读取。当前 Store 在取得写锁之前检查格式，不转换旧目录。
 
 [AttemptRecord](../../src/core/contracts/result.ts) 单独记录执行状态、清理状态、计时、用量和错误。`assessment.status` 为 `valid`、`invalid` 或 `unavailable`。只有有效结论能包含布尔 `passed` 或有限的 `score`。未测量时省略相应字段。推理测量可以有效且没有分数。用户设定的验收阈值不改变这些原始事实。领域数据放在 `result: { schema, version, payload }` 中。
 
@@ -239,7 +239,7 @@ Docker 读取构建目录中的文件和权限来计算镜像缓存键。缓存�
 
 ## Benchmark 与插件注册
 
-[注册入口](../../src/plugins/index.ts) 组合内置实现。六个公共角色为 `benchmark`、`environment`、`scheduler`、`store`、`metrics`、`reporter`。通过 `registerProtocol` 声明执行协议，通过 `registerComponent` 注册按契约标识和名称选择的领域组件。协议决定需要哪些角色，新增驱动或后端无需扩展公共枚举。
+[注册入口](../../src/plugins/index.ts) 组合内置实现。六个公共角色为 `benchmark`、`environment`、`scheduler`、`store`、`metrics`、`reporter`。通过 `registerDomain` 声明执行协议，通过 `registerComponent` 注册按契约标识和名称选择的领域组件。协议决定需要哪些角色，新增驱动或后端无需扩展公共枚举。
 
 用户在 `benchmark` 选择题库、版本、场景和来源，在 `evaluation` 配置该协议的行为。先用 Profile 的 `protocol` 或允许的覆盖选中协议，再由协议解析专有字段和引用。加载器在解析命名 target 之前检查兼容性。配置校验和注册不能分配执行资源。详见[插件开发与加载](plugins.md)。
 
@@ -268,3 +268,5 @@ Docker 读取构建目录中的文件和权限来计算镜像缓存键。缓存�
 在 `harness` 中，题库用 `PublicTask.attachments` 声明公开文件。来源锁保存摘要，执行环境准备文件。Harness [核对附件与来源](../../src/domains/harness/execution/attachments.ts)，在[作答前检查输入能力](../../src/domains/harness/execution/attempt-resources.ts)。`runtimes/multimodal` 从执行环境读文件，确认内容摘要并按需渲染 PDF 页。各作答工具把内容转换成自己的消息格式。见[多模态插件开发](multimodal.md)。推理压测中生成图片负载走[推理配置](../users/benchmarks/inference-workloads.zh-CN.md)。
 
 [产物规范](../users/reference/artifacts.zh-CN.md)
+
+[资源生命周期和扩展接口](resource-lifecycle.md)

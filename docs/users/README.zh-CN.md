@@ -64,7 +64,7 @@
 | 办公、代码、网页、安全任务 | `workbuddy` | `scenario` 选 `office`、`code`、`web`、`security`，默认 `code`；使用 Docker |
 | 自有 Harbor 任务包 | `harbor` | 配置本地目录、固定归档、GitHub 或 Harbor registry 来源；按任务协议执行 |
 | 文档操作 | `docops` | [随包提供的插件与示例](../../plugins/docops/README.md)，使用 Docker |
-| 推理引擎 | `agentx`、`aisbench`、`aisbench-native`、`recommendation` | [AgentX](benchmarks/agentx.zh-CN.md)、[AISBench](benchmarks/aisbench.zh-CN.md)、[推荐](benchmarks/recommendation.zh-CN.md)。按负载查看吞吐、延迟等指标 |
+| 推理引擎 | `agentx`、`aisbench`、`recommendation` | [AgentX](benchmarks/agentx.zh-CN.md)、[AISBench](benchmarks/aisbench.zh-CN.md)、[推荐](benchmarks/recommendation.zh-CN.md)。按负载查看吞吐、延迟等指标 |
 | 算子 | `kernel` | [已有 kernel 的正确性与 NPU 性能评测](benchmarks/kernel-npu.zh-CN.md)；本地串行，不调用模型 |
 
 ```bash

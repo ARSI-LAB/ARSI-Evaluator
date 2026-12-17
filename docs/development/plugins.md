@@ -15,8 +15,8 @@
 1. 调用 `registerProfile` 发布默认 `protocol` 和可选的 `protocols` 列表。覆盖项必须属于该列表。只声明默认协议时仅允许使用该协议。未提供或继承默认协议时，实验必须显式指定 `protocol`。公开 YAML 在 `benchmark` 下选择来源、版本和场景，在 `evaluation` 下填写领域参数。Profile 中的组件默认值写在 `defaults.components`。
 2. 用 `register("benchmark", …)` 提供 [UnitSource](../../src/core/contracts/protocol.ts)。`enumerate` 返回可独立调度的 `EvaluationUnit`，`prepare` 返回有相同 `id` 的领域任务。`planRun` 可选。无需为新领域实现求解或验证接口。
 3. 通过 `registerComponent(contract, name, validate, factory, transport?, extensions?)` 注册能力。契约提供带版本标识和运行时类型检查。例如 `memory.backend@1`。同一契约下的实现名唯一。`validate` 先检查配置，工厂随后创建实例。插件从包根导入公共类型。
-4. 用 `registerProtocol(name, registration)` 声明组件槽、纯结果编解码器和 `create(config, source)`。`slots` 中每个槽指定契约、是否必选、服务和默认实现。至多一个槽可设 `runtime: true` 以安装运行时。`benchmarkServiceFields` 声明题库使用的服务引用，例如 Harness 的 `judgeService`。`normalize` 将领域参数解析为 `components` 和可选的 `protocolOptions`，两者的字段名不能重叠。`validateOptions` 在本机和 Ray 节点校验可传输的领域参数。`resolveReferences` 只解析配置引用，`validateProfile` 和 `validateResolved` 校验领域设置。注册、预览及校验阶段不能启动评测。
-5. 在 `execute` 中调用 `context.component(slot, contract)`。用 `stage` 记录步骤，将 `signal` 传给所有长操作。默认私有资源用 `resources.acquire` 获取，其他清理动作交给 `resources.defer`。跨尝试复用的键、作用域、独占策略和状态须预先声明。详见[资源和恢复](architecture.md#资源和恢复)。
+4. 用 `registerDomain(definition)` 声明组件槽、纯结果编解码器和 `create(config, source)`。`components` 中每个槽指定契约、是否必选、服务和默认实现。至多一个槽可设 `runtime: true` 以安装运行时。`benchmarkServiceFields` 声明题库使用的服务引用，例如 Harness 的 `judgeService`。`normalize` 将领域参数解析为 `components` 和可选的 `protocolOptions`，两者的字段名不能重叠。`validateOptions` 在本机和 Ray 节点校验可传输的领域参数。`resolveReferences` 只解析配置引用，`validateProfile` 和 `validateResolved` 校验领域设置。注册、预览及校验阶段不能启动评测。
+5. 在 `execute` 中调用 `context.component(slot, contract)`。用 `runStage` 管理阶段，用 `activity` 记录操作耗时，将 `signal` 传给所有长操作。显式声明所有权，资源用 `resources.acquire` 获取，其他清理动作交给 `resources.plan`。跨尝试复用的键、作用域、独占策略和状态须预先声明。详见[资源和恢复](architecture.md#资源和恢复)。
 6. 用 `evidence.write` 独占写入尝试目录内的相对路径，用 `evidence.retain` 留下中断时可用的部分数据。`codec.parse` 负责验证，不填默认值或转换旧数据。`assess` 只返回结论。离线需要检验结论一致性时使用 `codec.validateAssessment`。在线与离线必须使用同一编解码器。
 
 [协议注册类型](../../src/config/profile-schema.ts)和[执行上下文](../../src/core/contracts/protocol.ts)分别定义了装配期和执行期能力。插件在宿主进程运行，只加载可信代码。
@@ -38,7 +38,7 @@ return prepareEnvironment("verify", async signal => {
 });
 ```
 
-执行阶段的异步操作要返回实际工作的 Promise。收到取消信号后，驱动仍要确认远端任务已停止。如果无法确认，应报告 `CLEANUP_FAILED` 或 `CLEANUP_TIMEOUT`。用 `resources.defer` 注册最终释放动作，使用回调收到的新信号。依赖某个资源的动作要在该资源之后注册，清理时会先执行。框架封存记录前可通过 `evidence.account` 提交已经观测到的用量。详见[框架职责](architecture.md#哪些事由框架保证)。
+执行阶段的异步操作要返回实际工作的 Promise。收到取消信号后，驱动仍要确认远端任务已停止。如果无法确认，应报告 `CLEANUP_FAILED` 或 `CLEANUP_TIMEOUT`。用 `resources.plan` 注册最终释放动作，使用回调收到的新信号。用 `after` 表达先后顺序，用 `requires` 表达必须满足的条件。框架封存记录前可通过 `evidence.account` 提交已经观测到的用量。详见[框架职责](architecture.md#哪些事由框架保证)。
 
 ## 扩展 doctor 和 inspect
 
@@ -64,7 +64,7 @@ const binding: InferenceTargetAdapter = {
 ctx.evaluator.registerComponent(driverContract, "foo", validateFoo, createFoo, undefined, { binding });
 ```
 
-`loadKey` 对应 `evaluation.target.load.foo`。`bind` 是纯函数，可返回 `driverConfig`、`driverName`、`benchmarkDefaults` 与 `performanceDefaults`。同一个 target 可包含多个驱动的配置块。只需要模型服务的驱动可省略绑定。同步 SDK 的 `resolveConfig` 需要当前注册表的 `ctx.evaluator.profiles()`。推理 Profile 在 `evaluation.workloads` 中声明负载预设与 `dataOnlyActions`。插件可以用 `nativeArguments(args, reserved)` 检查原生参数。
+`loadKey` 对应 `evaluation.target.load.foo`。`bind` 是纯函数，可返回 `driverConfig`、`driverName`、`benchmarkDefaults` 与 `performanceDefaults`。同一个 target 可包含多个驱动的配置块。只需要模型服务的驱动可省略绑定。同步 SDK 的 `resolveConfig` 需要当前注册表的 `ctx.evaluator.configCatalog()`。推理 Profile 在 `evaluation.workloads` 中声明负载预设与 `dataOnlyActions`。插件可以用 `nativeArguments(args, reserved)` 检查原生参数。
 
 ## 插件种类
 
@@ -84,13 +84,13 @@ Benchmark 的 `resolveSource`、`enumerate` 第三参数及 `prepare`、`planRun
 
 组件内部有独立子步骤时，可提供唯一的 `operationId` 和 `status`（`started`、`updated`、`completed`、`failed`、`cancelled`）。同一子步骤沿用 ID，结束后不能复用；核心将其放在调用方操作之下，并在父步骤结束时关闭尚未结束的子步骤。共享镜像构建向各等待者发布相同的组件操作 ID，各等待者的任务和 attempt 身份仍由核心补充。
 
-一个 Cordis 模块可以注册多个实现。`register` 接受六种公共角色。`registerComponent` 按带版本的约定注册作答、验证、发压等能力。`registerProtocol` 声明如何选择和使用它们。一个协议也可以完全不需要额外组件，例如 `operator`。
+一个 Cordis 模块可以注册多个实现。`register` 接受六种公共角色。`registerComponent` 按带版本的约定注册作答、验证、发压等能力。`registerDomain` 声明如何选择和使用它们。一个协议也可以完全不需要额外组件，例如 `operator`。
 
 记录型 Benchmark 的定义放在 `src/domains/harness/benchmarks/definitions/`：各题库文件负责题目转换和选择评分入口，`records.ts` 负责记录校验与任务构造，`prompts.ts` 保存题目提示词。评分实现放在同目录的 `scoring/` 中，按答案匹配、生成式选择题、概率评分、模型裁判和代码执行划分；DROP 这类复杂算法可单独保留。新增题库时优先使用已有评分机制，不要求每个题库都新增一个 `*-score.ts`。评分属于 Benchmark 的业务规则，不因文件名含 score 就改成独立 Verifier 插件。
 
 | 种类            | 职责与接口                                                                | 内置实现                                                                   |
 | ------------- | -------------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| `registerProtocol` | [执行协议](../../src/core/contracts/protocol.ts)、结果校验、证据和恢复 | harness、infer-engine、operator |
+| `registerDomain` | [执行协议](../../src/core/contracts/protocol.ts)、结果校验、证据和恢复 | harness、infer-engine、operator |
 | `benchmark` | [UnitSource](../../src/core/contracts/protocol.ts) 负责来源、单元枚举和准备 | GSM8K、Harbor、算子候选 |
 | `verifierContract` | 私有验证与原始奖励证据，见 [Verifier](../../src/domains/harness/contracts/verifier.ts) | harbor-shell、harbor-python |
 | `environment` | 进程执行、文件传输和环境生命周期；[Environment](../../src/core/contracts/environment.ts)    | `local`、`docker`                                                       |
@@ -123,7 +123,7 @@ Benchmark 实现 `planRun()` 时，Scheduler 需要实现 `prepareUnits(jobs, pl
 
 远端 Scheduler 支持独立 `warmup` 时，还需实现 `setupPreparation(context, signal)`。`SchedulerPreparationContext` 提供来源、配置摘要、插件版本、协议标识和运行时来源，以及进度回调；没有评测 Store。此入口只初始化节点连接和准备控制通道，不能创建评测 Run、分配 Attempt 或启用评测结果上传。正式评测仍调用 `setup(SchedulerContext, signal)`。两个入口应复用连接和节点分配代码。`prepareUnits()` 可返回 `placements: { unitId, nodeId }[]`，包括已分配但准备失败的题，供预热摘要显示；执行必须使用已经准备的节点。资源通过插件生命周期释放，取消后等待节点准备工作退出。
 
-Store 和 Scheduler 只能提交 `schemaVersion: 3` 的 [AttemptRecord](../../src/core/contracts/result.ts)。执行看 `executionStatus`，清理看 `cleanupStatus`，结论看 `assessment`。用 `harnessResult(record)`、`inferenceResult(record)`、`operatorResult(record)` 访问相应领域数据，用 `attemptStatus()` 和 `attemptTimeoutKind()` 生成展示值。不得将展示值写回记录。旧结果只能使用写出它们的版本读取。详见[结果文件](../users/reference/results.zh-CN.md)和[错误码](../users/reference/errors.zh-CN.md)。
+Store 和 Scheduler 只能提交 `schemaVersion: 4` 的 [AttemptRecord](../../src/core/contracts/result.ts)。执行看 `executionStatus`，清理看 `cleanupStatus`，结论看 `assessment`。用 `harnessResult(record)`、`inferenceResult(record)`、`operatorResult(record)` 访问相应领域数据，用 `attemptStatus()` 和 `attemptTimeoutKind()` 生成展示值。不得将展示值写回记录。旧结果只能使用写出它们的版本读取。详见[结果文件](../users/reference/results.zh-CN.md)和[错误码](../users/reference/errors.zh-CN.md)。
 
 ## 编写插件
 
@@ -327,3 +327,5 @@ ctx.evaluator.register("benchmark", "my-records", validateConfig, createBenchmar
 工厂通过包根导出的 `bindComponentService(runtime)` 绑定组件所选的服务。该函数用 `runtime.serviceName` 查询 `runtime.services`。需要显式指定服务名时调用 `bindService(runtime, name)`。Verifier 只在配置了服务时绑定模型，不默认使用 Solver 的服务。Ray worker 接收 `{ services }`，Ray Jobs 接收 `serviceAuth`。
 
 [产物规范](../users/reference/artifacts.zh-CN.md)
+
+[资源生命周期和扩展接口](resource-lifecycle.md)

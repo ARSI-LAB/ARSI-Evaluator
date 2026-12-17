@@ -382,3 +382,7 @@ Harness has a specific rule for interrupted model responses. If a truncated stre
 Model services accept optional `inputModalities: [text, image, pdf]`. Declare only the capabilities implemented by your target endpoint. See [image and PDF evaluation](multimodal.md) for task attachments and Harness restrictions.
 
 [Artifact specification](reference/artifacts.md)
+
+## Cleanup after cancellation
+
+Set `run.cleanupTimeoutSeconds` to change the single cleanup budget per attempt (default 120 seconds). Unconfirmed cleanup stops dispatch. Inspect `result.json` and follow the [node recovery procedure](../development/resource-lifecycle.en.md) before resuming.

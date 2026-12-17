@@ -1,10 +1,12 @@
 # AISBench SSH 插件
 
+> 调用全局采集接口前，请先为本轮评测独占采集窗口，再设置 `evaluation.profiling.exclusive: true`。所有控制端须共用同一个采集根目录。详见[独占控制与异常恢复](../../development/resource-lifecycle.md)。
+
 > [English](./aisbench.md) | 中文
 
 日常实验可以通过 `evaluation.target`、`evaluation.workload`、`evaluation.concurrency` 和 `evaluation.collect` 选择负载和采集模式。[推理引擎压测配置](./inference-workloads.zh-CN.md)
 
-AISBench 随 Evaluator 发布，无需额外加载插件。一般选 `benchmark.name: aisbench`，可使用数据集、合成请求和原生命令。`aisbench-native` 只提供 `native`。连接服务的压测每次都要新建运行，不能续跑或补测。单独准备或校验图文数据可以续跑。详见[运行结果](../reference/results.zh-CN.md)。
+AISBench 随 Evaluator 发布，无需额外加载插件。一般选 `benchmark.name: aisbench`，可使用数据集、合成请求和原生命令。原生参数和配置文件统一使用 `evaluation.workload.type: native`。连接服务的压测每次都要新建运行，不能续跑或补测。单独准备或校验图文数据可以续跑。详见[运行结果](../reference/results.zh-CN.md)。
 
 Evaluator 始终使用 `evaluation.target.load.aisbench.pythonExecutable` 指向的环境，并通过该解释器加载 AISBench 包声明的 console entry point，不直接执行同目录的 `ais_bench` 包装脚本。这样包装脚本的 shebang 指向其他镜像中的 Python 时，不会导致远端执行报 `No such file or directory`。用户无需执行 `activate`、导出 PATH 或手工补充 AISBench 模块路径，也不会误用 PATH 中另一套环境。该环境仍需已安装配置声明的 AISBench 版本及其运行依赖。
 

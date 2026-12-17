@@ -53,9 +53,9 @@ In `result.json`, confirm `key.unitId` and `key.attemptId`, then check the follo
 1. **Did execution finish?** `executionStatus` is `completed`, `failed`, `timed-out` or `cancelled`. For errors, inspect `phase`, `code` and `message` in `errors`. Check `warnings` for nonfatal issues.
 2. **Is there a usable outcome?** `assessment.status` is `valid` for a usable conclusion. For `invalid` or `unavailable`, read `assessment.reason`. A complete evaluation requires a valid assessment and execution that completed or timed out.
 3. **What was the outcome?** Read `assessment.passed` and `assessment.score` only when present. A wrong answer can be a valid zero. Some tasks provide a continuous score only. A valid load test can omit both fields. Read its throughput and latency instead.
-4. **Is the evidence complete?** Check `cleanupStatus` for confirmed cleanup and `collection.trajectory` and `collection.artifacts` for collection status. When `accounting` exists, check `complete` and preserve unknown usage as unknown.
+4. **Is the evidence complete?** Check `collection.status` and enumerate `collection.groups`. Harness may include `execution-trace` and `work-products`. An unregistered group can be absent. Read `cleanupStatus` separately for resource release. Check `accounting.complete` when present and preserve unknown usage as unknown.
 
-| `collection.artifacts` | What was saved |
+| `collection.status` | What was saved |
 | --- | --- |
 | `not-produced` | No artifacts were saved and none were flagged as missing |
 | `complete` | Artifacts were saved and none were flagged as missing |
@@ -76,7 +76,7 @@ Here is an excerpt from a graded response.
 
 ```json
 {
-  "schemaVersion": 3,
+  "schemaVersion": 4,
   "executionStatus": "completed",
   "assessment": { "status": "valid", "passed": false, "score": 0 }
 }
@@ -97,7 +97,7 @@ arsi-evaluator report <run-dir>
 - `resume` allows `arsi-evaluator run <experiment.yaml> --resume <run-id>` with the original experiment. The evaluator checks configuration, source and version consistency. Only eligible failures qualify for [targeted retries](../network-retry.md).
 - `single-run` applies to a service-bound load test. Start a new run to repeat the test. Each run keeps its own set of measurements.
 
-The manifest and attempt records use version 3. Harness and inference payloads use version 1 and operator payloads use version 2. Open older runs with their original release.
+The manifest and attempt records use version 4. Harness and inference payloads use version 1 and operator payloads use version 2. Open older runs with their original release.
 
 [Daily operations](../usage.md) · [Scoring](scoring.md) · [Errors](errors.md) · [CLI](cli.md)
 

@@ -164,7 +164,7 @@ arsi-evaluator run first-run.yaml --model your-other-model --api-key-env OTHER_M
 
 ## 续跑与重建报告
 
-只有 `schemaVersion: 3` 且 `protocol.recovery: resume` 的运行可以续跑。旧运行只能使用生成它的版本查看或重建报告。切换到当前格式需要新建运行。单次运行协议也支持离线报告。
+只有 `schemaVersion: 4` 且 `protocol.recovery: resume` 的运行可以续跑。旧运行只能使用生成它的版本查看或重建报告。切换到当前格式需要新建运行。单次运行协议也支持离线报告。
 
 ```bash
 arsi-evaluator run first-run.yaml --resume
@@ -208,7 +208,7 @@ Tasks 表中的解题用时取已保存的 solve 阶段实际耗时，验证用�
 
 Harness 默认不把完整题面和答案写入结果摘要。若确有需要，在原 YAML 中设置 `evaluation.includeTaskAnswer: true`，再查看 `result.payload.task`。只有题库允许披露时才有 `answer`。多步任务记录最后一步。原始会话、轨迹和文件可能包含题目内容，分享前请检查。
 
-SimpleAgent 会记录会话中模型、上下文压缩和 SDK 上报的辅助调用用量，包括缓存读写。`usage` 汇总各任务当前选中记录的 `accounting.usage`。有尝试历史时，`attempt-accounting` 汇总历次尝试，包含失败、超时和取消前已经保存的用量。`covered` 表示有数值的记录数，`partialAttempts` 表示用量记录不完整的尝试数。轨迹中的用量是累计值，多次相加会重复计算。未知用量不能算成零，客户端价格为零也不能证明服务免费。
+SimpleAgent 会记录会话中模型、上下文压缩和 SDK 上报的辅助调用用量，包括缓存读写。`usage` 汇总各任务当前选中记录的 `accounting.observations`。有尝试历史时，`attempt-accounting` 汇总历次尝试，包含失败、超时和取消前已经保存的用量。`covered` 表示有数值的记录数，`partialAttempts` 表示用量记录不完整的尝试数。轨迹中的用量是累计值，多次相加会重复计算。未知用量不能算成零，客户端价格为零也不能证明服务免费。
 
 ### DSH 工具输出
 
@@ -332,3 +332,7 @@ arsi-evaluator benchmark list --patch ./patch.yaml
 `list --json` 保留全部版本名称及别名分组；`info` 输出 JSON，包含各版本的展开配置。外部插件通过显式 `--patch` 加载。单独输入 `benchmark` 显示该层帮助。
 
 [产物规范](reference/artifacts.zh-CN.md)
+
+## 中断后的清理
+
+`run.cleanupTimeoutSeconds` 控制每次尝试的清理总时限，默认 120 秒。清理未确认时停止派发。续跑前检查 `result.json` 并按[节点恢复说明](../development/resource-lifecycle.md)核对资源归属。

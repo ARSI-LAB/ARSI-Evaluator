@@ -1,10 +1,12 @@
 # AISBench SSH Plugin
 
+> Global service profiling requires `evaluation.profiling.exclusive: true`. Reserve the profiling window for this run and use the same trace directory for all controllers. See [ownership and recovery](../../development/resource-lifecycle.en.md).
+
 > English | [中文](./aisbench.zh-CN.md)
 
 Use `evaluation.target`, `evaluation.workload`, `evaluation.concurrency` and `evaluation.collect` to select a load and measurement mode. [Inference workload configuration](./inference-workloads.md)
 
-AISBench ships with Evaluator and loads automatically. Use `benchmark.name: aisbench` for datasets, synthetic inputs or native commands. The `aisbench-native` profile only provides `native`. Service measurements require a fresh run each time. Standalone multimodal data preparation and validation support resume. See [run results](../reference/results.md).
+AISBench ships with Evaluator and loads automatically. Use `benchmark.name: aisbench` for datasets, synthetic inputs or native commands. Use `evaluation.workload.type: native` for native arguments or configuration files. Service measurements require a fresh run each time. Standalone multimodal data preparation and validation support resume. See [run results](../reference/results.md).
 
 Evaluator always uses the environment selected by `evaluation.target.load.aisbench.pythonExecutable`. It loads the AISBench package console entry point through that interpreter instead of executing the generated `ais_bench` wrapper, so a wrapper whose shebang names a Python from another image cannot break remote execution. Users do not need to activate the environment, export PATH or configure AISBench module paths, and an unrelated AISBench installation on PATH is not selected. The environment must still contain the declared AISBench version and its runtime dependencies.
 

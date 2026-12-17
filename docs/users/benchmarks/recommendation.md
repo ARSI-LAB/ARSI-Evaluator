@@ -1,5 +1,7 @@
 # Recommendation inference on SGLang-GR and vLLM-GR
 
+> Global service profiling requires `evaluation.profiling.exclusive: true`. Reserve the profiling window for this run and use the same trace directory for all controllers. See [ownership and recovery](../../development/resource-lifecycle.en.md).
+
 [中文](recommendation.zh-CN.md) · [Playbooks](../../../playbook/recommendation/)
 
 Start SGLang-GR or vLLM-GR and set its URL under `evaluation.target.service`. Choose `north-star` or `custom` under `evaluation.workload`. Each input length and concurrency pair is one measurement point. Start a fresh run to repeat a measurement. These service runs do not support `--resume` or `retry`. You can read the [saved results](../reference/results.md) offline.

@@ -15,8 +15,8 @@ Start with [the memory evaluation](add-domain.en.md). The runnable example inclu
 1. Publish the default `protocol` and optional `protocols` allowlist with `registerProfile`. Declaring only a default limits selection to that protocol. If no default is declared or inherited, the experiment must name a protocol. User YAML selects the source, version and scenario under `benchmark` and configures the domain under `evaluation`. Profiles place component defaults in `defaults.components`.
 2. Use `register("benchmark", …)` for a [UnitSource](../../src/core/contracts/protocol.ts). Enumerate independently scheduled `EvaluationUnit` objects. Return a domain task with the same `id` from `prepare`. Implement `planRun` when needed. Each domain chooses its execution steps.
 3. Use `registerComponent(contract, name, validate, factory, transport?, extensions?)` for a domain capability. Supply a versioned contract ID such as `memory.backend@1` and a runtime type guard. Names must be unique within the contract. Validate settings before instantiation. Import public types from the package root.
-4. Call `registerProtocol(name, registration)` with slots, a pure result codec and `create(config, source)`. Each slot specifies a contract, requirement, service policy and optional default. At most one may use `runtime: true` to install a runtime. Declare benchmark service references in `benchmarkServiceFields`. Return `components` and optional `protocolOptions` from `normalize` with disjoint field names. Use `validateOptions` to check portable settings on the host and Ray workers, `resolveReferences` to resolve configuration references, and `validateProfile` and `validateResolved` to validate domain settings. Do not start evaluation during registration, preview or validation.
-5. In `execute`, obtain components with `context.component(slot, contract)`. Use `stage` for timing and pass its signal to long operations. `resources.acquire` defaults to private ownership. Register other cleanup with `resources.defer`. Declare shared keys, scopes, access and state in advance. See [resource ownership](architecture.en.md#resource-ownership-and-recovery).
+4. Call `registerDomain(definition)` with slots, a pure result codec and `create(config, source)`. Each slot specifies a contract, requirement, service policy and optional default. At most one may use `runtime: true` to install a runtime. Declare benchmark service references in `benchmarkServiceFields`. Return `components` and optional `protocolOptions` from `normalize` with disjoint field names. Use `validateOptions` to check portable settings on the host and Ray workers, `resolveReferences` to resolve configuration references, and `validateProfile` and `validateResolved` to validate domain settings. Do not start evaluation during registration, preview or validation.
+5. In `execute`, obtain components with `context.component(slot, contract)`. Use `runStage` for a scoped stage and `activity` for timing and pass its signal to long operations. `resources.acquire` requires an explicit ownership declaration. Register other cleanup with `resources.plan`. Declare shared keys, scopes, access and state in advance. See [resource ownership](architecture.en.md#resource-ownership-and-recovery).
 6. Write unique relative paths with `evidence.write`. Use `evidence.retain` to preserve partial data on interruption. Use `codec.parse` for validation only. Return an assessment from `assess` and check its consistency offline with `codec.validateAssessment` when needed. Use the same codec during execution and reporting.
 
 [Registration](../../src/config/profile-schema.ts) and [execution](../../src/core/contracts/protocol.ts) have distinct interfaces. Load only trusted modules in the host process.
@@ -38,7 +38,7 @@ return prepareEnvironment("verify", async signal => {
 });
 ```
 
-Return the promise for the actual work from each stage. On cancellation, confirm remote termination or report `CLEANUP_FAILED` or `CLEANUP_TIMEOUT`. Register final disposal with `resources.defer` and use the fresh signal passed to the callback. Register dependent cleanup after its resource so it runs first. Use `evidence.account` to report observed usage before the host seals the record. See [what the framework guarantees](architecture.en.md#what-the-framework-guarantees).
+Return the promise for the actual work from each stage. On cancellation, confirm remote termination or report `CLEANUP_FAILED` or `CLEANUP_TIMEOUT`. Register final disposal with `resources.plan` and use the fresh signal passed to the callback. Declare ordering with `after` and safety conditions with `requires`. Use `evidence.account` to report observed usage before the host seals the record. See [what the framework guarantees](architecture.en.md#what-the-framework-guarantees).
 
 ## Extend doctor and inspect
 
@@ -64,7 +64,7 @@ const binding: InferenceTargetAdapter = {
 ctx.evaluator.registerComponent(driverContract, "foo", validateFoo, createFoo, undefined, { binding });
 ```
 
-The `loadKey` identifies `evaluation.target.load.foo`. Pure `bind` returns `driverConfig` and optionally `driverName`, `benchmarkDefaults` or `performanceDefaults`. A target may include several driver sections. Drivers needing only a model service can omit the binding. Pass `ctx.evaluator.profiles()` to synchronous SDK `resolveConfig`. Inference profiles declare presets under `evaluation.workloads` and may specify `dataOnlyActions`. Check reserved native arguments with `nativeArguments(args, reserved)`.
+The `loadKey` identifies `evaluation.target.load.foo`. Pure `bind` returns `driverConfig` and optionally `driverName`, `benchmarkDefaults` or `performanceDefaults`. A target may include several driver sections. Drivers needing only a model service can omit the binding. Pass `ctx.evaluator.configCatalog()` to synchronous SDK `resolveConfig`. Inference profiles declare presets under `evaluation.workloads` and may specify `dataOnlyActions`. Check reserved native arguments with `nativeArguments(args, reserved)`.
 
 ## Component Types
 
@@ -84,13 +84,13 @@ For external build bases, pass `prepareBuild(spec, signal, activity?)` to Docker
 
 Substeps may supply unique operationId/status started/updated/completed/failed/cancelled. Reuse IDs within a step only; never after completion. Core nests under caller operations and closes unfinished children. Shared builds publish identical component IDs to waiters; core adds each task/attempt identity.
 
-One Cordis module can provide multiple implementations. `register` accepts six shared roles. `registerComponent` binds solvers, verifiers and drivers to versioned contracts. `registerProtocol` specifies which components to use and how. Some protocols, including `operator`, require no additional components.
+One Cordis module can provide multiple implementations. `register` accepts six shared roles. `registerComponent` binds solvers, verifiers and drivers to versioned contracts. `registerDomain` specifies which components to use and how. Some protocols, including `operator`, require no additional components.
 
 Record definitions live in `src/domains/harness/benchmarks/definitions/`: task files convert/select scoring; `records.ts` validates/builds; `prompts.ts` stores prompts. `scoring/` groups matching/generative-choice/probability/model-judge/code execution; complex DROP algorithms may be separate. Reuse scoring rather than requiring a new `*-score.ts` per dataset. Scoring remains benchmark business logic, not automatically a Verifier because of filenames.
 
 | Type | Responsibility/interface | Built-ins |
 | ------------- | -------------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| `registerProtocol` | [Execution protocol](../../src/core/contracts/protocol.ts), codec, evidence and recovery | harness, infer-engine, operator |
+| `registerDomain` | [Execution protocol](../../src/core/contracts/protocol.ts), codec, evidence and recovery | harness, infer-engine, operator |
 | `benchmark` | [UnitSource](../../src/core/contracts/protocol.ts) resolves sources, enumerates units and prepares tasks | GSM8K, Harbor, kernel candidates |
 | `verifierContract` | Private checks and raw reward evidence via [Verifier](../../src/domains/harness/contracts/verifier.ts) | harbor-shell, harbor-python |
 | `environment` | Processes/transfers/lifetimes; [Environment](../../src/core/contracts/environment.ts) | `local`,`docker` |
@@ -123,7 +123,7 @@ PreparationContext/ScheduledPreparation/createPreparationRound/runPreparationRou
 
 Remote `warmup` requires setupPreparation(context,signal). `SchedulerPreparationContext` supplies sources/digests/plugin versions/protocol identity/runtime provenance/progress, without Store. Initialize connections/preparation channels only, not Runs/Attempts/result uploads. Formal runs use setup(SchedulerContext,signal). Share connection/placement code. prepareUnits may return `placements: { unitId, nodeId }[]`, including assigned failures. Execute on prepared nodes. Plugin lifecycle releases resources; cancellation waits for node work.
 
-Stores and schedulers commit [AttemptRecord](../../src/core/contracts/result.ts) with `schemaVersion: 3`. Inspect `executionStatus`, `cleanupStatus` and `assessment` independently. Read payloads with `harnessResult(record)`, `inferenceResult(record)` or `operatorResult(record)`. Use `attemptStatus()` and `attemptTimeoutKind()` only for display. Read older runs with the release that produced them. See [result files](../users/reference/results.md) and [errors](../users/reference/errors.md).
+Stores and schedulers commit [AttemptRecord](../../src/core/contracts/result.ts) with `schemaVersion: 4`. Inspect `executionStatus`, `cleanupStatus` and `assessment` independently. Read payloads with `harnessResult(record)`, `inferenceResult(record)` or `operatorResult(record)`. Use `attemptStatus()` and `attemptTimeoutKind()` only for display. Read older runs with the release that produced them. See [result files](../users/reference/results.md) and [errors](../users/reference/errors.md).
 
 ## Write a Plugin
 
@@ -327,3 +327,5 @@ Composable Verifiers use `runtime: VerificationRuntime<JsonValue, VerificationEv
 When a component needs its configured service, use `bindComponentService(runtime)`. It resolves `runtime.serviceName` in `runtime.services`. Use `bindService(runtime, name)` for an explicitly named service. Both helpers are package exports. Verifiers only bind a model when configured. Ray workers accept `{ services }` and Ray Jobs accept `serviceAuth`.
 
 [Artifact specification](../users/reference/artifacts.md)
+
+[Resource lifecycle and extension points](resource-lifecycle.en.md)

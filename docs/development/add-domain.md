@@ -2,7 +2,7 @@
 
 > [English](./add-domain.en.md) | 中文
 
-假设要测一项记忆服务。先存入“城市是上海”，再问它记住了什么。整段对话只有一个结果。单独重跑最后一个问题没有意义，所以把**一段对话**当成一个可调度的任务，写入和查询是同一次尝试中的两个步骤。
+假设要测一项记忆服务。先存入“城市是上海”，再问它记住了什么。整段对话只有一个结果。单独重跑最后一个问题没有意义，所以把**一段对话**当成一个可调度的任务，写入、查询和评估是同一次尝试中的三个阶段。
 
 如果新题库仍然是作答再判题，直接[接入数据集](benchmarks.md)就够了。只有任务内容、执行方式或结果含义超出现有协议时，才考虑增加协议。这里用仓库中的[记忆示例](../../tests/fixtures/memory/plugin.mjs)说明如何独立接入。
 
@@ -35,16 +35,18 @@ pnpm exec vitest run tests/integration/domain-protocol.test.ts
 | --- | --- | --- |
 | 选什么 | `register("benchmark", …)` 提供来源。`enumerate` 列出对话，`prepare` 返回同一 `id` 的历史和问题 | 按 ID 选取、分配执行位置、记录每次尝试 |
 | 怎样配置 | `registerProfile` 声明默认 `memory` 和可选 `memory-once`。`normalize` 检查 `evaluation.namespace`，选用 `loopback` | 合并默认值、检查覆盖范围和组件配置 |
-| 谁提供记忆 | `registerComponent` 用 `memory.backend@1` 声明必须能启动监听的后端。`slots.backend` 选择这个约定 | 创建组件并检查类型，同名实现按契约区分 |
-| 怎样测 | `registerProtocol` 的 `create` 返回协议。`parseTask` 检查输入，`execute` 通过 `context.component` 取到后端，再用 `stage` 写入和查询 | 超时、取消、阶段耗时和资源清理 |
-| 保存什么 | `evidence.write` 保存 `queries/answer.json`。`codec.parse` 只接受一个布尔字段 `recalled`，`assess` 给出结论 | 写入 `conversations/`、记录执行状态、保存文件清单 |
-| 怎样汇总 | 指标 `recall` 统计有效对话中的命中比例。`memory-report` 展示它 | 重读保存的结果并校验，不再启动后端 |
+| 谁提供记忆 | `registerComponent` 用 `memory.backend@1` 声明必须能启动监听的后端。`components.backend` 选择这个约定 | 创建组件并检查类型，同名实现按契约区分 |
+| 怎样测 | `registerDomain` 的 `execution.create` 返回协议。`parseTask` 检查输入，`execute` 通过 `context.component` 取到后端，再用 `runStage` 执行写入、查询和评估 | 超时、取消、阶段耗时和资源清理 |
+| 保存什么 | `evidence.write` 保存 `observations/answer.json`。`codec.parse` 只接受一个布尔字段 `recalled`，`assess` 给出结论 | 写入 `memories/`、记录执行状态、保存文件清单 |
+| 怎样汇总 | 指标 `recall` 统计有效对话中的命中比例。`markdown` 展示它 | 重读保存的结果并校验，不再启动后端 |
 
 `evaluation.namespace` 只对这个例子有意义。它留在插件中。新增这种评测不需要在公共配置里增加 `backend` 字段，也不需要修改调度器或主执行流程。
 
+例子用 `reporting.sections` 提供业务内容，通过 `unitReports` 申请独立报告。默认 Markdown 报告器合并领域和基准的内容。基准的 `doctor` 检查会说明服务的启动时机。命中率保存在 `metrics/quality/recall.json`，不需要生成 Agent 轨迹。
+
 ## 资源和续跑
 
-默认用 `context.resources.acquire` 为单次尝试创建资源，提供 `create` 和 `dispose`。需要共享时，在协议的 `resources` 中声明键、范围（`run` 或 `worker`）、访问方式（`shared` 或 `exclusive`）及状态。多个独占资源按声明顺序获取。长操作使用传入的取消信号。
+默认用 `context.resources.acquire` 为单次尝试创建资源，声明 `ownership: "owned"`、`create` 和 `cleanup.release`。需要共享时，在协议的 `resources` 中声明键、范围（`run` 或 `worker`）、访问方式（`shared` 或 `exclusive`）及状态。多个独占资源按声明顺序获取。长操作使用传入的取消信号。
 
 这里的服务按运行共享，执行对话时独占。`memory` 可以从头重建服务并重新写入历史。把实验顶层设为 `protocol: memory-once` 后，资源声明变为 `stateful`，最终的 `protocol.recovery` 会是 `single-run`，必须重新开始。无法在多次尝试间保留资源的调度器会拒绝这类共享声明。
 
@@ -56,3 +58,5 @@ pnpm exec vitest run tests/integration/domain-protocol.test.ts
 4. 按协议声明测试续跑或拒绝续跑。共享资源的状态会影响成绩时，禁止把两次独立运行拼在一起。
 
 [插件注册接口](plugins.md) · [源码架构](architecture.md) · [结果文件](../users/reference/results.zh-CN.md) · [完整测试](../../tests/integration/domain-protocol.test.ts)
+
+[资源生命周期和扩展接口](resource-lifecycle.md)

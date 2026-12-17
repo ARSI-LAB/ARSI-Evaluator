@@ -34,12 +34,12 @@ The protocol can expose a public name through `evidenceName`. The framework hand
 
 ## Current results and original evidence
 
-Manifest and attempt records use `schemaVersion` 3. Built-in layouts use version 2. Check the independent `result.schema` and `result.version` for payloads. Harness and inference use version 1 and operators use version 2. Open older results with their originating release.
+Manifest and attempt records use `schemaVersion` 4. Built-in layouts use version 2. Check the independent `result.schema` and `result.version` for payloads. Harness and inference use version 1 and operators use version 2. Open older results with their originating release.
 
 - `allocation.json` records allocation order. The coordinator selects current records by completion and allocation order. Directory names and timestamps do not determine the winner.
 - `result.json` separates execution, assessment, cleanup, collection and errors. Read `result.payload` according to its domain schema. Distinguish a valid zero, a valid measurement with no binary verdict and an unavailable assessment.
-- `files.json` uses version 2. Each file has an attempt-relative path, size and SHA-256. Find artifacts by `kind`, `format` and `stage`. Look for `trajectory` with format `atif` and follow `sessionPath` to the raw session. Prefer a merged `primary` trajectory. The `missing` list retains reasons and registered requirements even on timeout or cancellation.
-- `results.jsonl` uses version 1 per line. In selection order each row contains `unitId`, `dimensions`, `attemptId`, `attemptCount`, `executionStatus`, `assessment`, `durationMs`, `collection`, `errorCodes` and run-relative `path`. With no current record, status is `pending` and the attempt ID and path are null. Optional `remoteStatus` describes remote collection. The index is generated during finalization and offline rebuilds. Use progress events while a run is active.
+- `files.json` uses version 3. Each file has an attempt-relative path, size and SHA-256. Find artifacts by `kind`, `format` and `stage`. Look for `trajectory` with format `atif` and follow `sessionPath` to the raw session. Prefer a merged `primary` trajectory. The `missing` list retains reasons and registered requirements even on timeout or cancellation.
+- `results.jsonl` uses version 2 per line. In selection order each row contains `unitId`, `dimensions`, `attemptId`, `attemptCount`, `executionStatus`, `assessment`, `durationMs`, `collection`, `errorCodes` and run-relative `path`. With no current record, status is `pending` and the attempt ID and path are null. Optional `remoteStatus` describes remote collection. The index is generated during finalization and offline rebuilds. Use progress events while a run is active.
 
 ### Follow an index row to the evidence
 
@@ -47,7 +47,7 @@ This GSM8K example shortens the attempt ID and rounds the duration. Normalizing 
 
 ```json
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "unitId": "test:0",
   "dimensions": null,
   "attemptId": "a1",
@@ -55,13 +55,15 @@ This GSM8K example shortens the attempt ID and rounds the duration. Normalizing 
   "executionStatus": "completed",
   "assessment": { "status": "valid", "passed": true, "score": 1 },
   "durationMs": 7289,
-  "collection": { "trajectory": "complete", "artifacts": "not-produced" },
+  "collection": { "status": "complete", "groups": {
+    "execution-trace": { "status": "complete", "expected": 1, "collected": 1, "missing": 0, "incomplete": 0 }
+  } },
   "errorCodes": [],
   "path": "tasks/test-0-d13a029069ef/attempts/a1/result.json"
 }
 ```
 
-The actual JSONL has one object per line. Open the sibling `files.json`, select entries with `kind` equal to `trajectory`, resolve their paths under `a1/` and verify their `sha256`. No work product was required here, so `not-produced` is consistent with a complete trajectory.
+The actual JSONL has one object per line. Open the sibling `files.json`, select entries with `kind` equal to `trajectory`, resolve their paths under `a1/` and verify their `sha256`. No work product was required, so this example has no `work-products` group.
 
 ## Metrics and publication
 
@@ -76,3 +78,7 @@ The [Python reader](../../../scripts/read-results.py) uses only the Python 3.10+
 ```bash
 python3 scripts/read-results.py <run-dir>
 ```
+
+## Evidence and recovery
+
+Read `collection.status` and enumerate `collection.groups`. A group records expected, collected, missing and incomplete counts. A missing group means no such evidence was registered. `cleanup.issues` describes failed or blocked actions. `cleanup.quarantine` locates node-local data outside this publication. Read `accounting.observations` by source, ID, unit and stage. The version 2 accounting metric aggregates all attempts into `data.meters`. See [lifecycle](../../development/resource-lifecycle.en.md).

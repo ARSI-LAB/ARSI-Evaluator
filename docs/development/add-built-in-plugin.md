@@ -4,7 +4,12 @@
 
 先判断需求影响哪一步。比如想知道“选了多少题，其中多少题有可用的结论”，现有结果已经包含这些信息。增加一个指标就够了。想让模型用一种新方法做题，则应当去 `harness` 增加作答组件。
 
-![六类公共角色用 register，各领域的组件用 registerComponent，评测协议用 registerProtocol](imgs/02-flowchart-built-in-role.png)
+```mermaid
+flowchart LR
+  P[Cordis] --> R[register] --> C[Benchmark · Environment · Scheduler · Store · Metrics · Reporter]
+  P --> D[registerDomain] --> H[Configuration · Execution · Results · Reporting · Diagnostics]
+  P --> S[registerComponent] --> X[Solver · Verifier · Driver · Custom contract]
+```
 
 ## 选择入口
 
@@ -14,7 +19,7 @@
 | 启动运行环境、分配工作、保存结果 | [公共插件目录](../../src/plugins/)下的 `environments`、`schedulers`、`stores` | `register`，角色名分别为 `environment`、`scheduler`、`store` |
 | 从结果计算指标或排版报告 | [指标入口](../../src/plugins/metrics/index.ts)或[报告入口](../../src/plugins/reporters/index.ts) | `register("metrics", …)` 或 `register("reporter", …)` |
 | 更换作答工具、私有验证器或发压工具 | [作答和验证](../../src/domains/harness/)或[推理引擎](../../src/domains/inference-engine/) | `registerComponent`，指定 `solverContract`、`verifierContract` 或 `driverContract` |
-| 改变评测对象、执行过程和结果的含义 | [新增评测方式](add-domain.md) | `registerProtocol`，按需声明自己的组件 |
+| 改变评测对象、执行过程和结果的含义 | [新增评测方式](add-domain.md) | `registerDomain`，按需声明自己的组件 |
 
 `benchmark`、`environment`、`scheduler`、`store`、`metrics`、`reporter` 是六类公共角色。角色只说明组件负责哪一步。例如算子指标可以只在算子评测中使用。把具体算法放到相应领域，公共注册入口负责把它接进来。
 
@@ -28,3 +33,5 @@ metrics:
 ```
 
 从 [完整示例](built-in-role-development.md) 学习怎样写一个新指标。若想单独发布或验证自己的模块，可以[用 patch 加载外部插件](add-external-plugin.md)。注册、传输与清理的详细要求见[插件开发与加载](plugins.md)。
+
+[资源生命周期和扩展接口](resource-lifecycle.md)

@@ -2,7 +2,7 @@
 
 > English | [中文](./add-domain.md)
 
-Suppose a memory service stores “the city is Shanghai” and later answers a question about the city. Retrying the question alone would lose the context. Schedule **one conversation** and keep the write and query as two stages of one attempt.
+Suppose a memory service stores “the city is Shanghai” and later answers a question about the city. Retrying the question alone would lose the context. Schedule **one conversation** and keep writing, retrieval and evaluation as three stages of one attempt.
 
 For another dataset that follows the usual answer-and-grade flow, [add a benchmark](benchmarks.en.md). Consider a new protocol when the task, execution or outcome needs different semantics. This guide uses the [memory example](../../tests/fixtures/memory/plugin.mjs) to show how to do that in a separate module.
 
@@ -35,16 +35,18 @@ The report should show `Memory recall` equal to `1`. This local example checks t
 | --- | --- | --- |
 | What to select | `register("benchmark", …)` exposes the source. `enumerate` lists conversations and `prepare` returns a history and query with the same `id` | Selection, placement and attempt tracking |
 | How to configure it | `registerProfile` sets `memory` as the default and permits `memory-once`. `normalize` checks `evaluation.namespace` and selects `loopback` | Applying defaults and validating overrides and components |
-| Who provides memory | `registerComponent` uses `memory.backend@1` to require a backend that can start a listener. `slots.backend` binds that contract | Constructing and checking components, resolving names within each contract |
-| What to do | `create` in `registerProtocol` returns the protocol. `parseTask` checks input. `execute` gets the backend via `context.component` and runs the write and query via `stage` | Deadlines, cancellation, stage timings and cleanup |
-| What to save | `evidence.write` saves `queries/answer.json`. `codec.parse` accepts only a boolean `recalled` and `assess` returns the conclusion | Writing to `conversations/`, recording execution facts and listing files |
-| How to summarize it | The `recall` metric counts hits among valid conversations. `memory-report` renders the ratio | Reloading and checking saved results without starting the backend |
+| Who provides memory | `registerComponent` uses `memory.backend@1` to require a backend that can start a listener. `components.backend` binds that contract | Constructing and checking components, resolving names within each contract |
+| What to do | `execution.create` in `registerDomain` returns the protocol. `parseTask` checks input. `execute` gets the backend via `context.component` and runs write, retrieve and evaluate via `runStage` | Deadlines, cancellation, stage timings and cleanup |
+| What to save | `evidence.write` saves `observations/answer.json`. `codec.parse` accepts only a boolean `recalled` and `assess` returns the conclusion | Writing to `memories/`, recording execution facts and listing files |
+| How to summarize it | The `recall` metric counts hits among valid conversations. `markdown` renders the ratio | Reloading and checking saved results without starting the backend |
 
 The plugin owns `evaluation.namespace`. Adding memory evaluation requires no public top-level `backend` option or changes to scheduling and core execution.
 
+The example registers `reporting.sections` and `unitReports`. The default Markdown reporter combines the domain and benchmark sections. The benchmark's `doctor` check describes the service before execution. Read `metrics/quality/recall.json` for the measured value. No trajectory is required.
+
 ## Resources and recovery
 
-Use `context.resources.acquire` with `create` and `dispose` for an attempt-private resource by default. For sharing, declare a key, scope (`run` or `worker`), access (`shared` or `exclusive`) and state in `resources`. Acquire multiple exclusive resources in declaration order. Pass the cancellation signal into long operations.
+Use `context.resources.acquire` with `ownership: "owned"`, `create` and `cleanup.release` for an attempt-private resource by default. For sharing, declare a key, scope (`run` or `worker`), access (`shared` or `exclusive`) and state in `resources`. Acquire multiple exclusive resources in declaration order. Pass the cancellation signal into long operations.
 
 The example shares a listener across the run and gives each conversation exclusive access. `memory` can rebuild the service and replay the history. Setting top-level `protocol: memory-once` declares a `stateful` resource. This forces `protocol.recovery` to `single-run`. Start a fresh run to repeat it. A scheduler that cannot retain resources across attempts will reject shared declarations.
 
@@ -56,3 +58,5 @@ The example shares a listener across the run and gives each conversation exclusi
 4. Test resume or its rejection according to the declared policy. Keep runs separate when shared state affects scoring.
 
 [Plugin registration](plugins.en.md) · [Architecture](architecture.en.md) · [Result files](../users/reference/results.md) · [Complete tests](../../tests/integration/domain-protocol.test.ts)
+
+[Resource lifecycle and extension points](resource-lifecycle.en.md)

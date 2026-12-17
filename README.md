@@ -203,3 +203,5 @@ Tracer starts the local Collector on demand. On the machine running the Collecto
 ## 🙏 Acknowledgments
 
 Thanks to the maintainers and contributors of [Cordis](https://github.com/cordiverse/cordis) and [Harbor](https://github.com/harbor-framework/harbor). ARSI-Evaluator uses Cordis to manage plugins and their lifecycles and supports running and verifying evaluation tasks using the Harbor protocol.
+
+[Execution, resource ownership and recovery](docs/development/resource-lifecycle.en.md)

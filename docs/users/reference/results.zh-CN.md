@@ -53,9 +53,9 @@ flowchart TD
 1. **执行到哪一步？** `executionStatus` 为 `completed`、`failed`、`timed-out` 或 `cancelled`。遇到异常，查 `errors` 中的 `phase`、`code` 和 `message`。`warnings` 记录提醒。
 2. **结果能用吗？** `assessment.status` 为 `valid` 时有有效结论。`invalid` 表示结果无效，`unavailable` 表示没有可用结论，两者都要看 `assessment.reason`。统计完成的评测要求结论有效，且执行状态为 `completed` 或 `timed-out`。
 3. **结论是什么？** 只读取实际存在的 `assessment.passed` 和 `assessment.score`。答错可以是有效的零分。连续评分可能只有分数。一次有效的服务压测可以两项都没有，此时看吞吐和延迟。
-4. **证据齐吗？** `cleanupStatus` 表示环境是否确认清理，`collection.trajectory` 和 `collection.artifacts` 分别表示轨迹和产物的收集情况。`accounting` 若存在，先看 `complete`。未知用量按未知处理。
+4. **证据齐吗？** 先看 `collection.status`，再遍历 `collection.groups`。Harness 可登记 `execution-trace` 和 `work-products`。未登记的分组可以不存在。`cleanupStatus` 只表示资源是否确认清理。`accounting` 若存在，先看 `complete`，未知用量按未知处理。
 
-| `collection.artifacts` | 保存情况 |
+| `collection.status` | 保存情况 |
 | --- | --- |
 | `not-produced` | 没有保存产物，也没有发现缺失项 |
 | `complete` | 已保存产物，没有发现缺失项 |
@@ -76,7 +76,7 @@ Harness 在整题超时或取消后会读取已保存的轨迹。例如，轨迹
 
 ```json
 {
-  "schemaVersion": 3,
+  "schemaVersion": 4,
   "executionStatus": "completed",
   "assessment": { "status": "valid", "passed": false, "score": 0 }
 }
@@ -97,7 +97,7 @@ arsi-evaluator report <run-dir>
 - `resume` 允许用原始实验配置执行 `arsi-evaluator run <experiment.yaml> --resume <run-id>`，并检查配置、来源和版本是否匹配。仅符合条件的失败可[单独补测](../network-retry.zh-CN.md)。
 - `single-run` 对应绑定服务的整次压测。要再测一次，请启动新运行，各档数据保留在各自的运行中。
 
-清单和尝试结果使用版本 3。Harness 和推理的领域结果版本为 1，算子为 2。旧数据请用生成它的版本查看。
+清单和尝试结果使用版本 4。Harness 和推理的领域结果版本为 1，算子为 2。旧数据请用生成它的版本查看。
 
 [日常操作](../usage.zh-CN.md) · [评分口径](scoring.zh-CN.md) · [错误码](errors.zh-CN.md) · [命令行](cli.zh-CN.md)
 

@@ -34,12 +34,12 @@ flowchart TD
 
 ## 当前结果与原始证据
 
-清单和尝试结果的 `schemaVersion` 为 3，内置布局版本为 2。领域内容单独记录 `result.schema` 和 `result.version`。Harness 和推理版本为 1，算子版本为 2。旧格式请用原版本打开。
+清单和尝试结果的 `schemaVersion` 为 4，内置布局版本为 2。领域内容单独记录 `result.schema` 和 `result.version`。Harness 和推理版本为 1，算子版本为 2。旧格式请用原版本打开。
 
 - `allocation.json` 记录分配顺序。框架按有效完成情况和分配顺序选择当前记录。不要按目录名或修改时间选择。
 - `result.json` 分开保存执行状态、判分、清理、采集和错误。按领域读取 `result.payload`。有效的零分、有效但没有二元判分的测量、无法判分的错误是三种不同情况。
-- `files.json` 版本为 2。`files[]` 保存相对尝试目录的路径、大小和 SHA-256。按 `kind`、`format`、`stage` 查找证据。标准轨迹用 `trajectory` 和 `atif`，`sessionPath` 指向原始会话。优先用 `primary` 标明的合并轨迹。`missing[]` 保留原因及已登记的要求。超时或取消不撤销要求。
-- `results.jsonl` 每行格式版本为 1，按清单顺序保存 `unitId`、`dimensions`、`attemptId`、`attemptCount`、`executionStatus`、`assessment`、`durationMs`、`collection`、`errorCodes` 和相对运行目录的 `path`。没有已提交结果时状态为 `pending`，尝试 ID 与路径为空。远端回传状态见可选的 `remoteStatus`。索引在收尾和离线重建时生成，执行中请看进度事件。
+- `files.json` 版本为 3。`files[]` 保存相对尝试目录的路径、大小和 SHA-256。按 `kind`、`format`、`stage` 查找证据。标准轨迹用 `trajectory` 和 `atif`，`sessionPath` 指向原始会话。优先用 `primary` 标明的合并轨迹。`missing[]` 保留原因及已登记的要求。超时或取消不撤销要求。
+- `results.jsonl` 每行格式版本为 2，按清单顺序保存 `unitId`、`dimensions`、`attemptId`、`attemptCount`、`executionStatus`、`assessment`、`durationMs`、`collection`、`errorCodes` 和相对运行目录的 `path`。没有已提交结果时状态为 `pending`，尝试 ID 与路径为空。远端回传状态见可选的 `remoteStatus`。索引在收尾和离线重建时生成，执行中请看进度事件。
 
 ### 从一行索引找到证据
 
@@ -47,7 +47,7 @@ flowchart TD
 
 ```json
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "unitId": "test:0",
   "dimensions": null,
   "attemptId": "a1",
@@ -55,13 +55,15 @@ flowchart TD
   "executionStatus": "completed",
   "assessment": { "status": "valid", "passed": true, "score": 1 },
   "durationMs": 7289,
-  "collection": { "trajectory": "complete", "artifacts": "not-produced" },
+  "collection": { "status": "complete", "groups": {
+    "execution-trace": { "status": "complete", "expected": 1, "collected": 1, "missing": 0, "incomplete": 0 }
+  } },
   "errorCodes": [],
   "path": "tasks/test-0-d13a029069ef/attempts/a1/result.json"
 }
 ```
 
-实际的 JSONL 中每行一个对象。打开同级的 `files.json`，筛选 `kind` 为 `trajectory` 的条目。将条目的相对路径拼到 `a1/`，再核对该文件的 `sha256`。这里没有要求导出工作产物，`not-produced` 不影响轨迹完整性。
+实际的 JSONL 中每行一个对象。打开同级的 `files.json`，筛选 `kind` 为 `trajectory` 的条目。将条目的相对路径拼到 `a1/`，再核对该文件的 `sha256`。这里没有要求导出工作产物，所以没有 `work-products` 分组。
 
 ## 指标与发布
 
@@ -76,3 +78,7 @@ flowchart TD
 ```bash
 python3 scripts/read-results.py <run-dir>
 ```
+
+## 证据和恢复
+
+查看 `collection.status`，再遍历 `collection.groups`。每组记录预期、收齐、缺失和不完整的数量。没有登记的分组可以不存在。`cleanup.issues` 解释失败或跳过的动作，`cleanup.quarantine` 定位留在执行节点的隔离材料。按来源、指标 ID、单位和阶段读取 `accounting.observations`。版本 2 的累计用量指标在 `data.meters` 中统计所有尝试。参见[资源生命周期](../../development/resource-lifecycle.md)。

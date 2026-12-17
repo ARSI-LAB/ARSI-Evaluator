@@ -16,6 +16,7 @@ src/
 ├── config/                 # YAML/patch 读取、展开、校验和脱敏
 ├── core/                   # 不依赖具体组件的公共契约和评测流程
 │   ├── contracts/          # 评测单元、协议、资源、运行事实、结论和通用组件接口
+│   ├── resources/         # 资源范围、所有权、动作依赖和清理预算
 │   ├── execution/          # run 编排、attempt 执行与队列
 │   ├── preparation/        # 准备轮次、依赖物化、时限和验证环境
 │   ├── selection/          # 选题、采样
@@ -73,6 +74,11 @@ docs/                       # 用户指南、设计、任务与经验记录，�
 
 ## 代码开发规范
 
+### 资源与扩展
+
+- 参见[资源生命周期](docs/development/resource-lifecycle.md)。通过 `runStage` 和 `resources.acquire` 托管资源，声明所有权和停止条件。只封存已确认稳定的文件。公共执行层不通过领域名选择权限或清理动作。
+- 配置用 `configCatalog()`。领域定义分开声明配置、组件、执行和结果，报告和诊断在装配时按选择收集。新增 AISBench 负载沿用同一名称和指标组件。
+
 ### 开发流程
 
 1. **大的功能遵循 design → task → implement → 验收。** 新增重要能力、跨模块重构、共享接口或持久化格式变化，先确认设计和影响范围；已有设计覆盖时直接引用，缺少时新增当日设计，再拆分任务并实施。
@@ -109,7 +115,7 @@ pnpm test --run
 ### 插件开发规范
 
 - 公共组件通过 `ctx.evaluator.register(role, name, validate, factory)` 注册。六类公共角色为 `benchmark`、`environment`、`scheduler`、`store`、`metrics`、`reporter`，同一角色下名称唯一。Cordis 模块声明 `inject = ["evaluator"]`，在 `apply(ctx)` 内注册。第三方从包根 `arsi-evaluator` 导入公共接口。
-- 领域协议通过 `registerProtocol` 声明组件槽、配置解析、结果校验和执行工厂。领域组件用 `registerComponent` 按版本化契约及名称注册，Harness 使用 solverContract、verifierContract，推理使用 driverContract。新增领域或执行能力应先复用公共角色。实验用 `benchmark` 选择来源。评测方式由 Profile 默认的 `protocol` 或允许的显式选择确定，`evaluation` 配置该方式的参数。`components` 和 `protocolOptions` 只用于内部配置。
+- 领域协议通过 `registerDomain` 声明组件槽、配置解析、结果校验和执行工厂。领域组件用 `registerComponent` 按版本化契约及名称注册，Harness 使用 solverContract、verifierContract，推理使用 driverContract。新增领域或执行能力应先复用公共角色。实验用 `benchmark` 选择来源。评测方式由 Profile 默认的 `protocol` 或允许的显式选择确定，`evaluation` 配置该方式的参数。`components` 和 `protocolOptions` 只用于内部配置。
 - 插件默认配置通过 `ctx.evaluator.registerProfile()` 注册声明式 Profile，类型从包根导入。Profile 属于配置元数据，不增加执行组件类别；继承、版本和场景由解析层展开，避免在 Loader 或 Engine 中新增按 Benchmark 名称分支的默认值。内置 Harbor Profile YAML 随构建发布并纳入摘要，外部 Profile 随显式 patch 插件发布。
 - 配置校验与实例创建分开。`validate` 校验类型、范围和未知字段，并给出明确错误；校验阶段不启动进程、访问模型或分配运行资源。模块导入和注册阶段也不启动评测工作。
 - 执行组件工厂通过 `(config, runtime)` 获取组件参数及所需的模型和运行时认证。Metrics、Reporter 工厂仅接收报告所需的目录和路径解析能力，使用 `runtime.resolvePath()` 解析相对实验目录的路径。不要硬编码模型、key、用户目录或机器地址，也不要用全局可变状态串联实验。
@@ -118,6 +124,8 @@ pnpm test --run
 - 区分 patch 模块标识与组件注册名：patch 的 `id` 用于标识模块，patch 的 `name` 用于定位模块；实验中的 `{ name, config }` 选择组件并提供参数。不要为每个新插件增加专属 CLI 加载逻辑。
 - Harness 遵循求解与验证边界：Solver 只接收公开任务和执行环境，不能读取答案、隐藏测试或 verifier 私有材料；Benchmark 负责准备与验证，Scheduler 负责调度，Store 负责持久化，Metrics/Reporter 基于已保存结果工作。
 - 运行使用 Run、EvaluationUnit、Attempt 三层。内部步骤归领域。使用宿主提供的取消信号、资源租约和证据写入接口。跨尝试共享资源须声明作用域、并发策略和重建能力。Store 只接受当前版本。执行事实、assessment 和领域 result 分开记录。离线重建使用同一结果编解码器，不需要模型认证或重新运行评测。
+- 执行过程通过 `runStage` 和 `resources.acquire` 声明范围与所有权。外部服务只能归还使用权，服务上的操作需要可核实的控制权。用 `resources.plan` 分开声明顺序和成功条件。清理超时后保留节点隔离记录，不能用迟到写入补改结果。详见[资源归属和清理](docs/development/resource-lifecycle.md)。
+- 领域通过 `registerDomain` 注册，配置使用 `configCatalog()`。报告和只读诊断由贡献者声明。默认报告器和网络诊断不能导入领域实现。
 - 有资源的组件接入 Cordis effect 或相应的 `dispose` / `close` 生命周期，验证正常完成、失败和取消时都能释放资源。分布式组件不能假定其他节点共享本机文件路径。
 - 插件改动检查配置校验、注册加载、契约行为及相关失败路径；涉及持久化或执行时还需检查产物和续跑。保持插件来源、版本记录和 Ray 节点部署一致，不绕过已有版本校验。
 

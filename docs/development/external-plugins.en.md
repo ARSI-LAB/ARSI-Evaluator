@@ -231,7 +231,7 @@ An explicit `metrics` list replaces the defaults. This example keeps three commo
 | Shared role via `register` | Top-level `benchmark`, `environment`, `scheduler`, `store`, `reporter` or the `metrics` list |
 | Harness component via `registerComponent` | `evaluation.solver` or `evaluation.verifier`. Use `service` to select a declared model service when needed |
 | Inference driver via `registerComponent` | Selected by the inference protocol and profile. See [targets and workloads](../users/benchmarks/inference-workloads.md) |
-| New protocol via `registerProtocol` | Top-level `protocol` selects the name and `evaluation` supplies the options. See the [memory example](add-domain.en.md) |
+| New protocol via `registerDomain` | Top-level `protocol` selects the name and `evaluation` supplies the options. See the [memory example](add-domain.en.md) |
 
 The patch only locates code. See [benchmark development](benchmarks.en.md) for defaults.
 
@@ -302,3 +302,5 @@ Local loading does not prove Ray compatibility. Plugins must also satisfy remote
 Before delivery, verify compilation, patch loading, rejection of unknown fields, a controlled run, custom result fields, and offline report rebuilding. Resource-owning plugins also need failure and cancellation cleanup checks; Ray deployment requires separate node validation. See the independently packaged [DocOps plugin](../../plugins/docops/README.md) and [plugin error handling](diagnostics.en.md).
 
 [Artifact specification](../users/reference/artifacts.md)
+
+[Resource lifecycle and extension points](resource-lifecycle.en.md)

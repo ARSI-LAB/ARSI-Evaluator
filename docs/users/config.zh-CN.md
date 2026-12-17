@@ -382,3 +382,7 @@ Harness 有一条例外处理。若模型的流式回答中途截断、只有这
 模型服务可设置 `inputModalities: [text, image, pdf]`，只声明目标端点实际接收的类型。附件准备、PDF 模式及 Harness 限制见[图片与 PDF 评测](multimodal.zh-CN.md)。
 
 [产物规范](reference/artifacts.zh-CN.md)
+
+## 中断后的清理
+
+`run.cleanupTimeoutSeconds` 控制每次尝试的清理总时限，默认 120 秒。清理未确认时停止派发。续跑前检查 `result.json` 并按[节点恢复说明](../development/resource-lifecycle.md)核对资源归属。

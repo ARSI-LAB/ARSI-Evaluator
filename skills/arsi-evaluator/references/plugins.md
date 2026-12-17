@@ -20,7 +20,7 @@
 
 - `ctx.evaluator.register(role, name, validate, factory)` 注册公共角色。只接受 `benchmark`、`environment`、`scheduler`、`store`、`metrics`、`reporter`。同一角色下名字唯一。
 - `ctx.evaluator.registerComponent(contract, name, validate, factory)` 注册一种评测需要的能力。做题用 `solverContract` 和 `verifierContract`，压测用 `driverContract`。内置算子评测直接运行候选，省略这些组件。
-- `ctx.evaluator.registerProfile()` 声明默认配置。要扩展评测流程本身，参照[新增评测类型](../../../docs/development/add-domain.md)用 `registerProtocol()` 注册流程、结果格式与续跑规则。
+- `ctx.evaluator.registerProfile()` 声明默认配置。要扩展评测流程本身，参照[新增评测类型](../../../docs/development/add-domain.md)用 `registerDomain()` 注册流程、结果格式与续跑规则。
 - `validate` 只校验配置。工厂通过 `runtime` 获取路径、模型与认证，资源接入 Cordis 或组件生命周期。求解器使用公开任务，私有验证材料留在验证边界内。
 - 在插件项目构建 JavaScript，按上述步骤加载。用有效配置和错误配置检查校验与加载，再通过小样本运行检查产物。涉及持久化的组件同时检查续跑或离线报告。
 

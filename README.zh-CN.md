@@ -204,3 +204,4 @@ Tracer 会按需启动本地 Collector。在运行 Collector 的机器上，通�
 
 感谢 [Cordis](https://github.com/cordiverse/cordis) 和 [Harbor](https://github.com/harbor-framework/harbor) 的维护者与贡献者。ARSI-Evaluator 使用 Cordis 管理插件及其生命周期，并支持遵循 Harbor 协议执行和验证评测任务。
 
+[执行、资源归属和异常恢复](docs/development/resource-lifecycle.md)

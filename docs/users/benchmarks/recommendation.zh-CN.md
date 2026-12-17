@@ -1,5 +1,7 @@
 # 用 SGLang-GR 和 vLLM-GR 评测推荐负载
 
+> 调用全局采集接口前，请先为本轮评测独占采集窗口，再设置 `evaluation.profiling.exclusive: true`。所有控制端须共用同一个采集根目录。详见[独占控制与异常恢复](../../development/resource-lifecycle.md)。
+
 [English](recommendation.md) · [实验配置](../../../playbook/recommendation/)
 
 先启动 SGLang-GR 或 vLLM-GR 服务，在 `evaluation.target.service` 中填写地址，再用 `evaluation.workload` 选择 `north-star` 或 `custom`。每组输入长度和并发数对应一个测量点。要重新测量，请新建运行，这类压测不支持 `--resume` 或 `retry`。已保存的[结果](../reference/results.zh-CN.md)可以离线查看。
