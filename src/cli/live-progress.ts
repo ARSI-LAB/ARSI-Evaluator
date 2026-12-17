@@ -8,7 +8,7 @@ const running = (event: ProgressEvent) => event.live?.status === "started" || ev
 
 function taskPrefix(event: ProgressEvent): string {
   if (!event.unitId) return "";
-  const position = event.taskNumber ? `Task ${event.taskNumber}/${event.taskTotal} ` : "";
+  const position = event.unitNumber ? `Unit ${event.unitNumber}/${event.unitTotal} ` : "";
   return `${position}${event.unitId} `;
 }
 
@@ -67,7 +67,7 @@ export class CliLiveProgress {
         if (event.connection === "interrupted") this.interrupted.add(key); else this.interrupted.delete(key);
         this.schedule(); return;
       }
-      if (event.taskTotal !== undefined) this.total = event.taskTotal;
+      if (event.unitTotal !== undefined) this.total = event.unitTotal;
       if (!event.transient && event.unitId && event.phase === "unit" && event.message.startsWith("Finished:")) this.completed.add(event.unitId);
       const live = event.live;
       if (!live) {

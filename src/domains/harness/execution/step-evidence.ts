@@ -56,7 +56,7 @@ export async function combineStepTrajectories(root: string, record: Pick<Attempt
     const stepRoot = join(root, step.evidencePath);
     let child;
     try {
-      child = await readAtif(stepRoot, record.key);
+      child = await readAtif(stepRoot, record.key, "agent/trajectory.json");
       await checkedPath(stepRoot, "agent/session.jsonl");
     } catch { complete = false; }
     doc.extra.revision += child?.extra.revision ?? 0;

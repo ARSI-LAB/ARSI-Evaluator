@@ -18,20 +18,21 @@ class MonitorTests(unittest.TestCase):
         (self.root / 'errors').mkdir()
         self.run = self.root / 'results/run-id'
         self.run.mkdir(parents=True)
-        monitor.atomic_json(self.run / 'manifest.json', {'unitIds': ['zero', 'gpu', 'broken'], 'status': 'running', 'startedAt': '2026-10-14'})
+        monitor.atomic_json(self.run / 'manifest.json', {'schemaVersion': 3, 'protocol': {'root': 'cases'},
+            'units': [{'id': name, 'directory': name} for name in ('zero', 'gpu', 'broken')], 'status': 'running', 'startedAt': '2026-10-14'})
 
     def record(self, task, status, score, errors):
-        attempt = self.run / 'tasks' / task / 'attempts/one'
+        attempt = self.run / 'cases' / task / 'attempts/one'
         attempt.mkdir(parents=True)
         monitor.atomic_json(attempt / 'allocation.json', {'ordinal': 1, 'key': {'unitId': task}})
-        monitor.atomic_json(attempt / 'result.json', {'status': status, 'scoreStatus': score, 'errors': errors,
-            'verdict': {'score': 0, 'passed': False} if score == 'valid' else None,
-            'solve': {'usage': {'totalTokens': 10}} if score == 'valid' else None})
+        monitor.atomic_json(attempt / 'result.json', {'executionStatus': status, 'errors': errors,
+            'assessment': {'status': score, 'score': 0, 'passed': False} if score == 'valid' else {'status': score},
+            'accounting': {'usage': {'totalTokens': 10}} if score == 'valid' else None})
 
     def test_valid_zero_is_not_failure_and_errors_are_redacted(self):
         self.record('zero', 'completed', 'valid', [])
-        self.record('gpu', 'unsupported', 'invalid', [{'code': 'BENCHMARK_UNSUPPORTED', 'message': 'GPU unavailable'}])
-        self.record('broken', 'error', 'invalid', [{'code': 'ENV_IMAGE_BUILD_FAILED', 'message': 'secret-fixture-token'}])
+        self.record('gpu', 'failed', 'invalid', [{'code': 'BENCHMARK_UNSUPPORTED', 'message': 'GPU unavailable'}])
+        self.record('broken', 'failed', 'invalid', [{'code': 'ENV_IMAGE_BUILD_FAILED', 'message': 'secret-fixture-token'}])
         seen = set()
         summary, packets = monitor.snapshot(self.root, self.root / 'repo', self.root / 'full.yaml', 3, ['secret-fixture-token'], seen)
         self.assertEqual(summary['valid'], 1)
@@ -61,7 +62,7 @@ class MonitorTests(unittest.TestCase):
     def test_explicit_run_directory_never_reports_another_experiment(self):
         target = self.root / 'results-deepseek-verified/new-run'
         target.mkdir(parents=True)
-        monitor.atomic_json(target / 'manifest.json', {'runId': 'new-run', 'unitIds': [], 'status': 'running'})
+        monitor.atomic_json(target / 'manifest.json', {'runId': 'new-run', 'schemaVersion': 3, 'protocol': {'root': 'cases'}, 'units': [], 'status': 'running'})
         summary, _ = monitor.snapshot(self.root, self.root / 'repo', self.root / 'new.yaml', 3, [], set(), target)
         self.assertEqual(summary['runId'], 'new-run')
         self.assertEqual(summary['terminal'], 0)
@@ -71,7 +72,7 @@ class MonitorTests(unittest.TestCase):
 
     def test_invalid_terminal_tasks_do_not_count_as_complete_scoring(self):
         self.record('zero', 'completed', 'valid', [])
-        self.record('gpu', 'unsupported', 'invalid', [{'code': 'BENCHMARK_UNSUPPORTED'}])
+        self.record('gpu', 'failed', 'invalid', [{'code': 'BENCHMARK_UNSUPPORTED'}])
         self.record('broken', 'invalid', 'invalid', [{'code': 'ENV_IMAGE_PULL_TIMEOUT'}])
         monitor.atomic_json(self.root / 'run.exit.json', {'exitCode': 0})
         summary, _ = monitor.snapshot(self.root, self.root / 'repo', self.root / 'full.yaml', 3, [], set())

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { expect, test } from "vitest";
 import { saveReport } from "../../src/application/report/index.js";
 import { runEngine } from "../../src/application/run-engine.js";
-import { safeTaskKey } from "../../src/core/artifacts/artifacts.js";
+import { unitDigest } from "../../src/core/artifacts/artifacts.js";
 import { DefinedBenchmark } from "../../src/domains/harness/benchmarks/definitions/defined-benchmark.js";
 import { gsm8kDefinition } from "../../src/domains/harness/benchmarks/definitions/gsm8k.js";
 import { LocalEnvironment } from "../../src/plugins/environments/local/environment.js";

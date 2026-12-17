@@ -38,8 +38,8 @@ export class AisbenchSshDriver implements WorkloadDriver {
   requirements() { return []; }
   async provenance() { return { bundleDigest: await bundleDigest(), aisbenchVersion: this.config.remote.aisbenchVersion }; }
   async runWorkload(input: Workload, _session: EnvironmentSession, context: AttemptContext): Promise<Measurement> {
-    await mkdir(context.paths.agent, { recursive: true });
-    const trajectory = new TrajectoryWriter(join(context.paths.agent, "trajectory.json"), context.key);
+    await mkdir(context.paths.execution, { recursive: true });
+    const trajectory = new TrajectoryWriter(join(context.paths.execution, "trajectory.json"), context.key);
     const secrets = Object.values(this.runtime.services).map(service => service.auth.value);
     try {
       await trajectory.append("start", { solver: "aisbench-ssh", prompt: redactDiagnostic(input.label, secrets) });
@@ -164,9 +164,9 @@ export class AisbenchSshDriver implements WorkloadDriver {
     // Stable across credentials rotation and attempt retries; remote private config is never persisted locally.
     const fingerprint = fingerprintConfig({ ...config, apiKey: "", bundleDigest: digest });
     const point = !!service;
-    const root = phase ? join(context.paths.root, phase === "warmup" ? "profiling/warmup" : phase) : point ? join(context.paths.root, "performance", ...(native ? [] : ["outputs"])) : join(context.paths.artifacts, "aisbench");
+    const root = phase ? join(context.paths.root, phase === "warmup" ? "profiling/warmup" : phase) : point ? join(context.paths.root, "performance", ...(native ? [] : ["outputs"])) : join(context.paths.products, "aisbench");
     await mkdir(root, { recursive: true });
-    const agentDir = phase === "warmup" ? root : context.paths.agent;
+    const agentDir = phase === "warmup" ? root : context.paths.execution;
     await writeFile(join(agentDir, "remote-job.json"), JSON.stringify({ jobDir, fingerprint, bundleDigest: digest }) + "\n");
     const session = join(agentDir, "session.jsonl");
     const sessionLine = async (operation: string, fields: Record<string, string | number | null> = {}) => {
@@ -252,7 +252,7 @@ export class AisbenchSshDriver implements WorkloadDriver {
       if (!workload) throw new TypeError("Missing AISBench workload");
       const rows = parseCsv(await readFile(join(root, "aisbench_result.csv"), "utf8"));
       const observations = parseAisbenchSummary({ schemaVersion: 1, kind: "aisbench", workload, bundleDigest: digest, aisbenchVersion: this.config.remote.aisbenchVersion, ...generator, rows });
-      await writeFile(join(context.paths.agent, "aisbench-summary.json"), JSON.stringify(observations, null, 2) + "\n");
+      await writeFile(join(context.paths.execution, "aisbench-summary.json"), JSON.stringify(observations, null, 2) + "\n");
       return { summary: `AISBench completed ${workload.dataCount} requests at concurrency ${workload.concurrency}`, usage: { inputTokens: null, outputTokens: null, totalTokens: null }, observations };
     } catch (error) {
       let failure = error;

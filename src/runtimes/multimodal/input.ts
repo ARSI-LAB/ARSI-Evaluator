@@ -35,7 +35,7 @@ export async function loadAttachments(input: PublicTask, session: EnvironmentSes
   context.signal.throwIfAborted();
   const attachments = parseTaskAttachments(input.attachments ?? []);
   if (!attachments.length) return [];
-  const root = join(context.paths.agent, "input-media");
+  const root = join(context.paths.execution, "input-media");
   await mkdir(root, { recursive: true });
   const encoded: EncodedAttachment[] = [];
   let total = 0;

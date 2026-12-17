@@ -25,7 +25,7 @@ test.skipIf(!enabled)("Docker task groups isolate services and restore sidecar a
     } }, seeder: { image, properties: { command: ["node", "-e", "process.exit(0)"] } },
     main: { image: null, properties: { network_mode: "service:api", depends_on: { api: { condition: "service_healthy" }, seeder: { condition: "service_completed_successfully" } } } } } };
   try {
-    const paths = { root, agent: join(root, "agent"), verifier: join(root, "verifier"), artifacts: join(root, "artifacts") };
+    const paths = { root, execution: join(root, "agent"), validation: join(root, "verifier"), products: join(root, "artifacts") };
     const solve = await environment.prepare(spec, paths, "solve", signal()); sessions.push(solve);
     const cpu = await execute(solve, "const os=require('node:os');console.log(JSON.stringify({available:os.availableParallelism(),cpus:os.cpus().length,options:process.env.NODE_OPTIONS}))");
     expect(cpu.code).toBe(0);
@@ -37,7 +37,7 @@ test.skipIf(!enabled)("Docker task groups isolate services and restore sidecar a
     const hook = await solve.startService("api", { executable: "node", args: ["-e", "require('fs').mkdirSync('/shared',{recursive:true});require('fs').writeFileSync('/shared/result.txt','collected')"], cwd: "/app", env: {}, input: null }, signal());
     expect((await readProcess(hook, signal())).code).toBe(0);
     await solve.quiesce?.(signal());
-    const artifact = await solve.exportState({ kind: "artifacts", workdir: "/app", paths: ["/shared/result.txt"], services: { "/shared/result.txt": "api" } }, join(paths.artifacts, "result.tar"), signal());
+    const artifact = await solve.exportState({ kind: "artifacts", workdir: "/app", paths: ["/shared/result.txt"], services: { "/shared/result.txt": "api" } }, join(paths.products, "result.tar"), signal());
     const verify = await environment.prepare({ image, workdir: "/app", runtime: [], initialFiles: [], network: "none" }, paths, "verify", signal()); sessions.push(verify);
     await verify.restoreState(artifact, signal());
     expect((await execute(verify, "console.log(require('fs').readFileSync('/shared/result.txt','utf8'))")).stdout.trim()).toBe("collected");
@@ -59,7 +59,7 @@ test.skipIf(!enabled)("self-deleting task entrypoints are not replayed during qu
     await writeFile(join(root, "entrypoint.sh"), '#!/bin/sh\nset -eu\necho first >> /app/startups\nrm /app/entrypoint.sh\nexec "$@"\n');
     await writeFile(join(root, "Dockerfile"), `FROM ${image}\nWORKDIR /app\nCOPY --chmod=755 entrypoint.sh /app/entrypoint.sh\nENTRYPOINT ["/app/entrypoint.sh"]\n`);
     await runDockerCommand(dockerExecutable, ["build", "--tag", tag, root], { signal: signal() });
-    const paths = { root, agent: join(root, "agent"), verifier: join(root, "verifier"), artifacts: join(root, "artifacts") };
+    const paths = { root, execution: join(root, "agent"), validation: join(root, "verifier"), products: join(root, "artifacts") };
     const solve = await environment.prepare({ image: tag, workdir: "/app", runtime: [], initialFiles: [], network: "bridge",
       services: { main: { image: null, properties: {} }, evidence: { image, properties: {
         command: ["node", "-e", "require('fs').mkdirSync('/results');require('fs').writeFileSync('/results/score','official-evidence');setInterval(()=>{},3600000)"],
@@ -71,7 +71,7 @@ test.skipIf(!enabled)("self-deleting task entrypoints are not replayed during qu
     await solve.quiesce?.(signal());
     await runDockerCommand(dockerExecutable, ["stop", "--time", "0", solve.id], { signal: signal() });
     const artifact = await solve.exportState({ kind: "artifacts", workdir: "/app", paths: ["/results/score", "/app/startups"],
-      services: { "/results/score": "evidence" } }, join(paths.artifacts, "result.tar"), signal());
+      services: { "/results/score": "evidence" } }, join(paths.products, "result.tar"), signal());
     const verify = await environment.prepare({ image, workdir: "/app", runtime: [], initialFiles: [], network: "none" }, paths, "verify", signal());
     sessions.push(verify);
     await verify.restoreState(artifact, signal());

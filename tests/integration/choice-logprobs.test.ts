@@ -27,7 +27,7 @@ test("choice-logprobs sends one direct request and retains probability evidence 
   const model = { name: "requested-model", endpoint: `http://127.0.0.1:${address.port}/v1`, api: "openai-completions", provider: null, maxTokens: 1000 };
   const binding = { value: "fixture-secret", reference: "KEY" };
   const root = await mkdtemp(join(tmpdir(), "choice-logprobs-"));
-  const paths = { root, agent: join(root, "agent"), verifier: join(root, "verifier"), artifacts: join(root, "artifacts") };
+  const paths = { root, execution: join(root, "agent"), validation: join(root, "verifier"), products: join(root, "artifacts") };
   const signal = AbortSignal.timeout(10000);
   const session = await new LocalEnvironment().prepare({ workdir: ".", image: null, initialFiles: [], runtime: [] }, paths, "solve", signal);
   try {
@@ -40,13 +40,13 @@ test("choice-logprobs sends one direct request and retains probability evidence 
       protocol: "chat-logprobs-v1", model: "served-model", token: { token: "B", logprob: -0.2 }, promptSha256: expect.stringMatching(/^[a-f0-9]{64}$/),
     } });
     expect(JSON.stringify(result)).not.toContain("fixture-secret");
-    const trace = await readFile(join(paths.agent, "trajectory.json"), "utf8");
+    const trace = await readFile(join(paths.execution, "trajectory.json"), "utf8");
     expect(trace).not.toContain("fixture-secret");
     const doc = JSON.parse(trace);
     expect(doc).toMatchObject({ schema_version: "ATIF-v1.7", extra: { complete: true },
       final_metrics: { total_prompt_tokens: 30, total_completion_tokens: 1 } });
     expect(doc.steps.at(-1)).toMatchObject({ source: "agent", message: "B" });
-    const sessionEvents = (await readFile(join(paths.agent, "session.jsonl"), "utf8")).trim().split("\n").map(line => JSON.parse(line));
+    const sessionEvents = (await readFile(join(paths.execution, "session.jsonl"), "utf8")).trim().split("\n").map(line => JSON.parse(line));
     for (const [index, event] of sessionEvents.entries()) {
       expect(event).toMatchObject({ schemaVersion: 1, seq: index + 1, key: { runId: "run", unitId: "task", attemptId: "attempt" } });
       expect(Number.isFinite(Date.parse(event.at))).toBe(true);
@@ -55,10 +55,10 @@ test("choice-logprobs sends one direct request and retains probability evidence 
       .toEqual(["start", "message", "usage", "end"]);
     expect(() => new ChoiceLogprobsSolver({ topLogprobs: 20, thinking: "omit" }, model, binding, "docker")).toThrow(/local/);
     rejected = true;
-    const failedPaths = { ...paths, agent: join(root, "failed-agent") };
+    const failedPaths = { ...paths, execution: join(root, "failed-agent") };
     await expect(solver.solve({ id: "task", prompt: "question" }, session, { signal, paths: failedPaths,
       key: { runId: "run", unitId: "task", attemptId: "failed" } })).rejects.toThrow(/HTTP 400/);
-    const failedTrace = await readFile(join(failedPaths.agent, "trajectory.json"), "utf8");
+    const failedTrace = await readFile(join(failedPaths.execution, "trajectory.json"), "utf8");
     expect(failedTrace).not.toContain("fixture-secret");
     expect(JSON.parse(failedTrace)).toMatchObject({ extra: { complete: true, status: "failed" } });
   } finally { await session.dispose(AbortSignal.timeout(5000)); server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); await rm(root, { recursive: true, force: true }); }

@@ -95,9 +95,9 @@ test("capacity weighting and node ordering are the same for warmup and formal pr
   await scheduler.setup({ run, safeConfig: config.persisted, store: components.store }, new AbortController().signal);
   const refs = []; for await (const ref of components.benchmark.enumerate(source, new AbortController().signal)) refs.push(ref);
   const plan = await components.benchmark.planRun!(refs, source, new AbortController().signal);
-  const prepared = await scheduler.prepareTasks(refs.map(ref => ({ runId: run.runId, unitId: ref.id, unit: { id: ref.id, directory: ref.id, dimensions: null }, ref,
+  const prepared = await scheduler.prepareUnits(refs.map(ref => ({ runId: run.runId, unitId: ref.id, unit: { id: ref.id, directory: ref.id, dimensions: null }, ref,
     attemptId: `attempt-${ref.id}`, configFingerprint: run.configFingerprint })), plan, {
-    previous: [], sensitiveValues: [], store: { async updateRun() {} }, prepareTask: async () => { throw new Error("coordinator preparation is forbidden"); },
+    previous: [], sensitiveValues: [], store: { async updateRun() {} }, prepareUnit: async () => { throw new Error("coordinator preparation is forbidden"); },
   }, new AbortController().signal);
   expect(prepared.placements).toEqual(warmed.placements);
   for (const [remote] of bridge.submit.mock.calls) {

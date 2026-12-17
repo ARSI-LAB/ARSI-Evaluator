@@ -28,7 +28,7 @@ vi.mock("node:child_process", async importOriginal => {
 });
 afterEach(() => { state.calls.length = 0; state.missing = false; state.started = true; state.removalError = false; state.exitCode = 0; state.script = ""; });
 const key = { runId: "run", unitId: "task", attemptId: "attempt" };
-const paths = { root: ".", agent: ".", verifier: ".", artifacts: "." };
+const paths = { root: ".", execution: ".", validation: ".", products: "." };
 const solved = { finalText: "    return 42", usage: { inputTokens: null, outputTokens: null, totalTokens: null } };
 const signal = () => AbortSignal.timeout(5000);
 
@@ -40,7 +40,7 @@ test("missing verifier images are pulled during materialization and resolved to 
 
 test("Docker recovery looks up and verifies the ARSI-Evaluator attempt labels", async () => {
   const id = "a".repeat(12);
-  const labels = { "arsi-evaluator.run": "run", "arsi-evaluator.task": "task", "arsi-evaluator.attempt": "attempt", "arsi-evaluator.phase": "verify" };
+  const labels = { "arsi-evaluator.run": "run", "arsi-evaluator.unit": "task", "arsi-evaluator.attempt": "attempt", "arsi-evaluator.phase": "verify" };
   const docker = vi.fn<DockerCommand>()
     .mockResolvedValueOnce({ stdout: id, stderr: "" })
     .mockResolvedValueOnce({ stdout: JSON.stringify([{ Config: { Labels: labels } }]), stderr: "" })
@@ -48,7 +48,7 @@ test("Docker recovery looks up and verifies the ARSI-Evaluator attempt labels", 
   await recoverDockerAttempts(docker, [key], signal());
   expect(docker.mock.calls.map(([args]) => args)).toEqual([
     ["ps", "--all", "--quiet", "--filter", "label=arsi-evaluator.run=run",
-      "--filter", "label=arsi-evaluator.task=task", "--filter", "label=arsi-evaluator.attempt=attempt"],
+      "--filter", "label=arsi-evaluator.unit=task", "--filter", "label=arsi-evaluator.attempt=attempt"],
     ["inspect", id],
     ["rm", "--force", id],
   ]);
@@ -68,7 +68,7 @@ test.each([0, 1])("HumanEval requires completed tests in a prepared, labelled of
   const handle = await runtime.prepare(task, receipt, { key, paths, signal: signal() });
   const creation = state.calls.find(args => args[0] === "create")!;
   expect(creation).toEqual(expect.arrayContaining(["--pull", "never", "--network", "none", "--read-only", "--pids-limit", "64", state.image,
-    "arsi-evaluator.run=run", "arsi-evaluator.task=task", "arsi-evaluator.attempt=attempt", "arsi-evaluator.phase=verify"]));
+    "arsi-evaluator.run=run", "arsi-evaluator.unit=task", "arsi-evaluator.attempt=attempt", "arsi-evaluator.phase=verify"]));
   expect(state.calls.some(args => args[0] === "start")).toBe(false);
   try { expect(await handle.verify(solved, null, signal())).toMatchObject({ score: code === 0 ? 1 : 0, passed: code === 0, details: { timedOut: false } }); }
   finally { await handle.dispose(signal()); }

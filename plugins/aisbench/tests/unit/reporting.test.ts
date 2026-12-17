@@ -146,7 +146,7 @@ test("report preserves failed collection, cleanup, cancellation, initialization 
 test("report includes elapsed and supplied duration/usage metrics including unknown values", async () => {
   const snapshot = aisbenchSnapshot();
   const markdown = await render(snapshot, {
-    duration: { runWallTimeMs: 2000, tasks: { count: 1, meanMs: 2000, minMs: 2000, maxMs: 2000 }, phases: { solve: { count: 1, meanMs: 1500 } } },
+    duration: { runWallTimeMs: 2000, units: { count: 1, meanMs: 2000, minMs: 2000, maxMs: 2000 }, phases: { solve: { count: 1, meanMs: 1500 } } },
     usage: { selected: 1, recorded: 1, inputTokens: { total: 321, covered: 1 }, outputTokens: { total: null, covered: 0 }, totalTokens: { total: null, covered: 0 } },
   });
   for (const text of ["耗时", "用量", "2000", "1500", "321", "covered", "—"]) expect(markdown).toContain(text);

@@ -49,7 +49,7 @@ test("tracer mirrors accepted remote evidence and preserves absent Store capabil
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("No server address");
   const client = new TracerClient(parseTracerConfig({ url: `http://127.0.0.1:${address.port}`, autostart: false }), () => {});
-  const paths = { root, agent: join(root, "agent"), verifier: join(root, "verifier"), artifacts: join(root, "artifacts") };
+  const paths = { root, execution: join(root, "agent"), validation: join(root, "verifier"), products: join(root, "artifacts") };
   const inner: RunStore = {
     async create() {}, async open() { return mixedSnapshot.run; }, async allocate() { return paths; },
     async listAttempts() { return []; }, async updateRun() {}, async commit() {},
@@ -69,9 +69,9 @@ test("tracer mirrors accepted remote evidence and preserves absent Store capabil
   directory = root;
   expect(store.controlDirectory).toBe(root);
   try {
-    await mkdir(paths.agent);
+    await mkdir(paths.execution);
     const record = mixedSnapshot.records[0]!;
-    await writeFile(join(paths.agent, "trajectory.json"), fixtureTrajectory([1, 2], record.key));
+    await writeFile(join(paths.execution, "trajectory.json"), fixtureTrajectory([1, 2], record.key));
     const files = { schemaVersion: 2 as const, files: [{ kind: "trajectory", format: "atif", path: "agent/trajectory.json", size: 0, sha256: "0".repeat(64) }], missing: [] };
     expect(await store.importAttempt!(record, files, root)).toBe(false);
     expect(requests).toEqual([]);
@@ -101,7 +101,7 @@ test("commit releases the scheduler before a slow Collector finishes uploading",
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("No server address");
   const client = new TracerClient(parseTracerConfig({ url: `http://127.0.0.1:${address.port}`, autostart: false }), () => {});
-  const paths = { root, agent: join(root, "agent"), verifier: join(root, "verifier"), artifacts: join(root, "artifacts") };
+  const paths = { root, execution: join(root, "agent"), validation: join(root, "verifier"), products: join(root, "artifacts") };
   const inner: RunStore = {
     async create() {}, async open() { return mixedSnapshot.run; }, async allocate() { return paths; },
     async listAttempts() { return []; }, async updateRun() {}, async commit() {},

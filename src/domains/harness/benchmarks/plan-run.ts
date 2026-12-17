@@ -17,7 +17,7 @@ export async function planBenchmarkRun(
   activity?: ActivityListener,
 ): Promise<BenchmarkRunPlan<PreparedTask>> {
   const plan = await planUnits(benchmark, refs, source, signal, policy, fallbackSeconds, activity);
-  for (const task of plan.tasks) {
+  for (const task of plan.units) {
     if (task.input.id !== task.id) throw new TypeError(`Planned task identity differs: ${task.id}`);
     for (const limit of Object.values(task.preparationTimeoutSeconds ?? {})) preparationTimeoutMs(limit);
   }

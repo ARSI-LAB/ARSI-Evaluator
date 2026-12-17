@@ -18,11 +18,11 @@ function positiveInteger(value: unknown): boolean {
 }
 
 export function validPreparationBudget(value: Record<string, unknown>): boolean {
-  if (value.timeoutPolicy !== undefined && value.timeoutPolicy !== "task-concurrency-v1") return false;
+  if (value.timeoutPolicy !== "unit-concurrency-v1") return false;
   if (value.budgetSeconds === null)
-    return value.timeoutPolicy === "task-concurrency-v1" && value.deadlineAt === null;
+    return value.deadlineAt === null;
   return typeof value.budgetSeconds === "number" && Number.isFinite(value.budgetSeconds) && value.budgetSeconds > 0 &&
-    (value.deadlineAt === null ? value.timeoutPolicy === "task-concurrency-v1" && value.mode === "pipeline"
+    (value.deadlineAt === null ? value.mode === "pipeline"
       : timestamp(value.deadlineAt) && timestamp(value.startedAt) && Date.parse(String(value.deadlineAt)) > Date.parse(String(value.startedAt)));
 }
 
@@ -59,11 +59,11 @@ export function assertPreparationDiagnostics(value: unknown): void {
     (value.lookahead !== undefined && (!positiveInteger(value.lookahead) ||
       (typeof value.concurrency === "number" && Number(value.lookahead) < value.concurrency))))
     throw new TypeError("Invalid preparation limits");
-  if (value.tasks === undefined) return;
-  if (!Array.isArray(value.tasks) || !Array.isArray(value.unitIds) || value.tasks.length !== value.unitIds.length)
+  if (value.units === undefined) return;
+  if (!Array.isArray(value.units) || !Array.isArray(value.unitIds) || value.units.length !== value.unitIds.length)
     throw new TypeError("Invalid preparation task timings");
   const pending = new Set(value.unitIds);
-  for (const task of value.tasks) {
+  for (const task of value.units) {
     if (object(task)) assertEnvironmentTimeouts(task.environmentTimeouts);
     if (!object(task) || typeof task.unitId !== "string" || !pending.delete(task.unitId) ||
       typeof task.status !== "string" || !["queued", "preparing", "ready", "error", "cancelled"].includes(task.status) ||

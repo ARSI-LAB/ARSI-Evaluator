@@ -32,11 +32,11 @@ export async function saveReport(store: RunStore, metrics: Metrics[], reporter: 
     const values = await aggregateMetrics(snapshot, metrics, files);
     const targets = reporter.unitReports?.(structuredClone(snapshot), structuredClone(values)) ?? [];
     if (typeof store.saveReportBundle !== "function") throw new TypeError("RunStore must implement saveReportBundle()");
-    const ids = new Set<string>(), tasks = new Set<string>();
+    const ids = new Set<string>(), units = new Set<string>();
     for (const target of targets) {
-      if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/u.test(target.id) || ids.has(target.id.toLowerCase()) || tasks.has(target.unitId))
-        throw new TypeError("Invalid or duplicate task report target");
-      ids.add(target.id.toLowerCase()); tasks.add(target.unitId);
+      if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/u.test(target.id) || ids.has(target.id.toLowerCase()) || units.has(target.unitId))
+        throw new TypeError("Invalid or duplicate unit report target");
+      ids.add(target.id.toLowerCase()); units.add(target.unitId);
       const scoped = unitReportSnapshot(snapshot, target.unitId);
       const scopedFiles: PublishedMetric[] = [];
       const selected = await aggregateMetrics(scoped, metrics, scopedFiles);

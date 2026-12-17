@@ -118,7 +118,7 @@ export function enqueue(path: string): boolean {
   return true;
 }
 
-function guessKind(obj: unknown): string {
+export function guessKind(obj: unknown): string {
   const record = asObject(obj);
   if (Object.keys(record).length === 0) return "unknown";
   if (record.kind === "outcome" || ("success" in record && ("task_id" in record || "unitId" in record))) {

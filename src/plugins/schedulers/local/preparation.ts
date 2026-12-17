@@ -4,21 +4,21 @@ import type { PreparationContext } from "../../../core/contracts/preparation.js"
 import { runPreparationRound } from "../../../core/preparation/preparation-round.js";
 import { classifyError } from "../../../core/errors/classify.js";
 import { runPreparationQueue } from "../shared/preparation-queue.js";
-import type { UnitTask } from "../../../core/contracts/protocol.js";
+import type { PreparedUnit } from "../../../core/contracts/protocol.js";
 import { preparationConcurrency } from "../../../core/preparation/preparation-timeout.js";
 import { failureDecision } from "../../../core/policies/error-policy.js";
 
 /** Open the batch barrier only after all bounded preparation workers have settled. */
-export async function prepareBatch(plan: UnitPlan, context: PreparationContext, signal: AbortSignal): Promise<UnitTask[]> {
+export async function prepareBatch(plan: UnitPlan, context: PreparationContext, signal: AbortSignal): Promise<PreparedUnit[]> {
   return runPreparationRound(plan, context, signal, async (round, preparationSignal, startTask) => {
-    const concurrency = preparationConcurrency(context.settings?.concurrency ?? 1, plan.tasks.length);
+    const concurrency = preparationConcurrency(context.settings?.concurrency ?? 1, plan.units.length);
     if (concurrency !== 1) { round.mode = "batch"; round.concurrency = concurrency; }
-    const tasks: (UnitTask | undefined)[] = new Array(plan.tasks.length);
-    await runPreparationQueue(plan.tasks, concurrency, preparationSignal, async (task, index, taskSignal) => {
-      const timing = round.tasks![index]!;
+    const units: (PreparedUnit | undefined)[] = new Array(plan.units.length);
+    await runPreparationQueue(plan.units, concurrency, preparationSignal, async (task, index, taskSignal) => {
+      const timing = round.units![index]!;
       const timer = startTask(timing);
       try {
-        tasks[index] = await context.prepareTask(task, taskSignal, { roundId: round.id, timing, concurrency,
+        units[index] = await context.prepareUnit(task, taskSignal, { roundId: round.id, timing, concurrency,
           defaultTimeoutSeconds: plan.preparation.defaultTimeoutSeconds, roundSignal: preparationSignal,
           ...(context.settings?.environmentTimeoutSeconds === undefined ? {} : { environmentTimeoutSeconds: context.settings.environmentTimeoutSeconds }) });
         timing.status = "ready";
@@ -35,6 +35,6 @@ export async function prepareBatch(plan: UnitPlan, context: PreparationContext, 
         timer.finish();
       }
     });
-    return tasks.filter((task): task is UnitTask => task !== undefined);
+    return units.filter((task): task is PreparedUnit => task !== undefined);
   });
 }

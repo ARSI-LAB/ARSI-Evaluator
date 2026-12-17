@@ -136,7 +136,7 @@ export class TraeSolver implements Solver {
         cwd: session.workdir,
         env: {},
         inheritEnv: false,
-        input: Buffer.from(JSON.stringify({ toolPolicy: policy, outputDir: session.agentOutputDir, skillsDirectories: input.skillsDirectories, mcpServers: input.mcpServers,
+        input: Buffer.from(JSON.stringify({ toolPolicy: policy, outputDir: session.executionOutputDir, skillsDirectories: input.skillsDirectories, mcpServers: input.mcpServers,
           fetchNetwork: typeof session.solveNetwork === "object"
             ? { allowedHosts: normalizeAllowedHosts(session.solveNetwork.allowedHosts) } : session.solveNetwork ?? "bridge",
           apiKey: auth.value, prompt: input.prompt, media, relay, api: model.api, baseUrl: endpoint, model: model.name }), "utf8"),

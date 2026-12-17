@@ -40,8 +40,8 @@ test.each(["automatic", "manual"])("YAML %s calibration reaches saved local and 
   }));
   const loaded = await loadConfig(file, {}, { ...process.env, AGENTX_NETWORK_KEY: "controlled-secret" });
   for (const environmentName of ["local", "docker"]) {
-    const paths = { root: join(directory, environmentName), agent: join(directory, environmentName, "agent"),
-      verifier: join(directory, environmentName, "verifier"), artifacts: join(directory, environmentName, "artifacts") };
+    const paths = { root: join(directory, environmentName), execution: join(directory, environmentName, "agent"),
+      validation: join(directory, environmentName, "verifier"), products: join(directory, environmentName, "artifacts") };
     const session = await new LocalEnvironment(directory).prepare({ workdir: ".", image: null, initialFiles: [], runtime: [] }, paths, "solve", signal());
     cleanup.push(() => session.dispose(signal()));
     session.runtime = { root: directory, identity: "controlled-runtime", persistent: false };
@@ -50,7 +50,7 @@ test.each(["automatic", "manual"])("YAML %s calibration reaches saved local and 
     session.start = async command => {
       const request = expectRecord(JSON.parse(Buffer.from(command.input ?? "").toString("utf8")), "bridge request");
       expect(request.networkLatency).toEqual(networkLatency);
-      await writeBridgeTrajectory(paths.agent, key);
+      await writeBridgeTrajectory(paths.execution, key);
       return { stdout: stream(JSON.stringify({ schemaVersion: 1, type: "result", export: networkProfileExport(),
         ...(mode === "automatic" ? { networkLatencyProbes: { total: 4, successful: 3, failed: 1 } } : {}) })),
       stderr: stream(""), done: Promise.resolve({ code: 0, signal: null }), stop: async () => {} };

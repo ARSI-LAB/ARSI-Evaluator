@@ -36,7 +36,7 @@ test("NPU worker accepts complete results beyond one MiB and honors an explicit 
   const root = await mkdtemp(join(tmpdir(), "kernel-output-"));
   const response = { status: "incorrect", error: "x".repeat(1024 * 1024 + 128) };
   const bytes = Buffer.from(JSON.stringify(response));
-  const session: EnvironmentSession = { id: "fixture", workdir: root, agentOutputDir: root, verifierOutputDir: root, metadata: null,
+  const session: EnvironmentSession = { id: "fixture", workdir: root, executionOutputDir: root, validationOutputDir: root, metadata: null,
     async start() { return { stdout: (async function* () { yield bytes; })(), stderr: (async function* () {})(),
       done: Promise.resolve({ code: 0, signal: null }), async stop() {} }; },
     async upload() {}, async download() {}, async exportState() { throw new Error("unused"); }, async restoreState() {}, async dispose() {} };

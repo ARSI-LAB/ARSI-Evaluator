@@ -237,7 +237,7 @@ test.each([
   if (!prepared || typeof prepared !== "object" || Array.isArray(prepared)) throw new Error("Missing preparation receipt");
   const serviceImages = prepared.serviceImages;
   if (!serviceImages || typeof serviceImages !== "object" || Array.isArray(serviceImages) || typeof serviceImages.kafka !== "string") throw new Error("Missing Kafka image");
-  const paths = { root: join(spec.build.context, "attempt"), agent: log, verifier: log, artifacts: log };
+  const paths = { root: join(spec.build.context, "attempt"), execution: log, validation: log, products: log };
   const command = vi.fn(async (args: string[]) => {
     if (args.includes("up")) {
       const document = JSON.parse(await readFile(join(paths.root, "compose-solve.json"), "utf8"));
@@ -619,7 +619,7 @@ test("private verifier build receipts cannot launch a solve environment", async 
   const { environment, spec } = await fixture("FROM fixture/base\n");
   const privateSpec = { ...spec, build: { ...spec.build, visibility: "verifier" as const } };
   const root = join(spec.build.context, "attempt");
-  await expect(environment.prepare(privateSpec, { root, agent: join(root, "agent"), verifier: join(root, "verifier"), artifacts: join(root, "artifacts") }, "solve", AbortSignal.timeout(1000))).rejects.toThrow(/Private verifier/);
+  await expect(environment.prepare(privateSpec, { root, execution: join(root, "agent"), validation: join(root, "verifier"), products: join(root, "artifacts") }, "solve", AbortSignal.timeout(1000))).rejects.toThrow(/Private verifier/);
 });
 
 test.skipIf(process.platform === "win32")("task image cache distinguishes file and directory modes without changing the content source lock", async () => {

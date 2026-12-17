@@ -29,8 +29,8 @@ test("OfficeQA controlled solver completes, persists answers only on request, re
     components.environment.prepare = async (...args) => ({ ...await prepare(...args), async quiesce() {} });
     const solves = vi.fn(async (input, _session, context) => {
       expect(input).not.toHaveProperty("verification"); expect(JSON.stringify(input)).not.toContain("private-");
-      await writeFile(join(context.paths.agent, "trajectory.json"), fixtureTrajectory([1, 2], context.key));
-      await writeFile(join(context.paths.agent, "session.jsonl"), "{}\n");
+      await writeFile(join(context.paths.execution, "trajectory.json"), fixtureTrajectory([1, 2], context.key));
+      await writeFile(join(context.paths.execution, "session.jsonl"), "{}\n");
       return { finalText: input.id === "qid_7" ? "21.58" : "$7,046,001.98", usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 } };
     });
     components.solver.solve = solves;

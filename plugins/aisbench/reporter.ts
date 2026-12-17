@@ -61,7 +61,7 @@ export class AisbenchMarkdownReporter implements Reporter {
     const metric = readAisbenchMetric(snapshot, value);
     const measured = metric.points.filter(point => point.measurement !== null).length;
     const complete = metric.applicable && metric.taskSetKnown !== false && snapshot.run.status === "completed" &&
-      snapshot.pendingUnitIds.length === 0 && measured === snapshot.run.units.map(unit => unit.id).length && measured > 0;
+      snapshot.pendingUnitIds.length === 0 && measured === snapshot.run.units.length && measured > 0;
     const incompleteCollection = snapshot.records.some(record => [record.collection.trajectory, record.collection.artifacts]
       .some(state => state === "partial" || state === "missing"));
     const diagnostics = snapshot.records.some(record => record.cleanupStatus === "unconfirmed" || record.errors.length || record.warnings?.length) ||
@@ -83,7 +83,7 @@ export class AisbenchMarkdownReporter implements Reporter {
     ]);
     if (metric.taskSetKnown === false) lines.push("来源准备尚未完成，任务集合未确定。", "");
     else if (!metric.applicable) lines.push("本次运行不适用 AISBench 性能测量。", "");
-    else lines.push(`有效测量覆盖率：${measured}/${snapshot.run.units.map(unit => unit.id).length}；已保存 ${snapshot.records.length} 条记录；待运行 ${snapshot.pendingUnitIds.length} 个测量点。`, "");
+    else lines.push(`有效测量覆盖率：${measured}/${snapshot.run.units.length}；已保存 ${snapshot.records.length} 条记录；待运行 ${snapshot.pendingUnitIds.length} 个测量点。`, "");
     lines.push("## 版本与来源", "");
     const identity = snapshot.run.identity;
     table(lines, [

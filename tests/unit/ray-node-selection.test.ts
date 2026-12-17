@@ -17,7 +17,7 @@ test("Python driver selection excludes ineligible nodes and freezes a capacity-o
 });
 
 test("insufficient capacity fails instead of silently lowering requested concurrency", () => {
-  expect(() => assertRayCapacity(24, 25, 50)).toThrow(/24 task slots; 25 required/);
+  expect(() => assertRayCapacity(24, 25, 50)).toThrow(/24 unit slots; 25 required/);
   expect(() => assertRayCapacity(10, 25, 10)).not.toThrow();
   expect(() => assertRayCapacity(25, 25, 50)).not.toThrow();
   expect(() => assertRayCapacity(3, undefined, 50)).not.toThrow();

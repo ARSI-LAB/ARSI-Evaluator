@@ -54,15 +54,13 @@ export function validateTransferPath(value: unknown, missing = false): string {
   if (typeof value !== "string" || value.length > 1024 || /[\\:\u0000-\u001f\u007f]/u.test(value))
     throw new TransferError("TRANSFER_UNSAFE", "Unsafe transfer path");
   const parts = value.split("/");
-  const allowedRoot =
-    ["agent", "verifier", "artifacts"].includes(parts[0]!) ||
-    (parts[0] === "logs" && parts[1] === "artifacts" && (missing || parts.length >= 3));
+  // Only transfer the declared inventory. Metadata and credentials stay local.
   if (
-    !allowedRoot ||
-    (!missing && parts.length < 2) ||
+    /^(?:allocation|result|files|manifest|publication|receipt)\.json$/iu.test(parts[0]!) ||
+    parts.some(part => /^(?:\.env(?:\..*)?|\.ssh|\.credentials|credentials\.json|auth\.json|\.writer\.lock|\.transfer-.*|\.evaluator-.*)$/iu.test(part)) ||
     parts.some(
       part =>
-        !part ||
+        part.length > 255 || !part ||
         part === "." ||
         part === ".." ||
         /[. ]$/u.test(part) ||

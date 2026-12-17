@@ -9,7 +9,7 @@ const harborScore = new HarborScoreMetrics({ dimensions: [] });
 import { aggregateMetrics } from "../../src/plugins/metrics/aggregate.js";
 import { renderMarkdown } from "../../src/plugins/reporters/markdown.js";
 import { mixedSnapshot } from "../fixtures/results/mixed-run/fixture.js";
-import { safeTaskKey } from "../../src/core/artifacts/artifacts.js";
+import { unitDigest } from "../../src/core/artifacts/artifacts.js";
 import { classifyError } from "../../src/core/errors/classify.js";
 import { harnessResult } from "../../src/domains/harness/result.js";
 import { setHarnessVerdict } from "../fixtures/results/store-fixture.js";
@@ -17,9 +17,9 @@ import type { PreparationRound } from "../../src/core/contracts/result.js";
 
 function preparationRound(id: string, startedAt = "2026-09-18T00:00:00.000Z"): PreparationRound {
   return {
-    id, unitIds: ["pass"], policy: { version: "fixture", source: "fixture" }, budgetSeconds: 60,
+    id, unitIds: ["pass"], policy: { version: "fixture", source: "fixture" }, timeoutPolicy: "unit-concurrency-v1", budgetSeconds: 60,
     startedAt, deadlineAt: "2026-09-18T00:01:00.000Z", finishedAt: "2026-09-18T00:00:10.000Z", status: "ready",
-    tasks: [{ unitId: "pass", status: "ready", queuedAt: startedAt, startedAt,
+    units: [{ unitId: "pass", status: "ready", queuedAt: startedAt, startedAt,
       finishedAt: "2026-09-18T00:00:10.000Z", queueDurationMs: 20, durationMs: 7000,
       phaseDurationMs: { solveEnvironment: 6000, verifyEnvironment: 1000 } }],
   };
@@ -116,7 +116,7 @@ test("a run with pass, wrong, error, unsupported and pending preserves all five 
 test("empty statistics are unknown rather than manufactured zeros", () => {
   const empty = structuredClone(mixedSnapshot); empty.run.units = testUnits([]); empty.records = []; empty.pendingUnitIds = [];
   expect(computeSuccessRate(empty)).toEqual({ selected: 0, denominator: 0, invalid: 0, passed: 0, rate: null, verified: 0, pending: 0 });
-  expect(computeDuration(empty).tasks).toEqual({ count: 0, minMs: null, maxMs: null, meanMs: null });
+  expect(computeDuration(empty).units).toEqual({ count: 0, minMs: null, maxMs: null, meanMs: null });
   expect(computeUsage(empty).inputTokens).toEqual({ total: null, covered: 0 });
   expect(renderMarkdown(empty, {})).toContain("有效评分覆盖率：0/0（未知）");
 });
@@ -141,7 +141,7 @@ test("a valid score survives a later cleanup failure but cancelled attempts are 
 test("wall time is separate from task and phase distributions", () => {
   const duration = computeDuration(mixedSnapshot);
   expect(duration.runWallTimeMs).toBe(100);
-  expect(duration.tasks).toEqual({ count: 3, minMs: 20, maxMs: 100, meanMs: 160 / 3 });
+  expect(duration.units).toEqual({ count: 3, minMs: 20, maxMs: 100, meanMs: 160 / 3 });
   expect(duration.phases.solve).toEqual({ count: 2, minMs: 30, maxMs: 80, meanMs: 55 });
 });
 
@@ -155,7 +155,7 @@ test("task rows display solve and verify seconds, preserve zero and leave missin
   expect(report).toContain("| wrong | completed | 0 | 0.00 | 0.00 |");
   expect(report).toContain("| error | invalid | — | — | — |");
   expect(report).toContain("| pending | pending | — | — | — | — | — | — |");
-  expect(report).toContain(`[文件清单](tasks/${safeTaskKey("pass")}/attempts/a1/files.json)`);
+  expect(report).toContain(`[文件清单](tasks/${unitDigest("pass")}/attempts/a1/files.json)`);
   let columns: number | undefined;
   for (const line of report.split("\n")) {
     if (!line.startsWith("|")) { columns = undefined; continue; }
@@ -178,13 +178,12 @@ test("markdown shows aggregate preparation timing without rounds or attempt deta
   expect(renderMarkdown(mixedSnapshot, { duration: computeDuration(mixedSnapshot) })).not.toContain("环境准备耗时");
 });
 
-test("new preparation policies report actual capped environment budgets without inventing historical values", () => {
+test("preparation reports actual capped environment budgets when timings are present", () => {
   const snapshot = structuredClone(mixedSnapshot);
   const round = preparationRound("current");
-  round.timeoutPolicy = "task-concurrency-v1";
   round.budgetSeconds = null;
   round.deadlineAt = null;
-  for (const task of round.tasks ?? []) task.environmentTimeouts = { solve: {
+  for (const task of round.units ?? []) task.environmentTimeouts = { solve: {
     baseSeconds: 600, concurrency: 32, multiplier: 10, timeoutSeconds: 6000,
     startedAt: round.startedAt, deadlineAt: "2026-09-18T01:40:00.000Z", finishedAt: round.finishedAt,
   } };
@@ -230,7 +229,7 @@ test("markdown shows incompleteness, snapshot identity and safe relative evidenc
   malicious.run.units[0] = testUnits([unitId])[0]!; malicious.records[0]!.key.unitId = unitId;
   const markdown = renderMarkdown(malicious, { "success-rate": computeSuccessRate(malicious) });
   expect(markdown).toContain("未完成"); expect(markdown).toContain("locked");
-  expect(markdown).toContain(`tasks/${safeTaskKey(unitId)}/attempts/a1/result.json`);
+  expect(markdown).toContain(`tasks/${unitDigest(unitId)}/attempts/a1/result.json`);
   expect(markdown).not.toContain("[click]("); expect(markdown).not.toContain("<script>");
   expect(markdown).toContain("ENV\\_PREPARATION\\_FAILED");
   expect(markdown).not.toContain("fixture failure");

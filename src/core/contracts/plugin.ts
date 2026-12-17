@@ -6,7 +6,7 @@ import type { Environment } from "./environment.js";
 import type { Metrics } from "./metrics.js";
 import type { Reporter } from "./reporter.js";
 import type { RunStore } from "./run-store.js";
-import type { TaskScheduler } from "./scheduler.js";
+import type { UnitScheduler } from "./scheduler.js";
 
 
 export type PluginRole = "benchmark" | "environment" | "metrics" | "reporter" | "store" | "scheduler";
@@ -17,7 +17,7 @@ export type RoleImplementations = {
   metrics: Metrics;
   reporter: Reporter;
   store: RunStore;
-  scheduler: TaskScheduler;
+  scheduler: UnitScheduler;
 };
 
 /** Issued for one solve only, never part of model configuration or Ray transport. */

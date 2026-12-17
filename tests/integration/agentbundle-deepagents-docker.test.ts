@@ -52,7 +52,7 @@ test.skipIf(!dockerEnabled || !hostUv)(
           ],
           installation,
         },
-        { root, agent: agentDir, verifier: join(root, "verifier"), artifacts: join(root, "artifacts") },
+        { root, execution: agentDir, validation: join(root, "verifier"), products: join(root, "artifacts") },
         "solve",
         signal,
       );
@@ -75,13 +75,13 @@ test.skipIf(!dockerEnabled || !hostUv)(
           session,
           {
             key: { runId: "run-it", unitId: "test:0", attemptId: "attempt-1" },
-            paths: { root, agent: agentDir, verifier: join(root, "verifier"), artifacts: join(root, "artifacts") },
+            paths: { root, execution: agentDir, validation: join(root, "verifier"), products: join(root, "artifacts") },
             signal,
           },
         );
         const result = await prepared.solve({ id: "test:0", prompt: marker }, {
           key: { runId: "run-it", unitId: "test:0", attemptId: "attempt-1" },
-          paths: { root, agent: agentDir, verifier: join(root, "verifier"), artifacts: join(root, "artifacts") },
+          paths: { root, execution: agentDir, validation: join(root, "verifier"), products: join(root, "artifacts") },
           signal,
         });
         expect(result.finalText).toContain(`Answer: ${marker}`);

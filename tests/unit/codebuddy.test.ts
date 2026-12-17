@@ -16,7 +16,7 @@ afterEach(async () => { await Promise.all(roots.splice(0).map(root => rm(root, {
 async function attempt(signal = new AbortController().signal): Promise<AttemptContext> {
   const agent = await mkdtemp(join(tmpdir(), "codebuddy-protocol-"));
   roots.push(agent);
-  return { key: { runId: "run", unitId: "task", attemptId: "attempt" }, paths: { root: agent, agent, verifier: agent, artifacts: agent }, signal };
+  return { key: { runId: "run", unitId: "task", attemptId: "attempt" }, paths: { root: agent, execution: agent, validation: agent, products: agent }, signal };
 }
 
 async function* chunks(...values: Uint8Array[]) { yield* values; }
@@ -36,7 +36,7 @@ test("CodeBuddy uses aggregate tokens and redacts the upstream key and relay tok
   }))), context, secrets);
   expect(result).toEqual({ finalText: "答案 [redacted] [redacted]", usage: { inputTokens: 11, outputTokens: 4, totalTokens: 15 } });
   for (const filename of ["session.jsonl", "trajectory.json", "stderr.log"]) {
-    const evidence = await readFile(join(context.paths.agent, filename), "utf8");
+    const evidence = await readFile(join(context.paths.execution, filename), "utf8");
     for (const secret of secrets) expect(evidence).not.toContain(secret);
   }
 });
@@ -57,8 +57,8 @@ test.each([
   const handle = processWith(chunks(jsonl(started), output), code);
   await expect(consumeCodeBuddy(handle, context, secrets)).rejects.toMatchObject({ code: expected });
   expect(handle.stop).toHaveBeenCalledOnce();
-  expect(await readFile(join(context.paths.agent, "session.jsonl"), "utf8")).toContain('"subtype":"init"');
-  expect(await readFile(join(context.paths.agent, "trajectory.json"), "utf8")).toContain('"type":"error"');
+  expect(await readFile(join(context.paths.execution, "session.jsonl"), "utf8")).toContain('"subtype":"init"');
+  expect(await readFile(join(context.paths.execution, "trajectory.json"), "utf8")).toContain('"type":"error"');
 });
 
 test.each([new DOMException("cancelled", "AbortError"), new DOMException("timed out", "TimeoutError")])(
@@ -73,7 +73,7 @@ test.each([new DOMException("cancelled", "AbortError"), new DOMException("timed 
     controller.abort(reason);
     await expect(pending).rejects.toBe(reason);
     expect(handle.stop).toHaveBeenCalledOnce();
-    expect(await readFile(join(context.paths.agent, "session.jsonl"), "utf8")).toContain('"subtype":"init"');
+    expect(await readFile(join(context.paths.execution, "session.jsonl"), "utf8")).toContain('"subtype":"init"');
   },
 );
 
@@ -98,7 +98,7 @@ async function launch(root: string, workspace: string, payload: object, entry = 
 
 test("CodeBuddy blocks a workspace models.json before starting the CLI and preserves the file", async () => {
   const context = await attempt();
-  const root = context.paths.agent;
+  const root = context.paths.execution;
   const workspace = join(root, "workspace");
   await mkdir(join(workspace, ".codebuddy"), { recursive: true });
   const config = join(workspace, ".codebuddy", "models.json");
@@ -111,7 +111,7 @@ test("CodeBuddy blocks a workspace models.json before starting the CLI and prese
 
 test("CodeBuddy writes only the relay token to the isolated model configuration", async () => {
   const context = await attempt();
-  const root = context.paths.agent;
+  const root = context.paths.execution;
   const workspace = join(root, "workspace");
   await mkdir(workspace);
   await writeFile(join(root, "fixture-cli.mjs"), `
@@ -159,7 +159,7 @@ test("CodeBuddy validates the optional execution turn limit", () => {
 
 test.each([undefined, 2000])("CodeBuddy passes an explicit maxTurns to its native CLI (%s)", async maxTurns => {
   const context = await attempt();
-  const root = context.paths.agent;
+  const root = context.paths.execution;
   const workspace = join(root, "workspace");
   await mkdir(workspace);
   await writeFile(join(root, "fixture-cli.mjs"), `

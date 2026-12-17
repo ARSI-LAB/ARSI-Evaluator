@@ -38,7 +38,7 @@ test.skipIf(!enabled).each(policies)("main-only Compose preserves /opt and task 
         healthcheck: { test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8811').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"],
           interval: "1s", timeout: "3s", retries: 20 } } } } };
     const attempt = join(root, "attempt");
-    session = await environment.prepare(spec, { root: attempt, agent: join(attempt, "agent"), verifier: join(attempt, "verifier"), artifacts: join(attempt, "artifacts") }, "solve", signal());
+    session = await environment.prepare(spec, { root: attempt, execution: join(attempt, "agent"), validation: join(attempt, "verifier"), products: join(attempt, "artifacts") }, "solve", signal());
     const execute = async (code: string) => {
       if (!session) throw new Error("Missing synthetic session");
       const result = await readProcess(await session.start({ executable: "node", args: ["-e", code], cwd: session.workdir, env: {}, input: null }, signal()), signal());

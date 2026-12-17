@@ -47,7 +47,10 @@ test("downloading into an existing run directory merges manifests, reports, and 
         join(remote, "manifest.json"),
         JSON.stringify({ ...storeRun, unitIds: ["task-a"], runId, remoteAttempts }),
       );
-      await writeFile(join(remote, "metrics.json"), JSON.stringify({ "success-rate": attemptStatus }));
+      await mkdir(join(remote, "metrics/quality"), { recursive: true });
+      await writeFile(join(remote, "metrics/index.json"), JSON.stringify({ files: { "quality/success-rate": { path: "quality/success-rate.json" } } }));
+      await writeFile(join(remote, "metrics/quality/success-rate.json"), JSON.stringify({ attemptId, attemptStatus }));
+      await writeFile(join(remote, "results.jsonl"), JSON.stringify({ attemptId }) + "\n");
       await writeFile(join(remote, "report.md"), `report for ${attemptId}`);
     };
 
@@ -73,6 +76,8 @@ test("downloading into an existing run directory merges manifests, reports, and 
       "attempt-1",
       "attempt-2",
     ]);
+    expect(JSON.parse(await readFile(join(destination, "metrics/quality/success-rate.json"), "utf8")).attemptId).toBe("attempt-2");
+    expect(JSON.parse(await readFile(join(destination, "results.jsonl"), "utf8")).attemptId).toBe("attempt-2");
     expect(await readFile(join(destination, "report.md"), "utf8")).toBe("report for attempt-2");
     expect(JSON.parse(await readFile(join(destination, "reports/current.json"), "utf8"))).toEqual({ directory: "resume-2" });
     expect(await readFile(join(destination, "reports/resume-1/report.md"), "utf8")).toBe("first resumed report");

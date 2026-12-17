@@ -422,3 +422,28 @@ async function buildFileManifest(...args: Parameters<typeof inventory>) {
   }
   return result;
 }
+
+test("a broken metric or duplicate output preserves the current index and marks publication incomplete", async () => {
+  const { store, runDir } = await setup();
+  const { digest } = await store.snapshot();
+  const file = { category: "quality", group: "recall", version: 1, scope: "selected-results" as const,
+    provider: "memory", status: "unavailable" as const, data: null,
+    definitions: [{ id: "sample", unit: "ratio", version: 1, population: "queries", aggregation: "ratio", samples: 0 }] };
+  const bundle = { snapshotDigest: digest, documents: [], markdown: "Report", mode: "update" as const };
+  for (const files of [[file, file], [{ ...file, group: "con" }], [{ ...file, group: "../escape" }]]) {
+    await expect(store.saveReportBundle({ ...bundle, files })).rejects.toThrow(/metric file/i);
+    expect(JSON.parse(await readFile(join(runDir, "publication.json"), "utf8")).complete).toBe(false);
+    const lines = (await readFile(join(runDir, "results.jsonl"), "utf8")).trim().split("\n");
+    expect(lines.map(line => JSON.parse(line).unitId)).toEqual(storeRun.units.map(unit => unit.id));
+  }
+  await store.saveReportBundle({ ...bundle, files: [file] });
+  const index = JSON.parse(await readFile(join(runDir, "metrics/index.json"), "utf8"));
+  expect(index.files["quality/recall"]).toMatchObject({ path: null, status: "unavailable" });
+  await writeFile(join(runDir, "results.jsonl"), "bad");
+  await store.close();
+  const reopened = instance();
+  await reopened.open(runDir);
+  expect(JSON.parse(await readFile(join(runDir, "report-recovery.json"), "utf8"))).toMatchObject({
+    reason: "mixed-snapshots", status: "detected",
+  });
+});

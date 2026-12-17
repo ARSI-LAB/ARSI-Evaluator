@@ -135,7 +135,7 @@ test.each([
     expect(value.events.filter(event => event === "to-solve")).toHaveLength(count - 1);
     assertAttemptRecord(record);
     const output = join(value.config.experiment.output.directory, record.key.runId, "tasks", createHash("sha256").update("a").digest("hex"), "attempts", "first");
-    expect((await readTrajectoryPrefix(output, record.key)).state).toBe("complete");
+    expect((await readTrajectoryPrefix(output, record.key, "agent/trajectory.json")).state).toBe("complete");
     expect(await readFile(join(output, "steps/first/agent/session.jsonl"), "utf8")).toContain("fixture");
   } finally { await value.dispose(); }
 });

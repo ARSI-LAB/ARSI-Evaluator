@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { expect, test } from "vitest";
 import { executeWarmup } from "../../src/application/warmup.js";
 import { loadNetworkConfig } from "../../src/config/network.js";
-import { safeTaskKey } from "../../src/core/artifacts/artifacts.js";
+import { unitDigest } from "../../src/core/artifacts/artifacts.js";
 import { PINNED_NODE_IMAGE } from "../../src/infrastructure/containers/runtime-contract.js";
 import { NetworkRuntime } from "../../src/infrastructure/network/runtime.js";
 import { Evaluator } from "../../src/index.js";
@@ -136,7 +136,7 @@ test.skipIf(!enabled("local"))("ZCode binds three model protocols and uses Bash 
       const bash = api === "openai-completions";
       const mock = await fixture(api, false, bash);
       const agent = join(root, api, "agent");
-      const paths = { root: join(root, api), agent, verifier: join(root, api, "verifier"), artifacts: join(root, api, "artifacts") };
+      const paths = { root: join(root, api), execution: agent, validation: join(root, api, "verifier"), products: join(root, api, "artifacts") };
       const key = { runId: "local", unitId: api, attemptId: "first" };
       const solver = new ZCodeSolver({ model: { name: model, provider: null, endpoint: mock.endpoint, api, maxTokens: 777, contextWindow: 160000 },
         auth: { value: secret, reference: null } });

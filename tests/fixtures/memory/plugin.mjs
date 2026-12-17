@@ -61,7 +61,7 @@ export function apply(ctx) {
     async *enumerate() { yield { id: "conversation/1", recordKey: "1" }; },
     async planRun(refs, source, signal) {
       const tasks = await Promise.all(refs.map(ref => this.prepare(ref, source, signal)));
-      return { tasks, preparation: { defaultTimeoutSeconds: 10 }, policy: { source: "sessions", version: "1" } };
+      return { units: tasks, preparation: { defaultTimeoutSeconds: 10 }, policy: { source: "sessions", version: "1" } };
     },
     async prepare({ id }) { return { id, history: [["city", "Shanghai"]], query: "city" }; },
   }));
@@ -74,7 +74,7 @@ export function apply(ctx) {
       return { components: { backend: { name: "loopback", config: { prefix: evaluation.namespace } } } };
     },
     create: () => ({
-      version: "2", codec, layoutVersion: 1, root: "conversations",
+      version: "2", codec, layoutVersion: 1, root: "conversations", evidenceName: () => "session-1",
       resources: [{ key: "listener", scope: "run", sharing: "exclusive", state: name === "memory" ? "recreatable" : "stateful" }],
       subject: () => "loopback-memory", recovery: () => "resume",
       parseTask(value) {
@@ -97,7 +97,9 @@ export function apply(ctx) {
           }
         });
         const answer = await context.stage("query", signal => send(url + "/" + task.query, signal));
-        await context.evidence.write("queries/answer.json", JSON.stringify({ answer }));
+        const file = "queries/answer.json";
+        context.evidence.register(file, { kind: "query-response", format: "json", required: true });
+        await context.evidence.write(file, JSON.stringify({ answer }));
         return { recalled: answer === "Shanghai" };
       },
       assess(result) { return { status: "valid", passed: result.recalled }; },
@@ -114,6 +116,9 @@ export function apply(ctx) {
     },
   }));
   registry.register("reporter", "memory-report", value => value, () => ({
+    unitReports(snapshot) {
+      return snapshot.run.units.map(({ id }) => ({ id: "recall", title: "Recall", unitId: id }));
+    },
     async render(_snapshot, metrics) { return "# Memory recall\n\n" + metrics.recall + "\n"; },
   }));
 }

@@ -37,10 +37,10 @@ async function readUnitIds(path: string | undefined): Promise<string[] | undefin
   try {
     raw = JSON.parse(await readFile(resolve(path), "utf8")) as unknown;
   } catch {
-    throw new TypeError("task IDs file must contain valid JSON");
+    throw new TypeError("unit IDs file must contain valid JSON");
   }
   if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
-    throw new TypeError("task IDs file must be an object with unitIds");
+    throw new TypeError("unit IDs file must be an object with unitIds");
   }
   const unitIds = (raw as { unitIds?: unknown }).unitIds;
   if (!Array.isArray(unitIds) || unitIds.length === 0 || unitIds.some(id => typeof id !== "string" || !id.trim())) {
@@ -118,7 +118,7 @@ async function runCliCommand(
   const debugHint = () => {
     if (!debug && !debugHintShown) {
       debugHintShown = true;
-      writeHint("Set EVALUATOR_DEBUG=1 for full errors and execution details. For saved tasks, see result.json / agent/stderr.log in the results directory.");
+      writeHint("Set EVALUATOR_DEBUG=1 for full errors and execution details. For saved units, use results.jsonl to locate result.json and files.json.");
     }
   };
   const hint = (text: string) => {
@@ -140,11 +140,11 @@ async function runCliCommand(
     }
     const verbose = !infoPhases.has(event.phase);
     if (!debug && verbose && !event.error && !event.warning) return;
-    const ordinal = event.taskNumber === undefined ? "" : `Task ${event.taskNumber}/${event.taskTotal} `;
+    const ordinal = event.unitNumber === undefined ? "" : `Unit ${event.unitNumber}/${event.unitTotal} `;
     const task =
       event.unitId === undefined
         ? ""
-        : ` ${ordinal}task=${event.unitId}${debug ? ` attempt=${event.attemptId ?? "unknown"}` : ""}`;
+        : ` ${ordinal}unit=${event.unitId}${debug ? ` attempt=${event.attemptId ?? "unknown"}` : ""}`;
     const level = event.error ? "error" : event.warning ? "warning" : verbose ? "debug" : "info";
     const structured = event.failure ? normalizeFailure(event.failure, secrets) : undefined;
     const safeMessage = redactDiagnostic(structured && !event.message.startsWith(`${structured.code}:`)
@@ -315,7 +315,7 @@ async function runCliCommand(
         ...(execution ? { execution } : {}),
         ...(command.patchPath ? { patchPath: command.patchPath } : {}), ...(unitIds ? { unitIds } : {}),
         onLoaded: config => { secrets.push(...loadedConfigSecrets(config)); } });
-      io.out(`Image warmup: ${result.readyUnitIds.length}/${result.unitIds.length} tasks ready; ${result.failures.length} failed`);
+      io.out(`Image warmup: ${result.readyUnitIds.length}/${result.unitIds.length} units ready; ${result.failures.length} failed`);
       for (const { unitId, failure } of result.failures) {
         io.out(`${unitId}: [${failure.code}] ${failure.message}`);
       }

@@ -109,8 +109,8 @@ export class DockerSession implements EnvironmentSession {
   constructor(
     readonly id: string,
     readonly workdir: string,
-    readonly agentOutputDir: string,
-    readonly verifierOutputDir: string,
+    readonly executionOutputDir: string,
+    readonly validationOutputDir: string,
     private readonly dockerExecutable: string,
     private readonly command: DockerCommand,
     metadata: DockerMetadata,
@@ -184,7 +184,7 @@ export class DockerSession implements EnvironmentSession {
     this.active();
     signal.throwIfAborted();
     const allowed = containerFileTarget(this.workdir, source,
-      this.metadata.phase === "verify" ? ["/logs/verifier", "/tests"] : [this.agentOutputDir]);
+      this.metadata.phase === "verify" ? ["/logs/verifier", "/tests"] : [this.executionOutputDir]);
     const origin = allowed.target;
     const user = this.metadata.executionUsers?.[this.metadata.phase];
     const state = JSON.parse(

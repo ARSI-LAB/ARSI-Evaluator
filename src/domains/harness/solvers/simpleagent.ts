@@ -207,7 +207,7 @@ export class SimpleAgentSolver implements Solver {
       model: mappedModel(session, this.model),
       auth: this.auth,
       workdir: session.workdir,
-      outputDir: session.agentOutputDir,
+      outputDir: session.executionOutputDir,
       ...(this.toolPolicy === undefined ? {} : { toolPolicy: this.toolPolicy }),
       toolAccess,
       ...piFetchOptions(toolAccess, session.solveNetwork),
@@ -224,7 +224,7 @@ export class SimpleAgentSolver implements Solver {
       context.signal,
     );
     try {
-      return await consumePiRunner(handle, this.auth.value, join(context.paths.agent, "stderr.log"), context.signal, context.warning, context.activity);
+      return await consumePiRunner(handle, this.auth.value, join(context.paths.execution, "stderr.log"), context.signal, context.warning, context.activity);
     } catch (error) {
       if (error instanceof PiRunnerError) throw new SimpleAgentError(error.code, error.message.replace(`${error.code}: `, ""), { cause: error });
       throw error;

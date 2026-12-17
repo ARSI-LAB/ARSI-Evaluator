@@ -10,7 +10,7 @@ import { runEngine } from "../../src/application/run-engine.js";
 import { runTask } from "../../src/core/execution/run-task.js";
 import { onDemand } from "../../src/core/preparation/task-preparation.js";
 import { LocalScheduler } from "../../src/plugins/schedulers/local/scheduler.js";
-import { safeTaskKey } from "../../src/core/artifacts/artifacts.js";
+import { unitDigest } from "../../src/core/artifacts/artifacts.js";
 import { harness, source } from "../fixtures/engine/fakes.js";
 import { EvaluatorError } from "../../src/core/errors/evaluator-error.js";
 import { computeSuccessRate } from "../../src/plugins/metrics/success-rate.js";
@@ -68,9 +68,9 @@ test("Local parallel architecture failures are unscored without retry and preser
   const value = await fixture(() => undefined);
   value.components.scheduler = new LocalScheduler(2);
   value.config.experiment.run.onError = "continue";
-  const prepareTask = value.components.benchmark.prepare.bind(value.components.benchmark);
+  const prepareUnit = value.components.benchmark.prepare.bind(value.components.benchmark);
   value.components.benchmark.prepare = async (...args) => {
-    const task = await prepareTask(...args);
+    const task = await prepareUnit(...args);
     task.solveEnv.image = task.input.id;
     return task;
   };

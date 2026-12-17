@@ -173,7 +173,7 @@ export async function preparePythonVerifier(
           if (failed || stderr) await writeFile(join(trial, "verifier", "evaluator-worker.json"), JSON.stringify(diagnostics, null, 2) + "\n", { flag: "wx" });
           // Session paths belong to the execution environment, which may be Docker
           // or remote. Transfer evidence through its file API instead of host fs.
-          await boundedArchive(() => session.upload(join(trial, "verifier"), session.verifierOutputDir, archiveSignal), archiveSignal);
+          await boundedArchive(() => session.upload(join(trial, "verifier"), session.validationOutputDir, archiveSignal), archiveSignal);
         } catch (error) { archiveError = redactDiagnostic(String(error), secrets); }
         if (failed || archiveError) {
           const detail = stderr ? `\nVerifier stderr: ${stderr.slice(-2048)}` : "";

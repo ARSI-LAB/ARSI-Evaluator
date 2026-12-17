@@ -208,7 +208,7 @@ export function registerIngestRoutes(router: Router): void {
     const entries = parseFilesPayload(files);
     if (entries.length === 0) {
       return replyJson(
-        { error: msg(lang, "No recognizable files (agentx-summary.json / trajectory.json)", "没有可识别的文件（agentx-summary.json / trajectory.json）") },
+        { error: msg(lang, "No recognizable summary or ATIF trajectory", "没有可识别的摘要或 ATIF 轨迹") },
         400,
       );
     }

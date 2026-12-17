@@ -19,6 +19,14 @@ export function assertProtocolIdentity(id: ProtocolIdentity): void {
 export function bindProtocol(protocol: Protocol, source: UnitSource, config: EffectiveConfig): ProtocolIdentity {
   if ([protocol.parseTask, protocol.execute, protocol.codec?.parse, protocol.assess, protocol.subject, protocol.recovery]
     .some(fn => typeof fn !== "function")) throw new TypeError("Protocol requires an executor and task/result codecs");
+  if (protocol.outputs) {
+    const { execution, validation, products } = protocol.outputs;
+    const directories = [execution, validation, products];
+    if (directories.some(name => typeof name !== "string" || !/^[a-z0-9_-]{1,80}$/iu.test(name) ||
+      /^(con|prn|aux|nul|com[0-9]|lpt[0-9])$/iu.test(name)) ||
+      new Set(directories.map(name => name.toLowerCase())).size !== directories.length)
+      throw new TypeError("Unsafe or overlapping protocol output directories");
+  }
   const retry = protocol.networkRetry;
   if (retry && (!Number.isSafeInteger(retry.maxRetries) || retry.maxRetries < 1 || typeof retry.eligible !== "function" ||
       (retry.message !== undefined && typeof retry.message !== "string"))) throw new TypeError("Invalid protocol retry policy");

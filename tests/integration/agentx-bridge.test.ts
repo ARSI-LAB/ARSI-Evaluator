@@ -264,11 +264,11 @@ test.skipIf(!python).each(["standard", "service-collections", "profile-failure",
       const metricsPath = join(runDirectory, "metrics/index.json");
       const metrics = await readFile(metricsPath, "utf8");
       const index = JSON.parse(metrics);
-      expect(index.files["service/requests"].status.c1).toBe("measured");
-      expect(index.files["execution/operators"].status.c1).toBe(rejected ? "unavailable" : "measured");
+      expect(index.files["service/requests"].status).toBe("complete");
+      expect(index.files["execution/operators"].status).toBe(rejected ? "unavailable" : "complete");
       const requestsPath = join(runDirectory, "metrics/service/requests.json");
       const requests = await readFile(requestsPath, "utf8");
-      expect(JSON.parse(requests).points.map((p: { concurrency: number }) => p.concurrency)).toEqual(concurrencies);
+      expect(JSON.parse(requests).data.points.map((p: { concurrency: number }) => p.concurrency)).toEqual(concurrencies);
       await components.store.close();
       await helper.stop(500);
       await Promise.all([rm(join(runDirectory, "report.md")), rm(join(runDirectory, "metrics"), { recursive: true })]);

@@ -200,9 +200,9 @@ test.each(["partial", "missing-session", "missing-trajectory", "export-failure"]
     value.components.benchmark.prepare = async (...args) => ({ ...await prepare(...args), phaseTimeoutSeconds: { solve: 0.15 } });
     value.components.solver.solve = async (_input, _session, context) => {
       if (evidence !== "missing-trajectory")
-        await writeFile(join(context.paths.agent, "trajectory.json"), fixtureTrajectory([1], context.key));
+        await writeFile(join(context.paths.execution, "trajectory.json"), fixtureTrajectory([1], context.key));
       if (evidence !== "missing-session")
-        await writeFile(join(context.paths.agent, "session.jsonl"), '{"fixture":true}\n');
+        await writeFile(join(context.paths.execution, "session.jsonl"), '{"fixture":true}\n');
       await untilAborted(context.signal);
       throw new Error("unreachable");
     };

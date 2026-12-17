@@ -33,8 +33,8 @@ export async function executeAttempt(
   const { protocol, protocolIdentity, environment, benchmark } = components;
   const { root } = attempt;
   const outputs = protocol.outputs ?? { execution: "execution", validation: "validation", products: "outputs" };
-  const paths = { root, agent: join(root, evidencePath(outputs.execution)), verifier: join(root, evidencePath(outputs.validation)),
-    artifacts: join(root, evidencePath(outputs.products)) };
+  const paths = { root, execution: join(root, evidencePath(outputs.execution)), validation: join(root, evidencePath(outputs.validation)),
+    products: join(root, evidencePath(outputs.products)) };
   const { sensitiveValues: secrets = [], onProgress, pool: shared, started, startedAt, ...limits } = options;
   const rejectCredentials = protocolCredentialCheck(secrets);
   const key = Object.freeze({ runId: job.runId, unitId: job.unitId, attemptId: job.attemptId });
@@ -208,7 +208,7 @@ export async function executeAttempt(
     if (preparation.state === "failed") throw new Error(preparation.failure.message);
     context.progress("Preparing evaluation unit", "prepare");
     const raw = preparation.state === "on-demand"
-      ? await bounded(() => benchmark.prepare(job.ref, source, signal), signal) : preparation.task;
+      ? await bounded(() => benchmark.prepare(job.ref, source, signal), signal) : preparation.unit;
     if (unitId(raw) !== job.unitId) throw new TypeError("Prepared task identity mismatch");
     await bounded(async () => benchmark.validatePrerequisites?.(job.ref, () => components.store.snapshot()), signal);
     const task = protocol.parseTask(raw);

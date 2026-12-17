@@ -57,7 +57,7 @@ export class RecommendationDriver implements WorkloadDriver {
     const service = this.service;
     if (!service) throw new Error("Missing GR collection service or credentials");
     const { signal } = context;
-    const trajectory = new TrajectoryWriter(join(context.paths.agent, "trajectory.json"), context.key);
+    const trajectory = new TrajectoryWriter(join(context.paths.execution, "trajectory.json"), context.key);
     const directory = join(context.paths.root, payload.collection === "profiling" ? "profiling" : "performance");
     const output = join(directory, "outputs");
     let sampling: HostNpuSampling | undefined;
@@ -145,7 +145,7 @@ export class RecommendationDriver implements WorkloadDriver {
     } finally {
       if (sampling) await sampling.finish();
       await trajectory.close();
-      await copyFile(join(output, "session.jsonl"), join(session.agentOutputDir, "session.jsonl")).catch(error => {
+      await copyFile(join(output, "session.jsonl"), join(session.executionOutputDir, "session.jsonl")).catch(error => {
         if (error.code !== "ENOENT") throw error;
       });
     }

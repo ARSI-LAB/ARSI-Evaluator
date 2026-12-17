@@ -158,7 +158,7 @@ async function checkReport() {
   for (const value of ["AISBench", "2.5", "P99 TTFT", "8.1", "completed"]) assert(markdown.includes(value), `Report is missing ${value}`);
   assert(!markdown.includes("fixture-secret"));
   const metrics = JSON.parse(await readFile(join(runDirectory, "metrics", "service", "requests.json"), "utf8"));
-  assert.equal(metrics.points[0].performance.values.groups[0].totals.qps, "2.5");
+  assert.equal(metrics.data.points[0].performance.values.groups[0].totals.qps, "2.5");
   // The host must refuse to load a provider different from the one that produced the run.
   const manifestFile = join(runDirectory, "manifest.json");
   const saved = JSON.parse(await readFile(manifestFile, "utf8"));

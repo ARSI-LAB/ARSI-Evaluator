@@ -106,7 +106,7 @@ export class ClaudeCodeSolver implements Solver {
         cwd: session.workdir,
         env: gitBash === undefined ? {} : { CLAUDE_CODE_GIT_BASH_PATH: gitBash },
         inheritEnv: false,
-        input: Buffer.from(JSON.stringify({ toolPolicy: policy, outputDir: session.agentOutputDir, skillsDirectories: input.skillsDirectories, mcpServers: input.mcpServers,
+        input: Buffer.from(JSON.stringify({ toolPolicy: policy, outputDir: session.executionOutputDir, skillsDirectories: input.skillsDirectories, mcpServers: input.mcpServers,
           fetchNetwork: typeof session.solveNetwork === "object"
             ? { allowedHosts: normalizeAllowedHosts(session.solveNetwork.allowedHosts) } : session.solveNetwork ?? "bridge",
           docker: record(session.metadata)?.kind === "docker",

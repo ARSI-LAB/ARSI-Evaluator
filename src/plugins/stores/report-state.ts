@@ -108,6 +108,13 @@ async function inspect(root: string) {
   return { previous, reason: null };
 }
 
+export async function diagnosePublication(root: string, write: Writer) {
+  const { reason } = await inspect(root);
+  if (reason) await write(join(root, "report-recovery.json"), serialize({
+    schemaVersion: 1, status: "detected", reason, detectedAt: new Date().toISOString(),
+  }));
+}
+
 async function archive(root: string, source: string, name: string, state: Publication, write: Writer) {
   const dest = join(root, "reports", name);
   await ensure(root, "reports/" + name);
@@ -140,7 +147,8 @@ export async function publishReport(root: string, snapshot: ResultSnapshot, bund
   if (recovery) await write(join(root, "report-recovery.json"), serialize(recovery));
   const stage = await mkdtemp(join(root, ".publish-"));
   try {
-    const revision = previous?.snapshotDigest === snapshot.digest ? previous.revision : (previous?.revision ?? 0) + 1;
+    const revision = previous?.snapshotDigest === snapshot.digest && bundle.mode === "update"
+      ? previous.revision : (previous?.revision ?? 0) + 1;
     const state: Publication = { schemaVersion: 1, snapshotDigest: snapshot.digest, revision,
       rows: snapshot.run.units.length, complete: false, files: {} };
     const index = join(stage, "results.jsonl");

@@ -21,7 +21,7 @@ export type SchedulerPreparationContext = {
   onProgress?: ProgressListener;
 };
 
-export type TaskJob = {
+export type UnitJob = {
   runId: string;
   unitId: string;
   ref: EvaluationUnit;
@@ -31,14 +31,14 @@ export type TaskJob = {
   preparationFailure?: Failure;
 };
 
-export type TaskExecutor = (job: TaskJob, signal: AbortSignal) => Promise<AttemptRecord>;
+export type UnitExecutor = (job: UnitJob, signal: AbortSignal) => Promise<AttemptRecord>;
 
-export interface TaskScheduler {
+export interface UnitScheduler {
   cleanupImages?(request: import("./image-cleanup.js").ImageCleanupRequest, environment: import("./config.js").Selection, pluginVersions: Record<string, string>, signal: AbortSignal): Promise<import("./image-cleanup.js").ImageCleanupNode[]>;
   readonly executionLocation?: "remote";
   validateCapacity?(taskCount: number): void;
   /** Arrange planned preparation, including its barrier or readiness queue, before execution admission. */
-  prepareTasks?(jobs: TaskJob[], plan: UnitPlan, context: PreparationContext, signal: AbortSignal): Promise<ScheduledPreparation>;
+  prepareUnits?(jobs: UnitJob[], plan: UnitPlan, context: PreparationContext, signal: AbortSignal): Promise<ScheduledPreparation>;
   /** Optional coordinator setup; this context must never be serialized wholesale. */
   setup?(context: SchedulerContext, signal: AbortSignal): Promise<void>;
   /** Prepare remote transport without admitting an evaluation run or result uploads. */
@@ -50,5 +50,5 @@ export interface TaskScheduler {
    */
   recoverAttempts?(attempts: AttemptKey[], signal: AbortSignal): Promise<void>;
   /** Dispatch fully prepared jobs as they arrive; source.return() must cancel and drain preparation. */
-  executeReady(jobs: AsyncIterable<TaskJob>, executor: TaskExecutor, signal: AbortSignal): AsyncIterable<AttemptRecord>;
+  executeReady(jobs: AsyncIterable<UnitJob>, executor: UnitExecutor, signal: AbortSignal): AsyncIterable<AttemptRecord>;
 }

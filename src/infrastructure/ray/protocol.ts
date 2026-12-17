@@ -7,7 +7,7 @@ import { parseHardware } from "../../config/hardware.js";
 import type { ConfigTransportLookup } from "../../core/contracts/config-transport.js";
 import type { EffectiveConfig, Selection } from "../../core/contracts/config.js";
 import type { AttemptKey, RunManifest } from "../../core/contracts/result.js";
-import type { TaskJob } from "../../core/contracts/scheduler.js";
+import type { UnitJob } from "../../core/contracts/scheduler.js";
 import type { SourceLock } from "../../core/contracts/task.js";
 import { assertSourceLock } from "../../core/results/source-lock.js";
 import type { RuntimeProvenance } from "../../core/contracts/component.js";
@@ -35,7 +35,7 @@ export type RemoteJob = {
   imageConfigFingerprint?: string;
   schemaVersion: 4;
   preparation: RemotePreparation | null;
-  job: TaskJob;
+  job: UnitJob;
   source: SourceLock;
   safeConfig: RemoteConfig;
   pluginVersions: Record<string, string>;
@@ -275,7 +275,7 @@ export function validateRemoteJob(value: unknown, lookup?: ConfigTransportLookup
 
 export function projectRemoteJob(input: {
   solverRuntime?: { digest: string; entry: string };
-  job: TaskJob;
+  job: UnitJob;
   run: Pick<RunManifest, "runId" | "source" | "configFingerprint" | "pluginVersions" | "protocol" | "runtimeProvenance">;
   config: EffectiveConfig;
   network?: NetworkSnapshot;

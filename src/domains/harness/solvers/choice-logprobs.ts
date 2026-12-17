@@ -33,14 +33,14 @@ export class ChoiceLogprobsSolver implements Solver {
   requirements(): RuntimeRequirement[] { return []; }
   async solve(input: PublicTask, _session: EnvironmentSession, context: AttemptContext): Promise<SolveResult> {
     context.signal.throwIfAborted();
-    await mkdir(context.paths.agent, { recursive: true });
-    const writer = new TrajectoryWriter(join(context.paths.agent, "trajectory.json"), context.key, 256, "choice-logprobs");
+    await mkdir(context.paths.execution, { recursive: true });
+    const writer = new TrajectoryWriter(join(context.paths.execution, "trajectory.json"), context.key, 256, "choice-logprobs");
     let sequence = 0;
     const append = async (type: string, data: JsonValue) => {
       const safe = redactEvidence(data, [this.auth.value]);
       const event = { schemaVersion: 1, key: context.key, seq: ++sequence, at: new Date().toISOString(), type, data: safe };
       await writer.append(type, safe, true, event);
-      await appendFile(join(context.paths.agent, "session.jsonl"), JSON.stringify(event) + "\n", { encoding: "utf8", mode: 0o600, flush: type === "end" });
+      await appendFile(join(context.paths.execution, "session.jsonl"), JSON.stringify(event) + "\n", { encoding: "utf8", mode: 0o600, flush: type === "end" });
     };
     try {
       await append("start", { unitId: input.id, prompt: input.prompt, model: this.model.name, parameters: this.config });

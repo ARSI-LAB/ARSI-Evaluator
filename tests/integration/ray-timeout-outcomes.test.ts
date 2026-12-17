@@ -57,11 +57,11 @@ async function fixture(unitIds = ["a"], concurrency?: number, previous?: Attempt
     for await (const record of scheduler.executeReady((async function* () { yield* jobs; })(), async () => { throw new Error("Ray must not call coordinator executor"); }, new AbortController().signal)) records.push(record);
     return records;
   };
-  const prepare = async () => scheduler.prepareTasks(unitIds.map(unitId => ({ ...job, unitId, unit: { id: unitId, directory: unitId, dimensions: null }, ref: { id: unitId, recordKey: unitId } })), {
-    tasks: unitIds.map(id => ({ id, input: { id, prompt: "question" }, verification: {},
+  const prepare = async () => scheduler.prepareUnits(unitIds.map(unitId => ({ ...job, unitId, unit: { id: unitId, directory: unitId, dimensions: null }, ref: { id: unitId, recordKey: unitId } })), {
+    units: unitIds.map(id => ({ id, input: { id, prompt: "question" }, verification: {},
       solveEnv: { workdir: ".", image: null, initialFiles: [], runtime: [] }, verifyEnv: null, transfer: null })),
     policy: { version: "1", source: "fixture" }, preparation: { defaultTimeoutSeconds: 60 },
-  }, { previous: [], sensitiveValues: [], onError: "continue", store, prepareTask: async () => { throw new Error("Coordinator cannot prepare node resources"); } }, new AbortController().signal);
+  }, { previous: [], sensitiveValues: [], onError: "continue", store, prepareUnit: async () => { throw new Error("Coordinator cannot prepare node resources"); } }, new AbortController().signal);
   return { store, execute, scheduler, log, prepare };
 }
 
@@ -111,7 +111,7 @@ test("Ray batch preparation preserves a worker architecture failure code", async
   const { prepare, store } = await fixture();
   bridge.submit.mockImplementation(async remote => ({ type: "failed", attemptId: remote.job.attemptId, code: "ENV_ARCH_UNSUPPORTED", retired: true }));
   await prepare();
-  expect((await store.snapshot()).run.preparationRounds?.[0]?.tasks?.[0]?.failure).toMatchObject({ code: "ENV_ARCH_UNSUPPORTED" });
+  expect((await store.snapshot()).run.preparationRounds?.[0]?.units?.[0]?.failure).toMatchObject({ code: "ENV_ARCH_UNSUPPORTED" });
   expect(bridge.submit).toHaveBeenCalledTimes(1);
 });
 
@@ -126,7 +126,7 @@ test("Ray preparation records elapsed time even if the wall clock moves backward
         result: { preparationDigest: "a".repeat(64), nodeId: "node", hostname: "host" } };
     });
     await prepare();
-    const task = (await store.snapshot()).run.preparationRounds?.[0]?.tasks?.[0];
+    const task = (await store.snapshot()).run.preparationRounds?.[0]?.units?.[0];
     expect(task?.status).toBe("ready");
     expect(task?.durationMs).toBeGreaterThanOrEqual(0);
     expect(task?.queueDurationMs).toBeGreaterThanOrEqual(0);
@@ -149,13 +149,13 @@ test("Ray preparation entry records the node barrier without materializing on th
     result: { preparationDigest: "a".repeat(64), nodeId: "node", hostname: "host" } }));
   const task = { id: "a", input: { id: "a", prompt: "question" }, verification: {},
     solveEnv: { workdir: ".", image: null, initialFiles: [], runtime: [] }, verifyEnv: null, transfer: null };
-  const plan = { tasks: [task], policy: { version: "1", source: "fixture" }, preparation: { defaultTimeoutSeconds: 60  }};
-  const prepareTask = vi.fn(async () => { throw new Error("Coordinator cannot prepare node resources"); });
-  const prepared = await scheduler.prepareTasks([
+  const plan = { units: [task], policy: { version: "1", source: "fixture" }, preparation: { defaultTimeoutSeconds: 60  }};
+  const prepareUnit = vi.fn(async () => { throw new Error("Coordinator cannot prepare node resources"); });
+  const prepared = await scheduler.prepareUnits([
     { runId: "run-1", unitId: "a", attemptId: "first", unit: { id: "a", directory: "a", dimensions: null }, ref: { id: "a", recordKey: "a" }, configFingerprint: "config-hash" },
-  ], plan, { previous: [], sensitiveValues: [], store, prepareTask }, new AbortController().signal);
-  expect(prepared.tasks).toEqual([task]);
-  expect(prepareTask).not.toHaveBeenCalled();
+  ], plan, { previous: [], sensitiveValues: [], store, prepareUnit }, new AbortController().signal);
+  expect(prepared.units).toEqual([task]);
+  expect(prepareUnit).not.toHaveBeenCalled();
   expect((await store.snapshot()).run.preparationRounds?.[0]).toMatchObject({ status: "ready",
     placements: [{ unitId: "a", nodeId: "node", digest: "a".repeat(64) }] });
 });
@@ -168,7 +168,7 @@ test.each([
   const { scheduler, store } = await fixture(["a", "b", "c"], execution);
   const jobs = ["a", "b", "c"].map(unitId => ({ runId: "run-1", unitId, attemptId: `first-${unitId}`,
     unit: { id: unitId, directory: unitId, dimensions: null }, ref: { id: unitId, recordKey: unitId }, configFingerprint: "config-hash" }));
-  const plan = { tasks: jobs.map(job => ({ id: job.unitId, input: { id: job.unitId, prompt: "question" }, verification: {},
+  const plan = { units: jobs.map(job => ({ id: job.unitId, input: { id: job.unitId, prompt: "question" }, verification: {},
     solveEnv: { workdir: ".", image: null, initialFiles: [], runtime: [] }, verifyEnv: null, transfer: null })),
     policy: { version: "1", source: "fixture" }, preparation: { defaultTimeoutSeconds: 60  }};
   const gates = new Map(jobs.map(job => [job.unitId, Promise.withResolvers<void>()]));
@@ -181,9 +181,9 @@ test.each([
     return { type: "prepared", attemptId: remote.job.attemptId,
       result: { preparationDigest: "a".repeat(64), nodeId: "node", hostname: "host" } };
   });
-  const running = scheduler.prepareTasks(jobs, plan, { previous: [], sensitiveValues: [], store,
+  const running = scheduler.prepareUnits(jobs, plan, { previous: [], sensitiveValues: [], store,
     ...(concurrency === undefined ? {} : { settings: { mode: "batch", concurrency } }),
-    prepareTask: async task => task,
+    prepareUnit: async task => task,
   }, new AbortController().signal).finally(() => { settled = true; });
   try {
     await vi.waitFor(() => expect(started).toHaveLength(expected));
@@ -195,15 +195,15 @@ test.each([
     }
     expect(settled).toBe(false);
   } finally { for (const gate of gates.values()) gate.resolve(); }
-  expect((await running).tasks?.map(task => unitId(task))).toEqual(["a", "b", "c"]);
+  expect((await running).units?.map(task => unitId(task))).toEqual(["a", "b", "c"]);
   expect(maximum).toBe(expected);
   expect((await store.snapshot()).run.preparationRounds?.[0]?.concurrency ?? 1).toBe(maximum);
 });
 
 test("Ray rejects lookahead in batch mode", async () => {
   const { scheduler, store } = await fixture();
-  await expect(scheduler.prepareTasks([], { tasks: [], policy: { version: "1", source: "fixture" }, preparation: { defaultTimeoutSeconds: 60  }},
-    { previous: [], sensitiveValues: [], store, settings: { mode: "batch", concurrency: 2, lookahead: 2 }, prepareTask: async task => task },
+  await expect(scheduler.prepareUnits([], { units: [], policy: { version: "1", source: "fixture" }, preparation: { defaultTimeoutSeconds: 60  }},
+    { previous: [], sensitiveValues: [], store, settings: { mode: "batch", concurrency: 2, lookahead: 2 }, prepareUnit: async task => task },
     new AbortController().signal)).rejects.toThrow("Ray batch preparation does not accept lookahead");
 });
 

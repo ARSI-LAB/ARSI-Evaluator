@@ -91,7 +91,7 @@ test("isolates attempts and preserves shared networks, conditions and labels", a
   const command: DockerCommand = async args => { calls.push(args); return { stdout: args.includes("ps") ? "a".repeat(64) : args[0] === "image" ? "null" : "", stderr: "" }; };
   const spec = { image: "fixture", workdir: "/workspace", initialFiles: [], runtime: [], services: await readComposeServices(join(root, "environment"), "public") };
   if (!spec.services) throw new Error("Missing services");
-  const paths = { root, agent: join(root, "agent"), verifier: join(root, "verifier"), artifacts: join(root, "artifacts") };
+  const paths = { root, execution: join(root, "agent"), validation: join(root, "verifier"), products: join(root, "artifacts") };
   const first = new DockerComposeProject(command, "docker", { ...spec, services: spec.services }, paths, { runId: "run", unitId: "task", attemptId: "one" }, "solve");
   const second = new DockerComposeProject(command, "docker", { ...spec, services: spec.services }, paths, { runId: "run", unitId: "task", attemptId: "two" }, "solve");
   expect(first.name).not.toBe(second.name);
@@ -111,7 +111,7 @@ test("failed project startup cleans its own resources", async () => {
   const calls: string[][] = [];
   const command = vi.fn<DockerCommand>(async args => { calls.push(args); if (args.includes("up")) throw new Error("healthcheck failed"); return { stdout: args[0] === "image" ? "null" : "", stderr: "" }; });
   const project = new DockerComposeProject(command, "docker", { image: "main", workdir: "/app", initialFiles: [], runtime: [] },
-    { root, agent: root, verifier: root, artifacts: root }, { runId: "run", unitId: "task", attemptId: "failure" }, "solve");
+    { root, execution: root, validation: root, products: root }, { runId: "run", unitId: "task", attemptId: "failure" }, "solve");
   await expect(project.create({ image: "main", command: ["node", "idle.mjs"] }, {}, {}, new AbortController().signal)).rejects.toThrow("could not start");
   expect(calls.at(-1)).toContain("down");
 });

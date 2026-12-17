@@ -55,6 +55,8 @@ export async function aggregateMetrics(snapshot: ResultSnapshot, plugins: Metric
     files.push({ ...metricFile("execution", "accounting", metrics["attempt-accounting"],
       !attempts.length ? "unavailable" : records.length < attempts.length || partialAttempts ? "partial" : "complete",
       definition("duration", "ms", "sum", "committed-attempts", records.length),
+      ...(["inputTokens", "outputTokens", "totalTokens"] as const).map(id => definition(id, "token", "sum", "attempts-with-known-usage",
+        records.filter(record => typeof record.accounting?.usage[id] === "number").length)),
       definition("cost", "USD", "sum", "known-cost-attempts", attempts.length - unknownAttempts)),
       scope: "all-attempts", provider: "attempt-accounting" });
   }

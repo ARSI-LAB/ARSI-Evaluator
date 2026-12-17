@@ -115,9 +115,9 @@ export async function prepareDeepagentsDocker(
   const identity = createHash("sha256")
     .update(canonicalJson({ kind: "deepagents-docker", candidate, runtime: runtime.identity }))
     .digest("hex");
-  await mkdir(context.paths.agent, { recursive: true });
+  await mkdir(context.paths.execution, { recursive: true });
   await writeFile(
-    join(context.paths.agent, "installation.json"),
+    join(context.paths.execution, "installation.json"),
     JSON.stringify({
       digest: candidate.digest,
       harness: verified.harness,
@@ -151,7 +151,7 @@ export async function prepareDeepagentsDocker(
             HOME: "/tmp",
             ...(certifi === undefined || certifi === "" ? {} : { SSL_CERT_FILE: certifi }),
             ...selection,
-            EVALUATOR_MEDIA_OUTPUT: session.agentOutputDir,
+            EVALUATOR_MEDIA_OUTPUT: session.executionOutputDir,
             ...(binding.secretEnvName === null ? {} : { [binding.secretEnvName]: preparation.auth.value }),
           },
           inheritEnv: false,
@@ -301,9 +301,9 @@ export async function prepareDeepagentsLocal(
       );
     }
     context.signal.throwIfAborted();
-    await mkdir(context.paths.agent, { recursive: true });
+    await mkdir(context.paths.execution, { recursive: true });
     await writeFile(
-      join(context.paths.agent, "installation.json"),
+      join(context.paths.execution, "installation.json"),
       JSON.stringify({ ...installed, runtimeIdentity: runtime.identity, preparationIdentity: identity }),
       { mode: 0o600 },
     );
@@ -318,7 +318,7 @@ export async function prepareDeepagentsLocal(
             env: {
               ...env,
               ...binding.selection,
-              EVALUATOR_MEDIA_OUTPUT: session.agentOutputDir,
+              EVALUATOR_MEDIA_OUTPUT: session.executionOutputDir,
               ...(binding.secretEnvName === null ? {} : { [binding.secretEnvName]: preparation.auth.value }),
             },
             inheritEnv: false,

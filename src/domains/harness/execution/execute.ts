@@ -38,7 +38,7 @@ export async function executeHarness(input: PreparedTask, host: ProtocolContext)
     key: host.identity, startedAt: new Date().toISOString(), errors: [], solve: null, verdict: null,
   };
   const progress = (at: Phase, message: string) => host.progress(message, at);
-  await Promise.all([paths.agent, paths.verifier, paths.artifacts].map(path => mkdir(path, { recursive: true })));
+  await Promise.all([paths.execution, paths.validation, paths.products].map(path => mkdir(path, { recursive: true })));
   host.evidence.register("logs", { kind: "log" }, true);
   host.evidence.register("verifier", { kind: "verification" }, true);
   host.evidence.artifacts("artifacts");

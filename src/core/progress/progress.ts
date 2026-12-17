@@ -18,8 +18,8 @@ export type ProgressEvent = {
   message: string;
   unitId?: string;
   attemptId?: string;
-  taskNumber?: number;
-  taskTotal?: number;
+  unitNumber?: number;
+  unitTotal?: number;
   error?: boolean;
   warning?: boolean;
   failure?: Failure;

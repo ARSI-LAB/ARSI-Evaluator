@@ -27,9 +27,9 @@ test.skipIf(process.env.EVALUATOR_TEST_DOCKER !== "1")(
         },
         {
           root,
-          agent: join(root, "agent"),
-          verifier: join(root, "verifier"),
-          artifacts: join(root, "artifacts"),
+          execution: join(root, "agent"),
+          validation: join(root, "verifier"),
+          products: join(root, "artifacts"),
         },
         "solve",
         signal,
@@ -68,7 +68,7 @@ test.skipIf(process.env.EVALUATOR_TEST_DOCKER !== "1")(
       }, signal, undefined, undefined, { unitId: "fixture/readable-image", phase: "solve" });
       expect(reused.preparationTiming?.cache?.runtime).toBe("image");
       const session = await environment.prepare(ready,
-        { root, agent: join(root, "agent"), verifier: join(root, "verifier"), artifacts: join(root, "artifacts") },
+        { root, execution: join(root, "agent"), validation: join(root, "verifier"), products: join(root, "artifacts") },
         "solve", signal);
       try {
         await runDockerCommand("docker", ["exec", "--detach", session.id, "node", "-e",

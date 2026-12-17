@@ -80,7 +80,7 @@ test("offset selects a slice of the reproducible shuffled order", async () => {
 
 test.each([20, 21, Number.MAX_SAFE_INTEGER])("offset %s rejects an empty selection before solving", async offset => {
   const value = await fixture({ offset, maxUnits: 5 });
-  await expect(execute(value)).rejects.toMatchObject({ code: "CONFIG_INVALID", message: "Empty task selection" });
+  await expect(execute(value)).rejects.toMatchObject({ code: "CONFIG_INVALID", message: "Empty unit selection" });
   expect(value.inputs).toEqual([]);
 });
 
@@ -123,9 +123,9 @@ test.each([undefined, 100])("random sampling retains all candidates when maxUnit
   expect([...snapshot.run.units.map(unit => unit.id)].sort()).toEqual(["task-15", "task-2", "task-9"]);
 });
 
-test("random sampling still rejects unknown task IDs before solving", async () => {
+test("random sampling still rejects unknown unit IDs before solving", async () => {
   const value = await fixture({ unitIds: ["unknown"], sampling: random() });
-  await expect(execute(value)).rejects.toThrow(/unknown task IDs/i);
+  await expect(execute(value)).rejects.toThrow(/unknown unit IDs/i);
   expect(value.inputs).toEqual([]);
 });
 

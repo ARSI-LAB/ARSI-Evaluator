@@ -68,7 +68,7 @@ async function protocol(handle: ProcessHandle, activity: ActivityListener): Prom
 
 export async function consumeDify(handle: ProcessHandle, context: AttemptContext, signal: AbortSignal, apiKey: string): Promise<SolveResult> {
   let outcome: Awaited<ReturnType<typeof protocol>>;
-  const writeStderr = (stderr: string) => writeFile(join(context.paths.agent, "runner-stderr.log"), redact(stderr, apiKey), { mode: 0o600 });
+  const writeStderr = (stderr: string) => writeFile(join(context.paths.execution, "runner-stderr.log"), redact(stderr, apiKey), { mode: 0o600 });
   try {
     outcome = await protocol(handle, item => context.activity?.({ ...item,
       ...(item.message === undefined ? {} : { message: safeLiveText(item.message, [apiKey]) }),

@@ -107,7 +107,7 @@ class CandidateTreeTests(unittest.TestCase):
              patch.object(sys, 'stdout', io.StringIO()), \
              patch.object(sys, 'stderr', io.StringIO()), \
              patch.object(precision, 'native_output', side_effect=lambda _: contextlib.nullcontext()):
-            precision.main()
+            precision.main(sys.stdout)
         return json.loads(output.read_text())
 
     def test_missing_operation_retains_evaluate_and_source_identity(self):

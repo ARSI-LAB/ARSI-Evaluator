@@ -115,7 +115,7 @@ for (const kind of ["local", "docker"] as const) {
       const networkPath = process.env.EVALUATOR_CLI_ATTACHMENTS_NETWORK;
       const network = new NetworkRuntime(networkPath === undefined ? undefined : await loadNetworkConfig(networkPath));
       const signal = AbortSignal.timeout(1_800_000);
-      const paths = { root, agent: join(root, "agent"), verifier: join(root, "verifier"), artifacts: join(root, "artifacts") };
+      const paths = { root, execution: join(root, "agent"), validation: join(root, "verifier"), products: join(root, "artifacts") };
       const key = { runId: "attachment-fixture", unitId: name, attemptId: "first" };
       const binding: ServiceBinding = {
         model: { name: model, api, endpoint: mock.endpoint, provider: null, inputModalities: nativePdf ? ["text", "image", "pdf"] : ["text", "image"] },
@@ -158,7 +158,7 @@ for (const kind of ["local", "docker"] as const) {
           expect(input).toContain("查看两份附件");
           expect(countImages(JSON.parse(input))).toBe(nativePdf ? 1 : 2);
           if (nativePdf) expect(input).toContain(pdf.toString("base64"));
-          const media = await readFile(join(paths.agent, "session.jsonl"), "utf8");
+          const media = await readFile(join(paths.execution, "session.jsonl"), "utf8");
           expect(media).not.toContain(secret);
           expect(media).not.toContain(pdf.toString("base64"));
         } finally {

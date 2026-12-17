@@ -28,7 +28,7 @@ test.skipIf(!enabled)("Docker enforces task allowlists, preserves the model rout
   try {
     session = await environment.prepare({ image: PINNED_NODE_IMAGE, workdir: "/app", runtime: [], initialFiles: [],
       network: { kind: "allowlist", allowedHosts: ["host.docker.internal", "pypi.org"] } },
-    { root, agent: join(root, "agent"), verifier: join(root, "verifier"), artifacts: join(root, "artifacts") }, "solve", signal());
+    { root, execution: join(root, "agent"), validation: join(root, "verifier"), products: join(root, "artifacts") }, "solve", signal());
     expect((await execute(`fetch(${JSON.stringify(origin + "/allowed")}).then(async r=>console.log(r.status,await r.text()))`)).stdout).toContain("200 fixture");
     const model = session.modelEndpoint?.baseUrl;
     const metadata = session.metadata;

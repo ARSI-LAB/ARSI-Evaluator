@@ -124,7 +124,7 @@ if (mode === "prepare-fail") {
     const ids = await readdir(directory);
     assert.equal(ids.length, 1, "Expected one preparation failure record per task");
     const record = JSON.parse(await readFile(join(directory, ids[0], "result.json"), "utf8"));
-    assert.equal(record.schemaVersion, 2);
+    assert.equal(record.schemaVersion, 3);
     assert.equal(record.key.unitId, unitId);
     assert.equal(record.executionStatus, "failed");
     assert.deepEqual(record.assessment, { status: "unavailable", reason: "ENV_PREPARATION_FAILED" });
@@ -163,7 +163,7 @@ if (mode === "prepare-fail") {
       const directory = join(run.directory, unitDirectory(run.manifest, unitId), "attempts", attempt.key.attemptId);
       const record = JSON.parse(await readFile(join(directory, "result.json"), "utf8"));
       if (record.executionStatus === "completed") {
-        assert.ok(record.schemaVersion === 2 && record.assessment.status === "valid" && Number.isFinite(record.assessment.score));
+        assert.ok(record.schemaVersion === 3 && record.assessment.status === "valid" && Number.isFinite(record.assessment.score));
         if (config.benchmark.name === "workbuddy") {
           const score = JSON.parse(await readFile(join(directory, "verifier/score.json"), "utf8"));
           assert.equal(score.reward, record.assessment.score);
@@ -197,6 +197,6 @@ if (mode === "prepare-fail") {
   }
   assert.equal(await execute(["report", run.directory]), 0);
   await mkdir("/results/acceptance", { recursive: true });
-  await writeFile(`/results/acceptance/${mode}.json`, JSON.stringify({ directory: run.directory, nodes, collectedNodes: [...new Set(collected.map(a => a.nodeId))], tasks: unitIds.size }, null, 2));
+  await writeFile(`/results/acceptance/${mode}.json`, JSON.stringify({ directory: run.directory, nodes, collectedNodes: [...new Set(collected.map(a => a.nodeId))], units: unitIds.size }, null, 2));
   console.log("Acceptance passed:", run.directory);
 }

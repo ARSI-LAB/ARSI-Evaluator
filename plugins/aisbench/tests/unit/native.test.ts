@@ -142,10 +142,10 @@ test.each([false, true])("runs one selected concurrency point with service colle
   });
   try {
     // The SSH solver never uses the host environment session.
-    const session = { id: "local", metadata: {}, workdir: ".", agentOutputDir: ".", verifierOutputDir: ".",
+    const session = { id: "local", metadata: {}, workdir: ".", executionOutputDir: ".", validationOutputDir: ".",
       start: unexpected, upload: unexpected, download: unexpected, exportState: unexpected, restoreState: unexpected, dispose: unexpected };
     const key = { runId: "run-1", unitId: ref.id, attemptId: "attempt-1" };
-    const paths = { root, agent: join(root, "agent"), artifacts: join(root, "artifacts"), verifier: join(root, "verifier") };
+    const paths = { root, execution: join(root, "agent"), products: join(root, "artifacts"), validation: join(root, "verifier") };
     const result = await solver.runWorkload(task.workload, session, { key, paths, signal });
     expect(start.mock.calls[0]?.[3]).toMatchObject({ config: { native: { ...config, concurrency: [1], dataCount: [2] }, endpoint: "http://model:8000/" } });
     const verdict = await bench.verifyMeasurement(task, result, signal);
@@ -167,8 +167,8 @@ test.each([false, true])("runs one selected concurrency point with service colle
         profiling: { status: "skipped", error: "Incomplete performance window" } }];
       expect(await new NativeMarkdownReporter().render(snapshot)).toContain("Ascend profiling · skipped");
     }
-    expect(await readFile(join(paths.agent, "native-summary.json"), "utf8")).not.toContain("private");
-    expect(await readNativeGroups(paths.agent)).toEqual([]);
+    expect(await readFile(join(paths.execution, "native-summary.json"), "utf8")).not.toContain("private");
+    expect(await readNativeGroups(paths.execution)).toEqual([]);
     expect(await readNativeGroups(join(paths.root, "performance"), [1], 3)).toMatchObject([
       { concurrency: 1, status: "partial" }, { concurrency: 1, status: "missing" },
     ]);
@@ -204,8 +204,8 @@ test("generated inputs are shared across point jobs and each job gets its paired
       count = batch === 1 ? 2 : 5;
       const task = await bench.prepare(ref, source, signal);
       const dir = join(root, "c" + batch);
-      const paths = { root: dir, agent: join(dir, "agent"), artifacts: join(dir, "artifacts"), verifier: join(dir, "verifier") };
-      const session = { id: "local", metadata: {}, workdir: ".", agentOutputDir: ".", verifierOutputDir: ".",
+      const paths = { root: dir, execution: join(dir, "agent"), products: join(dir, "artifacts"), validation: join(dir, "verifier") };
+      const session = { id: "local", metadata: {}, workdir: ".", executionOutputDir: ".", validationOutputDir: ".",
         start: unexpected, upload: unexpected, download: unexpected, exportState: unexpected, restoreState: unexpected, dispose: unexpected };
       const result = await solver.runWorkload(task.workload, session, { key: { runId: "run", attemptId: "a", unitId: ref.id }, paths, signal });
       expect(result.observations).toMatchObject({ groups: [{ concurrency: batch, status: "measured" }] });

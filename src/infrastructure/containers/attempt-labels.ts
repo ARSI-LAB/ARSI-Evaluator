@@ -2,7 +2,7 @@ import type { AttemptKey } from "../../core/contracts/result.js";
 
 export const DOCKER_ATTEMPT_LABEL = {
   run: "arsi-evaluator.run",
-  task: "arsi-evaluator.task",
+  unit: "arsi-evaluator.unit",
   attempt: "arsi-evaluator.attempt",
   phase: "arsi-evaluator.phase",
 } as const;
@@ -14,7 +14,7 @@ export function dockerLabelValue(value: string): string {
 export function dockerAttemptLabels(key: AttemptKey, phase?: "solve" | "verify"): Record<string, string> {
   return {
     [DOCKER_ATTEMPT_LABEL.run]: dockerLabelValue(key.runId),
-    [DOCKER_ATTEMPT_LABEL.task]: dockerLabelValue(key.unitId),
+    [DOCKER_ATTEMPT_LABEL.unit]: dockerLabelValue(key.unitId),
     [DOCKER_ATTEMPT_LABEL.attempt]: dockerLabelValue(key.attemptId),
     ...(phase === undefined ? {} : { [DOCKER_ATTEMPT_LABEL.phase]: phase }),
   };

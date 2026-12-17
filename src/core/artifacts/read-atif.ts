@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { TRAJECTORY_EVIDENCE_PATH, type AttemptKey } from "../contracts/result.js";
+import type { AttemptKey } from "../contracts/result.js";
 import { checkedPath } from "./artifacts.js";
 import type { AtifTrajectory } from "./atif.js";
 
@@ -62,7 +62,7 @@ export function assertAtif(value: unknown, key: AttemptKey): asserts value is At
     throw new TypeError("Invalid ATIF steps or metrics");
 }
 
-export async function readAtif(root: string, key: AttemptKey, path: string = TRAJECTORY_EVIDENCE_PATH): Promise<AtifTrajectory | undefined> {
+export async function readAtif(root: string, key: AttemptKey, path: string): Promise<AtifTrajectory | undefined> {
   try {
     const value: unknown = JSON.parse(await readFile(await checkedPath(root, path), "utf8"));
     assertAtif(value, key);

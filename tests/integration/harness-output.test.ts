@@ -15,7 +15,7 @@ const roots: string[] = [];
 async function context(): Promise<AttemptContext> {
   const root = await mkdtemp(join(tmpdir(), "harness-output-"));
   roots.push(root);
-  const paths = { root, agent: join(root, "agent"), verifier: join(root, "verifier"), artifacts: join(root, "artifacts") };
+  const paths = { root, execution: join(root, "agent"), validation: join(root, "verifier"), products: join(root, "artifacts") };
   await Promise.all(Object.values(paths).map(path => mkdir(path, { recursive: true })));
   return { key: { runId: "r", unitId: "t", attemptId: "a" }, paths, signal: AbortSignal.timeout(10_000) };
 }
@@ -83,7 +83,7 @@ def build_agent_for_run(*, policy, mcp_servers, skills_directories, tools, middl
   try {
     const result = await consumeDsh(processHandle, { ...value, signal: AbortSignal.timeout(60_000) }, "", undefined, "DEEPAGENTS");
     expect(result.finalText).toBe("complete");
-    const trajectory = JSON.parse(await readFile(join(value.paths.agent, "trajectory.json"), "utf8")) as AtifTrajectory;
+    const trajectory = JSON.parse(await readFile(join(value.paths.execution, "trajectory.json"), "utf8")) as AtifTrajectory;
     const observations = trajectory.steps.flatMap(step => step.observation?.results ?? []);
     expect(observations).toHaveLength(6);
     expect(observations[0]?.content).toHaveLength(6 * 1024 * 1024);
@@ -97,7 +97,7 @@ def build_agent_for_run(*, policy, mcp_servers, skills_directories, tools, middl
 test.each(["length", "empty", "network", "no-reason", "auth", "cancelled", "context", "retry", "later-error", "report-error"])(
   "Hermes output capture preserves %s outcome", async scenario => {
     const value = await context();
-    const report = join(value.paths.agent, "usage.json");
+    const report = join(value.paths.execution, "usage.json");
     const { stdout } = await exec(python, [resolve("tests/fixtures/hermes-output-capture.py"),
       resolve("src/runtimes/hermes/assets/runner.py"), report, scenario],
     { signal: value.signal, env: { ...process.env, ARSI_EVALUATOR_API_KEY: "secret" } });
@@ -108,7 +108,7 @@ test.each(["length", "empty", "network", "no-reason", "auth", "cancelled", "cont
       expect(stdout).not.toContain("secret");
       expect((await consuming).finalText).toBe(scenario === "empty" ? "" : "partial [redacted]");
       expect(warnings).toEqual([expect.objectContaining({ code: "SOLVER_OUTPUT_LIMIT" })]);
-      expect(await readFile(join(value.paths.agent, "trajectory.json"), "utf8")).toContain('"status":"completed"');
+      expect(await readFile(join(value.paths.execution, "trajectory.json"), "utf8")).toContain('"status":"completed"');
     } else {
       expect(JSON.parse(stdout)).not.toHaveProperty("evaluator_output");
       await expect(consuming).rejects.toMatchObject({ code: "SOLVER_PROCESS_CRASHED" });

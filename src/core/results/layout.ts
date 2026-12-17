@@ -43,19 +43,23 @@ export function planLayout(protocol: Pick<EvaluationProtocol, "evidenceName">, s
     return { name, key, digest };
   });
   const used = new Set(counts.keys());
-  const units = selected.map(({ id, dimensions }, i) => {
-    const { name, key, digest } = names[i]!;
-    let directory = name;
-    if (counts.get(key)! > 1) {
-      for (let n = 12; ; n += 4) {
-        if (n > digest.length) throw new TypeError("Duplicate evaluation unit");
-        directory = name.slice(0, 62) + "-" + digest.slice(0, n);
-        if (!used.has(directory.toLowerCase())) break;
-      }
-      used.add(directory.toLowerCase());
+  // Resolve only collisions in digest order. Even two equal short suffixes must
+  // receive the same directories when selection order changes.
+  const collisions = names.filter(item => (counts.get(item.key) ?? 0) > 1);
+  collisions.sort((a, b) => a.digest < b.digest ? -1 : a.digest > b.digest ? 1 : 0);
+  for (const item of collisions) {
+    for (let n = 12; ; n += 4) {
+      if (n > item.digest.length) throw new TypeError("Duplicate evaluation unit");
+      const candidate = item.name.slice(0, 62) + "-" + item.digest.slice(0, n);
+      if (used.has(candidate.toLowerCase())) continue;
+      item.name = candidate;
+      used.add(candidate.toLowerCase());
+      break;
     }
-    return { id, directory, dimensions: structuredClone(dimensions ?? null) };
-  });
+  }
+  const units = selected.map(({ id, dimensions }, i) => ({
+    id, directory: names[i]!.name, dimensions: structuredClone(dimensions ?? null),
+  }));
   validateLayout(units);
   return units;
 }

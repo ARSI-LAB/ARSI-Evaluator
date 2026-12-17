@@ -39,7 +39,7 @@ class Screen extends EventEmitter {
   stream(): NodeJS.WriteStream { return this as unknown as NodeJS.WriteStream; }
 }
 const event = (id: string, status: "started" | "updated" | "completed" | "failed" = "started", sequence = 1): ProgressEvent => ({
-  phase: "solve", message: "正在运行工具", unitId: id, taskNumber: 1, taskTotal: 2, transient: true,
+  phase: "solve", message: "正在运行工具", unitId: id, unitNumber: 1, unitTotal: 2, transient: true,
   live: { id, status, sequence, elapsedMs: 1000, idleMs: 1000, lines: [`${id} 最近输出`] },
 });
 
@@ -78,14 +78,14 @@ test("concurrent screen removes successful tails, retains failed evidence, and c
 test("English terminal labels count finished tasks and preserve original tool output", () => {
   clock(); const screen = new Screen();
   const panel = new CliLiveProgress(screen.stream(), text => screen.write(text + "\n"), false);
-  panel.observe({ phase: "unit", unitId: "finished", taskTotal: 2, message: "Finished: completed; score=1; progress 1/2" });
+  panel.observe({ phase: "unit", unitId: "finished", unitTotal: 2, message: "Finished: completed; score=1; progress 1/2" });
   const active = event("active");
   active.message = "Running tool";
   active.live!.lines = [];
   panel.observe(active); vi.advanceTimersByTime(200);
   expect(screen.text()).toContain("Evaluation: ready 0/2");
   expect(screen.text()).toContain("completed 1/2");
-  expect(screen.text()).toContain("Task 1/2 active");
+  expect(screen.text()).toContain("Unit 1/2 active");
   expect(screen.text()).not.toMatch(/\p{Script=Han}/u);
   panel.observe({ ...active, live: { ...active.live!, status: "updated", sequence: 2, lines: ["工具原始输出"] } });
   vi.advanceTimersByTime(200);

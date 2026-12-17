@@ -142,8 +142,8 @@ test.each([
   const root = await mkdtemp(resolve(".scratch/agentx-host-solver-"));
   const tokenizer = join(root, "tokenizer"); await mkdir(tokenizer);
   await writeFile(join(tokenizer, "tokenizer.json"), "{}");
-  const paths = { root, agent: join(root, "agent"), verifier: join(root, "verifier"), artifacts: join(root, "artifacts") };
-  await mkdir(paths.agent);
+  const paths = { root, execution: join(root, "agent"), validation: join(root, "verifier"), products: join(root, "artifacts") };
+  await mkdir(paths.execution);
   const operations: unknown[] = [];
   const target = { deviceId: 4, chipId: 0, endpoint: telemetryConfig.ascend.endpoint, errors: [] };
   const server = createServer(socket => {
@@ -170,7 +170,7 @@ test.each([
   { services: { default: { model, auth } }, serviceName: "default", environmentName: environment, configDirectory: root, resolvePath: path => resolve(root, path) });
   const key = { runId: "run", unitId: "point", attemptId: "attempt" };
   const session: EnvironmentSession = {
-    id: "task-container", workdir: "/workspace", agentOutputDir: "/logs/agent", verifierOutputDir: "/logs/verifier", metadata: {},
+    id: "task-container", workdir: "/workspace", executionOutputDir: "/logs/agent", validationOutputDir: "/logs/verifier", metadata: {},
     ...(environment === "local" ? { runtime: { identity: "fixture-agentx", persistent: true, root: join(root, "runtime") } } : {}),
     async start(command) {
       const request = JSON.parse(Buffer.from(command.input ?? []).toString("utf8"));
@@ -178,7 +178,7 @@ test.each([
       expect(command.executable).toBe(environment === "docker" ? "/opt/agentx/bin/python" : join(root, "runtime", "venv", process.platform === "win32" ? "Scripts" : "bin", process.platform === "win32" ? "python.exe" : "python"));
       if (outcome === "launch-failed") throw new Error("controlled launch failure");
       if (outcome === "cancelled") controller.abort();
-      if (outcome === "completed") await writeBridgeTrajectory(paths.agent, key);
+      if (outcome === "completed") await writeBridgeTrajectory(paths.execution, key);
       return { stdout: Readable.from([Buffer.from(JSON.stringify({ schemaVersion: 1, type: "result", export: profileExport(), telemetry: serverMetricsEvidence() }) + "\n")]),
         stderr: Readable.from([]), done: Promise.resolve({ code: 0, signal: null }), async stop() {} };
     },

@@ -138,8 +138,8 @@ export class ProgressSnapshots {
     const safe = safeProgress({ phase: event.phase, message: event.message, transient: true, live,
       ...(event.unitId === undefined ? {} : { unitId: event.unitId }),
       ...(event.attemptId === undefined ? {} : { attemptId: event.attemptId }),
-      ...(event.taskNumber === undefined ? {} : { taskNumber: event.taskNumber }),
-      ...(event.taskTotal === undefined ? {} : { taskTotal: event.taskTotal }) });
+      ...(event.unitNumber === undefined ? {} : { unitNumber: event.unitNumber }),
+      ...(event.unitTotal === undefined ? {} : { unitTotal: event.unitTotal }) });
     this.bytes -= previous ? this.size(previous.event) : 0;
     // Keep new observations by shedding the oldest preview bodies first.
     for (const item of this.entries.values()) {

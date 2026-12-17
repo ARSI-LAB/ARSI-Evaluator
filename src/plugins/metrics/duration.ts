@@ -28,27 +28,27 @@ function observedConcurrency(intervals: { startedAt: string | null; finishedAt: 
 function preparationMetrics(round: PreparationRound) {
   return {
     id: round.id, status: round.status, budgetSeconds: round.budgetSeconds,
-    ...(round.timeoutPolicy ? { timeoutPolicy: round.timeoutPolicy } : {}),
+    timeoutPolicy: round.timeoutPolicy,
     ...(round.nodeConcurrency ? { nodeConcurrency: round.nodeConcurrency } : {}),
     wallTimeMs: round.finishedAt === null ? null : Date.parse(round.finishedAt) - Date.parse(round.startedAt),
-    ...(round.tasks ? {
+    ...(round.units ? {
       mode: round.mode ?? "batch", concurrency: round.concurrency ?? 1,
-      observedPreparationConcurrency: observedConcurrency(round.tasks),
-      queued: distribution(round.tasks.flatMap(task => task.queueDurationMs === null ? [] : [task.queueDurationMs])),
-      tasks: distribution(round.tasks.flatMap(task => task.durationMs === null ? [] : [task.durationMs])),
-      environmentTimeouts: round.tasks.flatMap(task => Object.entries(task.environmentTimeouts ?? {}).map(([phase, timing]) =>
+      observedPreparationConcurrency: observedConcurrency(round.units),
+      queued: distribution(round.units.flatMap(task => task.queueDurationMs === null ? [] : [task.queueDurationMs])),
+      units: distribution(round.units.flatMap(task => task.durationMs === null ? [] : [task.durationMs])),
+      environmentTimeouts: round.units.flatMap(task => Object.entries(task.environmentTimeouts ?? {}).map(([phase, timing]) =>
         ({ unitId: task.unitId, phase, ...timing }))),
       environments: Object.fromEntries((["solveEnvironment", "verifyEnvironment"] as const).map(phase => [phase,
-        distribution(round.tasks?.flatMap(task => {
+        distribution(round.units?.flatMap(task => {
           const elapsed = task.phaseDurationMs[phase];
           return elapsed === undefined ? [] : [elapsed];
         }) ?? []),
       ])),
       images: Object.fromEntries((["imageMs", "runtimeMs", "solverMs"] as const).map(phase => [phase,
-        distribution(round.tasks?.flatMap(task => Object.values(task.imagePhaseDurationMs ?? {}).map(timing =>
+        distribution(round.units?.flatMap(task => Object.values(task.imagePhaseDurationMs ?? {}).map(timing =>
           timing[phase])) ?? []),
       ])),
-      cache: round.tasks.flatMap(task => Object.values(task.imagePhaseDurationMs ?? {}).flatMap(timing =>
+      cache: round.units.flatMap(task => Object.values(task.imagePhaseDurationMs ?? {}).flatMap(timing =>
         Object.entries(timing.cache ?? {}).map(([phase, source]) => ({ unitId: task.unitId, phase, source })))),
     } : {}),
   };
@@ -61,8 +61,8 @@ export function computeDuration(snapshot: ResultSnapshot) {
   const preparations = snapshot.run.preparationRounds?.flatMap(round => {
     const unitIds = round.unitIds.filter(unitId => latestRound.get(unitId) === round.id);
     if (!unitIds.length) return [];
-    const tasks = round.tasks?.filter(task => latestRound.get(task.unitId) === round.id);
-    return [{ ...round, unitIds, ...(tasks ? { tasks, status: tasks.every(task => task.status === "ready") ? "ready" as const : round.status } : {}) }];
+    const tasks = round.units?.filter(task => latestRound.get(task.unitId) === round.id);
+    return [{ ...round, unitIds, ...(tasks ? { units: tasks, status: tasks.every(task => task.status === "ready") ? "ready" as const : round.status } : {}) }];
   });
   const values: Partial<Record<Phase, number[]>> = {};
   for (const record of records)
@@ -74,7 +74,7 @@ export function computeDuration(snapshot: ResultSnapshot) {
     ...(preparations ? {
       preparation: preparations.map(preparationMetrics),
     } : {}),
-    tasks: distribution(records.map(record => record.durationMs)),
+    units: distribution(records.map(record => record.durationMs)),
     ...(records.some(record => record.readiness) ? {
       readyQueue: distribution(records.flatMap(record => record.readiness ? [record.readiness.queueDurationMs] : [])),
       observedExecutionConcurrency: observedConcurrency(records),

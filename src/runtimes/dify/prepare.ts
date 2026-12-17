@@ -70,8 +70,8 @@ export async function prepareDify(
     if (!installed.apiKey) throw new AgentBundleError("MODEL_AUTH_FAILED", "Dify installation carries no Service API key");
     if (!installed.appId) throw new AgentBundleError("SOLVER_PROTOCOL_INVALID", "Dify installation carries no appId");
     signal.throwIfAborted();
-    await mkdir(context.paths.agent, { recursive: true });
-    await writeFile(join(context.paths.agent, "installation.json"), JSON.stringify({
+    await mkdir(context.paths.execution, { recursive: true });
+    await writeFile(join(context.paths.execution, "installation.json"), JSON.stringify({
       ...candidate,
       installationId: installed.installationId, appId: installed.appId, reused: installed.reused,
       runtimeIdentity: runtime.identity,
@@ -89,7 +89,7 @@ export async function prepareDify(
       if (input.attachments?.length && options.filesInput) {
         const models = await assertDifyFileWorkflow(bundlePath, options.filesInput, model?.name ?? "");
         const capabilities = await assertDifyModelCapabilities(options.baseUrl, models, attachmentModalities(input.attachments), solveSignal);
-        await writeFile(join(context.paths.agent, "dify-model-capabilities.json"), JSON.stringify(capabilities) + "\n");
+        await writeFile(join(context.paths.execution, "dify-model-capabilities.json"), JSON.stringify(capabilities) + "\n");
       }
       const media = await loadAttachments(input, session, { ...context, signal: solveSignal });
       solveSignal.throwIfAborted();
@@ -102,7 +102,7 @@ export async function prepareDify(
         input: Buffer.from(`${JSON.stringify({
           schemaVersion: 1, baseUrl: options.baseUrl, apiKey, task: input.prompt,
           ...(media.length ? { media, filesInput: options.filesInput } : {}),
-          appId: installed.appId, attempt: context.key, outputDir: session.agentOutputDir,
+          appId: installed.appId, attempt: context.key, outputDir: session.executionOutputDir,
           bundleDigest: installed.digest, installationId: installed.installationId, reused: installed.reused,
         })}\n`, "utf8"),
       }, solveSignal);

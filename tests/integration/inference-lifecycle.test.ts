@@ -101,8 +101,8 @@ async function runPaired(name: string,
         const exit = await readProcess(handle, signal);
         if (exit.code !== 0) throw new Error(exit.stderr);
         const sequence = mode === "partial-trajectory" ? [1] : [1, 2];
-        await writeFile(join(paths.agent, "trajectory.json"), fixtureTrajectory(sequence, key));
-        if (mode !== "missing-session") await writeFile(join(paths.agent, "session.jsonl"), "{}\n");
+        await writeFile(join(paths.execution, "trajectory.json"), fixtureTrajectory(sequence, key));
+        if (mode !== "missing-session") await writeFile(join(paths.execution, "session.jsonl"), "{}\n");
         if (mode === "archive") {
           await mkdir(join(paths.root, label), { recursive: true });
           await writeFile(join(paths.root, label, "driver"), "blocks trajectory archive");
@@ -247,7 +247,7 @@ test.each([200, 500])("a timed-out point waits for stop_profile (HTTP %s) before
         () => delay(3000, undefined, { signal: context.signal }));
       throw new Error("Expected cancellation");
     } finally {
-      await writeFile(join(context.paths.agent, "final.log"), "stopped");
+      await writeFile(join(context.paths.execution, "final.log"), "stopped");
       events.push("driver finished");
     }
   };

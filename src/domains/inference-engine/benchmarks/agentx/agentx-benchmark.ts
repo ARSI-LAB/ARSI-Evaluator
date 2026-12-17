@@ -226,7 +226,7 @@ export class AgentXBenchmark implements WorkloadBenchmark {
       tasks.push(await withDatasetActivity(activity, () => this.prepare(ref, source, signal)));
       activity?.({ lines: [`Planning completed ${tasks.length}/${refs.length}`] });
     }
-    return { tasks, preparation: { defaultTimeoutSeconds: 3600 }, policy: { version: "agentx-1.0.7-preparation-v3", source: "agentx profile" } };
+    return { units: tasks, preparation: { defaultTimeoutSeconds: 3600 }, policy: { version: "agentx-1.0.7-preparation-v3", source: "agentx profile" } };
   }
 
   async verifyMeasurement(task: PreparedWorkload, result: Measurement, signal: AbortSignal): Promise<VerifyResult> {

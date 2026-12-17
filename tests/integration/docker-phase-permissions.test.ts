@@ -35,7 +35,7 @@ test.skipIf(!enabled).each(combinations)("solve user %s and grading user %s use 
   const root = await mkdtemp(join(fixture, "task-"));
   const paths = (phase: string) => {
     const dir = join(root, phase);
-    return { root: dir, agent: join(dir, "agent"), verifier: join(dir, "verifier"), artifacts: join(dir, "artifacts") };
+    return { root: dir, execution: join(dir, "agent"), validation: join(dir, "verifier"), products: join(dir, "artifacts") };
   };
   const signal = AbortSignal.timeout(140_000);
   const environment = new DockerEnvironment();
@@ -84,8 +84,8 @@ test.skipIf(!enabled).each(combinations)("solve user %s and grading user %s use 
     expect((await verifier.verify(task.verification, shared, signal)).rewards).toEqual({ reward: 1 });
     await shared.dispose(signal);
     shared = undefined;
-    expect((await stat(join(paths("shared").agent, "live"))).uid).toBe(process.getuid?.());
-    expect((await stat(join(paths("shared").verifier, "reward.txt"))).uid).toBe(process.getuid?.());
+    expect((await stat(join(paths("shared").execution, "live"))).uid).toBe(process.getuid?.());
+    expect((await stat(join(paths("shared").validation, "reward.txt"))).uid).toBe(process.getuid?.());
 
     separate = await environment.prepare({
       ...task.solveEnv, sharedLogs: false, network: "none", executionUsers: { verify },

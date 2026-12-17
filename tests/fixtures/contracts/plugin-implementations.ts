@@ -8,7 +8,7 @@ import type {
   ResultSnapshot,
   RunStore,
   Solver,
-  TaskScheduler,
+  UnitScheduler,
 } from "../../../src/index.js";
 
 const unreachable = (): never => {
@@ -54,7 +54,7 @@ export const runStoreFixture = {
 
 export const schedulerFixture = {
   executeReady: async function* (): AsyncIterable<AttemptRecord> {},
-} satisfies TaskScheduler;
+} satisfies UnitScheduler;
 
 export const verifierFixture: Verifier = {
   async prepare(task) { return { id: task.id }; },

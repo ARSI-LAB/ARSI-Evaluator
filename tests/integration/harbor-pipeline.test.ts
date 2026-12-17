@@ -212,7 +212,7 @@ test("a nonzero verifier exit still accepts valid reward evidence", async () => 
     stdout: (async function* () { yield Buffer.from(stdout); })(), stderr: (async function* () {})(),
     done: Promise.resolve({ code, signal: null }), async stop() {},
   });
-  const session: EnvironmentSession = { id: "verify", workdir: "/workspace", agentOutputDir: root, verifierOutputDir: root, metadata: {},
+  const session: EnvironmentSession = { id: "verify", workdir: "/workspace", executionOutputDir: root, validationOutputDir: root, metadata: {},
     async upload(_source, target) { calls.push(target); }, async start(command) { calls.push(command.executable); return calls.length === 2 ? handle("", 1) : handle('json\n{"reward":0,"f2p":0.25}', 0); },
     async download() {}, async exportState() { throw new Error("unused"); }, async restoreState() {}, async dispose() {},
   };

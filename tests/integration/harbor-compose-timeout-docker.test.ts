@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { extract } from "tar";
 import { expect, test } from "vitest";
 import { readProcess } from "../../src/infrastructure/process/output.js";
-import { safeTaskKey } from "../../src/core/artifacts/artifacts.js";
+import { unitDigest } from "../../src/core/artifacts/artifacts.js";
 import type { EnvironmentSpec } from "../../src/core/contracts/environment.js";
 import { runTask } from "../../src/core/execution/run-task.js";
 import { onDemand } from "../../src/core/preparation/task-preparation.js";
@@ -49,8 +49,8 @@ test.skipIf(!enabled).each(["timeout", "cancel"] as const)("multi-container %s p
   value.components.solver.requirements = () => [];
   let solveStarted = false;
   value.components.solver.solve = async (_input, session, context) => {
-    await writeFile(join(context.paths.agent, "trajectory.json"), fixtureTrajectory([1], context.key));
-    await writeFile(join(context.paths.agent, "session.jsonl"), '{"fixture":true}\n');
+    await writeFile(join(context.paths.execution, "trajectory.json"), fixtureTrajectory([1], context.key));
+    await writeFile(join(context.paths.execution, "session.jsonl"), '{"fixture":true}\n');
     const proof = await readProcess(await session.start({ executable: "node", args: ["-e",
       "fetch('http://evidence:8080').then(r=>r.text()).then(id=>{const fs=require('fs');fs.writeFileSync('/app/expected-boot',id);fs.writeFileSync('/app/deliverable','partial answer')})"], cwd: "/app", env: {}, input: null }, context.signal), context.signal);
     expect(proof.code).toBe(0);
@@ -82,7 +82,7 @@ test.skipIf(!enabled).each(["timeout", "cancel"] as const)("multi-container %s p
       result: { payload: { verdict: mode === "timeout" ? { score: 1 } : null } }, collection: { artifacts: "complete" }, cleanupStatus: "cleaned" });
     expect(record.errors.map(error => error.code)).toEqual(mode === "timeout"
       ? ["SOLVER_AGENT_TIMEOUT"] : ["RUN_CANCELLED", "ARTIFACT_COLLECTION_INCOMPLETE"]);
-    const attempt = join(value.config.experiment.output.directory, runId, "tasks", safeTaskKey("a"), "attempts", "first");
+    const attempt = join(value.config.experiment.output.directory, runId, "tasks", unitDigest("a"), "attempts", "first");
     expect(await readFile(join(attempt, "collect/001/stdout.log"), "utf8")).toBe("");
     const extracted = join(root, "extracted");
     await mkdir(extracted);

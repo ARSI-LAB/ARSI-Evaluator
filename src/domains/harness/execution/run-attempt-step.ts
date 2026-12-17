@@ -71,7 +71,7 @@ async function exportStep(
   step: AttemptStep, context: StepContext, spec: NonNullable<PreparedTask["transfer"]>, phase: "transfer" | "collect", signal: AbortSignal,
 ) {
   const { resources, paths, host } = context;
-  const artifact = await resources.solveEnvironment.exportState(spec, join(paths.artifacts, artifactName(spec)), signal);
+  const artifact = await resources.solveEnvironment.exportState(spec, join(paths.products, artifactName(spec)), signal);
   signal.throwIfAborted();
   step.exported = true;
   for (const warning of artifact.warnings ?? []) {

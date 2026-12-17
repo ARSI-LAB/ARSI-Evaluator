@@ -8,7 +8,7 @@ export type TrajectoryPrefix = {
   lastEvent: JsonValue | null;
 };
 
-export async function readTrajectoryPrefix(root: string, key: AttemptKey, path?: string): Promise<TrajectoryPrefix> {
+export async function readTrajectoryPrefix(root: string, key: AttemptKey, path: string): Promise<TrajectoryPrefix> {
   try {
     const doc = await readAtif(root, key, path);
     if (!doc) return { state: "missing", validRecords: 0, lastEvent: null };

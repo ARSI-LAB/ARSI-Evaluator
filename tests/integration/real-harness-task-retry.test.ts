@@ -94,7 +94,7 @@ async function exercise(solver: Solver, fault: Fault) {
       const cli = "/opt/evaluator-agent/node_modules/@deepseek-ai/dsh/lib/bin.js";
       const docker = ["run", "--rm", "--network", "host", "--user", `${process.getuid!()}:${process.getgid!()}`, "-i", "-v", `${session.workdir}:${session.workdir}`, "-w", session.workdir,
         "-v", `${resolve("src/runtimes/dsh/assets/output-hook.mjs")}:/tmp/evaluator-output-hook.mjs:ro`,
-        "-v", `${context.paths.agent}:${context.paths.agent}`, "-e", `EVALUATOR_DSH_OUTPUT_DIR=${context.paths.agent}`,
+        "-v", `${context.paths.execution}:${context.paths.execution}`, "-e", `EVALUATOR_DSH_OUTPUT_DIR=${context.paths.execution}`,
         "-e", `HOME=${home}`, "-e", `DSH_HOME=${home}`, "-e", "DSH_PERMISSION_MODE=danger-full-access", "-e", "ARSI_EVALUATOR_API_KEY=fixture-key", "-e", "DSH_TELEMETRY_DISABLED=1", "--entrypoint", "node", image!];
       const setup = { stdout: "", stderr: "" };
       const config = launch("docker", [...docker, cli, "--profile", "evaluator", "--from-default-profile", "headless", "--dump-config"], session.workdir, env, "", setup);
@@ -112,7 +112,7 @@ async function exercise(solver: Solver, fault: Fault) {
         : consumeDsh(handle, context, "fixture-key", undefined, solver.toUpperCase()));
     } finally {
       capture.code = (await handle.done).code;
-      await writeFile(join(context.paths.agent, "real-process.json"), JSON.stringify(capture, null, 2));
+      await writeFile(join(context.paths.execution, "real-process.json"), JSON.stringify(capture, null, 2));
     }
   };
   try {

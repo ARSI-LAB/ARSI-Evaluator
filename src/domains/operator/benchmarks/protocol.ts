@@ -42,7 +42,7 @@ export function operatorProtocol(benchmark: UnitSource): EvaluationProtocol<Prep
     },
     async execute(task, context) {
       context.resources.defer(async () => {
-        for (const dir of [context.paths.agent, context.paths.verifier]) {
+        for (const dir of [context.paths.execution, context.paths.validation]) {
           await rmdir(dir).catch(error => {
             if (!["ENOENT", "ENOTEMPTY", "EEXIST"].includes(error.code)) throw error;
           });

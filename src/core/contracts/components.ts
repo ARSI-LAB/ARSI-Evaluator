@@ -3,7 +3,7 @@ import type { Environment } from "./environment.js";
 import type { Metrics } from "./metrics.js";
 import type { Reporter } from "./reporter.js";
 import type { RunStore } from "./run-store.js";
-import type { TaskScheduler } from "./scheduler.js";
+import type { UnitScheduler } from "./scheduler.js";
 import type { RuntimeComponent, BoundComponent } from "./component.js";
 import type { RunManifest } from "./result.js";
 
@@ -19,7 +19,7 @@ export type RunComponents = {
   metrics: Metrics[];
   reporter: Reporter;
   store: RunStore;
-  scheduler: TaskScheduler;
+  scheduler: UnitScheduler;
   pluginVersions: Record<string, string>;
   pluginRuntime?: NonNullable<RunManifest["pluginRuntime"]>;
 };

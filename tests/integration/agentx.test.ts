@@ -66,15 +66,15 @@ test.each([60, 3600])("HF source locks exact bytes and passes the %s-second wind
   for await (const ref of benchmark.enumerate(lock, signal())) refs.push(ref);
   expect(refs.map(ref => ref.id)).toEqual(["agentx-256k-standard-c1", "agentx-256k-standard-c8"]);
   const plan = await benchmark.planRun(refs, lock, signal());
-  expect(plan.tasks[1]?.workload.payload).toMatchObject({ concurrency: 8, durationSeconds, sha256: digest, tracePath: "input/traces.jsonl" });
-  expect(await readFile(plan.tasks[0]?.environment.initialFiles[0]?.source ?? "", "utf8")).toBe(bytes);
+  expect(plan.units[1]?.workload.payload).toMatchObject({ concurrency: 8, durationSeconds, sha256: digest, tracePath: "input/traces.jsonl" });
+  expect(await readFile(plan.units[0]?.environment.initialFiles[0]?.source ?? "", "utf8")).toBe(bytes);
   const dockerPlan = await new AgentXBenchmark(benchmark.config, "docker").planRun(refs, lock, signal());
-  expect(dockerPlan.tasks[0]?.environment.network).toBe("host");
-  for (const task of [...plan.tasks, ...dockerPlan.tasks]) {
+  expect(dockerPlan.units[0]?.environment.network).toBe("host");
+  for (const task of [...plan.units, ...dockerPlan.units]) {
     expect(task.artifactDirectory).toEqual({ name: "performance", requiredFiles: ["harness.log"] });
     expect(task).not.toHaveProperty("input");
   }
-  const task = plan.tasks[0]; if (!task) throw new Error("task fixture");
+  const task = plan.units[0]; if (!task) throw new Error("task fixture");
   const summary = normalizeAgentXExport(profileExport(), { ...workload, durationSeconds, sha256: digest }, lexicon);
   expect(await benchmark.verifyMeasurement(task, { summary: "", usage: { inputTokens: null, outputTokens: null, totalTokens: null }, observations: summary }, signal())).toMatchObject({ passed: null });
   await expect(benchmark.verifyMeasurement(task, { summary: "", usage: { inputTokens: null, outputTokens: null, totalTokens: null }, observations: { ...summary, workload: { ...summary.workload, concurrency: 8 } } }, signal())).rejects.toThrow(/locked measurement point/);
@@ -89,8 +89,8 @@ test("paired steps lock the same corpus and concurrency and skip diagnostics on 
   const refs: EvaluationUnit[] = [];
   for await (const ref of bench.enumerate(source, signal())) refs.push(ref);
   const plan = await bench.planRun(refs, source, signal());
-  expect(plan.tasks).toHaveLength(2);
-  for (const task of plan.tasks) {
+  expect(plan.units).toHaveLength(2);
+  for (const task of plan.units) {
     const [formal, diagnostic] = task.steps ?? [];
     if (!formal || !diagnostic) throw new Error("Missing paired steps");
     const locked = expectRecord(formal.task.workload.payload, "formal");
@@ -125,7 +125,7 @@ test.each(["installation", "environment"] as const)("batch preparation limits th
   config.experiment.run.preparation = { mode: "batch", concurrency: 1,
     ...(slow === "environment" && { environmentTimeoutSeconds: 0.05 }) };
   components.benchmark.planRun = async (refs, source, signal) => ({
-    tasks: await Promise.all(refs.map(ref => components.benchmark.prepare(ref, source, signal))),
+    units: await Promise.all(refs.map(ref => components.benchmark.prepare(ref, source, signal))),
     preparation: { defaultTimeoutSeconds: slow === "installation" ? 0.05 : 5 }, policy: { version: "1", source: "test" },
   });
   driver.runtimeInstallation = async signal => {
@@ -141,7 +141,7 @@ test.each(["installation", "environment"] as const)("batch preparation limits th
   const execute = vi.spyOn(driver, "runWorkload");
   const result = await runEngine({ ...value, signal: signal() });
   expect(result.records[0]).toMatchObject({ executionStatus: "failed", errors: [{ code: "ENV_PREPARATION_TIMEOUT" }] });
-  const timing = result.run.preparationRounds?.[0]?.tasks?.[0];
+  const timing = result.run.preparationRounds?.[0]?.units?.[0];
   expect(timing?.environmentTimeouts?.solve).toMatchObject({ baseSeconds: 0.05, multiplier: 1, finishedAt: expect.any(String) });
   expect(timing?.phaseDurationMs.solveEnvironment).toBeGreaterThan(0);
   expect(materialize).toHaveBeenCalledTimes(slow === "environment" ? 1 : 0);
@@ -306,7 +306,7 @@ test.each([
 ])("$name rejects the measurement and redacts diagnostics", async ({ code, terminal }) => {
   const path = resolve(await root()), directory = join(path, "tokenizer");
   await mkdir(directory); await writeFile(join(directory, "tokenizer.json"), "controlled-tokenizer");
-  const paths = { root: path, agent: join(path, "agent"), verifier: join(path, "verifier"), artifacts: join(path, "artifacts") };
+  const paths = { root: path, execution: join(path, "agent"), validation: join(path, "verifier"), products: join(path, "artifacts") };
   const session = await new LocalEnvironment(path).prepare({ workdir: ".", image: null, initialFiles: [], runtime: [] }, paths, "solve", signal());
   cleanup.push(() => session.dispose(signal()));
   const stop = vi.fn(async () => {});

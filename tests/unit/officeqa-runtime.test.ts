@@ -28,7 +28,7 @@ const result = { finalText: "prediction", usage: { inputTokens: null, outputToke
 async function session() {
   const runtime = officeQAVerificationRuntime("docker"); const signal = new AbortController().signal;
   return runtime.prepare(task, await runtime.materialize(task, signal), { key: { runId: "run", unitId: "qid_7", attemptId: "attempt" },
-    paths: { root: ".", agent: ".", verifier: ".", artifacts: "." }, signal });
+    paths: { root: ".", execution: ".", validation: ".", products: "." }, signal });
 }
 test("private scorer uses stdin and returns official version details", async () => {
   const handle = await session();

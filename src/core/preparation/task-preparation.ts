@@ -1,28 +1,28 @@
 import type { AttemptRecord, Failure } from "../contracts/result.js";
-import type { TaskJob } from "../contracts/scheduler.js";
-import type { UnitTask } from "../contracts/protocol.js";
+import type { UnitJob } from "../contracts/scheduler.js";
+import type { PreparedUnit } from "../contracts/protocol.js";
 
-export function unitId(task: UnitTask): string {
-  return task.id;
+export function unitId(unit: PreparedUnit): string {
+  return unit.id;
 }
 
-export type DescribedTask = { state: "described"; task: UnitTask };
+export type DescribedUnit = { state: "described"; unit: PreparedUnit };
 
 /** Dependencies are ready on the execution node. The attempt still opens its sessions. */
 export type ReadyDependencies = {
   state: "ready";
-  task: UnitTask;
+  unit: PreparedUnit;
   readiness?: NonNullable<AttemptRecord["readiness"]>;
 };
 
-export type TaskPreparation =
+export type UnitPreparation =
   | { state: "on-demand" }
-  | DescribedTask
+  | DescribedUnit
   | ReadyDependencies
   | { state: "failed"; failure: Failure };
 
-export type DispatchEntry = { job: TaskJob; preparation: TaskPreparation };
+export type DispatchEntry = { job: UnitJob; preparation: UnitPreparation };
 
-export function onDemand(job: TaskJob): DispatchEntry {
+export function onDemand(job: UnitJob): DispatchEntry {
   return { job, preparation: { state: "on-demand" } };
 }

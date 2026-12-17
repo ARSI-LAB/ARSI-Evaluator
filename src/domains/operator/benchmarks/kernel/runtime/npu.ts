@@ -36,7 +36,7 @@ export class NpuKernelBackend implements KernelBackend {
       return profile;
     }
     const handle = await session.start({ executable: this.config.python,
-      args: ["runtime/precision.py", "--output", join(session.verifierOutputDir, "kernel-result.json")], cwd: session.workdir,
+      args: ["runtime/precision.py", "--output", join(session.validationOutputDir, "kernel-result.json")], cwd: session.workdir,
       inheritEnv: false, env: kernelProcessEnvironment(join(session.workdir, "runtime"), { env: this.environment() }),
       input: Buffer.from(JSON.stringify(request)), outputBufferBytes: null }, signal);
     const process = await readProcess(handle, signal, this.config.outputLimitBytes ?? null, this.config.cleanupGraceMs);
@@ -45,12 +45,12 @@ export class NpuKernelBackend implements KernelBackend {
     try { value = JSON.parse(process.stdout); }
     catch { throw new VerificationError("Kernel worker returned invalid JSON", { stderr: process.stderr }); }
     const record = expectRecord(value, "kernel result");
-    const persisted: unknown = JSON.parse(await readFile(join(session.verifierOutputDir, "kernel-result.json"), "utf8"));
+    const persisted: unknown = JSON.parse(await readFile(join(session.validationOutputDir, "kernel-result.json"), "utf8"));
     if (!isDeepStrictEqual(value, persisted))
       throw new VerificationError("Native kernel evidence differs from the worker result", {});
     if (archive) {
       await archive(record);
-      await unlink(join(session.verifierOutputDir, "kernel-result.json"));
+      await unlink(join(session.validationOutputDir, "kernel-result.json"));
     }
     if (this.config.profiling.enabled && record.status === "passed")
       await this.collectProfiling(request, session, signal, record);
@@ -79,7 +79,7 @@ export class NpuKernelBackend implements KernelBackend {
         problem: join(session.workdir, String(request.problem)),
         kernel: join(session.workdir, String(request.candidate)),
         candidateRoot: join(session.workdir, request.candidateRoot), candidateFiles: lockedCandidateFiles(request),
-        out: join(session.agentOutputDir, "summary.json"),
+        out: join(session.executionOutputDir, "summary.json"),
         round: roundNum,
         caseId: String(request.caseId),
         seed: (request.seeds as number[])[0]!, inputUnmodified,
@@ -92,7 +92,7 @@ export class NpuKernelBackend implements KernelBackend {
         { session, attemptOutput: true, atomDirectory: join(session.workdir, "runtime"),
           sourceContext: { dataRoot: join(session.workdir, expectNonEmptyString(request.dataRoot, "kernel dataRoot")),
             hashes: Object.fromEntries(Object.entries(request.hashes).map(([path, hash]) => [join(session.workdir, path), hash])) } });
-      const raw = expectRecord(JSON.parse(await readFile(join(session.agentOutputDir, "raw.json"), "utf8")), "kernel profile");
+      const raw = expectRecord(JSON.parse(await readFile(join(session.executionOutputDir, "raw.json"), "utf8")), "kernel profile");
       const metadata = expectRecord(raw.metadata, "kernel profile metadata");
       value.profiling = prefixProfilingPaths(raw, expectNonEmptyString(metadata.artifactRoot, "profile artifact root"));
     } catch (error) {

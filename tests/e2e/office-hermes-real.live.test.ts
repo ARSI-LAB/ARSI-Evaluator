@@ -88,8 +88,8 @@ test("AgentBundleSolver 用真实模型解真实 office 任务，官方 docker v
     const installation = await solver.runtimeInstallation(signal);
     const environment = new LocalEnvironment(workspaces, cache);
     const attempt = join(runDir, "attempt-1");
-    const paths = { root: attempt, agent: join(attempt, "agent"), verifier: join(attempt, "verifier"), artifacts: join(attempt, "artifacts") };
-    await mkdir(paths.agent, { recursive: true });
+    const paths = { root: attempt, execution: join(attempt, "agent"), validation: join(attempt, "verifier"), products: join(attempt, "artifacts") };
+    await mkdir(paths.execution, { recursive: true });
     const context = { key: { runId: "office-hermes-real", unitId: "analyst-forecast-extract-L3-018", attemptId: "attempt-1" }, paths, signal };
 
     const session = await environment.prepare({

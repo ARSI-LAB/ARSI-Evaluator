@@ -42,8 +42,8 @@ test.skipIf(process.env.EVALUATOR_HARBOR_DOCKER_TESTS !== "1")("native shared st
         fetch(${JSON.stringify(session.modelEndpoint!.baseUrl + "/chat/completions")}).then(async r=>{if(await r.text()!=='model-route')throw Error('network not restored');f.writeFileSync('/workspace/state.txt',${JSON.stringify(input.prompt)});}).catch(e=>{console.error(e);process.exit(1)});`;
       const exit = await readProcess(await session.start({ executable: "node", args: ["-e", code], cwd: session.workdir, env: {}, input: null }, context.signal), context.signal);
       if (exit.code !== 0) throw new Error(exit.stderr);
-      await writeFile(join(context.paths.agent, "trajectory.json"), fixtureTrajectory([1, 2], context.key));
-      await writeFile(join(context.paths.agent, "session.jsonl"), '{"fixture":true}\n');
+      await writeFile(join(context.paths.execution, "trajectory.json"), fixtureTrajectory([1, 2], context.key));
+      await writeFile(join(context.paths.execution, "session.jsonl"), '{"fixture":true}\n');
       return { finalText: input.prompt, usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 } };
     };
     const source = await value.components.benchmark.resolveSource(null, signal());

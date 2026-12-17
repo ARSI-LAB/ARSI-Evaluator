@@ -19,7 +19,7 @@ test.skipIf(process.env.EVALUATOR_TEST_DOCKER !== "1").each(["solve", "verify"] 
         initialFiles: [], runtime: [], resources: { cpus: 2, memory: "8192m" },
       }, signal);
       const session = await environment.prepare(ready,
-        { root, agent: join(root, "agent"), verifier: join(root, "verifier"), artifacts: join(root, "artifacts") }, phase, signal);
+        { root, execution: join(root, "agent"), validation: join(root, "verifier"), products: join(root, "artifacts") }, phase, signal);
       try {
         expect(session.metadata).toMatchObject({ resources: { effective: { cpus: 2, availableCpus: 2 } } });
         const source = `import os, {cpus,availableParallelism} from "node:os";import {execFileSync} from "node:child_process";`

@@ -6,7 +6,6 @@ import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
 import { expectNonEmptyString, expectPositiveNumber, expectRecord, rejectUnknown } from "../../../core/validation/input.js";
 import type { EnvironmentSession, RuntimeInstallation, RuntimeRequirement } from "../../../core/contracts/environment.js";
-import { TRAJECTORY_EVIDENCE_PATH } from "../../../core/contracts/result.js";
 import type { AttemptContext, RuntimeProvenance } from "../../../core/contracts/component.js";
 import { bindService, bindComponentService, type ServiceBinding, type PluginFactoryContext } from "../../../core/contracts/plugin.js";
 import { captureServiceProfile } from "../../../runtimes/agentx/service-profile.js";
@@ -140,7 +139,7 @@ export class AgentXReplayDriver implements WorkloadDriver {
 
   private async readBridgeTrajectory(session: EnvironmentSession, context: AttemptContext) {
     try {
-      return await readAtif(context.paths.root, context.key);
+      return await readAtif(context.paths.execution, context.key, "trajectory.json");
     } catch (error) {
       if (this.runtime.environmentName !== "docker" || !error || typeof error !== "object" || !("code" in error) ||
         (error.code !== "EACCES" && error.code !== "EPERM")) throw error;
@@ -148,8 +147,8 @@ export class AgentXReplayDriver implements WorkloadDriver {
     // The bridge's private checkpoint can still belong to the container until quiescence.
     const staging = await mkdtemp(join(tmpdir(), "arsi-agentx-trajectory-"));
     try {
-      await session.download(posix.join(session.agentOutputDir, "trajectory.json"), join(staging, TRAJECTORY_EVIDENCE_PATH), context.signal);
-      return await readAtif(staging, context.key);
+      await session.download(posix.join(session.executionOutputDir, "trajectory.json"), join(staging, "trajectory.json"), context.signal);
+      return await readAtif(staging, context.key, "trajectory.json");
     } finally {
       await rm(staging, { recursive: true, force: true });
     }
@@ -210,7 +209,7 @@ export class AgentXReplayDriver implements WorkloadDriver {
       if (usage.inputTokens !== null) document.final_metrics.total_prompt_tokens = usage.inputTokens;
       if (usage.outputTokens !== null) document.final_metrics.total_completion_tokens = usage.outputTokens;
       if (usage.totalTokens !== null) document.final_metrics.extra = { total_tokens: usage.totalTokens };
-      await publishTrajectory(join(context.paths.agent, "trajectory.json"), document);
+      await publishTrajectory(join(context.paths.execution, "trajectory.json"), document);
       return { summary: finalText, usage, observations: summary };
     } catch (error) {
       if (collection) {
@@ -250,7 +249,7 @@ export class AgentXReplayDriver implements WorkloadDriver {
       model: binding.model.name, auth: binding.auth, tokenizerPath, trustRemoteCode: this.config.trustRemoteCode,
       ...(binding.model.reasoningEffort === undefined ? {} : { reasoningEffort: binding.model.reasoningEffort }),
       artifactDir: envPath(session.workdir, warmup ? "agentx-warmup" : phase), warmup,
-      outputDir: warmup ? envPath(session.workdir, phase, "warmup") : session.agentOutputDir, ...(this.config.requestTimeoutSeconds === undefined ? {} : { requestTimeoutSeconds: this.config.requestTimeoutSeconds }) };
+      outputDir: warmup ? envPath(session.workdir, phase, "warmup") : session.executionOutputDir, ...(this.config.requestTimeoutSeconds === undefined ? {} : { requestTimeoutSeconds: this.config.requestTimeoutSeconds }) };
     const args = this.config.loadNode ? [runner, "run", this.config.loadNode, this.config.pythonExecutable ?? "python3",
       lexicon.path, await agentXBridgeDigest(context.signal)] : [runner];
     const handle = await session.start({ executable: python, args, cwd: session.workdir,

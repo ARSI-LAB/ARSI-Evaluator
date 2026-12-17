@@ -17,7 +17,7 @@ import { TrajectoryWriter } from "arsi-evaluator";
 import { assertAtif } from "../../../src/core/artifacts/read-atif.js";
 import { readTrajectoryPrefix } from "../../../src/core/artifacts/trajectory-recovery.js";
 import { handleDoc } from "../collector/ingest.js";
-import { importStatic } from "../collector/importer.js";
+import { collectDirEntries, importStatic } from "../collector/importer.js";
 import { RT, State, type Cfg } from "../collector/runtime.js";
 import { TraceStore } from "../collector/trace-store.js";
 
@@ -176,7 +176,7 @@ test("published ATIF checkpoints survive ingestion, outcome delivery and offline
     await writer.append("start", { solver: "test", prompt: "Read notes" });
     await writer.append("tool_call", { callId: "c1", tool: "read", input: { path: "notes" } }, true);
     const partial = JSON.parse(await readFile(path, "utf8"));
-    expect((await readTrajectoryPrefix(root, key)).state).toBe("partial");
+    expect((await readTrajectoryPrefix(root, key, "agent/trajectory.json")).state).toBe("partial");
     await handleDoc(null, partial);
     await writer.append("tool_result", { callId: "c1", result: "hello" });
     await writer.append("usage", { inputTokens: 5, outputTokens: 2 });
@@ -188,7 +188,7 @@ test("published ATIF checkpoints survive ingestion, outcome delivery and offline
       tool_calls: [{ tool_call_id: "c1", function_name: "read", arguments: { path: "notes" } }],
       observation: { results: [{ source_call_id: "c1", content: "hello" }] },
     });
-    expect((await readTrajectoryPrefix(root, key)).state).toBe("complete");
+    expect((await readTrajectoryPrefix(root, key, "agent/trajectory.json")).state).toBe("complete");
     expect(() => assertAtif(doc, { ...key, unitId: "different" })).toThrow();
     await handleDoc(null, doc);
     await handleDoc(null, partial);
@@ -203,8 +203,8 @@ test("published ATIF checkpoints survive ingestion, outcome delivery and offline
     expect(db.listTraces("offline", "try").map(trace => trace.payload)).toStrictEqual([doc]);
     const phase = { ...doc, trajectory_id: "try/performance", extra: { ...doc.extra, step_path: "performance" } };
     const imported = await importStatic([
-      ["performance/agent/trajectory.json", JSON.stringify(phase)],
-      ["performance/agentx-summary.json", JSON.stringify({ kind: "agentx" })],
+      ["performance/arbitrary/trace.json", JSON.stringify(phase), "trajectory", "phase"],
+      ["performance/summary.json", JSON.stringify({ kind: "agentx" }), "summary", "phase"],
     ], "phase-run", "");
     expect(imported).toMatchObject({ summary: 1, trajectory: 1 });
     expect(db.listTraces("phase-run", "try/performance").map(trace => trace.kind).sort()).toEqual(["summary", "trajectory"]);
@@ -214,4 +214,22 @@ test("published ATIF checkpoints survive ingestion, outcome delivery and offline
     RT.store = null;
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test("offline discovery uses the registered ATIF document and skips component traces", async () => {
+  await mkdir(resolve(".scratch"), { recursive: true });
+  const root = await mkdtemp(resolve(".scratch/tracer-inventory-"));
+  try {
+    await mkdir(join(root, "custom"));
+    await writeFile(join(root, "allocation.json"), "{}");
+    for (const path of ["custom/whole.json", "custom/part.json"]) {
+      await writeFile(join(root, path), fixtureTrajectory());
+    }
+    const files = await buildFileManifest(root, []);
+    for (const file of files.files) Object.assign(file, { kind: "trajectory", format: "atif", primary: file.path === "custom/whole.json" });
+    await writeFile(join(root, "files.json"), JSON.stringify(files));
+    expect(collectDirEntries(root).map(entry => entry[0])).toEqual(["custom/whole.json"]);
+    await writeFile(join(root, "custom/whole.json"), "{}");
+    expect(() => collectDirEntries(root)).toThrow("checksum");
+  } finally { await rm(root, { recursive: true, force: true }); }
 });

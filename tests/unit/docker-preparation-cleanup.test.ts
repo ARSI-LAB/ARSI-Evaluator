@@ -48,7 +48,7 @@ async function fixture() {
   const runtime = { image: "fixture/runtime", digest, baseDigest: digest, runtimes: [] };
   const prepared = { kind: "docker", platform: "linux/amd64", launchImage: digest, gatewayImage: null, gatewayDigest: null,
     baseImage: { reference: "fixture/base", pinnedReference: digest, id: digest }, runtime, solverImage: null, serviceImages: {} };
-  const paths = { root, agent: join(root, "agent"), verifier: join(root, "verifier"), artifacts: join(root, "artifacts") };
+  const paths = { root, execution: join(root, "agent"), validation: join(root, "verifier"), products: join(root, "artifacts") };
   const leaseCount = async () => (JSON.parse(await readFile(inventory, "utf8")) as { leases: unknown[] }).leases.length;
   return { root, paths, calls, id, digest, spec, runtime, prepared, leaseCount };
 }

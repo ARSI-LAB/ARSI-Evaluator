@@ -57,8 +57,8 @@ export function apply(ctx) {
               task_id: key.unitId, attempt_id: key.attemptId, complete, status: complete ? "completed" : "running" },
           });
         };
-        await writeFile(join(context.paths.agent, "trajectory.json"), event(false));
-        await writeFile(join(context.paths.agent, "session.jsonl"), '{"fixture":true}\n');
+        await writeFile(join(context.paths.execution, "trajectory.json"), event(false));
+        await writeFile(join(context.paths.execution, "session.jsonl"), '{"fixture":true}\n');
         const count = (attempts.get(_input.id) ?? 0) + 1;
         attempts.set(_input.id, count);
         if (options.mode === "transient" && count === 1) throw Object.assign(
@@ -76,7 +76,7 @@ export function apply(ctx) {
             else context.signal.addEventListener("abort", () => reject(context.signal.reason), { once: true });
           });
         }
-        await writeFile(join(context.paths.agent, "trajectory.json"), event(true));
+        await writeFile(join(context.paths.execution, "trajectory.json"), event(true));
         return { finalText: options.mode === "wrong" ? "0" : "42", usage: { inputTokens: null, outputTokens: null, totalTokens: null } };
       },
     };

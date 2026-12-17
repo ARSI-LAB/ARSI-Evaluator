@@ -9,7 +9,7 @@ import type { Server } from "node:http";
 import { afterEach, expect, test } from "vitest";
 
 import type { RunComponents } from "../../src/core/contracts/components.js";
-import { safeTaskKey } from "../../src/core/artifacts/artifacts.js";
+import { unitDigest } from "../../src/core/artifacts/artifacts.js";
 import type { EnvironmentSession } from "../../src/core/contracts/environment.js";
 import { runTask } from "../../src/core/execution/run-task.js";
 import { onDemand } from "../../src/core/preparation/task-preparation.js";
@@ -75,8 +75,8 @@ test.skipIf(process.env.EVALUATOR_TEST_DOCKER !== "1")(
       requirements: () => [],
       async solve(_input, session, context) {
         await shell(session, "cat /root/input.txt > output.txt", context.signal);
-        await writeFile(join(context.paths.agent, "trajectory.json"), fixtureTrajectory([1, 2], context.key));
-        await writeFile(join(context.paths.agent, "session.jsonl"), "{}\n");
+        await writeFile(join(context.paths.execution, "trajectory.json"), fixtureTrajectory([1, 2], context.key));
+        await writeFile(join(context.paths.execution, "session.jsonl"), "{}\n");
         return { finalText: "created document", usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 } };
       },
     } satisfies import("../../src/index.js").Solver }]]),
@@ -104,7 +104,7 @@ test.skipIf(process.env.EVALUATOR_TEST_DOCKER !== "1")(
   const attemptRoot = snapshot.records[0]!.key.attemptId;
   expect(attemptRoot).toBe("docops-pass");
   const runDir = join(root, "runs", manifest.runId);
-  const verifierRewards = await readFile(join(runDir, "tasks", safeTaskKey(unitId), "attempts", "docops-pass", "verifier", "reward.txt"), "utf8");
+  const verifierRewards = await readFile(join(runDir, "tasks", unitDigest(unitId), "attempts", "docops-pass", "verifier", "reward.txt"), "utf8");
   expect(verifierRewards).toBe("1\n");
   },
   180_000,

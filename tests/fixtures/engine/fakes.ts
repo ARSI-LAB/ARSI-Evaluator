@@ -51,7 +51,7 @@ export function harness(root: string, options: { fail?: string | readonly string
         if (phase === "solve" && !spec.runtime.some(requirement => requirement.name === "node")) throw new Error("solver runtime lost");
         const workspace = join(root, "workspaces", paths.root.split(/[\\/]/).at(-1)!, phase); await mkdir(workspace, { recursive: true });
         const session: EnvironmentSession = {
-          id: `${phase}-id`, workdir: workspace, agentOutputDir: paths.agent, verifierOutputDir: paths.verifier,
+          id: `${phase}-id`, workdir: workspace, executionOutputDir: paths.execution, validationOutputDir: paths.validation,
           metadata: { phase, fixture: true },
           async start() { throw new Error("unused fixture start"); },
           async upload() { throw new Error("unused fixture upload"); },
@@ -72,14 +72,14 @@ export function harness(root: string, options: { fail?: string | readonly string
     solver: {
       requirements: () => [{ name: "node", version: "24", platform: "any" }],
       async solve(input, _session, context) {
-        inputs.push(input); await writeFile(join(context.paths.agent, "trajectory.json"), fixtureTrajectory([1], context.key));
+        inputs.push(input); await writeFile(join(context.paths.execution, "trajectory.json"), fixtureTrajectory([1], context.key));
         step("solve"); entered.resolve();
         if (options.wait) await new Promise<void>((_resolve, reject) => {
           if (context.signal.aborted) reject(context.signal.reason);
           else context.signal.addEventListener("abort", () => reject(context.signal.reason), { once: true });
         });
-        await writeFile(join(context.paths.agent, "trajectory.json"), fixtureTrajectory([1, 2], context.key));
-        if (!options.missingSession) await writeFile(join(context.paths.agent, "session.jsonl"), '{"fixture":true}\n');
+        await writeFile(join(context.paths.execution, "trajectory.json"), fixtureTrajectory([1, 2], context.key));
+        if (!options.missingSession) await writeFile(join(context.paths.execution, "session.jsonl"), '{"fixture":true}\n');
         return { finalText: "Answer: 42", usage: { inputTokens: 2, outputTokens: 3, totalTokens: 5 } };
       },
     },

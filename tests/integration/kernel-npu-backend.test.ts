@@ -47,7 +47,7 @@ test("NPU backend keeps device environment, packaged files and worker protocol",
     stdout: (async function* () { yield Buffer.from(JSON.stringify(response)); })(),
     stderr: (async function* () {})(), done: Promise.resolve({ code: 0, signal: null }), stop: async () => {},
   }));
-  const session: EnvironmentSession = { id: "fixture", workdir: root, agentOutputDir: root, verifierOutputDir: root, metadata: null,
+  const session: EnvironmentSession = { id: "fixture", workdir: root, executionOutputDir: root, validationOutputDir: root, metadata: null,
     start, upload: async () => {}, download: async () => {}, exportState: async () => { throw new Error("unexpected export"); },
     restoreState: async () => {}, dispose: async () => {} };
   const request = { candidateRoot: "data/candidate", hashes: { "data/candidate/kernel.py": "a".repeat(64) }, candidateSha256: "a".repeat(64), referenceKind: "pytorch" };

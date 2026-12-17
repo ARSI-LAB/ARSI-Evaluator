@@ -32,7 +32,7 @@ import { runEngine } from "../../src/application/run-engine.js";
 import { fixtureTrajectory, storeRun } from "../fixtures/results/store-fixture.js";
 import { computeUsage } from "../../src/plugins/metrics/usage.js";
 import { LocalScheduler } from "../../src/plugins/schedulers/local/scheduler.js";
-import { safeTaskKey } from "../../src/core/artifacts/artifacts.js";
+import { unitDigest } from "../../src/core/artifacts/artifacts.js";
 import type { EnvironmentSession } from "../../src/core/contracts/environment.js";
 import { EvaluatorError } from "../../src/core/errors/evaluator-error.js";
 import { VerificationError } from "../../src/index.js";
@@ -165,7 +165,7 @@ test("DSH max-tokens exit 1 reaches benchmark verification with its partial outp
   const { components } = await taskFixture();
   let artifact = "";
   components.solver.solve = async (_input, _session, context) => {
-    artifact = join(context.paths.agent, "partial.txt");
+    artifact = join(context.paths.execution, "partial.txt");
     await writeFile(artifact, "saved work");
     const records = [
       { type: "session", sessionId: "truncated", cwd: "/workspace" },
@@ -208,7 +208,7 @@ test.each([0, 127, 126])("collect logs retain diagnostics and only successful ho
   const verify = vi.fn(async () => ({ score: 0, passed: false, details: {} }));
   components.benchmark.verify = verify;
   const result = await runTask(onDemand(job), components, source, new AbortController().signal, { sensitiveValues: ["fixture-key"] });
-  const directory = join(root, "runs", "run-1", "tasks", safeTaskKey("a"), "attempts", "attempt-1", "collect", "001");
+  const directory = join(root, "runs", "run-1", "tasks", unitDigest("a"), "attempts", "attempt-1", "collect", "001");
   expect(await readFile(join(directory, "stdout.log"), "utf8")).toBe(code === 126 ? "bash: not found; [redacted]\n" : "capturing\n");
   expect(await readFile(join(directory, "stderr.log"), "utf8")).toBe(code === 127 ? "bash: not found; [redacted]\n" : "");
   if (code) {
@@ -361,8 +361,8 @@ test.each(["timeout", "cancel"])("a %s preserves observed ATIF totals as partial
   components.solver.solve = async (_task, _session, context) => {
     const doc = JSON.parse(fixtureTrajectory([1], context.key));
     doc.steps[0].metrics = { prompt_tokens: 12, completion_tokens: 20, cost_usd: 0.01 };
-    await writeFile(join(context.paths.agent, "trajectory.json"), JSON.stringify(doc));
-    await writeFile(join(context.paths.agent, "session.jsonl"), "{}\n");
+    await writeFile(join(context.paths.execution, "trajectory.json"), JSON.stringify(doc));
+    await writeFile(join(context.paths.execution, "session.jsonl"), "{}\n");
     context.signal.throwIfAborted();
     return new Promise<never>((_, reject) => {
       context.signal.addEventListener("abort", () => reject(context.signal.reason), { once: true });
@@ -645,7 +645,7 @@ test("an unresponsive known session records its ID and unconfirmed cleanup witho
 test("a valid JSON end event without its final newline is partial evidence", async () => {
   const { components } = await taskFixture(); const solve = components.solver.solve;
   components.solver.solve = async (...args) => {
-    const result = await solve(...args); const path = join(args[2].paths.agent, "trajectory.json");
+    const result = await solve(...args); const path = join(args[2].paths.execution, "trajectory.json");
     await writeFile(path, (await readFile(path, "utf8")).slice(0, -1)); return result;
   };
   const result = await runTask(onDemand(job), components, source, new AbortController().signal);
@@ -662,7 +662,7 @@ test("an evidence checksum read failure becomes a missing entry and still commit
   expect(result.collection.trajectory).toBe("partial");
   expect(result.errors).toContainEqual(expect.objectContaining({ phase: "collect" }));
   expect(events.at(-1)).toBe("commit");
-  const files = JSON.parse(await readFile(join(root, "runs", job.runId, "tasks", safeTaskKey(job.unitId), "attempts", result.key.attemptId, "files.json"), "utf8"));
+  const files = JSON.parse(await readFile(join(root, "runs", job.runId, "tasks", unitDigest(job.unitId), "attempts", result.key.attemptId, "files.json"), "utf8"));
   expect(files.missing).toContainEqual(expect.objectContaining({ path: "agent/session.jsonl", kind: "session", reason: expect.stringContaining("EIO") }));
   expect((await components.store.snapshot()).records).toEqual([result]);
 });
@@ -675,7 +675,7 @@ test("an evidence read failure followed by disappearance still commits the verdi
   expect(result.executionStatus).toBe("completed"); expect(result.assessment.status).toBe("valid");
   expect(result.errors).toContainEqual(expect.objectContaining({ phase: "collect" }));
   expect(events.at(-1)).toBe("commit");
-  const files = JSON.parse(await readFile(join(root, "runs", job.runId, "tasks", safeTaskKey(job.unitId), "attempts", result.key.attemptId, "files.json"), "utf8"));
+  const files = JSON.parse(await readFile(join(root, "runs", job.runId, "tasks", unitDigest(job.unitId), "attempts", result.key.attemptId, "files.json"), "utf8"));
   expect(files.missing).toContainEqual(expect.objectContaining({ path: "agent/session.jsonl", kind: "session", reason: expect.stringContaining("EIO") }));
   expect((await components.store.snapshot()).records).toEqual([result]);
 });
@@ -690,7 +690,7 @@ test("a trajectory inspection open failure is partial and still commits the hash
   expect(result.collection.trajectory).toBe("partial");
   expect(result.errors).toContainEqual(expect.objectContaining({ phase: "collect" }));
   expect(events.at(-1)).toBe("commit");
-  const files = JSON.parse(await readFile(join(root, "runs", job.runId, "tasks", safeTaskKey(job.unitId), "attempts", result.key.attemptId, "files.json"), "utf8"));
+  const files = JSON.parse(await readFile(join(root, "runs", job.runId, "tasks", unitDigest(job.unitId), "attempts", result.key.attemptId, "files.json"), "utf8"));
   expect(files.files).toContainEqual(expect.objectContaining({ path: "agent/trajectory.json" }));
 });
 

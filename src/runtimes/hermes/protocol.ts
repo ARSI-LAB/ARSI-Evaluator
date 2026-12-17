@@ -173,9 +173,9 @@ export async function consumeHermes(
 ): Promise<SolveResult> {
   context.activity?.({ message: "Hermes is running", activity: false });
   limits = validatedLimits(limits);
-  const sessionPath = join(context.paths.agent, "session.jsonl");
-  const stderrPath = join(context.paths.agent, "stderr.log");
-  const trajectory = new TrajectoryWriter(join(context.paths.agent, "trajectory.json"), context.key);
+  const sessionPath = join(context.paths.execution, "session.jsonl");
+  const stderrPath = join(context.paths.execution, "stderr.log");
+  const trajectory = new TrajectoryWriter(join(context.paths.execution, "trajectory.json"), context.key);
   // The trajectory must begin with a durable start event: the collection gate
   // reads the prefix back and rejects any other first sequence type.
   await trajectory.append("start", startData ?? { harness: "hermes", ...(context.prompt !== undefined && { prompt: redactText(context.prompt, secret) }) }, true);
@@ -202,7 +202,7 @@ export async function consumeHermes(
       const value: unknown = JSON.parse(line);
       assertJsonValue(value);
       const observedEvent = liveTrajectoryEvent(value, secret);
-      const event = { ...observedEvent, data: asRecord(externalizeMedia(observedEvent.data, context.paths.agent)) ?? observedEvent.data };
+      const event = { ...observedEvent, data: asRecord(externalizeMedia(observedEvent.data, context.paths.execution)) ?? observedEvent.data };
       const id = event.data.callId;
       const observed = event.type === "tool_call" ? liveCalls : event.type === "tool_result" ? liveResults : undefined;
       if (observed && typeof id === "string") {

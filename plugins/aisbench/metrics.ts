@@ -17,7 +17,7 @@ function applicable(snapshot: ResultSnapshot): boolean {
 
 export function recordsByTask(snapshot: ResultSnapshot): Map<string, AttemptRecord> {
   const selected = new Set(snapshot.run.units.map(unit => unit.id));
-  if (selected.size !== snapshot.run.units.map(unit => unit.id).length) throw new TypeError("Duplicate selected task ID");
+  if (selected.size !== snapshot.run.units.length) throw new TypeError("Duplicate selected task ID");
   const records = new Map<string, AttemptRecord>();
   // The store owns retry selection. Attempt history must not change its selected records here.
   for (const record of snapshot.records) {

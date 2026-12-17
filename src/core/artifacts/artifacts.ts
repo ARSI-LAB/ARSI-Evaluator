@@ -28,7 +28,7 @@ async function evidencePathState(root: string, path: string): Promise<"absent" |
     return pathStateErrorCode(error) === "ENOENT" ? "absent" : "unreadable";
   }
 }
-export function safeTaskKey(unitId: string): string {
+export function unitDigest(unitId: string): string {
   return createHash("sha256").update(unitId).digest("hex");
 }
 export function unitDirectory(run: RunManifest, unitId: string): string {

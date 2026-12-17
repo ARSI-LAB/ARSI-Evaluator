@@ -1,8 +1,8 @@
 import { performance } from "node:perf_hooks";
 import type { UnitPlan } from "../../../core/contracts/benchmark.js";
-import type { PreparationContext, PreparationPipeline, ReadyTask } from "../../../core/contracts/preparation.js";
+import type { PreparationContext, PreparationPipeline, ReadyUnit } from "../../../core/contracts/preparation.js";
 import type { Failure, UnitPreparationTiming } from "../../../core/contracts/result.js";
-import type { UnitTask } from "../../../core/contracts/protocol.js";
+import type { PreparedUnit } from "../../../core/contracts/protocol.js";
 import { formatError, redactDiagnostic } from "../../../core/errors/diagnostics.js";
 import { createPreparationRound } from "../../../core/preparation/preparation-round.js";
 import { classifyError } from "../../../core/errors/classify.js";
@@ -22,11 +22,11 @@ export function preparePipeline(
   const budget = round.budgetSeconds;
   if (!Number.isSafeInteger(options.concurrency) || options.concurrency < 1)
     throw new TypeError("Invalid preparation concurrency");
-  const concurrency = preparationConcurrency(options.concurrency, plan.tasks.length);
+  const concurrency = preparationConcurrency(options.concurrency, plan.units.length);
   const lookahead = options.lookahead ?? Math.max(10, options.concurrency);
   if (!Number.isSafeInteger(lookahead) || lookahead < options.concurrency)
     throw new TypeError("Preparation lookahead must be at least concurrency");
-  const timings = round.tasks!;
+  const timings = round.units!;
   round.mode = "pipeline";
   round.deadlineAt = null;
   round.concurrency = concurrency;
@@ -51,7 +51,7 @@ export function preparePipeline(
     timer = undefined;
     round.deadlineAt = null;
   };
-  const ready: ReadyTask[] = [];
+  const ready: ReadyUnit[] = [];
   let changed = Promise.withResolvers<void>();
   const notify = () => { changed.resolve(); changed = Promise.withResolvers<void>(); };
   combined.addEventListener("abort", notify, { once: true });
@@ -92,23 +92,23 @@ export function preparePipeline(
       combined.throwIfAborted();
       pauseBudget();
       const worker = async () => {
-        while (!combined.aborted && next < plan.tasks.length) {
+        while (!combined.aborted && next < plan.units.length) {
           // Reservations include in-flight preparations so the ready buffer cannot
           // overflow. A worker releases its build slot before waiting for capacity.
           while (!combined.aborted && ready.length + preparing >= lookahead) await changed.promise;
-          if (combined.aborted || next >= plan.tasks.length) break;
+          if (combined.aborted || next >= plan.units.length) break;
           const index = next++;
-          const task = plan.tasks[index];
+          const task = plan.units[index];
           const timing = timings[index];
           if (!task || !timing) throw new Error("Invalid preparation plan index");
           if (preparing++ === 0) resumeBudget();
           const timer = startTask(timing);
           await persist();
           progress(timing, `Starting environment preparation; queued for ${(timer.queueDurationMs / 1000).toFixed(1)}s`);
-          let prepared: UnitTask | undefined;
+          let prepared: PreparedUnit | undefined;
           let preparationFailure: Failure | undefined;
           try {
-            prepared = await context.prepareTask(task, combined, { roundId: round.id, timing, concurrency,
+            prepared = await context.prepareUnit(task, combined, { roundId: round.id, timing, concurrency,
               defaultTimeoutSeconds: plan.preparation.defaultTimeoutSeconds, roundSignal: combined,
               ...(context.settings?.environmentTimeoutSeconds === undefined ? {} : { environmentTimeoutSeconds: context.settings.environmentTimeoutSeconds }) });
             timing.status = "ready";
@@ -129,7 +129,7 @@ export function preparePipeline(
           await persist();
           if (--preparing === 0) pauseBudget();
           if (prepared && !consumerClosed && !signal.aborted && !streamError) {
-            ready.push({ task: prepared, timing, ...(preparationFailure ? { failure: preparationFailure } : {}) });
+            ready.push({ unit: prepared, timing, ...(preparationFailure ? { failure: preparationFailure } : {}) });
             progress(timing, preparationFailure ? `Environment preparation failed; task is invalid; ${timing.error}` : `Environment ready; preparation took ${(durationMs / 1000).toFixed(1)}s`, !!preparationFailure);
             notify();
           } else {
@@ -138,7 +138,7 @@ export function preparePipeline(
           notify();
         }
       };
-      const outcomes = await Promise.allSettled(Array.from({ length: Math.min(options.concurrency, plan.tasks.length) }, async () => {
+      const outcomes = await Promise.allSettled(Array.from({ length: Math.min(options.concurrency, plan.units.length) }, async () => {
         try { await worker(); } catch (error) {
           failed = true; failure = error; streamError = true; cancel(error); notify(); throw error;
         }
@@ -185,7 +185,7 @@ export function preparePipeline(
   // The scheduler sees the same failure through next(); keep the producer handled
   // even while the consumer is waiting for already-started attempts to settle.
   void completion.catch(() => {});
-  const iterator: AsyncIterator<ReadyTask> = {
+  const iterator: AsyncIterator<ReadyUnit> = {
     async next() {
       for (;;) {
         if (consumerClosed) return { done: true, value: undefined };
@@ -204,5 +204,5 @@ export function preparePipeline(
       return { done: true, value: undefined };
     },
   };
-  return { tasks: { [Symbol.asyncIterator]: () => iterator }, completion, roundId: round.id, cancel };
+  return { units: { [Symbol.asyncIterator]: () => iterator }, completion, roundId: round.id, cancel };
 }

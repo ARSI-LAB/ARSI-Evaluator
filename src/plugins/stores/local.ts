@@ -27,7 +27,7 @@ import { validateLayout, findUnit } from "../../core/results/layout.js";
 import { checkedPath, unitDirectory, resultDirectory, verifyFileManifest } from "../../core/artifacts/artifacts.js";
 import { readAtif } from "../../core/artifacts/read-atif.js";
 import { assertAttemptRecord } from "../../core/results/record-validation.js";
-import { publishReport } from "./report-state.js";
+import { diagnosePublication, publishReport } from "./report-state.js";
 import { selectAttemptRecords } from "../../core/results/unit-result-resolver.js";
 import { isEvaluationComplete } from "../../core/results/evaluation-outcome.js";
 import { assertSourceLock } from "../../core/results/source-lock.js";
@@ -99,7 +99,7 @@ function validateRun(run: RunManifest): void {
     assertProtocolIdentity(run.protocol);
     validateLayout(run.units);
     if (run.source !== null) assertSourceLock(run.source);
-    else if (run.units.map(unit => unit.id).length) throw new TypeError("Uninitialized run cannot declare tasks");
+    else if (run.units.length) throw new TypeError("Uninitialized run cannot declare tasks");
     for (const failure of [...(run.initializationFailures ?? []), ...(run.failure ? [run.failure] : [])])
       if (!failure || !validFailureMetadata(failure)) throw new TypeError("Invalid run failure evidence");
     if (run.runtimeProvenance !== undefined) validateRuntimeProvenance(run.runtimeProvenance);
@@ -137,7 +137,7 @@ function validateRun(run: RunManifest): void {
       !hasRunFormat(run) ||
       !Array.isArray(run.units.map(unit => unit.id)) ||
       run.units.map(unit => unit.id).some(id => typeof id !== "string") ||
-      unitIds.size !== run.units.map(unit => unit.id).length ||
+      unitIds.size !== run.units.length ||
       typeof run.configFingerprint !== "string" ||
       !["running", "completed", "cancelled", "error"].includes(run.status)
     )
@@ -326,6 +326,7 @@ export class LocalRunStore implements RunStore {
         const manifest = await json<RunManifest>(await checkedPath(directory, "manifest.json"));
         validateRun(manifest);
         if (this.codec) assertCodec(this.codec, manifest.protocol);
+        await diagnosePublication(directory, atomicWrite);
         this.run = manifest;
         return structuredClone(manifest);
       } catch (error) {

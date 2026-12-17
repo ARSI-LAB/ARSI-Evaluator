@@ -30,7 +30,7 @@ async function inspectToolOutput(context: DshAttemptContext, reference: string):
   }
   const staging = await mkdtemp(join(tmpdir(), "evaluator-dsh-tool-output-"));
   try {
-    const source = posix.join(context.environment.agentOutputDir, reference.slice("agent/".length));
+    const source = posix.join(context.environment.executionOutputDir, reference.slice("agent/".length));
     await context.environment.download(source, join(staging, "output"), context.signal);
     return await inspectFile(staging, "output");
   } finally { await rm(staging, { recursive: true, force: true }); }
@@ -552,9 +552,9 @@ export async function consumeDsh(
   label = "DSH",
 ): Promise<SolveResult> {
   limits = validatedLimits(limits);
-  const sessionPath = join(context.paths.agent, "session.jsonl");
-  const stderrPath = join(context.paths.agent, "stderr.log");
-  const trajectory = new TrajectoryWriter(join(context.paths.agent, "trajectory.json"), context.key, 256, label.toLowerCase());
+  const sessionPath = join(context.paths.execution, "session.jsonl");
+  const stderrPath = join(context.paths.execution, "stderr.log");
+  const trajectory = new TrajectoryWriter(join(context.paths.execution, "trajectory.json"), context.key, 256, label.toLowerCase());
   let session: FileHandle;
   try {
     session = await open(sessionPath, "a", 0o600);

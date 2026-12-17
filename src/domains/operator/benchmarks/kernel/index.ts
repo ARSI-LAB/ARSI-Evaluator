@@ -274,7 +274,7 @@ export class KernelBenchmark implements OperatorBenchmark {
         candidateFiles,
         ...(request.contractSha256 === undefined ? {} : { contractSha256: String(request.contractSha256) }),
       });
-      await writeFile(join(session.agentOutputDir, "receipt.json"), JSON.stringify(verdict.details, null, 2), "utf8");
+      await writeFile(join(session.executionOutputDir, "receipt.json"), JSON.stringify(verdict.details, null, 2), "utf8");
       return verdict;
     }
     if (this.config.operation === "full-call")

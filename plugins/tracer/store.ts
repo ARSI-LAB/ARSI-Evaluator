@@ -44,7 +44,7 @@ export class TracerStore implements RunStore {
       const key = keyOf(record.key);
       const tailer = this.tails.get(key);
       this.tails.delete(key);
-      const paths = this.allocations.get(key) ?? { root: sourceRoot, agent: join(sourceRoot, "agent"), verifier: join(sourceRoot, "verifier"), artifacts: join(sourceRoot, "artifacts") };
+      const paths = this.allocations.get(key) ?? { root: sourceRoot };
       this.allocations.delete(key);
       await this.mirrorAttempt(record, paths, tailer, files);
       return true;

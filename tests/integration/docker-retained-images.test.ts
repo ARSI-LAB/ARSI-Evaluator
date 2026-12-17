@@ -58,7 +58,7 @@ test.skipIf(process.env.EVALUATOR_RETAINED_IMAGES_TEST !== "1")(
       await mkdir(directory);
       const key = { runId, unitId, attemptId };
       await writeFile(join(directory, "allocation.json"), JSON.stringify({ key }));
-      return { root: directory, agent: join(directory, "agent"), verifier: join(directory, "verifier"), artifacts: join(directory, "artifacts") };
+      return { root: directory, execution: join(directory, "agent"), validation: join(directory, "verifier"), products: join(directory, "artifacts") };
     };
     let stopped: string | undefined;
     let model: string | undefined;

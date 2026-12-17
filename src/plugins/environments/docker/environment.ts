@@ -871,8 +871,8 @@ export class DockerEnvironment implements Environment {
     // remains private to the coordinator regardless of its startup umask.
     await chmod(await writable(paths.root, "attempt directory"), 0o700);
     const [agent, verifier] = await Promise.all([
-      writable(paths.agent, "agent output directory"),
-      writable(paths.verifier, "verifier output directory"),
+      writable(paths.execution, "agent output directory"),
+      writable(paths.validation, "verifier output directory"),
     ]);
     const mounts = await prepareLogMounts(paths, phase, agent, verifier, spec.sharedLogs);
     const { forwardedEnv, isolatedGateway, allowlist, modelPolicy, containerEnv } = await this.prepareLaunchEnvironment(spec, launchImage, signal);

@@ -10,7 +10,7 @@ export function apply(ctx) {
     async planRun(refs, _source, signal) {
       const tasks = [];
       for (const ref of refs) { signal.throwIfAborted(); tasks.push(await this.prepare(ref)); }
-      return { tasks, preparation: { defaultTimeoutSeconds: config.preparationTimeoutSeconds ?? 120 }, policy: { version: 'batch-v1', source: 'ray-fixture' } };
+      return { units: tasks, preparation: { defaultTimeoutSeconds: config.preparationTimeoutSeconds ?? 120 }, policy: { version: 'batch-v1', source: 'ray-fixture' } };
     },
     async resolveSource() { return source; },
     async *enumerate() { for (let i = 0; i < 6; i++) yield { id: `task-${i}`, recordKey: i }; },
@@ -53,8 +53,8 @@ export function apply(ctx) {
               task_id: key.unitId, attempt_id: key.attemptId, complete, status: complete ? "completed" : "running" },
           });
         };
-      await writeFile(join(context.paths.agent, 'trajectory.json'), event(false));
-      await writeFile(join(context.paths.artifacts, 'worker.json'), JSON.stringify({ hostname: hostname(), pid: process.pid, unitId: input.id }));
+      await writeFile(join(context.paths.execution, 'trajectory.json'), event(false));
+      await writeFile(join(context.paths.products, 'worker.json'), JSON.stringify({ hostname: hostname(), pid: process.pid, unitId: input.id }));
       if (config.crashOnce) {
         let crash = false;
         try { await writeFile(join(runtime.configDirectory, 'crash-once.marker'), input.id, { flag: 'wx' }); crash = true; }
@@ -70,8 +70,8 @@ export function apply(ctx) {
         if (context.signal.aborted) reject(context.signal.reason);
         else context.signal.addEventListener('abort', () => reject(context.signal.reason), { once: true });
       });
-      await writeFile(join(context.paths.agent, 'trajectory.json'), event(true));
-      await writeFile(join(context.paths.agent, 'session.jsonl'), '{"fixture":true}\n');
+      await writeFile(join(context.paths.execution, 'trajectory.json'), event(true));
+      await writeFile(join(context.paths.execution, 'session.jsonl'), '{"fixture":true}\n');
       return { finalText: 'done', usage: { inputTokens: null, outputTokens: null, totalTokens: null } };
     },
   }));

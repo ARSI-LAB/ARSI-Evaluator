@@ -4,13 +4,13 @@ import { fingerprintConfig } from "../../core/results/run-manifest.js";
 import { resolveRunStatus } from "../../core/results/unit-result-resolver.js";
 
 function preparationForTask(round: PreparationRound, unitId: string): PreparationRound {
-  const tasks = round.tasks?.filter(task => task.unitId === unitId);
-  const timing = tasks?.[0];
+  const units = round.units?.filter(task => task.unitId === unitId);
+  const timing = units?.[0];
   const { error: _error, failure: _failure, ...rest } = round;
   let status: PreparationRound["status"] = "preparing";
   if (timing?.status === "ready" || timing?.status === "error" || timing?.status === "cancelled") status = timing.status;
   return { ...rest, unitIds: [unitId],
-    ...(tasks ? { tasks } : {}),
+    ...(units ? { units } : {}),
     ...(round.placements ? { placements: round.placements.filter(item => item.unitId === unitId) } : {}),
     startedAt: timing?.queuedAt ?? round.startedAt,
     finishedAt: timing?.finishedAt ?? null,

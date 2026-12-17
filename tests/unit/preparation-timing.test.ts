@@ -5,23 +5,24 @@ import { DockerBuildCache } from "../../src/infrastructure/containers/build-cach
 import { storeRecord, storeRun } from "../fixtures/results/store-fixture.js";
 import { computeDuration } from "../../src/plugins/metrics/duration.js";
 
-const round = () => ({ mode: "pipeline", concurrency: 2, lookahead: 3, unitIds: ["a"], tasks: [{
+const round = () => ({ mode: "pipeline", concurrency: 2, lookahead: 3, unitIds: ["a"], units: [{
   unitId: "a", status: "ready", queuedAt: "2026-10-08T00:00:00Z", startedAt: "2026-10-08T00:00:01Z",
   finishedAt: "2026-10-08T00:00:02Z", queueDurationMs: 1000, durationMs: 1000, phaseDurationMs: { solveEnvironment: 1000 },
   imagePhaseDurationMs: { solve: { imageMs: 800, runtimeMs: 100, solverMs: 100, cache: { image: "built" } } },
 }] });
 
-test("optional preparation diagnostics accept historical absence and valid receipts", () => {
+test("optional preparation diagnostics accept omitted timings and valid receipts", () => {
   expect(() => assertPreparationDiagnostics({ unitIds: ["a"] })).not.toThrow();
   expect(() => assertPreparationDiagnostics(round())).not.toThrow();
 });
 
-test("historical round budgets keep their meaning while only the new policy permits no round limit", () => {
-  const historical = { startedAt: "2026-10-30T00:00:00Z", deadlineAt: "2026-10-30T00:10:00Z", budgetSeconds: 600 };
-  expect(validPreparationBudget(historical)).toBe(true);
-  expect(validPreparationBudget({ ...historical, budgetSeconds: null, deadlineAt: null })).toBe(false);
-  expect(validPreparationBudget({ ...historical, budgetSeconds: null, deadlineAt: null, timeoutPolicy: "task-concurrency-v1" })).toBe(true);
-  expect(validPreparationBudget({ ...historical, deadlineAt: null, mode: "pipeline", timeoutPolicy: "task-concurrency-v1" })).toBe(true);
+test("preparation requires the current deadline policy even with a finite budget", () => {
+  const budget = { startedAt: "2026-10-30T00:00:00Z", deadlineAt: "2026-10-30T00:10:00Z", budgetSeconds: 600 };
+  expect(validPreparationBudget(budget)).toBe(false);
+  const current = { ...budget, timeoutPolicy: "unit-concurrency-v1" };
+  expect(validPreparationBudget(current)).toBe(true);
+  expect(validPreparationBudget({ ...current, budgetSeconds: null, deadlineAt: null })).toBe(true);
+  expect(validPreparationBudget({ ...current, deadlineAt: null, mode: "pipeline" })).toBe(true);
 });
 
 test("environment timing evidence enforces the cap and the recorded absolute stage deadline", () => {
@@ -32,12 +33,12 @@ test("environment timing evidence enforces the cap and the recorded absolute sta
     expect(() => assertEnvironmentTimeouts({ solve: { ...timing, ...patch } })).toThrow();
 });
 test.each([
-  { concurrency: 0 }, { lookahead: 1 }, { mode: "unknown" }, { tasks: [] },
-  { tasks: [{ ...round().tasks[0], unitId: "other" }] },
-  { tasks: [{ ...round().tasks[0], durationMs: -1 }] },
-  { tasks: [{ ...round().tasks[0], durationMs: null }] },
-  { tasks: [{ ...round().tasks[0], imagePhaseDurationMs: { solve: { imageMs: Infinity, runtimeMs: 0, solverMs: 0 } } }] },
-  { tasks: [{ ...round().tasks[0], imagePhaseDurationMs: { solve: { imageMs: 1, runtimeMs: 0, solverMs: 0, cache: { image: "guess" } } } }] },
+  { concurrency: 0 }, { lookahead: 1 }, { mode: "unknown" }, { units: [] },
+  { units: [{ ...round().units[0], unitId: "other" }] },
+  { units: [{ ...round().units[0], durationMs: -1 }] },
+  { units: [{ ...round().units[0], durationMs: null }] },
+  { units: [{ ...round().units[0], imagePhaseDurationMs: { solve: { imageMs: Infinity, runtimeMs: 0, solverMs: 0 } } }] },
+  { units: [{ ...round().units[0], imagePhaseDurationMs: { solve: { imageMs: 1, runtimeMs: 0, solverMs: 0, cache: { image: "guess" } } } }] },
 ])("rejects malformed preparation diagnostics %j", patch => {
   expect(() => assertPreparationDiagnostics({ ...round(), ...patch })).toThrow(/Invalid preparation/);
 });

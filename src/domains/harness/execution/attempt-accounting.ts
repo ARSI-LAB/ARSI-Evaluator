@@ -9,7 +9,7 @@ export async function collectAttemptAccounting(
   const usage: Usage = { inputTokens: null, outputTokens: null, totalTokens: null };
   let cost: number | null = null;
   try {
-    const trajectory = await readAtif(root, record.key);
+    const trajectory = await readAtif(root, record.key, "agent/trajectory.json");
     if (trajectory) {
       const totals = trajectory.final_metrics;
       const sums: Record<string, number> = {};

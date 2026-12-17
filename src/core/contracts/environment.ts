@@ -175,9 +175,9 @@ export interface EnvironmentSession {
   readonly solveNetwork?: EnvironmentSpec["network"];
   id: string;
   workdir: string;
-  agentOutputDir: string;
+  executionOutputDir: string;
   /** Environment-local path; use upload/download rather than coordinator filesystem I/O. */
-  verifierOutputDir: string;
+  validationOutputDir: string;
   metadata: JsonValue;
   runtime?: RuntimeLocation;
   /** Present when an isolated environment maps the model endpoint. */

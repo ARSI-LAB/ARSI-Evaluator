@@ -9,7 +9,7 @@ import { bundleDigest } from "../../ssh/bundle.js";
 import type { EnvironmentSession } from "arsi-evaluator";
 
 const unused = async (): Promise<never> => { throw new Error("Unexpected local environment call"); };
-const session: EnvironmentSession = { id: "local", workdir: "/unused", agentOutputDir: "/unused", verifierOutputDir: "/unused", metadata: {}, start: unused, upload: unused, download: unused, exportState: unused, restoreState: unused, dispose: unused };
+const session: EnvironmentSession = { id: "local", workdir: "/unused", executionOutputDir: "/unused", validationOutputDir: "/unused", metadata: {}, start: unused, upload: unused, download: unused, exportState: unused, restoreState: unused, dispose: unused };
 
 test.each([true, false])("transport failure reconciles remote ownership; terminal=%s", async terminal => {
   const directory = await mkdtemp(join(tmpdir(), "aisbench-cleanup-"));
@@ -27,7 +27,7 @@ test.each([true, false])("transport failure reconciles remote ownership; termina
     const work = solver.runWorkload({ id: "task", label: "fixture", payload: { kind: "aisbench", schemaVersion: 1,
       workload: parseWorkload({}), bundleDigest: await bundleDigest() } }, session, {
       key: { runId: "run", unitId: "task", attemptId: "attempt" },
-      paths: { root: directory, agent: join(directory, "agent"), artifacts: join(directory, "artifacts"), verifier: join(directory, "verifier") },
+      paths: { root: directory, execution: join(directory, "agent"), products: join(directory, "artifacts"), validation: join(directory, "verifier") },
       signal: new AbortController().signal,
     });
     if (terminal) await expect(work).rejects.toThrow("transport disconnected");

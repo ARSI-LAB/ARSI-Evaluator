@@ -137,7 +137,7 @@ export type { KernelTimingEvidence, KernelTimingSample, KernelTimingRow } from "
 
 export { TrajectoryWriter } from "./core/artifacts/trajectory.js";
 
-export type { UnitSource, Protocol, ProtocolContext, ProtocolIdentity, EvaluationProtocol, ResultCodec, UnitTask } from "./core/contracts/protocol.js";
+export type { UnitSource, Protocol, ProtocolContext, ProtocolIdentity, EvaluationProtocol, ResultCodec, PreparedUnit } from "./core/contracts/protocol.js";
 export type * from "./domains/inference-engine/workload.js";
 export type * from "./core/contracts/component.js";
 export type * from "./core/contracts/resources.js";

@@ -52,15 +52,17 @@ export function renderMetrics(metrics: MetricResults): string[] {
   const duration = object(metrics.duration);
   if (duration) {
     lines.push("### 耗时", "", "| 指标 | 结果 |", "| --- | --- |", `| 整批运行 | ${time(duration.runWallTimeMs)} |`);
-    const preparationBudgets = Array.isArray(duration.preparation)
-      ? duration.preparation.filter(value => object(value)?.timeoutPolicy === "task-concurrency-v1") : [];
+    const preparationBudgets = Array.isArray(duration.preparation) ? duration.preparation.filter(value => {
+      const timings = object(value)?.environmentTimeouts;
+      return Array.isArray(timings) && timings.length > 0;
+    }) : [];
     if (Array.isArray(duration.preparation) && duration.preparation.length) {
       const elapsed = duration.preparation.map(value => object(value)?.wallTimeMs);
       const total = elapsed.every(value => typeof value === "number")
         ? elapsed.reduce<number>((sum, value) => sum + (typeof value === "number" ? value : 0), 0) : null;
       lines.push(`| 环境准备耗时 | ${time(total)} |`);
     }
-    const stages: [string, JsonValue | undefined][] = [["单题执行", duration.tasks]];
+    const stages: [string, JsonValue | undefined][] = [["单题执行", duration.units]];
     const labels: Record<string, string> = { prepare: "任务准备", environment: "环境启动", install: "运行时安装", solve: "解题",
       transfer: "产物传输", verify: "评分", collect: "证据收集", cleanup: "资源清理", store: "结果保存" };
     for (const [phase, value] of Object.entries(object(duration.phases) ?? {})) stages.push([labels[phase] ?? phase, value]);

@@ -45,11 +45,11 @@ test("model, public attachments and large media survive the Pi protocol without 
 
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), "evaluator-media-")); roots.push(root);
-  const paths = { root, agent: join(root, "agent"), verifier: join(root, "verifier"), artifacts: join(root, "artifacts") };
+  const paths = { root, execution: join(root, "agent"), validation: join(root, "verifier"), products: join(root, "artifacts") };
   await Promise.all(Object.values(paths).map(path => mkdir(path, { recursive: true })));
   await writeFile(join(root, attachment.path), png);
   const context: AttemptContext = { key: { runId: "run", unitId: "task", attemptId: "1" }, paths, signal: AbortSignal.timeout(10_000) };
-  const session: EnvironmentSession = { id: "local", workdir: root, agentOutputDir: paths.agent, verifierOutputDir: paths.verifier,
+  const session: EnvironmentSession = { id: "local", workdir: root, executionOutputDir: paths.execution, validationOutputDir: paths.validation,
     metadata: { kind: "local" }, download: (source, target) => copyFile(join(root, source), target), upload: (source, target) => copyFile(source, target),
     start: async () => { throw new Error("unused"); }, exportState: async () => { throw new Error("unused"); },
     restoreState: async () => {}, dispose: async () => {} };
@@ -61,7 +61,7 @@ test("reads bytes from the execution environment and checks the locked digest", 
   const input = { id: "task", prompt: "Look", attachments: [attachment] };
   const media = await loadAttachments(input, session, context);
   expect(media).toEqual([{ name: "figure.png", mediaType: "image/png", data: png.toString("base64") }]);
-  expect(await readFile(join(context.paths.agent, "input-media", digest))).toEqual(png);
+  expect(await readFile(join(context.paths.execution, "input-media", digest))).toEqual(png);
   await writeFile(join(root, attachment.path), "changed");
   await expect(loadAttachments(input, session, context)).rejects.toThrow(/digest mismatch/);
 });

@@ -52,3 +52,11 @@ test("remote uploads still reject unknown fields and invalid outcomes", () => {
   Reflect.set(value.result.assessment, "status", "pending");
   expect(() => validateUploadManifest(value)).toThrow(/Invalid uploaded attempt/);
 });
+
+test("transport accepts protocol-defined evidence roots but never control files", () => {
+  const entry = (path: string) => ({ ...upload(), files: [{ path, size: 0, sha256: "0".repeat(64), kind: "observation" }] });
+  for (const path of ["queries/answer.json", "performance/driver/trace.json", "correctness/result.json", "steps/one/log.txt"])
+    expect(validateUploadManifest(entry(path))).toEqual(entry(path));
+  for (const path of ["result.json", ".writer.lock", "queries/../file", "custom/.ssh/key", "logs/.env"])
+    expect(() => validateUploadManifest(entry(path))).toThrow();
+});

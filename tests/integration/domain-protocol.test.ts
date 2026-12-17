@@ -4,7 +4,6 @@ import { join } from "node:path";
 import { afterEach, expect, test } from "vitest";
 import { runCli } from "../../src/cli/main.js";
 import { loadConfig } from "../../src/application/config.js";
-import { safeTaskKey } from "../../src/core/artifacts/artifacts.js";
 import { projectRemoteJob, validateRemoteJob } from "../../src/infrastructure/ray/protocol.js";
 import { storeRun } from "../fixtures/results/store-fixture.js";
 
@@ -32,7 +31,7 @@ test.each([undefined, "memory-once"])("external protocol %s owns task shape, evi
   expect(await run("--dry-run"), errors.join("\n")).toBe(0);
   expect(await run(), errors.join("\n")).toBe(0);
   const directory = join(root, "results", (await readdir(join(root, "results")))[0]!);
-  const parent = join(directory, "conversations", safeTaskKey("conversation/1"), "attempts");
+  const parent = join(directory, "conversations", "session-1", "attempts");
   const [id] = await readdir(parent);
   if (!id) throw new Error("No saved attempt");
   const result = JSON.parse(await readFile(join(parent, id, "result.json"), "utf8"));
@@ -41,6 +40,11 @@ test.each([undefined, "memory-once"])("external protocol %s owns task shape, evi
   expect(result).not.toHaveProperty("solve");
   expect(result).not.toHaveProperty("verdict");
   expect(result.stages).toMatchObject([{ name: "write-history" }, { name: "query" }]);
+  const read = async (path: string) => JSON.parse(await readFile(join(directory, path), "utf8"));
+  expect(await read("results.jsonl")).toMatchObject({ unitId: "conversation/1", attemptId: id, attemptCount: 1 });
+  expect(await read("points/recall/metrics/memory/recall.json")).toMatchObject({ unitId: "conversation/1", data: { value: 1 } });
+  expect((await read("conversations/session-1/attempts/" + id + "/files.json")).files).toContainEqual(
+    expect.objectContaining({ kind: "query-response", path: "queries/answer.json", required: true }));
   expect(await readFile(join(parent, id, "queries/answer.json"), "utf8")).toContain("Shanghai");
   expect(JSON.parse(await readFile(join(directory, "config.yaml"), "utf8"))).not.toHaveProperty("solver");
   await rm(join(directory, "report.md"));
@@ -49,7 +53,13 @@ test.each([undefined, "memory-once"])("external protocol %s owns task shape, evi
   if (protocol) {
     expect(await run("--resume")).not.toBe(0);
     expect(errors.join("\n")).toContain("single-run");
-  } else expect(await run("--resume"), errors.join("\n")).toBe(0);
+  } else {
+    expect(await run("--resume"), errors.join("\n")).toBe(0);
+    for (const history of ["initial", "resume-1"]) {
+      expect(await read("reports/" + history + "/results.jsonl")).toEqual(await read("results.jsonl"));
+      expect(await read("reports/" + history + "/points/recall/metrics/index.json")).toMatchObject({ unitId: "conversation/1" });
+    }
+  }
   expect(await readdir(parent)).toEqual([id]);
 }, 30000);
 
@@ -106,7 +116,7 @@ test("the registered decoder rejects corrupted evidence before offline aggregati
   const { root, run, io, errors } = await fixture();
   expect(await run(), errors.join("\n")).toBe(0);
   const directory = join(root, "results", (await readdir(join(root, "results")))[0]!);
-  const attempts = join(directory, "conversations", safeTaskKey("conversation/1"), "attempts");
+  const attempts = join(directory, "conversations", "session-1", "attempts");
   const file = join(attempts, (await readdir(attempts))[0]!, "result.json");
   const record = JSON.parse(await readFile(file, "utf8"));
   record.result.payload.recalled = "false";

@@ -14,7 +14,7 @@ export function computeUsage(snapshot: ResultSnapshot) {
     return { total: known.length ? total : null, covered: known.length };
   };
   return {
-    selected: snapshot.run.units.map(unit => unit.id).length,
+    selected: snapshot.run.units.length,
     recorded: records.length,
     inputTokens: sum("inputTokens"),
     outputTokens: sum("outputTokens"),

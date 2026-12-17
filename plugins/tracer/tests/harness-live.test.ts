@@ -50,12 +50,12 @@ def build_agent_for_run(*, policy, mcp_servers, skills_directories, tools, middl
 
 test.each(["hermes", "deepagents"])("%s reaches the Collector before the runner exits", async harness => {
   const root = await mkdtemp(join(tmpdir(), "tracer-live-harness-"));
-  const paths = { root, agent: join(root, "agent"), verifier: join(root, "verifier"), artifacts: join(root, "artifacts") };
-  await mkdir(paths.agent);
+  const paths = { root, execution: join(root, "agent"), validation: join(root, "verifier"), products: join(root, "artifacts") };
+  await mkdir(paths.execution);
   const signal = AbortSignal.timeout(12_000);
   const key = { runId: "run", unitId: harness, attemptId: "attempt" };
   const context: AttemptContext = { key, paths, signal, prompt: "task" };
-  const usage = join(paths.agent, "usage.json");
+  const usage = join(paths.execution, "usage.json");
   const release = join(root, "release");
   const finish = join(root, "finish");
   const id = "fixture-events";
@@ -81,7 +81,7 @@ test.each(["hermes", "deepagents"])("%s reaches the Collector before the runner 
   const store = new TraceStore(":memory:");
   RT.start(cfg, new State(cfg), store);
   const warnings: string[] = [];
-  const tail = new TrajectoryTailer(join(paths.agent, "trajectory.json"), async lines => {
+  const tail = new TrajectoryTailer(join(paths.execution, "trajectory.json"), async lines => {
     for (const line of lines) await handleDoc(null, JSON.parse(line));
   }, message => warnings.push(message), 50);
   tail.start();

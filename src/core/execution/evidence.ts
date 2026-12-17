@@ -31,8 +31,13 @@ export function attemptEvidence(
       signal.throwIfAborted();
       const name = evidencePath(path);
       const target = directory ? directories : entries;
-      if (!/^[a-z][a-z0-9-]*$/u.test(description.kind) || target.has(name))
+      if (Object.keys(description).some(key => !["kind", "stage", "format", "required", "primary", "sessionPath"].includes(key)) ||
+          typeof description.kind !== "string" || !/^[a-z][a-z0-9-]*$/u.test(description.kind) ||
+          [description.stage, description.format].some(value => value !== undefined && (typeof value !== "string" || !value.trim())) ||
+          [description.primary, description.required].some(value => value !== undefined && typeof value !== "boolean") ||
+          entries.has(name) || directories.has(name))
         throw new TypeError("Invalid or duplicate evidence registration: " + name);
+      if (description.sessionPath !== undefined) evidencePath(description.sessionPath);
       target.set(name, structuredClone(description));
       if (description.required && !directory) required.add(name);
     },
@@ -77,6 +82,12 @@ export function attemptEvidence(
     const files = await buildFileManifest(root, [...required]);
     const present = new Set(files.files.map(f => f.path));
     const prefixes = [...directories].sort(([a], [b]) => b.length - a.length);
+    for (const [name, description] of prefixes) {
+      if (description.required && ![...files.files, ...files.missing].some(file =>
+        file.path === name || file.path.startsWith(name + "/"))) {
+        files.missing.push({ path: name, reason: "No evidence collected in required directory", ...description });
+      }
+    }
     for (const file of [...files.files, ...files.missing]) {
       const description = entries.get(file.path) ?? prefixes.find(([dir]) => file.path.startsWith(dir + "/"))?.[1];
       if (description) Object.assign(file, description);
@@ -91,8 +102,9 @@ export function attemptEvidence(
     }));
     facts.collection.trajectory = !states.length ? "not-produced" : states.every(s => s === "complete") ? "complete"
       : states.every(s => s === "missing") ? "missing" : "partial";
-    const isArtifact = ({ path }: { path: string }) =>
-      artifacts.size ? [...artifacts].some(prefix => path.startsWith(prefix)) : claimed.has(path.toLowerCase());
+    const isArtifact = ({ path, kind, required }: { path: string } & Partial<EvidenceDescription>) =>
+      kind === "artifact" || (artifacts.size ? [...artifacts].some(prefix => path.startsWith(prefix))
+        : claimed.has(path.toLowerCase()) || Boolean(required && kind !== "trajectory" && kind !== "session"));
     const has = files.files.some(isArtifact);
     facts.collection.artifacts = files.missing.some(isArtifact) ? has ? "partial" : "missing" : has ? "complete" : "not-produced";
     if (files.missing.length || states.some(state => state !== "complete")) {

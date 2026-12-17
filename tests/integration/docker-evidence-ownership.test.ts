@@ -12,7 +12,7 @@ import { expect, test } from "vitest";
 import type { RunComponents } from "../../src/core/contracts/components.js";
 import { runTask } from "../../src/core/execution/run-task.js";
 import { onDemand } from "../../src/core/preparation/task-preparation.js";
-import { safeTaskKey } from "../../src/core/artifacts/artifacts.js";
+import { unitDigest } from "../../src/core/artifacts/artifacts.js";
 import { DockerEnvironment } from "../../src/plugins/environments/docker/environment.js";
 import { PINNED_NODE_IMAGE } from "../../src/infrastructure/containers/runtime-contract.js";
 import { LocalRunStore } from "../../src/plugins/stores/local.js";
@@ -48,7 +48,7 @@ test.skipIf(!enabled)("root DSH exports are readable by the coordinator before q
 
 test.skipIf(!enabled)("AgentX finalizes a successful measurement with a private Docker trajectory before quiescence", async () => {
   const root = await mkdtemp(join(tmpdir(), "evaluator-agentx-owner-"));
-  const paths = { root, agent: join(root, "agent"), verifier: join(root, "verifier"), artifacts: join(root, "artifacts") };
+  const paths = { root, execution: join(root, "agent"), validation: join(root, "verifier"), products: join(root, "artifacts") };
   const key = { runId: "run", unitId: "point", attemptId: "attempt" };
   const signal = AbortSignal.timeout(120_000);
   let session: EnvironmentSession | undefined;
@@ -60,7 +60,7 @@ test.skipIf(!enabled)("AgentX finalizes a successful measurement with a private 
     const written = await readProcess(await session.start({ executable: "node", args: ["-e", publish], cwd: session.workdir,
       env: {}, input: await readFile(join(root, "trajectory.json")) }, signal), signal);
     expect(written.code, written.stderr).toBe(0);
-    const trajectory = join(paths.agent, "trajectory.json");
+    const trajectory = join(paths.execution, "trajectory.json");
     await expect(readFile(trajectory)).rejects.toMatchObject({ code: "EACCES" });
 
     const tokenizer = join(root, "tokenizer");
@@ -77,7 +77,7 @@ test.skipIf(!enabled)("AgentX finalizes a successful measurement with a private 
     const solved = await solver.runWorkload({ id: key.unitId, label: "fixture", payload: { ...workload, collection: { type: "performance" } } },
       session, { key, paths, signal });
     expect(JSON.parse(await readFile(join(root, "performance", "collections.json"), "utf8")).points[0].performanceStatus).toBe("measured");
-    expect((await readAtif(root, key))?.extra).toMatchObject({ complete: true, final_text: solved.summary });
+    expect((await readAtif(root, key, "agent/trajectory.json"))?.extra).toMatchObject({ complete: true, final_text: solved.summary });
     const file = await stat(trajectory);
     expect(file.uid).toBe(process.getuid?.());
     expect(file.mode & 0o777).toBe(0o600);
@@ -135,7 +135,7 @@ test.skipIf(!enabled).each(["success", "failure", "cancel"] as const)(
       const records = await Promise.all(ids.map(unitId => runTask(onDemand({ runId, unitId, attemptId: randomUUID(),
         configFingerprint: "fixture", ref: { id: unitId, recordKey: unitId } }), components, source, controller.signal, { timeoutSeconds: 120 })));
       for (const record of records) {
-        const attempt = join(root, runId, "tasks", safeTaskKey(record.key.unitId), "attempts", record.key.attemptId);
+        const attempt = join(root, runId, "tasks", unitDigest(record.key.unitId), "attempts", record.key.attemptId);
         expect(record.collection.trajectory).toBe(mode === "cancel" ? "partial" : "complete");
         expect(JSON.parse(await readFile(join(attempt, "files.json"), "utf8")).missing).toEqual([]);
         if (mode === "success") expect(record.errors).toEqual([]);
@@ -162,7 +162,7 @@ test.skipIf(!enabled)("Docker recovery hands private logs from an interrupted co
     await mkdir(agent, { recursive: true });
     await chmod(agent, 0o777);
     await docker(["run", "--detach", "--pull", "never", "--name", container, "--network", "none",
-      "--label", "arsi-evaluator.run=" + key.runId, "--label", "arsi-evaluator.task=" + key.unitId,
+      "--label", "arsi-evaluator.run=" + key.runId, "--label", "arsi-evaluator.unit=" + key.unitId,
       "--label", "arsi-evaluator.attempt=" + key.attemptId, "--label", "arsi-evaluator.phase=solve",
       "--mount", "type=bind,source=" + agent + ",target=/logs/agent", "--entrypoint", "node",
       PINNED_NODE_IMAGE, "-e", "setInterval(() => {}, 60000)"]);

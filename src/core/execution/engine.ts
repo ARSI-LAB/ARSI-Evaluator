@@ -6,21 +6,21 @@ import type { RunComponents } from "../contracts/components.js";
 import { runtimeSelection, runtimeBinding } from "../policies/service-bindings.js";
 import { type ExecutionConfig } from "../contracts/config.js";
 import type { AttemptRecord, ResultSnapshot, RunManifest } from "../contracts/result.js";
-import type { TaskExecutor, TaskJob } from "../contracts/scheduler.js";
+import type { UnitExecutor, UnitJob } from "../contracts/scheduler.js";
 import { fingerprintConfig, fingerprintResumeConfig, hasRunFormat } from "../results/run-manifest.js";
 import { runTask } from "./run-task.js";
-import { createTaskPreparer } from "../preparation/materialize-task.js";
+import { createUnitPreparer } from "../preparation/materialize-task.js";
 import { preparationConcurrency } from "../preparation/preparation-timeout.js";
 import type { PreparationPipeline } from "../contracts/preparation.js";
 import { prepareDispatch } from "../preparation/prepare-dispatch.js";
-import { onDemand, type DispatchEntry, type TaskPreparation } from "../preparation/task-preparation.js";
+import { onDemand, type DispatchEntry, type UnitPreparation } from "../preparation/task-preparation.js";
 
 import { resolveRunStatus } from "../results/unit-result-resolver.js";
 import { TaskQueue } from "./task-queue.js";
 import { isManualRetryEligible } from "../recovery/manual-retry.js";
 import { assertResumePluginVersions, planResume } from "../recovery/resume.js";
 import { ResumeError } from "../recovery/resume-error.js";
-import { enumerateSelectedTasks } from "../selection/task-selection.js";
+import { enumerateSelectedUnits } from "../selection/task-selection.js";
 import { assertResumeRuntimeProvenance, resolveRuntimeProvenance } from "../results/runtime-provenance.js";
 import type { ProgressListener } from "../progress/progress.js";
 import { progressOperation } from "../progress/progress-operation.js";
@@ -53,7 +53,7 @@ function warnRetryControl(input: EngineExecutionInput, error: unknown): void {
 async function admitRetryRequests(
   requests: RetryRequest[],
   store: RunComponents["store"],
-  originals: ReadonlyMap<string, TaskJob>,
+  originals: ReadonlyMap<string, UnitJob>,
   queue: TaskQueue,
 ): Promise<RetryAdmission> {
   const reservations: RetryAdmission[] = [];
@@ -86,7 +86,7 @@ async function admitRetryRequests(
 }
 
 async function prepareRetryTask(
-  job: TaskJob,
+  job: UnitJob,
   { components, source, signal, run, sensitiveValues, onProgress }: {
     components: RunComponents;
     source: SourceLock;
@@ -95,7 +95,7 @@ async function prepareRetryTask(
     sensitiveValues: readonly string[];
     onProgress: ProgressListener;
   },
-): Promise<TaskPreparation> {
+): Promise<UnitPreparation> {
   if (!components.benchmark.planRun) return { state: "on-demand" };
   const planRun = components.benchmark.planRun.bind(components.benchmark);
   const plan = await progressOperation(onProgress, {
@@ -105,14 +105,14 @@ async function prepareRetryTask(
   if (rejected) return { state: "failed", failure: rejected.failure };
   try {
     const history = (await components.store.snapshot()).run.preparationRounds ?? [];
-    if (!components.scheduler.prepareTasks) throw new Error("Scheduler must implement prepareTasks() for planned retries");
-    const prepared = await components.scheduler.prepareTasks([job], plan, {
+    if (!components.scheduler.prepareUnits) throw new Error("Scheduler must implement prepareUnits() for planned retries");
+    const prepared = await components.scheduler.prepareUnits([job], plan, {
       previous: history,
       settings: { mode: "batch", concurrency: 1,
         ...(run.preparation?.environmentTimeoutSeconds === undefined ? {} : { environmentTimeoutSeconds: run.preparation.environmentTimeoutSeconds }),
         ...(run.preparation?.roundTimeoutSeconds === undefined ? {} : { roundTimeoutSeconds: run.preparation.roundTimeoutSeconds }) },
       sensitiveValues, onProgress, store: components.store,
-      prepareTask: createTaskPreparer(components, { sensitiveValues, onProgress }),
+      prepareUnit: createUnitPreparer(components, { sensitiveValues, onProgress }),
     }, signal);
     if (prepared.pipeline) {
       prepared.pipeline.cancel(new Error("Retry preparation requires a batch barrier"));
@@ -121,10 +121,10 @@ async function prepareRetryTask(
     }
     const failure = plan.preparationFailures?.find(item => item.unitId === job.unitId)?.failure;
     if (failure) return { state: "failed", failure };
-    const task = prepared.tasks[0];
-    if (prepared.tasks.length !== 1 || !task || unitId(task) !== job.unitId)
+    const task = prepared.units[0];
+    if (prepared.units.length !== 1 || !task || unitId(task) !== job.unitId)
       throw new TypeError("Retry preparation differs from locked task plan");
-    return { state: components.scheduler.executionLocation === "remote" ? "described" : "ready", task };
+    return { state: components.scheduler.executionLocation === "remote" ? "described" : "ready", unit: task };
   } catch (error) {
     return { state: "failed", failure: classifyError(error, { phase: "prepare", component: "environment", secrets: sensitiveValues }) };
   }
@@ -261,7 +261,7 @@ export async function executeEngine({
     if (previous?.source && fingerprintConfig(source) !== fingerprintConfig(previous.source))
       throw new ResumeError("SOURCE_CHANGED", "Resume source differs from the locked source");
     const selection = await progressOperation(onProgress, { phase: "enumerate", message: `Reading tasks from ${source.source} revision=${source.revision}` }, signal,
-      activity => enumerateSelectedTasks(components.benchmark, source, config.experiment.run, signal, activity));
+      activity => enumerateSelectedUnits(components.benchmark, source, config.experiment.run, signal, activity));
     selected = selection.selected;
     if (previous?.source && fingerprintConfig(selected.map(ref => ref.id)) !== fingerprintConfig(previous.units.map(unit => unit.id)))
       throw new ResumeError("SOURCE_CHANGED", "Resume source enumeration differs from the locked task selection");
@@ -285,24 +285,24 @@ export async function executeEngine({
   const eligible = new Map(current.filter(isManualRetryEligible).map(record => [record.key.unitId, record.key.attemptId]));
   if (retryUnitIds?.some(id => !eligible.has(id))) throw new Error("Retry selection contains a task without a current network failure");
   const restart = retryUnitIds ? new Set(retryUnitIds) : sourceWasLocked ? new Set(resume!.restartUnitIds) : null;
-  const originals = new Map<string, TaskJob>(selected.map((ref, i) => [ref.id, {
+  const originals = new Map<string, UnitJob>(selected.map((ref, i) => [ref.id, {
     unit: manifest.units[i]!,
     runId: manifest.runId, unitId: ref.id, attemptId: randomUUID(), ref, configFingerprint: manifest.configFingerprint,
   }]));
   const jobs = [...originals.values()].filter(job => restart === null || restart.has(job.unitId));
-  const taskNumbers = new Map(selected.map((ref, index) => [ref.id, index + 1]));
+  const unitNumbers = new Map(selected.map((ref, index) => [ref.id, index + 1]));
   const preparedUnitIds = new Set<string>();
   const completedUnitIds = new Set(current.map(record => record.key.unitId));
   for (const job of jobs) completedUnitIds.delete(job.unitId);
   const taskProgress: ProgressListener = event => {
-    const taskNumber = event.unitId === undefined ? undefined : taskNumbers.get(event.unitId);
+    const unitNumber = event.unitId === undefined ? undefined : unitNumbers.get(event.unitId);
     if (event.unitId && event.live?.status === "started") completedUnitIds.delete(event.unitId);
     if (event.unitId && event.live?.status === "completed" && event.live.preparation) preparedUnitIds.add(event.unitId);
     onProgress?.({ ...event, summary: { total: selected.length, prepared: preparedUnitIds.size, completed: completedUnitIds.size },
-      ...(taskNumber === undefined ? {} : { taskNumber, taskTotal: selected.length }) });
+      ...(unitNumber === undefined ? {} : { unitNumber, unitTotal: selected.length }) });
   };
   const sensitiveValues = [...Object.values(config.auths).map(auth => auth.value)];
-  const savePreparationFailure = async (job: TaskJob, error: unknown) => {
+  const savePreparationFailure = async (job: UnitJob, error: unknown) => {
     const message = redactDiagnostic(formatError(error), sensitiveValues);
     const failure = classifyError(error, { phase: "prepare", component: "environment", fallbackCode: "ENV_PREPARATION_FAILED", secrets: sensitiveValues });
     const record = await runTask({ job, preparation: { state: "failed", failure } },
@@ -383,11 +383,11 @@ export async function executeEngine({
     schedulerSignal.addEventListener("abort", cancelQueue, { once: true });
     progress(
       "execute",
-      `Starting evaluation of ${jobs.length} tasks; executor=${runtimeSelection(config.experiment)?.name ?? "none"}; environment=${config.experiment.environment.name}`,
+      `Starting evaluation of ${jobs.length} units; executor=${runtimeSelection(config.experiment)?.name ?? "none"}; environment=${config.experiment.environment.name}`,
     );
-    // The public scheduler passes TaskJob back to the executor. Keep preparation private and keyed by attempt.
+    // The public scheduler passes UnitJob back to the executor. Keep preparation private and keyed by attempt.
     const dispatched = new Map<string, DispatchEntry>();
-    const executor: TaskExecutor = async (job, taskSignal) => {
+    const executor: UnitExecutor = async (job, taskSignal) => {
       const entry = dispatched.get(job.attemptId);
       if (!entry || entry.job.unitId !== job.unitId || entry.job.runId !== job.runId)
         throw new TypeError("Scheduler executor received an unknown attempt");
@@ -436,7 +436,7 @@ export async function executeEngine({
         } else yield { job, preparation };
       }
     })();
-    const dynamicJobs: AsyncIterable<TaskJob> = { [Symbol.asyncIterator]: () => ({
+    const dynamicJobs: AsyncIterable<UnitJob> = { [Symbol.asyncIterator]: () => ({
       async next() {
         const next = await recoveryProducer.next();
         if (next.done) return { done: true, value: undefined };
@@ -530,7 +530,7 @@ export async function executeEngine({
         const snapshot = await components.store.snapshot();
         const pending = new Set(snapshot.pendingUnitIds);
         const round = snapshot.run.preparationRounds?.find(item => item.id === roundId);
-        const failedPreparation = new Set(round?.tasks?.filter(item => item.status === "error").map(item => item.unitId));
+        const failedPreparation = new Set(round?.units?.filter(item => item.status === "error").map(item => item.unitId));
         for (const job of jobs.filter(item => pending.has(item.unitId) && failedPreparation.has(item.unitId)))
           await savePreparationFailure({ ...job, attemptId: randomUUID() }, error);
       }

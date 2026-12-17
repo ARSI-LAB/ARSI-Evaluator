@@ -75,7 +75,7 @@ test.skipIf(!dockerEnabled || !hostUv || checkout === "")(
           ],
           installation,
         },
-        { root, agent: agentDir, verifier: join(root, "verifier"), artifacts: join(root, "artifacts") },
+        { root, execution: agentDir, validation: join(root, "verifier"), products: join(root, "artifacts") },
         "solve",
         signal,
       );
@@ -104,9 +104,9 @@ test.skipIf(!dockerEnabled || !hostUv || checkout === "")(
         );
         const paths = {
           root,
-          agent: agentDir,
-          verifier: join(root, "verifier"),
-          artifacts: join(root, "artifacts"),
+          execution: agentDir,
+          validation: join(root, "verifier"),
+          products: join(root, "artifacts"),
         };
         const prepared = await solver.prepare(session, {
           key: { runId: "run-it", unitId: "test:0", attemptId: "attempt-1" },

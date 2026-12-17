@@ -55,7 +55,7 @@ test("Qwen Code rejects a service tier unavailable in its native effort selector
 async function context(): Promise<AttemptContext> {
   const root = await mkdtemp(join(tmpdir(), "native-code-protocol-"));
   roots.push(root);
-  return { key: { runId: "r", unitId: "t", attemptId: "a" }, paths: { root, agent: root, verifier: root, artifacts: root }, signal: new AbortController().signal };
+  return { key: { runId: "r", unitId: "t", attemptId: "a" }, paths: { root, execution: root, validation: root, products: root }, signal: new AbortController().signal };
 }
 
 async function* chunks(...events: object[]) { yield Buffer.from(events.map(event => JSON.stringify(event) + "\n").join("")); }
@@ -70,7 +70,7 @@ test("native code protocol keeps raw turns, final text and missing usage separat
     { type: "evaluator.result", finalText: "Final answer", usage: { inputTokens: 12, outputTokens: 3 } },
   ]), ctx, ["fixture-secret"]);
   expect(result).toEqual({ finalText: "Final answer", usage: { inputTokens: 12, outputTokens: 3, totalTokens: 15 } });
-  expect(await readFile(join(ctx.paths.agent, "session.jsonl"), "utf8")).toContain("Intermediate");
+  expect(await readFile(join(ctx.paths.execution, "session.jsonl"), "utf8")).toContain("Intermediate");
   const missing = await consumeNativeCode("opencode", handle([{ type: "evaluator.result", finalText: "42", usage: {} }]), await context(), []);
   expect(missing.usage).toEqual({ inputTokens: null, outputTokens: null, totalTokens: null });
 });
@@ -85,7 +85,7 @@ test.each(names)("%s passes the selected service and gateway only through stdin"
   const ctx = await context();
   let command: CommandSpec | undefined;
   const session: EnvironmentSession = {
-    id: "fixture", workdir: "/workspace", agentOutputDir: "/output", verifierOutputDir: "/private", metadata: {},
+    id: "fixture", workdir: "/workspace", executionOutputDir: "/output", validationOutputDir: "/private", metadata: {},
     runtime: { root: "/runtime", stateRoot: "/state", persistent: false, identity: "fixture" },
     modelEndpoint: { originEndpoint: "https://fixture.invalid/v1", baseUrl: "http://model-gateway/v1" },
     start: vi.fn(async input => { command = input; return handle([{ type: "evaluator.result", finalText: "Answer: A", usage: { inputTokens: 12, outputTokens: 3 } }]); }),
@@ -112,7 +112,7 @@ test("ACP late arguments and content-only results survive in the matching ATIF s
     { type: "evaluator.result", finalText: "marker", usage: {} },
   ];
   await consumeNativeCode("qwencode", handle(events), attempt, []);
-  const doc = JSON.parse(await readFile(join(attempt.paths.agent, "trajectory.json"), "utf8"));
+  const doc = JSON.parse(await readFile(join(attempt.paths.execution, "trajectory.json"), "utf8"));
   expect(doc.extra.native_events).toEqual(events);
   expect(doc.steps.find((step: { tool_calls?: unknown }) => step.tool_calls)).toMatchObject({
     tool_calls: [{ tool_call_id: "r1", function_name: "ReadFile", arguments: { path: "marker.txt" } }],

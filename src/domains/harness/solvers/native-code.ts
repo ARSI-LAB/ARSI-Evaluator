@@ -97,7 +97,7 @@ export class NativeCodeSolver implements Solver {
         env: { NODE_USE_ENV_PROXY: "1" },
         input: Buffer.from(JSON.stringify({ native: login?.input, apiKey: auth?.value, api: model.api, baseUrl, model: model.name,
           maxTokens: model.maxTokens, contextWindow: model.contextWindow, reasoningEffort: model.reasoningEffort,
-          toolPolicy: sessionToolPolicy(this.name, this.config, session), outputDir: session.agentOutputDir, skillsDirectories: input.skillsDirectories, mcpServers: input.mcpServers,
+          toolPolicy: sessionToolPolicy(this.name, this.config, session), outputDir: session.executionOutputDir, skillsDirectories: input.skillsDirectories, mcpServers: input.mcpServers,
           fetchNetwork: typeof session.solveNetwork === "object"
             ? { allowedHosts: normalizeAllowedHosts(session.solveNetwork.allowedHosts) } : session.solveNetwork ?? "bridge", maxTurns: this.config.maxTurns, prompt: input.prompt,
           supportsImages: model.inputModalities?.includes("image") ?? false,

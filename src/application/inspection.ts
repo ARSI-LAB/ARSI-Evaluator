@@ -11,7 +11,7 @@ import type { CliOverrides } from "../core/contracts/config.js";
 import type { SolverRuntimeInspection } from "../core/contracts/experiment-commands.js";
 import type { ProgressListener } from "../core/progress/progress.js";
 import { progressOperation } from "../core/progress/progress-operation.js";
-import { enumerateSelectedTasks } from "../core/selection/task-selection.js";
+import { enumerateSelectedUnits } from "../core/selection/task-selection.js";
 import { diagnose } from "./diagnostics/doctor.js";
 import { diagnoseDownloads } from "./diagnostics/downloads.js";
 
@@ -157,7 +157,7 @@ export async function previewExperiment(options: InspectionOptions & {
       activity => benchmark.resolveSource(null, signal, activity));
     phase = "enumerate";
     const { selected } = await progressOperation(progress, { phase, message: `Reading tasks from ${source.source} revision=${source.revision}` }, signal,
-      activity => enumerateSelectedTasks(benchmark, source, config.experiment.run, signal, activity));
+      activity => enumerateSelectedUnits(benchmark, source, config.experiment.run, signal, activity));
     signal.throwIfAborted();
     unitIds = selected.map(ref => ref.id);
   } catch (error) {

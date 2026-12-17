@@ -265,9 +265,9 @@ export async function prepareJiuwenswarm(
     if (installed.home !== state)
       throw new AgentBundleError("SOLVER_PROTOCOL_INVALID", "CLI installed outside the requested home");
     context.signal.throwIfAborted();
-    await mkdir(context.paths.agent, { recursive: true });
+    await mkdir(context.paths.execution, { recursive: true });
     await writeFile(
-      join(context.paths.agent, "installation.json"),
+      join(context.paths.execution, "installation.json"),
       JSON.stringify({ ...installed, runtimeIdentity: runtime.identity, preparationIdentity: identity }),
       { mode: 0o600 },
     );
@@ -444,8 +444,8 @@ export async function prepareJiuwenswarmDocker(
   );
   const mergedConfig = configureJiuwenswarmTools(
     mergeJiuwenswarmModelConfig(installedConfig, images, reasoning, limits), preparation, root, false, session.solveNetwork);
-  const configYaml = join(context.paths.agent, "jiuwenswarm-config.yaml");
-  await mkdir(context.paths.agent, { recursive: true });
+  const configYaml = join(context.paths.execution, "jiuwenswarm-config.yaml");
+  await mkdir(context.paths.execution, { recursive: true });
   await writeFile(configYaml, mergedConfig, { mode: 0o600 });
   await session.upload(configYaml, configTarget, context.signal);
   const probed = (
@@ -469,9 +469,9 @@ export async function prepareJiuwenswarmDocker(
     );
   }
   context.signal.throwIfAborted();
-  await mkdir(context.paths.agent, { recursive: true });
+  await mkdir(context.paths.execution, { recursive: true });
   await writeFile(
-    join(context.paths.agent, "installation.json"),
+    join(context.paths.execution, "installation.json"),
     JSON.stringify({
       ...installed,
       reused: true,

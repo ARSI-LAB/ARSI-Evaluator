@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import { runCli } from "../../src/cli/main.js";
-import { safeTaskKey } from "../../src/core/artifacts/artifacts.js";
+import { unitDigest } from "../../src/core/artifacts/artifacts.js";
 
 test("an external operator source supplies its own candidate and evaluator without a model or kernel implementation", async () => {
   const root = await mkdtemp(join(tmpdir(), "operator-contract-"));

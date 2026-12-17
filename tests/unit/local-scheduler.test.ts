@@ -1,14 +1,14 @@
 import { expect, test, vi } from "vitest";
 import { LocalScheduler } from "../../src/plugins/schedulers/local/scheduler.js";
-import type { TaskJob, AttemptRecord } from "../../src/index.js";
+import type { UnitJob, AttemptRecord } from "../../src/index.js";
 import { storeRecord } from "../fixtures/results/store-fixture.js";
 
-const jobs: TaskJob[] = Array.from({ length: 5 }, (_, index) => ({
+const jobs: UnitJob[] = Array.from({ length: 5 }, (_, index) => ({
   runId: "run", unitId: `t${index}`, attemptId: `a${index}`,
   ref: { id: `t${index}`, recordKey: index }, configFingerprint: "hash",
 }));
-async function* ready(items: TaskJob[]) { yield* items; }
-const record = (job: TaskJob) => storeRecord({ runId: job.runId, unitId: job.unitId, attemptId: job.attemptId });
+async function* ready(items: UnitJob[]) { yield* items; }
+const record = (job: UnitJob) => storeRecord({ runId: job.runId, unitId: job.unitId, attemptId: job.attemptId });
 
 test("50 tasks maintain 25 execution slots and refill while slower peers remain active", async () => {
   const fifty = Array.from({ length: 50 }, (_, index) => ({ ...jobs[0]!, unitId: `t${index}`, attemptId: `a${index}`, ref: { id: `t${index}`, recordKey: index } }));
@@ -131,9 +131,9 @@ test("readiness scheduling yields finished work while the next ready task is del
 
 test("closing readiness scheduling interrupts its pending input and waits for executor cleanup", async () => {
   let reads = 0, returned = false, cleaned = false;
-  const pending = Promise.withResolvers<IteratorResult<TaskJob>>();
+  const pending = Promise.withResolvers<IteratorResult<UnitJob>>();
   const started = Promise.withResolvers<void>();
-  const source: AsyncIterable<TaskJob> = { [Symbol.asyncIterator]: () => ({
+  const source: AsyncIterable<UnitJob> = { [Symbol.asyncIterator]: () => ({
     async next() { return reads++ < 2 ? { done: false, value: jobs[reads - 1]! } : pending.promise; },
     async return() { returned = true; pending.resolve({ done: true, value: undefined }); return { done: true, value: undefined }; },
   }) };

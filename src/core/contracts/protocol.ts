@@ -10,9 +10,9 @@ import type { ErrorCode } from "../errors/registry.js";
 import type { ErrorContext } from "../errors/classify.js";
 import type { ResourceDeclaration, ResourceHandle } from "./resources.js";
 
-export type UnitTask = { id: string };
+export type PreparedUnit = { id: string };
 
-export interface UnitSource<T extends UnitTask = UnitTask> {
+export interface UnitSource<T extends PreparedUnit = PreparedUnit> {
   validateRun?(config: EffectiveConfig): void;
   readonly validateSourceOnCompletedResume?: boolean;
   resolveSource(previous: SourceLock | null, signal: AbortSignal, activity?: ActivityListener): Promise<SourceLock>;
@@ -123,7 +123,7 @@ export interface EvaluationProtocol<T = unknown, R extends JsonValue = JsonValue
   /** Recover protocol-owned resources on the node that ran the attempts. */
   recover?(benchmark: UnitSource, keys: AttemptKey[], signal: AbortSignal, requireConfirmation: boolean): Promise<void>;
   /** Optional node-local dependency materialization for a planned unit. */
-  materialize?(task: UnitTask, context: {
+  materialize?(task: PreparedUnit, context: {
     environment: Environment;
     executor?: RuntimeComponent;
     benchmark: UnitSource;
@@ -132,8 +132,8 @@ export interface EvaluationProtocol<T = unknown, R extends JsonValue = JsonValue
     installation(signal: AbortSignal): Promise<import("./environment.js").RuntimeInstallation | undefined>;
     onProgress?: ProgressListener;
     signal: AbortSignal;
-    preparation: import("./preparation.js").TaskPreparationContext;
-  }): Promise<UnitTask>;
+    preparation: import("./preparation.js").UnitPreparationContext;
+  }): Promise<PreparedUnit>;
 }
 
 export type Protocol = EvaluationProtocol;

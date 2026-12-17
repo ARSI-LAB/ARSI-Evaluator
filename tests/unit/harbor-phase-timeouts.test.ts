@@ -95,7 +95,7 @@ test("a longer YAML verification ceiling also replaces the Shell verifier's inte
     session.upload = async () => {};
     session.start = async (command, signal) => ({
       stdout: (async function* () { if (command.args[1]?.includes("fmt=json")) yield Buffer.from("txt\n1\n"); })(), stderr: (async function* () {})(), async stop() {},
-      done: (async () => { await delay(70, undefined, { signal }); await writeFile(join(session.verifierOutputDir, "reward.txt"), "1\n"); return { code: 0, signal: null }; })(),
+      done: (async () => { await delay(70, undefined, { signal }); await writeFile(join(session.validationOutputDir, "reward.txt"), "1\n"); return { code: 0, signal: null }; })(),
     });
     return session;
   };

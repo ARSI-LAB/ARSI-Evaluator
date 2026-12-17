@@ -12,7 +12,7 @@ import { onDemand } from "../../src/core/preparation/task-preparation.js";
 import { planBenchmarkRun } from "../../src/domains/harness/benchmarks/plan-run.js";
 import type { VerificationRuntime, VerificationRuntimeSession } from "../../src/domains/harness/contracts/verification-runtime.js";
 import type { EnvironmentSpec } from "../../src/core/contracts/environment.js";
-import { createTaskPreparer } from "../../src/core/preparation/materialize-task.js";
+import { createUnitPreparer } from "../../src/core/preparation/materialize-task.js";
 
 const cleanup: (() => Promise<void>)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0)) await close(); });
@@ -94,7 +94,7 @@ test.each(["batch", "pipeline", "worker"] as const)("%s prepares solver, solve, 
   runtime.materialize = async task => { calls.push(`${task.input.id}:private`); return { image: "private-image" }; };
   if (mode === "worker") {
     const signal = new AbortController().signal;
-    const materialize = createTaskPreparer(components);
+    const materialize = createUnitPreparer(components);
     const tasks = await Promise.all(["a", "b", "c"].map(async id => {
       const task = await components.benchmark.prepare({ id, recordKey: id }, source, signal);
       return materialize(task, signal, { roundId: "worker-round", attemptId: id, concurrency: 3, defaultTimeoutSeconds: 5, roundSignal: signal });
@@ -103,7 +103,7 @@ test.each(["batch", "pipeline", "worker"] as const)("%s prepares solver, solve, 
   } else {
     const snapshot = await runEngine({ components, config, signal: new AbortController().signal });
     expect(snapshot.run.status).toBe("completed");
-    expect(snapshot.run.preparationRounds?.[0]?.tasks?.every(task => task.status === "ready")).toBe(true);
+    expect(snapshot.run.preparationRounds?.[0]?.units?.every(task => task.status === "ready")).toBe(true);
   }
   expect(components.solver.runtimeInstallation).toHaveBeenCalledTimes(1);
   for (const id of ["a", "b", "c"]) expect(calls.filter(call => call.startsWith(`${id}:`))).toEqual([`${id}:solve`, `${id}:verify`, `${id}:private`]);
@@ -145,9 +145,9 @@ test("a verifier handle returned after cancellation and cleanup deadline is stil
 
 test("each step closes its private verifier before the next step can use the solve environment", async () => {
   const { components, root, runtime, events } = await fixture();
-  const prepareTask = components.benchmark.prepare.bind(components.benchmark);
+  const prepareUnit = components.benchmark.prepare.bind(components.benchmark);
   components.benchmark.prepare = async (...args) => {
-    const task = await prepareTask(...args);
+    const task = await prepareUnit(...args);
     return { ...task, steps: ["first", "second"].map(name => ({
       name, task: { ...task, input: { ...task.input, prompt: name }, verificationMode: "shared" },
     })) };
@@ -182,7 +182,7 @@ test("ready tasks missing verifier receipts fail without rerunning preparation o
   await components.store.create(join(root, "runs"), { ...storeRun, source, units: testUnits(["a"]) }, {});
   const task = await components.benchmark.prepare(job.ref, source, new AbortController().signal);
   const materialize = vi.spyOn(runtime, "materialize");
-  const record = await runTask({ job, preparation: { state: "ready", task } }, components, source, new AbortController().signal);
+  const record = await runTask({ job, preparation: { state: "ready", unit: task } }, components, source, new AbortController().signal);
   expect(record.errors[0]?.message).toContain("verification runtime receipt");
   expect(materialize).not.toHaveBeenCalled(); expect(inputs).toHaveLength(0);
 });

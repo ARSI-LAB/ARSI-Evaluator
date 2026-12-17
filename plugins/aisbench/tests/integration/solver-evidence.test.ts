@@ -135,7 +135,7 @@ test.for(["standard", "native", "configured"])("%s SSH measurements commit a com
       await saveReport(components.store, components.metrics, components.reporter, components.protocol.codec);
       const requests = join(run, "metrics/service/requests.json");
       const original = await readFile(requests, "utf8");
-      const data = JSON.parse(original);
+      const data = JSON.parse(original).data;
       expect(data.points.map((p: { status: string }) => p.status)).toEqual(scenario === "native" ? ["measured", "measured"] : ["measured"]);
       if (scenario === "configured") {
         expect(basename(dirname(dirname(paths.root)))).toBe("configured");
@@ -151,7 +151,7 @@ test.for(["standard", "native", "configured"])("%s SSH measurements commit a com
           expect(await readFile(join(point, "profiling/trace/rank0/ASCEND_PROFILER_OUTPUT/op_statistic.csv"), "utf8")).toContain("MatMul");
         }
         for (const category of ["engine/engine", "execution/operators", "parallelism/timeline"])
-          expect(JSON.parse(await readFile(join(run, "metrics", category + ".json"), "utf8")).points).toHaveLength(2);
+          expect(JSON.parse(await readFile(join(run, "metrics", category + ".json"), "utf8")).data.points).toHaveLength(2);
       }
       await components.store.close();
       await rm(requests);

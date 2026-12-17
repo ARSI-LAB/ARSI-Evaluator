@@ -179,7 +179,7 @@ export async function consumeCliJsonl(
   handle: ProcessHandle, context: AttemptContext, secrets: readonly string[], protocol: CliProtocol,
 ): Promise<SolveResult> {
   const { signal, paths, key } = context;
-  const trajectory = new TrajectoryWriter(join(paths.agent, "trajectory.json"), key);
+  const trajectory = new TrajectoryWriter(join(paths.execution, "trajectory.json"), key);
   let session: FileHandle | undefined;
   let stderr: FileHandle | undefined;
   let pending: Promise<unknown>[] = [handle.done];
@@ -191,8 +191,8 @@ export async function consumeCliJsonl(
   signal.addEventListener("abort", onAbort, { once: true });
   if (signal.aborted) onAbort();
   try {
-    session = await open(join(paths.agent, "session.jsonl"), "a", 0o600);
-    stderr = await open(join(paths.agent, "stderr.log"), "a", 0o600);
+    session = await open(join(paths.execution, "session.jsonl"), "a", 0o600);
+    stderr = await open(join(paths.execution, "stderr.log"), "a", 0o600);
     await trajectory.append("start", redactEvidence({ solver: protocol.solver, ...(context.modelName && { model: context.modelName }), ...(context.prompt !== undefined && { prompt: context.prompt }) }, secrets));
     const sessionLog = session;
     const stdout = readEvents(handle.stdout, protocol.label, async event => {

@@ -43,7 +43,7 @@ export function parseWarmupSummary(value: unknown): WarmupSummary {
     const policy = expectRecord(round.policy, "preparation policy");
     expectNonEmptyString(policy.version, "policy.version"); expectNonEmptyString(policy.source, "policy.source");
     if (!["ready", "error", "cancelled"].includes(String(round.status)) || !validPreparationBudget(round) ||
-        typeof round.finishedAt !== "string" || (round.tasks !== undefined && !Array.isArray(round.tasks)))
+        typeof round.finishedAt !== "string" || (round.units !== undefined && !Array.isArray(round.units)))
       throw new TypeError("Invalid terminal preparation round");
     assertPreparationDiagnostics(round);
   }

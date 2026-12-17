@@ -1,5 +1,5 @@
 import type { AttemptRecord } from "../contracts/result.js";
-import type { TaskJob } from "../contracts/scheduler.js";
+import type { UnitJob } from "../contracts/scheduler.js";
 import type { DispatchEntry } from "../preparation/task-preparation.js";
 
 type QueuedAttempt = DispatchEntry & { expectedFailure?: string };
@@ -15,7 +15,7 @@ export class TaskQueue implements AsyncIterable<QueuedAttempt> {
   private closed = false;
   private finishing = false;
   constructor(private readonly beforeClose: () => Promise<boolean> = async () => true) {}
-  discard(job: TaskJob): void { this.active.delete(job.unitId); this.wake(); }
+  discard(job: UnitJob): void { this.active.delete(job.unitId); this.wake(); }
   setInitialSource(source: AsyncIterable<DispatchEntry>): void { this.initial = source[Symbol.asyncIterator](); }
   private wake(): void { this.changed.resolve(); this.changed = Promise.withResolvers<void>(); }
   private available(unitId: string): boolean {

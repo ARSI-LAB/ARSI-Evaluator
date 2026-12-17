@@ -17,9 +17,6 @@ export type Usage = {
   totalTokens: number | null;
 };
 
-/** Attempt-relative path of the collected solver trajectory. */
-export const TRAJECTORY_EVIDENCE_PATH = "agent/trajectory.json";
-
 export type AttemptKey = {
   runId: string;
   unitId: string;
@@ -30,9 +27,9 @@ export type AttemptPaths = { root: string };
 
 export type RuntimePaths = {
   root: string;
-  agent: string;
-  verifier: string;
-  artifacts: string;
+  execution: string;
+  validation: string;
+  products: string;
 };
 
 export type Phase = "prepare" | "install" | "environment" | "execute" | "solve" | "transfer" | "verify" | "collect" | "cleanup" | "store";
@@ -200,12 +197,12 @@ export type UnitPreparationTiming = {
 };
 
 export type PreparationRound = {
-  timeoutPolicy?: "task-concurrency-v1";
+  timeoutPolicy: "unit-concurrency-v1";
   nodeConcurrency?: Record<string, number>;
   mode?: "batch" | "pipeline";
   concurrency?: number;
   lookahead?: number;
-  tasks?: UnitPreparationTiming[];
+  units?: UnitPreparationTiming[];
   placements?: { unitId: string; nodeId: string; digest: string }[];
   id: string;
   unitIds: string[];

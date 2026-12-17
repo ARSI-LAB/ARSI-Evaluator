@@ -12,7 +12,7 @@ const roots: string[] = [];
 async function context(name: string, signal = new AbortController().signal): Promise<AttemptContext> {
   const root = await mkdtemp(join(tmpdir(), `hermes-protocol-${name}-`));
   roots.push(root);
-  const paths = { root, agent: join(root, "agent"), verifier: join(root, "verifier"), artifacts: join(root, "artifacts") };
+  const paths = { root, execution: join(root, "agent"), validation: join(root, "verifier"), products: join(root, "artifacts") };
   await Promise.all(Object.values(paths).map(path => mkdir(path, { recursive: true })));
   return { key: { runId: "run", unitId: name, attemptId: "attempt" }, paths, signal };
 }
@@ -44,10 +44,10 @@ async function writeUsage(root: string, value: unknown): Promise<string> {
 }
 
 async function evidence(value: AttemptContext) {
-  const session = await readFile(join(value.paths.agent, "session.jsonl"), "utf8");
-  const trajectoryText = await readFile(join(value.paths.agent, "trajectory.json"), "utf8");
+  const session = await readFile(join(value.paths.execution, "session.jsonl"), "utf8");
+  const trajectoryText = await readFile(join(value.paths.execution, "trajectory.json"), "utf8");
   const trajectory = JSON.parse(trajectoryText) as AtifTrajectory;
-  const stderr = await readFile(join(value.paths.agent, "stderr.log"), "utf8");
+  const stderr = await readFile(join(value.paths.execution, "stderr.log"), "utf8");
   return { session, trajectory, stderr };
 }
 
@@ -57,7 +57,7 @@ afterEach(async () => {
 
 test("treats exit 0 as success, synthesizes the trajectory, and maps the usage file", async () => {
   const value = await context("success");
-  const usagePath = await writeUsage(value.paths.agent, { input_tokens: 12, output_tokens: 5, total_tokens: 17, cache_read_tokens: 2, cache_write_tokens: 1 });
+  const usagePath = await writeUsage(value.paths.execution, { input_tokens: 12, output_tokens: 5, total_tokens: 17, cache_read_tokens: 2, cache_write_tokens: 1 });
   const process = processHandle({ stdout: "Answer: 42", stderr: "model cache hit" });
 
   const result = await consumeHermes(process.handle, value, "", usagePath);
@@ -74,7 +74,7 @@ test("treats exit 0 as success, synthesizes the trajectory, and maps the usage f
 
 test("gates on a nonzero exit code and never reads stdout as the answer (H4)", async () => {
   const value = await context("failed");
-  const usagePath = await writeUsage(value.paths.agent, { completed: false });
+  const usagePath = await writeUsage(value.paths.execution, { completed: false });
   const process = processHandle({ stdout: "hermes exploded here", stderr: "traceback", code: 2 });
 
   await expect(consumeHermes(process.handle, value, "", usagePath)).rejects.toMatchObject({ code: "SOLVER_PROCESS_CRASHED" });
@@ -87,7 +87,7 @@ test("gates on a nonzero exit code and never reads stdout as the answer (H4)", a
 test.each([{ code: 1, signal: null }, { code: 137, signal: null }, { code: 2, signal: "SIGTERM" }])(
   "rejects abnormal exit $code/$signal even with captured length evidence", async exit => {
     const value = await context("truncated-exit");
-    const report = await writeUsage(value.paths.agent, { evaluator_output: { finishReason: "length", finalText: "partial" } });
+    const report = await writeUsage(value.paths.execution, { evaluator_output: { finishReason: "length", finalText: "partial" } });
     await expect(consumeHermes(processHandle({ ...exit, stdout: "partial" }).handle, value, "", report))
       .rejects.toMatchObject({ code: "SOLVER_PROCESS_CRASHED" });
   },
@@ -95,7 +95,7 @@ test.each([{ code: 1, signal: null }, { code: 137, signal: null }, { code: 2, si
 
 test("rejects an empty answer (exit 1) instead of returning a blank result", async () => {
   const value = await context("empty");
-  const usagePath = await writeUsage(value.paths.agent, { completed: false });
+  const usagePath = await writeUsage(value.paths.execution, { completed: false });
   const process = processHandle({ stdout: "", stderr: "no answer", code: 1 });
 
   await expect(consumeHermes(process.handle, value, "", usagePath)).rejects.toMatchObject({ code: "SOLVER_PROCESS_CRASHED" });
@@ -107,14 +107,14 @@ test("keeps usage unknown when the usage file is missing", async () => {
   const value = await context("unknown-usage");
   const process = processHandle({ stdout: "done" });
 
-  const result = await consumeHermes(process.handle, value, "", join(value.paths.agent, "usage.json"));
+  const result = await consumeHermes(process.handle, value, "", join(value.paths.execution, "usage.json"));
   expect(result).toEqual({ finalText: "done", usage: { inputTokens: null, outputTokens: null, totalTokens: null } });
   expect((await evidence(value)).trajectory.extra.complete).toBe(true);
 });
 
 test("rejects an interrupted exit (SIGINT, code 130)", async () => {
   const value = await context("interrupt");
-  const usagePath = await writeUsage(value.paths.agent, { completed: false });
+  const usagePath = await writeUsage(value.paths.execution, { completed: false });
   const process = processHandle({ stdout: "", stderr: "interrupted", code: 130 });
   await expect(consumeHermes(process.handle, value, "", usagePath)).rejects.toMatchObject({ code: "SOLVER_PROCESS_CRASHED" });
 });
@@ -123,7 +123,7 @@ test("redacts the credential from stdout, stderr, and the synthesized evidence",
   const value = await context("redact");
   const secret = "hermes/secret+canary";
   const encoded = encodeURIComponent(secret);
-  const usagePath = await writeUsage(value.paths.agent, { input_tokens: 1, output_tokens: 1, total_tokens: 2 });
+  const usagePath = await writeUsage(value.paths.execution, { input_tokens: 1, output_tokens: 1, total_tokens: 2 });
   const process = processHandle({ stdout: `final ${secret}`, stderr: `stderr ${secret} ${encoded}` });
 
   const result = await consumeHermes(process.handle, value, secret, usagePath);
@@ -136,7 +136,7 @@ test("redacts the credential from stdout, stderr, and the synthesized evidence",
 test("stops the process and retains partial evidence when cancelled", async () => {
   const controller = new AbortController();
   const value = await context("cancel", controller.signal);
-  const usagePath = await writeUsage(value.paths.agent, { completed: false });
+  const usagePath = await writeUsage(value.paths.execution, { completed: false });
   const release = Promise.withResolvers<void>();
   const exited = Promise.withResolvers<{ code: number | null; signal: string | null }>();
   let stopped = 0;

@@ -13,7 +13,7 @@ import { runTask } from "../../src/core/execution/run-task.js";
 import { onDemand } from "../../src/core/preparation/task-preparation.js";
 import { harness } from "../fixtures/engine/fakes.js";
 import { storeRun } from "../fixtures/results/store-fixture.js";
-import { safeTaskKey } from "../../src/core/artifacts/artifacts.js";
+import { unitDigest } from "../../src/core/artifacts/artifacts.js";
 
 const enabled = process.env.EVALUATOR_HARBOR_DOCKER_TESTS === "1";
 const base: EnvironmentSpec = { image: "node:24.22.1-bookworm-slim", workdir: "/app", runtime: [], initialFiles: [], network: "none" };
@@ -49,7 +49,7 @@ test.skipIf(!enabled).each(["shared", "separate"] as const)("Harbor Docker %s gr
       value.components, source, signal());
     expect(record).toMatchObject({ executionStatus: "completed", assessment: { status: "valid" }, result: { payload: { verdict: { score: 1 } } }, cleanupStatus: "cleaned", collection: { artifacts: "not-produced", trajectory: "complete" } });
     expect(record.warnings ?? []).toEqual([]);
-    const attempt = join(value.config.experiment.output.directory, storeRun.runId, "tasks", safeTaskKey(ref.id), "attempts/first");
+    const attempt = join(value.config.experiment.output.directory, storeRun.runId, "tasks", unitDigest(ref.id), "attempts/first");
     expect(JSON.parse(await readFile(join(attempt, "verifier/reward.json"), "utf8"))).toEqual({ reward: 1 });
     await access(join(attempt, "agent/session.jsonl"));
     await expect(access(join(attempt, "artifacts/artifacts.tar"))).rejects.toMatchObject({ code: "ENOENT" });
@@ -59,7 +59,7 @@ test.skipIf(!enabled).each(["shared", "separate"] as const)("Harbor Docker %s gr
 test.skipIf(!enabled)("Harbor Docker shared verification preserves deliverables and admits private tests only after solve", async () => {
   const root = await mkdtemp(join(tmpdir(), "harbor-docker-")); const environment = new DockerEnvironment(); let session: EnvironmentSession | undefined;
   try {
-    const paths = { root, agent: join(root, "agent"), verifier: join(root, "verifier"), artifacts: join(root, "artifacts") };
+    const paths = { root, execution: join(root, "agent"), validation: join(root, "verifier"), products: join(root, "artifacts") };
     session = await environment.prepare({ ...base, sharedLogs: true }, paths, "solve", signal());
     expect((await exec(session, "test ! -f /tests/test.sh; mkdir -p /logs/artifacts; echo answer > /app/answer; echo output > /logs/artifacts/result.txt")).code).toBe(0);
     await writeFixture(root, { "task/tests/test.sh": 'test "$(cat /app/answer)" = answer || exit 5\nprintf \'{"reward":0.5,"f2p":1}\' > /logs/verifier/reward.json\nexit 1\n' });
@@ -68,22 +68,22 @@ test.skipIf(!enabled)("Harbor Docker shared verification preserves deliverables 
     const descriptor = await verifier.prepare({ id: "shared", taskDir: join(root, "task"), datasetDir: root, workdir: "/app", timeoutSeconds: 30 }, signal());
     expect(await verifier.verify({ descriptor, env: {} }, session, signal())).toMatchObject({ rewards: { reward: 0.5, f2p: 1 }, details: { exitCode: 1 } });
     expect((await readFile(join(root, "logs/artifacts/result.txt"), "utf8")).trim()).toBe("output");
-    expect(JSON.parse(await readFile(join(paths.verifier, "reward.json"), "utf8"))).toEqual({ reward: 0.5, f2p: 1 });
+    expect(JSON.parse(await readFile(join(paths.validation, "reward.json"), "utf8"))).toEqual({ reward: 0.5, f2p: 1 });
   } finally { await session?.dispose(signal()); await rm(root, { recursive: true, force: true }); }
 }, 180_000);
 
 test.skipIf(!enabled)("Harbor Docker separate verification restores a declared file with a different workdir", async () => {
   const root = await mkdtemp(join(tmpdir(), "harbor-artifacts-")); const environment = new DockerEnvironment(); const sessions: EnvironmentSession[] = [];
   try {
-    const paths = { root, agent: join(root, "agent"), verifier: join(root, "verifier"), artifacts: join(root, "artifacts") };
+    const paths = { root, execution: join(root, "agent"), validation: join(root, "verifier"), products: join(root, "artifacts") };
     const solve = await environment.prepare(base, paths, "solve", signal()); sessions.push(solve);
     await solve.transitionToVerification!(undefined, signal());
     expect((await exec(solve, "mkdir -p /logs/artifacts; printf patch > /logs/artifacts/model.patch")).code).toBe(0);
     await solve.quiesce!(signal());
-    const artifact = await solve.exportState({ kind: "artifacts", workdir: "/app", paths: ["/logs/artifacts/model.patch"] }, join(paths.artifacts, "artifacts.tar"), signal());
+    const artifact = await solve.exportState({ kind: "artifacts", workdir: "/app", paths: ["/logs/artifacts/model.patch"] }, join(paths.products, "artifacts.tar"), signal());
     const verify = await environment.prepare({ ...base, workdir: "/grading" }, paths, "verify", signal()); sessions.push(verify);
     await verify.restoreState(artifact, signal());
     expect((await exec(verify, "cat /logs/artifacts/model.patch")).stdout).toBe("patch");
-    await expect(solve.exportState({ kind: "artifacts", workdir: "/app", paths: ["/logs/artifacts/missing"] }, join(paths.artifacts, "missing.tar"), signal())).rejects.toThrow();
+    await expect(solve.exportState({ kind: "artifacts", workdir: "/app", paths: ["/logs/artifacts/missing"] }, join(paths.products, "missing.tar"), signal())).rejects.toThrow();
   } finally { await Promise.all(sessions.map(session => session.dispose(signal()))); await rm(root, { recursive: true, force: true }); }
 }, 180_000);

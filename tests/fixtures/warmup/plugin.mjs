@@ -22,7 +22,7 @@ export function apply(ctx) {
           verifyEnv: null, transfer: null };
       },
       async planRun(refs, source, signal) {
-        return { tasks: await Promise.all(refs.map(ref => benchmark.prepare(ref, source, signal))),
+        return { units: await Promise.all(refs.map(ref => benchmark.prepare(ref, source, signal))),
           preparation: { defaultTimeoutSeconds: 10 }, policy: { version: "fixture", source: "test" } };
       },
       verify: forbidden,

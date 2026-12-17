@@ -49,6 +49,7 @@ function summarizeProfiling(value: JsonValue | undefined) {
         ...(textValues.length ? { textValues } : {}) }];
     }));
     return { name: typeof kernel.name === "string" ? kernel.name : "unknown",
+      metricUnits: object(object(profile.metadata).metricUnits),
       blockCount: Object.keys(blocks).length, sampleCount: samples.length, values,
       outputPolicy: typeof metadata.outputPolicy === "string" ? metadata.outputPolicy : null,
       upstreamCommit: typeof metadata.upstreamCommit === "string" ? metadata.upstreamCommit : null,
@@ -88,11 +89,20 @@ export class KernelMetrics implements Metrics {
     for (const group of ["hbm", "pmu", "cache"]) {
       const data = rows.flatMap(row => row.profiling?.kernels.flatMap(kernel => {
         const values = Object.fromEntries(Object.entries(kernel.values).filter(([name]) =>
-          name.toLowerCase().split(/[^a-z0-9]+/u).includes(group)));
-        return Object.keys(values).length ? [{ unitId: row.unitId, kernel: kernel.name, values }] : [];
+          (group === "cache" ? /cache|(?:^|_)l2(?:_|$)/iu : group === "hbm" ? /hbm/iu : /pmu/iu).test(name)));
+        return Object.keys(values).length ? [{ unitId: row.unitId, kernel: kernel.name, values, units: kernel.metricUnits, evidencePath: row.evidencePath }] : [];
       }) ?? []);
-      if (data.length) files.push(metricFile("hardware", group, data, coverage(profiled, profilingRequested),
-        definition(group, "source-defined", "range", "profiled-kernels", data.length)));
+      if (data.length) {
+        const ids = new Set(data.flatMap(item => Object.keys(item.values)));
+        const definitions = [...ids].map(id => {
+          const units = new Set(data.map(item => item.units[id]).filter(unit => typeof unit === "string" && unit));
+          const unit = units.size === 1 ? [...units][0] : null;
+          return definition(id, typeof unit === "string" ? unit : "unknown", "range", "numeric-counter-samples",
+            data.reduce((sum, item) => sum + (item.values[id]?.available ?? 0), 0));
+        });
+        files.push(metricFile("hardware", group, data,
+          coverage(new Set(data.map(item => item.unitId)).size, profilingRequested), ...definitions));
+      }
     }
     return { value, files };
   }
@@ -122,7 +132,7 @@ export class KernelMetrics implements Metrics {
     const binary = rows.some(row => row.passed !== null);
     const valid = rows.filter(r => r.valid).length, passed = rows.filter(r => r.passed).length;
     const speedups = rows.flatMap(r => r.speedup === null ? [] : [r.speedup]);
-    const selected = snapshot.run.units.map(unit => unit.id).length, faster = speedups.filter(s => s > 1).length;
+    const selected = snapshot.run.units.length, faster = speedups.filter(s => s > 1).length;
     const profilingRequested = rows.filter(row => row.profilingRequested).length;
     const profiled = rows.filter(row => row.profiling?.status === "completed").length;
     const profilingErrors = rows.filter(row => row.profiling?.status === "failed").length;

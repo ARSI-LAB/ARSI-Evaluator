@@ -29,7 +29,7 @@ test.skipIf(process.env.EVALUATOR_TEST_DOCKER !== "1" || process.platform !== "l
     const asset = join(context, "package.json");
     await writeFile(asset, "{}", { mode: 0o600 });
     const attempt = join(context, "attempt");
-    const paths = { root: attempt, agent: join(attempt, "agent"), verifier: join(attempt, "verifier"), artifacts: join(attempt, "artifacts") };
+    const paths = { root: attempt, execution: join(attempt, "agent"), validation: join(attempt, "verifier"), products: join(attempt, "artifacts") };
     session = await environment.prepare({ image, workdir: "/workspace", initialFiles: [], runtime: [], network: "none", installation: {
       id: "private-nonroot", files: [{ source: asset, target: "package.json" }], commands: [],
       probes: [{ executable: "node", args: ["-e", "if(process.env.EXPECT_TASK_USER&&process.getuid()===0)throw Error('privileged probe');require('fs').readFileSync('package.json')"] }],
@@ -39,7 +39,7 @@ test.skipIf(process.env.EVALUATOR_TEST_DOCKER !== "1" || process.platform !== "l
     expect(proof).toMatchObject({ code: 0, stdout: "nonroot-ok\n" });
     expect((await stat(attempt)).mode & 0o777).toBe(0o700);
     await session.quiesce!(signal);
-    expect((await stat(paths.agent)).mode & 0o777).toBe(0o700);
+    expect((await stat(paths.execution)).mode & 0o777).toBe(0o700);
     await session.transitionToVerification!(undefined, signal);
     const verified = await run("require('fs').writeFileSync('/logs/verifier/reward.txt','0')");
     expect(verified.code).toBe(0);
@@ -51,8 +51,8 @@ test.skipIf(process.env.EVALUATOR_TEST_DOCKER !== "1" || process.platform !== "l
     expect(manifest.entries.find(entry => entry.path === "payload/0")?.mode).toBe(0o555);
     expect(manifest.entries.find(entry => entry.path === "payload/0/nested/export.txt")?.mode).toBe(0o444);
     await session.dispose(signal); session = undefined;
-    expect((await stat(paths.verifier)).mode & 0o777).toBe(0o700);
-    expect((await stat(join(paths.agent, "child.log"))).uid).toBe(process.getuid?.());
+    expect((await stat(paths.validation)).mode & 0o777).toBe(0o700);
+    expect((await stat(join(paths.execution, "child.log"))).uid).toBe(process.getuid?.());
   } finally {
     process.umask(previous);
     if (previousPip === undefined) delete process.env.PIP_INDEX_URL;

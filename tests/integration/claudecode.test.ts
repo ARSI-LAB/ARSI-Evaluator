@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import { Evaluator } from "../../src/index.js";
-import { safeTaskKey } from "../../src/core/artifacts/artifacts.js";
+import { unitDigest } from "../../src/core/artifacts/artifacts.js";
 import { PINNED_NODE_IMAGE } from "../../src/infrastructure/containers/runtime-contract.js";
 import { LocalEnvironment } from "../../src/plugins/environments/local/environment.js";
 import { ClaudeCodeSolver } from "../../src/domains/harness/solvers/claudecode.js";
@@ -64,7 +64,7 @@ async function checkEvidence(agent: string): Promise<void> {
 
 test.skipIf(!enabled("local")).each(["none", "model-api"] as const)("Claude local hides both web tools on %s by default", async network => {
   const root = await mkdtemp(join(tmpdir(), "arsi-claude-network-"));
-  const paths = { root, agent: join(root, "agent"), verifier: join(root, "verifier"), artifacts: join(root, "artifacts") };
+  const paths = { root, execution: join(root, "agent"), validation: join(root, "verifier"), products: join(root, "artifacts") };
   const fixture = await messagesFixture(false, []);
   const signal = AbortSignal.timeout(180_000);
   try {
@@ -91,7 +91,7 @@ test.skipIf(!enabled("local"))("Claude Code uses Bash locally and limits native 
   const steps: Tool[] = [];
   const fixture = await messagesFixture(false, steps);
   const signal = AbortSignal.timeout(900_000);
-  const paths = { root, agent: join(root, "agent"), verifier: join(root, "verifier"), artifacts: join(root, "artifacts") };
+  const paths = { root, execution: join(root, "agent"), validation: join(root, "verifier"), products: join(root, "artifacts") };
   const key = { runId: "local", unitId: "file-test", attemptId: "first" };
   const solver = new ClaudeCodeSolver({
     model: { name: model, endpoint: fixture.endpoint, provider: null, api: "anthropic-messages", maxTokens: 1024, contextWindow: 200_000 },
@@ -139,7 +139,7 @@ test.skipIf(!enabled("local"))("Claude Code uses Bash locally and limits native 
       expect(fixture.requests[7]?.input.slice(-600)).toContain('"is_error":true');
       expect(fixture.requests[8]?.input).toMatch(/"type":"tool_result","content":"written(?:\\n)?"/u);
       expect(await readFile(join(session.workdir, "result.txt"), "utf8")).toBe("answer");
-      await checkEvidence(paths.agent);
+      await checkEvidence(paths.execution);
     } finally {
       await session.dispose(AbortSignal.timeout(10_000));
     }

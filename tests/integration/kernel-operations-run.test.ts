@@ -3,7 +3,7 @@ import { KernelBenchmark, parseKernelConfig } from "../../src/domains/operator/b
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { afterEach, expect, test } from "vitest";
-import { safeTaskKey } from "../../src/core/artifacts/artifacts.js";
+import { unitDigest } from "../../src/core/artifacts/artifacts.js";
 import { rebuildReport } from "../../src/application/report/index.js";
 import { Evaluator } from "../../src/application/evaluator.js";
 

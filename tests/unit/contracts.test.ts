@@ -9,7 +9,7 @@ import type {
   Reporter,
   RunStore,
   Solver,
-  TaskScheduler,
+  UnitScheduler,
 } from "../../src/index.js";
 import {
   benchmarkFixture,
@@ -48,5 +48,5 @@ test("fixture 覆盖八类插件角色", () => {
   expectTypeOf(metricsFixture).toMatchTypeOf<Metrics>();
   expectTypeOf(reporterFixture).toMatchTypeOf<Reporter>();
   expectTypeOf(runStoreFixture).toMatchTypeOf<RunStore>();
-  expectTypeOf(schedulerFixture).toMatchTypeOf<TaskScheduler>();
+  expectTypeOf(schedulerFixture).toMatchTypeOf<UnitScheduler>();
 });

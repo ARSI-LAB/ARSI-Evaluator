@@ -15,7 +15,7 @@ import { assertMeasurement, type InferenceResult } from "./result.js";
 async function openSession(input: PreparedWorkload, context: ProtocolContext) {
   const driver = context.component("driver", driverContract);
   const { environment, prepared } = context;
-  await mkdir(context.paths.agent, { recursive: true });
+  await mkdir(context.paths.execution, { recursive: true });
   const spec = input.environment;
   if (prepared) return context.environments.acquire(spec, "solve");
   const installation = await driver.runtimeInstallation?.(context.signal);
@@ -65,7 +65,7 @@ async function measure(task: PreparedWorkload, name: string, session: Environmen
   const prefix = service ? name + "/" : "";
   if (driver.trajectory) evidence.trajectory(prefix + "driver/trajectory.json", prefix + "driver/session.jsonl",
     service ? { stage: name } : { primary: true });
-  evidence.register(prefix + "agentx-summary.json", { kind: "agentx-summary", ...(service && { stage: name }) });
+  evidence.register(name + "/agentx-summary.json", { kind: "agentx-summary", ...(service && { stage: name }) });
   evidence.register(name + "/outputs", { kind: "measurement", stage: name }, true);
   evidence.register(name + "/outputs/session.jsonl", { kind: "request-records", stage: name, format: "jsonl" });
   evidence.artifacts(spec || service ? name + "/outputs" : "artifacts");

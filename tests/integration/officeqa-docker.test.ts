@@ -43,8 +43,8 @@ test.skipIf(!enabled).each(["parsed-json", "pdf"] as const)("OfficeQA %s Docker 
         cwd: "/workspace", env: {}, input: null }, context.signal), context.signal);
       expect(output.code, output.stderr).toBe(0); expect(output.stdout).toContain("21.58");
       const answer = output.stdout.match(/\d+\.\d+/)?.[0]; if (!answer) throw new Error("No extracted answer");
-      await writeFile(join(context.paths.agent, "trajectory.json"), fixtureTrajectory([1, 2], context.key));
-      await writeFile(join(context.paths.agent, "session.jsonl"), "{}\n");
+      await writeFile(join(context.paths.execution, "trajectory.json"), fixtureTrajectory([1, 2], context.key));
+      await writeFile(join(context.paths.execution, "session.jsonl"), "{}\n");
       return { finalText: `<FINAL_ANSWER>${answer}</FINAL_ANSWER>`, usage: { inputTokens: null, outputTokens: null, totalTokens: null } };
     };
     config.experiment.environment = { name: "docker", config: {} };

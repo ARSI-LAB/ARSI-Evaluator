@@ -70,7 +70,7 @@ test("unconfigured collection keeps a shared-workspace submission readable and p
   value.components.benchmark.verify = async (_task, _result, session) => {
     if (!session) throw new Error("Missing shared grading environment");
     expect(await readFile(join(session.workdir, "result.md"), "utf8")).toBe("delivered answer");
-    verifierOutput = join(session.verifierOutputDir, "score.json");
+    verifierOutput = join(session.validationOutputDir, "score.json");
     await writeFile(verifierOutput, '{"reward":1}\n');
     return { score: 1, passed: true, details: {} };
   };

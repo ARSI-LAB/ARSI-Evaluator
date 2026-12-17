@@ -25,7 +25,7 @@ test.skipIf(!enabled)("Docker uploads resolve the image workdir alias and reject
     const attempt = join(root, "attempt");
     session = await new DockerEnvironment({ platform: "linux/amd64" }).prepare({
       image, workdir: "/var/run/job", runtime: [], network: "none", initialFiles: [{ source, target: "input" }],
-    }, { root: attempt, agent: join(attempt, "agent"), verifier: join(attempt, "verifier"), artifacts: join(attempt, "artifacts") }, "solve", signal);
+    }, { root: attempt, execution: join(attempt, "agent"), validation: join(attempt, "verifier"), products: join(attempt, "artifacts") }, "solve", signal);
     await session.upload(source, "/var/run/job/uploaded", signal);
     const result = await readProcess(await session.start({
       executable: "cat", args: ["input", "uploaded"], cwd: session.workdir, env: {}, input: null,
@@ -63,7 +63,7 @@ test.skipIf(!enabled).each(["nobody", "dev"] as const)(
       };
       const attempt = join(root, "attempt");
       session = await new DockerEnvironment().prepare(spec, {
-        root: attempt, agent: join(attempt, "agent"), verifier: join(attempt, "verifier"), artifacts: join(attempt, "artifacts"),
+        root: attempt, execution: join(attempt, "agent"), validation: join(attempt, "verifier"), products: join(attempt, "artifacts"),
       }, "solve", signal());
       const activeSession = session;
       const execute = async (code: string) => {

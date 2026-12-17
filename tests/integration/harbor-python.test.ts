@@ -83,10 +83,10 @@ async function fixture() {
   const dataset = join(root, "dataset"); const output = join(root, "verifier");
   await mkdir(join(dataset, "tests"), { recursive: true }); await mkdir(output);
   const operations: string[] = []; const variables: Record<string, string>[] = [];
-  const session: EnvironmentSession = { id: "verify", workdir: "/workspace", agentOutputDir: root, verifierOutputDir: output, metadata: { phase: "verify" },
+  const session: EnvironmentSession = { id: "verify", workdir: "/workspace", executionOutputDir: root, validationOutputDir: output, metadata: { phase: "verify" },
     async start(command) { operations.push("exec"); variables.push(command.env); return { stdout: (async function* () { yield Buffer.from("graded"); })(), stderr: (async function* () {})(), done: Promise.resolve({ code: 0, signal: null }), async stop() {} }; },
     async upload(source, target) { operations.push(target); if (target.endsWith("generated.py")) expect(await readFile(source, "utf8")).toBe("temporary private verifier");
-      if (target === session.verifierOutputDir) await cp(source, output, { recursive: true }); },
+      if (target === session.validationOutputDir) await cp(source, output, { recursive: true }); },
     async download(_source, target) { operations.push("download"); await writeFile(join(target, "test-stdout.txt"), "fixture-judge-secret"); },
     async exportState() { throw new Error("unused"); }, async restoreState() {}, async dispose() {} };
   return { root, output, task: { id: "fixture", taskDir: dataset, datasetDir: dataset, workdir: "/workspace", timeoutSeconds: 5 }, session, operations, variables };
@@ -98,10 +98,10 @@ test("Python bridge proxies verifier operations and redacts judge credentials fr
   expect(evidence.rewards).toEqual({ reward: 0.75, f2p: 1 });
   expect(evidence.details).toMatchObject({ judge_endpoint: "http://host.docker.internal:1234/v1" });
   expect(JSON.stringify(evidence)).not.toContain("fixture-judge-secret");
-  expect(value.operations).toEqual(["exec", "/tests", "/tests/generated.py", "download", value.session.verifierOutputDir]);
+  expect(value.operations).toEqual(["exec", "/tests", "/tests/generated.py", "download", value.session.validationOutputDir]);
   expect(value.variables[0]?.KEY).toBe("fixture-judge-secret");
-  expect(await readFile(join(value.session.verifierOutputDir, "score.json"), "utf8")).not.toContain("fixture-judge-secret");
-  expect(await readFile(join(value.session.verifierOutputDir, "test-stdout.txt"), "utf8")).not.toContain("fixture-judge-secret");
+  expect(await readFile(join(value.session.validationOutputDir, "score.json"), "utf8")).not.toContain("fixture-judge-secret");
+  expect(await readFile(join(value.session.validationOutputDir, "test-stdout.txt"), "utf8")).not.toContain("fixture-judge-secret");
 });
 
 test("Python verifier accepts an omitted phase ceiling and follows the caller signal", async () => {
@@ -113,7 +113,7 @@ test("Python verifier accepts an omitted phase ceiling and follows the caller si
 
 test("Python evidence is uploaded to an environment path rather than copied to a host absolute path", async () => {
   const value = await fixture();
-  value.session.verifierOutputDir = "/logs/verifier";
+  value.session.validationOutputDir = "/logs/verifier";
   await runPythonVerifier(value.task, value.session, "fixture:Verifier", {}, "fixture-verifier", AbortSignal.timeout(5000), [], "fixture@sha256:" + "a".repeat(64));
   expect(value.operations.at(-1)).toBe("/logs/verifier");
   expect(JSON.parse(await readFile(join(value.output, "score.json"), "utf8"))).toEqual({});
@@ -138,7 +138,7 @@ test.each([false, true])("Python verifier injects a model route only with an exp
   const receipt = await verifier.runtime.materialize(descriptor, signal);
   expect(dockerState.calls.every(args => args[0] === "image")).toBe(true);
   const handle = await verifier.runtime.prepare(descriptor, receipt, { key, signal,
-    paths: { root: value.root, agent: value.root, verifier: value.output, artifacts: value.root } });
+    paths: { root: value.root, execution: value.root, validation: value.output, products: value.root } });
   try { await handle.verify(solved, value.session, signal); }
   finally { await handle.dispose(AbortSignal.timeout(5000)); }
   expect(value.variables[0]).toEqual(enabled ? {

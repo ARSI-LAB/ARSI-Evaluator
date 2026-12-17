@@ -18,10 +18,10 @@ import { classifyError } from "../../core/errors/classify.js";
 import { redactDiagnostic } from "../../core/errors/diagnostics.js";
 import { EvaluatorError } from "../../core/errors/evaluator-error.js";
 import type { FileManifest, RunManifest, UnitPreparationTiming } from "../../core/contracts/result.js";
-import type { UnitTask } from "../../core/contracts/protocol.js";
+import type { PreparedUnit } from "../../core/contracts/protocol.js";
 import type { JsonValue } from "../../core/contracts/task.js";
 import { validateLayout } from "../../core/results/layout.js";
-import { resultDirectory, safeTaskKey } from "../../core/artifacts/artifacts.js";
+import { resultDirectory, unitDigest } from "../../core/artifacts/artifacts.js";
 import { TransferClient } from "../../infrastructure/transfer/client.js";
 import { validateUploadManifest } from "../../infrastructure/transfer/protocol.js";
 import { assertWorkerVersions, localizePortableSelection, validateRemoteJob } from "../../infrastructure/ray/protocol.js";
@@ -30,8 +30,8 @@ import { parseNodeConfig, type NodeConfig } from "../../infrastructure/ray/node-
 import { ProgressPublisher } from "../../core/progress/progress-wire.js";
 import { progressOperation } from "../../core/progress/progress-operation.js";
 import { assertEnvironmentTimeouts } from "../../core/preparation/preparation-validation.js";
-import { createTaskMaterializer } from "../../core/preparation/materialize-task.js";
-import type { TaskPreparation } from "../../core/preparation/task-preparation.js";
+import { createUnitMaterializer } from "../../core/preparation/materialize-task.js";
+import type { UnitPreparation } from "../../core/preparation/task-preparation.js";
 
 export async function executeRemoteNode(input: unknown, node: NodeConfig, token: string, registry: PluginRegistry): Promise<unknown> {
   if (Number(process.versions.node.split(".")[0]) !== 24) throw new Error("Ray node requires Node 24");
@@ -183,9 +183,9 @@ export async function executeRemoteNode(input: unknown, node: NodeConfig, token:
       return source;
     });
     const preparationFile = remote.preparation
-      ? join(node.outputRoot, "preparations", key.runId, remote.preparation.roundId, `${safeTaskKey(key.unitId)}.json`)
+      ? join(node.outputRoot, "preparations", key.runId, remote.preparation.roundId, `${unitDigest(key.unitId)}.json`)
       : null;
-    let preparation: TaskPreparation = { state: "on-demand" };
+    let preparation: UnitPreparation = { state: "on-demand" };
     if (remote.preparation?.mode === "prepare") {
       const source = await validateSource();
       const sourcePlugin = components.benchmark;
@@ -196,12 +196,12 @@ export async function executeRemoteNode(input: unknown, node: NodeConfig, token:
         throw new Error("Invalid prepared task identity or transfer");
       const timing: UnitPreparationTiming = preparationTiming = { unitId: key.unitId, status: "preparing", queuedAt: new Date().toISOString(),
         startedAt: new Date().toISOString(), finishedAt: null, queueDurationMs: 0, durationMs: null, phaseDurationMs: {} };
-      const ready = await createTaskMaterializer(components, { sensitiveValues: secrets, onProgress: progress.observe })(
-        { state: "described", task }, cancellation.signal, { roundId: remote.preparation.roundId, attemptId: key.attemptId, timing,
+      const ready = await createUnitMaterializer(components, { sensitiveValues: secrets, onProgress: progress.observe })(
+        { state: "described", unit: task }, cancellation.signal, { roundId: remote.preparation.roundId, attemptId: key.attemptId, timing,
           concurrency: remote.preparation.concurrency, defaultTimeoutSeconds: remote.preparation.defaultTimeoutSeconds,
           roundSignal: cancellation.signal,
           ...(remote.preparation.environmentTimeoutSeconds === null ? {} : { environmentTimeoutSeconds: remote.preparation.environmentTimeoutSeconds }) });
-      const evidence = { task: ready.task, packageDigest, source, configFingerprint: remote.job.configFingerprint };
+      const evidence = { unit: ready.unit, packageDigest, source, configFingerprint: remote.job.configFingerprint };
       const digest = fingerprintConfig(evidence);
       cancellation.signal.throwIfAborted();
       await mkdir(dirname(preparationFile!), { recursive: true });
@@ -218,11 +218,11 @@ export async function executeRemoteNode(input: unknown, node: NodeConfig, token:
       // the entire local receipt before trusting any private paths or image IDs.
       if (fingerprintConfig(evidence as JsonValue) !== remote.preparation.digest)
         throw new Error("Node preparation receipt differs from the ready barrier");
-      const receipt = evidence as { task: UnitTask; packageDigest: string; source: JsonValue; configFingerprint: string };
+      const receipt = evidence as { unit: PreparedUnit; packageDigest: string; source: JsonValue; configFingerprint: string };
       if (receipt.packageDigest !== packageDigest || receipt.configFingerprint !== remote.job.configFingerprint ||
-        fingerprintConfig(receipt.source) !== fingerprintConfig(remote.source) || unitId(receipt.task) !== key.unitId)
+        fingerprintConfig(receipt.source) !== fingerprintConfig(remote.source) || unitId(receipt.unit) !== key.unitId)
         throw new Error("Node preparation receipt differs from dispatch");
-      preparation = { state: "ready", task: receipt.task };
+      preparation = { state: "ready", unit: receipt.unit };
     }
     const unit = remote.job.unit;
     if (!unit || unit.id !== key.unitId) throw new Error("Missing assigned Ray unit");

@@ -79,14 +79,14 @@ export function parseCommand(argv: string[], extensions: CliExtensions = { comma
     return { overrides, ...networkOptions(opts), ...(opts.patch === undefined ? {} : { patchPath: resolve(opts.patch) }) };
   };
   for (const name of ["run", "warmup", "doctor", "inspect"] as const) {
-    const cmd = network(patch(program.command(name).description(name === "run" ? "Execute an experiment and save results" : name === "warmup" ? "Prepare task images and runtimes without solving tasks" : name === "inspect" ? "Show resolved experiment, network settings and solver source without downloads" : "Check experiment configuration, runtime prerequisites, and network connectivity")
+    const cmd = network(patch(program.command(name).description(name === "run" ? "Execute an experiment and save results" : name === "warmup" ? "Prepare images and runtimes without executing units" : name === "inspect" ? "Show resolved experiment, network settings and solver source without downloads" : "Check experiment configuration, runtime prerequisites, and network connectivity")
       .argument("<yaml>", "Experiment YAML file")));
     if (name === "run") model(cmd);
     if (name === "run" || name === "warmup") {
       progress(cmd).option("--unit-ids-file <json>", "Select units from a JSON object containing a unitIds array; overrides sampling");
     }
-    if (name === "run") cmd.option("--allow-native-auth-in-docker", "Allow personal credentials in trusted local Docker tasks")
-      .option("--dry-run", "Resolve the dataset and list selected unit IDs without solving tasks")
+    if (name === "run") cmd.option("--allow-native-auth-in-docker", "Allow personal credentials in trusted local Docker environments")
+      .option("--dry-run", "Resolve the dataset and list selected unit IDs without executing units")
       .addOption(new Option("--resume [run-id]", "Resume a saved run; omit the ID to select automatically").conflicts("dryRun"));
     cmd.addHelpText("after", `\nExample:\n  arsi-evaluator ${name} experiment.yaml`);
     cmd.action((file: string, opts: Options) => {

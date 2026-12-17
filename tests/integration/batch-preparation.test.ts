@@ -116,11 +116,11 @@ test("all solve and verify environments become ready before any attempt starts",
 
 test("a batch scheduler that omits a task cannot dispatch it with unprepared dependencies", async () => {
   const { components, config, inputs } = await fixture();
-  const prepare = components.scheduler.prepareTasks!.bind(components.scheduler);
-  components.scheduler.prepareTasks = async (...args) => {
+  const prepare = components.scheduler.prepareUnits!.bind(components.scheduler);
+  components.scheduler.prepareUnits = async (...args) => {
     const scheduled = await prepare(...args);
     if (scheduled.pipeline) throw new Error("Expected a batch");
-    return { tasks: scheduled.tasks.slice(1) };
+    return { units: scheduled.units.slice(1) };
   };
   await expect(runEngine({ components, config, signal: new AbortController().signal }))
     .rejects.toThrow("Batch preparation differs from locked task plan");
@@ -162,7 +162,7 @@ test.each([undefined, 1, 2])("batch preparation concurrency %s preserves the bar
     }
     return spec;
   };
-  const prepareTasks = vi.spyOn(components.scheduler, "prepareTasks");
+  const prepareUnits = vi.spyOn(components.scheduler, "prepareUnits");
   const running = runEngine({ components, config, signal: new AbortController().signal });
   try {
     await vi.waitFor(() => expect(started).toHaveLength(concurrency ?? 2));
@@ -184,8 +184,8 @@ test.each([undefined, 1, 2])("batch preparation concurrency %s preserves the bar
   const snapshot = await running;
   expect(snapshot.run.status).toBe("completed");
   expect(maximum).toBe(concurrency ?? 2);
-  const prepared: ScheduledPreparation = await prepareTasks.mock.results[0]?.value;
-  expect(prepared?.tasks?.map(task => unitId(task))).toEqual(["a", "b", "c"]);
+  const prepared: ScheduledPreparation = await prepareUnits.mock.results[0]?.value;
+  expect(prepared?.units?.map(task => unitId(task))).toEqual(["a", "b", "c"]);
   expect(snapshot.run.preparationRounds?.[0]?.concurrency ?? 1).toBe(concurrency ?? 2);
 });
 
@@ -217,7 +217,7 @@ test.each(["cancel", "deadline"] as const)("concurrent batch %s drains workers a
   expect(started).toEqual(["a", "b"]);
   const snapshot = await components.store.snapshot();
   expect(snapshot.run.status).toBe(mode === "cancel" ? "cancelled" : "error");
-  expect(snapshot.run.preparationRounds?.[0]?.tasks).toEqual([
+  expect(snapshot.run.preparationRounds?.[0]?.units).toEqual([
     expect.objectContaining({ unitId: "a", status: "cancelled" }),
     expect.objectContaining({ unitId: "b", status: "cancelled" }),
     expect.objectContaining({ unitId: "c", status: "cancelled", startedAt: null }),
@@ -235,7 +235,7 @@ test("one failed concurrent batch task preserves successful preparations", async
   const snapshot = await runEngine({ components, config, signal: new AbortController().signal });
   expect(inputs.map(input => input.id).sort()).toEqual(["a", "c"]);
   expect(snapshot.records.find(record => record.key.unitId === "b")).toMatchObject({ executionStatus: "failed", assessment: { status: "unavailable" } });
-  expect(snapshot.run.preparationRounds?.[0]?.tasks?.map(task => task.status)).toEqual(["ready", "error", "ready"]);
+  expect(snapshot.run.preparationRounds?.[0]?.units?.map(task => task.status)).toEqual(["ready", "error", "ready"]);
 });
 
 test("batch deadline records started failures and leaves queued preparations pending without solving", async () => {
@@ -270,7 +270,7 @@ test("a task preparation deadline stops an aborting batch without assigning its 
   expect(snapshot.records).toHaveLength(1);
   expect(snapshot.records[0]).toMatchObject({ key: { unitId: "a" }, errors: [expect.objectContaining({ code: "ENV_PREPARATION_TIMEOUT" })] });
   expect(snapshot.pendingUnitIds).toEqual(["b", "c"]);
-  expect(snapshot.run.preparationRounds?.[0]?.tasks?.map(task => task.status)).toEqual(["error", "cancelled", "cancelled"]);
+  expect(snapshot.run.preparationRounds?.[0]?.units?.map(task => task.status)).toEqual(["error", "cancelled", "cancelled"]);
   expect(events).not.toContain("solve.environment");
 });
 
@@ -283,7 +283,7 @@ test("a required environment failure aborts the batch without scores", async () 
   expect(snapshot.records).toHaveLength(3);
   expect(snapshot.records.every(record => record.executionStatus === "failed" && harnessResult(record)?.verdict == null)).toBe(true);
   expect(snapshot.pendingUnitIds).toEqual([]);
-  expect(snapshot.run.preparationRounds?.[0]?.tasks?.every(task => task.failure?.message.includes("build unavailable"))).toBe(true);
+  expect(snapshot.run.preparationRounds?.[0]?.units?.every(task => task.failure?.message.includes("build unavailable"))).toBe(true);
 });
 
 test("resuming a failed preparation retains history and opens a new round", async () => {

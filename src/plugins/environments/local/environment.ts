@@ -216,8 +216,8 @@ class LocalSession implements EnvironmentSession {
   constructor(
     private readonly workspace: string,
     readonly workdir: string,
-    readonly agentOutputDir: string,
-    readonly verifierOutputDir: string,
+    readonly executionOutputDir: string,
+    readonly validationOutputDir: string,
     phase: "solve" | "verify",
     runtimes: { name: string; version: string; executable: string }[],
     runtime?: RuntimeLocation,
@@ -277,8 +277,8 @@ class LocalSession implements EnvironmentSession {
     if (this.quiesced) throw new Error("Session is quiesced; new work is forbidden");
     this.active();
     aborted(signal);
-    const verifierTarget = this.metadata.phase === "verify" && isAbsolute(target) && isWithin(this.verifierOutputDir, target)
-      ? this.verifierOutputDir : null;
+    const verifierTarget = this.metadata.phase === "verify" && isAbsolute(target) && isWithin(this.validationOutputDir, target)
+      ? this.validationOutputDir : null;
     const runtimeTarget = verifierTarget ?? (
       isAbsolute(target) && this.runtime?.stateRoot !== undefined && isWithin(this.runtime.stateRoot, target)
         ? this.runtime.stateRoot
@@ -450,8 +450,8 @@ export class LocalEnvironment implements Environment {
     if (spec.image !== null)
       throw new LocalEnvironmentError("ENV_CAPABILITY_UNSUPPORTED", "local environment cannot run container images");
     await Promise.all([
-      writableDirectory(paths.agent, "agent output directory"),
-      writableDirectory(paths.verifier, "verifier output directory"),
+      writableDirectory(paths.execution, "agent output directory"),
+      writableDirectory(paths.validation, "verifier output directory"),
     ]);
     const runtimes = [];
     for (const requirement of spec.runtime) runtimes.push(await checkRuntime(requirement));
@@ -486,7 +486,7 @@ export class LocalEnvironment implements Environment {
       await mkdir(workdir, { recursive: true });
       await access(workdir, constants.R_OK | constants.W_OK);
       aborted(signal);
-      return new LocalSession(workspace, workdir, paths.agent, paths.verifier, phase, runtimes, runtime, spec.env, spec.network);
+      return new LocalSession(workspace, workdir, paths.execution, paths.validation, phase, runtimes, runtime, spec.env, spec.network);
     } catch (error) {
       await rm(createdWorkspace, { recursive: true, force: true });
       throw error;

@@ -77,7 +77,7 @@ test("three concurrency points publish independent reports, metrics and working 
     expect(saved.data.points).toHaveLength(1);
     expect(saved.data.points[0].measurement.workload.concurrency).toBe(n);
     expect(JSON.parse(await readFile(join(location, "metrics/efficiency/tokens.json"), "utf8")).data).toMatchObject({ selected: 1, recorded: 1, totalTokens: { total: n * 110 } });
-    expect(JSON.parse(await readFile(join(location, "metrics/efficiency/duration.json"), "utf8")).data).toMatchObject({ runWallTimeMs: n * 1000, tasks: { count: 1 } });
+    expect(JSON.parse(await readFile(join(location, "metrics/efficiency/duration.json"), "utf8")).data).toMatchObject({ runWallTimeMs: n * 1000, units: { count: 1 } });
     expect(JSON.parse(await readFile(join(location, "metrics/execution/accounting.json"), "utf8")).data).toMatchObject({ attempts: 1, durationMs: n * 1000 });
     expect(report).toContain("#### NPU 4 / chip 0");
     expect(report).toContain(`snapshotDigest: ${saved.snapshotDigest}`);
@@ -148,10 +148,10 @@ test("report snapshot filters preparation, remote attempts and past attempts to 
   const snapshot = await store.snapshot();
   const unitId = "agentx-256k-standard-c4";
   snapshot.run.preparationRounds = [{ id: "shared", unitIds: snapshot.run.units.map(unit => unit.id),
-    policy: { version: "fixture", source: "fixture" }, budgetSeconds: 3600,
+    policy: { version: "fixture", source: "fixture" }, timeoutPolicy: "unit-concurrency-v1", budgetSeconds: 3600,
     startedAt: snapshot.run.startedAt, deadlineAt: "2026-09-18T01:00:00.000Z",
     finishedAt: "2026-09-18T00:00:09.000Z", status: "error", error: "sibling preparation failed",
-    tasks: snapshot.run.units.map(unit => unit.id).map(id => ({ unitId: id, status: "ready", queuedAt: snapshot.run.startedAt,
+    units: snapshot.run.units.map(unit => unit.id).map(id => ({ unitId: id, status: "ready", queuedAt: snapshot.run.startedAt,
       startedAt: snapshot.run.startedAt, finishedAt: "2026-09-18T00:00:02.000Z",
       queueDurationMs: 0, durationMs: 2000, phaseDurationMs: {} })) }];
   snapshot.run.remoteAttempts = snapshot.records.map(record => ({ key: record.key,
@@ -162,14 +162,14 @@ test("report snapshot filters preparation, remote attempts and past attempts to 
   expect(selected.run.preparationRounds?.[0]).toMatchObject({ unitIds: [unitId], status: "ready",
     finishedAt: "2026-09-18T00:00:02.000Z" });
   expect(selected.run.preparationRounds?.[0]?.error).toBeUndefined();
-  expect(selected.run.preparationRounds?.[0]?.tasks).toHaveLength(1);
+  expect(selected.run.preparationRounds?.[0]?.units).toHaveLength(1);
   expect(selected.run.pluginVersions).not.toBe(snapshot.run.pluginVersions);
   expect(selected.records[0]?.key).not.toBe(snapshot.records[1]?.key);
   expect(selected.attemptHistory?.[0]?.key).not.toBe(snapshot.attemptHistory?.[1]?.key);
   expect(selected.run.remoteAttempts?.[0]).not.toBe(snapshot.run.remoteAttempts[1]);
-  expect(selected.run.preparationRounds?.[0]?.tasks?.[0]).not.toBe(snapshot.run.preparationRounds[0]?.tasks?.[1]);
+  expect(selected.run.preparationRounds?.[0]?.units?.[0]).not.toBe(snapshot.run.preparationRounds[0]?.units?.[1]);
   expect(snapshot.run.units.map(unit => unit.id)).toHaveLength(3);
-  expect(snapshot.run.preparationRounds[0]?.tasks).toHaveLength(3);
+  expect(snapshot.run.preparationRounds[0]?.units).toHaveLength(3);
 });
 
 test("point report publication rejects directory junctions and unsafe target IDs", async () => {
@@ -208,7 +208,7 @@ test("point layout compares request statistics and rebuilds a failed point witho
   const { store, directory } = await setup([1, 8], 8, undefined, true);
   await saveReport(store, plugins(), new MarkdownReporter(), inferenceCodec);
   const read = (path: string) => readFile(join(directory, path), "utf8");
-  expect((await readdir(directory)).sort()).toEqual(["measurements", "config.yaml", "manifest.json", "metrics", "report.md", "results.jsonl", "publication.json", ".writer.lock"].sort());
+  expect((await readdir(directory)).sort()).toEqual(["measurements", "points", "config.yaml", "manifest.json", "metrics", "report.md", "results.jsonl", "publication.json", ".writer.lock"].sort());
   const path = "metrics/service/requests.json";
   const original = await read(path);
   const index = JSON.parse(await read("metrics/index.json"));
