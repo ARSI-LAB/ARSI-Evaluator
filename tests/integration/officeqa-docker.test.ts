@@ -1,3 +1,4 @@
+import { reporting } from "../../src/domains/harness/reporting.js";
 import { harnessCodec, harnessResult } from "../../src/domains/harness/result.js";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -50,7 +51,7 @@ test.skipIf(!enabled).each(["parsed-json", "pdf"] as const)("OfficeQA %s Docker 
     config.experiment.environment = { name: "docker", config: {} };
     config.experiment.run = { ...config.experiment.run, maxUnits: 2, timeoutSeconds: 300 };
     config.persisted = { fixture: true, metrics: [{ name: "success-rate", config: {} }], reporter: { name: "markdown", config: {} } };
-    components.metrics = [new SuccessRateMetrics()]; components.reporter = new MarkdownReporter();
+    components.metrics = [new SuccessRateMetrics()]; components.reporter = new MarkdownReporter([reporting]);
     for (let repeat = 0; repeat < 2; repeat++) {
       const snapshot = await runEngine({ components, config, signal: AbortSignal.timeout(600_000) });
       expect(snapshot.records[0]?.errors).toEqual([]);

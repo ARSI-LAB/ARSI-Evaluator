@@ -1,3 +1,4 @@
+import { reporting as contribution } from "../../src/domains/harness/reporting.js";
 import { harnessResult } from "../../src/domains/harness/result.js";
 import { mkdtemp, readFile, readdir, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -6,7 +7,10 @@ import { afterEach, expect, test } from "vitest";
 import { harness } from "../fixtures/engine/fakes.js";
 import { runEngine } from "../../src/application/run-engine.js";
 import { LocalScheduler } from "../../src/plugins/schedulers/local/scheduler.js";
-import { renderMarkdown } from "../../src/plugins/reporters/markdown.js";
+import { renderMarkdown as renderBase } from "../../src/plugins/reporters/markdown.js";
+function renderMarkdown(snapshot: Parameters<typeof renderBase>[0], metrics: Parameters<typeof renderBase>[1], evidenceRoot = "") {
+  return renderBase(snapshot, metrics, evidenceRoot, contribution.sections({ snapshot, metrics, evidenceRoot }), contribution.labels);
+}
 import { aggregateMetrics } from "../../src/plugins/metrics/aggregate.js";
 import { controlTransaction, submitRetry } from "../../src/application/retry-control/mailbox.js";
 import { locateRun } from "../../src/infrastructure/filesystem/run-index.js";

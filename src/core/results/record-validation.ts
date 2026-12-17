@@ -74,7 +74,7 @@ export function assertAttemptRecord(value: unknown, protocol?: import("../contra
      (value.executionStatus !== "completed" && value.executionStatus !== "timed-out" || result === undefined)) invalid("valid outcome");
   if (value.executionStatus === "completed" && result === undefined) invalid("missing result");
   if (value.accounting !== undefined) assertAccounting(value.accounting);
-  if (value.stages !== undefined && (!Array.isArray(value.stages) || value.stages.some(s => !object(s) || Object.keys(s).length !== 2 || !text(s.name) || !s.name.trim() || !elapsed(s.durationMs)))) invalid("stages");
+  if (value.stages !== undefined && (!Array.isArray(value.stages) || value.stages.some(s => !object(s) || Object.keys(s).some(k => !["name", "durationMs", "sequence"].includes(k)) || (s.sequence !== undefined && !Number.isSafeInteger(s.sequence)) || !text(s.name) || !s.name.trim() || !elapsed(s.durationMs)))) invalid("stages");
   if (!Array.isArray(value.errors) || !value.errors.every(validFailure)) invalid("errors");
   if (value.executionStatus !== "completed" && !value.errors.length) invalid("missing failure");
   if (value.executionStatus === "timed-out" && !value.errors.some(error => error.code.endsWith("_TIMEOUT"))) invalid("missing timeout");

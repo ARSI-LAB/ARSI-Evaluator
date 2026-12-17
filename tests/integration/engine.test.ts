@@ -1,3 +1,4 @@
+import { reporting } from "../../src/domains/harness/reporting.js";
 import { testUnits } from "../fixtures/results/units.js";
 import * as atif from "../../src/core/artifacts/read-atif.js";
 import { harnessCodec, harnessResult } from "../../src/domains/harness/result.js";
@@ -736,7 +737,7 @@ test.each([false, true])("WorkBuddy submission zero or environment failure keeps
   expect(snapshot.records[1]).toMatchObject({ key: { unitId: "b" }, executionStatus: "completed", assessment: { status: "valid" } });
   expect(snapshot.run.status).toBe(environmentFailure ? "error" : "completed");
   const metrics = [new HarborScoreMetrics({ dimensions: [] }), new SuccessRateMetrics()];
-  await saveReport(components.store, metrics, new MarkdownReporter(), harnessCodec);
+  await saveReport(components.store, metrics, new MarkdownReporter([reporting]), harnessCodec);
   const runDirectory = join(config.experiment.output.directory, snapshot.run.runId);
   const report = await readFile(join(runDirectory, "report.md"), "utf8");
   const values = JSON.parse(await readFile(join(runDirectory, "metrics/quality/harbor-score.json"), "utf8"));

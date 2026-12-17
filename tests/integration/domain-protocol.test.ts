@@ -31,7 +31,7 @@ test.each([undefined, "memory-once"])("external protocol %s owns task shape, evi
   expect(await run("--dry-run"), errors.join("\n")).toBe(0);
   expect(await run(), errors.join("\n")).toBe(0);
   const directory = join(root, "results", (await readdir(join(root, "results")))[0]!);
-  const parent = join(directory, "conversations", "session-1", "attempts");
+  const parent = join(directory, "memories", "session-1", "attempts");
   const [id] = await readdir(parent);
   if (!id) throw new Error("No saved attempt");
   const result = JSON.parse(await readFile(join(parent, id, "result.json"), "utf8"));
@@ -39,17 +39,18 @@ test.each([undefined, "memory-once"])("external protocol %s owns task shape, evi
     assessment: { status: "valid", passed: true }, result: { schema: "memory.recall", version: 1, payload: { recalled: true } } });
   expect(result).not.toHaveProperty("solve");
   expect(result).not.toHaveProperty("verdict");
-  expect(result.stages).toMatchObject([{ name: "write-history" }, { name: "query" }]);
+  expect(result.stages).toMatchObject([{ name: "write", sequence: 1 }, { name: "retrieve", sequence: 2 }, { name: "evaluate", sequence: 3 }]);
   const read = async (path: string) => JSON.parse(await readFile(join(directory, path), "utf8"));
   expect(await read("results.jsonl")).toMatchObject({ unitId: "conversation/1", attemptId: id, attemptCount: 1 });
-  expect(await read("points/recall/metrics/memory/recall.json")).toMatchObject({ unitId: "conversation/1", data: { value: 1 } });
-  expect((await read("conversations/session-1/attempts/" + id + "/files.json")).files).toContainEqual(
-    expect.objectContaining({ kind: "query-response", path: "queries/answer.json", required: true }));
-  expect(await readFile(join(parent, id, "queries/answer.json"), "utf8")).toContain("Shanghai");
+  expect(await read("points/recall/metrics/quality/recall.json")).toMatchObject({ unitId: "conversation/1", data: { value: 1 } });
+  expect((await read("memories/session-1/attempts/" + id + "/files.json")).files).toContainEqual(
+    expect.objectContaining({ kind: "query-response", path: "observations/answer.json", required: true }));
+  expect(await readFile(join(parent, id, "observations/answer.json"), "utf8")).toContain("Shanghai");
   expect(JSON.parse(await readFile(join(directory, "config.yaml"), "utf8"))).not.toHaveProperty("solver");
   await rm(join(directory, "report.md"));
   expect(await runCli(["report", directory], io), errors.join("\n")).toBe(0);
-  expect(await readFile(join(directory, "report.md"), "utf8")).toContain("# Memory recall\n\n1");
+  expect(await readFile(join(directory, "report.md"), "utf8")).toContain("# Memory Evaluation");
+  expect(await readFile(join(directory, "points/recall/report.md"), "utf8")).toContain("## Memory recall\n\n1");
   if (protocol) {
     expect(await run("--resume")).not.toBe(0);
     expect(errors.join("\n")).toContain("single-run");
@@ -91,13 +92,13 @@ test("unsupported protocol override fails before execution", async () => {
 });
 
 test.each(["../escape", "CON", "result.json", "/absolute", "C:/absolute"])("unsafe evidence path %s is rejected", async path => {
-  const { run, errors } = await fixture(undefined, code => code.replace("queries/answer.json", path));
+  const { run, errors } = await fixture(undefined, code => code.replace("observations/answer.json", path));
   expect(await run()).not.toBe(0);
   expect(errors.join("\n")).toMatch(/evidence|unsafe/i);
 });
 
 test("unsafe domain layout fails before resource creation", async () => {
-  const { run, errors } = await fixture(undefined, code => code.replace('root: "conversations"', 'root: "../escape"'));
+  const { run, errors } = await fixture(undefined, code => code.replace('root: "memories"', 'root: "../escape"'));
   expect(await run("--dry-run")).not.toBe(0);
   expect(errors.join("\n")).toMatch(/unsafe evidence root/i);
 });
@@ -116,7 +117,7 @@ test("the registered decoder rejects corrupted evidence before offline aggregati
   const { root, run, io, errors } = await fixture();
   expect(await run(), errors.join("\n")).toBe(0);
   const directory = join(root, "results", (await readdir(join(root, "results")))[0]!);
-  const attempts = join(directory, "conversations", "session-1", "attempts");
+  const attempts = join(directory, "memories", "session-1", "attempts");
   const file = join(attempts, (await readdir(attempts))[0]!, "result.json");
   const record = JSON.parse(await readFile(file, "utf8"));
   record.result.payload.recalled = "false";

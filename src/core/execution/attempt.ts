@@ -129,12 +129,17 @@ export async function executeAttempt(
       if (!/^[a-z][a-z0-9_-]{0,63}$/u.test(id)) throw new TypeError("Invalid stage name");
       const controller = new AbortController();
       const active = AbortSignal.any([signal, controller.signal]);
+      const began = performance.now();
       const stageScope = new ResourceScope("stage", active, cleanupContext, observe, resources.acquire);
       let closing: Promise<void> | undefined;
       const stage = {
         identity: { id, sequence: ++sequence }, signal: active, resources: stageScope, evidence: context.evidence,
         activity: context.activity,
-        close: () => closing ??= track(stageScope.close().finally(() => { controller.abort(); stages.delete(stage); })),
+        close: () => closing ??= track(stageScope.close().finally(() => {
+          if (!sealed) facts.stages?.push({ name: id, sequence: stage.identity.sequence, durationMs: performance.now() - began });
+          controller.abort();
+          stages.delete(stage);
+        })),
       };
       stages.add(stage);
       return stage;

@@ -1,3 +1,4 @@
+import { reporting } from "../../src/domains/inference-engine/reporting.js";
 import { tokenMeters } from "../../src/core/results/meters.js";
 import { testUnits } from "../fixtures/results/units.js";
 import { inferenceCodec, inferenceResult } from "../../src/domains/inference-engine/result.js";
@@ -65,7 +66,7 @@ async function setup(concurrencies = [1, 4, 8], failed?: number, pending?: numbe
 
 test("three concurrency points publish independent reports, metrics and working evidence links", async () => {
   const { store, directory } = await setup();
-  await saveReport(store, plugins(), new MarkdownReporter(), inferenceCodec);
+  await saveReport(store, plugins(), new MarkdownReporter([reporting]), inferenceCodec);
   const index = await readFile(join(directory, "report.md"), "utf8");
   expect(index).toContain("# AgentX 评测报告目录");
   expect(index).not.toContain("## Metrics");
@@ -94,7 +95,7 @@ test("three concurrency points publish independent reports, metrics and working 
 
 test("failed sibling does not change a completed point's status or include its diagnostics", async () => {
   const { store, directory } = await setup([1, 4, 8], 8);
-  await saveReport(store, plugins(), new MarkdownReporter(), inferenceCodec);
+  await saveReport(store, plugins(), new MarkdownReporter([reporting]), inferenceCodec);
   const c1 = await readFile(join(directory, "points/c1/report.md"), "utf8");
   const c8 = await readFile(join(directory, "points/c8/report.md"), "utf8");
   expect(c1).toContain("Status: completed");
@@ -109,7 +110,7 @@ test("failed sibling does not change a completed point's status or include its d
 
 test("offline rebuild is identical and repairs a missing or modified point report", async () => {
   const { store, directory } = await setup();
-  await saveReport(store, plugins(), new MarkdownReporter(), inferenceCodec);
+  await saveReport(store, plugins(), new MarkdownReporter([reporting]), inferenceCodec);
   const original = await readFile(join(directory, "points/c4/report.md"), "utf8");
   await store.close();
   await rebuildReport(directory);
@@ -126,7 +127,7 @@ test("offline rebuild is identical and repairs a missing or modified point repor
 
 test("single point retains the root detailed report", async () => {
   const { store, directory } = await setup([4]);
-  await saveReport(store, plugins(), new MarkdownReporter(), inferenceCodec);
+  await saveReport(store, plugins(), new MarkdownReporter([reporting]), inferenceCodec);
   const report = await readFile(join(directory, "report.md"), "utf8");
   expect(report).toContain("### 测量点 agentx-256k-standard-c4");
   expect(report).not.toContain("评测报告目录");
@@ -134,7 +135,7 @@ test("single point retains the root detailed report", async () => {
 
 test("a pending point gets its own incomplete report with unknown usage", async () => {
   const { store, directory } = await setup([1, 4, 8], undefined, 8);
-  await saveReport(store, plugins(), new MarkdownReporter(), inferenceCodec);
+  await saveReport(store, plugins(), new MarkdownReporter([reporting]), inferenceCodec);
   const report = await readFile(join(directory, "points/c8/report.md"), "utf8");
   expect(report).toContain("未完成");
   expect(report).toContain("agentx-256k-standard-c8 | pending");
@@ -181,17 +182,17 @@ test("point report publication rejects directory junctions and unsafe target IDs
   await expect(store.saveReportBundle({ snapshotDigest: snapshot.digest, markdown: "index", documents: [base], files: [], mode: "update" })).rejects.toMatchObject({ code: "REPORT_FAILED" });
   const outside = join(dirname(directory), "outside"); await mkdir(outside);
   await symlink(outside, join(directory, "points"), process.platform === "win32" ? "junction" : "dir");
-  await expect(saveReport(store, plugins(), new MarkdownReporter(), inferenceCodec)).rejects.toThrow("Symlink evidence rejected");
+  await expect(saveReport(store, plugins(), new MarkdownReporter([reporting]), inferenceCodec)).rejects.toThrow("Symlink evidence rejected");
   expect(await readdir(outside)).toEqual([]);
 });
 
 test("resume preserves independent point reports and retry updates only the current directory", async () => {
   const { store, directory } = await setup();
-  await saveReport(store, plugins(), new MarkdownReporter(), inferenceCodec);
-  await saveReport(store, plugins(), new MarkdownReporter(), inferenceCodec, "resume");
+  await saveReport(store, plugins(), new MarkdownReporter([reporting]), inferenceCodec);
+  await saveReport(store, plugins(), new MarkdownReporter([reporting]), inferenceCodec, "resume");
   const old = await readFile(join(directory, "reports/initial/points/c4/report.md"), "utf8");
   await store.updateRun({ durationMs: 12345 });
-  await saveReport(store, plugins(), new MarkdownReporter(), inferenceCodec);
+  await saveReport(store, plugins(), new MarkdownReporter([reporting]), inferenceCodec);
   expect(await readFile(join(directory, "reports/initial/points/c4/report.md"), "utf8")).toBe(old);
   for (const name of ["initial", "resume-1"]) {
     const folder = join(directory, "reports", name, "points/c4");
@@ -201,13 +202,13 @@ test("resume preserves independent point reports and retry updates only the curr
     expect(JSON.parse(await readFile(resolve(folder, link), "utf8")).key.unitId).toBe("agentx-256k-standard-c4");
     expect(JSON.parse(await readFile(join(folder, "metrics/efficiency/tokens.json"), "utf8")).data.selected).toBe(1);
   }
-  await saveReport(store, plugins(), new MarkdownReporter(), inferenceCodec, "resume");
+  await saveReport(store, plugins(), new MarkdownReporter([reporting]), inferenceCodec, "resume");
   expect((await readdir(join(directory, "reports"))).sort()).toEqual(["current.json", "initial", "resume-1", "resume-2"]);
 });
 
 test("point layout compares request statistics and rebuilds a failed point without creating task directories", async () => {
   const { store, directory } = await setup([1, 8], 8, undefined, true);
-  await saveReport(store, plugins(), new MarkdownReporter(), inferenceCodec);
+  await saveReport(store, plugins(), new MarkdownReporter([reporting]), inferenceCodec);
   const read = (path: string) => readFile(join(directory, path), "utf8");
   expect((await readdir(directory)).sort()).toEqual(["measurements", "points", "config.yaml", "manifest.json", "metrics", "report.md", "results.jsonl", "publication.json", ".writer.lock"].sort());
   const path = "metrics/service/requests.json";

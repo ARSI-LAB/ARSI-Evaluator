@@ -1,3 +1,4 @@
+import { reporting } from "../reporting.js";
 import { driverContract } from "../contracts.js";
 import { inferenceCodec } from "../result.js";
 import { inferenceConfiguration } from "../configuration.js";
@@ -14,7 +15,10 @@ import { readProfileDirectory } from "../../../infrastructure/profiles/read.js";
 
 export async function apply(ctx: Context): Promise<void> {
   registerDrivers(ctx);
-  ctx.evaluator.registerDomain({ name: "infer-engine", version: "3",
+  ctx.evaluator.registerDomain({ name: "infer-engine", version: "3", reporting,
+    diagnostics: { requirements({ benchmark }) {
+      return { host: benchmark.name === "agentx" && !benchmark.config.localPath ? ["huggingface"] : [] };
+    } },
     components: { driver: { contract: driverContract, runtime: true, service: "auto" } },
     results: { codec: inferenceCodec }, execution: { create: inferenceProtocol }, configuration: inferenceConfiguration,
   });

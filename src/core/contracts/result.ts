@@ -73,7 +73,7 @@ export type ExecutionFacts = {
   executionStatus: "completed" | "timed-out" | "failed" | "cancelled";
   cleanup?: { budgetMs: number; completed: number; issues: import("./resources.js").CleanupEvent[]; quarantine?: string };
   cleanupStatus: "cleaned" | "unconfirmed";
-  stages?: { name: string; durationMs: number }[];
+  stages?: { name: string; sequence?: number; durationMs: number }[];
   accounting?: { observations: MeterObservation[]; complete: boolean };
   errors: Failure[];
   warnings?: Warning[];

@@ -29,7 +29,7 @@ export function apply(ctx) {
   const registry = ctx.evaluator;
   registry.registerProfile({
     role: "benchmark", id: "memory-example", protocol: "memory", protocols: ["memory", "memory-once"],
-    defaults: { environment: "local", metrics: ["recall"], reporter: "memory-report" },
+    defaults: { environment: "local", metrics: ["recall"], reporter: "markdown" },
   });
   registry.registerComponent(memory, "loopback", config => {
     if (Object.keys(config).some(key => key !== "prefix") || typeof config.prefix !== "string")
@@ -67,6 +67,13 @@ export function apply(ctx) {
   }));
 
   for (const name of ["memory", "memory-once"]) registry.registerDomain({ name, version: "3",
+    diagnostics: { requirements() { return { host: [] }; } },
+    reporting: {
+      id: "memory",
+      labels: { activity: "Recall", assessment: "Recall", unit: "memories", index: "Memory Evaluation" },
+      unitReports(snapshot) { return snapshot.run.units.map(({ id }) => ({ id: "recall", title: "Recall", unitId: id })); },
+      sections({ metrics }) { return [{ id: "recall", lines: ["## Memory recall", "", String(metrics.recall)] }]; },
+    },
     components: { backend: { contract: memory } }, results: { codec }, configuration: {
     normalize({ evaluation }) {
       if (Object.keys(evaluation).some(key => key !== "namespace") || typeof evaluation.namespace !== "string")
@@ -74,7 +81,7 @@ export function apply(ctx) {
       return { components: { backend: { name: "loopback", config: { prefix: evaluation.namespace } } } };
     },
     }, execution: { create: () => ({
-      version: "3", codec, layoutVersion: 1, root: "conversations", evidenceName: () => "session-1",
+      version: "3", codec, layoutVersion: 1, root: "memories", evidenceName: () => "session-1",
       resources: [{ key: "listener", scope: "run", sharing: "exclusive", state: name === "memory" ? "recreatable" : "stateful" }],
       subject: () => "loopback-memory", recovery: () => "resume",
       parseTask(value) {
@@ -90,17 +97,21 @@ export function apply(ctx) {
             if (server.listening) await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
           } },
         });
-        await context.activity("write-history", async signal => {
+        await context.runStage({ id: "write" }, async ({ resources, signal }) => {
+          const target = await resources.acquire({ key: "external", ownership: "borrowed", acquire: async () => url });
+          const session = new AbortController();
+          await resources.acquire({ key: "session", ownership: "operation", target, control: async () => target.active,
+            start: async () => session, cleanup: { async stop(handle) { handle.abort(); } } });
           for (const event of task.history) {
-            const reply = await send(url, signal, JSON.stringify(event));
+            const reply = await send(url, AbortSignal.any([signal, session.signal]), JSON.stringify(event));
             if (reply !== "ok") throw new Error("Could not store event");
           }
         });
-        const answer = await context.activity("query", signal => send(url + "/" + task.query, signal));
-        const file = "queries/answer.json";
+        const answer = await context.runStage({ id: "retrieve" }, ({ signal }) => send(url + "/" + task.query, signal));
+        const file = "observations/answer.json";
         context.evidence.register(file, { kind: "query-response", format: "json", required: true });
         await context.evidence.write(file, JSON.stringify({ answer }));
-        return { recalled: answer === "Shanghai" };
+        return context.runStage({ id: "evaluate" }, async () => ({ recalled: answer === "Shanghai" }));
       },
       assess(result) { return { status: "valid", passed: result.recalled }; },
     }) },
@@ -110,15 +121,9 @@ export function apply(ctx) {
     async compute({ records }) {
       const valid = records.filter(r => r.assessment?.status === "valid");
       const value = valid.length ? valid.filter(r => r.result.payload.recalled).length / valid.length : null;
-      return { value, files: [{ category: "memory", group: "recall", status: valid.length ? "complete" : "unavailable",
+      return { value, files: [{ category: "quality", group: "recall", status: valid.length ? "complete" : "unavailable",
         version: 1, scope: "selected-results", definitions: [{ id: "recall", version: 1, unit: "ratio",
           population: "valid-conversations", samples: valid.length, aggregation: "ratio" }], data: { value } }] };
     },
-  }));
-  registry.register("reporter", "memory-report", value => value, () => ({
-    unitReports(snapshot) {
-      return snapshot.run.units.map(({ id }) => ({ id: "recall", title: "Recall", unitId: id }));
-    },
-    async render(_snapshot, metrics) { return "# Memory recall\n\n" + metrics.recall + "\n"; },
   }));
 }

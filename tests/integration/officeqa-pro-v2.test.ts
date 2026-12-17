@@ -1,3 +1,4 @@
+import { reporting } from "../../src/domains/harness/reporting.js";
 import { harnessCodec } from "../../src/domains/harness/result.js";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -34,7 +35,7 @@ test("OfficeQA controlled solver completes, persists answers only on request, re
       return { finalText: input.id === "qid_7" ? "21.58" : "$7,046,001.98", usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 } };
     });
     components.solver.solve = solves;
-    components.metrics = [new SuccessRateMetrics()]; components.reporter = new MarkdownReporter();
+    components.metrics = [new SuccessRateMetrics()]; components.reporter = new MarkdownReporter([reporting]);
     config.experiment.environment = { name: "docker", config: {} };
     config.experiment.run = { ...config.experiment.run, maxUnits: 1 };
     config.experiment.protocolOptions = { includeTaskAnswer: true };

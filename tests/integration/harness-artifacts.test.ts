@@ -1,3 +1,4 @@
+import { reporting } from "../../src/domains/harness/reporting.js";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -38,7 +39,7 @@ async function fixture(options: Parameters<typeof harness>[1] = {}) {
     const output = join(runDir, resultDirectory(snapshot.run, record.key));
     const files: FileManifest = JSON.parse(await readFile(join(output, "files.json"), "utf8"));
     expect(JSON.parse(await readFile(join(output, "result.json"), "utf8"))).toEqual(record);
-    await saveReport(components.store, [], new MarkdownReporter(), components.protocol.codec);
+    await saveReport(components.store, [], new MarkdownReporter([reporting]), components.protocol.codec);
     const report = await readFile(join(runDir, "report.md"), "utf8");
     return { record, output, missing: files.missing.map(file => file.path), report };
   }

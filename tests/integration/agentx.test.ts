@@ -1,3 +1,4 @@
+import { reporting } from "../../src/domains/inference-engine/reporting.js";
 import { testUnits } from "../fixtures/results/units.js";
 import { setTimeout as delay } from "node:timers/promises";
 import { inferenceCodec } from "../../src/domains/inference-engine/result.js";
@@ -197,7 +198,7 @@ test.each(["none", "v2", "custom-duration"] as const)("offline reporting reprodu
   const record = await runTask(onDemand(job), value.components, locked, signal());
   expect(record.executionStatus).toBe("completed");
   await value.components.store.updateRun({ status: "completed", finishedAt: new Date().toISOString(), durationMs: 1000 });
-  await saveReport(value.components.store, [new AgentXPerformanceMetrics()], new MarkdownReporter(), inferenceCodec);
+  await saveReport(value.components.store, [new AgentXPerformanceMetrics()], new MarkdownReporter([reporting]), inferenceCodec);
   const directory = join(path, "runs", "run-1");
   const originalMetrics = await readFile(join(directory, "metrics/index.json"), "utf8");
   const originalReport = await readFile(join(directory, "report.md"), "utf8");

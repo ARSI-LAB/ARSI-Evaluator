@@ -25,7 +25,7 @@ for (const [i, { id: unitId }] of refs.entries()) {
     schemaVersion: 3, key, executionStatus: "completed", cleanupStatus: "cleaned",
     assessment: { status: "valid", passed: i % 2 === 0 },
     result: { schema: "scale", version: 1, payload: null },
-    errors: [], environments: {}, collection: { trajectory: "not-produced", artifacts: "not-produced" },
+    errors: [], environments: {}, collection: { status: "not-produced", groups: {} },
     startedAt: stamp, finishedAt: stamp, durationMs: 0, phaseDurationMs: {},
   } });
 }

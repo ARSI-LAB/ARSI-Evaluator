@@ -1,3 +1,4 @@
+import { reporting as contribution } from "../../src/domains/harness/reporting.js";
 import { unitId } from "../../src/core/preparation/task-preparation.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -10,7 +11,10 @@ import { parseEffectiveConfig } from "../../src/config/effective.js";
 import { planBenchmarkRun } from "../../src/domains/harness/benchmarks/plan-run.js";
 import { LocalScheduler } from "../../src/plugins/schedulers/local/scheduler.js";
 import { computeDuration } from "../../src/plugins/metrics/duration.js";
-import { renderMarkdown } from "../../src/plugins/reporters/markdown.js";
+import { renderMarkdown as renderBase } from "../../src/plugins/reporters/markdown.js";
+function renderMarkdown(snapshot: Parameters<typeof renderBase>[0], metrics: Parameters<typeof renderBase>[1], evidenceRoot = "") {
+  return renderBase(snapshot, metrics, evidenceRoot, contribution.sections({ snapshot, metrics, evidenceRoot }), contribution.labels);
+}
 import { consumeDsh } from "../../src/runtimes/dsh/protocol.js";
 import { dshStream, interruptedResponse } from "../fixtures/engine/dsh-stream.js";
 import type { ProgressEvent } from "../../src/core/progress/progress.js";

@@ -25,6 +25,7 @@ export type PublishedMetric = MetricFile & { provider: string };
 export type MetricComputation = { value: JsonValue; files: MetricFile[] };
 
 export interface Metrics {
+  readonly reporting?: import("./reporter.js").ReportContributor;
   readonly name: string;
   compute(snapshot: ResultSnapshot): Promise<MetricComputation>;
 }

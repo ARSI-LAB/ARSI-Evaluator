@@ -108,7 +108,10 @@ async function loadReporting(manifest: RunManifest, runDir: string) {
     };
     const instances: Metrics[] = [];
     for (const create of createMetrics) instances.push(await create(runtime));
-    return { codec, metrics: instances, reporter: await createReporter(runtime), dispose: () => ctx.fiber.dispose() };
+    const provider = ctx.evaluator.protocol(protocolName).reporting;
+    const renderer = await createReporter(runtime);
+    renderer.configure?.([...(provider ? [provider] : []), ...instances.flatMap(m => m.reporting ?? [])]);
+    return { codec, metrics: instances, reporter: renderer, dispose: () => ctx.fiber.dispose() };
   } catch (error) {
     await ctx.fiber.dispose();
     throw error;

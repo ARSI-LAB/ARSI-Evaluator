@@ -1,3 +1,5 @@
+import { requirements } from "../diagnostics.js";
+import { reporting } from "../reporting.js";
 import { harnessConfiguration, harnessOptions } from "../configuration.js";
 import { solverContract, verifierContract } from "../contracts.js";
 import { componentValue } from "../../../core/contracts/component.js";
@@ -20,7 +22,7 @@ import { harborConfigTransport } from "./protocols/harbor/config-transport.js";
 import { OfficeQAProV2Benchmark, parseOfficeQAProV2Config } from "./definitions/officeqa-pro-v2/index.js";
 
 export async function apply(ctx: Context): Promise<void> {
-  ctx.evaluator.registerDomain({ name: "harness", version: "3",
+  ctx.evaluator.registerDomain({ name: "harness", version: "3", reporting, diagnostics: { requirements },
     configuration: { ...harnessConfiguration, benchmarkServiceFields: ["judgeService"],
       validateServices({ components: { solver, verifier }, user, service, services }) {
         if (!solver || !verifier) return;

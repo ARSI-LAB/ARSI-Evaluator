@@ -1,3 +1,4 @@
+import { reporting } from "../../src/domains/inference-engine/reporting.js";
 import { testUnits } from "../fixtures/results/units.js";
 import { inferenceCodec, inferenceResult } from "../../src/domains/inference-engine/result.js";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -87,7 +88,7 @@ test("per-point reports preserve raw and adjusted metrics, failed probes and off
     await store.commit(record, { schemaVersion: 3, files: [], missing: [] });
   }
   await store.updateRun({ status: "completed", finishedAt: "2026-10-29T00:00:00.000Z", durationMs: 1000 });
-  await saveReport(store, [new AgentXPerformanceMetrics()], new MarkdownReporter(), inferenceCodec);
+  await saveReport(store, [new AgentXPerformanceMetrics()], new MarkdownReporter([reporting]), inferenceCodec);
   const runDirectory = join(directory, storeRun.runId);
   const automaticReport = await readFile(join(runDirectory, "points/c1/report.md"), "utf8");
   const manualReport = await readFile(join(runDirectory, "points/c4/report.md"), "utf8");

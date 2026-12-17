@@ -150,6 +150,8 @@ export async function createRunComponents(
   const metrics: Metrics[] = [];
   for (const createMetric of createMetrics) metrics.push(await createMetric(reportingRuntime));
   const reporter = await createReporter(reportingRuntime);
+  const provider = ctx.evaluator.protocol(config.experiment.protocol).reporting;
+  reporter.configure?.([...(provider ? [provider] : []), ...metrics.flatMap(m => m.reporting ?? [])]);
   let store = await createStore({ ...runtime, resultCodec: assembled.protocol.codec });
   for (const createDecorator of createDecorators) store = await (await createDecorator(runtime))(store);
   const scheduler = await createScheduler(bound);

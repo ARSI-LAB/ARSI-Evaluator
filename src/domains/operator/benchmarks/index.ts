@@ -1,10 +1,11 @@
+import { reporting } from "../reporting.js";
 import { operatorProtocol, operatorCodec } from "./protocol.js";
 import type { Context } from "@deepseek-ai/cordis";
 import { readProfileDirectory } from "../../../infrastructure/profiles/read.js";
 import { KernelBenchmark, parseKernelConfig } from "./kernel/index.js";
 
 export async function apply(ctx: Context): Promise<void> {
-  ctx.evaluator.registerDomain({ name: "operator", version: "3",
+  ctx.evaluator.registerDomain({ name: "operator", version: "3", reporting,
     components: {}, results: { codec: operatorCodec }, execution: { create: (_, source) => operatorProtocol(source) },
     configuration: {
     normalize({ source, evaluation, benchmark }) {

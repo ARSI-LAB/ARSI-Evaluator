@@ -150,3 +150,4 @@ export { harnessResult, type HarnessResult } from "./domains/harness/result.js";
 export type { OperatorBenchmark, PreparedOperatorTask } from "./domains/operator/contracts.js";
 export { operatorResult } from "./domains/operator/benchmarks/protocol.js";
 export type { DomainDefinition } from "./application/plugins/domain.js";
+export type * from "./core/contracts/diagnostics.js";

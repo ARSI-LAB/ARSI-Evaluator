@@ -1,3 +1,4 @@
+import { reporting as contribution } from "../../src/domains/inference-engine/reporting.js";
 import { testUnits } from "../fixtures/results/units.js";
 import { inferenceCodec } from "../../src/domains/inference-engine/result.js";
 import { validateDomainRecord } from "../../src/core/results/codec.js";
@@ -16,7 +17,10 @@ import { evaluationScore, isEvaluationComplete } from "../../src/core/results/ev
 import { computeSuccessRate } from "../../src/plugins/metrics/success-rate.js";
 import { HarborScoreMetrics } from "../../src/domains/harness/metrics/harbor-score.js";
 import { AgentXPerformanceMetrics } from "../../src/domains/inference-engine/metrics/agentx-performance.js";
-import { renderMarkdown } from "../../src/plugins/reporters/markdown.js";
+import { renderMarkdown as renderBase } from "../../src/plugins/reporters/markdown.js";
+function renderMarkdown(snapshot: Parameters<typeof renderBase>[0], metrics: Parameters<typeof renderBase>[1], evidenceRoot = "") {
+  return renderBase(snapshot, metrics, evidenceRoot, contribution.sections({ snapshot, metrics, evidenceRoot }), contribution.labels);
+}
 import type { EffectiveConfig } from "../../src/core/contracts/config.js";
 import type { ResultSnapshot } from "../../src/core/contracts/result.js";
 import { measurementRecord, storeRun, inferenceIdentity } from "../fixtures/results/store-fixture.js";

@@ -1,3 +1,4 @@
+import { reporting } from "../../src/domains/harness/reporting.js";
 import { harnessCodec, harnessResult } from "../../src/domains/harness/result.js";
 import { fixtureFailure } from "../fixtures/results/store-fixture.js";
 import { mkdtemp, mkdir, readFile, readdir, writeFile, rm, access, symlink, rename } from "node:fs/promises";
@@ -330,10 +331,10 @@ test("resume preserves prior reports and updates keep evidence links usable with
   record.collection.groups["execution-trace"] = { status: "complete", expected: 1, collected: 1, missing: 0, incomplete: 0 };
   record.trajectory = "agent/trajectory.json";
   await store.commit(record, await buildFileManifest(paths.root, []));
-  await saveReport(store, [], new MarkdownReporter(), harnessCodec);
+  await saveReport(store, [], new MarkdownReporter([reporting]), harnessCodec);
   const original = await readFile(join(runDir, "report.md"), "utf8");
   expect(await readdir(runDir)).not.toContain("reports");
-  await saveReport(store, [], new MarkdownReporter(), harnessCodec, "resume");
+  await saveReport(store, [], new MarkdownReporter([reporting]), harnessCodec, "resume");
   for (const location of [runDir, join(runDir, "reports/initial"), join(runDir, "reports/resume-1")]) {
     const markdown = await readFile(join(location, "report.md"), "utf8");
     const links = [...markdown.matchAll(/\]\(([^)]+)\)/gu)].map(match => match[1]!).filter(link => !link.startsWith("#"));
@@ -342,15 +343,15 @@ test("resume preserves prior reports and updates keep evidence links usable with
     expect(links.some(link => link.endsWith("agent/trajectory.json"))).toBe(true);
     for (const link of links) await access(resolve(location, link));
   }
-  await saveReport(store, [], new MarkdownReporter(), harnessCodec);
+  await saveReport(store, [], new MarkdownReporter([reporting]), harnessCodec);
   expect(await readFile(join(runDir, "reports/initial/report.md"), "utf8")).toContain("# Evaluator report");
   const archived = await readFile(join(runDir, "reports/resume-1/report.md"), "utf8");
   await store.updateRun({ durationMs: 12345 });
-  await saveReport(store, [], new MarkdownReporter(), harnessCodec);
+  await saveReport(store, [], new MarkdownReporter([reporting]), harnessCodec);
   expect(await readFile(join(runDir, "reports/resume-1/report.md"), "utf8")).not.toBe(archived);
   expect(await readFile(join(runDir, "reports/initial/report.md"), "utf8")).toBe(original.replace(/\]\((tasks\/|manifest.json|config.yaml)/gu, "](../../$1"));
   expect((await readdir(join(runDir, "reports"))).sort()).toEqual(["current.json", "initial", "resume-1"]);
-  await saveReport(store, [], new MarkdownReporter(), harnessCodec, "resume");
+  await saveReport(store, [], new MarkdownReporter([reporting]), harnessCodec, "resume");
   expect(await readFile(join(runDir, "reports/resume-1/report.md"), "utf8")).not.toBe(archived);
   expect(await readdir(join(runDir, "reports"))).toContain("resume-2");
 });

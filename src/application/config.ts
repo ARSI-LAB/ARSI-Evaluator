@@ -17,8 +17,14 @@ async function withRegistry<T>(options: LoadOptions, read: (options: ConfigReadO
   } finally { if (!options.registry) await registry.dispose(); }
 }
 
-export function loadConfig(path: string, overrides: CliOverrides, env: Record<string, string | undefined>, options: LoadOptions = {}): Promise<LoadedConfig> {
-  return withRegistry(options, readOptions => readConfig(path, overrides, env, readOptions), overrides.plugins);
+export async function loadConfig(path: string, overrides: CliOverrides, env: Record<string, string | undefined>, options: LoadOptions = {}): Promise<LoadedConfig> {
+  const registry = options.registry ?? await openPluginRegistry(options.patchPath, { plugins: (overrides.plugins ?? []).map(p => p.id) });
+  try {
+    const config = await withRegistry({ ...options, registry }, readOptions => readConfig(path, overrides, env, readOptions), overrides.plugins);
+    const diagnostics = registry.ctx.evaluator.protocol(config.experiment.protocol).diagnostics;
+    if (diagnostics) config.requirements = [diagnostics.requirements(config.experiment)];
+    return config;
+  } finally { if (!options.registry) await registry.dispose(); }
 }
 
 export function loadSavedConfig(path: string, env: Record<string, string | undefined>, options: LoadOptions = {}): Promise<LoadedConfig> {
