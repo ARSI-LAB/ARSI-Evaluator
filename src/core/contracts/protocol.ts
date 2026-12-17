@@ -8,7 +8,7 @@ import type { ComponentContract, RuntimeComponent } from "./component.js";
 import type { ProgressListener } from "../progress/progress.js";
 import type { ErrorCode } from "../errors/registry.js";
 import type { ErrorContext } from "../errors/classify.js";
-import type { ResourceDeclaration, ResourceHandle } from "./resources.js";
+import type { ResourceDeclaration, ResourceScopeManager } from "./resources.js";
 
 export type PreparedUnit = { id: string };
 
@@ -44,7 +44,21 @@ export interface ResultCodec<R extends JsonValue = JsonValue> {
   validateAssessment?(value: R, assessment: Assessment, facts: Readonly<ExecutionFacts>): void;
 }
 
+export type StageIdentity = { id: string; sequence: number; parentId?: string };
+export interface StageContext {
+  identity: StageIdentity;
+  signal: AbortSignal;
+  resources: ResourceScopeManager;
+  evidence: ProtocolContext["evidence"];
+  activity: ProtocolContext["activity"];
+  close(): Promise<void>;
+}
+
 export interface ProtocolContext {
+  openStage(definition: { id: string }): StageContext;
+  runStage<T>(definition: { id: string }, execute: (stage: StageContext) => Promise<T>): Promise<T>;
+  readonly cleanupSignal: AbortSignal;
+  awaitOperations(): Promise<void>;
   readonly identity: Readonly<AttemptKey>;
   readonly signal: AbortSignal;
   /** A copy of the host's unit timeout, for attaching to the interrupted operation. */
@@ -62,17 +76,20 @@ export interface ProtocolContext {
     environmentTimeoutSeconds?: number;
   };
   component<T>(slot: string, contract: ComponentContract<T>): T;
-  stage<T>(name: string, work: (signal: AbortSignal, activity: ActivityListener) => Promise<T>,
+  activity<T>(name: string, work: (signal: AbortSignal, activity: ActivityListener) => Promise<T>,
     options?: { phase?: Phase; message?: string; signal?: AbortSignal }): Promise<T>;
   progress(message: string, phase?: Phase): void;
   environments: {
-    acquire(spec: EnvironmentSpec, purpose?: "solve" | "verify"): Promise<EnvironmentSession>;
+    acquire(request: {
+      stage: string; access: "public" | "private"; spec: EnvironmentSpec;
+      scope?: StageContext; signal?: AbortSignal; activity?: ActivityListener;
+    }): Promise<import("./resources.js").ResourceLease<EnvironmentSession>>;
     observe(name: string, metadata: JsonValue): void;
   };
-  resources: {
-    /** Runs after execution, in reverse order, with a fresh cleanup deadline for each resource. */
+  resources: ResourceScopeManager & {
+    /** Runs after execution, in reverse order, within the common cleanup deadline. */
     defer(cleanup: (signal: AbortSignal) => Promise<void>, label?: string): void;
-    acquire<T>(spec: ResourceHandle<T>): Promise<T>;
+
   };
   evidence: {
     write(path: string, data: string | Uint8Array): Promise<void>;
@@ -81,6 +98,7 @@ export interface ProtocolContext {
     trajectory(path: string, sessionPath: string, options?: { stage?: string; primary?: boolean; required?: boolean }): void;
     artifacts(prefix: string): void;
     /** Preserve partial observations on interruption. These cannot make a cancelled attempt valid. */
+    checkpoint(value: JsonValue): void;
     retain(value: JsonValue): void;
     /** Known usage may be reported during cleanup, until the host seals the record. */
     account(value: NonNullable<ExecutionFacts["accounting"]>): void;

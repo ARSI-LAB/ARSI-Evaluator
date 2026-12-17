@@ -91,11 +91,11 @@ export async function executeRemoteNode(input: unknown, node: NodeConfig, token:
         )) as { cancelled?: unknown; reason?: unknown };
         if (typeof response.cancelled !== "boolean") throw new Error("Invalid Ray control response");
         if (response.cancelled) cancellation.abort(response.reason === "infrastructure-timeout"
-          ? Object.assign(new Error("Ray coordinator detected infrastructure timeout"), { code: "RAY_HEARTBEAT_TIMEOUT" })
+          ? Object.assign(new Error("Ray coordinator detected infrastructure timeout"), { code: "RAY_HEARTBEAT_TIMEOUT", origin: "infrastructure" })
           : new Error("Coordinator cancelled Ray task"));
         failures = 0;
       } catch {
-        if (++failures >= 3) cancellation.abort(Object.assign(new Error("Ray coordinator heartbeat unavailable"), { code: "RAY_HEARTBEAT_TIMEOUT" }));
+        if (++failures >= 3) cancellation.abort(Object.assign(new Error("Ray coordinator heartbeat unavailable"), { code: "RAY_HEARTBEAT_TIMEOUT", origin: "infrastructure" }));
       }
       try {
         await delay(1000, undefined, { signal: heartbeatStop.signal });

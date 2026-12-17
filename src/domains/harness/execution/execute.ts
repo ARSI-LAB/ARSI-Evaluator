@@ -33,7 +33,6 @@ export async function executeHarness(input: PreparedTask, host: ProtocolContext)
   const { benchmark, paths, source, prepared: dependenciesReady, options, signal: taskSignal } = host;
   if (!isHarnessBenchmark(benchmark)) throw new TypeError("Missing Harness verification");
   const components = { benchmark, environment: host.environment, executor: host.component("solver", solverContract) };
-  const { cleanupTimeoutMs } = options;
   const record: HarnessDraft = {
     key: host.identity, startedAt: new Date().toISOString(), errors: [], solve: null, verdict: null,
   };
@@ -48,7 +47,7 @@ export async function executeHarness(input: PreparedTask, host: ProtocolContext)
     host.evidence.account(await collectAttemptAccounting(paths.root, record));
   });
   await runSteps(input, host, components, record, progress, paths, source, dependenciesReady,
-    { ...options, ...harnessOptions(options.protocolOptions) }, taskSignal, cleanupTimeoutMs);
+    { ...options, ...harnessOptions(options.protocolOptions) }, taskSignal);
   const { key, errors, startedAt, ...result } = record;
   if (taskSignal.aborted) host.evidence.retain(result);
   return result;
@@ -60,7 +59,7 @@ async function runSteps(
     executor: import("../contracts/solver.js").Solver },
   record: HarnessDraft, progress: (at: Phase, message: string) => void,
   paths: ProtocolContext["paths"], source: ProtocolContext["source"], dependenciesReady: boolean,
-  options: ProtocolContext["options"] & HarnessOptions, taskSignal: AbortSignal, cleanupTimeoutMs: number,
+  options: ProtocolContext["options"] & HarnessOptions, taskSignal: AbortSignal,
 ) {
 
   const preparationElapsedMs = { solve: 0, verify: 0 };
@@ -73,7 +72,7 @@ async function runSteps(
   const failure: RecordAttemptFailure = (at, error, fallback, prefix, cancellation, effect) => {
     record.errors.push(host.failure(at, error, error instanceof VerificationError ? "VERIFY_RESULT_INVALID" : fallback, prefix, cancellation, effect));
   };
-  const resources = new AttemptResources(components, host, paths, dependenciesReady, cleanupTimeoutMs, failure);
+  const resources = new AttemptResources(components, host, paths, dependenciesReady, failure);
   const stage: RunAttemptStage = async (at, work, activeSignal = taskSignal) => {
     phase = at;
     const labels: Partial<Record<Phase, string>> = {
@@ -89,9 +88,9 @@ async function runSteps(
     const stageSignal = phaseDeadline === null ? activeSignal : AbortSignal.any([activeSignal, phaseDeadline]);
     // Post-cancellation cleanup and evidence collection have their own, fresh budget.
     if (taskSignal.aborted && activeSignal !== taskSignal)
-      return resources.runOperation(() => work(stageSignal, () => {}), stageSignal);
+      return work(stageSignal, () => {});
     try {
-      return await host.stage(at, (active, activity) => resources.runOperation(() => work(active, activity), active),
+      return await host.activity(at, work,
         { phase: at, message: labels[at] ?? at, signal: stageSignal });
     } catch (error) {
       if (phaseDeadline?.aborted && !activeSignal.aborted) throw new PhaseTimeoutError(at);
@@ -112,6 +111,17 @@ async function runSteps(
   const stepContext = { benchmark: components.benchmark, resources, record, paths, stage, failure, prepareEnvironment,
     taskSignal, scoreAfterSolveTimeout: options.scoreAfterSolveTimeout !== false, dependenciesReady,
     host };
+  const checkpoint = () => {
+    const lastTask = step?.task ?? prepared;
+    if (options.includeTaskAnswer === true && lastTask) {
+      const answer = components.benchmark.discloseAnswer?.(lastTask);
+      record.task = answer === null || answer === undefined ? { prompt: lastTask.input.prompt } : { prompt: lastTask.input.prompt, answer };
+    }
+    if (lastTask?.input.attachments) record.inputAttachments = structuredClone(lastTask.input.attachments);
+    const { key, errors, startedAt, ...snapshot } = record;
+    if (!snapshot.steps?.length) delete snapshot.steps;
+    host.evidence.checkpoint(snapshot);
+  };
   try {
     prepared = input;
     assertLockedAttachments(prepared, source);
@@ -157,6 +167,7 @@ async function runSteps(
         await resources.openSolve(solverEnvironment, installation, active, activity);
         // A workspace can be exported even if solver setup is interrupted.
         activeStep = startAttemptStep(initialStep, host.evidence, first?.name);
+        checkpoint();
         await resources.prepareSolver(active, activity);
       }, preparationSignal);
     });
@@ -203,6 +214,7 @@ async function runSteps(
         activeStep.errors = record.errors.slice(stepErrorStart);
         activeStep.finishedAt = new Date().toISOString();
         record.steps!.push(activeStep);
+        checkpoint();
         await stage("cleanup", active => resources.finishStep(active));
         await stage("collect", () => archiveStep(paths.root, record, activeStep!));
         activeStep = undefined;
@@ -217,9 +229,10 @@ async function runSteps(
       failure(phase, error, undefined, "", agentDeadline ? "agent" : undefined, agentDeadline ? "timed-out" : "failed");
     }
   } finally {
-    const cleanupSignal = AbortSignal.timeout(cleanupTimeoutMs);
+    const cleanupSignal = host.cleanupSignal;
+    if (taskSignal.aborted) await host.awaitOperations();
     if (step && (!multiTask || activeStep)) await recoverStepEvidence(step, stepContext, cleanupSignal);
-    await resources.close(stage, cleanupSignal);
+
   }
   if (multiTask && record.steps) {
     if (activeStep) {
@@ -237,10 +250,5 @@ async function runSteps(
       await combineStepTrajectories(paths.root, record).catch(error => failure("collect", error, "ARTIFACT_COLLECTION_INCOMPLETE"));
     } else delete record.steps;
   }
-  const lastTask = step?.task ?? prepared;
-  if (options.includeTaskAnswer === true && lastTask) {
-    const answer = components.benchmark.discloseAnswer?.(lastTask);
-    record.task = answer === null || answer === undefined ? { prompt: lastTask.input.prompt } : { prompt: lastTask.input.prompt, answer };
-  }
-  if (lastTask?.input.attachments) record.inputAttachments = structuredClone(lastTask.input.attachments);
+  checkpoint();
 }

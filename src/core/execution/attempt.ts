@@ -9,6 +9,9 @@ import type { DispatchEntry } from "../preparation/task-preparation.js";
 import type { RunTaskOptions } from "./run-task.js";
 import { componentValue } from "../contracts/component.js";
 import { bounded } from "./bounded.js";
+import { CleanupBudget } from "../resources/cleanup.js";
+import { ResourceScope } from "../resources/scope.js";
+import type { CleanupEvent, CleanupPhase } from "../contracts/resources.js";
 import { ResourcePool } from "./resource-pool.js";
 import { attemptEvidence } from "./evidence.js";
 import { LiveOperation } from "../progress/live-progress.js";
@@ -49,11 +52,19 @@ export async function executeAttempt(
   const cleanups: Array<{ release: (signal: AbortSignal) => Promise<void>; label: string }> = [];
   const pending = new Set<Promise<unknown>>();
   let sealed = false;
+  let budget: CleanupBudget | undefined;
+  const cleanupBudget = () => budget ??= new CleanupBudget(limits.cleanupTimeoutMs);
+  signal.addEventListener("abort", cleanupBudget, { once: true });
+  const operations = new Set<Promise<unknown>>();
+  const sessionNames = new Map<string, string>();
+  const stages = new Set<import("../contracts/protocol.js").StageContext>();
+  let sequence = 0;
+  const summary: NonNullable<ExecutionFacts["cleanup"]> = { budgetMs: limits.cleanupTimeoutMs, completed: 0, issues: [] };
   let retained: unknown;
   let outcome: ExecutionFacts["executionStatus"] = "completed";
   let phase: Phase = "prepare";
   const facts: ExecutionFacts = {
-    key, stages: [], executionStatus: "failed", cleanupStatus: "cleaned", errors: [],
+    key, cleanup: summary, stages: [], executionStatus: "failed", cleanupStatus: "cleaned", errors: [],
     ...(preparation.state === "ready" && preparation.readiness ? { readiness: structuredClone(preparation.readiness) } : {}),
     collection: { trajectory: "not-produced", artifacts: "not-produced" },
     environments: {}, startedAt, finishedAt: startedAt, durationMs: 0, phaseDurationMs: {},
@@ -71,13 +82,26 @@ export async function executeAttempt(
   // A late acquisition rejects because of cancellation even when its disposal succeeds.
   // Record the disposal outcome here, independently of the acquisition promise.
   async function releaseResource(release: (active: AbortSignal) => Promise<void>, label = "") {
-    const active = AbortSignal.timeout(limits.cleanupTimeoutMs);
+    const active = cleanupBudget().signal;
     try { await bounded(() => release(active), active); }
     catch (error) {
       if (!sealed) context.failure("cleanup", error, active.aborted ? "CLEANUP_TIMEOUT" : "CLEANUP_FAILED", label);
     }
   }
   const resources = pool.attempt(signal, defer, releaseResource);
+  function cleanupContext(at: CleanupPhase) {
+    if (budget || signal.aborted) return cleanupBudget().context(facts.executionStatus, at);
+    return { signal, reason: "completed" as const, remainingMs: () => Math.max(0, started + limits.timeoutSeconds * 1000 - performance.now()) };
+  }
+  function observe(event: CleanupEvent, error?: unknown) {
+    if (sealed) return;
+    if (event.status === "completed") { summary.completed++; return; }
+    summary.issues.push(event);
+    const collect = event.phase === "collect";
+    context.failure(collect ? "collect" : "cleanup", error ?? new Error("Blocked by " + event.blockedBy),
+      collect ? "ARTIFACT_COLLECTION_INCOMPLETE" : event.status === "timed-out" ? "CLEANUP_TIMEOUT" : "CLEANUP_FAILED", (sessionNames.get(event.id) ?? event.id) + ": ");
+  }
+  const scope = new ResourceScope("attempt", signal, cleanupContext, observe, resources.acquire);
   // The interrupted stage can see the deadline before the host's catch block.
   // Resolve the policy once regardless of which side observes it first.
   function describeDeadline() {
@@ -92,11 +116,37 @@ export async function executeAttempt(
   }
   const context: ProtocolContext = {
     identity: key, signal, paths: Object.freeze({ ...paths }), options: Object.freeze(limits),
+    get cleanupSignal() { return signal.aborted ? cleanupBudget().collection : signal; },
+    async awaitOperations() { await Promise.allSettled([...operations]); },
+    openStage({ id }) {
+      signal.throwIfAborted();
+      if (!/^[a-z][a-z0-9_-]{0,63}$/u.test(id)) throw new TypeError("Invalid stage name");
+      const controller = new AbortController();
+      const active = AbortSignal.any([signal, controller.signal]);
+      const stageScope = new ResourceScope("stage", active, cleanupContext, observe, resources.acquire);
+      let closing: Promise<void> | undefined;
+      const stage = {
+        identity: { id, sequence: ++sequence }, signal: active, resources: stageScope, evidence: context.evidence,
+        activity: context.activity,
+        close: () => closing ??= track(stageScope.close().finally(() => { controller.abort(); stages.delete(stage); })),
+      };
+      stages.add(stage);
+      return stage;
+    },
+    async runStage(definition, execute) {
+      const stage = context.openStage(definition);
+      try { return await execute(stage); }
+      finally { await stage.close(); }
+    },
     get deadlineFailure() { return structuredClone(unitDeadline()?.failure); },
     prepared: preparation.state === "ready", benchmark, environment, source: structuredClone(source), unit: structuredClone(job.ref),
     component: (slot, contract) => componentValue(components.domain, slot, contract),
     evidence: {
       ...evidence,
+      checkpoint(value) {
+        if (sealed) throw new Error("Attempt is closed");
+        retained = parseResult(value, "checkpoint").payload;
+      },
       retain(value) {
         if (sealed) throw new Error("Attempt is closed");
         try {
@@ -116,24 +166,26 @@ export async function executeAttempt(
         facts.accounting = structuredClone(value);
       },
     },
-    resources: { defer, acquire: spec => track(resources.acquire(spec)) },
+    resources: { defer, plan: actions => scope.plan(actions), acquire: spec => track(scope.acquire(spec)) },
     environments: {
       observe(name, metadata) {
         if (sealed) throw new Error("Attempt is closed");
         assertJsonValue(metadata, "environment metadata");
         Object.defineProperty(facts.environments, name, { enumerable: true, configurable: true, value: redactEvidence(metadata, secrets) });
       },
-      acquire(spec, purpose = "verify") {
+      async acquire({ spec, stage, access, scope: owner, signal: requested, activity }) {
         signal.throwIfAborted();
-        return track(environment.prepare(spec, paths, purpose, signal).then(async session => {
-          if (signal.aborted) {
-            await releaseResource(active => session.dispose(active), "Late environment: ");
-            signal.throwIfAborted();
-          }
-          defer(active => session.dispose(active));
-          context.environments.observe(purpose, session.metadata);
-          return session;
-        }));
+        if (!/^[a-z][a-z0-9_-]{0,63}$/u.test(stage) || !["public", "private"].includes(access))
+          throw new TypeError("Invalid environment request");
+        const active = requested ? AbortSignal.any([signal, requested]) : signal;
+        const lease = await (owner?.resources ?? context.resources).acquire({
+          ownership: "owned", key: "environment-" + stage,
+          create: () => environment.prepare(spec, paths, access === "public" ? "solve" : "verify", active, activity),
+          cleanup: { release: (session, cleanup) => session.dispose(cleanup.signal) },
+        });
+        sessionNames.set("environment-" + stage + ".release", lease.value.id);
+        context.environments.observe(stage, lease.value.metadata);
+        return lease;
       },
     },
     redactText: value => redactDiagnostic(value, secrets),
@@ -159,7 +211,7 @@ export async function executeAttempt(
       if (impact !== "observed") outcome = impact;
       return structuredClone(failure);
     },
-    async stage(name, work, settings = {}) {
+    async activity(name, work, settings = {}) {
       if (!/^[a-z][a-z0-9_-]{0,63}$/u.test(name)) throw new TypeError("Invalid stage name");
       const at = settings.phase ?? "execute";
       const active = settings.signal ? AbortSignal.any([signal, settings.signal]) : signal;
@@ -172,7 +224,12 @@ export async function executeAttempt(
         secrets, undefined, [key.runId, key.unitId, key.attemptId, name].join("/"), at === "environment");
       try {
         // Cancellation ends the foreground wait, not ownership of the adapter's work.
-        const result = await bounded(() => track(work(active, operation.activity)), active);
+        const result = await bounded(() => {
+          const task = track(work(active, operation.activity));
+          operations.add(task);
+          void task.then(() => operations.delete(task), () => operations.delete(task));
+          return task;
+        }, active);
         operation.finish();
         return result;
       } catch (error) {
@@ -219,7 +276,7 @@ export async function executeAttempt(
     facts.executionStatus = outcome;
     assessment = assess(result);
   } catch (error) {
-    const heartbeat = parent.aborted && parent.reason?.code === "RAY_HEARTBEAT_TIMEOUT";
+    const heartbeat = parent.aborted && parent.reason?.origin === "infrastructure";
     const timedOut = parent.aborted ? undefined : unitDeadline();
     const policy = timedOut?.policy;
     const code = error instanceof VerificationError ? "VERIFY_RESULT_INVALID" : undefined;
@@ -246,16 +303,21 @@ export async function executeAttempt(
     onProgress?.({ phase: "cleanup", unitId: key.unitId, attemptId: key.attemptId, message: "Releasing attempt resources" });
     const failed = (error: unknown) => context.failure("cleanup", error, "CLEANUP_FAILED");
     if (pending.size) {
-      const drain = AbortSignal.timeout(limits.cleanupTimeoutMs);
+      const drain = cleanupBudget().collection;
       try { await bounded(() => Promise.allSettled([...pending]), drain); }
       catch (error) { context.failure("cleanup", error, "CLEANUP_TIMEOUT", "Waiting for in-flight operations: "); }
     }
+    await releaseResource(async active => {
+      await Promise.all([...stages].map(stage => stage.close()));
+      active.throwIfAborted();
+      await scope.close();
+    });
     for (const { release, label } of cleanups.reverse()) await releaseResource(release, label);
     resources.release(!hasUnconfirmedCleanup(facts));
-    if (!shared) await pool.close(limits.cleanupTimeoutMs).catch(failed);
+    if (!shared) await pool.close(cleanupBudget().remainingMs()).catch(failed);
     facts.phaseDurationMs.cleanup = (facts.phaseDurationMs.cleanup ?? 0) + performance.now() - cleanupStarted;
     const policy = expired?.policy;
-    if (retained !== undefined && (!result || policy?.withEvidence)) {
+    if ((parent.aborted || facts.executionStatus === "timed-out") && retained !== undefined && (!result || policy?.withEvidence)) {
       try {
         const partial = parseResult(retained, "interrupted result");
         if (!result) result = partial;

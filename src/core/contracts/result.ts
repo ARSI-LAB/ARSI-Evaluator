@@ -61,6 +61,7 @@ export type DomainResult = {
 export type ExecutionFacts = {
   key: AttemptKey;
   executionStatus: "completed" | "timed-out" | "failed" | "cancelled";
+  cleanup?: { budgetMs: number; completed: number; issues: import("./resources.js").CleanupEvent[]; quarantine?: string };
   cleanupStatus: "cleaned" | "unconfirmed";
   stages?: { name: string; durationMs: number }[];
   accounting?: { usage: Usage; cost: number | null; currency: string | null; complete: boolean };

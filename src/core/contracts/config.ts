@@ -64,6 +64,7 @@ export type EffectiveConfig = {
     offset?: number;
     unitIds: string[] | null;
     timeoutSeconds: number;
+    cleanupTimeoutSeconds?: number;
     sampling?: { strategy: "random"; seed: number };
     /** Absent means "abort": incomplete evaluations stop further admission. */
     onError?: "abort" | "continue";

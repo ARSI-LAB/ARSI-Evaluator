@@ -1,6 +1,6 @@
 import type { CleanupContext, CleanupEvent, CleanupPhase, CleanupAction, ResourceDefinition, ResourceLease,
   ResourceScopeManager, ResourceHandle } from "../contracts/resources.js";
-import { runCleanup, validateCleanup } from "./cleanup.js";
+import { CleanupBudget, runCleanup, validateCleanup } from "./cleanup.js";
 
 type Context = (phase: CleanupPhase) => CleanupContext;
 type Observe = (event: CleanupEvent, error?: unknown) => void;
@@ -29,6 +29,7 @@ export class ResourceScope implements ResourceScopeManager {
   private closing?: Promise<void>;
   private readonly keys = new Set<string>();
   private readonly leases = new Set<ResourceLease<unknown>>();
+  private readonly dependents = new Map<ResourceLease<unknown>, Set<ResourceLease<unknown>>>();
   private readonly inflight = new Set<Promise<unknown>>();
   private readonly planActions: CleanupAction[] = [];
 
@@ -73,12 +74,17 @@ export class ResourceScope implements ResourceScopeManager {
           if (failures.length) throw new AggregateError(failures, "Shared cleanup failed");
         } });
       } else value = await create(this.signal);
+      // A handoff after expiry gets a bounded orphan reaper. It never prolongs the attempt.
+      const orphan = this.signal.aborted && this.context("release").signal.aborted
+        ? new CleanupBudget(1000) : undefined;
       let released: Promise<void> | undefined;
       const lease: ResourceLease<T> = {
         value, get active() { return !released; },
         release: () => released ??= (async () => {
+          const children = this.dependents.get(lease);
+          if (children) await Promise.allSettled([...children].map(child => child.release()));
           const failures: unknown[] = [];
-          if (!pooled) await runCleanup(actionsFor(spec, value), this.context, (event, error) => {
+          if (!pooled) await runCleanup(actionsFor(spec, value), phase => orphan?.context("cancelled", phase) ?? this.context(phase), (event, error) => {
             this.observe(event, error);
             if (event.phase !== "collect" && event.status !== "completed") failures.push(error);
           });
@@ -87,6 +93,11 @@ export class ResourceScope implements ResourceScopeManager {
         })(),
       };
       this.leases.add(lease);
+      if (spec.ownership === "operation") {
+        const operations = this.dependents.get(spec.target) ?? new Set<ResourceLease<unknown>>();
+        operations.add(lease);
+        this.dependents.set(spec.target, operations);
+      }
       if (this.signal.aborted || this.closing) {
         await lease.release();
         this.assertOpen();
@@ -102,7 +113,8 @@ export class ResourceScope implements ResourceScopeManager {
     return this.closing ??= Promise.resolve().then(async () => {
       await runCleanup(this.planActions, this.context, this.observe);
       const leases = [...this.leases].reverse();
-      const releases = leases.map(lease => lease.release());
+      await Promise.allSettled(leases.filter(lease => !this.dependents.has(lease)).map(lease => lease.release()));
+      const releases = leases.filter(lease => this.dependents.has(lease)).map(lease => lease.release());
       await Promise.allSettled([...this.inflight, ...releases]);
       this.planActions.length = 0;
       this.keys.clear();

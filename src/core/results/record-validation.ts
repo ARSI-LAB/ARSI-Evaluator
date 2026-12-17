@@ -46,7 +46,7 @@ export function assertAssessment(value: unknown): asserts value is import("../co
     invalid("assessment");
 }
 
-const recordFields = new Set(["schemaVersion", "key", "executionStatus", "cleanupStatus", "assessment", "result",
+const recordFields = new Set(["schemaVersion", "key", "executionStatus", "cleanup", "cleanupStatus", "assessment", "result",
   "stages", "accounting", "errors", "warnings", "collection", "trajectory", "environments", "startedAt", "finishedAt",
   "durationMs", "phaseDurationMs", "readiness"]);
 

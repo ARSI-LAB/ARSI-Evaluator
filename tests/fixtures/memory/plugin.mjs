@@ -83,20 +83,20 @@ export function apply(ctx) {
       },
       async execute(task, context) {
         const backend = context.component("backend", memory);
-        const { url } = await context.resources.acquire({
+        const { value: { url } } = await context.resources.acquire({ ownership: "owned",
           key: "listener", scope: "run", create: signal => backend.listen(signal),
-          async dispose({ server }) {
+          cleanup: { async release({ server }) {
             server.closeAllConnections();
             if (server.listening) await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
-          },
+          } },
         });
-        await context.stage("write-history", async signal => {
+        await context.activity("write-history", async signal => {
           for (const event of task.history) {
             const reply = await send(url, signal, JSON.stringify(event));
             if (reply !== "ok") throw new Error("Could not store event");
           }
         });
-        const answer = await context.stage("query", signal => send(url + "/" + task.query, signal));
+        const answer = await context.activity("query", signal => send(url + "/" + task.query, signal));
         const file = "queries/answer.json";
         context.evidence.register(file, { kind: "query-response", format: "json", required: true });
         await context.evidence.write(file, JSON.stringify({ answer }));

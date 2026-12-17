@@ -1,7 +1,8 @@
 import type { HarnessBenchmark } from "../contracts/benchmark.js";
 import type { Solver } from "../contracts/solver.js";
 import type { ProtocolContext } from "../../../core/contracts/protocol.js";
-import { bounded } from "../../../core/execution/bounded.js";
+import type { StageContext } from "../../../core/contracts/protocol.js";
+import type { ResourceLease } from "../../../core/contracts/resources.js";
 import type { ActivityListener } from "../../../core/contracts/activity.js";
 import type { EnvironmentSession, EnvironmentSpec, RuntimeInstallation } from "../../../core/contracts/environment.js";
 import type { RuntimePaths, Phase } from "../../../core/contracts/result.js";
@@ -26,78 +27,49 @@ export type RecordAttemptFailure = (
   effect?: "observed" | "failed" | "timed-out",
 ) => void;
 
-type Resource = { dispose?(signal: AbortSignal): Promise<void> };
+
 
 function privateActivity(activity: ActivityListener): ActivityListener {
   return event => activity({ activity: event.activity ?? true });
 }
 
 export class AttemptResources {
-  private readonly sessions: EnvironmentSession[] = [];
-  private readonly preparedSolvers: PreparedSolver[] = [];
-  private readonly verificationSessions: VerificationRuntimeSession[] = [];
-  private readonly pending = new Set<Promise<unknown>>();
-  private readonly disposing = new Map<Resource, { operation: Promise<void>; signal: AbortSignal }>();
+  private solverStage: StageContext | undefined;
+  private verificationStage: StageContext | undefined;
+  private environmentLease?: ResourceLease<EnvironmentSession>;
   private solveSession: EnvironmentSession | undefined;
   private solverHandle: PreparedSolver | undefined;
-  private closed = false;
+
 
   constructor(
     private readonly components: { environment: ProtocolContext["environment"]; benchmark: HarnessBenchmark; executor: Solver },
     private readonly context: ProtocolContext,
     private readonly paths: RuntimePaths,
     private readonly dependenciesReady: boolean,
-    private readonly cleanupTimeoutMs: number,
     private readonly failure: RecordAttemptFailure,
   ) {}
 
   get hasSolveEnvironment(): boolean { return this.solveSession !== undefined; }
   get canQuiesceSolve(): boolean { return this.solveSession?.quiesce !== undefined; }
-  get acceptingResources(): boolean { return !this.closed; }
+  get acceptingResources(): boolean { return !this.context.cleanupSignal.aborted; }
 
   get solveEnvironment(): EnvironmentSession {
     if (!this.solveSession) throw new Error("Solve environment is unavailable");
     return this.solveSession;
   }
 
-  runOperation<T>(work: () => Promise<T>, signal: AbortSignal): Promise<T> {
-    return bounded(() => {
-      const operation = work();
-      this.pending.add(operation);
-      void operation.then(() => this.pending.delete(operation), () => this.pending.delete(operation));
-      return operation;
-    }, signal);
-  }
-
-  async waitForPending(): Promise<void> {
-    await Promise.allSettled([...this.pending]);
-  }
-
-  private admit<T extends Resource>(resource: T, list: T[]): boolean {
-    if (this.closed) {
-      // Cancellation can return before an adapter hands back its resource.
-      const signal = AbortSignal.timeout(this.cleanupTimeoutMs);
-      void bounded(async () => resource.dispose?.(signal), signal).catch(() => {});
-      return false;
-    }
-    list.push(resource);
-    return true;
-  }
-
-  private async openEnvironment(
-    spec: EnvironmentSpec, purpose: "solve" | "verify", signal: AbortSignal, activity: ActivityListener,
-  ): Promise<EnvironmentSession> {
-    const session = await this.components.environment.prepare(spec, this.paths, purpose, signal,
-      purpose === "verify" ? privateActivity(activity) : activity);
-    if (this.admit(session, this.sessions)) this.context.environments.observe(purpose, session.metadata);
-    return session;
-  }
+  waitForPending() { return this.context.awaitOperations(); }
 
   async prepareSolver(signal: AbortSignal, activity: ActivityListener): Promise<void> {
     const solver = this.components.executor;
+    const stage = this.solverStage = this.context.openStage({ id: "solve" });
     if (!solver.prepare) return;
-    const handle = await solver.prepare(this.solveEnvironment, { key: this.context.identity, paths: this.paths, signal, activity });
-    if (this.admit(handle, this.preparedSolvers)) this.solverHandle = handle;
+    const lease = await stage.resources.acquire({
+      ownership: "owned", key: "solver",
+      create: () => solver.prepare!(this.solveEnvironment, { key: this.context.identity, paths: this.paths, signal, activity }),
+      cleanup: { release: async (handle, active) => handle.dispose?.(active.signal) },
+    });
+    this.solverHandle = lease.value;
   }
 
   async openSolve(spec: EnvironmentSpec, installation: RuntimeInstallation | undefined, signal: AbortSignal, activity: ActivityListener): Promise<void> {
@@ -106,13 +78,17 @@ export class AttemptResources {
       runtime: [...spec.runtime, ...this.components.executor.requirements()],
       ...(installation === undefined ? {} : { installation }),
     };
-    const session = await this.openEnvironment(environmentSpec, "solve", signal, activity);
-    if (!this.closed) this.solveSession = session;
+    this.environmentLease = await this.context.environments.acquire({
+      stage: "solve", access: "public", spec: environmentSpec, signal, activity,
+    });
+    this.solveSession = this.environmentLease.value;
     signal.throwIfAborted();
   }
 
   openVerification(spec: EnvironmentSpec, signal: AbortSignal, activity: ActivityListener): Promise<EnvironmentSession> {
-    return this.openEnvironment(spec, "verify", signal, activity);
+    const scope = this.verificationStage ??= this.context.openStage({ id: "verify" });
+    return this.context.environments.acquire({ stage: "verify", access: "private", spec, scope, signal,
+      activity: privateActivity(activity) }).then(lease => lease.value);
   }
 
   shareSolveWithVerification(): EnvironmentSession {
@@ -124,14 +100,20 @@ export class AttemptResources {
   async openPrivateVerifier(task: PreparedTask, signal: AbortSignal, activity: ActivityListener): Promise<VerificationRuntimeSession> {
     const runtime = this.components.benchmark.verificationRuntime;
     if (!runtime || task.verificationRuntime === undefined) throw new Error("Missing verification runtime receipt");
-    const handle = await runtime.prepare(task, task.verificationRuntime,
+    const receipt = task.verificationRuntime;
+    const scope = this.verificationStage ??= this.context.openStage({ id: "verify" });
+    const { value: handle } = await scope.resources.acquire({
+      ownership: "owned", key: "verifier",
+      create: () => runtime.prepare(task, receipt,
       { key: this.context.identity, paths: this.paths, signal, activity: privateActivity(activity) }).catch(error => {
-      if (signal.aborted && !this.closed &&
+      if (signal.aborted && !this.context.signal.aborted &&
         ["CLEANUP_TIMEOUT", "CLEANUP_FAILED"].includes(classifyError(error, { phase: "environment" }).code))
         this.failure("cleanup", error, "CLEANUP_TIMEOUT", "Verification runtime allocation: ");
       throw error;
+      }),
+      cleanup: { release: async (session, active) => session.dispose?.(active.signal) },
     });
-    if (this.admit(handle, this.verificationSessions)) {
+    {
       assertJsonValue(handle.metadata, "verification runtime metadata");
       this.context.environments.observe("verificationRuntime", handle.metadata);
     }
@@ -152,31 +134,9 @@ export class AttemptResources {
     return handle ? handle.solve(input, context) : executor.solve(input, this.solveEnvironment, context);
   }
 
-  private async dispose(resource: Resource, signal: AbortSignal, retryAborted = false): Promise<void> {
-    if (!resource.dispose) return;
-    const current = this.disposing.get(resource);
-    if (current) {
-      try { return await current.operation; }
-      catch (error) {
-        if (!retryAborted || !current.signal.aborted || signal.aborted) throw error;
-      }
-    }
-    const operation = resource.dispose(signal);
-    this.disposing.set(resource, { operation, signal });
-    try { await operation; }
-    finally { this.disposing.delete(resource); }
-  }
-
-  private async release<T extends Resource>(resource: T, list: T[], signal: AbortSignal): Promise<void> {
-    if (!list.includes(resource)) return;
-    await this.dispose(resource, signal);
-    const index = list.indexOf(resource);
-    if (index >= 0) list.splice(index, 1);
-  }
-
-  private async releaseSolver(signal: AbortSignal): Promise<void> {
-    if (!this.solverHandle) return;
-    await this.release(this.solverHandle, this.preparedSolvers, signal);
+  private async releaseSolver(_signal: AbortSignal): Promise<void> {
+    await this.solverStage?.close();
+    this.solverStage = undefined;
     this.solverHandle = undefined;
   }
 
@@ -197,13 +157,12 @@ export class AttemptResources {
   }
 
   releaseSolveEnvironment(signal: AbortSignal): Promise<void> {
-    return this.release(this.solveEnvironment, this.sessions, signal);
+    return this.environmentLease?.release() ?? Promise.resolve();
   }
 
   async finishStep(signal: AbortSignal): Promise<void> {
-    for (const verifier of this.verificationSessions.slice()) await this.release(verifier, this.verificationSessions, signal);
-    for (const session of this.sessions.filter(session => session !== this.solveSession))
-      await this.release(session, this.sessions, signal);
+    await this.verificationStage?.close();
+    this.verificationStage = undefined;
     await this.releaseSolver(signal);
     signal.throwIfAborted();
     await this.solveEnvironment.quiesce?.(signal);
@@ -217,40 +176,4 @@ export class AttemptResources {
     await this.prepareSolver(signal, activity);
   }
 
-  async close(stage: RunAttemptStage, waitSignal: AbortSignal): Promise<void> {
-    // After the last verification, final disposal belongs to the host's cleanup budget.
-    // An interrupted handoff can still deliver resources, so it needs the drain below.
-    if (!this.context.signal.aborted && !this.pending.size) {
-      this.closed = true;
-      const defer = (resource: Resource, label: string) => {
-        if (resource.dispose) this.context.resources.defer(active => this.dispose(resource, active), label);
-      };
-      for (const session of this.sessions) defer(session, `Environment session ${session.id}: `);
-      for (const solver of this.preparedSolvers) defer(solver, "Prepared solver: ");
-      for (const verifier of this.verificationSessions) defer(verifier, "Verification runtime: ");
-      return;
-    }
-    const disposeBatch = async <T extends Resource>(list: T[], label: (resource: T) => string) => {
-      const signal = AbortSignal.timeout(this.cleanupTimeoutMs);
-      await Promise.all(list.splice(0).reverse().map(async resource => {
-        if (!resource.dispose) return;
-        try { await stage("cleanup", () => this.dispose(resource, signal, true), signal); }
-        catch (error) { this.failure("cleanup", error, signal.aborted ? "CLEANUP_TIMEOUT" : "CLEANUP_FAILED", label(resource)); }
-      }));
-    };
-    const drain = async () => {
-      await disposeBatch(this.verificationSessions, () => "Verification runtime: ");
-      await disposeBatch(this.preparedSolvers, () => "Prepared solver: ");
-      await disposeBatch(this.sessions, session => `Environment session ${session.id}: `);
-    };
-    await drain();
-    if (this.pending.size) {
-      try { await bounded(() => this.waitForPending(), waitSignal); }
-      catch (error) { this.failure("cleanup", error, "CLEANUP_TIMEOUT"); }
-    }
-    // A pending allocation may return while we wait. Close admission before
-    // the last drain so later arrivals dispose themselves with a fresh budget.
-    this.closed = true;
-    await drain();
-  }
 }

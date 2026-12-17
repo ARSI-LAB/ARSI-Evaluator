@@ -48,7 +48,7 @@ async function lateAllocation(kind: "environment" | "private", outcome: "ok" | "
     const execute = components.protocol.execute;
     components.protocol.execute = async (task, context) => {
       if (context.identity.unitId === "a") await context.resources.acquire({
-        key: "private", create: allocate, dispose: (_, signal) => dispose(signal),
+        key: "private", ownership: "owned", create: allocate, cleanup: { release: (_, { signal }) => dispose(signal) },
       });
       return execute(task, context);
     };

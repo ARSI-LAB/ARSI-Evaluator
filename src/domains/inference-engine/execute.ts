@@ -17,28 +17,27 @@ async function openSession(input: PreparedWorkload, context: ProtocolContext) {
   const { environment, prepared } = context;
   await mkdir(context.paths.execution, { recursive: true });
   const spec = input.environment;
-  if (prepared) return context.environments.acquire(spec, "solve");
+  if (prepared) return (await context.environments.acquire({ spec, stage: "load", access: "public" })).value;
   const installation = await driver.runtimeInstallation?.(context.signal);
   if (installation) {
     if (!environment.supportsRuntimeInstallation) throw new Error("Environment cannot install the workload runtime");
     await environment.installRuntime?.(installation, context.signal, spec);
   }
-  return context.environments.acquire({ ...spec, runtime: [...spec.runtime, ...driver.requirements()],
-    ...(installation && { installation }) }, "solve");
+  return (await context.environments.acquire({ stage: "load", access: "public", spec: { ...spec, runtime: [...spec.runtime, ...driver.requirements()],
+    ...(installation && { installation }) } })).value;
 }
 
 async function runDriver(driver: WorkloadDriver, task: PreparedWorkload, session: EnvironmentSession,
   active: AttemptContext, context: ProtocolContext, step: MeasurementStep) {
-  const handle = await driver.prepare?.(session, active);
-  try {
+  return context.runStage({ id: step.name }, async stage => {
+    if (!driver.prepare) return driver.runWorkload(task.workload, session, active);
+    const { value } = await stage.resources.acquire({ key: "driver", ownership: "owned",
+      create: () => driver.prepare!(session, active),
+      cleanup: { release: async (handle, cleanup) => handle?.dispose?.(cleanup.signal) },
+    });
     active.signal.throwIfAborted();
-    return handle ? await handle.runWorkload(task.workload, active) : await driver.runWorkload(task.workload, session, active);
-  } finally {
-    if (handle?.dispose) {
-      try { await handle.dispose(AbortSignal.timeout(context.options.cleanupTimeoutMs)); }
-      catch (error) { step.errors.push(context.failure("cleanup", error, "CLEANUP_FAILED")); }
-    }
-  }
+    return value ? value.runWorkload(task.workload, active) : driver.runWorkload(task.workload, session, active);
+  });
 }
 
 async function measure(task: PreparedWorkload, name: string, session: EnvironmentSession,
@@ -51,7 +50,7 @@ async function measure(task: PreparedWorkload, name: string, session: Environmen
   if (resume && session.quiesce) {
     const { network, executionUsers } = task.environment;
     try {
-      await context.stage("resume", async signal => {
+      await context.activity("resume", async signal => {
         if (!session.transitionToSolve) throw new Error("Measurement environment cannot resume a quiesced session");
         await session.transitionToSolve(network, signal, executionUsers);
       }, { phase: "environment" });
@@ -109,7 +108,7 @@ async function measure(task: PreparedWorkload, name: string, session: Environmen
   });
   let phase: Phase = "execute";
   try {
-    const measured = await context.stage(name, async (signal, activity) => {
+    const measured = await context.activity(name, async (signal, activity) => {
       writing = true;
       try {
         return await runDriver(driver, task, session, {
@@ -124,7 +123,7 @@ async function measure(task: PreparedWorkload, name: string, session: Environmen
     assertMeasurement(measured);
     step.measurement = measured;
     phase = "verify";
-    step.verdict = await context.stage("validate", signal => benchmark.verifyMeasurement(task, measured, signal), { phase });
+    step.verdict = await context.activity("validate", signal => benchmark.verifyMeasurement(task, measured, signal), { phase });
   } catch (error) {
     if (!context.signal.aborted) {
       const code = declaredErrorCode(error);
@@ -134,7 +133,7 @@ async function measure(task: PreparedWorkload, name: string, session: Environmen
     }
   } finally {
     deferred = context.signal.aborted;
-    if (!deferred) await collect(AbortSignal.timeout(context.options.cleanupTimeoutMs));
+    if (!deferred) await collect(context.signal);
     step.finishedAt = new Date().toISOString();
   }
   return step;
@@ -143,7 +142,7 @@ async function measure(task: PreparedWorkload, name: string, session: Environmen
 export async function executeWorkload(task: PreparedWorkload, context: ProtocolContext, benchmark: WorkloadBenchmark,
   service: boolean): Promise<InferenceResult> {
   if (task.steps && !benchmark.evaluateSteps) throw new TypeError("Multi-step measurements require a stop rule");
-  const session = await context.stage("environment", () => openSession(task, context), { phase: "environment" });
+  const session = await context.activity("environment", () => openSession(task, context), { phase: "environment" });
   const steps: MeasurementStep[] = [];
   const result: InferenceResult = { measurement: null, verdict: null };
   for (const item of task.steps ?? [{ name: task.artifactDirectory?.name ?? "performance", task }]) {
@@ -157,6 +156,7 @@ export async function executeWorkload(task: PreparedWorkload, context: ProtocolC
       break;
     }
     result.steps = steps;
+    context.evidence.checkpoint(result);
     if (step.errors.length || context.signal.aborted) break;
     try {
       const decision = benchmark.evaluateSteps!(task, steps);

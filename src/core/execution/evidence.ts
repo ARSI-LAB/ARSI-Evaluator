@@ -17,7 +17,7 @@ export function attemptEvidence(
   const entries = new Map<string, EvidenceDescription>();
   const directories = new Map<string, EvidenceDescription>();
   const trajectories = new Map<string, string>();
-  const evidence: Omit<ProtocolContext["evidence"], "retain" | "account"> = {
+  const evidence: Omit<ProtocolContext["evidence"], "checkpoint" | "retain" | "account"> = {
     require(...names) {
       signal.throwIfAborted();
       for (const name of names) required.add(evidencePath(name));

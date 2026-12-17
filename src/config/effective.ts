@@ -60,10 +60,10 @@ export function parseModel(model: Record<string, unknown>): ModelConfig {
 
 function parseRun(value: unknown, executionConcurrency: number, defaultPreparationMode: "batch" | "pipeline"): EffectiveConfig["run"] {
   if (value === undefined) {
-    return { maxUnits: null, unitIds: null, timeoutSeconds: DEFAULT_UNIT_TIMEOUT_SECONDS };
+    return { maxUnits: null, unitIds: null, cleanupTimeoutSeconds: 120, timeoutSeconds: DEFAULT_UNIT_TIMEOUT_SECONDS };
   }
   const run = expectRecord(value, "run");
-  rejectUnknown(run, ["maxUnits", "offset", "unitIds", "timeoutSeconds", "sampling", "onError", "preparation"], "run");
+  rejectUnknown(run, ["maxUnits", "offset", "unitIds", "timeoutSeconds", "cleanupTimeoutSeconds", "sampling", "onError", "preparation"], "run");
   const maxUnits =
     run.maxUnits === undefined || run.maxUnits === null ? null : expectPositiveInteger(run.maxUnits, "run.maxUnits");
   const offset = run.offset;
@@ -77,6 +77,9 @@ function parseRun(value: unknown, executionConcurrency: number, defaultPreparati
     }
     unitIds = run.unitIds.map((item, index) => expectNonEmptyString(item, `run.unitIds[${index}]`));
   }
+  const cleanupTimeoutSeconds = run.cleanupTimeoutSeconds === undefined ? 120
+    : expectPositiveInteger(run.cleanupTimeoutSeconds, "run.cleanupTimeoutSeconds");
+  if (cleanupTimeoutSeconds > 2147453) throw new TypeError("run.cleanupTimeoutSeconds exceeds timer range");
   const timeoutSeconds =
     run.timeoutSeconds === undefined ? DEFAULT_UNIT_TIMEOUT_SECONDS : expectPositiveInteger(run.timeoutSeconds, "run.timeoutSeconds");
   let preparation: EffectiveConfig["run"]["preparation"];
@@ -115,8 +118,8 @@ function parseRun(value: unknown, executionConcurrency: number, defaultPreparati
   // are not changed merely by introducing them.
   if (run.sampling === undefined) {
     return onError === undefined
-      ? { maxUnits, unitIds, timeoutSeconds, ...optional }
-      : { maxUnits, unitIds, timeoutSeconds, onError, ...optional };
+      ? { maxUnits, unitIds, timeoutSeconds, cleanupTimeoutSeconds, ...optional }
+      : { maxUnits, unitIds, timeoutSeconds, cleanupTimeoutSeconds, onError, ...optional };
   }
   const sampling = expectRecord(run.sampling, "run.sampling");
   rejectUnknown(sampling, ["strategy", "seed"], "run.sampling");
@@ -134,7 +137,7 @@ function parseRun(value: unknown, executionConcurrency: number, defaultPreparati
   return {
     maxUnits,
     unitIds,
-    timeoutSeconds,
+    timeoutSeconds, cleanupTimeoutSeconds,
     sampling: { strategy: "random", seed: sampling.seed },
     ...(onError === undefined ? {} : { onError }),
     ...optional,

@@ -158,7 +158,7 @@ export async function runAttemptStep(
     failure("solve", error, undefined, "", cancellation, "observed");
     // Wait until the solver stops writing before grading its workspace.
     record.solve = { finalText: "", usage: { inputTokens: null, outputTokens: null, totalTokens: null }, observations: { incomplete: true } };
-    await stage("transfer", () => resources.waitForPending());
+    await resources.waitForPending();
   }
 
   await finishSolve(step, context, taskSignal);

@@ -398,6 +398,7 @@ export async function executeEngine({
           Number(config.experiment.scheduler.config.concurrency ?? 1), selected.length),
         ...(config.experiment.run.preparation?.environmentTimeoutSeconds === undefined ? {} : { environmentTimeoutSeconds: config.experiment.run.preparation.environmentTimeoutSeconds }),
         timeoutSeconds: config.experiment.run.timeoutSeconds,
+        cleanupTimeoutMs: (config.experiment.run.cleanupTimeoutSeconds ?? 120) * 1000,
         ...(config.experiment.protocolOptions && { protocolOptions: structuredClone(config.experiment.protocolOptions) }),
         sensitiveValues, onProgress: taskProgress,
       });
@@ -508,7 +509,7 @@ export async function executeEngine({
     schedulerSignal.removeEventListener("abort", cancelQueue);
     await pipeline?.completion;
     poolClosing = true;
-    await pool.close();
+    await pool.close((config.experiment.run.cleanupTimeoutSeconds ?? 120) * 1000);
     progress("finalize", "Saving run status");
     const snapshot = await components.store.snapshot();
     const status = signal.aborted
@@ -520,7 +521,7 @@ export async function executeEngine({
     pipeline?.cancel(error);
     if (!poolClosing) {
       poolClosing = true;
-      try { await pool.close(); }
+      try { await pool.close((config.experiment.run.cleanupTimeoutSeconds ?? 120) * 1000); }
       catch (cleanup) { error = new AggregateError([error, cleanup], "Run and shared resource cleanup failed"); }
     }
     await pipeline?.completion.catch(() => {});
@@ -546,7 +547,7 @@ export async function executeEngine({
     throw error;
   } finally {
     taskQueue?.close();
-    try { if (!poolClosing) await pool.close(); }
+    try { if (!poolClosing) await pool.close((config.experiment.run.cleanupTimeoutSeconds ?? 120) * 1000); }
     finally { await releaseImages?.(); }
   }
 }

@@ -48,7 +48,7 @@ export function operatorProtocol(benchmark: UnitSource): EvaluationProtocol<Prep
           });
         }
       }, "Remove unused kernel output directories");
-      const session = await context.stage("environment", () => context.environments.acquire(task.environment), { phase: "environment" });
+      const session = await context.activity("environment", async () => (await context.environments.acquire({ spec: task.environment, stage: "kernel", access: "private" })).value, { phase: "environment" });
       context.evidence.register("candidate/identity.json", { kind: "candidate-identity", format: "json", required: true });
       context.evidence.register("logs", { kind: "log" }, true);
       context.evidence.register("profiling/raw", { kind: "profiler-trace", stage: "profiling" }, true);
@@ -56,7 +56,7 @@ export function operatorProtocol(benchmark: UnitSource): EvaluationProtocol<Prep
       context.evidence.register("profiling/summary.json", { kind: "profile-summary", stage: "profiling", format: "json" });
       await context.evidence.write("candidate/identity.json", JSON.stringify({ sha256: task.candidateSha256 }));
       try {
-        return await context.stage("evaluate", signal => benchmark.evaluate(task, session, signal, value => archiveKernel(context, value)), { phase: "verify" });
+        return await context.activity("evaluate", signal => benchmark.evaluate(task, session, signal, value => archiveKernel(context, value)), { phase: "verify" });
       } catch (error) {
         if (!(error instanceof VerificationError) || context.signal.aborted) throw error;
         context.failure("verify", error, "VERIFY_RESULT_INVALID");

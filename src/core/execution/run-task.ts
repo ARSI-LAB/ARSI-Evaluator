@@ -29,7 +29,7 @@ export async function runTask(
 
   const { job } = entry;
   const timeoutSeconds = options.timeoutSeconds ?? DEFAULT_UNIT_TIMEOUT_SECONDS;
-  const cleanupTimeoutMs = options.cleanupTimeoutMs ?? 60_000;
+  const cleanupTimeoutMs = options.cleanupTimeoutMs ?? 120_000;
   if (
     !Number.isFinite(timeoutSeconds) ||
     timeoutSeconds <= 0 ||

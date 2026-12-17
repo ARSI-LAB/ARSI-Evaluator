@@ -303,7 +303,7 @@ test("Ray infrastructure cancellation cannot be misclassified by an aborting har
   const controller = new AbortController();
   await value.components.store.create(value.config.experiment.output.directory, { ...storeRun, source, units: testUnits(["a"]) }, {});
   value.components.solver.solve = async () => {
-    controller.abort(Object.assign(new Error("Ray coordinator heartbeat unavailable"), { code: "RAY_HEARTBEAT_TIMEOUT" }));
+    controller.abort(Object.assign(new Error("Ray coordinator heartbeat unavailable"), { code: "RAY_HEARTBEAT_TIMEOUT", origin: "infrastructure" }));
     throw Object.assign(new Error("harness stopped"), { code: "SOLVER_AGENT_TIMEOUT" });
   };
   const result = await runTask(onDemand({ runId: storeRun.runId, unitId: "a", attemptId: "first", ref: { id: "a", recordKey: "a" },
