@@ -25,7 +25,7 @@ export class TracerStore implements RunStore {
   private readonly allocations = new Map<string, AttemptPaths>();
   private readonly tails = new Map<string, TrajectoryTailer>();
   private readonly mirror: MirrorQueue;
-  private run?: { id: string; schema: string; hasLayout: boolean };
+  private run?: { id: string; liveTrajectory?: string };
   private runDirectory: string | null = null;
 
   constructor(
@@ -68,19 +68,15 @@ export class TracerStore implements RunStore {
   }
 
   private async begin(directory: string, manifest: RunManifest) {
-    this.run = { id: manifest.runId, schema: manifest.protocol.resultSchema, hasLayout: !!manifest.requestedMetrics?.length };
+    this.run = { id: manifest.runId, ...(manifest.protocol.liveTrajectory && { liveTrajectory: manifest.protocol.liveTrajectory }) };
     this.runDirectory = directory;
     await this.client.begin(manifest.runId, manifest.configFingerprint, manifest.configSummary);
-  }
-
-  private get archived(): boolean {
-    return this.run?.schema === "inference.measurement" && this.run.hasLayout;
   }
 
   async allocate(key: AttemptKey): Promise<AttemptPaths> {
     const paths = await this.inner.allocate(key);
     this.allocations.set(keyOf(key), paths);
-    if (!this.archived) this.tail(key, paths);
+    if (this.run?.liveTrajectory) this.tail(key, paths, this.run.liveTrajectory);
     return paths;
   }
 
@@ -90,8 +86,6 @@ export class TracerStore implements RunStore {
 
   async updateRun(patch: Parameters<RunStore["updateRun"]>[0]): Promise<void> {
     await this.inner.updateRun(patch);
-    // New runs lock the evidence layout only when the task selection is saved.
-    if (this.run && patch.requestedMetrics?.length) this.run.hasLayout = true;
     if (this.run && patch.status !== undefined && patch.status !== "running") {
       await this.stopTails();
       // Finish must observe every attempt: the export reads what the Collector has already stored.
@@ -170,11 +164,11 @@ export class TracerStore implements RunStore {
     return this.mirror.flush();
   }
 
-  private tail(key: AttemptKey, paths: AttemptPaths): void {
+  private tail(key: AttemptKey, paths: AttemptPaths, path: string): void {
     const id = keyOf(key);
     void this.tails.get(id)?.stop();
     const tailer = new TrajectoryTailer(
-      join(paths.agent, "trajectory.json"),
+      join(paths.root, path),
       lines => this.client.ingest(key.attemptId, lines),
       this.warn,
     );
@@ -193,17 +187,13 @@ export class TracerStore implements RunStore {
    * waiting for the Collector; run finish and dispose flush the queue before closing the epoch.
    */
   private async mirrorAttempt(record: AttemptRecord, paths: AttemptPaths | undefined, tailer: TrajectoryTailer | undefined, files: FileManifest): Promise<void> {
-    const hasRoot = files.files.some(entry => entry.path === "agent/trajectory.json");
-    const archived = files.files.filter(entry => entry.path.endsWith("/agent/trajectory.json"));
-    let lines: string[] = [];
-    if (!hasRoot && archived.length) {
-      lines = (await Promise.all(archived.map(entry => this.readTrajectory(record, paths, entry.path)))).flat();
-    } else if (!tailer || !hasRoot) {
-      lines = await this.readTrajectory(record, paths);
-    }
-    const summaryPaths = files.files.map(entry => entry.path).filter(path => path.endsWith("/agentx-summary.json"));
-    const summaries = (await Promise.all(summaryPaths
-      .map(path => this.readSummary(record, paths, path)))).filter(summary => summary !== null);
+    const trajectories = files.files.filter(file => file.kind === "trajectory" && file.format === "atif");
+    const primary = trajectories.find(file => file.primary);
+    const sources = primary ? [primary] : trajectories;
+    const lines = (await Promise.all(sources.filter(file => !tailer || file.path !== this.run?.liveTrajectory)
+      .map(file => this.readTrajectory(record, paths, file.path)))).flat();
+    const summaries = (await Promise.all(files.files.filter(file => file.kind === "agentx-summary")
+      .map(file => this.readSummary(record, paths, file.path, file.stage)))).filter(summary => summary !== null);
     const state = JSON.stringify(record);
     const bytes = lines.reduce((total, line) => total + line.length, 0) + summaries.reduce((total, entry) => total + entry.line.length, 0) + state.length;
     const queued = this.mirror.enqueue(keyOf(record.key), bytes, async () => {
@@ -221,12 +211,11 @@ export class TracerStore implements RunStore {
    * epoch and already carries kind="agentx", so wrap it with epoch/session/seq; a
    * fixed seq keeps re-reports from retries and resumes idempotent.
    */
-  private async readSummary(record: AttemptRecord, paths: AttemptPaths | undefined, path: string): Promise<{ session: string; line: string } | null> {
+  private async readSummary(record: AttemptRecord, paths: AttemptPaths | undefined, path: string, phase?: string): Promise<{ session: string; line: string } | null> {
     if (!paths) return null;
     try {
       const text = await readFile(join(paths.root, path), "utf8");
-      const phase = path.slice(0, path.lastIndexOf("/"));
-      const session = this.archived && phase !== "agent" ? record.key.attemptId + "/" + phase : record.key.attemptId;
+      const session = phase ? record.key.attemptId + "/" + phase : record.key.attemptId;
       return { session, line: JSON.stringify({ session, epoch: record.key.runId, seq: 1, data: JSON.parse(text) as unknown }) };
     } catch (error) {
       if (!isMissing(error)) {
@@ -237,10 +226,10 @@ export class TracerStore implements RunStore {
   }
 
   /** Fallback for attempts without a tailer, e.g. a resumed run that never allocated. */
-  private async readTrajectory(record: AttemptRecord, paths: AttemptPaths | undefined, archivedPath?: string): Promise<string[]> {
+  private async readTrajectory(record: AttemptRecord, paths: AttemptPaths | undefined, archivedPath: string): Promise<string[]> {
     if (!paths) return [];
     try {
-      const text = await readFile(archivedPath ? join(paths.root, archivedPath) : join(paths.agent, "trajectory.json"), "utf8");
+      const text = await readFile(join(paths.root, archivedPath), "utf8");
       return [JSON.stringify(JSON.parse(text))];
     } catch (error) {
       if (!isMissing(error)) this.clientWarn(record, error);

@@ -1,3 +1,4 @@
+import { testUnits } from "../fixtures/results/units.js";
 import { harnessIdentity } from "../fixtures/results/store-fixture.js";
 import { harnessResult } from "../../src/domains/harness/result.js";
 import { harnessProtocol } from "../../src/domains/harness/benchmarks/protocol.js";
@@ -51,7 +52,7 @@ test.skipIf(process.env.EVALUATOR_TEST_DOCKER !== "1")(
   const unitId = "sample-docops";
   const store = new LocalRunStore();
   stores.push(store);
-  const manifest = { ...storeRun, source, unitIds: [unitId] };
+  const manifest = { ...storeRun, source, units: testUnits([unitId]) };
   await store.create(join(root, "runs"), manifest, {});
   const docker = new DocOpsDockerEnvironment({
     profile: "amd",

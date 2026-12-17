@@ -72,7 +72,7 @@ test("tracer mirrors accepted remote evidence and preserves absent Store capabil
     await mkdir(paths.agent);
     const record = mixedSnapshot.records[0]!;
     await writeFile(join(paths.agent, "trajectory.json"), fixtureTrajectory([1, 2], record.key));
-    const files = { schemaVersion: 1 as const, files: [], missing: [] };
+    const files = { schemaVersion: 2 as const, files: [{ kind: "trajectory", format: "atif", path: "agent/trajectory.json", size: 0, sha256: "0".repeat(64) }], missing: [] };
     expect(await store.importAttempt!(record, files, root)).toBe(false);
     expect(requests).toEqual([]);
     accepted = true;
@@ -111,7 +111,7 @@ test("commit releases the scheduler before a slow Collector finishes uploading",
   try {
     await store.create(root, mixedSnapshot.run, null);
     const record = mixedSnapshot.records[0]!;
-    const files = { schemaVersion: 1 as const, files: [], missing: [] };
+    const files = { schemaVersion: 2 as const, files: [], missing: [] };
     const started = Date.now();
     await store.commit(record, files);
     expect(Date.now() - started).toBeLessThan(150);

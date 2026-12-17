@@ -25,7 +25,7 @@ import { dockerActivity, observeDockerCommand, withDockerActivity } from "../../
 import type { ActivityListener } from "../../../core/contracts/activity.js";
 import { constrainDockerCpus, cpuBudgetNodeOptions, cpuCountForBudget } from "../../../infrastructure/containers/cpu.js";
 import type { ContainerPlatform, Environment, EnvironmentSession, EnvironmentSpec, EnvironmentPreparationTimings, EnvironmentImageReady, EnvironmentPreparationContext, PreparationCacheSource, RuntimeRequirement } from "../../../core/contracts/environment.js";
-import type { AttemptKey, AttemptPaths } from "../../../core/contracts/result.js";
+import type { AttemptKey, RuntimePaths } from "../../../core/contracts/result.js";
 import type { JsonValue } from "../../../core/contracts/task.js";
 import { validateNetworkPolicy } from "../../../core/policies/network-policy.js";
 import { EGRESS_PROXY_ENV } from "../../../infrastructure/network/egress-proxy.js";
@@ -102,7 +102,7 @@ function versionMatches(actual: string, expected: string): boolean {
   return actual === normalized || actual.startsWith(`${normalized}.`);
 }
 
-async function allocationKey(paths: AttemptPaths): Promise<AttemptKey> {
+async function allocationKey(paths: RuntimePaths): Promise<AttemptKey> {
   try {
     const value = JSON.parse(await readFile(join(paths.root, "allocation.json"), "utf8")) as {
       key?: Partial<AttemptKey>;
@@ -199,7 +199,7 @@ function readDockerPreparationReceipt(prepared: EnvironmentSpec["prepared"]): Do
 }
 
 async function prepareLogMounts(
-  paths: AttemptPaths, phase: "solve" | "verify", agent: string, verifier: string, sharedLogs: boolean | undefined,
+  paths: RuntimePaths, phase: "solve" | "verify", agent: string, verifier: string, sharedLogs: boolean | undefined,
 ): Promise<DockerMount[]> {
   const mounts: DockerMount[] = [];
   if (sharedLogs === true) {
@@ -719,7 +719,7 @@ export class DockerEnvironment implements Environment {
   }
   async prepare(
     spec: EnvironmentSpec,
-    paths: AttemptPaths,
+    paths: RuntimePaths,
     phase: "solve" | "verify",
     signal: AbortSignal,
     activity?: ActivityListener,
@@ -861,7 +861,7 @@ export class DockerEnvironment implements Environment {
   }
 
   private async startSession(
-    spec: EnvironmentSpec, paths: AttemptPaths, key: AttemptKey, phase: "solve" | "verify", workdir: string,
+    spec: EnvironmentSpec, paths: RuntimePaths, key: AttemptKey, phase: "solve" | "verify", workdir: string,
     images: DockerLaunchImages, releaseImageLease: () => Promise<void>, signal: AbortSignal,
   ): Promise<DockerSession> {
     signal.throwIfAborted();

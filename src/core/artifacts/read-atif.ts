@@ -62,9 +62,9 @@ export function assertAtif(value: unknown, key: AttemptKey): asserts value is At
     throw new TypeError("Invalid ATIF steps or metrics");
 }
 
-export async function readAtif(root: string, key: AttemptKey): Promise<AtifTrajectory | undefined> {
+export async function readAtif(root: string, key: AttemptKey, path: string = TRAJECTORY_EVIDENCE_PATH): Promise<AtifTrajectory | undefined> {
   try {
-    const value: unknown = JSON.parse(await readFile(await checkedPath(root, TRAJECTORY_EVIDENCE_PATH), "utf8"));
+    const value: unknown = JSON.parse(await readFile(await checkedPath(root, path), "utf8"));
     assertAtif(value, key);
     return value;
   } catch (error) {

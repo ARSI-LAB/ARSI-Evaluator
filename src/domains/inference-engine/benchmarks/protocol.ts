@@ -10,7 +10,8 @@ export function inferenceProtocol(config: EffectiveConfig, benchmark: UnitSource
   if (!isWorkloadBenchmark(benchmark)) throw new TypeError("Inference requires a workload benchmark");
   const service = config.components.driver?.service;
   return {
-    version: "2", layoutVersion: 2, root: "measurements", codec: inferenceCodec,
+    version: "2", layoutVersion: 2, root: "measurements",
+    outputs: { execution: "driver", validation: "validation", products: "artifacts" }, codec: inferenceCodec,
     ...(service && {
       evidenceName: unit => measurementDirectory(unit.dimensions),
       metricFiles: benchmark.requestedMeasurements?.(config) ?? ["service/requests"],

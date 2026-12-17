@@ -125,7 +125,10 @@ export class NativePerformanceMetrics implements Metrics {
   readonly name = "aisbench-native-performance";
   async compute(snapshot: ResultSnapshot) {
     const value = await this.calculate(snapshot);
-    return { value, files: serviceMetricFiles(this.series(snapshot, value)) };
+    const series = this.series(snapshot, value);
+    return { value, files: serviceMetricFiles(series.length ? series : [{
+      path: "service/requests", points: [], status: { service: "unavailable" },
+    }]) };
   }
 
   async calculate(snapshot: ResultSnapshot) {

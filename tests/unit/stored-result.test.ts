@@ -8,7 +8,7 @@ import { harnessCodec, harnessResult } from "../../src/domains/harness/result.js
 import { mixedSnapshot } from "../fixtures/results/mixed-run/fixture.js";
 import { storeRun } from "../fixtures/results/store-fixture.js";
 
-test.each([1, 3, undefined])("rejects unsupported format %s before acquiring a lock", async schemaVersion => {
+test.each([1, 2, 4, undefined])("rejects unsupported format %s before acquiring a lock", async schemaVersion => {
   const root = await mkdtemp(join(tmpdir(), "unsupported-run-"));
   try {
     const original = JSON.stringify({ ...storeRun, schemaVersion });

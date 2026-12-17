@@ -1,5 +1,5 @@
 import type { JsonValue } from "./task.js";
-import type { AttemptKey, AttemptPaths, Warning } from "./result.js";
+import type { AttemptKey, RuntimePaths, Warning } from "./result.js";
 import type { ActivityListener } from "./activity.js";
 
 export type RuntimeRequirement = {
@@ -215,7 +215,7 @@ export interface Environment {
   installRuntime?(installation: RuntimeInstallation, signal: AbortSignal, spec?: EnvironmentSpec, activity?: ActivityListener): Promise<void>;
   prepare(
     spec: EnvironmentSpec,
-    paths: AttemptPaths,
+    paths: RuntimePaths,
     phase: "solve" | "verify",
     signal: AbortSignal,
     activity?: ActivityListener,

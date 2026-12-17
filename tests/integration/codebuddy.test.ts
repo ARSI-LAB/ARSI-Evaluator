@@ -119,7 +119,7 @@ async function smoke(environment: "local" | "docker"): Promise<void> {
     for (const request of fixture.requests) expect(request).toMatchObject({ model, authenticated: true, maxOutput: maxTokens });
     expect(fixture.requests[1]?.toolOutput).toContain("FILE_AND_KEY_OK");
     if (!docker) expect(fixture.requests[0]?.input).toContain("计算");
-    const agent = join(result.runDirectory, "tasks", safeTaskKey(attempt.key.unitId), "attempts", attempt.key.attemptId, "agent");
+    const agent = join(result.runDirectory, "tasks", attempt.key.unitId, "attempts", attempt.key.attemptId, "agent");
     const nativeLog = await readFile(join(agent, "session.jsonl"), "utf8");
     expect(nativeLog).not.toContain(secret);
     const nativeResult = nativeLog.trim().split("\n").map(line => JSON.parse(line)).find(event => event.type === "result");

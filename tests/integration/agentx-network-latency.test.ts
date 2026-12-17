@@ -72,7 +72,7 @@ test("per-point reports preserve raw and adjusted metrics, failed probes and off
   const directory = await root();
   const store = new LocalRunStore(); cleanup.push(() => store.close());
   const ids = ["point-1", "point-4", "point-8"];
-  await store.create(directory, { ...storeRun, units: testUnits(ids), protocol: inferenceIdentity, source: {
+  await store.create(directory, { ...storeRun, units: testUnits(ids), protocol: { ...inferenceIdentity, recovery: "resume" }, source: {
     source: "fixture", revision: workload.revision, metadata: {},
     files: [{ path: "traces.jsonl", origin: "https://fixture.invalid/traces", sha256: workload.sha256 }] } },
   { metrics: [{ name: "agentx-performance", config: {} }], reporter: { name: "markdown", config: {} } });
@@ -84,7 +84,7 @@ test("per-point reports preserve raw and adjusted metrics, failed probes and off
       index === 0 ? { config: { mode: "automatic", pingIntervalSeconds: 1 }, probes: { total: 3, successful: 2, failed: 1 } }
         : index === 1 ? { config: { mode: "manual", meanMs: 4 } }
           : { config: { mode: "automatic", pingIntervalSeconds: 1 }, probes: { total: 3, successful: 0, failed: 3 } });
-    await store.commit(record, { files: [], missing: [] });
+    await store.commit(record, { schemaVersion: 2, files: [], missing: [] });
   }
   await store.updateRun({ status: "completed", finishedAt: "2026-10-29T00:00:00.000Z", durationMs: 1000 });
   await saveReport(store, [new AgentXPerformanceMetrics()], new MarkdownReporter(), inferenceCodec);

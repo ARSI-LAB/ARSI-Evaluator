@@ -107,7 +107,10 @@ export function apply(ctx) {
     name: "recall",
     async compute({ records }) {
       const valid = records.filter(r => r.assessment?.status === "valid");
-      return valid.length ? valid.filter(r => r.result.payload.recalled).length / valid.length : null;
+      const value = valid.length ? valid.filter(r => r.result.payload.recalled).length / valid.length : null;
+      return { value, files: [{ category: "memory", group: "recall", status: valid.length ? "complete" : "unavailable",
+        version: 1, scope: "selected-results", definitions: [{ id: "recall", version: 1, unit: "ratio",
+          population: "valid-conversations", samples: valid.length, aggregation: "ratio" }], data: { value } }] };
     },
   }));
   registry.register("reporter", "memory-report", value => value, () => ({

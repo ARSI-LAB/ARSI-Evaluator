@@ -71,33 +71,33 @@ test.each(["all", "profiling", "stop-error", "invalid-performance", ...(process.
       expect(rc, samples + "\n" + errors.join("\n") + "\n" + report).toBe(["stop-error", "invalid-performance"].includes(mode) ? 1 : 0);
       const files = JSON.parse(await readFile(join(run, "metrics/index.json"), "utf8")).files;
       if (mode !== "profiling") {
-        expect(files["service/requests"].status["L128-c1"], samples).toBe(mode === "invalid-performance" ? "unavailable" : "measured");
-        expect(files["engine/engine"].status["L128-c1"]).toBe("measured");
+        expect(JSON.parse(await readFile(join(run, "metrics/service/requests.json"), "utf8")).data.status["L128-c1"], samples).toBe(mode === "invalid-performance" ? "unavailable" : "measured");
+        expect(JSON.parse(await readFile(join(run, "metrics/engine/engine.json"), "utf8")).data.status["L128-c1"]).toBe("measured");
         const resources = JSON.parse(await readFile(join(run, "metrics/resource/npu.json"), "utf8"));
-        const device = resources.points[0].performance.values.devices[0];
+        const device = resources.data.points[0].performance.values.devices[0];
         expect(device).toMatchObject({ status: "measured", deviceId: 4, chipId: 0 });
         expect(Object.keys(device.series)).toHaveLength(7);
         expect(Object.keys(device.series).every(label => label.includes('device_id="4"'))).toBe(true);
       } else expect(files["service/requests"]).toBeUndefined();
       if (mode === "stop-error") {
         expect(events).toEqual(["ordinary", "ordinary", "ordinary", "ordinary", "start", "profiled", "profiled", "stop"]);
-        expect(files["recommendation/profiling"].status["L128-c2"]).toBe("unavailable");
+        expect(JSON.parse(await readFile(join(run, "metrics/recommendation/profiling.json"), "utf8")).data.status["L128-c2"]).toBe("unavailable");
       } else if (mode === "invalid-performance") {
         expect(events).not.toContain("start");
       } else {
         const ordinary = mode !== "profiling" ? Array(4).fill("ordinary") : ["ordinary"];
         const point = [...ordinary, "start", "profiled", "profiled", "stop"];
         expect(events).toEqual([...point, ...point]);
-        expect(files["execution/operators"].status["L128-c2"]).not.toBe("unavailable");
-        expect(files["hardware/hbm"].status["L128-c1"]).toBe(mode === "full-hardware" ? "measured" : "unavailable");
+        expect(JSON.parse(await readFile(join(run, "metrics/execution/operators.json"), "utf8")).data.status["L128-c2"]).not.toBe("unavailable");
+        expect(JSON.parse(await readFile(join(run, "metrics/hardware/hbm.json"), "utf8")).data.status["L128-c1"]).toBe(mode === "full-hardware" ? "measured" : "unavailable");
         if (mode === "full-hardware") {
           const hbm = JSON.parse(await readFile(join(run, "metrics/hardware/hbm.json"), "utf8"));
-          expect(hbm.points[0].profiling.values.devices[0]).toMatchObject({ physicalDevice: 4, logicalDevice: 0 });
+          expect(hbm.data.points[0].profiling.values.devices[0]).toMatchObject({ physicalDevice: 4, logicalDevice: 0 });
           const args = await readFile(join(await measurementPath(run, "L128-c1"), "profiling/trace/msprof/args.json"), "utf8");
           expect(JSON.parse(args)).toEqual(expect.arrayContaining(["--sys-devices=0", "--sys-hardware-mem=on", "--aic-metrics=L2Cache"]));
         }
         const details = JSON.parse(await readFile(join(run, "metrics", files["recommendation/profiling"].path), "utf8"));
-        expect(details.points[0].profiling.values.profile).toMatchObject({ requests: 2, counters: { decode_forward: 2 },
+        expect(details.data.points[0].profiling.values.profile).toMatchObject({ requests: 2, counters: { decode_forward: 2 },
           exports: [{ kernelCount: 1, smallKernels: expect.any(Object) }] });
       }
       await new Promise<void>(done => server.close(() => done()));

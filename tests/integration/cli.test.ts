@@ -29,7 +29,7 @@ async function savedRun(config: JsonValue = { model: { apiKey: "${MISSING_KEY}" 
   const store = new LocalRunStore(); await store.create(root, manifest, { metrics: [{ name: "success-rate", config: {} }], reporter: { name: "markdown", config: {} },
     ...(config && typeof config === "object" && !Array.isArray(config) ? config : {}) });
   for (const record of mixedSnapshot.records) {
-    await store.allocate(record.key); await store.commit(record, { files: [], missing: [] });
+    await store.allocate(record.key); await store.commit(record, { schemaVersion: 2, files: [], missing: [] });
   }
   await store.close(); return join(root, manifest.runId);
 }

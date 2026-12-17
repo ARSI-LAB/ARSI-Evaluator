@@ -1,3 +1,4 @@
+import { testUnits } from "../fixtures/results/units.js";
 import { unitId } from "../../src/core/preparation/task-preparation.js";
 import { PhaseTimeoutError } from "../../src/core/policies/phase-timeout.js";
 import { classifyError } from "../../src/core/errors/classify.js";
@@ -32,7 +33,7 @@ async function fixture(unitIds = ["a"], concurrency?: number, previous?: Attempt
   cleanups.push(async () => { await store.close(); await rm(root, { recursive: true, force: true }); });
   const certFile = join(root, "certificate.pem");
   await writeFile(certFile, "fixture");
-  const run = { ...storeRun, unitIds, pluginVersions: { "arsi-evaluator:package": `sha256:${"a".repeat(64)}` } };
+  const run = { ...storeRun, units: testUnits(unitIds), pluginVersions: { "arsi-evaluator:package": `sha256:${"a".repeat(64)}` } };
   const safeConfig = {
     benchmark: { name: "fixture", config: {} }, environment: { name: "docker", config: { platform: "auto" } },
     protocol: "harness", runtimeSlot: "solver", components: { solver: { name: "fixture", config: {}, service: "default" } },
@@ -49,14 +50,14 @@ async function fixture(unitIds = ["a"], concurrency?: number, previous?: Attempt
   const log = vi.fn();
   if (previous) vi.spyOn(store, "listAttempts").mockResolvedValueOnce(previous);
   await scheduler.setup({ run, store, safeConfig, log }, new AbortController().signal);
-  const job = { runId: run.runId, unitId: "a", attemptId: "first", ref: { id: "a", recordKey: "a" }, configFingerprint: run.configFingerprint };
+  const job = { runId: run.runId, unitId: "a", attemptId: "first", unit: { id: "a", directory: "a", dimensions: null }, ref: { id: "a", recordKey: "a" }, configFingerprint: run.configFingerprint };
   const execute = async () => {
     const records = [];
-    const jobs = unitIds.map(unitId => ({ ...job, unitId, ref: { id: unitId, recordKey: unitId } }));
+    const jobs = unitIds.map(unitId => ({ ...job, unitId, unit: { id: unitId, directory: unitId, dimensions: null }, ref: { id: unitId, recordKey: unitId } }));
     for await (const record of scheduler.executeReady((async function* () { yield* jobs; })(), async () => { throw new Error("Ray must not call coordinator executor"); }, new AbortController().signal)) records.push(record);
     return records;
   };
-  const prepare = async () => scheduler.prepareTasks(unitIds.map(unitId => ({ ...job, unitId, ref: { id: unitId, recordKey: unitId } })), {
+  const prepare = async () => scheduler.prepareTasks(unitIds.map(unitId => ({ ...job, unitId, unit: { id: unitId, directory: unitId, dimensions: null }, ref: { id: unitId, recordKey: unitId } })), {
     tasks: unitIds.map(id => ({ id, input: { id, prompt: "question" }, verification: {},
       solveEnv: { workdir: ".", image: null, initialFiles: [], runtime: [] }, verifyEnv: null, transfer: null })),
     policy: { version: "1", source: "fixture" }, preparation: { defaultTimeoutSeconds: 60 },
@@ -151,7 +152,7 @@ test("Ray preparation entry records the node barrier without materializing on th
   const plan = { tasks: [task], policy: { version: "1", source: "fixture" }, preparation: { defaultTimeoutSeconds: 60  }};
   const prepareTask = vi.fn(async () => { throw new Error("Coordinator cannot prepare node resources"); });
   const prepared = await scheduler.prepareTasks([
-    { runId: "run-1", unitId: "a", attemptId: "first", ref: { id: "a", recordKey: "a" }, configFingerprint: "config-hash" },
+    { runId: "run-1", unitId: "a", attemptId: "first", unit: { id: "a", directory: "a", dimensions: null }, ref: { id: "a", recordKey: "a" }, configFingerprint: "config-hash" },
   ], plan, { previous: [], sensitiveValues: [], store, prepareTask }, new AbortController().signal);
   expect(prepared.tasks).toEqual([task]);
   expect(prepareTask).not.toHaveBeenCalled();
@@ -166,7 +167,7 @@ test.each([
 ])("Ray preparation $preparation with execution $execution respects its node limit", async ({ preparation: concurrency, execution, expected }) => {
   const { scheduler, store } = await fixture(["a", "b", "c"], execution);
   const jobs = ["a", "b", "c"].map(unitId => ({ runId: "run-1", unitId, attemptId: `first-${unitId}`,
-    ref: { id: unitId, recordKey: unitId }, configFingerprint: "config-hash" }));
+    unit: { id: unitId, directory: unitId, dimensions: null }, ref: { id: unitId, recordKey: unitId }, configFingerprint: "config-hash" }));
   const plan = { tasks: jobs.map(job => ({ id: job.unitId, input: { id: job.unitId, prompt: "question" }, verification: {},
     solveEnv: { workdir: ".", image: null, initialFiles: [], runtime: [] }, verifyEnv: null, transfer: null })),
     policy: { version: "1", source: "fixture" }, preparation: { defaultTimeoutSeconds: 60  }};
@@ -215,7 +216,7 @@ test.each([true, false])("a collected Ray Agent timeout is terminal without retr
     const record = { ...storeRecord(key), executionStatus: "timed-out" as const, assessment: { status: "valid" as const, passed: false, score: 0 },
       result: { schema: "harness.result", version: 1, payload: { solve: null, verdict: null } },
       errors: [classifyError(new PhaseTimeoutError("solve", "solve time exhausted"), { phase: "solve" })] };
-    await store.commit(record, { files: [], missing: [] });
+    await store.commit(record, { schemaVersion: 2, files: [], missing: [] });
     await store.updateRemoteAttempt!({ key, state: "collected", receipt: "receipt", transferId: "transfer" });
     return { type: "result", attemptId: key.attemptId,
       result: { nodeId: "node", hostname: "host", receipt: { schemaVersion: 1, accepted: true, key, receipt: "receipt", transferId: "transfer", manifestDigest: "a".repeat(64) } } };
@@ -234,7 +235,7 @@ test("Ray keeps auto unresolved for the worker and preserves parallel scores aft
     expect(remote.safeConfig.environment).toEqual({ name: "docker", config: { platform: "auto" } });
     if (remote.job.unitId === "b") return { type: "failed", attemptId: remote.job.attemptId, code: "ENV_ARCH_UNSUPPORTED", retired: true };
     const key = { runId: remote.job.runId, unitId: remote.job.unitId, attemptId: remote.job.attemptId };
-    await store.commit(storeRecord(key), { files: [], missing: [] });
+    await store.commit(storeRecord(key), { schemaVersion: 2, files: [], missing: [] });
     await store.updateRemoteAttempt!({ key, state: "collected", receipt: "receipt", transferId: "transfer" });
     return { type: "result", attemptId: key.attemptId, result: { nodeId: "node", hostname: "host",
       receipt: { schemaVersion: 1, accepted: true, key, receipt: "receipt", transferId: "transfer", manifestDigest: "a".repeat(64) } } };

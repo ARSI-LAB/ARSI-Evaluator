@@ -341,7 +341,7 @@ export class LocalRunStore implements RunStore {
       throw new StoreError("STORE_RECORD_INVALID", "Attempt not selected in this run");
     safeId(key.attemptId);
     const root = join(directory, resultDirectory(run, key));
-    return { root, agent: join(root, "agent"), verifier: join(root, "verifier"), artifacts: join(root, "artifacts") };
+    return { root };
   }
 
   async allocate(key: AttemptKey): Promise<AttemptPaths> {
@@ -378,7 +378,6 @@ export class LocalRunStore implements RunStore {
         record: null,
       };
       await atomicWrite(join(paths.root, "allocation.json"), serialized(allocation));
-      await Promise.all([paths.agent, paths.verifier, paths.artifacts].map(path => mkdir(path)));
       return paths;
     });
   }
@@ -484,10 +483,15 @@ export class LocalRunStore implements RunStore {
     }
     await verifyFileManifest(paths.root, files);
     if (record.collection.trajectory === "complete") {
-      const prefixes = files.files.filter(file => /^(?:[a-zA-Z0-9_-]+\/)?agent\/trajectory\.json$/u.test(file.path))
-        .map(file => file.path.slice(0, -"agent/trajectory.json".length));
-      if (!prefixes.length) throw new StoreError("STORE_RECORD_INVALID", "Missing trajectory");
-      for (const prefix of prefixes) await this.checkTrajectory(paths.root, files, record.key, prefix);
+      const entries = files.files.filter(file => file.kind === "trajectory" && file.format === "atif" && file.required);
+      if (!entries.length) throw new StoreError("STORE_RECORD_INVALID", "Missing trajectory");
+      for (const file of entries) {
+        if (!file.sessionPath || !files.files.some(other => other.path === file.sessionPath && other.kind === "session"))
+          throw new StoreError("STORE_RECORD_INVALID", "Missing registered session");
+        try {
+          if (!(await readAtif(paths.root, record.key, file.path))?.extra.complete) throw new Error("ATIF trajectory not closed");
+        } catch (error) { throw new StoreError("STORE_RECORD_INVALID", "Malformed or unrelated trajectory", error); }
+      }
     }
     await atomicWrite(join(paths.root, "files.json"), serialized(files));
     await atomicWrite(resultPath, serialized(record));
@@ -606,18 +610,6 @@ export class LocalRunStore implements RunStore {
       await atomicWrite(join(directory, "manifest.json"), serialized(next));
       this.run = next;
     });
-  }
-
-  private async checkTrajectory(root: string, files: FileManifest, key: AttemptKey, prefix = ""): Promise<void> {
-    if (files.files.some(entry => entry.path === prefix + "agent/trajectory.json")) {
-      if (!files.files.some(entry => entry.path === prefix + "agent/session.jsonl"))
-        throw new StoreError("STORE_RECORD_INVALID", "Missing agent/session.jsonl");
-      try {
-        if (!(await readAtif(join(root, prefix), key))?.extra.complete) throw new Error("ATIF trajectory not closed");
-      } catch (error) { throw new StoreError("STORE_RECORD_INVALID", "Malformed or unrelated trajectory", error); }
-      return;
-    }
-    throw new StoreError("STORE_RECORD_INVALID", "Missing ATIF trajectory");
   }
 
   private async readSnapshot(): Promise<ResultSnapshot> {

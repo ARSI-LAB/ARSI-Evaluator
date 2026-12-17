@@ -166,7 +166,7 @@ test.each([true, false])("a unit deadline in step two keeps step evidence and at
     }
     return solve(input, session, context);
   };
-  const run = { ...storeRun, source: locked, unitIds: ["a"] };
+  const run = { ...storeRun, source: locked, units: testUnits(["a"]) };
   await store.create(config.experiment.output.directory, run, {});
   const job = { runId: run.runId, unitId: "a", attemptId: "interrupted", ref: { id: "a", recordKey: "a" }, configFingerprint: run.configFingerprint };
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });

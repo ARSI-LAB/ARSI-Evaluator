@@ -26,7 +26,9 @@ export type AttemptKey = {
   attemptId: string;
 };
 
-export type AttemptPaths = {
+export type AttemptPaths = { root: string };
+
+export type RuntimePaths = {
   root: string;
   agent: string;
   verifier: string;
@@ -68,7 +70,7 @@ export type ExecutionFacts = {
   errors: Failure[];
   warnings?: Warning[];
   collection: Collection;
-  trajectory?: typeof TRAJECTORY_EVIDENCE_PATH;
+  trajectory?: string;
   environments: Record<string, JsonValue>;
   startedAt: string;
   finishedAt: string;
@@ -84,15 +86,25 @@ export type AttemptRecord = ExecutionFacts & {
   result?: DomainResult;
 };
 
-export type FileEntry = {
+export type EvidenceDescription = {
+  kind: string;
+  stage?: string;
+  format?: string;
+  required?: boolean;
+  sessionPath?: string;
+  primary?: boolean;
+};
+
+export type FileEntry = Partial<EvidenceDescription> & {
   path: string;
   size: number;
   sha256: string;
 };
 
 export type FileManifest = {
+  schemaVersion: 2;
   files: FileEntry[];
-  missing: { path: string; reason: string }[];
+  missing: (Partial<EvidenceDescription> & { path: string; reason: string })[];
 };
 
 export type RemoteAttemptState = {

@@ -1,6 +1,6 @@
 import type { ActivityListener } from "../../../core/contracts/activity.js";
 import type { EnvironmentSession } from "../../../core/contracts/environment.js";
-import type { AttemptKey, AttemptPaths } from "../../../core/contracts/result.js";
+import type { AttemptKey, RuntimePaths } from "../../../core/contracts/result.js";
 import type { SolveResult } from "./result.js";
 import type { VerifyResult } from "../../shared/verdict.js";
 import type { JsonValue } from "../../../core/contracts/task.js";
@@ -18,7 +18,7 @@ export interface VerificationRuntime<Task = PreparedTask, Result = VerifyResult>
   materialize(task: Task, signal: AbortSignal, activity?: ActivityListener): Promise<JsonValue>;
   /** Consume the materialized receipt; do not build or pull images here. */
   prepare(task: Task, receipt: JsonValue, context: {
-    key: AttemptKey; paths: AttemptPaths; signal: AbortSignal; activity?: ActivityListener;
+    key: AttemptKey; paths: RuntimePaths; signal: AbortSignal; activity?: ActivityListener;
   }): Promise<VerificationRuntimeSession<Result>>;
   recoverAttempts?(keys: AttemptKey[], signal: AbortSignal): Promise<void>;
 }

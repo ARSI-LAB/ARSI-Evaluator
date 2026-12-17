@@ -37,7 +37,7 @@ async function attempt(work: (context: ProtocolContext) => Promise<unknown>, con
       layoutVersion: 1, resultSchema: "fixture.result", resultVersion: 1 },
     domain: new Map(), environment: { async prepare() { throw new Error("unexpected"); } },
     store: { async snapshot() { throw new Error("unexpected"); } } },
-    { root, agent: join(root, "agent"), verifier: join(root, "verifier"), artifacts: join(root, "artifacts") },
+    { root },
     source, controller.signal, { timeoutSeconds: 5, cleanupTimeoutMs: 500, started: performance.now(),
       startedAt: new Date().toISOString(), sensitiveValues: ["fixture-secret"] });
   assertAttemptRecord(outcome.record);

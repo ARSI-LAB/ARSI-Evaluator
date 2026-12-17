@@ -6,7 +6,7 @@ import { assertAttemptRecord } from "../../core/results/record-validation.js";
 import { fingerprintConfig } from "../../core/results/run-manifest.js";
 
 export type UploadManifest = {
-  schemaVersion: 1;
+  schemaVersion: 2;
   key: AttemptKey;
   transferId: string;
   files: FileEntry[];
@@ -75,7 +75,7 @@ export function validateTransferPath(value: unknown, missing = false): string {
 }
 export function validateUploadManifest(value: unknown): UploadManifest {
   exact(value, ["schemaVersion", "key", "transferId", "files", "missing", "result"]);
-  if (value.schemaVersion !== 1) throw new TransferError("TRANSFER_PROTOCOL_INVALID", "Unsupported transfer protocol version");
+  if (value.schemaVersion !== 2) throw new TransferError("TRANSFER_PROTOCOL_INVALID", "Unsupported transfer protocol version");
   transferId(value.transferId);
   exact(value.key, ["runId", "unitId", "attemptId"]);
   const key = value.key;
@@ -129,8 +129,21 @@ export function validateUploadManifest(value: unknown): UploadManifest {
     }
     leaves.add(folded);
   }
+  function checkEntry(entry: unknown, required: string[]) {
+    const fields = ["kind", "stage", "format", "required", "primary", "sessionPath"];
+    exact(entry, [...required, ...fields.filter(field => Object.hasOwn(entry as object, field))]);
+    for (const field of fields) {
+      if (!Object.hasOwn(entry, field)) continue;
+      const value = entry[field];
+      if (field === "sessionPath") validateTransferPath(value);
+      else if (field === "required" || field === "primary") {
+        if (typeof value !== "boolean") throw new TransferError("TRANSFER_PROTOCOL_INVALID", "Invalid evidence flag");
+      } else if (typeof value !== "string" || !value || value.length > 512)
+        throw new TransferError("TRANSFER_PROTOCOL_INVALID", "Invalid evidence description");
+    }
+  }
   for (const entry of value.files) {
-    exact(entry, ["path", "size", "sha256"]);
+    checkEntry(entry, ["path", "size", "sha256"]);
     uniquePath(validateTransferPath(entry.path));
     if (
       typeof entry.size !== "number" ||
@@ -142,7 +155,7 @@ export function validateUploadManifest(value: unknown): UploadManifest {
       throw new TransferError("TRANSFER_PROTOCOL_INVALID", "Invalid evidence size or checksum");
   }
   for (const entry of value.missing) {
-    exact(entry, ["path", "reason"]);
+    checkEntry(entry, ["path", "reason"]);
     uniquePath(validateTransferPath(entry.path, true));
     if (typeof entry.reason !== "string" || !entry.reason || entry.reason.length > 4096)
       throw new TransferError("TRANSFER_PROTOCOL_INVALID", "Missing evidence requires a bounded reason");

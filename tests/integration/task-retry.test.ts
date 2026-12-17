@@ -266,7 +266,7 @@ test("a process CLI Agent deadline keeps the verifier score and preserves partia
     warnings: [{ phase: "collect", code: "ARTIFACT_COLLECTION_INCOMPLETE" }] });
   for (const attempt of attempts) {
     const agent = join(value.config.experiment.output.directory, result.run.runId, "tasks",
-      safeTaskKey(attempt.key.unitId), "attempts", attempt.key.attemptId, "agent");
+      attempt.key.unitId, "attempts", attempt.key.attemptId, "agent");
     expect(await readFile(join(agent, "stderr.log"), "utf8")).toContain("[redacted]");
     expect(await readFile(join(agent, "trajectory.json"), "utf8")).toContain("Collected partial evidence");
   }

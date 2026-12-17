@@ -11,7 +11,7 @@ function upload() {
   result.readiness = { roundId: "round", readyAt: result.startedAt, queueDurationMs: 0 };
   harnessResult(result)!.task = { prompt: "public prompt" };
   result.warnings = [];
-  return { schemaVersion: 1, key: result.key, transferId: result.key.attemptId, files: [], missing: [], result };
+  return { schemaVersion: 2, key: result.key, transferId: result.key.attemptId, files: [], missing: [], result };
 }
 
 test("remote uploads preserve current outcome, readiness and task evidence", () => {

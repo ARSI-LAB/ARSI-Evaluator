@@ -5,7 +5,7 @@ import { publishArtifactDirectory, validateArtifactDirectory } from "../../../co
 import { readCollectOutput } from "../../../core/artifacts/collect-output.js";
 import type { HarnessBenchmark } from "../contracts/benchmark.js";
 import type { AttemptStepResult } from "../contracts/result.js";
-import type { AttemptPaths, Phase } from "../../../core/contracts/result.js";
+import type { RuntimePaths, Phase } from "../../../core/contracts/result.js";
 import type { PreparedTask } from "../contracts/task.js";
 import { classifyError } from "../../../core/errors/classify.js";
 import { EvaluatorError } from "../../../core/errors/evaluator-error.js";
@@ -40,7 +40,7 @@ type StepContext = {
   resources: AttemptResources;
   record: import("./execute.js").HarnessDraft;
   host: import("../../../core/contracts/protocol.js").ProtocolContext;
-  paths: AttemptPaths;
+  paths: RuntimePaths;
   stage: RunAttemptStage;
   failure: RecordAttemptFailure;
   prepareEnvironment: <T>(purpose: "solve" | "verify", task: PreparedTask, work: (signal: AbortSignal) => Promise<T>) => Promise<T>;
@@ -56,6 +56,7 @@ export function startAttemptStep(
   const stepPath = name === undefined ? "" : `steps/${name}`;
   const prefix = stepPath ? stepPath + "/" : "";
   if (stepPath) {
+    evidence.trajectory(prefix + "agent/trajectory.json", prefix + "agent/session.jsonl", { stage: name!, required: false });
     evidence.artifacts(prefix + "artifacts");
     evidence.artifacts(prefix + "logs/artifacts");
   }
@@ -126,7 +127,7 @@ export async function runAttemptStep(
   const { benchmark, resources, record, stage, failure, prepareEnvironment, paths, taskSignal, dependenciesReady, host } = context;
   const { key } = record;
   step.solveStarted = true;
-  host.evidence.trajectory();
+  host.evidence.trajectory("agent/trajectory.json", "agent/session.jsonl", { primary: true });
   const directory = task.artifactDirectory;
   if (directory) {
     const outputs = directory.name + "/outputs";

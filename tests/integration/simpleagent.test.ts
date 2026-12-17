@@ -7,7 +7,7 @@ import { dirname, join, resolve } from "node:path";
 import { mkdtemp, mkdir, rm, cp } from "node:fs/promises";
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 
-import type { AttemptContext, AttemptKey, AttemptPaths, ComponentActivity, EnvironmentSession, ProcessHandle, PublicTask, RuntimeInstallation } from "../../src/index.js";
+import type { AttemptContext, AttemptKey, RuntimePaths, ComponentActivity, EnvironmentSession, ProcessHandle, PublicTask, RuntimeInstallation } from "../../src/index.js";
 import { packageManagerCli } from "../../src/infrastructure/network/package-manager.js";
 import { LocalEnvironment } from "../../src/plugins/environments/local/environment.js";
 import { parseRunnerInput, projectRunnerInput } from "../../src/runtimes/pi/protocol.js";
@@ -34,7 +34,7 @@ async function firstLine(stream: NodeJS.ReadableStream): Promise<string> {
   throw new Error("model server exited before reporting its port");
 }
 
-async function paths(name: string): Promise<AttemptPaths> {
+async function paths(name: string): Promise<RuntimePaths> {
   const base = join(root, name);
   const result = {
     root: base,
@@ -121,7 +121,7 @@ function remoteSession(
 async function prepareSimpleAgent(
   environment: LocalEnvironment,
   solver: SimpleAgentSolver,
-  attemptPaths: AttemptPaths,
+  attemptPaths: RuntimePaths,
   context: AttemptContext,
   initialFiles: { source: string; target: string }[] = [],
 ) {

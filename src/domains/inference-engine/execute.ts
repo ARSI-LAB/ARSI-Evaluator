@@ -61,7 +61,12 @@ async function measure(task: PreparedWorkload, name: string, session: Environmen
     }
   }
   const spec = task.artifactDirectory;
-  if (driver.trajectory) evidence.trajectory(service ? name : undefined);
+  const prefix = service ? name + "/" : "";
+  if (driver.trajectory) evidence.trajectory(prefix + "driver/trajectory.json", prefix + "driver/session.jsonl",
+    service ? { stage: name } : { primary: true });
+  evidence.register(prefix + "agentx-summary.json", { kind: "agentx-summary", ...(service && { stage: name }) });
+  evidence.register(name + "/outputs", { kind: "measurement", stage: name }, true);
+  evidence.register(name + "/outputs/session.jsonl", { kind: "request-records", stage: name, format: "jsonl" });
   evidence.artifacts(spec || service ? name + "/outputs" : "artifacts");
   const required = spec?.requiredFiles.map(file => [name, "outputs", file].join("/")) ?? [];
   if (required.length) evidence.require(...required);
@@ -86,7 +91,7 @@ async function measure(task: PreparedWorkload, name: string, session: Environmen
       try {
         cleanup.throwIfAborted();
         if (service && driver.trajectory && !trajectoryComplete) throw new Error("Incomplete measurement trajectory: " + name);
-        const files = service && driver.trajectory ? [...required, name + "/agent/session.jsonl"] : required;
+        const files = service && driver.trajectory ? [...required, name + "/driver/session.jsonl"] : required;
         for (const file of files) {
           if (!(await lstat(await checkedPath(paths.root, file))).isFile()) throw new Error("Missing measurement file: " + file);
         }

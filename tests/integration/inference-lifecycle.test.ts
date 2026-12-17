@@ -128,7 +128,7 @@ test.each(docker ? ["local", "docker"] : ["local"])("AgentX-style paired measure
   expect(inferenceResult(record)?.steps?.map(step => step.measurement?.summary)).toEqual(phases);
   for (const phase of phases) {
     expect(await readFile(join(attempt, phase, "outputs/harness.log"), "utf8")).toBe(phase);
-    const trajectory = JSON.parse(await readFile(join(attempt, phase, "agent/trajectory.json"), "utf8"));
+    const trajectory = JSON.parse(await readFile(join(attempt, phase, "driver/trajectory.json"), "utf8"));
     expect(trajectory.trajectory_id).toBe(record.key.attemptId + "/" + phase);
   }
 }, 120000);
@@ -262,7 +262,7 @@ test.each([200, 500])("a timed-out point waits for stop_profile (HTTP %s) before
   expect(first).toMatchObject({ executionStatus: "timed-out", cleanupStatus: status === 200 ? "cleaned" : "unconfirmed" });
   if (!first) throw new Error("Missing first point");
   const attempt = join(value.config.experiment.output.directory, result.run.runId, resultDirectory(result.run, first.key));
-  expect(await readFile(join(attempt, "performance/agent/final.log"), "utf8")).toBe("stopped");
+  expect(await readFile(join(attempt, "performance/driver/final.log"), "utf8")).toBe("stopped");
   if (status === 500) {
     expect(first.errors).toContainEqual(expect.objectContaining({ phase: "cleanup", code: "CLEANUP_FAILED" }));
     expect(result.pendingUnitIds).toEqual(["c2"]);

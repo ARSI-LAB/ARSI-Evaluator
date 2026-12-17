@@ -105,7 +105,7 @@ test("WorkBuddy reward averages partial scores and counts missing attempts as ze
 
 test("a run with pass, wrong, error, unsupported and pending preserves all five statuses", () => {
   const snapshot = structuredClone(mixedSnapshot);
-  snapshot.run.units.map(unit => unit.id).push("unsupported");
+  snapshot.run.units.push(...testUnits(["unsupported"]));
   snapshot.records.push({ ...structuredClone(snapshot.records[2]!), key: { runId: snapshot.run.runId, unitId: "unsupported", attemptId: "a4" }, executionStatus: "failed", assessment: { status: "unavailable", reason: "unsupported" }, errors: [fixtureFailure("prepare", "BENCHMARK_UNSUPPORTED", "unsupported")] });
   const metrics = computeSuccessRate(snapshot);
   expect(metrics).toEqual({ selected: 5, denominator: 3, invalid: 2, passed: 1, rate: 1 / 3, verified: 2, pending: 1 });
@@ -227,7 +227,7 @@ test("each metric sees the same snapshot even if another plugin mutates its inpu
 test("markdown shows incompleteness, snapshot identity and safe relative evidence links", () => {
   const malicious = structuredClone(mixedSnapshot);
   const unitId = "[click](file:///secret)|<script>\nnext";
-  malicious.run.units[0]!.id = unitId; malicious.records[0]!.key.unitId = unitId;
+  malicious.run.units[0] = testUnits([unitId])[0]!; malicious.records[0]!.key.unitId = unitId;
   const markdown = renderMarkdown(malicious, { "success-rate": computeSuccessRate(malicious) });
   expect(markdown).toContain("未完成"); expect(markdown).toContain("locked");
   expect(markdown).toContain(`tasks/${safeTaskKey(unitId)}/attempts/a1/result.json`);

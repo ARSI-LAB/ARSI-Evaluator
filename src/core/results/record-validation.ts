@@ -1,5 +1,6 @@
 import { isJsonValue as jsonValue, plainObject as object } from "../validation/json.js";
-import { TRAJECTORY_EVIDENCE_PATH, type AttemptRecord } from "../contracts/result.js";
+import { evidencePath } from "../artifacts/artifacts.js";
+import type { AttemptRecord } from "../contracts/result.js";
 import { isErrorCode } from "../errors/registry.js";
 import { validFailureMetadata } from "../errors/validation.js";
 
@@ -92,7 +93,11 @@ export function assertAttemptRecord(value: unknown, protocol?: import("../contra
     !completeness.includes(value.collection.artifacts)
   )
     invalid("collection");
-  if (value.trajectory !== undefined && value.trajectory !== TRAJECTORY_EVIDENCE_PATH) invalid("trajectory");
+  if (value.trajectory !== undefined) {
+    try {
+      if (!text(value.trajectory) || !value.trajectory.endsWith(".json") || evidencePath(value.trajectory) !== value.trajectory) invalid("trajectory");
+    } catch { invalid("trajectory"); }
+  }
   if (!object(value.environments) || !jsonValue(value.environments)) invalid("environments");
   if (!timestamp(value.startedAt) || !timestamp(value.finishedAt) || !elapsed(value.durationMs)) invalid("timing");
   if (value.readiness !== undefined && (!object(value.readiness) || Object.keys(value.readiness).length !== 3 ||

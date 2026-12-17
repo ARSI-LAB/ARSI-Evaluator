@@ -29,7 +29,7 @@ export type * from "./domains/harness/contracts/solver.js";
 export type * from "./core/contracts/metrics.js";
 export { resultIndex } from "./core/results/result-index.js";
 export { findUnit, planLayout } from "./core/results/layout.js";
-export { resultDirectory, unitDirectory } from "./core/artifacts/artifacts.js";
+export { resultDirectory, unitDirectory, findEvidence } from "./core/artifacts/artifacts.js";
 export { measurementDirectory } from "./domains/inference-engine/benchmarks/layout.js";
 export type * from "./core/contracts/reporter.js";
 export type * from "./core/contracts/run-store.js";

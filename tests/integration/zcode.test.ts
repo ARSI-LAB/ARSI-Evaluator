@@ -208,7 +208,7 @@ test.skipIf(!enabled("docker"))("ZCode uses the Docker model gateway and scores 
     for (const request of mock.requests) expect(request).toMatchObject({ model, authenticated: true });
     expect(mock.requests[1]?.input).toContain("written");
     if (!attempt) throw new Error("Missing attempt");
-    await checkEvidence(join(result.runDirectory, "tasks", safeTaskKey(attempt.key.unitId), "attempts", attempt.key.attemptId, "agent"));
+    await checkEvidence(join(result.runDirectory, "tasks", attempt.key.unitId, "attempts", attempt.key.attemptId, "agent"));
   } finally {
     await mock.close();
     await rm(root, { recursive: true, force: true });

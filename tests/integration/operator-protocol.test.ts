@@ -19,7 +19,7 @@ test("an external operator source supplies its own candidate and evaluator witho
     const [run] = await readdir(join(root, "results"));
     if (!run) throw new Error("No operator run");
     const directory = join(root, "results", run);
-    const parent = join(directory, "kernels", safeTaskKey("addition"), "attempts");
+    const parent = join(directory, "kernels", "addition", "attempts");
     const [attempt] = await readdir(parent);
     if (!attempt) throw new Error("No operator attempt");
     const record = JSON.parse(await readFile(join(parent, attempt, "result.json"), "utf8"));

@@ -21,7 +21,7 @@ import type {
   TransferArtifact,
   TransferSpec,
 } from "../../../core/contracts/environment.js";
-import type { AttemptPaths } from "../../../core/contracts/result.js";
+import type { RuntimePaths } from "../../../core/contracts/result.js";
 import { startLocalProcess } from "../../../infrastructure/process/local.js";
 import { findBash } from "../../../infrastructure/shell/bash.js";
 import { findPowerShell, shellToolName } from "../../../infrastructure/shell/shell.js";
@@ -439,7 +439,7 @@ export class LocalEnvironment implements Environment {
 
   async prepare(
     spec: EnvironmentSpec,
-    paths: AttemptPaths,
+    paths: RuntimePaths,
     phase: "solve" | "verify",
     signal: AbortSignal,
   ): Promise<EnvironmentSession> {

@@ -3,7 +3,7 @@ import { mkdir, writeFile, mkdtemp, rm, lstat } from "node:fs/promises";
 import { join, posix } from "node:path";
 import { tmpdir } from "node:os";
 import type { EnvironmentSpec, CommandSpec, ProcessHandle, TransferSpec } from "../../core/contracts/environment.js";
-import type { AttemptKey, AttemptPaths } from "../../core/contracts/result.js";
+import type { AttemptKey, RuntimePaths } from "../../core/contracts/result.js";
 import type { JsonValue } from "../../core/contracts/task.js";
 import type { DockerCommand } from "./runtime-contract.js";
 import { EVALUATOR_NODE_EXECUTABLE, PROCESS_HELPER } from "./runtime-contract.js";
@@ -72,7 +72,7 @@ export class DockerComposeProject {
   private readonly entrypoint: ComposeEntrypoint;
   get identities(): Record<string, string> { return Object.fromEntries(this.containers); }
   constructor(private readonly command: DockerCommand, private readonly executable: string,
-    private readonly spec: EnvironmentSpec, private readonly paths: AttemptPaths,
+    private readonly spec: EnvironmentSpec, private readonly paths: RuntimePaths,
     key: AttemptKey, private readonly phase: "solve" | "verify") {
     this.name = "arsi-evaluator-" + createHash("sha256").update(JSON.stringify({ key, phase })).digest("hex").slice(0, 24);
     this.file = join(paths.root, `compose-${phase}.json`);

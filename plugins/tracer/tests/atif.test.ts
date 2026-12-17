@@ -138,11 +138,17 @@ test.each([false, true])("live measurement summaries join their own archived tra
     const paths = await store.allocate(key);
     const phases = ["performance", "profiling"];
     for (const phase of phases) {
-      await writeFile(join(paths.agent, "trajectory.json"), fixtureTrajectory([1, 2], key));
+      await mkdir(join(paths.root, "driver"), { recursive: true });
+      await writeFile(join(paths.root, "driver", "trajectory.json"), fixtureTrajectory([1, 2], key));
       await moveStepEvidence(paths.root, phase, key);
       await writeFile(join(paths.root, phase, "agentx-summary.json"), JSON.stringify({ kind: "agentx", phase }));
     }
-    await store.commit(measurementRecord(key), await buildFileManifest(paths.root, []));
+    const inventory = await buildFileManifest(paths.root, []);
+    for (const file of inventory.files) {
+      const stage = file.path.split("/")[0];
+      Object.assign(file, file.path.endsWith("trajectory.json") ? { kind: "trajectory", format: "atif", stage } : { kind: "agentx-summary", stage });
+    }
+    await store.commit(measurementRecord(key), inventory);
     await store.flush();
     for (const phase of phases) {
       const traces = db.listTraces(key.runId, key.attemptId + "/" + phase);

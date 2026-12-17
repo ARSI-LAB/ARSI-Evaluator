@@ -1,3 +1,5 @@
+import { join } from "node:path";
+import { evidencePath } from "../artifacts/artifacts.js";
 import { performance } from "node:perf_hooks";
 import type { RunComponents } from "../contracts/components.js";
 import type { AttemptPaths, AttemptRecord, DomainResult, ExecutionFacts, Phase } from "../contracts/result.js";
@@ -25,10 +27,14 @@ type Budget = RunTaskOptions & { started: number; startedAt: string; timeoutSeco
 type Components = Pick<RunComponents, "protocol" | "protocolIdentity" | "domain" | "benchmark" | "environment"> & { store: Pick<RunComponents["store"], "snapshot"> };
 
 export async function executeAttempt(
-  { job, preparation }: DispatchEntry, components: Components, paths: AttemptPaths, source: SourceLock,
+  { job, preparation }: DispatchEntry, components: Components, attempt: AttemptPaths, source: SourceLock,
   parent: AbortSignal, options: Budget,
 ) {
   const { protocol, protocolIdentity, environment, benchmark } = components;
+  const { root } = attempt;
+  const outputs = protocol.outputs ?? { execution: "execution", validation: "validation", products: "outputs" };
+  const paths = { root, agent: join(root, evidencePath(outputs.execution)), verifier: join(root, evidencePath(outputs.validation)),
+    artifacts: join(root, evidencePath(outputs.products)) };
   const { sensitiveValues: secrets = [], onProgress, pool: shared, started, startedAt, ...limits } = options;
   const rejectCredentials = protocolCredentialCheck(secrets);
   const key = Object.freeze({ runId: job.runId, unitId: job.unitId, attemptId: job.attemptId });

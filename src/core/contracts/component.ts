@@ -1,5 +1,5 @@
 import type { ErrorCode } from "../errors/registry.js";
-import type { AttemptKey, AttemptPaths } from "./result.js";
+import type { AttemptKey, RuntimePaths } from "./result.js";
 import type { ActivityListener } from "./activity.js";
 import type { RuntimeInstallation, RuntimeRequirement } from "./environment.js";
 
@@ -26,7 +26,7 @@ export function selectedRuntimeSlot(slots: ComponentSlots, selections: Record<st
 
 export type AttemptContext = {
   key: AttemptKey;
-  paths: AttemptPaths;
+  paths: RuntimePaths;
   signal: AbortSignal;
   /** Public prompt for runtime adapters whose output stream omits the input. */
   prompt?: string;

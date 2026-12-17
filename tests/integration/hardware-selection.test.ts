@@ -86,7 +86,7 @@ test.each(["npu", "gpu"] as const)("Ray job preserves %s and rejects invalid wir
   const config = resolveConfig("experiment.yaml", parseUserConfig({ services, protocol: "harness", benchmark: "fixture", hardware }), profiles);
   const network = { benchmarkName: "fixture", template: { sources: { huggingface: "https://hf.example" } } };
   const job = projectRemoteJob({ config, network,
-    job: { runId: "run", unitId: "task", attemptId: "attempt", ref: { id: "task", recordKey: "task" }, configFingerprint: "config" },
+    job: { runId: "run", unitId: "task", attemptId: "attempt", unit: { id: "task", directory: "task", dimensions: null }, ref: { id: "task", recordKey: "task" }, configFingerprint: "config" },
     run: { protocol: harnessIdentity, runId: "run", configFingerprint: "config", pluginVersions: {}, source: { source: "fixture", revision: "1", files: [], metadata: {} } },
     packageDigest: `sha256:${"a".repeat(64)}`, uploadEndpoint: "https://collector.invalid", previousAttempts: [] });
   const restored = validateRemoteJob(JSON.parse(JSON.stringify(job)));

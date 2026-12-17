@@ -1,7 +1,7 @@
 import type { EffectiveConfig } from "./config.js";
 import type { ActivityListener } from "./activity.js";
 import type { Environment, EnvironmentSession, EnvironmentSpec } from "./environment.js";
-import type { Assessment, AttemptKey, AttemptPaths, ExecutionFacts, Failure, Phase, ResultSnapshot, Warning } from "./result.js";
+import type { Assessment, AttemptKey, RuntimePaths, ExecutionFacts, Failure, Phase, ResultSnapshot, Warning } from "./result.js";
 import type { EvaluationUnit, JsonValue, SourceLock } from "./task.js";
 import type { BenchmarkRunPlan } from "./benchmark.js";
 import type { ComponentContract, RuntimeComponent } from "./component.js";
@@ -31,6 +31,7 @@ export type ProtocolIdentity = {
   resourceDigest?: string;
   layoutVersion: number;
   root: string;
+  liveTrajectory?: string;
   recovery: "resume" | "single-run";
   subject: string;
 };
@@ -51,7 +52,7 @@ export interface ProtocolContext {
   readonly unit: EvaluationUnit;
   readonly source: SourceLock;
   readonly prepared: boolean;
-  readonly paths: Readonly<AttemptPaths>;
+  readonly paths: Readonly<RuntimePaths>;
   readonly benchmark: UnitSource;
   readonly environment: Environment;
   readonly options: {
@@ -76,7 +77,8 @@ export interface ProtocolContext {
   evidence: {
     write(path: string, data: string | Uint8Array): Promise<void>;
     require(...paths: string[]): void;
-    trajectory(prefix?: string): void;
+    register(path: string, description: import("./result.js").EvidenceDescription, directory?: boolean): void;
+    trajectory(path: string, sessionPath: string, options?: { stage?: string; primary?: boolean; required?: boolean }): void;
     artifacts(prefix: string): void;
     /** Preserve partial observations on interruption. These cannot make a cancelled attempt valid. */
     retain(value: JsonValue): void;
@@ -95,6 +97,8 @@ export interface EvaluationProtocol<T = unknown, R extends JsonValue = JsonValue
   readonly codec: ResultCodec<R>;
   readonly layoutVersion: number;
   readonly root: string;
+  readonly liveTrajectory?: string;
+  readonly outputs?: { execution: string; validation: string; products: string };
   /** The host enforces network failure, cleanup, cancellation and recovery eligibility first. */
   readonly networkRetry?: {
     maxRetries: number;

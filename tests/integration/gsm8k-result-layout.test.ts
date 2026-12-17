@@ -32,8 +32,8 @@ test("a single GSM8K answer and its score use the task layout", async () => {
     await saveReport(components.store, [], components.reporter, harnessCodec);
     const run = join(config.experiment.output.directory, snapshot.run.runId);
     expect(await readdir(run)).toContain("metrics");
-    expect(await readdir(run)).not.toContain("metrics");
-    const attempt = join(run, "tasks", safeTaskKey(record.key.unitId), "attempts", record.key.attemptId);
+    expect(await readdir(run)).not.toContain("metrics.json");
+    const attempt = join(run, "tasks", snapshot.run.units[0]!.directory, "attempts", record.key.attemptId);
     expect(JSON.parse(await readFile(join(attempt, "result.json"), "utf8")).result.payload.verdict.passed).toBe(true);
   } finally {
     await fixture.dispose();

@@ -103,7 +103,7 @@ test("random sampling is reproducible, without replacement, and reaches beyond t
   expect([...changed.run.units.map(unit => unit.id)].sort()).not.toEqual([...snapshot.run.units.map(unit => unit.id)].sort());
 
   const stored = JSON.parse(await readFile(join(first.root, "runs", snapshot.run.runId, "manifest.json"), "utf8"));
-  expect(stored.unitIds).toEqual(snapshot.run.units.map(unit => unit.id));
+  expect(stored.units.map((unit: { id: string }) => unit.id)).toEqual(snapshot.run.units.map(unit => unit.id));
   expect(stored.configSummary.run.sampling).toEqual(random());
   expect(first.config.persisted).toMatchObject({ run: { sampling: random() } });
 });

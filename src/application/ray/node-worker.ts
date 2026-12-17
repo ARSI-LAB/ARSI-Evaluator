@@ -285,7 +285,6 @@ export async function executeRemoteNode(input: unknown, node: NodeConfig, token:
     const evidence = join(root, key.runId, resultDirectory(manifest, key));
     const files = JSON.parse(await readFile(join(evidence, "files.json"), "utf8")) as FileManifest;
     const upload = validateUploadManifest({
-      schemaVersion: 1,
       key,
       transferId: key.attemptId,
       ...files,

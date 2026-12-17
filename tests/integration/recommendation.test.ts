@@ -101,7 +101,7 @@ test("five-length GR run uses single prompts, resets after warmup, and rebuilds 
     expect(rc, errors.join("\n") + "\n" + out.join("\n")).toBe(0);
     expect(events).toEqual(northStarLengths.flatMap(() => ["health", "catalog", ...prompts.slice(0, 2), "reset", ...prompts, ...prompts, "snapshot"]));
     const run = out.at(-1)!;
-    const trajectory = JSON.parse(await readFile(join(await measurementPath(run, "L128-c1"), "performance/agent/trajectory.json"), "utf8"));
+    const trajectory = JSON.parse(await readFile(join(await measurementPath(run, "L128-c1"), "performance/driver/trajectory.json"), "utf8"));
     expect(trajectory.extra.complete).toBe(true);
     const baseYaml = join(dir, "base.yaml");
     const baseConfig = parse(await readFile(config, "utf8"));
@@ -123,7 +123,7 @@ test("five-length GR run uses single prompts, resets after warmup, and rebuilds 
     await close();
     expect(await runCli(["report", invalidRun], io)).toBe(0);
     const invalidMetrics = JSON.parse(await readFile(join(invalidRun, "metrics/recommendation/performance.json"), "utf8"));
-    expect(invalidMetrics.points[0].performance.values).toMatchObject({ valid: false, p50Ms: null, successfulRequests: 0,
+    expect(invalidMetrics.data.points[0].performance.values).toMatchObject({ valid: false, p50Ms: null, successfulRequests: 0,
       client: { failed: 1, outputTokens: 0, outputTokensPerSecond: 0 } });
     expect(await runCli(["compare-recommendation", base, run], io), errors.join("\n")).toBe(0);
     const comparison = JSON.parse(out.at(-1)!);
@@ -131,8 +131,8 @@ test("five-length GR run uses single prompts, resets after warmup, and rebuilds 
     expect(comparison.points.map((p: { length: number }) => p.length)).toEqual(northStarLengths);
     expect(comparison.points[0]).toMatchObject({ verified: 8, sidMatches: 8, scoreMatches: 8, fastpath: { fastpathStatus: "hit" } });
     const metrics = JSON.parse(await readFile(join(run, "metrics/recommendation/performance.json"), "utf8"));
-    expect(metrics.points).toHaveLength(5);
-    expect(metrics.points[0].performance.values).toMatchObject({ fast: "hit", northStar: { budgetVersion: "gr-a2-2026-11-23" } });
+    expect(metrics.data.points).toHaveLength(5);
+    expect(metrics.data.points[0].performance.values).toMatchObject({ fast: "hit", northStar: { budgetVersion: "gr-a2-2026-11-23" } });
     const sessions = (await readdir(run, { recursive: true })).filter(file => file.endsWith(join("agent", "session.jsonl")));
     expect(sessions).toHaveLength(5);
     for (const file of sessions) {
@@ -145,7 +145,7 @@ test("five-length GR run uses single prompts, resets after warmup, and rebuilds 
         expect(r).toMatchObject({ choiceCount: 1, sidValid: true, scoresFinite: true, status: "ok", outputTokens: 3 });
       }
     }
-    for (const entry of metrics.points) {
+    for (const entry of metrics.data.points) {
       const point = entry.performance.values;
       expect(point).toMatchObject({ successfulRequests: 8, prompts: 8, fastpathForward: 5,
         client: { success: 8, failed: 0, outputTokens: 24, meanOutputTokens: 3, sidValidRequests: 8, scoresFiniteRequests: 8 } });

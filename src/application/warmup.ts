@@ -1,3 +1,4 @@
+import { planLayout } from "../core/results/layout.js";
 import { unitId } from "../core/preparation/task-preparation.js";
 import type { SolverRuntimeBinding } from "../core/contracts/config-transport.js";
 import { networkSecrets } from "../config/network-schema.js";
@@ -68,7 +69,8 @@ export async function warmupSelectedTasks(components: RunComponents, config: Loa
   if (failures.size && config.experiment.run.onError !== "continue") return summary();
   const runId = `warmup-${randomUUID()}`;
   const configFingerprint = fingerprintConfig(config.persisted);
-  const jobs = plannedSelection.map(ref => ({ runId, unitId: ref.id, ref,
+  const units = planLayout(components.protocol, plannedSelection);
+  const jobs = plannedSelection.map((ref, i) => ({ unit: units[i]!, runId, unitId: ref.id, ref,
     attemptId: randomUUID(), configFingerprint }));
   if (!jobs.length) return summary();
   if (remote) {

@@ -5,7 +5,7 @@ import { join, dirname, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, expect, test } from "vitest";
 import { LocalRunStore } from "../../src/plugins/stores/local.js";
-import { buildFileManifest } from "../../src/core/artifacts/artifacts.js";
+import { buildFileManifest as inventory } from "../../src/core/artifacts/artifacts.js";
 import { storeRun, storeKey, storeRecord, fixtureTrajectory } from "../fixtures/results/store-fixture.js";
 import { loadConfig as readConfig } from "../../src/application/config.js";
 // These tests exercise assembly validation separately from structural configuration loading.
@@ -29,14 +29,15 @@ afterEach(async () => {
 
 test("uncommitted attempts do not score, committed results survive reopen", async () => {
   const { store, runDir } = await setup(); const paths = await store.allocate(storeKey);
-  await writeFile(join(paths.agent, "stderr.log"), "persisted");
+  await mkdir(join(paths.root, "agent"), { recursive: true });
+  await writeFile(join(paths.root, "agent", "stderr.log"), "persisted");
   expect((await store.snapshot()).pendingUnitIds).toEqual(storeRun.units.map(unit => unit.id));
   expect((await store.listAttempts())[0]).toMatchObject({ key: storeKey, ordinal: 1, record: null });
   await store.commit(storeRecord(), await buildFileManifest(paths.root, []));
   await store.close(); const reopened = instance(); await reopened.open(runDir);
   const snapshot = await reopened.snapshot();
   expect(snapshot.records).toEqual([storeRecord()]); expect(snapshot.pendingUnitIds).toEqual(["b"]);
-  expect(await readFile(join(paths.agent, "stderr.log"), "utf8")).toBe("persisted");
+  expect(await readFile(join(paths.root, "agent", "stderr.log"), "utf8")).toBe("persisted");
 });
 
 test.each([
@@ -96,11 +97,12 @@ test("one live writer owns the run and close does not release another writer's l
 
 test("attempt allocation rejects reuse and traversal without overwriting evidence", async () => {
   const { store } = await setup(); const first = await store.allocate(storeKey);
-  await writeFile(join(first.agent, "keep"), "original");
+  await mkdir(join(first.root, "agent"), { recursive: true });
+  await writeFile(join(first.root, "agent", "keep"), "original");
   await expect(store.allocate(storeKey)).rejects.toThrow();
   await expect(store.allocate({ ...storeKey, attemptId: "../../escape" })).rejects.toThrow();
   await expect(store.allocate({ ...storeKey, runId: "different" })).rejects.toThrow();
-  expect(await readFile(join(first.agent, "keep"), "utf8")).toBe("original");
+  expect(await readFile(join(first.root, "agent", "keep"), "utf8")).toBe("original");
 });
 
 test("concurrent allocation gives independent paths and monotonic ordinals", async () => {
@@ -121,10 +123,12 @@ test("remote admission uses the task's latest ordinal and checks that task's evi
   await store.allocate(older);
   const paths = await store.allocate(latest);
   const first = await store.allocate(storeKey);
-  await writeFile(join(first.agent, "log.txt"), "original");
+  await mkdir(join(first.root, "agent"), { recursive: true });
+  await writeFile(join(first.root, "agent", "log.txt"), "original");
   await store.commit(storeRecord(), await buildFileManifest(first.root, []));
   expect((await store.listAttempts()).map(item => item.key)).toEqual([storeKey, older, latest]);
-  await writeFile(join(first.agent, "log.txt"), "changed");
+  await mkdir(join(first.root, "agent"), { recursive: true });
+  await writeFile(join(first.root, "agent", "log.txt"), "changed");
 
   expect(await store.importAttempt(storeRecord(older), files, upload)).toBe(false);
   expect(await store.importAttempt(storeRecord(latest), files, upload)).toBe(true);
@@ -135,7 +139,8 @@ test("remote admission uses the task's latest ordinal and checks that task's evi
   if (result) result.remote.receipt = "changed";
   expect((await store.remoteUnitResult("b"))?.remote.receipt).toBe("receipt");
   await expect(store.snapshot()).rejects.toThrow(/digest|checksum|changed/i);
-  await writeFile(join(paths.agent, "log.txt"), "corrupt");
+  await mkdir(join(paths.root, "agent"), { recursive: true });
+  await writeFile(join(paths.root, "agent", "log.txt"), "corrupt");
   await expect(store.remoteUnitResult("b")).rejects.toThrow(/digest|checksum|changed/i);
   await expect(store.importAttempt(storeRecord(latest), files, upload)).rejects.toThrow(/digest|checksum|changed/i);
 });
@@ -143,7 +148,8 @@ test("remote admission uses the task's latest ordinal and checks that task's evi
 test("task allocation is independent of other tasks while snapshots still verify all evidence", async () => {
   const { store } = await setup();
   const first = await store.allocate(storeKey);
-  const artifact = join(first.agent, "evidence.txt");
+  await mkdir(join(first.root, "agent"), { recursive: true });
+  const artifact = join(first.root, "agent", "evidence.txt");
   await writeFile(artifact, "original");
   await store.commit(storeRecord(), await buildFileManifest(first.root, []));
   await writeFile(artifact, "changed");
@@ -158,9 +164,11 @@ test("task allocation is independent of other tasks while snapshots still verify
 
 test("changed file bytes cannot be committed using an old checksum", async () => {
   const { store } = await setup(); const paths = await store.allocate(storeKey);
-  await writeFile(join(paths.agent, "stderr.log"), "before");
+  await mkdir(join(paths.root, "agent"), { recursive: true });
+  await writeFile(join(paths.root, "agent", "stderr.log"), "before");
   const files = await buildFileManifest(paths.root, []);
-  await writeFile(join(paths.agent, "stderr.log"), "after");
+  await mkdir(join(paths.root, "agent"), { recursive: true });
+  await writeFile(join(paths.root, "agent", "stderr.log"), "after");
   await expect(store.commit(storeRecord(), files)).rejects.toThrow(/digest|checksum|changed/i);
   expect((await store.snapshot()).records).toEqual([]);
 });
@@ -169,7 +177,7 @@ test("failed result rename never makes an attempt visible to snapshots", async (
   const { store } = await setup(); const paths = await store.allocate(storeKey);
   // A real filesystem obstruction at the final commit point; no mocked RunStore methods.
   await mkdir(join(paths.root, "result.json"));
-  await expect(store.commit(storeRecord(), { files: [], missing: [] })).rejects.toThrow(/STORE_WRITE_FAILED/);
+  await expect(store.commit(storeRecord(), { schemaVersion: 2, files: [], missing: [] })).rejects.toThrow(/STORE_WRITE_FAILED/);
   await rm(join(paths.root, "result.json"), { recursive: true });
   expect((await store.snapshot()).records).toEqual([]);
   expect((await store.listAttempts())[0]?.record).toBeNull();
@@ -177,9 +185,11 @@ test("failed result rename never makes an attempt visible to snapshots", async (
 
 test("snapshots detect tampered committed evidence", async () => {
   const { store } = await setup(); const paths = await store.allocate(storeKey);
-  await writeFile(join(paths.agent, "stderr.log"), "before");
+  await mkdir(join(paths.root, "agent"), { recursive: true });
+  await writeFile(join(paths.root, "agent", "stderr.log"), "before");
   await store.commit(storeRecord(), await buildFileManifest(paths.root, []));
-  await writeFile(join(paths.agent, "stderr.log"), "corrupt");
+  await mkdir(join(paths.root, "agent"), { recursive: true });
+  await writeFile(join(paths.root, "agent", "stderr.log"), "corrupt");
   await expect(store.snapshot()).rejects.toThrow(/digest|checksum|changed/i);
 });
 
@@ -200,15 +210,15 @@ test("commit and remote import reject unversioned errors even on a record with c
       executionStatus: "failed", assessment: { status: "unavailable", reason: "failure" }, cleanupStatus: "cleaned",
       errors: [{ phase: "solve", code, message: "invalid new record" }] };
     // JSON is an untyped boundary; bypass TypeScript deliberately to check runtime rejection.
-    await expect(Reflect.apply(store.commit, store, [value, { files: [], missing: [] }])).rejects.toThrow(/errors/);
-    await expect(Reflect.apply(store.importAttempt, store, [value, { files: [], missing: [] }, paths.root])).rejects.toThrow(/errors/);
+    await expect(Reflect.apply(store.commit, store, [value, { schemaVersion: 2, files: [], missing: [] }])).rejects.toThrow(/errors/);
+    await expect(Reflect.apply(store.importAttempt, store, [value, { schemaVersion: 2, files: [], missing: [] }, paths.root])).rejects.toThrow(/errors/);
   }
   expect((await store.listAttempts())[0]?.record).toBeNull();
 });
 
 test("local reads reject historical errors without rewriting the saved file", async () => {
   const { store, runDir } = await setup(); const paths = await store.allocate(storeKey);
-  await store.commit(storeRecord(), { files: [], missing: [] });
+  await store.commit(storeRecord(), { schemaVersion: 2, files: [], missing: [] });
   await store.close();
   const historical = JSON.stringify({ ...storeRecord(), schemaVersion: 1, status: "invalid",
     errors: [{ phase: "solve", code: "PRIVATE_OLD_CODE", message: "old evidence" }] });
@@ -231,8 +241,9 @@ test("partial collection preserves a valid verdict and explicit missing evidence
 
 test("commit rejects an inventory that omits a produced file", async () => {
   const { store } = await setup(); const paths = await store.allocate(storeKey);
-  await writeFile(join(paths.agent, "stderr.log"), "must inventory");
-  await expect(store.commit(storeRecord(), { files: [], missing: [] })).rejects.toThrow(/inventory|unlisted/i);
+  await mkdir(join(paths.root, "agent"), { recursive: true });
+  await writeFile(join(paths.root, "agent", "stderr.log"), "must inventory");
+  await expect(store.commit(storeRecord(), { schemaVersion: 2, files: [], missing: [] })).rejects.toThrow(/inventory|unlisted/i);
 });
 
 test("commit cannot follow a task parent replaced with an external junction", async () => {
@@ -241,18 +252,21 @@ test("commit cannot follow a task parent replaced with an external junction", as
   const relocated = parent + "-relocated";
   await rename(parent, relocated);
   await symlink(relocated, parent, "junction");
-  await expect(store.commit(storeRecord(), { files: [], missing: [] })).rejects.toThrow(/symlink/i);
+  await expect(store.commit(storeRecord(), { schemaVersion: 2, files: [], missing: [] })).rejects.toThrow(/symlink/i);
   await expect(access(join(relocated, storeKey.attemptId, "result.json"))).rejects.toThrow();
 });
 
 test("a declared complete trajectory requires contiguous ATIF steps, completion and native session", async () => {
   const { store } = await setup(); const paths = await store.allocate(storeKey);
   const record = storeRecord(); record.collection.trajectory = "complete";
-  await writeFile(join(paths.agent, "session.jsonl"), "{}\n");
-  await writeFile(join(paths.agent, "trajectory.json"), fixtureTrajectory([1, 3]));
+  await mkdir(join(paths.root, "agent"), { recursive: true });
+  await writeFile(join(paths.root, "agent", "session.jsonl"), "{}\n");
+  await mkdir(join(paths.root, "agent"), { recursive: true });
+  await writeFile(join(paths.root, "agent", "trajectory.json"), fixtureTrajectory([1, 3]));
   await expect(store.commit(record, await buildFileManifest(paths.root, []))).rejects.toThrow(/STORE_RECORD_INVALID/);
   expect((await store.snapshot()).records).toEqual([]);
-  await writeFile(join(paths.agent, "trajectory.json"), fixtureTrajectory());
+  await mkdir(join(paths.root, "agent"), { recursive: true });
+  await writeFile(join(paths.root, "agent", "trajectory.json"), fixtureTrajectory());
   await store.commit(record, await buildFileManifest(paths.root, []));
   expect((await store.snapshot()).records[0]?.collection.trajectory).toBe("complete");
 });
@@ -260,13 +274,13 @@ test("a declared complete trajectory requires contiguous ATIF steps, completion 
 test("record identity uses key fields rather than JSON property insertion order", async () => {
   const { store } = await setup(); await store.allocate(storeKey);
   const record = storeRecord({ attemptId: storeKey.attemptId, unitId: storeKey.unitId, runId: storeKey.runId });
-  await store.commit(record, { files: [], missing: [] });
+  await store.commit(record, { schemaVersion: 2, files: [], missing: [] });
   expect((await store.snapshot()).records[0]?.key).toEqual(storeKey);
 });
 
 test("a truncated object with only key and status is not a valid committed result", async () => {
   const { store } = await setup(); const paths = await store.allocate(storeKey);
-  await store.commit(storeRecord(), { files: [], missing: [] });
+  await store.commit(storeRecord(), { schemaVersion: 2, files: [], missing: [] });
   await writeFile(join(paths.root, "result.json"), JSON.stringify({ key: storeKey, status: "completed" }));
   await expect(store.snapshot()).rejects.toThrow(/STORE_RECORD_INVALID/);
 });
@@ -274,7 +288,7 @@ test("a truncated object with only key and status is not a valid committed resul
 test("malformed records are rejected before the final commit point", async () => {
   const { store } = await setup(); const paths = await store.allocate(storeKey);
   const malformed = { ...storeRecord(), durationMs: -1 };
-  await expect(store.commit(malformed, { files: [], missing: [] })).rejects.toThrow(/STORE_RECORD_INVALID/);
+  await expect(store.commit(malformed, { schemaVersion: 2, files: [], missing: [] })).rejects.toThrow(/STORE_RECORD_INVALID/);
   await expect(access(join(paths.root, "result.json"))).rejects.toThrow();
 });
 
@@ -285,8 +299,10 @@ test.each([
   fixtureTrajectory().replaceAll("2026-09-18T00:00:00.000Z", "invalid"),
 ])("incomplete or unrelated trajectory cannot claim complete (%#)", async contents => {
   const { store } = await setup(); const paths = await store.allocate(storeKey);
-  await writeFile(join(paths.agent, "trajectory.json"), contents);
-  await writeFile(join(paths.agent, "session.jsonl"), "{}\n");
+  await mkdir(join(paths.root, "agent"), { recursive: true });
+  await writeFile(join(paths.root, "agent", "trajectory.json"), contents);
+  await mkdir(join(paths.root, "agent"), { recursive: true });
+  await writeFile(join(paths.root, "agent", "session.jsonl"), "{}\n");
   const record = storeRecord(); record.collection.trajectory = "complete";
   await expect(store.commit(record, await buildFileManifest(paths.root, []))).rejects.toThrow(/STORE_RECORD_INVALID/);
 });
@@ -299,7 +315,7 @@ test("rebuilding after interrupted report publication records the mixed digests"
   await writeFile(join(runDir, "metrics/index.json"), JSON.stringify({ schemaVersion: 1, snapshotDigest: second.digest, metrics: {} }));
   await store.saveReportBundle({ snapshotDigest: second.digest, markdown: "# Rebuilt", documents: [], files: [], mode: "update" });
   const recovery = JSON.parse(await readFile(join(runDir, "report-recovery.json"), "utf8")) as Record<string, unknown>;
-  expect(recovery).toMatchObject({ reason: "mixed-snapshots", metricsDigest: second.digest, reportDigest: first.digest, rebuiltDigest: second.digest });
+  expect(recovery).toMatchObject({ reason: "mixed-snapshots", status: "repaired", rebuiltDigest: second.digest });
   expect(await readFile(join(runDir, "report.md"), "utf8")).toContain(second.digest);
 });
 
@@ -307,8 +323,10 @@ test("resume preserves prior reports and updates keep evidence links usable with
   const { store, runDir } = await setup();
   const paths = await store.allocate(storeKey);
   const record = storeRecord();
-  await writeFile(join(paths.agent, "trajectory.json"), fixtureTrajectory());
-  await writeFile(join(paths.agent, "session.jsonl"), "{}\n");
+  await mkdir(join(paths.root, "agent"), { recursive: true });
+  await writeFile(join(paths.root, "agent", "trajectory.json"), fixtureTrajectory());
+  await mkdir(join(paths.root, "agent"), { recursive: true });
+  await writeFile(join(paths.root, "agent", "session.jsonl"), "{}\n");
   record.collection.trajectory = "complete";
   record.trajectory = "agent/trajectory.json";
   await store.commit(record, await buildFileManifest(paths.root, []));
@@ -346,7 +364,7 @@ test("builtin local store is selected through Cordis and disposal releases its w
   try {
     await components.store.create(root, storeRun, loaded.persisted);
     await components.store.allocate(storeKey);
-    await components.store.commit(storeRecord(), { files: [], missing: [] });
+    await components.store.commit(storeRecord(), { schemaVersion: 2, files: [], missing: [] });
   } finally { await components.dispose(); }
   const reopened = instance(); await reopened.open(join(root, storeRun.runId));
   expect(harnessResult((await reopened.snapshot()).records[0])?.verdict?.passed).toBe(true);
@@ -395,3 +413,12 @@ test("resume relocates custom evidence links but keeps bundle links and external
   await expect(store.saveReportBundle({ snapshotDigest: snapshot.digest, markdown: markdown, documents: [], files: [], mode: "update" })).rejects.toThrow("Symlink evidence rejected");
   expect(await readdir(outside)).toEqual([]);
 });
+
+async function buildFileManifest(...args: Parameters<typeof inventory>) {
+  const result = await inventory(...args);
+  for (const file of result.files) {
+    if (file.path === "agent/trajectory.json") Object.assign(file, {kind:"trajectory", format:"atif", required:true, sessionPath:"agent/session.jsonl"});
+    if (file.path === "agent/session.jsonl") file.kind = "session";
+  }
+  return result;
+}

@@ -5,8 +5,8 @@ import { validateRemoteJob } from "../../src/infrastructure/ray/protocol.js";
 const key = { runId: "run", unitId: "task", attemptId: "preparation" };
 const versions = { fixture: "1" };
 const job = {
-  schemaVersion: 3, protocolDigest: "a".repeat(64),
-  job: { ...key, ref: { id: "task", recordKey: 1 }, configFingerprint: "config" },
+  schemaVersion: 4, protocolDigest: "a".repeat(64),
+  job: { ...key, unit: { id: "task", directory: "task", dimensions: null }, ref: { id: "task", recordKey: 1 }, configFingerprint: "config" },
   source: { source: "fixture", revision: "1", files: [], metadata: {} },
   safeConfig: { hardware: "npu", benchmark: { name: "fixture", config: {} }, environment: { name: "local", config: {} },
     protocol: "harness", runtimeSlot: "solver", components: { solver: { name: "fixture", config: {}, service: "default" } }, timeoutSeconds: 60 },

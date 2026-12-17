@@ -54,7 +54,7 @@ async function setup(concurrencies = [1, 4, 8], failed?: number, pending?: numbe
       delete record.result;
       delete record.accounting;
     }
-    await store.commit(record, { files: [], missing: [] });
+    await store.commit(record, { schemaVersion: 2, files: [], missing: [] });
   }
   await store.updateRun({ status: failed || pending ? "error" : "completed", durationMs: 999999,
     finishedAt: "2026-09-18T01:00:00.000Z",
@@ -208,7 +208,7 @@ test("point layout compares request statistics and rebuilds a failed point witho
   const { store, directory } = await setup([1, 8], 8, undefined, true);
   await saveReport(store, plugins(), new MarkdownReporter(), inferenceCodec);
   const read = (path: string) => readFile(join(directory, path), "utf8");
-  expect((await readdir(directory)).sort()).toEqual(["measurements", "config.yaml", "manifest.json", "metrics", "report.md", ".writer.lock"].sort());
+  expect((await readdir(directory)).sort()).toEqual(["measurements", "config.yaml", "manifest.json", "metrics", "report.md", "results.jsonl", "publication.json", ".writer.lock"].sort());
   const path = "metrics/service/requests.json";
   const original = await read(path);
   const index = JSON.parse(await read("metrics/index.json"));

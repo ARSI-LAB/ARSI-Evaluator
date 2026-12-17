@@ -58,7 +58,7 @@ test("vLLM constrained completions keep scoreless SIDs, isolate failures and rep
     expect(events).toEqual([]);
     await runCli(["run", yaml, "--api-key", "EMPTY"], io);
     const run = out.at(-1)!;
-    const metric = async (path: string) => JSON.parse(await readFile(join(path, "metrics/recommendation/performance.json"), "utf8")).points[0].performance.values;
+    const metric = async (path: string) => JSON.parse(await readFile(join(path, "metrics/recommendation/performance.json"), "utf8")).data.points[0].performance.values;
     expect(await metric(run), await readFile(join(run, "report.md"), "utf8") + errors.join("\n")).toMatchObject({ valid: true, successfulRequests: 2, resetOk: null, client: { scoresFiniteRequests: null, outputTokens: 6 } });
     expect(sent[0]).toMatchObject({ model: "onerec", n: 128, max_tokens: 5, vllm_xargs: { result_width: 1 } });
     expect(events).toContain("/start_profile");

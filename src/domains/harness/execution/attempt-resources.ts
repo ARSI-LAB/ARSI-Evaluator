@@ -4,7 +4,7 @@ import type { ProtocolContext } from "../../../core/contracts/protocol.js";
 import { bounded } from "../../../core/execution/bounded.js";
 import type { ActivityListener } from "../../../core/contracts/activity.js";
 import type { EnvironmentSession, EnvironmentSpec, RuntimeInstallation } from "../../../core/contracts/environment.js";
-import type { AttemptPaths, Phase } from "../../../core/contracts/result.js";
+import type { RuntimePaths, Phase } from "../../../core/contracts/result.js";
 import type { PreparedSolver } from "../contracts/solver.js";
 import type { AttemptContext } from "../../../core/contracts/component.js";
 import type { PreparedTask, PublicTask } from "../contracts/task.js";
@@ -45,7 +45,7 @@ export class AttemptResources {
   constructor(
     private readonly components: { environment: ProtocolContext["environment"]; benchmark: HarnessBenchmark; executor: Solver },
     private readonly context: ProtocolContext,
-    private readonly paths: AttemptPaths,
+    private readonly paths: RuntimePaths,
     private readonly dependenciesReady: boolean,
     private readonly cleanupTimeoutMs: number,
     private readonly failure: RecordAttemptFailure,

@@ -88,7 +88,7 @@ test("generated data can be replayed byte for byte and is verified before servic
     expect(requests).toEqual(expectedRequests);
     expect(await readdir(join(root, "datasets"))).toEqual([id]);
     expect(await readFile(join(generated, "report.md"), "utf8")).toContain("../datasets/" + id + "/dataset.json");
-    const metrics = async (run: string) => JSON.parse(await readFile(join(run, "metrics/recommendation/performance.json"), "utf8")).points[0].performance.values;
+    const metrics = async (run: string) => JSON.parse(await readFile(join(run, "metrics/recommendation/performance.json"), "utf8")).data.points[0].performance.values;
     const m = await metrics(generated);
     expect(m).toMatchObject({ dataMode: "generated", generatedManifestSha256: id });
     await save({ dataMode: "files", inputs });

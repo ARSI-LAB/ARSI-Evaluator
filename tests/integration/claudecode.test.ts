@@ -188,7 +188,7 @@ test.skipIf(!enabled("docker"))("Claude Code uses Bash and scores its file throu
     expect(attempt, JSON.stringify(attempt?.errors)).toMatchObject({ executionStatus: "completed", assessment: { status: "valid" }, result: { payload: { verdict: { score: 1 }, solve: { finalText, usage: { inputTokens: 66, outputTokens: 21, totalTokens: 87 } } } }, collection: { trajectory: "complete" },  });
     if (!attempt) throw new Error("Missing attempt");
     expect(result.snapshot.run.runtimeProvenance).toMatchObject({ claudeCodeVersion: CLAUDE_CODE_VERSION });
-    await checkEvidence(join(result.runDirectory, "tasks", safeTaskKey(attempt.key.unitId), "attempts", attempt.key.attemptId, "agent"));
+    await checkEvidence(join(result.runDirectory, "tasks", attempt.key.unitId, "attempts", attempt.key.attemptId, "agent"));
   } finally {
     await fixture.close();
     await rm(root, { recursive: true, force: true });

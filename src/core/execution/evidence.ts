@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { buildFileManifest, checkedPath, evidencePath } from "../artifacts/artifacts.js";
 import { readTrajectoryPrefix } from "../artifacts/trajectory-recovery.js";
-import { TRAJECTORY_EVIDENCE_PATH, type ExecutionFacts } from "../contracts/result.js";
+import type { EvidenceDescription, ExecutionFacts } from "../contracts/result.js";
 import type { ProtocolContext } from "../contracts/protocol.js";
 
 export function attemptEvidence(
@@ -14,7 +14,9 @@ export function attemptEvidence(
   const claimed = new Set<string>();
   const required = new Set<string>();
   const artifacts = new Set<string>();
-  const trajectories = new Set<string>();
+  const entries = new Map<string, EvidenceDescription>();
+  const directories = new Map<string, EvidenceDescription>();
+  const trajectories = new Map<string, string>();
   const evidence: Omit<ProtocolContext["evidence"], "retain" | "account"> = {
     require(...names) {
       signal.throwIfAborted();
@@ -23,12 +25,26 @@ export function attemptEvidence(
     artifacts(prefix) {
       signal.throwIfAborted();
       artifacts.add(evidencePath(prefix) + "/");
+      if (!directories.has(prefix)) evidence.register(prefix, { kind: "artifact" }, true);
     },
-    trajectory(prefix) {
+    register(path, description, directory = false) {
       signal.throwIfAborted();
-      const dir = prefix === undefined ? "" : evidencePath(prefix) + "/";
-      trajectories.add(dir);
-      evidence.require(dir + TRAJECTORY_EVIDENCE_PATH, dir + "agent/session.jsonl");
+      const name = evidencePath(path);
+      const target = directory ? directories : entries;
+      if (!/^[a-z][a-z0-9-]*$/u.test(description.kind) || target.has(name))
+        throw new TypeError("Invalid or duplicate evidence registration: " + name);
+      target.set(name, structuredClone(description));
+      if (description.required && !directory) required.add(name);
+    },
+    trajectory(path, sessionPath, options = {}) {
+      if (trajectories.has(path)) {
+        if (trajectories.get(path) !== sessionPath) throw new TypeError("Conflicting session path");
+        return;
+      }
+      const required = options.required ?? true;
+      evidence.register(path, { kind: "trajectory", format: "atif", sessionPath, ...options, required });
+      evidence.register(sessionPath, { kind: "session", format: "jsonl", ...options, required });
+      if (required) trajectories.set(path, sessionPath);
     },
     write(name, data) {
       signal.throwIfAborted();
@@ -60,11 +76,17 @@ export function attemptEvidence(
     const start = performance.now();
     const files = await buildFileManifest(root, [...required]);
     const present = new Set(files.files.map(f => f.path));
-    if (present.has(TRAJECTORY_EVIDENCE_PATH)) facts.trajectory = TRAJECTORY_EVIDENCE_PATH;
-    const states = await Promise.all([...trajectories].map(async prefix => {
-      if (!present.has(prefix + TRAJECTORY_EVIDENCE_PATH)) return "missing";
-      if (!present.has(prefix + "agent/session.jsonl")) return "partial";
-      const trajectory = await readTrajectoryPrefix(join(root, prefix), facts.key);
+    const prefixes = [...directories].sort(([a], [b]) => b.length - a.length);
+    for (const file of [...files.files, ...files.missing]) {
+      const description = entries.get(file.path) ?? prefixes.find(([dir]) => file.path.startsWith(dir + "/"))?.[1];
+      if (description) Object.assign(file, description);
+      if (required.has(file.path)) file.required = true;
+      if (file.kind === "trajectory" && file.primary && present.has(file.path)) facts.trajectory = file.path;
+    }
+    const states = await Promise.all([...trajectories].map(async ([path, session]) => {
+      if (!present.has(path)) return "missing";
+      if (!present.has(session)) return "partial";
+      const trajectory = await readTrajectoryPrefix(root, facts.key, path);
       return trajectory.state === "complete" ? "complete" : "partial";
     }));
     facts.collection.trajectory = !states.length ? "not-produced" : states.every(s => s === "complete") ? "complete"
@@ -75,7 +97,7 @@ export function attemptEvidence(
     facts.collection.artifacts = files.missing.some(isArtifact) ? has ? "partial" : "missing" : has ? "complete" : "not-produced";
     if (files.missing.length || states.some(state => state !== "complete")) {
       const interrupted = facts.errors.some(error => error.code === "NETWORK_FAILURE") &&
-        files.missing.every(file => [TRAJECTORY_EVIDENCE_PATH, "agent/session.jsonl"].includes(file.path));
+        files.missing.every(file => file.kind === "trajectory" || file.kind === "session");
       if (interrupted || (!files.missing.length && (facts.executionStatus === "timed-out" ||
           facts.errors.some(error => error.code.endsWith("_TIMEOUT"))))) {
         (facts.warnings ??= []).push({ phase: "collect", code: "ARTIFACT_COLLECTION_INCOMPLETE",

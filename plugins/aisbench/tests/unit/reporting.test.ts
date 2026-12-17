@@ -123,7 +123,8 @@ test("report shows workload, prefix conditions, versions, source, CSV rows and c
     "ac06bd619726663ac8c7b0c84c9b3cdbb041b062", "2048", "512", "160", "16", "stream", "prefixCount", "prefixRatio", "warmup", "seed", "42",
     "| qps | 2 |", "| qps | 3.4 |", "P99 TTFT", "a".repeat(64), "aisbench_result.csv", "aisbench-summary.json", "complete", "not-produced"])
     expect(markdown).toContain(text);
-  expect(markdown).not.toMatch(/\]\(|tasks\/|attempts\//u);
+  expect(markdown).toContain("metrics/index.json");
+  expect(markdown).not.toMatch(/tasks\/|attempts\//u);
 });
 
 test("report preserves failed collection, cleanup, cancellation, initialization diagnostics and unknown usage", async () => {

@@ -92,7 +92,7 @@ async function smoke(environment: "local" | "docker"): Promise<void> {
     for (const request of fixture.requests) expect(request).toMatchObject({ model, authenticated: true });
     if (docker) expect(fixture.requests[1]?.input).toContain("function_call_output");
     else expect(fixture.requests[0]?.input).toContain("计算");
-    const agent = join(result.runDirectory, "tasks", safeTaskKey(attempt.key.unitId), "attempts", attempt.key.attemptId, "agent");
+    const agent = join(result.runDirectory, "tasks", attempt.key.unitId, "attempts", attempt.key.attemptId, "agent");
     for (const filename of ["session.jsonl", "trajectory.json", "stderr.log"]) {
       expect(await readFile(join(agent, filename), "utf8")).not.toContain(secret);
     }

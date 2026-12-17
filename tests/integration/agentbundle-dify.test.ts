@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 
-import type { AttemptContext, AttemptKey, AttemptPaths, CommandSpec, EnvironmentSession, ProcessHandle } from "../../src/index.js";
+import type { AttemptContext, AttemptKey, RuntimePaths, CommandSpec, EnvironmentSession, ProcessHandle } from "../../src/index.js";
 import { AgentBundleSolver } from "../../src/domains/harness/solvers/agentbundle.js";
 import { EvaluatorError } from "../../src/core/errors/evaluator-error.js";
 import { verifyBundleCandidate } from "../../src/runtimes/agentbundle/sdk.js";
@@ -87,7 +87,7 @@ async function startServer(): Promise<void> {
   baseUrl = `http://127.0.0.1:${address.port}`;
 }
 
-async function paths(name: string): Promise<AttemptPaths> {
+async function paths(name: string): Promise<RuntimePaths> {
   const base = join(root, name);
   const result = {
     root: base,
