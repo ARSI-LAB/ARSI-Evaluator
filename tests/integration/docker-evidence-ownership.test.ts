@@ -130,13 +130,13 @@ test.skipIf(!enabled).each(["success", "failure", "cancel"] as const)(
       } satisfies import("../../src/index.js").Solver }]]),
     };
     try {
-      await store.create(root, { schemaVersion: 3, preparationKind: "on-demand", protocol: harnessIdentity, runId, source, units: ids.map(id => ({ id, directory: createHash("sha256").update(id).digest("hex"), dimensions: null })), configFingerprint: "fixture",
+      await store.create(root, { schemaVersion: 4, preparationKind: "on-demand", protocol: harnessIdentity, runId, source, units: ids.map(id => ({ id, directory: createHash("sha256").update(id).digest("hex"), dimensions: null })), configFingerprint: "fixture",
         pluginVersions: { fixture: "1" }, startedAt: new Date().toISOString(), finishedAt: null, durationMs: null, status: "running" }, {});
       const records = await Promise.all(ids.map(unitId => runTask(onDemand({ runId, unitId, attemptId: randomUUID(),
         configFingerprint: "fixture", ref: { id: unitId, recordKey: unitId } }), components, source, controller.signal, { timeoutSeconds: 120 })));
       for (const record of records) {
         const attempt = join(root, runId, "tasks", unitDigest(record.key.unitId), "attempts", record.key.attemptId);
-        expect(record.collection.trajectory).toBe(mode === "cancel" ? "partial" : "complete");
+        expect((record.collection.groups["execution-trace"]?.status ?? "not-produced")).toBe(mode === "cancel" ? "partial" : "complete");
         expect(JSON.parse(await readFile(join(attempt, "files.json"), "utf8")).missing).toEqual([]);
         if (mode === "success") expect(record.errors).toEqual([]);
         else expect(record.executionStatus).toBe(mode === "cancel" ? "cancelled" : "failed");

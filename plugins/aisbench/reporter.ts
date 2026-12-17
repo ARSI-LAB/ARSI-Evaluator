@@ -48,7 +48,7 @@ function renderAttempt(lines: string[], record: AttemptRecord | undefined): void
     ["开始 / 结束（UTC）", `${record.startedAt} / ${record.finishedAt}`], ["总耗时（毫秒）", record.durationMs],
     ...Object.entries(record.phaseDurationMs).map(([phase, elapsed]): [string, JsonValue | undefined] => [`${phase} 耗时（毫秒）`, elapsed]),
     ["输入 token", usage?.inputTokens], ["输出 token", usage?.outputTokens], ["总 token", usage?.totalTokens],
-    ["collection.trajectory", record.collection.trajectory], ["collection.artifacts", record.collection.artifacts],
+    ["collection.trajectory", (record.collection.groups["execution-trace"]?.status ?? "not-produced")], ["collection.artifacts", (record.collection.groups["work-products"]?.status ?? "not-produced")],
   ]);
   lines.push("产物名称：`aisbench_result.csv`、`aisbench-summary.json`、`remote-job.json`、`remote.log`。", "",
     "collection 表示收集状态；文件是否存在请查看运行结果目录中的文件清单。", "");
@@ -62,7 +62,7 @@ export class AisbenchMarkdownReporter implements Reporter {
     const measured = metric.points.filter(point => point.measurement !== null).length;
     const complete = metric.applicable && metric.taskSetKnown !== false && snapshot.run.status === "completed" &&
       snapshot.pendingUnitIds.length === 0 && measured === snapshot.run.units.length && measured > 0;
-    const incompleteCollection = snapshot.records.some(record => [record.collection.trajectory, record.collection.artifacts]
+    const incompleteCollection = snapshot.records.some(record => [(record.collection.groups["execution-trace"]?.status ?? "not-produced"), (record.collection.groups["work-products"]?.status ?? "not-produced")]
       .some(state => state === "partial" || state === "missing"));
     const diagnostics = snapshot.records.some(record => record.cleanupStatus === "unconfirmed" || record.errors.length || record.warnings?.length) ||
       snapshot.run.failure || snapshot.run.initializationFailures?.length;

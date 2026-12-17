@@ -1,3 +1,4 @@
+import { tokenMeters } from "../../../../src/core/results/meters.js";
 import { createHash } from "node:crypto";
 import { harnessResult } from "../../../../src/domains/harness/result.js";
 import type { ResultSnapshot } from "../../../../src/index.js";
@@ -12,7 +13,7 @@ second.assessment = { status: "valid", score: 0, passed: false };
 harnessResult(second)!.verdict = { score: 0, passed: false, details: {} };
 harnessResult(second)!.solve!.usage = { inputTokens: null, outputTokens: 3, totalTokens: null };
 for (const record of [first, second]) {
-  record.accounting = { usage: harnessResult(record)!.solve!.usage, cost: null, currency: null, complete: true };
+  record.accounting = tokenMeters({ usage: harnessResult(record)!.solve!.usage, cost: null, currency: null, complete: true });
 }
 const third = storeRecord({ runId: "mixed", unitId: "error", attemptId: "a3" });
 third.durationMs = 20; third.phaseDurationMs = { environment: 20 };
@@ -21,7 +22,7 @@ third.errors = [fixtureFailure("environment", "ENV_PREPARATION_FAILED", "fixture
 
 export const mixedSnapshot: ResultSnapshot = {
   run: {
-    schemaVersion: 3, preparationKind: "on-demand", protocol: harnessIdentity, runId: "mixed", source: { source: "fixture", revision: "locked", files: [], metadata: {} },
+    schemaVersion: 4, preparationKind: "on-demand", protocol: harnessIdentity, runId: "mixed", source: { source: "fixture", revision: "locked", files: [], metadata: {} },
     units: ["pass", "wrong", "error", "pending"].map(id => ({ id, directory: createHash("sha256").update(id).digest("hex"), dimensions: null })), configFingerprint: "config-fingerprint", pluginVersions: { fixture: "1" },
     startedAt: "2026-09-18T00:00:00Z", finishedAt: "2026-09-18T00:00:00.100Z", durationMs: 100, status: "cancelled",
   },

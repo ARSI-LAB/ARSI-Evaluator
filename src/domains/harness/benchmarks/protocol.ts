@@ -8,7 +8,7 @@ import { harnessCodec, assessHarness, type HarnessResult } from "../result.js";
 import { isHarnessBenchmark, isHarnessTask } from "../contracts.js";
 
 export const harnessProtocol: EvaluationProtocol<PreparedTask, HarnessResult> = {
-  version: "2", layoutVersion: 2, root: "tasks",
+  version: "3", layoutVersion: 2, root: "tasks",
   liveTrajectory: "agent/trajectory.json",
   outputs: { execution: "agent", validation: "verifier", products: "artifacts" }, evidenceName: unit => unit.id, codec: harnessCodec,
   recovery: () => "resume",

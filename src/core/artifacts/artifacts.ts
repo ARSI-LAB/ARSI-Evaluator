@@ -83,7 +83,7 @@ export async function inspectFile(root: string, path: string): Promise<FileEntry
 
 export async function buildFileManifest(root: string, expected: string[], onFile?: (count: number) => void, excludedRoots: readonly string[] = []): Promise<FileManifest> {
   const required = [...new Set(expected.map(evidencePath))];
-  const result: FileManifest = { schemaVersion: 2, files: [], missing: [] };
+  const result: FileManifest = { schemaVersion: 3, files: [], missing: [] };
   const recordFailure = (path: string, error: unknown) => {
     if (!result.missing.some(entry => entry.path === path))
       result.missing.push({ path, reason: inventoryFailureReason(error) });
@@ -139,7 +139,7 @@ export function findEvidence(manifest: FileManifest, kind: string, stage?: strin
 }
 
 export async function verifyFileManifest(root: string, manifest: FileManifest): Promise<void> {
-  if (manifest.schemaVersion !== 2) throw new Error("Unsupported file inventory version");
+  if (manifest.schemaVersion !== 3) throw new Error("Unsupported file inventory version");
   const seen = new Set<string>();
   const inventory = await buildFileManifest(
     root,

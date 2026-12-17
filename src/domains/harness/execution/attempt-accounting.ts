@@ -5,7 +5,7 @@ import type { SolveResult } from "../contracts/result.js";
 /** Sum only persisted provider usage, never infer server consumption from request duration. */
 export async function collectAttemptAccounting(
   root: string, record: Pick<AttemptRecord, "key"> & { solve: Pick<SolveResult, "usage" | "observations"> | null },
-): Promise<NonNullable<AttemptRecord["accounting"]>> {
+): Promise<{ usage: Usage; cost: number | null; currency: string | null; complete: boolean }> {
   const usage: Usage = { inputTokens: null, outputTokens: null, totalTokens: null };
   let cost: number | null = null;
   try {

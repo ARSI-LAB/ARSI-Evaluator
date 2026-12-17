@@ -43,9 +43,10 @@ export type Failure = {
 /** Nonfatal diagnostics have no retry or dispatch policy. */
 export type Warning = Pick<Failure, "phase" | "code" | "message">;
 
+export type CollectionStatus = "complete" | "partial" | "missing" | "not-produced";
 export type Collection = {
-  trajectory: "complete" | "partial" | "missing" | "not-produced";
-  artifacts: "complete" | "partial" | "missing" | "not-produced";
+  status: CollectionStatus;
+  groups: Record<string, { status: CollectionStatus; expected: number; collected: number; missing: number; incomplete: number }>;
 };
 
 export type Assessment =
@@ -58,13 +59,22 @@ export type DomainResult = {
   payload: JsonValue;
 };
 
+export type MeterObservation = {
+  id: string;
+  value: number | null;
+  unit: string;
+  source: string;
+  stage?: string;
+  complete: boolean;
+};
+
 export type ExecutionFacts = {
   key: AttemptKey;
   executionStatus: "completed" | "timed-out" | "failed" | "cancelled";
   cleanup?: { budgetMs: number; completed: number; issues: import("./resources.js").CleanupEvent[]; quarantine?: string };
   cleanupStatus: "cleaned" | "unconfirmed";
   stages?: { name: string; durationMs: number }[];
-  accounting?: { usage: Usage; cost: number | null; currency: string | null; complete: boolean };
+  accounting?: { observations: MeterObservation[]; complete: boolean };
   errors: Failure[];
   warnings?: Warning[];
   collection: Collection;
@@ -79,7 +89,7 @@ export type ExecutionFacts = {
 
 /** The host owns facts. A protocol contributes a conclusion and a versioned payload. */
 export type AttemptRecord = ExecutionFacts & {
-  schemaVersion: 3;
+  schemaVersion: 4;
   assessment: Assessment;
   result?: DomainResult;
 };
@@ -100,7 +110,7 @@ export type FileEntry = Partial<EvidenceDescription> & {
 };
 
 export type FileManifest = {
-  schemaVersion: 2;
+  schemaVersion: 3;
   files: FileEntry[];
   missing: (Partial<EvidenceDescription> & { path: string; reason: string })[];
 };
@@ -132,7 +142,7 @@ export type UnitEntry = {
 export type RunManifest = {
   protocol: import("./protocol.js").ProtocolIdentity;
   requestedMetrics?: string[];
-  schemaVersion: 3;
+  schemaVersion: 4;
   /** Dependency planning is orthogonal to the persisted schema version. */
   preparationKind: "planned" | "on-demand";
   preparationRounds?: PreparationRound[];
@@ -147,7 +157,7 @@ export type RunManifest = {
   /** Evaluator package and runtime identity for downstream measurement conditions. */
   identity?: RunIdentity;
   runtimeProvenance?: RuntimeProvenance;
-  solverRuntime?: { digest: string; entry: string };
+  executorRuntime?: { slot: string; name: string; digest: string; entry: string };
   pluginVersions: Record<string, string>;
   /** Coordination diagnostics; uncollected work has no fabricated score. */
   remoteAttempts?: RemoteAttemptState[];

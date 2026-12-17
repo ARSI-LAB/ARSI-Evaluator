@@ -76,8 +76,11 @@ export class TracerStore implements RunStore {
   async allocate(key: AttemptKey): Promise<AttemptPaths> {
     const paths = await this.inner.allocate(key);
     this.allocations.set(keyOf(key), paths);
-    if (this.run?.liveTrajectory) this.tail(key, paths, this.run.liveTrajectory);
     return paths;
+  }
+
+  observeWorkspace(key: AttemptKey, paths: AttemptPaths): void {
+    if (this.run?.liveTrajectory) this.tail(key, paths, this.run.liveTrajectory);
   }
 
   listAttempts(): Promise<AttemptSummary[]> {

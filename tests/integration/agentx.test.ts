@@ -346,7 +346,7 @@ test("a failed measurement publishes the surviving raw files and inventories mis
   };
   const snapshot = await runEngine({ ...value, signal: signal() });
   const record = snapshot.records[0];
-  expect(record, JSON.stringify(record?.errors)).toMatchObject({ executionStatus: "failed", collection: { artifacts: "partial" } });
+  expect(record, JSON.stringify(record?.errors)).toMatchObject({ executionStatus: "failed", collection: { groups: { "work-products": { status: "partial" } } } });
   if (!record) throw new Error("Missing attempt");
   const attempt = join(value.config.experiment.output.directory, snapshot.run.runId, resultDirectory(snapshot.run, record.key));
   const manifest = JSON.parse(await readFile(join(attempt, "files.json"), "utf8"));

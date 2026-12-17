@@ -84,7 +84,7 @@ test("per-point reports preserve raw and adjusted metrics, failed probes and off
       index === 0 ? { config: { mode: "automatic", pingIntervalSeconds: 1 }, probes: { total: 3, successful: 2, failed: 1 } }
         : index === 1 ? { config: { mode: "manual", meanMs: 4 } }
           : { config: { mode: "automatic", pingIntervalSeconds: 1 }, probes: { total: 3, successful: 0, failed: 3 } });
-    await store.commit(record, { schemaVersion: 2, files: [], missing: [] });
+    await store.commit(record, { schemaVersion: 3, files: [], missing: [] });
   }
   await store.updateRun({ status: "completed", finishedAt: "2026-10-29T00:00:00.000Z", durationMs: 1000 });
   await saveReport(store, [new AgentXPerformanceMetrics()], new MarkdownReporter(), inferenceCodec);

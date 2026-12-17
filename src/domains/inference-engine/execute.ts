@@ -1,3 +1,4 @@
+import { tokenMeters } from "../../core/results/meters.js";
 import { lstat, mkdir } from "node:fs/promises";
 import type { AttemptContext } from "../../core/contracts/component.js";
 import type { ProtocolContext } from "../../core/contracts/protocol.js";
@@ -158,6 +159,7 @@ export async function executeWorkload(task: PreparedWorkload, context: ProtocolC
     result.steps = steps;
     context.evidence.checkpoint(result);
     if (step.errors.length || context.signal.aborted) break;
+    await context.evidence.seal(item.name);
     try {
       const decision = benchmark.evaluateSteps!(task, steps);
       // Only a terminal benchmark decision can certify the whole measurement.
@@ -179,6 +181,6 @@ export async function executeWorkload(task: PreparedWorkload, context: ProtocolC
     }
   }
   if (context.signal.aborted) context.evidence.retain(result);
-  context.evidence.account({ usage, cost: null, currency: null, complete: steps.every(step => !!step.measurement) });
+  context.evidence.account(tokenMeters({ usage, cost: null, currency: null, complete: steps.every(step => !!step.measurement) }));
   return result;
 }

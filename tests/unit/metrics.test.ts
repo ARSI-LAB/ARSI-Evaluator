@@ -64,7 +64,7 @@ test("markdown distinguishes affected tasks from repeated errors and preserves h
   record.phaseDurationMs.solve = 1234;
   Object.assign(harnessResult(record)!, { solve: null, verdict: null });
   record.assessment = { status: "valid", score: 0, passed: false };
-  record.collection = { trajectory: "partial", artifacts: "complete" };
+  record.collection = { status: "partial", groups: { "execution-trace": { status: "partial", expected: 1, collected: 0, missing: 0, incomplete: 1 } } };
   record.errors = [
     fixtureFailure("solve", "SOLVER_AGENT_TIMEOUT", "Task deadline exceeded"),
     fixtureFailure("collect", "ARTIFACT_COLLECTION_INCOMPLETE", "Task evidence is missing or partial"),

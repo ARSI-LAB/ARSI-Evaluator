@@ -19,9 +19,10 @@ export function outcomeFromResult(value: unknown): Obj | null {
     success: valid?.passed ?? null,
     reward: valid?.score ?? null,
     assessment: assessment.status,
-    cost_usd: accounting?.currency === "USD" ? accounting.cost : null,
-    tokens: accounting?.usage ?? null,
+    cost_usd: accounting?.observations.find(m => m.id === "cost" && m.unit === "USD" && m.source === "executor")?.value ?? null,
+    tokens: accounting ? Object.fromEntries(accounting.observations.filter(m => m.unit === "token" && m.source === "executor" && !m.stage).map(m => [m.id, m.value])) : null,
     status: executionStatus,
+    cleanup: value.cleanupStatus, evidence: value.collection, stages: value.stages,
     verdict_details: verdict && typeof verdict === "object" && !Array.isArray(verdict) ? verdict.details ?? null : null,
   };
 }

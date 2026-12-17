@@ -25,9 +25,17 @@ export function assertUsage(usage: unknown): asserts usage is import("../contrac
 }
 
 export function assertAccounting(value: unknown): asserts value is NonNullable<AttemptRecord["accounting"]> {
-  if (!object(value) || Object.keys(value).length !== 4 || typeof value.complete !== "boolean" ||
-    !(value.cost === null || elapsed(value.cost)) || !(value.currency === null || text(value.currency))) invalid("accounting");
-  assertUsage(value.usage);
+  if (!object(value) || Object.keys(value).length !== 2 || typeof value.complete !== "boolean" ||
+      !Array.isArray(value.observations)) invalid("accounting");
+  const keys = new Set<string>();
+  for (const m of value.observations) {
+    if (!object(m) || Object.keys(m).some(field => !["id", "unit", "value", "source", "stage", "complete"].includes(field)) ||
+        ![m.id, m.source, m.unit].every(x => text(x) && x.trim()) || (m.stage !== undefined && !text(m.stage)) ||
+        typeof m.complete !== "boolean" || !(m.value === null || elapsed(m.value))) invalid("meter");
+    const key = JSON.stringify([m.source, m.id, m.unit, m.stage]);
+    if (keys.has(key)) invalid("duplicate meter");
+    keys.add(key);
+  }
 }
 
 export function validFailure(error: unknown): error is import("../contracts/result.js").Failure {
@@ -51,7 +59,7 @@ const recordFields = new Set(["schemaVersion", "key", "executionStatus", "cleanu
   "durationMs", "phaseDurationMs", "readiness"]);
 
 export function assertAttemptRecord(value: unknown, protocol?: import("../contracts/protocol.js").ProtocolIdentity): asserts value is AttemptRecord {
-  if (!object(value) || value.schemaVersion !== 3 || Object.keys(value).some(field => !recordFields.has(field))) invalid("attempt schema");
+  if (!object(value) || value.schemaVersion !== 4 || Object.keys(value).some(field => !recordFields.has(field))) invalid("attempt schema");
   const key = value.key;
   if (!object(key) || Object.keys(key).length !== 3 || !["runId", "unitId", "attemptId"].every(name => text(key[name]) && key[name] !== "")) invalid("key");
   if (!text(value.executionStatus) || !["completed", "timed-out", "failed", "cancelled"].includes(value.executionStatus) ||
@@ -87,10 +95,10 @@ export function assertAttemptRecord(value: unknown, protocol?: import("../contra
   const completeness = ["complete", "partial", "missing", "not-produced"];
   if (
     !object(value.collection) || Object.keys(value.collection).length !== 2 ||
-    !text(value.collection.trajectory) ||
-    !completeness.includes(value.collection.trajectory) ||
-    !text(value.collection.artifacts) ||
-    !completeness.includes(value.collection.artifacts)
+    !text(value.collection.status) || !completeness.includes(value.collection.status) ||
+    !object(value.collection.groups) || !Object.values(value.collection.groups).every(group =>
+      object(group) && text(group.status) && completeness.includes(group.status) &&
+      ["expected", "collected", "missing", "incomplete"].every(k => Number.isSafeInteger(group[k]) && Number(group[k]) >= 0))
   )
     invalid("collection");
   if (value.trajectory !== undefined) {

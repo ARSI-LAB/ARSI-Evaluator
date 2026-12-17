@@ -112,7 +112,7 @@ async function smoke(environment: "local" | "docker"): Promise<void> {
     const [attempt] = result.snapshot.records;
     if (!attempt) throw new Error("Missing attempt");
     expect(attempt, JSON.stringify(attempt.errors)).toMatchObject({
-      executionStatus: "completed", assessment: { status: "valid" }, result: { payload: { verdict: { score: 1 }, solve: { finalText: expect.stringContaining(docker ? "文件已写入" : "答案已算出"), usage: { inputTokens: 30, outputTokens: 14, totalTokens: 44 } } } }, collection: { trajectory: "complete" },
+      executionStatus: "completed", assessment: { status: "valid" }, result: { payload: { verdict: { score: 1 }, solve: { finalText: expect.stringContaining(docker ? "文件已写入" : "答案已算出"), usage: { inputTokens: 30, outputTokens: 14, totalTokens: 44 } } } }, collection: { groups: { "execution-trace": { status: "complete" } } },
       });
     expect(result.snapshot.run.runtimeProvenance).toMatchObject({ codebuddyVersion: CODEBUDDY_VERSION });
     expect(fixture.requests).toHaveLength(2);

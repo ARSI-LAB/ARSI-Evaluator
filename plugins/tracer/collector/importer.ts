@@ -171,7 +171,7 @@ export function collectDirEntries(root: string): Entry[] {
       return;
     }
     const inventory = asObject(JSON.parse(readFileSync(join(dir, "files.json"), "utf8")));
-    if (inventory.schemaVersion !== 2 || !Array.isArray(inventory.files)) throw new Error("Unsupported evidence inventory");
+    if (inventory.schemaVersion !== 3 || !Array.isArray(inventory.files)) throw new Error("Unsupported evidence inventory");
     const files = inventory.files.map(asObject);
     const merged = files.some(file => file.kind === "trajectory" && file.format === "atif" && file.primary);
     for (const file of files) {

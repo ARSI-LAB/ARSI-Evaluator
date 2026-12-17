@@ -24,7 +24,7 @@ export function renderMarkdown(snapshot: ResultSnapshot, metrics: MetricResults,
   const coverage = snapshot.run.units.length ? `${(valid / snapshot.run.units.length * 100).toFixed(2)}%` : "未知";
   const warnings = records.flatMap(record => (record.warnings ?? []).map(warning => ({ unitId: record.key.unitId, warning })));
   const incomplete = snapshot.run.status !== "completed" || snapshot.pendingUnitIds.length > 0 || records.some(record => !isEvaluationComplete(record));
-  const incompleteEvidence = records.some(record => [record.collection.trajectory, record.collection.artifacts].some(state => state === "missing" || state === "partial"));
+  const incompleteEvidence = records.some(record => [(record.collection.groups["execution-trace"]?.status ?? "not-produced"), (record.collection.groups["work-products"]?.status ?? "not-produced")].some(state => state === "missing" || state === "partial"));
   let summary = performance ? "性能测量已完成。" : "评测已完成。";
   if (incomplete) summary = "**未完成：本报告包含部分运行结果。**";
   else if (incompleteEvidence) summary = "评测已完成；部分证据不完整。";
@@ -48,7 +48,7 @@ export function renderMarkdown(snapshot: ResultSnapshot, metrics: MetricResults,
     `| 总耗时 | ${snapshot.run.durationMs == null ? "—" : readableDuration(snapshot.run.durationMs)} |`,
     ...(!harness ? [] : [`| 答对 / 答错 / 解题超时 | ${records.filter(record => isEvaluationComplete(record) && evaluationPassed(record) === true).length} / ${records.filter(record => isEvaluationComplete(record) && record.executionStatus === "completed" && evaluationPassed(record) === false).length} / ${records.filter(record => attemptTimeoutKind(record) === "agent").length} |`]),
     `| 清理未确认 | ${records.filter(hasUnconfirmedCleanup).length} |`,
-    `| 轨迹不完整 / 产物不完整 | ${records.filter(record => ["partial", "missing"].includes(record.collection.trajectory)).length} / ${records.filter(record => ["partial", "missing"].includes(record.collection.artifacts)).length} |`, "",
+    `| 轨迹不完整 / 产物不完整 | ${records.filter(record => ["partial", "missing"].includes((record.collection.groups["execution-trace"]?.status ?? "not-produced"))).length} / ${records.filter(record => ["partial", "missing"].includes((record.collection.groups["work-products"]?.status ?? "not-produced"))).length} |`, "",
     snapshot.run.source ? `已选择 ${snapshot.run.units.length} ${performance ? "个测量点" : harness ? "题" : "个评测单元"}；已保存 ${records.length} 条记录；待运行 ${snapshot.pendingUnitIds.length} 项。` : "来源准备尚未完成，任务集合未确定。",
     snapshot.run.source ? `有效${performance ? "测量" : "评分"}覆盖率：${valid}/${snapshot.run.units.length}（${coverage}）。` : "覆盖率未知。",
     `执行失败 ${records.filter(record => record.executionStatus === "failed").length}；超时 ${records.filter(record => attemptStatus(record) === "timeout").length}；取消 ${records.filter(record => record.executionStatus === "cancelled").length}；不支持 ${records.filter(record => attemptStatus(record) === "unsupported").length}。`,
@@ -68,7 +68,7 @@ export function renderMarkdown(snapshot: ResultSnapshot, metrics: MetricResults,
     const root = `${evidenceRoot}${resultDirectory(snapshot.run, record.key)}/`;
     const evidence = safe ? `[result](${root}result.json) · [文件清单](${root}files.json)${record.trajectory ? ` · [轨迹](${root}${record.trajectory})` : ""}` : "无有效证据路径";
     const errors = [...new Set(record.errors.map(error => error.code))].join("; ");
-    lines.push(`| ${escaped(id)} | ${attemptStatus(record)}${attemptTimeoutKind(record) ? ` (${attemptTimeoutKind(record)})` : ""} | ${evaluationScore(record) ?? "—"} | ${duration(record.phaseDurationMs.solve ?? record.phaseDurationMs.execute)} | ${record.phaseDurationMs.verify === undefined ? "—" : (record.phaseDurationMs.verify / 1000).toFixed(2)} | ${record.collection.trajectory} / ${record.collection.artifacts} | ${escaped(errors) || "—"} | ${evidence} |`);
+    lines.push(`| ${escaped(id)} | ${attemptStatus(record)}${attemptTimeoutKind(record) ? ` (${attemptTimeoutKind(record)})` : ""} | ${evaluationScore(record) ?? "—"} | ${duration(record.phaseDurationMs.solve ?? record.phaseDurationMs.execute)} | ${record.phaseDurationMs.verify === undefined ? "—" : (record.phaseDurationMs.verify / 1000).toFixed(2)} | ${(record.collection.groups["execution-trace"]?.status ?? "not-produced")} / ${(record.collection.groups["work-products"]?.status ?? "not-produced")} | ${escaped(errors) || "—"} | ${evidence} |`);
   }
   const fallbackScores = records.flatMap(record => {
     const details = harnessResult(record)?.verdict?.details;

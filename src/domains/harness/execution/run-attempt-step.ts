@@ -170,6 +170,10 @@ export async function runAttemptStep(
   if (snapshot) await stage("collect", signal => exportStep(step, context, snapshot, "collect", signal));
   const transfer = task.transfer;
   const transferred = transfer ? await stage("transfer", signal => exportStep(step, context, transfer, "transfer", signal)) : null;
+  if (!multiStep && !shared && resources.canQuiesceSolve) {
+    await host.evidence.seal("artifacts");
+    await host.evidence.seal("agent");
+  }
   if (!multiStep && !shared && resources.canQuiesceSolve) await stage("cleanup", signal => resources.releaseSolveEnvironment(signal));
   const verifyEnv = task.verifyEnv;
   if (verifyEnv) verifier = await prepareEnvironment("verify", task, signal =>

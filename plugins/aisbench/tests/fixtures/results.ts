@@ -19,12 +19,12 @@ export function aisbenchRecord(): AttemptRecord {
   const summary = aisbenchSummary();
   return {
     key: { runId: "run-1", unitId: `aisbench-${fingerprintConfig(summary.workload).slice(-16)}`, attemptId: "attempt-1" },
-    schemaVersion: 3, executionStatus: "completed", assessment: { status: "valid" }, cleanupStatus: "cleaned",
+    schemaVersion: 4, executionStatus: "completed", assessment: { status: "valid" }, cleanupStatus: "cleaned",
     result: { schema: "inference.measurement", version: 1, payload: {
       measurement: { summary: "AISBench completed", usage: { inputTokens: null, outputTokens: null, totalTokens: null }, observations: summary },
       verdict: { passed: null, details: { measurement: "aisbench", rowCount: 1, aisbenchVersion: "1.0.0" } },
     } }, errors: [],
-    collection: { trajectory: "not-produced", artifacts: "complete" }, environments: { solve: null, verify: null },
+    collection: { status: "complete", groups: { "work-products": { status: "complete", expected: 1, collected: 1, incomplete: 0, missing: 0 } } }, environments: { solve: null, verify: null },
     startedAt: "2026-11-02T00:00:00.000Z", finishedAt: "2026-11-02T00:00:02.000Z", durationMs: 2000,
     phaseDurationMs: { solve: 1500, verify: 100, collect: 200, cleanup: 200 },
   };
@@ -34,7 +34,7 @@ export function aisbenchSnapshot(): ResultSnapshot {
   const record = aisbenchRecord();
   return {
     run: {
-      schemaVersion: 3, preparationKind: "planned", protocol: { name: "infer-engine", version: "2", resultSchema: "inference.measurement",
+      schemaVersion: 4, preparationKind: "planned", protocol: { name: "infer-engine", version: "3", resultSchema: "inference.measurement",
         resultVersion: 1, layoutVersion: 2, root: "measurements", recovery: "single-run", subject: "fixture-model" }, runId: "run-1",
       source: { source: "github:rayn-zzz/aisbench_auto_tools_prefix", revision: "ac06bd619726663ac8c7b0c84c9b3cdbb041b062",
         files: [], metadata: { bundleDigest: "a".repeat(64) } },

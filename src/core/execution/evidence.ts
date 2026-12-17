@@ -17,7 +17,7 @@ export function attemptEvidence(
   const entries = new Map<string, EvidenceDescription>();
   const directories = new Map<string, EvidenceDescription>();
   const trajectories = new Map<string, string>();
-  const evidence: Omit<ProtocolContext["evidence"], "checkpoint" | "retain" | "account"> = {
+  const evidence: Omit<ProtocolContext["evidence"], "seal" | "checkpoint" | "retain" | "account"> = {
     require(...names) {
       signal.throwIfAborted();
       for (const name of names) required.add(evidencePath(name));
@@ -77,9 +77,9 @@ export function attemptEvidence(
     },
   };
 
-  async function collect() {
+  async function collect(directory: string) {
     const start = performance.now();
-    const files = await buildFileManifest(root, [...required]);
+    const files = await buildFileManifest(directory, [...required]);
     const present = new Set(files.files.map(f => f.path));
     const prefixes = [...directories].sort(([a], [b]) => b.length - a.length);
     for (const [name, description] of prefixes) {
@@ -97,16 +97,28 @@ export function attemptEvidence(
     const states = await Promise.all([...trajectories].map(async ([path, session]) => {
       if (!present.has(path)) return "missing";
       if (!present.has(session)) return "partial";
-      const trajectory = await readTrajectoryPrefix(root, facts.key, path);
+      const trajectory = await readTrajectoryPrefix(directory, facts.key, path);
       return trajectory.state === "complete" ? "complete" : "partial";
     }));
-    facts.collection.trajectory = !states.length ? "not-produced" : states.every(s => s === "complete") ? "complete"
-      : states.every(s => s === "missing") ? "missing" : "partial";
-    const isArtifact = ({ path, kind, required }: { path: string } & Partial<EvidenceDescription>) =>
-      kind === "artifact" || (artifacts.size ? [...artifacts].some(prefix => path.startsWith(prefix))
-        : claimed.has(path.toLowerCase()) || Boolean(required && kind !== "trajectory" && kind !== "session"));
-    const has = files.files.some(isArtifact);
-    facts.collection.artifacts = files.missing.some(isArtifact) ? has ? "partial" : "missing" : has ? "complete" : "not-produced";
+    const groups = facts.collection.groups;
+    const observe = (name: string, state: string) => {
+      const group = groups[name] ??= { status: "not-produced", expected: 0, collected: 0, missing: 0, incomplete: 0 };
+      group.expected++;
+      if (state === "missing") group.missing++;
+      else if (state === "partial") group.incomplete++;
+      else group.collected++;
+      group.status = group.missing === group.expected ? "missing" : group.collected === group.expected ? "complete" : "partial";
+    };
+    for (const state of states) observe("execution-trace", state);
+    for (const file of [...files.files, ...files.missing]) {
+      if (file.kind === "trajectory" || file.kind === "session") continue;
+      const product = file.kind === "artifact" || [...artifacts].some(prefix => file.path.startsWith(prefix));
+      const group = product ? "work-products" : file.kind ?? (file.required || claimed.has(file.path.toLowerCase()) ? "work-products" : null);
+      if (group) observe(group, present.has(file.path) ? "complete" : "missing");
+    }
+    const values = Object.values(groups);
+    facts.collection.status = !values.length ? "not-produced" : values.every(g => g.status === "complete") ? "complete"
+      : values.every(g => g.status === "missing") ? "missing" : "partial";
     if (files.missing.length || states.some(state => state !== "complete")) {
       const interrupted = facts.errors.some(error => error.code === "NETWORK_FAILURE") &&
         files.missing.every(file => file.kind === "trajectory" || file.kind === "session");

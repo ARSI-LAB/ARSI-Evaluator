@@ -72,7 +72,7 @@ test.each(["x", "a", "2"])("a short service key %s matching JSON structure canno
   expect(records[0]).toMatchObject({ executionStatus: "completed", cleanupStatus: "cleaned", errors: [],
     environments: { solve: { fixture: true, phase: "solve" } },
     result: { payload: { solve: { finalText: "Answer: 42" } } },
-    assessment: { status: "valid", score: 1 }, accounting: { complete: true, usage: { totalTokens: 5 } } });
+    assessment: { status: "valid", score: 1 }, accounting: { complete: true, observations: expect.arrayContaining([expect.objectContaining({ id: "totalTokens", value: 5 })]) } });
 });
 
 test.each(["answer", "field", "escaped", "short", "header"])("credential in %s blocks protocol output", async mode => {
@@ -260,7 +260,7 @@ test("single task projects only public input, keeps verdict and commits after cl
   const result = await runTask(onDemand(job), components, source, new AbortController().signal);
   expect(inputs).toEqual([{ id: "a", prompt: "Public question" }]);
   expect(harnessResult(result)?.task).toBeUndefined();
-  expect(result).toMatchObject({ executionStatus: "completed", trajectory: "agent/trajectory.json", result: { payload: { verdict: { score: 1 } } }, collection: { trajectory: "complete", artifacts: "not-produced" } });
+  expect(result).toMatchObject({ executionStatus: "completed", trajectory: "agent/trajectory.json", result: { payload: { verdict: { score: 1 } } }, collection: { groups: { "execution-trace": { status: "complete" } } } });
   expect(harnessResult(result)?.verdict?.details).not.toHaveProperty("failedChecks");
   expect(events).toEqual(["prepare", "solve.environment", "solve", "verify", "solve.cleanup", "commit"]);
   expect((await components.store.snapshot()).records).toEqual([result]);
@@ -269,7 +269,7 @@ test("single task projects only public input, keeps verdict and commits after cl
 test("state transfer restores a separate verifier and disposes both before commit", async () => {
   const { components, events } = await taskFixture({ transfer: true });
   const result = await runTask(onDemand(job), components, source, new AbortController().signal);
-  expect(result.executionStatus).toBe("completed"); expect(result.collection.artifacts).toBe("complete");
+  expect(result.executionStatus).toBe("completed"); expect((result.collection.groups["work-products"]?.status ?? "not-produced")).toBe("complete");
   expect(events).toEqual(["prepare", "solve.environment", "solve", "export", "verify.environment", "restore", "verify", "verify.cleanup", "solve.cleanup", "commit"]);
 });
 
@@ -371,8 +371,9 @@ test.each(["timeout", "cancel"])("a %s preserves observed ATIF totals as partial
   };
   const result = await runTask(onDemand(job), components, source, controller.signal, { timeoutSeconds: 0.25 });
   expect(result.executionStatus).toBe(mode === "cancel" ? "cancelled" : "timed-out");
-  expect(result.accounting).toEqual({ usage: { inputTokens: 12, outputTokens: 20, totalTokens: 32 },
-    cost: 0.01, currency: "USD", complete: false });
+  expect(result.accounting).toMatchObject({ complete: false, observations: [
+    { id: "inputTokens", value: 12 }, { id: "outputTokens", value: 20 }, { id: "totalTokens", value: 32 },
+    { id: "cost", value: 0.01, unit: "USD" }] });
   const snapshot = await components.store.snapshot();
   expect(computeUsage(snapshot).totalTokens).toEqual({ total: 32, covered: 1 });
   expect(snapshot.records).toEqual([result]);
@@ -383,7 +384,8 @@ test("cleanup failure retains a valid verdict and is classified separately", asy
   const result = await runTask(onDemand(job), components, source, new AbortController().signal);
   expect(result).toMatchObject({ executionStatus: "completed", assessment: { status: "valid" }, cleanupStatus: "unconfirmed" });
   expect(harnessResult(result)?.verdict?.score).toBe(1);
-  expect(result.errors).toEqual([expect.objectContaining({ phase: "cleanup" })]);
+  expect(result.cleanup?.quarantine).toBeTruthy();
+  expect(result.errors).toContainEqual(expect.objectContaining({ phase: "cleanup" }));
 });
 
 test("both environment cleanup failures accumulate without replacing the verdict", async () => {
@@ -405,7 +407,7 @@ test("deadline and user cancellation remain distinct and cleanup gets a fresh si
   const first = await taskFixture({ wait: true });
   const timeout = await runTask(onDemand(job), first.components, source, new AbortController().signal, { timeoutSeconds: 0.05, cleanupTimeoutMs: 1000 });
   expect(timeout.executionStatus).toBe("timed-out"); expect(first.events).toContain("solve.cleanup");
-  expect(timeout.collection.trajectory).toBe("partial");
+  expect((timeout.collection.groups["execution-trace"]?.status ?? "not-produced")).toBe("partial");
   expect(harnessResult(timeout)?.verdict).toBeNull(); expect(timeout.trajectory).toBe("agent/trajectory.json");
   const second = await taskFixture({ wait: true }); const controller = new AbortController();
   const pending = runTask(onDemand(job), second.components, source, controller.signal);
@@ -549,7 +551,7 @@ test("cancellation during the solve-to-verify handoff waits for the same disposa
   controller.abort();
   const record = await running;
   expect(record.executionStatus).toBe("cancelled");
-  expect(record.collection.artifacts).toBe("complete");
+  expect((record.collection.groups["work-products"]?.status ?? "not-produced")).toBe("complete");
   expect(dispose).toHaveBeenCalledTimes(1);
   expect(events).not.toContain("verify.environment");
   expect(events.at(-1)).toBe("commit");
@@ -642,7 +644,7 @@ test("a valid JSON end event without its final newline is partial evidence", asy
     await writeFile(path, (await readFile(path, "utf8")).slice(0, -1)); return result;
   };
   const result = await runTask(onDemand(job), components, source, new AbortController().signal);
-  expect(result.executionStatus).toBe("completed"); expect(result.assessment.status).toBe("valid"); expect(result.collection.trajectory).toBe("partial");
+  expect(result.executionStatus).toBe("completed"); expect(result.assessment.status).toBe("valid"); expect((result.collection.groups["execution-trace"]?.status ?? "not-produced")).toBe("partial");
   expect(harnessResult(result)?.verdict?.score).toBe(1);
 });
 
@@ -652,7 +654,7 @@ test("an evidence checksum read failure becomes a missing entry and still commit
   const result = await runTask(onDemand(job), components, source, new AbortController().signal);
   expect(harnessResult(result)?.verdict?.score).toBe(1);
   expect(result.executionStatus).toBe("completed"); expect(result.assessment.status).toBe("valid");
-  expect(result.collection.trajectory).toBe("partial");
+  expect((result.collection.groups["execution-trace"]?.status ?? "not-produced")).toBe("partial");
   expect(result.errors).toContainEqual(expect.objectContaining({ phase: "collect" }));
   expect(events.at(-1)).toBe("commit");
   const files = JSON.parse(await readFile(join(root, "runs", job.runId, "tasks", unitDigest(job.unitId), "attempts", result.key.attemptId, "files.json"), "utf8"));
@@ -680,7 +682,7 @@ test("a trajectory inspection open failure is partial and still commits the hash
   const result = await runTask(onDemand(job), components, source, new AbortController().signal);
   expect(harnessResult(result)?.verdict?.score).toBe(1);
   expect(result.executionStatus).toBe("completed"); expect(result.assessment.status).toBe("valid");
-  expect(result.collection.trajectory).toBe("partial");
+  expect((result.collection.groups["execution-trace"]?.status ?? "not-produced")).toBe("partial");
   expect(result.errors).toContainEqual(expect.objectContaining({ phase: "collect" }));
   expect(events.at(-1)).toBe("commit");
   const files = JSON.parse(await readFile(join(root, "runs", job.runId, "tasks", unitDigest(job.unitId), "attempts", result.key.attemptId, "files.json"), "utf8"));

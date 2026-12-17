@@ -20,7 +20,7 @@ describe("localizeRunPluginRuntime", () => {
     await writeFile(
       manifestPath,
       JSON.stringify({
-        schemaVersion: 3,
+        schemaVersion: 4,
         protocol: { root: "tasks" },
         runId: "6e3464ad-1d4a-4ea8-8dd8-9fc2927b5f48",
         pluginRuntime: {

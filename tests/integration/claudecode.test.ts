@@ -185,7 +185,7 @@ test.skipIf(!enabled("docker"))("Claude Code uses Bash and scores its file throu
     expect(fixture.requests[0]?.tools).toContain("Bash");
     expect(fixture.requests[1]?.input).toContain("VERSION_CODENAME=bookworm");
     expect(fixture.requests[2]?.input).toMatch(/"type":"tool_result","content":"written(?:\\n)?"/u);
-    expect(attempt, JSON.stringify(attempt?.errors)).toMatchObject({ executionStatus: "completed", assessment: { status: "valid" }, result: { payload: { verdict: { score: 1 }, solve: { finalText, usage: { inputTokens: 66, outputTokens: 21, totalTokens: 87 } } } }, collection: { trajectory: "complete" },  });
+    expect(attempt, JSON.stringify(attempt?.errors)).toMatchObject({ executionStatus: "completed", assessment: { status: "valid" }, result: { payload: { verdict: { score: 1 }, solve: { finalText, usage: { inputTokens: 66, outputTokens: 21, totalTokens: 87 } } } }, collection: { groups: { "execution-trace": { status: "complete" } } },  });
     if (!attempt) throw new Error("Missing attempt");
     expect(result.snapshot.run.runtimeProvenance).toMatchObject({ claudeCodeVersion: CLAUDE_CODE_VERSION });
     await checkEvidence(join(result.runDirectory, "tasks", attempt.key.unitId, "attempts", attempt.key.attemptId, "agent"));

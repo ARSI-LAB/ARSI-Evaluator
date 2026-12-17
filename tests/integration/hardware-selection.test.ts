@@ -103,7 +103,7 @@ test("a schema v2 snapshot needs only reporting settings for offline reconstruct
   const saved = { metrics: [{ name: "duration", config: {} }], reporter: { name: "markdown", config: {} } };
   const fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Unexpected network access"));
   try {
-    await store.create(root, { schemaVersion: 3, preparationKind: "on-demand", protocol: harnessIdentity, runId, source: null, units: [].map(id => ({ id, directory: createHash("sha256").update(id).digest("hex"), dimensions: null })),
+    await store.create(root, { schemaVersion: 4, preparationKind: "on-demand", protocol: harnessIdentity, runId, source: null, units: [].map(id => ({ id, directory: createHash("sha256").update(id).digest("hex"), dimensions: null })),
       configFingerprint: fingerprint(saved), pluginVersions: {}, startedAt: new Date().toISOString(),
       finishedAt: null, durationMs: null, status: "cancelled" }, saved);
   } finally { await store.close(); }

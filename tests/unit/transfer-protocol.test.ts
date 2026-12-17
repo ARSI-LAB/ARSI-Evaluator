@@ -1,3 +1,4 @@
+import { tokenMeters } from "../../src/core/results/meters.js";
 import { expect, test } from "vitest";
 import { validateUploadManifest } from "../../src/infrastructure/transfer/protocol.js";
 import { validateDomainRecord } from "../../src/core/results/codec.js";
@@ -21,17 +22,15 @@ test("remote uploads preserve current outcome, readiness and task evidence", () 
 
 test("remote uploads retain attempt accounting", () => {
   const value = upload();
-  value.result.accounting = { usage: { inputTokens: 12, outputTokens: 8, totalTokens: 20 }, cost: null, currency: null, complete: true };
+  value.result.accounting = tokenMeters({ usage: { inputTokens: 12, outputTokens: 8, totalTokens: 20 }, cost: null, currency: null, complete: true });
   expect(validateUploadManifest(JSON.parse(JSON.stringify(value)))).toEqual(value);
 });
 
 test("remote uploads reject malformed attempt accounting", () => {
   const value = upload();
-  value.result.accounting = { usage: { inputTokens: -1, outputTokens: 8, totalTokens: 7 }, cost: null, currency: null, complete: false };
+  value.result.accounting = tokenMeters({ usage: { inputTokens: -1, outputTokens: 8, totalTokens: 7 }, cost: null, currency: null, complete: false });
   expect(() => validateUploadManifest(value)).toThrow(/Invalid uploaded attempt/);
-  value.result.accounting.usage.inputTokens = 12;
-  value.result.accounting.usage.totalTokens = 20;
-  value.result.accounting.cost = -1;
+  value.result.accounting = tokenMeters({ usage: { inputTokens: 12, outputTokens: 8, totalTokens: 20 }, cost: -1, currency: "USD", complete: true });
   expect(() => validateUploadManifest(value)).toThrow(/Invalid uploaded attempt/);
 });
 

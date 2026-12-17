@@ -177,7 +177,7 @@ test("failed result rename never makes an attempt visible to snapshots", async (
   const { store } = await setup(); const paths = await store.allocate(storeKey);
   // A real filesystem obstruction at the final commit point; no mocked RunStore methods.
   await mkdir(join(paths.root, "result.json"));
-  await expect(store.commit(storeRecord(), { schemaVersion: 2, files: [], missing: [] })).rejects.toThrow(/STORE_WRITE_FAILED/);
+  await expect(store.commit(storeRecord(), { schemaVersion: 3, files: [], missing: [] })).rejects.toThrow(/STORE_WRITE_FAILED/);
   await rm(join(paths.root, "result.json"), { recursive: true });
   expect((await store.snapshot()).records).toEqual([]);
   expect((await store.listAttempts())[0]?.record).toBeNull();
@@ -210,15 +210,15 @@ test("commit and remote import reject unversioned errors even on a record with c
       executionStatus: "failed", assessment: { status: "unavailable", reason: "failure" }, cleanupStatus: "cleaned",
       errors: [{ phase: "solve", code, message: "invalid new record" }] };
     // JSON is an untyped boundary; bypass TypeScript deliberately to check runtime rejection.
-    await expect(Reflect.apply(store.commit, store, [value, { schemaVersion: 2, files: [], missing: [] }])).rejects.toThrow(/errors/);
-    await expect(Reflect.apply(store.importAttempt, store, [value, { schemaVersion: 2, files: [], missing: [] }, paths.root])).rejects.toThrow(/errors/);
+    await expect(Reflect.apply(store.commit, store, [value, { schemaVersion: 3, files: [], missing: [] }])).rejects.toThrow(/errors/);
+    await expect(Reflect.apply(store.importAttempt, store, [value, { schemaVersion: 3, files: [], missing: [] }, paths.root])).rejects.toThrow(/errors/);
   }
   expect((await store.listAttempts())[0]?.record).toBeNull();
 });
 
 test("local reads reject historical errors without rewriting the saved file", async () => {
   const { store, runDir } = await setup(); const paths = await store.allocate(storeKey);
-  await store.commit(storeRecord(), { schemaVersion: 2, files: [], missing: [] });
+  await store.commit(storeRecord(), { schemaVersion: 3, files: [], missing: [] });
   await store.close();
   const historical = JSON.stringify({ ...storeRecord(), schemaVersion: 1, status: "invalid",
     errors: [{ phase: "solve", code: "PRIVATE_OLD_CODE", message: "old evidence" }] });
@@ -231,7 +231,7 @@ test("local reads reject historical errors without rewriting the saved file", as
 test("partial collection preserves a valid verdict and explicit missing evidence", async () => {
   const { store } = await setup(); const paths = await store.allocate(storeKey);
   const record = storeRecord();
-  record.collection.trajectory = "missing";
+  record.collection.groups["execution-trace"] = { status: "missing", expected: 1, collected: 0, missing: 1, incomplete: 0 };
   record.errors.push(fixtureFailure("collect", "ARTIFACT_COLLECTION_INCOMPLETE", "runner did not produce a trajectory"));
   const manifest = await buildFileManifest(paths.root, ["agent/trajectory.json"]);
   await store.commit(record, manifest);
@@ -243,7 +243,7 @@ test("commit rejects an inventory that omits a produced file", async () => {
   const { store } = await setup(); const paths = await store.allocate(storeKey);
   await mkdir(join(paths.root, "agent"), { recursive: true });
   await writeFile(join(paths.root, "agent", "stderr.log"), "must inventory");
-  await expect(store.commit(storeRecord(), { schemaVersion: 2, files: [], missing: [] })).rejects.toThrow(/inventory|unlisted/i);
+  await expect(store.commit(storeRecord(), { schemaVersion: 3, files: [], missing: [] })).rejects.toThrow(/inventory|unlisted/i);
 });
 
 test("commit cannot follow a task parent replaced with an external junction", async () => {
@@ -252,13 +252,13 @@ test("commit cannot follow a task parent replaced with an external junction", as
   const relocated = parent + "-relocated";
   await rename(parent, relocated);
   await symlink(relocated, parent, "junction");
-  await expect(store.commit(storeRecord(), { schemaVersion: 2, files: [], missing: [] })).rejects.toThrow(/symlink/i);
+  await expect(store.commit(storeRecord(), { schemaVersion: 3, files: [], missing: [] })).rejects.toThrow(/symlink/i);
   await expect(access(join(relocated, storeKey.attemptId, "result.json"))).rejects.toThrow();
 });
 
 test("a declared complete trajectory requires contiguous ATIF steps, completion and native session", async () => {
   const { store } = await setup(); const paths = await store.allocate(storeKey);
-  const record = storeRecord(); record.collection.trajectory = "complete";
+  const record = storeRecord(); record.collection.groups["execution-trace"] = { status: "complete", expected: 1, collected: 1, missing: 0, incomplete: 0 };
   await mkdir(join(paths.root, "agent"), { recursive: true });
   await writeFile(join(paths.root, "agent", "session.jsonl"), "{}\n");
   await mkdir(join(paths.root, "agent"), { recursive: true });
@@ -268,19 +268,19 @@ test("a declared complete trajectory requires contiguous ATIF steps, completion 
   await mkdir(join(paths.root, "agent"), { recursive: true });
   await writeFile(join(paths.root, "agent", "trajectory.json"), fixtureTrajectory());
   await store.commit(record, await buildFileManifest(paths.root, []));
-  expect((await store.snapshot()).records[0]?.collection.trajectory).toBe("complete");
+  expect((await store.snapshot()).records[0]?.collection.groups["execution-trace"]?.status).toBe("complete");
 });
 
 test("record identity uses key fields rather than JSON property insertion order", async () => {
   const { store } = await setup(); await store.allocate(storeKey);
   const record = storeRecord({ attemptId: storeKey.attemptId, unitId: storeKey.unitId, runId: storeKey.runId });
-  await store.commit(record, { schemaVersion: 2, files: [], missing: [] });
+  await store.commit(record, { schemaVersion: 3, files: [], missing: [] });
   expect((await store.snapshot()).records[0]?.key).toEqual(storeKey);
 });
 
 test("a truncated object with only key and status is not a valid committed result", async () => {
   const { store } = await setup(); const paths = await store.allocate(storeKey);
-  await store.commit(storeRecord(), { schemaVersion: 2, files: [], missing: [] });
+  await store.commit(storeRecord(), { schemaVersion: 3, files: [], missing: [] });
   await writeFile(join(paths.root, "result.json"), JSON.stringify({ key: storeKey, status: "completed" }));
   await expect(store.snapshot()).rejects.toThrow(/STORE_RECORD_INVALID/);
 });
@@ -288,7 +288,7 @@ test("a truncated object with only key and status is not a valid committed resul
 test("malformed records are rejected before the final commit point", async () => {
   const { store } = await setup(); const paths = await store.allocate(storeKey);
   const malformed = { ...storeRecord(), durationMs: -1 };
-  await expect(store.commit(malformed, { schemaVersion: 2, files: [], missing: [] })).rejects.toThrow(/STORE_RECORD_INVALID/);
+  await expect(store.commit(malformed, { schemaVersion: 3, files: [], missing: [] })).rejects.toThrow(/STORE_RECORD_INVALID/);
   await expect(access(join(paths.root, "result.json"))).rejects.toThrow();
 });
 
@@ -303,7 +303,7 @@ test.each([
   await writeFile(join(paths.root, "agent", "trajectory.json"), contents);
   await mkdir(join(paths.root, "agent"), { recursive: true });
   await writeFile(join(paths.root, "agent", "session.jsonl"), "{}\n");
-  const record = storeRecord(); record.collection.trajectory = "complete";
+  const record = storeRecord(); record.collection.groups["execution-trace"] = { status: "complete", expected: 1, collected: 1, missing: 0, incomplete: 0 };
   await expect(store.commit(record, await buildFileManifest(paths.root, []))).rejects.toThrow(/STORE_RECORD_INVALID/);
 });
 
@@ -327,7 +327,7 @@ test("resume preserves prior reports and updates keep evidence links usable with
   await writeFile(join(paths.root, "agent", "trajectory.json"), fixtureTrajectory());
   await mkdir(join(paths.root, "agent"), { recursive: true });
   await writeFile(join(paths.root, "agent", "session.jsonl"), "{}\n");
-  record.collection.trajectory = "complete";
+  record.collection.groups["execution-trace"] = { status: "complete", expected: 1, collected: 1, missing: 0, incomplete: 0 };
   record.trajectory = "agent/trajectory.json";
   await store.commit(record, await buildFileManifest(paths.root, []));
   await saveReport(store, [], new MarkdownReporter(), harnessCodec);
@@ -364,7 +364,7 @@ test("builtin local store is selected through Cordis and disposal releases its w
   try {
     await components.store.create(root, storeRun, loaded.persisted);
     await components.store.allocate(storeKey);
-    await components.store.commit(storeRecord(), { schemaVersion: 2, files: [], missing: [] });
+    await components.store.commit(storeRecord(), { schemaVersion: 3, files: [], missing: [] });
   } finally { await components.dispose(); }
   const reopened = instance(); await reopened.open(join(root, storeRun.runId));
   expect(harnessResult((await reopened.snapshot()).records[0])?.verdict?.passed).toBe(true);

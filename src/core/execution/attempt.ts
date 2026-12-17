@@ -13,6 +13,8 @@ import { CleanupBudget } from "../resources/cleanup.js";
 import { ResourceScope } from "../resources/scope.js";
 import type { CleanupEvent, CleanupPhase } from "../contracts/resources.js";
 import { ResourcePool } from "./resource-pool.js";
+import { meterKey } from "../results/meters.js";
+import { workspace } from "../artifacts/sealing.js";
 import { attemptEvidence } from "./evidence.js";
 import { LiveOperation } from "../progress/live-progress.js";
 import { classifyError, normalizeFailure } from "../errors/classify.js";
@@ -27,20 +29,23 @@ import { validateDomainRecord } from "../results/codec.js";
 import { unitId } from "../preparation/task-preparation.js";
 
 type Budget = RunTaskOptions & { started: number; startedAt: string; timeoutSeconds: number; cleanupTimeoutMs: number };
-type Components = Pick<RunComponents, "protocol" | "protocolIdentity" | "domain" | "benchmark" | "environment"> & { store: Pick<RunComponents["store"], "snapshot"> };
+type Components = Pick<RunComponents, "protocol" | "protocolIdentity" | "domain" | "benchmark" | "environment"> & { store: Pick<RunComponents["store"], "snapshot" | "observeWorkspace"> };
 
 export async function executeAttempt(
   { job, preparation }: DispatchEntry, components: Components, attempt: AttemptPaths, source: SourceLock,
   parent: AbortSignal, options: Budget,
 ) {
   const { protocol, protocolIdentity, environment, benchmark } = components;
-  const { root } = attempt;
+
   const outputs = protocol.outputs ?? { execution: "execution", validation: "validation", products: "outputs" };
+  const work = await workspace(attempt.root, { runId: job.runId, unitId: job.unitId, attemptId: job.attemptId });
+  const { root } = work;
   const paths = { root, execution: join(root, evidencePath(outputs.execution)), validation: join(root, evidencePath(outputs.validation)),
     products: join(root, evidencePath(outputs.products)) };
   const { sensitiveValues: secrets = [], onProgress, pool: shared, started, startedAt, ...limits } = options;
   const rejectCredentials = protocolCredentialCheck(secrets);
   const key = Object.freeze({ runId: job.runId, unitId: job.unitId, attemptId: job.attemptId });
+  components.store.observeWorkspace?.(key, { root });
   const timer = new AbortController();
   const deadline = timer.signal;
   const timeout = setTimeout(() => timer.abort(new DOMException("Unit deadline exceeded", "TimeoutError")),
@@ -66,7 +71,7 @@ export async function executeAttempt(
   const facts: ExecutionFacts = {
     key, cleanup: summary, stages: [], executionStatus: "failed", cleanupStatus: "cleaned", errors: [],
     ...(preparation.state === "ready" && preparation.readiness ? { readiness: structuredClone(preparation.readiness) } : {}),
-    collection: { trajectory: "not-produced", artifacts: "not-produced" },
+    collection: { status: "not-produced", groups: {} },
     environments: {}, startedAt, finishedAt: startedAt, durationMs: 0, phaseDurationMs: {},
   };
   function track<T>(work: Promise<T>): Promise<T> {
@@ -119,6 +124,7 @@ export async function executeAttempt(
     get cleanupSignal() { return signal.aborted ? cleanupBudget().collection : signal; },
     async awaitOperations() { await Promise.allSettled([...operations]); },
     openStage({ id }) {
+      if (hasUnconfirmedCleanup(facts)) throw new EvaluatorError("CLEANUP_FAILED", "Previous stage cleanup is unconfirmed");
       signal.throwIfAborted();
       if (!/^[a-z][a-z0-9_-]{0,63}$/u.test(id)) throw new TypeError("Invalid stage name");
       const controller = new AbortController();
@@ -143,6 +149,10 @@ export async function executeAttempt(
     component: (slot, contract) => componentValue(components.domain, slot, contract),
     evidence: {
       ...evidence,
+      seal(directory) {
+        signal.throwIfAborted();
+        return track(work.seal(evidencePath(directory)));
+      },
       checkpoint(value) {
         if (sealed) throw new Error("Attempt is closed");
         retained = parseResult(value, "checkpoint").payload;
@@ -152,7 +162,7 @@ export async function executeAttempt(
         try {
           assertJsonValue(value, "partial result");
           rejectCredentials(value);
-          retained = structuredClone(value);
+          retained = parseResult(value, "retained evidence").payload;
         } catch (error) {
           if (!signal.aborted) throw error;
           // Invalid observations during teardown say nothing about resource release.
@@ -163,7 +173,9 @@ export async function executeAttempt(
         if (sealed) throw new Error("Attempt is closed");
         assertAccounting(value);
         rejectCredentials(value);
-        facts.accounting = structuredClone(value);
+        const readings = new Map(facts.accounting?.observations.map(m => [meterKey(m), m]));
+        for (const m of value.observations) readings.set(meterKey(m), structuredClone(m));
+        facts.accounting = { observations: [...readings.values()], complete: value.complete };
       },
     },
     resources: { defer, plan: actions => scope.plan(actions), acquire: spec => track(scope.acquire(spec)) },
@@ -334,11 +346,14 @@ export async function executeAttempt(
   }
 
   onProgress?.({ phase: "collect", unitId: key.unitId, attemptId: key.attemptId, message: "Collecting attempt evidence" });
-  const files = await collect();
   facts.cleanupStatus = hasUnconfirmedCleanup(facts) ? "unconfirmed" : "cleaned";
+  const uncertain = facts.cleanupStatus === "unconfirmed";
+  if (uncertain) summary.quarantine = await work.quarantine();
+  const files = await collect(uncertain ? work.stable : root);
+  await work.publish(files.files.map(file => file.path), uncertain);
   facts.durationMs = performance.now() - started;
   facts.finishedAt = new Date().toISOString();
-  const record: AttemptRecord = { schemaVersion: 3, ...facts,
+  const record: AttemptRecord = { schemaVersion: 4, ...facts,
     assessment: assessment ?? { status: "unavailable", reason: facts.errors[0]?.code ?? "No assessment" },
     ...(result && { result }) };
   validateDomainRecord(record, protocolIdentity, protocol.codec);

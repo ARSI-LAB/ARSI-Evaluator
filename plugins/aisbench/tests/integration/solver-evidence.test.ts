@@ -115,7 +115,7 @@ test.for(["standard", "native", "configured"])("%s SSH measurements commit a com
       expect(snapshot.run.units.map(unit => unit.dimensions)).toEqual(scenario === "native" ? [1, 8] : scenario === "configured" ? [null] : [16]);
       const [record] = snapshot.records;
       expect(record).toMatchObject({ executionStatus: "completed", errors: [],
-        collection: { trajectory: "complete", artifacts: "complete" } });
+        collection: { groups: { "execution-trace": { status: "complete" }, "work-products": { status: "complete" } } } });
       if (scenario === "native") expect(inferenceResult(record)?.steps?.[0]?.measurement?.observations).toMatchObject({
         groups: [{ concurrency: 1, status: "measured" }],
       });

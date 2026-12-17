@@ -17,6 +17,7 @@ export interface RunStore {
   readonly controlDirectory?: string;
   create(root: string, manifest: RunManifest, safeConfig: JsonValue): Promise<void>;
   open(runDir: string): Promise<RunManifest>;
+  observeWorkspace?(key: AttemptKey, paths: AttemptPaths): void;
   allocate(key: AttemptKey): Promise<AttemptPaths>;
   listAttempts(): Promise<AttemptSummary[]>;
   currentUnitResult?(unitId: string): Promise<AttemptRecord | null>;

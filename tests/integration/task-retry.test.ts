@@ -127,7 +127,7 @@ test("DSH truncation creates a fresh attempt before honoring run.onError=abort",
   expect(causes).toContain("TransferEncodingError: 400");
   expect(causes).toContain("[redacted]");
   expect(JSON.stringify(attempts)).not.toContain("fixture-key");
-  expect(failed.record?.collection.trajectory).toBe("partial");
+  expect((failed.record?.collection.groups["execution-trace"]?.status ?? "not-produced")).toBe("partial");
   expect(result.records.every(record => record.executionStatus === "completed")).toBe(true);
   expect(progress).toHaveLength(1);
   expect(value.events.filter(event => event === "solve.cleanup")).toHaveLength(4);

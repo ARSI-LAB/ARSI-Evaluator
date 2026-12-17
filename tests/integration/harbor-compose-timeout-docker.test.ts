@@ -75,11 +75,11 @@ test.skipIf(!enabled).each(["timeout", "cancel"] as const)("multi-container %s p
     const record = await runTask(onDemand({ runId, unitId: "a", attemptId: "first", ref: { id: "a", recordKey: "a" }, configFingerprint: storeRun.configFingerprint }),
       value.components, source, controller.signal, { timeoutSeconds: 180, protocolOptions: { solveTimeoutSeconds: 5 } });
     expect(solveStarted, JSON.stringify(record.errors)).toBe(true);
-    expect(record.collection.artifacts, JSON.stringify(record.errors)).toBe("complete");
+    expect((record.collection.groups["work-products"]?.status ?? "not-produced"), JSON.stringify(record.errors)).toBe("complete");
     expect(verified).toBe(mode === "timeout");
     expect(record).toMatchObject({ executionStatus: mode === "timeout" ? "completed" : "cancelled",
       assessment: mode === "timeout" ? { status: "valid", score: 1 } : { status: "unavailable", reason: "RUN_CANCELLED" },
-      result: { payload: { verdict: mode === "timeout" ? { score: 1 } : null } }, collection: { artifacts: "complete" }, cleanupStatus: "cleaned" });
+      result: { payload: { verdict: mode === "timeout" ? { score: 1 } : null } }, collection: { groups: { "work-products": { status: "complete" } } }, cleanupStatus: "cleaned" });
     expect(record.errors.map(error => error.code)).toEqual(mode === "timeout"
       ? ["SOLVER_AGENT_TIMEOUT"] : ["RUN_CANCELLED", "ARTIFACT_COLLECTION_INCOMPLETE"]);
     const attempt = join(value.config.experiment.output.directory, runId, "tasks", unitDigest("a"), "attempts", "first");

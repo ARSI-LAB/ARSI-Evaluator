@@ -133,7 +133,7 @@ test("report preserves failed collection, cleanup, cancellation, initialization 
   snapshot.run.failure = classifyError(new EvaluatorError("RUN_CANCELLED", "operator cancelled"), { phase: "solve" });
   snapshot.run.initializationFailures = [classifyError(new EvaluatorError("BENCHMARK_UNSUPPORTED", "preflight failed"), { phase: "prepare" })];
   record.cleanupStatus = "unconfirmed";
-  record.collection.artifacts = "partial";
+  record.collection.groups["work-products"] = { status: "partial", expected: 1, collected: 0, missing: 0, incomplete: 1 };
   record.errors = [classifyError(new EvaluatorError("CLEANUP_FAILED", "remote cancellation unconfirmed"), { phase: "cleanup" })];
   record.warnings = [{ phase: "collect", code: "ARTIFACT_COLLECTION_INCOMPLETE", message: "artifact unavailable" }];
   const markdown = await render(snapshot);
@@ -201,7 +201,7 @@ test("normalized metrics retain units and final-row evidence while missing value
       requestThroughput: { value: 3.4, unit: "requests/sec", source: "/measurement/rows/0/qps" },
       tpotP90: { value: null, unit: "ms" },
     } }] });
-  recordOf(snapshot).collection.artifacts = "partial";
+  recordOf(snapshot).collection.groups["work-products"]!.status = "partial";
   expect(await compute(snapshot)).toMatchObject({ points: [{ status: "incomplete", workload: null, metrics: {} }] });
 });
 

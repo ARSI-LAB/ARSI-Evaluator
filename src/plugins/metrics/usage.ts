@@ -1,3 +1,4 @@
+import { meterValue } from "../../core/results/meters.js";
 import { coverage, definition, metricFile } from "./files.js";
 import type { Metrics } from "../../core/contracts/metrics.js";
 import type { ResultSnapshot, Usage } from "../../core/contracts/result.js";
@@ -7,7 +8,7 @@ export function computeUsage(snapshot: ResultSnapshot) {
   const records = selectedRecords(snapshot);
   const sum = (field: keyof Usage) => {
     const known = records
-      .map(record => record.accounting?.usage[field])
+      .map(record => meterValue(record.accounting, field))
       .filter((value): value is number => value !== null && value !== undefined);
     const total = known.reduce((sum, value) => sum + value, 0);
     if (!Number.isSafeInteger(total) || total < 0) throw new Error(`Invalid ${field} sum`);

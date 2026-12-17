@@ -35,10 +35,10 @@ test("resume locates an explicit run or the only candidate, never guesses latest
 test("reopened snapshot selects the new terminal attempt and preserves cancelled history", async () => {
   const directory = await root(); const store = new LocalRunStore(); stores.push(store);
   await store.create(directory, storeRun, {});
-  await store.allocate(storeKey); await store.commit({ ...storeRecord(), executionStatus: "cancelled", assessment: { status: "unavailable", reason: "cancelled" }, errors: [fixtureFailure("solve", "RUN_CANCELLED", "cancelled")] }, { schemaVersion: 2, files: [], missing: [] });
+  await store.allocate(storeKey); await store.commit({ ...storeRecord(), executionStatus: "cancelled", assessment: { status: "unavailable", reason: "cancelled" }, errors: [fixtureFailure("solve", "RUN_CANCELLED", "cancelled")] }, { schemaVersion: 3, files: [], missing: [] });
   const next = { ...storeKey, attemptId: "new-attempt" }; await store.allocate(next);
   expect((await store.snapshot()).records).toEqual([]);
-  await store.commit(storeRecord(next), { schemaVersion: 2, files: [], missing: [] }); await store.close();
+  await store.commit(storeRecord(next), { schemaVersion: 3, files: [], missing: [] }); await store.close();
   await store.open(join(directory, storeRun.runId));
   const snapshot = await store.snapshot();
   expect(snapshot.records).toHaveLength(1); expect(snapshot.records[0]!.key).toEqual(next);
@@ -49,7 +49,7 @@ test("reopened snapshot selects the new terminal attempt and preserves cancelled
 test("snapshot rejects two scored attempts instead of choosing by modification time", async () => {
   const store = new LocalRunStore(); stores.push(store); await store.create(await root(), storeRun, {});
   for (const attemptId of ["old", "new"]) {
-    const key = { ...storeKey, attemptId }; await store.allocate(key); await store.commit(storeRecord(key), { schemaVersion: 2, files: [], missing: [] });
+    const key = { ...storeKey, attemptId }; await store.allocate(key); await store.commit(storeRecord(key), { schemaVersion: 3, files: [], missing: [] });
   }
   await expect(store.snapshot()).rejects.toMatchObject({ code: "STORE_RECORD_INVALID" });
 });
@@ -78,7 +78,7 @@ async function interrupted() {
   await store.create(value.config.experiment.output.directory, run, value.config.persisted);
   for (const {id: unitId} of run.units) {
     const key = { runId: run.runId, unitId, attemptId: `${unitId}-old` }; await store.allocate(key);
-    if (unitId !== "c") await store.commit({ ...storeRecord(key), executionStatus: unitId === "a" ? "completed" : "cancelled", ...(unitId === "a" ? {} : { assessment: { status: "unavailable" as const, reason: "cancelled" }, errors: [fixtureFailure("solve", "RUN_CANCELLED", "cancelled")] }) }, { schemaVersion: 2, files: [], missing: [] });
+    if (unitId !== "c") await store.commit({ ...storeRecord(key), executionStatus: unitId === "a" ? "completed" : "cancelled", ...(unitId === "a" ? {} : { assessment: { status: "unavailable" as const, reason: "cancelled" }, errors: [fixtureFailure("solve", "RUN_CANCELLED", "cancelled")] }) }, { schemaVersion: 3, files: [], missing: [] });
   }
   await store.close();
   return { ...value, resumeDirectory: join(value.config.experiment.output.directory, run.runId), run };

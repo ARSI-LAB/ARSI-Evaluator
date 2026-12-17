@@ -239,7 +239,7 @@ test.skipIf(!python).each(["standard", "service-collections", "profile-failure",
           expect(meta).toContain("failed");
         } else {
           expect(record.errors).toEqual([]);
-          expect(record.collection).toMatchObject({ artifacts: "complete", trajectory: "complete" });
+          expect(record.collection.groups).toMatchObject({ "work-products": { status: "complete" }, "execution-trace": { status: "complete" } });
           const diagnostic = parseAgentXSummary(profiling?.measurement?.observations);
           expect(profiling?.measurement?.usage.totalTokens).toBeNull();
           expect(diagnostic.replayCoverage?.successfulRequests).toBe(7 * formal.workload.concurrency);
@@ -281,7 +281,7 @@ test.skipIf(!python).each(["standard", "service-collections", "profile-failure",
     }
     const record = snapshot.records[0]; if (!record) throw new Error("No measurement saved");
     expect(record).toMatchObject({ executionStatus: "completed", evaluationKind: "performance", scoreStatus: "not-applicable",
-      verdict: { passed: null }, collection: { artifacts: "complete", trajectory: "complete" } });
+      verdict: { passed: null }, collection: { groups: { "work-products": { status: "complete" }, "execution-trace": { status: "complete" } } } });
     expect(inferenceResult(record)?.verdict).not.toHaveProperty("score");
     const summary = parseAgentXSummary(inferenceResult(record)?.measurement?.observations);
     expect(summary.workload).toMatchObject({ mode: "standard", durationSeconds: 60 });

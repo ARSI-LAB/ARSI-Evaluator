@@ -96,7 +96,7 @@ test.each([
     phase: "collect", message: expect.stringContaining("injected export"),
   }));
   expect(missing).toEqual(failed ? [archive] : []);
-  expect(record.collection.artifacts).toBe(outcome);
+  expect((record.collection.groups["work-products"]?.status ?? "not-produced")).toBe(outcome);
   expect(report).toContain(`| 轨迹不完整 / 产物不完整 | 0 / ${failed ? 1 : 0} |`);
 });
 
@@ -104,7 +104,7 @@ test("an unavailable solve environment does not create an artifact obligation", 
   const value = await fixture({ transfer: true, fail: "solve.environment" });
   const { record, missing, report } = await value.run();
   expect(value.events).not.toContain("export");
-  expect(record).toMatchObject({ executionStatus: "failed", collection: { artifacts: "not-produced" } });
+  expect(record).toMatchObject({ executionStatus: "failed", collection: { groups: expect.not.objectContaining({ "work-products": expect.anything() }) } });
   expect(missing).toEqual([]);
   expect(report).toContain("| 轨迹不完整 / 产物不完整 | 0 / 0 |");
 });
@@ -119,7 +119,7 @@ test("cancellation during solver setup still accounts for the open workspace", a
   expect(value.events).toContain("export");
   expect(value.events).not.toContain("solve");
   expect(missing).toEqual(["artifacts/workspace.tar"]);
-  expect(record).toMatchObject({ executionStatus: "cancelled", collection: { artifacts: "missing" } });
+  expect(record).toMatchObject({ executionStatus: "cancelled", collection: { groups: { "work-products": { status: "missing" } } } });
 });
 
 test("an export interrupted by cancellation can still succeed during cleanup", async () => {
@@ -142,7 +142,7 @@ test("an export interrupted by cancellation can still succeed during cleanup", a
   expect(aborted).toEqual([true, false]);
   expect(await readFile(join(output, "artifacts/workspace.tar"), "utf8")).toBe("workspace state");
   expect(missing).toEqual([]);
-  expect(record).toMatchObject({ executionStatus: "cancelled", collection: { artifacts: "complete" } });
+  expect(record).toMatchObject({ executionStatus: "cancelled", collection: { groups: { "work-products": { status: "complete" } } } });
   expect(report).toContain("| 轨迹不完整 / 产物不完整 | 0 / 0 |");
 });
 
@@ -162,7 +162,7 @@ test("a deadline preserves required files in a solver-owned output directory", a
   };
   const { record, missing, report } = await value.run();
   expect(missing).toEqual(["submission/outputs/metadata.json"]);
-  expect(record).toMatchObject({ executionStatus: "timed-out", assessment: { status: "valid", score: 0 }, collection: { artifacts: "partial" } });
+  expect(record).toMatchObject({ executionStatus: "timed-out", assessment: { status: "valid", score: 0 }, collection: { groups: { "work-products": { status: "partial" } } } });
   expect(report).toContain("| 轨迹不完整 / 产物不完整 | 0 / 1 |");
 });
 
@@ -195,7 +195,7 @@ test("cancelling initial solver setup only requires the first step's archive", a
   expect(value.events).not.toContain("solve");
   expect(value.events).toContain("export");
   expect(missing).toEqual(["steps/first/artifacts/artifacts.tar"]);
-  expect(record).toMatchObject({ executionStatus: "cancelled", collection: { artifacts: "missing" } });
+  expect(record).toMatchObject({ executionStatus: "cancelled", collection: { groups: { "work-products": { status: "missing" } } } });
 });
 
 test("cancellation before workspace handoff never attributes the first archive to another step", async () => {
@@ -209,7 +209,7 @@ test("cancellation before workspace handoff never attributes the first archive t
   expect(await readFile(join(output, "steps/first/artifacts/artifacts.tar"), "utf8")).toBe("workspace state");
   await expect(readFile(join(output, "steps/second/artifacts/artifacts.tar"))).rejects.toMatchObject({ code: "ENOENT" });
   expect(missing).toEqual([]);
-  expect(record.collection.artifacts).toBe("complete");
+  expect((record.collection.groups["work-products"]?.status ?? "not-produced")).toBe("complete");
 });
 
 test("a deadline in step two checks its own archive and skips the unstarted third step", async () => {
@@ -228,7 +228,7 @@ test("a deadline in step two checks its own archive and skips the unstarted thir
   expect(value.inputs.map(input => input.prompt)).toEqual(["first", "second"]);
   expect(await readFile(join(output, "steps/first/artifacts/artifacts.tar"), "utf8")).toBe("workspace state");
   expect(missing).toEqual(["steps/second/artifacts/artifacts.tar"]);
-  expect(record).toMatchObject({ executionStatus: "timed-out", assessment: { status: "valid", score: 0 }, collection: { artifacts: "partial" } });
+  expect(record).toMatchObject({ executionStatus: "timed-out", assessment: { status: "valid", score: 0 }, collection: { groups: { "work-products": { status: "partial" } } } });
   expect(report).toContain("| 轨迹不完整 / 产物不完整 | 0 / 1 |");
 });
 
@@ -239,6 +239,6 @@ test("an earlier archive stays complete after later steps clear their workspace"
   expect(await readFile(join(output, "steps/first/artifacts/artifacts.tar"), "utf8")).toBe("workspace state");
   await expect(readFile(join(output, "artifacts/artifacts.tar"))).rejects.toMatchObject({ code: "ENOENT" });
   expect(missing).toEqual([]);
-  expect(record).toMatchObject({ executionStatus: "completed", collection: { artifacts: "complete" } });
+  expect(record).toMatchObject({ executionStatus: "completed", collection: { groups: { "work-products": { status: "complete" } } } });
   expect(report).toContain("| 轨迹不完整 / 产物不完整 | 0 / 0 |");
 });

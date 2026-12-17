@@ -7,20 +7,20 @@ import type { Phase } from "../../../src/core/contracts/result.js";
 import type { AttemptKey, AttemptRecord, RunManifest } from "../../../src/index.js";
 
 export const harnessIdentity: import("../../../src/index.js").ProtocolIdentity = {
-  name: "harness", version: "2", root: "tasks", recovery: "resume", subject: "fixture",
+  name: "harness", version: "3", root: "tasks", recovery: "resume", subject: "fixture",
   resultSchema: "harness.result", resultVersion: 1, layoutVersion: 2,
 };
 export const inferenceIdentity: import("../../../src/index.js").ProtocolIdentity = {
-  name: "infer-engine", version: "2", root: "measurements", recovery: "single-run", subject: "fixture",
+  name: "infer-engine", version: "3", root: "measurements", recovery: "single-run", subject: "fixture",
   resultSchema: "inference.measurement", resultVersion: 1, layoutVersion: 2,
 };
 export const operatorIdentity: import("../../../src/index.js").ProtocolIdentity = {
-  name: "operator", version: "2", root: "kernels", recovery: "resume", subject: "fixture",
+  name: "operator", version: "3", root: "kernels", recovery: "resume", subject: "fixture",
   resultSchema: "operator.evaluation", resultVersion: 2, layoutVersion: 2,
 };
 
 export const storeRun: RunManifest = {
-  schemaVersion: 3, preparationKind: "on-demand", protocol: harnessIdentity, runId: "run-1", source: { source: "fixture", revision: "fixed", files: [], metadata: {} },
+  schemaVersion: 4, preparationKind: "on-demand", protocol: harnessIdentity, runId: "run-1", source: { source: "fixture", revision: "fixed", files: [], metadata: {} },
   units: ["../../题目 a", "b"].map(id => ({ id, directory: createHash("sha256").update(id).digest("hex"), dimensions: null })), configFingerprint: "config-hash", pluginVersions: { fixture: "1" },
   startedAt: "2026-09-18T00:00:00.000Z", finishedAt: null, durationMs: null, status: "running",
 };
@@ -38,12 +38,12 @@ export function fixtureTrajectory(sequence: number[] = [1, 2], key: AttemptKey =
 }
 export function storeRecord(key: AttemptKey = storeKey): AttemptRecord {
   return {
-    key, schemaVersion: 3, executionStatus: "completed", assessment: { status: "valid", passed: true, score: 1 }, cleanupStatus: "cleaned",
+    key, schemaVersion: 4, executionStatus: "completed", assessment: { status: "valid", passed: true, score: 1 }, cleanupStatus: "cleaned",
     result: { schema: "harness.result", version: 1, payload: {
       solve: { finalText: "Answer: 42", usage: { inputTokens: null, outputTokens: null, totalTokens: null } },
       verdict: { score: 1, passed: true, details: {} },
     } }, errors: [],
-    collection: { trajectory: "not-produced", artifacts: "not-produced" }, environments: { solve: null, verify: null },
+    collection: { status: "not-produced", groups: {} }, environments: { solve: null, verify: null },
     startedAt: "2026-09-18T00:00:00.000Z", finishedAt: "2026-09-18T00:00:01.000Z", durationMs: 1000, phaseDurationMs: { solve: 900 },
   };
 }

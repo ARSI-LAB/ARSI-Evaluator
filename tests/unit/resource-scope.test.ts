@@ -62,3 +62,22 @@ test("a stuck branch does not block unrelated disposal", async () => {
     { id: "release", phase: "release", async run() {} }], context, observe);
   expect(events.map(event => event.status)).toEqual(["completed", "timed-out"]);
 });
+
+test("published copies cannot be modified through late file handles", async () => {
+  const { open, mkdtemp, readFile, rm } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { workspace } = await import("../../src/core/artifacts/sealing.js");
+  const target = await mkdtemp(join(tmpdir(), "sealed-"));
+  const work = await workspace(target, { runId: "r", unitId: "u", attemptId: "a" });
+  const fd = await open(join(work.root, "sample"), "w");
+  try {
+    await fd.write("finished");
+    await work.publish(["sample"], false);
+    await fd.write("late");
+    expect(await readFile(join(target, "sample"), "utf8")).toBe("finished");
+  } finally {
+    await fd.close();
+    await rm(target, { recursive: true, force: true });
+  }
+});

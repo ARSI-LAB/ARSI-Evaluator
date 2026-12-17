@@ -175,7 +175,7 @@ test.each([true, false])("a unit deadline in step two keeps step evidence and at
       { timeoutSeconds: 10, protocolOptions: { includeTaskAnswer } });
     expect(visited).toEqual(["first", "second"]);
     expect(record).toMatchObject({ executionStatus: "timed-out", cleanupStatus: "cleaned",
-      assessment: { status: "valid", passed: false, score: 0 }, accounting: { complete: false, usage: { totalTokens: 5 } } });
+      assessment: { status: "valid", passed: false, score: 0 }, accounting: { complete: false, observations: expect.arrayContaining([expect.objectContaining({ id: "totalTokens", value: 5 })]) } });
     const timeouts = record.errors.filter(error => error.code === "SOLVER_AGENT_TIMEOUT");
     expect(timeouts).toMatchObject([{ phase: "solve" }]);
     const payload = harnessResult(record);
@@ -218,7 +218,7 @@ test.each(["partial", "missing-session", "missing-trajectory", "export-failure"]
     if (evidence === "partial") {
       expect(record.errors.map(error => error.code)).toEqual(["SOLVER_AGENT_TIMEOUT"]);
       expect(record.warnings).toEqual([expect.objectContaining({ phase: "collect", code: "ARTIFACT_COLLECTION_INCOMPLETE" })]);
-      expect(record.collection.trajectory).toBe("partial");
+      expect((record.collection.groups["execution-trace"]?.status ?? "not-produced")).toBe("partial");
       const report = renderMarkdown(result, {});
       expect(report).toContain("异常任务 1；错误记录 1（主流程 1；证据收集 0；资源清理 0）");
       expect(report).toContain("警告涉及 1 个任务，共 1 条记录");

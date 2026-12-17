@@ -1,3 +1,4 @@
+import { tokenMeters } from "../../../core/results/meters.js";
 import { mkdir } from "node:fs/promises";
 import { harnessOptions, type HarnessOptions } from "../configuration.js";
 import { isHarnessBenchmark, solverContract } from "../contracts.js";
@@ -44,7 +45,7 @@ export async function executeHarness(input: PreparedTask, host: ProtocolContext)
   host.evidence.artifacts("logs/artifacts");
   // Read the final checkpoint after all writers have been stopped, including on cancellation.
   host.resources.defer(async () => {
-    host.evidence.account(await collectAttemptAccounting(paths.root, record));
+    host.evidence.account(tokenMeters(await collectAttemptAccounting(paths.root, record)));
   });
   await runSteps(input, host, components, record, progress, paths, source, dependenciesReady,
     { ...options, ...harnessOptions(options.protocolOptions) }, taskSignal);
@@ -217,6 +218,7 @@ async function runSteps(
         checkpoint();
         await stage("cleanup", active => resources.finishStep(active));
         await stage("collect", () => archiveStep(paths.root, record, activeStep!));
+        await host.evidence.seal(activeStep.evidencePath);
         activeStep = undefined;
         const decision = await stage("verify", async () => components.benchmark.evaluateSteps!(multiTask!, record.steps!));
         record.verdict = decision.verdict;

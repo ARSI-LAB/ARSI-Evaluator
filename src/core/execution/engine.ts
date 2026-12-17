@@ -218,7 +218,7 @@ export async function executeEngine({
     ),
   );
   const manifest: RunManifest = previous ?? {
-    schemaVersion: 3,
+    schemaVersion: 4,
     protocol: components.protocolIdentity,
     preparationKind,
     runId: runId ?? randomUUID(),
@@ -229,7 +229,7 @@ export async function executeEngine({
     configSummary,
     identity: await loadIdentity(),
     ...(runtimeProvenance === undefined ? {} : { runtimeProvenance }),
-    ...(components.runtimeReference ? { solverRuntime: components.runtimeReference } : {}),
+    ...(components.runtimeReference && experiment.runtimeSlot ? { executorRuntime: { slot: experiment.runtimeSlot, name: runtimeSelection(experiment)!.name, ...components.runtimeReference } } : {}),
     ...(components.pluginRuntime ? { pluginRuntime: structuredClone(components.pluginRuntime) } : {}),
     startedAt: new Date().toISOString(),
     finishedAt: null,

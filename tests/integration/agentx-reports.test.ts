@@ -1,3 +1,4 @@
+import { tokenMeters } from "../../src/core/results/meters.js";
 import { testUnits } from "../fixtures/results/units.js";
 import { inferenceCodec, inferenceResult } from "../../src/domains/inference-engine/result.js";
 import { fixtureFailure } from "../fixtures/results/store-fixture.js";
@@ -46,7 +47,7 @@ async function setup(concurrencies = [1, 4, 8], failed?: number, pending?: numbe
     const measurement = inferenceResult(record)!.measurement!;
     measurement.observations = summary;
     measurement.usage = { inputTokens: n * 100, outputTokens: n * 10, totalTokens: n * 110 };
-    record.accounting = { usage: measurement.usage, cost: null, currency: null, complete: true };
+    record.accounting = tokenMeters({ usage: measurement.usage, cost: null, currency: null, complete: true });
     if (failed === n) {
       record.assessment = { status: "unavailable", reason: "measurement failed" };
       record.executionStatus = "failed";
@@ -54,7 +55,7 @@ async function setup(concurrencies = [1, 4, 8], failed?: number, pending?: numbe
       delete record.result;
       delete record.accounting;
     }
-    await store.commit(record, { schemaVersion: 2, files: [], missing: [] });
+    await store.commit(record, { schemaVersion: 3, files: [], missing: [] });
   }
   await store.updateRun({ status: failed || pending ? "error" : "completed", durationMs: 999999,
     finishedAt: "2026-09-18T01:00:00.000Z",

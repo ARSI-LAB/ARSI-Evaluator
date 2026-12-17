@@ -483,7 +483,7 @@ export class LocalRunStore implements RunStore {
       if (stat.isFile()) throw new StoreError("STORE_CONFLICT", "Cannot overwrite committed attempt");
     }
     await verifyFileManifest(paths.root, files);
-    if (record.collection.trajectory === "complete") {
+    if ((record.collection.groups["execution-trace"]?.status ?? "not-produced") === "complete") {
       const entries = files.files.filter(file => file.kind === "trajectory" && file.format === "atif" && file.required);
       if (!entries.length) throw new StoreError("STORE_RECORD_INVALID", "Missing trajectory");
       for (const file of entries) {

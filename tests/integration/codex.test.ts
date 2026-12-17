@@ -84,7 +84,7 @@ async function smoke(environment: "local" | "docker"): Promise<void> {
     const [attempt] = result.snapshot.records;
     expect(attempt, JSON.stringify(attempt?.errors)).toMatchObject({
       executionStatus: "completed", assessment: { status: "valid" }, result: { payload: { verdict: { score: 1 }, solve: { finalText: expect.stringContaining(docker ? "文件已写入" : "答案已算出"),
-        usage: docker ? { inputTokens: 30, outputTokens: 14, totalTokens: 44 } : { inputTokens: 15, outputTokens: 7, totalTokens: 22 } } } }, collection: { trajectory: "complete" },
+        usage: docker ? { inputTokens: 30, outputTokens: 14, totalTokens: 44 } : { inputTokens: 15, outputTokens: 7, totalTokens: 22 } } } }, collection: { groups: { "execution-trace": { status: "complete" } } },
       });
     if (!attempt) throw new Error("Missing attempt");
     expect(result.snapshot.run.runtimeProvenance).toMatchObject({ codexVersion: CODEX_VERSION });

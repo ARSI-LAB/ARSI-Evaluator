@@ -12,7 +12,7 @@ export function* resultIndex(snapshot: ResultSnapshot) {
     const record = selected.get(unitId);
     const transfer = remote.get(unitId);
     yield {
-      schemaVersion: 1, unitId, dimensions, attemptId: record?.key.attemptId ?? null,
+      schemaVersion: 2, unitId, dimensions, attemptId: record?.key.attemptId ?? null,
       attemptCount: counts.get(unitId) ?? (record ? 1 : 0),
       executionStatus: record?.executionStatus ?? "pending",
       assessment: record?.assessment ?? { status: "unavailable" },

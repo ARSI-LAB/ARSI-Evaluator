@@ -1,3 +1,4 @@
+import { tokenMeters, meterValue } from "../../../core/results/meters.js";
 import { cp, mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { AttemptRecord, Usage } from "../../../core/contracts/result.js";
@@ -19,7 +20,7 @@ export async function archiveStep(root: string, record: Pick<AttemptRecord, "key
     for (const name of stepDirectories) if (present.has(name)) await cp(join(root, name), join(target, name), { recursive: true, dereference: false });
     await identifyStep(root, step.evidencePath, record.key, "agent/trajectory.json");
   }
-  step.accounting = await collectAttemptAccounting(target, { key: record.key, solve: step.solve });
+  step.accounting = tokenMeters(await collectAttemptAccounting(target, { key: record.key, solve: step.solve }));
   await writeFile(join(target, "result.json"), JSON.stringify(step, null, 2) + "\n");
 }
 
@@ -75,10 +76,10 @@ export async function combineStepTrajectories(root: string, record: Pick<Attempt
       doc.steps.push({ ...entry, step_id: doc.steps.length + 1, extra: { ...entry.extra, evaluation_step: step.name } });
     }
     for (const key of ["inputTokens", "outputTokens", "totalTokens"] as const) {
-      const value = step.accounting?.usage[key];
+      const value = meterValue(step.accounting, key);
       if (value != null) usage[key] = (usage[key] ?? 0) + value;
     }
-    const price = step.accounting?.cost;
+    const price = meterValue(step.accounting, "cost", "USD");
     if (price != null) cost = (cost ?? 0) + price;
   }
   if (!doc.steps.length) doc.steps.push({ step_id: 1, source: "system", timestamp: record.startedAt, message: "No step evidence collected" });

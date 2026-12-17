@@ -229,7 +229,7 @@ export async function executeRemoteNode(input: unknown, node: NodeConfig, token:
     validateLayout([unit]);
     const manifest: RunManifest = {
       units: [unit],
-      schemaVersion: 3,
+      schemaVersion: 4,
       preparationKind: remote.preparation ? "planned" : "on-demand",
       protocol: components.protocolIdentity,
       runId: key.runId,

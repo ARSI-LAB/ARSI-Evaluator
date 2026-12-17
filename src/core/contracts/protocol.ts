@@ -98,6 +98,7 @@ export interface ProtocolContext {
     trajectory(path: string, sessionPath: string, options?: { stage?: string; primary?: boolean; required?: boolean }): void;
     artifacts(prefix: string): void;
     /** Preserve partial observations on interruption. These cannot make a cancelled attempt valid. */
+    seal(directory: string): Promise<void>;
     checkpoint(value: JsonValue): void;
     retain(value: JsonValue): void;
     /** Known usage may be reported during cleanup, until the host seals the record. */

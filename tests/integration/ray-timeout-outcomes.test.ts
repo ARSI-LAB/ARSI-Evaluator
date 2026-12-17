@@ -216,7 +216,7 @@ test.each([true, false])("a collected Ray Agent timeout is terminal without retr
     const record = { ...storeRecord(key), executionStatus: "timed-out" as const, assessment: { status: "valid" as const, passed: false, score: 0 },
       result: { schema: "harness.result", version: 1, payload: { solve: null, verdict: null } },
       errors: [classifyError(new PhaseTimeoutError("solve", "solve time exhausted"), { phase: "solve" })] };
-    await store.commit(record, { schemaVersion: 2, files: [], missing: [] });
+    await store.commit(record, { schemaVersion: 3, files: [], missing: [] });
     await store.updateRemoteAttempt!({ key, state: "collected", receipt: "receipt", transferId: "transfer" });
     return { type: "result", attemptId: key.attemptId,
       result: { nodeId: "node", hostname: "host", receipt: { schemaVersion: 1, accepted: true, key, receipt: "receipt", transferId: "transfer", manifestDigest: "a".repeat(64) } } };
@@ -235,7 +235,7 @@ test("Ray keeps auto unresolved for the worker and preserves parallel scores aft
     expect(remote.safeConfig.environment).toEqual({ name: "docker", config: { platform: "auto" } });
     if (remote.job.unitId === "b") return { type: "failed", attemptId: remote.job.attemptId, code: "ENV_ARCH_UNSUPPORTED", retired: true };
     const key = { runId: remote.job.runId, unitId: remote.job.unitId, attemptId: remote.job.attemptId };
-    await store.commit(storeRecord(key), { schemaVersion: 2, files: [], missing: [] });
+    await store.commit(storeRecord(key), { schemaVersion: 3, files: [], missing: [] });
     await store.updateRemoteAttempt!({ key, state: "collected", receipt: "receipt", transferId: "transfer" });
     return { type: "result", attemptId: key.attemptId, result: { nodeId: "node", hostname: "host",
       receipt: { schemaVersion: 1, accepted: true, key, receipt: "receipt", transferId: "transfer", manifestDigest: "a".repeat(64) } } };

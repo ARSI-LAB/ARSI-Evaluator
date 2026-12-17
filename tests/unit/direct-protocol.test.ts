@@ -1,3 +1,4 @@
+import { tokenMeters } from "../../src/core/results/meters.js";
 import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -58,8 +59,8 @@ test("cancellation seals evidence before returning, releases resources in revers
   }, controller);
   expect(events).toEqual(["second", "first"]);
   expect(() => late?.evidence.write("late.json", "too late")).toThrow();
-  expect(() => late?.evidence.account({ usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
-    cost: null, currency: null, complete: true })).toThrow("Attempt is closed");
+  expect(() => late?.evidence.account(tokenMeters({ usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+    cost: null, currency: null, complete: true }))).toThrow("Attempt is closed");
   finish.resolve("late");
   expect(await readdir(root)).toEqual([]);
   expect(record.executionStatus).toBe("cancelled");

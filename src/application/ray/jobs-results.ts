@@ -259,7 +259,7 @@ export async function buildResumeSeed(runDirectory: string): Promise<{ runId: st
         }
       }
       if (seed[`${base}/result.json`] !== undefined)
-        seed[`${base}/files.json`] = JSON.stringify({ schemaVersion: 2, files: [], missing: [] });
+        seed[`${base}/files.json`] = JSON.stringify({ schemaVersion: 3, files: [], missing: [] });
     }
   }
   return { runId, seed };

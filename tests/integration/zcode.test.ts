@@ -202,7 +202,7 @@ test.skipIf(!enabled("docker"))("ZCode uses the Docker model gateway and scores 
     const result = await new Evaluator().run({ ...options, env: { ZCODE_FIXTURE_KEY: secret } });
     if (result.kind !== "local") throw new Error("Expected evaluation on the local scheduler");
     const [attempt] = result.snapshot.records;
-    expect(attempt, JSON.stringify(attempt?.errors)).toMatchObject({ executionStatus: "completed", assessment: { status: "valid" }, result: { payload: { verdict: { score: 1 }, solve: { finalText: answer, usage: { inputTokens: 30, outputTokens: 14, totalTokens: 44 } } } }, collection: { trajectory: "complete" },  });
+    expect(attempt, JSON.stringify(attempt?.errors)).toMatchObject({ executionStatus: "completed", assessment: { status: "valid" }, result: { payload: { verdict: { score: 1 }, solve: { finalText: answer, usage: { inputTokens: 30, outputTokens: 14, totalTokens: 44 } } } }, collection: { groups: { "execution-trace": { status: "complete" } } },  });
     expect(result.snapshot.run.runtimeProvenance).toMatchObject({ zcodeVersion: "0.17.1" });
     expect(mock.requests).toHaveLength(2);
     for (const request of mock.requests) expect(request).toMatchObject({ model, authenticated: true });

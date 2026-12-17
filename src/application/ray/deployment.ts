@@ -325,7 +325,7 @@ export class RayJobsDeployment {
       const saved = expectRecord(JSON.parse(await readFile(join(resumeDirectory, "config.yaml"), "utf8")), "saved experiment");
       const original = expectRecord(expectRecord(saved.components, "components")[slot], "saved runtime");
       const manifest = expectRecord(JSON.parse(await readFile(join(resumeDirectory, "manifest.json"), "utf8")), "manifest");
-      previous = parseRuntimeReference(manifest.solverRuntime) ??
+      previous = parseRuntimeReference(manifest.executorRuntime) ??
         solverRuntimeReference(parseSelection({ name: original.name, config: original.config }, "solver"));
       const request = solver.config.runtime;
       if (!previous && request === undefined) return { portable: this.portableConfig(experiment as JsonValue), solverRuntime: undefined };
