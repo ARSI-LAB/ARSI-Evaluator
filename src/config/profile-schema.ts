@@ -26,10 +26,13 @@ export type ConfigProfile = ProfileLayer & {
   versions?: Record<string, ProfileLayer>;
   scenarios?: Record<string, ProfileLayer>;
 };
-export type ResolvedProfiles = readonly ConfigProfile[] & {
-  readonly protocols?: ReadonlyMap<string, ProtocolRegistration>;
+export type ConfigCatalog = {
+  readonly profiles: readonly ConfigProfile[];
+  readonly nativeAdapters: readonly string[];
+  readonly deployments: ReadonlyMap<string, (options: Record<string, unknown>, deployment: unknown) => unknown>;
+  readonly protocols: ReadonlyMap<string, ProtocolConfiguration>;
   /** Pure component bindings, indexed by versioned contract and implementation name. */
-  readonly bindings?: ReadonlyMap<string, ReadonlyMap<string, unknown>>;
+  readonly bindings: ReadonlyMap<string, ReadonlyMap<string, unknown>>;
 };
 
 export function benchmarkLayers(chain: readonly ConfigProfile[], version: string | undefined, scenario: string | undefined): { layer: ProfileLayer; origin: string }[] {
@@ -96,7 +99,7 @@ export function parseConfigProfile(value: unknown): ConfigProfile {
   return structuredClone(result);
 }
 
-export function profileChain(profiles: ResolvedProfiles, role: ProfileRole, id: string): ConfigProfile[] {
+export function profileChain(profiles: readonly ConfigProfile[], role: ProfileRole, id: string): ConfigProfile[] {
   const active = new Set<string>();
   const visit = (name: string): ConfigProfile[] => {
     if (active.has(name)) throw new TypeError(`profile inheritance cycle: ${[...active, name].join(" -> ")}`);
@@ -110,16 +113,16 @@ export function profileChain(profiles: ResolvedProfiles, role: ProfileRole, id: 
   return visit(id);
 }
 
-export function validateProfiles(profiles: ResolvedProfiles): void {
+export function validateProfiles(profiles: ConfigCatalog): void {
   const seen = new Set<string>();
-  for (const profile of profiles) {
+  for (const profile of profiles.profiles) {
     const key = `${profile.role}:${profile.id}`;
     if (seen.has(key)) throw new TypeError(`duplicate profile registration: ${key}`);
     seen.add(key);
-    const chain = profileChain(profiles, profile.role, profile.id);
+    const chain = profileChain(profiles.profiles, profile.role, profile.id);
     if (profile.evaluation) {
       const name = chain.findLast(item => item.protocol)?.protocol;
-      const definition = name && profiles.protocols?.get(name);
+      const definition = name && profiles.protocols.get(name);
       if (!definition || !definition.validateProfile) throw new TypeError("No protocol validator for " + key + ".evaluation");
       definition.validateProfile(profile.evaluation);
     }
@@ -131,7 +134,7 @@ export type ProtocolInput = {
   evaluation: Record<string, unknown>;
   benchmark: Record<string, unknown>;
   chain: ConfigProfile[];
-  profiles: ResolvedProfiles;
+  profiles: ConfigCatalog;
 };
 
 export type NormalizedEvaluation = {
@@ -144,13 +147,12 @@ export type NormalizedEvaluation = {
   document?: Record<string, unknown>;
 };
 
-export type ProtocolRegistration = {
+export type ProtocolConfiguration = {
+  validateServices?(context: { components: Record<string, import("./user-schema.js").PluginSelection>;
+    service: string | undefined; user: UserConfig; services: Record<string, unknown> }): void;
   /** Optional benchmark.config keys that reference an authenticated service. */
   benchmarkServiceFields?: readonly string[];
   slots: import("../core/contracts/component.js").ComponentSlots;
-  codec: import("../core/contracts/protocol.js").ResultCodec;
-  create(config: import("../core/contracts/config.js").EffectiveConfig,
-    source: import("../core/contracts/protocol.js").UnitSource): import("../core/contracts/protocol.js").EvaluationProtocol;
   /** Check portable, credential-free domain options on the host and every worker. */
   validateOptions?(settings: Record<string, unknown>): void;
   validateProfile?(settings: Record<string, unknown>): void;
@@ -166,7 +168,7 @@ export type ProtocolRegistration = {
 };
 
 /** Options and components share one public evaluation mapping, so their keys must be disjoint. */
-export function validateProtocolOptions(name: string, definition: ProtocolRegistration | undefined, options: Record<string, unknown> | undefined): void {
+export function validateProtocolOptions(name: string, definition: ProtocolConfiguration | undefined, options: Record<string, unknown> | undefined): void {
   if (options === undefined) return;
   if (!definition?.validateOptions) throw new TypeError("Protocol does not define options: " + name);
   for (const field of Object.keys(options))

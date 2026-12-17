@@ -98,7 +98,7 @@ async function loadReporting(manifest: RunManifest, runDir: string) {
         await ctx.plugin(await loadInstalledPlugin(installed) as Plugin);
       }
     }
-    const { codec } = ctx.evaluator.protocol(protocolName);
+    const { codec } = ctx.evaluator.protocol(protocolName).results;
     assertCodec(codec, manifest.protocol);
     const createMetrics = selections.map(selection => ctx.evaluator.prepare("metrics", selection));
     const createReporter = ctx.evaluator.prepare("reporter", reporter);

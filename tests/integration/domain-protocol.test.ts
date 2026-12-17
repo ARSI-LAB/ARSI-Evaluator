@@ -65,9 +65,9 @@ test.each([undefined, "memory-once"])("external protocol %s owns task shape, evi
 
 test.each([false, true])("only a selected optional runtime is bound and sent to Ray (selected=%s)", async selected => {
   const { root, run, file, errors } = await fixture(undefined, code => {
-    const plugin = code.replace("slots: { backend:", "slots: { helper: { contract: memory, required: false, runtime: true }, backend:")
+    const plugin = code.replace("components: { backend:", "components: { helper: { contract: memory, required: false, runtime: true }, backend:")
       .replace("async listen(signal)", "requirements: () => [], async listen(signal)");
-    return selected ? plugin.replace("components: { backend:", 'components: { helper: { name: "loopback", config: { prefix: "test" } }, backend:') : plugin;
+    return selected ? plugin.replace("return { components: { backend:", 'return { components: { helper: { name: "loopback", config: { prefix: "test" } }, backend:') : plugin;
   });
   expect(await run("--dry-run"), errors.join("\n")).toBe(0);
   expect(await run(), errors.join("\n")).toBe(0);

@@ -82,7 +82,7 @@ async function loadExperimentPlugins(
       if (!installed) throw new TypeError(`Plugin ${id} is not installed; rebuild the package or supply --patch`);
       await register(id, installed.version, await loadInstalledPlugin(installed));
     }
-    validateProfiles(ctx.evaluator.profiles());
+    validateProfiles(ctx.evaluator.configCatalog());
   }
 
   // Nodes import only preinstalled modules identified by the coordinator's locked versions.
@@ -118,7 +118,7 @@ export async function openPluginRegistry(patchPath?: string, options: PluginRunt
     await ctx.plugin(registryPlugin);
     await ctx.plugin(builtins);
     const metadata = await loadExperimentPlugins(ctx, patchPath, options);
-    validateProfiles(ctx.evaluator.profiles());
+    validateProfiles(ctx.evaluator.configCatalog());
     let disposed = false;
     return {
       ctx,

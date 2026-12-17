@@ -1,5 +1,5 @@
 import { expectPositiveInteger, expectPositiveNumber, rejectUnknown } from "../../core/validation/input.js";
-import type { ProtocolRegistration } from "../../config/profile-schema.js";
+import type { ProtocolConfiguration } from "../../config/profile-schema.js";
 import type { PhaseTimeoutOverrides } from "./contracts/task.js";
 
 export type HarnessOptions = PhaseTimeoutOverrides & {
@@ -23,7 +23,7 @@ export function harnessOptions(input: Record<string, unknown> = {}, wholeSeconds
   return options;
 }
 
-export const harnessConfiguration: Pick<ProtocolRegistration, "normalize" | "validateOptions"> = {
+export const harnessConfiguration: Pick<ProtocolConfiguration, "normalize" | "validateOptions"> = {
   normalize({ evaluation }) {
     const { solver, verifier, ...fields } = evaluation;
     const options = harnessOptions(fields, true);

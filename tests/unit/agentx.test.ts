@@ -33,7 +33,7 @@ function snapshot(): ResultSnapshot {
 
 test("AgentX profile exposes standard and replay, and rejects the removed smoke scenario", async () => {
   const registry = await openPluginRegistry();
-  const profiles = registry.ctx.evaluator.profiles();
+  const profiles = registry.ctx.evaluator.configCatalog();
   await registry.dispose();
   const source = { protocol: "infer-engine" as const, services: { default: { model: "fixture/model", base_url: "http://localhost:8000/v1" } }, benchmark: { name: "agentx" } };
   const standard = resolveInput("experiment.yaml", source, profiles).source;
@@ -41,7 +41,7 @@ test("AgentX profile exposes standard and replay, and rejects the removed smoke 
   expect(standard.scheduler).toEqual({ name: "local", config: { concurrency: 1 } });
   expect(standard.metrics).toEqual(expect.arrayContaining([{ name: "agentx-performance", config: {} }]));
   expect(standard.run).toMatchObject({ timeoutSeconds: 10800, preparation: { mode: "batch", concurrency: 1 } });
-  expect(Object.keys(profiles.find(profile => profile.id === "agentx")?.scenarios ?? {})).toEqual(["standard", "replay"]);
+  expect(Object.keys(profiles.profiles.find(profile => profile.id === "agentx")?.scenarios ?? {})).toEqual(["standard", "replay"]);
   expect(() => resolveInput("experiment.yaml", { ...source, benchmark: { name: "agentx", scenario: "smoke" } }, profiles)).toThrow(/scenario/iu);
   const replay = resolveInput("experiment.yaml", { ...source, benchmark: { name: "agentx", scenario: "replay", config: { traceCount: 50 } } }, profiles).source;
   expect(replay.benchmark).toMatchObject({ config: { mode: "replay", durationSeconds: 86400, traceCount: 50 } });

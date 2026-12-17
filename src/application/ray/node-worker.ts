@@ -111,7 +111,7 @@ export async function executeRemoteNode(input: unknown, node: NodeConfig, token:
     const benchmark = localizePortableSelection(remote.safeConfig.benchmark, "benchmark", node, lookup);
     const environment = localizePortableSelection(remote.safeConfig.environment, "environment", node, lookup);
     const { protocol, runtimeSlot } = remote.safeConfig;
-    const fields = registry.ctx.evaluator.protocol(protocol).benchmarkServiceFields?.filter(key => Object.hasOwn(benchmark.config, key));
+    const fields = registry.ctx.evaluator.protocol(protocol).configuration.benchmarkServiceFields?.filter(key => Object.hasOwn(benchmark.config, key));
     const selections = Object.fromEntries(Object.entries(remote.safeConfig.components).map(([slot, selection]) =>
       [slot, localizePortableSelection(selection, "component/" + protocol + "/" + slot, node, lookup)]));
     const solver = runtimeSlot ? selections[runtimeSlot] : undefined;

@@ -7,7 +7,7 @@ import { dirname, resolve, join } from "node:path";
 import { homedir } from "node:os";
 import { parse } from "yaml";
 import type { JsonValue } from "../core/contracts/task.js";
-import { validateProtocolOptions, type ResolvedProfiles } from "./profile-schema.js";
+import { validateProtocolOptions, type ConfigCatalog } from "./profile-schema.js";
 import type { PluginRole } from "../core/contracts/plugin.js";
 import type { Selection } from "../core/contracts/config.js";
 import { parseDeployment } from "./deployment.js";
@@ -176,7 +176,7 @@ export async function readConfig(
   const network = options.network ?? await loadNetworkConfig(options.networkConfigPath, env);
   const source = expectRecord(parse(await readFile(absolutePath, "utf8"), { maxAliasCount: 100 }), "configuration");
   const registry = options.registry;
-  const profiles = registry.profiles();
+  const profiles = registry.configCatalog();
   const selectedProtocol = source.protocol;
   const selection = validateExperiment(source, profiles);
   const { definition, input } = selection;
@@ -204,7 +204,7 @@ export async function readConfig(
 }
 
 export interface ConfigRegistry {
-  profiles(): ResolvedProfiles;
+  configCatalog(): ConfigCatalog;
   validateDomain(config: EffectiveConfig): void;
   validate(role: PluginRole, selection: Selection): void;
 }
@@ -255,7 +255,7 @@ function loadResolvedConfig(
     if (overrides[key] !== undefined) origins[`services.${activeService}.${field}`] = "CLI override";
   const variables = { ...env, EVALUATOR_CACHE_DIR: env.EVALUATOR_CACHE_DIR ?? join(env.XDG_CACHE_HOME ?? (process.platform === "win32" ? env.LOCALAPPDATA ?? join(homedir(), "AppData", "Local") : join(homedir(), ".cache")), "arsi-evaluator") };
   const settings = expectRecord(expectRecord(normalized.benchmark, "benchmark").config, "benchmark.config");
-  const definition = registry.profiles().protocols?.get(expectNonEmptyString(normalized.protocol, "protocol"));
+  const definition = registry.configCatalog().protocols.get(expectNonEmptyString(normalized.protocol, "protocol"));
   const fields = definition?.benchmarkServiceFields?.filter(key => Object.hasOwn(settings, key)) ?? [];
   if (JSON.stringify(fields) !== JSON.stringify(normalized.benchmarkServiceFields ?? []))
     throw new TypeError("Benchmark service references differ from the selected protocol");

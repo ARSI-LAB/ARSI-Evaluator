@@ -17,10 +17,10 @@ import { assertJsonValue } from "../../src/core/validation/input.js";
 const services = { default: { model: "fixture", base_url: "https://model.invalid/v1", api_key: "${TEST_MODEL_KEY}" } };
 const registry = await openPluginRegistry();
 afterAll(() => registry.dispose());
-const profiles = registry.ctx.evaluator.profiles();
+const profiles = registry.ctx.evaluator.configCatalog();
 function catalog(...extra: ConfigProfile[]) {
   if (!profiles.protocols || !profiles.bindings) throw new Error("Missing catalog");
-  return Object.assign([...profiles, ...extra], { protocols: profiles.protocols, bindings: profiles.bindings });
+  return { ...profiles, profiles: [...profiles.profiles, ...extra] };
 }
 const directories: string[] = [];
 afterEach(async () => { await Promise.all(directories.splice(0).map(dir => rm(dir, { recursive: true, force: true }))); });
@@ -236,4 +236,12 @@ test("Ray shorthand equals explicit local deployment, exports with provenance an
 test("packaged profiles participate in byte-level provenance", async () => {
   const manifest = JSON.parse(await readFile(resolve("dist/package-provenance.json"), "utf8"));
   expect(Object.keys(manifest.files)).toContain("domains/harness/benchmarks/profiles/workbuddy.yaml");
+});
+
+test("copying profile data preserves protocol bindings without exposing factories", () => {
+  const copy = { ...profiles, profiles: structuredClone(profiles.profiles.filter(p => p.id !== "unused")) };
+  expect(Array.isArray(copy.profiles)).toBe(true);
+  expect(Object.hasOwn(copy.profiles, "protocols")).toBe(false);
+  expect(copy.protocols.get("harness")).not.toHaveProperty("create");
+  expect(resolveInput("experiment.yaml", bound("deepswe"), copy).source.protocol).toBe("harness");
 });

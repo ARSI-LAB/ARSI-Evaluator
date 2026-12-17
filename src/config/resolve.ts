@@ -1,3 +1,4 @@
+import { parseDeployment } from "./deployment.js";
 import { selectBenchmarkProtocol } from "./protocol-selection.js";
 import { gatewayService } from "./model-gateway.js";
 import { basename, extname, join } from "node:path";
@@ -5,8 +6,7 @@ import { DEFAULT_UNIT_TIMEOUT_SECONDS } from "../core/policies/timeouts.js";
 import { selectedRuntimeSlot } from "../core/contracts/component.js";
 import { fileURLToPath } from "node:url";
 import { parseEffectiveConfig } from "./effective.js";
-import { parseDeployment } from "./deployment.js";
-import { benchmarkLayers, profileChain, validateProfiles, validateProtocolOptions, type ProfileLayer, type ResolvedProfiles } from "./profile-schema.js";
+import { benchmarkLayers, profileChain, validateProfiles, validateProtocolOptions, type ProfileLayer, type ConfigCatalog } from "./profile-schema.js";
 import { DEFAULT_LOCAL_CONCURRENCY } from "./defaults.js";
 import { expectNonEmptyString, expectRecord } from "../core/validation/input.js";
 import { type CliOverrides, type EffectiveConfig, type Selection } from "../core/contracts/config.js";
@@ -82,15 +82,15 @@ export function applyOverrides(services: Record<string, unknown>, serviceName: s
   if (overrides.apiKeyEnv !== undefined) { model.apiKeyEnv = overrides.apiKeyEnv; delete model.apiKey; }
 }
 
-function servicesInput(user: UserConfig, selected: string | undefined, solver: string | undefined, origins: ConfigOrigins): Record<string, unknown> {
+function servicesInput(user: UserConfig, selected: string | undefined, solver: string | undefined, adapters: readonly string[], origins: ConfigOrigins): Record<string, unknown> {
   return Object.fromEntries(Object.entries(user.services).map(([name, model]) => {
     if (model.api_key !== undefined && (typeof model.api_key !== "string" || !/^\$\{[A-Za-z_][A-Za-z0-9_]*\}$/u.test(model.api_key)))
       throw new TypeError(`services.${name}.api_key must reference an environment variable as \${NAME}`);
     const path = `services.${name}`;
     let binding;
     if (model.auth !== undefined) {
-      if (name !== selected || !["codex", "claudecode", "kimicode", "zcode"].includes(solver ?? ""))
-        throw new TypeError(`${path}.auth native requires a selected codex, claudecode, kimicode or zcode solver`);
+      if (name !== selected || !adapters.includes(solver ?? ""))
+        throw new TypeError(`${path}.auth native requires a selected native adapter (${adapters.join(", ")})`);
       binding = { nativeAuth: model.auth };
     } else if (model.gateway !== undefined) {
       const gateway = user.gateways?.[model.gateway];
@@ -108,13 +108,13 @@ function servicesInput(user: UserConfig, selected: string | undefined, solver: s
   }));
 }
 
-export function resolveInput(configPath: string, input: UserConfig, profiles: ResolvedProfiles, overrides: CliOverrides = {}): ConfigResolution {
+export function resolveInput(configPath: string, input: UserConfig, profiles: ConfigCatalog, overrides: CliOverrides = {}): ConfigResolution {
   validateProfiles(profiles);
   const user = parseUserConfig(input);
   const inputBenchmark = typeof user.benchmark === "string" ? { name: user.benchmark } : user.benchmark;
-  const { protocol, chain } = selectBenchmarkProtocol(inputBenchmark.name, user.protocol, profiles);
+  const { protocol, chain } = selectBenchmarkProtocol(inputBenchmark.name, user.protocol, profiles.profiles);
   const benchmark = inputBenchmark;
-  const definition = profiles.protocols?.get(protocol);
+  const definition = profiles.protocols.get(protocol);
   const slots = definition?.slots;
   if (!slots) throw new TypeError("Unregistered protocol " + protocol);
   const defaults = Object.fromEntries(Object.entries(slots).flatMap(([name, slot]) =>
@@ -156,8 +156,8 @@ export function resolveInput(configPath: string, input: UserConfig, profiles: Re
     const selected = override === undefined ? baseline : merge(baseline, normalizeSelection(override, "evaluation." + key, [], true));
     if (selected === undefined) continue;
     const selection = normalizeSelection(selected, "evaluation." + key, [], true);
-    if (!selection.name || !profiles.some(p => p.role === key && p.id === selection.name)) continue;
-    for (const profile of profileChain(profiles, key, selection.name)) applyLayer(profile, key + " profile " + profile.id, key);
+    if (!selection.name || !profiles.profiles.some(p => p.role === key && p.id === selection.name)) continue;
+    for (const profile of profileChain(profiles.profiles, key, selection.name)) applyLayer(profile, key + " profile " + profile.id, key);
     const implementation = expectRecord(expectRecord(source.components, "components")[key], key).name;
     const origin = origins["components." + key + ".name"];
     apply({ components: { [key]: { ...selection, name: implementation } } }, "component selection");
@@ -188,17 +188,9 @@ export function resolveInput(configPath: string, input: UserConfig, profiles: Re
   for (const [name, slot] of Object.entries(slots))
     if (slot.required !== false && !Object.hasOwn(components, name)) throw new TypeError("Missing evaluation component " + name);
   const solver = components[runtimeSlot ?? ""];
-  const verifier = components.verifier;
-  const services = servicesInput(user, service, solver?.name, origins);
+  const services = servicesInput(user, service, solver?.name, profiles.nativeAdapters, origins);
   delete source.gateways;
-  if (solver && verifier) {
-    // A Python verifier receives only a base URL, with no protocol negotiation.
-    if (service && verifier.service === service && verifier.name === "harbor-python" &&
-        user.services[service]?.gateway && user.services[service]?.api === undefined &&
-        expectRecord(services[service], "solver service").api !== "openai-completions") {
-      throw new TypeError(`services.${service} is shared by ${solver.name} and harbor-python. Use separate services on the same gateway for incompatible protocols or set api explicitly if both support it`);
-    }
-  }
+  definition.validateServices?.({ components, service, user, services });
   const rawMetrics = source.metrics;
   if (!Array.isArray(rawMetrics) || !rawMetrics.length) throw new TypeError("metrics must be a non-empty selection array");
   const metrics = rawMetrics.map((item, index) => {
@@ -239,22 +231,18 @@ export function resolveInput(configPath: string, input: UserConfig, profiles: Re
   validateProtocolOptions(protocol, definition, source.protocolOptions === undefined ? undefined : expectRecord(source.protocolOptions, "protocolOptions"));
   const scheduler = expectRecord(source.scheduler, "scheduler");
   const scheduling = expectRecord(scheduler.config, "scheduler.config");
-  // Public Ray shorthand uses the packaged local cluster. Saved coordinator configs
-  // bypass this resolver, so they never submit a second deployment.
-  if (source.deployment === undefined && scheduler.name === "ray" && scheduling.endpoint === undefined) {
-    source.deployment = parseDeployment({ kind: "ray-jobs", managedLocal: true });
-    trace(source.deployment, "deployment", "framework default", origins);
-  }
-  if (source.deployment !== undefined) {
-    if (scheduler.name !== "ray") throw new TypeError("Ray Jobs deployment requires scheduler: ray");
-    for (const key of Object.keys(scheduling))
-      if (key !== "concurrency" && key !== "nodes") throw new TypeError(`scheduler.config.${key} belongs to the coordinator; Jobs connection settings belong in deployment`);
+  const deployment = profiles.deployments.get(String(scheduler.name));
+  if (!deployment && source.deployment !== undefined) throw new TypeError("Deployment requires scheduler: " + [...profiles.deployments.keys()].join(", "));
+  const resolved = deployment?.(scheduling, source.deployment);
+  if (resolved !== undefined && source.deployment === undefined) {
+    source.deployment = parseDeployment(resolved);
+    trace(resolved, "deployment", "framework default", origins);
   }
   return { source, origins };
 }
 
 /** Resolve public defaults without I/O. Authentication and environment expansion belong to loadConfig. */
-export function resolveConfig(configPath: string, userConfig: UserConfig, profiles: ResolvedProfiles, overrides: CliOverrides = {}): EffectiveConfig {
+export function resolveConfig(configPath: string, userConfig: UserConfig, profiles: ConfigCatalog, overrides: CliOverrides = {}): EffectiveConfig {
   const { source } = resolveInput(configPath, userConfig, profiles, overrides);
   const services = Object.fromEntries(Object.entries(expectRecord(source.services, "services")).map(([name, value]) => {
     const { apiKey: _key, apiKeyEnv: _env, ...model } = expectRecord(value, `services.${name}`);

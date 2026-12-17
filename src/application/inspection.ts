@@ -69,7 +69,7 @@ export async function inspectExperiment(options: InspectionOptions & { env?: Nod
     const platform = environment.config.platform;
     const runtime = await inspectRuntime(registry, context, env, signal);
     const [first] = previews;
-    const details = registry.ctx.evaluator.protocol(config.experiment.protocol).inspect?.(settings) ?? {};
+    const details = registry.ctx.evaluator.protocol(config.experiment.protocol).configuration.inspect?.(settings) ?? {};
     assertJsonValue(details);
     const gatewayBindings = Object.entries(config.serviceGateways ?? {}).map(([name, gateway]) => {
       const service = config.experiment.services[name];

@@ -26,7 +26,7 @@ test.each([undefined, true, false])("Ray carries phase limits and scoreAfterSolv
   const config = resolveConfig("experiment.yaml", { services: { default: { model: "fixture", base_url: "https://model.invalid" } },
     benchmark: { name: "harbor", config: {} }, environment: "local",
     run: { timeoutSeconds: 7200 }, protocolOptions: { solveTimeoutSeconds: 9000, verifyTimeoutSeconds: 120,
-      ...(scoreAfterSolveTimeout === undefined ? {} : { scoreAfterSolveTimeout }) } }, registry.ctx.evaluator.profiles());
+      ...(scoreAfterSolveTimeout === undefined ? {} : { scoreAfterSolveTimeout }) } }, registry.ctx.evaluator.configCatalog());
   const remote = projectRemoteJob({ job: { runId: mixedSnapshot.run.runId, unitId: "pass", attemptId: "phase-attempt", unit: { id: "pass", directory: "pass", dimensions: null }, ref: { id: "pass", recordKey: "pass" }, configFingerprint: mixedSnapshot.run.configFingerprint },
     run: mixedSnapshot.run, config, packageDigest: `sha256:${"a".repeat(64)}`, uploadEndpoint: "https://collector.invalid", previousAttempts: [], configTransport: lookup });
   expect(remote.safeConfig).toMatchObject({ timeoutSeconds: 7200, protocolOptions: { solveTimeoutSeconds: 9000, verifyTimeoutSeconds: 120 } });
@@ -61,7 +61,7 @@ test("Ray Jobs resolves its deployment patch path against the process directory"
 
 test.each(DEFINED_BENCHMARKS.map(item => item.definition.name))("%s Profile caches are replaced with node-local paths for Ray", name => {
   const selection = { name, config: { cacheDir: resolve("coordinator/cache") } };
-  const config = resolveConfig("experiment.yaml", { services: { default: { model: "fixture", base_url: "https://model.invalid" } }, benchmark: selection, environment: "local" }, registry.ctx.evaluator.profiles());
+  const config = resolveConfig("experiment.yaml", { services: { default: { model: "fixture", base_url: "https://model.invalid" } }, benchmark: selection, environment: "local" }, registry.ctx.evaluator.configCatalog());
   const portable = projectRemoteJob({
     job: { runId: mixedSnapshot.run.runId, unitId: "pass", attemptId: "new-attempt", unit: { id: "pass", directory: "pass", dimensions: null }, ref: { id: "pass", recordKey: "pass" }, configFingerprint: mixedSnapshot.run.configFingerprint },
     run: mixedSnapshot.run, config, packageDigest: `sha256:${"a".repeat(64)}`, uploadEndpoint: "https://collector.invalid", previousAttempts: [],

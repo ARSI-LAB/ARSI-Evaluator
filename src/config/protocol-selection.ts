@@ -1,5 +1,5 @@
 import { expectNonEmptyString, expectRecord, parseProtocol, rejectUnknown } from "../core/validation/input.js";
-import { profileChain, type ConfigProfile, type ResolvedProfiles, type ProtocolInput } from "./profile-schema.js";
+import { profileChain, type ConfigProfile, type ConfigCatalog, type ProtocolInput } from "./profile-schema.js";
 
 export function selectBenchmarkProtocol(name: string, value: unknown, profiles: readonly ConfigProfile[]) {
   const chain = profiles.some(p => p.role === "benchmark" && p.id === name) ? profileChain(profiles, "benchmark", name) : [];
@@ -13,15 +13,15 @@ export function selectBenchmarkProtocol(name: string, value: unknown, profiles: 
   return { chain, protocol };
 }
 
-export function validateExperiment(source: Record<string, unknown>, profiles: ResolvedProfiles) {
+export function validateExperiment(source: Record<string, unknown>, profiles: ConfigCatalog) {
   rejectUnknown(source, ["protocol", "evaluation", "hardware", "deployment", "gateways", "services", "benchmark", "environment", "scheduler",
     "store", "metrics", "reporter", "run", "output"], "configuration");
   const benchmark = typeof source.benchmark === "string" ? { name: source.benchmark } : expectRecord(source.benchmark, "benchmark");
   rejectUnknown(benchmark, ["name", "config", "version", "scenario"], "benchmark");
   const name = expectNonEmptyString(benchmark.name, "benchmark.name");
   const evaluation = expectRecord(source.evaluation ?? {}, "evaluation");
-  const { protocol, chain } = selectBenchmarkProtocol(name, source.protocol, profiles);
-  const definition = profiles.protocols?.get(protocol);
+  const { protocol, chain } = selectBenchmarkProtocol(name, source.protocol, profiles.profiles);
+  const definition = profiles.protocols.get(protocol);
   if (!definition) throw new TypeError("Unregistered evaluation protocol " + protocol);
   const input: ProtocolInput = { source: { ...source, protocol }, benchmark, evaluation, chain, profiles };
   return { definition, input };

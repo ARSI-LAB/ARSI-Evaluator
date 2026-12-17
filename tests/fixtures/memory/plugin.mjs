@@ -66,15 +66,15 @@ export function apply(ctx) {
     async prepare({ id }) { return { id, history: [["city", "Shanghai"]], query: "city" }; },
   }));
 
-  for (const name of ["memory", "memory-once"]) registry.registerProtocol(name, {
-    slots: { backend: { contract: memory } }, codec,
+  for (const name of ["memory", "memory-once"]) registry.registerDomain({ name, version: "3",
+    components: { backend: { contract: memory } }, results: { codec }, configuration: {
     normalize({ evaluation }) {
       if (Object.keys(evaluation).some(key => key !== "namespace") || typeof evaluation.namespace !== "string")
         throw new Error("Missing memory namespace");
       return { components: { backend: { name: "loopback", config: { prefix: evaluation.namespace } } } };
     },
-    create: () => ({
-      version: "2", codec, layoutVersion: 1, root: "conversations", evidenceName: () => "session-1",
+    }, execution: { create: () => ({
+      version: "3", codec, layoutVersion: 1, root: "conversations", evidenceName: () => "session-1",
       resources: [{ key: "listener", scope: "run", sharing: "exclusive", state: name === "memory" ? "recreatable" : "stateful" }],
       subject: () => "loopback-memory", recovery: () => "resume",
       parseTask(value) {
@@ -103,7 +103,7 @@ export function apply(ctx) {
         return { recalled: answer === "Shanghai" };
       },
       assess(result) { return { status: "valid", passed: result.recalled }; },
-    }),
+    }) },
   });
   registry.register("metrics", "recall", value => value, () => ({
     name: "recall",

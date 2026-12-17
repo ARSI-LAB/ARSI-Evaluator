@@ -16,7 +16,12 @@ export function apply(ctx: Context): void {
       return scheduler;
     },
     undefined,
-    { executionLocation: "remote" },
+    { executionLocation: "remote", deployment(config, deployment) {
+      if (deployment === undefined && config.endpoint === undefined) deployment = { kind: "ray-jobs", managedLocal: true };
+      if (deployment !== undefined) for (const key of Object.keys(config))
+        if (key !== "concurrency" && key !== "nodes") throw new TypeError("scheduler.config." + key + " belongs to the coordinator; Jobs connection settings belong in deployment");
+      return deployment;
+    } },
   );
   ctx.evaluator.register(
     "scheduler",

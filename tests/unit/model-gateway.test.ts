@@ -6,7 +6,7 @@ import { dockerHostModelEndpoint, parseModelEndpointPolicy } from "../../src/inf
 
 const registry = await openPluginRegistry();
 afterAll(() => registry.dispose());
-const profiles = registry.ctx.evaluator.profiles();
+const profiles = registry.ctx.evaluator.configCatalog();
 
 const model = "codex/gpt-6.3-astra";
 const base = {

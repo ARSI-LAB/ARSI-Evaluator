@@ -79,13 +79,13 @@ test("profile registrations roll back with their Cordis plugin lifecycle", async
       context.evaluator.registerProfile({ id: "temporary", role: "benchmark", plugin: { name: "harbor", config: {} } });
     } };
     const fiber = ctx.plugin(plugin); await fiber;
-    expect(ctx.evaluator.profiles().map(profile => profile.id)).toEqual(["temporary"]);
-    await fiber.dispose(); expect(ctx.evaluator.profiles()).toEqual([]);
+    expect(ctx.evaluator.configCatalog().profiles.map(profile => profile.id)).toEqual(["temporary"]);
+    await fiber.dispose(); expect(ctx.evaluator.configCatalog().profiles).toEqual([]);
     await expect(ctx.plugin({ inject: ["evaluator"], apply(context: Context) {
       context.evaluator.registerProfile({ id: "rolled-back", role: "benchmark", plugin: { name: "harbor", config: {} } });
       throw new Error("apply failed");
     } })).rejects.toThrow("apply failed");
-    expect(ctx.evaluator.profiles()).toEqual([]);
+    expect(ctx.evaluator.configCatalog().profiles).toEqual([]);
   } finally { await ctx.fiber.dispose(); }
 });
 

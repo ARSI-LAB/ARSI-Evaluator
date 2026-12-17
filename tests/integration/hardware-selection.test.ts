@@ -23,7 +23,7 @@ import { LocalRunStore } from "../../src/plugins/stores/local.js";
 import { rebuildReport } from "../../src/application/report/index.js";
 
 const registry = await openPluginRegistry();
-const profiles = registry.ctx.evaluator.profiles();
+const profiles = registry.ctx.evaluator.configCatalog();
 await registry.dispose();
 const roots: string[] = [];
 const services = { default: { model: "fixture/model", base_url: "http://127.0.0.1:8000/v1", api_key: "${HARDWARE_TEST_KEY}" } };
@@ -62,8 +62,8 @@ test.each([null, "GPU", "cuda", "cpu", "", 0, {}, []])("rejects invalid hardware
 
 test("Profile hardware defaults apply unless overridden by YAML", () => {
   const profile = parseConfigProfile({ id: "fixture", role: "benchmark", protocol: "harness", defaults: { hardware: "gpu" } });
-  expect(resolveConfig("experiment.yaml", parseUserConfig({ services, benchmark: "fixture" }), Object.assign([profile], { protocols: profiles.protocols! })).hardware).toBe("gpu");
-  expect(resolveConfig("experiment.yaml", parseUserConfig({ services, benchmark: "fixture", hardware: "npu" }), Object.assign([profile], { protocols: profiles.protocols! })).hardware).toBe("npu");
+  expect(resolveConfig("experiment.yaml", parseUserConfig({ services, benchmark: "fixture" }), { ...profiles, profiles: [profile] }).hardware).toBe("gpu");
+  expect(resolveConfig("experiment.yaml", parseUserConfig({ services, benchmark: "fixture", hardware: "npu" }), { ...profiles, profiles: [profile] }).hardware).toBe("npu");
 });
 
 test("hardware is part of the identity and incomplete saved configurations are rejected", async () => {

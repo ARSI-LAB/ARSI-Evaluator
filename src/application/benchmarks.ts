@@ -1,7 +1,7 @@
 import { writeFile } from "node:fs/promises";
 import { stringify } from "yaml";
 import type { PluginRegistry } from "./plugins/open-registry.js";
-import { profileChain, type ResolvedProfiles } from "../config/profile-schema.js";
+import { profileChain, type ConfigCatalog } from "../config/profile-schema.js";
 import { selectBenchmarkProtocol } from "../config/protocol-selection.js";
 import { resolveInput } from "../config/resolve.js";
 import type { UserConfig } from "../config/user-schema.js";
@@ -10,20 +10,20 @@ import { isDeepStrictEqual } from "node:util";
 
 const service = (prefix: string) => ({ model: `\${${prefix}_NAME}`, base_url: `\${${prefix}_ENDPOINT}`, api_key: `\${${prefix}_API_KEY}` });
 
-function previewInput(registry: PluginRegistry, name: string, profiles: ResolvedProfiles, version?: string): UserConfig & { protocol: string } {
-  const { protocol } = selectBenchmarkProtocol(name, undefined, profiles);
-  return { protocol, services: Object.values(registry.ctx.evaluator.protocol(protocol).slots).some(s => s.service) ? { default: service("MODEL") } : {}, benchmark: { name, ...(version ? { version } : {}) } };
+function previewInput(registry: PluginRegistry, name: string, profiles: ConfigCatalog, version?: string): UserConfig & { protocol: string } {
+  const { protocol } = selectBenchmarkProtocol(name, undefined, profiles.profiles);
+  return { protocol, services: Object.values(registry.ctx.evaluator.protocol(protocol).components).some(s => s.service) ? { default: service("MODEL") } : {}, benchmark: { name, ...(version ? { version } : {}) } };
 }
 
 export function benchmarkNames(registry: PluginRegistry): string[] {
   return [...new Set([...registry.ctx.evaluator.entries().filter(item => item.role === "benchmark").map(item => item.name),
-    ...registry.ctx.evaluator.profiles().filter(item => item.role === "benchmark").map(item => item.id)])].sort();
+    ...registry.ctx.evaluator.configCatalog().profiles.filter(item => item.role === "benchmark").map(item => item.id)])].sort();
 }
 
 export function benchmarkList(registry: PluginRegistry) {
-  const profiles = registry.ctx.evaluator.profiles();
+  const profiles = registry.ctx.evaluator.configCatalog();
   return benchmarkNames(registry).map(name => {
-    const chain = profiles.some(item => item.role === "benchmark" && item.id === name) ? profileChain(profiles, "benchmark", name) : [];
+    const chain = profiles.profiles.some(item => item.role === "benchmark" && item.id === name) ? profileChain(profiles.profiles, "benchmark", name) : [];
     const versions = [...new Set(chain.flatMap(item => Object.keys(item.versions ?? {})))];
     const layers = Object.fromEntries(versions.map(version => [version,
       resolveInput(`${name}.yaml`, previewInput(registry, name, profiles, version), profiles).source]));
@@ -51,9 +51,9 @@ export function formatBenchmarkTable(rows: ReturnType<typeof benchmarkList>): st
 
 export function benchmarkInfo(registry: PluginRegistry, name: string) {
   if (!benchmarkNames(registry).includes(name)) throw new TypeError(`Unknown benchmark: ${name}`);
-  const profiles = registry.ctx.evaluator.profiles();
-  const profile = profiles.find(item => item.role === "benchmark" && item.id === name);
-  const chain = profile ? profileChain(profiles, "benchmark", name) : [];
+  const profiles = registry.ctx.evaluator.configCatalog();
+  const profile = profiles.profiles.find(item => item.role === "benchmark" && item.id === name);
+  const chain = profile ? profileChain(profiles.profiles, "benchmark", name) : [];
   // Info has no experiment file; preview defaults using a file named after the benchmark.
   const input = previewInput(registry, name, profiles);
   const resolution = resolveInput(`${name}.yaml`, input, profiles);
@@ -74,14 +74,14 @@ export async function initializeExperiment(registry: PluginRegistry, name: strin
   const benchmark = expectRecord(info.resolved.benchmark, "benchmark");
   const settings = expectRecord(benchmark.config, "benchmark.config");
   const definition = registry.ctx.evaluator.protocol(info.protocol);
-  const extra = definition.benchmarkServiceFields?.map(key => settings[key]) ?? [];
+  const extra = definition.configuration.benchmarkServiceFields?.map(key => settings[key]) ?? [];
   const slots = Object.values(expectRecord(info.resolved.components, "components")).map(item => expectRecord(item, "component").service);
   const services: UserConfig["services"] = { default: service("MODEL") };
   for (const selected of [...extra, ...slots])
     if (typeof selected === "string" && selected !== "default" && selected !== "$default") services[selected] = service(selected.toUpperCase().replace(/-/g, "_"));
-  const evaluation = definition.example?.(info.example) ?? info.example?.evaluation;
+  const evaluation = definition.configuration.example?.(info.example) ?? info.example?.evaluation;
   const selection = info.example?.config ? { name, config: info.example.config } : name;
   const config = { protocol: info.protocol, benchmark: selection, ...(evaluation && { evaluation }),
-    ...((extra.some(Boolean) || Object.values(definition.slots).some(slot => slot.service === "required")) && { services }) };
+    ...((extra.some(Boolean) || Object.values(definition.components).some(slot => slot.service === "required")) && { services }) };
   await writeFile(path, stringify(config), { flag: "wx", encoding: "utf8" });
 }

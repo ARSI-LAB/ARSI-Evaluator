@@ -48,7 +48,7 @@ test("every bundled benchmark declares or inherits a registered protocol for CLI
   try {
     for (const name of benchmarkNames(registry)) {
       const info = benchmarkInfo(registry, name);
-      expect(registry.ctx.evaluator.profiles().protocols?.has(info.protocol), name).toBe(true);
+      expect(registry.ctx.evaluator.configCatalog().protocols?.has(info.protocol), name).toBe(true);
     }
   } finally { await registry.dispose(); }
 });

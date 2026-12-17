@@ -1,7 +1,9 @@
+import { harnesses } from "../../runtimes/shared/native-credentials.js";
+import { configurationOf, type DomainDefinition } from "./domain.js";
 import { Service, type Context } from "@deepseek-ai/cordis";
 
 import type { EffectiveConfig, ModelConfig, RuntimeAuth, Selection } from "../../core/contracts/config.js";
-import { parseConfigProfile, validateProtocolOptions, type ConfigProfile, type ProtocolRegistration, type ResolvedProfiles } from "../../config/profile-schema.js";
+import { parseConfigProfile, validateProtocolOptions, type ConfigProfile, type ConfigCatalog } from "../../config/profile-schema.js";
 import type { PluginConfigTransport } from "../../core/contracts/config-transport.js";
 
 import type { PluginRole, RoleImplementations, PluginConfigValidator, PluginFactory, FactoryContext, PreparedPlugin, PluginFactoryContext } from "../../core/contracts/plugin.js";
@@ -22,6 +24,7 @@ type Registration<R extends PluginRole = PluginRole> = {
   factory: PluginFactory<R, unknown>;
   transport?: PluginConfigTransport;
   commands?: ExperimentCommands<unknown, PluginRole>;
+  deployment?: (options: Record<string, unknown>, deployment: unknown) => unknown;
   executionLocation?: "remote";
 };
 
@@ -76,18 +79,20 @@ export class EvaluatorRegistry extends Service {
     commands?: ExperimentCommands<unknown, "component">;
     binding?: unknown;
   }>();
-  private readonly protocols = new Map<string, ProtocolRegistration>();
+  private readonly protocols = new Map<string, DomainDefinition>();
 
-  registerProtocol(name: string, registration: ProtocolRegistration): () => Promise<void> {
-    if (!/^[a-z][a-z0-9-]*$/u.test(name) || typeof registration.create !== "function" ||
-        !registration.codec || typeof registration.codec.parse !== "function" ||
-        !Number.isSafeInteger(registration.codec.version) || registration.codec.version < 1 ||
-        !/^[a-z][a-z0-9.-]+$/u.test(registration.codec.schema)) throw new TypeError("Invalid protocol registration " + name);
-    const fields = registration.benchmarkServiceFields ?? [];
+  registerDomain(registration: DomainDefinition): () => Promise<void> {
+    const { name } = registration;
+    if (!registration.version || !registration.configuration || !registration.components) throw new TypeError("Invalid domain definition");
+    if (!/^[a-z][a-z0-9-]*$/u.test(name) || typeof registration.execution.create !== "function" ||
+        !registration.results.codec || typeof registration.results.codec.parse !== "function" ||
+        !Number.isSafeInteger(registration.results.codec.version) || registration.results.codec.version < 1 ||
+        !/^[a-z][a-z0-9.-]+$/u.test(registration.results.codec.schema)) throw new TypeError("Invalid protocol registration " + name);
+    const fields = registration.configuration.benchmarkServiceFields ?? [];
     if (!Array.isArray(fields) || fields.some(key => typeof key !== "string" || !/^[a-z][A-Za-z0-9_-]*$/u.test(key)) || new Set(fields).size !== fields.length)
       throw new TypeError("Invalid or duplicate benchmark service field");
     let runtimes = 0;
-    for (const [key, slot] of Object.entries(registration.slots)) {
+    for (const [key, slot] of Object.entries(registration.components)) {
       if (!/^[a-z][a-z0-9-]*$/u.test(key) || key === "constructor") throw new TypeError("Invalid component slot " + key);
       validateContract(slot.contract);
       if (slot.runtime) runtimes++;
@@ -97,10 +102,10 @@ export class EvaluatorRegistry extends Service {
       if (this.protocols.has(name)) throw new TypeError("Duplicate protocol registration: " + name);
       this.protocols.set(name, registration);
       return () => { if (this.protocols.get(name) === registration) this.protocols.delete(name); };
-    }, "evaluator.registerProtocol(" + name + ")");
+    }, "evaluator.registerDomain(" + name + ")");
   }
 
-  protocol(name: string): ProtocolRegistration {
+  protocol(name: string): DomainDefinition {
     const provider = this.protocols.get(name);
     if (!provider) throw new TypeError("Unknown evaluation protocol: " + name);
     return provider;
@@ -126,7 +131,7 @@ export class EvaluatorRegistry extends Service {
   }
 
   prepareDomain(config: EffectiveConfig, nativeSolver?: PluginFactoryContext["nativeSolver"]) {
-    const definition = this.protocol(config.protocol);
+    const definition = configurationOf(this.protocol(config.protocol));
     const { slots, benchmarkServiceFields } = definition;
     validateProtocolOptions(config.protocol, definition, config.protocolOptions);
     const fields = benchmarkServiceFields?.filter(key => Object.hasOwn(config.benchmark.config, key)) ?? [];
@@ -166,16 +171,20 @@ export class EvaluatorRegistry extends Service {
     };
   }
 
-  profiles(): ConfigProfile[] & ResolvedProfiles {
+  configCatalog(): ConfigCatalog {
     const bindings = new Map<string, Map<string, unknown>>();
     for (const entry of this.domainComponents.values()) {
       const members = bindings.get(entry.contract.id) ?? new Map<string, unknown>();
       members.set(entry.name, entry.binding);
       bindings.set(entry.contract.id, members);
     }
-    return Object.defineProperties(structuredClone([...this.profileRegistrations.values()]), {
-      bindings: { value: bindings }, protocols: { value: new Map(this.protocols) },
-    });
+    return {
+      nativeAdapters: [...harnesses],
+      deployments: new Map([...this.registrations.values()].flatMap(r => r.deployment ? [[r.name, r.deployment] as const] : [])),
+      profiles: structuredClone([...this.profileRegistrations.values()]),
+      protocols: new Map([...this.protocols].map(([name, domain]) => [name, configurationOf(domain)])),
+      bindings,
+    };
   }
 
   register<R extends PluginRole, T>(
@@ -184,7 +193,7 @@ export class EvaluatorRegistry extends Service {
     validate: PluginConfigValidator<T>,
     factory: PluginFactory<R, T>,
     transport?: PluginConfigTransport,
-    extensions?: ExperimentCommands<T, R> & { executionLocation?: R extends "scheduler" ? "remote" : never },
+    extensions?: ExperimentCommands<T, R> & { deployment?: (options: Record<string, unknown>, deployment: unknown) => unknown; executionLocation?: R extends "scheduler" ? "remote" : never },
   ): () => Promise<void> {
     if (name.trim() === "") throw new TypeError("plugin registration name must not be empty");
     const key = `${role}:${name}`;
@@ -204,6 +213,7 @@ export class EvaluatorRegistry extends Service {
           factory: factory as PluginFactory<R, unknown>,
           ...(transport === undefined ? {} : { transport }),
           ...(extensions === undefined ? {} : { commands: extensions as ExperimentCommands<unknown, PluginRole> }),
+          ...(role === "scheduler" && extensions?.deployment && { deployment: extensions.deployment }),
           ...(extensions?.executionLocation ? { executionLocation: extensions.executionLocation } : {}),
         };
         this.registrations.set(key, registration);
@@ -232,7 +242,7 @@ export class EvaluatorRegistry extends Service {
           yield { reporting: entry.role === "metrics" || entry.role === "reporter", role: entry.role, name: entry.name, commands: entry.commands, config: entry.validate(selection.config) };
       }
     }
-    for (const [role, slot] of Object.entries(this.protocol(experiment.protocol).slots)) {
+    for (const [role, slot] of Object.entries(this.protocol(experiment.protocol).components)) {
       const selected = experiment.components[role];
       if (!selected) continue;
       const entry = this.domainComponents.get(slot.contract.id + ":" + selected.name);
@@ -250,12 +260,12 @@ export class EvaluatorRegistry extends Service {
 
   configTransport(role: string, name: string): PluginConfigTransport | undefined {
     if (role === "protocol") {
-      const definition = this.protocol(name);
+      const definition = configurationOf(this.protocol(name));
       return { validate: options => validateProtocolOptions(name, definition, options) };
     }
     const [kind, protocol, slot] = role.split("/");
     if (kind === "component" && protocol && slot) {
-      const contract = this.protocol(protocol).slots[slot]?.contract;
+      const contract = this.protocol(protocol).components[slot]?.contract;
       if (!contract) throw new TypeError("Unknown transport slot " + role);
       return this.domainComponents.get(contract.id + ":" + name)?.transport;
     }

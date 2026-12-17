@@ -47,7 +47,7 @@ export function apply(ctx) {
       expect((await load(target)).components.driver).toEqual(named.components.driver);
       const independent = await load({ ...target, service: { ...target.service, engine: "sglang" } });
       expect(independent.benchmark.config).not.toHaveProperty("engineMetrics");
-      expect(resolveConfig(file, parseUserConfig({ ...source, evaluation: { ...source.evaluation, target } }), registry.ctx.evaluator.profiles()).components.driver).toEqual(named.components.driver);
+      expect(resolveConfig(file, parseUserConfig({ ...source, evaluation: { ...source.evaluation, target } }), registry.ctx.evaluator.configCatalog()).components.driver).toEqual(named.components.driver);
       expect((await load({ ...target, load: { ssh: "local" } })).components.driver?.config).toMatchObject({ workers: 1 });
       await expect(load({ ...target, load: { foo: { typo: 1 } } })).rejects.toThrow("target.load.foo");
       await expect(load({ ...target, load: { foos: {} } })).rejects.toThrow(/target.load.*foos/);

@@ -11,7 +11,7 @@ async function withRegistry<T>(options: LoadOptions, read: (options: ConfigReadO
   try {
     return await read({ ...options, registry: {
       validateDomain: config => { registry.ctx.evaluator.prepareDomain(config); },
-      profiles: () => registry.ctx.evaluator.profiles(),
+      configCatalog: () => registry.ctx.evaluator.configCatalog(),
       validate: (role, selection) => { registry.ctx.evaluator.prepare(role, selection); },
     } });
   } finally { if (!options.registry) await registry.dispose(); }

@@ -92,7 +92,7 @@ test("named targets, inline targets and the SDK resolve the same workload; expor
     const inline = await loadConfig(file, overrides, env, { registry });
     expect(named.experiment).toEqual(inline.experiment);
     expect(named.experiment.benchmark.config).toMatchObject({ concurrency: [1], measurementMode: "performance" });
-    const sdk = resolveConfig(file, parseUserConfig({ ...settings, evaluation: { ...settings.evaluation, target } }), registry.ctx.evaluator.profiles(), overrides);
+    const sdk = resolveConfig(file, parseUserConfig({ ...settings, evaluation: { ...settings.evaluation, target } }), registry.ctx.evaluator.configCatalog(), overrides);
     expect(sdk.benchmark).toEqual(inline.experiment.benchmark);
     const exported = exportConfig(named);
     expect(exported).toHaveProperty("evaluation.target.service.api_key", "${NEW_KEY}");

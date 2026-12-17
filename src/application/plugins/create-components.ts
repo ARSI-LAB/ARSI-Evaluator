@@ -76,8 +76,8 @@ async function instantiateBenchmark(
   const { nativeSolver: _nativeSolver, ...benchmarkRuntime } = runtime;
   const benchmark = await createBenchmark({ ...benchmarkRuntime, components });
   benchmark.validateRun?.(structuredClone(input));
-  const protocol = registration.create(structuredClone(input), benchmark);
-  if (protocol.codec !== registration.codec) throw new TypeError("Execution and offline reporting must share the registered codec");
+  const protocol = registration.execution.create(structuredClone(input), benchmark);
+  if (protocol.codec !== registration.results.codec) throw new TypeError("Execution and offline reporting must share the registered codec");
   const protocolIdentity = bindProtocol(protocol, benchmark, input);
   if (protocol.resources?.length && (config.deployment || evaluator.executionLocation(input.scheduler.name) === "remote"))
     throw new TypeError("This scheduler cannot retain shared resources between attempts");

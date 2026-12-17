@@ -1,4 +1,4 @@
-import { benchmarkLayers, profileChain, type ProtocolInput, type ProtocolRegistration, type ConfigProfile, type ProfileLayer, type ResolvedProfiles } from "../../config/profile-schema.js";
+import { benchmarkLayers, profileChain, type ProtocolInput, type ProtocolConfiguration, type ConfigProfile, type ProfileLayer, type ConfigCatalog } from "../../config/profile-schema.js";
 import { readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { parse } from "yaml";
@@ -14,9 +14,9 @@ function presets(profile: ConfigProfile) {
   return workloadPresets(profile.evaluation?.workloads ?? {});
 }
 
-function adaptersFor(profiles: ResolvedProfiles) {
+function adaptersFor(profiles: ConfigCatalog) {
   const adapters = new Map<string, InferenceTargetAdapter | undefined>();
-  for (const [name, value] of profiles.bindings?.get(driverContract.id) ?? []) {
+  for (const [name, value] of profiles.bindings.get(driverContract.id) ?? []) {
     if (value !== undefined) assertTargetAdapter(value, name);
     adapters.set(name, value);
   }
@@ -79,12 +79,12 @@ function defaultDriver(layer: ProfileLayer) {
   return typeof driver === "string" ? driver : driver?.name;
 }
 
-function targetDriver(chain: ConfigProfile[], profiles: ResolvedProfiles, version: string | undefined, scenario: string | undefined) {
+function targetDriver(chain: ConfigProfile[], profiles: ConfigCatalog, version: string | undefined, scenario: string | undefined) {
   let selected: string | undefined;
   for (const { layer } of benchmarkLayers(chain, version, scenario)) selected = defaultDriver(layer) ?? selected;
   if (!selected) throw new TypeError("Inference benchmark profile must select a driver");
-  if (profiles.some(profile => profile.role === "driver" && profile.id === selected)) {
-    for (const profile of profileChain(profiles, "driver", selected)) {
+  if (profiles.profiles.some(profile => profile.role === "driver" && profile.id === selected)) {
+    for (const profile of profileChain(profiles.profiles, "driver", selected)) {
       selected = profile.plugin?.name ?? defaultDriver(profile) ?? selected;
     }
   }
@@ -121,7 +121,7 @@ function validateWorkload({ source, evaluation: b, chain, profiles, benchmark }:
   return { workload, name, preset, dataOnly, rawConfig };
 }
 
-export const inferenceConfiguration: Pick<ProtocolRegistration, "normalize" | "resolveReferences" | "exportDocument" | "example" | "validateProfile" | "validateResolved" | "inspect"> = {
+export const inferenceConfiguration: Pick<ProtocolConfiguration, "normalize" | "resolveReferences" | "exportDocument" | "example" | "validateProfile" | "validateResolved" | "inspect"> = {
   example: example => ({ target: "my-target", ...example?.evaluation }),
   validateProfile(settings) {
     rejectUnknown(settings, ["workloads"], "profile.evaluation");

@@ -20,11 +20,21 @@ import { harborConfigTransport } from "./protocols/harbor/config-transport.js";
 import { OfficeQAProV2Benchmark, parseOfficeQAProV2Config } from "./definitions/officeqa-pro-v2/index.js";
 
 export async function apply(ctx: Context): Promise<void> {
-  ctx.evaluator.registerProtocol("harness", {
-    ...harnessConfiguration, benchmarkServiceFields: ["judgeService"],
-    slots: { solver: { contract: solverContract, runtime: true, default: "simpleagent", service: "required" },
+  ctx.evaluator.registerDomain({ name: "harness", version: "3",
+    configuration: { ...harnessConfiguration, benchmarkServiceFields: ["judgeService"],
+      validateServices({ components: { solver, verifier }, user, service, services }) {
+        if (!solver || !verifier) return;
+        // A Python verifier receives only a base URL, with no protocol negotiation.
+        if (service && verifier.service === service && verifier.name === "harbor-python" &&
+            user.services[service]?.gateway && user.services[service]?.api === undefined &&
+            Reflect.get(Object(services[service]), "api") !== "openai-completions") {
+          throw new TypeError(`services.${service} is shared by ${solver.name} and harbor-python. Use separate services on the same gateway for incompatible protocols or set api explicitly if both support it`);
+        }
+      }
+    },
+    components: { solver: { contract: solverContract, runtime: true, default: "simpleagent", service: "required" },
       verifier: { contract: verifierContract, required: false } },
-    codec: harnessProtocol.codec, create: () => harnessProtocol,
+    results: { codec: harnessProtocol.codec }, execution: { create: () => harnessProtocol },
   });
   for (const profile of await readProfileDirectory(new URL("./profiles/", import.meta.url))) ctx.evaluator.registerProfile(profile);
   ctx.evaluator.register("benchmark", "officeqa-pro-v2", parseOfficeQAProV2Config, (config, runtime) =>
