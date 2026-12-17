@@ -106,7 +106,7 @@ export async function executeAttempt(
     context.failure(collect ? "collect" : "cleanup", error ?? new Error("Blocked by " + event.blockedBy),
       collect ? "ARTIFACT_COLLECTION_INCOMPLETE" : event.status === "timed-out" ? "CLEANUP_TIMEOUT" : "CLEANUP_FAILED", (sessionNames.get(event.id) ?? event.id) + ": ");
   }
-  const scope = new ResourceScope("attempt", signal, cleanupContext, observe, resources.acquire);
+  const scope = new ResourceScope("attempt", signal, cleanupContext, observe, resources.acquire, spec => resources.returnLease(spec, !hasUnconfirmedCleanup(facts)));
   // The interrupted stage can see the deadline before the host's catch block.
   // Resolve the policy once regardless of which side observes it first.
   function describeDeadline() {
@@ -130,7 +130,7 @@ export async function executeAttempt(
       const controller = new AbortController();
       const active = AbortSignal.any([signal, controller.signal]);
       const began = performance.now();
-      const stageScope = new ResourceScope("stage", active, cleanupContext, observe, resources.acquire);
+      const stageScope = new ResourceScope("stage", active, cleanupContext, observe, resources.acquire, spec => resources.returnLease(spec, !hasUnconfirmedCleanup(facts)));
       let closing: Promise<void> | undefined;
       const stage = {
         identity: { id, sequence: ++sequence }, signal: active, resources: stageScope, evidence: context.evidence,

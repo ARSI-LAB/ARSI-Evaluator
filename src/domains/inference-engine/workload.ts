@@ -40,6 +40,7 @@ export type MeasurementStep = {
 };
 
 export interface WorkloadBenchmark extends UnitSource<PreparedWorkload> {
+  readonly resources?: readonly import("../../core/contracts/resources.js").ResourceDeclaration[];
   requestedMeasurements?(config: EffectiveConfig): string[];
   evaluateSteps?(task: PreparedWorkload, steps: MeasurementStep[]): { verdict: VerifyResult | null; continue: boolean };
   verifyMeasurement(task: PreparedWorkload, result: Measurement, signal: AbortSignal): Promise<VerifyResult>;

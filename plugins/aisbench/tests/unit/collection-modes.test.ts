@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { classifyError } from "arsi-evaluator";
 import { expect, test } from "vitest";
 import { nativeBatchSize, parseNativeConfig } from "../../native-config.js";
-import { NativePerformanceMetrics } from "../../native-results.js";
+import { AisbenchPerformanceMetrics } from "../../native-results.js";
 import { aisbenchSnapshot } from "../fixtures/results.js";
 
 test("forwards ordered raw arguments including repeated and valueless flags", () => {
@@ -23,10 +23,10 @@ test("a diagnostic stop failure keeps verified formal measurements for offline r
   const snapshot = aisbenchSnapshot();
   const record = snapshot.records[0]!;
   const digest = "a".repeat(64);
-  snapshot.run.source = { source: "aisbench:native", revision: "2", files: [], metadata: { bundleDigest: digest } };
+  snapshot.run.source = { source: "aisbench", revision: "2", files: [], metadata: { bundleDigest: digest } };
   const group = { model: "vision", dataset: "textvqa", concurrency: 8, status: "measured" };
   const payload = inferenceResult(record)!;
-  const formal = { ...payload.measurement!, observations: { schemaVersion: 1, kind: "aisbench-native", bundleDigest: digest, unitId: record.key.unitId, phase: "performance", groups: [group] } };
+  const formal = { ...payload.measurement!, observations: { schemaVersion: 2, kind: "aisbench", bundleDigest: digest, unitId: record.key.unitId, phase: "performance", groups: [group] } };
   const common = { startedAt: record.startedAt, finishedAt: record.finishedAt, evidencePath: "c8" };
   payload.steps = [
     { ...common, name: "performance", evidencePath: "performance", measurement: formal, verdict: { passed: null, details: null }, errors: [] },
@@ -36,6 +36,6 @@ test("a diagnostic stop failure keeps verified formal measurements for offline r
   payload.verdict = null;
   record.assessment = { status: "invalid", reason: "Diagnostic failure" };
   record.executionStatus = "failed";
-  const metrics = await new NativePerformanceMetrics().calculate(snapshot);
+  const metrics = await new AisbenchPerformanceMetrics().calculate(snapshot);
   expect(metrics.points[0]).toMatchObject({ status: "partial", groups: [group], collections: [{ profiling: { status: "failed", error: "stop_profile unconfirmed" } }] });
 });

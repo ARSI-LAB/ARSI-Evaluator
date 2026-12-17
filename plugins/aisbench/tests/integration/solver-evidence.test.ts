@@ -22,7 +22,7 @@ test("native data actions require only a load host, including action selected by
       await writeFile(path, JSON.stringify({ protocol: "infer-engine", benchmark: { name: "aisbench" }, evaluation: { target,
         workload: { type: "synthetic-multimodal", ...input, action: "${ACTION}" } } }));
       const config = await loadConfig(path, {}, { ACTION: action }, { allowMissingAuth: action === "run" });
-      expect(config.experiment.benchmark.name).toBe("aisbench-native");
+      expect(config.experiment.benchmark.name).toBe("aisbench");
       expect(config.persisted).toHaveProperty("protocol", "infer-engine");
       if (action !== "run") {
         expect(config.experiment.services).toEqual({});
@@ -87,6 +87,7 @@ test.for(["standard", "native", "configured"])("%s SSH measurements commit a com
       const driver = new AisbenchSshDriver(parseAisbenchSshConfig(sshConfig), { services: { default: { model: service,
         auth: { value: secret, reference: null } } }, serviceName: "default", configDirectory: root, resolvePath: path => join(root, path) });
       components.domain = new Map([["driver", { contract: driverContract.id, value: driver }]]);
+      const invocations = vi.spyOn(driver, "runWorkload");
       components.executor = driver;
       vi.spyOn(AisbenchRemoteClient.prototype, "deploy").mockResolvedValue();
       const start = vi.spyOn(AisbenchRemoteClient.prototype, "call").mockResolvedValue({});
@@ -96,8 +97,8 @@ test.for(["standard", "native", "configured"])("%s SSH measurements commit a com
         .mockResolvedValue(completed);
       vi.spyOn(AisbenchRemoteClient.prototype, "download").mockImplementation(async (_job, _fingerprint, dir) => {
         const outputs = join(dir, "outputs", "run");
-        const point = dir.split(sep).findLast(part => /^c[0-9]+$/u.test(part));
-        const concurrency = point ? Number(point.slice(1)) : 4;
+        const point = invocations.mock.calls.at(-1)?.[0].id.split("-").at(-1);
+        const concurrency = point && /^c[0-9]+$/u.test(point) ? Number(point.slice(1)) : 4;
         const requests = basename(dir) === "warmup" ? 1 : basename(dir) === "profiling" ? concurrency : 2;
         if (basename(dir) === "performance") {
           await writeFile(join(dir, "engine-window.json"), JSON.stringify({

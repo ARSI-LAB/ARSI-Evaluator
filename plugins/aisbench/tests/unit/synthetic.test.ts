@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { parseWorkload } from "../../config.js";
 import { parseNativeConfig } from "../../native-config.js";
 import { parseAisbenchSummary } from "../../evidence.js";
-import { AisbenchBenchmark } from "../../benchmark.js";
+import { AisbenchBenchmark } from "../../native-benchmark.js";
 
 test("GSM8K generates fixed prompts only when the dataset specifies inputTokens", () => {
   const base = { datasets: "gsm8k_gen", maxOutputTokens: 1024, dataCount: 208, concurrency: [1, 8], measurementMode: "performance" };
@@ -55,8 +55,8 @@ test("GSM8K source selection survives native task serialization with and without
 
 test("synthetic workload identifies its source and requires full measured token counts", async () => {
   const workload = parseWorkload({ dataset: "synthetic", inputLength: 4096, outputLength: 2048, dataCount: 1320, concurrency: 330, warmups: 8 });
-  const benchmark = new AisbenchBenchmark({ workload });
-  expect((await benchmark.resolveSource(null, new AbortController().signal)).source).toBe("aisbench:synthetic");
+  const benchmark = new AisbenchBenchmark(parseNativeConfig({ syntheticText: true, syntheticWorkload: workload }), { services: {}, configDirectory: ".", resolvePath: p => p });
+  expect((await benchmark.resolveSource(null, new AbortController().signal)).source).toBe("aisbench");
   const row = { total_req: "1320", failed_req: "0.0", total_input_tokens: "5406720", total_output_tokens: "2703360", qps: "2", output_throughput: "4096", "TTFT P90": "16", "TPOT SLO_P90": "68", "E2EL P90": "150000" };
   const summary = { schemaVersion: 1, kind: "aisbench", workload, bundleDigest: "b".repeat(64), aisbenchVersion: "test", rows: [row] };
   expect(parseAisbenchSummary(summary).workload).toEqual(workload);

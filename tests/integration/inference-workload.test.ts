@@ -27,7 +27,7 @@ test("one target expands structured and native workloads, rejects legacy selecto
     }
     const request = { name: "aisbench", concurrency: [1, 8], profiling: { exclusive: true }, collect: "all" };
     const named = await load({ ...request, workload: { type: "dataset", dataset: "textvqa_gen_base64", requests: 8 } });
-    expect(named.benchmark).toMatchObject({ name: "aisbench-native",
+    expect(named.benchmark).toMatchObject({ name: "aisbench",
       config: { datasets: "textvqa_gen_base64", dataCount: 8, concurrency: [1, 8], measurementMode: "all", profiling: { serviceNode: "serving" } } });
     const paced = await load({ ...request, workload: { type: "dataset", dataset: "gsm8k_gen", inputTokens: 1024,
       outputTokens: 128, requests: 4, requestRate: 2, warmups: 2 } });

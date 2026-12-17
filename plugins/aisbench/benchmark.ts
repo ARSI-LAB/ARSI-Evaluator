@@ -1,60 +1,6 @@
-import { fingerprintConfig } from "arsi-evaluator";
-import type { WorkloadBenchmark, EffectiveConfig, PreparedWorkload, SourceLock, EvaluationUnit, Measurement, VerifyResult } from "arsi-evaluator";
-import { expectNonEmptyString, expectRecord } from "./validation.js";
-import type { AisbenchConfig } from "./config.js";
-import { bundleDigest, upstreamRevision } from "./ssh/bundle.js";
+import type { EffectiveConfig } from "arsi-evaluator";
+import { expectNonEmptyString } from "./validation.js";
 import { aisbenchBaseUrl } from "./ssh/client.js";
-import { parseAisbenchSummary } from "./evidence.js";
-
-export { parseAisbenchConfig, type AisbenchConfig } from "./config.js";
-
-const sourceName = "github:rayn-zzz/aisbench_auto_tools_prefix";
-
-export class AisbenchBenchmark implements WorkloadBenchmark {
-  readonly validateSourceOnCompletedResume = true;
-  constructor(readonly config: AisbenchConfig) {}
-
-  validateRun(config: EffectiveConfig): void {
-    validateAisbenchRun(config);
-    if (!expectRecord(config.components.driver.config.remote, "remote").aisbenchWorkPath)
-      throw new TypeError("aisbenchWorkPath is required for the standard AISBench scenario");
-    if (!config.components.driver.config.tokenizerPath) throw new TypeError("tokenizerPath is required for the standard AISBench scenario");
-  }
-
-  async resolveSource(previous: SourceLock | null, signal: AbortSignal): Promise<SourceLock> {
-    signal.throwIfAborted();
-    const source: SourceLock = { source: this.config.workload.dataset === "synthetic" ? "aisbench:synthetic" : sourceName, revision: this.config.workload.dataset === "synthetic" ? "1" : upstreamRevision, files: [], metadata: { bundleDigest: await bundleDigest() } };
-    if (previous && fingerprintConfig(previous) !== fingerprintConfig(source)) throw new TypeError("AISBench locked source differs from the installed bundle");
-    return source;
-  }
-
-  private id(): string { return `aisbench-${fingerprintConfig(this.config.workload).slice(-16)}`; }
-
-  async *enumerate(_source: SourceLock, signal: AbortSignal): AsyncIterable<EvaluationUnit> {
-    signal.throwIfAborted();
-    yield { id: this.id(), recordKey: this.config.workload, dimensions: this.config.workload.concurrency };
-  }
-
-  async prepare(ref: EvaluationUnit, source: SourceLock, signal: AbortSignal): Promise<PreparedWorkload> {
-    signal.throwIfAborted();
-    if (ref.id !== this.id() || fingerprintConfig(ref.recordKey) !== fingerprintConfig(this.config.workload))
-      throw new TypeError("Invalid AISBench measurement point selection");
-    const locked = await this.resolveSource(source, signal);
-    const metadata = expectRecord(locked.metadata, "AISBench source metadata");
-    const payload = { schemaVersion: 1, kind: "aisbench", workload: this.config.workload, bundleDigest: String(metadata.bundleDigest) };
-    return { id: ref.id, workload: { id: ref.id, label: `AISBench: ${this.config.workload.concurrency} concurrent requests`, payload },
-      verification: payload, environment: { workdir: ".", image: null, initialFiles: [], runtime: [] },
- };
-  }
-
-  async verifyMeasurement(task: PreparedWorkload, result: Measurement, signal: AbortSignal): Promise<VerifyResult> {
-    signal.throwIfAborted();
-    const summary = parseAisbenchSummary(result.observations);
-    const evidence = { schemaVersion: summary.schemaVersion, kind: summary.kind, workload: summary.workload, bundleDigest: summary.bundleDigest };
-    if (fingerprintConfig(evidence) !== fingerprintConfig(task.verification)) throw new TypeError("AISBench observations differ from the locked measurement point");
-    return { passed: null, details: { measurement: "aisbench", rowCount: summary.rows.length, aisbenchVersion: summary.aisbenchVersion } };
-  }
-}
 
 export function validateAisbenchRun(config: EffectiveConfig, usesModel = true): asserts config is EffectiveConfig & { components: { driver: NonNullable<EffectiveConfig["components"]["driver"]> } } {
   if (config.components.driver?.name !== "aisbench-ssh" || config.components.verifier !== undefined)

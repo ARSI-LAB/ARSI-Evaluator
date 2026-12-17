@@ -58,7 +58,7 @@ await writeFile(experiment, JSON.stringify(config));
 async function checkAbsence() {
   assert.match(await cli(["benchmark", "list"]), /\baisbench\b/iu);
   const loaded = await loadConfig(experiment, {}, {}, { networkConfigPath, allowMissingAuth: true });
-  assert.equal(loaded.experiment.benchmark.name, "aisbench-native");
+  assert.equal(loaded.experiment.benchmark.name, "aisbench");
 }
 
 async function checkConfig() {
@@ -70,8 +70,8 @@ async function checkConfig() {
   await cli(["run", experiment, "--dry-run"]);
   const loaded = await loadConfig(experiment, {}, {}, { networkConfigPath, allowMissingAuth: true });
   assert.equal(loaded.experiment.components.driver.name, "aisbench-ssh");
-  assert.equal(loaded.experiment.reporter.name, "aisbench-native-markdown");
-  assert.deepEqual(loaded.experiment.metrics.map(item => item.name), ["aisbench-native-performance", "duration", "usage"]);
+  assert.equal(loaded.experiment.reporter.name, "markdown");
+  assert.deepEqual(loaded.experiment.metrics.map(item => item.name), ["aisbench-performance", "duration", "usage"]);
   const components = await bootstrap(loaded, directory);
   try {
     assert.equal(typeof components.benchmark.resolveSource, "function");
@@ -79,17 +79,17 @@ async function checkConfig() {
     assert.equal(typeof components.reporter.render, "function");
     assert.equal(components.metrics.length, 3);
     assert.deepEqual(components.pluginRuntime.reportingProviders, {
-      "metrics:aisbench-native-performance": "aisbench-plugin", "reporter:aisbench-native-markdown": "aisbench-plugin",
+      "metrics:aisbench-performance": "aisbench-plugin",
     });
   } finally { await components.dispose(); }
   await writeFile(experiment, JSON.stringify({ ...config, scheduler: { name: "local", concurrency: 2 } }));
   assert.match(await cli(["run", experiment, "--dry-run"], false), /evaluation\.concurrency/iu);
   await writeFile(experiment, JSON.stringify({ ...config, benchmark: { name: "aisbench" }, evaluation: { ...config.evaluation, workload: { type: "dataset", dataset: "textvqa_gen_base64", requests: 100 }, concurrency: [1, 8] } }));
-  assert.match(await cli(["run", experiment, "--dry-run"]), /aisbench-native-/u);
+  assert.match(await cli(["run", experiment, "--dry-run"]), /aisbench-/u);
   const native = await loadConfig(experiment, {}, {}, { networkConfigPath, allowMissingAuth: true });
-  assert.equal(native.experiment.benchmark.name, "aisbench-native");
+  assert.equal(native.experiment.benchmark.name, "aisbench");
   assert.equal(native.experiment.components.driver.name, "aisbench-ssh");
-  assert.equal(native.experiment.reporter.name, "aisbench-native-markdown");
+  assert.equal(native.experiment.reporter.name, "markdown");
   assert.equal(native.experiment.benchmark.config.workload, undefined);
   await writeFile(experiment, JSON.stringify({ ...config, benchmark: { name: "aisbench" }, evaluation: { ...config.evaluation, workload: { type: "dataset", dataset: "gsm8k_gen", inputTokens: 1024, outputTokens: 1024, requests: 208 }, concurrency: [1, 8] } }));
   const fixed = await loadConfig(experiment, {}, {}, { networkConfigPath, allowMissingAuth: true });
@@ -113,7 +113,7 @@ async function checkConfig() {
   const generated = { ...config, benchmark: { name: "aisbench" }, evaluation: { target: structuredClone(config.evaluation.target), concurrency: [1, 8], workload: { type: "synthetic-multimodal", images: "multi_720p_5", textTokens: 32, requests: 16 } } };
   generated.evaluation.target.load.data = { mmmuParquetDir: "/data/MMMU" };
   await writeFile(experiment, JSON.stringify(generated));
-  assert.match(await cli(["run", experiment, "--dry-run"]), /aisbench-native-/u);
+  assert.match(await cli(["run", experiment, "--dry-run"]), /aisbench-/u);
   delete generated.evaluation.target.load.tokenizer;
   await writeFile(experiment, JSON.stringify(generated));
   assert.match(await cli(["run", experiment, "--dry-run"], false), /target\.load\.tokenizer/u);
@@ -133,8 +133,8 @@ async function checkReport() {
       await mkdir(join(paths.root, "performance", "outputs"), { recursive: true });
       await writeFile(join(paths.root, "performance", "outputs", "collection.json"), JSON.stringify(measured));
       return { summary: "completed fixture", usage: { inputTokens: null, outputTokens: null, totalTokens: null },
-        observations: { kind: "aisbench-native", schemaVersion: 1, unitId: key.unitId,
-          taskDigest: fingerprintConfig(workload.payload), phase: "performance", bundleDigest: workload.payload.bundleDigest,
+        observations: { kind: "aisbench", schemaVersion: 2, unitId: key.unitId,
+          planDigest: fingerprintConfig(workload.payload), phase: "performance", bundleDigest: workload.payload.bundleDigest,
           groups: [measured], collections: [] } };
     },
   };
@@ -145,7 +145,7 @@ async function checkReport() {
     const snapshot = await runEngine({ components, config: loaded, signal: new AbortController().signal });
     assert.equal(snapshot.run.status, "completed");
     assert.deepEqual(snapshot.records[0].assessment, { status: "valid" });
-    assert.equal(snapshot.records[0].collection.artifacts, "complete");
+    assert.equal(snapshot.records[0].collection.groups["work-products"].status, "complete");
     runDirectory = join(loaded.experiment.output.directory, snapshot.run.runId);
   } finally {
     await components.store.close();

@@ -34,7 +34,8 @@ export class ResourceScope implements ResourceScopeManager {
   private readonly planActions: CleanupAction[] = [];
 
   constructor(readonly kind: "stage" | "attempt", private readonly signal: AbortSignal,
-    private readonly context: Context, private readonly observe: Observe, private readonly shared?: Shared) {}
+    private readonly context: Context, private readonly observe: Observe, private readonly shared?: Shared,
+    private readonly returnLease?: (spec: { key: string; scope: "run" | "worker" }, reusable: boolean) => void) {}
 
   plan(actions: readonly CleanupAction[]): void {
     this.assertOpen();
@@ -88,6 +89,7 @@ export class ResourceScope implements ResourceScopeManager {
             this.observe(event, error);
             if (event.phase !== "collect" && event.status !== "completed") failures.push(error);
           });
+          if (pooled) this.returnLease?.({ key: spec.key, scope }, true);
           this.leases.delete(lease);
           if (failures.length) throw new AggregateError(failures, "Resource cleanup failed: " + key);
         })(),

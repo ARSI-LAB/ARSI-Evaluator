@@ -61,7 +61,7 @@ export class ResourcePool {
 
   attempt(signal: AbortSignal, defer: (dispose: Release) => void, releaseLate: (dispose: Release, label: string) => Promise<void>) {
     const held = new Set<string>();
-    const leases: Array<() => void> = [];
+    const leases = new Map<string, () => void>();
     const finished = new AbortController();
     let lastExclusive = -1;
     let usingShared = false;
@@ -97,17 +97,27 @@ export class ResourcePool {
         try {
           await bounded(() => previous, active);
           active.throwIfAborted();
-          leases.push(lease.resolve);
+          leases.set(name, lease.resolve);
         } catch (error) { lease.resolve(); throw error; }
       }
       // The key and declaration identify the allocator shared by all attempts of the same protocol.
       return await bounded(() => entry.value, active) as T;
     };
-    return { acquire, release: (reusable: boolean) => {
+    const returnLease = (spec: Pick<ResourceHandle<unknown>, "key" | "scope">, reusable: boolean) => {
+      const name = resourceKey(spec);
+      if (!held.delete(name)) return;
+      if (!reusable) this.closing.abort(new Error("Shared resource cleanup unconfirmed"));
+      leases.get(name)?.();
+      leases.delete(name);
+      lastExclusive = -1;
+      for (const key of leases.keys()) lastExclusive = Math.max(lastExclusive, this.declared.get(key)!.index);
+    };
+    return { acquire, returnLease, release: (reusable: boolean) => {
       finished.abort();
       // The next owner must never observe a resource whose cleanup is still uncertain.
       if (usingShared && !reusable) this.closing.abort(new Error("Shared resource cleanup unconfirmed"));
-      for (const unlock of leases.splice(0).reverse()) unlock();
+      for (const unlock of [...leases.values()].reverse()) unlock();
+      leases.clear();
     } };
   }
 

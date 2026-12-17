@@ -31,6 +31,7 @@ async function openSession(input: PreparedWorkload, context: ProtocolContext) {
 async function runDriver(driver: WorkloadDriver, task: PreparedWorkload, session: EnvironmentSession,
   active: AttemptContext, context: ProtocolContext, step: MeasurementStep) {
   return context.runStage({ id: step.name }, async stage => {
+    active = { ...active, resources: stage.resources };
     if (!driver.prepare) return driver.runWorkload(task.workload, session, active);
     const { value } = await stage.resources.acquire({ key: "driver", ownership: "owned",
       create: () => driver.prepare!(session, active),

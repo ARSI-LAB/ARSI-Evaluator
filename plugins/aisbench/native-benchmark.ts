@@ -23,7 +23,8 @@ export async function nativeFiles(config: NativeConfig, runtime: PluginFactoryCo
   return result;
 }
 
-export class NativeBenchmark implements WorkloadBenchmark {
+export class AisbenchBenchmark implements WorkloadBenchmark {
+  readonly resources = [{ key: "aisbench-input", scope: "run", sharing: "shared", state: "recreatable" }] as const;
   readonly validateSourceOnCompletedResume = true;
   constructor(readonly config: NativeConfig, private readonly runtime: PluginFactoryContext) {}
 
@@ -41,16 +42,10 @@ export class NativeBenchmark implements WorkloadBenchmark {
   async validatePrerequisites(ref: EvaluationUnit, snapshot: () => Promise<ResultSnapshot>): Promise<void> {
     if (!this.config.serviceProfiler) return;
     for (const record of (await snapshot()).records) {
-      if (record.errors.some(e => e.message.includes("stop_profile unconfirmed")) ||
-          inferenceResult(record)?.steps?.some(step => step.errors.some(e => e.message.includes("stop_profile unconfirmed"))) ||
+      if (record.errors.some(e => e.code === "CLEANUP_FAILED" || e.code === "CLEANUP_TIMEOUT") ||
+          inferenceResult(record)?.steps?.some(step => step.errors.some(e => e.code === "CLEANUP_FAILED" || e.code === "CLEANUP_TIMEOUT")) ||
           record.cleanupStatus === "unconfirmed") throw new Error("Cannot run next point: stop_profile unconfirmed");
-      const observations = inferenceResult(record)?.measurement?.observations;
-      if (!observations || typeof observations !== "object" || Array.isArray(observations) || !Array.isArray(observations.collections)) continue;
-      for (const collection of observations.collections) {
-        const profile = expectRecord(collection, "AISBench collection").profiling;
-        if (profile && String(expectRecord(profile, "AISBench profile").error).includes("stop_profile unconfirmed"))
-          throw new Error(`Cannot start ${ref.id}: stop_profile unconfirmed after ${record.key.unitId}`);
-      }
+
     }
   }
 
@@ -77,13 +72,13 @@ export class NativeBenchmark implements WorkloadBenchmark {
   async resolveSource(previous: SourceLock | null, signal: AbortSignal): Promise<SourceLock> {
     signal.throwIfAborted();
     const files = (await nativeFiles(this.config, this.runtime, signal)).map(({ path, sha256 }) => ({ path, sha256, origin: "experiment" }));
-    const source = { source: "aisbench:native", revision: "2", files, metadata: { bundleDigest: await bundleDigest(), configDigest: fingerprintConfig(this.config) } };
+    const source = { source: "aisbench", revision: "2", files, metadata: { bundleDigest: await bundleDigest(), configDigest: fingerprintConfig(this.config) } };
     if (previous && fingerprintConfig(previous) !== fingerprintConfig(source)) throw new TypeError("Native AISBench source or configuration changed");
     return source;
   }
 
   private *points(source: SourceLock) {
-    const id = `aisbench-native-${fingerprintConfig(source).slice(-16)}`;
+    const id = `aisbench-${fingerprintConfig(source).slice(-16)}`;
     const recordKey = fingerprintConfig(this.config);
     if (this.dataOnly) {
       yield { ref: { id, recordKey }, native: this.config };
@@ -106,7 +101,7 @@ export class NativeBenchmark implements WorkloadBenchmark {
     if (!point || ref.recordKey !== point.ref.recordKey) throw new TypeError("Invalid native AISBench task selection");
     const shareGenerated = this.config.multimodalGeneration && !this.dataOnly &&
       (new Set(this.config.concurrency).size > 1 || !!this.config.serviceProfiler);
-    const payload = { kind: "aisbench-native", schemaVersion: 1, native: point.native, files: source.files,
+    const payload = { kind: "aisbench", schemaVersion: 2, native: point.native, files: source.files,
       ...(shareGenerated ? { sharedGenerationCount: Math.max(...this.config.dataCount!) } : {}),
       bundleDigest: expectNonEmptyString(expectRecord(source.metadata, "source metadata").bundleDigest, "bundleDigest") };
     const taskFor = (phase?: "performance" | "profiling"): PreparedWorkload => {
@@ -133,12 +128,12 @@ export class NativeBenchmark implements WorkloadBenchmark {
   async verifyMeasurement(task: PreparedWorkload, result: Measurement, signal: AbortSignal) {
     signal.throwIfAborted();
     const evidence = expectRecord(result.observations, "native AISBench observations");
-    if (evidence.kind !== "aisbench-native" || evidence.schemaVersion !== 1 || evidence.taskDigest !== task.verification || !Array.isArray(evidence.groups))
+    if (evidence.kind !== "aisbench" || evidence.schemaVersion !== 2 || evidence.unitId !== task.id || evidence.bundleDigest !== await bundleDigest() || evidence.planDigest !== task.verification || !Array.isArray(evidence.groups))
       throw new TypeError("Native AISBench observations differ from the selected task");
     if (evidence.phase === "performance" && !evidence.groups.length)
       throw new TypeError("AISBench completed without any request measurements");
     if (evidence.phase === "profiling" && (evidence.groups.length || !Array.isArray(evidence.collections) || !evidence.collections.length))
       throw new TypeError("Missing AISBench diagnostic evidence");
-    return { passed: null, details: { measurement: "aisbench-native", groups: evidence.groups.length } };
+    return { passed: null, details: { measurement: "aisbench", groups: evidence.groups.length } };
   }
 }

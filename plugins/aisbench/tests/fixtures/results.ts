@@ -21,7 +21,12 @@ export function aisbenchRecord(): AttemptRecord {
     key: { runId: "run-1", unitId: `aisbench-${fingerprintConfig(summary.workload).slice(-16)}`, attemptId: "attempt-1" },
     schemaVersion: 4, executionStatus: "completed", assessment: { status: "valid" }, cleanupStatus: "cleaned",
     result: { schema: "inference.measurement", version: 1, payload: {
-      measurement: { summary: "AISBench completed", usage: { inputTokens: null, outputTokens: null, totalTokens: null }, observations: summary },
+      measurement: { summary: "AISBench completed", usage: { inputTokens: null, outputTokens: null, totalTokens: null }, observations: {
+        kind: "aisbench", schemaVersion: 2, unitId: "aisbench-" + fingerprintConfig(summary.workload).slice(-16),
+        bundleDigest: summary.bundleDigest, aisbenchVersion: summary.aisbenchVersion, phase: "performance",
+        planDigest: fingerprintConfig(summary.workload), collections: [], groups: [{ dataset: "gsm8k", model: "fixture",
+          concurrency: 16, status: "measured", totals: summary.rows[0]!, statistics: summary.rows, workload: summary.workload }],
+      } },
       verdict: { passed: null, details: { measurement: "aisbench", rowCount: 1, aisbenchVersion: "1.0.0" } },
     } }, errors: [],
     collection: { status: "complete", groups: { "work-products": { status: "complete", expected: 1, collected: 1, incomplete: 0, missing: 0 } } }, environments: { solve: null, verify: null },
@@ -36,7 +41,7 @@ export function aisbenchSnapshot(): ResultSnapshot {
     run: {
       schemaVersion: 4, preparationKind: "planned", protocol: { name: "infer-engine", version: "3", resultSchema: "inference.measurement",
         resultVersion: 1, layoutVersion: 2, root: "measurements", recovery: "single-run", subject: "fixture-model" }, runId: "run-1",
-      source: { source: "github:rayn-zzz/aisbench_auto_tools_prefix", revision: "ac06bd619726663ac8c7b0c84c9b3cdbb041b062",
+      source: { source: "aisbench", revision: "ac06bd619726663ac8c7b0c84c9b3cdbb041b062",
         files: [], metadata: { bundleDigest: "a".repeat(64) } },
       units: [record.key.unitId].map(id => ({ id, directory: createHash("sha256").update(id).digest("hex"), dimensions: null })), configFingerprint: "fixture-config",
       configSummary: { benchmark: "aisbench", executor: "aisbench-ssh", model: "fixture-model", environment: "local", scheduler: "local" },

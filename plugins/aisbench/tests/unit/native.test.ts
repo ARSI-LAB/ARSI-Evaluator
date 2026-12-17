@@ -7,9 +7,9 @@ import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { expect, test, vi } from "vitest";
 import type { PluginFactoryContext } from "arsi-evaluator";
-import { NativeBenchmark } from "../../native-benchmark.js";
+import { AisbenchBenchmark } from "../../native-benchmark.js";
 import { parseNativeConfig } from "../../native-config.js";
-import { NativePerformanceMetrics, NativeMarkdownReporter, readNativeGroups } from "../../native-results.js";
+import { AisbenchPerformanceMetrics, aisbenchReport, readNativeGroups } from "../../native-results.js";
 import { AisbenchSshDriver } from "../../driver.js";
 import { parseAisbenchSshConfig } from "../../config.js";
 import { AisbenchRemoteClient } from "../../ssh/client.js";
@@ -98,7 +98,7 @@ function factory(directory: string): PluginFactoryContext {
 test("hashes uploaded scripts and detects changes before execution", async () => {
   const root = await mkdtemp(join(tmpdir(), "native-input-"));
   try {
-    const benchmark = new NativeBenchmark(parseNativeConfig({ configFile: "./main.py", files: ["data.py"] }), factory(root));
+    const benchmark = new AisbenchBenchmark(parseNativeConfig({ configFile: "./main.py", files: ["data.py"] }), factory(root));
     await writeFile(join(root, "main.py"), "from data import datasets");
     await writeFile(join(root, "data.py"), "datasets=[]");
     const source = await benchmark.resolveSource(null, new AbortController().signal);
@@ -114,7 +114,7 @@ test.each([false, true])("runs one selected concurrency point with service colle
   const runtime = factory(root);
   const config = parseNativeConfig({ ...selection, concurrency: [1, 8], dataCount: 2,
     ...(collect ? { engineMetrics: ["engine:waiting"] } : {}) });
-  const bench = new NativeBenchmark(config, runtime);
+  const bench = new AisbenchBenchmark(config, runtime);
   const source = await bench.resolveSource(null, signal);
   await expect(bench.resolveSource({ ...source, revision: "1" }, signal)).rejects.toThrow(/changed/);
   const refs = [];
@@ -156,16 +156,16 @@ test.each([false, true])("runs one selected concurrency point with service colle
     if (!record) throw new Error("Missing fixture record");
     record.key = key;
     Object.assign(inferenceResult(record)!, { verdict, measurement: result });
-    const metrics = await new NativePerformanceMetrics().calculate(snapshot);
+    const metrics = await new AisbenchPerformanceMetrics().calculate(snapshot);
     expect(metrics.points[0]).toMatchObject({ status: "partial", groups: [{ concurrency: 1, status: "measured" }, { concurrency: 1, status: "missing" }] });
-    expect(await new NativeMarkdownReporter().render(snapshot)).toContain("33 ms");
+    expect((await aisbenchReport.sections({ snapshot, metrics: {}, evidenceRoot: "" }))[0]?.lines.join("\n")).toContain("33 ms");
     if (collect) {
       expect(metrics.points[0]).toMatchObject({ collections: [{ concurrency: 1 }] });
       const raw = inferenceResult(record)?.measurement?.observations;
       if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("Missing native observations");
       raw.collections = [{ dataset: "textvqa", concurrency: 1, performanceStatus: "measured",
         profiling: { status: "skipped", error: "Incomplete performance window" } }];
-      expect(await new NativeMarkdownReporter().render(snapshot)).toContain("Ascend profiling · skipped");
+      expect((await aisbenchReport.sections({ snapshot, metrics: {}, evidenceRoot: "" }))[0]?.lines.join("\n")).toContain("Ascend profiling · skipped");
     }
     expect(await readFile(join(paths.execution, "native-summary.json"), "utf8")).not.toContain("private");
     expect(await readNativeGroups(paths.execution)).toEqual([]);
@@ -179,9 +179,16 @@ async function unexpected(): Promise<never> { throw new Error("Unexpected enviro
 test("generated inputs are shared across point jobs and each job gets its paired request count", async () => {
   const root = await mkdtemp(join(tmpdir(), "native-shared-"));
   const signal = new AbortController().signal, runtime = factory(root);
-  const bench = new NativeBenchmark(parseNativeConfig({ ...generated, dataCount: [2, 5] }), runtime);
+  const bench = new AisbenchBenchmark(parseNativeConfig({ ...generated, dataCount: [2, 5] }), runtime);
   const solver = new AisbenchSshDriver(parseAisbenchSshConfig({ remote: { ssh: { host: "fixture", user: "u" },
     pythonExecutable: "/python", aisbenchVersion: "fixture", workRoot: "/jobs" }, tokenizerPath: "/vl" }), runtime);
+  const input: { manifest?: string; release?(active: AbortSignal): Promise<void> } = {};
+  const resources: import("arsi-evaluator").ResourceScopeManager = {
+    async acquire<T>(spec: import("arsi-evaluator").ResourceDefinition<T>) {
+      expect(spec).toMatchObject({ key: "aisbench-input", scope: "run", ownership: "owned" });
+      return { value: input as T, active: true, async release() {} };
+    }, plan: unexpected,
+  };
   let batch = 0, count = 0;
   const manifest = "/jobs/first/generated-input/data/manifest.json";
   const calls = vi.spyOn(AisbenchRemoteClient.prototype, "call").mockResolvedValue({});
@@ -207,19 +214,19 @@ test("generated inputs are shared across point jobs and each job gets its paired
       const paths = { root: dir, execution: join(dir, "agent"), products: join(dir, "artifacts"), validation: join(dir, "verifier") };
       const session = { id: "local", metadata: {}, workdir: ".", executionOutputDir: ".", validationOutputDir: ".",
         start: unexpected, upload: unexpected, download: unexpected, exportState: unexpected, restoreState: unexpected, dispose: unexpected };
-      const result = await solver.runWorkload(task.workload, session, { key: { runId: "run", attemptId: "a", unitId: ref.id }, paths, signal });
+      const result = await solver.runWorkload(task.workload, session, { key: { runId: "run", attemptId: "a", unitId: ref.id }, paths, signal, resources });
       expect(result.observations).toMatchObject({ groups: [{ concurrency: batch, status: "measured" }] });
     }
     expect(calls.mock.calls[0]?.[3]).toMatchObject({ config: { generationCount: 5, native: { dataCount: [2], concurrency: [1] } } });
     expect(calls.mock.calls[1]?.[3]).toMatchObject({ config: { native: { dataCount: [5], concurrency: [8], multimodalManifest: manifest } } });
-    await solver.dispose();
+    await input.release?.(signal);
     expect(calls.mock.calls[2]?.[0]).toBe("release-generated-input");
   } finally { vi.restoreAllMocks(); await rm(root, { recursive: true, force: true }); }
 });
 
 test("native-owned concurrency and dataset-only operations retain their distinct semantics", async () => {
   const signal = new AbortController().signal;
-  const benchmark = new NativeBenchmark(parseNativeConfig({ remoteConfigFile: "/cfg.py" }), factory("."));
+  const benchmark = new AisbenchBenchmark(parseNativeConfig({ remoteConfigFile: "/cfg.py" }), factory("."));
   const source = await benchmark.resolveSource(null, signal);
   const refs = [];
   for await (const ref of benchmark.enumerate(source, signal)) refs.push(ref);
@@ -231,7 +238,7 @@ test("native-owned concurrency and dataset-only operations retain their distinct
     { ...generated, multimodalAction: "prepare", multimodalGeneration: { ...generated.multimodalGeneration, outputDirectory: "/data" } },
     { multimodalManifest: "/data/manifest.json", multimodalAction: "validate" },
   ]) {
-    const operation = new NativeBenchmark(parseNativeConfig(config), factory("."));
+    const operation = new AisbenchBenchmark(parseNativeConfig(config), factory("."));
     const refs = [];
     for await (const ref of operation.enumerate(await operation.resolveSource(null, signal), signal)) refs.push(ref);
     expect(refs).toHaveLength(1);
@@ -240,9 +247,10 @@ test("native-owned concurrency and dataset-only operations retain their distinct
 });
 
 test("a missing stop_profile confirmation blocks the following baseline", async () => {
-  const benchmark = new NativeBenchmark(parseNativeConfig({ ...selection, concurrency: [1, 8], measurementMode: "all", serviceProfiler: { exclusive: true, provider: "sglang", traceDirectory: "/trace" } }), factory("."));
+  const benchmark = new AisbenchBenchmark(parseNativeConfig({ ...selection, concurrency: [1, 8], measurementMode: "all", serviceProfiler: { exclusive: true, provider: "sglang", traceDirectory: "/trace" } }), factory("."));
   const snapshot = aisbenchSnapshot();
   const solve = inferenceResult(snapshot.records[0])!.measurement!;
+  snapshot.records[0]!.cleanupStatus = "unconfirmed";
   solve.observations = { collections: [{ profiling: { status: "failed", error: "stop_profile unconfirmed" } }] };
   await expect(benchmark.validatePrerequisites({ id: "next", recordKey: 8 }, async () => snapshot)).rejects.toThrow(/stop_profile unconfirmed/u);
 });

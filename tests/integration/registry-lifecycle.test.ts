@@ -31,7 +31,7 @@ test("unregistering a component also removes its doctor and inspect callbacks", 
     for (const command of ["doctor", "inspect"] as const) {
       const names = [...registry.ctx.evaluator.experimentCommands(selected, command)].map(entry => entry.name);
       expect(names).not.toContain(name);
-      expect(names).toContain("aisbench-native");
+      expect(names.filter(n => n === "aisbench")).toHaveLength(1);
     }
   } finally { await registry.dispose(); }
 });

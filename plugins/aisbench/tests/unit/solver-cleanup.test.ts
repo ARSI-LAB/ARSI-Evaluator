@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AisbenchSshDriver } from "../../driver.js";
 import { AisbenchRemoteClient } from "../../ssh/client.js";
-import { parseAisbenchSshConfig, parseWorkload } from "../../config.js";
+import { parseAisbenchSshConfig } from "../../config.js";
 import { bundleDigest } from "../../ssh/bundle.js";
 import type { EnvironmentSession } from "arsi-evaluator";
 
@@ -24,8 +24,8 @@ test.each([true, false])("transport failure reconciles remote ownership; termina
     .mockRejectedValueOnce(new Error("transport disconnected"))
     .mockResolvedValueOnce(status(terminal ? "cancelled" : "running"));
   try {
-    const work = solver.runWorkload({ id: "task", label: "fixture", payload: { kind: "aisbench", schemaVersion: 1,
-      workload: parseWorkload({}), bundleDigest: await bundleDigest() } }, session, {
+    const work = solver.runWorkload({ id: "task", label: "fixture", payload: { kind: "aisbench", schemaVersion: 2,
+      native: { remoteConfigFile: "/fixture.py" }, files: [], bundleDigest: await bundleDigest() } }, session, {
       key: { runId: "run", unitId: "task", attemptId: "attempt" },
       paths: { root: directory, execution: join(directory, "agent"), products: join(directory, "artifacts"), validation: join(directory, "verifier") },
       signal: new AbortController().signal,
@@ -43,7 +43,7 @@ test.each([true, false])("transport failure reconciles remote ownership; termina
     const sessionLog = await readFile(join(directory, "agent/session.jsonl"), "utf8");
     expect(sessionLog.trimEnd().split("\n").map(line => JSON.parse(line).operation)).toEqual(["deploy", "status", "start"]);
     expect(sessionLog).not.toContain("fixture-secret");
-    const marker = readFile(join(directory, "performance/outputs/cleanup-unconfirmed.json"), "utf8");
+    const marker = readFile(join(directory, "performance/cleanup-unconfirmed.json"), "utf8");
     if (terminal) await expect(marker).rejects.toMatchObject({ code: "ENOENT" });
     else expect(JSON.parse(await marker).jobDir).toContain("/jobs/");
   } finally { vi.restoreAllMocks(); await rm(directory, { recursive: true, force: true }); }

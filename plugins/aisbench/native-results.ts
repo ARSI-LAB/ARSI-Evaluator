@@ -2,7 +2,7 @@ import { serviceMetricFiles } from "arsi-evaluator";
 import { inferenceResult } from "arsi-evaluator";
 import { glob, readFile } from "node:fs/promises";
 import { dirname, join, posix } from "node:path";
-import type { AttemptRecord, JsonValue, Metrics, Reporter, ResultSnapshot } from "arsi-evaluator";
+import type { AttemptRecord, JsonValue, Metrics, ReportContributor, ResultSnapshot } from "arsi-evaluator";
 import { parseCsv } from "./ssh/csv.js";
 import { pointStatus, recordsByTask } from "./metrics.js";
 import { expectRecord } from "./validation.js";
@@ -90,7 +90,7 @@ export async function readNativeGroups(root: string, concurrency?: number[], exp
 function phaseResults(record: AttemptRecord | undefined, unitId: string, digest: unknown) {
   if (!record) return;
   const result = inferenceResult(record);
-  if (!result) return;
+  if (!result || (!result.steps && pointStatus(record) !== "completed")) return;
   const steps = result.steps ?? [{ name: "", measurement: result.measurement, verdict: result.verdict, errors: record.errors }];
   const groups: JsonValue[] = [], collections: JsonValue[] = [];
   let managed = false, formal = false;
@@ -105,7 +105,7 @@ function phaseResults(record: AttemptRecord | undefined, unitId: string, digest:
       if (phase === "profiling") collections.push({ dataset: "diagnostic", profiling: { status: "failed", error: step.errors.map(e => e.message).join(", ") || "Incomplete diagnostic" } });
       continue;
     }
-    if (data.phase !== phase || data.kind !== "aisbench-native" || data.unitId !== unitId || data.bundleDigest !== digest || !Array.isArray(data.groups))
+    if (data.schemaVersion !== 2 || data.phase !== phase || data.kind !== "aisbench" || data.unitId !== unitId || data.bundleDigest !== digest || !Array.isArray(data.groups))
       throw new TypeError("Invalid AISBench phase evidence");
     if (phase === "performance") groups.push(...data.groups);
     if (Array.isArray(data.collections)) collections.push(...data.collections);
@@ -120,9 +120,10 @@ function phaseResults(record: AttemptRecord | undefined, unitId: string, digest:
     : groups.length || collections.length ? "partial" : state, groups, collections, managed: true };
 }
 
-export class NativePerformanceMetrics implements Metrics {
+export class AisbenchPerformanceMetrics implements Metrics {
+  readonly reporting = aisbenchReport;
   readonly series = aisbenchMeasurementFiles;
-  readonly name = "aisbench-native-performance";
+  readonly name = "aisbench-performance";
   async compute(snapshot: ResultSnapshot) {
     const value = await this.calculate(snapshot);
     const series = this.series(snapshot, value);
@@ -132,17 +133,22 @@ export class NativePerformanceMetrics implements Metrics {
   }
 
   async calculate(snapshot: ResultSnapshot) {
-    if (snapshot.run.protocol.resultSchema !== "inference.measurement" || snapshot.run.source?.source !== "aisbench:native") return { applicable: false, points: [] };
+    if (snapshot.run.protocol.resultSchema !== "inference.measurement" || snapshot.run.source?.source !== "aisbench") return { applicable: false, points: [] };
     const records = recordsByTask(snapshot);
     const digest = expectRecord(snapshot.run.source.metadata, "AISBench source").bundleDigest;
     const points = snapshot.run.units.map(unit => unit.id).map((unitId): { unitId: string; status: string; groups: JsonValue[]; collections?: JsonValue[]; manifestPath?: string; managed?: boolean } => {
       const record = records.get(unitId);
       const status = pointStatus(record);
+      const raw = record && inferenceResult(record)?.measurement?.observations;
+      const provenance = snapshot.run.runtimeProvenance;
+      if (raw && provenance && (typeof raw !== "object" || Array.isArray(raw) ||
+          provenance.bundleDigest !== raw.bundleDigest || provenance.aisbenchVersion !== raw.aisbenchVersion))
+        throw new TypeError("AISBench measurement differs from runtime provenance");
       const phases = phaseResults(record, unitId, digest);
       if (phases) return phases;
       if (status !== "completed") return { unitId, status, groups: [] };
       const evidence = expectRecord(inferenceResult(record)?.measurement?.observations, "native AISBench evidence");
-      if (evidence.kind !== "aisbench-native" || evidence.schemaVersion !== 1 || evidence.bundleDigest !== digest ||
+      if (evidence.kind !== "aisbench" || evidence.schemaVersion !== 2 || evidence.bundleDigest !== digest ||
           evidence.unitId !== unitId || !Array.isArray(evidence.groups)) throw new TypeError("Invalid native AISBench evidence");
       const groups: JsonValue[] = evidence.groups;
       if (evidence.datasetOperation) {
@@ -166,14 +172,14 @@ export class NativePerformanceMetrics implements Metrics {
   }
 }
 
-export class NativeMarkdownReporter implements Reporter {
-  async render(snapshot: ResultSnapshot) {
-    const { points } = await new NativePerformanceMetrics().calculate(snapshot);
-    const lines = ["# AISBench 原生性能报告", "", `Run ${escaped(snapshot.run.runId)} · ${escaped(snapshot.run.status)}`, ""];
-    lines.push("[分类指标](metrics/index.json)", "");
+export const aisbenchReport: ReportContributor = {
+  id: "aisbench",
+  async sections({ snapshot, evidenceRoot }) {
+    const { points } = await new AisbenchPerformanceMetrics().calculate(snapshot);
+    const lines = ["## AISBench", ""];
     for (const point of points) {
       const record = snapshot.records.find(r => r.key.unitId === point.unitId);
-      const root = record ? resultDirectory(snapshot.run, record.key) + "/" : "";
+      const root = record ? evidenceRoot + resultDirectory(snapshot.run, record.key) + "/" : "";
       lines.push(`## ${escaped(point.unitId)} · ${escaped(point.status)}`, "");
       if (point.manifestPath) lines.push(`远端多模态数据清单 ${escaped(point.manifestPath)}`, "");
       else if (!point.groups.length && !point.collections?.some(c => expectRecord(c, "collection").profiling)) lines.push("未取得可识别的原生性能测量。请查看该测量点的日志和 outputs 目录。", "");
@@ -181,6 +187,7 @@ export class NativeMarkdownReporter implements Reporter {
         const group = expectRecord(value, "native performance group");
         lines.push(`### ${escaped(String(group.model))} / ${escaped(String(group.dataset))}`, "",
           `状态 ${escaped(String(group.status))} · 配置并发 ${escaped(String(group.concurrency ?? "—"))}`, "");
+        if (group.workload) lines.push(escaped(JSON.stringify(group.workload)), "");
         if (typeof group.file === "string") lines.push(`原生文件 ${escaped((root ? root + "performance/" : "") + group.file)}`, "");
         lines.push("| 原生指标 | 结果 |", "| --- | --- |");
         for (const [key, amounts] of Object.entries(expectRecord(group.totals, "native totals")))
@@ -239,6 +246,6 @@ export class NativeMarkdownReporter implements Reporter {
         }
       }
     }
-    return lines.join("\n");
-  }
-}
+    return [{ id: "aisbench", lines }];
+  },
+};
