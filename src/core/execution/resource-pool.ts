@@ -51,7 +51,7 @@ export class ResourcePool {
       entry = { value, queue: Promise.resolve(), dispose: async signal => {
         // A late allocation still gets released even if the caller's cleanup budget has expired.
         const result = await value.then(resource => ({ resource }), () => undefined);
-        if (result) await spec.dispose(result.resource, signal.aborted ? AbortSignal.timeout(60_000) : signal);
+        if (result) await spec.dispose(result.resource, signal);
       } };
       this.entries.set(key, entry);
       void value.catch(() => { if (this.entries.get(key) === entry) this.entries.delete(key); });
@@ -111,15 +111,15 @@ export class ResourcePool {
     } };
   }
 
-  close(timeoutMs = 60_000): Promise<void> {
+  close(timeoutMs = 120_000): Promise<void> {
     this.closing.abort();
     return this.drain ??= this.release(timeoutMs);
   }
 
   private async release(timeoutMs: number) {
     const errors: unknown[] = [];
+    const cleanup = AbortSignal.timeout(Math.max(1, Math.ceil(timeoutMs)));
     for (const entry of [...this.entries.values()].reverse()) {
-      const cleanup = AbortSignal.timeout(timeoutMs);
       try { await bounded(() => entry.dispose(cleanup), cleanup); }
       catch (error) { errors.push(error); }
     }

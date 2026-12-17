@@ -13,3 +13,44 @@ export interface ResourceHandle<T> {
   create(signal: AbortSignal): Promise<T>;
   dispose(resource: T, signal: AbortSignal): Promise<void>;
 }
+
+export type ResourceScope = "stage" | "attempt" | "worker" | "run";
+export type ResourceOwnership = "owned" | "borrowed" | "operation";
+export type CleanupPhase = "stop" | "confirm" | "collect" | "release";
+export type CleanupReason = "completed" | "failed" | "timed-out" | "cancelled";
+export type CleanupContext = {
+  signal: AbortSignal;
+  reason: CleanupReason;
+  remainingMs(): number;
+};
+export interface CleanupAction {
+  id: string;
+  phase: CleanupPhase;
+  after?: readonly string[];
+  requires?: readonly string[];
+  run(context: CleanupContext): Promise<void>;
+}
+export type CleanupEvent = {
+  id: string;
+  phase: CleanupPhase;
+  status: "completed" | "failed" | "timed-out" | "skipped" | "unconfirmed";
+  durationMs: number;
+  blockedBy?: string;
+};
+type Actions<T> = Partial<Record<CleanupPhase, (value: T, context: CleanupContext) => Promise<void>>>;
+type ResourceSpec = { key: string; scope?: ResourceScope };
+export type ResourceDefinition<T> = ResourceSpec & (
+  | { ownership: "owned"; create(signal: AbortSignal): Promise<T>; cleanup: Actions<T> }
+  | { ownership: "borrowed"; acquire(signal: AbortSignal): Promise<T>; returnLease?(value: T, context: CleanupContext): Promise<void> }
+  | { ownership: "operation"; target: ResourceLease<unknown>; control(): Promise<boolean>;
+      start(signal: AbortSignal): Promise<T>; cleanup: Actions<T> }
+);
+export interface ResourceLease<T> {
+  readonly value: T;
+  readonly active: boolean;
+  release(): Promise<void>;
+}
+export interface ResourceScopeManager {
+  acquire<T>(spec: ResourceDefinition<T>): Promise<ResourceLease<T>>;
+  plan(actions: readonly CleanupAction[]): void;
+}
