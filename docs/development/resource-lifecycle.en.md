@@ -34,7 +34,7 @@ sequenceDiagram
   A->>A: Verify and commit files
 ```
 
-Each `runStage({ id }, fn)` gets a sequence number. The framework closes its resources when it ends. Use `activity(name, fn)` for timing, progress and cancellation within one stage. A solver may make many requests in that stage. Environment requests declare `access` explicitly. Request `public` for the public workspace or `private` for verification materials. Stage names grant no credentials. Only the authorized runtime slot receives native authentication. The benchmark factory has no access to that instance.
+Each `runStage({ id }, fn)` gets a sequence number. The framework closes its resources when it ends. Use `activity(name, fn)` for timing, progress and cancellation within one stage. A solver may make many requests in that stage. Environment requests declare `access` explicitly. Use `executionAccess` for public input and `privateAccess` for private validation. Stage names grant no credentials. Only the authorized runtime slot receives native authentication. The benchmark factory has no access to that instance.
 
 | Where to acquire | Lifetime | Example |
 | --- | --- | --- |
@@ -94,3 +94,16 @@ The adapter creates `.arsi-profile.control` exclusively and verifies its owner a
 The [memory example](../../tests/fixtures/memory/plugin.mjs) calls `registerDomain` with `components`, `configuration`, `execution` and `results`. The configuration resolver uses `configCatalog()` to read profiles and explicit configuration tables. The registry keeps execution factories. The example starts a run-scoped listener, borrows an address, opens a write session, retrieves and evaluates. Look under `observations/` and `metrics/quality/recall.json`.
 
 Domains and benchmarks can provide `reporting.sections`, `unitReports` and `diagnostics.requirements`. Metrics can supply report content. Markdown sorts contributions by order and identifier. Offline rebuild loads reporting components without starting the workload. Diagnostics only probe read access. See [adding a domain](add-domain.en.md) and [plugin development](plugins.en.md).
+
+## Access and restart recovery
+
+Supply the same `EnvironmentAccess` during preparation and execution. Both the host and provider check material visibility, workspace and input access, network, installation, mounts, execution user, authentication and outputs. Public environments reject private build contexts. Private validation cannot install an executor or bind its native login. Only trusted host adapters can grant authentication. Local runs under the host account and rejects requests for enforced offline or read-only isolation.
+
+Each execution node keeps private version 1 receipts under `$HOME/.arsi-evaluator/resource-state/<attempt-digest>/`. Receipts identify the attempt, scope, owner, provider, operation and target digest. Ray does not download these files.
+
+1. Inspect the original node and validate attempt identity and directory permissions. An absent receipt alone cannot confirm termination.
+2. On Linux, verify boot ID, process group, session and creation time before signalling the process group. Windows uses job objects. AISBench also checks the job fingerprint, restart token and supervisor identity, including immediately before escalation.
+3. Confirm writers first, then check the identity of the temporary workspace. Preserve unresolved resources. Never reclaim by PID, path prefix or lock age alone.
+4. Global profiling requires explicit exclusivity and a matching lease version, target and owner. A controller crash does not transfer control. Have the service owner check the previous controller and recording window before reconciling a stranded lease.
+
+A provider implements `recoverResource(record, signal)` and returns `confirmed`, `unknown` or `unhandled`. Only confirmation retires the receipt. Collection errors are recorded separately from release failures.

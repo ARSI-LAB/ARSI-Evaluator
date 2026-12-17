@@ -82,3 +82,7 @@ python3 scripts/read-results.py <run-dir>
 ## Evidence and recovery
 
 Read `collection.status` and enumerate `collection.groups`. A group records expected, collected, missing and incomplete counts. A missing group means no such evidence was registered. `cleanup.issues` describes failed or blocked actions. `cleanup.quarantine` locates node-local data outside this publication. Read `accounting.observations` by source, ID, unit and stage. The version 2 accounting metric aggregates all attempts into `data.meters`. See [lifecycle](../../development/resource-lifecycle.en.md).
+
+## Locating failures
+
+`phase` locates the failure in the common workflow. `stage` identifies the domain activity. A verification failure can have `phase: execute` and `stage: verify`. Look up the timings separately in `phaseDurationMs` and `stageDurationMs`, or in `phases` and `stages` under `efficiency/duration`. They overlap and must not be added to compute wall time. `manifest.executorRuntime` identifies the runtime. Private recovery receipts stay on the execution node.

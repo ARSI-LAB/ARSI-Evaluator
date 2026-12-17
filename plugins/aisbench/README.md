@@ -101,7 +101,7 @@ plugins/aisbench/
 ├── index.ts, cordis.patch.yaml      # 四类组件注册、显式加载
 ├── config.ts, validation.ts        # 插件配置校验
 ├── benchmark.ts, driver.ts         # 测量点、SSH 生命周期
-├── evidence.ts, metrics.ts, reporter.ts
+├── evidence.ts, metrics.ts, native-results.ts
 ├── ssh/{client,csv,bundle}.ts       # 传输、解析、资源完整性
 ├── profiles/aisbench.yaml          # 默认组合
 ├── runtime/remote.py               # 远端 supervisor
@@ -120,3 +120,7 @@ plugins/aisbench/
 `pnpm --dir plugins/aisbench check:package` 打包已构建的宿主和插件，在源码目录外新建消费者安装 tarball，验证加载隔离、doctor、dry-run、provider 版本和无凭据离线报告。需能安装宿主依赖；私有依赖不可访问时可用 `--dependency-overrides <json-file>` 显式提供本地 `.tgz`，结果会记录替代项。
 
 上游 [aisbench_auto_tools_prefix](https://github.com/rayn-zzz/aisbench_auto_tools_prefix/tree/ac06bd619726663ac8c7b0c84c9b3cdbb041b062) 固定 revision 为 `ac06bd619726663ac8c7b0c84c9b3cdbb041b062`，来源和许可见 [NOTICE](runtime/upstream/NOTICE.md) 与 [LICENSE](runtime/upstream/LICENSE)。
+
+## 作业中断后的检查
+
+同一 SSH 作业由服务端锁保护。开始请求的响应丢失时，Driver 仍可用本次尝试身份查询并取消作业。远端按作业指纹和重试令牌核对归属，发送停止信号和升级强制停止前都要验证进程身份。无法确认时，保留远端目录并停止后续调度。只在得到终态后下载证据。用户提供的输入目录、分词器和持久化制数结果由用户管理。详见[恢复流程](../../docs/development/resource-lifecycle.md)。

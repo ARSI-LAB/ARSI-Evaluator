@@ -60,3 +60,21 @@ pnpm exec vitest run tests/integration/domain-protocol.test.ts
 [插件注册接口](plugins.md) · [源码架构](architecture.md) · [结果文件](../users/reference/results.zh-CN.md) · [完整测试](../../tests/integration/domain-protocol.test.ts)
 
 [资源生命周期和扩展接口](resource-lifecycle.md)
+
+## 提供可复用的报告内容
+
+`sections` 返回有稳定 ID 的区块。`blocks` 支持标题、文字、列表、提示、表格和证据链接。表格行与列宽度必须相同。组件提交原始文字和相对运行目录的路径，渲染器负责转义、路径校验与独立报告的链接前缀。离线重建只读取快照和指标。
+
+```ts
+const reporting: ReportContributor = {
+  id: "memory",
+  sections({ snapshot }) {
+    return [{ id: "coverage", blocks: [
+      { type: "heading", level: 2, text: "Memory Evaluation" },
+      { type: "table", columns: ["Selected", "Recorded"],
+        rows: [[snapshot.run.units.length, snapshot.records.length]] },
+      { type: "evidence", label: "Results", path: "results.jsonl" },
+    ] }];
+  },
+};
+```

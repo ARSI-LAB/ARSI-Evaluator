@@ -60,3 +60,21 @@ The example shares a listener across the run and gives each conversation exclusi
 [Plugin registration](plugins.en.md) · [Architecture](architecture.en.md) · [Result files](../users/reference/results.md) · [Complete tests](../../tests/integration/domain-protocol.test.ts)
 
 [Resource lifecycle and extension points](resource-lifecycle.en.md)
+
+## Contributing report content
+
+Return sections with stable IDs. Use headings, text, lists, notices, tables and evidence links in `blocks`. Each row must match the header width. Provide plain text and run-relative paths. The renderer escapes values, validates paths and resolves links for unit reports. Offline rebuilding uses only the snapshot and metrics.
+
+```ts
+const reporting: ReportContributor = {
+  id: "memory",
+  sections({ snapshot }) {
+    return [{ id: "coverage", blocks: [
+      { type: "heading", level: 2, text: "Memory Evaluation" },
+      { type: "table", columns: ["Selected", "Recorded"],
+        rows: [[snapshot.run.units.length, snapshot.records.length]] },
+      { type: "evidence", label: "Results", path: "results.jsonl" },
+    ] }];
+  },
+};
+```
