@@ -74,7 +74,7 @@ Playbook 省略 `output`，使用 Evaluator 安装目录下的 `results/<Benchma
 
 运行前设置 YAML 实际引用的环境变量。用 `arsi-evaluator inspect <yaml>` 查看展开配置。启动新实验用 `run`，重建已有报告用 `report <运行目录>`。是否能够续跑以及结果保存在哪里，见[读取评测结果](../docs/users/reference/results.zh-CN.md)。
 
-- **智能体做题**。用 `run.maxTasks: 2` 小范围试跑。`run.offset: 10` 和 `run.maxTasks: 5` 表示跳过前 10 题，再做 5 题。改为全量时新建运行。SimpleQA 和 HealthBench 的示例另配 `services.judge`，还要设置 `JUDGE_MODEL_NAME`、`JUDGE_MODEL_ENDPOINT` 和 `JUDGE_MODEL_API_KEY`。
+- **智能体做题**。用 `run.maxUnits: 2` 小范围试跑。`run.offset: 10` 和 `run.maxUnits: 5` 表示跳过前 10 题，再做 5 题。改为全量时新建运行。SimpleQA 和 HealthBench 的示例另配 `services.judge`，还要设置 `JUDGE_MODEL_NAME`、`JUDGE_MODEL_ENDPOINT` 和 `JUDGE_MODEL_API_KEY`。
 - **测推理服务**。AgentX 按时间窗口或 `evaluation.workload.traces` 回放会话。AISBench 用 `evaluation.workload.requests` 控制请求数。每档并发单独记录。要重新压测就新建运行。
 - **测算子**。为 [kernel](kernel/existing.yaml) 设置 `KERNEL_MANIFEST` 和 `KERNEL_EVAL_PYTHON`。用 `benchmark.config.operation` 选择操作，不需要模型密钥。
 

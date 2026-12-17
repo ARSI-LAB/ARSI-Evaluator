@@ -61,7 +61,7 @@ test.skipIf(!available)("Jobs gateway routes live retries by IPC and submits pac
     });
     const client = new JobsClient(`https://127.0.0.1:${port}`, await readFile(join(security, "cert.pem")), token);
     const request = (requestId: string) => client.call(`/jobs/${jobId}/retry`, {
-      runId, requestId, taskIds: ["a"], reason: "network restored", pluginVersions: {}, serviceAuth: { default: "fixture-key" },
+      runId, requestId, unitIds: ["a"], reason: "network restored", pluginVersions: {}, serviceAuth: { default: "fixture-key" },
     });
     expect(await request("original")).toMatchObject({ requestId: "original", status: "accepted" });
     expect(await request("original")).toMatchObject({ requestId: "original", status: "accepted" });

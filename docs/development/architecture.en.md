@@ -8,7 +8,7 @@ They share **run management, unit selection and dispatch, and a record for each 
 
 | Question | Responsible code | Example |
 | --- | --- | --- |
-| What can be evaluated? | The benchmark or workload source, `TaskSource` | List a question, a load point or a kernel as a selectable unit |
+| What can be evaluated? | The benchmark or workload source, `UnitSource` | List a question, a load point or a kernel as a selectable unit |
 | Where does it run, when does it stop and where is it saved? | `core` using environment, scheduler and store interfaces | Assign attempt IDs, enforce deadlines, collect files and release resources |
 | How is a unit evaluated? | The domain's `EvaluationProtocol` | Answer and grade, issue requests and measure, or execute and check a candidate |
 | What can we conclude? | Protocol `assess`, then metrics and reports over saved results | A wrong answer can be a valid zero. A service measurement can be valid without a score |
@@ -98,9 +98,9 @@ flowchart TD
 
 Suppose the first of two questions completes immediately and the second needs one retry after a network failure. The run still contains two questions. It keeps all three attempts and selects results by question, so the retry does not inflate the count.
 
-A `Run` records configuration, plugin versions, protocol identity, sources and the selected units. An `EvaluationUnit` is the smallest schedulable item. It has a stable `id`, a `recordKey` and optional `dimensions`. The CLI and worker messages use `taskId` for its ID. Each execution creates an `Attempt` with a distinct `attemptId`. The protocol decides whether recovery is allowed and organizes the internal steps. The scheduler dispatches the whole unit.
+A `Run` records configuration, plugin versions, protocol identity, sources and the selected units. An `EvaluationUnit` is the smallest schedulable item. It has a stable `id`, a `recordKey` and optional `dimensions`. The CLI and worker messages use `unitId` for its ID. Each execution creates an `Attempt` with a distinct `attemptId`. The protocol decides whether recovery is allowed and organizes the internal steps. The scheduler dispatches the whole unit.
 
-[TaskSource](../../src/core/contracts/protocol.ts) enumerates units. Implement `planRun` for batch preparation or pipelined preparation with a supporting local scheduler. Other sources prepare units on demand at the executing node. The optional `validatePrerequisites` hook can consult committed results, for example before admitting diagnostics that rely on prior measurements.
+[UnitSource](../../src/core/contracts/protocol.ts) enumerates units. Implement `planRun` for batch preparation or pipelined preparation with a supporting local scheduler. Other sources prepare units on demand at the executing node. The optional `validatePrerequisites` hook can consult committed results, for example before admitting diagnostics that rely on prior measurements.
 
 [executeAttempt](../../src/core/execution/attempt.ts) creates the same context for every protocol. The host owns cancellation, deadlines, cleanup, timing, redaction, evidence collection and commit. The protocol checks prepared input with `parseTask`, arranges its own steps in `execute`, validates the payload through `codec.parse` and returns an assessment through `assess`. Protocols submit their output only. Pass the active `AbortSignal` to setup, requests and subprocesses.
 

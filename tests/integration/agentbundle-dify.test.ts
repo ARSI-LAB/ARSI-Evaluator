@@ -141,7 +141,7 @@ function fakeSession(agentDir: string): EnvironmentSession {
 }
 
 async function attemptContext(name: string): Promise<AttemptContext> {
-  const key: AttemptKey = { runId: "eval-run-1", taskId: "task-1", attemptId: "attempt-1" };
+  const key: AttemptKey = { runId: "eval-run-1", unitId: "task-1", attemptId: "attempt-1" };
   return { key, paths: await paths(name), signal: new AbortController().signal };
 }
 
@@ -193,7 +193,7 @@ describe("AgentBundle Dify workflow", () => {
     expect(result.usage).toEqual({ inputTokens: null, outputTokens: null, totalTokens: 123 });
     const trace = await readFile(join(context.paths.agent, "dify-run-trace.jsonl"), "utf8");
     const lines = trace.trim().split("\n").map(line => JSON.parse(line) as Record<string, unknown>);
-    expect(lines[0]).toMatchObject({ kind: "dify-run-header", difyRunId: "dify-run-1", attempt: { runId: "eval-run-1", taskId: "task-1", attemptId: "attempt-1" } });
+    expect(lines[0]).toMatchObject({ kind: "dify-run-header", difyRunId: "dify-run-1", attempt: { runId: "eval-run-1", unitId: "task-1", attemptId: "attempt-1" } });
     expect(lines.at(-1)).toMatchObject({ kind: "dify-run-summary", difyRunId: "dify-run-1", status: "succeeded", totalTokens: 123 });
     expect(lines.filter(line => line["kind"] === "dify-node")).toHaveLength(1);
 

@@ -99,8 +99,8 @@ test("a longer YAML verification ceiling also replaces the Shell verifier's inte
     return session;
   };
   try {
-    await value.components.store.create(value.config.experiment.output.directory, { ...storeRun, source, taskIds: ["a"] }, {});
-    const result = await runTask(onDemand({ runId: storeRun.runId, taskId: "a", attemptId: "yaml-grading-override", ref: { id: "a", recordKey: "a" }, configFingerprint: storeRun.configFingerprint }),
+    await value.components.store.create(value.config.experiment.output.directory, { ...storeRun, source, unitIds: ["a"] }, {});
+    const result = await runTask(onDemand({ runId: storeRun.runId, unitId: "a", attemptId: "yaml-grading-override", ref: { id: "a", recordKey: "a" }, configFingerprint: storeRun.configFingerprint }),
       value.components, source, new AbortController().signal, { timeoutSeconds: 2, protocolOptions: { verifyTimeoutSeconds: 1 } });
     expect(result.executionStatus, JSON.stringify(result.errors)).toBe("completed");
     expect(harnessResult(result)?.verdict?.score).toBe(1);

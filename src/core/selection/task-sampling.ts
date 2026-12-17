@@ -1,8 +1,8 @@
-import type { TaskRef } from "../contracts/task.js";
+import type { EvaluationUnit } from "../contracts/task.js";
 
 /** Fixed Mulberry32 + Fisher-Yates shuffle; do not change the sequence silently,
  * since persisted selections and reproducible comparisons depend on it. */
-export function shuffleTasks(tasks: readonly TaskRef[], seed: number): TaskRef[] {
+export function shuffleTasks(tasks: readonly EvaluationUnit[], seed: number): EvaluationUnit[] {
   const shuffled = [...tasks];
   let state = seed;
   const random = () => {

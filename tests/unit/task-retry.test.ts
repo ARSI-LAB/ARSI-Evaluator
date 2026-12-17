@@ -6,7 +6,7 @@ import { classifyError } from "../../src/core/errors/classify.js";
 import { TaskQueue } from "../../src/core/execution/task-queue.js";
 import { onDemand } from "../../src/core/preparation/task-preparation.js";
 import { storeRecord } from "../fixtures/results/store-fixture.js";
-const job = { runId: "run-1", taskId: "a", attemptId: "first", ref: { id: "a", recordKey: "a" }, configFingerprint: "config" };
+const job = { runId: "run-1", unitId: "a", attemptId: "first", ref: { id: "a", recordKey: "a" }, configFingerprint: "config" };
 const failure = (error: unknown, context: Parameters<typeof classifyError>[1] = { phase: "solve" }) => ({
   ...storeRecord(job), executionStatus: "failed" as const, assessment: { status: "unavailable" as const, reason: "failure" }, errors: [classifyError(error, context)],
 });
@@ -60,13 +60,13 @@ test("valid zero, forged retryable flag, mixed failure and unconfirmed cleanup n
 test("terminal failures release slots without automatically creating another attempt", async () => {
   const coordinator = new TaskQueue();
   coordinator.add(onDemand(job));
-  coordinator.add(onDemand({ ...job, taskId: "b", ref: { id: "b", recordKey: "b" } }));
+  coordinator.add(onDemand({ ...job, unitId: "b", ref: { id: "b", recordKey: "b" } }));
   coordinator.initialComplete();
   const seen: string[] = [];
   for await (const { job: next } of coordinator) {
-    seen.push(next.taskId);
-    const record = next.taskId === "a" ? failure(new Error("ECONNRESET")) : storeRecord(next);
-    record.key = { runId: next.runId, taskId: next.taskId, attemptId: next.attemptId };
+    seen.push(next.unitId);
+    const record = next.unitId === "a" ? failure(new Error("ECONNRESET")) : storeRecord(next);
+    record.key = { runId: next.runId, unitId: next.unitId, attemptId: next.attemptId };
     coordinator.complete(record);
   }
   expect(seen).toEqual(["a", "b"]);

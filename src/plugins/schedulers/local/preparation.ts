@@ -28,7 +28,7 @@ export async function prepareBatch(plan: UnitPlan, context: PreparationContext, 
         timing.error = failure.message;
         timing.failure = failure;
         if (taskSignal.aborted) throw error;
-        (plan.preparationFailures ??= []).push({ taskId: unitId(task), failure });
+        (plan.preparationFailures ??= []).push({ unitId: unitId(task), failure });
         if (["abort_run", "stop_dispatch"].includes(failureDecision(failure).action) ||
           (context.onError !== "continue")) throw error;
       } finally {

@@ -16,14 +16,14 @@ function coverage(states: JsonValue[]): string {
 export function aisbenchMeasurementFiles(snapshot: ResultSnapshot, value: JsonValue): MeasurementMetricFile[] {
   const metric = row(value), layout = snapshot.run.resultLayout;
   if (!layout || metric.applicable !== true) return [];
-  const points = new Map(rows(metric.points).map(p => [p.taskId, p]));
+  const points = new Map(rows(metric.points).map(p => [p.unitId, p]));
   return layout.requestedMetrics.map(path => {
     const file: MeasurementMetricFile = { path, status: {}, points: [] };
-    for (const id of snapshot.run.taskIds) {
+    for (const id of snapshot.run.unitIds) {
       const point = points.get(id) ?? {}, concurrency = layout.metadata[id];
       if (concurrency === undefined) throw new Error(`Missing measurement point for ${id}`);
       const label = layout.directories[id]!;
-      const record = snapshot.records.find(r => r.key.taskId === id);
+      const record = snapshot.records.find(r => r.key.unitId === id);
       const profiling = path !== "service/requests" && path !== "engine/engine";
       const phase = profiling ? "profiling" : "performance";
       const source = record ? resultDirectory(snapshot.run, record.key) + "/" + phase : phase;

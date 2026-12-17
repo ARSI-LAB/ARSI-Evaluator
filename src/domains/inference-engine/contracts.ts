@@ -1,6 +1,6 @@
 import type { ComponentContract } from "../../core/contracts/component.js";
 import type { PreparedWorkload, WorkloadBenchmark, WorkloadDriver } from "./workload.js";
-import type { TaskSource } from "../../core/contracts/protocol.js";
+import type { UnitSource } from "../../core/contracts/protocol.js";
 import { validateArtifactDirectory } from "../../core/artifacts/directory-collection.js";
 
 export const driverContract: ComponentContract<WorkloadDriver> = {
@@ -11,7 +11,7 @@ export const driverContract: ComponentContract<WorkloadDriver> = {
   },
 };
 
-export function isWorkloadBenchmark(value: TaskSource): value is WorkloadBenchmark {
+export function isWorkloadBenchmark(value: UnitSource): value is WorkloadBenchmark {
   return "verifyMeasurement" in value && typeof value.verifyMeasurement === "function";
 }
 

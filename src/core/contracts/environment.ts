@@ -42,7 +42,7 @@ export type PreparationCacheSource = "memory" | "shared" | "image" | "built" | "
 /** Transient notification before runtime and solver image preparation. */
 export type EnvironmentImageReady = { imageMs: number; cache?: PreparationCacheSource };
 /** Optional display identity, supplied by the caller rather than task metadata. */
-export type EnvironmentPreparationContext = { taskId: string; phase: "solve" | "verify" };
+export type EnvironmentPreparationContext = { unitId: string; phase: "solve" | "verify" };
 export type EnvironmentPreparationTimings = {
   imageMs: number;
   runtimeMs: number;

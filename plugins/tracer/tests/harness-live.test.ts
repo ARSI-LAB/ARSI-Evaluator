@@ -53,7 +53,7 @@ test.each(["hermes", "deepagents"])("%s reaches the Collector before the runner 
   const paths = { root, agent: join(root, "agent"), verifier: join(root, "verifier"), artifacts: join(root, "artifacts") };
   await mkdir(paths.agent);
   const signal = AbortSignal.timeout(12_000);
-  const key = { runId: "run", taskId: harness, attemptId: "attempt" };
+  const key = { runId: "run", unitId: harness, attemptId: "attempt" };
   const context: AttemptContext = { key, paths, signal, prompt: "task" };
   const usage = join(paths.agent, "usage.json");
   const release = join(root, "release");

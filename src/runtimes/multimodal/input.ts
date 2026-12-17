@@ -112,7 +112,7 @@ export async function loadAttachments(input: PublicTask, session: EnvironmentSes
     }
   }
   const identity = createHash("sha256").update(JSON.stringify(attachments)).digest("hex");
-  await writeFile(join(root, `${identity}.json`), JSON.stringify({ taskId: input.id, attachments,
+  await writeFile(join(root, `${identity}.json`), JSON.stringify({ unitId: input.id, attachments,
     inputs: encoded.map(({ name, mediaType, data }) => ({ name, mediaType, sha256: createHash("sha256").update(Buffer.from(data, "base64")).digest("hex") })) }) + "\n");
   return encoded;
 }

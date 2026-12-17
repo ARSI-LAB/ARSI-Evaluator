@@ -27,16 +27,16 @@ async function evidencePathState(root: string, path: string): Promise<"absent" |
     return pathStateErrorCode(error) === "ENOENT" ? "absent" : "unreadable";
   }
 }
-export function safeTaskKey(taskId: string): string {
-  return createHash("sha256").update(taskId).digest("hex");
+export function safeTaskKey(unitId: string): string {
+  return createHash("sha256").update(unitId).digest("hex");
 }
-export function unitDirectory(run: RunManifest, taskId: string): string {
-  const name = run.resultLayout ? run.resultLayout.directories[taskId] : safeTaskKey(taskId);
+export function unitDirectory(run: RunManifest, unitId: string): string {
+  const name = run.resultLayout ? run.resultLayout.directories[unitId] : safeTaskKey(unitId);
   if (!name) throw new TypeError("No locked directory for unit");
   return evidencePath(run.protocol.root + "/" + name);
 }
 export function resultDirectory(run: RunManifest, key: AttemptKey): string {
-  return unitDirectory(run, key.taskId) + "/attempts/" + key.attemptId;
+  return unitDirectory(run, key.unitId) + "/attempts/" + key.attemptId;
 }
 export function evidencePath(path: string): string {
   if (!path || path.includes("\0") || isAbsolute(path) || win32.isAbsolute(path))

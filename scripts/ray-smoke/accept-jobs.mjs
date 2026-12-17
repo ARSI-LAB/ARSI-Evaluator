@@ -14,7 +14,7 @@ const config = {
   benchmark: { name: "ray-fixture" }, evaluation: { solver: { name: "ray-fixture", service: "default" } }, environment: "local",
   deployment: { kind: "ray-jobs", endpoint: "https://gateway:9443", caFile: "/security/cert.pem", tokenEnv: "EVALUATOR_JOBS_TOKEN" },
   scheduler: { name: "ray", concurrency: 2 },
-  metrics: [{ name: "success-rate" }, { name: "duration" }], run: { maxTasks: 2, timeoutSeconds: 120 }, output: { directory: output },
+  metrics: [{ name: "success-rate" }, { name: "duration" }], run: { maxUnits: 2, timeoutSeconds: 120 }, output: { directory: output },
 };
 await writeFile(file, JSON.stringify(config));
 const spawnCli = args => {
@@ -60,12 +60,12 @@ assert.equal(await exitCode(spawnCli(["run", file, "--resume"])), 0);
 const runs = (await readdir(output)).filter(name => !name.startsWith(".")); assert.equal(runs.length, 1);
 const directory = join(output, runs[0]); const manifest = JSON.parse(await readFile(join(directory, "manifest.json"), "utf8"));
 assert.equal(manifest.runId, receipt.runId);
-assert.equal(manifest.status, "completed"); assert.equal(manifest.taskIds.length, 2);
+assert.equal(manifest.status, "completed"); assert.equal(manifest.unitIds.length, 2);
 const attempts = manifest.remoteAttempts ?? [];
 assert.equal(attempts.length, 2); assert.ok(attempts.every(a => a.state === "collected" && a.receipt));
 assert.ok(new Set(attempts.map(a => a.nodeId)).size >= 2);
 for (const a of attempts) {
-  const result = JSON.parse(await readFile(join(directory, "tasks", safeTaskKey(a.key.taskId), "attempts", a.key.attemptId, "result.json"), "utf8"));
+  const result = JSON.parse(await readFile(join(directory, "tasks", safeTaskKey(a.key.unitId), "attempts", a.key.attemptId, "result.json"), "utf8"));
   assert.equal(result.executionStatus, "completed"); assert.equal(result.assessment.score, 1);
 }
 // The follow CLI already rebuilt the report; `report` must reproduce it offline.

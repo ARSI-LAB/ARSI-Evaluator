@@ -53,7 +53,7 @@ export type ExecutionOutcome = {
 export type LoadedExecution = { config: LoadedConfig; solverRuntimeBinding?: SolverRuntimeBinding; registry: PluginRegistry; runId?: string; plugins?: PluginActivation[] };
 
 type ExecutionOptions = EvaluatorRunOptions & {
-  taskIds?: string[];
+  unitIds?: string[];
   execution?: LoadedExecution;
   onLoaded?: (config: LoadedConfig) => void;
   onDiagnostic?: (diagnostic: ExecutionDiagnostic) => void;
@@ -91,7 +91,7 @@ export async function executeExperiment(options: ExecutionOptions): Promise<Exec
     observe(() => options.onProgress?.(safe));
   };
   const progress = (event: ProgressEvent) => {
-    if (event.taskId === undefined && !event.transient) {
+    if (event.unitId === undefined && !event.transient) {
       phase = event.phase;
       if (globalPhase !== event.phase) {
         globalOperation?.finish(signal.aborted ? "cancelled" : "completed");
@@ -135,11 +135,11 @@ export async function executeExperiment(options: ExecutionOptions): Promise<Exec
       ...(patchPath === undefined ? {} : { patchPath }) });
     secrets.push(...networkSecrets(config.network), ...Object.values(config.auths).map(auth => auth.value));
     options.onLoaded?.(config);
-    if (options.taskIds !== undefined) {
+    if (options.unitIds !== undefined) {
       const run = { ...config.experiment.run };
       delete run.sampling;
       delete run.offset;
-      config.experiment.run = { ...run, maxTasks: null, taskIds: [...options.taskIds] };
+      config.experiment.run = { ...run, maxUnits: null, unitIds: [...options.unitIds] };
     }
     if (resume !== undefined) {
       try {

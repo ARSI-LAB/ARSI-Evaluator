@@ -10,11 +10,11 @@ Task and model examples use `first-run.yaml` from the [two-question quick start]
 
 ```yaml
 run:
-  maxTasks: 2
+  maxUnits: 2
   timeoutSeconds: 300
 ```
 
-Omitting `maxTasks` runs all selected tasks. Confirm counts/budgets before removing sample limits for large runs.
+Omitting `maxUnits` runs all selected tasks. Confirm counts/budgets before removing sample limits for large runs.
 
 Add `run.offset` to start partway through; see [offset/count](config.md#task-offset-and-count).
 
@@ -22,7 +22,7 @@ Add `run.offset` to start partway through; see [offset/count](config.md#task-off
 
 ```yaml
 run:
-  maxTasks: 2
+  maxUnits: 2
   sampling:
     strategy: random
     seed: 42
@@ -39,16 +39,16 @@ arsi-evaluator run first-run.yaml --dry-run > task-ids.json
 dry-run locks sources, checks caches, downloads as needed, and enumerates without Solver execution. Output uses this JSON format; example GSM8K IDs differ from other benchmarks:
 
 ```json
-{"taskIds":["test:0","test:1"]}
+{"unitIds":["test:0","test:1"]}
 ```
 
 Select those IDs explicitly later:
 
 ```bash
-arsi-evaluator run first-run.yaml --task-ids-file task-ids.json
+arsi-evaluator run first-run.yaml --unit-ids-file task-ids.json
 ```
 
-CLI ID files replace YAML IDs and clear offset/maxTasks/sampling. YAML `run.taskIds` still undergoes those later filters; omit all three to fix only the listed tasks.
+CLI ID files replace YAML IDs and clear offset/maxUnits/sampling. YAML `run.unitIds` still undergoes those later filters; omit all three to fix only the listed tasks.
 
 ### Warm Images Without Evaluation
 
@@ -60,15 +60,15 @@ arsi-evaluator warmup first-run.yaml
 arsi-evaluator warmup first-run.yaml --progress plain
 ```
 
-Selection follows taskIds/sampling/offset/maxTasks. It prepares solve/separate-verification/sidecar images, Evaluator runtimes, and Solver layers, using production pulls/builds/layer composition/network YAML/concurrency/budgets. Temporary build containers may install dependencies. Warmup calls no models, starts no solve/scoring sessions, and creates no evaluation results/metrics/reports.
+Selection follows unitIds/sampling/offset/maxUnits. It prepares solve/separate-verification/sidecar images, Evaluator runtimes, and Solver layers, using production pulls/builds/layer composition/network YAML/concurrency/budgets. Temporary build containers may install dependencies. Warmup calls no models, starts no solve/scoring sessions, and creates no evaluation results/metrics/reports.
 
 Final output contains one ready/failed count line followed by each failed task's ID, error code, and reason. Successful task details and the full JSON are omitted. An entirely successful warmup prints only the count line; failures return exit code `1`.
 
 For fixed IDs/external plugins:
 
 ```bash
-arsi-evaluator warmup first-run.yaml --task-ids-file task-ids.json --patch cordis.patch.yaml
-arsi-evaluator run first-run.yaml --task-ids-file task-ids.json --patch cordis.patch.yaml
+arsi-evaluator warmup first-run.yaml --unit-ids-file task-ids.json --patch cordis.patch.yaml
+arsi-evaluator run first-run.yaml --unit-ids-file task-ids.json --patch cordis.patch.yaml
 ```
 
 task-ids-file overrides selection exactly as run. Matching configuration, task versions, platform, and daemon reuse ready image IDs during later evaluations. Each attempt still starts its own container. If cleanup removes a prepared image, resuming triggers a new preparation round. Model keys are unnecessary, but model names/endpoints/bundle paths must be valid. Unlike dry-run's data download/enumeration, warmup accepts neither dry-run nor resume.
@@ -79,7 +79,7 @@ Update gateway/coordinator/workers and plugins together. Old gateways lack warmu
 
 Identical sources/order/nodes/slots produce matching warmup/run placements and reusable node caches. Runs still check fresh receipts and bind prepared nodes. Changes recompute placements; new nodes prepare as needed without cross-node cache moves. Shared bases/install layers may cache independently on multiple nodes. See [Ray preparation](concurrency.md#ray-node-preparation-and-execution).
 
-External plugins require benchmark.planRun()/scheduler.prepareTasks(); local environments require materialize(), remote schedulers setupPreparation(). Progress uses stderr; stdout JSON lists `taskIds`, `readyTaskIds`, `failures`, `preparationRounds`, `placements` (empty locally). All ready exits0, `failures` nonzero, cancellation130. Jobs saves warmup control/summary only, without evaluation runs/scores/reports.
+External plugins require benchmark.planRun()/scheduler.prepareTasks(); local environments require materialize(), remote schedulers setupPreparation(). Progress uses stderr; stdout JSON lists `unitIds`, `readyUnitIds`, `failures`, `preparationRounds`, `placements` (empty locally). All ready exits0, `failures` nonzero, cancellation130. Jobs saves warmup control/summary only, without evaluation runs/scores/reports.
 
 ### Delete Evaluation Images
 

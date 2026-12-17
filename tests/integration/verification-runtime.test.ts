@@ -15,13 +15,13 @@ import { createTaskPreparer } from "../../src/core/preparation/materialize-task.
 
 const cleanup: (() => Promise<void>)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0)) await close(); });
-const job = { runId: "run-1", taskId: "a", attemptId: "attempt-1", ref: { id: "a", recordKey: "a" }, configFingerprint: "config-hash" };
+const job = { runId: "run-1", unitId: "a", attemptId: "attempt-1", ref: { id: "a", recordKey: "a" }, configFingerprint: "config-hash" };
 async function fixture(mode: "direct" | "batch" | "pipeline" = "direct") {
   const root = await mkdtemp(join(tmpdir(), "verification-runtime-"));
   const value = harness(root);
   const { components, config, events } = value;
   cleanup.push(async () => { await value.dispose(); await rm(root, { recursive: true, force: true }); });
-  config.experiment.run.taskIds = ["a"];
+  config.experiment.run.unitIds = ["a"];
   config.experiment.run.onError = "continue";
   const handle: VerificationRuntimeSession = {
     metadata: { image: "private-image" },
@@ -69,7 +69,7 @@ test.each(["direct", "batch", "pipeline"] as const)("%s waits for verifier depen
 test.each(["batch", "pipeline", "worker"] as const)("%s prepares solver, solve, verify and private dependencies in order", async mode => {
   const { components, config, runtime, handle } = await fixture(mode === "worker" ? "batch" : mode);
   handle.verify = async () => ({ score: 1, passed: true, details: {} });
-  config.experiment.run.taskIds = ["a", "b", "c"];
+  config.experiment.run.unitIds = ["a", "b", "c"];
   const calls: string[] = [];
   const installation = { id: "solver-runtime", files: [], commands: [], probes: [] };
   components.solver.runtimeInstallation = vi.fn(async () => installation);
@@ -80,7 +80,7 @@ test.each(["batch", "pipeline", "worker"] as const)("%s prepares solver, solve, 
     transfer: { kind: "workspace-archive", workdir: ".", extraPaths: [] },
   });
   components.environment.materialize = async (spec, _signal, _progress, _activity, context) => {
-    calls.push(`${context?.taskId}:${context?.phase}`);
+    calls.push(`${context?.unitId}:${context?.phase}`);
     if (context?.phase === "solve") {
       expect(spec.installation).toEqual(installation);
       expect(spec.runtime).toEqual(components.solver.requirements());
@@ -131,7 +131,7 @@ test.each(["verify-error", "cancel", "cleanup-error"] as const)("verifier lifecy
 
 test("a verifier handle returned after cancellation and cleanup deadline is still disposed", async () => {
   const { components, root, runtime, handle } = await fixture();
-  await components.store.create(join(root, "runs"), { ...storeRun, source, taskIds: ["a"] }, {});
+  await components.store.create(join(root, "runs"), { ...storeRun, source, unitIds: ["a"] }, {});
   const cancel = new AbortController(), released = Promise.withResolvers<void>(), disposed = Promise.withResolvers<void>();
   runtime.prepare = async () => { cancel.abort(new Error("cancel while opening verifier")); await released.promise; return handle; };
   handle.dispose = async signal => { signal.throwIfAborted(); disposed.resolve(); };
@@ -167,7 +167,7 @@ test("each step closes its private verifier before the next step can use the sol
     },
     async dispose() { events.push(`close:${task.input.prompt}`); },
   });
-  await components.store.create(join(root, "runs"), { ...storeRun, source, taskIds: ["a"] }, {});
+  await components.store.create(join(root, "runs"), { ...storeRun, source, unitIds: ["a"] }, {});
   const record = await runTask(onDemand(job), components, source, new AbortController().signal);
   expect(record).toMatchObject({ executionStatus: "completed", cleanupStatus: "cleaned" });
   expect(harnessResult(record)?.steps?.map(step => step.verdict?.score)).toEqual([1, 1]);
@@ -178,7 +178,7 @@ test("each step closes its private verifier before the next step can use the sol
 
 test("ready tasks missing verifier receipts fail without rerunning preparation or the model", async () => {
   const { components, root, runtime, inputs } = await fixture();
-  await components.store.create(join(root, "runs"), { ...storeRun, source, taskIds: ["a"] }, {});
+  await components.store.create(join(root, "runs"), { ...storeRun, source, unitIds: ["a"] }, {});
   const task = await components.benchmark.prepare(job.ref, source, new AbortController().signal);
   const materialize = vi.spyOn(runtime, "materialize");
   const record = await runTask({ job, preparation: { state: "ready", task } }, components, source, new AbortController().signal);

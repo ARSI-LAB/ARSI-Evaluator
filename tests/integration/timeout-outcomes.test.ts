@@ -44,7 +44,7 @@ test.each([
   { phase: "verify", taskLimit: 0.3, override: 0.01, status: "failed" },
 ] as const)("explicit $phase ceiling $override replaces task ceiling $taskLimit", async ({ phase, taskLimit, override, status }) => {
   const value = await fixture();
-  value.config.experiment.run.taskIds = ["a"];
+  value.config.experiment.run.unitIds = ["a"];
   value.config.experiment.run.timeoutSeconds = 2;
   value.config.experiment.protocolOptions = { [phase === "solve" ? "solveTimeoutSeconds" : "verifyTimeoutSeconds"]: override };
   const prepare = value.components.benchmark.prepare.bind(value.components.benchmark);
@@ -65,7 +65,7 @@ test.each([
 
 test("a long phase override cannot extend a shorter whole-task deadline", async () => {
   const value = await fixture({ wait: true });
-  value.config.experiment.run.taskIds = ["a"];
+  value.config.experiment.run.unitIds = ["a"];
   value.config.experiment.run.timeoutSeconds = 0.05;
   value.config.experiment.protocolOptions = { solveTimeoutSeconds: 100 };
   const result = await runEngine({ ...value, signal: new AbortController().signal });
@@ -76,12 +76,12 @@ test("a long phase override cannot extend a shorter whole-task deadline", async 
 
 test("runTask without an explicit whole-task budget can solve past the old 300-second default", async () => {
   const value = await fixture();
-  await value.components.store.create(value.config.experiment.output.directory, { ...storeRun, source, taskIds: ["a"] }, {});
+  await value.components.store.create(value.config.experiment.output.directory, { ...storeRun, source, unitIds: ["a"] }, {});
   const solve = value.components.solver.solve.bind(value.components.solver);
   value.components.solver.solve = async (...args) => { const result = await solve(...args); vi.advanceTimersByTime(301_000); return result; };
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   try {
-    const record = await runTask(onDemand({ runId: storeRun.runId, taskId: "a", attemptId: "default-budget", ref: { id: "a", recordKey: "a" }, configFingerprint: storeRun.configFingerprint }),
+    const record = await runTask(onDemand({ runId: storeRun.runId, unitId: "a", attemptId: "default-budget", ref: { id: "a", recordKey: "a" }, configFingerprint: storeRun.configFingerprint }),
       value.components, source, new AbortController().signal);
     expect(record.executionStatus).toBe("completed");
   } finally { vi.useRealTimers(); }
@@ -109,7 +109,7 @@ test("a run can force a valid zero after solve timeout and skip the task on resu
   expect(renderMarkdown(result, {})).toContain("| a | timeout (agent) | 0 |");
   expect(renderMarkdown(result, {})).not.toContain("**未完成");
   const attempts = await value.components.store.listAttempts();
-  expect(planResume(result.run, attempts, result.run.configFingerprint).restartTaskIds).toEqual([]);
+  expect(planResume(result.run, attempts, result.run.configFingerprint).restartUnitIds).toEqual([]);
   await value.components.store.close();
   const resumed = await runEngine({ ...value, signal: new AbortController().signal,
     resumeDirectory: join(value.config.experiment.output.directory, result.run.runId) });
@@ -119,7 +119,7 @@ test("a run can force a valid zero after solve timeout and skip the task on resu
 
 test("a task-wide deadline during solving preserves the disclosed task and scores zero", async () => {
   const value = await fixture();
-  value.config.experiment.run.taskIds = ["a"];
+  value.config.experiment.run.unitIds = ["a"];
   value.config.experiment.run.timeoutSeconds = 0.25;
   value.config.experiment.protocolOptions = { includeTaskAnswer: true };
   value.components.benchmark.discloseAnswer = () => "reference";
@@ -134,7 +134,7 @@ test("a task-wide deadline during solving preserves the disclosed task and score
   const attempts = await value.components.store.listAttempts();
   expect(attempts).toHaveLength(1);
   expect(attempts[0]?.record).toEqual(result.records[0]);
-  expect(planResume(result.run, attempts, result.run.configFingerprint).restartTaskIds).toEqual([]);
+  expect(planResume(result.run, attempts, result.run.configFingerprint).restartUnitIds).toEqual([]);
 });
 
 test.each([true, false])("a unit deadline in step two keeps step evidence and attachments (includeTaskAnswer=%s)", async includeTaskAnswer => {
@@ -165,9 +165,9 @@ test.each([true, false])("a unit deadline in step two keeps step evidence and at
     }
     return solve(input, session, context);
   };
-  const run = { ...storeRun, source: locked, taskIds: ["a"] };
+  const run = { ...storeRun, source: locked, unitIds: ["a"] };
   await store.create(config.experiment.output.directory, run, {});
-  const job = { runId: run.runId, taskId: "a", attemptId: "interrupted", ref: { id: "a", recordKey: "a" }, configFingerprint: run.configFingerprint };
+  const job = { runId: run.runId, unitId: "a", attemptId: "interrupted", ref: { id: "a", recordKey: "a" }, configFingerprint: run.configFingerprint };
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   try {
     const record = await runTask(onDemand(job), components, locked, new AbortController().signal,
@@ -194,7 +194,7 @@ test.each(["partial", "missing-session", "missing-trajectory", "export-failure"]
   "Agent timeout with %s evidence keeps independent collection failures separate",
   async evidence => {
     const value = await fixture(evidence === "export-failure" ? { transfer: true, fail: "export" } : {});
-    value.config.experiment.run.taskIds = ["a"];
+    value.config.experiment.run.unitIds = ["a"];
     const prepare = value.components.benchmark.prepare.bind(value.components.benchmark);
     value.components.benchmark.prepare = async (...args) => ({ ...await prepare(...args), phaseTimeoutSeconds: { solve: 0.15 } });
     value.components.solver.solve = async (_input, _session, context) => {
@@ -232,7 +232,7 @@ test.each(["partial", "missing-session", "missing-trajectory", "export-failure"]
 
 test("environment deadline is invalid immediately, even when task retries are enabled", async () => {
   const value = await fixture();
-  value.config.experiment.run.taskIds = ["a"];
+  value.config.experiment.run.unitIds = ["a"];
   value.config.experiment.run.timeoutSeconds = 0.1;
   const prepare = value.components.environment.prepare.bind(value.components.environment);
   let calls = 0;
@@ -270,12 +270,12 @@ test("exhausted verifier timeouts are invalid even with a successful solve; othe
   expect(harnessResult(result.records[0])?.solve).not.toBeNull();
   expect(computeSuccessRate(result)).toMatchObject({ denominator: 2, invalid: 1, passed: 2, rate: 1 });
   expect((await harborScore.compute(result)).meanReward).toBe(1);
-  expect(planResume(result.run, await value.components.store.listAttempts(), result.run.configFingerprint).restartTaskIds).toEqual(["a"]);
+  expect(planResume(result.run, await value.components.store.listAttempts(), result.run.configFingerprint).restartUnitIds).toEqual(["a"]);
 });
 
 test("model service timeout is infrastructure, not an Agent deadline", async () => {
   const value = await fixture();
-  value.config.experiment.run.taskIds = ["a"];
+  value.config.experiment.run.unitIds = ["a"];
   let calls = 0;
   value.components.solver.solve = async () => { calls++; throw new DOMException("model service unavailable", "TimeoutError"); };
   const result = await runEngine({ ...value, signal: new AbortController().signal });
@@ -287,7 +287,7 @@ test("model service timeout is infrastructure, not an Agent deadline", async () 
 
 test("user cancellation stays cancelled and never launches another attempt", async () => {
   const value = await fixture();
-  value.config.experiment.run.taskIds = ["a"];
+  value.config.experiment.run.unitIds = ["a"];
   const controller = new AbortController();
   value.components.solver.solve = async () => { controller.abort(new Error("user cancelled")); throw controller.signal.reason; };
   const result = await runEngine({ ...value, signal: controller.signal });
@@ -300,12 +300,12 @@ test("user cancellation stays cancelled and never launches another attempt", asy
 test("Ray infrastructure cancellation cannot be misclassified by an aborting harness's SOLVER_AGENT_TIMEOUT label", async () => {
   const value = await fixture();
   const controller = new AbortController();
-  await value.components.store.create(value.config.experiment.output.directory, { ...storeRun, source, taskIds: ["a"] }, {});
+  await value.components.store.create(value.config.experiment.output.directory, { ...storeRun, source, unitIds: ["a"] }, {});
   value.components.solver.solve = async () => {
     controller.abort(Object.assign(new Error("Ray coordinator heartbeat unavailable"), { code: "RAY_HEARTBEAT_TIMEOUT" }));
     throw Object.assign(new Error("harness stopped"), { code: "SOLVER_AGENT_TIMEOUT" });
   };
-  const result = await runTask(onDemand({ runId: storeRun.runId, taskId: "a", attemptId: "first", ref: { id: "a", recordKey: "a" },
+  const result = await runTask(onDemand({ runId: storeRun.runId, unitId: "a", attemptId: "first", ref: { id: "a", recordKey: "a" },
     configFingerprint: storeRun.configFingerprint }), value.components, source, controller.signal);
   expect(result).toMatchObject({ executionStatus: "failed", result: { payload: { verdict: null } } });
   expect(computeSuccessRate(await value.components.store.snapshot())).toMatchObject({ denominator: 0, invalid: 1 });

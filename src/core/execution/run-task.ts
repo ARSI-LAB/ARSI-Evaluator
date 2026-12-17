@@ -2,7 +2,7 @@ import { performance } from "node:perf_hooks";
 import type { RunComponents } from "../contracts/components.js";
 import type { JsonValue, SourceLock } from "../contracts/task.js";
 import type { AttemptRecord, Phase } from "../contracts/result.js";
-import { DEFAULT_TASK_TIMEOUT_SECONDS } from "../policies/timeouts.js";
+import { DEFAULT_UNIT_TIMEOUT_SECONDS } from "../policies/timeouts.js";
 import type { DispatchEntry } from "../preparation/task-preparation.js";
 import type { ProgressListener } from "../progress/progress.js";
 import { EvaluatorError } from "../errors/evaluator-error.js";
@@ -28,7 +28,7 @@ export async function runTask(
 ): Promise<AttemptRecord> {
 
   const { job } = entry;
-  const timeoutSeconds = options.timeoutSeconds ?? DEFAULT_TASK_TIMEOUT_SECONDS;
+  const timeoutSeconds = options.timeoutSeconds ?? DEFAULT_UNIT_TIMEOUT_SECONDS;
   const cleanupTimeoutMs = options.cleanupTimeoutMs ?? 60_000;
   if (
     !Number.isFinite(timeoutSeconds) ||
@@ -37,9 +37,9 @@ export async function runTask(
     cleanupTimeoutMs <= 0
   )
     throw new TypeError("Invalid task time budget");
-  const key = { runId: job.runId, taskId: job.taskId, attemptId: job.attemptId };
+  const key = { runId: job.runId, unitId: job.unitId, attemptId: job.attemptId };
   const progress = (phase: Phase, message: string) =>
-    options.onProgress?.({ phase, message, taskId: job.taskId, attemptId: job.attemptId });
+    options.onProgress?.({ phase, message, unitId: job.unitId, attemptId: job.attemptId });
   const startedAt = new Date().toISOString();
   const started = performance.now();
   progress("store", "Allocating attempt output");

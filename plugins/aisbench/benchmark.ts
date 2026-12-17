@@ -1,5 +1,5 @@
 import { fingerprintConfig } from "arsi-evaluator";
-import type { WorkloadBenchmark, EffectiveConfig, PreparedWorkload, SourceLock, TaskRef, Measurement, VerifyResult } from "arsi-evaluator";
+import type { WorkloadBenchmark, EffectiveConfig, PreparedWorkload, SourceLock, EvaluationUnit, Measurement, VerifyResult } from "arsi-evaluator";
 import { expectNonEmptyString, expectRecord } from "./validation.js";
 import type { AisbenchConfig } from "./config.js";
 import { bundleDigest, upstreamRevision } from "./ssh/bundle.js";
@@ -30,12 +30,12 @@ export class AisbenchBenchmark implements WorkloadBenchmark {
 
   private id(): string { return `aisbench-${fingerprintConfig(this.config.workload).slice(-16)}`; }
 
-  async *enumerate(_source: SourceLock, signal: AbortSignal): AsyncIterable<TaskRef> {
+  async *enumerate(_source: SourceLock, signal: AbortSignal): AsyncIterable<EvaluationUnit> {
     signal.throwIfAborted();
     yield { id: this.id(), recordKey: this.config.workload, dimensions: this.config.workload.concurrency };
   }
 
-  async prepare(ref: TaskRef, source: SourceLock, signal: AbortSignal): Promise<PreparedWorkload> {
+  async prepare(ref: EvaluationUnit, source: SourceLock, signal: AbortSignal): Promise<PreparedWorkload> {
     signal.throwIfAborted();
     if (ref.id !== this.id() || fingerprintConfig(ref.recordKey) !== fingerprintConfig(this.config.workload))
       throw new TypeError("Invalid AISBench measurement point selection");

@@ -27,7 +27,7 @@ test.each([undefined, true, false])("Ray carries phase limits and scoreAfterSolv
     benchmark: { name: "harbor", config: {} }, environment: "local",
     run: { timeoutSeconds: 7200 }, protocolOptions: { solveTimeoutSeconds: 9000, verifyTimeoutSeconds: 120,
       ...(scoreAfterSolveTimeout === undefined ? {} : { scoreAfterSolveTimeout }) } }, registry.ctx.evaluator.profiles());
-  const remote = projectRemoteJob({ job: { runId: mixedSnapshot.run.runId, taskId: "pass", attemptId: "phase-attempt", ref: { id: "pass", recordKey: "pass" }, configFingerprint: mixedSnapshot.run.configFingerprint },
+  const remote = projectRemoteJob({ job: { runId: mixedSnapshot.run.runId, unitId: "pass", attemptId: "phase-attempt", ref: { id: "pass", recordKey: "pass" }, configFingerprint: mixedSnapshot.run.configFingerprint },
     run: mixedSnapshot.run, config, packageDigest: `sha256:${"a".repeat(64)}`, uploadEndpoint: "https://collector.invalid", previousAttempts: [], configTransport: lookup });
   expect(remote.safeConfig).toMatchObject({ timeoutSeconds: 7200, protocolOptions: { solveTimeoutSeconds: 9000, verifyTimeoutSeconds: 120 } });
   expect(remote.safeConfig.protocolOptions?.scoreAfterSolveTimeout).toBe(scoreAfterSolveTimeout);
@@ -63,7 +63,7 @@ test.each(DEFINED_BENCHMARKS.map(item => item.definition.name))("%s Profile cach
   const selection = { name, config: { cacheDir: resolve("coordinator/cache") } };
   const config = resolveConfig("experiment.yaml", { services: { default: { model: "fixture", base_url: "https://model.invalid" } }, benchmark: selection, environment: "local" }, registry.ctx.evaluator.profiles());
   const portable = projectRemoteJob({
-    job: { runId: mixedSnapshot.run.runId, taskId: "pass", attemptId: "new-attempt", ref: { id: "pass", recordKey: "pass" }, configFingerprint: mixedSnapshot.run.configFingerprint },
+    job: { runId: mixedSnapshot.run.runId, unitId: "pass", attemptId: "new-attempt", ref: { id: "pass", recordKey: "pass" }, configFingerprint: mixedSnapshot.run.configFingerprint },
     run: mixedSnapshot.run, config, packageDigest: `sha256:${"a".repeat(64)}`, uploadEndpoint: "https://collector.invalid", previousAttempts: [],
     configTransport: lookup,
   }).safeConfig.benchmark;

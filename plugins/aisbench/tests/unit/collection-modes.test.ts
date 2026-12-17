@@ -26,7 +26,7 @@ test("a diagnostic stop failure keeps verified formal measurements for offline r
   snapshot.run.source = { source: "aisbench:native", revision: "2", files: [], metadata: { bundleDigest: digest } };
   const group = { model: "vision", dataset: "textvqa", concurrency: 8, status: "measured" };
   const payload = inferenceResult(record)!;
-  const formal = { ...payload.measurement!, observations: { schemaVersion: 1, kind: "aisbench-native", bundleDigest: digest, taskId: record.key.taskId, phase: "performance", groups: [group] } };
+  const formal = { ...payload.measurement!, observations: { schemaVersion: 1, kind: "aisbench-native", bundleDigest: digest, unitId: record.key.unitId, phase: "performance", groups: [group] } };
   const common = { startedAt: record.startedAt, finishedAt: record.finishedAt, evidencePath: "c8" };
   payload.steps = [
     { ...common, name: "performance", evidencePath: "performance", measurement: formal, verdict: { passed: null, details: null }, errors: [] },

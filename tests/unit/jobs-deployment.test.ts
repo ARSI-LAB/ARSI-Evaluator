@@ -36,9 +36,9 @@ test.each([false, true])("Jobs image cleanup returns maintenance results without
 test.each([false, true])("Jobs warmup submits no model credentials and retrieves only preparation results: failure=%s", async fails => {
   const root = await mkdtemp(join(tmpdir(), "evaluator-jobs-warmup-"));
   try {
-    const summary = { status: fails ? "error" : "ready", taskIds: ["a"], readyTaskIds: fails ? [] : ["a"],
-      failures: fails ? [{ taskId: "a", failure: classifyError(new Error("failed"), { phase: "prepare", component: "environment" }) }] : [],
-      placements: [{ taskId: "a", nodeId: "node-a" }], preparationRounds: [], durationMs: 100 };
+    const summary = { status: fails ? "error" : "ready", unitIds: ["a"], readyUnitIds: fails ? [] : ["a"],
+      failures: fails ? [{ unitId: "a", failure: classifyError(new Error("failed"), { phase: "prepare", component: "environment" }) }] : [],
+      placements: [{ unitId: "a", nodeId: "node-a" }], preparationRounds: [], durationMs: 100 };
     const client = new JobsClient("https://jobs.invalid", Buffer.from("fixture"), "j".repeat(32));
     vi.spyOn(JobsClient, "create").mockResolvedValue(client);
     const call = vi.spyOn(client, "call").mockImplementation(async path => path.endsWith("/warmup") ? summary : {});

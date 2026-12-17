@@ -24,7 +24,7 @@ export function safeLiveText(text: string, secrets: readonly string[] = []): str
 
 export function safeProgress(event: ProgressEvent, secrets: readonly string[] = []): ProgressEvent {
   return { ...event, message: event.live ? safeLiveText(event.message, secrets) : redactDiagnostic(event.message, secrets),
-    ...(event.taskId === undefined ? {} : { taskId: safeLiveText(event.taskId, secrets) }),
+    ...(event.unitId === undefined ? {} : { unitId: safeLiveText(event.unitId, secrets) }),
     ...(event.live ? { live: { ...event.live, id: safeLiveText(event.live.id, secrets),
       ...(event.live.parentId === undefined ? {} : { parentId: safeLiveText(event.live.parentId, secrets) }),
       lines: event.live.lines.slice(-LIVE_LINES).map(line => safeLiveText(line, secrets)) } } : {}) };
@@ -44,7 +44,7 @@ export class LiveOperation {
   readonly activity: ActivityListener = event => this.update(event);
 
   constructor(private readonly listener: ProgressListener | undefined,
-    private readonly event: Pick<ProgressEvent, "phase" | "message" | "taskId" | "attemptId">,
+    private readonly event: Pick<ProgressEvent, "phase" | "message" | "unitId" | "attemptId">,
     private readonly secrets: readonly string[] = [], parentId?: string, identity = "operation", private readonly preparation = false) {
     this.id = `${identity}/${randomUUID()}`;
     this.message = safeLiveText(event.message, secrets);
@@ -136,7 +136,7 @@ export class ProgressSnapshots {
     const previous = this.entries.get(live.id);
     if (previous?.event.live && previous.event.live.sequence >= live.sequence) return false;
     const safe = safeProgress({ phase: event.phase, message: event.message, transient: true, live,
-      ...(event.taskId === undefined ? {} : { taskId: event.taskId }),
+      ...(event.unitId === undefined ? {} : { unitId: event.unitId }),
       ...(event.attemptId === undefined ? {} : { attemptId: event.attemptId }),
       ...(event.taskNumber === undefined ? {} : { taskNumber: event.taskNumber }),
       ...(event.taskTotal === undefined ? {} : { taskTotal: event.taskTotal }) });

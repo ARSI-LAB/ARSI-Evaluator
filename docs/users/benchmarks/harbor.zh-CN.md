@@ -51,7 +51,7 @@ environment:
   config:
     platform: linux/amd64
 run:
-  maxTasks: 1
+  maxUnits: 1
   timeoutSeconds: 86400
 ```
 

@@ -70,8 +70,8 @@ test.skipIf(!enabled).each(["timeout", "cancel"] as const)("multi-container %s p
     return { score: 1, passed: true, details: {} };
   };
   try {
-    await value.components.store.create(value.config.experiment.output.directory, { ...storeRun, runId, source, taskIds: ["a"] }, {});
-    const record = await runTask(onDemand({ runId, taskId: "a", attemptId: "first", ref: { id: "a", recordKey: "a" }, configFingerprint: storeRun.configFingerprint }),
+    await value.components.store.create(value.config.experiment.output.directory, { ...storeRun, runId, source, unitIds: ["a"] }, {});
+    const record = await runTask(onDemand({ runId, unitId: "a", attemptId: "first", ref: { id: "a", recordKey: "a" }, configFingerprint: storeRun.configFingerprint }),
       value.components, source, controller.signal, { timeoutSeconds: 180, protocolOptions: { solveTimeoutSeconds: 5 } });
     expect(solveStarted, JSON.stringify(record.errors)).toBe(true);
     expect(record.collection.artifacts, JSON.stringify(record.errors)).toBe("complete");

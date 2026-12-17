@@ -1,4 +1,4 @@
-import { selectAttemptRecords } from "../../core/results/task-result-resolver.js";
+import { selectAttemptRecords } from "../../core/results/unit-result-resolver.js";
 import { fingerprintConfig } from "../../core/results/run-manifest.js";
 import type { AttemptRecord, ResultSnapshot } from "../../core/contracts/result.js";
 import { isInvalidEvaluation } from "../../core/results/evaluation-outcome.js";
@@ -9,26 +9,26 @@ export function selectedRecords(snapshot: ResultSnapshot): AttemptRecord[] {
     const current = selectAttemptRecords(snapshot.run, snapshot.attemptHistory);
     if (fingerprintConfig(current) !== fingerprintConfig(snapshot.records)) throw new Error("Snapshot current results differ from attempt history");
   }
-  const selected = new Set(snapshot.run.taskIds);
+  const selected = new Set(snapshot.run.unitIds);
   const seen = new Set<string>();
-  if (selected.size !== snapshot.run.taskIds.length) throw new Error("Duplicate selected task ID");
+  if (selected.size !== snapshot.run.unitIds.length) throw new Error("Duplicate selected task ID");
   for (const record of snapshot.records) {
-    if (!selected.has(record.key.taskId) || record.key.runId !== snapshot.run.runId)
+    if (!selected.has(record.key.unitId) || record.key.runId !== snapshot.run.runId)
       throw new Error("Record does not belong to the selected run");
-    if (seen.has(record.key.taskId)) throw new Error("Duplicate task record in snapshot");
-    seen.add(record.key.taskId);
+    if (seen.has(record.key.unitId)) throw new Error("Duplicate task record in snapshot");
+    seen.add(record.key.unitId);
   }
-  const pending = new Set(snapshot.pendingTaskIds);
-  if (pending.size !== snapshot.pendingTaskIds.length || [...pending].some(id => !selected.has(id)))
+  const pending = new Set(snapshot.pendingUnitIds);
+  if (pending.size !== snapshot.pendingUnitIds.length || [...pending].some(id => !selected.has(id)))
     throw new Error("Invalid pending task IDs");
   return snapshot.records;
 }
 
 export function scoringRecords(snapshot: ResultSnapshot) {
   const all = selectedRecords(snapshot);
-  const pending = new Set(snapshot.pendingTaskIds);
+  const pending = new Set(snapshot.pendingUnitIds);
   const invalid = all.filter(record => isInvalidEvaluation(record) ||
-    (record.executionStatus === "cancelled" && !pending.has(record.key.taskId))).length;
+    (record.executionStatus === "cancelled" && !pending.has(record.key.unitId))).length;
   return { records: all.filter(record => record.executionStatus !== "cancelled" && !isInvalidEvaluation(record)),
-    selected: snapshot.run.taskIds.length, denominator: snapshot.run.taskIds.length - invalid, invalid };
+    selected: snapshot.run.unitIds.length, denominator: snapshot.run.unitIds.length - invalid, invalid };
 }

@@ -1,7 +1,7 @@
 import type { HarnessBenchmark } from "../contracts/benchmark.js";
 import type { BenchmarkRunPlan } from "../../../core/contracts/benchmark.js";
 import type { PreparedTask } from "../contracts/task.js";
-import type { SourceLock, TaskRef } from "../../../core/contracts/task.js";
+import type { SourceLock, EvaluationUnit } from "../../../core/contracts/task.js";
 import { planUnits } from "../../../core/preparation/plan-units.js";
 import type { ActivityListener } from "../../../core/contracts/activity.js";
 import { preparationTimeoutMs } from "../../../core/preparation/preparation-timeout.js";
@@ -9,7 +9,7 @@ import { preparationTimeoutMs } from "../../../core/preparation/preparation-time
 /** Versioned benchmark policy, deliberately independent of run timeout overrides. */
 export async function planBenchmarkRun(
   benchmark: Pick<HarnessBenchmark, "prepare">,
-  refs: TaskRef[],
+  refs: EvaluationUnit[],
   source: SourceLock,
   signal: AbortSignal,
   policy: BenchmarkRunPlan["policy"],

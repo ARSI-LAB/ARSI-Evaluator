@@ -12,7 +12,7 @@ test("worker runtime uses one service table and keeps solver and judge credentia
 
 test.each([true, false])("workers accept a protocol with no model services (preparation=%s)", async preparation => {
   const control = new RayControl({}, async () => {});
-  const key = { runId: "run", taskId: "task", attemptId: "attempt" };
+  const key = { runId: "run", unitId: "task", attemptId: "attempt" };
   const pluginVersions = { evaluator: "fixture" };
   control.register(key, "digest", pluginVersions, preparation);
   const runtime = await control.handle("runtime", { key, nodeId: "node", hostname: "host", packageDigest: "digest", pluginVersions });

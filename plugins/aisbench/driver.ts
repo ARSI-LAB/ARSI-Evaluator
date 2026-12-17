@@ -135,7 +135,7 @@ export class AisbenchSshDriver implements WorkloadDriver {
     const apiKey = service?.auth.value ?? "";
     const secrets = [apiKey].filter(Boolean);
     const client = await AisbenchRemoteClient.connect(this.config, digest, context.signal);
-    const identity = createHash("sha256").update(JSON.stringify([context.key.runId, context.key.taskId, ...(phase ? [phase, context.key.attemptId] : [])])).digest("hex");
+    const identity = createHash("sha256").update(JSON.stringify([context.key.runId, context.key.unitId, ...(phase ? [phase, context.key.attemptId] : [])])).digest("hex");
     const jobDir = posix.join(client.config.remote.workRoot, "jobs", identity);
     const workingDirectory = this.config.remote.workingDirectory ?? this.config.remote.aisbenchWorkPath;
     const sharedCount = payload.sharedGenerationCount === undefined ? undefined : expectPositiveInteger(payload.sharedGenerationCount, "sharedGenerationCount");
@@ -241,7 +241,7 @@ export class AisbenchSshDriver implements WorkloadDriver {
           engine: validateServiceEvidence(JSON.parse(await readFile(join(root, "engine-window.json"), "utf8")), "engine") }]
           : !phase && native.engineMetrics
           ? await readServiceCollections(root, native) : undefined;
-        const observations = { kind: "aisbench-native", schemaVersion: 1, taskId: input.id, taskDigest: fingerprintConfig(payload),
+        const observations = { kind: "aisbench-native", schemaVersion: 1, unitId: input.id, taskDigest: fingerprintConfig(payload),
           bundleDigest: digest, aisbenchVersion: this.config.remote.aisbenchVersion, ...generator, groups,
           ...(phase ? { phase } : {}), ...(collections ? { collections } : {}), ...(datasetOperation ? { datasetOperation } : {}) };
         if (!phase) await writeFile(join(agentDir, "native-summary.json"), JSON.stringify(observations, null, 2) + "\n");

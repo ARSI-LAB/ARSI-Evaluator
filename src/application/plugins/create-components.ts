@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import { assertServiceBindings } from "../../core/policies/service-bindings.js";
 import { type LoadedConfig } from "../../config/loaded.js";
 import { runtimeSelection } from "../../core/policies/service-bindings.js";
-import type { TaskSource } from "../../core/contracts/protocol.js";
+import type { UnitSource } from "../../core/contracts/protocol.js";
 import { bindProtocol } from "../../core/execution/bind-protocol.js";
 import type { Metrics } from "../../core/contracts/metrics.js";
 import type { RunComponents } from "../../core/contracts/components.js";
@@ -185,7 +185,7 @@ export async function createBenchmark(
   registry: PluginRegistry,
   config: LoadedConfig,
   experimentDir: string,
-): Promise<TaskSource> {
+): Promise<UnitSource> {
   const runtime = createPluginRuntime(config, experimentDir, registry.patch.patchPath ?? undefined);
   registry.ctx.effect(() => () => runtime.network.dispose(), "Network client lifecycle");
   return (await instantiateBenchmark(registry, config, runtime, false)).benchmark;

@@ -114,7 +114,7 @@ await new Promise(done => model.listen(0, "127.0.0.1", done));
 try {
   const workdir = join(dir, "pi-work"), outputDir = join(dir, `pi-output-${randomUUID()}`);
   await mkdir(workdir, { recursive: true }); await mkdir(outputDir, { recursive: true });
-  const input = { schemaVersion: 1, key: { runId: "run", taskId: "task", attemptId: "attempt" }, input: { id: "task", prompt: "Return the controlled answer." },
+  const input = { schemaVersion: 1, key: { runId: "run", unitId: "task", attemptId: "attempt" }, input: { id: "task", prompt: "Return the controlled answer." },
     model: { name: "fixture", endpoint: `http://127.0.0.1:${model.address().port}/v1`, provider: "openai", api: "openai-completions" },
     auth: { value: "controlled-key", reference: null }, workdir, outputDir };
   const completed = await run("dist/runtimes/pi/runner.js", [], JSON.stringify(input) + "\n");
@@ -174,7 +174,7 @@ if (spawnSync(openssl, ["version"], { windowsHide: true }).status !== 0) {
       outputRoot: join(dir, "worker"), caFile: join(security, "cert.pem"), pluginPatchPath: patch, tokenEnv: "DISTRIBUTION_TRANSFER_TOKEN" }));
     const workerEnv = { EVALUATOR_NODE_CONFIG: nodePath, DISTRIBUTION_TRANSFER_TOKEN: token };
     const savedRun = JSON.parse(await readFile(join(result.runDirectory, "manifest.json"), "utf8"));
-    const remote = { schemaVersion: 3, preparation: null, protocolDigest: api.fingerprintConfig(savedRun.protocol), job: { runId: randomUUID(), taskId: "task", attemptId: randomUUID(), ref: { id: "task", recordKey: 0 }, configFingerprint: "a".repeat(64) },
+    const remote = { schemaVersion: 3, preparation: null, protocolDigest: api.fingerprintConfig(savedRun.protocol), job: { runId: randomUUID(), unitId: "task", attemptId: randomUUID(), ref: { id: "task", recordKey: 0 }, configFingerprint: "a".repeat(64) },
       source: { source: "cli-fixture", revision: "fixed", files: [], metadata: {} },
       safeConfig: { hardware: "npu", benchmark: { name: "cli-fixture", config: {} }, environment: { name: "local", config: {} }, protocol: "harness", runtimeSlot: "solver", components: { solver: { name: "cli-fixture", service: "default", config: {} } }, timeoutSeconds: 20 },
       pluginVersions: registry.pluginVersions, packageDigest: digest, uploadEndpoint: collector.url, previousAttempts: [] };
@@ -190,7 +190,7 @@ if (spawnSync(openssl, ["version"], { windowsHide: true }).status !== 0) {
     record("workerEntry accepts a private verifier without recovery on first execution and uploads evidence over HTTPS");
     const retryJob = { ...first.job, runId: randomUUID(), attemptId: randomUUID() };
     const recovery = await run("dist/application/ray/node-worker.js", [], workerInput({ ...first, job: retryJob,
-      previousAttempts: [{ runId: retryJob.runId, taskId: retryJob.taskId, attemptId: randomUUID() }] }), workerEnv);
+      previousAttempts: [{ runId: retryJob.runId, unitId: retryJob.unitId, attemptId: randomUUID() }] }), workerEnv);
     assert.equal(recovery.code, 1);
     assert.equal(JSON.parse(recovery.stdout).errorCode, "CLEANUP_FAILED");
     assert.equal(accepted.length, 1);

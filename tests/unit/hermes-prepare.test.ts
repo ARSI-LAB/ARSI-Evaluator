@@ -32,7 +32,7 @@ test("Hermes Docker install and solve use the provisioned tools under isolated h
     restoreState: async () => {}, dispose: async () => {},
   };
   const signal = new AbortController().signal;
-  const context: AttemptContext = { key: { runId: "run", taskId: "task", attemptId: "try" }, signal,
+  const context: AttemptContext = { key: { runId: "run", unitId: "task", attemptId: "try" }, signal,
     paths: { root, agent: join(root, "agent"), artifacts: join(root, "artifacts"), verifier: join(root, "verifier") } };
   try {
     const prepared = await prepareHermes({ path: "fixture", harnessVersion: "0.21.6", options: { tools: "none" },

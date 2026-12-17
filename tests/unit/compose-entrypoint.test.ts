@@ -40,7 +40,7 @@ test("Compose normalizes quoted string entrypoints before wrapping them", async 
     : args.includes("ps") ? "a".repeat(64) : "" });
   const project = new DockerComposeProject(command, "docker", { image: "fixture", workdir: "/", runtime: [], initialFiles: [],
     services: { main: { image: null, properties: { entrypoint: '/task/bootstrap "with spaces"' } } } },
-  { root, agent: root, verifier: root, artifacts: root }, { runId: "run", taskId: "task", attemptId: "attempt" }, "solve");
+  { root, agent: root, verifier: root, artifacts: root }, { runId: "run", unitId: "task", attemptId: "attempt" }, "solve");
   await project.create({ image: "fixture", command: ["node", "idle.mjs"] }, {}, {}, new AbortController().signal);
   expect(JSON.parse(await readFile(join(root, "compose-solve-bootstrap/argv.json"), "utf8")))
     .toEqual(["/task/bootstrap", "with spaces", "node", "idle.mjs"]);
@@ -54,7 +54,7 @@ test.each([false, true])("task command overrides idle and retains isolated netwo
     : args.includes("ps") ? "a".repeat(64) : args[0] === "image" ? "null" : "" });
   const project = new DockerComposeProject(command, "must-not-run", { image: "fixture", workdir: "/opt", runtime: [], initialFiles: [],
     services: { main: { image: null, properties: { command: shellForm ? 'sh -c "echo synthetic service"' : startup } } } },
-  { root, agent: root, verifier: root, artifacts: root }, { runId: "run", taskId: "task", attemptId: "attempt" }, "solve");
+  { root, agent: root, verifier: root, artifacts: root }, { runId: "run", unitId: "task", attemptId: "attempt" }, "solve");
   const socket = { type: "volume", source: "synthetic-gateway", target: "/gateway", read_only: true };
   await project.create({ image: "fixture", command: ["node", "idle.mjs"], network_mode: "none", volumes: [socket] }, {}, {}, new AbortController().signal);
   expect(JSON.parse(await readFile(join(root, "compose-solve-bootstrap/argv.json"), "utf8"))).toEqual(startup);

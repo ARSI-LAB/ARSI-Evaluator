@@ -42,8 +42,8 @@ export class RecommendationPerformanceMetrics implements Metrics {
     if (!meta || typeof meta !== "object" || Array.isArray(meta)) throw new TypeError("Invalid recommendation source metadata");
     const vllm = meta.protocol === "vllm";
     const budget = budgets[parseBudgetVersion(meta.scenario === "north-star" ? meta.budgetVersion : currentBudget)];
-    const records = new Map(selectedRecords(snapshot).map(item => [item.key.taskId, item]));
-    const ids = snapshot.run.taskIds.filter(id => !id.startsWith("profiling-L"));
+    const records = new Map(selectedRecords(snapshot).map(item => [item.key.unitId, item]));
+    const ids = snapshot.run.unitIds.filter(id => !id.startsWith("profiling-L"));
     if (meta.measurementMode === "profiling" || !ids.length) return { applicable: false, points: [] };
     const points = ids.map(id => {
       const coordinates = pointCoordinates(id);
@@ -76,7 +76,7 @@ export class RecommendationPerformanceMetrics implements Metrics {
         eagerRatio: referenceP50 == null ? null : referenceP50 / eager,
         graphMs: graph, graphRatio: referenceP50 == null ? null : referenceP50 / graph,
       } : null;
-      return { taskId: id, length, concurrency, ...(vllm && { httpMaxTokens: decodeSteps + 2, resultWidth: 1, constraintTable: meta.constraintTable ?? null }), engine: obs?.engine ?? null, valid, requests, warmup, resetOk: obs?.resetOk ?? null, client, diagnostics, historical, invalidReasons,
+      return { unitId: id, length, concurrency, ...(vllm && { httpMaxTokens: decodeSteps + 2, resultWidth: 1, constraintTable: meta.constraintTable ?? null }), engine: obs?.engine ?? null, valid, requests, warmup, resetOk: obs?.resetOk ?? null, client, diagnostics, historical, invalidReasons,
         successfulRequests: samples?.successfulRequests ?? 0, prompts: samples?.prompts ?? 0, p50Ms,
         stageMs, fastpathStatus: diagnostics?.fastpathStatus ?? "unverified", fastpathForward, decodeForward: diagnostics?.decodeForward ?? null, fastpathRatio: diagnostics?.fastpathRatio ?? null,
         comparisonKey, baselineStatus: baseline ? comparable ? "matched" : "mismatch" : "missing",

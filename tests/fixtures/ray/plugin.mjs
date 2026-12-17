@@ -50,11 +50,11 @@ export function apply(ctx) {
             agent: { name: "fixture", version: "1" }, final_metrics: { total_steps: sequence.length },
             steps: sequence.map(step_id => ({ step_id, timestamp, source: "agent", message: "fixture" })),
             extra: { revision: sequence.length, started_at: timestamp, ended_at: timestamp, run_id: key.runId,
-              task_id: key.taskId, attempt_id: key.attemptId, complete, status: complete ? "completed" : "running" },
+              task_id: key.unitId, attempt_id: key.attemptId, complete, status: complete ? "completed" : "running" },
           });
         };
       await writeFile(join(context.paths.agent, 'trajectory.json'), event(false));
-      await writeFile(join(context.paths.artifacts, 'worker.json'), JSON.stringify({ hostname: hostname(), pid: process.pid, taskId: input.id }));
+      await writeFile(join(context.paths.artifacts, 'worker.json'), JSON.stringify({ hostname: hostname(), pid: process.pid, unitId: input.id }));
       if (config.crashOnce) {
         let crash = false;
         try { await writeFile(join(runtime.configDirectory, 'crash-once.marker'), input.id, { flag: 'wx' }); crash = true; }

@@ -115,8 +115,8 @@ export function serviceDiagnosticSection(path: string, profile: Row, directory: 
 export function agentXMeasurementFiles(snapshot: ResultSnapshot, metric: JsonValue): MeasurementMetricFile[] {
   const layout = snapshot.run.resultLayout;
   if (!layout || row(metric).applicable !== true) return [];
-  const results = new Map(rows(row(metric).points).map(point => [point.taskId, point]));
-  const ids = snapshot.run.source ? snapshot.run.taskIds : Object.keys(layout.metadata);
+  const results = new Map(rows(row(metric).points).map(point => [point.unitId, point]));
+  const ids = snapshot.run.source ? snapshot.run.unitIds : Object.keys(layout.metadata);
   return (Object.keys(groups) as Group[]).map(path => {
     const file: MeasurementMetricFile = { path, status: {}, points: [] };
     for (const id of ids) {
@@ -125,7 +125,7 @@ export function agentXMeasurementFiles(snapshot: ResultSnapshot, metric: JsonVal
       const label = layout.directories[id]!;
       if (!layout.requestedMetrics.includes(path)) { file.status[label] = "disabled"; continue; }
       const point = results.get(id.replace(/-profiling$/u, "")) ?? {};
-      const record = snapshot.records.find(r => r.key.taskId === id);
+      const record = snapshot.records.find(r => r.key.unitId === id);
       const root = record ? resultDirectory(snapshot.run, record.key) : "";
       const summary = row(point.measurement), formalDir = root + "/performance", profileDir = root + "/profiling";
       const collection = rows(point.collections)[0] ?? {}, profile = row(collection.profiling);

@@ -4,7 +4,7 @@
 
 AgentX, AISBench and recommendation workloads share the `infer-engine` protocol. Define the service and load host in `targets.yaml` as shown below. In the experiment, select the target with `evaluation.target`, requests with `evaluation.workload` and concurrency points with `evaluation.concurrency`. Use `evaluation.collect` to select what to measure at each point.
 
-Omit top-level `services`, `benchmark.scenario` and scheduler concurrency. Control the size with `requests` or `traces`. Task selection fields such as `run.maxTasks`, `run.taskIds`, `run.offset` and `run.sampling` are rejected.
+Omit top-level `services`, `benchmark.scenario` and scheduler concurrency. Control the size with `requests` or `traces`. Task selection fields such as `run.maxUnits`, `run.unitIds`, `run.offset` and `run.sampling` are rejected.
 
 This example sends the first 100 TextVQA inputs at concurrency 1 and again at 8. AISBench measures throughput and latency at each point.
 

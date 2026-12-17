@@ -168,7 +168,7 @@ test.each([
   const solver = new AgentXReplayDriver(parseAgentXReplayConfig({ tokenizer, cacheDir: join(root, "cache"),
     telemetry: { vllm: telemetryConfig.vllm, ascend: { mode: "local", devices: [{ deviceId: 4 }] } } }),
   { services: { default: { model, auth } }, serviceName: "default", environmentName: environment, configDirectory: root, resolvePath: path => resolve(root, path) });
-  const key = { runId: "run", taskId: "point", attemptId: "attempt" };
+  const key = { runId: "run", unitId: "point", attemptId: "attempt" };
   const session: EnvironmentSession = {
     id: "task-container", workdir: "/workspace", agentOutputDir: "/logs/agent", verifierOutputDir: "/logs/verifier", metadata: {},
     ...(environment === "local" ? { runtime: { identity: "fixture-agentx", persistent: true, root: join(root, "runtime") } } : {}),

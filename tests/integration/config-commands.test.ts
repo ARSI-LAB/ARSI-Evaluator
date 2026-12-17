@@ -32,18 +32,18 @@ test("inspect shows reloadable configuration without credentials or dataset I/O"
   expect(stderr.join("\n")).not.toMatch(/source|enumerate|bootstrap|ERROR/);
 });
 
-test("inspect explain, export and reload offset and maxTasks", async () => {
+test("inspect explain, export and reload offset and maxUnits", async () => {
   const { root, path, config, stdout, stderr, io } = await setup();
-  await writeFile(path, stringify({ ...config, run: { offset: 10, maxTasks: 5 } }));
+  await writeFile(path, stringify({ ...config, run: { offset: 10, maxUnits: 5 } }));
   expect(await runCli(["inspect", path], io), stderr.join("\n")).toBe(0);
   expect(JSON.parse(stdout.at(-1) ?? "").experiment.run.offset).toBe(10);
   expect(await runCli(["inspect", path], io), stderr.join("\n")).toBe(0);
   const exported = stringify(JSON.parse(stdout.at(-1) ?? "").experiment);
-  expect(parse(exported).run).toMatchObject({ offset: 10, maxTasks: 5 });
+  expect(parse(exported).run).toMatchObject({ offset: 10, maxUnits: 5 });
   const resolvedPath = join(root, "resolved.yaml");
   await writeFile(resolvedPath, exported);
   expect(await runCli(["inspect", resolvedPath], io), stderr.join("\n")).toBe(0);
-  expect(JSON.parse(stdout.at(-1) ?? "").experiment.run).toMatchObject({ offset: 10, maxTasks: 5 });
+  expect(JSON.parse(stdout.at(-1) ?? "").experiment.run).toMatchObject({ offset: 10, maxUnits: 5 });
 });
 
 test.each(["local", "ray"])("%s inspect do not call factories, resolve datasets or instantiate execution resources", async scheduler => {

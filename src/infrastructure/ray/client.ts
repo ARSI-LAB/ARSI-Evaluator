@@ -21,10 +21,10 @@ export type RayReady = {
 };
 export type RayResult =
   | { type: "prepared"; attemptId: string; result: { preparationDigest: string; nodeId: string; hostname: string; warnings?: string[];
-      environmentTimeouts?: import("../../core/contracts/result.js").TaskPreparationTiming["environmentTimeouts"] } }
+      environmentTimeouts?: import("../../core/contracts/result.js").UnitPreparationTiming["environmentTimeouts"] } }
   | { type: "result"; attemptId: string; result: { receipt: UploadReceipt; nodeId: string; hostname: string; warnings?: string[] } }
   | { type: "failed"; attemptId: string; code: ErrorCode; originalName?: string; retired?: boolean; network?: import("../../core/contracts/errors.js").ErrorDetails | null;
-      environmentTimeouts?: import("../../core/contracts/result.js").TaskPreparationTiming["environmentTimeouts"] };
+      environmentTimeouts?: import("../../core/contracts/result.js").UnitPreparationTiming["environmentTimeouts"] };
 export type RayClientOptions = {
   imageGuard?: unknown;
   pythonExecutable: string;

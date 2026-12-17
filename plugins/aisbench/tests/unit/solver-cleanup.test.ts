@@ -26,7 +26,7 @@ test.each([true, false])("transport failure reconciles remote ownership; termina
   try {
     const work = solver.runWorkload({ id: "task", label: "fixture", payload: { kind: "aisbench", schemaVersion: 1,
       workload: parseWorkload({}), bundleDigest: await bundleDigest() } }, session, {
-      key: { runId: "run", taskId: "task", attemptId: "attempt" },
+      key: { runId: "run", unitId: "task", attemptId: "attempt" },
       paths: { root: directory, agent: join(directory, "agent"), artifacts: join(directory, "artifacts"), verifier: join(directory, "verifier") },
       signal: new AbortController().signal,
     });

@@ -26,7 +26,7 @@ test.each(["solve", "verify"] as const)("a %s image build failure never starts a
   const root = await mkdtemp(join(tmpdir(), "build-no-task-retry-"));
   const value = harness(root, { transfer: true });
   cleanups.push(async () => { await value.dispose(); await rm(root, { recursive: true, force: true }); });
-  value.config.experiment.run.taskIds = ["a"];
+  value.config.experiment.run.unitIds = ["a"];
   value.config.experiment.run.onError = "continue";
   const prepare = value.components.environment.prepare.bind(value.components.environment);
   let builds = 0;
@@ -45,7 +45,7 @@ test.each(["solve", "verify"] as const)("a %s image build failure never starts a
   const directory = join(value.config.experiment.output.directory, result.run.runId);
   await value.components.store.close();
   await expect(runEngine({ ...value, signal: new AbortController().signal, resumeDirectory: directory,
-    retryTaskIds: ["a"] })).rejects.toThrow("without a current network failure");
+    retryUnitIds: ["a"] })).rejects.toThrow("without a current network failure");
 });
 
 test("100 tasks / 25 slots / three network failures yield 100 attempts and 97 scored results", async () => {
@@ -61,8 +61,8 @@ test("100 tasks / 25 slots / three network failures yield 100 attempts and 97 sc
   value.components.benchmark.verify = async task => ({ score: Number(task.input.id) < 3 ? 0 : 1, passed: Number(task.input.id) >= 3, details: {} });
   const progress: ProgressEvent[] = [];
   const snapshot = await runEngine({ ...value, signal: new AbortController().signal,
-    onProgress: event => { if (event.phase === "task") progress.push(event); } });
-  expect(snapshot.run.status).toBe("error"); expect(snapshot.run.taskIds).toHaveLength(100);
+    onProgress: event => { if (event.phase === "unit") progress.push(event); } });
+  expect(snapshot.run.status).toBe("error"); expect(snapshot.run.unitIds).toHaveLength(100);
   expect(snapshot.attemptHistory).toHaveLength(100); expect(snapshot.records).toHaveLength(100);
   expect(snapshot.records.filter(isEvaluationComplete)).toHaveLength(97);
   expect(snapshot.records.flatMap(record => record.errors)).toHaveLength(3);
@@ -83,8 +83,8 @@ test("terminal retry keeps run ID, never redoes zero scores and updates the repo
   expect(await locateRun(first.run.runId)).toBe(await realpath(directory));
   await value.components.store.saveReportBundle(first.digest, {}, renderMarkdown(first, {}), []);
   await value.components.store.close(); fail = false;
-  const request = await submitRetry(directory, { taskIds: ["a"], requestId: "terminal" });
-  const final = await runEngine({ ...value, signal: new AbortController().signal, resumeDirectory: directory, retryTaskIds: ["a"], retryRequestId: request.request.requestId });
+  const request = await submitRetry(directory, { unitIds: ["a"], requestId: "terminal" });
+  const final = await runEngine({ ...value, signal: new AbortController().signal, resumeDirectory: directory, retryUnitIds: ["a"], retryRequestId: request.request.requestId });
   expect(final.run.runId).toBe(first.run.runId); expect(final.run.status).toBe("completed");
   expect(final.attemptHistory).toHaveLength(4);
   await value.components.store.saveReportBundle(final.digest, {}, renderMarkdown(final, {}), []);
@@ -92,7 +92,7 @@ test("terminal retry keeps run ID, never redoes zero scores and updates the repo
   expect(final.attemptHistory?.some(attempt => attempt.record?.errors.some(error => error.code === "NETWORK_FAILURE"))).toBe(true);
   expect(await readdir(directory)).not.toContain("reports");
   await value.components.store.close();
-  await expect(runEngine({ ...value, signal: new AbortController().signal, resumeDirectory: directory, retryTaskIds: ["b"] })).rejects.toThrow("without a current network failure");
+  await expect(runEngine({ ...value, signal: new AbortController().signal, resumeDirectory: directory, retryUnitIds: ["b"] })).rejects.toThrow("without a current network failure");
 });
 test("active manual request is replay-idempotent and remains in the original coordinator", async () => {
   const value = await fixture(); const solve = value.components.solver.solve;
@@ -104,13 +104,13 @@ test("active manual request is replay-idempotent and remains in the original coo
     return solve(...args);
   };
   const running = runEngine({ ...value, signal: new AbortController().signal, onProgress: event => {
-    if (event.phase === "task" && event.taskId === "a") failed.resolve();
+    if (event.phase === "unit" && event.unitId === "a") failed.resolve();
   } });
   await failed.promise;
   const snapshot = await value.components.store.snapshot();
   const directory = join(value.config.experiment.output.directory, snapshot.run.runId);
-  const first = await submitRetry(directory, { taskIds: ["a"], requestId: "active" });
-  const replay = await submitRetry(directory, { taskIds: ["a"], requestId: "active" });
+  const first = await submitRetry(directory, { unitIds: ["a"], requestId: "active" });
+  const replay = await submitRetry(directory, { unitIds: ["a"], requestId: "active" });
   expect(first.active).toBe(true); expect(replay.request.requestId).toBe(first.request.requestId);
   held.resolve(); const final = await running;
   expect(final.run.status).toBe("completed"); expect(final.attemptHistory).toHaveLength(4); expect(calls).toBe(2);
@@ -121,7 +121,7 @@ test("initial download failure leaves a Run ID with no invented tasks and recove
   const resolve = value.components.benchmark.resolveSource;
   value.components.benchmark.resolveSource = async (...args) => { if (fail) throw Object.assign(new Error("dataset connect failed"), { code: "ECONNRESET" }); return resolve(...args); };
   const first = await runEngine({ ...value, signal: new AbortController().signal });
-  expect(first.run.source).toBeNull(); expect(first.run.failure?.code).toBe("NETWORK_FAILURE"); expect(first.run.taskIds).toEqual([]);
+  expect(first.run.source).toBeNull(); expect(first.run.failure?.code).toBe("NETWORK_FAILURE"); expect(first.run.unitIds).toEqual([]);
   expect(renderMarkdown(first, {})).toContain("任务集合未确定");
   const directory = join(value.config.experiment.output.directory, first.run.runId);
   await value.components.store.close(); fail = false;
@@ -130,7 +130,7 @@ test("initial download failure leaves a Run ID with no invented tasks and recove
 });
 
 test("a fatal store write drains a coordinator waiting for its final active result", async () => {
-  const value = await fixture(); value.config.experiment.run.taskIds = ["a"];
+  const value = await fixture(); value.config.experiment.run.unitIds = ["a"];
   value.components.store.commit = async () => { throw new Error("injected write failure"); };
   await expect(runEngine({ ...value, signal: new AbortController().signal })).rejects.toThrow("Cannot persist attempt");
   expect((await value.components.store.snapshot()).run.status).toBe("error");

@@ -103,7 +103,7 @@ export function projectRunnerInput(source: RunnerInputSource): RunnerInput {
   return {
     schemaVersion: 1,
     ...(source.media === undefined ? {} : { media: source.media }),
-    key: { runId: source.key.runId, taskId: source.key.taskId, attemptId: source.key.attemptId },
+    key: { runId: source.key.runId, unitId: source.key.unitId, attemptId: source.key.attemptId },
     input: { id: source.input.id, prompt: source.input.prompt, ...taskResources(source.input), ...(source.input.attachments === undefined ? {} : { attachments: parseTaskAttachments(source.input.attachments) }) },
     model: {
       name: source.model.name,
@@ -143,7 +143,7 @@ export function parseRunnerInput(value: unknown): RunnerInput {
   const fetch = root.supplementaryFetch === undefined ? undefined : record(root.supplementaryFetch, "runner input.supplementaryFetch");
   if (fetch) fields(fetch, ["allowedHosts"], "runner input.supplementaryFetch");
   const key = record(root.key, "runner input.key");
-  fields(key, ["runId", "taskId", "attemptId"], "runner input.key");
+  fields(key, ["runId", "unitId", "attemptId"], "runner input.key");
   const input = record(root.input, "runner input.input");
   fields(input, ["id", "prompt", "skillsDirectories", "mcpServers", "attachments"], "runner input.input");
   const model = record(root.model, "runner input.model");
@@ -168,7 +168,7 @@ export function parseRunnerInput(value: unknown): RunnerInput {
     ...(root.media === undefined ? {} : { media: parseEncodedAttachments(root.media) }),
     key: {
       runId: text(key.runId, "runner input.key.runId"),
-      taskId: text(key.taskId, "runner input.key.taskId"),
+      unitId: text(key.unitId, "runner input.key.unitId"),
       attemptId: text(key.attemptId, "runner input.key.attemptId"),
     },
     input: {

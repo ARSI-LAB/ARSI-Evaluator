@@ -43,12 +43,12 @@ function arm(snapshot: ResultSnapshot, tag: "base" | "fast") {
   if (meta.tag !== tag) throw new Error("Expected " + tag + " run in this position");
   const { model } = expectRecord(snapshot.run.configSummary, "saved model configuration");
   if (typeof model !== "string" || !model) throw new Error("Missing saved model name");
-  const ids = snapshot.run.taskIds.filter(id => /^recommendation-L\d+(?:-c\d+)?$/u.test(id));
+  const ids = snapshot.run.unitIds.filter(id => /^recommendation-L\d+(?:-c\d+)?$/u.test(id));
   const lengthOf = (id: string) => pointCoordinates(id).length;
   ids.sort((a, b) => lengthOf(a) - lengthOf(b));
   if (!ids.length) throw new Error("No selected performance tasks");
   const locked = source;
-  const records = new Map(snapshot.records.map(record => [record.key.taskId, record]));
+  const records = new Map(snapshot.records.map(record => [record.key.unitId, record]));
   function point(id: string) {
     const workload = lockedPoint(locked, lengthOf(id), pointCoordinates(id).concurrency);
     const record = records.get(id);

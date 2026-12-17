@@ -31,7 +31,7 @@ export type { Command } from "./commands.js";
 
 export { parseCommand as parseArgs } from "./commands.js";
 
-async function readTaskIds(path: string | undefined): Promise<string[] | undefined> {
+async function readUnitIds(path: string | undefined): Promise<string[] | undefined> {
   if (path === undefined) return undefined;
   let raw: unknown;
   try {
@@ -40,16 +40,16 @@ async function readTaskIds(path: string | undefined): Promise<string[] | undefin
     throw new TypeError("task IDs file must contain valid JSON");
   }
   if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
-    throw new TypeError("task IDs file must be an object with taskIds");
+    throw new TypeError("task IDs file must be an object with unitIds");
   }
-  const taskIds = (raw as { taskIds?: unknown }).taskIds;
-  if (!Array.isArray(taskIds) || taskIds.length === 0 || taskIds.some(id => typeof id !== "string" || !id.trim())) {
-    throw new TypeError("taskIds must be a non-empty array of non-empty strings");
+  const unitIds = (raw as { unitIds?: unknown }).unitIds;
+  if (!Array.isArray(unitIds) || unitIds.length === 0 || unitIds.some(id => typeof id !== "string" || !id.trim())) {
+    throw new TypeError("unitIds must be a non-empty array of non-empty strings");
   }
-  if (new Set(taskIds).size !== taskIds.length) {
-    throw new TypeError("taskIds must not contain duplicates");
+  if (new Set(unitIds).size !== unitIds.length) {
+    throw new TypeError("unitIds must not contain duplicates");
   }
-  return [...taskIds];
+  return [...unitIds];
 }
 
 export async function runCli(
@@ -105,7 +105,7 @@ async function runCliCommand(
     "solve",
     "transfer",
     "verify",
-    "task",
+    "unit",
     "report",
     "complete",
   ]);
@@ -134,7 +134,7 @@ async function runCliCommand(
     event = safeProgress(event, secrets);
     onProgress(event);
     if (event.transient) return;
-    if (event.taskId === undefined) {
+    if (event.unitId === undefined) {
       phase = event.phase;
       detail = event.message;
     }
@@ -142,9 +142,9 @@ async function runCliCommand(
     if (!debug && verbose && !event.error && !event.warning) return;
     const ordinal = event.taskNumber === undefined ? "" : `Task ${event.taskNumber}/${event.taskTotal} `;
     const task =
-      event.taskId === undefined
+      event.unitId === undefined
         ? ""
-        : ` ${ordinal}task=${event.taskId}${debug ? ` attempt=${event.attemptId ?? "unknown"}` : ""}`;
+        : ` ${ordinal}task=${event.unitId}${debug ? ` attempt=${event.attemptId ?? "unknown"}` : ""}`;
     const level = event.error ? "error" : event.warning ? "warning" : verbose ? "debug" : "info";
     const structured = event.failure ? normalizeFailure(event.failure, secrets) : undefined;
     const safeMessage = redactDiagnostic(structured && !event.message.startsWith(`${structured.code}:`)
@@ -297,11 +297,11 @@ async function runCliCommand(
     secrets.push(command.overrides.apiKey ?? "", process.env[command.overrides.apiKeyEnv ?? ""] ?? "", process.env.MODEL_API_KEY ?? "", process.env.JUDGE_MODEL_API_KEY ?? "");
     try {
       const { previewExperiment } = await import("../application/inspection.js");
-      const taskIds = await readTaskIds(command.taskIdsFile);
-      const result = await previewExperiment({ ...command, ...(taskIds === undefined ? {} : { taskIds }), onProgress: progress,
+      const unitIds = await readUnitIds(command.unitIdsFile);
+      const result = await previewExperiment({ ...command, ...(unitIds === undefined ? {} : { unitIds }), onProgress: progress,
         onLoaded: config => secrets.push(...loadedConfigSecrets(config)),
         onDiagnostic: (current, error) => { phase = current; failure(error); } }, signal);
-      if (result.taskIds !== null) io.out(JSON.stringify({ taskIds: result.taskIds }));
+      if (result.unitIds !== null) io.out(JSON.stringify({ unitIds: result.unitIds }));
       return result.exitCode;
     } catch (error) { failure(error); return signal.aborted ? 130 : 2; }
   }
@@ -310,14 +310,14 @@ async function runCliCommand(
     secrets.push(command.overrides.apiKey ?? "", ...Object.entries(process.env)
       .filter(([name]) => /(?:KEY|TOKEN|PASSWORD|SECRET)$/iu.test(name)).flatMap(([, value]) => value ? [value] : []));
     try {
-      const taskIds = await readTaskIds(command.taskIdsFile);
+      const unitIds = await readUnitIds(command.unitIdsFile);
       const result = await executeWarmup({ ...networkOptions, configPath: command.file, overrides: command.overrides, signal, onProgress: progress,
         ...(execution ? { execution } : {}),
-        ...(command.patchPath ? { patchPath: command.patchPath } : {}), ...(taskIds ? { taskIds } : {}),
+        ...(command.patchPath ? { patchPath: command.patchPath } : {}), ...(unitIds ? { unitIds } : {}),
         onLoaded: config => { secrets.push(...loadedConfigSecrets(config)); } });
-      io.out(`Image warmup: ${result.readyTaskIds.length}/${result.taskIds.length} tasks ready; ${result.failures.length} failed`);
-      for (const { taskId, failure } of result.failures) {
-        io.out(`${taskId}: [${failure.code}] ${failure.message}`);
+      io.out(`Image warmup: ${result.readyUnitIds.length}/${result.unitIds.length} tasks ready; ${result.failures.length} failed`);
+      for (const { unitId, failure } of result.failures) {
+        io.out(`${unitId}: [${failure.code}] ${failure.message}`);
       }
       return result.status === "ready" ? 0 : 1;
     } catch (error) { failure(error); return signal.aborted ? 130 : ["arguments", "config", "bootstrap"].includes(phase) ? 2 : 1; }
@@ -326,14 +326,14 @@ async function runCliCommand(
   const { executeExperiment } = await import("../application/run.js");
   secrets.push(command.overrides.apiKey ?? "", process.env[command.overrides.apiKeyEnv ?? ""] ?? "",
     process.env.MODEL_API_KEY ?? "", process.env.JUDGE_MODEL_API_KEY ?? "");
-  let taskIds: string[] | undefined;
-  try { taskIds = await readTaskIds(command.taskIdsFile); }
+  let unitIds: string[] | undefined;
+  try { unitIds = await readUnitIds(command.unitIdsFile); }
   catch (error) { failure(error); return signal.aborted ? 130 : 2; }
   const outcome = await executeExperiment({ ...networkOptions, configPath: command.file, overrides: command.overrides, signal,
     ...(command.patchPath === undefined ? {} : { patchPath: command.patchPath }),
     ...(command.allowNativeAuthInDocker ? { allowNativeAuthInDocker: true } : {}),
     ...(command.resume === undefined ? {} : { resume: command.resume === null ? true : command.resume }),
-    ...(taskIds === undefined ? {} : { taskIds }),
+    ...(unitIds === undefined ? {} : { unitIds }),
     ...(execution === undefined ? {} : { execution }),
     onProgress: progress,
     onLoaded: config => { secrets.push(...loadedConfigSecrets(config)); },

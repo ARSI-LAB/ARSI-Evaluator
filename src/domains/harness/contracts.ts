@@ -1,6 +1,6 @@
 import type { ComponentContract } from "../../core/contracts/component.js";
 import type { HarnessBenchmark } from "./contracts/benchmark.js";
-import type { TaskSource } from "../../core/contracts/protocol.js";
+import type { UnitSource } from "../../core/contracts/protocol.js";
 import type { Solver } from "./contracts/solver.js";
 import type { Verifier } from "./contracts/verifier.js";
 import type { PreparedTask } from "./contracts/task.js";
@@ -20,7 +20,7 @@ export const verifierContract: ComponentContract<Verifier> = {
   },
 };
 
-export function isHarnessBenchmark(value: TaskSource): value is HarnessBenchmark {
+export function isHarnessBenchmark(value: UnitSource): value is HarnessBenchmark {
   return "verify" in value && typeof value.verify === "function";
 }
 export function isHarnessTask(value: unknown): value is PreparedTask {

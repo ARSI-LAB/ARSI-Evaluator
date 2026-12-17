@@ -98,7 +98,7 @@ function validateWorkload({ source, evaluation: b, chain, profiles, benchmark }:
   forbidden(benchmark, ["scenario"], "benchmark.", "is selected by the workload and target");
   forbidden(source, ["services"], "", "belongs in target.service");
   const run = expectRecord(source.run ?? {}, "run");
-  forbidden(run, ["taskIds", "maxTasks", "offset", "sampling"], "run.", "is a task option; select the load with evaluation.workload.requests or evaluation.workload.traces");
+  forbidden(run, ["unitIds", "maxUnits", "offset", "sampling"], "run.", "is a task option; select the load with evaluation.workload.requests or evaluation.workload.traces");
   if (typeof source.scheduler === "object") {
     const scheduler = expectRecord(source.scheduler, "scheduler");
     forbidden(scheduler, ["concurrency"], "scheduler.", "is fixed by the profile; use evaluation.concurrency");

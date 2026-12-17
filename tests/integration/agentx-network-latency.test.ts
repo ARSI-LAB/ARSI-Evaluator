@@ -45,7 +45,7 @@ test.each(["automatic", "manual"])("YAML %s calibration reaches saved local and 
     cleanup.push(() => session.dispose(signal()));
     session.runtime = { root: directory, identity: "controlled-runtime", persistent: false };
     async function* stream(text: string) { yield Buffer.from(text); }
-    const key = { runId: "run", taskId: "point", attemptId: "attempt" };
+    const key = { runId: "run", unitId: "point", attemptId: "attempt" };
     session.start = async command => {
       const request = expectRecord(JSON.parse(Buffer.from(command.input ?? "").toString("utf8")), "bridge request");
       expect(request.networkLatency).toEqual(networkLatency);
@@ -71,12 +71,12 @@ test("per-point reports preserve raw and adjusted metrics, failed probes and off
   const directory = await root();
   const store = new LocalRunStore(); cleanup.push(() => store.close());
   const ids = ["point-1", "point-4", "point-8"];
-  await store.create(directory, { ...storeRun, taskIds: ids, protocol: inferenceIdentity, source: {
+  await store.create(directory, { ...storeRun, unitIds: ids, protocol: inferenceIdentity, source: {
     source: "fixture", revision: workload.revision, metadata: {},
     files: [{ path: "traces.jsonl", origin: "https://fixture.invalid/traces", sha256: workload.sha256 }] } },
   { metrics: [{ name: "agentx-performance", config: {} }], reporter: { name: "markdown", config: {} } });
-  for (const [index, taskId] of ids.entries()) {
-    const key = { runId: storeRun.runId, taskId, attemptId: "attempt-1" };
+  for (const [index, unitId] of ids.entries()) {
+    const key = { runId: storeRun.runId, unitId, attemptId: "attempt-1" };
     await store.allocate(key);
     const record = measurementRecord(key);
     inferenceResult(record)!.measurement!.observations = normalizeAgentXExport(index === 2 ? profileExport() : networkProfileExport(), { ...workload, concurrency: [1, 4, 8][index] ?? 1 }, lexicon, undefined,

@@ -164,7 +164,7 @@ test("stagePiBundle honours an aborted signal", async () => {
 function runnerInputSource(extensions?: string[]) {
   return {
     schemaVersion: 1 as const,
-    key: { runId: "run", taskId: "task", attemptId: "attempt" },
+    key: { runId: "run", unitId: "task", attemptId: "attempt" },
     input: { id: "task", prompt: "prompt" },
     model: { name: "model", endpoint: null, provider: null, api: null },
     auth: { value: "secret", reference: null },

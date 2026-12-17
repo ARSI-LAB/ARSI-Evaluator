@@ -11,7 +11,7 @@ export const materializeHarness: NonNullable<EvaluationProtocol["materialize"]> 
   if (!isHarnessTask(task) || !isHarnessBenchmark(benchmark)) throw new TypeError("Invalid harness preparation");
   if (!environment.materialize) throw new Error("Environment must implement materialize() for planned preparation");
   const { timing, roundId, attemptId } = context;
-  const base = { phase: "prepare", taskId: task.input.id, ...(attemptId ? { attemptId } : {}) };
+  const base = { phase: "prepare", unitId: task.input.id, ...(attemptId ? { attemptId } : {}) };
   const materialize = async (spec: EnvironmentSpec, purpose: "solve" | "verify", stageSignal: AbortSignal) => {
     stageSignal.throwIfAborted();
     const phase = purpose === "solve" ? "solveEnvironment" : "verifyEnvironment";
@@ -22,7 +22,7 @@ export const materializeHarness: NonNullable<EvaluationProtocol["materialize"]> 
       const ready = await environment.materialize!(spec, stageSignal,
         imagePreparationProgress(task.input.id, purpose, onProgress),
         purpose === "verify" ? event => operation.activity({ activity: event.activity ?? true }) : operation.activity,
-        { taskId: task.input.id, phase: purpose });
+        { unitId: task.input.id, phase: purpose });
       stageSignal.throwIfAborted();
       if (timing && ready.preparationTiming) {
         timing.imagePhaseDurationMs ??= {};

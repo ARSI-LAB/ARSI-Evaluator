@@ -20,10 +20,10 @@ export const operatorIdentity: import("../../../src/index.js").ProtocolIdentity 
 
 export const storeRun: RunManifest = {
   schemaVersion: 2, preparationKind: "on-demand", protocol: harnessIdentity, runId: "run-1", source: { source: "fixture", revision: "fixed", files: [], metadata: {} },
-  taskIds: ["../../题目 a", "b"], configFingerprint: "config-hash", pluginVersions: { fixture: "1" },
+  unitIds: ["../../题目 a", "b"], configFingerprint: "config-hash", pluginVersions: { fixture: "1" },
   startedAt: "2026-09-18T00:00:00.000Z", finishedAt: null, durationMs: null, status: "running",
 };
-export const storeKey: AttemptKey = { runId: "run-1", taskId: "../../题目 a", attemptId: "attempt-1" };
+export const storeKey: AttemptKey = { runId: "run-1", unitId: "../../题目 a", attemptId: "attempt-1" };
 export function fixtureTrajectory(sequence: number[] = [1, 2], key: AttemptKey = storeKey): string {
   const timestamp = "2026-09-18T00:00:00.000Z";
   const complete = sequence.length > 1;
@@ -32,7 +32,7 @@ export function fixtureTrajectory(sequence: number[] = [1, 2], key: AttemptKey =
     agent: { name: "fixture", version: "1" }, final_metrics: { total_steps: sequence.length },
     steps: sequence.map(step_id => ({ step_id, timestamp, source: "agent", message: "fixture" })),
     extra: { revision: sequence.length, started_at: timestamp, ended_at: timestamp, run_id: key.runId,
-      task_id: key.taskId, attempt_id: key.attemptId, complete, status: complete ? "completed" : "running" },
+      task_id: key.unitId, attempt_id: key.attemptId, complete, status: complete ? "completed" : "running" },
   });
 }
 export function storeRecord(key: AttemptKey = storeKey): AttemptRecord {

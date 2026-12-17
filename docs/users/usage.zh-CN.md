@@ -10,11 +10,11 @@
 
 ```yaml
 run:
-  maxTasks: 2
+  maxUnits: 2
   timeoutSeconds: 300
 ```
 
-省略 `maxTasks` 会运行所有选中任务。不要直接把两题样例的限制删掉后就开始大规模运行，先确认题量和预算。
+省略 `maxUnits` 会运行所有选中任务。不要直接把两题样例的限制删掉后就开始大规模运行，先确认题量和预算。
 
 需要从中间某题开始运行时，增加 `run.offset`，用法见[指定起始题目与题数](config.zh-CN.md#指定起始题目与题数)。
 
@@ -22,7 +22,7 @@ run:
 
 ```yaml
 run:
-  maxTasks: 2
+  maxUnits: 2
   sampling:
     strategy: random
     seed: 42
@@ -39,16 +39,16 @@ arsi-evaluator run first-run.yaml --dry-run > task-ids.json
 `--dry-run` 会锁定来源、检查缓存、按需下载和枚举题目，不执行 Solver 解题。输出格式为下面的 JSON；GSM8K 的示例 ID 如下，其他 Benchmark 使用自己的 ID：
 
 ```json
-{"taskIds":["test:0","test:1"]}
+{"unitIds":["test:0","test:1"]}
 ```
 
 以后可明确指定这批 ID：
 
 ```bash
-arsi-evaluator run first-run.yaml --task-ids-file task-ids.json
+arsi-evaluator run first-run.yaml --unit-ids-file task-ids.json
 ```
 
-CLI 文件会替换配置里的选题 ID，并清除原 `offset`、`maxTasks` 和随机抽样限制。也可在 YAML 写 `run.taskIds`；它仍受同一 YAML 中 `sampling`、`offset` 和 `maxTasks` 的后续处理，因此只想固定这些题时请省略这三个参数。
+CLI 文件会替换配置里的选题 ID，并清除原 `offset`、`maxUnits` 和随机抽样限制。也可在 YAML 写 `run.unitIds`；它仍受同一 YAML 中 `sampling`、`offset` 和 `maxUnits` 的后续处理，因此只想固定这些题时请省略这三个参数。
 
 ### 只预热镜像，不开始测评
 
@@ -60,18 +60,18 @@ arsi-evaluator warmup first-run.yaml
 arsi-evaluator warmup first-run.yaml --progress plain
 ```
 
-命令按 YAML 的 `taskIds`、`sampling`、`offset` 和 `maxTasks` 选择题目，准备解题镜像、独立验证镜像、侧车镜像，以及 Evaluator 运行时和 Solver 安装层。镜像下载、Dockerfile 构建、镜像层拼接和 网络 YAML 使用与正式运行相同的逻辑，准备并发和预算也沿用 YAML。构建需要的临时容器可以执行安装命令；预热不调用模型、不启动解题或评分会话，不创建评测结果目录、指标或报告。
+命令按 YAML 的 `unitIds`、`sampling`、`offset` 和 `maxUnits` 选择题目，准备解题镜像、独立验证镜像、侧车镜像，以及 Evaluator 运行时和 Solver 安装层。镜像下载、Dockerfile 构建、镜像层拼接和 网络 YAML 使用与正式运行相同的逻辑，准备并发和预算也沿用 YAML。构建需要的临时容器可以执行安装命令；预热不调用模型、不启动解题或评分会话，不创建评测结果目录、指标或报告。
 
 命令结束时只输出一行就绪/失败数量，以及各失败任务的 ID、错误码和原因，不再打印成功任务明细和完整 JSON。全部成功时只输出统计行；存在失败时退出码为 `1`。
 
 需要固定题目或加载外部插件时，可以使用：
 
 ```bash
-arsi-evaluator warmup first-run.yaml --task-ids-file task-ids.json --patch cordis.patch.yaml
-arsi-evaluator run first-run.yaml --task-ids-file task-ids.json --patch cordis.patch.yaml
+arsi-evaluator warmup first-run.yaml --unit-ids-file task-ids.json --patch cordis.patch.yaml
+arsi-evaluator run first-run.yaml --unit-ids-file task-ids.json --patch cordis.patch.yaml
 ```
 
-`--task-ids-file` 覆盖 YAML 选题的规则与 `run` 相同。预热完成后，使用相同配置、任务版本、平台和 Docker daemon 运行评测，即可复用本机缓存；再次预热会检查并复用已有缓存。预热不要求模型 API key；YAML 引用的模型名称、端点、Bundle 路径等配置仍需有效。它与只下载数据、枚举 ID 的 `run --dry-run` 是两个独立操作，不接受 `--dry-run` 或 `--resume`。
+`--unit-ids-file` 覆盖 YAML 选题的规则与 `run` 相同。预热完成后，使用相同配置、任务版本、平台和 Docker daemon 运行评测，即可复用本机缓存；再次预热会检查并复用已有缓存。预热不要求模型 API key；YAML 引用的模型名称、端点、Bundle 路径等配置仍需有效。它与只下载数据、枚举 ID 的 `run --dry-run` 是两个独立操作，不接受 `--dry-run` 或 `--resume`。
 
 本机 Docker、直接 Ray Client 和 Ray Jobs 均可使用同一命令。Ray 在拉取或构建任务镜像前，按执行节点槽位容量分配题目；每题只分配一个节点，该节点只准备自己的题目及其依赖镜像。没有分到题目的节点不会收到准备请求。预热不会在协调机准备任务镜像；Ray Jobs 的进度、取消和准备摘要通过现有网关返回，仍需集群认证和 TLS 配置。
 
@@ -79,7 +79,7 @@ arsi-evaluator run first-run.yaml --task-ids-file task-ids.json --patch cordis.p
 
 同一来源、选题顺序、节点集合和槽位配置下，预热与正式评测得到相同分配，可复用各节点镜像缓存。正式评测仍检查本次准备回执，并固定在准备节点执行。节点或容量改变时重新分配，新的执行节点按需准备；镜像缓存不会自动跨节点搬运。公共基础镜像及 Solver 安装层可在需要它们的多个节点分别缓存。详见 [Ray 节点准备与执行](concurrency.zh-CN.md#ray-节点准备与执行)。
 
-外部插件需要实现 `benchmark.planRun()`、`scheduler.prepareTasks()`；本机环境需要 `environment.materialize()`，远端 Scheduler 还需要 `setupPreparation()`。进度写入 stderr，stdout 输出 JSON 摘要：`taskIds` 为选中任务，`readyTaskIds` 为就绪任务，`failures` 为失败项，`preparationRounds` 为本次准备记录，`placements` 列出 Ray 任务所属节点（本机为空数组）。全部就绪返回 `0`，准备失败返回非零，用户取消返回 `130`。Ray Jobs 只保存预热作业的控制信息和摘要，不创建评测 Run、评分或报告。
+外部插件需要实现 `benchmark.planRun()`、`scheduler.prepareTasks()`；本机环境需要 `environment.materialize()`，远端 Scheduler 还需要 `setupPreparation()`。进度写入 stderr，stdout 输出 JSON 摘要：`unitIds` 为选中任务，`readyUnitIds` 为就绪任务，`failures` 为失败项，`preparationRounds` 为本次准备记录，`placements` 列出 Ray 任务所属节点（本机为空数组）。全部就绪返回 `0`，准备失败返回非零，用户取消返回 `130`。Ray Jobs 只保存预热作业的控制信息和摘要，不创建评测 Run、评分或报告。
 
 ### 删除评测镜像
 

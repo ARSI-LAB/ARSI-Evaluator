@@ -60,7 +60,7 @@ test("Terminal-Bench 4 aliases pin all 66 tasks without changing the 2.0 default
     source: { kind: "archive", url: "https://github.com/harbor-framework/terminal-bench/releases/download/v4.0.0/terminal-bench-prebuilt-v4.0.0.tar.gz",
       sha256: "6d2c57cbcb1a75b5cdc0b0f989747fa68cdc65df8ff0a6893045a70ced7e668e", root: "tasks" },
     tasks: { root: ".", id: "task.name", expectedCount: 66 } } }, components: { verifier: { name: "harbor-shell" } },
-    run: { timeoutSeconds: 86400, taskIds: null, maxTasks: null } });
+    run: { timeoutSeconds: 86400, unitIds: null, maxUnits: null } });
   expect(resolveConfig("experiment.yaml", user("terminalbench"), profiles)).toMatchObject({
     benchmark: { config: { dataset: "terminal-bench@2.0" } }, run: { timeoutSeconds: 900 } });
 });
@@ -69,7 +69,7 @@ test("minimal DeepSWE expands fixed version, defaults and score dimensions witho
   const result = resolveConfig("experiment.yaml", user("deepswe"), profiles);
   expect(result).toMatchObject({ benchmark: { name: "harbor", config: { dataset: "deepswe@1.1", tasks: { expectedCount: 113 } } },
     components: { solver: { name: "simpleagent", service: "default" } }, environment: { name: "docker" }, scheduler: { name: "local", config: { concurrency: 1 } },
-    run: { onError: "continue", taskIds: null, maxTasks: null, timeoutSeconds: 18000 }, output: { directory: resolve("results/deepswe/experiment") } });
+    run: { onError: "continue", unitIds: null, maxUnits: null, timeoutSeconds: 18000 }, output: { directory: resolve("results/deepswe/experiment") } });
   expect(result.services.default).not.toHaveProperty("maxTokens");
   expect(result.metrics[0]).toEqual({ name: "harbor-score", config: { dimensions: ["f2p", "p2p", "partial"] } });
 });

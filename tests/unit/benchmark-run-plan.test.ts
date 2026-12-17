@@ -2,7 +2,7 @@ import { expect, test, vi } from "vitest";
 import { planBenchmarkRun } from "../../src/domains/harness/benchmarks/plan-run.js";
 import { parseHarborConfig } from "../../src/domains/harness/benchmarks/protocols/harbor/index.js";
 import type { PreparedTask } from "../../src/domains/harness/contracts/task.js";
-import type { TaskRef } from "../../src/core/contracts/task.js";
+import type { EvaluationUnit } from "../../src/core/contracts/task.js";
 import type { SourceLock } from "../../src/core/contracts/task.js";
 import { HarborTaskError } from "../../src/domains/harness/benchmarks/protocols/harbor/compatibility.js";
 import { EvaluatorError } from "../../src/core/errors/evaluator-error.js";
@@ -20,14 +20,14 @@ const policy = { version: "test", source: "test" };
 
 test.each(["TASK_DATA_INVALID", "BENCHMARK_UNSUPPORTED"] as const)("explicit %s is saved while later tasks are still planned", async code => {
   const error = new EvaluatorError(code, "declared task failure");
-  const prepare = vi.fn(async (ref: TaskRef): Promise<PreparedTask> => {
+  const prepare = vi.fn(async (ref: EvaluationUnit): Promise<PreparedTask> => {
     if (ref.id === "bad") throw error;
     return task(ref.id);
   });
   const plan = await planBenchmarkRun({ prepare }, refs, source, signal, policy, 600);
   expect(prepare.mock.calls.map(call => call[0].id)).toEqual(["bad", "good"]);
   expect(plan.tasks.map(task => task.input.id)).toEqual(["good"]);
-  expect(plan.preparationFailures).toMatchObject([{ taskId: "bad", failure: { code, scope: "attempt", action: "finalize", message: error.message } }]);
+  expect(plan.preparationFailures).toMatchObject([{ unitId: "bad", failure: { code, scope: "attempt", action: "finalize", message: error.message } }]);
   expect(plan.preparation.defaultTimeoutSeconds).toBe(600);
   expect(plan.tasks[0]?.preparationTimeoutSeconds).toEqual({ solve: 80, verify: 120 });
 });
@@ -38,7 +38,7 @@ test.each(["TASK_DATA_INVALID", "BENCHMARK_UNSUPPORTED"] as const)("Harbor emits
     return task(ref.id);
   } }, refs, source, signal, policy, 600);
   expect(plan.tasks.map(task => task.input.id)).toEqual(["good"]);
-  expect(plan.preparationFailures).toMatchObject([{ taskId: "bad", failure: { code } }]);
+  expect(plan.preparationFailures).toMatchObject([{ unitId: "bad", failure: { code } }]);
   expect(plan.preparationFailures?.[0]?.failure.details).not.toHaveProperty("originalCode");
 });
 
@@ -74,7 +74,7 @@ test("confirmed task-source network failures still permit later planning", async
     return task(ref.id);
   } }, refs, source, signal, policy, 600);
   expect(plan.tasks.map(task => task.input.id)).toEqual(["good"]);
-  expect(plan.preparationFailures).toMatchObject([{ taskId: "bad", failure: { code: "NETWORK_FAILURE", details: { networkStage: "dataset" } } }]);
+  expect(plan.preparationFailures).toMatchObject([{ unitId: "bad", failure: { code: "NETWORK_FAILURE", details: { networkStage: "dataset" } } }]);
 });
 
 test("cancellation takes precedence over an explicitly task-local error", async () => {
@@ -94,7 +94,7 @@ test("task-local planning errors are isolated, while source errors remain fatal"
     throw new HarborTaskError("BENCHMARK_UNSUPPORTED", "GPU required");
   } }, refs, source, signal, { version: "test", source: "test" }, 600);
   expect(plan.tasks).toEqual([]);
-  expect(plan.preparationFailures).toMatchObject([{ taskId: "gpu", failure: { code: "BENCHMARK_UNSUPPORTED" } }]);
+  expect(plan.preparationFailures).toMatchObject([{ unitId: "gpu", failure: { code: "BENCHMARK_UNSUPPORTED" } }]);
   await expect(planBenchmarkRun({ async prepare() { throw new Error("Source changed"); } },
     refs, source, signal, { version: "test", source: "test" }, 600)).rejects.toThrow("Source changed");
 });

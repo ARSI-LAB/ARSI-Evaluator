@@ -5,7 +5,7 @@ import { LiveOperation } from "./live-progress.js";
 /** Keep a stage's timer stable while component observations update its preview. */
 export async function progressOperation<T>(
   listener: ProgressListener | undefined,
-  event: Pick<ProgressEvent, "phase" | "message" | "taskId" | "attemptId">,
+  event: Pick<ProgressEvent, "phase" | "message" | "unitId" | "attemptId">,
   signal: AbortSignal,
   work: (activity: ActivityListener) => Promise<T>,
 ): Promise<T> {

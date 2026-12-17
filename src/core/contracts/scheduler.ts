@@ -1,5 +1,5 @@
 import type { AttemptKey, AttemptRecord, Failure, RunManifest } from "./result.js";
-import type { JsonValue, TaskRef } from "./task.js";
+import type { JsonValue, EvaluationUnit } from "./task.js";
 import type { RunStore } from "./run-store.js";
 import type { ProgressListener } from "../progress/progress.js";
 import type { UnitPlan } from "./benchmark.js";
@@ -23,8 +23,8 @@ export type SchedulerPreparationContext = {
 
 export type TaskJob = {
   runId: string;
-  taskId: string;
-  ref: TaskRef;
+  unitId: string;
+  ref: EvaluationUnit;
   attemptId: string;
   configFingerprint: string;
   preparationFailure?: Failure;

@@ -35,7 +35,7 @@ test.skipIf(!enabled).each(["root", "nobody"])("%s tool output is verified live 
       write({type:'status',phase:'step_end',turn:1,step:1});
       write({type:'status',phase:'turn_end',turn:1,reason:{kind:'completed'}});write({type:'final',text:'answer'});`;
     const handle = await session.start({ executable: "node", args: ["--input-type=module", "-e", code], cwd: session.workdir, env: {}, input: null }, signal);
-    const result = await consumeDsh(handle, { key: { runId: "fixture", taskId: user, attemptId: "one" }, paths, signal, environment: session }, "");
+    const result = await consumeDsh(handle, { key: { runId: "fixture", unitId: user, attemptId: "one" }, paths, signal, environment: session }, "");
     expect(result.finalText).toBe("answer");
     const records = (await readFile(join(paths.agent, "session.jsonl"), "utf8")).trim().split("\n").map(line => JSON.parse(line));
     const output = records.find(event => event.type === "tool_result");

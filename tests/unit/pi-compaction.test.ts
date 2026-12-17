@@ -24,7 +24,7 @@ const auth: RuntimeAuth = { value: "fixture-key", reference: null };
 function input(overrides: Partial<RunnerInput["model"]>): RunnerInput {
   return {
     schemaVersion: 1,
-    key: { runId: "r", taskId: "t", attemptId: "a" },
+    key: { runId: "r", unitId: "t", attemptId: "a" },
     input: { id: "t", prompt: "p" },
     model: { name: "fixture-model", endpoint: "https://model.invalid/v1", provider: null, api: "openai-completions", ...overrides },
     auth,

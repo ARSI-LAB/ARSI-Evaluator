@@ -11,11 +11,11 @@ test("readable references use the dataset, relative task, platform and purpose",
 });
 
 test("image names share content across tasks and distinguish phases and kinds", () => {
-  const scope = { taskId: "terminal-bench/atrx-vep-crispr", phase: "solve" as const };
+  const scope = { unitId: "terminal-bench/atrx-vep-crispr", phase: "solve" as const };
   const name = dockerImageName("runtime", "same-content", scope);
   expect(name).toMatch(/^arsi-evaluator\/shared:solve-runtime-[a-f0-9]{24}$/u);
   expect(dockerImageName("runtime", "same-content", scope)).toBe(name);
-  expect(dockerImageName("runtime", "same-content", { ...scope, taskId: "other/task" })).toBe(name);
+  expect(dockerImageName("runtime", "same-content", { ...scope, unitId: "other/task" })).toBe(name);
   expect(dockerImageName("runtime", "new-content", scope)).not.toBe(name);
   expect(dockerImageName("runtime", "same-content", { ...scope, phase: "verify" }))
     .toMatch(/^arsi-evaluator\/shared:verify-runtime-[a-f0-9]{24}$/u);
@@ -24,12 +24,12 @@ test("image names share content across tasks and distinguish phases and kinds", 
 });
 
 test("full service IDs disambiguate normalized and truncated names", () => {
-  const scope = { taskId: "题目", phase: "verify" as const, service: "Redis_1" };
+  const scope = { unitId: "题目", phase: "verify" as const, service: "Redis_1" };
   expect(dockerImageName("base", "content", scope))
     .toMatch(/^arsi-evaluator\/shared:verify-service-redis-1-base-[a-f0-9]{24}$/u);
   expect(dockerImageName("base", "content", { ...scope, service: "redis-1" }))
     .not.toBe(dockerImageName("base", "content", scope));
-  const long = dockerImageName("agent-base", "content", { taskId: "a".repeat(1000), phase: "verify", service: "b".repeat(1000) });
+  const long = dockerImageName("agent-base", "content", { unitId: "a".repeat(1000), phase: "verify", service: "b".repeat(1000) });
   expect(long.split(":")[0]!.length).toBeLessThanOrEqual(255);
   expect(long.split(":")[1]!.length).toBeLessThanOrEqual(128);
 });

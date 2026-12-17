@@ -26,7 +26,7 @@ async function fixture(name: string) {
     { id: "controlled-solver", name: join(dirname(examples), "cli/plugin.mjs") },
   ] }]));
   await writeFile(file, stringify({ services: { default: { model: "fixture", base_url: "https://fixture.invalid", api_key: "${KEY}" } },
-    benchmark: { name }, evaluation: { solver: "cli-fixture" }, run: { maxTasks: 2 }, output: { directory: "./results" } }));
+    benchmark: { name }, evaluation: { solver: "cli-fixture" }, run: { maxUnits: 2 }, output: { directory: "./results" } }));
   return { root, patchPath, file };
 }
 

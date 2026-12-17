@@ -85,7 +85,7 @@ test.each(["npu", "gpu"] as const)("Ray job preserves %s and rejects invalid wir
   const config = resolveConfig("experiment.yaml", parseUserConfig({ services, protocol: "harness", benchmark: "fixture", hardware }), profiles);
   const network = { benchmarkName: "fixture", template: { sources: { huggingface: "https://hf.example" } } };
   const job = projectRemoteJob({ config, network,
-    job: { runId: "run", taskId: "task", attemptId: "attempt", ref: { id: "task", recordKey: "task" }, configFingerprint: "config" },
+    job: { runId: "run", unitId: "task", attemptId: "attempt", ref: { id: "task", recordKey: "task" }, configFingerprint: "config" },
     run: { protocol: harnessIdentity, runId: "run", configFingerprint: "config", pluginVersions: {}, source: { source: "fixture", revision: "1", files: [], metadata: {} } },
     packageDigest: `sha256:${"a".repeat(64)}`, uploadEndpoint: "https://collector.invalid", previousAttempts: [] });
   const restored = validateRemoteJob(JSON.parse(JSON.stringify(job)));
@@ -102,7 +102,7 @@ test("a schema v2 snapshot needs only reporting settings for offline reconstruct
   const saved = { metrics: [{ name: "duration", config: {} }], reporter: { name: "markdown", config: {} } };
   const fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Unexpected network access"));
   try {
-    await store.create(root, { schemaVersion: 2, preparationKind: "on-demand", protocol: harnessIdentity, runId, source: null, taskIds: [],
+    await store.create(root, { schemaVersion: 2, preparationKind: "on-demand", protocol: harnessIdentity, runId, source: null, unitIds: [],
       configFingerprint: fingerprint(saved), pluginVersions: {}, startedAt: new Date().toISOString(),
       finishedAt: null, durationMs: null, status: "cancelled" }, saved);
   } finally { await store.close(); }

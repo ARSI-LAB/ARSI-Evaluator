@@ -51,7 +51,7 @@ export function assertAtif(value: unknown, key: AttemptKey): asserts value is At
       typeof value.agent.name !== "string" || typeof value.agent.version !== "string" || !obj(value.extra))
     throw new TypeError("Malformed ATIF trajectory header");
   const meta = value.extra;
-  if (value.session_id !== key.attemptId || meta.run_id !== key.runId || meta.task_id !== key.taskId || meta.attempt_id !== key.attemptId ||
+  if (value.session_id !== key.attemptId || meta.run_id !== key.runId || meta.task_id !== key.unitId || meta.attempt_id !== key.attemptId ||
       (meta.step_path !== undefined && typeof meta.step_path !== "string") ||
       value.trajectory_id !== (meta.step_path ? key.attemptId + "/" + meta.step_path : key.attemptId))
     throw new TypeError("Unrelated ATIF trajectory");

@@ -116,7 +116,7 @@ for (const kind of ["local", "docker"] as const) {
       const network = new NetworkRuntime(networkPath === undefined ? undefined : await loadNetworkConfig(networkPath));
       const signal = AbortSignal.timeout(1_800_000);
       const paths = { root, agent: join(root, "agent"), verifier: join(root, "verifier"), artifacts: join(root, "artifacts") };
-      const key = { runId: "attachment-fixture", taskId: name, attemptId: "first" };
+      const key = { runId: "attachment-fixture", unitId: name, attemptId: "first" };
       const binding: ServiceBinding = {
         model: { name: model, api, endpoint: mock.endpoint, provider: null, inputModalities: nativePdf ? ["text", "image", "pdf"] : ["text", "image"] },
         auth: { value: secret, reference: null },

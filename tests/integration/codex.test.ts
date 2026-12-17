@@ -76,7 +76,7 @@ async function smoke(environment: "local" | "docker"): Promise<void> {
       },
       benchmark: { name: docker ? "harbor" : "gpqa", config: docker ? { source: { kind: "local", path: "./dataset" } } : { localPath: "./gpqa.csv" } }, evaluation: { solver: { name: "codex", service: "codex" } },
       environment,
-      run: { maxTasks: 1, preparation: { environmentTimeoutSeconds: 900, roundTimeoutSeconds: 900 } },
+      run: { maxUnits: 1, preparation: { environmentTimeoutSeconds: 900, roundTimeoutSeconds: 900 } },
       output: { directory: "./results" },
     }));
     const result = await new Evaluator().run({ configPath, env: { CODEX_FIXTURE_KEY: secret }, signal: AbortSignal.timeout(900_000) });
@@ -92,7 +92,7 @@ async function smoke(environment: "local" | "docker"): Promise<void> {
     for (const request of fixture.requests) expect(request).toMatchObject({ model, authenticated: true });
     if (docker) expect(fixture.requests[1]?.input).toContain("function_call_output");
     else expect(fixture.requests[0]?.input).toContain("计算");
-    const agent = join(result.runDirectory, "tasks", safeTaskKey(attempt.key.taskId), "attempts", attempt.key.attemptId, "agent");
+    const agent = join(result.runDirectory, "tasks", safeTaskKey(attempt.key.unitId), "attempts", attempt.key.attemptId, "agent");
     for (const filename of ["session.jsonl", "trajectory.json", "stderr.log"]) {
       expect(await readFile(join(agent, filename), "utf8")).not.toContain(secret);
     }

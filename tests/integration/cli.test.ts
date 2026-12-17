@@ -204,7 +204,7 @@ test("default usage errors show CONFIG_INVALID and an explanation", async () => 
 });
 
 test("CLI dry-run lists the selected task IDs without model auth or creating a run", async () => {
-  const { root, file } = await experiment("pass", { tasks: ["a", "b", "c"], run: { taskIds: ["c", "a"], offset: 1, maxTasks: 1 }, missingModelApiKeyEnv: "MISSING_MODEL_KEY" });
+  const { root, file } = await experiment("pass", { tasks: ["a", "b", "c"], run: { unitIds: ["c", "a"], offset: 1, maxUnits: 1 }, missingModelApiKeyEnv: "MISSING_MODEL_KEY" });
   const { io, stdout, stderr } = output(); let solveCalls = 0; let prepareCalls = 0; let solverFactoryCalls = 0;
   (globalThis as Record<string, unknown>).__cliOnSolve = () => { solveCalls++; };
   (globalThis as Record<string, unknown>).__cliOnPrepare = () => { prepareCalls++; };
@@ -212,7 +212,7 @@ test("CLI dry-run lists the selected task IDs without model auth or creating a r
 
   expect(await runCli(runArgs(file, "--dry-run"), io), stderr.join("\n")).toBe(0);
 
-  expect(stdout).toEqual(['{"taskIds":["c"]}']);
+  expect(stdout).toEqual(['{"unitIds":["c"]}']);
   expect(solveCalls).toBe(0);
   expect(prepareCalls).toBe(0);
   expect(solverFactoryCalls).toBe(0);
@@ -225,67 +225,67 @@ test("CLI resolves a relative --patch path from the current working directory", 
   const { io, stdout } = output();
 
   expect(await runCli(["run", file, "--dry-run", "--patch", relative(process.cwd(), patchFile)], io)).toBe(0);
-  expect(stdout).toEqual(['{"taskIds":["a"]}']);
+  expect(stdout).toEqual(['{"unitIds":["a"]}']);
 });
 
 test("CLI dry-run uses an explicit task ID file without sampling or truncating", async () => {
   const { root, file } = await experiment("pass", {
     tasks: ["a", "b", "c"],
-    run: { taskIds: ["b"], offset: 2, maxTasks: 1, sampling: { strategy: "random", seed: 41 } },
+    run: { unitIds: ["b"], offset: 2, maxUnits: 1, sampling: { strategy: "random", seed: 41 } },
   });
-  const taskIdsFile = join(root, "held-in.json");
-  await writeFile(taskIdsFile, JSON.stringify({ taskIds: ["c", "a"] }));
+  const unitIdsFile = join(root, "held-in.json");
+  await writeFile(unitIdsFile, JSON.stringify({ unitIds: ["c", "a"] }));
   const { io, stdout } = output();
 
-  expect(await runCli(runArgs(file, "--dry-run", "--task-ids-file", taskIdsFile), io)).toBe(0);
+  expect(await runCli(runArgs(file, "--dry-run", "--unit-ids-file", unitIdsFile), io)).toBe(0);
 
-  expect(stdout).toEqual(['{"taskIds":["a","c"]}']);
+  expect(stdout).toEqual(['{"unitIds":["a","c"]}']);
   await expect(readdir(join(root, "runs"))).rejects.toMatchObject({ code: "ENOENT" });
 });
 
 test("CLI run stores the explicit task set despite YAML filters", async () => {
   const { root, file } = await experiment("pass", {
     tasks: ["a", "b", "c"],
-    run: { taskIds: ["b"], offset: 2, maxTasks: 1, sampling: { strategy: "random", seed: 41 } },
+    run: { unitIds: ["b"], offset: 2, maxUnits: 1, sampling: { strategy: "random", seed: 41 } },
   });
-  const taskIdsFile = join(root, "held-in.json");
-  await writeFile(taskIdsFile, JSON.stringify({ taskIds: ["c", "a"] }));
+  const unitIdsFile = join(root, "held-in.json");
+  await writeFile(unitIdsFile, JSON.stringify({ unitIds: ["c", "a"] }));
   const { io, stderr } = output();
 
-  expect(await runCli(runArgs(file, "--task-ids-file", taskIdsFile), io), stderr.join("\n")).toBe(0);
+  expect(await runCli(runArgs(file, "--unit-ids-file", unitIdsFile), io), stderr.join("\n")).toBe(0);
 
   const [runId] = await readdir(join(root, "runs"));
   const manifest = JSON.parse(await readFile(join(root, "runs", runId!, "manifest.json"), "utf8")) as RunManifest;
-  expect(manifest.taskIds).toEqual(["a", "c"]);
+  expect(manifest.unitIds).toEqual(["a", "c"]);
 });
 
 test.each([
-  ["empty", { taskIds: [] }],
-  ["duplicate", { taskIds: ["a", "a"] }],
+  ["empty", { unitIds: [] }],
+  ["duplicate", { unitIds: ["a", "a"] }],
 ])("CLI dry-run rejects %s task ID lists", async (_label, contents) => {
   const { root, file } = await experiment("pass", { tasks: ["a", "b"] });
-  const taskIdsFile = join(root, "invalid-task-ids.json");
-  await writeFile(taskIdsFile, JSON.stringify(contents));
+  const unitIdsFile = join(root, "invalid-task-ids.json");
+  await writeFile(unitIdsFile, JSON.stringify(contents));
   const { io, stdout, stderr } = output();
 
-  expect(await runCli(runArgs(file, "--dry-run", "--task-ids-file", taskIdsFile), io)).toBe(2);
+  expect(await runCli(runArgs(file, "--dry-run", "--unit-ids-file", unitIdsFile), io)).toBe(2);
 
   expect(stdout).toEqual([]);
-  expect(stderr.join("\n")).toMatch(/taskIds|task ID/i);
+  expect(stderr.join("\n")).toMatch(/unitIds|task ID/i);
 });
 
 test("CLI dry-run rejects malformed task ID JSON and unknown IDs", async () => {
   const { root, file } = await experiment("pass", { tasks: ["a", "b"] });
-  const taskIdsFile = join(root, "task-ids.json");
+  const unitIdsFile = join(root, "task-ids.json");
   const { io, stdout, stderr } = output();
 
-  await writeFile(taskIdsFile, "{");
-  expect(await runCli(runArgs(file, "--dry-run", "--task-ids-file", taskIdsFile), io)).toBe(2);
+  await writeFile(unitIdsFile, "{");
+  expect(await runCli(runArgs(file, "--dry-run", "--unit-ids-file", unitIdsFile), io)).toBe(2);
   expect(stdout).toEqual([]);
   expect(stderr.join("\n")).toMatch(/valid JSON/);
 
-  await writeFile(taskIdsFile, JSON.stringify({ taskIds: ["missing"] }));
-  expect(await runCli(runArgs(file, "--dry-run", "--task-ids-file", taskIdsFile), io)).toBe(2);
+  await writeFile(unitIdsFile, JSON.stringify({ unitIds: ["missing"] }));
+  expect(await runCli(runArgs(file, "--dry-run", "--unit-ids-file", unitIdsFile), io)).toBe(2);
   expect(stdout).toEqual([]);
   expect(stderr.join("\n")).toMatch(/task ID|task id|unknown|not found/i);
 });

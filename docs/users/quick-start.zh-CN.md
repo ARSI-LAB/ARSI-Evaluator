@@ -34,7 +34,7 @@ environment: local
 scheduler:
   concurrency: 1
 run:
-  maxTasks: 2
+  maxUnits: 2
   timeoutSeconds: 300
 output:
   directory: ./results/first-run

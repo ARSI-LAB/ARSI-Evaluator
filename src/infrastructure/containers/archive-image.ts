@@ -13,7 +13,7 @@ function segment(value: string): string {
 }
 
 export function taskArchiveUrl(settings: ArchiveImageAcquisition, context: ImageRequestContext, platform: ContainerPlatform): string {
-  const parts = context.taskId.split("/").map(segment);
+  const parts = context.unitId.split("/").map(segment);
   // The benchmark download root already identifies the task namespace.
   const task = (parts.length > 1 ? parts.slice(1) : parts).join("/");
   const file = context.service === undefined ? `${context.phase}.tar.gz` : `${context.phase}/services/${segment(context.service)}.tar.gz`;

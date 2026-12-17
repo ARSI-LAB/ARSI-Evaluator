@@ -41,17 +41,17 @@ async function fixture(status = 200) {
   const network = new NetworkRuntime(networkDocument({}, {})); cleanup.push(() => network.dispose());
   return { root, requests, bytes, settings, network, id };
 }
-const context = { taskId: "terminal-bench/task-a", phase: "solve" as const };
+const context = { unitId: "terminal-bench/task-a", phase: "solve" as const };
 
 test("fixed URLs select task, platform, phase and service without a catalog", () => {
   const settings: ArchiveImageAcquisition = { method: "archive", provider: "huggingface", baseUrl: "https://huggingface.co/datasets/team/images/resolve/v1/terminalbench4.0/" };
   expect(taskArchiveUrl(settings, context, "linux/amd64")).toBe(settings.baseUrl + "task-a/linux/amd64/solve.tar.gz");
   expect(taskArchiveUrl(settings, { ...context, phase: "verify" }, "linux/arm64")).toBe(settings.baseUrl + "task-a/linux/arm64/verify.tar.gz");
   expect(taskArchiveUrl(settings, { ...context, service: "api one" }, "linux/arm64")).toBe(settings.baseUrl + "task-a/linux/arm64/solve/services/api%20one.tar.gz");
-  expect(taskArchiveUrl(settings, { ...context, taskId: "task-a" }, "linux/amd64")).toBe(settings.baseUrl + "task-a/linux/amd64/solve.tar.gz");
-  expect(taskArchiveUrl(settings, { ...context, taskId: "benchmark/group/task a" }, "linux/amd64")).toBe(settings.baseUrl + "group/task%20a/linux/amd64/solve.tar.gz");
-  for (const taskId of ["../escape", "task/../escape", "/task", "task//empty"])
-    expect(() => taskArchiveUrl(settings, { ...context, taskId }, "linux/amd64")).toThrow("path segment");
+  expect(taskArchiveUrl(settings, { ...context, unitId: "task-a" }, "linux/amd64")).toBe(settings.baseUrl + "task-a/linux/amd64/solve.tar.gz");
+  expect(taskArchiveUrl(settings, { ...context, unitId: "benchmark/group/task a" }, "linux/amd64")).toBe(settings.baseUrl + "group/task%20a/linux/amd64/solve.tar.gz");
+  for (const unitId of ["../escape", "task/../escape", "/task", "task//empty"])
+    expect(() => taskArchiveUrl(settings, { ...context, unitId }, "linux/amd64")).toThrow("path segment");
 });
 
 test("only the requested archive is downloaded, with no checksum or format requirement", async () => {
@@ -111,7 +111,7 @@ test("different task URLs load once per path and share a single retained referen
   const [first, same, other] = await Promise.all([
     loader.load(context, "linux/arm64", signal),
     loader.load(context, "linux/arm64", signal),
-    loader.load({ ...context, taskId: "terminal-bench/task-b" }, "linux/arm64", signal),
+    loader.load({ ...context, unitId: "terminal-bench/task-b" }, "linux/arm64", signal),
   ]);
   expect(first).toEqual(same);
   expect(first).toEqual(other);

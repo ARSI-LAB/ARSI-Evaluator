@@ -1,5 +1,5 @@
 import type { EffectiveConfig } from "../contracts/config.js";
-import type { Protocol, ProtocolIdentity, TaskSource } from "../contracts/protocol.js";
+import type { Protocol, ProtocolIdentity, UnitSource } from "../contracts/protocol.js";
 import { fingerprintConfig } from "../results/run-manifest.js";
 import { validateResources } from "./resource-pool.js";
 
@@ -15,7 +15,7 @@ export function assertProtocolIdentity(id: ProtocolIdentity): void {
     throw new TypeError("Invalid protocol identity or unsafe evidence root");
 }
 
-export function bindProtocol(protocol: Protocol, source: TaskSource, config: EffectiveConfig): ProtocolIdentity {
+export function bindProtocol(protocol: Protocol, source: UnitSource, config: EffectiveConfig): ProtocolIdentity {
   if ([protocol.parseTask, protocol.execute, protocol.codec?.parse, protocol.assess, protocol.subject, protocol.recovery]
     .some(fn => typeof fn !== "function")) throw new TypeError("Protocol requires an executor and task/result codecs");
   const retry = protocol.networkRetry;

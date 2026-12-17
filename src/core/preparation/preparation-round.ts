@@ -3,12 +3,12 @@ import { randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import type { UnitPlan } from "../contracts/benchmark.js";
 import type { PreparationContext } from "../contracts/preparation.js";
-import type { PreparationRound, TaskPreparationTiming } from "../contracts/result.js";
+import type { PreparationRound, UnitPreparationTiming } from "../contracts/result.js";
 import { formatError, redactDiagnostic } from "../errors/diagnostics.js";
 import { classifyError } from "../errors/classify.js";
 import { preparationTimeoutMs } from "./preparation-timeout.js";
 
-export type StartPreparationTask = (timing: TaskPreparationTiming) => { queueDurationMs: number; finish(): number };
+export type StartPreparationTask = (timing: UnitPreparationTiming) => { queueDurationMs: number; finish(): number };
 
 /** Shared record format and budget validation; no task scheduling occurs here. */
 export function createPreparationRound(plan: UnitPlan, previous: PreparationRound[], taskTimings = true, roundTimeoutSeconds?: number) {
@@ -33,10 +33,10 @@ export function createPreparationRound(plan: UnitPlan, previous: PreparationRoun
     };
   };
   const round: PreparationRound = {
-    id: randomUUID(), taskIds: plan.tasks.map(task => unitId(task)), policy: plan.policy, timeoutPolicy: "task-concurrency-v1",
+    id: randomUUID(), unitIds: plan.tasks.map(task => unitId(task)), policy: plan.policy, timeoutPolicy: "task-concurrency-v1",
     budgetSeconds: budget, startedAt: new Date(started).toISOString(),
     deadlineAt: budgetMs === null ? null : new Date(started + budgetMs).toISOString(), finishedAt: null, status: "preparing",
-    ...(taskTimings ? { tasks: plan.tasks.map(task => ({ taskId: unitId(task), status: "queued" as const,
+    ...(taskTimings ? { tasks: plan.tasks.map(task => ({ unitId: unitId(task), status: "queued" as const,
       queuedAt: new Date(started).toISOString(), startedAt: null, finishedAt: null, queueDurationMs: null, durationMs: null, phaseDurationMs: {} })) } : {}),
   };
   const rounds = [...previous.map(item => item.status === "preparing"

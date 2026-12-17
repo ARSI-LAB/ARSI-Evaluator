@@ -37,7 +37,7 @@ test("downloading into an existing run directory merges manifests, reports, and 
       await mkdir(join(remote, "tasks", "task-a", "attempts", id), { recursive: true });
       await writeFile(
         join(remote, "tasks", "task-a", "attempts", id, "result.json"),
-        JSON.stringify({ key: { taskId: "task-a", attemptId: id }, status }),
+        JSON.stringify({ key: { unitId: "task-a", attemptId: id }, status }),
       );
     };
     const writeRun = async (attemptId: string, attemptStatus: string, remoteAttempts: unknown[]) => {
@@ -45,14 +45,14 @@ test("downloading into an existing run directory merges manifests, reports, and 
       await attempt(attemptId, attemptStatus);
       await writeFile(
         join(remote, "manifest.json"),
-        JSON.stringify({ ...storeRun, taskIds: ["task-a"], runId, remoteAttempts }),
+        JSON.stringify({ ...storeRun, unitIds: ["task-a"], runId, remoteAttempts }),
       );
       await writeFile(join(remote, "metrics.json"), JSON.stringify({ "success-rate": attemptStatus }));
       await writeFile(join(remote, "report.md"), `report for ${attemptId}`);
     };
 
     // First download creates the directory through the rename path.
-    await writeRun("attempt-1", "completed", [{ key: { runId, taskId: "task-a", attemptId: "attempt-1" } }]);
+    await writeRun("attempt-1", "completed", [{ key: { runId, unitId: "task-a", attemptId: "attempt-1" } }]);
     await mkdir(join(remote, "reports/resume-1"), { recursive: true });
     await writeFile(join(remote, "reports/current.json"), JSON.stringify({ directory: "resume-1" }));
     await writeFile(join(remote, "reports/resume-1/report.md"), "first resumed report");
@@ -61,7 +61,7 @@ test("downloading into an existing run directory merges manifests, reports, and 
 
     // A resumed job downloads again into the same directory: the manifests must
     // merge (raw JSON text used to reach mergeManifests and crash the download).
-    await writeRun("attempt-2", "completed", [{ key: { runId, taskId: "task-a", attemptId: "attempt-2" } }]);
+    await writeRun("attempt-2", "completed", [{ key: { runId, unitId: "task-a", attemptId: "attempt-2" } }]);
     await mkdir(join(remote, "reports/resume-2"), { recursive: true });
     await writeFile(join(remote, "reports/current.json"), JSON.stringify({ directory: "resume-2" }));
     await writeFile(join(remote, "reports/resume-2/report.md"), "second resumed report");

@@ -57,7 +57,7 @@ test("Jobs submission preserves nodes and concurrency while projecting connectio
   const config = { services: { default: { name: "fixture", endpoint: "https://model.invalid", api: "openai-completions", provider: null } },
     benchmark: { name: "gsm8k", config: {} }, protocol: "harness", runtimeSlot: "solver", components: { solver: { name: "simpleagent", config: {}, service: "default" } },
     environment: { name: "docker", config: {} }, store: { name: "local", config: {} }, reporter: { name: "markdown", config: {} },
-    metrics: [], run: { maxTasks: null, taskIds: null, timeoutSeconds: 300 }, output: { directory }, scheduler: { name: "ray", config: {} } };
+    metrics: [], run: { maxUnits: null, unitIds: null, timeoutSeconds: 300 }, output: { directory }, scheduler: { name: "ray", config: {} } };
   const calls: unknown[] = [];
   const client = new JobsClient("https://cluster.invalid", Buffer.alloc(0), "gateway-credential");
   const create = vi.spyOn(JobsClient, "create").mockResolvedValue(client);

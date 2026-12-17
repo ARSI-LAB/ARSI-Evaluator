@@ -32,7 +32,7 @@ benchmark:
       path: ./data/terminalbench4/tasks
 ```
 
-修改 `source.kind` 会替换原来的归档来源参数，不需要再填写 `url`、`sha256` 或归档 `root`。原 Profile 的 `tasks`、题数、评分和验证配置仍然生效。仅保留部分任务时，须明确调整 `tasks.expectedCount`；选题限制 `run.maxTasks` 不会修改完整数据集的题数校验。自定义 Harbor 结构见[Harbor 指南](benchmarks/harbor.zh-CN.md)。
+修改 `source.kind` 会替换原来的归档来源参数，不需要再填写 `url`、`sha256` 或归档 `root`。原 Profile 的 `tasks`、题数、评分和验证配置仍然生效。仅保留部分任务时，须明确调整 `tasks.expectedCount`；选题限制 `run.maxUnits` 不会修改完整数据集的题数校验。自定义 Harbor 结构见[Harbor 指南](benchmarks/harbor.zh-CN.md)。
 
 ## Hugging Face 记录型题库
 

@@ -97,7 +97,7 @@ test.each(["codex", "claudecode", "kimicode", "zcode"])("%s playbooks resolve wi
     const file = "playbook/gsm8k/gsm8k-" + name + "-native-" + environment + ".yaml";
     const config = await loadConfig(file, { model: "other/native" }, env);
     expect(config.experiment.services.default).toMatchObject({ name: "other/native", nativeAuth: { mode: "native" } });
-    expect(config.experiment.run.maxTasks).toBe(1);
+    expect(config.experiment.run.maxUnits).toBe(1);
     expect(config.experiment.components.solver!.name).toBe(name);
   }
 });

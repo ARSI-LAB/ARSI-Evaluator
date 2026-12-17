@@ -59,10 +59,10 @@ export type EffectiveConfig = {
   store: Selection;
   scheduler: Selection;
   run: {
-    maxTasks: number | null;
-    /** Skip this many candidates after taskIds filtering and optional shuffling; absent means 0. */
+    maxUnits: number | null;
+    /** Skip this many candidates after unitIds filtering and optional shuffling; absent means 0. */
     offset?: number;
-    taskIds: string[] | null;
+    unitIds: string[] | null;
     timeoutSeconds: number;
     sampling?: { strategy: "random"; seed: number };
     /** Absent means "abort": incomplete evaluations stop further admission. */

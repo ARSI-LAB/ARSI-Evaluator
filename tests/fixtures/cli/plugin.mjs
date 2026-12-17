@@ -54,7 +54,7 @@ export function apply(ctx) {
             agent: { name: "fixture", version: "1" }, final_metrics: { total_steps: sequence.length },
             steps: sequence.map(step_id => ({ step_id, timestamp, source: "agent", message: "fixture" })),
             extra: { revision: sequence.length, started_at: timestamp, ended_at: timestamp, run_id: key.runId,
-              task_id: key.taskId, attempt_id: key.attemptId, complete, status: complete ? "completed" : "running" },
+              task_id: key.unitId, attempt_id: key.attemptId, complete, status: complete ? "completed" : "running" },
           });
         };
         await writeFile(join(context.paths.agent, "trajectory.json"), event(false));

@@ -32,7 +32,7 @@ test("choice-logprobs sends one direct request and retains probability evidence 
   const session = await new LocalEnvironment().prepare({ workdir: ".", image: null, initialFiles: [], runtime: [] }, paths, "solve", signal);
   try {
     const solver = new ChoiceLogprobsSolver({ topLogprobs: 20, thinking: "disabled" }, model, binding, "local");
-    const result = await solver.solve({ id: "task", prompt: "question" }, session, { signal, paths, key: { runId: "run", taskId: "task", attemptId: "attempt" } });
+    const result = await solver.solve({ id: "task", prompt: "question" }, session, { signal, paths, key: { runId: "run", unitId: "task", attemptId: "attempt" } });
     expect(auth).toBe("Bearer fixture-secret");
     expect(captured).toEqual({ model: "requested-model", messages: [{ role: "user", content: "question" }], max_tokens: 1,
       temperature: 0, stream: false, logprobs: true, top_logprobs: 20, thinking: { type: "disabled" } });
@@ -48,7 +48,7 @@ test("choice-logprobs sends one direct request and retains probability evidence 
     expect(doc.steps.at(-1)).toMatchObject({ source: "agent", message: "B" });
     const sessionEvents = (await readFile(join(paths.agent, "session.jsonl"), "utf8")).trim().split("\n").map(line => JSON.parse(line));
     for (const [index, event] of sessionEvents.entries()) {
-      expect(event).toMatchObject({ schemaVersion: 1, seq: index + 1, key: { runId: "run", taskId: "task", attemptId: "attempt" } });
+      expect(event).toMatchObject({ schemaVersion: 1, seq: index + 1, key: { runId: "run", unitId: "task", attemptId: "attempt" } });
       expect(Number.isFinite(Date.parse(event.at))).toBe(true);
     }
     expect(sessionEvents.map(event => event.type))
@@ -57,7 +57,7 @@ test("choice-logprobs sends one direct request and retains probability evidence 
     rejected = true;
     const failedPaths = { ...paths, agent: join(root, "failed-agent") };
     await expect(solver.solve({ id: "task", prompt: "question" }, session, { signal, paths: failedPaths,
-      key: { runId: "run", taskId: "task", attemptId: "failed" } })).rejects.toThrow(/HTTP 400/);
+      key: { runId: "run", unitId: "task", attemptId: "failed" } })).rejects.toThrow(/HTTP 400/);
     const failedTrace = await readFile(join(failedPaths.agent, "trajectory.json"), "utf8");
     expect(failedTrace).not.toContain("fixture-secret");
     expect(JSON.parse(failedTrace)).toMatchObject({ extra: { complete: true, status: "failed" } });

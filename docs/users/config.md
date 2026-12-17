@@ -8,7 +8,7 @@ Choose a `benchmark` first. All three protocols use `arsi-evaluator run <experim
 
 | Goal | Inputs | Scale |
 | --- | --- | --- |
-| Answer questions or use tools (`harness`) | A benchmark and `services`. Use `evaluation.solver` to change agents | `run.maxTasks` limits tasks and `scheduler.concurrency` limits tasks running together |
+| Answer questions or use tools (`harness`) | A benchmark and `services`. Use `evaluation.solver` to change agents | `run.maxUnits` limits tasks and `scheduler.concurrency` limits tasks running together |
 | Test inference (`infer-engine`) | `evaluation.target` and `evaluation.workload` | Set requests or traces in the workload and select load levels with `evaluation.concurrency` |
 | Evaluate existing kernels (`operator`) | Point `benchmark.config.manifest` at the candidates | Select candidates and an operation for serial local execution |
 
@@ -56,7 +56,7 @@ services:
     api_key: "${MODEL_API_KEY}"
 benchmark: gsm8k
 run:
-  maxTasks: 1
+  maxUnits: 1
 ```
 
 This AISBench configuration sends 100 TextVQA inputs per concurrency level, then collects diagnostics. Save the file alongside [targets.yaml](../../plugins/aisbench/playbook/targets.yaml). Update `vllm-tp2` for the actual service, load host and installation paths. You can also [inline a target](benchmarks/inference-workloads.md).
@@ -143,7 +143,7 @@ scheduler:
   concurrency: 8
 
 run:
-  taskIds:
+  unitIds:
     - fastapi-deprecation-response-headers
   timeoutSeconds: 18000
 
@@ -232,17 +232,17 @@ Set `roundTimeoutSeconds` for a round cap and `environmentTimeoutSeconds` for th
 
 The examples below select Harness tasks. For inference, use [workload and concurrency settings](benchmarks/inference-workloads.md).
 
-`run.offset` is a nonnegative safe integer skipping initial tasks; omitted/0 starts first. `run.maxTasks` is a positive integer limit; omitted/null runs all remaining tasks. Example: run questions 11–15:
+`run.offset` is a nonnegative safe integer skipping initial tasks; omitted/0 starts first. `run.maxUnits` is a positive integer limit; omitted/null runs all remaining tasks. Example: run questions 11–15:
 
 ```yaml
 run:
   offset: 10
-  maxTasks: 5
+  maxUnits: 5
 ```
 
-Default selection follows enumeration order. `run.taskIds` filters candidates while retaining source order. Setting `run.sampling.strategy` to `random` and `run.sampling.seed` to `42` then shuffles the selected tasks deterministically. Apply `offset`, then maxTasks. Omit taskIds/sampling for contiguous original positions.
+Default selection follows enumeration order. `run.unitIds` filters candidates while retaining source order. Setting `run.sampling.strategy` to `random` and `run.sampling.seed` to `42` then shuffles the selected tasks deterministically. Apply `offset`, then maxUnits. Omit unitIds/sampling for contiguous original positions.
 
-Fewer remaining tasks runs the remainder; `offset` at/beyond candidate count fails as empty. CLI/SDK support both fields; dry-run uses identical selection and prints IDs. Resume retains original offset/selection. CLI `--task-ids-file` replaces YAML selection, ignoring YAML offset/maxTasks/sampling.
+Fewer remaining tasks runs the remainder; `offset` at/beyond candidate count fails as empty. CLI/SDK support both fields; dry-run uses identical selection and prints IDs. Resume retains original offset/selection. CLI `--unit-ids-file` replaces YAML selection, ignoring YAML offset/maxUnits/sampling.
 
 ## Gated Hugging Face Authentication
 

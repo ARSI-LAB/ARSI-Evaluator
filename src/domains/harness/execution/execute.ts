@@ -120,7 +120,7 @@ async function runSteps(
       if (!components.benchmark.evaluateSteps) throw new Error("Multi-step Benchmark must implement evaluateSteps()");
       const names = prepared.steps.map(step => step.name);
       if (!names.length || new Set(names).size !== names.length || names.some(name => !/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/u.test(name)) ||
-        prepared.steps.some(step => step.task.steps || step.task.input.id !== host.identity.taskId)) throw new TypeError("Invalid prepared steps");
+        prepared.steps.some(step => step.task.steps || step.task.input.id !== host.identity.unitId)) throw new TypeError("Invalid prepared steps");
       const directories = prepared.steps.flatMap(({ task }) => task.artifactDirectory ? [task.artifactDirectory.name] : []);
       if (new Set(directories).size !== directories.length) throw new TypeError("Steps must own distinct artifact directories");
       multiTask = prepared;

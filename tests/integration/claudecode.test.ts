@@ -74,7 +74,7 @@ test.skipIf(!enabled("local")).each(["none", "model-api"] as const)("Claude loca
       installation: await solver.runtimeInstallation(signal) }, paths, "solve", signal);
     try {
       const result = await solver.solve({ id: "restricted", prompt: "Reply with the answer." }, session, {
-        key: { runId: "local", taskId: "restricted", attemptId: "first" }, paths, signal });
+        key: { runId: "local", unitId: "restricted", attemptId: "first" }, paths, signal });
       expect(result.finalText).toBe(finalText);
       expect(fixture.requests[0]?.tools).toContain("Bash");
       expect(fixture.requests[0]?.tools).not.toContain("WebFetch");
@@ -92,7 +92,7 @@ test.skipIf(!enabled("local"))("Claude Code uses Bash locally and limits native 
   const fixture = await messagesFixture(false, steps);
   const signal = AbortSignal.timeout(900_000);
   const paths = { root, agent: join(root, "agent"), verifier: join(root, "verifier"), artifacts: join(root, "artifacts") };
-  const key = { runId: "local", taskId: "file-test", attemptId: "first" };
+  const key = { runId: "local", unitId: "file-test", attemptId: "first" };
   const solver = new ClaudeCodeSolver({
     model: { name: model, endpoint: fixture.endpoint, provider: null, api: "anthropic-messages", maxTokens: 1024, contextWindow: 200_000 },
     auth: { value: secret, reference: null } });
@@ -120,7 +120,7 @@ test.skipIf(!enabled("local"))("Claude Code uses Bash locally and limits native 
           command: 'test -z "${ANTHROPIC_API_KEY:-}${ANTHROPIC_AUTH_TOKEN:-}" && printf answer > result.txt && echo written',
           description: "Write the answer",
         } });
-      const result = await solver.solve({ id: key.taskId, prompt: "检查文件并给出结果" }, session, { key, paths, signal });
+      const result = await solver.solve({ id: key.unitId, prompt: "检查文件并给出结果" }, session, { key, paths, signal });
       expect(result).toEqual({ finalText, usage: { inputTokens: 198, outputTokens: 63, totalTokens: 261 } });
       expect(await readFile(file, "utf8")).toBe("after");
       expect(fixture.requests[5]?.input.slice(-600)).not.toContain('"is_error":true');
@@ -172,7 +172,7 @@ test.skipIf(!enabled("docker"))("Claude Code uses Bash and scores its file throu
       services: { fixture: { model, base_url: fixture.endpoint, api: "anthropic-messages", api_key: "${CLAUDE_FIXTURE_KEY}" } },
       benchmark: { name: "harbor", config: { source: { kind: "local", path: "./dataset" } } }, evaluation: { solver: { name: "claudecode", service: "fixture" } },
       environment: "docker",
-      run: { maxTasks: 1, preparation: { environmentTimeoutSeconds: 900, roundTimeoutSeconds: 900 } },
+      run: { maxUnits: 1, preparation: { environmentTimeoutSeconds: 900, roundTimeoutSeconds: 900 } },
       output: { directory: "./results" },
     }));
     const networkConfigPath = process.env.EVALUATOR_CLAUDECODE_TEST_NETWORK;
@@ -188,7 +188,7 @@ test.skipIf(!enabled("docker"))("Claude Code uses Bash and scores its file throu
     expect(attempt, JSON.stringify(attempt?.errors)).toMatchObject({ executionStatus: "completed", assessment: { status: "valid" }, result: { payload: { verdict: { score: 1 }, solve: { finalText, usage: { inputTokens: 66, outputTokens: 21, totalTokens: 87 } } } }, collection: { trajectory: "complete" },  });
     if (!attempt) throw new Error("Missing attempt");
     expect(result.snapshot.run.runtimeProvenance).toMatchObject({ claudeCodeVersion: CLAUDE_CODE_VERSION });
-    await checkEvidence(join(result.runDirectory, "tasks", safeTaskKey(attempt.key.taskId), "attempts", attempt.key.attemptId, "agent"));
+    await checkEvidence(join(result.runDirectory, "tasks", safeTaskKey(attempt.key.unitId), "attempts", attempt.key.attemptId, "agent"));
   } finally {
     await fixture.close();
     await rm(root, { recursive: true, force: true });

@@ -11,7 +11,7 @@ import { UsageMetrics } from "../../src/plugins/metrics/usage.js";
 import { normalizeAgentXExport } from "../../src/domains/inference-engine/benchmarks/agentx/evidence/summary.js";
 import { normalizeTelemetry } from "../../src/domains/inference-engine/benchmarks/agentx/evidence/telemetry.js";
 import { saveReport, rebuildReport } from "../../src/application/report/index.js";
-import { taskReportSnapshot } from "../../src/application/report/snapshot.js";
+import { unitReportSnapshot } from "../../src/application/report/snapshot.js";
 import { storeRun, measurementRecord, inferenceIdentity } from "../fixtures/results/store-fixture.js";
 import { workload, lexicon, profileExport } from "../fixtures/agentx/export.js";
 import { serverMetricsEvidence, telemetryConfig } from "../fixtures/agentx/server-metrics.js";
@@ -27,7 +27,7 @@ async function setup(concurrencies = [1, 4, 8], failed?: number, pending?: numbe
   const root = await mkdtemp(resolve(".scratch/agentx-reports-")); roots.push(root);
   const store = new LocalRunStore(); stores.push(store);
   const ids = concurrencies.map(n => `agentx-256k-standard-c${n}`);
-  await store.create(root, { ...storeRun, taskIds: ids, protocol: inferenceIdentity,
+  await store.create(root, { ...storeRun, unitIds: ids, protocol: inferenceIdentity,
     ...(pointLayout ? { resultLayout: { directories: Object.fromEntries(ids.map((id, i) => [id, "c" + concurrencies[i]!])),
       metadata: Object.fromEntries(ids.map((id, i) => [id, concurrencies[i]!])),
       requestedMetrics: ["service/requests", "engine/engine", "resource/npu"] } } : {}),
@@ -36,7 +36,7 @@ async function setup(concurrencies = [1, 4, 8], failed?: number, pending?: numbe
   { metrics: plugins().map(metric => ({ name: metric.name, config: {} })), reporter: { name: "markdown", config: {} } });
   for (const n of concurrencies) {
     if (n === pending) continue;
-    const key = { runId: storeRun.runId, taskId: `agentx-256k-standard-c${n}`, attemptId: "attempt-1" };
+    const key = { runId: storeRun.runId, unitId: `agentx-256k-standard-c${n}`, attemptId: "attempt-1" };
     await store.allocate(key);
     const record = measurementRecord(key);
     record.durationMs = n * 1000;
@@ -86,7 +86,7 @@ test("three concurrency points publish independent reports, metrics and working 
     const link = /\[result\]\(([^)]+)\)/u.exec(report)?.[1];
     if (!link) throw new Error("Missing result link");
     const result = JSON.parse(await readFile(resolve(location, link), "utf8"));
-    expect(result.key.taskId).toBe(`agentx-256k-standard-c${n}`);
+    expect(result.key.unitId).toBe(`agentx-256k-standard-c${n}`);
 
   }
 });
@@ -102,7 +102,7 @@ test("failed sibling does not change a completed point's status or include its d
   expect(c8).toContain("Status: error");
   expect(c8).toContain("INTERNAL_ERROR");
   expect(c8).not.toContain("failed-c8");
-  expect((await store.snapshot()).records.find(record => record.key.taskId === "agentx-256k-standard-c8")?.errors[0]?.message).toBe("failed-c8");
+  expect((await store.snapshot()).records.find(record => record.key.unitId === "agentx-256k-standard-c8")?.errors[0]?.message).toBe("failed-c8");
   expect(c8).not.toContain("agentx-256k-standard-c1");
 });
 
@@ -146,20 +146,20 @@ test("a pending point gets its own incomplete report with unknown usage", async 
 test("report snapshot filters preparation, remote attempts and past attempts to its task", async () => {
   const { store } = await setup();
   const snapshot = await store.snapshot();
-  const taskId = "agentx-256k-standard-c4";
-  snapshot.run.preparationRounds = [{ id: "shared", taskIds: snapshot.run.taskIds,
+  const unitId = "agentx-256k-standard-c4";
+  snapshot.run.preparationRounds = [{ id: "shared", unitIds: snapshot.run.unitIds,
     policy: { version: "fixture", source: "fixture" }, budgetSeconds: 3600,
     startedAt: snapshot.run.startedAt, deadlineAt: "2026-09-18T01:00:00.000Z",
     finishedAt: "2026-09-18T00:00:09.000Z", status: "error", error: "sibling preparation failed",
-    tasks: snapshot.run.taskIds.map(id => ({ taskId: id, status: "ready", queuedAt: snapshot.run.startedAt,
+    tasks: snapshot.run.unitIds.map(id => ({ unitId: id, status: "ready", queuedAt: snapshot.run.startedAt,
       startedAt: snapshot.run.startedAt, finishedAt: "2026-09-18T00:00:02.000Z",
       queueDurationMs: 0, durationMs: 2000, phaseDurationMs: {} })) }];
   snapshot.run.remoteAttempts = snapshot.records.map(record => ({ key: record.key,
     nodeId: null, hostname: null, state: "collected", transferId: null, receipt: null, message: null }));
-  const selected = taskReportSnapshot(snapshot, taskId);
+  const selected = unitReportSnapshot(snapshot, unitId);
   expect(selected.attemptHistory).toHaveLength(1);
   expect(selected.run.remoteAttempts).toHaveLength(1);
-  expect(selected.run.preparationRounds?.[0]).toMatchObject({ taskIds: [taskId], status: "ready",
+  expect(selected.run.preparationRounds?.[0]).toMatchObject({ unitIds: [unitId], status: "ready",
     finishedAt: "2026-09-18T00:00:02.000Z" });
   expect(selected.run.preparationRounds?.[0]?.error).toBeUndefined();
   expect(selected.run.preparationRounds?.[0]?.tasks).toHaveLength(1);
@@ -168,14 +168,14 @@ test("report snapshot filters preparation, remote attempts and past attempts to 
   expect(selected.attemptHistory?.[0]?.key).not.toBe(snapshot.attemptHistory?.[1]?.key);
   expect(selected.run.remoteAttempts?.[0]).not.toBe(snapshot.run.remoteAttempts[1]);
   expect(selected.run.preparationRounds?.[0]?.tasks?.[0]).not.toBe(snapshot.run.preparationRounds[0]?.tasks?.[1]);
-  expect(snapshot.run.taskIds).toHaveLength(3);
+  expect(snapshot.run.unitIds).toHaveLength(3);
   expect(snapshot.run.preparationRounds[0]?.tasks).toHaveLength(3);
 });
 
 test("point report publication rejects directory junctions and unsafe target IDs", async () => {
   const { store, directory } = await setup();
   const snapshot = await store.snapshot();
-  const base = { id: "../escape", taskId: snapshot.run.taskIds[0] ?? "", title: "test",
+  const base = { id: "../escape", unitId: snapshot.run.unitIds[0] ?? "", title: "test",
     snapshotDigest: snapshot.digest, metrics: {}, markdown: "test" };
   await expect(store.saveReportBundle(snapshot.digest, {}, "index", [base])).rejects.toMatchObject({ code: "REPORT_FAILED" });
   const outside = join(dirname(directory), "outside"); await mkdir(outside);
@@ -197,7 +197,7 @@ test("resume preserves independent point reports and retry updates only the curr
     const markdown = await readFile(join(folder, "report.md"), "utf8");
     const link = /\[result\]\(([^)]+)\)/u.exec(markdown)?.[1];
     if (!link) throw new Error("Missing archived evidence link");
-    expect(JSON.parse(await readFile(resolve(folder, link), "utf8")).key.taskId).toBe("agentx-256k-standard-c4");
+    expect(JSON.parse(await readFile(resolve(folder, link), "utf8")).key.unitId).toBe("agentx-256k-standard-c4");
     expect(JSON.parse(await readFile(join(folder, "metrics.json"), "utf8")).metrics.usage.selected).toBe(1);
   }
   await saveReport(store, plugins(), new MarkdownReporter(), inferenceCodec, "resume");
@@ -230,7 +230,7 @@ test("device coverage stays partial when only one of two ranks supplies HBM", as
   const { store } = await setup([1], undefined, undefined, true);
   const snapshot = await store.snapshot();
   snapshot.run.resultLayout!.requestedMetrics = ["hardware/hbm"];
-  const point = { taskId: snapshot.run.taskIds[0]!, collections: [{ profiling: { status: "measured", artifactDirectory: "measurements/c1/attempts/attempt-1/profiling",
+  const point = { unitId: snapshot.run.unitIds[0]!, collections: [{ profiling: { status: "measured", artifactDirectory: "measurements/c1/attempts/attempt-1/profiling",
     categories: { hbmBandwidth: { status: "partial", observed: 1, expected: 2, reason: "missing rank 1" } },
     exports: [{ artifactDirectory: "trace/rank0", native: { hbmChannels: [{ meanMBps: 351 }] },
       artifacts: { outputs: ["ascend_pytorch_profiler_0.db"] } }] } }] };

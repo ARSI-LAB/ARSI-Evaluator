@@ -22,7 +22,7 @@ export const TRAJECTORY_EVIDENCE_PATH = "agent/trajectory.json";
 
 export type AttemptKey = {
   runId: string;
-  taskId: string;
+  unitId: string;
   attemptId: string;
 };
 
@@ -130,7 +130,7 @@ export type RunManifest = {
   source: SourceLock | null;
   failure?: Failure | null;
   initializationFailures?: Failure[];
-  taskIds: string[];
+  unitIds: string[];
   configFingerprint: string;
   /** Credential-free runtime selections for human-readable reporting. */
   configSummary?: JsonValue;
@@ -172,8 +172,8 @@ export type PreparationStageTiming = {
   finishedAt: string | null;
 };
 
-export type TaskPreparationTiming = {
-  taskId: string;
+export type UnitPreparationTiming = {
+  unitId: string;
   status: "queued" | "preparing" | "ready" | "error" | "cancelled";
   queuedAt: string;
   startedAt: string | null;
@@ -193,10 +193,10 @@ export type PreparationRound = {
   mode?: "batch" | "pipeline";
   concurrency?: number;
   lookahead?: number;
-  tasks?: TaskPreparationTiming[];
-  placements?: { taskId: string; nodeId: string; digest: string }[];
+  tasks?: UnitPreparationTiming[];
+  placements?: { unitId: string; nodeId: string; digest: string }[];
   id: string;
-  taskIds: string[];
+  unitIds: string[];
   policy: { version: string; source: string };
   budgetSeconds: number | null;
   startedAt: string;
@@ -218,6 +218,6 @@ export type ResultSnapshot = {
   run: RunManifest;
   records: AttemptRecord[];
   attemptHistory?: AttemptSummary[];
-  pendingTaskIds: string[];
+  pendingUnitIds: string[];
   digest: string;
 };

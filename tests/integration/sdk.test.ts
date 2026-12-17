@@ -56,15 +56,15 @@ test.each(["pass", "wrong", "error"])("public SDK runs %s with a persisted repor
   try { await store.open(result.runDirectory); } finally { await store.close(); }
 });
 
-test("SDK applies YAML offset and maxTasks", async () => {
+test("SDK applies YAML offset and maxUnits", async () => {
   const { root, options } = await fixture("pass", {
     benchmark: { name: "cli-fixture", config: { mode: "pass", tasks: ["a", "b", "c"] } }, evaluation: { solver: { name: "cli-fixture", config: { mode: "pass" } } },
-    run: { offset: 1, maxTasks: 1 },
+    run: { offset: 1, maxUnits: 1 },
   });
   const result = await new Evaluator().run(options);
   if (result.kind !== "local") throw new Error("Expected a local result");
   expect(result.exitCode).toBe(0);
-  expect(result.snapshot.run.taskIds).toEqual(["b"]);
+  expect(result.snapshot.run.unitIds).toEqual(["b"]);
   await released(root);
 });
 

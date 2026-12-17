@@ -26,8 +26,8 @@ async function setup(shared: boolean, hookCode = 0) {
     return session;
   };
   value.components.benchmark.verify = async (_task, _solve, session) => { value.events.push("verify"); expect(session?.id).toBe(shared ? "solve-id" : "verify-id"); return { score: 1, passed: true, details: {} }; };
-  await value.components.store.create(value.config.experiment.output.directory, { ...storeRun, source, taskIds: ["a"] }, {});
-  const run = (options: RunTaskOptions = {}) => runTask(onDemand({ runId: storeRun.runId, taskId: "a", attemptId: "first", ref: { id: "a", recordKey: "a" }, configFingerprint: storeRun.configFingerprint }), value.components, source, new AbortController().signal, options);
+  await value.components.store.create(value.config.experiment.output.directory, { ...storeRun, source, unitIds: ["a"] }, {});
+  const run = (options: RunTaskOptions = {}) => runTask(onDemand({ runId: storeRun.runId, unitId: "a", attemptId: "first", ref: { id: "a", recordKey: "a" }, configFingerprint: storeRun.configFingerprint }), value.components, source, new AbortController().signal, options);
   return { ...value, run };
 }
 

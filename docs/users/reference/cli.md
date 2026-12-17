@@ -26,7 +26,7 @@ Each row shows the full command. Replace placeholders such as `<yaml>` with actu
 | Full command | What it does | Optional flags |
 | --- | --- | --- |
 | `arsi-evaluator doctor <yaml>` | Check experiment configuration, runtime prerequisites, and network connectivity. | `--patch <path>`, `--network <yaml>` |
-| `arsi-evaluator warmup <yaml>` | Prepare images and runtime dependencies for selected tasks. Solving and scoring take place during the evaluation. | `--patch <path>`, `--network <yaml>`, `--progress <mode>`, `--task-ids-file <json>` |
+| `arsi-evaluator warmup <yaml>` | Prepare images and runtime dependencies for selected tasks. Solving and scoring take place during the evaluation. | `--patch <path>`, `--network <yaml>`, `--progress <mode>`, `--unit-ids-file <json>` |
 | `arsi-evaluator cleanup images [yaml]` | Preview evaluator image references by default. Pass `--yes` to remove them. Omitting the experiment YAML requires `--all`, and using `--patch` requires the YAML. | `--all`, `--yes`, `--patch <path>` |
 
 ## Run evaluations, retry tasks, and rebuild reports
@@ -36,11 +36,11 @@ Each row shows the full command. Replace placeholders such as `<yaml>` with actu
 | `arsi-evaluator login <harness>` | Reuse or start [official login](../native-auth.md). | `--source system\|managed`, `--environment local\|docker` |
 | `arsi-evaluator auth status [harness]` | Check CLI versions and available sources for Local and Docker. | `--json` |
 | `arsi-evaluator logout <harness>` | Remove local managed credentials only. | — |
-| `arsi-evaluator run <yaml>` | Run an evaluation and save the results. | `--patch <path>`, `--network <yaml>`, `--progress <mode>`, `--task-ids-file <json>`, `--model <name>`, `--endpoint <url>`, `--api-key <key>`, `--api-key-env <name>`, `--allow-native-auth-in-docker` |
+| `arsi-evaluator run <yaml>` | Run an evaluation and save the results. | `--patch <path>`, `--network <yaml>`, `--progress <mode>`, `--unit-ids-file <json>`, `--model <name>`, `--endpoint <url>`, `--api-key <key>`, `--api-key-env <name>`, `--allow-native-auth-in-docker` |
 | `arsi-evaluator run <yaml> --dry-run` | Resolve the dataset and list the selected task IDs. The CLI may download the dataset as needed. | See the `run` row |
 | `arsi-evaluator run <yaml> --resume [run-id]` | Restart incomplete or invalid tasks in a run that supports resume. | See `run` |
 | `arsi-evaluator run <yaml> --tracer [url]` | Run an evaluation and mirror attempt evidence to Tracer. Pass a URL to use another Collector endpoint. | See the `run` row |
-| `arsi-evaluator retry --run <id-or-directory>` | Rerun eligible network failures within the original run. Repeat `--task-id` to narrow the selection, use `--request-id` to deduplicate submissions, and record the reason with `--reason`. | `--task-id <id>`, `--request-id <id>`, `--reason <text>`, `--network <yaml>`, `--progress <mode>` |
+| `arsi-evaluator retry --run <id-or-directory>` | Rerun eligible network failures within the original run. Repeat `--unit-id` to narrow the selection, use `--request-id` to deduplicate submissions, and record the reason with `--reason`. | `--unit-id <id>`, `--request-id <id>`, `--reason <text>`, `--network <yaml>`, `--progress <mode>` |
 | `arsi-evaluator report <run-dir>` | Rebuild a report from saved results and reporting plugins without model credentials. | — |
 | `arsi-evaluator compare-recommendation <base-run-dir> <fast-run-dir>` | [Compare recommendation candidates and scores](../benchmarks/recommendation.md) per request and write JSON. | — |
 
@@ -83,7 +83,7 @@ Set `KERNEL_MANIFEST` and `KERNEL_EVAL_PYTHON` first. Use `arsi-evaluator report
 
 - `--patch <path>` loads an explicit plugin patch. The CLI resolves the patch path from the current working directory. Installed extensions and explicit patches can add commands or `run` flags. Plugin commands also accept `--patch` for discovery. [External plugin loading](../../development/add-external-plugin.en.md)
 - `--network <yaml>` selects a network configuration for the invocation. `--progress <mode>` accepts `auto` (default), `tty`, or `plain`. [Network configuration](../network.md) · [Live execution previews](../usage.md#live-execution-previews)
-- `--task-ids-file <json>` reads `taskIds` from JSON, replacing configured IDs and clearing sampling, offset and task limits. Select inference requests through the workload. See [task selection](../usage.md).
+- `--unit-ids-file <json>` reads `unitIds` from JSON, replacing configured IDs and clearing sampling, offset and task limits. Select inference requests through the workload. See [task selection](../usage.md).
 - `run --model` and `run --endpoint` override the Solver model and API endpoint. Supply the key through `--api-key-env <name>` or `--api-key <key>`, which are mutually exclusive. The environment variable form keeps the key out of the command line. [Model services](../solvers.md)
 
 See [exit codes](errors.md) for command failures.

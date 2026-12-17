@@ -17,7 +17,7 @@ export class AgentXPerformanceMetrics implements Metrics {
     if (snapshot.run.protocol.resultSchema !== "inference.measurement") return { applicable: false, points: [] };
     const source = snapshot.run.source;
     if (!source) return { applicable: true, taskSetKnown: false, points: [] };
-    const byTask = new Map(records.map(record => [record.key.taskId, record]));
+    const byTask = new Map(records.map(record => [record.key.unitId, record]));
     const read = (solve: Measurement | null | undefined) => {
       const summary = solve ? parseAgentXSummary(solve.observations) : null;
       if (summary && (summary.workload.revision !== source.revision ||
@@ -27,24 +27,24 @@ export class AgentXPerformanceMetrics implements Metrics {
     };
     const stepMeasurement = (step: MeasurementStep | undefined) =>
       step?.verdict && !step.errors.length ? read(step.measurement) : null;
-    const selected = new Set(snapshot.run.taskIds);
+    const selected = new Set(snapshot.run.unitIds);
     const artifact = (id: string, tail: string) => {
       const record = byTask.get(id);
       return record ? `${resultDirectory(snapshot.run, record.key)}/${tail}` : null;
     };
-    const points = [...new Set(snapshot.run.taskIds.map(id => id.replace(/-profiling$/u, "")))].map(taskId => {
-      const formal = byTask.get(taskId);
+    const points = [...new Set(snapshot.run.unitIds.map(id => id.replace(/-profiling$/u, "")))].map(unitId => {
+      const formal = byTask.get(unitId);
       const saved = inferenceResult(formal);
       const steps = saved?.steps;
       const performanceStep = steps?.find(step => step.name === "performance");
       const profileStep = steps?.find(step => step.name === "profiling");
       const summary = steps ? stepMeasurement(performanceStep) : formal && isEvaluationComplete(formal) ? read(saved?.measurement) : null;
-      const point = { taskId, status: formal ? attemptStatus(formal) : "pending", measurement: summary };
-      const diagnosticId = steps ? taskId : taskId + "-profiling";
+      const point = { unitId, status: formal ? attemptStatus(formal) : "pending", measurement: summary };
+      const diagnosticId = steps ? unitId : unitId + "-profiling";
       const hasProfile = !!steps || selected.has(diagnosticId);
       if (!hasProfile && !summary?.workload.collection) return point;
-      const batch = summary?.measuredConcurrency ?? summary?.workload.concurrency ?? Number(/-c(\d+)$/u.exec(taskId)?.[1]);
-      if (steps && summary && (summary.workload.collection?.type !== "performance" || !taskId.endsWith("-c" + batch)))
+      const batch = summary?.measuredConcurrency ?? summary?.workload.concurrency ?? Number(/-c(\d+)$/u.exec(unitId)?.[1]);
+      if (steps && summary && (summary.workload.collection?.type !== "performance" || !unitId.endsWith("-c" + batch)))
         throw new TypeError("AgentX formal result differs from its concurrency point");
       const record = byTask.get(diagnosticId);
       const diagnostic = steps ? stepMeasurement(profileStep) : record && isEvaluationComplete(record) ? read(inferenceResult(record)?.measurement) : null;
@@ -59,7 +59,7 @@ export class AgentXPerformanceMetrics implements Metrics {
         artifactDirectory: diagnostic?.deviceProfile ? artifact(diagnosticId, diagnostic.artifactDirectory ?? "profiling/outputs") : null,
         traceCount: diagnostic?.workload.traceCount ?? null, requests: diagnostic?.replayCoverage?.successfulRequests ?? null } : undefined;
       const diagnosticStatus = diagnostic?.deviceProfile?.coverageStatus ?? diagnostic?.deviceProfile?.status;
-      if (!selected.has(taskId)) return { taskId, measurement: null, status: diagnosticStatus ?? missingStatus,
+      if (!selected.has(unitId)) return { unitId, measurement: null, status: diagnosticStatus ?? missingStatus,
         collections: [{ concurrency: batch, dataset: diagnostic?.workload.dataset ?? null, ...(profiling ? { profiling } : {}) }] };
       const performanceStatus = summary ? successfulAgentXWindow(summary) ?
         "measured" : "partial" : point.status;
@@ -67,7 +67,7 @@ export class AgentXPerformanceMetrics implements Metrics {
         (!profiling || diagnosticStatus === "measured");
       return { ...point, status: !summary ? point.status : complete ? "measured" : "partial", collections: [{
         dataset: summary?.workload.dataset ?? null, concurrency: batch, performanceStatus,
-        performanceDirectory: summary ? artifact(taskId, summary.artifactDirectory ?? "performance/outputs") : null, ...(summary?.engine ? { engine: summary.engine } : {}),
+        performanceDirectory: summary ? artifact(unitId, summary.artifactDirectory ?? "performance/outputs") : null, ...(summary?.engine ? { engine: summary.engine } : {}),
         ...(profiling ? { profiling } : {}) }] };
     });
     return { applicable: true, points };

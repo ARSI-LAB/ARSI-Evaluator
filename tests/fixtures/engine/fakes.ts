@@ -91,7 +91,7 @@ export function harness(root: string, options: { fail?: string | readonly string
       components: { solver: { name: "fixture", config: {}, service: "default" } },
       environment: { name: "fixture", config: {} }, metrics: [], reporter: { name: "fixture", config: {} },
       store: { name: "local", config: {} }, scheduler: { name: "local", config: { concurrency: 2 } },
-      run: { maxTasks: null, taskIds: null, timeoutSeconds: 10 }, output: { directory: join(root, "runs") },
+      run: { maxUnits: null, unitIds: null, timeoutSeconds: 10 }, output: { directory: join(root, "runs") },
     },
     persisted: { fixture: true }, auths: { default: { value: "fixture-key", reference: null } },
   };

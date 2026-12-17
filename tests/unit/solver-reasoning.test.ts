@@ -41,7 +41,7 @@ test.each([
   try {
     const runtime = await ModelRuntime.create({ credentials: new InMemoryCredentialStore(), modelsPath: null, refreshOnCreate: false });
     const source: RunnerInput = {
-      schemaVersion: 1, key: { runId: "r", taskId: "t", attemptId: "a" },
+      schemaVersion: 1, key: { runId: "r", unitId: "t", attemptId: "a" },
       input: { id: "t", prompt: "hello" }, model: {
         name, endpoint: `http://127.0.0.1:${address.port}/v1`, provider, api, reasoningEffort: "max",
       }, auth: { value: "fixture", reference: null }, workdir: "/workspace", outputDir: "/output",

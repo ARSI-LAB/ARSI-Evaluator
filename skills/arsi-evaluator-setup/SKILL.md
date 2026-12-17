@@ -124,7 +124,7 @@ evaluation:
     name: simpleagent
     service: default
 run:
-  maxTasks: 2
+  maxUnits: 2
 ```
 
 生成规则：
@@ -271,7 +271,7 @@ arsi-evaluator run <experiment.yaml> --patch <cordis.patch.yaml> --network <netw
 
 交付完成后，后续诊断、结果分析和恢复操作交由 `arsi-evaluator` Skill 处理，本 Skill 不重复实现。
 
-需要预热任务镜像或运行时依赖时，先运行 `arsi-evaluator warmup <experiment.yaml> --progress plain`，确认 `failures` 为空且 `readyTaskIds` 覆盖所选任务，再执行 run。
+需要预热任务镜像或运行时依赖时，先运行 `arsi-evaluator warmup <experiment.yaml> --progress plain`，确认 `failures` 为空且 `readyUnitIds` 覆盖所选任务，再执行 run。
 
 ## 回退流程
 
@@ -285,7 +285,7 @@ arsi-evaluator run <experiment.yaml> --patch <cordis.patch.yaml> --network <netw
 
 **doctor 阻塞且用户无法调整网络。** 交付已生成的 YAML、失败项和修复建议，不启动 run。
 
-**需要模型调用或镜像下载预算。** 在确认轮明确列出预计范围。无法可靠估算时标注“未验证”。做题可先限制 `run.maxTasks`，压测先选一个并发档，算子先试一个候选。
+**需要模型调用或镜像下载预算。** 在确认轮明确列出预计范围。无法可靠估算时标注“未验证”。做题可先限制 `run.maxUnits`，压测先选一个并发档，算子先试一个候选。
 
 ## 参考
 

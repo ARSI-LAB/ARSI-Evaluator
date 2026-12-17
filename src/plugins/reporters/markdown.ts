@@ -1,5 +1,5 @@
 import { harnessResult } from "../../domains/harness/result.js";
-import type { Reporter, ReportContext, TaskReportTarget } from "../../core/contracts/reporter.js";
+import type { Reporter, ReportContext, UnitReportTarget } from "../../core/contracts/reporter.js";
 import type { MetricResults } from "../../core/contracts/metrics.js";
 import type { ResultSnapshot } from "../../core/contracts/result.js";
 import { resultDirectory, safeTaskKey } from "../../core/artifacts/artifacts.js";
@@ -19,11 +19,11 @@ export function renderMarkdown(snapshot: ResultSnapshot, metrics: MetricResults,
   const performance = snapshot.run.protocol.resultSchema === "inference.measurement";
   const harness = snapshot.run.protocol.resultSchema === "harness.result";
   const duration = (value?: number) => value === undefined ? "—" : (value / 1000).toFixed(2);
-  const byTask = new Map(records.map(record => [record.key.taskId, record]));
+  const byTask = new Map(records.map(record => [record.key.unitId, record]));
   const valid = records.filter(isEvaluationComplete).length;
-  const coverage = snapshot.run.taskIds.length ? `${(valid / snapshot.run.taskIds.length * 100).toFixed(2)}%` : "未知";
-  const warnings = records.flatMap(record => (record.warnings ?? []).map(warning => ({ taskId: record.key.taskId, warning })));
-  const incomplete = snapshot.run.status !== "completed" || snapshot.pendingTaskIds.length > 0 || records.some(record => !isEvaluationComplete(record));
+  const coverage = snapshot.run.unitIds.length ? `${(valid / snapshot.run.unitIds.length * 100).toFixed(2)}%` : "未知";
+  const warnings = records.flatMap(record => (record.warnings ?? []).map(warning => ({ unitId: record.key.unitId, warning })));
+  const incomplete = snapshot.run.status !== "completed" || snapshot.pendingUnitIds.length > 0 || records.some(record => !isEvaluationComplete(record));
   const incompleteEvidence = records.some(record => [record.collection.trajectory, record.collection.artifacts].some(state => state === "missing" || state === "partial"));
   let summary = performance ? "性能测量已完成。" : "评测已完成。";
   if (incomplete) summary = "**未完成：本报告包含部分运行结果。**";
@@ -49,8 +49,8 @@ export function renderMarkdown(snapshot: ResultSnapshot, metrics: MetricResults,
     ...(!harness ? [] : [`| 答对 / 答错 / 解题超时 | ${records.filter(record => isEvaluationComplete(record) && evaluationPassed(record) === true).length} / ${records.filter(record => isEvaluationComplete(record) && record.executionStatus === "completed" && evaluationPassed(record) === false).length} / ${records.filter(record => attemptTimeoutKind(record) === "agent").length} |`]),
     `| 清理未确认 | ${records.filter(hasUnconfirmedCleanup).length} |`,
     `| 轨迹不完整 / 产物不完整 | ${records.filter(record => ["partial", "missing"].includes(record.collection.trajectory)).length} / ${records.filter(record => ["partial", "missing"].includes(record.collection.artifacts)).length} |`, "",
-    snapshot.run.source ? `已选择 ${snapshot.run.taskIds.length} ${performance ? "个测量点" : harness ? "题" : "个评测单元"}；已保存 ${records.length} 条记录；待运行 ${snapshot.pendingTaskIds.length} 项。` : "来源准备尚未完成，任务集合未确定。",
-    snapshot.run.source ? `有效${performance ? "测量" : "评分"}覆盖率：${valid}/${snapshot.run.taskIds.length}（${coverage}）。` : "覆盖率未知。",
+    snapshot.run.source ? `已选择 ${snapshot.run.unitIds.length} ${performance ? "个测量点" : harness ? "题" : "个评测单元"}；已保存 ${records.length} 条记录；待运行 ${snapshot.pendingUnitIds.length} 项。` : "来源准备尚未完成，任务集合未确定。",
+    snapshot.run.source ? `有效${performance ? "测量" : "评分"}覆盖率：${valid}/${snapshot.run.unitIds.length}（${coverage}）。` : "覆盖率未知。",
     `执行失败 ${records.filter(record => record.executionStatus === "failed").length}；超时 ${records.filter(record => attemptStatus(record) === "timeout").length}；取消 ${records.filter(record => record.executionStatus === "cancelled").length}；不支持 ${records.filter(record => attemptStatus(record) === "unsupported").length}。`,
     ...(!harness ? [] : [`Agent 解题超时 ${records.filter(record => attemptTimeoutKind(record) === "agent").length}；无效 ${records.filter(isInvalidEvaluation).length}。`]), "",
     ...(snapshot.run.failure ? [`运行错误：${escaped(snapshot.run.failure.code)} ${escaped(snapshot.run.failure.message)}`, ""] : []),
@@ -61,7 +61,7 @@ export function renderMarkdown(snapshot: ResultSnapshot, metrics: MetricResults,
     "## Tasks", "",
     `| 任务 | 状态 | ${performance ? "评分（不适用）" : "评分"} | ${performance ? "测量" : harness ? "解题" : "执行"}用时（秒） | 验证用时（秒） | 轨迹 / 产物 | 错误 | 证据 |`,
     "| --- | --- | --- | --- | --- | --- | --- | --- |"];
-  for (const id of snapshot.run.taskIds) {
+  for (const id of snapshot.run.unitIds) {
     const record = byTask.get(id);
     if (!record) { lines.push(`| ${escaped(id)} | pending | — | — | — | — | — | — |`); continue; }
     const safe = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/.test(record.key.attemptId) && !record.key.attemptId.endsWith(".");
@@ -83,16 +83,16 @@ export function renderMarkdown(snapshot: ResultSnapshot, metrics: MetricResults,
       const evidence = details.evidence;
       const evaluator = evidence && typeof evidence === "object" && !Array.isArray(evidence) ? evidence.evaluator : null;
       const reason = evaluator && typeof evaluator === "object" && !Array.isArray(evaluator) ? evaluator.reason : null;
-      lines.push(`| ${escaped(record.key.taskId)} | ${escaped(typeof reason === "string" ? reason : "参见任务评分证据")} |`);
+      lines.push(`| ${escaped(record.key.unitId)} | ${escaped(typeof reason === "string" ? reason : "参见任务评分证据")} |`);
     }
   }
-  const failures = records.flatMap(record => record.errors.map(error => ({ taskId: record.key.taskId, error })));
+  const failures = records.flatMap(record => record.errors.map(error => ({ unitId: record.key.unitId, error })));
   if (failures.length) {
     const counts = new Map<string, { phase: string; code: string; tasks: Set<string>; count: number }>();
-    for (const { taskId, error } of failures) {
+    for (const { unitId, error } of failures) {
       const key = `${error.phase}/${error.code}`, entry = counts.get(key);
-      if (entry) { entry.count++; entry.tasks.add(taskId); }
-      else counts.set(key, { phase: error.phase, code: error.code, tasks: new Set([taskId]), count: 1 });
+      if (entry) { entry.count++; entry.tasks.add(unitId); }
+      else counts.set(key, { phase: error.phase, code: error.code, tasks: new Set([unitId]), count: 1 });
     }
     const collected = failures.filter(({ error }) => error.phase === "collect").length;
     const cleaned = failures.filter(({ error }) => error.phase === "cleanup").length;
@@ -102,14 +102,14 @@ export function renderMarkdown(snapshot: ResultSnapshot, metrics: MetricResults,
     for (const entry of counts.values()) lines.push(`| ${entry.phase} | ${entry.code} | ${entry.tasks.size} | ${entry.count} |`);
   }
   if (warnings.length) {
-    lines.push("", "## 警告", "", `警告涉及 ${new Set(warnings.map(({ taskId }) => taskId)).size} 个任务，共 ${warnings.length} 条记录。`, "",
+    lines.push("", "## 警告", "", `警告涉及 ${new Set(warnings.map(({ unitId }) => unitId)).size} 个任务，共 ${warnings.length} 条记录。`, "",
       "| 任务 | 阶段 / 代码 | 说明 |", "| --- | --- | --- |");
-    for (const { taskId, warning } of warnings) lines.push(`| ${escaped(taskId)} | ${escaped(warning.phase)} / ${escaped(warning.code)} | ${escaped(warning.message)} |`);
+    for (const { unitId, warning } of warnings) lines.push(`| ${escaped(unitId)} | ${escaped(warning.phase)} / ${escaped(warning.code)} | ${escaped(warning.message)} |`);
   }
   if (snapshot.run.remoteAttempts?.length) {
     lines.push("", "## Remote collection", "", "| 任务 | 节点 / 主机 | 收集状态 | 说明 |", "| --- | --- | --- | --- |");
-    for (const item of snapshot.run.remoteAttempts.filter(item => byTask.get(item.key.taskId)?.key.attemptId === item.key.attemptId))
-      lines.push(`| ${escaped(item.key.taskId)} | ${escaped(item.nodeId ?? "unknown")} / ${escaped(item.hostname ?? "unknown")} | ${item.state} | ${escaped(item.message ?? "—")} |`);
+    for (const item of snapshot.run.remoteAttempts.filter(item => byTask.get(item.key.unitId)?.key.attemptId === item.key.attemptId))
+      lines.push(`| ${escaped(item.key.unitId)} | ${escaped(item.nodeId ?? "unknown")} / ${escaped(item.hostname ?? "unknown")} | ${item.state} | ${escaped(item.message ?? "—")} |`);
   }
   lines.push("", "## 运行文件", "",
     `[指标 JSON](${snapshot.run.resultLayout?.requestedMetrics.length ? "metrics/index.json" : "metrics.json"}) · [运行清单](${evidenceRoot}manifest.json) · [保存配置](${evidenceRoot}config.yaml)`,
@@ -118,9 +118,9 @@ export function renderMarkdown(snapshot: ResultSnapshot, metrics: MetricResults,
 }
 
 export class MarkdownReporter implements Reporter {
-  taskReports(snapshot: ResultSnapshot, metrics: MetricResults): TaskReportTarget[] {
+  unitReports(snapshot: ResultSnapshot, metrics: MetricResults): UnitReportTarget[] {
     const value = metrics["agentx-performance"];
-    if (snapshot.run.resultLayout || snapshot.run.taskIds.length < 2 || value === undefined) return [];
+    if (snapshot.run.resultLayout || snapshot.run.unitIds.length < 2 || value === undefined) return [];
     const metric = expectRecord(value, "agentx-performance metric");
     if (metric.applicable !== true) return [];
     if (!Array.isArray(metric.points)) throw new TypeError("Invalid AgentX report points");
@@ -128,19 +128,19 @@ export class MarkdownReporter implements Reporter {
     // A collection joins results from multiple attempts. Render the full snapshot
     // so a point's baseline and device evidence stay together in the same report.
     if (points.some(point => Array.isArray(point.collections))) return [];
-    return snapshot.run.taskIds.map(taskId => {
-      const point = points.find(point => point.taskId === taskId);
+    return snapshot.run.unitIds.map(unitId => {
+      const point = points.find(point => point.unitId === unitId);
       const summary = point?.measurement == null ? null : parseAgentXSummary(point.measurement);
-      const concurrency = summary?.measuredConcurrency ?? summary?.workload.concurrency ?? /-c([1-9]\d*)$/u.exec(taskId)?.[1];
-      return { taskId, id: concurrency === undefined ? `task-${safeTaskKey(taskId)}` : `c${concurrency}`,
-        title: concurrency === undefined ? taskId : `AgentX c${concurrency}` };
+      const concurrency = summary?.measuredConcurrency ?? summary?.workload.concurrency ?? /-c([1-9]\d*)$/u.exec(unitId)?.[1];
+      return { unitId, id: concurrency === undefined ? `task-${safeTaskKey(unitId)}` : `c${concurrency}`,
+        title: concurrency === undefined ? unitId : `AgentX c${concurrency}` };
     });
   }
 
   async render(snapshot: ResultSnapshot, metrics: MetricResults, context?: ReportContext) {
-    const targets = context ? [] : this.taskReports(snapshot, metrics);
+    const targets = context ? [] : this.unitReports(snapshot, metrics);
     if (!targets.length) return renderMarkdown(snapshot, metrics, context?.evidenceRoot);
-    const records = new Map(selectedRecords(snapshot).map(record => [record.key.taskId, record]));
+    const records = new Map(selectedRecords(snapshot).map(record => [record.key.unitId, record]));
     return ["# AgentX 评测报告目录", "",
       `Run: ${escaped(snapshot.run.runId)} · Status: ${escaped(snapshot.run.status)}`,
       "",
@@ -148,8 +148,8 @@ export class MarkdownReporter implements Reporter {
       ...(snapshot.run.failure ? [`运行错误：${escaped(snapshot.run.failure.code)} ${escaped(snapshot.run.failure.message)}`, ""] : []),
       "| 测量点 | 状态 | 报告 | 指标 |", "| --- | --- | --- | --- |",
       ...targets.map(target => {
-        const record = records.get(target.taskId);
-        return `| ${escaped(target.taskId)} | ${record ? attemptStatus(record) : "pending"} | [${escaped(target.title)}](points/${target.id}/report.md) | [metrics.json](points/${target.id}/metrics.json) |`;
+        const record = records.get(target.unitId);
+        return `| ${escaped(target.unitId)} | ${record ? attemptStatus(record) : "pending"} | [${escaped(target.title)}](points/${target.id}/report.md) | [metrics.json](points/${target.id}/metrics.json) |`;
       }),
       "", "测量点完成与正式可比性分别记录，请在各自报告中核对上游有效性、请求错误和采集状态。", ""].join("\n");
   }

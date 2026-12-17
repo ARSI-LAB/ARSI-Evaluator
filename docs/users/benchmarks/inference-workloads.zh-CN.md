@@ -4,7 +4,7 @@
 
 AgentX、AISBench 和推荐负载都使用 `infer-engine`。先在下方的 `targets.yaml` 中登记模型服务和发请求的机器。然后在实验中用 `evaluation.target` 选择目标，用 `evaluation.workload` 指定请求，用 `evaluation.concurrency` 选择并发档位。`evaluation.collect` 决定每档采集哪些数据。
 
-这里无需填写顶层 `services`、`benchmark.scenario` 或调度器并发。用 `requests` 或 `traces` 控制规模。选题用的 `run.maxTasks`、`run.taskIds`、`run.offset` 和 `run.sampling` 在这里都不适用。
+这里无需填写顶层 `services`、`benchmark.scenario` 或调度器并发。用 `requests` 或 `traces` 控制规模。选题用的 `run.maxUnits`、`run.unitIds`、`run.offset` 和 `run.sampling` 在这里都不适用。
 
 下面的实验让 AISBench 向视觉模型发送 TextVQA 的前 100 条输入。并发 1 和 8 各测这 100 条，分别输出吞吐和延迟。
 

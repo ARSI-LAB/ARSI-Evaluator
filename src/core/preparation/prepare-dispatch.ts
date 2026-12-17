@@ -18,7 +18,7 @@ type PreparationDispatch =
 
 function pipelineEntries(pipeline: PreparationPipeline, jobs: TaskJob[]): AsyncIterable<DispatchEntry> {
   const producer = pipeline.tasks[Symbol.asyncIterator]();
-  const pending = new Map(jobs.map(job => [job.taskId, job]));
+  const pending = new Map(jobs.map(job => [job.unitId, job]));
   // Delegate return() directly so cancellation is not queued behind a pending next().
   return { [Symbol.asyncIterator]: () => ({
     async next() {
@@ -28,7 +28,7 @@ function pipelineEntries(pipeline: PreparationPipeline, jobs: TaskJob[]): AsyncI
       const job = pending.get(unitId(task));
       const readyAt = timing.finishedAt;
       if (!job || !readyAt) throw new Error("Ready task differs from locked task plan");
-      pending.delete(job.taskId);
+      pending.delete(job.unitId);
       const preparation = failure ? { state: "failed" as const, failure } : {
         state: "ready" as const, task,
         readiness: { roundId: pipeline.roundId, readyAt, queueDurationMs: Math.max(0, Date.now() - Date.parse(readyAt)) },
@@ -52,16 +52,16 @@ export async function prepareDispatch(
   const plan = await progressOperation(onProgress, {
     phase: "prepare", message: "Planning task environments; the scheduler will arrange preparation and dispatch",
   }, signal, activity => planRun(jobs.map(job => job.ref), source, signal, activity));
-  const byId = new Map(jobs.map(job => [job.taskId, job]));
+  const byId = new Map(jobs.map(job => [job.unitId, job]));
   const initialFailures = plan.preparationFailures ?? [];
-  const plannedIds = [...plan.tasks.map(task => unitId(task)), ...initialFailures.map(item => item.taskId)];
-  const failedIds = new Set(initialFailures.map(item => item.taskId));
-  const dispatchJobs = jobs.filter(job => !failedIds.has(job.taskId));
+  const plannedIds = [...plan.tasks.map(task => unitId(task)), ...initialFailures.map(item => item.unitId)];
+  const failedIds = new Set(initialFailures.map(item => item.unitId));
+  const dispatchJobs = jobs.filter(job => !failedIds.has(job.unitId));
   if (plannedIds.length !== jobs.length || new Set(plannedIds).size !== jobs.length || plannedIds.some(id => !byId.has(id)) ||
-      plan.tasks.some((task, index) => unitId(task) !== dispatchJobs[index]?.taskId))
+      plan.tasks.some((task, index) => unitId(task) !== dispatchJobs[index]?.unitId))
     throw new TypeError("Benchmark run plan differs from locked task selection");
   for (const item of initialFailures) {
-    const job = byId.get(item.taskId);
+    const job = byId.get(item.unitId);
     if (!job) throw new TypeError("Unknown failed task in benchmark plan");
     planningRecords.push(await savePreparationFailure(job, item.failure));
     if (run.onError !== "continue") return { failed: true };
@@ -82,10 +82,10 @@ export async function prepareDispatch(
     const round = failure.code === "ENV_PREPARATION_TIMEOUT"
       ? (await components.store.snapshot()).run.preparationRounds?.at(-1) : undefined;
     const taskFailures = round?.tasks ? new Map(round.tasks.filter(task => task.startedAt !== null && task.status !== "ready")
-      .map(task => [task.taskId, task.failure ?? failure])) : undefined;
+      .map(task => [task.unitId, task.failure ?? failure])) : undefined;
     for (const job of dispatchJobs) {
-      if (taskFailures && !taskFailures.has(job.taskId)) continue;
-      await savePreparationFailure(job, taskFailures?.get(job.taskId) ?? failure);
+      if (taskFailures && !taskFailures.has(job.unitId)) continue;
+      await savePreparationFailure(job, taskFailures?.get(job.unitId) ?? failure);
     }
     return { failed: true };
   }
@@ -94,20 +94,20 @@ export async function prepareDispatch(
   };
 
   for (const item of plan.preparationFailures ?? []) {
-    if (failedIds.has(item.taskId)) continue;
-    const job = byId.get(item.taskId);
+    if (failedIds.has(item.unitId)) continue;
+    const job = byId.get(item.unitId);
     if (!job) throw new TypeError("Unknown failed task in scheduled preparation");
     planningRecords.push(await savePreparationFailure(job, item.failure));
-    failedIds.add(item.taskId);
+    failedIds.add(item.unitId);
   }
   const prepared = new Map(scheduled.tasks.map(task => [unitId(task), task]));
-  const readyJobs = dispatchJobs.filter(job => !failedIds.has(job.taskId));
+  const readyJobs = dispatchJobs.filter(job => !failedIds.has(job.unitId));
   if (prepared.size !== scheduled.tasks.length || prepared.size !== readyJobs.length)
     throw new TypeError("Batch preparation differs from locked task plan");
   // Ray returns descriptions to the coordinator. The ready receipts stay on the workers.
   const state = components.scheduler.executionLocation === "remote" ? "described" : "ready";
   const entries = readyJobs.map((job): DispatchEntry => {
-    const task = prepared.get(job.taskId);
+    const task = prepared.get(job.unitId);
     if (!task) throw new TypeError("Batch preparation differs from locked task plan");
     return { job, preparation: { state, task } };
   });

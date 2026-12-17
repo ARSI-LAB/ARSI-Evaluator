@@ -2,14 +2,14 @@ import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
-import type { TaskSource, EvaluationProtocol, ProtocolContext } from "../../src/core/contracts/protocol.js";
+import type { UnitSource, EvaluationProtocol, ProtocolContext } from "../../src/core/contracts/protocol.js";
 import { executeAttempt } from "../../src/core/execution/attempt.js";
 import { onDemand } from "../../src/core/preparation/task-preparation.js";
 import { assertAttemptRecord } from "../../src/core/results/record-validation.js";
 
 const source = { source: "fixture", revision: "1", files: [], metadata: null };
-const job = { runId: "r", attemptId: "a", taskId: "one", configFingerprint: "locked", ref: { id: "one", recordKey: 1 } };
-const benchmark: TaskSource = {
+const job = { runId: "r", attemptId: "a", unitId: "one", configFingerprint: "locked", ref: { id: "one", recordKey: 1 } };
+const benchmark: UnitSource = {
   async resolveSource() { return source; },
   async *enumerate() { yield job.ref; },
   async prepare(ref) { return { id: ref.id }; },

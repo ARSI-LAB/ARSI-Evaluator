@@ -31,7 +31,7 @@ test.skipIf(process.env.EVALUATOR_RETAINED_IMAGES_TEST !== "1")(
     const aTwo = new DockerEnvironment({ imageConfigFingerprint: configs[0]!, solverName: "two" });
     const bTwo = new DockerEnvironment({ imageConfigFingerprint: configs[1]!, solverName: "two" });
     const defaultSpec: EnvironmentSpec = { workdir: "/workspace", image: null, initialFiles: [], runtime: [], network: "none" };
-    const scope = (taskId: string, phase: "solve" | "verify" = "solve") => ({ taskId, phase });
+    const scope = (unitId: string, phase: "solve" | "verify" = "solve") => ({ unitId, phase });
     const install = (name: string): RuntimeInstallation => ({ id: name, files: [],
       commands: [{ executable: "node", args: ["-e", "require('node:fs').writeFileSync('solver', " + JSON.stringify(runId + name) + ")"] }],
       probes: [{ executable: "node", args: ["-e", "require('node:fs').statSync('solver')"] }] });
@@ -53,10 +53,10 @@ test.skipIf(process.env.EVALUATOR_RETAINED_IMAGES_TEST !== "1")(
       expect(added.every(line => !line.includes("arsi-evaluator/shared"))).toBe(true);
       return new Set(await imageRefs());
     };
-    const paths = async (attemptId: string, taskId: string) => {
+    const paths = async (attemptId: string, unitId: string) => {
       const directory = join(root, attemptId);
       await mkdir(directory);
-      const key = { runId, taskId, attemptId };
+      const key = { runId, unitId, attemptId };
       await writeFile(join(directory, "allocation.json"), JSON.stringify({ key }));
       return { root: directory, agent: join(directory, "agent"), verifier: join(directory, "verifier"), artifacts: join(directory, "artifacts") };
     };
@@ -142,8 +142,8 @@ test.skipIf(process.env.EVALUATOR_RETAINED_IMAGES_TEST !== "1")(
       expect(receipt).toEqual(sharedReceipt);
       const hadPython = [...initial].some(line => line.includes(" python 3.12-slim "));
       await count(initial, hadPython ? 3 : 4);
-      const key = { runId, taskId: task.input.id, attemptId: "score" };
-      const verifier = await office.verificationRuntime.prepare(task, receipt, { key, paths: await paths(key.attemptId, key.taskId), signal });
+      const key = { runId, unitId: task.input.id, attemptId: "score" };
+      const verifier = await office.verificationRuntime.prepare(task, receipt, { key, paths: await paths(key.attemptId, key.unitId), signal });
       try {
         const verdict = await verifier.verify({ finalText: "<FINAL_ANSWER>21.58</FINAL_ANSWER>",
           usage: { inputTokens: null, outputTokens: null, totalTokens: null } }, null, signal);

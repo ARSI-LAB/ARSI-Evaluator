@@ -46,7 +46,7 @@ Playbook 中的 JSON、PDF、单机和 Ray 配置均不设置题数限制，运�
 arsi-evaluator run playbook/officeqa-pro-v2/officeqa-pro-v2-parsed-json-full.yaml
 ```
 
-需要先验证少量题目时，可自行添加 `run.maxTasks: 2`。指定题目可使用 `run.taskIds: ["0"]`，数字形式的 ID 需要加引号，保持字符串类型。限制题数不会缩减提供给 Agent 的文档集合；切换到全量时应新建 run。
+需要先验证少量题目时，可自行添加 `run.maxUnits: 2`。指定题目可使用 `run.unitIds: ["0"]`，数字形式的 ID 需要加引号，保持字符串类型。限制题数不会缩减提供给 Agent 的文档集合；切换到全量时应新建 run。
 
 ## 文档格式和参数
 

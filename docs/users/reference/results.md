@@ -15,7 +15,7 @@ flowchart TD
     D --> F["files.json<br/>Collected and missing files"]
 ```
 
-In `manifest.json`, `runId` identifies the run and `taskIds` lists the selected units. Each unit has a `taskId`. Each attempt has an `attemptId`. Retrying a question creates another attempt. Steps within a question stay together in one attempt.
+In `manifest.json`, `runId` identifies the run and `unitIds` lists the selected units. Each unit has a `unitId`. Each attempt has an `attemptId`. Retrying a question creates another attempt. Steps within a question stay together in one attempt.
 
 | `protocol.name` | `protocol.root` | `result.schema` | What to read in `result.payload` |
 | --- | --- | --- | --- |
@@ -36,13 +36,13 @@ A run using the built-in local store has the following layout. Some files are on
     files.json
 ```
 
-- When `manifest.resultLayout` exists, use `resultLayout.directories[taskId]` for the directory name. For example, concurrency 8 may map to `c8`. Look up each metric's status and relative path in `files` in `metrics/index.json`. A `null` path means no file is available for that category.
+- When `manifest.resultLayout` exists, use `resultLayout.directories[unitId]` for the directory name. For example, concurrency 8 may map to `c8`. Look up each metric's status and relative path in `files` in `metrics/index.json`. A `null` path means no file is available for that category.
 - Other runs use the SHA-256 digest of the task ID as the directory name and write aggregate metrics to `metrics.json`. Code can call `resultDirectory(manifest, record.key)` to get the attempt path relative to the run directory.
 - `files.json` lists files, checksums and missing items. `config.yaml` is the saved, redacted configuration. Edit the original experiment YAML to change a run.
 
 ## Interpret an attempt
 
-In `result.json`, confirm `key.taskId` and `key.attemptId`, then check the following in order.
+In `result.json`, confirm `key.unitId` and `key.attemptId`, then check the following in order.
 
 1. **Did execution finish?** `executionStatus` is `completed`, `failed`, `timed-out` or `cancelled`. For errors, inspect `phase`, `code` and `message` in `errors`. Check `warnings` for nonfatal issues.
 2. **Is there a usable outcome?** `assessment.status` is `valid` for a usable conclusion. For `invalid` or `unavailable`, read `assessment.reason`. A complete evaluation requires a valid assessment and execution that completed or timed out.

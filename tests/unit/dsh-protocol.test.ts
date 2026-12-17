@@ -12,7 +12,7 @@ async function context(): Promise<AttemptContext> {
   roots.push(root);
   const paths = { root, agent: join(root, "agent"), verifier: join(root, "verifier"), artifacts: join(root, "artifacts") };
   await Promise.all(Object.values(paths).map(path => mkdir(path, { recursive: true })));
-  return { key: { runId: "run", taskId: "task", attemptId: "attempt" }, paths, signal: new AbortController().signal };
+  return { key: { runId: "run", unitId: "task", attemptId: "attempt" }, paths, signal: new AbortController().signal };
 }
 async function* bytes(text: string) { yield Buffer.from(text); }
 const opening = [

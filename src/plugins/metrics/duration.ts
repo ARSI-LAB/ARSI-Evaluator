@@ -36,7 +36,7 @@ function preparationMetrics(round: PreparationRound) {
       queued: distribution(round.tasks.flatMap(task => task.queueDurationMs === null ? [] : [task.queueDurationMs])),
       tasks: distribution(round.tasks.flatMap(task => task.durationMs === null ? [] : [task.durationMs])),
       environmentTimeouts: round.tasks.flatMap(task => Object.entries(task.environmentTimeouts ?? {}).map(([phase, timing]) =>
-        ({ taskId: task.taskId, phase, ...timing }))),
+        ({ unitId: task.unitId, phase, ...timing }))),
       environments: Object.fromEntries((["solveEnvironment", "verifyEnvironment"] as const).map(phase => [phase,
         distribution(round.tasks?.flatMap(task => {
           const elapsed = task.phaseDurationMs[phase];
@@ -48,7 +48,7 @@ function preparationMetrics(round: PreparationRound) {
           timing[phase])) ?? []),
       ])),
       cache: round.tasks.flatMap(task => Object.values(task.imagePhaseDurationMs ?? {}).flatMap(timing =>
-        Object.entries(timing.cache ?? {}).map(([phase, source]) => ({ taskId: task.taskId, phase, source })))),
+        Object.entries(timing.cache ?? {}).map(([phase, source]) => ({ unitId: task.unitId, phase, source })))),
     } : {}),
   };
 }
@@ -56,12 +56,12 @@ function preparationMetrics(round: PreparationRound) {
 export function computeDuration(snapshot: ResultSnapshot) {
   const records = selectedRecords(snapshot);
   const latestRound = new Map<string, string>();
-  for (const round of snapshot.run.preparationRounds ?? []) for (const taskId of round.taskIds) latestRound.set(taskId, round.id);
+  for (const round of snapshot.run.preparationRounds ?? []) for (const unitId of round.unitIds) latestRound.set(unitId, round.id);
   const preparations = snapshot.run.preparationRounds?.flatMap(round => {
-    const taskIds = round.taskIds.filter(taskId => latestRound.get(taskId) === round.id);
-    if (!taskIds.length) return [];
-    const tasks = round.tasks?.filter(task => latestRound.get(task.taskId) === round.id);
-    return [{ ...round, taskIds, ...(tasks ? { tasks, status: tasks.every(task => task.status === "ready") ? "ready" as const : round.status } : {}) }];
+    const unitIds = round.unitIds.filter(unitId => latestRound.get(unitId) === round.id);
+    if (!unitIds.length) return [];
+    const tasks = round.tasks?.filter(task => latestRound.get(task.unitId) === round.id);
+    return [{ ...round, unitIds, ...(tasks ? { tasks, status: tasks.every(task => task.status === "ready") ? "ready" as const : round.status } : {}) }];
   });
   const values: Partial<Record<Phase, number[]>> = {};
   for (const record of records)

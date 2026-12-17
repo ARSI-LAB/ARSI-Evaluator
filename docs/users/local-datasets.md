@@ -30,7 +30,7 @@ benchmark:
       path: ./data/terminalbench4/tasks
 ```
 
-Changing `source.kind` replaces archive-specific fields; omit `url`, `sha256` and archive `root`. Task rules, expected count, scoring and verification remain inherited from the Profile. If intentionally keeping a subset, adjust `tasks.expectedCount`; `run.maxTasks` does not change complete-dataset validation. See [Harbor configuration](benchmarks/harbor.md) for custom layouts.
+Changing `source.kind` replaces archive-specific fields; omit `url`, `sha256` and archive `root`. Task rules, expected count, scoring and verification remain inherited from the Profile. If intentionally keeping a subset, adjust `tasks.expectedCount`; `run.maxUnits` does not change complete-dataset validation. See [Harbor configuration](benchmarks/harbor.md) for custom layouts.
 
 ## Hugging Face Record Datasets
 

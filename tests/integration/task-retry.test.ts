@@ -31,9 +31,9 @@ async function fixture(errorFor: (task: string, count: number) => string | undef
   return { ...value, calls };
 }
 
-async function jiuwenswarmFixture(errorFor: (count: number, taskId: string) => string | undefined, emptyLengthGuard = false) {
+async function jiuwenswarmFixture(errorFor: (count: number, unitId: string) => string | undefined, emptyLengthGuard = false) {
   const value = await fixture(() => undefined);
-  value.config.experiment.run.taskIds = ["a"];
+  value.config.experiment.run.unitIds = ["a"];
   value.components.solver.solve = async (input, _session, context) => {
     const count = (value.calls.get(input.id) ?? 0) + 1;
     value.calls.set(input.id, count);
@@ -80,7 +80,7 @@ test("Local parallel architecture failures are unscored without retry and preser
     return prepareEnvironment(...args);
   };
   const result = await runEngine({ ...value, signal: new AbortController().signal });
-  const records = new Map(result.records.map(record => [record.key.taskId, record]));
+  const records = new Map(result.records.map(record => [record.key.unitId, record]));
   expect(records.get("b")).toMatchObject({ assessment: { status: "unavailable" }, result: { payload: { verdict: null } }, errors: [expect.objectContaining({ code: "ENV_ARCH_UNSUPPORTED", category: "infrastructure", retryable: false })] });
   for (const id of ["a", "c"]) expect(records.get(id)).toMatchObject({ executionStatus: "completed", result: { payload: { verdict: { score: 1 } } } });
   expect(await value.components.store.listAttempts()).toHaveLength(3);
@@ -146,7 +146,7 @@ test("only truncated tasks repeat while continue mode executes other tasks", asy
 
 test("persistent truncation stops after three invalid attempts", async () => {
   const value = await fixture(() => interruptedResponse);
-  value.config.experiment.run.taskIds = ["a"];
+  value.config.experiment.run.unitIds = ["a"];
   const result = await runEngine({ ...value, signal: new AbortController().signal });
   expect(result.run.status).toBe("error");
   expect(value.calls.get("a")).toBe(3);
@@ -167,7 +167,7 @@ test("Swarm truncation retries the entire task and succeeds on the third attempt
 
 test("coordinator retries persisted scheduler results without relying on its local executor", async () => {
   const value = await fixture((_task, count) => count === 1 ? interruptedResponse : undefined);
-  value.config.experiment.run.taskIds = ["a"];
+  value.config.experiment.run.unitIds = ["a"];
   const scheduler = new LocalScheduler(1);
   value.components.scheduler = {
     executionLocation: "remote",
@@ -185,7 +185,7 @@ test("coordinator retries persisted scheduler results without relying on its loc
 
 test("DeepAgents protocol truncation restarts in fresh workspaces and repeats earlier tools", async () => {
   const value = await fixture(() => undefined);
-  value.config.experiment.run.taskIds = ["a"];
+  value.config.experiment.run.unitIds = ["a"];
   const workspaces: string[] = [];
   let tools = 0;
   value.components.solver.solve = async (_input, session, context) => {
@@ -204,7 +204,7 @@ test("DeepAgents protocol truncation restarts in fresh workspaces and repeats ea
 
 test("cleanup failure prevents whole-task stream recovery", async () => {
   const value = await fixture(() => interruptedResponse);
-  value.config.experiment.run.taskIds = ["a"];
+  value.config.experiment.run.unitIds = ["a"];
   const prepare = value.components.environment.prepare.bind(value.components.environment);
   value.components.environment.prepare = async (...args) => {
     const session = await prepare(...args);
@@ -220,7 +220,7 @@ test("cleanup failure prevents whole-task stream recovery", async () => {
 
 test("cancellation stops a queued automatic retry and resume retains the consumed budget", async () => {
   const value = await fixture(() => interruptedResponse);
-  value.config.experiment.run.taskIds = ["a"];
+  value.config.experiment.run.unitIds = ["a"];
   const controller = new AbortController();
   const first = await runEngine({ ...value, signal: controller.signal, onProgress: event => {
     if (event.phase === "retry") controller.abort(new Error("user cancelled"));
@@ -237,7 +237,7 @@ test("cancellation stops a queued automatic retry and resume retains the consume
 
 test("stream idle timeout ends the attempt when the harness exhausts its request retries", async () => {
   const value = await fixture((_task, count) => count === 1 ? "pi-ai stream idle timeout after 300000ms" : undefined);
-  value.config.experiment.run.taskIds = ["a"];
+  value.config.experiment.run.unitIds = ["a"];
   const result = await runEngine({ ...value, signal: new AbortController().signal });
   expect(result.run.status).toBe("error");
   expect(value.calls.get("a")).toBe(1);
@@ -245,7 +245,7 @@ test("stream idle timeout ends the attempt when the harness exhausts its request
 
 test("a missing final with explicit truncation restarts the task", async () => {
   const value = await fixture(() => undefined);
-  value.config.experiment.run.taskIds = ["a"];
+  value.config.experiment.run.unitIds = ["a"];
   let count = 0;
   value.components.solver.solve = (_input, _session, context) =>
     consumeDsh(dshStream(++count === 1 ? interruptedResponse : undefined, count !== 1), context, "fixture-key");
@@ -266,7 +266,7 @@ test("a process CLI Agent deadline keeps the verifier score and preserves partia
     warnings: [{ phase: "collect", code: "ARTIFACT_COLLECTION_INCOMPLETE" }] });
   for (const attempt of attempts) {
     const agent = join(value.config.experiment.output.directory, result.run.runId, "tasks",
-      safeTaskKey(attempt.key.taskId), "attempts", attempt.key.attemptId, "agent");
+      safeTaskKey(attempt.key.unitId), "attempts", attempt.key.attemptId, "agent");
     expect(await readFile(join(agent, "stderr.log"), "utf8")).toContain("[redacted]");
     expect(await readFile(join(agent, "trajectory.json"), "utf8")).toContain("Collected partial evidence");
   }

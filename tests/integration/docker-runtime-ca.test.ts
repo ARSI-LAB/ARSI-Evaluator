@@ -15,7 +15,7 @@ test.skipIf(process.env.EVALUATOR_TEST_DOCKER !== "1")("Docker runtime supplies 
   const signal = AbortSignal.timeout(120_000);
   const command: DockerCommand = (args, options) => runDockerCommand("docker", args, options);
   const runtime = new DockerRuntime(command);
-  const scope = { taskId: name, phase: "solve" as const };
+  const scope = { unitId: name, phase: "solve" as const };
   const bundle = "/etc/ssl/certs/ca-certificates.crt";
   const readBundle = (image: string) => command([
     "run", "--rm", "--pull=never", "--network", "none", "--platform", runtime.platform,

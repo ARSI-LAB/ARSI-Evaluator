@@ -1,6 +1,6 @@
 import type { AttemptContext } from "../../core/contracts/component.js";
 import type { RuntimeComponent } from "../../core/contracts/component.js";
-import type { TaskSource } from "../../core/contracts/protocol.js";
+import type { UnitSource } from "../../core/contracts/protocol.js";
 import type { EffectiveConfig } from "../../core/contracts/config.js";
 import type { EnvironmentSession, EnvironmentSpec } from "../../core/contracts/environment.js";
 import type { JsonValue } from "../../core/contracts/task.js";
@@ -39,7 +39,7 @@ export type MeasurementStep = {
   evidencePath: string;
 };
 
-export interface WorkloadBenchmark extends TaskSource<PreparedWorkload> {
+export interface WorkloadBenchmark extends UnitSource<PreparedWorkload> {
   requestedMeasurements?(config: EffectiveConfig): string[];
   evaluateSteps?(task: PreparedWorkload, steps: MeasurementStep[]): { verdict: VerifyResult | null; continue: boolean };
   verifyMeasurement(task: PreparedWorkload, result: Measurement, signal: AbortSignal): Promise<VerifyResult>;

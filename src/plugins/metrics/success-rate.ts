@@ -8,7 +8,7 @@ export function computeSuccessRate(snapshot: ResultSnapshot) {
   const unmeasured = records.filter(record => evaluationPassed(record) === undefined).length;
   const denominator = available - unmeasured;
   if (unmeasured > 0 && denominator === 0)
-    return { applicable: false, selected, denominator: null, invalid, passed: null, rate: null, verified: 0, pending: snapshot.pendingTaskIds.length };
+    return { applicable: false, selected, denominator: null, invalid, passed: null, rate: null, verified: 0, pending: snapshot.pendingUnitIds.length };
   const passed = records.filter(record => evaluationPassed(record) === true).length;
   return {
     selected,
@@ -17,7 +17,7 @@ export function computeSuccessRate(snapshot: ResultSnapshot) {
     passed,
     rate: denominator ? passed / denominator : null,
     verified: records.filter(record => typeof evaluationPassed(record) === "boolean").length,
-    pending: snapshot.pendingTaskIds.length,
+    pending: snapshot.pendingUnitIds.length,
   };
 }
 

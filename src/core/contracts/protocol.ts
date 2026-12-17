@@ -12,7 +12,7 @@ import type { ResourceDeclaration, ResourceHandle } from "./resources.js";
 
 export type UnitTask = { id: string };
 
-export interface TaskSource<T extends UnitTask = UnitTask> {
+export interface UnitSource<T extends UnitTask = UnitTask> {
   validateRun?(config: EffectiveConfig): void;
   readonly validateSourceOnCompletedResume?: boolean;
   resolveSource(previous: SourceLock | null, signal: AbortSignal, activity?: ActivityListener): Promise<SourceLock>;
@@ -52,7 +52,7 @@ export interface ProtocolContext {
   readonly source: SourceLock;
   readonly prepared: boolean;
   readonly paths: Readonly<AttemptPaths>;
-  readonly benchmark: TaskSource;
+  readonly benchmark: UnitSource;
   readonly environment: Environment;
   readonly options: {
     cleanupTimeoutMs: number;
@@ -106,7 +106,7 @@ export interface EvaluationProtocol<T = unknown, R extends JsonValue = JsonValue
   evidenceName?(unit: EvaluationUnit): string;
   recovery(config: EffectiveConfig): ProtocolIdentity["recovery"];
   subject(config: EffectiveConfig): string;
-  validate?(config: EffectiveConfig, benchmark: TaskSource): void;
+  validate?(config: EffectiveConfig, benchmark: UnitSource): void;
   parseTask(value: unknown): T;
   execute(task: T, context: ProtocolContext): Promise<unknown>;
   deadline?(phase: Phase): {
@@ -117,12 +117,12 @@ export interface EvaluationProtocol<T = unknown, R extends JsonValue = JsonValue
   } | undefined;
   assess(result: R, facts: Readonly<ExecutionFacts>): Assessment;
   /** Recover protocol-owned resources on the node that ran the attempts. */
-  recover?(benchmark: TaskSource, keys: AttemptKey[], signal: AbortSignal, requireConfirmation: boolean): Promise<void>;
+  recover?(benchmark: UnitSource, keys: AttemptKey[], signal: AbortSignal, requireConfirmation: boolean): Promise<void>;
   /** Optional node-local dependency materialization for a planned unit. */
   materialize?(task: UnitTask, context: {
     environment: Environment;
     executor?: RuntimeComponent;
-    benchmark: TaskSource;
+    benchmark: UnitSource;
     /** One budget for all preparation work for a purpose, including the wait for shared installation. */
     prepareEnvironment<T>(purpose: "solve" | "verify", work: (signal: AbortSignal) => Promise<T>, declaredSeconds?: number): Promise<T>;
     installation(signal: AbortSignal): Promise<import("./environment.js").RuntimeInstallation | undefined>;

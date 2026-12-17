@@ -42,14 +42,14 @@ arsi-evaluator run playbook/terminalbench/terminalbench-4.0.yaml --dry-run
 
 ```yaml
 run:
-  maxTasks: 2
+  maxUnits: 2
 ```
 
 ```bash
 arsi-evaluator run playbook/terminalbench/terminalbench-4.0.yaml
 ```
 
-Docker 按题目要求准备环境，Agent 在任务容器中操作，任务内验证器检查完成情况。首次拉取镜像可能较慢。环境、网络与验证材料的处理见[Harbor 执行与验证边界](../benchmarks/harbor.zh-CN.md#执行与验证边界)。确认链路正常后，删除 `run.maxTasks`，开始新的全量实验。
+Docker 按题目要求准备环境，Agent 在任务容器中操作，任务内验证器检查完成情况。首次拉取镜像可能较慢。环境、网络与验证材料的处理见[Harbor 执行与验证边界](../benchmarks/harbor.zh-CN.md#执行与验证边界)。确认链路正常后，删除 `run.maxUnits`，开始新的全量实验。
 
 ## 4. 查看报告与续跑
 

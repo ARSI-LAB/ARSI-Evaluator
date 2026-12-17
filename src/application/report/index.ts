@@ -1,7 +1,7 @@
 import { assertCodec, validateSnapshot } from "../../core/results/codec.js";
 import type { ResultCodec } from "../../core/contracts/protocol.js";
 import * as benchmarks from "../../plugins/benchmarks/index.js";
-import { resolveRunStatus } from "../../core/results/task-result-resolver.js";
+import { resolveRunStatus } from "../../core/results/unit-result-resolver.js";
 import { Context, type Plugin } from "@deepseek-ai/cordis";
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -19,26 +19,26 @@ import * as metricsPlugin from "../../plugins/metrics/index.js";
 import * as reportersPlugin from "../../plugins/reporters/index.js";
 import { aggregateMetrics } from "../../plugins/metrics/aggregate.js";
 import { LocalRunStore } from "../../plugins/stores/local.js";
-import { taskReportSnapshot } from "./snapshot.js";
-import type { TaskReportDocument } from "../../core/contracts/reporter.js";
+import { unitReportSnapshot } from "./snapshot.js";
+import type { UnitReportDocument } from "../../core/contracts/reporter.js";
 
 export async function saveReport(store: RunStore, metrics: Metrics[], reporter: Reporter, codec: ResultCodec, mode: "update" | "resume" = "update"): Promise<void> {
   const snapshot = await store.snapshot();
   validateSnapshot(snapshot, codec);
   const values = await aggregateMetrics(snapshot, metrics);
-  const targets = reporter.taskReports?.(structuredClone(snapshot), structuredClone(values)) ?? [];
-  const documents: TaskReportDocument[] = [];
+  const targets = reporter.unitReports?.(structuredClone(snapshot), structuredClone(values)) ?? [];
+  const documents: UnitReportDocument[] = [];
   if (typeof store.saveReportBundle !== "function") throw new TypeError("RunStore must implement saveReportBundle()");
   const ids = new Set<string>(), tasks = new Set<string>();
   for (const target of targets) {
-    if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/u.test(target.id) || ids.has(target.id.toLowerCase()) || tasks.has(target.taskId))
+    if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/u.test(target.id) || ids.has(target.id.toLowerCase()) || tasks.has(target.unitId))
       throw new TypeError("Invalid or duplicate task report target");
-    ids.add(target.id.toLowerCase()); tasks.add(target.taskId);
-    const scoped = taskReportSnapshot(snapshot, target.taskId);
+    ids.add(target.id.toLowerCase()); tasks.add(target.unitId);
+    const scoped = unitReportSnapshot(snapshot, target.unitId);
     const selected = await aggregateMetrics(scoped, metrics);
     documents.push({ ...target, snapshotDigest: scoped.digest, metrics: selected,
       markdown: await reporter.render(structuredClone(scoped), structuredClone(selected),
-        { taskId: target.taskId, evidenceRoot: "../../" }) });
+        { unitId: target.unitId, evidenceRoot: "../../" }) });
   }
   const markdown = await reporter.render(structuredClone(snapshot), structuredClone(values));
   const files = snapshot.run.resultLayout?.requestedMetrics.length ? metrics.flatMap(plugin =>

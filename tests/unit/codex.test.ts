@@ -15,7 +15,7 @@ afterEach(async () => { await Promise.all(roots.splice(0).map(root => rm(root, {
 async function attempt(signal = new AbortController().signal): Promise<AttemptContext> {
   const agent = await mkdtemp(join(tmpdir(), "codex-protocol-"));
   roots.push(agent);
-  return { key: { runId: "run", taskId: "task", attemptId: "attempt" },
+  return { key: { runId: "run", unitId: "task", attemptId: "attempt" },
     paths: { root: agent, agent, verifier: agent, artifacts: agent }, signal };
 }
 
@@ -59,7 +59,7 @@ test("Codex reads split UTF-8 events, selects the last answer and removes the ke
   }
   const trajectory = JSON.parse(await readFile(join(context.paths.agent, "trajectory.json"), "utf8"));
   expect(trajectory).toMatchObject({ schema_version: "ATIF-v1.7", session_id: context.key.attemptId,
-    extra: { run_id: context.key.runId, task_id: context.key.taskId, complete: true } });
+    extra: { run_id: context.key.runId, task_id: context.key.unitId, complete: true } });
   expect(trajectory.steps).toContainEqual(expect.objectContaining({ source: "agent", message: "答案\n[redacted]" }));
 });
 

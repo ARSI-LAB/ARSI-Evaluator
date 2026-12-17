@@ -17,7 +17,7 @@ import { runTask } from "../../core/execution/run-task.js";
 import { classifyError } from "../../core/errors/classify.js";
 import { redactDiagnostic } from "../../core/errors/diagnostics.js";
 import { EvaluatorError } from "../../core/errors/evaluator-error.js";
-import type { FileManifest, RunManifest, TaskPreparationTiming } from "../../core/contracts/result.js";
+import type { FileManifest, RunManifest, UnitPreparationTiming } from "../../core/contracts/result.js";
 import type { UnitTask } from "../../core/contracts/protocol.js";
 import type { JsonValue } from "../../core/contracts/task.js";
 import { planLayout } from "../../core/results/layout.js";
@@ -52,7 +52,7 @@ export async function executeRemoteNode(input: unknown, node: NodeConfig, token:
   const remote = validateRemoteJob(envelope.remote, lookup);
   if (remote.preparation && remote.preparation.nodeId !== nodeId)
     throw new Error("Ray worker differs from prepared node placement");
-  const key = { runId: remote.job.runId, taskId: remote.job.taskId, attemptId: remote.job.attemptId };
+  const key = { runId: remote.job.runId, unitId: remote.job.unitId, attemptId: remote.job.attemptId };
   await registry.loadRecordedPlugins(remote.pluginVersions);
   const packageDigest = await loadPackageDigest();
   const versions = registry.pluginVersions;
@@ -105,7 +105,7 @@ export async function executeRemoteNode(input: unknown, node: NodeConfig, token:
     }
   })();
   const root = join(node.outputRoot, "jobs", key.attemptId);
-  let preparationTiming: TaskPreparationTiming | undefined;
+  let preparationTiming: UnitPreparationTiming | undefined;
   const warnings = new Set<string>();
   try {
     const benchmark = localizePortableSelection(remote.safeConfig.benchmark, "benchmark", node, lookup);
@@ -143,8 +143,8 @@ export async function executeRemoteNode(input: unknown, node: NodeConfig, token:
         store: { name: "local", config: {} },
         scheduler: { name: "local", config: { concurrency: 1 } },
         run: {
-          taskIds: [key.taskId],
-          maxTasks: null,
+          unitIds: [key.unitId],
+          maxUnits: null,
           timeoutSeconds: remote.safeConfig.timeoutSeconds,
         },
         output: { directory: root },
@@ -170,12 +170,12 @@ export async function executeRemoteNode(input: unknown, node: NodeConfig, token:
       packageDigest,
     );
     const validateSource = () => progressOperation(progress.observe,
-      { phase: "source", message: "Validating the node data source", taskId: key.taskId, attemptId: key.attemptId }, cancellation.signal, async activity => {
+      { phase: "source", message: "Validating the node data source", unitId: key.unitId, attemptId: key.attemptId }, cancellation.signal, async activity => {
       const source = await components.benchmark.resolveSource(remote.source, cancellation.signal, activity);
       if (fingerprintConfig(source) !== fingerprintConfig(remote.source)) throw new Error("Ray node source lock mismatch");
       let matches = 0;
       for await (const ref of components.benchmark.enumerate(source, cancellation.signal, activity)) {
-        if (ref.id !== key.taskId) continue;
+        if (ref.id !== key.unitId) continue;
         if (fingerprintConfig(ref) !== fingerprintConfig(remote.job.ref)) throw new Error("Ray node task reference mismatch");
         matches++;
       }
@@ -183,18 +183,18 @@ export async function executeRemoteNode(input: unknown, node: NodeConfig, token:
       return source;
     });
     const preparationFile = remote.preparation
-      ? join(node.outputRoot, "preparations", key.runId, remote.preparation.roundId, `${safeTaskKey(key.taskId)}.json`)
+      ? join(node.outputRoot, "preparations", key.runId, remote.preparation.roundId, `${safeTaskKey(key.unitId)}.json`)
       : null;
     let preparation: TaskPreparation = { state: "on-demand" };
     if (remote.preparation?.mode === "prepare") {
       const source = await validateSource();
       const sourcePlugin = components.benchmark;
       const task = await progressOperation(progress.observe,
-        { phase: "prepare", message: "Reading node task files", taskId: key.taskId, attemptId: key.attemptId }, cancellation.signal,
+        { phase: "prepare", message: "Reading node task files", unitId: key.unitId, attemptId: key.attemptId }, cancellation.signal,
         activity => sourcePlugin.prepare(remote.job.ref, source, cancellation.signal, activity));
-      if (unitId(task) !== key.taskId)
+      if (unitId(task) !== key.unitId)
         throw new Error("Invalid prepared task identity or transfer");
-      const timing: TaskPreparationTiming = preparationTiming = { taskId: key.taskId, status: "preparing", queuedAt: new Date().toISOString(),
+      const timing: UnitPreparationTiming = preparationTiming = { unitId: key.unitId, status: "preparing", queuedAt: new Date().toISOString(),
         startedAt: new Date().toISOString(), finishedAt: null, queueDurationMs: 0, durationMs: null, phaseDurationMs: {} };
       const ready = await createTaskMaterializer(components, { sensitiveValues: secrets, onProgress: progress.observe })(
         { state: "described", task }, cancellation.signal, { roundId: remote.preparation.roundId, attemptId: key.attemptId, timing,
@@ -220,7 +220,7 @@ export async function executeRemoteNode(input: unknown, node: NodeConfig, token:
         throw new Error("Node preparation receipt differs from the ready barrier");
       const receipt = evidence as { task: UnitTask; packageDigest: string; source: JsonValue; configFingerprint: string };
       if (receipt.packageDigest !== packageDigest || receipt.configFingerprint !== remote.job.configFingerprint ||
-        fingerprintConfig(receipt.source) !== fingerprintConfig(remote.source) || unitId(receipt.task) !== key.taskId)
+        fingerprintConfig(receipt.source) !== fingerprintConfig(remote.source) || unitId(receipt.task) !== key.unitId)
         throw new Error("Node preparation receipt differs from dispatch");
       preparation = { state: "ready", task: receipt.task };
     }
@@ -231,7 +231,7 @@ export async function executeRemoteNode(input: unknown, node: NodeConfig, token:
       preparationKind: remote.preparation ? "planned" : "on-demand",
       protocol: components.protocolIdentity,
       runId: key.runId,
-      taskIds: [key.taskId],
+      unitIds: [key.unitId],
       source: remote.source,
       configFingerprint: remote.job.configFingerprint,
       pluginVersions: remote.pluginVersions,
@@ -406,7 +406,7 @@ export async function startNodeWorker(): Promise<void> {
       await writeFile(
         join(root, "worker-error.json"),
         JSON.stringify({
-          key: { runId: remote.job.runId, taskId: remote.job.taskId, attemptId: remote.job.attemptId },
+          key: { runId: remote.job.runId, unitId: remote.job.unitId, attemptId: remote.job.attemptId },
           code,
         }) + "\n",
         { flag: "wx" },

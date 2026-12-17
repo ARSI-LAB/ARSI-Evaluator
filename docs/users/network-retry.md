@@ -33,10 +33,10 @@ Remove `run.taskRetry` from old YAML. Configure model request limits as above an
 
 ```bash
 arsi-evaluator retry --run <run-id>
-arsi-evaluator retry --run <run-directory> --task-id terminal-bench/example --request-id network-fix-1 --reason "registry network restored"
+arsi-evaluator retry --run <run-directory> --unit-id terminal-bench/example --request-id network-fix-1 --reason "registry network restored"
 ```
 
-Repeat `--task-id` to select multiple tasks, or omit it to select all eligible network failures. With no eligible tasks, the command returns normally without starting new attempts. When recovering an ended evaluation, add `--network network.yaml` to change download sources or proxies. A running evaluation keeps its startup network settings.
+Repeat `--unit-id` to select multiple tasks, or omit it to select all eligible network failures. With no eligible tasks, the command returns normally without starting new attempts. When recovering an ended evaluation, add `--network network.yaml` to change download sources or proxies. A running evaluation keeps its startup network settings.
 
 Select the original evaluation by Run ID or result directory. The ID index defaults to `~/.arsi-evaluator/runs/`, configurable with `EVALUATOR_RUN_INDEX_DIR`. After copying results to another machine, pass the directory directly. Ray Jobs still needs the original gateway and its authentication to operate on the remote run; a downloaded result copy cannot replace it.
 

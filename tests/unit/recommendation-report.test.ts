@@ -12,7 +12,7 @@ import { fastpathEvidence, sglangDiagnostics } from "../../src/domains/inference
 
 function snapshot(): ResultSnapshot {
   const records = northStarLengths.map(length => {
-    const record = measurementRecord({ ...storeKey, taskId: `recommendation-L${length}` });
+    const record = measurementRecord({ ...storeKey, unitId: `recommendation-L${length}` });
     inferenceResult(record)!.measurement!.observations = { version: 2, wallSeconds: 1, samples: [{ phase: "measure", index: 0, promptCount: 1, status: "ok", choiceCount: 1, sidValid: true, scoresFinite: true, outputTokens: 3, error: null, e2eMs: 15 }],
       resetOk: true, counters: { shared_prefix_forward: 3, decode_forward: 6, groups_admitted: 1, prefill_wait_us: 1500 } };
     return record;
@@ -26,7 +26,7 @@ function snapshot(): ResultSnapshot {
     const obs = inferenceResult(record)!.measurement!.observations!;
     if (typeof obs === "object" && obs && !Array.isArray(obs)) obs.workload = lockedPoint(source, northStarLengths[index]!);
   });
-  return { run: { ...storeRun, source, protocol: inferenceIdentity, taskIds: records.map(r => r.key.taskId) }, records, pendingTaskIds: [], digest: "test" };
+  return { run: { ...storeRun, source, protocol: inferenceIdentity, unitIds: records.map(r => r.key.unitId) }, records, pendingUnitIds: [], digest: "test" };
 }
 
 test("offline p50, fast evidence and matching eager baseline are independent decisions", async () => {
@@ -68,7 +68,7 @@ test("server stages use admitted/finished group counts and preserve missing prob
 
 test("historical L=128 and overall budgets have independent verdicts; a missing snapshot removes coverage", async () => {
   const run = snapshot();
-  const record = run.records.find(r => r.key.taskId === "recommendation-L512");
+  const record = run.records.find(r => r.key.unitId === "recommendation-L512");
   const obs = inferenceResult(record)?.measurement?.observations;
   if (!obs || typeof obs !== "object" || Array.isArray(obs)) throw new Error("Missing fixture observations");
   obs.samples = [{ phase: "measure", index: 0, promptCount: 1, status: "ok", choiceCount: 1, sidValid: true, scoresFinite: true, outputTokens: 3, error: null, e2eMs: 70 }];

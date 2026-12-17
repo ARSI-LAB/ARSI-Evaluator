@@ -1,6 +1,6 @@
-import type { TaskSource, UnitTask } from "../contracts/protocol.js";
+import type { UnitSource, UnitTask } from "../contracts/protocol.js";
 import type { BenchmarkRunPlan } from "../contracts/benchmark.js";
-import type { SourceLock, TaskRef } from "../contracts/task.js";
+import type { SourceLock, EvaluationUnit } from "../contracts/task.js";
 import { classifyError, declaredErrorCode } from "../errors/classify.js";
 import { ERROR_CODES } from "../errors/registry.js";
 import type { ActivityListener } from "../contracts/activity.js";
@@ -8,8 +8,8 @@ import { preparationTimeoutMs } from "./preparation-timeout.js";
 
 /** Versioned benchmark policy, deliberately independent of run timeout overrides. */
 export async function planUnits<T extends UnitTask>(
-  benchmark: Pick<TaskSource<T>, "prepare">,
-  refs: TaskRef[],
+  benchmark: Pick<UnitSource<T>, "prepare">,
+  refs: EvaluationUnit[],
   source: SourceLock,
   signal: AbortSignal,
   policy: BenchmarkRunPlan["policy"],
@@ -33,13 +33,13 @@ export async function planUnits<T extends UnitTask>(
       // happens to contain a recoverable transport diagnostic.
       if (declared && ERROR_CODES[declared].scope === "run") throw error;
       const network = classifyError(error, { phase: "prepare", component: "source" });
-      if (network.code === "NETWORK_FAILURE") { preparationFailures.push({ taskId: ref.id, failure: network }); report(); continue; }
+      if (network.code === "NETWORK_FAILURE") { preparationFailures.push({ unitId: ref.id, failure: network }); report(); continue; }
       // Only explicitly task-local errors are recoverable here. Source identity,
       // I/O and configuration failures still invalidate the entire plan.
       if (declared !== "TASK_DATA_INVALID" && declared !== "BENCHMARK_UNSUPPORTED") throw error;
       const failure = classifyError(error, { phase: "prepare", component: "benchmark" });
       if (failure.code !== "TASK_DATA_INVALID" && failure.code !== "BENCHMARK_UNSUPPORTED") throw error;
-      preparationFailures.push({ taskId: ref.id, failure });
+      preparationFailures.push({ unitId: ref.id, failure });
       report();
       continue;
     }

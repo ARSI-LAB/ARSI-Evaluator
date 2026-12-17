@@ -54,16 +54,16 @@ test("execution timeouts count as errors independently of pass/fail and reward",
   const db = collector(resolve(".scratch"));
   const runId = "timeout-summary";
   try {
-    await handleDoc(null, storeRecord({ runId, taskId: "pass", attemptId: "pass" }));
-    for (const [taskId, status, phase, code] of [
+    await handleDoc(null, storeRecord({ runId, unitId: "pass", attemptId: "pass" }));
+    for (const [unitId, status, phase, code] of [
       ["verify-timeout", "timed-out", "verify", "VERIFY_TIMEOUT"],
       ["solver-timeout", "timed-out", "solve", "SOLVER_AGENT_TIMEOUT"],
       ["failed", "failed", "verify", "VERIFY_EXEC_FAILED"],
       ["cancelled", "cancelled", "execute", "RUN_CANCELLED"],
     ] as const) {
-      const row = storeRecord({ runId, taskId, attemptId: taskId });
+      const row = storeRecord({ runId, unitId, attemptId: unitId });
       row.executionStatus = status;
-      row.errors = [fixtureFailure(phase, code, taskId)];
+      row.errors = [fixtureFailure(phase, code, unitId)];
       row.assessment = phase === "solve" ? { status: "valid", passed: false, score: 0 } : { status: "unavailable", reason: code };
       row.result = { schema: "harness.result", version: 1, payload: { solve: null, verdict: null } };
       await handleDoc(null, row);
@@ -91,10 +91,10 @@ test("exported feedback and verdict agree when timeouts remove the parent's fail
     db.upsertRun("base", "base");
     db.upsertRun("candidate", "candidate", "base");
     for (let i = 0; i < 40; i++) {
-      const taskId = String(i);
-      db.addOutcome("base", { task_id: taskId, success: i < 20 });
+      const unitId = String(i);
+      db.addOutcome("base", { task_id: unitId, success: i < 20 });
       db.addOutcome("candidate", {
-        task_id: taskId, success: i < 20 ? true : null, status: i < 20 ? "completed" : "timed-out",
+        task_id: unitId, success: i < 20 ? true : null, status: i < 20 ? "completed" : "timed-out",
       });
     }
     db.finishRun("base");
@@ -126,10 +126,10 @@ test.each([false, true])("live measurement summaries join their own archived tra
     for (const line of lines) await handleDoc(session, JSON.parse(line));
   });
   const store = new TracerStore(new LocalRunStore(), client, () => {});
-  const key = { runId: storeRun.runId, taskId: "point", attemptId: "try" };
+  const key = { runId: storeRun.runId, unitId: "point", attemptId: "try" };
   try {
-    await store.create(root, { ...storeRun, source: null, taskIds: [], protocol: inferenceIdentity }, {});
-    await store.updateRun({ source: storeRun.source, taskIds: [key.taskId],
+    await store.create(root, { ...storeRun, source: null, unitIds: [], protocol: inferenceIdentity }, {});
+    await store.updateRun({ source: storeRun.source, unitIds: [key.unitId],
       resultLayout: { directories: { point: "c1" }, metadata: { point: 1 }, requestedMetrics: ["service/requests"] } });
     if (reopen) {
       await store.close();
@@ -161,7 +161,7 @@ test.each([false, true])("live measurement summaries join their own archived tra
 test("published ATIF checkpoints survive ingestion, outcome delivery and offline reimport unchanged", async () => {
   await mkdir(resolve(".scratch"), { recursive: true });
   const root = await mkdtemp(resolve(".scratch/atif-ingest-"));
-  const key = { runId: "run", taskId: "task", attemptId: "try" };
+  const key = { runId: "run", unitId: "task", attemptId: "try" };
   const db = collector(root);
   await mkdir(join(root, "agent"));
   const path = join(root, "agent", "trajectory.json");
@@ -183,12 +183,12 @@ test("published ATIF checkpoints survive ingestion, outcome delivery and offline
       observation: { results: [{ source_call_id: "c1", content: "hello" }] },
     });
     expect((await readTrajectoryPrefix(root, key)).state).toBe("complete");
-    expect(() => assertAtif(doc, { ...key, taskId: "different" })).toThrow();
+    expect(() => assertAtif(doc, { ...key, unitId: "different" })).toThrow();
     await handleDoc(null, doc);
     await handleDoc(null, partial);
     await handleDoc(null, storeRecord(key));
     expect(db.getOutcome("run", "try")).toMatchObject({ reward: 1, success: true });
-    const point = { ...key, taskId: "point", attemptId: "other" };
+    const point = { ...key, unitId: "point", attemptId: "other" };
     await handleDoc(null, measurementRecord(point));
     expect(db.listOutcomes("run").find(o => o.task_id === "point")).toMatchObject({ success: null, reward: null });
     expect(outcomeFromResult({ key, executionStatus: "completed", verdict: { passed: true } })).toBeNull();

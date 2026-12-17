@@ -67,7 +67,7 @@ export async function restoreInterruptedDockerLogs(command: DockerCommand, keys:
   for (const key of keys) {
     const run = dockerLabelValue(key.runId);
     const attempts = runs.get(run) ?? new Set<string>();
-    attempts.add(JSON.stringify([dockerLabelValue(key.taskId), dockerLabelValue(key.attemptId)]));
+    attempts.add(JSON.stringify([dockerLabelValue(key.unitId), dockerLabelValue(key.attemptId)]));
     runs.set(run, attempts);
   }
   for (const [run, attempts] of runs) {

@@ -13,7 +13,7 @@
 ### 协议、组件与配置
 
 1. 调用 `registerProfile` 发布默认 `protocol` 和可选的 `protocols` 列表。覆盖项必须属于该列表。只声明默认协议时仅允许使用该协议。未提供或继承默认协议时，实验必须显式指定 `protocol`。公开 YAML 在 `benchmark` 下选择来源、版本和场景，在 `evaluation` 下填写领域参数。Profile 中的组件默认值写在 `defaults.components`。
-2. 用 `register("benchmark", …)` 提供 [TaskSource](../../src/core/contracts/protocol.ts)。`enumerate` 返回可独立调度的 `EvaluationUnit`，`prepare` 返回有相同 `id` 的领域任务。`planRun` 可选。无需为新领域实现求解或验证接口。
+2. 用 `register("benchmark", …)` 提供 [UnitSource](../../src/core/contracts/protocol.ts)。`enumerate` 返回可独立调度的 `EvaluationUnit`，`prepare` 返回有相同 `id` 的领域任务。`planRun` 可选。无需为新领域实现求解或验证接口。
 3. 通过 `registerComponent(contract, name, validate, factory, transport?, extensions?)` 注册能力。契约提供带版本标识和运行时类型检查。例如 `memory.backend@1`。同一契约下的实现名唯一。`validate` 先检查配置，工厂随后创建实例。插件从包根导入公共类型。
 4. 用 `registerProtocol(name, registration)` 声明组件槽、纯结果编解码器和 `create(config, source)`。`slots` 中每个槽指定契约、是否必选、服务和默认实现。至多一个槽可设 `runtime: true` 以安装运行时。`benchmarkServiceFields` 声明题库使用的服务引用，例如 Harness 的 `judgeService`。`normalize` 将领域参数解析为 `components` 和可选的 `protocolOptions`，两者的字段名不能重叠。`validateOptions` 在本机和 Ray 节点校验可传输的领域参数。`resolveReferences` 只解析配置引用，`validateProfile` 和 `validateResolved` 校验领域设置。注册、预览及校验阶段不能启动评测。
 5. 在 `execute` 中调用 `context.component(slot, contract)`。用 `stage` 记录步骤，将 `signal` 传给所有长操作。默认私有资源用 `resources.acquire` 获取，其他清理动作交给 `resources.defer`。跨尝试复用的键、作用域、独占策略和状态须预先声明。详见[资源和恢复](architecture.md#资源和恢复)。
@@ -70,7 +70,7 @@ ctx.evaluator.registerComponent(driverContract, "foo", validateFoo, createFoo, u
 
 组件可选提供实时活动：Solver 通过 `AttemptContext.activity?.({ message, lines, activity })` 报告模型/工具活动；Environment 的 `materialize` 第四参数、`prepare` 第五参数和 `installRuntime` 第四参数提供相同回调。原 `onImageReady` 参数位置和语义不变；未实现回调的插件仍可运行。`ActivityListener`、`ComponentActivity` 从包根导出。
 
-`Environment.materialize` 第五参数是可选的 `EnvironmentPreparationContext`（`{ taskId, phase: "solve" | "verify" }`），类型从包根导出。整批准备、流水线及 Ray 节点传入该参数。Docker 按题号选择任务专用构建配置，按阶段命名镜像。直接调用 `prepare` 时从 attempt 获取题号和阶段。外部环境可以忽略此参数，代理 `materialize` 时应转发全部参数。命名及缓存行为见 [Docker FAQ](../users/faq/docker.zh-CN.md#如何查看评测镜像)。
+`Environment.materialize` 第五参数是可选的 `EnvironmentPreparationContext`（`{ unitId, phase: "solve" | "verify" }`），类型从包根导出。整批准备、流水线及 Ray 节点传入该参数。Docker 按题号选择任务专用构建配置，按阶段命名镜像。直接调用 `prepare` 时从 attempt 获取题号和阶段。外部环境可以忽略此参数，代理 `materialize` 时应转发全部参数。命名及缓存行为见 [Docker FAQ](../users/faq/docker.zh-CN.md#如何查看评测镜像)。
 
 提供上下文时，Docker 会把固定摘要的外部任务镜像迁移到稳定的 Evaluator 标签，核对内容并保存本地来源记录后移除对应官方本地引用。插件应使用返回的准备凭据，不假定 Docker 中始终存在原官方引用。原来源仍保留在环境声明及结果中；固定 Node、可变标签和无上下文调用不执行此迁移，见上述 FAQ。
 
@@ -91,7 +91,7 @@ Benchmark 的 `resolveSource`、`enumerate` 第三参数及 `prepare`、`planRun
 | 种类            | 职责与接口                                                                | 内置实现                                                                   |
 | ------------- | -------------------------------------------------------------------- | ---------------------------------------------------------------------- |
 | `registerProtocol` | [执行协议](../../src/core/contracts/protocol.ts)、结果校验、证据和恢复 | harness、infer-engine、operator |
-| `benchmark` | [TaskSource](../../src/core/contracts/protocol.ts) 负责来源、单元枚举和准备 | GSM8K、Harbor、算子候选 |
+| `benchmark` | [UnitSource](../../src/core/contracts/protocol.ts) 负责来源、单元枚举和准备 | GSM8K、Harbor、算子候选 |
 | `verifierContract` | 私有验证与原始奖励证据，见 [Verifier](../../src/domains/harness/contracts/verifier.ts) | harbor-shell、harbor-python |
 | `environment` | 进程执行、文件传输和环境生命周期；[Environment](../../src/core/contracts/environment.ts)    | `local`、`docker`                                                       |
 | `solverContract` | Harness 通过 [Solver](../../src/domains/harness/contracts/solver.ts) 执行模型或 Agent 请求 | simpleagent、agentbundle、choice-logprobs |
@@ -103,11 +103,11 @@ Benchmark 的 `resolveSource`、`enumerate` 第三参数及 `prepare`、`planRun
 
 ### 报告和存储
 
-`Reporter.render` 接收快照和指标。普通运行可以再实现 `taskReports(snapshot, metrics)`，为每个需要单独报告的任务返回 `{ id, taskId, title }`。框架筛选当前任务的记录、尝试历史和准备信息，重算指标。根报告应列出目录。子报告用 `ReportContext.evidenceRoot` 定位运行目录。
+`Reporter.render` 接收快照和指标。普通运行可以再实现 `unitReports(snapshot, metrics)`，为每个需要单独报告的任务返回 `{ id, unitId, title }`。框架筛选当前任务的记录、尝试历史和准备信息，重算指标。根报告应列出目录。子报告用 `ReportContext.evidenceRoot` 定位运行目录。
 
 Store 实现 `saveReportBundle`，校验快照、版本和路径，保存根报告以及可选的 `points/<id>/report.md` 和 `metrics.json`。只有一个报告时传空的子文档列表。若运行有 `resultLayout`，则只生成一份运行报告，指标通过 `measurementFiles` 写入分类文件，位置见[结果指南](../users/reference/results.zh-CN.md)。
 
-支持 Ray 的 Store 可实现 `remoteTaskResult(taskId)`。它返回该任务当前选中的 `record` 和同一次尝试的 `remote` 诊断，缺少任一项时返回 `null`。Ray 仍会核对运行、任务、尝试和上传回执。没有该方法时，Ray 从 `snapshot()` 读取相同信息。内置本地 Store 在导入和确认时只校验当前任务的证据，`listAttempts()` 和 `snapshot()` 仍校验整个运行。
+支持 Ray 的 Store 可实现 `remoteUnitResult(unitId)`。它返回该任务当前选中的 `record` 和同一次尝试的 `remote` 诊断，缺少任一项时返回 `null`。Ray 仍会核对运行、任务、尝试和上传回执。没有该方法时，Ray 从 `snapshot()` 读取相同信息。内置本地 Store 在导入和确认时只校验当前任务的证据，`listAttempts()` 和 `snapshot()` 仍校验整个运行。
 
 在 `harness` 中，`runtime.protocolOptions` 携带 YAML 的可选解题、评分覆盖值，不注入阶段默认值。Benchmark 应先校验任务声明，再用覆盖值决定 `PreparedTask.phaseTimeoutSeconds`；验证器有内部计时器时，其描述也必须使用同一个最终时限。`VerificationTask.timeoutSeconds` 缺省时，不创建验证阶段计时器，只响应调用方传入的 signal；核心仍执行整题上限。Harbor 内置实现和 Ray 准备、执行均遵循这一规则。
 
@@ -119,7 +119,7 @@ Benchmark 实现 `planRun()` 时，Scheduler 需要实现 `prepareTasks(jobs, pl
 
 `PreparationContext`、`ScheduledPreparation` 等类型以及 `createPreparationRound`、`runPreparationRound` 从包根导出。前者创建公共准备记录并校验预算，后者在 Scheduler 提供的整批工作外设置绝对预算并保存结果。`context.settings` 可能省略，此时由 Scheduler 选择默认值；内置 Local 默认 pipeline，准备并发等于自身执行并发，Ray 默认 batch。配置解析会为显式声明的 preparation 补齐 mode 和 concurrency，外部 Scheduler 的缺省模式仍为 batch。Scheduler 公共契约不再包含数组版 `execute()` 或 `prepareRun()`；带 `planRun()` 的 Benchmark 需要 `prepareTasks()`；没有运行计划的 Benchmark 仍可使用原来的 attempt 内准备。Ray 节点调用公共单题准备函数，协调端只安排节点和检查回执，不能在协调端调用本地环境准备回调。
 
-远端 Scheduler 支持独立 `warmup` 时，还需实现 `setupPreparation(context, signal)`。`SchedulerPreparationContext` 提供来源、配置摘要、插件版本、协议标识和运行时来源，以及进度回调；没有评测 Store。此入口只初始化节点连接和准备控制通道，不能创建评测 Run、分配 Attempt 或启用评测结果上传。正式评测仍调用 `setup(SchedulerContext, signal)`。两个入口应复用连接和节点分配代码。`prepareTasks()` 可返回 `placements: { taskId, nodeId }[]`，包括已分配但准备失败的题，供预热摘要显示；执行必须使用已经准备的节点。资源通过插件生命周期释放，取消后等待节点准备工作退出。
+远端 Scheduler 支持独立 `warmup` 时，还需实现 `setupPreparation(context, signal)`。`SchedulerPreparationContext` 提供来源、配置摘要、插件版本、协议标识和运行时来源，以及进度回调；没有评测 Store。此入口只初始化节点连接和准备控制通道，不能创建评测 Run、分配 Attempt 或启用评测结果上传。正式评测仍调用 `setup(SchedulerContext, signal)`。两个入口应复用连接和节点分配代码。`prepareTasks()` 可返回 `placements: { unitId, nodeId }[]`，包括已分配但准备失败的题，供预热摘要显示；执行必须使用已经准备的节点。资源通过插件生命周期释放，取消后等待节点准备工作退出。
 
 Store 和 Scheduler 只能提交 `schemaVersion: 2` 的 [AttemptRecord](../../src/core/contracts/result.ts)。执行看 `executionStatus`，清理看 `cleanupStatus`，结论看 `assessment`。用 `harnessResult(record)`、`inferenceResult(record)`、`operatorResult(record)` 访问相应领域数据，用 `attemptStatus()` 和 `attemptTimeoutKind()` 生成展示值。不得将展示值写回记录。旧结果只能使用写出它们的版本读取。详见[结果文件](../users/reference/results.zh-CN.md)和[错误码](../users/reference/errors.zh-CN.md)。
 

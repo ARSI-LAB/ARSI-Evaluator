@@ -116,7 +116,7 @@ export function createHarborSource(
           registryUrl: transport.registryUrl,
           treeLayout: SCOPED_TREE_LAYOUT,
           repositories: tasks.map(task => ({
-            taskId: task.name,
+            unitId: task.name,
             repository: task.repository,
             commit: task.commit,
             path: task.path,

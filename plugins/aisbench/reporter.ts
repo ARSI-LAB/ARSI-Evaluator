@@ -29,8 +29,8 @@ function renderDiagnostics(lines: string[], snapshot: ResultSnapshot): void {
     ...(snapshot.run.failure ? [{ owner: "Run", kind: "error", diagnostic: snapshot.run.failure }] : []),
     ...(snapshot.run.initializationFailures ?? []).map(diagnostic => ({ owner: "Initialization", kind: "error", diagnostic })),
     ...snapshot.records.flatMap(record => [
-      ...record.errors.map(diagnostic => ({ owner: record.key.taskId, kind: "error", diagnostic })),
-      ...(record.warnings ?? []).map(diagnostic => ({ owner: record.key.taskId, kind: "warning", diagnostic })),
+      ...record.errors.map(diagnostic => ({ owner: record.key.unitId, kind: "error", diagnostic })),
+      ...(record.warnings ?? []).map(diagnostic => ({ owner: record.key.unitId, kind: "warning", diagnostic })),
     ]),
   ];
   if (!diagnostics.length) return;
@@ -61,7 +61,7 @@ export class AisbenchMarkdownReporter implements Reporter {
     const metric = readAisbenchMetric(snapshot, value);
     const measured = metric.points.filter(point => point.measurement !== null).length;
     const complete = metric.applicable && metric.taskSetKnown !== false && snapshot.run.status === "completed" &&
-      snapshot.pendingTaskIds.length === 0 && measured === snapshot.run.taskIds.length && measured > 0;
+      snapshot.pendingUnitIds.length === 0 && measured === snapshot.run.unitIds.length && measured > 0;
     const incompleteCollection = snapshot.records.some(record => [record.collection.trajectory, record.collection.artifacts]
       .some(state => state === "partial" || state === "missing"));
     const diagnostics = snapshot.records.some(record => record.cleanupStatus === "unconfirmed" || record.errors.length || record.warnings?.length) ||
@@ -83,7 +83,7 @@ export class AisbenchMarkdownReporter implements Reporter {
     ]);
     if (metric.taskSetKnown === false) lines.push("来源准备尚未完成，任务集合未确定。", "");
     else if (!metric.applicable) lines.push("本次运行不适用 AISBench 性能测量。", "");
-    else lines.push(`有效测量覆盖率：${measured}/${snapshot.run.taskIds.length}；已保存 ${snapshot.records.length} 条记录；待运行 ${snapshot.pendingTaskIds.length} 个测量点。`, "");
+    else lines.push(`有效测量覆盖率：${measured}/${snapshot.run.unitIds.length}；已保存 ${snapshot.records.length} 条记录；待运行 ${snapshot.pendingUnitIds.length} 个测量点。`, "");
     lines.push("## 版本与来源", "");
     const identity = snapshot.run.identity;
     table(lines, [
@@ -97,11 +97,11 @@ export class AisbenchMarkdownReporter implements Reporter {
       const value = metrics[name];
       if (value !== undefined) { lines.push(`## ${title}`, ""); table(lines, metricRows(value)); }
     }
-    const records = new Map(snapshot.records.map(record => [record.key.taskId, record]));
+    const records = new Map(snapshot.records.map(record => [record.key.unitId, record]));
     lines.push("## AISBench 性能测量", "");
     for (const point of metric.points) {
-      lines.push(`### ${escaped(point.taskId)}`, "", `状态：${escaped(point.status)}。`, "");
-      renderAttempt(lines, records.get(point.taskId));
+      lines.push(`### ${escaped(point.unitId)}`, "", `状态：${escaped(point.status)}。`, "");
+      renderAttempt(lines, records.get(point.unitId));
       if (!point.measurement) { lines.push("无有效测量证据。", ""); continue; }
       const summary = point.measurement, workload = summary.workload, prefix = workload.prefixCache;
       table(lines, [
@@ -117,11 +117,11 @@ export class AisbenchMarkdownReporter implements Reporter {
     }
     renderDiagnostics(lines, snapshot);
     const remote = (snapshot.run.remoteAttempts ?? []).filter(item => item.key.runId === snapshot.run.runId &&
-      snapshot.run.taskIds.includes(item.key.taskId) && (!records.has(item.key.taskId) || records.get(item.key.taskId)?.key.attemptId === item.key.attemptId));
+      snapshot.run.unitIds.includes(item.key.unitId) && (!records.has(item.key.unitId) || records.get(item.key.unitId)?.key.attemptId === item.key.attemptId));
     if (remote.length) {
       lines.push("## Remote collection", "", "| 任务 | 节点 / 主机 | 收集状态 | 说明 |", "| --- | --- | --- | --- |");
       for (const item of remote)
-        lines.push(`| ${escaped(item.key.taskId)} | ${cell(item.nodeId)} / ${cell(item.hostname)} | ${escaped(item.state)} | ${cell(item.message)} |`);
+        lines.push(`| ${escaped(item.key.unitId)} | ${cell(item.nodeId)} / ${cell(item.hostname)} | ${escaped(item.state)} | ${cell(item.message)} |`);
       lines.push("");
     }
     // ResultSnapshot has no attempt root or file manifest. Names and collection state are

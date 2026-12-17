@@ -48,7 +48,7 @@ test.skipIf(!enabled).each(["parsed-json", "pdf"] as const)("OfficeQA %s Docker 
       return { finalText: `<FINAL_ANSWER>${answer}</FINAL_ANSWER>`, usage: { inputTokens: null, outputTokens: null, totalTokens: null } };
     };
     config.experiment.environment = { name: "docker", config: {} };
-    config.experiment.run = { ...config.experiment.run, maxTasks: 2, timeoutSeconds: 300 };
+    config.experiment.run = { ...config.experiment.run, maxUnits: 2, timeoutSeconds: 300 };
     config.persisted = { fixture: true, metrics: [{ name: "success-rate", config: {} }], reporter: { name: "markdown", config: {} } };
     components.metrics = [new SuccessRateMetrics()]; components.reporter = new MarkdownReporter();
     for (let repeat = 0; repeat < 2; repeat++) {

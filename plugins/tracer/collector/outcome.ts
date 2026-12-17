@@ -15,7 +15,7 @@ export function outcomeFromResult(value: unknown): Obj | null {
     kind: "outcome",
     run_id: key.runId,
     attempt_id: key.attemptId,
-    task_id: key.taskId,
+    task_id: key.unitId,
     success: valid?.passed ?? null,
     reward: valid?.score ?? null,
     assessment: assessment.status,

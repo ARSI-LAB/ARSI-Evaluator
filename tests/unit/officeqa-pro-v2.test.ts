@@ -55,7 +55,7 @@ test.each([
   const env = { MODEL_NAME: "fixture/model", MODEL_ENDPOINT: "https://model.invalid", MODEL_API_KEY: "fixture-model-key", HF_TOKEN: "fixture-dataset-token" };
   const { experiment } = await loadConfig(resolve("playbook/officeqa-pro-v2", file), {}, env);
   expect(experiment.benchmark.config.corpusFormat).toBe(format);
-  expect(experiment.run).toMatchObject({ maxTasks: null, taskIds: null });
+  expect(experiment.run).toMatchObject({ maxUnits: null, unitIds: null });
   expect(experiment.scheduler.name).toBe(scheduler);
   expect(experiment.output.directory).toContain(format === "pdf" ? "original-pdf" : "parsed-json");
 });

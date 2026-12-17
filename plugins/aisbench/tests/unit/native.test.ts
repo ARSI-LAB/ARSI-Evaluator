@@ -143,14 +143,14 @@ test.each([false, true])("runs one selected concurrency point with service colle
     // The SSH solver never uses the host environment session.
     const session = { id: "local", metadata: {}, workdir: ".", agentOutputDir: ".", verifierOutputDir: ".",
       start: unexpected, upload: unexpected, download: unexpected, exportState: unexpected, restoreState: unexpected, dispose: unexpected };
-    const key = { runId: "run-1", taskId: ref.id, attemptId: "attempt-1" };
+    const key = { runId: "run-1", unitId: ref.id, attemptId: "attempt-1" };
     const paths = { root, agent: join(root, "agent"), artifacts: join(root, "artifacts"), verifier: join(root, "verifier") };
     const result = await solver.runWorkload(task.workload, session, { key, paths, signal });
     expect(start.mock.calls[0]?.[3]).toMatchObject({ config: { native: { ...config, concurrency: [1], dataCount: [2] }, endpoint: "http://model:8000/" } });
     const verdict = await bench.verifyMeasurement(task, result, signal);
     const snapshot = aisbenchSnapshot();
     snapshot.run.source = source;
-    snapshot.run.taskIds = [ref.id];
+    snapshot.run.unitIds = [ref.id];
     const record = snapshot.records[0];
     if (!record) throw new Error("Missing fixture record");
     record.key = key;
@@ -206,7 +206,7 @@ test("generated inputs are shared across point jobs and each job gets its paired
       const paths = { root: dir, agent: join(dir, "agent"), artifacts: join(dir, "artifacts"), verifier: join(dir, "verifier") };
       const session = { id: "local", metadata: {}, workdir: ".", agentOutputDir: ".", verifierOutputDir: ".",
         start: unexpected, upload: unexpected, download: unexpected, exportState: unexpected, restoreState: unexpected, dispose: unexpected };
-      const result = await solver.runWorkload(task.workload, session, { key: { runId: "run", attemptId: "a", taskId: ref.id }, paths, signal });
+      const result = await solver.runWorkload(task.workload, session, { key: { runId: "run", attemptId: "a", unitId: ref.id }, paths, signal });
       expect(result.observations).toMatchObject({ groups: [{ concurrency: batch, status: "measured" }] });
     }
     expect(calls.mock.calls[0]?.[3]).toMatchObject({ config: { generationCount: 5, native: { dataCount: [2], concurrency: [1] } } });

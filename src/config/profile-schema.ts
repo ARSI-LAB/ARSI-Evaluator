@@ -150,7 +150,7 @@ export type ProtocolRegistration = {
   slots: import("../core/contracts/component.js").ComponentSlots;
   codec: import("../core/contracts/protocol.js").ResultCodec;
   create(config: import("../core/contracts/config.js").EffectiveConfig,
-    source: import("../core/contracts/protocol.js").TaskSource): import("../core/contracts/protocol.js").EvaluationProtocol;
+    source: import("../core/contracts/protocol.js").UnitSource): import("../core/contracts/protocol.js").EvaluationProtocol;
   /** Check portable, credential-free domain options on the host and every worker. */
   validateOptions?(settings: Record<string, unknown>): void;
   validateProfile?(settings: Record<string, unknown>): void;

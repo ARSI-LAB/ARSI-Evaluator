@@ -74,7 +74,7 @@ test.each(["direct", "local-launcher", "path-shim", "checkout-ts"])("%s retains 
   const handle = await startLocalProcess({ executable: process.execPath, args, cwd: root,
     env: { EVALUATOR_DSH_OUTPUT_DIR: paths.agent, ARSI_EVALUATOR_API_KEY: secret, NODE_OPTIONS: "--stack-trace-limit=17" },
     input: Buffer.from(JSON.stringify(inputs)) }, signal);
-  const result = await consumeDsh(handle, { key: { runId: "run", taskId: mode, attemptId: "one" }, paths, signal }, secret);
+  const result = await consumeDsh(handle, { key: { runId: "run", unitId: mode, attemptId: "one" }, paths, signal }, secret);
   expect(result.finalText).toBe("answer");
   const session = await readFile(join(paths.agent, "session.jsonl"), "utf8");
   expect(session).not.toContain(secret);
@@ -111,7 +111,7 @@ test("a blocked output directory fails the process and never publishes a fabrica
     args: ["--import", pathToFileURL(dshOutputRuntimeFile().source).href, entry], cwd: root,
     env: { EVALUATOR_DSH_OUTPUT_DIR: paths.agent },
     input: Buffer.from(JSON.stringify([{ type: "tool_result", callId: "call", status: "completed", result: "x".repeat(300 * 1024) }])) }, signal);
-  await expect(consumeDsh(handle, { key: { runId: "run", taskId: "blocked", attemptId: "one" }, paths, signal }, ""))
+  await expect(consumeDsh(handle, { key: { runId: "run", unitId: "blocked", attemptId: "one" }, paths, signal }, ""))
     .rejects.toMatchObject({ code: "SOLVER_PROCESS_CRASHED" });
   expect(await readFile(join(paths.agent, "session.jsonl"), "utf8")).not.toContain('"type":"tool_result"');
   expect(await readFile(join(paths.agent, "stderr.log"), "utf8")).toContain("EEXIST");

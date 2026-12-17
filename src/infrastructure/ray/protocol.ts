@@ -196,13 +196,13 @@ export function validateRemoteJob(value: unknown, lookup?: ConfigTransportLookup
         typeof preparation.digest !== "string" || !/^[a-f0-9]{64}$/u.test(preparation.digest)))
       throw new TypeError("Invalid Ray preparation receipt");
   }
-  const job = object(record.job, ["runId", "taskId", "attemptId", "ref", "configFingerprint"]);
+  const job = object(record.job, ["runId", "unitId", "attemptId", "ref", "configFingerprint"]);
   safeId(job.runId);
   safeId(job.attemptId);
-  text(job.taskId);
+  text(job.unitId);
   text(job.configFingerprint);
   const ref = object(job.ref, ["id", "recordKey", ...(Object.hasOwn(object(job.ref), "dimensions") ? ["dimensions"] : [])]);
-  if (ref.id !== job.taskId) throw new TypeError("Ray task reference differs from task identity");
+  if (ref.id !== job.unitId) throw new TypeError("Ray task reference differs from task identity");
   portable(ref.recordKey, "recordKey");
   if (ref.dimensions !== undefined) portable(ref.dimensions, "dimensions");
   assertSourceLock(record.source);
@@ -255,11 +255,11 @@ export function validateRemoteJob(value: unknown, lookup?: ConfigTransportLookup
     throw new TypeError("Invalid previous Ray attempts");
   const seen = new Set<string>();
   for (const previous of record.previousAttempts) {
-    const key = object(previous, ["runId", "taskId", "attemptId"]);
+    const key = object(previous, ["runId", "unitId", "attemptId"]);
     safeId(key.attemptId);
     if (
       key.runId !== job.runId ||
-      key.taskId !== job.taskId ||
+      key.unitId !== job.unitId ||
       key.attemptId === job.attemptId ||
       seen.has(key.attemptId as string)
     )

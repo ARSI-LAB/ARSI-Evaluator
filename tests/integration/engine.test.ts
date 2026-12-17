@@ -54,16 +54,16 @@ afterEach(async () => {
   artifactReadFailure.suffix = null; artifactReadFailure.failOnCall = 0; artifactReadFailure.calls = 0; artifactReadFailure.removeOnFailure = false;
   for (const { root, value } of resources.splice(0)) { await value.dispose(); await rm(root, { recursive: true, force: true }); }
 });
-const job = { runId: "run-1", taskId: "a", attemptId: "attempt-1", ref: { id: "a", recordKey: "a" }, configFingerprint: "config-hash" };
+const job = { runId: "run-1", unitId: "a", attemptId: "attempt-1", ref: { id: "a", recordKey: "a" }, configFingerprint: "config-hash" };
 async function taskFixture(options: Parameters<typeof harness>[1] = {}) {
   const result = await fixture(options);
-  await result.components.store.create(join(result.root, "runs"), { ...storeRun, source, taskIds: ["a"] }, {});
+  await result.components.store.create(join(result.root, "runs"), { ...storeRun, source, unitIds: ["a"] }, {});
   return result;
 }
 
 test.each(["x", "a", "2"])("a short service key %s matching JSON structure cannot invalidate a verified answer", async value => {
   const { components, config } = await fixture();
-  config.experiment.run.taskIds = ["a"];
+  config.experiment.run.unitIds = ["a"];
   config.auths.default = { value, reference: null };
   components.solver.provenance = async () => ({ runtime: "linux-x64", version: "v24" });
   const { records, run } = await runEngine({ components, config, signal: new AbortController().signal });
@@ -300,7 +300,7 @@ test.each(["failure", "timeout", "judge-timeout", "cancel"])("incomplete verific
   expect(snapshot.records).toEqual([record]);
   expect(JSON.stringify(snapshot)).not.toContain("private");
   expect(await new QualityScoreMetrics().compute(snapshot)).toMatchObject({ measured: 0, mean: null });
-  expect(planResume(snapshot.run, await components.store.listAttempts(), job.configFingerprint)).toEqual({ skipTaskIds: [], restartTaskIds: ["a"] });
+  expect(planResume(snapshot.run, await components.store.listAttempts(), job.configFingerprint)).toEqual({ skipUnitIds: [], restartUnitIds: ["a"] });
 });
 
 test.each([false, true])("persists redacted transfer warnings during normal or fallback collection: failed solve=%s", async failed => {
@@ -489,18 +489,18 @@ test("runtime installation failures are recorded in the install phase", async ()
 });
 
 test("engine locks selection in source order before any solver starts", async () => {
-  const { config, components, events } = await fixture(); config.experiment.run.taskIds = ["c", "a"];
+  const { config, components, events } = await fixture(); config.experiment.run.unitIds = ["c", "a"];
   const snapshot = await runEngine({ components, config, signal: new AbortController().signal });
-  expect(snapshot.run.taskIds).toEqual(["a", "c"]); expect(snapshot.records.map(record => record.key.taskId)).toEqual(["a", "c"]);
-  expect(snapshot.run.status).toBe("completed"); expect(snapshot.pendingTaskIds).toEqual([]);
+  expect(snapshot.run.unitIds).toEqual(["a", "c"]); expect(snapshot.records.map(record => record.key.unitId)).toEqual(["a", "c"]);
+  expect(snapshot.run.status).toBe("completed"); expect(snapshot.pendingUnitIds).toEqual([]);
   expect(events.filter(event => event === "solve")).toHaveLength(2);
 });
 
 test("unknown IDs and empty selection fail before solving", async () => {
-  const first = await fixture(); first.config.experiment.run.taskIds = ["unknown"];
+  const first = await fixture(); first.config.experiment.run.unitIds = ["unknown"];
   await expect(runEngine({ ...first, signal: new AbortController().signal })).rejects.toThrow(/unknown/i);
   expect(first.inputs).toEqual([]);
-  const second = await fixture(); second.config.experiment.run.taskIds = [];
+  const second = await fixture(); second.config.experiment.run.unitIds = [];
   await expect(runEngine({ ...second, signal: new AbortController().signal })).rejects.toThrow(/empty/i);
   expect(second.inputs).toEqual([]);
 });
@@ -661,7 +661,7 @@ test("an evidence checksum read failure becomes a missing entry and still commit
   expect(result.collection.trajectory).toBe("partial");
   expect(result.errors).toContainEqual(expect.objectContaining({ phase: "collect" }));
   expect(events.at(-1)).toBe("commit");
-  const files = JSON.parse(await readFile(join(root, "runs", job.runId, "tasks", safeTaskKey(job.taskId), "attempts", result.key.attemptId, "files.json"), "utf8"));
+  const files = JSON.parse(await readFile(join(root, "runs", job.runId, "tasks", safeTaskKey(job.unitId), "attempts", result.key.attemptId, "files.json"), "utf8"));
   expect(files.missing).toContainEqual({ path: "agent/session.jsonl", reason: expect.stringContaining("EIO") });
   expect((await components.store.snapshot()).records).toEqual([result]);
 });
@@ -674,7 +674,7 @@ test("an evidence read failure followed by disappearance still commits the verdi
   expect(result.executionStatus).toBe("completed"); expect(result.assessment.status).toBe("valid");
   expect(result.errors).toContainEqual(expect.objectContaining({ phase: "collect" }));
   expect(events.at(-1)).toBe("commit");
-  const files = JSON.parse(await readFile(join(root, "runs", job.runId, "tasks", safeTaskKey(job.taskId), "attempts", result.key.attemptId, "files.json"), "utf8"));
+  const files = JSON.parse(await readFile(join(root, "runs", job.runId, "tasks", safeTaskKey(job.unitId), "attempts", result.key.attemptId, "files.json"), "utf8"));
   expect(files.missing).toContainEqual({ path: "agent/session.jsonl", reason: expect.stringContaining("EIO") });
   expect((await components.store.snapshot()).records).toEqual([result]);
 });
@@ -689,7 +689,7 @@ test("a trajectory inspection open failure is partial and still commits the hash
   expect(result.collection.trajectory).toBe("partial");
   expect(result.errors).toContainEqual(expect.objectContaining({ phase: "collect" }));
   expect(events.at(-1)).toBe("commit");
-  const files = JSON.parse(await readFile(join(root, "runs", job.runId, "tasks", safeTaskKey(job.taskId), "attempts", result.key.attemptId, "files.json"), "utf8"));
+  const files = JSON.parse(await readFile(join(root, "runs", job.runId, "tasks", safeTaskKey(job.unitId), "attempts", result.key.attemptId, "files.json"), "utf8"));
   expect(files.files).toContainEqual(expect.objectContaining({ path: "agent/trajectory.json" }));
 });
 
@@ -703,9 +703,9 @@ test("run.onError=abort stops after a task-level permission failure", async () =
   };
   const snapshot = await runEngine({ components, config, signal: new AbortController().signal });
   // Fail-fast is decided before the scheduler can replenish the completed slot.
-  expect(snapshot.records.map(record => [record.key.taskId, record.executionStatus])).toEqual([["a", "completed"], ["b", "failed"]]);
-  expect(snapshot.run.taskIds).toEqual(["a", "b", "c"]); expect(snapshot.run.status).toBe("error");
-  expect(snapshot.pendingTaskIds).toEqual(["c"]);
+  expect(snapshot.records.map(record => [record.key.unitId, record.executionStatus])).toEqual([["a", "completed"], ["b", "failed"]]);
+  expect(snapshot.run.unitIds).toEqual(["a", "b", "c"]); expect(snapshot.run.status).toBe("error");
+  expect(snapshot.pendingUnitIds).toEqual(["c"]);
   expect(snapshot.records[1]?.errors).toContainEqual(expect.objectContaining({ message: expect.stringContaining("EACCES") }));
 });
 
@@ -717,14 +717,14 @@ test("run.onError=continue keeps running after a task-level permission failure",
     return prepare(...args);
   };
   const snapshot = await runEngine({ components, config, signal: new AbortController().signal });
-  expect(snapshot.records.map(record => [record.key.taskId, record.executionStatus])).toEqual([["a", "completed"], ["b", "failed"], ["c", "completed"]]);
-  expect(snapshot.run.status).toBe("error"); expect(snapshot.pendingTaskIds).toEqual([]);
+  expect(snapshot.records.map(record => [record.key.unitId, record.executionStatus])).toEqual([["a", "completed"], ["b", "failed"], ["c", "completed"]]);
+  expect(snapshot.run.status).toBe("error"); expect(snapshot.pendingUnitIds).toEqual([]);
   expect(snapshot.records[1]?.errors).toContainEqual(expect.objectContaining({ message: expect.stringContaining("EACCES") }));
 });
 
 test.each([false, true])("WorkBuddy submission zero or environment failure keeps later tasks and publishes the report: %s", async environmentFailure => {
   const { components, config } = await fixture();
-  config.experiment.run.taskIds = ["a", "b"];
+  config.experiment.run.unitIds = ["a", "b"];
   config.experiment.run.onError = "continue";
   components.scheduler = new LocalScheduler(1);
   components.benchmark.verify = async task => {
@@ -736,8 +736,8 @@ test.each([false, true])("WorkBuddy submission zero or environment failure keeps
     } }, { primary: "reward", passThreshold: 1, errorValues: [] });
   };
   const snapshot = await runEngine({ components, config, signal: new AbortController().signal });
-  expect(snapshot.pendingTaskIds).toEqual([]);
-  expect(snapshot.records[1]).toMatchObject({ key: { taskId: "b" }, executionStatus: "completed", assessment: { status: "valid" } });
+  expect(snapshot.pendingUnitIds).toEqual([]);
+  expect(snapshot.records[1]).toMatchObject({ key: { unitId: "b" }, executionStatus: "completed", assessment: { status: "valid" } });
   expect(snapshot.run.status).toBe(environmentFailure ? "error" : "completed");
   const metrics = [new HarborScoreMetrics({ dimensions: [] }), new SuccessRateMetrics()];
   await saveReport(components.store, metrics, new MarkdownReporter(), harnessCodec);
@@ -761,7 +761,7 @@ test("engine cancellation persists the started attempt and keeps queued tasks pe
   const controller = new AbortController(); const running = runEngine({ components, config, signal: controller.signal });
   await entered.promise; controller.abort(); const snapshot = await running;
   expect(snapshot.run.status).toBe("cancelled"); expect(snapshot.records).toHaveLength(1);
-  expect(snapshot.records[0]?.executionStatus).toBe("cancelled"); expect(snapshot.pendingTaskIds).toEqual(["a", "b", "c"]);
+  expect(snapshot.records[0]?.executionStatus).toBe("cancelled"); expect(snapshot.pendingUnitIds).toEqual(["a", "b", "c"]);
 });
 
 test("new runs expose the actual evaluator package identity and host runtime", async () => {
@@ -795,13 +795,13 @@ test("model authentication failure stops dispatch even with onError=continue", a
   expect(events.filter(event => event === "auth-request")).toHaveLength(1);
   expect(snapshot.records[0]).toMatchObject({ executionStatus: "failed", assessment: { status: "unavailable" } });
   expect(snapshot.records[0]?.errors).toContainEqual(expect.objectContaining({ code: "MODEL_AUTH_FAILED", action: "abort_run" }));
-  expect(snapshot.pendingTaskIds).toEqual(["b", "c"]);
+  expect(snapshot.pendingUnitIds).toEqual(["b", "c"]);
   expect(snapshot.run.status).toBe("error");
 });
 
 test("transfer stage timeout does not qualify as network recovery", async () => {
   const { config, components, events } = await fixture({ transfer: true });
-  config.experiment.run.taskIds = ["a"];
+  config.experiment.run.unitIds = ["a"];
   const prepare = components.environment.prepare;
   let restores = 0;
   components.environment.prepare = async (...args) => {
@@ -823,7 +823,7 @@ test("transfer stage timeout does not qualify as network recovery", async () => 
 
 test("resume recovers scored but unconfirmed resources without solving the task again", async () => {
   const { config, components, events } = await fixture({ fail: "solve.cleanup" });
-  config.experiment.run.taskIds = ["a"];
+  config.experiment.run.unitIds = ["a"];
   const first = await runEngine({ config, components, signal: new AbortController().signal });
   expect(first.records[0]).toMatchObject({ assessment: { status: "valid" }, cleanupStatus: "unconfirmed" });
   const recover = vi.fn(async () => {});
@@ -840,7 +840,7 @@ test("resume recovers scored but unconfirmed resources without solving the task 
 
 test("resume cannot silently skip unconfirmed resources without a recovery implementation", async () => {
   const { config, components } = await fixture({ fail: "solve.cleanup" });
-  config.experiment.run.taskIds = ["a"];
+  config.experiment.run.unitIds = ["a"];
   const first = await runEngine({ config, components, signal: new AbortController().signal });
   await components.store.close();
   await expect(runEngine({ config, components, signal: new AbortController().signal,

@@ -70,7 +70,7 @@ export class DockerTaskArchive {
     } catch (error) {
       signal.throwIfAborted();
       const Failure = error instanceof DatasetSourceUnavailableError ? TaskArchiveUnavailableError : EvaluatorError;
-      throw new Failure("ENV_IMAGE_PULL_FAILED", `Cannot load task image archive for ${context.taskId}/${context.phase}${context.service ? `/${context.service}` : ""} (${platform})`,
+      throw new Failure("ENV_IMAGE_PULL_FAILED", `Cannot load task image archive for ${context.unitId}/${context.phase}${context.service ? `/${context.service}` : ""} (${platform})`,
         { component: "docker", operation: "load" }, { cause: error });
     } finally { await release(); }
   }

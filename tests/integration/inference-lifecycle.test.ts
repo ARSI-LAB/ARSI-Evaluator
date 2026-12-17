@@ -200,10 +200,10 @@ test.each([
       async () => { throw new Error("Unexpected measurement"); });
     throw new Error("Expected profile rejection");
   };
-  const { records, pendingTaskIds } = await runEngine(value);
+  const { records, pendingUnitIds } = await runEngine(value);
   expect(requests).toEqual(["/start_profile"]);
   expect(records[0]?.errors[0]).toMatchObject({ phase: "execute", code, details: { httpStatus: status } });
-  expect(pendingTaskIds).toEqual(stop ? ["c2"] : []);
+  expect(pendingUnitIds).toEqual(stop ? ["c2"] : []);
   expect(records.map(item => item.executionStatus)).toEqual(stop ? ["failed"] : ["failed", "completed"]);
 });
 
@@ -253,7 +253,7 @@ test.each([200, 500])("a timed-out point waits for stop_profile (HTTP %s) before
   const commit = components.store.commit.bind(components.store);
   components.store.commit = async (record, files) => {
     await commit(record, files);
-    events.push("commit " + record.key.taskId);
+    events.push("commit " + record.key.unitId);
   };
   const result = await runEngine(value);
   const [first] = result.records;
@@ -264,7 +264,7 @@ test.each([200, 500])("a timed-out point waits for stop_profile (HTTP %s) before
   expect(await readFile(join(attempt, "performance/agent/final.log"), "utf8")).toBe("stopped");
   if (status === 500) {
     expect(first.errors).toContainEqual(expect.objectContaining({ phase: "cleanup", code: "CLEANUP_FAILED" }));
-    expect(result.pendingTaskIds).toEqual(["c2"]);
+    expect(result.pendingUnitIds).toEqual(["c2"]);
   }
 });
 
@@ -277,8 +277,8 @@ test("an unresponsive driver cannot hold the run forever or report a clean relea
     await release.promise;
     throw controller.signal.reason;
   };
-  await components.store.create(root, { ...storeRun, protocol: components.protocolIdentity, taskIds: ["c1"] }, {});
-  const job = { runId: storeRun.runId, configFingerprint: storeRun.configFingerprint, taskId: "c1", attemptId: "attempt",
+  await components.store.create(root, { ...storeRun, protocol: components.protocolIdentity, unitIds: ["c1"] }, {});
+  const job = { runId: storeRun.runId, configFingerprint: storeRun.configFingerprint, unitId: "c1", attemptId: "attempt",
     ref: { id: "c1", recordKey: 1, dimensions: 1 } };
   try {
     const record = await runTask(onDemand(job), components, source, controller.signal, { cleanupTimeoutMs: 50 });

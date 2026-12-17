@@ -51,7 +51,7 @@ test("live local hermes bundle installs once and answers through the mock model"
     const attempt = join(run, "attempt-1");
     const paths = { root: attempt, agent: join(attempt, "agent"), verifier: join(attempt, "verifier"), artifacts: join(attempt, "artifacts") };
     await mkdir(paths.agent, { recursive: true });
-    const context = { key: { runId: "agentbundle-hermes-live", taskId: "task-1", attemptId: "attempt-1" }, paths, signal };
+    const context = { key: { runId: "agentbundle-hermes-live", unitId: "task-1", attemptId: "attempt-1" }, paths, signal };
     const session = await environment.prepare({ workdir: ".", image: null, initialFiles: [], runtime: solver.requirements(), installation }, paths, "solve", signal);
     sessions.add(session);
     const prepared = await solver.prepare(session, context);

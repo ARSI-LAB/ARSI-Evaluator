@@ -179,7 +179,7 @@ describe("simpleagent runner", () => {
     vi.stubEnv("ARSI_EVALUATOR_BASH_PATH", join(root, "missing-shell"));
     try {
       await expect(run(projectRunnerInput({
-        key: { runId: "run", taskId: "shell", attemptId: "attempt" },
+        key: { runId: "run", unitId: "shell", attemptId: "attempt" },
         input: { id: "shell", prompt: "unused" },
         model: { name: "fixture", endpoint, provider: null, api: "openai-completions" },
         auth: { value: "fixture", reference: null },
@@ -194,7 +194,7 @@ describe("simpleagent runner", () => {
   test("projects only public task fields into runner stdin", () => {
     const input = { id: "task", prompt: "public", verification: { answer: "private" } };
     const projected = projectRunnerInput({
-      key: { runId: "run", taskId: "task", attemptId: "attempt" },
+      key: { runId: "run", unitId: "task", attemptId: "attempt" },
       input,
       model: { name: "fixture", endpoint, provider: null, api: "openai-completions" },
       auth: { value: "secret", reference: "MODEL_KEY" },
@@ -207,7 +207,7 @@ describe("simpleagent runner", () => {
 
   test("projects and validates the model retry budget", () => {
     const base = {
-      key: { runId: "run", taskId: "task", attemptId: "attempt" },
+      key: { runId: "run", unitId: "task", attemptId: "attempt" },
       input: { id: "task", prompt: "public" },
       auth: { value: "secret", reference: null },
       workdir: "/work",
@@ -228,7 +228,7 @@ describe("simpleagent runner", () => {
 
   test("projects and validates the shell tool policy", () => {
     const base = {
-      key: { runId: "run", taskId: "task", attemptId: "attempt" },
+      key: { runId: "run", unitId: "task", attemptId: "attempt" },
       input: { id: "task", prompt: "public" },
       model: { name: "fixture", endpoint, provider: null, api: "openai-completions" },
       auth: { value: "secret", reference: null },
@@ -278,7 +278,7 @@ describe("simpleagent runner", () => {
 
     const running = await Promise.all(cases.map(async ({ name, key }) => {
       const attemptPaths = await paths(name);
-      const attemptKey: AttemptKey = { runId: "run", taskId: name, attemptId: "attempt-1" };
+      const attemptKey: AttemptKey = { runId: "run", unitId: name, attemptId: "attempt-1" };
       const solver = new SimpleAgentSolver(model, { value: key, reference: null });
       const activities: ComponentActivity[] = [];
       const context = { key: attemptKey, paths: attemptPaths, signal: new AbortController().signal,
@@ -356,7 +356,7 @@ describe("simpleagent runner", () => {
     await mkdir(workspaceRoot);
     const environment = new LocalEnvironment(workspaceRoot);
     const warnings: { code: string; message: string }[] = [];
-    const context = { key: { runId: "run", taskId: kind, attemptId: "attempt" }, paths: attemptPaths,
+    const context = { key: { runId: "run", unitId: kind, attemptId: "attempt" }, paths: attemptPaths,
       signal: new AbortController().signal, warning: (value: { code: string; message: string }) => warnings.push(value) };
     const { session, prepared } = await prepareSimpleAgent(environment, solver, attemptPaths, context);
     try {
@@ -390,7 +390,7 @@ describe("simpleagent runner", () => {
     const workspace = join(root, `workspace-${scenario}`); await mkdir(workspace);
     const environment = new LocalEnvironment(workspace);
     const warnings: { code: string; message: string }[] = [];
-    const context = { key: { runId: "run", taskId: scenario, attemptId: "a" }, paths: attemptPaths,
+    const context = { key: { runId: "run", unitId: scenario, attemptId: "a" }, paths: attemptPaths,
       signal: AbortSignal.timeout(25_000), warning: (item: { code: string; message: string }) => warnings.push(item) };
     const { session, prepared } = await prepareSimpleAgent(environment, solver, attemptPaths, context);
     try {
@@ -424,7 +424,7 @@ describe("simpleagent runner", () => {
     const auth = { value: "key-plain-pi-capabilities", reference: null };
     const solver = new SimpleAgentSolver(model, auth, undefined, undefined, { webFetch: "enabled", webSearch: "disabled", mcp: "disabled", subagent: "disabled" });
     const warnings: string[] = [];
-    const context = { paths: attemptPaths, key: { runId: "run", taskId: "caps", attemptId: "a" },
+    const context = { paths: attemptPaths, key: { runId: "run", unitId: "caps", attemptId: "a" },
       signal: AbortSignal.timeout(25000), warning: ({ message }: { message: string }) => warnings.push(message) };
     const { session, prepared } = await prepareSimpleAgent(new LocalEnvironment(workspace), solver, attemptPaths, context);
     try {
@@ -449,7 +449,7 @@ describe("simpleagent runner", () => {
     const workspace = join(root, "no-tools-workspace");
     await mkdir(workspace);
     const input = projectRunnerInput({
-      key: { runId: "run", taskId: "no-tools", attemptId: "attempt" },
+      key: { runId: "run", unitId: "no-tools", attemptId: "attempt" },
       input: { id: "no-tools", prompt: "Complete alpha" },
       model: { name: "fixture-model", endpoint, provider: null, api: "openai-completions" },
       auth: { value: "key-no-tools", reference: null },
@@ -468,7 +468,7 @@ describe("simpleagent runner", () => {
   test("rejects malformed and missing terminal protocol messages", async () => {
     const attemptPaths = await paths("protocol-errors");
     const context = {
-      key: { runId: "run", taskId: "protocol", attemptId: "attempt" },
+      key: { runId: "run", unitId: "protocol", attemptId: "attempt" },
       paths: attemptPaths,
       signal: new AbortController().signal,
     };
@@ -492,7 +492,7 @@ describe("simpleagent runner", () => {
       { value: "secret", reference: null },
     );
     await expect(solver.solve({ id: "task", prompt: "task" }, remoteSession(commands, uploads), {
-      key: { runId: "run", taskId: "remote", attemptId: "attempt" },
+      key: { runId: "run", unitId: "remote", attemptId: "attempt" },
       paths: attemptPaths,
       signal: new AbortController().signal,
     })).resolves.toMatchObject({ finalText: "done" });
@@ -511,7 +511,7 @@ describe("simpleagent runner", () => {
       { value: "secret-token", reference: null },
     );
     await expect(solver.solve({ id: "task", prompt: "task" }, remoteSession(commands, uploads, false), {
-      key: { runId: "run", taskId: "remote", attemptId: "attempt" },
+      key: { runId: "run", unitId: "remote", attemptId: "attempt" },
       paths: attemptPaths,
       signal: new AbortController().signal,
     })).rejects.toMatchObject({ code: "ENV_RUNTIME_INSTALL_FAILED" });
@@ -554,7 +554,7 @@ describe("simpleagent runner", () => {
     const model = { name: "fixture-model", endpoint, provider: null, api: "openai-completions" };
     const solver = new SimpleAgentSolver(model, { value: "key-no-usage", reference: null });
     const signal = new AbortController().signal;
-    const context = { key: { runId: "run", taskId: "no-usage", attemptId: "attempt" }, paths: attemptPaths, signal };
+    const context = { key: { runId: "run", unitId: "no-usage", attemptId: "attempt" }, paths: attemptPaths, signal };
     const { session, prepared } = await prepareSimpleAgent(environment, solver, attemptPaths, context);
     try {
       const result = await prepared.solve({ id: "no-usage", prompt: "complete no-usage" }, context);
@@ -572,7 +572,7 @@ describe("simpleagent runner", () => {
     const model = { name: "fixture-model", endpoint, provider: null, api: "openai-completions" };
     const solver = new SimpleAgentSolver(model, { value: "key-cancel", reference: null });
     const controller = new AbortController();
-    const context = { key: { runId: "run", taskId: "cancel", attemptId: "attempt" }, paths: attemptPaths, signal: controller.signal };
+    const context = { key: { runId: "run", unitId: "cancel", attemptId: "attempt" }, paths: attemptPaths, signal: controller.signal };
     const { session, prepared } = await prepareSimpleAgent(environment, solver, attemptPaths, context);
     const solving = prepared.solve({ id: "cancel", prompt: "complete cancel" }, context);
     void solving.catch(() => {});
@@ -601,7 +601,7 @@ describe("simpleagent runner", () => {
     const model = { name: "fixture-model", endpoint, provider: null, api: "openai-completions" };
     const solver = new SimpleAgentSolver(model, { value: "key-write", reference: null });
     const signal = new AbortController().signal;
-    const context = { key: { runId: "run", taskId: "write", attemptId: "attempt" }, paths: attemptPaths, signal };
+    const context = { key: { runId: "run", unitId: "write", attemptId: "attempt" }, paths: attemptPaths, signal };
     const { session, prepared } = await prepareSimpleAgent(environment, solver, attemptPaths, context);
     try {
       await expect(prepared.solve({ id: "write", prompt: "complete alpha" }, context)).rejects.toMatchObject({ code: "STORE_WRITE_FAILED" });
@@ -616,7 +616,7 @@ describe("simpleagent runner", () => {
     const workdir = join(root, `post-start-${failurePoint}-workspace`);
     await mkdir(workdir, { recursive: true });
     const input = projectRunnerInput({
-      key: { runId: "run", taskId: "post-start-write", attemptId: "attempt" },
+      key: { runId: "run", unitId: "post-start-write", attemptId: "attempt" },
       input: { id: "post-start-write", prompt: "complete alpha" },
       model: { name: "fixture-model", endpoint, provider: null, api: "openai-completions" },
       auth: { value: "key-post-start-write", reference: null },
@@ -693,7 +693,7 @@ describe("simpleagent bundle", () => {
     const solver = new SimpleAgentSolver(bundleModel(), { value: "key-bundle", reference: null }, { path: bundleRoot },
       undefined, { mcp: "disabled", subagent: "disabled" });
     const signal = new AbortController().signal;
-    const context = { key: { runId: "run", taskId: "bundle", attemptId: "attempt" }, paths: attemptPaths, signal };
+    const context = { key: { runId: "run", unitId: "bundle", attemptId: "attempt" }, paths: attemptPaths, signal };
     const { session, prepared } = await prepareSimpleAgent(environment, solver, attemptPaths, context);
     try {
       const result = await prepared.solve({ id: "bundle", prompt: "complete alpha" }, context);
@@ -724,7 +724,7 @@ describe("simpleagent bundle", () => {
     const solver = new SimpleAgentSolver(bundleModel(), { value: "key-bundle-remote", reference: null },
       { path: join(fixtureRoot, "pi-bundle") }, { shellTimeoutSeconds: 120, shellMaxTimeoutSeconds: 300 });
     await expect(solver.solve({ id: "task", prompt: "task" }, remoteSession(commands, uploads), {
-      key: { runId: "run", taskId: "remote-bundle", attemptId: "attempt" },
+      key: { runId: "run", unitId: "remote-bundle", attemptId: "attempt" },
       paths: await paths("remote-bundle"),
       signal: new AbortController().signal,
     })).resolves.toMatchObject({ finalText: "done" });
@@ -744,7 +744,7 @@ describe("simpleagent bundle", () => {
     await writeFile(join(agentDir, "AGENTS.md"), "AGENTBUNDLE_PI_INSTRUCTIONS\n", "utf8");
     await writeFile(join(agentDir, "settings.json"), JSON.stringify({ extensions: [extension], skills: ["skills"] }), "utf8");
     const input = projectRunnerInput({
-      key: { runId: "run", taskId: "agentbundle-pi", attemptId: "attempt" },
+      key: { runId: "run", unitId: "agentbundle-pi", attemptId: "attempt" },
       input: { id: "agentbundle-pi", prompt: "complete alpha" },
       model: { name: "fixture-model", endpoint, provider: null, api: "openai-completions" },
       auth: { value: "key-agentbundle-pi", reference: null },
@@ -792,7 +792,7 @@ describe("simpleagent bundle", () => {
         });
       });
     `);
-    const input = projectRunnerInput({ key: { runId: "run", taskId: label, attemptId: "one" },
+    const input = projectRunnerInput({ key: { runId: "run", unitId: label, attemptId: "one" },
       input: { id: label, prompt: "complete alpha" },
       toolAccess: { webSearch: "disabled", mcp: "disabled", ...(policy === undefined ? {} : { webFetch: policy }),
         ...(name === "bundle_fetch" ? { webFetchTools: [name] } : {}) },
@@ -819,7 +819,7 @@ describe("simpleagent bundle", () => {
     const mcp = await taskMcpServer();
     const attemptPaths = await paths("task-mcp");
     try {
-      const input = projectRunnerInput({ key: { runId: "run", taskId: "mcp", attemptId: "one" },
+      const input = projectRunnerInput({ key: { runId: "run", unitId: "mcp", attemptId: "one" },
         input: { id: "mcp", prompt: "call the task MCP", mcpServers: [{ name: "task", transport: "sse", url: mcp.url }] },
         toolAccess: { tools: "none", webSearchTools: ["mcp__task__echo"] },
         model: { name: "fixture-model", endpoint, provider: null, api: "openai-completions" },
@@ -837,7 +837,7 @@ describe("simpleagent bundle", () => {
     const skills = join(root, "task-skills");
     await mkdir(join(skills, "example"), { recursive: true });
     await writeFile(join(skills, "example/SKILL.md"), "---\nname: task-example\ndescription: TASK_SKILL_DESCRIPTION\n---\nUse this public task skill.\n");
-    const input = projectRunnerInput({ key: { runId: "run", taskId: "skills", attemptId: "one" },
+    const input = projectRunnerInput({ key: { runId: "run", unitId: "skills", attemptId: "one" },
       input: { id: "skills", prompt: "complete alpha", skillsDirectories: [skills] },
       model: { name: "fixture-model", endpoint, provider: null, api: "openai-completions" },
       auth: { value: "key-task-skills", reference: null }, workdir: root, outputDir: attemptPaths.agent });
@@ -850,7 +850,7 @@ describe("simpleagent bundle", () => {
     await stubWindowsShell();
     const attemptPaths = await paths("bundle-load-failed");
     const input = projectRunnerInput({
-      key: { runId: "run", taskId: "bundle-load", attemptId: "attempt" },
+      key: { runId: "run", unitId: "bundle-load", attemptId: "attempt" },
       input: { id: "bundle-load", prompt: "complete alpha" },
       model: { name: "fixture-model", endpoint, provider: null, api: "openai-completions" },
       auth: { value: "key-bundle-load", reference: null },

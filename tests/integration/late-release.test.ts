@@ -46,7 +46,7 @@ async function lateAllocation(kind: "environment" | "private", outcome: "ok" | "
   } else {
     const execute = components.protocol.execute;
     components.protocol.execute = async (task, context) => {
-      if (context.identity.taskId === "a") await context.resources.acquire({
+      if (context.identity.unitId === "a") await context.resources.acquire({
         key: "private", create: allocate, dispose: (_, signal) => dispose(signal),
       });
       return execute(task, context);
@@ -58,7 +58,7 @@ async function lateAllocation(kind: "environment" | "private", outcome: "ok" | "
 for (const kind of ["environment", "private"] as const) {
   test.each(["ok", "throw"] as const)(`late ${kind} release (%s) controls dispatch after timeout`, async outcome => {
     const value = await lateAllocation(kind, outcome);
-    const { records, pendingTaskIds } = await runEngine({ ...value, signal: new AbortController().signal });
+    const { records, pendingUnitIds } = await runEngine({ ...value, signal: new AbortController().signal });
     expect(value.events).toEqual(["created", "disposed"]);
     expect(records[0]?.executionStatus).toBe("timed-out");
     if (outcome === "ok") {
@@ -67,14 +67,14 @@ for (const kind of ["environment", "private"] as const) {
     } else {
       expect(records[0]?.cleanupStatus).toBe("unconfirmed");
       expect(records[0]?.errors).toContainEqual(expect.objectContaining({ phase: "cleanup", code: "CLEANUP_FAILED" }));
-      expect(pendingTaskIds).toEqual(["b"]);
+      expect(pendingUnitIds).toEqual(["b"]);
     }
   });
 
   test(`blocked late ${kind} release has an independent deadline`, async () => {
     const { components, root, events } = await lateAllocation(kind, "block");
-    await components.store.create(root, { ...storeRun, protocol: components.protocolIdentity, taskIds: ["a"] }, {});
-    const job = { runId: storeRun.runId, configFingerprint: storeRun.configFingerprint, taskId: "a", attemptId: "attempt",
+    await components.store.create(root, { ...storeRun, protocol: components.protocolIdentity, unitIds: ["a"] }, {});
+    const job = { runId: storeRun.runId, configFingerprint: storeRun.configFingerprint, unitId: "a", attemptId: "attempt",
       ref: { id: "a", recordKey: "a" } };
     const record = await runTask(onDemand(job), components, source, new AbortController().signal,
       { timeoutSeconds: 0.3, cleanupTimeoutMs: 80 });

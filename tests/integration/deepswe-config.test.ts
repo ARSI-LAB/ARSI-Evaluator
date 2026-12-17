@@ -36,7 +36,7 @@ test.each([
     expect(loaded.experiment.scheduler.config).toEqual({ concurrency: 2 });
     expect(loaded.deployment).toMatchObject({ kind: "ray-jobs", managedLocal: true });
   }
-  expect(loaded.experiment.run).toMatchObject({ taskIds: null, maxTasks: null });
+  expect(loaded.experiment.run).toMatchObject({ unitIds: null, maxUnits: null });
   expect(loaded.experiment.run?.timeoutSeconds).toBe(18000);
   expect(JSON.stringify(loaded.persisted)).not.toContain("controlled-secret");
 });

@@ -9,7 +9,7 @@ test("Ray runtime handshake sends the independent Judge credential to a worker",
     judge: { model: { name: "judge", endpoint: "https://judge.invalid/v1", api: "openai-completions", provider: null },
       auth: { value: "judge-secret", reference: "JUDGE_MODEL_API_KEY" } },
   }, async () => {});
-  const key = { runId: "run", taskId: "task", attemptId: "attempt" };
+  const key = { runId: "run", unitId: "task", attemptId: "attempt" };
   const pluginVersions = { evaluator: "fixture" };
   control.register(key, "digest", pluginVersions);
   const runtime = await control.handle("runtime", {

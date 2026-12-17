@@ -60,12 +60,12 @@ export function assertPreparationDiagnostics(value: unknown): void {
       (typeof value.concurrency === "number" && Number(value.lookahead) < value.concurrency))))
     throw new TypeError("Invalid preparation limits");
   if (value.tasks === undefined) return;
-  if (!Array.isArray(value.tasks) || !Array.isArray(value.taskIds) || value.tasks.length !== value.taskIds.length)
+  if (!Array.isArray(value.tasks) || !Array.isArray(value.unitIds) || value.tasks.length !== value.unitIds.length)
     throw new TypeError("Invalid preparation task timings");
-  const pending = new Set(value.taskIds);
+  const pending = new Set(value.unitIds);
   for (const task of value.tasks) {
     if (object(task)) assertEnvironmentTimeouts(task.environmentTimeouts);
-    if (!object(task) || typeof task.taskId !== "string" || !pending.delete(task.taskId) ||
+    if (!object(task) || typeof task.unitId !== "string" || !pending.delete(task.unitId) ||
       typeof task.status !== "string" || !["queued", "preparing", "ready", "error", "cancelled"].includes(task.status) ||
       !timestamp(task.queuedAt) || (task.startedAt !== null && !timestamp(task.startedAt)) ||
       (task.finishedAt !== null && !timestamp(task.finishedAt)) ||

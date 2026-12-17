@@ -30,12 +30,12 @@ afterEach(async () => {
 test("uncommitted attempts do not score, committed results survive reopen", async () => {
   const { store, runDir } = await setup(); const paths = await store.allocate(storeKey);
   await writeFile(join(paths.agent, "stderr.log"), "persisted");
-  expect((await store.snapshot()).pendingTaskIds).toEqual(storeRun.taskIds);
+  expect((await store.snapshot()).pendingUnitIds).toEqual(storeRun.unitIds);
   expect((await store.listAttempts())[0]).toMatchObject({ key: storeKey, ordinal: 1, record: null });
   await store.commit(storeRecord(), await buildFileManifest(paths.root, []));
   await store.close(); const reopened = instance(); await reopened.open(runDir);
   const snapshot = await reopened.snapshot();
-  expect(snapshot.records).toEqual([storeRecord()]); expect(snapshot.pendingTaskIds).toEqual(["b"]);
+  expect(snapshot.records).toEqual([storeRecord()]); expect(snapshot.pendingUnitIds).toEqual(["b"]);
   expect(await readFile(join(paths.agent, "stderr.log"), "utf8")).toBe("persisted");
 });
 
@@ -116,7 +116,7 @@ test("remote admission uses the task's latest ordinal and checks that task's evi
   await mkdir(join(upload, "agent"), { recursive: true });
   await writeFile(join(upload, "agent/log.txt"), "worker result");
   const files = await buildFileManifest(upload, []);
-  const older = { ...storeKey, taskId: "b", attemptId: "z" };
+  const older = { ...storeKey, unitId: "b", attemptId: "z" };
   const latest = { ...older, attemptId: "a" };
   await store.allocate(older);
   const paths = await store.allocate(latest);
@@ -128,15 +128,15 @@ test("remote admission uses the task's latest ordinal and checks that task's evi
 
   expect(await store.importAttempt(storeRecord(older), files, upload)).toBe(false);
   expect(await store.importAttempt(storeRecord(latest), files, upload)).toBe(true);
-  expect(await store.remoteTaskResult("b")).toBeNull();
+  expect(await store.remoteUnitResult("b")).toBeNull();
   await store.updateRemoteAttempt({ key: latest, state: "collected", transferId: "transfer", receipt: "receipt" });
-  const result = await store.remoteTaskResult("b");
+  const result = await store.remoteUnitResult("b");
   expect(result).toMatchObject({ record: storeRecord(latest), remote: { key: latest, receipt: "receipt" } });
   if (result) result.remote.receipt = "changed";
-  expect((await store.remoteTaskResult("b"))?.remote.receipt).toBe("receipt");
+  expect((await store.remoteUnitResult("b"))?.remote.receipt).toBe("receipt");
   await expect(store.snapshot()).rejects.toThrow(/digest|checksum|changed/i);
   await writeFile(join(paths.agent, "log.txt"), "corrupt");
-  await expect(store.remoteTaskResult("b")).rejects.toThrow(/digest|checksum|changed/i);
+  await expect(store.remoteUnitResult("b")).rejects.toThrow(/digest|checksum|changed/i);
   await expect(store.importAttempt(storeRecord(latest), files, upload)).rejects.toThrow(/digest|checksum|changed/i);
 });
 
@@ -147,7 +147,7 @@ test("task allocation is independent of other tasks while snapshots still verify
   await writeFile(artifact, "original");
   await store.commit(storeRecord(), await buildFileManifest(first.root, []));
   await writeFile(artifact, "changed");
-  const nextKey = { ...storeKey, taskId: "b", attemptId: "b1" };
+  const nextKey = { ...storeKey, unitId: "b", attemptId: "b1" };
   const second = await store.allocate(nextKey);
   expect(JSON.parse(await readFile(join(second.root, "allocation.json"), "utf8"))).toMatchObject({ ordinal: 1, key: nextKey });
   const retry = await store.allocate({ ...nextKey, attemptId: "b2" });
@@ -259,7 +259,7 @@ test("a declared complete trajectory requires contiguous ATIF steps, completion 
 
 test("record identity uses key fields rather than JSON property insertion order", async () => {
   const { store } = await setup(); await store.allocate(storeKey);
-  const record = storeRecord({ attemptId: storeKey.attemptId, taskId: storeKey.taskId, runId: storeKey.runId });
+  const record = storeRecord({ attemptId: storeKey.attemptId, unitId: storeKey.unitId, runId: storeKey.runId });
   await store.commit(record, { files: [], missing: [] });
   expect((await store.snapshot()).records[0]?.key).toEqual(storeKey);
 });
@@ -280,7 +280,7 @@ test("malformed records are rejected before the final commit point", async () =>
 
 test.each([
   '{"seq":1,"type":"end"}\n',
-  fixtureTrajectory([1, 2], { ...storeKey, taskId: "another-task" }),
+  fixtureTrajectory([1, 2], { ...storeKey, unitId: "another-task" }),
   fixtureTrajectory().replaceAll("ATIF-v1.7", "unknown"),
   fixtureTrajectory().replaceAll("2026-09-18T00:00:00.000Z", "invalid"),
 ])("incomplete or unrelated trajectory cannot claim complete (%#)", async contents => {

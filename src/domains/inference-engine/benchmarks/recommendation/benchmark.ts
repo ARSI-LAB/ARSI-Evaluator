@@ -9,7 +9,7 @@ import type { ActivityListener } from "../../../../core/contracts/activity.js";
 import type { EffectiveConfig } from "../../../../core/contracts/config.js";
 import type { ResultSnapshot } from "../../../../core/contracts/result.js";
 import type { VerifyResult } from "../../../shared/verdict.js";
-import type { SourceLock, TaskRef } from "../../../../core/contracts/task.js";
+import type { SourceLock, EvaluationUnit } from "../../../../core/contracts/task.js";
 import { VerificationError } from "../../../../core/errors/verification-error.js";
 import { serviceProfileMeasurements } from "../shared/service-collections.js";
 import { fingerprintConfig } from "../../../../core/results/run-manifest.js";
@@ -35,8 +35,8 @@ export class RecommendationBenchmark implements WorkloadBenchmark {
     if (run.components.driver.name !== (this.config.protocol ? "vllm-gr" : "sglang-gr") || run.components.verifier || run.environment.name !== "local" ||
       run.scheduler.name !== "local" || run.scheduler.config.concurrency !== 1)
       throw new TypeError("recommendation requires its configured GR solver, local execution, scheduler concurrency=1 and no verifier");
-    if (this.config.scenario === "north-star" && (run.run.sampling?.strategy === "random" || run.run.taskIds !== null ||
-      (run.run.offset ?? 0) > 0 || (run.run.maxTasks !== null && run.run.maxTasks < 5)))
+    if (this.config.scenario === "north-star" && (run.run.sampling?.strategy === "random" || run.run.unitIds !== null ||
+      (run.run.offset ?? 0) > 0 || (run.run.maxUnits !== null && run.run.maxUnits < 5)))
       throw new TypeError("north-star requires all five lengths in order; use custom for partial measurements");
     if (run.run.preparation?.mode === "pipeline") throw new TypeError("Recommendation requires ordered batch preparation");
     if (this.config.profiling && (run.hardware ?? "npu") !== "npu") throw new TypeError("GR profiling requires NPU hardware");
@@ -90,7 +90,7 @@ export class RecommendationBenchmark implements WorkloadBenchmark {
     return lock;
   }
 
-  async *enumerate(_source: SourceLock, signal: AbortSignal): AsyncIterable<TaskRef> {
+  async *enumerate(_source: SourceLock, signal: AbortSignal): AsyncIterable<EvaluationUnit> {
     for (const concurrency of this.config.concurrencyLevels) {
       for (const { length } of this.config.inputs) {
         signal.throwIfAborted();
@@ -100,13 +100,13 @@ export class RecommendationBenchmark implements WorkloadBenchmark {
     }
   }
 
-  async validatePrerequisites(_ref: TaskRef, snapshot: () => Promise<ResultSnapshot>) {
+  async validatePrerequisites(_ref: EvaluationUnit, snapshot: () => Promise<ResultSnapshot>) {
     if (!this.config.profiling) return;
     const { records } = await snapshot();
     for (const record of records) {
       if (record.errors.some(error => error.message.includes("stop_profile unconfirmed")) ||
           record.cleanupStatus === "unconfirmed" || record.executionStatus === "cancelled")
-        throw new Error("Service profiler cleanup unconfirmed after " + record.key.taskId);
+        throw new Error("Service profiler cleanup unconfirmed after " + record.key.unitId);
     }
   }
 
@@ -121,7 +121,7 @@ export class RecommendationBenchmark implements WorkloadBenchmark {
     return { verdict: last?.verdict ?? null, continue: last?.name === "performance" && !!last.verdict && !last.errors.length };
   }
 
-  async prepare(ref: TaskRef, source: SourceLock, signal: AbortSignal): Promise<PreparedWorkload> {
+  async prepare(ref: EvaluationUnit, source: SourceLock, signal: AbortSignal): Promise<PreparedWorkload> {
     signal.throwIfAborted();
     const key = expectRecord(ref.recordKey, "GR point");
     const length = expectPositiveInteger(key.length, "length");

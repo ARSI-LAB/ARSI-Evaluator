@@ -16,7 +16,7 @@ Identify the domain first. `src/domains/harness` owns responses and verification
 | --- | --- | --- |
 | `BenchmarkDefinition + DatasetRecordSource` | Record-readable sources with mostly text inputs/results | Definition handles public/private conversion/scoring; Source pins/reads data |
 | Harbor Profile | Tasks expressible with Harbor/existing environments/verifiers | Add source/component defaults without copying execution |
-| Custom domain | Distinct task, execution or assessment semantics | Implement `TaskSource` and a protocol, or reuse `HarnessBenchmark` for answer-based evaluation |
+| Custom domain | Distinct task, execution or assessment semantics | Implement `UnitSource` and a protocol, or reuse `HarnessBenchmark` for answer-based evaluation |
 
 Avoid benchmark-name branches in Engine/Solver. New sources should not duplicate task conversion/scoring.
 
@@ -60,7 +60,7 @@ The [memory example](add-domain.en.md) treats a conversation as a unit. Writing 
 
 ## Full Benchmark Interface
 
-All three sources implement [TaskSource](../../src/core/contracts/protocol.ts). The first three methods are required.
+All three sources implement [UnitSource](../../src/core/contracts/protocol.ts). The first three methods are required.
 
 | Method | Requirements |
 | --- | --- |
@@ -207,7 +207,7 @@ arsi-evaluator run .scratch/benchmark-init/experiment.yaml --patch tests/fixture
 
 ### Example Boundaries
 
-Shared `source.mjs` checks cancellation/records/content on every read and rejects source changes; it serves this two-task example only. Full protocol validates TaskRef and keeps answers in verification. Harbor injects hidden tests only during `verification`, never public images/inputs. To pin bytes, record SourceLock.files hashes like real adapters; example revision pins parsed content.
+Shared `source.mjs` checks cancellation/records/content on every read and rejects source changes; it serves this two-task example only. Full protocol validates EvaluationUnit and keeps answers in verification. Harbor injects hidden tests only during `verification`, never public images/inputs. To pin bytes, record SourceLock.files hashes like real adapters; example revision pins parsed content.
 
 These examples create no extra background processes. Use Cordis effects, Session.dispose or PreparedSolver.dispose to release processes and temporary directories you create, including on failure or cancellation. Omit `planRun` to prepare on demand on the execution node.
 

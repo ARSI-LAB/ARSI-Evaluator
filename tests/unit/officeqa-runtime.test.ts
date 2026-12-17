@@ -27,7 +27,7 @@ const task: PreparedTask = { id: "qid_7", input: { id: "qid_7", prompt: "questio
 const result = { finalText: "prediction", usage: { inputTokens: null, outputTokens: null, totalTokens: null } };
 async function session() {
   const runtime = officeQAVerificationRuntime("docker"); const signal = new AbortController().signal;
-  return runtime.prepare(task, await runtime.materialize(task, signal), { key: { runId: "run", taskId: "qid_7", attemptId: "attempt" },
+  return runtime.prepare(task, await runtime.materialize(task, signal), { key: { runId: "run", unitId: "qid_7", attemptId: "attempt" },
     paths: { root: ".", agent: ".", verifier: ".", artifacts: "." }, signal });
 }
 test("private scorer uses stdin and returns official version details", async () => {

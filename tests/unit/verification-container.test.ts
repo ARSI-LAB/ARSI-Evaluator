@@ -27,7 +27,7 @@ vi.mock("node:child_process", async importOriginal => {
   } };
 });
 afterEach(() => { state.calls.length = 0; state.missing = false; state.started = true; state.removalError = false; state.exitCode = 0; state.script = ""; });
-const key = { runId: "run", taskId: "task", attemptId: "attempt" };
+const key = { runId: "run", unitId: "task", attemptId: "attempt" };
 const paths = { root: ".", agent: ".", verifier: ".", artifacts: "." };
 const solved = { finalText: "    return 42", usage: { inputTokens: null, outputTokens: null, totalTokens: null } };
 const signal = () => AbortSignal.timeout(5000);

@@ -43,8 +43,8 @@ test.skipIf(!enabled).each(["shared", "separate"] as const)("Harbor Docker %s gr
       expect((await exec(session, "mkdir -p /workspace/output; printf answer > /workspace/output/result.md; echo solve-log")).code).toBe(0);
       return solve(input, session, context);
     };
-    await value.components.store.create(value.config.experiment.output.directory, { ...storeRun, source, taskIds: [ref.id] }, {});
-    const record = await runTask(onDemand({ runId: storeRun.runId, taskId: ref.id, attemptId: "first", ref, configFingerprint: storeRun.configFingerprint }),
+    await value.components.store.create(value.config.experiment.output.directory, { ...storeRun, source, unitIds: [ref.id] }, {});
+    const record = await runTask(onDemand({ runId: storeRun.runId, unitId: ref.id, attemptId: "first", ref, configFingerprint: storeRun.configFingerprint }),
       value.components, source, signal());
     expect(record).toMatchObject({ executionStatus: "completed", assessment: { status: "valid" }, result: { payload: { verdict: { score: 1 } } }, cleanupStatus: "cleaned", collection: { artifacts: "not-produced", trajectory: "complete" } });
     expect(record.warnings ?? []).toEqual([]);

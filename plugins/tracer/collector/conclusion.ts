@@ -318,11 +318,11 @@ function taskSummary(outcomes: Obj[] | null | undefined): Obj {
   const errored = list.filter(outcome => ERR_STATUS.has(String(outcome.status ?? "").toLowerCase()));
   const attempts = new Map<string, Set<string>>();
   for (const outcome of list) {
-    const taskId = String(outcome.task_id ?? "undefined");
+    const unitId = String(outcome.task_id ?? "undefined");
     const attemptId = String(outcome.attempt_id ?? outcome.task_id ?? "undefined");
-    const seen = attempts.get(taskId) ?? new Set<string>();
+    const seen = attempts.get(unitId) ?? new Set<string>();
     seen.add(attemptId);
-    attempts.set(taskId, seen);
+    attempts.set(unitId, seen);
   }
   const maxAttempts = Math.max(0, ...[...attempts.values()].map(set => set.size));
   return {

@@ -55,7 +55,7 @@ test("Qwen Code rejects a service tier unavailable in its native effort selector
 async function context(): Promise<AttemptContext> {
   const root = await mkdtemp(join(tmpdir(), "native-code-protocol-"));
   roots.push(root);
-  return { key: { runId: "r", taskId: "t", attemptId: "a" }, paths: { root, agent: root, verifier: root, artifacts: root }, signal: new AbortController().signal };
+  return { key: { runId: "r", unitId: "t", attemptId: "a" }, paths: { root, agent: root, verifier: root, artifacts: root }, signal: new AbortController().signal };
 }
 
 async function* chunks(...events: object[]) { yield Buffer.from(events.map(event => JSON.stringify(event) + "\n").join("")); }

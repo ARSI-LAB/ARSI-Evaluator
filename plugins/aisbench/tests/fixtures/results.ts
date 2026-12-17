@@ -17,7 +17,7 @@ export function aisbenchSummary(): AisbenchSummary {
 export function aisbenchRecord(): AttemptRecord {
   const summary = aisbenchSummary();
   return {
-    key: { runId: "run-1", taskId: `aisbench-${fingerprintConfig(summary.workload).slice(-16)}`, attemptId: "attempt-1" },
+    key: { runId: "run-1", unitId: `aisbench-${fingerprintConfig(summary.workload).slice(-16)}`, attemptId: "attempt-1" },
     schemaVersion: 2, executionStatus: "completed", assessment: { status: "valid" }, cleanupStatus: "cleaned",
     result: { schema: "inference.measurement", version: 1, payload: {
       measurement: { summary: "AISBench completed", usage: { inputTokens: null, outputTokens: null, totalTokens: null }, observations: summary },
@@ -37,12 +37,12 @@ export function aisbenchSnapshot(): ResultSnapshot {
         resultVersion: 1, layoutVersion: 1, root: "measurements", recovery: "single-run", subject: "fixture-model" }, runId: "run-1",
       source: { source: "github:rayn-zzz/aisbench_auto_tools_prefix", revision: "ac06bd619726663ac8c7b0c84c9b3cdbb041b062",
         files: [], metadata: { bundleDigest: "a".repeat(64) } },
-      taskIds: [record.key.taskId], configFingerprint: "fixture-config",
+      unitIds: [record.key.unitId], configFingerprint: "fixture-config",
       configSummary: { benchmark: "aisbench", executor: "aisbench-ssh", model: "fixture-model", environment: "local", scheduler: "local" },
       identity: { evaluator: { name: "arsi-evaluator", version: "0.1.0" }, runtime: { node: "v24.22.1", platform: "linux", arch: "x64" } },
       pluginVersions: { "aisbench-plugin": "fixture-plugin-version" },
       startedAt: record.startedAt, finishedAt: record.finishedAt, durationMs: 2000, status: "completed",
     },
-    records: [record], pendingTaskIds: [], digest: "fixture-snapshot",
+    records: [record], pendingUnitIds: [], digest: "fixture-snapshot",
   };
 }

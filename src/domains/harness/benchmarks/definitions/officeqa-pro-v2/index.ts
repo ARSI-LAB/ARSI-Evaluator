@@ -7,7 +7,7 @@ import { expectNonEmptyString, expectRecord } from "../../../../../core/validati
 import { type EffectiveConfig } from "../../../../../core/contracts/config.js";
 import type { HarnessBenchmark } from "../../../contracts/benchmark.js";
 import type { PreparedTask } from "../../../contracts/task.js";
-import type { SourceLock, TaskRef, TaskAttachment } from "../../../../../core/contracts/task.js";
+import type { SourceLock, EvaluationUnit, TaskAttachment } from "../../../../../core/contracts/task.js";
 import type { ActivityListener } from "../../../../../core/contracts/activity.js";
 import type { VerificationRuntime } from "../../../contracts/verification-runtime.js";
 import { fingerprintConfig } from "../../../../../core/results/run-manifest.js";
@@ -85,12 +85,12 @@ export class OfficeQAProV2Benchmark implements HarnessBenchmark {
     return { questions };
   }
 
-  async *enumerate(lock: SourceLock, signal: AbortSignal, activity?: ActivityListener): AsyncIterable<TaskRef> {
+  async *enumerate(lock: SourceLock, signal: AbortSignal, activity?: ActivityListener): AsyncIterable<EvaluationUnit> {
     const { questions } = await withDatasetActivity(activity, () => this.load(lock, signal));
     for (const uid of questions.keys()) { signal.throwIfAborted(); yield { id: uid, recordKey: uid }; }
   }
 
-  async prepare(ref: TaskRef, lock: SourceLock, signal: AbortSignal, activity?: ActivityListener): Promise<PreparedTask> {
+  async prepare(ref: EvaluationUnit, lock: SourceLock, signal: AbortSignal, activity?: ActivityListener): Promise<PreparedTask> {
     if (ref.id !== ref.recordKey) throw new TypeError("Invalid OfficeQA task reference");
     const { questions } = await withDatasetActivity(activity, () => this.load(lock, signal));
     const row = questions.get(ref.id);

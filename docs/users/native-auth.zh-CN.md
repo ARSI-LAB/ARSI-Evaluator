@@ -52,7 +52,7 @@ evaluation:
     name: codex
 environment: local
 run:
-  maxTasks: 1
+  maxUnits: 1
 ```
 
 可将 `auth: native` 改成 `auth: { mode: native, source: system }` 或 `auth: { mode: native, source: managed }` 来固定来源。仅限所选 Solver 服务。普通 Judge 和 Verifier 请另配直连或网关服务。同一服务禁止声明 `gateway`、`api`、`provider`、`base_url`、`api_key`。允许覆盖模型名，禁止覆盖端点或认证。原生模式不支持显式请求重试策略、Codex、Kimi 和 ZCode 的全工具禁用和输出上限，以及 Kimi 与 ZCode 的上下文覆盖。

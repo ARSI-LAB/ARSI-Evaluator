@@ -42,14 +42,14 @@ The example has no task limit and runs all supported tasks. For a first run, add
 
 ```yaml
 run:
-  maxTasks: 2
+  maxUnits: 2
 ```
 
 ```bash
 arsi-evaluator run playbook/terminalbench/terminalbench-4.0.yaml
 ```
 
-Docker prepares the task environment; the agent operates inside the container, and the task verifier checks completion. Initial image pulls may be slow. See [Harbor execution and verification boundaries](../benchmarks/harbor.md#execution-and-verification-boundaries) for environments, networking, and verification materials. Once execution works, remove `run.maxTasks` and start a new full experiment.
+Docker prepares the task environment; the agent operates inside the container, and the task verifier checks completion. Initial image pulls may be slow. See [Harbor execution and verification boundaries](../benchmarks/harbor.md#execution-and-verification-boundaries) for environments, networking, and verification materials. Once execution works, remove `run.maxUnits` and start a new full experiment.
 
 ## 4. Read Reports and Resume
 

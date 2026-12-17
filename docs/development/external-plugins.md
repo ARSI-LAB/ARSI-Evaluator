@@ -112,7 +112,7 @@ export function apply(ctx: EvaluatorPluginContext): void {
       async compute(snapshot) {
         return {
           valid: snapshot.records.filter(record => record.assessment.status === "valid").length,
-          selected: snapshot.run.taskIds.length,
+          selected: snapshot.run.unitIds.length,
         };
       },
     }),
@@ -211,7 +211,7 @@ metrics:
   - name: valid-count
     config: {}
 run:
-  maxTasks: 1
+  maxUnits: 1
 output:
   directory: ./results
 evaluation:

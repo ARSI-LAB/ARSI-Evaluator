@@ -86,7 +86,7 @@ export async function readNativeGroups(root: string, concurrency?: number[], exp
   return [...groups.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([, group]) => group);
 }
 
-function phaseResults(record: AttemptRecord | undefined, taskId: string, digest: unknown) {
+function phaseResults(record: AttemptRecord | undefined, unitId: string, digest: unknown) {
   if (!record) return;
   const result = inferenceResult(record);
   if (!result) return;
@@ -104,7 +104,7 @@ function phaseResults(record: AttemptRecord | undefined, taskId: string, digest:
       if (phase === "profiling") collections.push({ dataset: "diagnostic", profiling: { status: "failed", error: step.errors.map(e => e.message).join(", ") || "Incomplete diagnostic" } });
       continue;
     }
-    if (data.phase !== phase || data.kind !== "aisbench-native" || data.taskId !== taskId || data.bundleDigest !== digest || !Array.isArray(data.groups))
+    if (data.phase !== phase || data.kind !== "aisbench-native" || data.unitId !== unitId || data.bundleDigest !== digest || !Array.isArray(data.groups))
       throw new TypeError("Invalid AISBench phase evidence");
     if (phase === "performance") groups.push(...data.groups);
     if (Array.isArray(data.collections)) collections.push(...data.collections);
@@ -115,7 +115,7 @@ function phaseResults(record: AttemptRecord | undefined, taskId: string, digest:
   const state = pointStatus(record);
   if (result.steps && !result.steps.some(s => s.name === "profiling"))
     collections.push({ dataset: "diagnostic", profiling: { status: "skipped", error: "Formal measurement did not complete" } });
-  return { taskId, status: state === "completed" && (groups.length || collections.length) && success ? "measured"
+  return { unitId, status: state === "completed" && (groups.length || collections.length) && success ? "measured"
     : groups.length || collections.length ? "partial" : state, groups, collections, managed: true };
 }
 
@@ -126,21 +126,21 @@ export class NativePerformanceMetrics implements Metrics {
     if (snapshot.run.protocol.resultSchema !== "inference.measurement" || snapshot.run.source?.source !== "aisbench:native") return { applicable: false, points: [] };
     const records = recordsByTask(snapshot);
     const digest = expectRecord(snapshot.run.source.metadata, "AISBench source").bundleDigest;
-    const points = snapshot.run.taskIds.map((taskId): { taskId: string; status: string; groups: JsonValue[]; collections?: JsonValue[]; manifestPath?: string; managed?: boolean } => {
-      const record = records.get(taskId);
+    const points = snapshot.run.unitIds.map((unitId): { unitId: string; status: string; groups: JsonValue[]; collections?: JsonValue[]; manifestPath?: string; managed?: boolean } => {
+      const record = records.get(unitId);
       const status = pointStatus(record);
-      const phases = phaseResults(record, taskId, digest);
+      const phases = phaseResults(record, unitId, digest);
       if (phases) return phases;
-      if (status !== "completed") return { taskId, status, groups: [] };
+      if (status !== "completed") return { unitId, status, groups: [] };
       const evidence = expectRecord(inferenceResult(record)?.measurement?.observations, "native AISBench evidence");
       if (evidence.kind !== "aisbench-native" || evidence.schemaVersion !== 1 || evidence.bundleDigest !== digest ||
-          evidence.taskId !== taskId || !Array.isArray(evidence.groups)) throw new TypeError("Invalid native AISBench evidence");
+          evidence.unitId !== unitId || !Array.isArray(evidence.groups)) throw new TypeError("Invalid native AISBench evidence");
       const groups: JsonValue[] = evidence.groups;
       if (evidence.datasetOperation) {
         const op = expectRecord(evidence.datasetOperation, "multimodal operation");
         if ((op.action !== "prepare" && op.action !== "validate") || typeof op.manifestPath !== "string" || groups.length)
           throw new TypeError("Invalid AISBench multimodal operation evidence");
-        return { taskId, status: op.action === "prepare" ? "prepared" : "validated", manifestPath: op.manifestPath, groups };
+        return { unitId, status: op.action === "prepare" ? "prepared" : "validated", manifestPath: op.manifestPath, groups };
       }
       const collections = evidence.collections;
       if (collections !== undefined && !Array.isArray(collections)) throw new TypeError("Invalid AISBench service collections");
@@ -150,7 +150,7 @@ export class NativePerformanceMetrics implements Metrics {
           return p.performanceStatus === "measured" && [p.engine, p.profiling].every(part =>
             part === undefined || expectRecord(part, "AISBench collection").status === "measured");
         }));
-      return { taskId, status: !groups.length ? "unrecognized" : complete ? "measured" : "partial", groups,
+      return { unitId, status: !groups.length ? "unrecognized" : complete ? "measured" : "partial", groups,
         ...(collections ? { collections } : {}) };
     });
     return { applicable: true, points };
@@ -163,9 +163,9 @@ export class NativeMarkdownReporter implements Reporter {
     const lines = ["# AISBench 原生性能报告", "", `Run ${escaped(snapshot.run.runId)} · ${escaped(snapshot.run.status)}`, ""];
     if (snapshot.run.resultLayout) lines.push("[分类指标](metrics/index.json)", "");
     for (const point of points) {
-      const record = snapshot.records.find(r => r.key.taskId === point.taskId);
+      const record = snapshot.records.find(r => r.key.unitId === point.unitId);
       const root = record && snapshot.run.resultLayout ? resultDirectory(snapshot.run, record.key) + "/" : "";
-      lines.push(`## ${escaped(point.taskId)} · ${escaped(point.status)}`, "");
+      lines.push(`## ${escaped(point.unitId)} · ${escaped(point.status)}`, "");
       if (point.manifestPath) lines.push(`远端多模态数据清单 ${escaped(point.manifestPath)}`, "");
       else if (!point.groups.length && !point.collections?.some(c => expectRecord(c, "collection").profiling)) lines.push("未取得可识别的原生性能测量。请查看该测量点的日志和 outputs 目录。", "");
       for (const value of point.groups) {

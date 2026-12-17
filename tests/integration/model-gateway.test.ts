@@ -55,7 +55,7 @@ test("inspect, export, saved resume and Ray wire preserve the local binding and 
 
 test("the published playbook loads without a model API key or a running Magpie", async () => {
   const loaded = await loadConfig("playbook/gsm8k/gsm8k-magpie-codex.yaml", {}, { MAGPIE_MODEL: id });
-  expect(loaded.experiment.run.maxTasks).toBe(1);
+  expect(loaded.experiment.run.maxUnits).toBe(1);
   expect(loaded.experiment.components.solver!.name).toBe("codex");
   expect(runtimeBinding(loaded).model).toMatchObject({ name: id, endpoint, api: "openai-responses" });
 });

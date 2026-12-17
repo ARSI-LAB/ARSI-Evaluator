@@ -66,7 +66,7 @@ test.each([false, true])("only a selected optional runtime is bound and sent to 
   const remote = projectRemoteJob({
     config: experiment, run: { ...storeRun, protocol: { ...storeRun.protocol, name: experiment.protocol } },
     job: { runId: storeRun.runId, configFingerprint: storeRun.configFingerprint, attemptId: "attempt",
-      taskId: "conversation/1", ref: { id: "conversation/1", recordKey: 1 } },
+      unitId: "conversation/1", ref: { id: "conversation/1", recordKey: 1 } },
     packageDigest: "sha256:" + "a".repeat(64), uploadEndpoint: "https://collector.invalid", previousAttempts: [],
   });
   expect(remote.safeConfig.runtimeSlot).toBe(experiment.runtimeSlot);

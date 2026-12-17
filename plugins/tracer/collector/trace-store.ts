@@ -278,7 +278,7 @@ export class TraceStore {
   }
 
   addOutcome(epoch: string, data: Record<string, unknown>): void {
-    const taskId = String(data.task_id ?? data.taskId ?? "");
+    const unitId = String(data.task_id ?? data.unitId ?? "");
     this.db
       .prepare(
         "INSERT OR REPLACE INTO outcomes(epoch,task_id,success,reward,latency_ms,cost_usd," +
@@ -286,7 +286,7 @@ export class TraceStore {
       )
       .run(
         epoch,
-        taskId,
+        unitId,
         data.success == null ? null : data.success ? 1 : 0,
         (data.reward ?? null) as SqlValue,
         (data.latency_ms ?? data.latencyMs ?? null) as SqlValue,

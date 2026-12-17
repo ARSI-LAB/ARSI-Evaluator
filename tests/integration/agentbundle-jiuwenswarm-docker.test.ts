@@ -109,7 +109,7 @@ test.skipIf(!dockerEnabled || !hostUv || checkout === "")(
           artifacts: join(root, "artifacts"),
         };
         const prepared = await solver.prepare(session, {
-          key: { runId: "run-it", taskId: "test:0", attemptId: "attempt-1" },
+          key: { runId: "run-it", unitId: "test:0", attemptId: "attempt-1" },
           paths,
           signal,
         });

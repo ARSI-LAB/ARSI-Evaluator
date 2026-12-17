@@ -425,12 +425,12 @@ export class RayJobsDeployment {
     }
   }
 
-  async retryExperiment(runId: string, jobId: string, options: { taskIds: string[]; requestId?: string; reason?: string; pluginVersions: Record<string, string>; signal: AbortSignal; log(text: string): void; onProgress?: ProgressListener }): Promise<number> {
+  async retryExperiment(runId: string, jobId: string, options: { unitIds: string[]; requestId?: string; reason?: string; pluginVersions: Record<string, string>; signal: AbortSignal; log(text: string): void; onProgress?: ProgressListener }): Promise<number> {
     const client = await JobsClient.create(this.config, this.runtime.resolvePath, Object.values(this.runtime.services).map(binding => binding.auth.value));
     const requestId = options.requestId ?? randomUUID();
     let receipt: unknown;
     try {
-      receipt = await client.call(`/jobs/${jobId}/retry`, { runId, taskIds: options.taskIds,
+      receipt = await client.call(`/jobs/${jobId}/retry`, { runId, unitIds: options.unitIds,
         requestId, reason: options.reason, pluginVersions: options.pluginVersions,
         serviceAuth: Object.fromEntries(Object.entries(this.runtime.services).map(([name, binding]) => [name, binding.auth.value])) }, options.signal);
     } catch (error) {

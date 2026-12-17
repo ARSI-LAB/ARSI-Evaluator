@@ -1,9 +1,9 @@
 import type { MetricResults } from "./metrics.js";
 import type { ResultSnapshot } from "./result.js";
 
-export type TaskReportTarget = { id: string; taskId: string; title: string };
-export type ReportContext = { taskId: string; evidenceRoot: string };
-export type TaskReportDocument = TaskReportTarget & {
+export type UnitReportTarget = { id: string; unitId: string; title: string };
+export type ReportContext = { unitId: string; evidenceRoot: string };
+export type UnitReportDocument = UnitReportTarget & {
   snapshotDigest: string;
   metrics: MetricResults;
   markdown: string;
@@ -11,6 +11,6 @@ export type TaskReportDocument = TaskReportTarget & {
 
 export interface Reporter {
   /** Optional independent reports; each target selects exactly one persisted task. */
-  taskReports?(snapshot: ResultSnapshot, metrics: MetricResults): TaskReportTarget[];
+  unitReports?(snapshot: ResultSnapshot, metrics: MetricResults): UnitReportTarget[];
   render(snapshot: ResultSnapshot, metrics: MetricResults, context?: ReportContext): Promise<string>;
 }

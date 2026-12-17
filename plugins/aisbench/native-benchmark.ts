@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { readFile, realpath } from "node:fs/promises";
 import { isAbsolute, relative, sep } from "node:path";
 import { fingerprintConfig, serviceProfileMeasurements } from "arsi-evaluator";
-import type { MeasurementStep, WorkloadBenchmark, EffectiveConfig, PluginFactoryContext, PreparedWorkload, ResultSnapshot, Measurement, SourceLock, TaskRef } from "arsi-evaluator";
+import type { MeasurementStep, WorkloadBenchmark, EffectiveConfig, PluginFactoryContext, PreparedWorkload, ResultSnapshot, Measurement, SourceLock, EvaluationUnit } from "arsi-evaluator";
 import { validateAisbenchRun, validateAisbenchService } from "./benchmark.js";
 import { concurrencyPoints, type NativeConfig } from "./native-config.js";
 import { bundleDigest } from "./ssh/bundle.js";
@@ -38,7 +38,7 @@ export class NativeBenchmark implements WorkloadBenchmark {
     return ["service/requests", ...(this.config.engineMetrics ? ["engine/engine"] : [])];
   }
 
-  async validatePrerequisites(ref: TaskRef, snapshot: () => Promise<ResultSnapshot>): Promise<void> {
+  async validatePrerequisites(ref: EvaluationUnit, snapshot: () => Promise<ResultSnapshot>): Promise<void> {
     if (!this.config.serviceProfiler) return;
     for (const record of (await snapshot()).records) {
       if (record.errors.some(e => e.message.includes("stop_profile unconfirmed")) ||
@@ -49,7 +49,7 @@ export class NativeBenchmark implements WorkloadBenchmark {
       for (const collection of observations.collections) {
         const profile = expectRecord(collection, "AISBench collection").profiling;
         if (profile && String(expectRecord(profile, "AISBench profile").error).includes("stop_profile unconfirmed"))
-          throw new Error(`Cannot start ${ref.id}: stop_profile unconfirmed after ${record.key.taskId}`);
+          throw new Error(`Cannot start ${ref.id}: stop_profile unconfirmed after ${record.key.unitId}`);
       }
     }
   }
@@ -57,7 +57,7 @@ export class NativeBenchmark implements WorkloadBenchmark {
   validateRun(config: EffectiveConfig): void {
     validateAisbenchRun(config, !this.dataOnly);
     if (this.config.serviceProfiler && config.hardware === "gpu") throw new TypeError("Service profiling requires an Ascend target");
-    if (this.config.serviceProfiler && (config.run.sampling || config.run.offset || config.run.taskIds || config.run.maxTasks !== null))
+    if (this.config.serviceProfiler && (config.run.sampling || config.run.offset || config.run.unitIds || config.run.maxUnits !== null))
       throw new TypeError("Select ordered profiling points with benchmark.concurrency");
     const profileService = this.config.serviceProfiler?.service;
     if (profileService) {
@@ -95,12 +95,12 @@ export class NativeBenchmark implements WorkloadBenchmark {
     }
   }
 
-  async *enumerate(source: SourceLock, signal: AbortSignal): AsyncIterable<TaskRef> {
+  async *enumerate(source: SourceLock, signal: AbortSignal): AsyncIterable<EvaluationUnit> {
     signal.throwIfAborted();
     for (const point of this.points(source)) yield point.ref;
   }
 
-  async prepare(ref: TaskRef, source: SourceLock, signal: AbortSignal): Promise<PreparedWorkload> {
+  async prepare(ref: EvaluationUnit, source: SourceLock, signal: AbortSignal): Promise<PreparedWorkload> {
     await this.resolveSource(source, signal);
     const point = Array.from(this.points(source)).find(p => ref.id === p.ref.id);
     if (!point || ref.recordKey !== point.ref.recordKey) throw new TypeError("Invalid native AISBench task selection");

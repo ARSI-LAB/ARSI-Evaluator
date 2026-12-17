@@ -36,11 +36,11 @@ test("OfficeQA controlled solver completes, persists answers only on request, re
     components.solver.solve = solves;
     components.metrics = [new SuccessRateMetrics()]; components.reporter = new MarkdownReporter();
     config.experiment.environment = { name: "docker", config: {} };
-    config.experiment.run = { ...config.experiment.run, maxTasks: 1 };
+    config.experiment.run = { ...config.experiment.run, maxUnits: 1 };
     config.experiment.protocolOptions = { includeTaskAnswer: true };
     config.persisted = { fixture: true, metrics: [{ name: "success-rate", config: {} }], reporter: { name: "markdown", config: {} } };
     const snapshot = await runEngine({ components, config, signal: AbortSignal.timeout(10_000) });
-    expect(snapshot.run.status, JSON.stringify(snapshot.records.map(record => record.errors))).toBe("completed"); expect(snapshot.run.taskIds).toEqual(["qid_7"]);
+    expect(snapshot.run.status, JSON.stringify(snapshot.records.map(record => record.errors))).toBe("completed"); expect(snapshot.run.unitIds).toEqual(["qid_7"]);
     expect(snapshot.records[0]).toMatchObject({ assessment: { status: "valid" }, result: { payload: { verdict: { score: 1 }, task: { answer: "21.58" } } } });
     expect(disposed).toHaveBeenCalledOnce();
     const runDir = join(config.experiment.output.directory, snapshot.run.runId);

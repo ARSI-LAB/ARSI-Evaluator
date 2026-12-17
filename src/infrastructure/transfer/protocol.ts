@@ -77,10 +77,10 @@ export function validateUploadManifest(value: unknown): UploadManifest {
   exact(value, ["schemaVersion", "key", "transferId", "files", "missing", "result"]);
   if (value.schemaVersion !== 1) throw new TransferError("TRANSFER_PROTOCOL_INVALID", "Unsupported transfer protocol version");
   transferId(value.transferId);
-  exact(value.key, ["runId", "taskId", "attemptId"]);
+  exact(value.key, ["runId", "unitId", "attemptId"]);
   const key = value.key;
   if (
-    !["runId", "taskId", "attemptId"].every(
+    !["runId", "unitId", "attemptId"].every(
       name => typeof key[name] === "string" && key[name].length > 0 && key[name].length <= 4096,
     )
   )

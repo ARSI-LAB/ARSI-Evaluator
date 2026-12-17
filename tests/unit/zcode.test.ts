@@ -14,7 +14,7 @@ afterEach(async () => { await Promise.all(roots.splice(0).map(root => rm(root, {
 async function context(signal = new AbortController().signal) {
   const agent = await mkdtemp(join(tmpdir(), "zcode-protocol-"));
   roots.push(agent);
-  return { key: { runId: "run", taskId: "task", attemptId: "attempt" },
+  return { key: { runId: "run", unitId: "task", attemptId: "attempt" },
     paths: { root: agent, agent, verifier: agent, artifacts: agent }, signal };
 }
 

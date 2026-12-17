@@ -15,7 +15,7 @@ import type { PreparationPipeline } from "../contracts/preparation.js";
 import { prepareDispatch } from "../preparation/prepare-dispatch.js";
 import { onDemand, type DispatchEntry, type TaskPreparation } from "../preparation/task-preparation.js";
 
-import { resolveRunStatus } from "../results/task-result-resolver.js";
+import { resolveRunStatus } from "../results/unit-result-resolver.js";
 import { TaskQueue } from "./task-queue.js";
 import { isManualRetryEligible } from "../recovery/manual-retry.js";
 import { assertResumePluginVersions, planResume } from "../recovery/resume.js";
@@ -41,7 +41,7 @@ export type EngineExecutionInput = {
   resumeDirectory?: string;
   onProgress?: ProgressListener;
   runId?: string;
-  retryTaskIds?: string[];
+  retryUnitIds?: string[];
   retryRequestId?: string;
 };
 
@@ -60,12 +60,12 @@ async function admitRetryRequests(
   try {
     const records = (await store.snapshot()).records;
     for (const request of requests) {
-      for (const record of records.filter(item => isManualRetryEligible(item) && (!request.taskIds.length || request.taskIds.includes(item.key.taskId)))) {
-        const original = originals.get(record.key.taskId);
+      for (const record of records.filter(item => isManualRetryEligible(item) && (!request.unitIds.length || request.unitIds.includes(item.key.unitId)))) {
+        const original = originals.get(record.key.unitId);
         const reservation = original ? queue.reserve(onDemand({ ...original, attemptId: randomUUID() }), record.key.attemptId) : undefined;
         if (reservation) {
           reservations.push(reservation);
-          request.bindings = { ...request.bindings, [record.key.taskId]: record.key.attemptId };
+          request.bindings = { ...request.bindings, [record.key.unitId]: record.key.attemptId };
         }
       }
       request.status = Object.keys(request.bindings).length ? "accepted" : "rejected";
@@ -99,9 +99,9 @@ async function prepareRetryTask(
   if (!components.benchmark.planRun) return { state: "on-demand" };
   const planRun = components.benchmark.planRun.bind(components.benchmark);
   const plan = await progressOperation(onProgress, {
-    phase: "prepare", message: "Replanning task environments", taskId: job.taskId, attemptId: job.attemptId,
+    phase: "prepare", message: "Replanning task environments", unitId: job.unitId, attemptId: job.attemptId,
   }, signal, activity => planRun([job.ref], source, signal, activity));
-  const rejected = plan.preparationFailures?.find(item => item.taskId === job.taskId);
+  const rejected = plan.preparationFailures?.find(item => item.unitId === job.unitId);
   if (rejected) return { state: "failed", failure: rejected.failure };
   try {
     const history = (await components.store.snapshot()).run.preparationRounds ?? [];
@@ -119,10 +119,10 @@ async function prepareRetryTask(
       await prepared.pipeline.completion;
       throw new Error("Scheduler returned streaming preparation for a batch retry");
     }
-    const failure = plan.preparationFailures?.find(item => item.taskId === job.taskId)?.failure;
+    const failure = plan.preparationFailures?.find(item => item.unitId === job.unitId)?.failure;
     if (failure) return { state: "failed", failure };
     const task = prepared.tasks[0];
-    if (prepared.tasks.length !== 1 || !task || unitId(task) !== job.taskId)
+    if (prepared.tasks.length !== 1 || !task || unitId(task) !== job.unitId)
       throw new TypeError("Retry preparation differs from locked task plan");
     return { state: components.scheduler.executionLocation === "remote" ? "described" : "ready", task };
   } catch (error) {
@@ -136,7 +136,7 @@ export async function executeEngine({
   signal,
   resumeDirectory,
   onProgress,
-  retryTaskIds,
+  retryUnitIds,
   retryRequestId,
   runId,
 }: EngineExecutionInput, retryControl: RetryControlService, loadIdentity: () => Promise<import("../contracts/result.js").RunIdentity>): Promise<ResultSnapshot> {
@@ -180,7 +180,7 @@ export async function executeEngine({
     if (!Number.isFinite(Date.parse(previous.startedAt)))
       throw new ResumeError("STORE_RECORD_INVALID", "Invalid original run start time");
     assertResumePluginVersions(previous.pluginVersions, components.pluginVersions);
-    if (previous.source !== null && (retryTaskIds ?? resume!.restartTaskIds).length === 0 && unconfirmedAttempts.length === 0) {
+    if (previous.source !== null && (retryUnitIds ?? resume!.restartUnitIds).length === 0 && unconfirmedAttempts.length === 0) {
       if (components.benchmark.validateSourceOnCompletedResume && previous.source) {
         const lockedSource = previous.source;
         const current = await progressOperation(onProgress, { phase: "source", message: `Validating locked source ${lockedSource.source}` }, signal,
@@ -223,7 +223,7 @@ export async function executeEngine({
     preparationKind,
     runId: runId ?? randomUUID(),
     source: null,
-    taskIds: [],
+    unitIds: [],
     configFingerprint: fingerprintResumeConfig(config.persisted),
     pluginVersions: components.pluginVersions,
     configSummary,
@@ -244,7 +244,7 @@ export async function executeEngine({
     await retryControl.claim(components.store.controlDirectory, retryRequestId, async () => {
       const bindings: Record<string, string> = {};
       for (const record of (await components.store.snapshot()).records.filter(isManualRetryEligible))
-        if (!retryTaskIds || retryTaskIds.includes(record.key.taskId)) bindings[record.key.taskId] = record.key.attemptId;
+        if (!retryUnitIds || retryUnitIds.includes(record.key.unitId)) bindings[record.key.unitId] = record.key.attemptId;
       return bindings;
     });
   }
@@ -263,14 +263,14 @@ export async function executeEngine({
     const selection = await progressOperation(onProgress, { phase: "enumerate", message: `Reading tasks from ${source.source} revision=${source.revision}` }, signal,
       activity => enumerateSelectedTasks(components.benchmark, source, config.experiment.run, signal, activity));
     selected = selection.selected;
-    if (previous?.source && fingerprintConfig(selected.map(ref => ref.id)) !== fingerprintConfig(previous.taskIds))
+    if (previous?.source && fingerprintConfig(selected.map(ref => ref.id)) !== fingerprintConfig(previous.unitIds))
       throw new ResumeError("SOURCE_CHANGED", "Resume source enumeration differs from the locked task selection");
     if (!manifest.source) {
       const resultLayout = planLayout(components.protocol, selected);
-      await components.store.updateRun({ source, taskIds: selected.map(ref => ref.id), failure: null,
+      await components.store.updateRun({ source, unitIds: selected.map(ref => ref.id), failure: null,
         ...(resultLayout ? { resultLayout } : {}) });
       if (resultLayout) manifest.resultLayout = resultLayout;
-      manifest.source = source; manifest.taskIds = selected.map(ref => ref.id);
+      manifest.source = source; manifest.unitIds = selected.map(ref => ref.id);
     } else await components.store.updateRun({ failure: null });
   } catch (error) {
     const failure = classifyError(error, { phase: "prepare", component: "source", secrets: Object.values(config.auths).map(auth => auth.value) });
@@ -282,22 +282,22 @@ export async function executeEngine({
     return await components.store.snapshot();
   }
   const current = previous ? (await components.store.snapshot()).records : [];
-  const eligible = new Map(current.filter(isManualRetryEligible).map(record => [record.key.taskId, record.key.attemptId]));
-  if (retryTaskIds?.some(id => !eligible.has(id))) throw new Error("Retry selection contains a task without a current network failure");
-  const restart = retryTaskIds ? new Set(retryTaskIds) : sourceWasLocked ? new Set(resume!.restartTaskIds) : null;
+  const eligible = new Map(current.filter(isManualRetryEligible).map(record => [record.key.unitId, record.key.attemptId]));
+  if (retryUnitIds?.some(id => !eligible.has(id))) throw new Error("Retry selection contains a task without a current network failure");
+  const restart = retryUnitIds ? new Set(retryUnitIds) : sourceWasLocked ? new Set(resume!.restartUnitIds) : null;
   const originals = new Map<string, TaskJob>(selected.map(ref => [ref.id, {
-    runId: manifest.runId, taskId: ref.id, attemptId: randomUUID(), ref, configFingerprint: manifest.configFingerprint,
+    runId: manifest.runId, unitId: ref.id, attemptId: randomUUID(), ref, configFingerprint: manifest.configFingerprint,
   }]));
-  const jobs = [...originals.values()].filter(job => restart === null || restart.has(job.taskId));
+  const jobs = [...originals.values()].filter(job => restart === null || restart.has(job.unitId));
   const taskNumbers = new Map(selected.map((ref, index) => [ref.id, index + 1]));
-  const preparedTaskIds = new Set<string>();
-  const completedTaskIds = new Set(current.map(record => record.key.taskId));
-  for (const job of jobs) completedTaskIds.delete(job.taskId);
+  const preparedUnitIds = new Set<string>();
+  const completedUnitIds = new Set(current.map(record => record.key.unitId));
+  for (const job of jobs) completedUnitIds.delete(job.unitId);
   const taskProgress: ProgressListener = event => {
-    const taskNumber = event.taskId === undefined ? undefined : taskNumbers.get(event.taskId);
-    if (event.taskId && event.live?.status === "started") completedTaskIds.delete(event.taskId);
-    if (event.taskId && event.live?.status === "completed" && event.live.preparation) preparedTaskIds.add(event.taskId);
-    onProgress?.({ ...event, summary: { total: selected.length, prepared: preparedTaskIds.size, completed: completedTaskIds.size },
+    const taskNumber = event.unitId === undefined ? undefined : taskNumbers.get(event.unitId);
+    if (event.unitId && event.live?.status === "started") completedUnitIds.delete(event.unitId);
+    if (event.unitId && event.live?.status === "completed" && event.live.preparation) preparedUnitIds.add(event.unitId);
+    onProgress?.({ ...event, summary: { total: selected.length, prepared: preparedUnitIds.size, completed: completedUnitIds.size },
       ...(taskNumber === undefined ? {} : { taskNumber, taskTotal: selected.length }) });
   };
   const sensitiveValues = [...Object.values(config.auths).map(auth => auth.value)];
@@ -306,7 +306,7 @@ export async function executeEngine({
     const failure = classifyError(error, { phase: "prepare", component: "environment", fallbackCode: "ENV_PREPARATION_FAILED", secrets: sensitiveValues });
     const record = await runTask({ job, preparation: { state: "failed", failure } },
       components, source, signal, { sensitiveValues, onProgress: taskProgress });
-    taskProgress({ phase: "prepare", taskId: job.taskId, attemptId: job.attemptId, error: true,
+    taskProgress({ phase: "prepare", unitId: job.unitId, attemptId: job.attemptId, error: true,
       ...(record.errors[0] ? { failure: record.errors[0] } : {}), message: `Environment preparation failed; task is invalid: ${message}` });
     return record;
   };
@@ -339,7 +339,7 @@ export async function executeEngine({
     components.scheduler.validateCapacity?.(jobs.length);
     if (restart) {
       progress("recover", "Recovering interrupted environments");
-      const keys = previousAttempts.filter(attempt => restart.has(attempt.key.taskId) ||
+      const keys = previousAttempts.filter(attempt => restart.has(attempt.key.unitId) ||
         attempt.record && hasUnconfirmedCleanup(attempt.record)).map(attempt => attempt.key);
       // Distributed schedulers clean their own execution nodes; the coordinator
       // itself has no runtime (e.g. the Ray head has no Docker daemon).
@@ -373,10 +373,10 @@ export async function executeEngine({
       policy.eligible(structuredClone(record));
     for (const attempt of previousAttempts) {
       if (attempt.record && eligibleForRetry(attempt.record))
-        retryCounts.set(attempt.key.taskId, (retryCounts.get(attempt.key.taskId) ?? 0) + 1);
+        retryCounts.set(attempt.key.unitId, (retryCounts.get(attempt.key.unitId) ?? 0) + 1);
     }
     const canRetry = (record: AttemptRecord) => !schedulerSignal.aborted &&
-      (retryCounts.get(record.key.taskId) ?? 0) < maxRetries && eligibleForRetry(record);
+      (retryCounts.get(record.key.unitId) ?? 0) < maxRetries && eligibleForRetry(record);
     taskQueue = retry;
     const cancelQueue = () => retry.close();
     schedulerSignal.addEventListener("abort", cancelQueue, { once: true });
@@ -388,7 +388,7 @@ export async function executeEngine({
     const dispatched = new Map<string, DispatchEntry>();
     const executor: TaskExecutor = async (job, taskSignal) => {
       const entry = dispatched.get(job.attemptId);
-      if (!entry || entry.job.taskId !== job.taskId || entry.job.runId !== job.runId)
+      if (!entry || entry.job.unitId !== job.unitId || entry.job.runId !== job.runId)
         throw new TypeError("Scheduler executor received an unknown attempt");
       dispatched.delete(job.attemptId);
       const record = await runTask(entry, components, source, taskSignal, {
@@ -403,14 +403,14 @@ export async function executeEngine({
       // Abort before returning to a scheduler that may immediately refill a slot.
       if ((!isEvaluationComplete(record) && config.experiment.run.onError !== "continue" && !canRetry(record)) || requiresDispatchStop(record) || hasUnconfirmedCleanup(record) ||
         record.errors.some(error => error.code === "ENV_PREPARED_IMAGE_LOST"))
-        runController.abort(new Error(`Task ${job.taskId} failed; stopping queued dispatch`));
+        runController.abort(new Error(`Task ${job.unitId} failed; stopping queued dispatch`));
       return record;
     };
     // Initial readiness, automatic recovery and manual reruns share slots.
     if (dispatch.pipeline) retry.setInitialSource(dispatch.entries);
     else {
       for (const entry of dispatch.entries)
-        retry.add(entry, retryTaskIds ? eligible.get(entry.job.taskId) : undefined);
+        retry.add(entry, retryUnitIds ? eligible.get(entry.job.unitId) : undefined);
       retry.initialComplete();
     }
     try {
@@ -423,11 +423,11 @@ export async function executeEngine({
     const recoveryProducer = (async function* () {
       for await (const { job, preparation, expectedFailure: expected } of retry) {
         if (expected) {
-          const current = components.store.currentTaskResult ? await components.store.currentTaskResult(job.taskId)
-            : (await components.store.snapshot()).records.find(record => record.key.taskId === job.taskId);
+          const current = components.store.currentUnitResult ? await components.store.currentUnitResult(job.unitId)
+            : (await components.store.snapshot()).records.find(record => record.key.unitId === job.unitId);
           if (!current || current.key.attemptId !== expected || !isManualRetryEligible(current)) { retry.discard(job); continue; }
         }
-        if (preparation.state === "on-demand" && originals.get(job.taskId)?.attemptId !== job.attemptId) {
+        if (preparation.state === "on-demand" && originals.get(job.unitId)?.attemptId !== job.attemptId) {
           const prepared = await prepareRetryTask(job, {
             components, source, signal: recoverySignal, run: config.experiment.run, sensitiveValues, onProgress: taskProgress,
           });
@@ -456,37 +456,37 @@ export async function executeEngine({
     for await (const record of records) {
       dispatched.delete(record.key.attemptId);
       retry.complete(record);
-      const original = originals.get(record.key.taskId);
+      const original = originals.get(record.key.unitId);
       // Enqueue synchronously with complete(), before the queue can close or a
       // manual retry can reserve the same task. The failed attempt is persisted.
       const automaticRetry = canRetry(record) && original !== undefined &&
         retry.add(onDemand({ ...original, attemptId: randomUUID() }), record.key.attemptId);
-      if (automaticRetry) retryCounts.set(record.key.taskId, (retryCounts.get(record.key.taskId) ?? 0) + 1);
-      else completedTaskIds.add(record.key.taskId);
+      if (automaticRetry) retryCounts.set(record.key.unitId, (retryCounts.get(record.key.unitId) ?? 0) + 1);
+      else completedUnitIds.add(record.key.unitId);
       for (const error of record.errors)
         taskProgress({
           phase: error.phase,
-          taskId: record.key.taskId,
+          unitId: record.key.unitId,
           attemptId: record.key.attemptId,
           error: !isEvaluationComplete(record),
           failure: error,
           message: failureMessage(error),
         });
       if (automaticRetry) {
-        taskProgress({ phase: "retry", taskId: record.key.taskId, attemptId: record.key.attemptId, warning: true,
-          message: (policy?.message ?? "Restarting evaluation unit.") + " (" + retryCounts.get(record.key.taskId) + "/" + maxRetries + " automatic retries)" });
+        taskProgress({ phase: "retry", unitId: record.key.unitId, attemptId: record.key.attemptId, warning: true,
+          message: (policy?.message ?? "Restarting evaluation unit.") + " (" + retryCounts.get(record.key.unitId) + "/" + maxRetries + " automatic retries)" });
         continue;
       }
       taskProgress({
-        phase: "task",
-        taskId: record.key.taskId,
+        phase: "unit",
+        unitId: record.key.unitId,
         attemptId: record.key.attemptId,
-        message: `Finished: ${attemptStatus(record)}${attemptTimeoutKind(record) ? ` (${attemptTimeoutKind(record)})` : ""}; score=${evaluationScore(record) ?? "none"}; progress ${completedTaskIds.size}/${selected.length}`,
+        message: `Finished: ${attemptStatus(record)}${attemptTimeoutKind(record) ? ` (${attemptTimeoutKind(record)})` : ""}; score=${evaluationScore(record) ?? "none"}; progress ${completedUnitIds.size}/${selected.length}`,
       });
       if ((!isEvaluationComplete(record) && config.experiment.run.onError !== "continue") || requiresDispatchStop(record) || hasUnconfirmedCleanup(record)) {
         taskProgress({
-          phase: "task",
-          taskId: record.key.taskId,
+          phase: "unit",
+          unitId: record.key.unitId,
           attemptId: record.key.attemptId,
           error: true,
           message: manifest.protocol.recovery === "single-run"
@@ -497,7 +497,7 @@ export async function executeEngine({
         });
         runController.abort(
           new Error(
-            `Task ${record.key.taskId} ended with status ${attemptStatus(record)}; aborting the run (run.onError=abort)`,
+            `Task ${record.key.unitId} ended with status ${attemptStatus(record)}; aborting the run (run.onError=abort)`,
           ),
         );
         break;
@@ -527,10 +527,10 @@ export async function executeEngine({
       if (pipeline && !signal.aborted) {
         const roundId = pipeline.roundId;
         const snapshot = await components.store.snapshot();
-        const pending = new Set(snapshot.pendingTaskIds);
+        const pending = new Set(snapshot.pendingUnitIds);
         const round = snapshot.run.preparationRounds?.find(item => item.id === roundId);
-        const failedPreparation = new Set(round?.tasks?.filter(item => item.status === "error").map(item => item.taskId));
-        for (const job of jobs.filter(item => pending.has(item.taskId) && failedPreparation.has(item.taskId)))
+        const failedPreparation = new Set(round?.tasks?.filter(item => item.status === "error").map(item => item.unitId));
+        for (const job of jobs.filter(item => pending.has(item.unitId) && failedPreparation.has(item.unitId)))
           await savePreparationFailure({ ...job, attemptId: randomUUID() }, error);
       }
       await components.store.updateRun({

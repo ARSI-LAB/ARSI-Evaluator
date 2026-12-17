@@ -2,7 +2,7 @@ import { expect, test, vi } from "vitest";
 import { RayControl } from "../../src/infrastructure/ray/control.js";
 import { validateRemoteJob } from "../../src/infrastructure/ray/protocol.js";
 
-const key = { runId: "run", taskId: "task", attemptId: "preparation" };
+const key = { runId: "run", unitId: "task", attemptId: "preparation" };
 const versions = { fixture: "1" };
 const job = {
   schemaVersion: 3, protocolDigest: "a".repeat(64),

@@ -1,4 +1,4 @@
-import type { EvaluationProtocol, TaskSource } from "../../../core/contracts/protocol.js";
+import type { EvaluationProtocol, UnitSource } from "../../../core/contracts/protocol.js";
 import type { EffectiveConfig } from "../../../core/contracts/config.js";
 import type { PreparedWorkload } from "../workload.js";
 import { isWorkloadBenchmark, parseWorkload } from "../contracts.js";
@@ -6,7 +6,7 @@ import { inferenceCodec, type InferenceResult } from "../result.js";
 import { executeWorkload } from "../execute.js";
 import { measurementDirectory } from "./layout.js";
 
-export function inferenceProtocol(config: EffectiveConfig, benchmark: TaskSource): EvaluationProtocol<PreparedWorkload, InferenceResult> {
+export function inferenceProtocol(config: EffectiveConfig, benchmark: UnitSource): EvaluationProtocol<PreparedWorkload, InferenceResult> {
   if (!isWorkloadBenchmark(benchmark)) throw new TypeError("Inference requires a workload benchmark");
   const service = config.components.driver?.service;
   return {

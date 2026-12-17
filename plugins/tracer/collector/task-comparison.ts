@@ -26,8 +26,8 @@ export function compareTasks(outcomes: Obj[], previousOutcomes: Obj[]) {
   const regressed: string[] = [];
   const improved: string[] = [];
   const rewardDrops: { task_id: string; before: number; after: number; delta: number }[] = [];
-  for (const [taskId, outcome] of current.tasks) {
-    const previous = parent.tasks.get(taskId);
+  for (const [unitId, outcome] of current.tasks) {
+    const previous = parent.tasks.get(unitId);
     if (!previous) continue;
     const before = previous.reward;
     const after = outcome.reward;
@@ -37,8 +37,8 @@ export function compareTasks(outcomes: Obj[], previousOutcomes: Obj[]) {
       samples++;
       // SQLite returns 0/1 while direct callers can supply booleans.
       if (Boolean(outcome.success) !== Boolean(previous.success)) {
-        if (outcome.success) improved.push(taskId);
-        else regressed.push(taskId);
+        if (outcome.success) improved.push(unitId);
+        else regressed.push(unitId);
         continue;
       }
       if (outcome.success) passedBoth++;
@@ -46,7 +46,7 @@ export function compareTasks(outcomes: Obj[], previousOutcomes: Obj[]) {
     if (!scored || before <= 0) continue;
     const drop = before - after;
     if (drop >= REWARD_ABS_DROP && drop / before >= REWARD_REL_DROP) {
-      rewardDrops.push({ task_id: taskId, before: round(before, 4), after: round(after, 4), delta: round(-drop, 4) });
+      rewardDrops.push({ task_id: unitId, before: round(before, 4), after: round(after, 4), delta: round(-drop, 4) });
     }
   }
   const paired = {

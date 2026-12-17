@@ -8,7 +8,7 @@
 
 | 想做什么 | 需要提供 | 怎样控制规模 |
 | --- | --- | --- |
-| 答题或操作工具（`harness`） | 题库和 `services`。要换作答工具可写 `evaluation.solver` | `run.maxTasks` 限题数，`scheduler.concurrency` 限同时执行的任务数 |
+| 答题或操作工具（`harness`） | 题库和 `services`。要换作答工具可写 `evaluation.solver` | `run.maxUnits` 限题数，`scheduler.concurrency` 限同时执行的任务数 |
 | 测推理服务（`infer-engine`） | `evaluation.target` 和 `evaluation.workload` | 在负载中设请求量或会话数，用 `evaluation.concurrency` 选择并发档 |
 | 测已有算子（`operator`） | `benchmark.config.manifest` 指向候选清单 | 按清单和操作选择候选，本机串行执行 |
 
@@ -56,7 +56,7 @@ services:
     api_key: "${MODEL_API_KEY}"
 benchmark: gsm8k
 run:
-  maxTasks: 1
+  maxUnits: 1
 ```
 
 这份 AISBench 配置每档压测 100 条 TextVQA 输入，先测性能，再收集诊断数据。把配置保存到包含 [targets.yaml](../../plugins/aisbench/playbook/targets.yaml) 的目录，并先按实际服务、发压机和安装路径修改 `vllm-tp2`。也可以[直接写入目标配置](benchmarks/inference-workloads.zh-CN.md)。
@@ -143,7 +143,7 @@ scheduler:
   concurrency: 8
 
 run:
-  taskIds:
+  unitIds:
     - fastapi-deprecation-response-headers
   timeoutSeconds: 18000
 
@@ -232,17 +232,17 @@ run:
 
 以下按题选取的写法适用于 Harness。推理压测请改用[负载和并发设置](benchmarks/inference-workloads.zh-CN.md)。
 
-`run.offset` 表示跳过前多少道题，必须是非负安全整数；省略或设为 `0` 时从第一题开始。`run.maxTasks` 表示本次最多运行多少道题，必须是正整数；省略或设为 `null` 时运行剩余全部题目。例如，从第 11 题开始运行 5 道题（第 11～15 题）：
+`run.offset` 表示跳过前多少道题，必须是非负安全整数；省略或设为 `0` 时从第一题开始。`run.maxUnits` 表示本次最多运行多少道题，必须是正整数；省略或设为 `null` 时运行剩余全部题目。例如，从第 11 题开始运行 5 道题（第 11～15 题）：
 
 ```yaml
 run:
   offset: 10
-  maxTasks: 5
+  maxUnits: 5
 ```
 
-默认按 Benchmark 枚举顺序选题。同时设置 `run.taskIds` 时先筛选候选题目，仍保留来源顺序。将 `run.sampling.strategy` 设为 `random`、`run.sampling.seed` 设为 `42` 后，再按固定种子打乱候选顺序。随后跳过 `offset` 道题，最后取最多 `maxTasks` 道题。要按原题库位置连续运行，请省略 `taskIds` 和 `sampling`。
+默认按 Benchmark 枚举顺序选题。同时设置 `run.unitIds` 时先筛选候选题目，仍保留来源顺序。将 `run.sampling.strategy` 设为 `random`、`run.sampling.seed` 设为 `42` 后，再按固定种子打乱候选顺序。随后跳过 `offset` 道题，最后取最多 `maxUnits` 道题。要按原题库位置连续运行，请省略 `unitIds` 和 `sampling`。
 
-剩余题目不足 `maxTasks` 时运行实际剩余题目；`offset` 大于或等于候选题数时会报选题为空。CLI 和 SDK 均支持 YAML 中的这两个参数，`--dry-run` 使用相同规则，可在正式运行前查看所选任务 ID。续跑需保持原来的 `offset` 和其他选题配置。CLI 的 `--task-ids-file` 会覆盖 YAML 选题，忽略 YAML 中的 `offset`、`maxTasks` 和 `sampling`。
+剩余题目不足 `maxUnits` 时运行实际剩余题目；`offset` 大于或等于候选题数时会报选题为空。CLI 和 SDK 均支持 YAML 中的这两个参数，`--dry-run` 使用相同规则，可在正式运行前查看所选任务 ID。续跑需保持原来的 `offset` 和其他选题配置。CLI 的 `--unit-ids-file` 会覆盖 YAML 选题，忽略 YAML 中的 `offset`、`maxUnits` 和 `sampling`。
 
 ## Hugging Face 受限数据认证
 

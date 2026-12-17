@@ -109,14 +109,14 @@ async function allocationKey(paths: AttemptPaths): Promise<AttemptKey> {
     };
     if (
       typeof value.key?.runId === "string" &&
-      typeof value.key.taskId === "string" &&
+      typeof value.key.unitId === "string" &&
       typeof value.key.attemptId === "string"
     )
       return value.key as AttemptKey;
   } catch {}
   return {
     runId: basename(dirname(dirname(dirname(paths.root)))) || "unknown",
-    taskId: basename(dirname(dirname(paths.root))) || "unknown",
+    unitId: basename(dirname(dirname(paths.root))) || "unknown",
     attemptId: basename(paths.root) || "unknown",
   };
 }
@@ -426,8 +426,8 @@ export class DockerEnvironment implements Environment {
   }
   private async describeTaskBuild(spec: EnvironmentSpec, platform: ContainerPlatform, signal: AbortSignal, scope?: DockerImageScope) {
     if (!spec.build) throw new DockerEnvironmentError("ENV_IMAGE_REFERENCE_INVALID", "Docker environment requires image or build");
-    const constraintTaskId = scope && Object.hasOwn(this.buildPipConstraints, scope.taskId) ? scope.taskId : "*";
-    const pipConstraints = scope?.service ? [] : this.buildPipConstraints[constraintTaskId] ?? [];
+    const constraintUnitId = scope && Object.hasOwn(this.buildPipConstraints, scope.unitId) ? scope.unitId : "*";
+    const pipConstraints = scope?.service ? [] : this.buildPipConstraints[constraintUnitId] ?? [];
     const context = await validateBuildContext(spec.build.context, spec.build.dockerfile);
     const { modes: sourceModes, hash: sourceHash } = await inspectBuildContext(context.context, signal, "TRANSFER_UNSAFE");
     let network;
@@ -531,16 +531,16 @@ export class DockerEnvironment implements Environment {
     }, observe);
   }
   private async baseImage(spec: EnvironmentSpec, platform: ContainerPlatform, signal: AbortSignal,
-    observe?: (source: PreparationCacheSource) => void, scope?: DockerImageScope, usesTaskSource = true,
+    observe?: (source: PreparationCacheSource) => void, scope?: DockerImageScope, usesUnitSource = true,
     described?: Awaited<ReturnType<DockerEnvironment["describeTaskBuild"]>>, preferred?: string): Promise<ResolvedBaseImage> {
     const archive = this.taskArchive;
-    if (archive && scope && usesTaskSource) {
+    if (archive && scope && usesUnitSource) {
       const reference = spec.image;
       const activity = dockerActivity();
       const load = () => archive.loader.load(scope, platform, signal, observe, preferred);
       if (reference === null) return load().catch((error: unknown) => {
         if (error instanceof TaskArchiveUnavailableError) {
-          const image = `${scope.taskId}/${scope.phase}${scope.service ? `/${scope.service}` : ""}`;
+          const image = `${scope.unitId}/${scope.phase}${scope.service ? `/${scope.service}` : ""}`;
           throw new DockerEnvironmentError("ENV_IMAGE_PULL_FAILED", `Task image archive unavailable for ${image} (${platform}); no registry image declared for fallback`, error);
         }
         throw error;
@@ -558,10 +558,10 @@ export class DockerEnvironment implements Environment {
         onFallback: () => activity?.({ message: `Task image archive unavailable; trying ${reference}`, activity: true }),
       });
     }
-    const reference = await this.taskImage(spec, platform, signal, observe, usesTaskSource, scope, described, preferred);
-    const key = "source:" + createHash("sha256").update(JSON.stringify([reference, platform, usesTaskSource,
+    const reference = await this.taskImage(spec, platform, signal, observe, usesUnitSource, scope, described, preferred);
+    const key = "source:" + createHash("sha256").update(JSON.stringify([reference, platform, usesUnitSource,
       this.network.settings.docker])).digest("hex");
-    const pull = usesTaskSource ? this.pullTaskImage : this.pullImage;
+    const pull = usesUnitSource ? this.pullTaskImage : this.pullImage;
     const resolved = await acquireBaseImage(this.imageInventory, reference, platform, key, pull, signal, scope, preferred);
     return { reference, pinnedReference: resolved.reference, id: resolved.digest };
   }
@@ -612,31 +612,31 @@ export class DockerEnvironment implements Environment {
     const cache: NonNullable<EnvironmentPreparationTimings["cache"]> = {};
     const imageStarted = performance.now();
     const phase = context?.phase ?? "solve";
-    const hasTaskSource = spec.image !== null || Boolean(spec.build);
-    const imageScope = hasTaskSource ? spec.imageScope : undefined;
+    const hasUnitSource = spec.image !== null || Boolean(spec.build);
+    const imageScope = hasUnitSource ? spec.imageScope : undefined;
     const baseName = dockerImageReference(platform, "base", imageScope);
     const finalName = dockerImageReference(platform, phase === "verify" ? "verify" : `solver-${this.solverName}`, imageScope);
     const defaultImage = this.defaultImage === null ? this.nodeImage : this.imageOverrides[this.defaultImage] ?? this.defaultImage;
-    const baseSpec = hasTaskSource ? spec : { ...spec, image: defaultImage };
+    const baseSpec = hasUnitSource ? spec : { ...spec, image: defaultImage };
     let imageMs = 0;
     let runtimeMs = 0;
     const noteImage = () => {
       imageMs = performance.now() - imageStarted;
       onImageReady?.({ imageMs, ...(cache.image === undefined ? {} : { cache: cache.image }) });
     };
-    const archive = this.taskArchive && context && hasTaskSource ? this.taskArchive.loader.source(context, platform) : undefined;
+    const archive = this.taskArchive && context && hasUnitSource ? this.taskArchive.loader.source(context, platform) : undefined;
     const describe = baseSpec.image === null && !archive
       ? await this.describeTaskBuild(baseSpec, platform, signal, context) : undefined;
-    const reference = baseSpec.image !== null && hasTaskSource && Object.hasOwn(this.imageOverrides, baseSpec.image)
+    const reference = baseSpec.image !== null && hasUnitSource && Object.hasOwn(this.imageOverrides, baseSpec.image)
       ? this.imageOverrides[baseSpec.image]! : baseSpec.image;
     const source = archive ?? describe?.buildTag ?? reference;
     const acquireMain = async (active: AbortSignal): Promise<ResolvedBaseImage> => {
-      if (!hasTaskSource && (baseSpec.image === this.nodeImage || baseSpec.image === this.nodeImage.split("@")[0])) {
+      if (!hasUnitSource && (baseSpec.image === this.nodeImage || baseSpec.image === this.nodeImage.split("@")[0])) {
         const id = await nodeRuntime.nodeImageDigest(active, baseName);
         cache.image = "reference";
         return { reference: baseSpec.image!, pinnedReference: nodeRuntime.nodeImage, id };
       }
-      return this.baseImage(baseSpec, platform, active, cacheSource => { cache.image = cacheSource; }, context, hasTaskSource, describe,
+      return this.baseImage(baseSpec, platform, active, cacheSource => { cache.image = cacheSource; }, context, hasUnitSource, describe,
         phase === "verify" ? finalName : baseName);
     };
     const prepareMain = async (active: AbortSignal, verifyKey?: string) => {
@@ -700,7 +700,7 @@ export class DockerEnvironment implements Environment {
       if (name === "main") continue;
       const sidecar: EnvironmentSpec = { workdir: "/", image: service.image, initialFiles: [], runtime: [],
         ...(service.build ? { build: service.build } : {}) };
-      const scope: DockerImageScope = { taskId: context?.taskId ?? "shared", phase: context?.phase ?? "solve", service: name };
+      const scope: DockerImageScope = { unitId: context?.unitId ?? "shared", phase: context?.phase ?? "solve", service: name };
       const describeSidecar = sidecar.image === null && !this.taskArchive
         ? await this.describeTaskBuild(sidecar, platform, signal, scope) : undefined;
       const sidecarSource = this.taskArchive ? this.taskArchive.loader.source(scope, platform) : describeSidecar?.buildTag ??
@@ -728,7 +728,7 @@ export class DockerEnvironment implements Environment {
     this.validatePreparation(spec, phase);
     const workdir = containerWorkdir(spec.workdir);
     const key = await allocationKey(paths);
-    const context = { taskId: key.taskId, phase };
+    const context = { unitId: key.unitId, phase };
     const receipt = readDockerPreparationReceipt(spec.prepared);
     const { value: session } = await this.imageInventory.hold(receipt ? undefined : this.imageOwner(context), signal,
       release => withDockerActivity(activity, async () => {

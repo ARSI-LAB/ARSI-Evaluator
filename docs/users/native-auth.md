@@ -52,7 +52,7 @@ evaluation:
     name: codex
 environment: local
 run:
-  maxTasks: 1
+  maxUnits: 1
 ```
 
 Pin the source with `auth: { mode: native, source: system }` or `auth: { mode: native, source: managed }`. Only the selected solver service can use native login. Give HTTP judges and verifiers separate direct or gateway services. Omit `gateway`, `api`, `provider`, `base_url` and `api_key` on the native service. Model name overrides are supported. Endpoint and credential overrides are rejected. Native mode rejects explicit request retries, all-tools-off and output limits for Codex, Kimi and ZCode, and context overrides for Kimi and ZCode.

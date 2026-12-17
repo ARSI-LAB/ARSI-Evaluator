@@ -15,7 +15,7 @@ afterEach(async () => { await Promise.all(roots.splice(0).map(root => rm(root, {
 async function attempt(signal = new AbortController().signal): Promise<AttemptContext> {
   const agent = await mkdtemp(join(tmpdir(), "trae-protocol-"));
   roots.push(agent);
-  return { key: { runId: "run", taskId: "task", attemptId: "attempt" }, paths: { root: agent, agent, verifier: agent, artifacts: agent }, signal };
+  return { key: { runId: "run", unitId: "task", attemptId: "attempt" }, paths: { root: agent, agent, verifier: agent, artifacts: agent }, signal };
 }
 
 async function* chunks(...values: Uint8Array[]) { yield* values; }

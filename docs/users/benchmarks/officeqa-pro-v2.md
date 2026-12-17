@@ -46,7 +46,7 @@ JSON/PDF, single-machine, and Ray Playbooks have no task limits and run all 90 q
 arsi-evaluator run playbook/officeqa-pro-v2/officeqa-pro-v2-parsed-json-full.yaml
 ```
 
-For a small check, add `run.maxTasks: 2`. Select an ID with `run.taskIds: ["0"]`; quote numeric IDs to keep strings. Limiting questions does not shrink the corpus. Start a new run when switching to all tasks.
+For a small check, add `run.maxUnits: 2`. Select an ID with `run.unitIds: ["0"]`; quote numeric IDs to keep strings. Limiting questions does not shrink the corpus. Start a new run when switching to all tasks.
 
 ## Document Formats and Options
 

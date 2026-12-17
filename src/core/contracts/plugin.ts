@@ -12,7 +12,7 @@ import type { TaskScheduler } from "./scheduler.js";
 export type PluginRole = "benchmark" | "environment" | "metrics" | "reporter" | "store" | "scheduler";
 
 export type RoleImplementations = {
-  benchmark: import("./protocol.js").TaskSource;
+  benchmark: import("./protocol.js").UnitSource;
   environment: Environment;
   metrics: Metrics;
   reporter: Reporter;

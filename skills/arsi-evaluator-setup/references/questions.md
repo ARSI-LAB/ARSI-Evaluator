@@ -26,7 +26,7 @@
 - 使用书面语与准确术语，不使用口语化表达（如“跑几道题”“同时跑几个”“都按默认”）。
 - 不将标签、命令或“默认：无，必须由你提供”等模板句写入问句。
 - 每个必选问题给出“比如 <名称>”的示例，并说明可用哪个命令查询更多信息。
-- 字段名可以出现，但需附中文说明，例如“运行任务数量（`run.maxTasks`）”。
+- 字段名可以出现，但需附中文说明，例如“运行任务数量（`run.maxUnits`）”。
 
 判断规则：
 
@@ -74,7 +74,7 @@
 
 | 问题 | 标签 | 默认/推荐 | 说明与示例 |
 | --- | --- | --- | --- |
-| 运行任务数量。 | 可选 | 全量；首次建议 2～10 条 | 写入 `run.maxTasks`；指定 ID 用 `run.taskIds`，跳过前 N 题用 `run.offset`；需要可复现抽样时将 `run.sampling.strategy` 设为 `random`、`run.sampling.seed` 设为 `42`。 |
+| 运行任务数量。 | 可选 | 全量；首次建议 2～10 条 | 写入 `run.maxUnits`；指定 ID 用 `run.unitIds`，跳过前 N 题用 `run.offset`；需要可复现抽样时将 `run.sampling.strategy` 设为 `random`、`run.sampling.seed` 设为 `42`。 |
 | 并发度。 | 可选 | `1` | 写入 `scheduler.concurrency`；首次保持 1，确认单题链路后再提高。并发受 CPU、内存、Docker、模型服务限流和磁盘影响。 |
 | 是否还有其他默认项需要修改？ | 可选 | 不需要 | 用户点名后再修改具体项，例如 `output.directory`、`run.timeoutSeconds`、`environment`、`run.preparation.*`、`run.onError`、`benchmark.config`、`services.<name>.api`。 |
 
@@ -82,7 +82,7 @@
 
 - 只询问用户真正会关心的项，不逐项确认 `hardware`、`store`、`reporter` 等。
 - 不要在未确认宿主机资源时承诺“安全并发”；并发是上限，不是自动容量规划。
-- 不确定任务 ID 时，可运行 `arsi-evaluator run <yaml> --dry-run` 枚举；它只输出 `taskIds`，不打印输出目录，也不校验路径，且可能下载数据。输出路径以 `inspect` 的结果为准。
+- 不确定任务 ID 时，可运行 `arsi-evaluator run <yaml> --dry-run` 枚举；它只输出 `unitIds`，不打印输出目录，也不校验路径，且可能下载数据。输出路径以 `inspect` 的结果为准。
 - 改选题或并发后需要新建 run；不要把不同范围的运行当成同一次续跑。
 
 ## 不要问的字段

@@ -142,24 +142,24 @@ export function renderAgentXTables(value: JsonValue | undefined): string[] {
   const summaries = metric.points.map(value => {
     const point = expectRecord(value, "AgentX report point");
     const summary = point.measurement === null ? null : parseAgentXSummary(point.measurement);
-    if (!diagnosticOnly(point)) lines.push(`| ${escape(String(point.taskId))} | ${escape(String(point.status))} | ${summary?.measuredConcurrency ?? summary?.workload.concurrency ?? "—"} | ${summary ? `${summary.workload.mode} / ${summary.workload.variant}` : "—"} | ${summary?.upstreamSubmissionValid ?? "—"} | ${summary?.comparable ?? "—"} | ${number(summary?.profiling.requests?.mean)} / ${number(summary?.profiling.errors?.mean)} | ${number(summary?.profiling.duration?.mean)} |`);
-    return { taskId: String(point.taskId), summary, collections: point.collections };
+    if (!diagnosticOnly(point)) lines.push(`| ${escape(String(point.unitId))} | ${escape(String(point.status))} | ${summary?.measuredConcurrency ?? summary?.workload.concurrency ?? "—"} | ${summary ? `${summary.workload.mode} / ${summary.workload.variant}` : "—"} | ${summary?.upstreamSubmissionValid ?? "—"} | ${summary?.comparable ?? "—"} | ${number(summary?.profiling.requests?.mean)} / ${number(summary?.profiling.errors?.mean)} | ${number(summary?.profiling.duration?.mean)} |`);
+    return { unitId: String(point.unitId), summary, collections: point.collections };
   });
   if (hasPerformance) lines.push("", metric.points.length > 1 ? "### 并发点性能对比" : "### 测量点性能", "",
     "| 测量点 | 会话并发 | 输出吞吐 (tokens/sec) | 总 token 吞吐 (tokens/sec) | TTFT P50 / P95 (ms) | ITL P50 / P95 (ms) | 请求延迟 P95 (ms) | TPOT P50 / P95 (ms) | 吞吐 (req/s) |",
     "| --- | --- | --- | --- | --- | --- | --- | --- | --- |");
-  for (const { taskId, summary } of summaries) {
+  for (const { unitId, summary } of summaries) {
     if (!hasPerformance) continue;
     const stats = summary?.profiling;
-    lines.push(`| ${escape(taskId)} | ${summary?.measuredConcurrency ?? summary?.workload.concurrency ?? "—"} | ${number(stats?.outputThroughput?.mean)} | ${number(stats?.totalThroughput?.mean)} | ${number(stats?.ttft?.p50)} / ${number(stats?.ttft?.p95)} | ${number(stats?.itl?.p50)} / ${number(stats?.itl?.p95)} | ${number(stats?.requestLatency?.p95)} | ${number(stats?.tpot?.p50)} / ${number(stats?.tpot?.p95)} | ${number(stats?.requestThroughput?.mean)} |`);
+    lines.push(`| ${escape(unitId)} | ${summary?.measuredConcurrency ?? summary?.workload.concurrency ?? "—"} | ${number(stats?.outputThroughput?.mean)} | ${number(stats?.totalThroughput?.mean)} | ${number(stats?.ttft?.p50)} / ${number(stats?.ttft?.p95)} | ${number(stats?.itl?.p50)} / ${number(stats?.itl?.p95)} | ${number(stats?.requestLatency?.p95)} | ${number(stats?.tpot?.p50)} / ${number(stats?.tpot?.p95)} | ${number(stats?.requestThroughput?.mean)} |`);
   }
   const labels: Record<string, string> = { ttft: "TTFT", tpot: "TPOT", requestThroughput: "请求吞吐", itl: "ITL", requestLatency: "请求延迟",
     inputThroughput: "输入吞吐", outputThroughput: "输出吞吐", totalThroughput: "总 token 吞吐",
     interactivity: "Interactivity", fullResponseInteractivity: "Full-response Interactivity" };
-  const row = (taskId: string, name: string, stat: AgentXStatistic | null | undefined) =>
-    `| ${escape(taskId)} | ${name} | ${stat?.unit ?? "—"} | ${number(stat?.mean)} | ${number(stat?.p50)} | ${number(stat?.p95)} | ${number(stat?.p99)} | ${stat?.count ?? "—"} |`;
-  for (const { taskId, summary, collections } of summaries) {
-    lines.push("", `### 测量点 ${escape(taskId)}`, "");
+  const row = (unitId: string, name: string, stat: AgentXStatistic | null | undefined) =>
+    `| ${escape(unitId)} | ${name} | ${stat?.unit ?? "—"} | ${number(stat?.mean)} | ${number(stat?.p50)} | ${number(stat?.p95)} | ${number(stat?.p99)} | ${stat?.count ?? "—"} |`;
+  for (const { unitId, summary, collections } of summaries) {
+    lines.push("", `### 测量点 ${escape(unitId)}`, "");
     if (Array.isArray(collections)) for (const item of collections) {
       const c = expectRecord(item, "AgentX collection");
       if (c.performanceStatus !== undefined) lines.push("正式压测 · " + escape(String(c.performanceStatus)), "");
@@ -189,7 +189,7 @@ export function renderAgentXTables(value: JsonValue | undefined): string[] {
     }
     lines.push("| 测量点 | 指标 | 单位 | 均值 | P50 | P95 | P99 | 样本数 |",
       "| --- | --- | --- | --- | --- | --- | --- | --- |");
-    for (const [key, label] of Object.entries(labels)) lines.push(row(taskId, label, summary.profiling[key]));
+    for (const [key, label] of Object.entries(labels)) lines.push(row(unitId, label, summary.profiling[key]));
     lines.push("", `Harness ${summary.harnessVersion}；数据 ${escape(summary.workload.dataset)} @ ${summary.workload.revision}；tokenizer ${escape(summary.lexicon.source)} @ ${escape(summary.lexicon.revision)}。`, "",
       `预热：请求 ${number(summary.warmup.requests?.mean)}；输入 token ${number(summary.warmup.inputTokens?.mean)}；输出 token ${number(summary.warmup.outputTokens?.mean)}。`, "",
       `上游无效原因：${escape(summary.upstreamInvalidReasons.join(", ")) || "—"}；本地不可比原因：${escape(summary.incomparableReasons.join(", ")) || "—"}。`, "");
@@ -206,12 +206,12 @@ export function renderAgentXTables(value: JsonValue | undefined): string[] {
         "| 测量点 | 指标与口径 | 单位 | 均值 | P50 | P95 | P99 | 样本数 |",
         "| --- | --- | --- | --- | --- | --- | --- | --- |");
       for (const [key, label] of Object.entries({ ttft: "TTFT", ttfo: "TTFO（首个输出 token）", requestLatency: "请求延迟" })) {
-        lines.push(row(taskId, `${label} 原始`, summary.profiling[key]));
-        lines.push(row(taskId, `${label} 扣除 RTT 后`, network.adjusted[key]));
+        lines.push(row(unitId, `${label} 原始`, summary.profiling[key]));
+        lines.push(row(unitId, `${label} 扣除 RTT 后`, network.adjusted[key]));
       }
       lines.push("", "修正值直接读取官方 Harness 导出，保留原始延迟；ITL、吞吐及上方性能对比表不做 RTT 扣减。平均 TCP RTT 只校准客户端到端点的往返估算，不能消除所有代理、传输或客户端开销。未导出的值显示 —，不补算。", "");
     }
-    const rawPoint = metric.points.find((p: Record<string, unknown>) => String(p.taskId) === taskId) as Record<string, unknown> | undefined;
+    const rawPoint = metric.points.find((p: Record<string, unknown>) => String(p.unitId) === unitId) as Record<string, unknown> | undefined;
     const measurement = rawPoint?.measurement as Record<string, unknown> | undefined;
     if (summary.replayCoverage) {
       const coverage = summary.replayCoverage;

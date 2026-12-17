@@ -65,16 +65,16 @@ test.skipIf(process.platform === "win32").each(["continue", "abort"] as const)(
     const configPath = await prepareOperation("full-call", "passed", 1.25, onError);
     const result = await new Evaluator().run({ configPath, env: {} });
     if (result.kind !== "local") throw new Error("expected local run");
-    const { records, pendingTaskIds, run } = result.snapshot;
+    const { records, pendingUnitIds, run } = result.snapshot;
     expect(run.status).toBe("error");
-    expect(records.find(record => record.key.taskId === "missing-replay")).toMatchObject({
+    expect(records.find(record => record.key.unitId === "missing-replay")).toMatchObject({
       executionStatus: "failed", assessment: { status: "unavailable" },
       errors: [{ code: "TASK_DATA_INVALID", phase: "prepare", message: expect.stringContaining("replay") }],
     });
     const valid = ["first", "last"];
-    expect(records.filter(record => record.assessment.status === "valid").map(record => record.key.taskId).sort())
+    expect(records.filter(record => record.assessment.status === "valid").map(record => record.key.unitId).sort())
       .toEqual(onError === "continue" ? valid : []);
-    expect(pendingTaskIds).toEqual(onError === "continue" ? [] : valid);
+    expect(pendingUnitIds).toEqual(onError === "continue" ? [] : valid);
   });
 
 test("changing a locked kernel input invalidates the entire plan even with a task-local error", async () => {

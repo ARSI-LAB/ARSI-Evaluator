@@ -22,7 +22,7 @@ export function officeQAVerificationRuntime(docker: string, network?: import("..
     async materialize(task, signal) {
       const acquire = () => materializeVerifierImage(docker, "python:3.12-slim", signal, network, inventory, { dataset: "officeqa-pro-v2" });
       return { image: inventory && configFingerprint
-        ? await inventory.use({ configFingerprint, taskId: task.input.id, phase: "verify" }, signal, acquire)
+        ? await inventory.use({ configFingerprint, unitId: task.input.id, phase: "verify" }, signal, acquire)
         : await acquire() };
     },
     recoverAttempts: (keys, signal) => recoverVerifierContainers(docker, keys, signal),

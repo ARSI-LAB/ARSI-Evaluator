@@ -1,7 +1,7 @@
 import { planBenchmarkRun } from "../plan-run.js";
 import type { HarnessBenchmark } from "../../contracts/benchmark.js";
 import type { PreparedTask } from "../../contracts/task.js";
-import type { JsonValue, SourceLock, TaskRef } from "../../../../core/contracts/task.js";
+import type { JsonValue, SourceLock, EvaluationUnit } from "../../../../core/contracts/task.js";
 import type { EnvironmentSession } from "../../../../core/contracts/environment.js";
 import type { SolveResult } from "../../contracts/result.js";
 import type { VerifyResult } from "../../../shared/verdict.js";
@@ -61,7 +61,7 @@ export class DefinedBenchmark implements HarnessBenchmark {
     return loaded;
   }
 
-  async *enumerate(source: SourceLock, signal: AbortSignal, activity?: ActivityListener): AsyncIterable<TaskRef> {
+  async *enumerate(source: SourceLock, signal: AbortSignal, activity?: ActivityListener): AsyncIterable<EvaluationUnit> {
     const { rows } = await withDatasetActivity(activity, () => this.load(source, signal));
     for (let index = 0; index < rows.length; index++) {
       signal.throwIfAborted();
@@ -69,7 +69,7 @@ export class DefinedBenchmark implements HarnessBenchmark {
     }
   }
 
-  async prepare(ref: TaskRef, source: SourceLock, signal: AbortSignal): Promise<PreparedTask> {
+  async prepare(ref: EvaluationUnit, source: SourceLock, signal: AbortSignal): Promise<PreparedTask> {
     const index = ref.recordKey;
     if (typeof index !== "number" || !Number.isSafeInteger(index) || index < 0 || ref.id !== `test:${index}`)
       throw new TypeError(`Invalid ${this.definition.name} task reference`);

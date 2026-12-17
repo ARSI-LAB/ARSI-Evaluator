@@ -215,7 +215,7 @@ test("real Harbor local source and batch planning forward directory, checksum an
   const lock = await benchmark.resolveSource(null, signal, activity);
   expect(lines(events)).toContain("Source digests completed: 4 files");
   expect(lines(events)).toContain("Scanning task directory 1/1");
-  const { selected } = await enumerateSelectedTasks(benchmark, lock, { maxTasks: null, taskIds: null }, signal, activity);
+  const { selected } = await enumerateSelectedTasks(benchmark, lock, { maxUnits: null, unitIds: null }, signal, activity);
   const plan = await benchmark.planRun(selected, lock, signal, activity);
   expect(plan.tasks).toHaveLength(1);
   expect(events.some(event => event.message === "Planning task 1/1 fixture/example")).toBe(true);

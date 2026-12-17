@@ -23,7 +23,7 @@ import { storeRun } from "../fixtures/results/store-fixture.js";
 import { measurementFixture } from "../fixtures/engine/inference.js";
 import { source } from "../fixtures/engine/fakes.js";
 import { workload, lexicon, profileExport } from "../fixtures/agentx/export.js";
-import type { SourceLock, TaskRef } from "../../src/core/contracts/task.js";
+import type { SourceLock, EvaluationUnit } from "../../src/core/contracts/task.js";
 import { EvaluatorError } from "../../src/core/errors/evaluator-error.js";
 import { stringify } from "yaml";
 import { runCli } from "../../src/cli/main.js";
@@ -61,7 +61,7 @@ test.each([60, 3600])("HF source locks exact bytes and passes the %s-second wind
   expect(lock.revision).toBe("a".repeat(40));
   expect(lock.files[0]?.sha256).toBe(digest);
   expect(await benchmark.resolveSource(lock, signal())).toEqual(lock);
-  const refs: TaskRef[] = [];
+  const refs: EvaluationUnit[] = [];
   for await (const ref of benchmark.enumerate(lock, signal())) refs.push(ref);
   expect(refs.map(ref => ref.id)).toEqual(["agentx-256k-standard-c1", "agentx-256k-standard-c8"]);
   const plan = await benchmark.planRun(refs, lock, signal());
@@ -85,7 +85,7 @@ test("paired steps lock the same corpus and concurrency and skip diagnostics on 
   const bench = new AgentXBenchmark(parseAgentXConfig({ localPath: dir, cacheDir: join(dir, "cache"), concurrency: [1, 8],
     measurementMode: "all", profiling: { traceDirectory: resolve(dir, "traces") } }), "local");
   const source = await bench.resolveSource(null, signal());
-  const refs: TaskRef[] = [];
+  const refs: EvaluationUnit[] = [];
   for await (const ref of bench.enumerate(source, signal())) refs.push(ref);
   const plan = await bench.planRun(refs, source, signal());
   expect(plan.tasks).toHaveLength(2);
@@ -150,7 +150,7 @@ test.each(["installation", "environment"] as const)("batch preparation limits th
 test("performance payload survives public projection; timeout remains incomplete and resume restarts it", async () => {
   const path = await root(), value = measurementFixture(path);
   cleanup.push(() => value.dispose());
-  value.config.experiment.run.taskIds = ["a"];
+  value.config.experiment.run.unitIds = ["a"];
   value.config.experiment.run.timeoutSeconds = 1;
   value.driver.runWorkload = async (input, _session, context) => {
     expect(input).toEqual({ id: "a", label: "Public point", payload: { concurrency: 8 } });
@@ -160,13 +160,13 @@ test("performance payload survives public projection; timeout remains incomplete
   const result = await runEngine({ ...value, signal: signal() });
   expect(result.run.protocol.name).toBe("infer-engine");
   expect(result.records[0]).toMatchObject({ assessment: { status: "unavailable" }, executionStatus: "timed-out" });
-  expect(planResume(result.run, await value.components.store.listAttempts(), result.run.configFingerprint).restartTaskIds).toEqual(["a"]);
+  expect(planResume(result.run, await value.components.store.listAttempts(), result.run.configFingerprint).restartUnitIds).toEqual(["a"]);
   value.driver.runWorkload = async () => ({ summary: "measured", usage: { inputTokens: null, outputTokens: null, totalTokens: null }, observations: {} });
   await value.components.store.close();
   value.config.experiment.run.timeoutSeconds = 1;
   const resumed = await runEngine({ ...value, signal: signal(), resumeDirectory: join(value.config.experiment.output.directory, result.run.runId) });
   expect(resumed.records[0]).toMatchObject({ executionStatus: "completed", assessment: { status: "valid" }, result: { payload: { verdict: { passed: null } } } });
-  expect(planResume(resumed.run, await value.components.store.listAttempts(), resumed.run.configFingerprint).restartTaskIds).toEqual([]);
+  expect(planResume(resumed.run, await value.components.store.listAttempts(), resumed.run.configFingerprint).restartUnitIds).toEqual([]);
 });
 
 test.each(["none", "v2", "custom-duration"] as const)("offline reporting reproduces saved AgentX %s metrics without loading Python or credentials", async version => {
@@ -190,9 +190,9 @@ test.each(["none", "v2", "custom-duration"] as const)("offline reporting reprodu
   value.driver.runWorkload = async (...args) => ({ ...await solve(...args), observations: summary });
   const locked: SourceLock = { ...source, revision: workload.revision,
     files: [{ path: "traces.jsonl", origin: "https://fixture.invalid/traces", sha256: workload.sha256 }] };
-  await value.components.store.create(join(path, "runs"), { ...storeRun, source: locked, taskIds: ["a"], protocol: value.components.protocolIdentity },
+  await value.components.store.create(join(path, "runs"), { ...storeRun, source: locked, unitIds: ["a"], protocol: value.components.protocolIdentity },
     { metrics: [{ name: "agentx-performance", config: {} }], reporter: { name: "markdown", config: {} } });
-  const job = { runId: "run-1", taskId: "a", attemptId: "attempt-1", ref: { id: "a", recordKey: "a" }, configFingerprint: "config-hash" };
+  const job = { runId: "run-1", unitId: "a", attemptId: "attempt-1", ref: { id: "a", recordKey: "a" }, configFingerprint: "config-hash" };
   const record = await runTask(onDemand(job), value.components, locked, signal());
   expect(record.executionStatus).toBe("completed");
   await value.components.store.updateRun({ status: "completed", finishedAt: new Date().toISOString(), durationMs: 1000 });
@@ -218,7 +218,7 @@ test("an explicit Agent timeout code still cannot create a zero-scored performan
   const path = await root(), value = measurementFixture(path);
   cleanup.push(() => value.dispose());
   value.driver.runWorkload = async () => { throw new EvaluatorError("SOLVER_AGENT_TIMEOUT", "controlled timeout"); };
-  value.config.experiment.run.taskIds = ["a"];
+  value.config.experiment.run.unitIds = ["a"];
   const result = await runEngine({ ...value, signal: signal() });
   expect(result.records[0]).toMatchObject({ executionStatus: "failed", assessment: { status: "unavailable" }, result: { payload: { verdict: null } } });
 });
@@ -321,7 +321,7 @@ test.each([
     { services: { default: { model, auth } }, serviceName: "default", environmentName: "docker",
       configDirectory: path, resolvePath: name => resolve(path, name) });
   await expect(solver.runWorkload({ id: "point", label: "", payload: workload }, session,
-    { key: { runId: "run", taskId: "point", attemptId: "attempt" }, paths, signal: signal() })).rejects.toThrow();
+    { key: { runId: "run", unitId: "point", attemptId: "attempt" }, paths, signal: signal() })).rejects.toThrow();
   expect(stop).toHaveBeenCalledWith(500);
   const diagnostic = await readFile(join(paths.root, "performance", "bridge-stderr.log"), "utf8");
   expect(diagnostic).not.toContain(auth.value);
@@ -334,7 +334,7 @@ test("a failed measurement publishes the surviving raw files and inventories mis
   cleanup.push(() => value.dispose());
   value.components.environment = new LocalEnvironment(path);
   value.driver.requirements = () => [];
-  value.config.experiment.run.taskIds = ["a"];
+  value.config.experiment.run.unitIds = ["a"];
   const prepare = value.components.benchmark.prepare.bind(value.components.benchmark);
   value.components.benchmark.prepare = async (...args) => ({ ...await prepare(...args),
     artifactDirectory: { name: "performance", requiredFiles: ["harness.log", "replay-coverage.json"] } });

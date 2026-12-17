@@ -22,7 +22,7 @@ test.each([true, false])("doctor scopes service credentials to the selected role
       benchmark: { ...component, config: { hfToken: "private-dataset-token" } },
       protocol: "harness", runtimeSlot: "solver", components: { solver: { ...component, ...(bound ? { service: "inference" } : {}) }, verifier: { ...component, ...(bound ? { service: "judge" } : {}) } },
       metrics: [reporting], reporter: reporting, environment: component, store: component, scheduler: component,
-      run: { maxTasks: 1, taskIds: null, timeoutSeconds: 30 }, output: { directory: "./results" },
+      run: { maxUnits: 1, unitIds: null, timeoutSeconds: 30 }, output: { directory: "./results" },
     },
     auths: { inference: { value: solverKey, reference: null }, judge: { value: verifierKey, reference: null } },
     persisted: {},

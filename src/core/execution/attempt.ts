@@ -31,7 +31,7 @@ export async function executeAttempt(
   const { protocol, protocolIdentity, environment, benchmark } = components;
   const { sensitiveValues: secrets = [], onProgress, pool: shared, started, startedAt, ...limits } = options;
   const rejectCredentials = protocolCredentialCheck(secrets);
-  const key = Object.freeze({ runId: job.runId, taskId: job.taskId, attemptId: job.attemptId });
+  const key = Object.freeze({ runId: job.runId, unitId: job.unitId, attemptId: job.attemptId });
   const timer = new AbortController();
   const deadline = timer.signal;
   const timeout = setTimeout(() => timer.abort(new DOMException("Unit deadline exceeded", "TimeoutError")),
@@ -134,13 +134,13 @@ export async function executeAttempt(
     redact(value) { return redactEvidence(value, secrets); },
     progress(message, at = phase) {
       signal.throwIfAborted();
-      onProgress?.({ phase: at, taskId: key.taskId, attemptId: key.attemptId, message: redactDiagnostic(message, secrets) });
+      onProgress?.({ phase: at, unitId: key.unitId, attemptId: key.attemptId, message: redactDiagnostic(message, secrets) });
     },
     warn(warning) {
       if (sealed) return;
       const item = { ...warning, message: redactDiagnostic(warning.message, secrets) };
       (facts.warnings ??= []).push(item);
-      onProgress?.({ phase: item.phase, warning: true, message: item.code + ": " + item.message, taskId: key.taskId, attemptId: key.attemptId });
+      onProgress?.({ phase: item.phase, warning: true, message: item.code + ": " + item.message, unitId: key.unitId, attemptId: key.attemptId });
     },
     failure(at, error, fallbackCode, prefix, cancellation, effect) {
       if (sealed) throw new Error("Attempt is closed");
@@ -162,8 +162,8 @@ export async function executeAttempt(
       const start = performance.now();
       const message = redactDiagnostic(settings.message ?? name, secrets);
       context.progress(message, at);
-      const operation = new LiveOperation(onProgress, { phase: at, taskId: key.taskId, attemptId: key.attemptId, message },
-        secrets, undefined, [key.runId, key.taskId, key.attemptId, name].join("/"), at === "environment");
+      const operation = new LiveOperation(onProgress, { phase: at, unitId: key.unitId, attemptId: key.attemptId, message },
+        secrets, undefined, [key.runId, key.unitId, key.attemptId, name].join("/"), at === "environment");
       try {
         // Cancellation ends the foreground wait, not ownership of the adapter's work.
         const result = await bounded(() => track(work(active, operation.activity)), active);
@@ -203,7 +203,7 @@ export async function executeAttempt(
     context.progress("Preparing evaluation unit", "prepare");
     const raw = preparation.state === "on-demand"
       ? await bounded(() => benchmark.prepare(job.ref, source, signal), signal) : preparation.task;
-    if (unitId(raw) !== job.taskId) throw new TypeError("Prepared task identity mismatch");
+    if (unitId(raw) !== job.unitId) throw new TypeError("Prepared task identity mismatch");
     await bounded(async () => benchmark.validatePrerequisites?.(job.ref, () => components.store.snapshot()), signal);
     const task = protocol.parseTask(raw);
     phase = "execute";
@@ -237,7 +237,7 @@ export async function executeAttempt(
     clearTimeout(timeout);
     const cleanupStarted = performance.now();
     closed.abort();
-    onProgress?.({ phase: "cleanup", taskId: key.taskId, attemptId: key.attemptId, message: "Releasing attempt resources" });
+    onProgress?.({ phase: "cleanup", unitId: key.unitId, attemptId: key.attemptId, message: "Releasing attempt resources" });
     const failed = (error: unknown) => context.failure("cleanup", error, "CLEANUP_FAILED");
     if (pending.size) {
       const drain = AbortSignal.timeout(limits.cleanupTimeoutMs);
@@ -265,7 +265,7 @@ export async function executeAttempt(
     sealed = true;
   }
 
-  onProgress?.({ phase: "collect", taskId: key.taskId, attemptId: key.attemptId, message: "Collecting attempt evidence" });
+  onProgress?.({ phase: "collect", unitId: key.unitId, attemptId: key.attemptId, message: "Collecting attempt evidence" });
   const files = await collect();
   facts.cleanupStatus = hasUnconfirmedCleanup(facts) ? "unconfirmed" : "cleaned";
   facts.durationMs = performance.now() - started;

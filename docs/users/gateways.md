@@ -87,7 +87,7 @@ evaluation:
 
 environment: local
 run:
-  maxTasks: 1
+  maxUnits: 1
 ```
 
 ```bash

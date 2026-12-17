@@ -87,7 +87,7 @@ async function smoke(environment: "local" | "docker"): Promise<void> {
       services: { selected: { model, base_url: fixture.endpoint, api: "openai-responses", api_key: "${TRAE_FIXTURE_KEY}" } },
       benchmark: { name: docker ? "harbor" : "gpqa", config: docker ? { source: { kind: "local", path: "./dataset" } } : { localPath: "./gpqa.csv" } }, evaluation: { solver: { name: "trae", service: "selected" } },
       environment,
-      run: { maxTasks: 1, preparation: { environmentTimeoutSeconds: 900, roundTimeoutSeconds: 900 } },
+      run: { maxUnits: 1, preparation: { environmentTimeoutSeconds: 900, roundTimeoutSeconds: 900 } },
       output: { directory: "./results" },
     }));
     const networkConfigPath = process.env.EVALUATOR_TRAE_TEST_NETWORK;
@@ -110,7 +110,7 @@ async function smoke(environment: "local" | "docker"): Promise<void> {
       expect(fixture.requests[0]?.input).not.toMatch(/\.agents[/\\]+skills/u);
       expect((await readFile(outsideFile, "utf8")).trim()).toBe(marker);
     }
-    const agent = join(result.runDirectory, "tasks", safeTaskKey(attempt.key.taskId), "attempts", attempt.key.attemptId, "agent");
+    const agent = join(result.runDirectory, "tasks", safeTaskKey(attempt.key.unitId), "attempts", attempt.key.attemptId, "agent");
     for (const filename of ["session.jsonl", "trajectory.json", "stderr.log"]) {
       expect(await readFile(join(agent, filename), "utf8")).not.toContain(secret);
     }

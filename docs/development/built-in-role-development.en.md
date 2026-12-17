@@ -22,7 +22,7 @@ export class AssessedCountMetrics implements Metrics {
   async compute(snapshot: ResultSnapshot) {
     const current = selectedRecords(snapshot);
     return {
-      selected: snapshot.run.taskIds.length,
+      selected: snapshot.run.unitIds.length,
       assessed: current.filter(isEvaluationComplete).length,
     };
   }

@@ -72,7 +72,7 @@ function listOutcomes(result) {
   if (result.kind !== "local") return [];
   const { run, records } = result.snapshot;
   return records.map(record => ({
-    taskId: record.key.taskId,
+    unitId: record.key.unitId,
     attemptId: record.key.attemptId,
     execution: record.executionStatus,
     assessment: record.assessment,
@@ -82,7 +82,7 @@ function listOutcomes(result) {
 }
 ```
 
-`snapshot.records` contains current records, with outstanding tasks listed in `pendingTaskIds`. Use `attemptHistory` for earlier attempts. Check `assessment.status` before reading optional `passed` or `score`. The package exports `harnessResult`, `inferenceResult` and `operatorResult`. Each accepts a single record and validates the matching payload. Missing or unrelated results return `undefined`. An unsupported version of a matching schema throws. See [result fields and directories](reference/results.md).
+`snapshot.records` contains current records, with outstanding tasks listed in `pendingUnitIds`. Use `attemptHistory` for earlier attempts. Check `assessment.status` before reading optional `passed` or `score`. The package exports `harnessResult`, `inferenceResult` and `operatorResult`. Each accepts a single record and validates the matching payload. Missing or unrelated results return `undefined`. An unsupported version of a matching schema throws. See [result fields and directories](reference/results.md).
 
 ## Options and Paths
 

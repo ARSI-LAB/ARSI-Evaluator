@@ -21,7 +21,7 @@ test.skipIf(kind === "docker" && (process.env.EVALUATOR_TEST_DOCKER !== "1" || p
   try {
     session = await environment.prepare({ image: kind === "docker" ? PINNED_NODE_IMAGE : null, workdir: kind === "docker" ? "/workspace" : ".", initialFiles: [{ source, target: "public/figure.png" }], runtime: [], network: "none" }, paths, "solve", signal);
     const task: PublicTask = { id: "image", prompt: "look", attachments: [{ kind: "image", path: "public/figure.png", mediaType: "image/png", sha256: createHash("sha256").update(bytes).digest("hex") }] };
-    expect(await loadAttachments(task, session, { key: { runId: "r", taskId: "image", attemptId: "a" }, paths, signal })).toEqual([
+    expect(await loadAttachments(task, session, { key: { runId: "r", unitId: "image", attemptId: "a" }, paths, signal })).toEqual([
       { name: "public/figure.png", mediaType: "image/png", data: bytes.toString("base64") },
     ]);
   } finally {

@@ -12,7 +12,7 @@ import { imageReference } from "./registry-image.js";
 import { acquireRuntimeLock } from "../runtime-installation/lock.js";
 import { applicationCacheRoot } from "../runtime-installation/install.js";
 
-type Owner = { configFingerprint: string; taskId: string; phase: string };
+type Owner = { configFingerprint: string; unitId: string; phase: string };
 type ImageSource = { reference: string; id: string };
 type ImageKey = { key: string; digest: string; source?: ImageSource };
 type Entry = { reference: string; id: string; owned: boolean; owners: Owner[]; dependencies: string[]; keys?: ImageKey[]; retained?: true; buildInput?: true };
@@ -560,5 +560,5 @@ export class DockerImageInventory {
 
 function validOwner(value: unknown): value is Owner {
   return Boolean(value && typeof value === "object" && "configFingerprint" in value && typeof value.configFingerprint === "string" &&
-    "taskId" in value && typeof value.taskId === "string" && "phase" in value && typeof value.phase === "string");
+    "unitId" in value && typeof value.unitId === "string" && "phase" in value && typeof value.phase === "string");
 }

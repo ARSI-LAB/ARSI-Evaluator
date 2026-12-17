@@ -71,7 +71,7 @@ afterEach(async () => {
   await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true })));
 });
 const solved = { finalText: "", usage: { inputTokens: null, outputTokens: null, totalTokens: null } };
-const key = { runId: "run", taskId: "task", attemptId: "attempt" };
+const key = { runId: "run", unitId: "task", attemptId: "attempt" };
 async function runPythonVerifier(task: VerificationTask, session: EnvironmentSession, importPath: string,
   env: Record<string, string>, docker: string, signal: AbortSignal, secrets: readonly string[] = [], _image?: string) {
   const handle = await preparePythonVerifier(task, importPath, env, docker, "sha256:" + "a".repeat(64), key, signal, secrets);

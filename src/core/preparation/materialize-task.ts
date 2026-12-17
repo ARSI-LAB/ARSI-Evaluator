@@ -29,7 +29,7 @@ export function createTaskMaterializer(
         try {
           return await withPreparationTimeout(purpose, seconds, concurrency, signal, work, budget => {
             if (timing) (timing.environmentTimeouts ??= {})[purpose] = budget;
-            onProgress?.({ phase: "prepare", taskId: id, ...(attemptId && { attemptId }),
+            onProgress?.({ phase: "prepare", unitId: id, ...(attemptId && { attemptId }),
               message: `Preparing ${purpose} environment; timeout ${budget.timeoutSeconds}s (base ${budget.baseSeconds}s × ${budget.multiplier}; preparation concurrency ${concurrency})` });
           });
         } finally {

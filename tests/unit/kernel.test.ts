@@ -183,7 +183,7 @@ test("npu specs lookup falls back to the default device", () => {
 test("renderKernelTables renders rows and hides metrics summary", () => {
   expect(renderKernelTables(undefined)).toEqual([]);
   const metric = { selected: 1, passed: 1, valid: 1, measured: 1, faster: 1, geometricMeanSpeedup: 2,
-    rows: [{ taskId: "t1", valid: true, passed: true, referenceKind: "pytorch",
+    rows: [{ unitId: "t1", valid: true, passed: true, referenceKind: "pytorch",
       referenceMs: 0.1, candidateMs: 0.05, speedup: 2, profilingRequested: false, profiling: null,
       evidencePath: "tasks/t1/attempts/a1" }] };
   const text = renderKernelTables(metric, "http://e/").join("\n");

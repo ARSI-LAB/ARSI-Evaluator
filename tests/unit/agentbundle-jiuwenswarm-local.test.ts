@@ -105,7 +105,7 @@ function fakeLocalSession(options: {
 
 function attemptContext(paths: { root: string; agent: string }): AttemptContext {
   return {
-    key: { runId: "run-1", taskId: "test:0", attemptId: "attempt-1" },
+    key: { runId: "run-1", unitId: "test:0", attemptId: "attempt-1" },
     paths: { ...paths, verifier: join(paths.root, "verifier"), artifacts: join(paths.root, "artifacts") },
     signal,
   };

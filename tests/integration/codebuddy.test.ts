@@ -102,7 +102,7 @@ async function smoke(environment: "local" | "docker"): Promise<void> {
         api_key: "${CODEBUDDY_FIXTURE_KEY}", maxTokens: 1024, contextWindow: 65536 } },
       benchmark: { name: docker ? "harbor" : "gpqa", config: docker ? { source: { kind: "local", path: "./dataset" } } : { localPath: "./gpqa.csv" } }, evaluation: { solver: { name: "codebuddy", service: "selected", config: { maxTokens, contextWindow, maxTurns: 4 } } },
       environment,
-      run: { maxTasks: 1, preparation: { environmentTimeoutSeconds: 900, roundTimeoutSeconds: 900 } },
+      run: { maxUnits: 1, preparation: { environmentTimeoutSeconds: 900, roundTimeoutSeconds: 900 } },
       output: { directory: "./results" },
     }));
     const networkConfigPath = process.env.EVALUATOR_CODEBUDDY_TEST_NETWORK;
@@ -119,7 +119,7 @@ async function smoke(environment: "local" | "docker"): Promise<void> {
     for (const request of fixture.requests) expect(request).toMatchObject({ model, authenticated: true, maxOutput: maxTokens });
     expect(fixture.requests[1]?.toolOutput).toContain("FILE_AND_KEY_OK");
     if (!docker) expect(fixture.requests[0]?.input).toContain("计算");
-    const agent = join(result.runDirectory, "tasks", safeTaskKey(attempt.key.taskId), "attempts", attempt.key.attemptId, "agent");
+    const agent = join(result.runDirectory, "tasks", safeTaskKey(attempt.key.unitId), "attempts", attempt.key.attemptId, "agent");
     const nativeLog = await readFile(join(agent, "session.jsonl"), "utf8");
     expect(nativeLog).not.toContain(secret);
     const nativeResult = nativeLog.trim().split("\n").map(line => JSON.parse(line)).find(event => event.type === "result");

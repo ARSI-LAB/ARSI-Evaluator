@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { lstat, readFile, realpath, writeFile } from "node:fs/promises";
 import { dirname, join, relative, isAbsolute, posix, sep } from "node:path";
 import type { OperatorBenchmark, PreparedOperatorTask } from "../../contracts.js";
-import type { SourceLock, TaskRef } from "../../../../core/contracts/task.js";
+import type { SourceLock, EvaluationUnit } from "../../../../core/contracts/task.js";
 import type { EnvironmentSession, EnvironmentSpec } from "../../../../core/contracts/environment.js";
 import type { ActivityListener } from "../../../../core/contracts/activity.js";
 import { EvaluatorError } from "../../../../core/errors/evaluator-error.js";
@@ -187,18 +187,18 @@ export class KernelBenchmark implements OperatorBenchmark {
     return { source: "kernel-v1", revision, files, metadata: { tasks } };
   }
 
-  async *enumerate(source: SourceLock, signal: AbortSignal): AsyncIterable<TaskRef> {
+  async *enumerate(source: SourceLock, signal: AbortSignal): AsyncIterable<EvaluationUnit> {
     for (const task of parseKernelManifest(source.metadata)) {
       signal.throwIfAborted();
       yield { id: task.id, recordKey: task.id };
     }
   }
 
-  planRun(refs: TaskRef[], source: SourceLock, signal: AbortSignal, activity?: ActivityListener) {
+  planRun(refs: EvaluationUnit[], source: SourceLock, signal: AbortSignal, activity?: ActivityListener) {
     return planUnits(this, refs, source, signal, { version: "1", source: "kernel" }, 3600, activity);
   }
 
-  async prepare(ref: TaskRef, source: SourceLock, signal: AbortSignal): Promise<PreparedOperatorTask> {
+  async prepare(ref: EvaluationUnit, source: SourceLock, signal: AbortSignal): Promise<PreparedOperatorTask> {
     await this.resolveSource(source, signal);
     const task = parseKernelManifest(source.metadata).find(t => t.id === ref.id && t.id === ref.recordKey);
     if (!task) throw new Error("Unknown kernel task reference");

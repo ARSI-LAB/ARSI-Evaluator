@@ -48,10 +48,10 @@ test.skipIf(process.env.EVALUATOR_TEST_DOCKER !== "1")(
   servers.push(remote.server);
   const benchmark = new DocOpsBenchmark({ repository: "fixture/docops", revision: "main", cacheDir: join(root, "cache") }, remote.transport);
   const source = await benchmark.resolveSource(null, new AbortController().signal);
-  const taskId = "sample-docops";
+  const unitId = "sample-docops";
   const store = new LocalRunStore();
   stores.push(store);
-  const manifest = { ...storeRun, source, taskIds: [taskId] };
+  const manifest = { ...storeRun, source, unitIds: [unitId] };
   await store.create(join(root, "runs"), manifest, {});
   const docker = new DocOpsDockerEnvironment({
     profile: "amd",
@@ -87,9 +87,9 @@ test.skipIf(process.env.EVALUATOR_TEST_DOCKER !== "1")(
   };
   const record = await runTask(onDemand({
     runId: manifest.runId,
-    taskId,
+    unitId,
     attemptId: "docops-pass",
-    ref: { id: taskId, recordKey: taskId },
+    ref: { id: unitId, recordKey: unitId },
     configFingerprint: manifest.configFingerprint,
   }), components, source, new AbortController().signal, { timeoutSeconds: 180, cleanupTimeoutMs: 15_000 });
 
@@ -103,7 +103,7 @@ test.skipIf(process.env.EVALUATOR_TEST_DOCKER !== "1")(
   const attemptRoot = snapshot.records[0]!.key.attemptId;
   expect(attemptRoot).toBe("docops-pass");
   const runDir = join(root, "runs", manifest.runId);
-  const verifierRewards = await readFile(join(runDir, "tasks", safeTaskKey(taskId), "attempts", "docops-pass", "verifier", "reward.txt"), "utf8");
+  const verifierRewards = await readFile(join(runDir, "tasks", safeTaskKey(unitId), "attempts", "docops-pass", "verifier", "reward.txt"), "utf8");
   expect(verifierRewards).toBe("1\n");
   },
   180_000,

@@ -43,7 +43,7 @@ async function setup() {
     expect(installation.commands).toEqual([]);
     const session = await environment.prepare({ image: null, workdir: ".", initialFiles: [], runtime: solver.requirements(), installation }, paths, "solve", signal);
     try {
-      const context = { key: { runId: "run", taskId: name, attemptId: "one" }, paths, signal };
+      const context = { key: { runId: "run", unitId: name, attemptId: "one" }, paths, signal };
       const handle = await solver.prepare(session, context);
       try {
         const result = execute ? await handle.solve({ id: name, prompt: "Verify the configured model route" }, context) : null;

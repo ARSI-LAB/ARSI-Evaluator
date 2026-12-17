@@ -63,7 +63,7 @@ test("AgentBundle and Pi runner preserve policy and exact external tool names", 
 
   const toolAccess = { webSearch: "disabled", webSearchTools: ["mcp__search__query"] } as const;
   const input = projectRunnerInput({
-    key: { runId: "r", taskId: "t", attemptId: "a" },
+    key: { runId: "r", unitId: "t", attemptId: "a" },
     input: { id: "t", prompt: "Respond with text." },
     model: { name: "fixture", endpoint: "http://127.0.0.1/v1", api: "openai-completions", provider: null },
     auth: { value: "fixture", reference: null },

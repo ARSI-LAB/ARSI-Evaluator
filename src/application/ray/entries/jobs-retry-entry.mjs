@@ -37,7 +37,7 @@ try {
   const request = control.requests.find(item => item.requestId === requestId);
   if (!request) throw new Error("Recovery request missing");
   progress = await createJobsProgressPublisher(jobId, Object.values(auth));
-  process.exitCode = await retryRun({ run: runRoot, requestId, taskIds: request.taskIds }, controller.signal,
+  process.exitCode = await retryRun({ run: runRoot, requestId, unitIds: request.unitIds }, controller.signal,
     text => process.stdout.write(text + "\n"), event => progress?.observe(event));
 } finally {
   await progress?.close();

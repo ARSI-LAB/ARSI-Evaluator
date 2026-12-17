@@ -15,14 +15,14 @@ export class RecommendationProfilingMetrics implements Metrics {
     const meta = snapshot.run.source?.metadata;
     if (!meta || typeof meta !== "object" || Array.isArray(meta) || !["all", "profiling"].includes(String(meta.measurementMode)))
       return { applicable: false, points: [] };
-    const records = new Map(selectedRecords(snapshot).map(record => [record.key.taskId, record]));
-    const points = snapshot.run.taskIds.map(taskId => {
-      const record = records.get(taskId);
+    const records = new Map(selectedRecords(snapshot).map(record => [record.key.unitId, record]));
+    const points = snapshot.run.unitIds.map(unitId => {
+      const record = records.get(unitId);
       const phase = savedPhase(record, "profiling");
       const profile = phase.evidence?.profile;
-      const { length, concurrency } = pointCoordinates(taskId);
+      const { length, concurrency } = pointCoordinates(unitId);
       const valid = phase.valid && !!profile && typeof profile === "object" && !Array.isArray(profile) && profile.status === "measured";
-      return { taskId, length, concurrency: concurrency ?? 1, valid, profile: profile ?? null,
+      return { unitId, length, concurrency: concurrency ?? 1, valid, profile: profile ?? null,
         attempt: record ? resultDirectory(snapshot.run, record.key) : null,
         errors: record?.errors.map(error => error.message) ?? [] };
     });

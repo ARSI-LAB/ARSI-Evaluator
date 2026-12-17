@@ -15,7 +15,7 @@ import type { JsonValue } from "arsi-evaluator";
 import type { TracerClient } from "./client.js";
 import { TrajectoryTailer } from "./tail.js";
 
-const keyOf = (key: AttemptKey) => `${key.runId}/${key.taskId}/${key.attemptId}`;
+const keyOf = (key: AttemptKey) => `${key.runId}/${key.unitId}/${key.attemptId}`;
 
 /** Payload bytes the mirror may retain while the Collector is slow; beyond this, uploads are dropped with a warning. */
 const MIRROR_BUDGET_BYTES = 64 * 1024 * 1024;
@@ -35,7 +35,7 @@ export class TracerStore implements RunStore {
   ) {
     this.mirror = new MirrorQueue(MIRROR_BUDGET_BYTES, message => warn(message, "warning"));
     if ("controlDirectory" in inner) Object.defineProperty(this, "controlDirectory", { get: () => inner.controlDirectory });
-    if (inner.currentTaskResult) this.currentTaskResult = inner.currentTaskResult.bind(inner);
+    if (inner.currentUnitResult) this.currentUnitResult = inner.currentUnitResult.bind(inner);
     if (inner.updateRemoteAttempt) this.updateRemoteAttempt = inner.updateRemoteAttempt.bind(inner);
     const importAttempt = inner.importAttempt?.bind(inner);
     if (importAttempt) this.importAttempt = async (record, files, sourceRoot) => {
@@ -52,7 +52,7 @@ export class TracerStore implements RunStore {
   }
 
   declare readonly controlDirectory?: string;
-  currentTaskResult?: (taskId: string) => Promise<AttemptRecord | null>;
+  currentUnitResult?: (unitId: string) => Promise<AttemptRecord | null>;
   importAttempt?: (record: AttemptRecord, files: FileManifest, sourceRoot: string) => Promise<boolean>;
   updateRemoteAttempt?: (update: RemoteAttemptUpdate) => Promise<void>;
 

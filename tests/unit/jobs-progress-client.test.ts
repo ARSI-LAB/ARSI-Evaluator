@@ -17,7 +17,7 @@ function clock() { vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "se
 test("Jobs client receives RAM previews before completion and never routes them to formal logs", async () => {
   clock(); const client = new JobsClient("https://unused", Buffer.alloc(0), "token");
   const mailbox = new JobsProgressMailbox(); const values: ProgressEvent[] = [];
-  const operation = new LiveOperation(event => values.push(event), { phase: "solve", message: "waiting", taskId: "task" });
+  const operation = new LiveOperation(event => values.push(event), { phase: "solve", message: "waiting", unitId: "task" });
   mailbox.put("job", { schemaVersion: 1, publisherId: "source", sequence: 1, events: values });
   let ended = false;
   vi.spyOn(client, "call").mockImplementation(async path => {

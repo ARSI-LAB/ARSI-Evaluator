@@ -53,12 +53,12 @@ export class HarborPythonVerifier implements Verifier {
       if (!inventory || !configFingerprint) return acquire();
       const verification = expectRecord(value, "verification");
       const descriptor = expectRecord(verification.descriptor, "verification.descriptor");
-      const taskId = expectNonEmptyString(descriptor.id, "verification.descriptor.id");
-      const [namespace, ...path] = taskId.split("/");
+      const unitId = expectNonEmptyString(descriptor.id, "verification.descriptor.id");
+      const [namespace, ...path] = unitId.split("/");
       const scope = verification.imageScope === undefined ? undefined : expectRecord(verification.imageScope, "verification.imageScope");
       const dataset = scope?.dataset ?? this.factoryRuntime.benchmarkName ?? namespace;
-      const taskPath = scope?.taskPath ?? (path.join("/") || taskId);
-      return inventory.use({ configFingerprint, taskId, phase: "verify" }, signal,
+      const taskPath = scope?.taskPath ?? (path.join("/") || unitId);
+      return inventory.use({ configFingerprint, unitId, phase: "verify" }, signal,
         () => acquire({ dataset: expectNonEmptyString(dataset, "image dataset"), taskPath: expectNonEmptyString(taskPath, "image task path") }));
     },
     recoverAttempts: (keys, signal) => recoverVerifierContainers(this.config.dockerExecutable, keys, signal),

@@ -14,7 +14,7 @@ async function context(name: string, signal = new AbortController().signal): Pro
   roots.push(root);
   const paths = { root, agent: join(root, "agent"), verifier: join(root, "verifier"), artifacts: join(root, "artifacts") };
   await Promise.all(Object.values(paths).map(path => mkdir(path, { recursive: true })));
-  return { key: { runId: "run", taskId: name, attemptId: "attempt" }, paths, signal };
+  return { key: { runId: "run", unitId: name, attemptId: "attempt" }, paths, signal };
 }
 
 async function* bytes(value: string): AsyncIterable<Uint8Array> {

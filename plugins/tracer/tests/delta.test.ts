@@ -13,8 +13,8 @@ import { TraceStore } from "../collector/trace-store.js";
 const pop = population([], [{ task_id: "one", success: true }]);
 
 const run = {
-  maxTasks: null as number | null,
-  taskIds: null as string[] | null,
+  maxUnits: null as number | null,
+  unitIds: null as string[] | null,
   timeoutSeconds: 7200,
   onError: "continue",
 };
@@ -54,7 +54,7 @@ test("a model-only change is attributed to the model despite the nested run conf
 });
 
 test("a real task scope change is still reported as a benchmark change", () => {
-  expect(attributionOf({ ...config, run: { ...run, taskIds: ["a"] } }, config)).toMatchObject({
+  expect(attributionOf({ ...config, run: { ...run, unitIds: ["a"] } }, config)).toMatchObject({
     changed: "benchmark",
     keys: ["run"],
   });

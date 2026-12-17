@@ -16,7 +16,7 @@
 | --- | --- | --- |
 | `BenchmarkDefinition + DatasetRecordSource` | 来源可按记录读取，求解输入和结果主要是文本 | Definition 实现公开/私有转换和评分；Source 实现来源固定与记录读取 |
 | Harbor Profile | 任务已能用 Harbor 协议、现有 Environment 和 Verifier 表达 | 增加 Profile 声明默认来源与组件组合，不复制协议执行代码 |
-| 自定义领域 | 任务、执行或判定方式不同 | 实现 `TaskSource` 与协议。基于答案的场景可复用 `HarnessBenchmark` |
+| 自定义领域 | 任务、执行或判定方式不同 | 实现 `UnitSource` 与协议。基于答案的场景可复用 `HarnessBenchmark` |
 
 不要在 Engine 或 Solver 中增加按 Benchmark 名称判断的业务分支。新增下载来源也不应复制已有题目转换和评分。
 
@@ -60,7 +60,7 @@ AgentX 的 evidence 只读取保存结果，依赖链不加载安装器、采样
 
 ## 完整 Benchmark 接口
 
-三类来源都实现 [TaskSource](../../src/core/contracts/protocol.ts)。前三个方法必需。
+三类来源都实现 [UnitSource](../../src/core/contracts/protocol.ts)。前三个方法必需。
 
 | 方法 | 实现要求 |
 | --- | --- |

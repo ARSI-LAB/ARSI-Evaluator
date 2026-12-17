@@ -71,7 +71,7 @@ def run_measurement(request, telemetry, metrics_url, counters):
         return text
 
     key = request["key"]
-    extra = {"run_id": key["runId"], "task_id": key["taskId"], "attempt_id": key["attemptId"],
+    extra = {"run_id": key["runId"], "task_id": key["unitId"], "attempt_id": key["attemptId"],
              "status": "running", "complete": False, "revision": 0}
     def safe(value):
         if isinstance(value, str):

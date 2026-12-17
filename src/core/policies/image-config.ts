@@ -22,7 +22,7 @@ export function fingerprintImageConfig(config: JsonValue, lookup?: ConfigTranspo
   const run = config.run;
   if (run && typeof run === "object" && !Array.isArray(run)) {
     const selection: Record<string, JsonValue> = {};
-    for (const key of ["taskIds", "maxTasks", "sampling", "offset"]) if (run[key] !== undefined) selection[key] = run[key]!;
+    for (const key of ["unitIds", "maxUnits", "sampling", "offset"]) if (run[key] !== undefined) selection[key] = run[key]!;
     selected.selection = selection;
   }
   return fingerprintConfig(selected);

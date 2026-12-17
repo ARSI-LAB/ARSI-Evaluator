@@ -18,12 +18,12 @@ class MonitorTests(unittest.TestCase):
         (self.root / 'errors').mkdir()
         self.run = self.root / 'results/run-id'
         self.run.mkdir(parents=True)
-        monitor.atomic_json(self.run / 'manifest.json', {'taskIds': ['zero', 'gpu', 'broken'], 'status': 'running', 'startedAt': '2026-10-14'})
+        monitor.atomic_json(self.run / 'manifest.json', {'unitIds': ['zero', 'gpu', 'broken'], 'status': 'running', 'startedAt': '2026-10-14'})
 
     def record(self, task, status, score, errors):
         attempt = self.run / 'tasks' / task / 'attempts/one'
         attempt.mkdir(parents=True)
-        monitor.atomic_json(attempt / 'allocation.json', {'ordinal': 1, 'key': {'taskId': task}})
+        monitor.atomic_json(attempt / 'allocation.json', {'ordinal': 1, 'key': {'unitId': task}})
         monitor.atomic_json(attempt / 'result.json', {'status': status, 'scoreStatus': score, 'errors': errors,
             'verdict': {'score': 0, 'passed': False} if score == 'valid' else None,
             'solve': {'usage': {'totalTokens': 10}} if score == 'valid' else None})
@@ -42,7 +42,7 @@ class MonitorTests(unittest.TestCase):
         self.assertNotIn('secret-fixture-token', evidence)
         self.assertIn('[REDACTED]', evidence)
         self.assertIn('hardware_unavailable', evidence)
-        self.assertNotIn('"taskId": "zero"', evidence)
+        self.assertNotIn('"unitId": "zero"', evidence)
         self.assertFalse(monitor.snapshot(self.root, self.root / 'repo', self.root / 'full.yaml', 3, [], seen)[1])
 
     def test_stale_heartbeat_is_deferred_without_terminating_processes(self):
@@ -61,7 +61,7 @@ class MonitorTests(unittest.TestCase):
     def test_explicit_run_directory_never_reports_another_experiment(self):
         target = self.root / 'results-deepseek-verified/new-run'
         target.mkdir(parents=True)
-        monitor.atomic_json(target / 'manifest.json', {'runId': 'new-run', 'taskIds': [], 'status': 'running'})
+        monitor.atomic_json(target / 'manifest.json', {'runId': 'new-run', 'unitIds': [], 'status': 'running'})
         summary, _ = monitor.snapshot(self.root, self.root / 'repo', self.root / 'new.yaml', 3, [], set(), target)
         self.assertEqual(summary['runId'], 'new-run')
         self.assertEqual(summary['terminal'], 0)

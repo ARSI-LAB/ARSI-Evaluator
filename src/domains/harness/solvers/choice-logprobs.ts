@@ -43,7 +43,7 @@ export class ChoiceLogprobsSolver implements Solver {
       await appendFile(join(context.paths.agent, "session.jsonl"), JSON.stringify(event) + "\n", { encoding: "utf8", mode: 0o600, flush: type === "end" });
     };
     try {
-      await append("start", { taskId: input.id, prompt: input.prompt, model: this.model.name, parameters: this.config });
+      await append("start", { unitId: input.id, prompt: input.prompt, model: this.model.name, parameters: this.config });
       context.activity?.({ message: "Requesting answer token log probabilities", lines: [] });
       const result = await requestChatLogprobs(this.model, this.auth, input.prompt, this.config, context.signal);
       const finalText = this.auth.value ? result.text.replaceAll(this.auth.value, "[redacted]") : result.text;

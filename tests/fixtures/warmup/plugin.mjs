@@ -37,9 +37,9 @@ export function apply(ctx) {
   ctx.evaluator.register("environment", "warmup-fixture", validate, options => ({
     supportsRuntimeInstallation: true,
     async materialize(spec, signal, _ready, _activity, context) {
-      await event("materialize", context.taskId);
+      await event("materialize", context.unitId);
       signal.throwIfAborted();
-      if (options.failTask === context.taskId) throw new Error(`Fixture preparation failed ${process.env.WARMUP_TEST_TOKEN ?? ""}`);
+      if (options.failTask === context.unitId) throw new Error(`Fixture preparation failed ${process.env.WARMUP_TEST_TOKEN ?? ""}`);
       return spec;
     },
     prepare: forbidden,

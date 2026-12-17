@@ -63,7 +63,7 @@ test("protocol validation precedes target I/O and names the field to change", as
   const cases: [object, string][] = [
     ...["aisbench", "agentx", "kernel"].map((name): [object, string] => [{ benchmark: name, protocol: "harness" }, "requires protocol: " + (name === "kernel" ? "operator" : "infer-engine")]),
     [{ benchmark: "gsm8k", evaluation: { workload: { type: "dataset" } } }, "workload"],
-    [{ ...infer, run: { maxTasks: 1 } }, "run.maxTasks"],
+    [{ ...infer, run: { maxUnits: 1 } }, "run.maxUnits"],
     [{ ...infer, scheduler: { concurrency: 8 } }, "scheduler.concurrency"],
     [{ ...infer, benchmark: { ...infer.benchmark, config: { measurementMode: "all" } } }, "benchmark.config.measurementMode"],
     [{ ...infer, evaluation: { target: "missing", workload: { type: "synthetic-multimodal", action: "validate" }, collect: "performance" } }, "evaluation.collect"],

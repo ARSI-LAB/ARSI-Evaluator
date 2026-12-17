@@ -1,4 +1,4 @@
-import type { TaskSource, Protocol, ProtocolIdentity } from "./protocol.js";
+import type { UnitSource, Protocol, ProtocolIdentity } from "./protocol.js";
 import type { Environment } from "./environment.js";
 import type { Metrics } from "./metrics.js";
 import type { Reporter } from "./reporter.js";
@@ -8,7 +8,7 @@ import type { RuntimeComponent, BoundComponent } from "./component.js";
 import type { RunManifest } from "./result.js";
 
 export type RunComponents = {
-  benchmark: TaskSource;
+  benchmark: UnitSource;
   protocol: Protocol;
   protocolIdentity: ProtocolIdentity;
   runtimeReference?: { digest: string; entry: string };

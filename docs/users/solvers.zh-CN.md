@@ -197,7 +197,7 @@ benchmark:
     judgeService: judge
 environment: local
 run:
-  maxTasks: 2
+  maxUnits: 2
 output:
   directory: ./results/simpleqa
 ```
@@ -273,7 +273,7 @@ benchmark:
   name: gsm8k
 environment: local
 run:
-  maxTasks: 1
+  maxUnits: 1
 output:
   directory: ./results/codex
 evaluation:
@@ -305,7 +305,7 @@ benchmark:
   name: gsm8k
 environment: local
 run:
-  maxTasks: 1
+  maxUnits: 1
 output:
   directory: ./results/claudecode
 evaluation:
@@ -337,7 +337,7 @@ benchmark:
   name: gsm8k
 environment: local
 run:
-  maxTasks: 1
+  maxUnits: 1
   preparation:
     environmentTimeoutSeconds: 1800
     roundTimeoutSeconds: 1800
@@ -380,7 +380,7 @@ benchmark:
   name: gsm8k
 environment: local
 run:
-  maxTasks: 1
+  maxUnits: 1
   preparation:
     environmentTimeoutSeconds: 900
     roundTimeoutSeconds: 900
@@ -416,7 +416,7 @@ benchmark:
   name: gsm8k
 environment: local
 run:
-  maxTasks: 1
+  maxUnits: 1
   preparation:
     environmentTimeoutSeconds: 900
     roundTimeoutSeconds: 900
@@ -515,7 +515,7 @@ benchmark:
   name: gsm8k
 environment: local
 run:
-  maxTasks: 2
+  maxUnits: 2
   timeoutSeconds: 900
 output:
   directory: ./results/gsm8k-agentbundle
@@ -569,7 +569,7 @@ benchmark:
   name: gsm8k
 environment: local
 run:
-  maxTasks: 2
+  maxUnits: 2
   timeoutSeconds: 900
 output:
   directory: ./results/gsm8k-dify

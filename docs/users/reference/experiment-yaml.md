@@ -6,7 +6,7 @@ This page describes the shared fields of an experiment YAML. For options under a
 
 `benchmark` selects the source, `protocol` selects the evaluation method and `evaluation` contains method-specific settings. Profile defaults precede experiment YAML and applicable CLI overrides. Arrays replace prior values. Substitute a real service name for `<name>` in paths. `components` and `protocolOptions` are internal fields. See [examples for all three methods](../config.md#choose-an-experiment-mode).
 
-`infer-engine` rejects `services`, `benchmark.scenario`, `run.taskIds`, `run.maxTasks`, `run.offset`, `run.sampling` and scheduler `concurrency`. For data generation or validation only, also omit `evaluation.concurrency` and `evaluation.collect`.
+`infer-engine` rejects `services`, `benchmark.scenario`, `run.unitIds`, `run.maxUnits`, `run.offset`, `run.sampling` and scheduler `concurrency`. For data generation or validation only, also omit `evaluation.concurrency` and `evaluation.collect`.
 
 ## Top-level fields
 
@@ -122,16 +122,16 @@ The same forms apply to individual `metrics` entries. Use either the flat spelli
 
 | Field | Type | Requirement or default | Purpose and constraints |
 | --- | --- | --- | --- |
-| `run.taskIds` | non-empty array of strings or null | Optional, framework `null` | Filter by task IDs. `null` keeps all IDs eligible. Unknown IDs cause a configuration error. |
+| `run.unitIds` | non-empty array of strings or null | Optional, framework `null` | Filter by task IDs. `null` keeps all IDs eligible. Unknown IDs cause a configuration error. |
 | `run.sampling` | object | Optional, source order when omitted | Enable reproducible shuffling before offset and count limits are applied. |
 | `run.sampling.strategy` | enum | Required with `sampling` | The supported strategy is `random`. |
 | `run.sampling.seed` | integer | Required with `sampling` | Seed from `0` through `4294967295`, inclusive. |
 | `run.offset` | non-negative integer | Optional, effective `0` | Skip this many tasks after filtering and sampling. |
-| `run.maxTasks` | positive integer or null | Optional, framework `null` | Cap the number of tasks after the offset. `null` leaves that count uncapped. |
+| `run.maxUnits` | positive integer or null | Optional, framework `null` | Cap the number of tasks after the offset. `null` leaves that count uncapped. |
 | `run.timeoutSeconds` | positive integer | Optional, framework `7200` | Whole-attempt time limit in seconds. Preparation completed before dispatch is accounted for separately. |
 | `run.onError` | enum | Optional, framework `continue` | Choose `continue` or `abort` for task failures governed by this setting. |
 
-Selection order is task ID filter, optional shuffle, offset, then count limit. The CLI option `--task-ids-file` replaces the configured task IDs and clears sampling, offset, and count settings. Some infrastructure failures stop dispatch regardless of `onError`. [Task selection examples](../usage.md#preview-and-save-actual-task-ids) · [Timeout rules](../config.md#whole-task-and-phase-timeouts) · [Error actions](errors.md)
+Selection order is task ID filter, optional shuffle, offset, then count limit. The CLI option `--unit-ids-file` replaces the configured task IDs and clears sampling, offset, and count settings. Some infrastructure failures stop dispatch regardless of `onError`. [Task selection examples](../usage.md#preview-and-save-actual-task-ids) · [Timeout rules](../config.md#whole-task-and-phase-timeouts) · [Error actions](errors.md)
 
 ## Environment preparation
 

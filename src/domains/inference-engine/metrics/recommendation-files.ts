@@ -15,20 +15,20 @@ export function recommendationFiles(snapshot: ResultSnapshot, value: JsonValue, 
   if (!layout || !Array.isArray(metric.points) || metric.applicable !== true) return [];
   const formal = ["service/requests", "engine/engine", "recommendation/performance"];
   if (!layout.requestedMetrics.includes("recommendation/profiling")) formal.push("resource/npu");
-  const records = new Map(snapshot.records.map(record => [record.key.taskId, record]));
+  const records = new Map(snapshot.records.map(record => [record.key.unitId, record]));
   const files: MeasurementMetricFile[] = layout.requestedMetrics.filter(path => formal.includes(path) === (phase === "performance"))
     .map(path => ({ path, points: [], status: {} }));
   for (const item of metric.points) {
     const p = row(item);
-    const label = layout.directories[String(p.taskId)]!;
-    const record = records.get(String(p.taskId));
+    const label = layout.directories[String(p.unitId)]!;
+    const record = records.get(String(p.unitId));
     const directory = record ? resultDirectory(snapshot.run, record.key) : "";
     const source = directory + "/" + phase;
     for (const file of files) {
       let values: JsonValue;
       let status = p.valid ? "measured" : "unavailable";
       if (file.path === "resource/npu") {
-        const target = savedPhase(records.get(String(p.taskId)), "performance").evidence?.npuTelemetry;
+        const target = savedPhase(records.get(String(p.unitId)), "performance").evidence?.npuTelemetry;
         const samples = Array.isArray(target) ? target : [];
         const perf = samples.length ? { source: directory + "/performance", values: { devices: samples },
           status: samples.every(s => row(s).status === "measured") ? "measured" :

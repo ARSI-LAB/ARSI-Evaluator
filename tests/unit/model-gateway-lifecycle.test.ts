@@ -51,7 +51,7 @@ test("gateway uses an init process and confirms asynchronous removal before dele
     return output;
   };
   const gateway = await createModelGateway(command, {
-    endpoint: "https://example.com/v1", key: { runId: "r", taskId: "t", attemptId: "a" },
+    endpoint: "https://example.com/v1", key: { runId: "r", unitId: "t", attemptId: "a" },
     phase: "solve", signal: new AbortController().signal,
   });
   await gateway.dispose();
@@ -64,7 +64,7 @@ test("gateway uses an init process and confirms asynchronous removal before dele
 test("invalid allowlist rules do not allocate a gateway", async () => {
   const command = vi.fn<DockerCommand>();
   await expect(createModelGateway(command, {
-    allowedHosts: ["https://pypi.org"], key: { runId: "r", taskId: "t", attemptId: "a" },
+    allowedHosts: ["https://pypi.org"], key: { runId: "r", unitId: "t", attemptId: "a" },
     phase: "solve", signal: new AbortController().signal,
   })).rejects.toThrow(/allowedHosts/);
   expect(command).not.toHaveBeenCalled();
@@ -80,7 +80,7 @@ test("cancellation after gateway creation removes the partial container and volu
     return output;
   };
   await expect(createModelGateway(command, {
-    allowedHosts: ["pypi.org"], key: { runId: "r", taskId: "t", attemptId: "a" },
+    allowedHosts: ["pypi.org"], key: { runId: "r", unitId: "t", attemptId: "a" },
     phase: "solve", signal: controller.signal,
   })).rejects.toThrow("cancelled");
   expect(calls.some(args => args[0] === "rm" && args.includes(id))).toBe(true);
@@ -94,7 +94,7 @@ test("repeated gateway disposal shares one cleanup operation", async () => {
     return args[0] === "create" ? { stdout: id, stderr: "" } : output;
   };
   const gateway = await createModelGateway(command, {
-    allowedHosts: [], key: { runId: "r", taskId: "t", attemptId: "a" },
+    allowedHosts: [], key: { runId: "r", unitId: "t", attemptId: "a" },
     phase: "solve", signal: new AbortController().signal,
   });
   const first = gateway.dispose();
@@ -110,7 +110,7 @@ test("stopping egress preserves its mounted volume until final disposal", async 
     return args[0] === "create" ? { stdout: id, stderr: "" } : output;
   };
   const gateway = await createModelGateway(command, {
-    allowedHosts: [], key: { runId: "r", taskId: "t", attemptId: "a" },
+    allowedHosts: [], key: { runId: "r", unitId: "t", attemptId: "a" },
     phase: "solve", signal: new AbortController().signal,
   });
   const initialRemovals = calls.filter(args => args[0] === "volume" && args[1] === "rm").length;
@@ -128,7 +128,7 @@ test("a failed final volume removal is reported as cleanup failure", async () =>
     return args[0] === "create" ? { stdout: id, stderr: "" } : output;
   };
   const gateway = await createModelGateway(command, {
-    allowedHosts: [], key: { runId: "r", taskId: "t", attemptId: "a" },
+    allowedHosts: [], key: { runId: "r", unitId: "t", attemptId: "a" },
     phase: "solve", signal: new AbortController().signal,
   });
   await expect(gateway.dispose()).rejects.toThrow(/CLEANUP_FAILED.*gateway volume/u);

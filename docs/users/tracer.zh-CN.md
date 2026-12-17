@@ -20,7 +20,7 @@ Tracer 默认按需启动本地 Collector，或复用使用同一数据库的健
 
 ### 分析轨迹
 
-一次运行里，同一个 `taskId` 可以有多次尝试。用 `attemptId` 对照保存的 `result.json`。Tracer 从 `assessment` 读取有效结论，未测量的通过状态或分数会留空。若只有耗时或吞吐，先查[测量结果和文件](reference/results.zh-CN.md)。
+一次运行里，同一个 `unitId` 可以有多次尝试。用 `attemptId` 对照保存的 `result.json`。Tracer 从 `assessment` 读取有效结论，未测量的通过状态或分数会留空。若只有耗时或吞吐，先查[测量结果和文件](reference/results.zh-CN.md)。
 
 内置 Solver 生成的 `agent/trajectory.json` 是一个 ATIF-v1.7 文档。Tracer 直接读取这份文件。普通 attempt 运行期间可查看最近的检查点；按测量点存储的实验在 attempt 提交时上报各阶段轨迹，如 `performance/agent/trajectory.json`。两种布局都支持离线导入结果目录。工具调用位于 `steps[].tool_calls`，对应结果位于同一步的 `observation.results`。同次运行的 `session.jsonl` 保存后端会话记录。Solver 还会将这些脱敏后的 JSON 记录按原顺序写入 ATIF 的 `extra.native_events`，可在单份轨迹里核对后端特有字段。多步任务的原始会话按步骤保存，媒体内容通过相对路径引用。
 

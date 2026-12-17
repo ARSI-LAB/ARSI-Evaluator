@@ -6,7 +6,7 @@
 
 `benchmark` 选择评测来源，`protocol` 选择评测方式，`evaluation` 放该方式的参数。框架先应用预设的默认值，再合并实验 YAML 和允许的命令行覆盖项。数组整体替换。字段路径中的 `<name>` 要换成实际服务名。`components` 和 `protocolOptions` 是内部字段。[三种方式的示例](../config.zh-CN.md#按场景选择配置)
 
-使用 `infer-engine` 时，省略 `services`、`benchmark.scenario`、`run.taskIds`、`run.maxTasks`、`run.offset`、`run.sampling` 和调度器的 `concurrency`，这些字段会被拒绝。只生成或校验数据时，还要省略 `evaluation.concurrency` 和 `evaluation.collect`。
+使用 `infer-engine` 时，省略 `services`、`benchmark.scenario`、`run.unitIds`、`run.maxUnits`、`run.offset`、`run.sampling` 和调度器的 `concurrency`，这些字段会被拒绝。只生成或校验数据时，还要省略 `evaluation.concurrency` 和 `evaluation.collect`。
 
 ## 顶层字段
 
@@ -122,16 +122,16 @@ reporter:
 
 | 字段 | 类型 | 必填条件或默认值 | 用途与限制 |
 | --- | --- | --- | --- |
-| `run.taskIds` | 非空字符串数组或 null | 可选，框架默认 `null` | 按任务 ID 筛选。`null` 表示不按 ID 筛选。未知 ID 会报配置错误。 |
+| `run.unitIds` | 非空字符串数组或 null | 可选，框架默认 `null` | 按任务 ID 筛选。`null` 表示不按 ID 筛选。未知 ID 会报配置错误。 |
 | `run.sampling` | 对象 | 可选，省略时保留数据来源顺序 | 启用可复现的随机排列，随后应用偏移和题数上限。 |
 | `run.sampling.strategy` | 枚举 | 填写 `sampling` 时必填 | 取 `random`。 |
 | `run.sampling.seed` | 整数 | 填写 `sampling` 时必填 | 随机种子，范围 `0` 至 `4294967295`，含两端。 |
 | `run.offset` | 非负整数 | 可选，等效默认 `0` | 在筛选和抽样后跳过指定数量的题目。 |
-| `run.maxTasks` | 正整数或 null | 可选，框架默认 `null` | 限制应用偏移后运行的题数。`null` 表示不设此上限。 |
+| `run.maxUnits` | 正整数或 null | 可选，框架默认 `null` | 限制应用偏移后运行的题数。`null` 表示不设此上限。 |
 | `run.timeoutSeconds` | 正整数 | 可选，框架默认 `7200` | 整题 Attempt 的时限，单位为秒。派发前已完成的环境准备单独计时。 |
 | `run.onError` | 枚举 | 可选，框架默认 `continue` | 对受此配置控制的任务故障，选择继续 `continue` 或中止 `abort`。 |
 
-选题顺序是先按任务 ID 筛选，再按需随机排列，最后应用偏移和题数上限。CLI 的 `--task-ids-file` 会替换配置里的任务 ID，并清除抽样、偏移和题数上限。部分基础设施故障会直接停止派发，具体行为见错误码说明。[选题示例](../usage.zh-CN.md#查看并保存实际任务-id) · [时限规则](../config.zh-CN.md#整题与阶段超时) · [错误码](errors.zh-CN.md)
+选题顺序是先按任务 ID 筛选，再按需随机排列，最后应用偏移和题数上限。CLI 的 `--unit-ids-file` 会替换配置里的任务 ID，并清除抽样、偏移和题数上限。部分基础设施故障会直接停止派发，具体行为见错误码说明。[选题示例](../usage.zh-CN.md#查看并保存实际任务-id) · [时限规则](../config.zh-CN.md#整题与阶段超时) · [错误码](errors.zh-CN.md)
 
 ## 环境准备
 

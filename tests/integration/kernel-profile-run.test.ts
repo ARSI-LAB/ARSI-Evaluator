@@ -30,7 +30,7 @@ async function fixture(ids: string[], selected: string[], taskTimeout: number) {
     protocol: "operator",
     benchmark: { name: "kernel", config: { manifest: "manifest.json", operation: "profile", seeds: [0],
       timeoutSeconds: 30, profiling: { enabled: true, cacheEnabled: false, collection: "Default", roundNum: 0, msprofBin: msprof } } },
-    run: { taskIds: selected, timeoutSeconds: taskTimeout }, output: { directory: "./results" },
+    run: { unitIds: selected, timeoutSeconds: taskTimeout }, output: { directory: "./results" },
   }));
   const run = () => new Evaluator().run({ configPath, env: {} });
   return { root, msprof, run };
@@ -53,7 +53,7 @@ writeFileSync(replay, JSON.stringify({ seed: 0, warmup: 25, inputUnmodified: tru
 `, { mode: 0o755 });
   const result = await run();
   if (result.kind !== "local") throw new Error("expected a local result");
-  expect(result.snapshot.run.taskIds).toEqual(["first", "last"]);
+  expect(result.snapshot.run.unitIds).toEqual(["first", "last"]);
   expect(result.snapshot.records).toHaveLength(2);
   const report = await readFile(join(result.runDirectory, "report.md"), "utf8");
   expect(report).toContain("| first / kernel | 0 | 0.5 |");
@@ -66,9 +66,9 @@ writeFileSync(replay, JSON.stringify({ seed: 0, warmup: 25, inputUnmodified: tru
   for (const record of result.snapshot.records) {
     const { key } = record;
     const verdict = operatorResult(record);
-    const hash = createHash("sha256").update(`# ${key.taskId}\ndef kernel_function(x): return x\n`).digest("hex");
+    const hash = createHash("sha256").update(`# ${key.unitId}\ndef kernel_function(x): return x\n`).digest("hex");
     expect(verdict).toMatchObject({ passed: null, details: { status: "completed", candidateSha256: hash,
-      diagnosticProtocol: { caseId: key.taskId, seeds: [0] }, profiling: { metadata: { cacheRequested: false, roundNum: 0 } } } });
+      diagnosticProtocol: { caseId: key.unitId, seeds: [0] }, profiling: { metadata: { cacheRequested: false, roundNum: 0 } } } });
   }
 });
 

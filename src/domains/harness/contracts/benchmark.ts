@@ -1,12 +1,12 @@
 import type { EnvironmentSession } from "../../../core/contracts/environment.js";
 import type { JsonValue } from "../../../core/contracts/task.js";
-import type { TaskSource } from "../../../core/contracts/protocol.js";
+import type { UnitSource } from "../../../core/contracts/protocol.js";
 import type { PreparedTask } from "./task.js";
 import type { AttemptStepResult, SolveResult } from "./result.js";
 import type { VerifyResult } from "../../shared/verdict.js";
 import type { VerificationRuntime } from "./verification-runtime.js";
 
-export interface HarnessBenchmark extends TaskSource<PreparedTask> {
+export interface HarnessBenchmark extends UnitSource<PreparedTask> {
   /** Benchmark-owned reward selection and stop rules after each ordered step. */
   evaluateSteps?(task: PreparedTask, results: AttemptStepResult[]): { verdict: VerifyResult | null; continue: boolean };
   readonly verificationRuntime?: VerificationRuntime;

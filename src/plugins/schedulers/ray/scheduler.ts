@@ -58,7 +58,7 @@ export class RayScheduler implements TaskScheduler {
       throw new Error("Ray requires a store with remote admission and lifecycle support");
     this.context = context;
     const unresolved = (await context.store.listAttempts()).filter(item => !item.record || hasUnconfirmedCleanup(item.record));
-    this.recoveryKeys = Map.groupBy(unresolved.map(item => item.key), key => key.taskId);
+    this.recoveryKeys = Map.groupBy(unresolved.map(item => item.key), key => key.unitId);
     const config = context.safeConfig as unknown as EffectiveConfig;
     await this.connect({ session: context.run, safeConfig: context.safeConfig,
       ...(context.log ? { log: context.log } : {}), ...(context.onProgress ? { onProgress: context.onProgress } : {}) }, signal,
@@ -160,8 +160,8 @@ export class RayScheduler implements TaskScheduler {
         context.settings?.concurrency ?? this.config.concurrency ?? this.client?.slots ?? 1, context.sensitiveValues,
         plan, context);
       for (const item of round.tasks ?? [])
-        if (item.failure) (plan.preparationFailures ??= []).push({ taskId: item.taskId, failure: item.failure });
-      const failed = new Set((plan.preparationFailures ?? []).map(item => item.taskId));
+        if (item.failure) (plan.preparationFailures ??= []).push({ unitId: item.unitId, failure: item.failure });
+      const failed = new Set((plan.preparationFailures ?? []).map(item => item.unitId));
       return plan.tasks.filter(task => !failed.has(unitId(task)));
     });
     return { tasks, placements };
@@ -172,9 +172,9 @@ export class RayScheduler implements TaskScheduler {
     if (!Number.isSafeInteger(concurrency) || concurrency < 1) throw new TypeError("Preparation concurrency must be a positive integer");
     if (!this.client || !this.control || !this.preparationContext) throw new Error("Ray scheduler setup is required");
     const client = this.client, control = this.control, context = this.preparationContext;
-    const timings = new Map(round.tasks?.map(task => [task.taskId, task]));
+    const timings = new Map(round.tasks?.map(task => [task.unitId, task]));
     assertRayCapacity(client.slots, this.config.concurrency, jobs.length);
-    for (const job of jobs) this.prepared.delete(job.taskId);
+    for (const job of jobs) this.prepared.delete(job.unitId);
     const nodes = [...client.nodes].sort();
     if (!nodes.length) throw new Error("No Ray execution nodes available for preparation");
     const assignments = new Map(nodes.map(node => [node, [] as TaskJob[]]));
@@ -209,8 +209,8 @@ export class RayScheduler implements TaskScheduler {
           try {
             combined.throwIfAborted();
             const preparationJob = { ...job, attemptId: randomUUID() };
-            const key = { runId: job.runId, taskId: job.taskId, attemptId: preparationJob.attemptId };
-            const timing = timings.get(job.taskId);
+            const key = { runId: job.runId, unitId: job.unitId, attemptId: preparationJob.attemptId };
+            const timing = timings.get(job.unitId);
             if (!timing) throw new Error("Missing Ray preparation task timing");
             const timer = startTask(timing);
             const preparation: RemotePreparation = { roundId: round.id, deadlineAt: round.deadlineAt, nodeId, mode: "prepare", digest: null,
@@ -233,13 +233,13 @@ export class RayScheduler implements TaskScheduler {
               if (response.type === "failed" && response.retired !== true)
                 throw new EvaluatorError("CLEANUP_FAILED", "Remote preparation retirement is unconfirmed");
               if (response.type === "failed" && isErrorCode(response.code))
-                throw new EvaluatorError(response.code, `Ray environment preparation failed for ${job.taskId} (${response.code})`,
+                throw new EvaluatorError(response.code, `Ray environment preparation failed for ${job.unitId} (${response.code})`,
                   { component: "environment", operation: "ray-prepare", ...(response.network ?? {}) });
               if (response.type !== "prepared" || response.result.nodeId !== nodeId)
-                throw new Error(`Ray environment preparation failed for ${job.taskId}`);
+                throw new Error(`Ray environment preparation failed for ${job.unitId}`);
               control.finishProgress(key, "completed");
-              for (const warning of response.result.warnings ?? []) context.log?.(`[warn] [environment] ${job.taskId}: ${warning}`);
-              this.prepared.set(job.taskId, { ...preparation, mode: "execute", digest: response.result.preparationDigest });
+              for (const warning of response.result.warnings ?? []) context.log?.(`[warn] [environment] ${job.unitId}: ${warning}`);
+              this.prepared.set(job.unitId, { ...preparation, mode: "execute", digest: response.result.preparationDigest });
               timing.status = "ready";
             } catch (error) {
               control.finishProgress(key, combined.aborted ? "cancelled" : "failed");
@@ -260,11 +260,11 @@ export class RayScheduler implements TaskScheduler {
       if (rejected?.status === "rejected") throw rejected.reason;
       combined.throwIfAborted();
 
-      round.placements = jobs.filter(job => this.prepared.has(job.taskId)).map(job => {
-        const receipt = this.prepared.get(job.taskId)!;
-        return { taskId: job.taskId, nodeId: receipt.nodeId, digest: receipt.digest! };
+      round.placements = jobs.filter(job => this.prepared.has(job.unitId)).map(job => {
+        const receipt = this.prepared.get(job.unitId)!;
+        return { unitId: job.unitId, nodeId: receipt.nodeId, digest: receipt.digest! };
       });
-      return [...assignments].flatMap(([nodeId, assigned]) => assigned.map(job => ({ taskId: job.taskId, nodeId })));
+      return [...assignments].flatMap(([nodeId, assigned]) => assigned.map(job => ({ unitId: job.unitId, nodeId })));
     } catch (error) {
       controller.abort(error);
       throw error;
@@ -273,10 +273,10 @@ export class RayScheduler implements TaskScheduler {
   private async collected(key: AttemptKey, response?: RayResult): Promise<AttemptRecord | null> {
     const store = this.context!.store;
     const matches = (item: { key: AttemptKey }) => item.key.runId === key.runId &&
-      item.key.taskId === key.taskId && item.key.attemptId === key.attemptId;
+      item.key.unitId === key.unitId && item.key.attemptId === key.attemptId;
     let record, remote;
-    if (store.remoteTaskResult) {
-      const result = await store.remoteTaskResult(key.taskId);
+    if (store.remoteUnitResult) {
+      const result = await store.remoteUnitResult(key.unitId);
       if (!result || !matches(result.record) || !matches(result.remote)) return null;
       ({ record, remote } = result);
     } else {
@@ -294,7 +294,7 @@ export class RayScheduler implements TaskScheduler {
         receipt.receipt !== remote.receipt ||
         receipt.transferId !== remote.transferId ||
         receipt.key?.runId !== key.runId ||
-        receipt.key?.taskId !== key.taskId ||
+        receipt.key?.unitId !== key.unitId ||
         receipt.key?.attemptId !== key.attemptId
       )
         throw Object.assign(new Error("Ray result lacks a matching accepted receipt"), { code: "RAY_PROTOCOL_INVALID" });
@@ -305,7 +305,7 @@ export class RayScheduler implements TaskScheduler {
     const context = this.context!,
       client = this.client!,
       control = this.control!;
-    const key = { runId: job.runId, taskId: job.taskId, attemptId: job.attemptId };
+    const key = { runId: job.runId, unitId: job.unitId, attemptId: job.attemptId };
     const config = context.safeConfig as unknown as EffectiveConfig;
     const projected = projectRemoteJob({
       ...(this.solverRuntime ? { solverRuntime: { digest: this.solverRuntime.digest, entry: this.solverRuntime.entry } } : {}),
@@ -315,10 +315,10 @@ export class RayScheduler implements TaskScheduler {
       config: { ...this.portableExperiment(config), run: { ...config.run, timeoutSeconds } },
       packageDigest: this.packageDigest,
       uploadEndpoint: this.collectorUrl(),
-      previousAttempts: this.recoveryKeys.get(job.taskId) ?? [],
+      previousAttempts: this.recoveryKeys.get(job.unitId) ?? [],
       ...(this.configTransport ? { configTransport: this.configTransport } : {}),
     });
-    const preparation = this.prepared.get(job.taskId);
+    const preparation = this.prepared.get(job.unitId);
     if (context.run.preparationKind === "planned" && !preparation) throw new Error("Ray task has not passed the preparation barrier");
     const remote = preparation ? validateRemoteJob({ ...projected, preparation }, this.configTransport) : projected;
     const startedAt = new Date().toISOString();
@@ -384,7 +384,7 @@ export class RayScheduler implements TaskScheduler {
       }
       const record = (await this.collected(key, result)) ?? retained;
       if (result?.type === "result")
-        for (const warning of result.result.warnings ?? []) context.log?.(`[warn] [environment] ${job.taskId}: ${warning}`);
+        for (const warning of result.result.warnings ?? []) context.log?.(`[warn] [environment] ${job.unitId}: ${warning}`);
       if (record) { progressOutcome = record.executionStatus === "completed" ? "completed" : "failed"; return record; }
       await context.store.updateRemoteAttempt!({
         key,

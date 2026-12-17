@@ -113,9 +113,9 @@ test.each([
     const score = verified++ === 0 ? reward : 1;
     return { score, passed: score >= 1, details: { rewards: { reward: score } } };
   };
-  await value.components.store.create(value.config.experiment.output.directory, { ...storeRun, source, taskIds: ["a"] }, {});
+  await value.components.store.create(value.config.experiment.output.directory, { ...storeRun, source, unitIds: ["a"] }, {});
   try {
-    const record = await runTask(onDemand({ runId: storeRun.runId, taskId: "a", attemptId: "first", ref: { id: "a", recordKey: "a" },
+    const record = await runTask(onDemand({ runId: storeRun.runId, unitId: "a", attemptId: "first", ref: { id: "a", recordKey: "a" },
       configFingerprint: storeRun.configFingerprint }), value.components, source, signal(), forceZero ? { protocolOptions: { scoreAfterSolveTimeout: false } } : {});
     expect(record.errors).toHaveLength(failure === "none" ? 0 : 1);
     if (forceZero) {

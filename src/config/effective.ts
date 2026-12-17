@@ -6,7 +6,7 @@ import { DEFAULT_LOCAL_CONCURRENCY, DEFAULT_METRICS, KNOWN_APIS, KNOWN_PROVIDERS
 import { expectRecord, rejectUnknown, expectNonEmptyString, expectPositiveInteger, parseSelection } from "../core/validation/input.js";
 import { type EffectiveConfig, type ModelConfig, type Selection } from "../core/contracts/config.js";
 import { parseHardware } from "./hardware.js";
-import { DEFAULT_TASK_TIMEOUT_SECONDS } from "../core/policies/timeouts.js";
+import { DEFAULT_UNIT_TIMEOUT_SECONDS } from "../core/policies/timeouts.js";
 import { preparationTimeoutMs } from "../core/preparation/preparation-timeout.js";
 
 
@@ -60,25 +60,25 @@ export function parseModel(model: Record<string, unknown>): ModelConfig {
 
 function parseRun(value: unknown, executionConcurrency: number, defaultPreparationMode: "batch" | "pipeline"): EffectiveConfig["run"] {
   if (value === undefined) {
-    return { maxTasks: null, taskIds: null, timeoutSeconds: DEFAULT_TASK_TIMEOUT_SECONDS };
+    return { maxUnits: null, unitIds: null, timeoutSeconds: DEFAULT_UNIT_TIMEOUT_SECONDS };
   }
   const run = expectRecord(value, "run");
-  rejectUnknown(run, ["maxTasks", "offset", "taskIds", "timeoutSeconds", "sampling", "onError", "preparation"], "run");
-  const maxTasks =
-    run.maxTasks === undefined || run.maxTasks === null ? null : expectPositiveInteger(run.maxTasks, "run.maxTasks");
+  rejectUnknown(run, ["maxUnits", "offset", "unitIds", "timeoutSeconds", "sampling", "onError", "preparation"], "run");
+  const maxUnits =
+    run.maxUnits === undefined || run.maxUnits === null ? null : expectPositiveInteger(run.maxUnits, "run.maxUnits");
   const offset = run.offset;
   if (offset !== undefined && (typeof offset !== "number" || !Number.isSafeInteger(offset) || offset < 0)) {
     throw new TypeError("run.offset must be a non-negative safe integer");
   }
-  let taskIds: string[] | null = null;
-  if (run.taskIds !== undefined && run.taskIds !== null) {
-    if (!Array.isArray(run.taskIds) || run.taskIds.length === 0) {
-      throw new TypeError("run.taskIds must be a non-empty string array");
+  let unitIds: string[] | null = null;
+  if (run.unitIds !== undefined && run.unitIds !== null) {
+    if (!Array.isArray(run.unitIds) || run.unitIds.length === 0) {
+      throw new TypeError("run.unitIds must be a non-empty string array");
     }
-    taskIds = run.taskIds.map((item, index) => expectNonEmptyString(item, `run.taskIds[${index}]`));
+    unitIds = run.unitIds.map((item, index) => expectNonEmptyString(item, `run.unitIds[${index}]`));
   }
   const timeoutSeconds =
-    run.timeoutSeconds === undefined ? DEFAULT_TASK_TIMEOUT_SECONDS : expectPositiveInteger(run.timeoutSeconds, "run.timeoutSeconds");
+    run.timeoutSeconds === undefined ? DEFAULT_UNIT_TIMEOUT_SECONDS : expectPositiveInteger(run.timeoutSeconds, "run.timeoutSeconds");
   let preparation: EffectiveConfig["run"]["preparation"];
   if (run.preparation !== undefined) {
     const settings = expectRecord(run.preparation, "run.preparation");
@@ -115,8 +115,8 @@ function parseRun(value: unknown, executionConcurrency: number, defaultPreparati
   // are not changed merely by introducing them.
   if (run.sampling === undefined) {
     return onError === undefined
-      ? { maxTasks, taskIds, timeoutSeconds, ...optional }
-      : { maxTasks, taskIds, timeoutSeconds, onError, ...optional };
+      ? { maxUnits, unitIds, timeoutSeconds, ...optional }
+      : { maxUnits, unitIds, timeoutSeconds, onError, ...optional };
   }
   const sampling = expectRecord(run.sampling, "run.sampling");
   rejectUnknown(sampling, ["strategy", "seed"], "run.sampling");
@@ -132,8 +132,8 @@ function parseRun(value: unknown, executionConcurrency: number, defaultPreparati
     throw new TypeError("run.sampling.seed must be an integer between 0 and 4294967295");
   }
   return {
-    maxTasks,
-    taskIds,
+    maxUnits,
+    unitIds,
     timeoutSeconds,
     sampling: { strategy: "random", seed: sampling.seed },
     ...(onError === undefined ? {} : { onError }),

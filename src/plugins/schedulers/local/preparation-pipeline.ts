@@ -1,7 +1,7 @@
 import { performance } from "node:perf_hooks";
 import type { UnitPlan } from "../../../core/contracts/benchmark.js";
 import type { PreparationContext, PreparationPipeline, ReadyTask } from "../../../core/contracts/preparation.js";
-import type { Failure, TaskPreparationTiming } from "../../../core/contracts/result.js";
+import type { Failure, UnitPreparationTiming } from "../../../core/contracts/result.js";
 import type { UnitTask } from "../../../core/contracts/protocol.js";
 import { formatError, redactDiagnostic } from "../../../core/errors/diagnostics.js";
 import { createPreparationRound } from "../../../core/preparation/preparation-round.js";
@@ -80,8 +80,8 @@ export function preparePipeline(
     const structured = classifyError(failure, { phase: "prepare", component: "environment", fallbackCode: "ENV_PREPARATION_FAILED" });
     return new EvaluatorError(structured.code, structured.message, structured.details, { cause: failure });
   };
-  const progress = (timing: TaskPreparationTiming, message: string, error = false) =>
-      options.onProgress?.({ phase: "prepare", taskId: timing.taskId, message, ...(error ? { error: true } : {}),
+  const progress = (timing: UnitPreparationTiming, message: string, error = false) =>
+      options.onProgress?.({ phase: "prepare", unitId: timing.unitId, message, ...(error ? { error: true } : {}),
         ...(timing.failure ? { failure: timing.failure } : {}) });
   let next = 0;
   let preparing = 0;

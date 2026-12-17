@@ -48,7 +48,7 @@ test.skipIf(!enabled)("root DSH exports are readable by the coordinator before q
 test.skipIf(!enabled)("AgentX finalizes a successful measurement with a private Docker trajectory before quiescence", async () => {
   const root = await mkdtemp(join(tmpdir(), "evaluator-agentx-owner-"));
   const paths = { root, agent: join(root, "agent"), verifier: join(root, "verifier"), artifacts: join(root, "artifacts") };
-  const key = { runId: "run", taskId: "point", attemptId: "attempt" };
+  const key = { runId: "run", unitId: "point", attemptId: "attempt" };
   const signal = AbortSignal.timeout(120_000);
   let session: EnvironmentSession | undefined;
   try {
@@ -73,7 +73,7 @@ test.skipIf(!enabled)("AgentX finalizes a successful measurement with a private 
     const terminal = { schemaVersion: 1, type: "result", export: profileExport() };
     session.start = async () => ({ stdout: Readable.from([Buffer.from(JSON.stringify(terminal))]), stderr: Readable.from([]),
       done: Promise.resolve({ code: 0, signal: null }), async stop() {} });
-    const solved = await solver.runWorkload({ id: key.taskId, label: "fixture", payload: { ...workload, collection: { type: "performance" } } },
+    const solved = await solver.runWorkload({ id: key.unitId, label: "fixture", payload: { ...workload, collection: { type: "performance" } } },
       session, { key, paths, signal });
     expect(JSON.parse(await readFile(join(root, "performance", "collections.json"), "utf8")).points[0].performanceStatus).toBe("measured");
     expect((await readAtif(root, key))?.extra).toMatchObject({ complete: true, final_text: solved.summary });
@@ -129,12 +129,12 @@ test.skipIf(!enabled).each(["success", "failure", "cancel"] as const)(
       } satisfies import("../../src/index.js").Solver }]]),
     };
     try {
-      await store.create(root, { schemaVersion: 2, preparationKind: "on-demand", protocol: harnessIdentity, runId, source, taskIds: ids, configFingerprint: "fixture",
+      await store.create(root, { schemaVersion: 2, preparationKind: "on-demand", protocol: harnessIdentity, runId, source, unitIds: ids, configFingerprint: "fixture",
         pluginVersions: { fixture: "1" }, startedAt: new Date().toISOString(), finishedAt: null, durationMs: null, status: "running" }, {});
-      const records = await Promise.all(ids.map(taskId => runTask(onDemand({ runId, taskId, attemptId: randomUUID(),
-        configFingerprint: "fixture", ref: { id: taskId, recordKey: taskId } }), components, source, controller.signal, { timeoutSeconds: 120 })));
+      const records = await Promise.all(ids.map(unitId => runTask(onDemand({ runId, unitId, attemptId: randomUUID(),
+        configFingerprint: "fixture", ref: { id: unitId, recordKey: unitId } }), components, source, controller.signal, { timeoutSeconds: 120 })));
       for (const record of records) {
-        const attempt = join(root, runId, "tasks", safeTaskKey(record.key.taskId), "attempts", record.key.attemptId);
+        const attempt = join(root, runId, "tasks", safeTaskKey(record.key.unitId), "attempts", record.key.attemptId);
         expect(record.collection.trajectory).toBe(mode === "cancel" ? "partial" : "complete");
         expect(JSON.parse(await readFile(join(attempt, "files.json"), "utf8")).missing).toEqual([]);
         if (mode === "success") expect(record.errors).toEqual([]);
@@ -153,7 +153,7 @@ test.skipIf(!enabled).each(["success", "failure", "cancel"] as const)(
 
 test.skipIf(!enabled)("Docker recovery hands private logs from an interrupted container back to the host", async () => {
   const root = await mkdtemp(join(tmpdir(), "evaluator-interrupted-logs-"));
-  const key = { runId: randomUUID(), taskId: "fixture", attemptId: randomUUID() };
+  const key = { runId: randomUUID(), unitId: "fixture", attemptId: randomUUID() };
   const agent = join(root, key.attemptId, "agent");
   const container = "evaluator-log-recovery-" + key.attemptId;
   const docker = (args: string[]) => promisify(execFile)("docker", args, { timeout: 30_000 });
@@ -161,7 +161,7 @@ test.skipIf(!enabled)("Docker recovery hands private logs from an interrupted co
     await mkdir(agent, { recursive: true });
     await chmod(agent, 0o777);
     await docker(["run", "--detach", "--pull", "never", "--name", container, "--network", "none",
-      "--label", "arsi-evaluator.run=" + key.runId, "--label", "arsi-evaluator.task=" + key.taskId,
+      "--label", "arsi-evaluator.run=" + key.runId, "--label", "arsi-evaluator.task=" + key.unitId,
       "--label", "arsi-evaluator.attempt=" + key.attemptId, "--label", "arsi-evaluator.phase=solve",
       "--mount", "type=bind,source=" + agent + ",target=/logs/agent", "--entrypoint", "node",
       PINNED_NODE_IMAGE, "-e", "setInterval(() => {}, 60000)"]);

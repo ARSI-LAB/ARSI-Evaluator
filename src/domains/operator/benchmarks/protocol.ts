@@ -1,6 +1,6 @@
 import { readDomainResult } from "../../../core/results/codec.js";
 import { VerificationError } from "../../../core/errors/verification-error.js";
-import type { EvaluationProtocol, ResultCodec, TaskSource } from "../../../core/contracts/protocol.js";
+import type { EvaluationProtocol, ResultCodec, UnitSource } from "../../../core/contracts/protocol.js";
 import type { VerifyResult } from "../../shared/verdict.js";
 import type { AttemptRecord } from "../../../core/contracts/result.js";
 import { assertVerifyResult } from "../../shared/verdict.js";
@@ -27,7 +27,7 @@ export function operatorResult(record: AttemptRecord) {
   return readDomainResult(record, operatorCodec);
 }
 
-export function operatorProtocol(benchmark: TaskSource): EvaluationProtocol<PreparedOperatorTask, VerifyResult> {
+export function operatorProtocol(benchmark: UnitSource): EvaluationProtocol<PreparedOperatorTask, VerifyResult> {
   if (!isOperatorBenchmark(benchmark)) throw new TypeError("Operator protocol requires a benchmark with evaluate()");
   return {
     codec: operatorCodec, version: "2", layoutVersion: 1, root: "kernels",

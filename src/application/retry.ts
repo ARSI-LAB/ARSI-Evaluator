@@ -32,7 +32,7 @@ async function requireCredentialReferences(path: string): Promise<void> {
     throw new Error("Original run used a runtime-only credential without an environment reference");
 }
 
-export async function retryRun(options: { networkConfigPath?: string; run: string; taskIds: string[]; requestId?: string; reason?: string },
+export async function retryRun(options: { networkConfigPath?: string; run: string; unitIds: string[]; requestId?: string; reason?: string },
   signal: AbortSignal, log: (text: string) => void, onProgress?: ProgressListener): Promise<number> {
   const gateway = await gatewayRun(options.run);
   if (gateway) {
@@ -46,7 +46,7 @@ export async function retryRun(options: { networkConfigPath?: string; run: strin
       const { kind: _kind, ...connection } = config.deployment;
       const deployment = new RayJobsDeployment(parseJobsConfig({ ...connection, ...config.experiment.scheduler.config }),
         createPluginRuntime(config, gateway.configDirectory, gateway.patchPath));
-      return await deployment.retryExperiment(options.run, gateway.jobId, { taskIds: options.taskIds, signal, log, pluginVersions: registry.pluginVersions,
+      return await deployment.retryExperiment(options.run, gateway.jobId, { unitIds: options.unitIds, signal, log, pluginVersions: registry.pluginVersions,
         ...(onProgress ? { onProgress } : {}),
         ...(options.requestId ? { requestId: options.requestId } : {}), ...(options.reason ? { reason: redactDiagnostic(options.reason, Object.values(config.auths).map(auth => auth.value)) } : {}) });
     } finally { await registry.dispose(); }
@@ -77,7 +77,7 @@ export async function retryRun(options: { networkConfigPath?: string; run: strin
   const solverRuntimeBinding = await readRunSolverRuntime(directory, signal);
   if (manifest.solverRuntime && (manifest.solverRuntime.digest !== solverRuntimeBinding?.digest ||
       manifest.solverRuntime.entry !== solverRuntimeBinding.entry)) throw new Error("SOURCE_CHANGED: missing or altered runtime archive");
-  const submitted = await submitRetry(directory, { taskIds: options.taskIds,
+  const submitted = await submitRetry(directory, { unitIds: options.unitIds,
     ...(options.requestId ? { requestId: options.requestId } : {}), ...(options.reason ? { reason: redactDiagnostic(options.reason, Object.values(config.auths).map(auth => auth.value)) } : {}) }, { signal });
   log(`Request ${submitted.request.requestId}: ${submitted.request.status}; ${directory}`);
   if (submitted.active || submitted.request.status !== "pending") return 0;
@@ -87,7 +87,7 @@ export async function retryRun(options: { networkConfigPath?: string; run: strin
     // The engine owns the exclusive RunStore lock; a second CLI cannot write results.
     await components.store.open(directory);
     const snapshot = await components.store.snapshot();
-    const selected = snapshot.records.filter(record => isManualRetryEligible(record) && (!options.taskIds.length || options.taskIds.includes(record.key.taskId)));
+    const selected = snapshot.records.filter(record => isManualRetryEligible(record) && (!options.unitIds.length || options.unitIds.includes(record.key.unitId)));
     const sourceFailure = !snapshot.run.source && snapshot.run.failure?.code === "NETWORK_FAILURE" && identifyNetworkFailure([
       snapshot.run.failure, ...(snapshot.run.failure.causes ?? []),
     ], { phase: "prepare", component: "source" }) !== null;
@@ -100,7 +100,7 @@ export async function retryRun(options: { networkConfigPath?: string; run: strin
       log("No current tasks qualify for network recovery; no attempt was created."); return 0;
     }
     const result = await runEngine({ components, config, signal, resumeDirectory: directory,
-      ...(sourceFailure ? {} : { retryTaskIds: selected.map(record => record.key.taskId) }), retryRequestId: submitted.request.requestId,
+      ...(sourceFailure ? {} : { retryUnitIds: selected.map(record => record.key.unitId) }), retryRequestId: submitted.request.requestId,
       ...(onProgress ? { onProgress } : {}) });
     await saveReport(components.store, components.metrics, components.reporter, components.protocol.codec);
     log(`Run ${result.run.runId}: ${result.run.status}; ${join(directory, "report.md")}`);

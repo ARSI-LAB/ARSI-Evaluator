@@ -57,7 +57,7 @@ test("tracer mirrors accepted remote evidence and preserves absent Store capabil
   };
   const bare = new TracerStore(inner, client, () => {});
   expect(bare.importAttempt).toBeUndefined();
-  expect(bare.currentTaskResult).toBeUndefined();
+  expect(bare.currentUnitResult).toBeUndefined();
   expect(bare.updateRemoteAttempt).toBeUndefined();
   expect(bare.controlDirectory).toBeUndefined();
   let accepted = false;
@@ -79,7 +79,7 @@ test("tracer mirrors accepted remote evidence and preserves absent Store capabil
     expect(await store.importAttempt!(record, files, root)).toBe(true);
     await store.flush();
     expect(requests.some(item => item.text.includes('ATIF-v1.7'))).toBe(true);
-    expect(requests.some(item => item.text.includes(record.key.taskId))).toBe(true);
+    expect(requests.some(item => item.text.includes(record.key.unitId))).toBe(true);
   } finally {
     await store.close();
     await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));

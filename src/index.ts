@@ -118,7 +118,7 @@ export { loadGenericHarborTask } from "./domains/harness/benchmarks/protocols/ha
 
 export { identifyNetworkFailure, type NetworkStage, type NetworkEvidence } from "./core/errors/network-failure.js";
 export type { NetworkAccess, NetworkDocument, NetworkSettings, NetworkProxy, NetworkLocation, NetworkSnapshot, ImageAcquisition, ImageRequestContext } from "./core/contracts/network.js";
-export { resolveRunStatus } from "./core/results/task-result-resolver.js";
+export { resolveRunStatus } from "./core/results/unit-result-resolver.js";
 export type { ReportingFactoryContext, FactoryContext, ServiceBinding } from "./core/contracts/plugin.js";
 export type { Deployment } from "./config/deployment.js";
 
@@ -134,7 +134,7 @@ export type { KernelTimingEvidence, KernelTimingSample, KernelTimingRow } from "
 
 export { TrajectoryWriter } from "./core/artifacts/trajectory.js";
 
-export type { TaskSource, Protocol, ProtocolContext, ProtocolIdentity, EvaluationProtocol, ResultCodec, UnitTask } from "./core/contracts/protocol.js";
+export type { UnitSource, Protocol, ProtocolContext, ProtocolIdentity, EvaluationProtocol, ResultCodec, UnitTask } from "./core/contracts/protocol.js";
 export type * from "./domains/inference-engine/workload.js";
 export type * from "./core/contracts/component.js";
 export type * from "./core/contracts/resources.js";

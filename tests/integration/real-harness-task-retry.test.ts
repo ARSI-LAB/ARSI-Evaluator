@@ -38,7 +38,7 @@ function launch(executable: string, args: string[], cwd: string, env: NodeJS.Pro
 async function exercise(solver: Solver, fault: Fault) {
   const root = await mkdtemp(join(output ?? tmpdir(), `real-task-${solver}-${fault}-`));
   const value = harness(root);
-  value.config.experiment.run.taskIds = ["a"];
+  value.config.experiment.run.unitIds = ["a"];
   value.config.experiment.run.timeoutSeconds = 150;
   value.config.experiment.run.onError = "abort";
   const calls: { attempt: number; stream: boolean; title: boolean; fault: string }[] = [];

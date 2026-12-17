@@ -41,45 +41,45 @@ const execute = (value: Awaited<ReturnType<typeof fixture>>) =>
   runEngine({ ...value, signal: new AbortController().signal });
 
 test("omitting sampling preserves source order and the existing saved run config", async () => {
-  const value = await fixture({ maxTasks: 3 });
-  expect(value.config.experiment.run).toEqual({ maxTasks: 3, taskIds: null, timeoutSeconds: 7200, onError: "abort" });
-  expect((await execute(value)).run.taskIds).toEqual(["task-0", "task-1", "task-2"]);
+  const value = await fixture({ maxUnits: 3 });
+  expect(value.config.experiment.run).toEqual({ maxUnits: 3, unitIds: null, timeoutSeconds: 7200, onError: "abort" });
+  expect((await execute(value)).run.unitIds).toEqual(["task-0", "task-1", "task-2"]);
 });
 
-test("offset and maxTasks run the requested source range and save offset", async () => {
-  const value = await fixture({ offset: 10, maxTasks: 5 });
+test("offset and maxUnits run the requested source range and save offset", async () => {
+  const value = await fixture({ offset: 10, maxUnits: 5 });
   const snapshot = await execute(value);
-  expect(snapshot.run.taskIds).toEqual(ids.slice(10, 15));
+  expect(snapshot.run.unitIds).toEqual(ids.slice(10, 15));
   expect(value.inputs.map(input => input.id)).toEqual(ids.slice(10, 15));
   const stored = JSON.parse(await readFile(join(value.root, "runs", snapshot.run.runId, "manifest.json"), "utf8"));
   expect(stored.configSummary.run.offset).toBe(10);
-  expect(value.config.persisted).toMatchObject({ run: { offset: 10, maxTasks: 5 } });
+  expect(value.config.persisted).toMatchObject({ run: { offset: 10, maxUnits: 5 } });
 });
 
 test.each([
-  { offset: 0, maxTasks: 2, expected: ids.slice(0, 2) },
+  { offset: 0, maxUnits: 2, expected: ids.slice(0, 2) },
   { offset: 17, expected: ids.slice(17) },
-  { offset: 17, maxTasks: null, expected: ids.slice(17) },
-  { offset: 19, maxTasks: 5, expected: ids.slice(19) },
-])("offset $offset with maxTasks $maxTasks respects available tasks", async ({ expected, ...run }) => {
+  { offset: 17, maxUnits: null, expected: ids.slice(17) },
+  { offset: 19, maxUnits: 5, expected: ids.slice(19) },
+])("offset $offset with maxUnits $maxUnits respects available tasks", async ({ expected, ...run }) => {
   const value = await fixture(run);
-  expect((await execute(value)).run.taskIds).toEqual(expected);
+  expect((await execute(value)).run.unitIds).toEqual(expected);
 });
 
-test("taskIds filtering precedes offset and preserves source order", async () => {
-  const value = await fixture({ taskIds: ["task-19", "task-15", "task-11", "task-7"], offset: 1, maxTasks: 2 });
-  expect((await execute(value)).run.taskIds).toEqual(["task-11", "task-15"]);
+test("unitIds filtering precedes offset and preserves source order", async () => {
+  const value = await fixture({ unitIds: ["task-19", "task-15", "task-11", "task-7"], offset: 1, maxUnits: 2 });
+  expect((await execute(value)).run.unitIds).toEqual(["task-11", "task-15"]);
 });
 
 test("offset selects a slice of the reproducible shuffled order", async () => {
-  const taskIds = ["task-2", "task-5", "task-9", "task-15", "task-19"];
-  const all = await execute(await fixture({ taskIds, sampling: random() }));
-  const value = await fixture({ taskIds, offset: 2, maxTasks: 2, sampling: random() });
-  expect((await execute(value)).run.taskIds).toEqual(all.run.taskIds.slice(2, 4));
+  const unitIds = ["task-2", "task-5", "task-9", "task-15", "task-19"];
+  const all = await execute(await fixture({ unitIds, sampling: random() }));
+  const value = await fixture({ unitIds, offset: 2, maxUnits: 2, sampling: random() });
+  expect((await execute(value)).run.unitIds).toEqual(all.run.unitIds.slice(2, 4));
 });
 
 test.each([20, 21, Number.MAX_SAFE_INTEGER])("offset %s rejects an empty selection before solving", async offset => {
-  const value = await fixture({ offset, maxTasks: 5 });
+  const value = await fixture({ offset, maxUnits: 5 });
   await expect(execute(value)).rejects.toMatchObject({ code: "CONFIG_INVALID", message: "Empty task selection" });
   expect(value.inputs).toEqual([]);
 });
@@ -89,42 +89,42 @@ test.each([-1, 1.5, "2", null, true, [], {}, Number.MAX_SAFE_INTEGER + 1])("reje
 });
 
 test("random sampling is reproducible, without replacement, and reaches beyond the source prefix", async () => {
-  const first = await fixture({ maxTasks: 5, sampling: random() });
+  const first = await fixture({ maxUnits: 5, sampling: random() });
   const snapshot = await execute(first);
-  expect(snapshot.run.taskIds).toHaveLength(5);
-  expect(new Set(snapshot.run.taskIds).size).toBe(5);
-  expect(snapshot.run.taskIds.every(id => ids.includes(id))).toBe(true);
-  expect(snapshot.run.taskIds.some(id => !ids.slice(0, 5).includes(id))).toBe(true);
-  expect(first.inputs.map(input => input.id)).toEqual(snapshot.run.taskIds);
+  expect(snapshot.run.unitIds).toHaveLength(5);
+  expect(new Set(snapshot.run.unitIds).size).toBe(5);
+  expect(snapshot.run.unitIds.every(id => ids.includes(id))).toBe(true);
+  expect(snapshot.run.unitIds.some(id => !ids.slice(0, 5).includes(id))).toBe(true);
+  expect(first.inputs.map(input => input.id)).toEqual(snapshot.run.unitIds);
 
-  const again = await execute(await fixture({ maxTasks: 5, sampling: random() }));
-  expect(again.run.taskIds).toEqual(snapshot.run.taskIds);
-  const changed = await execute(await fixture({ maxTasks: 5, sampling: random(43) }));
-  expect([...changed.run.taskIds].sort()).not.toEqual([...snapshot.run.taskIds].sort());
+  const again = await execute(await fixture({ maxUnits: 5, sampling: random() }));
+  expect(again.run.unitIds).toEqual(snapshot.run.unitIds);
+  const changed = await execute(await fixture({ maxUnits: 5, sampling: random(43) }));
+  expect([...changed.run.unitIds].sort()).not.toEqual([...snapshot.run.unitIds].sort());
 
   const stored = JSON.parse(await readFile(join(first.root, "runs", snapshot.run.runId, "manifest.json"), "utf8"));
-  expect(stored.taskIds).toEqual(snapshot.run.taskIds);
+  expect(stored.unitIds).toEqual(snapshot.run.unitIds);
   expect(stored.configSummary.run.sampling).toEqual(random());
   expect(first.config.persisted).toMatchObject({ run: { sampling: random() } });
 });
 
-test("taskIds restricts the sampling population before maxTasks is applied", async () => {
-  const taskIds = ["task-19", "task-15", "task-11", "task-7"];
-  const value = await fixture({ taskIds, maxTasks: 3, sampling: random() });
+test("unitIds restricts the sampling population before maxUnits is applied", async () => {
+  const unitIds = ["task-19", "task-15", "task-11", "task-7"];
+  const value = await fixture({ unitIds, maxUnits: 3, sampling: random() });
   const snapshot = await execute(value);
-  expect(snapshot.run.taskIds).toHaveLength(3);
-  expect(snapshot.run.taskIds.every(id => taskIds.includes(id))).toBe(true);
-  expect(new Set(snapshot.run.taskIds).size).toBe(3);
+  expect(snapshot.run.unitIds).toHaveLength(3);
+  expect(snapshot.run.unitIds.every(id => unitIds.includes(id))).toBe(true);
+  expect(new Set(snapshot.run.unitIds).size).toBe(3);
 });
 
-test.each([undefined, 100])("random sampling retains all candidates when maxTasks is %s", async maxTasks => {
-  const value = await fixture({ taskIds: ["task-2", "task-9", "task-15"], maxTasks, sampling: random(0) });
+test.each([undefined, 100])("random sampling retains all candidates when maxUnits is %s", async maxUnits => {
+  const value = await fixture({ unitIds: ["task-2", "task-9", "task-15"], maxUnits, sampling: random(0) });
   const snapshot = await execute(value);
-  expect([...snapshot.run.taskIds].sort()).toEqual(["task-15", "task-2", "task-9"]);
+  expect([...snapshot.run.unitIds].sort()).toEqual(["task-15", "task-2", "task-9"]);
 });
 
 test("random sampling still rejects unknown task IDs before solving", async () => {
-  const value = await fixture({ taskIds: ["unknown"], sampling: random() });
+  const value = await fixture({ unitIds: ["unknown"], sampling: random() });
   await expect(execute(value)).rejects.toThrow(/unknown task IDs/i);
   expect(value.inputs).toEqual([]);
 });
@@ -151,7 +151,7 @@ test("the largest uint32 seed is accepted and saved without truncation", async (
 });
 
 test.each([{}, { offset: 4 }])("resume keeps the sampled task order and skips completed attempts with %j", async selection => {
-  const run = { maxTasks: 5, sampling: random(), ...selection };
+  const run = { maxUnits: 5, sampling: random(), ...selection };
   const first = await fixture(run);
   const controller = new AbortController();
   const commit = first.components.store.commit.bind(first.components.store);
@@ -167,8 +167,8 @@ test.each([{}, { offset: 4 }])("resume keeps the sampled task order and skips co
 
   const resumed = await fixture(run, first.root);
   const snapshot = await runEngine({ ...resumed, resumeDirectory: join(first.root, "runs", partial.run.runId), signal: new AbortController().signal });
-  expect(snapshot.run.taskIds).toEqual(partial.run.taskIds);
-  expect(resumed.inputs.map(input => input.id)).toEqual(partial.run.taskIds.slice(1));
+  expect(snapshot.run.unitIds).toEqual(partial.run.unitIds);
+  expect(resumed.inputs.map(input => input.id)).toEqual(partial.run.unitIds.slice(1));
   expect(snapshot.records[0]?.key).toEqual(partial.records[0]?.key);
   expect(snapshot.run.status).toBe("completed");
   expect(await resumed.components.store.listAttempts()).toHaveLength(5);

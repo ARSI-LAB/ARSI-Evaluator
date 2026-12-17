@@ -76,7 +76,7 @@ export class KernelMetrics implements Metrics {
       const speedup = valid && verdict?.passed === true && typeof d.speedup === "number" && Number.isFinite(d.speedup) && d.speedup > 0 ? d.speedup : null;
       const profiling = summarizeProfiling(d.profiling);
       const safeAttempt = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/u.test(record.key.attemptId) && !record.key.attemptId.endsWith(".");
-      return { taskId: record.key.taskId, operation: d.operation ?? null, timingScope: d.timingScope ?? null, valid,
+      return { unitId: record.key.unitId, operation: d.operation ?? null, timingScope: d.timingScope ?? null, valid,
         passed: verdict?.passed == null ? null : valid && verdict?.passed === true,
         referenceKind: d.referenceKind ?? null, status: d.status ?? record.executionStatus,
         referenceMs: speedup === null ? null : d.referenceMs ?? null,
@@ -88,7 +88,7 @@ export class KernelMetrics implements Metrics {
     const binary = rows.some(row => row.passed !== null);
     const valid = rows.filter(r => r.valid).length, passed = rows.filter(r => r.passed).length;
     const speedups = rows.flatMap(r => r.speedup === null ? [] : [r.speedup]);
-    const selected = snapshot.run.taskIds.length, faster = speedups.filter(s => s > 1).length;
+    const selected = snapshot.run.unitIds.length, faster = speedups.filter(s => s > 1).length;
     const profilingRequested = rows.filter(row => row.profilingRequested).length;
     const profiled = rows.filter(row => row.profiling?.status === "completed").length;
     const profilingErrors = rows.filter(row => row.profiling?.status === "failed").length;

@@ -205,7 +205,7 @@ const server = createServer(
       if (action === "retry" && req.method === "POST") {
         const input = await bodyOf(req);
         if (!/^[0-9a-f-]{36}$/u.test(input.runId ?? "") || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/u.test(input.requestId ?? "") ||
-            !Array.isArray(input.taskIds) || input.taskIds.some(value => typeof value !== "string") ||
+            !Array.isArray(input.unitIds) || input.unitIds.some(value => typeof value !== "string") ||
             !input.serviceAuth || typeof input.serviceAuth !== "object" || Object.values(input.serviceAuth).some(value => typeof value !== "string" || !value)) throw new Error("Invalid network retry request");
         const runRoot = await checkedPath(dir, `results/${input.runId}`);
         const manifest = JSON.parse(await readFile(join(runRoot, "manifest.json"), "utf8"));
@@ -214,7 +214,7 @@ const server = createServer(
         const owner = await controlTransaction(runRoot, async ({ pid, host, endpoint, recoveryJobId }) => ({ pid, host, endpoint, recoveryJobId }));
         let coordinatorStopped = terminal(current.status);
         if (coordinatorStopped && owner.recoveryJobId) coordinatorStopped = terminal((await rayCall(owner.recoveryJobId)).status);
-        const submitted = await submitRetry(runRoot, { requestId: input.requestId, taskIds: input.taskIds,
+        const submitted = await submitRetry(runRoot, { requestId: input.requestId, unitIds: input.unitIds,
           reason: redactDiagnostic(typeof input.reason === "string" ? input.reason : "manual network recovery", Object.values(input.serviceAuth)) },
           coordinatorStopped ? { stoppedCoordinator: owner } : { requireActive: true });
         if (!coordinatorStopped || submitted.active || submitted.request.status !== "pending") {

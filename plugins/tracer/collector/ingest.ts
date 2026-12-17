@@ -40,7 +40,7 @@ export function inferSession(obj: unknown): string | null {
   for (const name of ["session_id", "sessionId", "trajectory_id", "trajectoryId"]) {
     if (truthy(record[name])) return String(record[name]);
   }
-  for (const name of ["session_id", "attemptId", "taskId", "runId"]) {
+  for (const name of ["session_id", "attemptId", "unitId", "runId"]) {
     if (truthy(key[name])) return String(key[name]);
   }
   return null;
@@ -121,7 +121,7 @@ export function enqueue(path: string): boolean {
 function guessKind(obj: unknown): string {
   const record = asObject(obj);
   if (Object.keys(record).length === 0) return "unknown";
-  if (record.kind === "outcome" || ("success" in record && ("task_id" in record || "taskId" in record))) {
+  if (record.kind === "outcome" || ("success" in record && ("task_id" in record || "unitId" in record))) {
     return "outcome";
   }
   const schemaVersion = String(record.schema_version ?? record.schemaVersion ?? "");

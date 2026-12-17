@@ -6,6 +6,6 @@ services:
     api_key: ${MODEL_API_KEY}
 benchmark: example-definition
 run:
-  maxTasks: 2
+  maxUnits: 2
 output:
   directory: ../../../.scratch/benchmark-examples/definition

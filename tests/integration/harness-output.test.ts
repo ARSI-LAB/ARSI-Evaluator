@@ -17,7 +17,7 @@ async function context(): Promise<AttemptContext> {
   roots.push(root);
   const paths = { root, agent: join(root, "agent"), verifier: join(root, "verifier"), artifacts: join(root, "artifacts") };
   await Promise.all(Object.values(paths).map(path => mkdir(path, { recursive: true })));
-  return { key: { runId: "r", taskId: "t", attemptId: "a" }, paths, signal: AbortSignal.timeout(10_000) };
+  return { key: { runId: "r", unitId: "t", attemptId: "a" }, paths, signal: AbortSignal.timeout(10_000) };
 }
 function handle(stdout: string, code: number): ProcessHandle {
   return { stdout: (async function* () { yield Buffer.from(stdout); })(), stderr: (async function* () {})(),

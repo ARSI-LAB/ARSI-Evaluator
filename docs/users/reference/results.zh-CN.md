@@ -15,7 +15,7 @@ flowchart TD
     D --> F["files.json<br/>已收集与缺失的文件"]
 ```
 
-`manifest.json` 里的 `runId` 标识整次运行，`taskIds` 列出选中的评测对象。每个对象有自己的 `taskId`，每次尝试有自己的 `attemptId`。同一题被补测时会新增尝试。题内多个步骤仍属于同一次尝试。
+`manifest.json` 里的 `runId` 标识整次运行，`unitIds` 列出选中的评测对象。每个对象有自己的 `unitId`，每次尝试有自己的 `attemptId`。同一题被补测时会新增尝试。题内多个步骤仍属于同一次尝试。
 
 | `protocol.name` | `protocol.root` | `result.schema` | 在 `result.payload` 中看什么 |
 | --- | --- | --- | --- |
@@ -36,13 +36,13 @@ flowchart TD
     files.json
 ```
 
-- 有 `manifest.resultLayout` 时，用 `resultLayout.directories[taskId]` 找目录名。例如并发 8 可能是 `c8`。从 `metrics/index.json` 的 `files` 查每类指标的状态和相对路径。`path: null` 表示没有该指标文件。
+- 有 `manifest.resultLayout` 时，用 `resultLayout.directories[unitId]` 找目录名。例如并发 8 可能是 `c8`。从 `metrics/index.json` 的 `files` 查每类指标的状态和相对路径。`path: null` 表示没有该指标文件。
 - 其他运行使用任务 ID 的 SHA-256 摘要作为目录名，汇总指标在 `metrics.json`。程序可直接调用 `resultDirectory(manifest, record.key)` 得到相对于运行目录的尝试路径。
 - `files.json` 记录文件、校验值和缺失项。`config.yaml` 是本次运行保存的脱敏配置。要修改实验，请改启动时用的原始 YAML。
 
 ## 判断一次尝试
 
-按这个顺序读 `result.json`，先用 `key.taskId` 和 `key.attemptId` 确认对象。
+按这个顺序读 `result.json`，先用 `key.unitId` 和 `key.attemptId` 确认对象。
 
 1. **执行到哪一步？** `executionStatus` 为 `completed`、`failed`、`timed-out` 或 `cancelled`。遇到异常，查 `errors` 中的 `phase`、`code` 和 `message`。`warnings` 记录提醒。
 2. **结果能用吗？** `assessment.status` 为 `valid` 时有有效结论。`invalid` 表示结果无效，`unavailable` 表示没有可用结论，两者都要看 `assessment.reason`。统计完成的评测要求结论有效，且执行状态为 `completed` 或 `timed-out`。

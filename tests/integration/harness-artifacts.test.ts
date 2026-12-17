@@ -23,7 +23,7 @@ async function fixture(options: Parameters<typeof harness>[1] = {}) {
   });
   const { components, config } = value;
   const controller = new AbortController();
-  config.experiment.run.taskIds = ["a"];
+  config.experiment.run.unitIds = ["a"];
   config.experiment.run.timeoutSeconds = timeoutSeconds;
   const open = components.environment.prepare.bind(components.environment);
   components.environment.prepare = async (...args) => ({

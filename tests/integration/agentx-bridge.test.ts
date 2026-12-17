@@ -208,7 +208,7 @@ test.skipIf(!python).each(["standard", "service-collections", "profile-failure",
     }
     if (dual) {
       const concurrencies = rejected ? [1] : [1, 8];
-      expect(snapshot.run.taskIds).toEqual(concurrencies.map(c => "agentx-256k-replay-c" + c));
+      expect(snapshot.run.unitIds).toEqual(concurrencies.map(c => "agentx-256k-replay-c" + c));
       expect(snapshot.records).toHaveLength(concurrencies.length);
       for (const record of snapshot.records) {
         const directory = join(config.experiment.output.directory, snapshot.run.runId, resultDirectory(snapshot.run, record.key));

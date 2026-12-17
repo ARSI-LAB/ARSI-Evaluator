@@ -7,7 +7,6 @@ export type EvaluationUnit = {
   dimensions?: JsonValue;
 };
 
-export type TaskRef = EvaluationUnit;
 
 export type TaskAttachment = {
   /** Public file relative to the solve workspace, using forward slashes. */

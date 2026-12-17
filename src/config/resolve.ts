@@ -1,7 +1,7 @@
 import { selectBenchmarkProtocol } from "./protocol-selection.js";
 import { gatewayService } from "./model-gateway.js";
 import { basename, extname, join } from "node:path";
-import { DEFAULT_TASK_TIMEOUT_SECONDS } from "../core/policies/timeouts.js";
+import { DEFAULT_UNIT_TIMEOUT_SECONDS } from "../core/policies/timeouts.js";
 import { selectedRuntimeSlot } from "../core/contracts/component.js";
 import { fileURLToPath } from "node:url";
 import { parseEffectiveConfig } from "./effective.js";
@@ -130,7 +130,7 @@ export function resolveInput(configPath: string, input: UserConfig, profiles: Re
   apply({ protocol, hardware: "npu", benchmark: { name: benchmark.name, config: {} }, components: defaults,
     environment: { name: "docker", config: {} }, scheduler: { name: "local", config: { concurrency: DEFAULT_LOCAL_CONCURRENCY } },
     store: { name: "local", config: {} }, reporter: { name: "markdown", config: {} },
-    metrics: ["success-rate", "duration", "usage"], run: { maxTasks: null, taskIds: null, timeoutSeconds: DEFAULT_TASK_TIMEOUT_SECONDS, onError: "continue" } }, "framework default");
+    metrics: ["success-rate", "duration", "usage"], run: { maxUnits: null, unitIds: null, timeoutSeconds: DEFAULT_UNIT_TIMEOUT_SECONDS, onError: "continue" } }, "framework default");
   const aliases: Record<string, Selection> = {};
   const aliasOrigins: Record<string, string> = {};
   const applyLayer = (layer: ProfileLayer, origin: string, role: string = "benchmark") => {

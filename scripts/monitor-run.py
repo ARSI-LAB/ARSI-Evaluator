@@ -61,7 +61,7 @@ def snapshot(root, repo, config, expected, secrets, seen, run_directory=None):
     if latest:
         manifest_path, manifest = latest
         run = manifest_path.parent
-        ids = manifest.get('taskIds', [])
+        ids = manifest.get('unitIds', [])
         summary.update({'runDirectory': str(run), 'runId': manifest.get('runId', run.name),
                         'selectedTasks': len(ids), 'state': manifest.get('status', 'unknown')})
         allocations = {}
@@ -70,7 +70,7 @@ def snapshot(root, repo, config, expected, secrets, seen, run_directory=None):
             allocation = read_json(path)
             if not allocation:
                 continue
-            task = allocation['key']['taskId']
+            task = allocation['key']['unitId']
             ordinal = allocation['ordinal']
             if task not in allocations or ordinal > allocations[task][0]:
                 allocations[task] = (ordinal, path.parent)
@@ -104,7 +104,7 @@ def snapshot(root, repo, config, expected, secrets, seen, run_directory=None):
                 command_receipt = read_json(root / 'command.json') or read_json(root / 'run.command.json') or {}
                 test_command = command_receipt.get('argv') or command_receipt.get('command') or ['node', str(repo / 'dist/cli-runtime.js'), 'run', str(config)]
                 launcher = test_command
-                packet = {'kind': 'hardware_unavailable' if hardware else 'task_failure', 'taskId': task,
+                packet = {'kind': 'hardware_unavailable' if hardware else 'task_failure', 'unitId': task,
                           'status': record.get('status'), 'failures': record.get('errors', []),
                           'projectPath': str(repo), 'attemptPath': str(attempt[1]),
                           'testCommand': test_command, 'launchCommand': launcher,
@@ -118,7 +118,7 @@ def snapshot(root, repo, config, expected, secrets, seen, run_directory=None):
                     content = tail(attempt[1] / filename)
                     if content:
                         (error_dir / filename.replace('/', '-')).write_text(redact(content, secrets))
-                packets.append({'taskId': task, 'packet': str(error_dir / 'error.json')})
+                packets.append({'unitId': task, 'packet': str(error_dir / 'error.json')})
         summary['statuses'], summary['failures'] = dict(statuses), dict(failures)
         for record in all_attempts:
             usage = (record.get('solve') or {}).get('usage') or {}

@@ -15,7 +15,7 @@ test.each(["solver", "verifier", "benchmark-judge"])("retry rejects runtime-only
       benchmark: { config: role === "benchmark-judge" ? { judgeService: "judge" } : {} },
     };
     await writeFile(join(root, "config.yaml"), JSON.stringify(saved));
-    await expect(retryRun({ run: root, taskIds: [] }, new AbortController().signal, () => {}))
+    await expect(retryRun({ run: root, unitIds: [] }, new AbortController().signal, () => {}))
       .rejects.toThrow(/runtime-only credential/);
     expect(await readdir(root)).toEqual(["config.yaml"]);
   } finally { await rm(root, { recursive: true, force: true }); }

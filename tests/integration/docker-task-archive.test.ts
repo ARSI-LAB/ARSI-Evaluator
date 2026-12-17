@@ -27,7 +27,7 @@ test.skipIf(process.env.EVALUATOR_RETAINED_IMAGES_TEST !== "1")("Docker save arc
     requests.push(request.url ?? "");
     response.end(archive);
   });
-  const owner = { configFingerprint: randomUUID(), taskId: "fixture/first", phase: "solve" };
+  const owner = { configFingerprint: randomUUID(), unitId: "fixture/first", phase: "solve" };
   const images = [name, second];
   const preferred = (task: string) => `${repository}/${task}:linux-amd64-base`;
   vi.stubEnv("EVALUATOR_CACHE_DIR", root);
@@ -45,8 +45,8 @@ test.skipIf(process.env.EVALUATOR_RETAINED_IMAGES_TEST !== "1")("Docker save arc
     if (!address || typeof address === "string") throw new Error("Cannot start archive server");
     const loader = new DockerTaskArchive(inventory.command, inventory,
       { method: "archive", provider: "modelscope", baseUrl: `http://127.0.0.1:${address.port}/terminalbench4.0` }, network);
-    const load = (taskId: string) => inventory.use(owner, active, () => loader.load({ taskId, phase: "solve" }, "linux/amd64", active,
-      undefined, preferred(taskId.split("/").at(-1)!)));
+    const load = (unitId: string) => inventory.use(owner, active, () => loader.load({ unitId, phase: "solve" }, "linux/amd64", active,
+      undefined, preferred(unitId.split("/").at(-1)!)));
     const [first, duplicate] = await Promise.all([load("fixture/first"), load("fixture/second")]);
     images.push(first.reference);
     expect(first).toEqual(duplicate);

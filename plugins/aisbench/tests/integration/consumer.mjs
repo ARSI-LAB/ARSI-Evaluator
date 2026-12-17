@@ -133,7 +133,7 @@ async function checkReport() {
       await mkdir(join(paths.root, "performance", "outputs"), { recursive: true });
       await writeFile(join(paths.root, "performance", "outputs", "collection.json"), JSON.stringify(measured));
       return { summary: "completed fixture", usage: { inputTokens: null, outputTokens: null, totalTokens: null },
-        observations: { kind: "aisbench-native", schemaVersion: 1, taskId: key.taskId,
+        observations: { kind: "aisbench-native", schemaVersion: 1, unitId: key.unitId,
           taskDigest: fingerprintConfig(workload.payload), phase: "performance", bundleDigest: workload.payload.bundleDigest,
           groups: [measured], collections: [] } };
     },

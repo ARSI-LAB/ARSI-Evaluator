@@ -72,7 +72,7 @@ function listOutcomes(result) {
   if (result.kind !== "local") return [];
   const { run, records } = result.snapshot;
   return records.map(record => ({
-    taskId: record.key.taskId,
+    unitId: record.key.unitId,
     attemptId: record.key.attemptId,
     execution: record.executionStatus,
     assessment: record.assessment,
@@ -82,7 +82,7 @@ function listOutcomes(result) {
 }
 ```
 
-`snapshot.records` 保留每个任务当前选中的记录，`pendingTaskIds` 列出待处理任务。程序要查历次尝试时再读 `attemptHistory`。先判断 `assessment.status`，仅在有效且存在时使用 `passed`、`score`。包根导出 `harnessResult`、`inferenceResult` 和 `operatorResult`，它们接收单条记录并校验对应结果。没有匹配的数据会返回 `undefined`，匹配到不支持的版本会报错。[结果字段与目录](reference/results.zh-CN.md)
+`snapshot.records` 保留每个任务当前选中的记录，`pendingUnitIds` 列出待处理任务。程序要查历次尝试时再读 `attemptHistory`。先判断 `assessment.status`，仅在有效且存在时使用 `passed`、`score`。包根导出 `harnessResult`、`inferenceResult` 和 `operatorResult`，它们接收单条记录并校验对应结果。没有匹配的数据会返回 `undefined`，匹配到不支持的版本会报错。[结果字段与目录](reference/results.zh-CN.md)
 
 ## 参数与路径
 

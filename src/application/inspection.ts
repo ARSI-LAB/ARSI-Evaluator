@@ -121,15 +121,15 @@ export async function diagnoseExperiment(options: InspectionOptions & { env?: No
 }
 
 export async function previewExperiment(options: InspectionOptions & {
-  taskIds?: readonly string[];
+  unitIds?: readonly string[];
   onProgress: ProgressListener;
   onDiagnostic: (phase: string, error: unknown) => void;
-}, signal: AbortSignal): Promise<{ taskIds: string[] | null; exitCode: number }> {
+}, signal: AbortSignal): Promise<{ unitIds: string[] | null; exitCode: number }> {
   const { onProgress: progress } = options;
   let registry: Awaited<ReturnType<typeof openPluginRegistry>> | undefined;
   let phase = "config";
   let exitCode = 0;
-  let taskIds: string[] | null = null;
+  let unitIds: string[] | null = null;
   try {
     progress({ phase, message: `Loading and validating ${resolve(options.file)}` });
     registry = await openPluginRegistry(options.patchPath, { plugins: (options.overrides.plugins ?? []).map(plugin => plugin.id) });
@@ -137,11 +137,11 @@ export async function previewExperiment(options: InspectionOptions & {
       registry, allowMissingAuth: true,
       ...(options.networkConfigPath === undefined ? {} : { networkConfigPath: options.networkConfigPath }),
     });
-    if (options.taskIds !== undefined) {
+    if (options.unitIds !== undefined) {
       const run = { ...config.experiment.run };
       delete run.sampling;
       delete run.offset;
-      config.experiment.run = { ...run, maxTasks: null, taskIds: [...options.taskIds] };
+      config.experiment.run = { ...run, maxUnits: null, unitIds: [...options.unitIds] };
     }
     options.onLoaded?.(config);
     if (config.experiment.components[config.experiment.runtimeSlot ?? ""]?.config.runtime !== undefined) {
@@ -159,7 +159,7 @@ export async function previewExperiment(options: InspectionOptions & {
     const { selected } = await progressOperation(progress, { phase, message: `Reading tasks from ${source.source} revision=${source.revision}` }, signal,
       activity => enumerateSelectedTasks(benchmark, source, config.experiment.run, signal, activity));
     signal.throwIfAborted();
-    taskIds = selected.map(ref => ref.id);
+    unitIds = selected.map(ref => ref.id);
   } catch (error) {
     options.onDiagnostic(phase, error);
     exitCode = signal.aborted ? 130 : 2;
@@ -171,5 +171,5 @@ export async function previewExperiment(options: InspectionOptions & {
       catch (error) { options.onDiagnostic("dispose", error); if (exitCode !== 130) exitCode = 1; }
     }
   }
-  return { taskIds, exitCode };
+  return { unitIds, exitCode };
 }

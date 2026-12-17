@@ -20,7 +20,7 @@ metrics:
   - name: duration
   - name: usage
 run:
-  maxTasks: 20
+  maxUnits: 20
   onError: continue
   timeoutSeconds: 9000
 output:

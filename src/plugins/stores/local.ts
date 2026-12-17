@@ -29,13 +29,13 @@ import { checkedPath, unitDirectory, resultDirectory, verifyFileManifest } from 
 import { readAtif } from "../../core/artifacts/read-atif.js";
 import { assertAttemptRecord } from "../../core/results/record-validation.js";
 import { inspectReportPair } from "./report-state.js";
-import { selectAttemptRecords } from "../../core/results/task-result-resolver.js";
+import { selectAttemptRecords } from "../../core/results/unit-result-resolver.js";
 import { isEvaluationComplete } from "../../core/results/evaluation-outcome.js";
 import { assertSourceLock } from "../../core/results/source-lock.js";
 import { validateRuntimeProvenance } from "../../core/results/runtime-provenance.js";
 import { assertRunIdentity } from "../../core/results/run-identity.js";
 import { assertPreparationDiagnostics, validPreparationBudget } from "../../core/preparation/preparation-validation.js";
-import type { TaskReportDocument } from "../../core/contracts/reporter.js";
+import type { UnitReportDocument } from "../../core/contracts/reporter.js";
 
 
 export class StoreError extends Error {
@@ -58,7 +58,7 @@ function errno(error: unknown, code: string): boolean {
   return typeof error === "object" && error !== null && "code" in error && error.code === code;
 }
 function sameKey(a: AttemptKey, b: AttemptKey): boolean {
-  return a.runId === b.runId && a.taskId === b.taskId && a.attemptId === b.attemptId;
+  return a.runId === b.runId && a.unitId === b.unitId && a.attemptId === b.attemptId;
 }
 async function exists(path: string): Promise<boolean> {
   try {
@@ -96,11 +96,11 @@ function serialized(value: unknown): string {
 function validateRun(run: RunManifest): void {
   safeId(run.runId);
   try {
-    const taskIds = new Set(run.taskIds);
+    const unitIds = new Set(run.unitIds);
     assertProtocolIdentity(run.protocol);
-    if (run.resultLayout !== undefined) validateLayout(run.resultLayout, run.taskIds);
+    if (run.resultLayout !== undefined) validateLayout(run.resultLayout, run.unitIds);
     if (run.source !== null) assertSourceLock(run.source);
-    else if (run.taskIds.length) throw new TypeError("Uninitialized run cannot declare tasks");
+    else if (run.unitIds.length) throw new TypeError("Uninitialized run cannot declare tasks");
     for (const failure of [...(run.initializationFailures ?? []), ...(run.failure ? [run.failure] : [])])
       if (!failure || !validFailureMetadata(failure)) throw new TypeError("Invalid run failure evidence");
     if (run.runtimeProvenance !== undefined) validateRuntimeProvenance(run.runtimeProvenance);
@@ -110,10 +110,10 @@ function validateRun(run: RunManifest): void {
       if (!Array.isArray(run.preparationRounds)) throw new TypeError("Invalid preparation history");
       const ids = new Set<string>();
       for (const round of run.preparationRounds) {
-        if (!round || !Array.isArray(round.taskIds)) throw new TypeError("Invalid preparation round");
-        const roundTasks = new Set(round.taskIds);
+        if (!round || !Array.isArray(round.unitIds)) throw new TypeError("Invalid preparation round");
+        const roundTasks = new Set(round.unitIds);
         if (typeof round.id !== "string" || ids.has(round.id) ||
-          round.taskIds.some(id => !taskIds.has(id)) || roundTasks.size !== round.taskIds.length ||
+          round.unitIds.some(id => !unitIds.has(id)) || roundTasks.size !== round.unitIds.length ||
           !round.policy || typeof round.policy.version !== "string" || typeof round.policy.source !== "string" ||
           !validPreparationBudget(round) || !Number.isFinite(Date.parse(round.startedAt)) ||
           !["preparing", "ready", "error", "cancelled"].includes(round.status) ||
@@ -125,9 +125,9 @@ function validateRun(run: RunManifest): void {
         assertPreparationDiagnostics(round);
         if (round.placements !== undefined) {
           if (!Array.isArray(round.placements) ||
-            round.placements.length > round.taskIds.length ||
-            new Set(round.placements.map(item => item.taskId)).size !== round.placements.length ||
-            round.placements.some(item => !roundTasks.has(item.taskId) || typeof item.nodeId !== "string" || !item.nodeId ||
+            round.placements.length > round.unitIds.length ||
+            new Set(round.placements.map(item => item.unitId)).size !== round.placements.length ||
+            round.placements.some(item => !roundTasks.has(item.unitId) || typeof item.nodeId !== "string" || !item.nodeId ||
               typeof item.digest !== "string" || !/^[a-f0-9]{64}$/u.test(item.digest)))
             throw new TypeError("Invalid preparation placement evidence");
         }
@@ -136,9 +136,9 @@ function validateRun(run: RunManifest): void {
     if (run.identity !== undefined) assertRunIdentity(run.identity);
     if (
       !hasRunFormat(run) ||
-      !Array.isArray(run.taskIds) ||
-      run.taskIds.some(id => typeof id !== "string") ||
-      taskIds.size !== run.taskIds.length ||
+      !Array.isArray(run.unitIds) ||
+      run.unitIds.some(id => typeof id !== "string") ||
+      unitIds.size !== run.unitIds.length ||
       typeof run.configFingerprint !== "string" ||
       !["running", "completed", "cancelled", "error"].includes(run.status)
     )
@@ -163,7 +163,7 @@ function validateRun(run: RunManifest): void {
       if (!Array.isArray(run.remoteAttempts)) throw new TypeError("Invalid remote attempt diagnostics");
       const seen = new Set<string>();
       for (const item of run.remoteAttempts) {
-        if (!item?.key || item.key.runId !== run.runId || !taskIds.has(item.key.taskId))
+        if (!item?.key || item.key.runId !== run.runId || !unitIds.has(item.key.unitId))
           throw new StoreError("STORE_RECORD_INVALID", "Remote diagnostics differ from the run selection");
         validateRemoteState(item);
         const key = JSON.stringify(item.key);
@@ -338,7 +338,7 @@ export class LocalRunStore implements RunStore {
 
   private paths(key: AttemptKey): AttemptPaths {
     const { directory, run } = this.active();
-    if (key.runId !== run.runId || !run.taskIds.includes(key.taskId))
+    if (key.runId !== run.runId || !run.unitIds.includes(key.unitId))
       throw new StoreError("STORE_RECORD_INVALID", "Attempt not selected in this run");
     safeId(key.attemptId);
     const root = join(directory, resultDirectory(run, key));
@@ -350,7 +350,7 @@ export class LocalRunStore implements RunStore {
       const paths = this.paths(key);
       const { directory } = this.active();
       const { run } = this.active();
-      const unit = unitDirectory(run, key.taskId);
+      const unit = unitDirectory(run, key.unitId);
       const relativeParent = unit + "/attempts";
       await checkedPath(directory, run.protocol.root);
       const taskDir = join(directory, unit);
@@ -361,7 +361,7 @@ export class LocalRunStore implements RunStore {
       await checkedPath(directory, relativeParent);
       // Ordinals belong to one task. Full-run integrity checks remain in
       // listAttempts/snapshot, rather than rescanning every scored artifact here.
-      const attempts = await this.readAttempts([key.taskId]);
+      const attempts = await this.readAttempts([key.unitId]);
       const ordinal = (attempts.at(-1)?.ordinal ?? 0) + 1;
       try {
         await mkdir(paths.root);
@@ -384,11 +384,11 @@ export class LocalRunStore implements RunStore {
     });
   }
 
-  private async readAttempts(taskIds?: readonly string[]): Promise<AttemptSummary[]> {
+  private async readAttempts(unitIds?: readonly string[]): Promise<AttemptSummary[]> {
     const { directory, run } = this.active();
     const summaries: AttemptSummary[] = [];
-    for (const taskId of taskIds ?? run.taskIds) {
-      const parent = unitDirectory(run, taskId) + "/attempts";
+    for (const unitId of unitIds ?? run.unitIds) {
+      const parent = unitDirectory(run, unitId) + "/attempts";
       if (!(await exists(join(directory, parent)))) continue;
       await checkedPath(directory, parent);
       const attempts: AttemptSummary[] = [];
@@ -399,7 +399,7 @@ export class LocalRunStore implements RunStore {
         const allocation = await json<AttemptSummary>(await checkedPath(root, "allocation.json"));
         if (
           allocation.key.runId !== run.runId ||
-          allocation.key.taskId !== taskId ||
+          allocation.key.unitId !== unitId ||
           allocation.key.attemptId !== attemptId ||
           !Number.isSafeInteger(allocation.ordinal) ||
           allocation.ordinal < 1
@@ -426,20 +426,20 @@ export class LocalRunStore implements RunStore {
     return summaries;
   }
 
-  async currentTaskResult(taskId: string): Promise<AttemptRecord | null> {
+  async currentUnitResult(unitId: string): Promise<AttemptRecord | null> {
     await this.queue;
-    return this.readTaskResult(this.active().run, taskId);
+    return this.readUnitResult(this.active().run, unitId);
   }
 
-  private async readTaskResult(run: RunManifest, taskId: string): Promise<AttemptRecord | null> {
-    if (!run.taskIds.includes(taskId)) throw new StoreError("STORE_RECORD_INVALID", "Unknown task selection");
-    return selectAttemptRecords({ ...run, taskIds: [taskId] }, await this.readAttempts([taskId]))[0] ?? null;
+  private async readUnitResult(run: RunManifest, unitId: string): Promise<AttemptRecord | null> {
+    if (!run.unitIds.includes(unitId)) throw new StoreError("STORE_RECORD_INVALID", "Unknown task selection");
+    return selectAttemptRecords({ ...run, unitIds: [unitId] }, await this.readAttempts([unitId]))[0] ?? null;
   }
 
-  async remoteTaskResult(taskId: string): Promise<{ record: AttemptRecord; remote: RemoteAttemptState } | null> {
+  async remoteUnitResult(unitId: string): Promise<{ record: AttemptRecord; remote: RemoteAttemptState } | null> {
     await this.queue;
     const { run } = this.active();
-    const record = await this.readTaskResult(run, taskId);
+    const record = await this.readUnitResult(run, unitId);
     if (!record) return null;
     const remote = run.remoteAttempts?.find(item => sameKey(item.key, record.key));
     return remote ? { record, remote: structuredClone(remote) } : null;
@@ -453,15 +453,15 @@ export class LocalRunStore implements RunStore {
   async updateRun({ resultLayout, ...patch }: Parameters<RunStore["updateRun"]>[0]): Promise<void> {
     return this.write(async () => {
       const { directory, run } = this.active();
-      if (Object.keys(patch).some(key => !["status", "finishedAt", "durationMs", "preparationRounds", "source", "taskIds", "failure", "initializationFailures"].includes(key)))
+      if (Object.keys(patch).some(key => !["status", "finishedAt", "durationMs", "preparationRounds", "source", "unitIds", "failure", "initializationFailures"].includes(key)))
         throw new StoreError("STORE_RECORD_INVALID", "Immutable run fields cannot change");
-      if (run.source !== null && (patch.source !== undefined || patch.taskIds !== undefined))
+      if (run.source !== null && (patch.source !== undefined || patch.unitIds !== undefined))
         throw new StoreError("STORE_RECORD_INVALID", "Locked source and task selection cannot change");
-      if ((patch.source !== undefined) !== (patch.taskIds !== undefined))
+      if ((patch.source !== undefined) !== (patch.unitIds !== undefined))
         throw new StoreError("STORE_RECORD_INVALID", "Source and task selection must be admitted together");
       const next = { ...run, ...patch };
       if (resultLayout !== undefined) {
-        if (run.resultLayout || !patch.source || !patch.taskIds)
+        if (run.resultLayout || !patch.source || !patch.unitIds)
           throw new StoreError("STORE_RECORD_INVALID", "Evidence layout must be locked with the initial selection");
         next.resultLayout = structuredClone(resultLayout);
       }
@@ -504,7 +504,7 @@ export class LocalRunStore implements RunStore {
     return this.write(async () => {
       this.validate(record, this.active().run);
       const paths = this.paths(record.key);
-      const attempts = await this.readAttempts([record.key.taskId]);
+      const attempts = await this.readAttempts([record.key.unitId]);
       const allocation = attempts.find(item => sameKey(item.key, record.key));
       if (!allocation) throw new StoreError("STORE_RECORD_INVALID", "Remote attempt was not allocated by this coordinator");
       const latest = attempts.at(-1)!;
@@ -601,10 +601,10 @@ export class LocalRunStore implements RunStore {
       }
       if (old?.state === "collected" && (item.receipt !== old.receipt || item.transferId !== old.transferId))
         throw new StoreError("TRANSFER_CONFLICT", "Cannot replace an accepted receipt");
-      const order = new Map(run.taskIds.map((id, index) => [id, index]));
+      const order = new Map(run.unitIds.map((id, index) => [id, index]));
       const remoteAttempts = [...(run.remoteAttempts ?? []).filter(value => !sameKey(value.key, item.key)), item].sort(
         (a, b) =>
-          (order.get(a.key.taskId) ?? -1) - (order.get(b.key.taskId) ?? -1) ||
+          (order.get(a.key.unitId) ?? -1) - (order.get(b.key.unitId) ?? -1) ||
           a.key.attemptId.localeCompare(b.key.attemptId),
       );
       const next = { ...run, remoteAttempts };
@@ -629,8 +629,8 @@ export class LocalRunStore implements RunStore {
     const { run } = this.active();
     const attempts = await this.readAttempts();
     const records = selectAttemptRecords(run, attempts);
-    const finished = new Set(records.filter(record => record.executionStatus !== "cancelled").map(record => record.key.taskId));
-    const value = { run: structuredClone(run), records, attemptHistory: attempts, pendingTaskIds: run.taskIds.filter(id => !finished.has(id)) };
+    const finished = new Set(records.filter(record => record.executionStatus !== "cancelled").map(record => record.key.unitId));
+    const value = { run: structuredClone(run), records, attemptHistory: attempts, pendingUnitIds: run.unitIds.filter(id => !finished.has(id)) };
     return { ...value, digest: fingerprintConfig(value as unknown as JsonValue) };
   }
   async snapshot(): Promise<ResultSnapshot> {
@@ -638,7 +638,7 @@ export class LocalRunStore implements RunStore {
     return this.readSnapshot();
   }
 
-  async saveReportBundle(digest: string, metrics: MetricResults, markdown: string, documents: TaskReportDocument[], mode: "update" | "resume" = "update", measurementFiles: MeasurementMetricFile[] = []): Promise<void> {
+  async saveReportBundle(digest: string, metrics: MetricResults, markdown: string, documents: UnitReportDocument[], mode: "update" | "resume" = "update", measurementFiles: MeasurementMetricFile[] = []): Promise<void> {
     return this.write(async () => {
       const { directory, run } = this.active();
       if ((await this.readSnapshot()).digest !== digest)
@@ -656,7 +656,7 @@ export class LocalRunStore implements RunStore {
           if (!/^[a-z]+\/[a-z]+$/u.test(name)) throw new StoreError("REPORT_FAILED", "Invalid metric category path");
           const file = files.get(name);
           if (!file) {
-            index[name] = { path: null, status: Object.fromEntries(run.taskIds.map(id =>
+            index[name] = { path: null, status: Object.fromEntries(run.unitIds.map(id =>
               [run.resultLayout!.directories[id]!, "unavailable"])) };
             continue;
           }
@@ -675,18 +675,18 @@ export class LocalRunStore implements RunStore {
         await atomicWrite(join(root, "index.json"), serialized({ schemaVersion: 1, snapshotDigest: digest, files: index }));
         return;
       }
-      const ids = new Set<string>(), remaining = new Set(run.taskIds);
+      const ids = new Set<string>(), remaining = new Set(run.unitIds);
       for (const document of documents) {
         if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/u.test(document.id) || ids.has(document.id.toLowerCase()) ||
-            !remaining.delete(document.taskId) || !/^[a-f0-9]{64}$/u.test(document.snapshotDigest))
+            !remaining.delete(document.unitId) || !/^[a-f0-9]{64}$/u.test(document.snapshotDigest))
           throw new StoreError("REPORT_FAILED", "Unsafe or duplicate independent report target");
         ids.add(document.id.toLowerCase());
       }
-      const references = documents.map(({ id, taskId, title, snapshotDigest }) => ({ id, taskId, title, snapshotDigest }));
+      const references = documents.map(({ id, unitId, title, snapshotDigest }) => ({ id, unitId, title, snapshotDigest }));
       let revision = 1;
-      const documentTexts = (document: TaskReportDocument) => ({
+      const documentTexts = (document: UnitReportDocument) => ({
         metrics: serialized({ schemaVersion: 1, revision, snapshotDigest: document.snapshotDigest,
-          parentSnapshotDigest: digest, taskId: document.taskId, metrics: document.metrics }),
+          parentSnapshotDigest: digest, unitId: document.unitId, metrics: document.metrics }),
         report: `<!-- snapshotDigest: ${document.snapshotDigest} -->\n<!-- revision: ${revision} -->\n<!-- parentSnapshotDigest: ${digest} -->\n${document.markdown}\n`,
       });
       try {

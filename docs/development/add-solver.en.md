@@ -40,7 +40,7 @@ export function createFixedAnswerSolver(config: { answer: string }): Solver {
       const { key, paths, signal } = context;
       signal.throwIfAborted();
       const usage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
-      await writeFile(join(paths.agent, "session.jsonl"), JSON.stringify({ taskId: input.id, answer: config.answer }) + "\n",
+      await writeFile(join(paths.agent, "session.jsonl"), JSON.stringify({ unitId: input.id, answer: config.answer }) + "\n",
         { encoding: "utf8", mode: 0o600, signal });
       const writer = new TrajectoryWriter(join(paths.agent, "trajectory.json"), key);
       try {
@@ -91,7 +91,7 @@ benchmark:
     localPath: ./gpqa.csv
 environment: local
 run:
-  maxTasks: 1
+  maxUnits: 1
 output:
   directory: ./results
 evaluation:

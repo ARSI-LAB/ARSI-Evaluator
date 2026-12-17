@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { expectNonEmptyString, expectPositiveInteger, expectRecord, rejectUnknown } from "../../../../core/validation/input.js";
 import type { EffectiveConfig } from "../../../../core/contracts/config.js";
 import type { BenchmarkRunPlan } from "../../../../core/contracts/benchmark.js";
-import type { SourceLock, TaskRef } from "../../../../core/contracts/task.js";
+import type { SourceLock, EvaluationUnit } from "../../../../core/contracts/task.js";
 import type { ResultSnapshot } from "../../../../core/contracts/result.js";
 import type { VerifyResult } from "../../../shared/verdict.js";
 import { parseEngineMetrics, parseProfileConfig, serviceProfileMeasurements, type AgentXProfileConfig } from "../shared/service-collections.js";
@@ -134,7 +134,7 @@ export class AgentXBenchmark implements WorkloadBenchmark {
     if (model.maxTokens !== undefined) throw new TypeError("AgentX output lengths come from traces; remove services maxTokens");
     if (this.config.profiling) {
       if ((config.hardware ?? "npu") !== "npu") throw new TypeError("AgentX Ascend profiling requires hardware=npu");
-      if (config.run.sampling || config.run.taskIds || config.run.offset || config.run.maxTasks !== null)
+      if (config.run.sampling || config.run.unitIds || config.run.offset || config.run.maxUnits !== null)
         throw new TypeError("Select ordered profiling points using benchmark.config.concurrency");
       const profile = this.config.profiling.service ? config.services[this.config.profiling.service] : model;
       if (!profile?.endpoint || profile.api !== "openai-completions" || profile.name !== model.name || profile.maxTokens !== undefined)
@@ -146,7 +146,7 @@ export class AgentXBenchmark implements WorkloadBenchmark {
     return await withDatasetActivity(activity, () => this.source.resolve(previous, signal));
   }
 
-  async *enumerate(_source: SourceLock, signal: AbortSignal): AsyncIterable<TaskRef> {
+  async *enumerate(_source: SourceLock, signal: AbortSignal): AsyncIterable<EvaluationUnit> {
     for (const concurrency of this.config.concurrency) {
       signal.throwIfAborted();
       const id = this.id(concurrency) + (this.config.measurementMode === "profiling" ? "-profiling" : "");
@@ -154,15 +154,15 @@ export class AgentXBenchmark implements WorkloadBenchmark {
     }
   }
 
-  async validatePrerequisites(ref: TaskRef, snapshot: () => Promise<ResultSnapshot>): Promise<void> {
+  async validatePrerequisites(ref: EvaluationUnit, snapshot: () => Promise<ResultSnapshot>): Promise<void> {
     if (!this.config.profiling) return;
     const { records } = await snapshot();
     for (const record of records) {
       const diagnostic = inferenceResult(record)?.steps?.find(step => step.name === "profiling");
-      if (!diagnostic && !record.key.taskId.endsWith("-profiling")) continue;
+      if (!diagnostic && !record.key.unitId.endsWith("-profiling")) continue;
       if (record.errors.some(error => error.message.includes("stop_profile unconfirmed")) ||
           (record.executionStatus === "cancelled" && !diagnostic?.verdict) || record.cleanupStatus === "unconfirmed")
-        throw new Error(`Profiling skipped: service cleanup unconfirmed after ${record.key.taskId}; inspect the profiler before running ${ref.id}`);
+        throw new Error(`Profiling skipped: service cleanup unconfirmed after ${record.key.unitId}; inspect the profiler before running ${ref.id}`);
     }
   }
 
@@ -176,7 +176,7 @@ export class AgentXBenchmark implements WorkloadBenchmark {
 
   private id(concurrency: number): string { return `agentx-${this.config.variant}-${this.config.mode}-c${concurrency}`; }
 
-  async prepare(ref: TaskRef, source: SourceLock, signal: AbortSignal): Promise<PreparedWorkload> {
+  async prepare(ref: EvaluationUnit, source: SourceLock, signal: AbortSignal): Promise<PreparedWorkload> {
     const key = expectRecord(ref.recordKey, "AgentX task key");
     const concurrency = expectPositiveInteger(key.concurrency, "AgentX task concurrency");
     const diagnostic = !!this.config.profiling && ref.id === this.id(concurrency) + "-profiling";
@@ -218,7 +218,7 @@ export class AgentXBenchmark implements WorkloadBenchmark {
     return { ...performance, steps: [{ name: "performance", task: performance }, { name: "profiling", task: profiling }] };
   }
 
-  async planRun(refs: TaskRef[], source: SourceLock, signal: AbortSignal, activity?: ActivityListener): Promise<BenchmarkRunPlan<PreparedWorkload>> {
+  async planRun(refs: EvaluationUnit[], source: SourceLock, signal: AbortSignal, activity?: ActivityListener): Promise<BenchmarkRunPlan<PreparedWorkload>> {
     await mkdir(join(this.config.cacheDir, "objects"), { recursive: true });
     const tasks: PreparedWorkload[] = [];
     for (const ref of refs) {

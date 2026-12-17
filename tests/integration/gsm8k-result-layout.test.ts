@@ -23,7 +23,7 @@ test("a single GSM8K answer and its score use the task layout", async () => {
     }, { dockerExecutable: "docker" });
     const solve = components.solver.solve.bind(components.solver);
     components.solver.solve = async (...args) => ({ ...await solve(...args), finalText: "#### 42" });
-    config.experiment.run.maxTasks = 1;
+    config.experiment.run.maxUnits = 1;
     const snapshot = await runEngine({ components, config, signal: new AbortController().signal });
     expect(snapshot.run.resultLayout).toBeUndefined();
     const record = snapshot.records[0]!;
@@ -33,7 +33,7 @@ test("a single GSM8K answer and its score use the task layout", async () => {
     const run = join(config.experiment.output.directory, snapshot.run.runId);
     expect(await readdir(run)).toContain("metrics.json");
     expect(await readdir(run)).not.toContain("metrics");
-    const attempt = join(run, "tasks", safeTaskKey(record.key.taskId), "attempts", record.key.attemptId);
+    const attempt = join(run, "tasks", safeTaskKey(record.key.unitId), "attempts", record.key.attemptId);
     expect(JSON.parse(await readFile(join(attempt, "result.json"), "utf8")).result.payload.verdict.passed).toBe(true);
   } finally {
     await fixture.dispose();

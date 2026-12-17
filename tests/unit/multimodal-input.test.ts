@@ -34,7 +34,7 @@ test("attachment paths, PDF rendering policy and model modalities are validated"
 test("model, public attachments and large media survive the Pi protocol without private payload fields", () => {
   const model = parseModel({ name: "vision", endpoint: "http://localhost/v1", api: "openai-completions", inputModalities: ["text", "image"] });
   const data = Buffer.alloc(8 * 1024 * 1024).toString("base64");
-  const projected = projectRunnerInput({ key: { runId: "run", taskId: "task", attemptId: "1" },
+  const projected = projectRunnerInput({ key: { runId: "run", unitId: "task", attemptId: "1" },
     input: { id: "task", prompt: "Look", attachments: [attachment], answer: "private" }, model,
     media: [{ name: "figure.png", mediaType: "image/png", data }],
     auth: { value: "fixture", reference: null }, workdir: "/workspace", outputDir: "/logs/agent" });
@@ -48,7 +48,7 @@ async function fixture() {
   const paths = { root, agent: join(root, "agent"), verifier: join(root, "verifier"), artifacts: join(root, "artifacts") };
   await Promise.all(Object.values(paths).map(path => mkdir(path, { recursive: true })));
   await writeFile(join(root, attachment.path), png);
-  const context: AttemptContext = { key: { runId: "run", taskId: "task", attemptId: "1" }, paths, signal: AbortSignal.timeout(10_000) };
+  const context: AttemptContext = { key: { runId: "run", unitId: "task", attemptId: "1" }, paths, signal: AbortSignal.timeout(10_000) };
   const session: EnvironmentSession = { id: "local", workdir: root, agentOutputDir: paths.agent, verifierOutputDir: paths.verifier,
     metadata: { kind: "local" }, download: (source, target) => copyFile(join(root, source), target), upload: (source, target) => copyFile(source, target),
     start: async () => { throw new Error("unused"); }, exportState: async () => { throw new Error("unused"); },

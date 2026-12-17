@@ -66,11 +66,11 @@ test("exports one final image per base and solver and preserves the install and 
   const fake = docker(new Map([["task-a", id("task-a")], ["task-b", id("task-b")]]), "1001:1002");
   const spec = await installation();
   const signal = AbortSignal.timeout(10000);
-  const scope = { taskId: "first", phase: "solve" as const };
+  const scope = { unitId: "first", phase: "solve" as const };
   const [first, other, shared] = await Promise.all([
     fake.runtime().prepare("task-a", [], signal, undefined, scope, spec),
     fake.runtime().prepare("task-b", [], signal, undefined, scope, spec),
-    fake.runtime().prepare("task-a", [], signal, undefined, { ...scope, taskId: "second" }, spec),
+    fake.runtime().prepare("task-a", [], signal, undefined, { ...scope, unitId: "second" }, spec),
   ]);
   expect(shared.image).toBe(first.image);
   expect(other.image).not.toBe(first.image);

@@ -46,7 +46,7 @@ function seriesMap(src){const m={};(src&&src.series||[]).forEach(s=>{if(!(s.metr
 function classifyDoc(o){
   if(!o||typeof o!=="object")return{kind:"unknown"};
   const sv=String(o.schema_version||o.schemaVersion||"");
-  const attemptKey=o.attemptId||o.taskId||o.runId||o.session_id||null;
+  const attemptKey=o.attemptId||o.unitId||o.runId||o.session_id||null;
   if(Array.isArray(o.steps)||Array.isArray(o.subagent_trajectories)||/^ATIF/i.test(sv))
     return{kind:"trajectory",schema:sv||"ATIF",attemptKey};
   if(o.kind==="agentx"||o.metrics_phase||o.profiling||o.profiling_metrics||o.telemetry)

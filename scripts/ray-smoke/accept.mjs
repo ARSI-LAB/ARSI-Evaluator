@@ -67,7 +67,7 @@ if (mode === "resume" || mode === "check") {
     scheduler: { name: "ray", config: { endpoint: "ray://head:10001", pythonExecutable: "/usr/local/bin/python", concurrency: 2, heartbeatTimeoutMs: 30000, cancelGraceMs: 10000, startupTimeoutMs: 120000,
       collector: { host: "0.0.0.0", port: 9443, publicUrl: "https://coordinator:9443", certFile: "/security/cert.pem", keyFile: "/security/key.pem" } } },
     metrics: [{ name: "harbor-score" }, { name: "duration" }],
-    run: { maxTasks: 2, timeoutSeconds: office ? 4500 : 120, ...(mode === "prepare-fail" ? { onError: "abort" } : {}) },
+    run: { maxUnits: 2, timeoutSeconds: office ? 4500 : 120, ...(mode === "prepare-fail" ? { onError: "abort" } : {}) },
     output: { directory: `/results/${mode}-${Date.now()}` },
   };
   if (office) {
@@ -77,10 +77,10 @@ if (mode === "resume" || mode === "check") {
     try {
       const signal = new AbortController().signal;
       const source = await components.benchmark.resolveSource(null, signal);
-      const taskIds = [];
-      for await (const ref of components.benchmark.enumerate(source, signal)) { taskIds.push(ref.id); if (taskIds.length === 2) break; }
-      assert.equal(taskIds.length, 2);
-      config.run = { taskIds, timeoutSeconds: config.run.timeoutSeconds };
+      const unitIds = [];
+      for await (const ref of components.benchmark.enumerate(source, signal)) { unitIds.push(ref.id); if (unitIds.length === 2) break; }
+      assert.equal(unitIds.length, 2);
+      config.run = { unitIds, timeoutSeconds: config.run.timeoutSeconds };
     } finally { await components.dispose(); }
   }
   await writeFile(experiment, JSON.stringify(config));
@@ -119,13 +119,13 @@ if (mode === "prepare-fail") {
   assert.equal(attempts.length, 0, "Preparation failure must not dispatch attempts");
   assert.equal(run.manifest.preparationRounds?.at(-1)?.status, "error");
   // An aborted preparation round persists local failure evidence without dispatching workers.
-  for (const taskId of run.manifest.taskIds) {
-    const directory = join(run.directory, "tasks", safeTaskKey(taskId), "attempts");
+  for (const unitId of run.manifest.unitIds) {
+    const directory = join(run.directory, "tasks", safeTaskKey(unitId), "attempts");
     const ids = await readdir(directory);
     assert.equal(ids.length, 1, "Expected one preparation failure record per task");
     const record = JSON.parse(await readFile(join(directory, ids[0], "result.json"), "utf8"));
     assert.equal(record.schemaVersion, 2);
-    assert.equal(record.key.taskId, taskId);
+    assert.equal(record.key.unitId, unitId);
     assert.equal(record.executionStatus, "failed");
     assert.deepEqual(record.assessment, { status: "unavailable", reason: "ENV_PREPARATION_FAILED" });
     assert.ok(record.errors.some(error => error.phase === "prepare" && error.code === "ENV_PREPARATION_FAILED"));
@@ -138,7 +138,7 @@ if (mode === "prepare-fail") {
   if (mode === "cancel" || mode === "office-cancel") {
     let cancelled = 0;
     for (const attempt of attempts.filter(a => a.state === "collected")) {
-      const record = JSON.parse(await readFile(join(run.directory, "tasks", safeTaskKey(attempt.key.taskId), "attempts", attempt.key.attemptId, "result.json"), "utf8"));
+      const record = JSON.parse(await readFile(join(run.directory, "tasks", safeTaskKey(attempt.key.unitId), "attempts", attempt.key.attemptId, "result.json"), "utf8"));
       if (record.executionStatus === "cancelled") cancelled++;
     }
     assert.ok(cancelled > 0, "Expected a collected cancelled attempt; reset markers and retry");
@@ -147,20 +147,20 @@ if (mode === "prepare-fail") {
 } else {
   assert.equal(run.manifest.status, "completed");
   const collected = attempts.filter(a => a.state === "collected");
-  const taskIds = new Set(collected.map(a => a.key.taskId));
-  assert.equal(taskIds.size, run.manifest.taskIds.length);
+  const unitIds = new Set(collected.map(a => a.key.unitId));
+  assert.equal(unitIds.size, run.manifest.unitIds.length);
   assert.ok(collected.every(a => a.receipt));
   // A lost worker participated even if its replacement ran on the surviving node.
   const nodes = [...new Set(attempts.filter(a => a.state === "collected" || a.state === "uncollected")
     .map(a => a.nodeId).filter(Boolean))];
   assert.ok(nodes.length >= 2, "Expected attempts on two different Ray nodes");
-  if (["controlled", "office", "live"].includes(mode)) assert.equal(attempts.length, run.manifest.taskIds.length, "Unexpected duplicate attempts");
+  if (["controlled", "office", "live"].includes(mode)) assert.equal(attempts.length, run.manifest.unitIds.length, "Unexpected duplicate attempts");
   const records = [];
-  for (const taskId of run.manifest.taskIds) {
-    const candidates = collected.filter(a => a.key.taskId === taskId);
+  for (const unitId of run.manifest.unitIds) {
+    const candidates = collected.filter(a => a.key.unitId === unitId);
     const completed = [];
     for (const attempt of candidates) {
-      const directory = join(run.directory, "tasks", safeTaskKey(taskId), "attempts", attempt.key.attemptId);
+      const directory = join(run.directory, "tasks", safeTaskKey(unitId), "attempts", attempt.key.attemptId);
       const record = JSON.parse(await readFile(join(directory, "result.json"), "utf8"));
       if (record.executionStatus === "completed") {
         assert.ok(record.schemaVersion === 2 && record.assessment.status === "valid" && Number.isFinite(record.assessment.score));
@@ -180,9 +180,9 @@ if (mode === "prepare-fail") {
     assert.ok(rounds.some(round => round.status === "ready"), "Missing successful batch preparation");
     for (const record of records) {
       // A resumed task may have a new placement. Check the last round before this attempt.
-      const ready = rounds.findLast(round => round.status === "ready" && round.taskIds.includes(record.key.taskId) && Date.parse(round.finishedAt) <= Date.parse(record.startedAt));
+      const ready = rounds.findLast(round => round.status === "ready" && round.unitIds.includes(record.key.unitId) && Date.parse(round.finishedAt) <= Date.parse(record.startedAt));
       assert.ok(ready, "Task started before its preparation barrier");
-      assert.ok(ready.placements?.some(item => item.taskId === record.key.taskId && collected.some(attempt => attempt.key.attemptId === record.key.attemptId && attempt.nodeId === item.nodeId)), "Task ran outside its prepared placement");
+      assert.ok(ready.placements?.some(item => item.unitId === record.key.unitId && collected.some(attempt => attempt.key.attemptId === record.key.attemptId && attempt.nodeId === item.nodeId)), "Task ran outside its prepared placement");
     }
   }
   const events = records.flatMap(r => [{ at: Date.parse(r.startedAt), delta: 1 }, { at: Date.parse(r.finishedAt), delta: -1 }]).sort((a, b) => a.at - b.at || a.delta - b.delta);
@@ -190,13 +190,13 @@ if (mode === "prepare-fail") {
   for (const event of events) { active += event.delta; assert.ok(active <= 2, "Concurrency exceeded two"); }
   if (before) for (const old of before.manifest.remoteAttempts ?? []) if (old.state === "collected") {
     // Collected cancellation results may legitimately be replaced on resume.
-    const recordPath = join(before.directory, "tasks", safeTaskKey(old.key.taskId), "attempts", old.key.attemptId, "result.json");
+    const recordPath = join(before.directory, "tasks", safeTaskKey(old.key.unitId), "attempts", old.key.attemptId, "result.json");
     const record = JSON.parse(await readFile(recordPath, "utf8"));
     if (record.executionStatus === "completed")
-      assert.ok(records.some(r => r.key.taskId === old.key.taskId && r.key.attemptId === old.key.attemptId), "Completed task reran");
+      assert.ok(records.some(r => r.key.unitId === old.key.unitId && r.key.attemptId === old.key.attemptId), "Completed task reran");
   }
   assert.equal(await execute(["report", run.directory]), 0);
   await mkdir("/results/acceptance", { recursive: true });
-  await writeFile(`/results/acceptance/${mode}.json`, JSON.stringify({ directory: run.directory, nodes, collectedNodes: [...new Set(collected.map(a => a.nodeId))], tasks: taskIds.size }, null, 2));
+  await writeFile(`/results/acceptance/${mode}.json`, JSON.stringify({ directory: run.directory, nodes, collectedNodes: [...new Set(collected.map(a => a.nodeId))], tasks: unitIds.size }, null, 2));
   console.log("Acceptance passed:", run.directory);
 }

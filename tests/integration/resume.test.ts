@@ -42,7 +42,7 @@ test("reopened snapshot selects the new terminal attempt and preserves cancelled
   const snapshot = await store.snapshot();
   expect(snapshot.records).toHaveLength(1); expect(snapshot.records[0]!.key).toEqual(next);
   expect((await store.listAttempts()).map(attempt => attempt.record!.executionStatus)).toEqual(["cancelled", "completed"]);
-  expect(snapshot.pendingTaskIds).toEqual(["b"]);
+  expect(snapshot.pendingUnitIds).toEqual(["b"]);
 });
 
 test("snapshot rejects two scored attempts instead of choosing by modification time", async () => {
@@ -73,11 +73,11 @@ test("only reclaims a writer lock whose local process is confirmed dead", async 
 
 async function interrupted() {
   const directory = await root(); const value = harness(directory); const { store } = value.components; stores.push(store as LocalRunStore);
-  const run = { ...storeRun, source, taskIds: ["a", "b", "c"], configFingerprint: fingerprintConfig(value.config.persisted), pluginVersions: value.components.pluginVersions };
+  const run = { ...storeRun, source, unitIds: ["a", "b", "c"], configFingerprint: fingerprintConfig(value.config.persisted), pluginVersions: value.components.pluginVersions };
   await store.create(value.config.experiment.output.directory, run, value.config.persisted);
-  for (const taskId of run.taskIds) {
-    const key = { runId: run.runId, taskId, attemptId: `${taskId}-old` }; await store.allocate(key);
-    if (taskId !== "c") await store.commit({ ...storeRecord(key), executionStatus: taskId === "a" ? "completed" : "cancelled", ...(taskId === "a" ? {} : { assessment: { status: "unavailable" as const, reason: "cancelled" }, errors: [fixtureFailure("solve", "RUN_CANCELLED", "cancelled")] }) }, { files: [], missing: [] });
+  for (const unitId of run.unitIds) {
+    const key = { runId: run.runId, unitId, attemptId: `${unitId}-old` }; await store.allocate(key);
+    if (unitId !== "c") await store.commit({ ...storeRecord(key), executionStatus: unitId === "a" ? "completed" : "cancelled", ...(unitId === "a" ? {} : { assessment: { status: "unavailable" as const, reason: "cancelled" }, errors: [fixtureFailure("solve", "RUN_CANCELLED", "cancelled")] }) }, { files: [], missing: [] });
   }
   await store.close();
   return { ...value, resumeDirectory: join(value.config.experiment.output.directory, run.runId), run };
@@ -91,7 +91,7 @@ test("engine resumes locked source and skips completed tasks while retaining his
   const snapshot = await runEngine({ ...value, signal: new AbortController().signal });
   expect(snapshot.run.runId).toBe(value.run.runId); expect(snapshot.run.status).toBe("completed");
   expect(value.inputs.map(input => input.id)).toEqual(["b", "c"]);
-  expect(cleanup).toHaveBeenCalledWith([{ runId: value.run.runId, taskId: "b", attemptId: "b-old" }, { runId: value.run.runId, taskId: "c", attemptId: "c-old" }], expect.any(AbortSignal));
+  expect(cleanup).toHaveBeenCalledWith([{ runId: value.run.runId, unitId: "b", attemptId: "b-old" }, { runId: value.run.runId, unitId: "c", attemptId: "c-old" }], expect.any(AbortSignal));
   expect(resolved.mock.calls[0]![0]).toEqual(source);
   expect(snapshot.records.map(record => record.key.attemptId)).toContain("a-old");
   expect(await value.components.store.listAttempts()).toHaveLength(5);
@@ -162,7 +162,7 @@ test.each([[], [BUILTIN_RUNTIME_ID], [PACKAGE_RUNTIME_ID], [BUILTIN_RUNTIME_ID, 
     expect(value.inputs.map(input => input.id)).toEqual(["b", "c"]);
     expect(solve).toHaveBeenCalledTimes(2);
     expect(setup).toHaveBeenCalledOnce();
-    expect(snapshot.records.find(record => record.key.taskId === "a")!.key.attemptId).toBe("a-old");
+    expect(snapshot.records.find(record => record.key.unitId === "a")!.key.attemptId).toBe("a-old");
     expect(await value.components.store.listAttempts()).toHaveLength(5);
     expect(snapshot.run.pluginVersions).toEqual(previousVersions);
     expect(snapshot.run.runtimeProvenance).toEqual(previousProvenance);
