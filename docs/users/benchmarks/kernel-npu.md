@@ -215,7 +215,7 @@ Parsing retains ngo-agent-style block tables, final-row selection and three-deci
 
 ## Metrics and Results
 
-Find each candidate's result in `kernels/<task-key>/attempts/<attempt-id>/result.json`. The adjacent `candidate/identity.json` records the candidate digest. Check [result validity](../reference/results.md) before interpreting the measurements.
+Find each candidate's result in `kernels/<directory>/attempts/<attempt-id>/result.json`. The adjacent `candidate/identity.json` records the candidate digest. Check [result validity](../reference/results.md) before interpreting the measurements.
 
 - `evaluate`, `precision` and `full-call` check correctness. `assessment.passed` gives the verdict and `assessment.score` is 1 for a pass or 0 for a failure. A slower correct candidate still passes.
 - `bench` measures duration and `profile` collects diagnostics. Both omit `passed` and `score` from `assessment`. The raw `result.payload.passed` is `null`. Neither operation establishes correctness.
@@ -223,7 +223,7 @@ Find each candidate's result in `kernels/<task-key>/attempts/<attempt-id>/result
 
 The benchmark locks and uses the packaged NPU timer. `evaluate` uses `triton_only=False` for both reference and candidate, covering all device kernels per call and excluding CPU launch overhead. `bench` uses `triton_only=True`, preserving the candidate-only Triton timing scope. `precision` does not invoke the timer. Built-in timing retains real reductions such as ReduceSum and validates finite nonnegative CSV rows. Missing columns/data, incomplete records, or nonpositive totals invalidate timing. Warmup is excluded; units ms. `evaluate` timing uses the final seed's input; `bench` uses its sole seed. Separate shapes into tasks.
 
-`metrics.json` `metrics["kernel"]` contains:
+Use `metrics/index.json` to discover correctness, latency, speedup and profiling files. The table describes fields in their `data` objects.
 
 | Field | Meaning |
 | --- | --- |
@@ -241,9 +241,9 @@ Missing NPUs, reference failures, missing/invalid timing, worker protocol errors
 
 `faster` means strictly>1, not statistically significant improvement; repeat near1 differences. Keep drivers/Python versions consistent; source locks do not manage environments.
 
-`evaluate`, `precision`, `bench` and `full-call` attempts save `verifier/kernel-result.json`; independent profiling saves the validated diagnostic receipt as `verifier/kernel-profile-result.json`. Profiling saves `verifier/kernel-profile.json`, `kernel-profile.raw.json` and a `kernel-profile_profiling_root/` artifact tree, including replay metadata, raw CSVs, trace when requested, `profiling/original-result.json` and logs. Use the saved `profiling.artifacts` list for verifier-relative paths. Each capture attempt has its own replay result, profiler output and Triton cache. The kernel's artifact list identifies its selected capture, and the top-level list also retains failed attempts for diagnosis. For failures, inspect `profiling.error`, `profiling/logs/profiler.log`, `console.log` for the first attempt and `console-attempt-N.log` for retries in the same log directory. For timeout without full results, inspect attempt `errors`; the framework stops worker process groups. Saved results rebuild offline.
+`precision` writes `correctness/result.json`. `bench` and `full-call` write `performance/result.json`. One `evaluate` execution saves correctness and any timing separately. The `profiling/` directory contains `summary.json`, `raw.json` and the native `raw/` tree. Standalone profiling also saves `receipt.json`. Resolve `profiling.artifacts` from `profiling/`. For capture failures inspect `profiling.error` and the native logs. Check attempt errors for timeouts.
 
-`report.md` shows the selected block, its metrics and L2 analysis, capture status and evidence links. `metrics.json` stores coverage and per-task summaries. RSI reads `result.payload.details.profiling` from `kernels/<task-key>/attempts/<attempt-id>/result.json`:
+`report.md` shows the selected block, its metrics and L2 analysis, capture status and evidence links. `metrics/execution/profiling.json` stores coverage and per-task summaries. RSI reads `result.payload.details.profiling` from `kernels/<directory>/attempts/<attempt-id>/result.json`:
 
 ```text
 profiling.status / error                    # Collection status and error
@@ -292,3 +292,5 @@ Each round uses one pair of NPU events around all resets and invocations. `resul
 RSI's `application.kernel` seals candidate source, `proposer.operator` generates changes, and `evaluator.operatorbench` invokes `Evaluator.run()` using the kernel benchmark and operator protocol. RSI installs the pinned `arsi-evaluator` SDK and selects the same benchmark operations through experiment configuration. Measurement evidence links to the saved native result and verifier artifacts; evidence availability and calibration label confidence separately from candidate generation.
 
 The SDK owns runtime assets, dependencies and prepare/build. Use the SDK package exports for contract and timing validation. An installed-consumer test can prove packaging and software integration without proving NPU correctness or performance; those require a real device run.
+
+[Artifact specification](../reference/artifacts.md)

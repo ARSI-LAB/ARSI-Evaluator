@@ -42,6 +42,7 @@ Start any of the three evaluations with `arsi-evaluator run <yaml>`. Choose a `b
 | FAQ | [Common questions](faq/README.md), [downloads and mirrors](faq/downloads.md), [Docker and cross-architecture execution](faq/docker.md) |
 | Reference | [CLI commands](reference/cli.md), [experiment YAML fields](reference/experiment-yaml.md), [scoring](reference/scoring.md), [error and exit codes](reference/errors.md) |
 | Results | [Find the files and check whether an evaluation is valid](reference/results.md) |
+| Artifact format | [Read unit results, metrics and evidence](reference/artifacts.md) |
 | Development | [Architecture and execution](../development/architecture.en.md) · [Developer guides](../development/README.en.md) |
 
 ## Supported Benchmarks

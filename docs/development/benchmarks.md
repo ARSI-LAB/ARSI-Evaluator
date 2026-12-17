@@ -73,7 +73,7 @@ AgentX 的 evidence 只读取保存结果，依赖链不加载安装器、采样
 
 Harness 在 [PreparedTask](../../src/domains/harness/contracts/task.ts) 中用 `input` 保存公开输入、`verification` 保存私有描述；`solveEnv`、`verifyEnv` 和 `transfer` 声明环境与状态传输。`shared` 模式复用求解环境，`verifyEnv` 和 `transfer` 都必须为 `null`。独立验证的环境与传输必须配套，不能在 Benchmark 中假定执行节点共享文件系统。
 
-任务要求的平台和资源填写到 [EnvironmentSpec](../../src/core/contracts/environment.ts) 的 `platform`、`resources`。`phaseTimeoutSeconds.solve`、`.verify` 只表示执行阶段上限；`preparationTimeoutSeconds.solve`、`.verify` 分别表示两个环境的准备基础时限。`planRun()` 返回任务及 `preparation.defaultTimeoutSeconds`，Scheduler 提供本节点有效准备并发，公共准备函数按基础值乘 `min(C, 10)` 计时，默认不设置整轮上限。外部 Scheduler 调用准备回调时，通过 `TaskPreparationContext` 传入 `concurrency`、`defaultTimeoutSeconds`、`roundSignal` 及可选 `environmentTimeoutSeconds`；共享描述工作使用 roundSignal，单任务阶段使用自己的信号。相关配置见[环境准备时限](../users/config.zh-CN.md#环境准备时限)。
+任务要求的平台和资源填写到 [EnvironmentSpec](../../src/core/contracts/environment.ts) 的 `platform`、`resources`。`phaseTimeoutSeconds.solve`、`.verify` 只表示执行阶段上限；`preparationTimeoutSeconds.solve`、`.verify` 分别表示两个环境的准备基础时限。`planRun()` 返回任务及 `preparation.defaultTimeoutSeconds`，Scheduler 提供本节点有效准备并发，公共准备函数按基础值乘 `min(C, 10)` 计时，默认不设置整轮上限。外部 Scheduler 调用准备回调时，通过 `UnitPreparationContext` 传入 `concurrency`、`defaultTimeoutSeconds`、`roundSignal` 及可选 `environmentTimeoutSeconds`；共享描述工作使用 roundSignal，单任务阶段使用自己的信号。相关配置见[环境准备时限](../users/config.zh-CN.md#环境准备时限)。
 
 通用的 `validateRun(config)` 可做跨组件配置检查，不能分配资源。`validateSourceOnCompletedResume` 让已完成的运行在续跑时也检查来源。Harness 专有的 `discloseAnswer` 可在允许披露时保留参考答案，不能改变作答组件收到的输入。
 

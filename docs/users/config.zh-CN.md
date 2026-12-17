@@ -335,7 +335,7 @@ scheduler:
   nodes: 2
 ```
 
-run 在最外层根据 deployment 提交整实验；提交端不创建本地执行环境、Solver 或 Store。远端协调端读取内部执行配置并创建真正的 Ray TaskScheduler，不再次部署。CA、网关认证和 managedLocal 属于 deployment；nodes 和 concurrency 属于 scheduler。连接方式不根据 URL 协议隐式猜测。
+run 在最外层根据 deployment 提交整实验；提交端不创建本地执行环境、Solver 或 Store。远端协调端读取内部执行配置并创建真正的 Ray UnitScheduler，不再次部署。CA、网关认证和 managedLocal 属于 deployment；nodes 和 concurrency 属于 scheduler。连接方式不根据 URL 协议隐式猜测。
 
 显式填写 deployment 时，managedLocal 缺省 false，表示连接已有集群；设置 true 才会准备配套本机集群。省略 deployment 和 Ray Client endpoint 时，简写配置自动补齐 kind: ray-jobs、managedLocal: true。远端部署不会自动安装插件。nodes 选择已存在的节点，不负责部署或扩容。节点选择、准备、执行和清理沿用同一容量规则。
 
@@ -380,3 +380,5 @@ Harness 有一条例外处理。若模型的流式回答中途截断、只有这
 ## 多模态输入
 
 模型服务可设置 `inputModalities: [text, image, pdf]`，只声明目标端点实际接收的类型。附件准备、PDF 模式及 Harness 限制见[图片与 PDF 评测](multimodal.zh-CN.md)。
+
+[产物规范](reference/artifacts.zh-CN.md)

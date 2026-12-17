@@ -10,12 +10,14 @@ Open `report.md` in the run directory printed by the CLI. To investigate one que
 flowchart TD
     R["Run directory"] --> M["manifest.json<br/>Selection and recovery"]
     R --> P["report.md<br/>Run summary"]
+    M --> J["results.jsonl"]
+    R --> I["metrics/index.json"]
     M --> D["Find the attempt by protocol and unit"]
     D --> A["result.json<br/>Execution, assessment and cleanup"]
     D --> F["files.json<br/>Collected and missing files"]
 ```
 
-In `manifest.json`, `runId` identifies the run and `unitIds` lists the selected units. Each unit has a `unitId`. Each attempt has an `attemptId`. Retrying a question creates another attempt. Steps within a question stay together in one attempt.
+The manifest identifies a run by `runId`. Each entry in `units` uses `id` to match the `unitId` in its result. Retries create new attempts. Steps within one question share the same attempt.
 
 | `protocol.name` | `protocol.root` | `result.schema` | What to read in `result.payload` |
 | --- | --- | --- | --- |
@@ -30,14 +32,18 @@ A run using the built-in local store has the following layout. Some files are on
   manifest.json
   config.yaml
   report.md
-  metrics.json                 or metrics/index.json and category files
+  results.jsonl
+  publication.json
+  metrics/index.json
+  metrics/<category>/<group>.json
   <protocol.root>/<directory>/attempts/<attemptId>/
+    allocation.json
     result.json
     files.json
 ```
 
-- When `manifest.resultLayout` exists, use `resultLayout.directories[unitId]` for the directory name. For example, concurrency 8 may map to `c8`. Look up each metric's status and relative path in `files` in `metrics/index.json`. A `null` path means no file is available for that category.
-- Other runs use the SHA-256 digest of the task ID as the directory name and write aggregate metrics to `metrics.json`. Code can call `resultDirectory(manifest, record.key)` to get the attempt path relative to the run directory.
+- Follow `path` in `results.jsonl` to the selected attempt. Use `directory` in `manifest.units` or `unitDirectory(manifest, unitId)` to locate all attempts.
+- Look up paths and statuses in `files` in `metrics/index.json` and read `data` in the category file. A null path means no file is available.
 - `files.json` lists files, checksums and missing items. `config.yaml` is the saved, redacted configuration. Edit the original experiment YAML to change a run.
 
 ## Interpret an attempt
@@ -70,7 +76,7 @@ Here is an excerpt from a graded response.
 
 ```json
 {
-  "schemaVersion": 2,
+  "schemaVersion": 3,
   "executionStatus": "completed",
   "assessment": { "status": "valid", "passed": false, "score": 0 }
 }
@@ -91,6 +97,8 @@ arsi-evaluator report <run-dir>
 - `resume` allows `arsi-evaluator run <experiment.yaml> --resume <run-id>` with the original experiment. The evaluator checks configuration, source and version consistency. Only eligible failures qualify for [targeted retries](../network-retry.md).
 - `single-run` applies to a service-bound load test. Start a new run to repeat the test. Each run keeps its own set of measurements.
 
-The current `schemaVersion` for `manifest.json` and `result.json` is `2`. The three payloads above have `result.version` equal to `1`. Protocol versions are recorded separately. Use the originating release to view older formats. Start a fresh run to evaluate with this version.
+The manifest and attempt records use version 3. Harness and inference payloads use version 1 and operator payloads use version 2. Open older runs with their original release.
 
 [Daily operations](../usage.md) · [Scoring](scoring.md) · [Errors](errors.md) · [CLI](cli.md)
+
+[Artifact specification](artifacts.md)

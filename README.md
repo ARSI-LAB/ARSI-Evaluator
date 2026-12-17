@@ -39,6 +39,7 @@ See [Source architecture and execution flow](docs/development/architecture.en.md
 
 - Choose an experiment from the [Playbook](playbook/README.md). Use `benchmark` to select what to evaluate and `evaluation` for settings specific to that kind of evaluation. [Configuration guide](docs/users/config.md)
 - Choose local execution, Docker, or Ray where supported. Use `inspect` to check settings and `doctor` to check prerequisites. [Execution modes](docs/users/usage.md#local-docker-and-ray)
+- Read the [Artifact specification](docs/users/reference/artifacts.md) for `results.jsonl`, categorized metrics and raw evidence.
 - [Rebuild reports offline](docs/users/reference/results.md) and distinguish a failed run from an incorrect answer. For resumable runs, [continue interrupted work](docs/users/usage.md#resume-and-rebuild-reports) or [retry network failures](docs/users/network-retry.md).
 - [Write a plugin](docs/development/README.en.md#add-your-first-component) to add an evaluation, agent, or metric. Use the [Node.js SDK](docs/users/sdk.md) to run experiments in your own application.
 

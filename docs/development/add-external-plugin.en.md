@@ -28,7 +28,17 @@ export function apply(ctx) {
   }, () => ({
     name: "external-completed-count",
     async compute(snapshot) {
-      return { completed: snapshot.records.filter(record => record.executionStatus === "completed").length };
+      const value = { completed: snapshot.records.filter(record => record.executionStatus === "completed").length };
+      return {
+        value,
+        files: [{
+          category: "execution", group: "external-completed-count", version: 1,
+          scope: "selected-results", status: "complete",
+          definitions: [{ id: "completed", version: 1, unit: "count", aggregation: "count",
+            population: "selected-units", samples: snapshot.run.units.length }],
+          data: value,
+        }],
+      };
     },
   }));
 }

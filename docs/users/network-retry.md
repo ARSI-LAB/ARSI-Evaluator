@@ -86,3 +86,5 @@ arsi-evaluator report <run-directory>
 The latest report counts current results and unresolved run failures. Historical failures remain in attempt directories. `attempt-accounting` totals known tokens, time, and cost across attempts; missing usage is marked separately, so known costs are not a complete bill.
 
 A Run ID is retained even when the first data download fails. Task counts remain undetermined until recovery succeeds and the actual task set is available.
+
+[Artifact specification](reference/artifacts.md)

@@ -144,7 +144,7 @@ arsi-evaluator report <run-dir>
 
 连接服务测量时，`manifest.json` 中的 `protocol.recovery` 为 `single-run`。再次测量要启动新运行，不能用 `--resume` 或 `retry`。`report` 只读取已保存的[结果](../reference/results.zh-CN.md)，不再次发请求。
 
-AISBench 单独准备或校验图文数据时，只需配置 `evaluation.target.load`。选择 `synthetic-multimodal` 和 `action: prepare` 或 `action: validate`，省略 `evaluation.concurrency` 和 `evaluation.collect`。这种运行支持续跑，每个任务使用独立目录，汇总写入 `metrics.json`。
+AISBench 单独准备或校验图文数据时，只需配置 `evaluation.target.load`。选择 `synthetic-multimodal` 和 `action: prepare` 或 `action: validate`，省略 `evaluation.concurrency` 和 `evaluation.collect`。这种运行支持续跑，每个对象使用独立目录，指标索引写入 `metrics/index.json`。
 
 ## 产物目录树
 
@@ -154,15 +154,18 @@ AISBench 单独准备或校验图文数据时，只需配置 `evaluation.target.
 <output.directory>/<run_id>/
 ├── config.yaml                  # evaluator 保存的脱敏实验配置
 ├── manifest.json                # evaluator 记录的运行状态、负载来源和并发档位
+├── results.jsonl
+├── publication.json
 ├── report.md                    # 根据已保存的测量结果生成的汇总报告
 ├── metrics/
-│   ├── index.json               # 分类文件路径及各档的采集状态
+│   ├── index.json               # 分类文件路径及整体采集状态
 │   ├── service/requests.json    # 正式轮的客户端成绩
 │   ├── engine/engine.json       # 正式轮的引擎指标
 │   ├── resource/
 │   │   ├── host.json
 │   │   └── npu.json
 │   ├── execution/
+│   │   ├── accounting.json
 │   │   ├── operators.json
 │   │   └── runtime.json
 │   ├── hardware/
@@ -174,17 +177,20 @@ AISBench 单独准备或校验图文数据时，只需配置 `evaluation.target.
 │       └── timeline.json
 └── measurements/
     ├── c1/attempts/<attemptId>/
+    │   ├── allocation.json
     │   ├── result.json
     │   ├── files.json
     │   ├── performance/
+    │   │   ├── driver/
     │   │   └── outputs/
     │   └── profiling/
+    │       ├── driver/
     │       ├── outputs/
     │       └── trace/
     └── c8/attempts/<attemptId>/
 ~~~
 
-每个分类 JSON 按并发列出测量值，证据路径相对运行根目录。实际生成的分类文件以 `metrics/index.json` 为准。仅选 `performance` 或 `profiling` 时，每档只创建所选轮次。原生负载自行决定并发时，对应档位使用 `measurements/configured/attempts/<attemptId>/`。诊断失败后，可继续读取已完成的正式轮；profiler 停止状态未确认时，后续档位会暂停。
+测量分类文件在 `data.points` 中按并发列出测量值，证据路径相对运行根目录。实际生成的分类文件以 `metrics/index.json` 为准。仅选 `performance` 或 `profiling` 时，每档只创建所选轮次。原生负载自行决定并发时，对应档位使用 `measurements/configured/attempts/<attemptId>/`。诊断失败后，可继续读取已完成的正式轮；profiler 停止状态未确认时，后续档位会暂停。
 
 | 分类 | 文件来源与可读指标 |
 | --- | --- |
@@ -196,3 +202,5 @@ AISBench 单独准备或校验图文数据时，只需配置 `evaluation.target.
 | `parallelism/` | `communication.json` 从 HCCL 导出和时间线提取通信耗时及可用的跨 rank 链路数据。`timeline.json` 按 rank 汇总计算、通信、二者重叠和未被计算覆盖的通信时间。 |
 
 **按工具找原始文件。** AgentX 在 `performance/outputs/` 保存 Harness 日志和逐请求导出，诊断预热在 `profiling/outputs/warmup/`。AISBench 原生数据集运行的脱敏命令在 `performance/native-plan.json`，数据集性能文件在 `performance/outputs/`；启用引擎采样时，`performance/engine-series.jsonl` 保存原始读数。AISBench 的独立预热作业在 `profiling/warmup/`。两种工具都在 `profiling/trace/` 收集服务端的本轮证据，可在各 rank 的 `ASCEND_PROFILER_OUTPUT/` 查看原生分析文件；启用并成功采集时，`trace/msprof/` 保存硬件计数器。缺失数据的原因见对应分类的覆盖状态。
+
+[产物规范](../reference/artifacts.zh-CN.md)

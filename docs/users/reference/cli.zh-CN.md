@@ -87,3 +87,5 @@ arsi-evaluator run playbook/kernel/existing.yaml
 - `run --model` 和 `run --endpoint` 分别覆盖 Solver 模型和 API 地址。凭证可通过 `--api-key-env <name>` 或 `--api-key <key>` 提供，两者互斥。使用环境变量名可避免将 key 写在命令行中。[模型服务](../solvers.zh-CN.md)
 
 命令失败的退出码见[错误码与退出码](errors.zh-CN.md)。
+
+[产物规范](artifacts.zh-CN.md)

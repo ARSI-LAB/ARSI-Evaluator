@@ -22,7 +22,7 @@ Pass a URL after `--tracer` to override the Collector address for that run. To s
 
 A `unitId` can have multiple attempts within a run. Match `attemptId` to the saved `result.json`. Tracer reads valid outcomes from `assessment`. Missing pass/fail values and scores remain unset. For timing or throughput, see [measurements and files](reference/results.md).
 
-Built-in solvers publish an ATIF-v1.7 document at `agent/trajectory.json`. Tracer reads the latest checkpoint during ordinary attempts. Runs using the measurement-point layout publish each phase trajectory, such as `performance/agent/trajectory.json`, when the attempt is committed. Both layouts support offline imports. Tool calls and their matching `observation.results` appear on the same step. The solver also records the sanitized JSON entries from `session.jsonl` in ATIF’s `extra.native_events`, preserving their order and backend-specific fields. Multi-step attempts keep each step’s native session separately. Media are referenced by relative path.
+Tracer follows the live trajectory declared by the protocol. Directory imports use purposes and formats in `files.json` to locate ATIF-v1.7 traces and AgentX summaries. Merged trajectories take precedence over individual steps. Find tool calls in `steps[].tool_calls` and results in `observation.results`. A performance pass may store its trace under `performance/driver/trajectory.json`.
 
 During ordinary attempts, Hermes and DeepAgents Bundles that use Evaluator's middleware publish trajectory updates as they run. A tool call can appear in **Trajectory** before its result arrives. The waterfall uses captured tool times when both endpoints came from the runtime. Otherwise it uses the existing timing for the step. DeepAgents Bundles that omit the middleware publish their trajectory from the final graph messages.
 
@@ -94,3 +94,5 @@ If a Collector is already running, stop it before restarting with the new variab
 
 - Run `arsi-evaluator tracer status` to check the URL, database path, and health. If the database differs from the one used by the evaluation, set `TRACER_DB` to the same path or stop the old Collector before starting another on that address.
 - Run `arsi-evaluator tracer logs --lines 50` to inspect startup errors. If the Collector entry point is missing in a source installation, run `pnpm build` and retry.
+
+[Artifact specification](reference/artifacts.md)

@@ -90,7 +90,7 @@ Remaining in preparation does not necessarily mean a hang: first use reads data 
 
 ## 5. Open the Report
 
-Open `report.md` in that directory. `metrics.json` contains the same statistics as JSON; `tasks/` holds attempts and evidence.
+Open `report.md`. Read `results.jsonl` for individual outcomes and `metrics/index.json` for category files. Harness attempts and evidence live under `tasks/`.
 
 To regenerate the report later:
 
@@ -119,3 +119,5 @@ The command above assumes exactly one run in the output directory. With multiple
 - [Terminal-Bench 4.0](quick-start/terminalbench.md): run Docker terminal tasks with existing YAML. See [Harbor](benchmarks/harbor.md) for Office, Code, Web, Security, and DeepSWE.
 - [AgentX performance](quick-start/agentx.md): configure long-context services, tokenizer, and collection, then check configuration and run a formal measurement.
 - [User guide](README.md): all capabilities and dedicated guides.
+
+[Artifact specification](reference/artifacts.md)

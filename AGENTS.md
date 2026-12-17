@@ -123,6 +123,13 @@ pnpm test --run
 
 可运行的外部插件和 patch 示例见 [插件开发与加载说明](docs/development/plugins.md)和[独立评测方式示例](docs/development/add-domain.md)，配置与结果分别见[配置指南](docs/users/config.zh-CN.md)和[结果指南](docs/users/reference/results.zh-CN.md)。
 
+### 评测产物
+
+- 以 [产物规范](docs/users/reference/artifacts.zh-CN.md) 为准。SDK、CLI、YAML、进度和跨节点消息使用 unit。Harness 的题面、答案和外部标准字段保留原生含义。
+- 协议声明公开名称、领域输出和恢复策略。协调端锁定 manifest.units，各节点使用已分配的映射。按登记用途查找证据，不猜测路径。
+- 指标组件返回 value 和 files，独立对象报告按对象重新计算。存储根据同一快照发布 results.jsonl、metrics/index.json、分类文件和报告。执行事实只从原始记录恢复。
+- 新领域的验收应覆盖自定义根目录、证据用途、分类指标、独立报告、续跑、离线重建和路径安全。
+
 ## Git Commit 规范
 
 提交信息采用以下格式，方括号内只选一个类型：

@@ -40,9 +40,9 @@ export function createFixedAnswerSolver(config: { answer: string }): Solver {
       const { key, paths, signal } = context;
       signal.throwIfAborted();
       const usage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
-      await writeFile(join(paths.agent, "session.jsonl"), JSON.stringify({ unitId: input.id, answer: config.answer }) + "\n",
+      await writeFile(join(paths.execution, "session.jsonl"), JSON.stringify({ unitId: input.id, answer: config.answer }) + "\n",
         { encoding: "utf8", mode: 0o600, signal });
-      const writer = new TrajectoryWriter(join(paths.agent, "trajectory.json"), key);
+      const writer = new TrajectoryWriter(join(paths.execution, "trajectory.json"), key);
       try {
         await writer.append("start", { solver: "fixed-answer", prompt: input.prompt });
         await writer.append("usage", usage);

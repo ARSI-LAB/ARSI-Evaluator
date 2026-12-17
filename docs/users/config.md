@@ -335,7 +335,7 @@ scheduler:
   nodes: 2
 ```
 
-The outer run submits whole experiments through deployment; submitters create no local Environment/Solver/Store. Remote coordinators load internal config and create Ray TaskScheduler without redeploying. CA, gateway authentication, managedLocal belong to deployment; nodes/concurrency belong to scheduler. URL schemes do not implicitly select connection modes.
+The outer run submits whole experiments through deployment; submitters create no local Environment/Solver/Store. Remote coordinators load internal config and create Ray UnitScheduler without redeploying. CA, gateway authentication, managedLocal belong to deployment; nodes/concurrency belong to scheduler. URL schemes do not implicitly select connection modes.
 
 Explicit deployment defaults managedLocal to false, connecting existing clusters; true prepares the managed cluster. Without deployment/Ray Client endpoint, shorthand fills kind: ray-jobs and managedLocal: true. Remote deployment installs no plugins automatically. nodes selects existing nodes without deploying/scaling; placement, preparation, execution, and cleanup share capacity rules.
 
@@ -380,3 +380,5 @@ Harness has a specific rule for interrupted model responses. If a truncated stre
 ## Multimodal input
 
 Model services accept optional `inputModalities: [text, image, pdf]`. Declare only the capabilities implemented by your target endpoint. See [image and PDF evaluation](multimodal.md) for task attachments and Harness restrictions.
+
+[Artifact specification](reference/artifacts.md)

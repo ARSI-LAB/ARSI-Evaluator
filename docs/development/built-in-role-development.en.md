@@ -19,12 +19,16 @@ import { selectedRecords } from "./records.js";
 export class AssessedCountMetrics implements Metrics {
   readonly name = "assessed-count";
 
-  async compute(snapshot: ResultSnapshot) {
+  async compute(snapshot: ResultSnapshot): ReturnType<Metrics["compute"]> {
     const current = selectedRecords(snapshot);
-    return {
-      selected: snapshot.run.unitIds.length,
+    const value = {
+      selected: snapshot.run.units.length,
       assessed: current.filter(isEvaluationComplete).length,
     };
+    return { value, files: [{ category: "quality", group: "assessed-count",
+      version: 1, status: "complete", scope: "selected-results",
+      definitions: [{ id: "assessed-count", version: 1, unit: "count", population: "selected-units",
+        aggregation: "count", samples: snapshot.run.units.length }], data: value }] };
   }
 }
 ```
@@ -74,8 +78,8 @@ node dist/cli.js run .scratch/metric-example/experiment.yaml
 
 ## 4. Verify the counts
 
-- Look for `assessed-count` in `experiment.metrics` in the inspection output. Check `metrics.json` in the run directory. Both counts should be 2 when both answers are graded, even if an answer was wrong.
+- Look for `assessed-count` in `experiment.metrics` in the inspection output. Check `metrics/quality/assessed-count.json` in the run directory. Both counts should be 2 when both answers are graded, even if an answer was wrong.
 - Recompute with `node dist/cli.js report <run-dir>`. The counts should be identical with the model offline.
 - Add tests for a valid zero, unavailable verification, multiple attempts for one task, no records and a corrupt snapshot. Existing tests only cover existing implementations.
 
-When calculations need domain-specific data, put them in the corresponding `src/domains/<domain>/metrics/` directory and use the appropriate [result reader](../users/reference/results.md). Measurements with `resultLayout` use category files. Implement `measurementFiles` from the [Metrics interface](../../src/core/contracts/metrics.ts) to publish those files.
+Keep domain metrics in `src/domains/<domain>/metrics/` and use the domain decoder for observations. See [Artifact specification](../users/reference/artifacts.md) for categories and versions.

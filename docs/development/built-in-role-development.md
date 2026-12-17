@@ -19,12 +19,16 @@ import { selectedRecords } from "./records.js";
 export class AssessedCountMetrics implements Metrics {
   readonly name = "assessed-count";
 
-  async compute(snapshot: ResultSnapshot) {
+  async compute(snapshot: ResultSnapshot): ReturnType<Metrics["compute"]> {
     const current = selectedRecords(snapshot);
-    return {
-      selected: snapshot.run.unitIds.length,
+    const value = {
+      selected: snapshot.run.units.length,
       assessed: current.filter(isEvaluationComplete).length,
     };
+    return { value, files: [{ category: "quality", group: "assessed-count",
+      version: 1, status: "complete", scope: "selected-results",
+      definitions: [{ id: "assessed-count", version: 1, unit: "count", population: "selected-units",
+        aggregation: "count", samples: snapshot.run.units.length }], data: value }] };
   }
 }
 ```
@@ -74,8 +78,8 @@ node dist/cli.js run .scratch/metric-example/experiment.yaml
 
 ## 4. 检查数字
 
-- 在 `inspect` 中确认 `experiment.metrics` 包含 `assessed-count`。检查运行目录的 `metrics.json`，两题都正常判完时两个计数都为 2，即便有题答错。
+- 在 `inspect` 中确认 `experiment.metrics` 包含 `assessed-count`。检查运行目录的 `metrics/quality/assessed-count.json`，两题都正常判完时两个计数都为 2，即便有题答错。
 - 用 `node dist/cli.js report <run-dir>` 从保存的记录重算。无论是否能连接模型，计数应一致。
 - 给新代码补测试，覆盖一条有效零分、一条验证不可用、同一题多次尝试、无记录和损坏的快照。现有测试只覆盖已有实现。
 
-需要使用某个领域的私有数据时，把实现放在对应的 `src/domains/<领域>/metrics/`，用该领域的结果读取函数，见[结果说明](../users/reference/results.zh-CN.md)。带 `resultLayout` 的测量使用分类文件，需要按 [Metrics 接口](../../src/core/contracts/metrics.ts)实现 `measurementFiles` 才能发布对应文件。
+领域指标实现放在 `src/domains/<领域>/metrics/`，统计所需业务数据由领域解码器读取。分类和版本见 [产物规范](../users/reference/artifacts.zh-CN.md)。

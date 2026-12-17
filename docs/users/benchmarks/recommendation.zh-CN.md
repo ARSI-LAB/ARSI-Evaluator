@@ -85,3 +85,5 @@ arsi-evaluator run playbook/recommendation/north-star-vllm.yaml
 ```
 
 HTTP 客户端检查 `/v1/models` 声明的模型名。每次 `/v1/completions` 请求的 `n=128` 控制搜索宽度，`result_width=1` 控制回包宽度，`max_tokens=5` 覆盖三个业务分量和两个边界标记。逐请求记录保留完整 SID、实际输入 token 数、HTTP token 预算、SID 分量数和服务原始 usage。输出 token 吞吐按业务分量计算。公开模型的结果只评判样本完整性；历史 0.6B 预算保留作参考。
+
+[产物规范](../reference/artifacts.zh-CN.md)

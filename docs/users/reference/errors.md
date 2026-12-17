@@ -27,7 +27,7 @@ Full diagnostics automatically save in attempt result.json. Preparation diagnost
 | `assessment.passed` / `assessment.score` | Optional only on valid assessments. Omit unmeasured values. A failed assertion can yield a valid zero, and a performance measurement can be valid without either field. |
 | `result` | Optional domain evidence with a schema, version and payload. Required for a valid assessment. |
 
-`manifest.json` and `result.json` use `schemaVersion: 2`. Individual errors use their own `errors[].schemaVersion` of `1`. CLI and report labels are derived from the fields above. Open older results with the release that produced them. See [result files](results.md).
+`manifest.json` and `result.json` use `schemaVersion: 3`. Individual errors use their own `errors[].schemaVersion` of `1`. CLI and report labels are derived from the fields above. Open older results with the release that produced them. See [result files](results.md).
 
 - **Agent timeout**: Grade existing work by default while the task still has time. When the task deadline expires or grading after timeout is disabled, `timed-out` counts as a valid zero and `result.payload.verdict` remains null. [Timeouts and concurrency](../concurrency.md)
 - **System failures** leave an assessment unavailable or invalid when there is no usable conclusion. Eligible network operations retry within their own budgets. Harness can also repeat a whole unit after a truncated response. This requires a recoverable protocol, confirmed cleanup and remaining retry budget. See [network retries](../network-retry.md).

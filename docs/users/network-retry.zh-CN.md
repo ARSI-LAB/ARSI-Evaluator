@@ -86,3 +86,5 @@ arsi-evaluator report <run-directory>
 最新报告只统计当前结果和仍未解决的运行故障，历史失败仍可在各次执行目录查看。`attempt-accounting` 累计所有执行中已知的 Token、耗时和费用；缺失用量会单独标记，不能把已知费用当作完整账单。
 
 数据首次下载失败时，仍会保留 Run ID，但题目数暂时显示为未确定；恢复成功后才会显示实际题目范围。
+
+[产物规范](reference/artifacts.zh-CN.md)

@@ -33,7 +33,7 @@ run:
 ### 查看并保存实际任务 ID
 
 ```bash
-arsi-evaluator run first-run.yaml --dry-run > task-ids.json
+arsi-evaluator run first-run.yaml --dry-run > unit-ids.json
 ```
 
 `--dry-run` 会锁定来源、检查缓存、按需下载和枚举题目，不执行 Solver 解题。输出格式为下面的 JSON；GSM8K 的示例 ID 如下，其他 Benchmark 使用自己的 ID：
@@ -45,7 +45,7 @@ arsi-evaluator run first-run.yaml --dry-run > task-ids.json
 以后可明确指定这批 ID：
 
 ```bash
-arsi-evaluator run first-run.yaml --unit-ids-file task-ids.json
+arsi-evaluator run first-run.yaml --unit-ids-file unit-ids.json
 ```
 
 CLI 文件会替换配置里的选题 ID，并清除原 `offset`、`maxUnits` 和随机抽样限制。也可在 YAML 写 `run.unitIds`；它仍受同一 YAML 中 `sampling`、`offset` 和 `maxUnits` 的后续处理，因此只想固定这些题时请省略这三个参数。
@@ -67,8 +67,8 @@ arsi-evaluator warmup first-run.yaml --progress plain
 需要固定题目或加载外部插件时，可以使用：
 
 ```bash
-arsi-evaluator warmup first-run.yaml --unit-ids-file task-ids.json --patch cordis.patch.yaml
-arsi-evaluator run first-run.yaml --unit-ids-file task-ids.json --patch cordis.patch.yaml
+arsi-evaluator warmup first-run.yaml --unit-ids-file unit-ids.json --patch cordis.patch.yaml
+arsi-evaluator run first-run.yaml --unit-ids-file unit-ids.json --patch cordis.patch.yaml
 ```
 
 `--unit-ids-file` 覆盖 YAML 选题的规则与 `run` 相同。预热完成后，使用相同配置、任务版本、平台和 Docker daemon 运行评测，即可复用本机缓存；再次预热会检查并复用已有缓存。预热不要求模型 API key；YAML 引用的模型名称、端点、Bundle 路径等配置仍需有效。它与只下载数据、枚举 ID 的 `run --dry-run` 是两个独立操作，不接受 `--dry-run` 或 `--resume`。
@@ -79,7 +79,7 @@ arsi-evaluator run first-run.yaml --unit-ids-file task-ids.json --patch cordis.p
 
 同一来源、选题顺序、节点集合和槽位配置下，预热与正式评测得到相同分配，可复用各节点镜像缓存。正式评测仍检查本次准备回执，并固定在准备节点执行。节点或容量改变时重新分配，新的执行节点按需准备；镜像缓存不会自动跨节点搬运。公共基础镜像及 Solver 安装层可在需要它们的多个节点分别缓存。详见 [Ray 节点准备与执行](concurrency.zh-CN.md#ray-节点准备与执行)。
 
-外部插件需要实现 `benchmark.planRun()`、`scheduler.prepareTasks()`；本机环境需要 `environment.materialize()`，远端 Scheduler 还需要 `setupPreparation()`。进度写入 stderr，stdout 输出 JSON 摘要：`unitIds` 为选中任务，`readyUnitIds` 为就绪任务，`failures` 为失败项，`preparationRounds` 为本次准备记录，`placements` 列出 Ray 任务所属节点（本机为空数组）。全部就绪返回 `0`，准备失败返回非零，用户取消返回 `130`。Ray Jobs 只保存预热作业的控制信息和摘要，不创建评测 Run、评分或报告。
+外部插件需要实现 `benchmark.planRun()`、`scheduler.prepareUnits()`；本机环境需要 `environment.materialize()`，远端 Scheduler 还需要 `setupPreparation()`。进度写入 stderr，stdout 输出 JSON 摘要：`unitIds` 为选中任务，`readyUnitIds` 为就绪任务，`failures` 为失败项，`preparationRounds` 为本次准备记录，`placements` 列出 Ray 任务所属节点（本机为空数组）。全部就绪返回 `0`，准备失败返回非零，用户取消返回 `130`。Ray Jobs 只保存预热作业的控制信息和摘要，不创建评测 Run、评分或报告。
 
 ### 删除评测镜像
 
@@ -164,7 +164,7 @@ arsi-evaluator run first-run.yaml --model your-other-model --api-key-env OTHER_M
 
 ## 续跑与重建报告
 
-只有 `schemaVersion: 2` 且 `protocol.recovery: resume` 的运行可以续跑。旧运行只能使用生成它的版本查看或重建报告。切换到当前格式需要新建运行。单次运行协议也支持离线报告。
+只有 `schemaVersion: 3` 且 `protocol.recovery: resume` 的运行可以续跑。旧运行只能使用生成它的版本查看或重建报告。切换到当前格式需要新建运行。单次运行协议也支持离线报告。
 
 ```bash
 arsi-evaluator run first-run.yaml --resume
@@ -191,9 +191,9 @@ Tasks 表中的解题用时取已保存的 solve 阶段实际耗时，验证用�
 
 ![report 命令从已保存的结果重新计算指标并生成报告，无需再次调用模型](imgs/08-flowchart-results-reporting.png)
 
-普通运行在根目录保存 `report.md` 和 `metrics.json`。显式续跑保留原运行 ID，首次报告留在 `reports/initial/`，后续报告依次写入 `reports/resume-1/` 等目录。`reports/current.json` 指向当前报告，根目录反映最新结果。自动重试、手动 `retry` 和离线 `report` 更新当前报告。
+运行根目录包含 `results.jsonl`、`metrics/index.json` 和 `report.md`。首次显式续跑保存 `reports/initial/`，后续版本按 `reports/resume-N/` 编号。`reports/current.json` 指向当前版本。补测、自动重试和离线重建更新当前版本。
 
-绑定服务的推理压测每次只生成一份运行报告。查 `metrics/index.json` 获取指标文件和每档的状态。若数据缺失，请查对应尝试的错误和采集证据。
+服务压测采用单次运行策略。通过指标索引找到对应分类文件，再看 `data.points` 的逐点状态。
 
 ## 如何读结果
 
@@ -330,3 +330,5 @@ arsi-evaluator benchmark list --patch ./patch.yaml
 ```
 
 `list --json` 保留全部版本名称及别名分组；`info` 输出 JSON，包含各版本的展开配置。外部插件通过显式 `--patch` 加载。单独输入 `benchmark` 显示该层帮助。
+
+[产物规范](reference/artifacts.zh-CN.md)

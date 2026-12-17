@@ -99,13 +99,13 @@ Benchmark 的 `resolveSource`、`enumerate` 第三参数及 `prepare`、`planRun
 | `metrics`     | 从结果快照计算指标；[Metrics](../../src/core/contracts/metrics.ts)                   | `success-rate`、`duration`、`usage`、`harbor-score`、`quality-score`、`agentx-performance`    |
 | `reporter`    | 将结果和指标渲染为报告；[Reporter](../../src/core/contracts/reporter.ts)               | `markdown`                                                             |
 | `store`       | 保存 run、attempt、文件清单和结果快照；[RunStore](../../src/core/contracts/run-store.ts) | `local`                                                                |
-| `scheduler`   | 安排任务准备、就绪队列和执行并发；[TaskScheduler](../../src/core/contracts/scheduler.ts)         | `local`、`ray`                                                          |
+| `scheduler`   | 安排任务准备、就绪队列和执行并发；[UnitScheduler](../../src/core/contracts/scheduler.ts)         | `local`、`ray`                                                          |
 
 ### 报告和存储
 
 `Reporter.render` 接收快照和指标。普通运行可以再实现 `unitReports(snapshot, metrics)`，为每个需要单独报告的任务返回 `{ id, unitId, title }`。框架筛选当前任务的记录、尝试历史和准备信息，重算指标。根报告应列出目录。子报告用 `ReportContext.evidenceRoot` 定位运行目录。
 
-Store 实现 `saveReportBundle`，校验快照、版本和路径，保存根报告以及可选的 `points/<id>/report.md` 和 `metrics.json`。只有一个报告时传空的子文档列表。若运行有 `resultLayout`，则只生成一份运行报告，指标通过 `measurementFiles` 写入分类文件，位置见[结果指南](../users/reference/results.zh-CN.md)。
+`Metrics.compute(snapshot)` 返回 `{ value, files }`。`value` 供报告渲染，`files` 描述分类、分组、版本、定义、范围、状态和数据。Store 接收 `saveReportBundle(bundle)`，保存索引、分类文件、报告及可选的 `points/<id>/` 对象报告。每个对象报告单独计算指标。
 
 支持 Ray 的 Store 可实现 `remoteUnitResult(unitId)`。它返回该任务当前选中的 `record` 和同一次尝试的 `remote` 诊断，缺少任一项时返回 `null`。Ray 仍会核对运行、任务、尝试和上传回执。没有该方法时，Ray 从 `snapshot()` 读取相同信息。内置本地 Store 在导入和确认时只校验当前任务的证据，`listAttempts()` 和 `snapshot()` 仍校验整个运行。
 
@@ -115,13 +115,15 @@ Store 实现 `saveReportBundle`，校验快照、版本和路径，保存根报�
 
 内置 Docker 按 `runtime.imageConfigFingerprint` 和准备上下文的任务、阶段记录镜像关联；指纹排除服务认证、输出路径、调度参数及插件声明的节点本地字段，保留题目选择。独立的第三方镜像获取代码需要自行接入归属记录，不能把预先存在的来源引用视为可删除资源。Ray 部署须持久化节点的 `EVALUATOR_CACHE_DIR`。
 
-Benchmark 实现 `planRun()` 时，Scheduler 需要实现 `prepareTasks(jobs, plan, context, signal)`。本地 Scheduler 在这里选择整批等待或有界流水线；单题准备调用框架提供的 `context.prepareTask(task, signal, { roundId, timing })`，运行时安装与任务依赖由协议的 `materialize` 按需处理。整批模式返回 `{ tasks }`，流水线返回 `{ pipeline }`；流水线必须提供可取消的任务源、`completion` 和 `cancel()`，提前关闭后等待已开始的准备退出。所有 Scheduler 必须实现 `executeReady(jobs, executor, signal)`，它负责执行槽位和动态补测任务；任务源是可取消的异步流，整批就绪任务也通过同一入口派发。
+Benchmark 实现 `planRun()` 时，Scheduler 需要实现 `prepareUnits(jobs, plan, context, signal)`。本地 Scheduler 在这里选择整批等待或有界流水线；单题准备调用框架提供的 `context.prepareUnit(task, signal, { roundId, timing })`，运行时安装与任务依赖由协议的 `materialize` 按需处理。整批模式返回 `{ units }`，流水线返回 `{ pipeline }`；流水线必须提供可取消的任务源、`completion` 和 `cancel()`，提前关闭后等待已开始的准备退出。所有 Scheduler 必须实现 `executeReady(jobs, executor, signal)`，它负责执行槽位和动态补测任务；任务源是可取消的异步流，整批就绪任务也通过同一入口派发。
 
-`PreparationContext`、`ScheduledPreparation` 等类型以及 `createPreparationRound`、`runPreparationRound` 从包根导出。前者创建公共准备记录并校验预算，后者在 Scheduler 提供的整批工作外设置绝对预算并保存结果。`context.settings` 可能省略，此时由 Scheduler 选择默认值；内置 Local 默认 pipeline，准备并发等于自身执行并发，Ray 默认 batch。配置解析会为显式声明的 preparation 补齐 mode 和 concurrency，外部 Scheduler 的缺省模式仍为 batch。Scheduler 公共契约不再包含数组版 `execute()` 或 `prepareRun()`；带 `planRun()` 的 Benchmark 需要 `prepareTasks()`；没有运行计划的 Benchmark 仍可使用原来的 attempt 内准备。Ray 节点调用公共单题准备函数，协调端只安排节点和检查回执，不能在协调端调用本地环境准备回调。
+准备阶段的输入是 `EvaluationUnit`。调用 `prepare` 后得到 `PreparedUnit`，具体字段由协议定义。`planRun` 将这些对象放在 `plan.units` 中。整批准备返回 `{ units }`，流水线从 `pipeline.units` 逐个读出 `{ unit, timing, failure? }`。保存的各轮准备耗时在 `manifest.preparationRounds[].units`。
 
-远端 Scheduler 支持独立 `warmup` 时，还需实现 `setupPreparation(context, signal)`。`SchedulerPreparationContext` 提供来源、配置摘要、插件版本、协议标识和运行时来源，以及进度回调；没有评测 Store。此入口只初始化节点连接和准备控制通道，不能创建评测 Run、分配 Attempt 或启用评测结果上传。正式评测仍调用 `setup(SchedulerContext, signal)`。两个入口应复用连接和节点分配代码。`prepareTasks()` 可返回 `placements: { unitId, nodeId }[]`，包括已分配但准备失败的题，供预热摘要显示；执行必须使用已经准备的节点。资源通过插件生命周期释放，取消后等待节点准备工作退出。
+`PreparationContext`、`ScheduledPreparation` 等类型以及 `createPreparationRound`、`runPreparationRound` 从包根导出。前者创建公共准备记录并校验预算，后者在 Scheduler 提供的整批工作外设置绝对预算并保存结果。`context.settings` 可能省略，此时由 Scheduler 选择默认值；内置 Local 默认 pipeline，准备并发等于自身执行并发，Ray 默认 batch。配置解析会为显式声明的 preparation 补齐 mode 和 concurrency，外部 Scheduler 的缺省模式仍为 batch。Scheduler 公共契约不再包含数组版 `execute()` 或 `prepareRun()`；带 `planRun()` 的 Benchmark 需要 `prepareUnits()`；没有运行计划的 Benchmark 仍可使用原来的 attempt 内准备。Ray 节点调用公共单题准备函数，协调端只安排节点和检查回执，不能在协调端调用本地环境准备回调。
 
-Store 和 Scheduler 只能提交 `schemaVersion: 2` 的 [AttemptRecord](../../src/core/contracts/result.ts)。执行看 `executionStatus`，清理看 `cleanupStatus`，结论看 `assessment`。用 `harnessResult(record)`、`inferenceResult(record)`、`operatorResult(record)` 访问相应领域数据，用 `attemptStatus()` 和 `attemptTimeoutKind()` 生成展示值。不得将展示值写回记录。旧结果只能使用写出它们的版本读取。详见[结果文件](../users/reference/results.zh-CN.md)和[错误码](../users/reference/errors.zh-CN.md)。
+远端 Scheduler 支持独立 `warmup` 时，还需实现 `setupPreparation(context, signal)`。`SchedulerPreparationContext` 提供来源、配置摘要、插件版本、协议标识和运行时来源，以及进度回调；没有评测 Store。此入口只初始化节点连接和准备控制通道，不能创建评测 Run、分配 Attempt 或启用评测结果上传。正式评测仍调用 `setup(SchedulerContext, signal)`。两个入口应复用连接和节点分配代码。`prepareUnits()` 可返回 `placements: { unitId, nodeId }[]`，包括已分配但准备失败的题，供预热摘要显示；执行必须使用已经准备的节点。资源通过插件生命周期释放，取消后等待节点准备工作退出。
+
+Store 和 Scheduler 只能提交 `schemaVersion: 3` 的 [AttemptRecord](../../src/core/contracts/result.ts)。执行看 `executionStatus`，清理看 `cleanupStatus`，结论看 `assessment`。用 `harnessResult(record)`、`inferenceResult(record)`、`operatorResult(record)` 访问相应领域数据，用 `attemptStatus()` 和 `attemptTimeoutKind()` 生成展示值。不得将展示值写回记录。旧结果只能使用写出它们的版本读取。详见[结果文件](../users/reference/results.zh-CN.md)和[错误码](../users/reference/errors.zh-CN.md)。
 
 ## 编写插件
 
@@ -154,11 +156,15 @@ export function apply(ctx) {
     () => ({
       name: "completed-count",
       async compute(snapshot) {
-        return {
+        const value = {
           completed: snapshot.records.filter(
             (record) => record.executionStatus === "completed",
           ).length,
         };
+        return { value, files: [{ category: "quality", group: "completed-count",
+          version: 1, status: "complete", scope: "selected-results",
+          definitions: [{ id: "completed-count", version: 1, unit: "count", population: "selected-units",
+            aggregation: "count", samples: snapshot.run.units.length }], data: value }] };
       },
     }),
   );
@@ -319,3 +325,5 @@ ctx.evaluator.register("benchmark", "my-records", validateConfig, createBenchmar
 可组合的 Verifier 使用 `runtime: VerificationRuntime<JsonValue, VerificationEvidence>`，接收它自己的私有描述。Harbor 将其接入上述流程，并继续用原评分配置处理返回的奖励。内置 `harbor-python` 与 HumanEval 已使用该生命周期；其容器按 attempt 打标签，并通过不可变镜像 ID 创建，执行阶段禁止自动 pull。
 
 工厂通过包根导出的 `bindComponentService(runtime)` 绑定组件所选的服务。该函数用 `runtime.serviceName` 查询 `runtime.services`。需要显式指定服务名时调用 `bindService(runtime, name)`。Verifier 只在配置了服务时绑定模型，不默认使用 Solver 的服务。Ray worker 接收 `{ services }`，Ray Jobs 接收 `serviceAuth`。
+
+[产物规范](../users/reference/artifacts.zh-CN.md)

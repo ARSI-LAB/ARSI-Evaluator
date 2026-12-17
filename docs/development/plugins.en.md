@@ -99,13 +99,13 @@ Record definitions live in `src/domains/harness/benchmarks/definitions/`: task f
 | `metrics` | Snapshot `metrics`; [Metrics](../../src/core/contracts/metrics.ts) | `success-rate`,`duration`,`usage`,`harbor-score`,`quality-score`,`agentx-performance` |
 | `reporter` | Report rendering; [Reporter](../../src/core/contracts/reporter.ts) | `markdown` |
 | `store` | Runs/attempts/manifests/snapshots; [RunStore](../../src/core/contracts/run-store.ts) | `local` |
-| `scheduler` | Preparation/readiness/execution; [TaskScheduler](../../src/core/contracts/scheduler.ts) | `local`,`ray` |
+| `scheduler` | Preparation/readiness/execution; [UnitScheduler](../../src/core/contracts/scheduler.ts) | `local`,`ray` |
 
 ### Reports and persistence
 
 `Reporter.render` receives the snapshot and metrics. For ordinary runs, optional `unitReports(snapshot, metrics)` returns `{ id, unitId, title }` for each separate report. The host filters records, attempt history and preparation details, then recomputes metrics. The root report should list these reports. Child reports use `ReportContext.evidenceRoot` to locate evidence.
 
-Implement `saveReportBundle` on the store. Check the snapshot, version and paths, then save the root report and optional `points/<id>/report.md` and `metrics.json`. A single report has an empty child list. Runs with `resultLayout` use one run report and category files from `measurementFiles`. See the [result guide](../users/reference/results.md).
+`Metrics.compute(snapshot)` returns `{ value, files }`. Reporters use `value`. Each file declares a category, group, version, definitions, scope, status and data. The store receives `saveReportBundle(bundle)` and publishes the index, category files, report and optional `points/<id>/` reports. Each unit report recomputes its own metrics.
 
 Stores that support Ray may implement `remoteUnitResult(unitId)` to return the selected `record` and the matching attempt's `remote` diagnostics, or `null` if either is missing. Ray checks the run, task, attempt and upload receipt. It falls back to `snapshot()` when the method is absent. The local store verifies evidence for the current task during import and confirmation. Both `listAttempts()` and `snapshot()` still verify the entire run.
 
@@ -115,13 +115,15 @@ Optional `Environment.cleanupImages(request, signal)` returns daemon results; re
 
 Docker records associations by runtime.imageConfigFingerprint/task/phase. Fingerprints exclude auth/output/scheduling/node-local declared fields, retaining selection. Third-party image acquisition must register ownership; preexisting sources cannot become deletable by assumption. Persist Ray EVALUATOR_CACHE_DIR.
 
-With Benchmark.planRun, Scheduler implements prepareTasks(jobs,plan,context,signal). Local chooses batch/bounded pipeline; invoke `context.prepareTask(task, signal, { roundId, timing })` and let the protocol's `materialize` hook handle runtime installation and task dependencies. Return `{ tasks }` or `{ pipeline }`; pipelines need cancellable sources/completion/cancel(), waiting for active preparation on early close. All schedulers implement `executeReady(jobs, executor, signal)` for slots/dynamic retries over cancellable async streams, including batch tasks.
+With Benchmark.planRun, Scheduler implements prepareUnits(jobs,plan,context,signal). Local chooses batch/bounded pipeline; invoke `context.prepareUnit(task, signal, { roundId, timing })` and let the protocol's `materialize` hook handle runtime installation and task dependencies. Return `{ units }` or `{ pipeline }`; pipelines need cancellable sources/completion/cancel(), waiting for active preparation on early close. All schedulers implement `executeReady(jobs, executor, signal)` for slots/dynamic retries over cancellable async streams, including batch tasks.
+
+Preparation starts with an `EvaluationUnit`. The protocol defines the contents of the `PreparedUnit` returned by `prepare`. A run plan carries these objects in `plan.units`. Batch preparation returns `{ units }`. Read `{ unit, timing, failure? }` from `pipeline.units` in pipeline mode. The manifest stores preparation timings under `preparationRounds[].units`.
 
 PreparationContext/ScheduledPreparation/createPreparationRound/runPreparationRound are root exports. Creation validates budgets/records; execution wraps batch work with absolute budgets/persistence. Omitted `context.settings` lets schedulers default: Local pipeline/equal concurrency, Ray batch. Explicit preparation is completed during config parsing; external defaults remain batch. Old array execute/prepareRun contracts are removed. No-plan benchmarks retain attempt preparation. Ray workers call common preparation; coordinators assign/check receipts without local environment callbacks.
 
-Remote `warmup` requires setupPreparation(context,signal). `SchedulerPreparationContext` supplies sources/digests/plugin versions/protocol identity/runtime provenance/progress, without Store. Initialize connections/preparation channels only, not Runs/Attempts/result uploads. Formal runs use setup(SchedulerContext,signal). Share connection/placement code. prepareTasks may return `placements: { unitId, nodeId }[]`, including assigned failures. Execute on prepared nodes. Plugin lifecycle releases resources; cancellation waits for node work.
+Remote `warmup` requires setupPreparation(context,signal). `SchedulerPreparationContext` supplies sources/digests/plugin versions/protocol identity/runtime provenance/progress, without Store. Initialize connections/preparation channels only, not Runs/Attempts/result uploads. Formal runs use setup(SchedulerContext,signal). Share connection/placement code. prepareUnits may return `placements: { unitId, nodeId }[]`, including assigned failures. Execute on prepared nodes. Plugin lifecycle releases resources; cancellation waits for node work.
 
-Stores and schedulers commit [AttemptRecord](../../src/core/contracts/result.ts) with `schemaVersion: 2`. Inspect `executionStatus`, `cleanupStatus` and `assessment` independently. Read payloads with `harnessResult(record)`, `inferenceResult(record)` or `operatorResult(record)`. Use `attemptStatus()` and `attemptTimeoutKind()` only for display. Read older runs with the release that produced them. See [result files](../users/reference/results.md) and [errors](../users/reference/errors.md).
+Stores and schedulers commit [AttemptRecord](../../src/core/contracts/result.ts) with `schemaVersion: 3`. Inspect `executionStatus`, `cleanupStatus` and `assessment` independently. Read payloads with `harnessResult(record)`, `inferenceResult(record)` or `operatorResult(record)`. Use `attemptStatus()` and `attemptTimeoutKind()` only for display. Read older runs with the release that produced them. See [result files](../users/reference/results.md) and [errors](../users/reference/errors.md).
 
 ## Write a Plugin
 
@@ -154,11 +156,15 @@ export function apply(ctx) {
     () => ({
       name: "completed-count",
       async compute(snapshot) {
-        return {
+        const value = {
           completed: snapshot.records.filter(
             (record) => record.executionStatus === "completed",
           ).length,
         };
+        return { value, files: [{ category: "quality", group: "completed-count",
+          version: 1, status: "complete", scope: "selected-results",
+          definitions: [{ id: "completed-count", version: 1, unit: "count", population: "selected-units",
+            aggregation: "count", samples: snapshot.run.units.length }], data: value }] };
       },
     }),
   );
@@ -319,3 +325,5 @@ Benchmarks needing helper Python processes or containers may implement `verifica
 Composable Verifiers use `runtime: VerificationRuntime<JsonValue, VerificationEvidence>` with private descriptions. Harbor integrates lifecycle and retains reward configuration. harbor-python/HumanEval already use attempt-labeled immutable-ID containers with execution auto-pull disabled.
 
 When a component needs its configured service, use `bindComponentService(runtime)`. It resolves `runtime.serviceName` in `runtime.services`. Use `bindService(runtime, name)` for an explicitly named service. Both helpers are package exports. Verifiers only bind a model when configured. Ray workers accept `{ services }` and Ray Jobs accept `serviceAuth`.
+
+[Artifact specification](../users/reference/artifacts.md)

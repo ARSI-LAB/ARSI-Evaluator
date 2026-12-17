@@ -110,10 +110,14 @@ export function apply(ctx: EvaluatorPluginContext): void {
     (): Metrics => ({
       name: "valid-count",
       async compute(snapshot) {
-        return {
+        const value = {
           valid: snapshot.records.filter(record => record.assessment.status === "valid").length,
-          selected: snapshot.run.unitIds.length,
+          selected: snapshot.run.units.length,
         };
+        return { value, files: [{ category: "quality", group: "valid-count",
+          version: 1, status: "complete", scope: "selected-results",
+          definitions: [{ id: "valid-count", version: 1, unit: "count", population: "selected-units",
+            aggregation: "count", samples: snapshot.run.units.length }], data: value }] };
       },
     }),
   );
@@ -243,7 +247,7 @@ arsi-evaluator run experiment.yaml --patch cordis.patch.yaml
 
 - `inspect` validates the experiment configuration, registered component names, and plugin options. It prints the resolved experiment configuration and redacted network settings.
 - `--dry-run` also resolves the dataset, enumerates tasks, and selects them; it may download data. It does not call the Solver or validate metric computation, report rendering, and every runtime capability.
-- A real run calls the model. Inspect `metrics.valid-count` in the output run's `metrics.json`. This example selects one task; `valid` depends on its scoring status. The built-in Markdown reporter does not guarantee display of arbitrary custom metrics, so verify the JSON first.
+- A real run calls the model. Read `data` in `metrics/quality/valid-count.json`. The example selects one unit. Its validity depends on the actual assessment.
 
 `--patch` adds plugins to the default set, with a path relative to the working directory. Module paths and package resolution are relative to the patch directory. Experiment output and factory paths resolved by `resolvePath()` are relative to the experiment YAML.
 
@@ -296,3 +300,5 @@ Local loading does not prove Ray compatibility. Plugins must also satisfy remote
 | Plugin missing during report rebuild | Check the original patch project, compiled files, and dependencies |
 
 Before delivery, verify compilation, patch loading, rejection of unknown fields, a controlled run, custom result fields, and offline report rebuilding. Resource-owning plugins also need failure and cancellation cleanup checks; Ray deployment requires separate node validation. See the independently packaged [DocOps plugin](../../plugins/docops/README.md) and [plugin error handling](diagnostics.en.md).
+
+[Artifact specification](../users/reference/artifacts.md)

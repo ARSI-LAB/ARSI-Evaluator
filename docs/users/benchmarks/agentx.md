@@ -159,7 +159,7 @@ Mean TCP RTT estimates network round trips only, not every proxy/transport/clien
 
 ## Reading and rebuilding results
 
-Open `<run_id>/report.md` to compare concurrency points. Scripts can read `metrics/index.json` for per-point coverage and category paths relative to the index. Each category file covers all selected concurrency levels. Its evidence paths are relative to the run root. A requested metric with no samples records a reason. Disabled metrics have an index entry only.
+Open `<run_id>/report.md` to compare concurrency points. Scripts can read `metrics/index.json` for overall coverage and category paths relative to the index. Measurement files record per-point coverage in `data.points`. Its evidence paths are relative to the run root. A requested metric with no samples records a reason. Disabled metrics have an index entry only.
 
 | Metric directory | Files |
 | --- | --- |
@@ -333,3 +333,5 @@ With `concurrency: [1, 8]` and `collect: all`, each point runs its formal pass f
 With `collect: all`, both passes must finish and pass their checks for the point to be valid. Missing mandatory files, an unfinished trajectory or a failed archive during the performance pass prevent profiling from starting. See [result files](../reference/results.md#interpret-an-attempt) to distinguish the overall assessment from the data saved for each pass.
 
 [User guide](../README.md) · [Quick start](../quick-start.md)
+
+[Artifact specification](../reference/artifacts.md)

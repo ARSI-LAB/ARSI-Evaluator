@@ -162,13 +162,13 @@ If an environment or private resource arrives after cancellation, the host immed
 
 ### Results and offline reads
 
-`manifest.json` and attempt `result.json` require `schemaVersion: 2`. Protocol identity locks the name, version, subject, payload schema and version, directory root, layout version, recovery policy and digest of shared resource declarations. Start a new run if identity changes. Read old runs with the release that wrote them. The current Store checks the version before acquiring a writer lock and never upgrades a directory.
+`manifest.json` and attempt `result.json` require `schemaVersion: 3`. Protocol identity locks the name, version, subject, payload schema and version, directory root, layout version, recovery policy and digest of shared resource declarations. Start a new run if identity changes. Read old runs with the release that wrote them. The current Store checks the version before acquiring a writer lock and never upgrades a directory.
 
 [AttemptRecord](../../src/core/contracts/result.ts) separates execution, cleanup, timing, usage and failures from `assessment.status`. A `valid` assessment may include a boolean `passed` or a finite `score`. Omit either if unmeasured. An `invalid` or `unavailable` assessment must explain why. Inference can produce a valid measurement without a score. User acceptance thresholds leave these observations intact. Domain data lives in `result: { schema, version, payload }`.
 
-Each attempt has its own `<root>/<unit>/attempts/<attemptId>/` directory. The default unit directory is the SHA-256 digest of the task ID. A protocol can supply a single directory name through `evidenceName`. Before allocating attempts, the host checks paths, case collisions and reserved names and locks the mapping into `resultLayout`. A service load test can use `measurements/c8/attempts/<attemptId>/`. Plugins use `evidence.write` for exclusive file creation. Locate the directory with `resultDirectory(manifest, key)` from the package root. See [result files](../users/reference/results.md).
+The coordinator locks the ordered inventory in `manifest.units`, resolves conflicts in public `evidenceName` values and supplies each worker with its assigned entry. The store allocates only the attempt root and `allocation.json`. Domains declare output locations and use `evidence.register`, `trajectory`, `require` and `write` to describe and save evidence. Verifier data and runtime credentials keep separate access controls.
 
-Tracer adopts the selected layout after the store saves `resultLayout`. In a service load test, `performance` and `profiling` each use their own `<attemptId>/<step>` to associate a trajectory with its summary. Reopening the run restores the same identifiers from the saved layout.
+Tracer uses the protocol’s declared live path and looks up archived traces and summaries by purpose in `files.json`. A merged trajectory takes precedence. Current records, metrics and reports share one snapshot. The store verifies its digest under the writer lock and publishes `publication.json` last. Naming, metric categories, unit reports and recovery are independent choices.
 
 ### Who decides whether two runs are comparable?
 
@@ -216,7 +216,7 @@ The submitter stages inputs through `solverRuntimeInput`. For managed releases, 
 
 Within Engine, `admitRetryRequests` reads results, checks eligibility, reserves queue slots, and fills request bindings. `prepareRetryTask` replans and prepares dependencies for a new attempt. The internal queue carries the job and its preparation result together. The executor uses the attempt ID to retrieve that result and distinguish on-demand preparation, a task description, ready dependencies, or failed preparation. Pipeline readiness times belong to the corresponding attempt. [Preparation state types](../../src/core/preparation/task-preparation.ts)
 
-The public Scheduler still receives `TaskJob`. Ray workers retain their preparation receipts and validate them before handing a job with ready dependencies to the executor.
+The public Scheduler still receives `UnitJob`. Ray workers retain their preparation receipts and validate them before handing a job with ready dependencies to the executor.
 
 [application/retry-control/mailbox.ts](../../src/application/retry-control/mailbox.ts) owns request files, locks, transactions, and IPC; core owns eligibility and queue reservations. The handoff contract is [core/contracts/retry-control.ts](../../src/core/contracts/retry-control.ts). Online retry requests reserve tasks, persist request state and attempt bindings, then `commit` admission only after persistence succeeds. `finally release` releases reservations. Failed persistence must not leave tasks queued; repeated requests must not schedule duplicates. Shutdown stops accepting requests and waits for in-flight transactions before closing the channel.
 
@@ -266,3 +266,5 @@ Update both language versions when responsibilities, calls, or ownership change.
 ## Multimodal input
 
 In `harness`, the benchmark declares public files through `PublicTask.attachments`. The source lock records digests and the execution environment stages files. Harness [checks attachments against the source](../../src/domains/harness/execution/attachments.ts) and [checks input support before solving](../../src/domains/harness/execution/attempt-resources.ts). `runtimes/multimodal` reads the actual files, verifies digests and renders requested PDF pages. Adapters build messages for each solver. See [multimodal development](multimodal.en.md). For images in load tests, see [inference workloads](../users/benchmarks/inference-workloads.md).
+
+[Artifact specification](../users/reference/artifacts.md)

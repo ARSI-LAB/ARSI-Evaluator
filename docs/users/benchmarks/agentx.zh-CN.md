@@ -160,7 +160,7 @@ networkLatency: # 放在 evaluation.target.load.agentx 下
 
 ## 查看与重建结果
 
-在 `<run_id>/report.md` 对比各档并发。脚本从 `metrics/index.json` 读取相对该索引的分类文件路径，以及每档的采集状态。每个分类文件包含所有档位，证据路径相对运行根目录。已配置但没有样本的指标保留缺失原因；未启用项只有索引条目。
+在 `<run_id>/report.md` 对比各档并发。脚本从 `metrics/index.json` 读取相对该索引的分类文件路径，以及各类指标的整体状态。各档位的采集状态见测量文件中的 `data.points`，证据路径相对运行根目录。已配置但没有样本的指标保留缺失原因；未启用项只有索引条目。
 
 | 指标目录 | 分类文件 |
 | --- | --- |
@@ -334,3 +334,5 @@ evaluation:
 使用 `collect: all` 时，两轮都完成并通过检查，整档才有效。正式轮的必需文件缺失、轨迹未写完或归档失败时，会跳过诊断轮。在[结果文件](../reference/results.zh-CN.md#判断一次尝试)中可区分整档结论和已经保存的单轮数据。
 
 [返回用户手册](../README.zh-CN.md) · [快速上手](../quick-start.zh-CN.md)
+
+[产物规范](../reference/artifacts.zh-CN.md)

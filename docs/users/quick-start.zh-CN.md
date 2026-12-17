@@ -90,7 +90,7 @@ results/first-run/<RUN_ID>
 
 ## 5. 打开报告
 
-打开上一步目录中的 `report.md`。其中 `metrics.json` 是同一份统计的 JSON，`tasks/` 保存各题尝试和证据。
+打开运行目录的 `report.md`。按题查看 `results.jsonl`，从 `metrics/index.json` 找分类统计，题目和证据保存在 `tasks/`。
 
 以后需要重新生成报告时：
 
@@ -119,3 +119,5 @@ arsi-evaluator run first-run.yaml --resume
 - [Terminal-Bench 4.0 入门](quick-start/terminalbench.zh-CN.md)：用现有 YAML 运行 Docker 终端任务；更多 Office、Code、Web、Security、DeepSWE 场景见 [Harbor 指南](benchmarks/harbor.zh-CN.md)。
 - [AgentX 性能入门](quick-start/agentx.zh-CN.md)：配置长上下文模型服务、tokenizer 和指标采集，执行配置检查后开始正式测评。
 - [返回用户手册](README.zh-CN.md)：查看所有功能和专项指南。
+
+[产物规范](reference/artifacts.zh-CN.md)

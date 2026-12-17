@@ -1,0 +1,78 @@
+# 评测产物规范
+
+[English](artifacts.md) · [结果字段与判分](results.zh-CN.md)
+
+拿到运行目录，先读 `publication.json`。确认 `complete` 为真、文件摘要与清单一致，再按需要查询。看整体表现用 `report.md`，逐个分析用 `results.jsonl`，读取数值用 `metrics/index.json`。只看成功率会漏掉判分缺失，比较两个版本时应按 `unitId` 对齐，并核对双方的有效样本。
+
+## 目录与身份
+
+```mermaid
+flowchart TD
+    M["manifest.json · 运行与有序对象清单"] --> A["每个对象的 attempts/"]
+    A --> R["allocation.json · 分配顺序"]
+    A --> E["result.json · 执行与判定"]
+    A --> F["files.json · 证据用途及校验值"]
+    R --> S["选择当前尝试"]
+    E --> S
+    S --> J["results.jsonl · 每个对象一行"]
+    S --> I["metrics/index.json · 分类指标"]
+    S --> P["report.md · 整体和可选的对象报告"]
+    J --> V["publication.json · 版本与摘要"]
+    I --> V
+    P --> V
+```
+
+一次运行对应一个 `runId`。脱敏后的配置在 `config.yaml`。清单按选中顺序保存 `units[].id`、公开维度 `dimensions` 和目录名 `directory`。一次执行由 `runId + unitId + attemptId` 唯一标识，路径是 `<protocol.root>/<directory>/attempts/<attemptId>/`。可通过包根导出的 `unitDirectory(manifest, unitId)` 和 `resultDirectory(manifest, key)` 定位。目录名仅供查找，跨实验关联请用对象 ID 和来源版本。
+
+| 领域 | 示例目录 | 尝试内常用文件 |
+| --- | --- | --- |
+| Harness | `tasks/build-pov-ray/` | `agent/trajectory.json`、`agent/session.jsonl`、`verifier/`、`steps/` 和按需导出的 `artifacts/artifacts.tar` |
+| 推理引擎 | `measurements/c8/` | 正式测试放在 `performance/`，诊断放在 `profiling/`，阶段内的 `driver/` 保存轨迹，`outputs/` 保留工具数据 |
+| 算子 | `kernels/add-relu/` | `candidate/identity.json`、`correctness/result.json`、`performance/result.json` 和 `profiling/{summary.json,raw.json,raw/}` |
+
+协议通过 `evidenceName` 声明可以公开的名称。框架处理危险字符、长度、保留名及大小写冲突。需要区分时追加 ID 的 SHA-256 前 12 位，必要时延长。未声明名称时使用完整摘要。目录名和维度不得包含答案、密钥、私有路径或未授权的记录。各节点复用协调端的清单。
+
+## 当前结果与原始证据
+
+清单和尝试结果的 `schemaVersion` 为 3，内置布局版本为 2。领域内容单独记录 `result.schema` 和 `result.version`。Harness 和推理版本为 1，算子版本为 2。旧格式请用原版本打开。
+
+- `allocation.json` 记录分配顺序。框架按有效完成情况和分配顺序选择当前记录。不要按目录名或修改时间选择。
+- `result.json` 分开保存执行状态、判分、清理、采集和错误。按领域读取 `result.payload`。有效的零分、有效但没有二元判分的测量、无法判分的错误是三种不同情况。
+- `files.json` 版本为 2。`files[]` 保存相对尝试目录的路径、大小和 SHA-256。按 `kind`、`format`、`stage` 查找证据。标准轨迹用 `trajectory` 和 `atif`，`sessionPath` 指向原始会话。优先用 `primary` 标明的合并轨迹。`missing[]` 保留原因及已登记的要求。超时或取消不撤销要求。
+- `results.jsonl` 每行格式版本为 1，按清单顺序保存 `unitId`、`dimensions`、`attemptId`、`attemptCount`、`executionStatus`、`assessment`、`durationMs`、`collection`、`errorCodes` 和相对运行目录的 `path`。没有已提交结果时状态为 `pending`，尝试 ID 与路径为空。远端回传状态见可选的 `remoteStatus`。索引在收尾和离线重建时生成，执行中请看进度事件。
+
+### 从一行索引找到证据
+
+以 GSM8K 的 `test:0` 为例，下面简化了执行编号和耗时。冒号被替换，框架加上了短摘要。读取程序直接使用 `path`。
+
+```json
+{
+  "schemaVersion": 1,
+  "unitId": "test:0",
+  "dimensions": null,
+  "attemptId": "a1",
+  "attemptCount": 1,
+  "executionStatus": "completed",
+  "assessment": { "status": "valid", "passed": true, "score": 1 },
+  "durationMs": 7289,
+  "collection": { "trajectory": "complete", "artifacts": "not-produced" },
+  "errorCodes": [],
+  "path": "tasks/test-0-d13a029069ef/attempts/a1/result.json"
+}
+```
+
+实际的 JSONL 中每行一个对象。打开同级的 `files.json`，筛选 `kind` 为 `trajectory` 的条目。将条目的相对路径拼到 `a1/`，再核对该文件的 `sha256`。这里没有要求导出工作产物，`not-produced` 不影响轨迹完整性。
+
+## 指标与发布
+
+指标索引和分类文件的格式版本为 1。遍历 `files`，按相对指标目录的 `path` 读取 `<category>/<group>.json`。状态有完整 `complete`、部分可用 `partial`、不可用 `unavailable`、未启用 `disabled` 和不适用 `not-applicable`。路径为空时跳过文件读取。具体测量点的状态保留在 `data`。
+
+每份文件包含 `definitions`、`source` 和 `data`。指标定义有独立的版本、单位、统计范围、聚合方式、样本数和可选的优化方向。样本数未知时为 `null`。保留工具原始单位和分布，不能用测量点数量代替请求数或硬件采样数。`efficiency/tokens.json` 统计当前结果，`execution/accounting.json` 统计所有尝试。分析成本时查看后者的已知值和未知次数。
+
+读取同一次发布时核对 `snapshotDigest`、`revision`、文件摘要和 JSONL 行数。发布过程中断会留下不完整标记。指标或报告生成失败时，已生成的索引可以单独排查。下次打开时检查异常，诊断保存在 `report-recovery.json`。执行 `arsi-evaluator report <run-dir>` 从已提交记录重新计算，不需要访问模型。支持续跑的协议在显式续跑时保留 `reports/initial/` 和 `reports/resume-N/`，`reports/current.json` 指向当前版本。对象报告位于 `points/<id>/`。历史 JSONL 的路径仍相对原运行目录。
+
+仓库中的 [Python 读取示例](../../../scripts/read-results.py) 只依赖 Python 3.10 及以上的标准库。
+
+```bash
+python3 scripts/read-results.py <run-dir>
+```

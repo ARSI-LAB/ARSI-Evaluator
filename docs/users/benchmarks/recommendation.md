@@ -77,3 +77,5 @@ arsi-evaluator run playbook/recommendation/north-star-vllm.yaml
 ```
 
 Each request searches 128 beams and returns one catalog-validated three-component SID. The HTTP budget includes both boundary markers. The client records server usage separately and leaves unavailable candidate scores, GR phase counters and streaming latencies unmeasured.
+
+[Artifact specification](../reference/artifacts.md)

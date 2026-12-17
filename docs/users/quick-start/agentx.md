@@ -138,3 +138,5 @@ arsi-evaluator report /path/to/results/RUN_ID
 ```
 
 Keep the full [run directory](../reference/results.md) to rebuild the report offline. Run the YAML again to repeat the measurement. AgentX does not support `--resume` or `retry`. See the [AgentX guide](../benchmarks/agentx.md) for metric definitions.
+
+[Artifact specification](../reference/artifacts.md)

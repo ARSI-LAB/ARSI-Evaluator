@@ -215,7 +215,7 @@ Replay 使用未修改的 `problem.get_inputs()` 和配置中的第一个 seed�
 
 ## 指标与结果
 
-每个候选的结果在 `kernels/<task-key>/attempts/<attempt-id>/result.json`。同一目录中的 `candidate/identity.json` 保存候选文件的摘要。先按[结果说明](../reference/results.zh-CN.md)确认这次执行是否拿到有效结果。
+每个候选的结果在 `kernels/<directory>/attempts/<attempt-id>/result.json`。同一目录中的 `candidate/identity.json` 保存候选文件的摘要。先按[结果说明](../reference/results.zh-CN.md)确认这次执行是否拿到有效结果。
 
 - `evaluate`、`precision`、`full-call` 都检查正确性。`assessment.passed` 表示是否通过，`assessment.score` 通过为 1，未通过为 0。速度另算，正确但更慢的候选仍然通过。
 - `bench` 只计时，`profile` 只采集性能数据。两者的 `assessment` 都省略 `passed` 和 `score`。原始记录中的 `result.payload.passed` 为 `null`，不能据此判断正确性。
@@ -223,7 +223,7 @@ Replay 使用未修改的 `problem.get_inputs()` 和配置中的第一个 seed�
 
 评测使用随包发布的 NPU 计时器，并将计时模块纳入来源锁。`evaluate` 的参考与候选均使用 `triton_only=False`，统计整个调用中所有设备 kernel 的耗时，不含 CPU 发射开销。`bench` 使用 `triton_only=True`，保留候选 Triton kernel 的纯计时范围。`precision` 不调用计时器。内置计时器保留真实 ReduceSum 等归约耗时，逐行验证 CSV 耗时是否为有限非负数；缺列、空数据、记录数不完整或非正总耗时均视为无效测量。预热在有效样本之外，耗时单位为 ms。`evaluate` 计时使用最后一个测试种子的输入，`bench` 使用唯一 seed 的输入；多种 shape 应拆成独立任务。
 
-`metrics.json` 的 `metrics["kernel"]` 字段包含：
+从 `metrics/index.json` 查找正确性、计时、加速比和诊断文件。下表列出各文件 `data` 中的主要统计量。
 
 | 字段 | 含义 |
 | --- | --- |
@@ -241,9 +241,9 @@ Replay 使用未修改的 `problem.get_inputs()` 和配置中的第一个 seed�
 
 `faster` 按加速比严格大于 1 计数，不代表统计显著提升；接近 1 的差异需要重复实验判断。运行前保持驱动和 Python 依赖版本一致，来源锁不替代环境版本管理。
 
-`evaluate`、`precision`、`bench` 和 `full-call` 的每次尝试 保存 `verifier/kernel-result.json`；独立 profiling 将校验后的诊断回执保存为 `verifier/kernel-profile-result.json`。Profiling 保存 `verifier/kernel-profile.json`、`kernel-profile.raw.json` 和 `kernel-profile_profiling_root/` 产物树，包含 replay 元数据、原始 CSV、请求的 trace、`profiling/original-result.json` 和日志。通过 `profiling.artifacts` 获取相对 verifier 的实际路径。每次采集都有独立的 replay 结果、profiler 输出和 Triton 缓存。kernel 的产物列表指向选中的采集，顶层列表另保留失败尝试以供排查。失败时查看 `profiling.error` 和 `profiling/logs/profiler.log`。同一日志目录中的 `console.log` 对应首次尝试，`console-attempt-N.log` 对应第 N 次尝试。超时没有完整结果时查看 attempt 的 `errors`；框架负责停止 worker 进程组。已保存结果支持离线报告重建。
+`precision` 写入 `correctness/result.json`，`bench` 和 `full-call` 写入 `performance/result.json`。`evaluate` 一次执行，正确性和实际产生的计时分开保存。诊断文件位于 `profiling/`，包括 `summary.json`、`raw.json` 和 `raw/` 原生目录。独立采集另存 `receipt.json`。`profiling.artifacts` 的路径相对 `profiling/`。采集失败时查看 `profiling.error` 及原始日志，超时查看尝试的 `errors`。
 
-`report.md` 展示所选 block、指标、L2 结论、采集状态及证据链接。`metrics.json` 记录总体覆盖率与逐题摘要。RSI 需要性能反馈时读取 `kernels/<task-key>/attempts/<attempt-id>/result.json` 的 `result.payload.details.profiling`：
+`report.md` 展示所选 block、指标、L2 结论、采集状态及证据链接。`metrics/execution/profiling.json` 记录总体覆盖率与逐题摘要。RSI 需要性能反馈时读取 `kernels/<directory>/attempts/<attempt-id>/result.json` 的 `result.payload.details.profiling`：
 
 ```text
 profiling.status / error                    # 采集状态与错误
@@ -292,3 +292,5 @@ SDK 先检查精度，再开始计时。候选入口缺失或签名不匹配时�
 RSI 的 `application.kernel` 封存候选源码，`proposer.operator` 生成改动，`evaluator.operatorbench` 通过完整 `Evaluator.run()` SDK 调用 kernel Benchmark 与 operator 协议。RSI 安装固定提交的 `arsi-evaluator`，通过实验配置选择相同的 Benchmark 操作。Measurement 证据链接原生结果与 verifier 产物；证据可用性及校准用于标记可信度，与候选生成区分。
 
 SDK 拥有运行资产、依赖和 prepare/build 生命周期。契约与计时验证通过公共导出消费。独立安装包测试只能证明打包和软件链路，真实精度与性能仍须在 NPU 验证。
+
+[产物规范](../reference/artifacts.zh-CN.md)

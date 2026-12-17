@@ -110,10 +110,14 @@ export function apply(ctx: EvaluatorPluginContext): void {
     (): Metrics => ({
       name: "valid-count",
       async compute(snapshot) {
-        return {
+        const value = {
           valid: snapshot.records.filter(record => record.assessment.status === "valid").length,
-          selected: snapshot.run.unitIds.length,
+          selected: snapshot.run.units.length,
         };
+        return { value, files: [{ category: "quality", group: "valid-count",
+          version: 1, status: "complete", scope: "selected-results",
+          definitions: [{ id: "valid-count", version: 1, unit: "count", population: "selected-units",
+            aggregation: "count", samples: snapshot.run.units.length }], data: value }] };
       },
     }),
   );
@@ -243,7 +247,7 @@ arsi-evaluator run experiment.yaml --patch cordis.patch.yaml
 
 - `inspect` 校验实验配置、组件注册名和插件参数，输出展开后的实验配置和脱敏后的网络配置。
 - `--dry-run` 还会解析数据来源、枚举并选择题目，可能联网下载数据。它不会调用 Solver，也不会验证指标计算、报告渲染及全部运行时能力。
-- 正式运行会调用模型。成功后检查输出 run 目录下 `metrics.json` 的 `metrics.valid-count`，本例选中数应为 1；`valid` 由实际评分状态决定。内置 Markdown 不保证展示任意自定义指标，先以 `metrics.json` 验证结果。
+- 正式运行会调用模型。检查 `metrics/quality/valid-count.json` 的 `data`。本例选中数为 1，有效数量取决于实际判分。
 
 `--patch` 在默认组件之外追加插件，路径相对当前工作目录。patch 中的模块路径和包解析相对 patch 目录。实验中的 `output.directory` 及工厂用 `resolvePath()` 解析的路径相对实验 YAML 目录。
 
@@ -296,3 +300,5 @@ Ray 不会把提交端的插件源码、`node_modules` 或本机 patch 路径自
 | 报告重建找不到插件 | 检查原 patch 所在项目、插件构建文件与依赖是否仍可用 |
 
 交付外部插件前，至少检查编译、patch 加载、未知字段拒绝、一次受控运行、结果中的自定义字段和离线报告重建。有资源的插件还要验证失败与取消后的释放；接入 Ray 时单独验证节点部署。可参考仓库已有的独立插件 [DocOps](../../plugins/docops/README.md) 和[插件错误处理](diagnostics.md)。
+
+[产物规范](../users/reference/artifacts.zh-CN.md)

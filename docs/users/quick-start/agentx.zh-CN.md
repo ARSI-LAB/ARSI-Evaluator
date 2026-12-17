@@ -138,3 +138,5 @@ arsi-evaluator report /path/to/results/RUN_ID
 ```
 
 保留完整的[运行目录](../reference/results.zh-CN.md)就可以离线重建报告。要重新测量，请再次运行原 YAML。AgentX 不支持 `--resume` 或 `retry`。各指标的含义见 [AgentX 指南](../benchmarks/agentx.zh-CN.md)。
+
+[产物规范](../reference/artifacts.zh-CN.md)

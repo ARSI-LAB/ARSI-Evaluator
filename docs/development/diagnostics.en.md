@@ -21,7 +21,7 @@ throw new EvaluatorError(
 
 The package root exports `ErrorCode`, `ERROR_CODES`, `EvaluatorError`, `classifyError`, `normalizeFailure`, and `failureDecision`. Policies are recomputed from the registry, ignoring plugin-supplied retryable/action. `Failure` requires the full version 1 structure; validation rejects short forms, unregistered codes, inconsistent policies, unknown metadata, and arbitrary authentication fields. Storage, retry and remote import all require the same complete error record.
 
-An attempt uses `schemaVersion: 2` in `result.json`. Error metadata in `errors[]` has its own version 1. `warnings[]` only stores phase, code and message. Check `executionStatus` for execution and `assessment` for usability. Protocols can preserve partial evidence through `context.evidence.retain`. See the [result guide](../users/reference/results.md).
+An attempt uses `schemaVersion: 3` in `result.json`. Error metadata in `errors[]` has its own version 1. `warnings[]` only stores phase, code and message. Check `executionStatus` for execution and `assessment` for usability. Protocols can preserve partial evidence through `context.evidence.retain`. See the [result guide](../users/reference/results.md).
 
 Exception and warning `code` fields accept only `ErrorCode`. For errors requiring distinct handling, declare them in `ERROR_CODES` before updating throw sites and consumers. Avoid private framework codes or alias conversion tables. Harbor and other plugins directly use standard codes such as `TASK_DATA_INVALID` and `BENCHMARK_UNSUPPORTED`.
 

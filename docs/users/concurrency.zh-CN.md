@@ -97,7 +97,7 @@ run:
 
 流水线下，明确网络准备失败可以有限补测；其他准备失败直接报错。已尝试准备但失败的题目保留诊断并记为 `invalid`，未开始准备的题仍为 pending。显式设置 `onError: abort` 会停止准备和派发并取消活跃任务；默认 `continue` 继续其余题，准备超时时允许已就绪及正在执行的题目完成，最终 run 仍标记 error。网络补测重新创建准备轮次和完整 Attempt。修改准备模式或并发后不能续跑旧配置的 run，须新开 run；相同配置续跑只重新准备未完成或无效题，跳过 Agent 解题超时。
 
-`manifest.json` 的 `preparationRounds.tasks` 记录每题准备排队、环境准备、求解／验证环境的耗时，以及 Docker 的任务镜像、Runtime 和 Solver 准备耗时、缓存来源。attempt 的 `readiness` 记录就绪后等待执行槽位的时间。duration 指标与 Markdown 报告支持离线读取；没有采集到的字段保持未知。准备与执行的耗时有重叠，不能直接相加作为总墙钟。
+`manifest.json` 的 `preparationRounds[].units` 记录每题准备排队、环境准备、求解／验证环境的耗时，以及 Docker 的任务镜像、Runtime 和 Solver 准备耗时、缓存来源。attempt 的 `readiness` 记录就绪后等待执行槽位的时间。duration 指标与 Markdown 报告支持离线读取；没有采集到的字段保持未知。准备与执行的耗时有重叠，不能直接相加作为总墙钟。
 
 memory 表示同进程已完成缓存，shared 表示合并同进程正在准备的请求，image 表示已有镜像，built 表示新构建，reference 表示直接指定镜像引用；这些指标不表示 BuildKit 层缓存命中率。共享 Solver 安装继续复用，各题仍创建独立工作区及容器。流水线不支持 Ray，显式请求时会报错；Ray 保留原整批协议。
 

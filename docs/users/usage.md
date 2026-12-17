@@ -33,7 +33,7 @@ Identical source/seed repeats selection. After source changes, seed alone cannot
 ### Preview and Save Actual Task IDs
 
 ```bash
-arsi-evaluator run first-run.yaml --dry-run > task-ids.json
+arsi-evaluator run first-run.yaml --dry-run > unit-ids.json
 ```
 
 dry-run locks sources, checks caches, downloads as needed, and enumerates without Solver execution. Output uses this JSON format; example GSM8K IDs differ from other benchmarks:
@@ -45,7 +45,7 @@ dry-run locks sources, checks caches, downloads as needed, and enumerates withou
 Select those IDs explicitly later:
 
 ```bash
-arsi-evaluator run first-run.yaml --unit-ids-file task-ids.json
+arsi-evaluator run first-run.yaml --unit-ids-file unit-ids.json
 ```
 
 CLI ID files replace YAML IDs and clear offset/maxUnits/sampling. YAML `run.unitIds` still undergoes those later filters; omit all three to fix only the listed tasks.
@@ -67,8 +67,8 @@ Final output contains one ready/failed count line followed by each failed task's
 For fixed IDs/external plugins:
 
 ```bash
-arsi-evaluator warmup first-run.yaml --unit-ids-file task-ids.json --patch cordis.patch.yaml
-arsi-evaluator run first-run.yaml --unit-ids-file task-ids.json --patch cordis.patch.yaml
+arsi-evaluator warmup first-run.yaml --unit-ids-file unit-ids.json --patch cordis.patch.yaml
+arsi-evaluator run first-run.yaml --unit-ids-file unit-ids.json --patch cordis.patch.yaml
 ```
 
 task-ids-file overrides selection exactly as run. Matching configuration, task versions, platform, and daemon reuse ready image IDs during later evaluations. Each attempt still starts its own container. If cleanup removes a prepared image, resuming triggers a new preparation round. Model keys are unnecessary, but model names/endpoints/bundle paths must be valid. Unlike dry-run's data download/enumeration, warmup accepts neither dry-run nor resume.
@@ -79,7 +79,7 @@ Update gateway/coordinator/workers and plugins together. Old gateways lack warmu
 
 Identical sources/order/nodes/slots produce matching warmup/run placements and reusable node caches. Runs still check fresh receipts and bind prepared nodes. Changes recompute placements; new nodes prepare as needed without cross-node cache moves. Shared bases/install layers may cache independently on multiple nodes. See [Ray preparation](concurrency.md#ray-node-preparation-and-execution).
 
-External plugins require benchmark.planRun()/scheduler.prepareTasks(); local environments require materialize(), remote schedulers setupPreparation(). Progress uses stderr; stdout JSON lists `unitIds`, `readyUnitIds`, `failures`, `preparationRounds`, `placements` (empty locally). All ready exits0, `failures` nonzero, cancellation130. Jobs saves warmup control/summary only, without evaluation runs/scores/reports.
+External plugins require benchmark.planRun()/scheduler.prepareUnits(); local environments require materialize(), remote schedulers setupPreparation(). Progress uses stderr; stdout JSON lists `unitIds`, `readyUnitIds`, `failures`, `preparationRounds`, `placements` (empty locally). All ready exits0, `failures` nonzero, cancellation130. Jobs saves warmup control/summary only, without evaluation runs/scores/reports.
 
 ### Delete Evaluation Images
 
@@ -164,7 +164,7 @@ Supports --model/--endpoint/--api-key-env or literal --api-key. Last two are mut
 
 ## Resume and Rebuild Reports
 
-Only runs using `schemaVersion: 2` and `protocol.recovery: resume` can resume. Use the release that created older runs to inspect or report them. Start a fresh run when switching to this format. A single-run protocol still supports offline reporting.
+Only runs using `schemaVersion: 3` and `protocol.recovery: resume` can resume. Use the release that created older runs to inspect or report them. Start a fresh run when switching to this format. A single-run protocol still supports offline reporting.
 
 ```bash
 arsi-evaluator run first-run.yaml --resume
@@ -191,9 +191,9 @@ Tasks shows saved solve/verify actual seconds with two decimals. Solve includes 
 
 ![The report command reads saved results and recomputes metrics without calling the model](imgs/08-flowchart-results-reporting.png)
 
-Ordinary runs save `report.md` and `metrics.json` at the root. Explicit resume keeps the run ID, preserves the initial report in `reports/initial/` and creates `reports/resume-1/` and subsequent directories. `reports/current.json` points to the current report and the root reflects the latest result. Automatic retries, manual `retry` and offline `report` update the current report.
+The run root contains `results.jsonl`, `metrics/index.json` and `report.md`. The first explicit resume preserves `reports/initial/`. Resumed editions use `reports/resume-N/` with `reports/current.json` pointing to the current edition. Automatic retries, targeted retries and offline rebuilds update it.
 
-Service-bound inference uses one report per run. Look up metric files and per-point status in `metrics/index.json`. For missing data, check the corresponding attempt's errors and collection evidence.
+Service-bound tests use single-run recovery. Follow the metric index to category files and inspect `data.points` for per-point status.
 
 ## Read Results
 
@@ -330,3 +330,5 @@ arsi-evaluator benchmark list --patch ./patch.yaml
 ```
 
 `list --json` preserves all version names and alias groups. `info` prints JSON including resolved settings per version. External plugins require an explicit `--patch`. Running `benchmark` without a subcommand shows group help.
+
+[Artifact specification](reference/artifacts.md)

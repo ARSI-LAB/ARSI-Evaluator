@@ -78,7 +78,7 @@ arsi-evaluator run plugins/aisbench/playbook/01-ssh.yaml
 
 用 `evaluation.target.service` 连接服务测量时，每次压测独立保存。遇到中断先检查远端进程，再开始新运行，不使用 `--resume` 或 `retry`。单独执行 `prepare` 或 `validate` 支持续跑。下文用 `cN` 表示显式指定的并发档。由原生配置决定并发时，目录名为 `configured`。详见[结果说明](../../docs/users/reference/results.zh-CN.md)。
 
-每档并发的 `measurements/cN/attempts/<attemptId>/performance/agent/session.jsonl` 记录 SSH 作业的配置指纹、启动确认、轮询观察到的状态变化和退出码。同目录下的 `trajectory.json` 记录发压程序的开始时间，以及成功下载并解析性能结果后的结束时间。中断时可结合同目录下的 `remote.log` 定位最后执行的阶段。请求时延和整组吞吐见 AISBench 性能产物。
+每档并发的 `measurements/cN/attempts/<attemptId>/performance/driver/session.jsonl` 记录 SSH 作业的配置指纹、启动确认、轮询观察到的状态变化和退出码。同目录下的 `trajectory.json` 记录发压程序的开始时间，以及成功下载并解析性能结果后的结束时间。中断时可结合同目录下的 `remote.log` 定位最后执行的阶段。请求时延和整组吞吐见 AISBench 性能产物。
 
 远端 supervisor 独立于单次 SSH 连接，Evaluator 轮询阶段、心跳和增量日志。同一次执行重连时核对配置指纹。需要重新压测时启动一个新 run，各次测量分别保留。`supervisor-lost` 不自动重启，需先确认远端是否仍有压测进程。
 

@@ -87,3 +87,5 @@ Set `KERNEL_MANIFEST` and `KERNEL_EVAL_PYTHON` first. Use `arsi-evaluator report
 - `run --model` and `run --endpoint` override the Solver model and API endpoint. Supply the key through `--api-key-env <name>` or `--api-key <key>`, which are mutually exclusive. The environment variable form keeps the key out of the command line. [Model services](../solvers.md)
 
 See [exit codes](errors.md) for command failures.
+
+[Artifact specification](artifacts.md)

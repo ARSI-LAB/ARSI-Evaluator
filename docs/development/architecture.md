@@ -162,13 +162,13 @@ flowchart TD
 
 ### 结果与离线读取
 
-`manifest.json` 和每次尝试的 `result.json` 使用 `schemaVersion: 2`。协议身份锁定协议名、版本、被测对象、结果结构与版本、证据根目录、布局版本、恢复策略和共享资源声明摘要。切换身份须新建运行。历史结果只能交给写出它们的版本读取。当前 Store 在取得写锁之前检查格式，不转换旧目录。
+`manifest.json` 和每次尝试的 `result.json` 使用 `schemaVersion: 3`。协议身份锁定协议名、版本、被测对象、结果结构与版本、证据根目录、布局版本、恢复策略和共享资源声明摘要。切换身份须新建运行。历史结果只能交给写出它们的版本读取。当前 Store 在取得写锁之前检查格式，不转换旧目录。
 
 [AttemptRecord](../../src/core/contracts/result.ts) 单独记录执行状态、清理状态、计时、用量和错误。`assessment.status` 为 `valid`、`invalid` 或 `unavailable`。只有有效结论能包含布尔 `passed` 或有限的 `score`。未测量时省略相应字段。推理测量可以有效且没有分数。用户设定的验收阈值不改变这些原始事实。领域数据放在 `result: { schema, version, payload }` 中。
 
-每次尝试拥有独立目录 `<root>/<unit>/attempts/<attemptId>/`。默认用任务 ID 的 SHA-256 摘要作为单元目录名。协议也可通过 `evidenceName` 声明单个目录名，框架在首次分配前校验路径、大小写冲突与保留名，锁入 `resultLayout`。例如服务压测使用 `measurements/c8/attempts/<attemptId>/`。插件在尝试内通过 `evidence.write` 独占创建证据文件。使用包根的 `resultDirectory(manifest, key)` 定位目录，详见[结果文件](../users/reference/results.zh-CN.md)。
+框架把 `manifest.units` 作为唯一的对象清单。协议在 `evidenceName` 声明公开名，协调端处理重名并分配目录，节点复用该目录。存储只分配尝试根目录与 `allocation.json`。各领域声明需要的执行位置，用 `evidence.register`、`trajectory`、`require` 和 `write` 登记、要求或写入证据。验证器私有文件和执行认证仍受各自的访问限制。
 
-Tracer 在选题完成、`resultLayout` 保存成功后使用确定的目录布局。一次服务压测中的 `performance` 和 `profiling` 各用自己的 `<attemptId>/<阶段名>` 关联轨迹与摘要。重开运行时从已保存的布局恢复相同的标识。
+Tracer 通过协议声明的位置跟踪运行中的轨迹，归档后从 `files.json` 查找轨迹和测量摘要。合并轨迹优先。报告层在同一个快照上选择当前结果、计算指标并渲染报告。存储在写锁下复核摘要，最后发布 `publication.json`。目录命名、分类指标、对象报告、恢复策略分别决定，新领域无需改动公共存储。
 
 ### 谁来判断两轮评测能否比较
 
@@ -216,7 +216,7 @@ Cordis Solver 工厂注入运行时提供者。各 CLI 的 `adapter.ts` 描述�
 
 Engine 在 `admitRetryRequests` 中读取结果、检查资格、预留队列并填写请求绑定。`prepareRetryTask` 为新的 attempt 重新规划并准备依赖。内部队列把任务和准备结果一起传递，区分按需准备、已生成描述、依赖就绪和准备失败。执行器通过 `attemptId` 取回本次准备结果。流水线的就绪时间只属于对应的 attempt。 [准备状态定义](../../src/core/preparation/task-preparation.ts)
 
-公开 Scheduler 仍接收 `TaskJob`。Ray 的准备凭证保留在 worker 上，worker 验证凭证后才把任务作为依赖就绪交给执行器。
+公开 Scheduler 仍接收 `UnitJob`。Ray 的准备凭证保留在 worker 上，worker 验证凭证后才把任务作为依赖就绪交给执行器。
 
 补测由 [application/retry-control/mailbox.ts](../../src/application/retry-control/mailbox.ts) 负责请求文件、锁、事务和 IPC，core 负责资格检查与队列预留。交接接口在 [core/contracts/retry-control.ts](../../src/core/contracts/retry-control.ts)。在线请求先预留任务，保存请求状态和 attempt 绑定成功后才 `commit` 入队，最后通过 `finally release` 释放预留。保存失败不得留下已入队任务；相同请求不得重复调度。关闭控制通道前要停止接收并等待在途事务。
 
@@ -266,3 +266,5 @@ Docker 读取构建目录中的文件和权限来计算镜像缓存键。缓存�
 ## 多模态输入传递
 
 在 `harness` 中，题库用 `PublicTask.attachments` 声明公开文件。来源锁保存摘要，执行环境准备文件。Harness [核对附件与来源](../../src/domains/harness/execution/attachments.ts)，在[作答前检查输入能力](../../src/domains/harness/execution/attempt-resources.ts)。`runtimes/multimodal` 从执行环境读文件，确认内容摘要并按需渲染 PDF 页。各作答工具把内容转换成自己的消息格式。见[多模态插件开发](multimodal.md)。推理压测中生成图片负载走[推理配置](../users/benchmarks/inference-workloads.zh-CN.md)。
+
+[产物规范](../users/reference/artifacts.zh-CN.md)

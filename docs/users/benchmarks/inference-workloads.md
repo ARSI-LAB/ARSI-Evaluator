@@ -144,7 +144,7 @@ arsi-evaluator report <run-dir>
 
 When measuring a live service, `manifest.json` records `protocol.recovery: single-run`. Start a fresh run to repeat the measurement. Neither `--resume` nor `retry` is available. The `report` command reads [saved results](../reference/results.md) without sending requests.
 
-For AISBench image and text data preparation or validation, only `evaluation.target.load` is needed. Use `synthetic-multimodal` with `action: prepare` or `action: validate` and omit `evaluation.concurrency` and `evaluation.collect`. These runs support resume, use separate task directories and write a summary to `metrics.json`.
+For AISBench image and text data preparation or validation, only `evaluation.target.load` is needed. Use `synthetic-multimodal` with `action: prepare` or `action: validate` and omit `evaluation.concurrency` and `evaluation.collect`. These runs support resume, use separate unit directories and write the metric index to `metrics/index.json`.
 
 ## Result directory tree
 
@@ -154,15 +154,18 @@ For `concurrency: [1, 8]`, `collect: all` and the `full` preset, start with `rep
 <output.directory>/<run_id>/
 ├── config.yaml                  # Redacted experiment configuration saved by evaluator
 ├── manifest.json                # Run status, workload provenance and concurrency points
+├── results.jsonl
+├── publication.json
 ├── report.md                    # Report generated from the saved measurements
 ├── metrics/
-│   ├── index.json               # Category paths and collection status per point
+│   ├── index.json               # Category paths and overall collection status
 │   ├── service/requests.json    # Client measurements from the performance pass
 │   ├── engine/engine.json       # Engine measurements from the performance pass
 │   ├── resource/
 │   │   ├── host.json
 │   │   └── npu.json
 │   ├── execution/
+│   │   ├── accounting.json
 │   │   ├── operators.json
 │   │   └── runtime.json
 │   ├── hardware/
@@ -174,17 +177,20 @@ For `concurrency: [1, 8]`, `collect: all` and the `full` preset, start with `rep
 │       └── timeline.json
 └── measurements/
     ├── c1/attempts/<attemptId>/
+    │   ├── allocation.json
     │   ├── result.json
     │   ├── files.json
     │   ├── performance/
+    │   │   ├── driver/
     │   │   └── outputs/
     │   └── profiling/
+    │       ├── driver/
     │       ├── outputs/
     │       └── trace/
     └── c8/attempts/<attemptId>/
 ~~~
 
-Each category JSON groups values by concurrency. Evidence paths are relative to the run directory. Use `metrics/index.json` to find the files produced by a particular run. Selecting only `performance` or `profiling` creates just that pass directory. A native workload that selects its own concurrency uses `measurements/configured/attempts/<attemptId>/`. A diagnostic failure preserves completed formal results. An unconfirmed profiler stop blocks subsequent points.
+Measurement files group values by concurrency in `data.points`. Evidence paths are relative to the run directory. Use `metrics/index.json` to find the files produced by a particular run. Selecting only `performance` or `profiling` creates just that pass directory. A native workload that selects its own concurrency uses `measurements/configured/attempts/<attemptId>/`. A diagnostic failure preserves completed formal results. An unconfirmed profiler stop blocks subsequent points.
 
 | Category | Source and measurements |
 | --- | --- |
@@ -196,3 +202,5 @@ Each category JSON groups values by concurrency. Evidence paths are relative to 
 | `parallelism/` | `communication.json` uses HCCL exports and timeline events for communication time and available inter-rank link data. `timeline.json` reports per-rank compute time, communication time, overlap and communication time exposed outside compute. |
 
 **Finding raw evidence by tool.** AgentX writes Harness logs and per-request exports to `performance/outputs/` and diagnostic warmup output to `profiling/outputs/warmup/`. Native AISBench dataset runs save the redacted command to `performance/native-plan.json` and dataset reports to `performance/outputs/`. When engine sampling is enabled, `performance/engine-series.jsonl` contains the raw readings. AISBench keeps its separate warmup job under `profiling/warmup/`. Both tools collect the service evidence under `profiling/trace/`. Inspect each rank’s `ASCEND_PROFILER_OUTPUT/` for native analysis files and `trace/msprof/` for collected hardware counters. Category coverage records explain missing evidence.
+
+[Artifact specification](../reference/artifacts.md)

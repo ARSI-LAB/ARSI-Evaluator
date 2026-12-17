@@ -42,6 +42,7 @@
 | FAQ | [常见问题](faq/README.zh-CN.md)、[下载与镜像](faq/downloads.zh-CN.md)、[Docker 与跨架构](faq/docker.zh-CN.md) |
 | 参考 | [CLI 命令](reference/cli.zh-CN.md)、[实验 YAML 字段](reference/experiment-yaml.zh-CN.md)、[评分口径](reference/scoring.zh-CN.md)、[错误码与退出码](reference/errors.zh-CN.md) |
 | 结果 | [找到文件，判断一次评测是否有效](reference/results.zh-CN.md) |
+| 产物规范 | [按对象读取结果、指标和原始证据](reference/artifacts.zh-CN.md) |
 | 开发 | [源码架构和执行流程](../development/architecture.md) · [开发指南](../development/README.md) |
 
 ## 现在能测哪些 Benchmark

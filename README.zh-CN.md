@@ -39,6 +39,7 @@
 
 - 从 [Playbook](playbook/README.md) 选一份实验配置。`benchmark` 选择要测的内容，`evaluation` 填该领域需要的设置。[配置指南](docs/users/config.zh-CN.md)
 - 按场景选择本地、Docker 或 Ray。先用 `inspect` 看最终配置，再用 `doctor` 查依赖。[运行方式](docs/users/usage.zh-CN.md#本地docker-与-ray)
+- [产物规范](docs/users/reference/artifacts.zh-CN.md) 说明如何读取 `results.jsonl`、分类指标和原始证据。
 - 从保存的结果[离线生成报告](docs/users/reference/results.zh-CN.md)，把执行失败和模型答错分开看。支持续跑的实验可[接着运行](docs/users/usage.zh-CN.md#续跑与重建报告)或[补测网络失败的任务](docs/users/network-retry.zh-CN.md)。
 - 通过 [插件](docs/development/README.md#第一次新增组件)增加一种评测、接入新的模型或自定义指标，通过 [Node.js SDK](docs/users/sdk.zh-CN.md) 在程序里运行。
 

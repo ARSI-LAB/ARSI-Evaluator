@@ -22,7 +22,7 @@ Tracer 默认按需启动本地 Collector，或复用使用同一数据库的健
 
 一次运行里，同一个 `unitId` 可以有多次尝试。用 `attemptId` 对照保存的 `result.json`。Tracer 从 `assessment` 读取有效结论，未测量的通过状态或分数会留空。若只有耗时或吞吐，先查[测量结果和文件](reference/results.zh-CN.md)。
 
-内置 Solver 生成的 `agent/trajectory.json` 是一个 ATIF-v1.7 文档。Tracer 直接读取这份文件。普通 attempt 运行期间可查看最近的检查点；按测量点存储的实验在 attempt 提交时上报各阶段轨迹，如 `performance/agent/trajectory.json`。两种布局都支持离线导入结果目录。工具调用位于 `steps[].tool_calls`，对应结果位于同一步的 `observation.results`。同次运行的 `session.jsonl` 保存后端会话记录。Solver 还会将这些脱敏后的 JSON 记录按原顺序写入 ATIF 的 `extra.native_events`，可在单份轨迹里核对后端特有字段。多步任务的原始会话按步骤保存，媒体内容通过相对路径引用。
+运行中，Tracer 跟踪协议声明的实时轨迹。导入结果目录时，它按 `files.json` 中的用途和格式读取 ATIF-v1.7 轨迹、会话关联和 AgentX 摘要。多步任务优先使用合并轨迹。工具调用见 `steps[].tool_calls`，结果在同一步的 `observation.results`。推理阶段的轨迹可以位于 `performance/driver/trajectory.json`。
 
 Hermes 和接入 Evaluator 中间件的 DeepAgents Bundle 会在执行过程中更新普通 attempt 的轨迹。工具调用可先出现在 **Trajectory** 中，返回后补上结果。工具开始和返回时间均由运行时提供时，瀑布图使用实测区间。其余记录沿用原有的步骤时间展示。未接入中间件的 DeepAgents Bundle 在运行结束后从图的最终消息生成轨迹。
 
@@ -94,3 +94,5 @@ arsi-evaluator tracer serve
 
 - 用 `arsi-evaluator tracer status` 检查地址、数据库路径和健康状态。如果 Collector 使用的数据库与评测配置不一致，可将 `TRACER_DB` 设为同一路径，或先停止旧 Collector 再在该地址启动新实例。
 - 用 `arsi-evaluator tracer logs --lines 50` 查看启动错误。如果源码安装找不到 Collector 入口，执行 `pnpm build` 后重试。
+
+[产物规范](reference/artifacts.zh-CN.md)

@@ -10,12 +10,14 @@
 flowchart TD
     R["运行目录"] --> M["manifest.json<br/>选了什么，能否续跑"]
     R --> P["report.md<br/>查看整次评测"]
+    M --> J["results.jsonl"]
+    R --> I["metrics/index.json"]
     M --> D["按协议和任务找到尝试目录"]
     D --> A["result.json<br/>执行情况、结论与清理状态"]
     D --> F["files.json<br/>已收集与缺失的文件"]
 ```
 
-`manifest.json` 里的 `runId` 标识整次运行，`unitIds` 列出选中的评测对象。每个对象有自己的 `unitId`，每次尝试有自己的 `attemptId`。同一题被补测时会新增尝试。题内多个步骤仍属于同一次尝试。
+`manifest.json` 的 `runId` 标识整次运行，`units` 按顺序列出所选对象。每个对象用 `id` 对应结果里的 `unitId`。每次补测新增一个 `attemptId`，题内多步仍属于同一次尝试。
 
 | `protocol.name` | `protocol.root` | `result.schema` | 在 `result.payload` 中看什么 |
 | --- | --- | --- | --- |
@@ -30,14 +32,18 @@ flowchart TD
   manifest.json
   config.yaml
   report.md
-  metrics.json                 或 metrics/index.json 和分类文件
+  results.jsonl
+  publication.json
+  metrics/index.json
+  metrics/<category>/<group>.json
   <protocol.root>/<目录名>/attempts/<attemptId>/
+    allocation.json
     result.json
     files.json
 ```
 
-- 有 `manifest.resultLayout` 时，用 `resultLayout.directories[unitId]` 找目录名。例如并发 8 可能是 `c8`。从 `metrics/index.json` 的 `files` 查每类指标的状态和相对路径。`path: null` 表示没有该指标文件。
-- 其他运行使用任务 ID 的 SHA-256 摘要作为目录名，汇总指标在 `metrics.json`。程序可直接调用 `resultDirectory(manifest, record.key)` 得到相对于运行目录的尝试路径。
+- 按 `results.jsonl` 中的 `path` 打开框架选中的记录。查找全部尝试时，从 `manifest.units` 取得 `directory`，再用 `unitDirectory(manifest, unitId)`。
+- 通过 `metrics/index.json` 的 `files` 查状态和相对路径，读取分类文件中的 `data`。`path: null` 表示没有对应文件。
 - `files.json` 记录文件、校验值和缺失项。`config.yaml` 是本次运行保存的脱敏配置。要修改实验，请改启动时用的原始 YAML。
 
 ## 判断一次尝试
@@ -70,7 +76,7 @@ Harness 在整题超时或取消后会读取已保存的轨迹。例如，轨迹
 
 ```json
 {
-  "schemaVersion": 2,
+  "schemaVersion": 3,
   "executionStatus": "completed",
   "assessment": { "status": "valid", "passed": false, "score": 0 }
 }
@@ -91,6 +97,8 @@ arsi-evaluator report <run-dir>
 - `resume` 允许用原始实验配置执行 `arsi-evaluator run <experiment.yaml> --resume <run-id>`，并检查配置、来源和版本是否匹配。仅符合条件的失败可[单独补测](../network-retry.zh-CN.md)。
 - `single-run` 对应绑定服务的整次压测。要再测一次，请启动新运行，各档数据保留在各自的运行中。
 
-当前 `manifest.json` 和 `result.json` 的 `schemaVersion` 均为 `2`。上表三种 `result.version` 均为 `1`，它们和协议版本分别记录。旧格式请用生成它的版本查阅。要在当前版本重新评测，请新建运行。
+清单和尝试结果使用版本 3。Harness 和推理的领域结果版本为 1，算子为 2。旧数据请用生成它的版本查看。
 
 [日常操作](../usage.zh-CN.md) · [评分口径](scoring.zh-CN.md) · [错误码](errors.zh-CN.md) · [命令行](cli.zh-CN.md)
+
+[产物规范](artifacts.zh-CN.md)
