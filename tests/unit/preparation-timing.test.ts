@@ -7,8 +7,8 @@ import { computeDuration } from "../../src/plugins/metrics/duration.js";
 
 const round = () => ({ mode: "pipeline", concurrency: 2, lookahead: 3, unitIds: ["a"], units: [{
   unitId: "a", status: "ready", queuedAt: "2026-10-08T00:00:00Z", startedAt: "2026-10-08T00:00:01Z",
-  finishedAt: "2026-10-08T00:00:02Z", queueDurationMs: 1000, durationMs: 1000, phaseDurationMs: { solveEnvironment: 1000 },
-  imagePhaseDurationMs: { solve: { imageMs: 800, runtimeMs: 100, solverMs: 100, cache: { image: "built" } } },
+  finishedAt: "2026-10-08T00:00:02Z", queueDurationMs: 1000, durationMs: 1000, phaseDurationMs: { solve: 1000 },
+  imagePhaseDurationMs: { solve: { imageMs: 800, runtimeMs: 100, executorMs: 100, cache: { image: "built" } } },
 }] });
 
 test("optional preparation diagnostics accept omitted timings and valid receipts", () => {
@@ -37,8 +37,8 @@ test.each([
   { units: [{ ...round().units[0], unitId: "other" }] },
   { units: [{ ...round().units[0], durationMs: -1 }] },
   { units: [{ ...round().units[0], durationMs: null }] },
-  { units: [{ ...round().units[0], imagePhaseDurationMs: { solve: { imageMs: Infinity, runtimeMs: 0, solverMs: 0 } } }] },
-  { units: [{ ...round().units[0], imagePhaseDurationMs: { solve: { imageMs: 1, runtimeMs: 0, solverMs: 0, cache: { image: "guess" } } } }] },
+  { units: [{ ...round().units[0], imagePhaseDurationMs: { solve: { imageMs: Infinity, runtimeMs: 0, executorMs: 0 } } }] },
+  { units: [{ ...round().units[0], imagePhaseDurationMs: { solve: { imageMs: 1, runtimeMs: 0, executorMs: 0, cache: { image: "guess" } } } }] },
 ])("rejects malformed preparation diagnostics %j", patch => {
   expect(() => assertPreparationDiagnostics({ ...round(), ...patch })).toThrow(/Invalid preparation/);
 });

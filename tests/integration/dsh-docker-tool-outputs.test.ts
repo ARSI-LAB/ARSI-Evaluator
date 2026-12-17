@@ -21,7 +21,7 @@ test.skipIf(!enabled).each(["root", "nobody"])("%s tool output is verified live 
     session = await new DockerEnvironment().prepare({ image: process.env.EVALUATOR_DOCKER_TEST_IMAGE ?? PINNED_NODE_IMAGE,
       workdir: "/tmp", initialFiles: [], runtime: [], network: "none",
       executionUsers: { solve: user }, installation: { id: "dsh-output-transfer", files: [dshOutputRuntimeFile()], commands: [], probes: [] },
-    }, paths, "solve", signal);
+    }, paths, "public", signal);
     const downloads: string[] = [];
     const download = session.download.bind(session);
     session.download = async (source, target, active) => { downloads.push(source); await download(source, target, active); };

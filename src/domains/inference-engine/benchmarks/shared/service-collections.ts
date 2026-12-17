@@ -10,6 +10,8 @@ export type AgentXProfileConfig = {
   nodeMetrics?: { endpoint: string; names: string[] };
   analysisPython?: string;
   samplerPython?: string;
+  exclusive?: boolean;
+  controlTarget?: string;
   traceDirectory: string;
   service?: string;
   traceCount?: number;
@@ -26,7 +28,7 @@ export function parseEngineMetrics(value: unknown): string[] {
 
 export function parseProfileConfig(value: unknown, defaultProvider?: "vllm"): AgentXProfileConfig {
   const v = expectRecord(value, "agentx.profiling");
-  rejectUnknown(v, ["traceDirectory", "service", "traceCount", "exportTimeoutSeconds", "provider", "preset", "devices", "nodeMetrics", "analysisPython", "samplerPython", "serviceNode"], "agentx.profiling");
+  rejectUnknown(v, ["exclusive", "controlTarget", "traceDirectory", "service", "traceCount", "exportTimeoutSeconds", "provider", "preset", "devices", "nodeMetrics", "analysisPython", "samplerPython", "serviceNode"], "agentx.profiling");
   const traceDirectory = expectNonEmptyString(v.traceDirectory, "profiling.traceDirectory");
   if (!(isAbsolute(traceDirectory) || posix.isAbsolute(traceDirectory)) || /[\r\n\0]/u.test(traceDirectory) || traceDirectory.split(/[/\\]/u).includes(".."))
     throw new TypeError("profiling.traceDirectory must be an absolute shared path");
@@ -35,6 +37,11 @@ export function parseProfileConfig(value: unknown, defaultProvider?: "vllm"): Ag
   const preset = v.preset ?? (defaultProvider ? "full" : undefined);
   if (preset !== undefined && preset !== "full" && preset !== "timeline" && preset !== "compute" && preset !== "cache" && preset !== "bandwidth")
     throw new TypeError("profiling.preset must be full, timeline, compute, bandwidth or cache");
+  const global = !preset || preset === "full" || preset === "timeline";
+  if (global && v.exclusive !== true) throw new TypeError("Global profiling requires evaluation.profiling.exclusive: true");
+  if (v.exclusive !== undefined && typeof v.exclusive !== "boolean") throw new TypeError("Invalid profiling.exclusive");
+  const controlTarget = v.controlTarget === undefined ? undefined : expectNonEmptyString(v.controlTarget, "profiling.controlTarget");
+  if (controlTarget && !/^[a-zA-Z0-9_.-]{1,100}$/.test(controlTarget)) throw new TypeError("Invalid profiling.controlTarget");
   const devices = v.devices;
   if (devices !== undefined && (!Array.isArray(devices) || !devices.length || devices.some(d => !Number.isSafeInteger(d) || d < 0) ||
     new Set(devices).size !== devices.length)) throw new TypeError("profiling.devices requires distinct physical NPU IDs");
@@ -50,7 +57,7 @@ export function parseProfileConfig(value: unknown, defaultProvider?: "vllm"): Ag
     nodeMetrics = { endpoint, names: parseEngineMetrics(node.names) };
   }
   if (v.serviceNode !== undefined && (typeof v.serviceNode !== "string" || !/^[A-Za-z0-9][A-Za-z0-9.@_-]*$/u.test(v.serviceNode))) throw new TypeError("profiling.serviceNode must be an SSH alias");
-  return { traceDirectory, ...(v.serviceNode ? { serviceNode: v.serviceNode } : {}), ...(provider ? { provider } : {}), ...(preset ? { preset } : {}),
+  return { traceDirectory, ...(v.exclusive === true && { exclusive: true }), ...(controlTarget && { controlTarget }), ...(v.serviceNode ? { serviceNode: v.serviceNode } : {}), ...(provider ? { provider } : {}), ...(preset ? { preset } : {}),
     ...(devices ? { devices } : {}), ...(nodeMetrics ? { nodeMetrics } : {}),
     ...(v.samplerPython === undefined ? {} : { samplerPython: expectNonEmptyString(v.samplerPython, "profiling.samplerPython") }),
     ...(v.analysisPython === undefined ? {} : { analysisPython: expectNonEmptyString(v.analysisPython, "profiling.analysisPython") }),

@@ -79,7 +79,7 @@ test.skipIf(process.env.EVALUATOR_RETAINED_IMAGES_TEST !== "1")(
       const gateway = new DockerEnvironment({ modelEndpoint, imageConfigFingerprint: configs[1]!, solverName: "one" });
       const isolated = await ready(gateway, { ...defaultSpec, network: "model-api" }, "default/a", "one");
       for (const attempt of ["first", "second"]) {
-        const session = await gateway.prepare(isolated, await paths(attempt, "default/a"), "solve", signal);
+        const session = await gateway.prepare(isolated, await paths(attempt, "default/a"), "public", signal);
         try {
           const output = await readProcess(await session.start({ executable: "sh",
             args: ["-ec", "test ! -f /workspace/marker; touch /workspace/marker"],
@@ -110,7 +110,7 @@ test.skipIf(process.env.EVALUATOR_RETAINED_IMAGES_TEST !== "1")(
       expect(preview.items.some(item => item.status === "candidate")).toBe(true);
       await docker(["rm", stopped]); stopped = undefined;
       expect((await scoped(configs[1]!, true)).items.filter(item => item.status === "deleted")).toHaveLength(2);
-      await expect(b.prepare(hit, await paths("lost", "default/a"), "solve", signal)).rejects.toMatchObject({ code: "ENV_PREPARED_IMAGE_LOST" });
+      await expect(b.prepare(hit, await paths("lost", "default/a"), "public", signal)).rejects.toMatchObject({ code: "ENV_PREPARED_IMAGE_LOST" });
       expect((await ready(b, defaultSpec, "default/a", "one")).prepared).toMatchObject(solver);
       await scoped(configs[1]!, true);
       expect((await imageRefs()).every(line => !defaultImages.has(line) || initial.has(line))).toBe(true);

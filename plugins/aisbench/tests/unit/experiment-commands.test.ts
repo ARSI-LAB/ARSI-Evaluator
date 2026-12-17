@@ -60,7 +60,7 @@ test("fixed GSM8K previews the per-pass warmup count for every concurrency", asy
   expect(settings.fixedLengthWarmups).toBe(0);
   for (const mode of ["performance", "all", "profiling"] as const) {
     const config = parseNativeConfig({ ...settings, fixedLengthWarmups: 8, measurementMode: mode,
-      ...(mode === "performance" ? {} : { serviceProfiler: { traceDirectory: "/traces" } }) });
+      ...(mode === "performance" ? {} : { serviceProfiler: { exclusive: true, traceDirectory: "/traces" } }) });
     const preview = aisbenchCommands.inspect!(config, ctx)!;
     const counts = mode === "all" ? ["8", "0"] : [mode === "performance" ? "8" : "0"];
     expect(preview.plannedCommands.map(({ point, argv }) =>
@@ -80,7 +80,7 @@ test.each(["dataset", "native"])("%s pressure previews match the runner for each
   for (const mode of ["performance", "profiling", "all"] as const) {
     const config = parseNativeConfig({ ...selection, pressureSeconds: 30, concurrency: [1, 8], dataCount: [12, 4],
       requestRate: 0, warmups: 2, maxOutputTokens: 64, generationParams: { temperature: 0 }, measurementMode: mode,
-      ...(mode === "performance" ? {} : { serviceProfiler: { traceDirectory: "/traces" } }) });
+      ...(mode === "performance" ? {} : { serviceProfiler: { exclusive: true, traceDirectory: "/traces" } }) });
     const preview = aisbenchCommands.inspect!(config, ctx)!;
     const expected = [];
     for (const [batch, requests] of [[1, 12], [8, 4]] as const) {

@@ -31,7 +31,7 @@ test.skipIf(process.env.EVALUATOR_TEST_DOCKER !== "1")(
           validation: join(root, "verifier"),
           products: join(root, "artifacts"),
         },
-        "solve",
+        "public",
         signal,
       );
       try {
@@ -69,7 +69,7 @@ test.skipIf(process.env.EVALUATOR_TEST_DOCKER !== "1")(
       expect(reused.preparationTiming?.cache?.runtime).toBe("image");
       const session = await environment.prepare(ready,
         { root, execution: join(root, "agent"), validation: join(root, "verifier"), products: join(root, "artifacts") },
-        "solve", signal);
+        "public", signal);
       try {
         await runDockerCommand("docker", ["exec", "--detach", session.id, "node", "-e",
           "const fs=require('node:fs');fs.writeFileSync('/workspace/counter','started');setInterval(()=>fs.appendFileSync('/workspace/counter','x'),10)"], { signal });

@@ -19,7 +19,7 @@ async function fixture() {
   const initial = join(root, "fixture.txt"); await writeFile(initial, "controlled-evidence");
   const session = await new LocalEnvironment(root).prepare({ workdir: ".", image: null, runtime: [], initialFiles: [
     { source: initial, target: "output/evidence.txt" }, { source: initial, target: "not-selected.txt" },
-  ] }, { root, execution: join(root, "agent"), validation: join(root, "verifier"), products: join(root, "artifacts") }, "solve", new AbortController().signal);
+  ] }, { root, execution: join(root, "agent"), validation: join(root, "verifier"), products: join(root, "artifacts") }, "public", new AbortController().signal);
   fixtures.push({ root, session }); return { root, session, target: join(root, "artifacts", "snapshot.tar") };
 }
 

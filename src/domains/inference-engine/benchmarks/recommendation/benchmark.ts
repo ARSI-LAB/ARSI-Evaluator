@@ -104,7 +104,7 @@ export class RecommendationBenchmark implements WorkloadBenchmark {
     if (!this.config.profiling) return;
     const { records } = await snapshot();
     for (const record of records) {
-      if (record.errors.some(error => error.message.includes("stop_profile unconfirmed")) ||
+      if (record.errors.some(error => error.code === "CLEANUP_FAILED" || error.code === "CLEANUP_TIMEOUT") ||
           record.cleanupStatus === "unconfirmed" || record.executionStatus === "cancelled")
         throw new Error("Service profiler cleanup unconfirmed after " + record.key.unitId);
     }

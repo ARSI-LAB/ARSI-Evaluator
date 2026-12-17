@@ -33,7 +33,7 @@ test.skipIf(process.env.EVALUATOR_TEST_DOCKER !== "1" || process.platform !== "l
     session = await environment.prepare({ image, workdir: "/workspace", initialFiles: [], runtime: [], network: "none", installation: {
       id: "private-nonroot", files: [{ source: asset, target: "package.json" }], commands: [],
       probes: [{ executable: "node", args: ["-e", "if(process.env.EXPECT_TASK_USER&&process.getuid()===0)throw Error('privileged probe');require('fs').readFileSync('package.json')"] }],
-    } }, paths, "solve", signal);
+    } }, paths, "public", signal);
     const run = async (source: string) => readProcess(await session!.start({ executable: "node", args: ["-e", source], cwd: "/workspace", env: {}, input: null }, signal), signal);
     const proof = await run("if(process.getuid()!==65534)throw Error('USER changed');if(process.env.PIP_INDEX_URL!=='https://packages.example.test/simple')throw Error('pip mirror missing');const fs=require('fs');fs.writeFileSync('/logs/agent/child.log','ok',{mode:0o600});fs.mkdirSync('/workspace/readonly/nested',{recursive:true});fs.writeFileSync('/workspace/readonly/nested/export.txt','artifact',{mode:0o444});fs.chmodSync('/workspace/readonly/nested',0o555);fs.chmodSync('/workspace/readonly',0o555);fs.writeFileSync('/opt/evaluator-agent/state/proof','ok');console.log('nonroot-ok')");
     expect(proof).toMatchObject({ code: 0, stdout: "nonroot-ok\n" });

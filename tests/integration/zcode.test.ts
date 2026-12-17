@@ -142,7 +142,7 @@ test.skipIf(!enabled("local"))("ZCode binds three model protocols and uses Bash 
         auth: { value: secret, reference: null } });
       try {
         const session = await environment.prepare({ image: null, workdir: ".", runtime: solver.requirements(),
-          installation: await solver.runtimeInstallation(signal), initialFiles: [] }, paths, "solve", signal);
+          installation: await solver.runtimeInstallation(signal), initialFiles: [] }, paths, "public", signal);
         try {
           if (runtimeRoot !== undefined) expect(session.runtime?.root).toBe(runtimeRoot);
           runtimeRoot = session.runtime?.root;

@@ -1,5 +1,7 @@
 import { EvaluatorError } from "../../core/errors/evaluator-error.js";
 import { inferenceHttpError, inferenceServiceRoot } from "../shared/inference-endpoint.js";
+import { randomUUID } from "node:crypto";
+import { readFile, unlink } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { chmod, mkdir, mkdtemp, realpath, writeFile } from "node:fs/promises";
 import { ProfileNode } from "./profile-node.js";
@@ -11,6 +13,7 @@ import { agentXAssets, resolveAgentXPython } from "./runtime.js";
 const exec = promisify(execFile);
 
 type ProfileOptions = {
+  exclusive?: boolean; controlTarget?: string;
   endpoint: string; key: string; directory: string; destination: string; exportTimeoutSeconds: number;
   provider?: "vllm" | "sglang"; preset?: "full" | "timeline" | "compute" | "cache" | "bandwidth"; devices?: number[];
   nodeMetrics?: { endpoint: string; names: string[] }; analysisPython?: string; samplerPython?: string;
@@ -18,6 +21,8 @@ type ProfileOptions = {
 };
 
 export async function captureServiceProfile<T>(options: ProfileOptions, measure: () => Promise<T>, warmup?: () => Promise<void>) {
+  const global = !options.preset || options.preset === "full" || options.preset === "timeline";
+  if (global && options.exclusive !== true) throw new TypeError("Global profiling requires explicit exclusive control");
   const node = options.serviceNode ? await ProfileNode.open(options.serviceNode, options.signal) : undefined;
   let result;
   try { result = await captureWindow(options, node, measure, warmup); }
@@ -64,6 +69,25 @@ async function captureWindow<T>(options: ProfileOptions, node: ProfileNode | und
     trace = fixed ? root : await mkdtemp(join(root, "agentx-"));
     if (!fixed) await chmod(trace, 0o770);
   }
+  // The canonical trace root must be shared by every controller, including SSH aliases.
+  // Never steal a stale lease. It may be the only evidence of a live recording.
+  const owner = randomUUID();
+  const lock = join(directory, ".arsi-profile.control");
+  if (!node && !local && !options.controlTarget)
+    throw new TypeError("Remote global profiling requires a shared trace directory and profiling.controlTarget");
+  async function lease(action: "claim" | "check" | "release", active: AbortSignal) {
+    active.throwIfAborted();
+    if (node) {
+      await node.run("lease", { directory, action, owner, target: options.controlTarget }, active);
+      return;
+    }
+    if (action === "claim") {
+      await writeFile(lock, JSON.stringify({ version: 1, owner, target: options.controlTarget }), { flag: "wx", mode: 0o600 });
+      return;
+    }
+    if (JSON.parse(await readFile(lock, "utf8")).owner !== owner) throw new Error("Lost profiling lease");
+    if (action === "release") await unlink(lock);
+  }
   const collector = join(agentXAssets, "collect_profile.py");
   const args = [trace, options.destination, String(options.exportTimeoutSeconds)];
   if (fixed || options.analysisPython) {
@@ -90,47 +114,59 @@ async function captureWindow<T>(options: ProfileOptions, node: ProfileNode | und
   }
 
   signal.throwIfAborted();
-  let stop = true;
-  let stopping: Promise<void> | undefined;
-  const stopService = () => stopping ??= (async () => {
-    try {
-      const result = await post("stop_profile", fixed ? undefined : {}, AbortSignal.timeout(60000));
-      if (!result.ok) throw new Error(`HTTP ${result.status}`);
-    } catch (cause) {
-      throw new EvaluatorError("CLEANUP_FAILED", "Service stop_profile unconfirmed; check the service before collecting again", {}, { cause });
-    }
-  })();
-  let measurement: T;
-  let resources: Record<string, unknown> = {};
+  await lease("claim", signal);
+  let confirmed = true;
   try {
-    const start = await post("start_profile", fixed ? undefined : { output_dir: trace, activities: ["CPU", "NPU"], record_shapes: true,
-      with_stack: false, profile_by_stage: false }, AbortSignal.any([signal, AbortSignal.timeout(60000)]));
-    if (!start.ok) {
-      stop = start.status >= 500;
-      throw inferenceHttpError("start_profile", start.status);
+    let stop = true;
+    let stopping: Promise<void> | undefined;
+    const stopService = () => stopping ??= (async () => {
+      try {
+        const stoppingSignal = AbortSignal.timeout(60000);
+        await lease("check", stoppingSignal);
+        const result = await post("stop_profile", fixed ? undefined : {}, stoppingSignal);
+        if (!result.ok) throw new Error(`HTTP ${result.status}`);
+      } catch (cause) {
+        confirmed = false;
+        throw new EvaluatorError("CLEANUP_FAILED", "Service stop_profile unconfirmed; check the service before collecting again", {}, { cause });
+      }
+    })();
+    let measurement: T;
+    let resources: Record<string, unknown> = {};
+    try {
+      const start = await post("start_profile", fixed ? undefined : { output_dir: trace, activities: ["CPU", "NPU"], record_shapes: true,
+        with_stack: false, profile_by_stage: false }, AbortSignal.any([signal, AbortSignal.timeout(60000)]));
+      if (!start.ok) {
+        stop = start.status >= 500;
+        throw inferenceHttpError("start_profile", start.status);
+      }
+      // A loopback model URL may also be an SSH tunnel. Only sample the coordinator when node access was configured.
+      const localHost = full && (!!node || (local && (!!options.devices || !!options.samplerPython)));
+      if (options.nodeMetrics || options.devices || localHost) {
+        const sampled = await captureServiceSamples(sampler, { ...sampling, localHost }, measure, stopService);
+        measurement = sampled.measurement;
+        resources = sampled.evidence;
+      } else measurement = await measure();
+    } finally {
+      // Even a lost response to start may leave the service recording. Cleanup has its own deadline.
+      if (stop) await stopService();
     }
-    // A loopback model URL may also be an SSH tunnel. Only sample the coordinator when node access was configured.
-    const localHost = full && (!!node || (local && (!!options.devices || !!options.samplerPython)));
-    if (options.nodeMetrics || options.devices || localHost) {
-      const sampled = await captureServiceSamples(sampler, { ...sampling, localHost }, measure, stopService);
-      measurement = sampled.measurement;
-      resources = sampled.evidence;
-    } else measurement = await measure();
-  } finally {
-    // Even a lost response to start may leave the service recording. Cleanup has its own deadline.
-    if (stop) await stopService();
-  }
-  signal.throwIfAborted();
-  if (node) {
-    const stdout = await node.run("export", { trace, timeout: options.exportTimeoutSeconds, key: options.key,
-      full, resources: { ...resources, devices: options.devices ?? [] }, baseline: fixed || !!options.analysisPython,
-      analysisPython: options.analysisPython }, signal);
+    signal.throwIfAborted();
+    if (node) {
+      const stdout = await node.run("export", { trace, timeout: options.exportTimeoutSeconds, key: options.key,
+        full, resources: { ...resources, devices: options.devices ?? [] }, baseline: fixed || !!options.analysisPython,
+        analysisPython: options.analysisPython }, signal);
+      return { measurement, profile: { ...resources, ...JSON.parse(stdout), preset: full ? "full" : "timeline" } };
+    }
+    if (full) await writeFile(join(options.destination, "sampling-summary.json"),
+      JSON.stringify({ ...resources, devices: options.devices ?? [] }) + "\n");
+    const { stdout } = await exec(python.executable, ["-B", collector, ...args], { signal, encoding: "utf8",
+      env: { ...process.env, AGENTX_REDACT: options.key, AGENTX_FULL_PROFILE: full ? "1" : "" },
+      maxBuffer: 16 * 1024 * 1024, windowsHide: true });
     return { measurement, profile: { ...resources, ...JSON.parse(stdout), preset: full ? "full" : "timeline" } };
+  } finally {
+    if (confirmed) {
+      try { await lease("release", AbortSignal.timeout(10000)); }
+      catch (cause) { throw new EvaluatorError("CLEANUP_FAILED", "Profiling control release unconfirmed", {}, { cause }); }
+    }
   }
-  if (full) await writeFile(join(options.destination, "sampling-summary.json"),
-    JSON.stringify({ ...resources, devices: options.devices ?? [] }) + "\n");
-  const { stdout } = await exec(python.executable, ["-B", collector, ...args], { signal, encoding: "utf8",
-    env: { ...process.env, AGENTX_REDACT: options.key, AGENTX_FULL_PROFILE: full ? "1" : "" },
-    maxBuffer: 16 * 1024 * 1024, windowsHide: true });
-  return { measurement, profile: { ...resources, ...JSON.parse(stdout), preset: full ? "full" : "timeline" } };
 }

@@ -60,7 +60,7 @@ test.skipIf(!enabled)("Harbor Docker shared verification preserves deliverables 
   const root = await mkdtemp(join(tmpdir(), "harbor-docker-")); const environment = new DockerEnvironment(); let session: EnvironmentSession | undefined;
   try {
     const paths = { root, execution: join(root, "agent"), validation: join(root, "verifier"), products: join(root, "artifacts") };
-    session = await environment.prepare({ ...base, sharedLogs: true }, paths, "solve", signal());
+    session = await environment.prepare({ ...base, sharedLogs: true }, paths, "public", signal());
     expect((await exec(session, "test ! -f /tests/test.sh; mkdir -p /logs/artifacts; echo answer > /app/answer; echo output > /logs/artifacts/result.txt")).code).toBe(0);
     await writeFixture(root, { "task/tests/test.sh": 'test "$(cat /app/answer)" = answer || exit 5\nprintf \'{"reward":0.5,"f2p":1}\' > /logs/verifier/reward.json\nexit 1\n' });
     await session.transitionToVerification!("none", signal());
@@ -76,12 +76,12 @@ test.skipIf(!enabled)("Harbor Docker separate verification restores a declared f
   const root = await mkdtemp(join(tmpdir(), "harbor-artifacts-")); const environment = new DockerEnvironment(); const sessions: EnvironmentSession[] = [];
   try {
     const paths = { root, execution: join(root, "agent"), validation: join(root, "verifier"), products: join(root, "artifacts") };
-    const solve = await environment.prepare(base, paths, "solve", signal()); sessions.push(solve);
+    const solve = await environment.prepare(base, paths, "public", signal()); sessions.push(solve);
     await solve.transitionToVerification!(undefined, signal());
     expect((await exec(solve, "mkdir -p /logs/artifacts; printf patch > /logs/artifacts/model.patch")).code).toBe(0);
     await solve.quiesce!(signal());
     const artifact = await solve.exportState({ kind: "artifacts", workdir: "/app", paths: ["/logs/artifacts/model.patch"] }, join(paths.products, "artifacts.tar"), signal());
-    const verify = await environment.prepare({ ...base, workdir: "/grading" }, paths, "verify", signal()); sessions.push(verify);
+    const verify = await environment.prepare({ ...base, workdir: "/grading" }, paths, "private", signal()); sessions.push(verify);
     await verify.restoreState(artifact, signal());
     expect((await exec(verify, "cat /logs/artifacts/model.patch")).stdout).toBe("patch");
     await expect(solve.exportState({ kind: "artifacts", workdir: "/app", paths: ["/logs/artifacts/missing"] }, join(paths.products, "missing.tar"), signal())).rejects.toThrow();

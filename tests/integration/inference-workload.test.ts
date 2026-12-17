@@ -25,7 +25,7 @@ test("one target expands structured and native workloads, rejects legacy selecto
       await writeFile(file, stringify({ protocol: "infer-engine", evaluation: { target: "blue", ...evaluation }, benchmark: { name, config, scenario } }));
       return (await loadConfig(file, {}, { WORKLOAD_TEST_KEY: "fixture-reference" }, { registry })).experiment;
     }
-    const request = { name: "aisbench", concurrency: [1, 8], collect: "all" };
+    const request = { name: "aisbench", concurrency: [1, 8], profiling: { exclusive: true }, collect: "all" };
     const named = await load({ ...request, workload: { type: "dataset", dataset: "textvqa_gen_base64", requests: 8 } });
     expect(named.benchmark).toMatchObject({ name: "aisbench-native",
       config: { datasets: "textvqa_gen_base64", dataCount: 8, concurrency: [1, 8], measurementMode: "all", profiling: { serviceNode: "serving" } } });

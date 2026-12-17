@@ -47,7 +47,7 @@ test("vLLM constrained completions keep scoreless SIDs, isolate failures and rep
     await writeFile(manifestPath, JSON.stringify({ ...manifest, prefix2Sha256: "0".repeat(64) }));
     const yaml = join(dir, "experiment.yaml");
     await writeFile(yaml, stringify({ protocol: "infer-engine", benchmark: { name: "recommendation", config: { constraintManifest: manifestPath } }, evaluation: { target: { service: { engine: "vllm", model: "onerec", traceDirectory: join(dir, "trace"), base_url: "http://127.0.0.1:" + addr.port },
-      load: { tokenizer: join(dir, "tokenizer"), recommendation: { pythonExecutable: execFileSync(process.platform === "win32" ? "python" : "python3", ["-c", "import sys; print(sys.executable)"], { encoding: "utf8" }).trim() } } }, collect: "all", profiling: { preset: "timeline", exportTimeoutSeconds: 1 }, workload: { type: "custom", inputs: [{ length: 3, file: "prompts" }], prefix1File: "p1", prefix2File: "p2", warmup: 1, requests: 2 } },
+      load: { tokenizer: join(dir, "tokenizer"), recommendation: { pythonExecutable: execFileSync(process.platform === "win32" ? "python" : "python3", ["-c", "import sys; print(sys.executable)"], { encoding: "utf8" }).trim() } } }, collect: "all", profiling: { exclusive: true, preset: "timeline", exportTimeoutSeconds: 1 }, workload: { type: "custom", inputs: [{ length: 3, file: "prompts" }], prefix1File: "p1", prefix2File: "p2", warmup: 1, requests: 2 } },
       output: { directory: join(dir, "runs") } }));
     const out: string[] = [], errors: string[] = [];
     const io = { out: (s: string) => out.push(s), error: (s: string) => errors.push(s) };

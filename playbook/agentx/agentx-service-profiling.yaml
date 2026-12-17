@@ -22,5 +22,6 @@ evaluation:
   concurrency: [ 1, 8 ]
   collect: all
   profiling:
+    exclusive: true
     traces: 8
     exportTimeoutSeconds: 1800

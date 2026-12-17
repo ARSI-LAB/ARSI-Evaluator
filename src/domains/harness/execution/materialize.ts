@@ -14,7 +14,7 @@ export const materializeHarness: NonNullable<EvaluationProtocol["materialize"]> 
   const base = { phase: "prepare", unitId: task.input.id, ...(attemptId ? { attemptId } : {}) };
   const materialize = async (spec: EnvironmentSpec, purpose: "solve" | "verify", stageSignal: AbortSignal) => {
     stageSignal.throwIfAborted();
-    const phase = purpose === "solve" ? "solveEnvironment" : "verifyEnvironment";
+    const phase = purpose;
     const operation = new LiveOperation(onProgress, { ...base,
       message: `Preparing ${purpose === "solve" ? "solve" : "verify"} image and runtime environment` }, undefined, undefined,
       `${roundId}/${task.input.id}/${phase}`, purpose === "verify" || task.verifyEnv === null);

@@ -46,7 +46,8 @@ export function harness(root: string, options: { fail?: string | readonly string
       },
     },
     environment: {
-      async prepare(spec, paths, phase) {
+      async prepare(spec, paths, access) {
+        const phase = access === "public" ? "solve" : "verify";
         step(`${phase}.environment`);
         if (phase === "solve" && !spec.runtime.some(requirement => requirement.name === "node")) throw new Error("solver runtime lost");
         const workspace = join(root, "workspaces", paths.root.split(/[\\/]/).at(-1)!, phase); await mkdir(workspace, { recursive: true });

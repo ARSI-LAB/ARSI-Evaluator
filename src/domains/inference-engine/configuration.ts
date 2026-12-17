@@ -197,7 +197,7 @@ export const inferenceConfiguration: Pick<ProtocolRegistration, "normalize" | "r
     if (profiling) {
       const policy = record(raw.profiling, "evaluation.profiling");
       const unit = adapter?.profilingUnit ?? "requests";
-      rejectUnknown(policy, ["preset", unit, "exportTimeoutSeconds"], "evaluation.profiling");
+      rejectUnknown(policy, ["preset", unit, "exportTimeoutSeconds", "exclusive", "controlTarget"], "evaluation.profiling");
       config.profiling = { ...without(service, [...Object.keys(model), "ssh", "engine", "telemetry"]),
         provider: engine, ...(service.ssh ? { serviceNode: service.ssh } : {}), ...without(policy, [unit]), ...(policy[unit] === undefined ? {} : { traceCount: policy[unit] }) };
     }

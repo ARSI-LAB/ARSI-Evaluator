@@ -35,3 +35,4 @@ evaluation:
     requests: 16
   concurrency: [ 1, 8 ]
   collect: all
+  profiling: { exclusive: true }

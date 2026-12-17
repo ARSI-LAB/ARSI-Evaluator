@@ -27,4 +27,4 @@ evaluation:
     prefix2File: ${GR_PREFIX2_FILE}
   concurrency: [ 1 ]
   collect: all
-  profiling: { preset: full, requests: 1 }
+  profiling: { exclusive: true, preset: full, requests: 1 }

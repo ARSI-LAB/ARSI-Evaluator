@@ -38,13 +38,13 @@ function preparationMetrics(round: PreparationRound) {
       units: distribution(round.units.flatMap(task => task.durationMs === null ? [] : [task.durationMs])),
       environmentTimeouts: round.units.flatMap(task => Object.entries(task.environmentTimeouts ?? {}).map(([phase, timing]) =>
         ({ unitId: task.unitId, phase, ...timing }))),
-      environments: Object.fromEntries((["solveEnvironment", "verifyEnvironment"] as const).map(phase => [phase,
+      environments: Object.fromEntries([...new Set(round.units.flatMap(unit => Object.keys(unit.phaseDurationMs)))].map(phase => [phase,
         distribution(round.units?.flatMap(task => {
           const elapsed = task.phaseDurationMs[phase];
           return elapsed === undefined ? [] : [elapsed];
         }) ?? []),
       ])),
-      images: Object.fromEntries((["imageMs", "runtimeMs", "solverMs"] as const).map(phase => [phase,
+      images: Object.fromEntries((["imageMs", "runtimeMs", "executorMs"] as const).map(phase => [phase,
         distribution(round.units?.flatMap(task => Object.values(task.imagePhaseDurationMs ?? {}).map(timing =>
           timing[phase])) ?? []),
       ])),

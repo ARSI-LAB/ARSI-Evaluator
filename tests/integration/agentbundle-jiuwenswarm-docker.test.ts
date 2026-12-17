@@ -76,7 +76,7 @@ test.skipIf(!dockerEnabled || !hostUv || checkout === "")(
           installation,
         },
         { root, execution: agentDir, validation: join(root, "verifier"), products: join(root, "artifacts") },
-        "solve",
+        "public",
         signal,
       );
       try {

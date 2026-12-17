@@ -21,7 +21,7 @@ function preparationRound(id: string, startedAt = "2026-09-18T00:00:00.000Z"): P
     startedAt, deadlineAt: "2026-09-18T00:01:00.000Z", finishedAt: "2026-09-18T00:00:10.000Z", status: "ready",
     units: [{ unitId: "pass", status: "ready", queuedAt: startedAt, startedAt,
       finishedAt: "2026-09-18T00:00:10.000Z", queueDurationMs: 20, durationMs: 7000,
-      phaseDurationMs: { solveEnvironment: 6000, verifyEnvironment: 1000 } }],
+      phaseDurationMs: { solve: 6000, verify: 1000 } }],
   };
 }
 

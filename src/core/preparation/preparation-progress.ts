@@ -3,7 +3,7 @@ import type { ProgressListener } from "../progress/progress.js";
 
 export function imagePreparationProgress(
   unitId: string,
-  purpose: "solve" | "verify",
+  purpose: string,
   onProgress?: ProgressListener,
 ): (timing: EnvironmentImageReady) => void {
   return timing => {

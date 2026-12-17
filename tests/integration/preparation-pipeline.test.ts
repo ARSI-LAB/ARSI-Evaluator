@@ -37,7 +37,7 @@ async function fixture(budget = 20) {
     if (task.verifyEnv) task.verifyEnv.image = `${args[0].id}:verify`;
     return task;
   };
-  components.environment.materialize = async spec => ({ ...spec, preparationTiming: { imageMs: 2, runtimeMs: 1, solverMs: 0, cache: { image: "image" } } });
+  components.environment.materialize = async spec => ({ ...spec, preparationTiming: { imageMs: 2, runtimeMs: 1, executorMs: 0, cache: { image: "image" } } });
   const prepare = components.environment.prepare.bind(components.environment);
   components.environment.prepare = async (...args) => {
     const session = await prepare(...args);
@@ -203,7 +203,7 @@ test.each(["pipeline", "batch"])("%s preparation timeout remains task-local and 
     if (spec.image === "a" || spec.image === "a:verify") {
       await delay(120, undefined, { signal });
       progress?.({ imageMs: 120, cache: "reference" });
-      return { ...spec, preparationTiming: { imageMs: 120, runtimeMs: 1, solverMs: 0, cache: { image: "reference" } } };
+      return { ...spec, preparationTiming: { imageMs: 120, runtimeMs: 1, executorMs: 0, cache: { image: "reference" } } };
     }
     return materialize(spec, signal, progress);
   };
@@ -449,7 +449,7 @@ test.each(["solve", "verify"] as const)("environment deadlines drain blocked %s 
   const timings = snapshot.run.preparationRounds?.[0]?.units;
   for (const id of ["a", "c"]) {
     const timing = timings?.find(task => task.unitId === id);
-    expect(timing?.phaseDurationMs[phase === "solve" ? "solveEnvironment" : "verifyEnvironment"]).toBeGreaterThan(0);
+    expect(timing?.phaseDurationMs[phase === "solve" ? "solve" : "verify"]).toBeGreaterThan(0);
     expect(timing?.finishedAt).not.toBeNull();
   }
 });

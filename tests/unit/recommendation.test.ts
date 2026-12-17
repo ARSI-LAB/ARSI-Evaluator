@@ -26,7 +26,7 @@ test.each(["sglang", "vllm"])("%s validates request counts independently for eac
     scenario: "custom", inputs: [{ length: 128, file: "prompts" }], prefix1File: "p1", prefix2File: "p2",
     concurrency: [1, 4, 2], warmup: 8, requests: 4,
   };
-  const profiling = { provider, traceDirectory: "/traces" };
+  const profiling = { exclusive: true, provider, traceDirectory: "/traces" };
   const both = { ...point, measurementMode: "all", profiling: { ...profiling, traceCount: 4 } };
   const diagnostic = { ...both, measurementMode: "profiling", requests: 1 };
 

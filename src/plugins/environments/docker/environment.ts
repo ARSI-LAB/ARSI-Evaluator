@@ -685,7 +685,7 @@ export class DockerEnvironment implements Environment {
           : prepareMain(active, verifyKey);
       })
       : await prepareMain(signal);
-    const solverMs = spec.installation ? runtimeMs : 0;
+    const executorMs = spec.installation ? runtimeMs : 0;
     if (spec.installation) runtimeMs = 0;
     const solverImage = runtime.installation ? { image: runtime.image, digest: runtime.digest, runtime: runtime.installation } : null;
     const launchImage = await this.addressableImage(runtime.image, signal);
@@ -715,15 +715,18 @@ export class DockerEnvironment implements Environment {
       kind: "docker", platform, platformResolution: resolution, baseImage, runtime, solverImage: solverImage ?? null,
       launchImage, gatewayImage, gatewayDigest, serviceImages,
     };
-    return { prepared, preparationTiming: { imageMs, runtimeMs, solverMs, cache } };
+    return { prepared, preparationTiming: { imageMs, runtimeMs, executorMs, cache } };
   }
   async prepare(
     spec: EnvironmentSpec,
     paths: RuntimePaths,
-    phase: "solve" | "verify",
+    access: "public" | "private",
     signal: AbortSignal,
     activity?: ActivityListener,
   ): Promise<EnvironmentSession> {
+    if (!["public", "private"].includes(access) || (access === "public" && spec.build?.visibility === "verifier"))
+      throw new TypeError("Invalid environment access to private materials");
+    const phase: "solve" | "verify" = access === "public" ? "solve" : "verify";
     signal.throwIfAborted();
     this.validatePreparation(spec, phase);
     const workdir = containerWorkdir(spec.workdir);

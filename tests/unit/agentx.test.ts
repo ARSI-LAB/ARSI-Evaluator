@@ -216,7 +216,7 @@ test("each independent measurement links to its own attempt directory", async ()
   const profiling = structuredClone(formal);
   profiling.key = { ...formal.key, unitId: formal.key.unitId + "-profiling", attemptId: "diagnostic" };
   inferenceResult(profiling)!.measurement!.observations = { ...normalizeAgentXExport(profileExport(), { ...workload, collection: { type: "profiling",
-    profiling: { traceDirectory: "/shared", exportTimeoutSeconds: 5 } } }, lexicon),
+    profiling: { exclusive: true, traceDirectory: "/shared", exportTimeoutSeconds: 5 } } }, lexicon),
     deviceProfile: { status: "measured", traceDirectory: "/shared", exports: [{ deviceEvidence: true }] } };
   value.records.push(profiling);
   value.run.units = testUnits(value.records.map(r => r.key.unitId));
@@ -228,7 +228,7 @@ test("each independent measurement links to its own attempt directory", async ()
 });
 
 test("a later point is held if the service profiler could still be running", async () => {
-  const bench = new AgentXBenchmark(parseAgentXConfig({ concurrency: [1, 8], measurementMode: "all", profiling: { traceDirectory: "/shared" } }), "local");
+  const bench = new AgentXBenchmark(parseAgentXConfig({ concurrency: [1, 8], measurementMode: "all", profiling: { exclusive: true, traceDirectory: "/shared" } }), "local");
   const value = snapshot();
   const formal = value.records[0];
   if (!formal) throw new Error("Missing fixture");
@@ -236,11 +236,11 @@ test("a later point is held if the service profiler could still be running", asy
   inferenceResult(formal)!.steps = [{ name: "profiling", evidencePath: "profiling", errors: [], measurement: null, verdict: null,
     startedAt: formal.startedAt, finishedAt: formal.finishedAt }];
   formal.executionStatus = "failed";
-  formal.errors = [classifyError(new Error("AgentX stop_profile unconfirmed"), { phase: "solve" })];
+  formal.errors = [classifyError(new Error("control lost"), { phase: "solve", fallbackCode: "CLEANUP_FAILED" })];
   await expect(bench.validatePrerequisites(next, async () => value)).rejects.toThrow(/cleanup unconfirmed/u);
   formal.errors = [classifyError(new Error("No rank exports"), { phase: "solve" })];
   await expect(bench.validatePrerequisites(next, async () => value)).resolves.toBeUndefined();
-  expect(() => parseAgentXConfig({ concurrency: [1, 8], profiling: { traceDirectory: "/shared", traceCount: 4 } })).toThrow(/cover every concurrency/u);
+  expect(() => parseAgentXConfig({ concurrency: [1, 8], profiling: { exclusive: true, traceDirectory: "/shared", traceCount: 4 } })).toThrow(/cover every concurrency/u);
   expect(() => parseAgentXReplayConfig({ telemetry: { msprof: {} } })).toThrow(/benchmark.config.profiling/u);
 });
 
@@ -255,7 +255,7 @@ test.each([
   ["profiling", ["c1-profiling", "c8-profiling"]],
   ["all", ["c1", "c8"]],
 ] as const)("one YAML selector schedules %s and preserves diagnostic-only report points", async (mode, suffixes) => {
-  const config = parseAgentXConfig({ measurementMode: mode, concurrency: [1, 8], profiling: { traceDirectory: "/shared" } });
+  const config = parseAgentXConfig({ measurementMode: mode, concurrency: [1, 8], profiling: { exclusive: true, traceDirectory: "/shared" } });
   const bench = new AgentXBenchmark(config, "local");
   const data = snapshot();
   if (!data.run.source) throw new Error("Missing fixture source");

@@ -532,7 +532,7 @@ test("cancellation during the solve-to-verify handoff waits for the same disposa
   const dispose = vi.fn(async () => { releasing.resolve(); await release.promise; });
   components.environment.prepare = async (...args) => {
     const session = await prepare(...args);
-    if (args[2] === "solve") {
+    if (args[2] === "public") {
       session.quiesce = async () => {};
       session.dispose = dispose;
     }
@@ -564,7 +564,7 @@ async function latePreparationFixture() {
   const disposeSignals: AbortSignal[] = []; const disposeWasAborted: boolean[] = [];
   value.components.environment.prepare = async (...args) => {
     const session = await original(...args);
-    if (args[2] === "solve") { solve = session; session.dispose = async () => {}; return session; }
+    if (args[2] === "public") { solve = session; session.dispose = async () => {}; return session; }
     verify = session; session.dispose = async active => { disposeSignals.push(active); disposeWasAborted.push(active.aborted); disposed.resolve(); };
     entered.resolve(); await release.promise; return session;
   };

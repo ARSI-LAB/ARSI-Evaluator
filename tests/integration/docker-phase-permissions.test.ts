@@ -61,7 +61,7 @@ test.skipIf(!enabled).each(combinations)("solve user %s and grading user %s use 
   try {
     shared = await environment.prepare({
       ...task.solveEnv, network: "none", initialFiles: [{ source: input, target: "initial" }],
-    }, paths("shared"), "solve", signal);
+    }, paths("shared"), "public", signal);
     await shared.upload(input, "uploaded", signal);
     const solved = await run(shared, `const f=require('node:fs');const a=require('node:assert/strict');
       a.equal(process.getuid(), ${solve === "root" ? 0 : 1000});
@@ -89,7 +89,7 @@ test.skipIf(!enabled).each(combinations)("solve user %s and grading user %s use 
 
     separate = await environment.prepare({
       ...task.solveEnv, sharedLogs: false, network: "none", executionUsers: { verify },
-    }, paths("separate"), "verify", signal);
+    }, paths("separate"), "private", signal);
     await separate.restoreState(exported, signal);
     const restored = await run(separate, `const f=require('node:fs');const a=require('node:assert/strict');
       a.equal(f.readFileSync('answer','utf8'),'42');a.equal(f.statSync('answer').uid,process.getuid());

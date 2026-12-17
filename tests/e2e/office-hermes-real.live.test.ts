@@ -101,7 +101,7 @@ test("AgentBundleSolver 用真实模型解真实 office 任务，官方 docker v
       ],
       runtime: solver.requirements(),
       installation,
-    }, paths, "solve", signal);
+    }, paths, "public", signal);
     const prepared = await solver.prepare(session, context);
     try {
       const instruction = await readFile(join(taskDir, "instruction.md"), "utf8");

@@ -175,12 +175,12 @@ export async function executeAttempt(
       },
       async acquire({ spec, stage, access, scope: owner, signal: requested, activity }) {
         signal.throwIfAborted();
-        if (!/^[a-z][a-z0-9_-]{0,63}$/u.test(stage) || !["public", "private"].includes(access))
+        if (!/^[a-z][a-z0-9_-]{0,63}$/u.test(stage) || !["public", "private"].includes(access) || (access === "public" && spec.build?.visibility === "verifier"))
           throw new TypeError("Invalid environment request");
         const active = requested ? AbortSignal.any([signal, requested]) : signal;
         const lease = await (owner?.resources ?? context.resources).acquire({
           ownership: "owned", key: "environment-" + stage,
-          create: () => environment.prepare(spec, paths, access === "public" ? "solve" : "verify", active, activity),
+          create: () => environment.prepare(spec, paths, access, active, activity),
           cleanup: { release: (session, cleanup) => session.dispose(cleanup.signal) },
         });
         sessionNames.set("environment-" + stage + ".release", lease.value.id);

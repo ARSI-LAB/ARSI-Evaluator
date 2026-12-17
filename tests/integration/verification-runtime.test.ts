@@ -89,7 +89,7 @@ test.each(["batch", "pipeline", "worker"] as const)("%s prepares solver, solve, 
       expect(spec.installation).toBeUndefined();
       expect(spec.runtime).toEqual([]);
     }
-    return { ...spec, preparationTiming: { imageMs: 1, runtimeMs: 2, solverMs: 3 } } satisfies EnvironmentSpec;
+    return { ...spec, preparationTiming: { imageMs: 1, runtimeMs: 2, executorMs: 3 } } satisfies EnvironmentSpec;
   };
   runtime.materialize = async task => { calls.push(`${task.input.id}:private`); return { image: "private-image" }; };
   if (mode === "worker") {

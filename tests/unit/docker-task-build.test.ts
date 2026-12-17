@@ -326,7 +326,7 @@ test.each(["", "    ", "\t"])("builds task Dockerfiles with %j instruction inden
   expect(ready.preparationTiming?.cache).toEqual({ image: "built", runtime: "image" });
   expect(ready.preparationTiming?.imageMs).toBeGreaterThanOrEqual(0);
   expect(ready.preparationTiming?.runtimeMs).toBeGreaterThanOrEqual(0);
-  expect(ready.preparationTiming?.solverMs).toBe(0);
+  expect(ready.preparationTiming?.executorMs).toBe(0);
   const built = await readFile(log, "utf8");
   expect(built).toContain(`${indent}from fixture/base AS build\nARG HF_ENDPOINT\nARG PIP_INDEX_URL`);
   expect(built).toContain(`${indent}FROM build\nARG HF_ENDPOINT\nARG PIP_INDEX_URL`);
@@ -619,7 +619,7 @@ test("private verifier build receipts cannot launch a solve environment", async 
   const { environment, spec } = await fixture("FROM fixture/base\n");
   const privateSpec = { ...spec, build: { ...spec.build, visibility: "verifier" as const } };
   const root = join(spec.build.context, "attempt");
-  await expect(environment.prepare(privateSpec, { root, execution: join(root, "agent"), validation: join(root, "verifier"), products: join(root, "artifacts") }, "solve", AbortSignal.timeout(1000))).rejects.toThrow(/Private verifier/);
+  await expect(environment.prepare(privateSpec, { root, execution: join(root, "agent"), validation: join(root, "verifier"), products: join(root, "artifacts") }, "public", AbortSignal.timeout(1000))).rejects.toThrow(/Private verifier/);
 });
 
 test.skipIf(process.platform === "win32")("task image cache distinguishes file and directory modes without changing the content source lock", async () => {

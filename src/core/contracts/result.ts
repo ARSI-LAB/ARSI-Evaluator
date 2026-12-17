@@ -190,9 +190,9 @@ export type UnitPreparationTiming = {
   finishedAt: string | null;
   queueDurationMs: number | null;
   durationMs: number | null;
-  phaseDurationMs: Partial<Record<"solveEnvironment" | "verifyEnvironment", number>>;
-  imagePhaseDurationMs?: { solve?: EnvironmentPreparationTimings; verify?: EnvironmentPreparationTimings };
-  environmentTimeouts?: { solve?: PreparationStageTiming; verify?: PreparationStageTiming };
+  phaseDurationMs: Partial<Record<string, number>>;
+  imagePhaseDurationMs?: Record<string, EnvironmentPreparationTimings>;
+  environmentTimeouts?: Record<string, PreparationStageTiming>;
   error?: string;
   failure?: Failure;
 };

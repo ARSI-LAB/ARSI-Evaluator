@@ -160,7 +160,7 @@ export class AgentXBenchmark implements WorkloadBenchmark {
     for (const record of records) {
       const diagnostic = inferenceResult(record)?.steps?.find(step => step.name === "profiling");
       if (!diagnostic && !record.key.unitId.endsWith("-profiling")) continue;
-      if (record.errors.some(error => error.message.includes("stop_profile unconfirmed")) ||
+      if (record.errors.some(error => error.code === "CLEANUP_FAILED" || error.code === "CLEANUP_TIMEOUT") ||
           (record.executionStatus === "cancelled" && !diagnostic?.verdict) || record.cleanupStatus === "unconfirmed")
         throw new Error(`Profiling skipped: service cleanup unconfirmed after ${record.key.unitId}; inspect the profiler before running ${ref.id}`);
     }

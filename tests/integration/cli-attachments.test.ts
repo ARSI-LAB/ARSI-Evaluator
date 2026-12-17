@@ -144,7 +144,7 @@ for (const kind of ["local", "docker"] as const) {
           image: docker ? PINNED_NODE_IMAGE : null, workdir: docker ? "/workspace" : ".", initialFiles,
           runtime: solver.requirements(), installation: await solver.runtimeInstallation(signal),
           ...(docker ? { network: "model-api" } : {}),
-        }, paths, "solve", signal);
+        }, paths, "public", signal);
         try {
           const task = { id: name, prompt: "查看两份附件", attachments };
           const textOnly = new Solver({ ...binding, model: { ...binding.model, inputModalities: ["text"] } });

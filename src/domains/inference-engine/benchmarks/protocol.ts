@@ -26,7 +26,7 @@ export function inferenceProtocol(config: EffectiveConfig, benchmark: UnitSource
     },
     async materialize(value, { executor, environment, prepareEnvironment, installation: describe }) {
       const task = parseWorkload(value);
-      return prepareEnvironment("solve", async signal => {
+      return prepareEnvironment("load", async signal => {
         if (!executor || !environment.materialize) throw new TypeError("Invalid workload preparation");
         const installation = await describe(signal);
         if (installation && !environment.supportsRuntimeInstallation) throw new Error("Environment cannot install the workload runtime");

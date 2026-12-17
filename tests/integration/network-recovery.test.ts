@@ -31,7 +31,7 @@ test.each(["solve", "verify"] as const)("a %s image build failure never starts a
   const prepare = value.components.environment.prepare.bind(value.components.environment);
   let builds = 0;
   value.components.environment.prepare = async (...args) => {
-    if (args[2] === phase) {
+    if (args[2] === (phase === "solve" ? "public" : "private")) {
       builds++;
       throw new EvaluatorError("ENV_IMAGE_BUILD_FAILED", "HTTP 503", { operation: "build" });
     }

@@ -77,7 +77,7 @@ test.for(["standard", "native", "configured"])("%s SSH measurements commit a com
         load: { ssh: sshConfig.remote.ssh, tokenizer: "/model", aisbench: { version: "fixture", pythonExecutable: "/python", workRoot: "/jobs" } } },
       ...(scenario === "configured" ? { workload: { type: "native", remoteFile: "/native.py" } } :
         { workload: { type: "dataset", dataset: "textvqa_gen_base64", requests: 2 }, concurrency: scenario === "native" ? [1, 8] : [16] }),
-        ...(scenario === "native" ? { collect: "all", profiling: { exportTimeoutSeconds: 10 } } : {}),
+        ...(scenario === "native" ? { collect: "all", profiling: { exclusive: true, exportTimeoutSeconds: 10 } } : {}),
       }, benchmark: { name: "aisbench", config: { engineMetrics: ["vllm:running"] } },
       output: { directory: join(root, "runs") },
     }));

@@ -58,7 +58,7 @@ test.each(["all", "profiling", "stop-error", "invalid-performance", ...(process.
         benchmark: { name: "recommendation" }, evaluation: { target: { service: { model: "fixture", base_url: "http://127.0.0.1:" + addr.port, engine: "sglang", ...(mode === "full-hardware" ? { devices: [4] } : {}), traceDirectory: join(root, "server"),
           telemetry: { ascend: { endpoint: "http://127.0.0.1:" + addr.port + "/npu", deviceId: 4, chipId: 0 } } },
           load: { recommendation: { pythonExecutable: execFileSync(process.platform === "win32" ? "python" : "python3", ["-c", "import sys; print(sys.executable)"], { encoding: "utf8" }).trim() } } }, workload: { type: "custom", inputs: [{ length: 128, file: "inputs" }],
-          prefix1File: "p1", prefix2File: "p2", requests: 2, warmup: 1 }, concurrency: [1, 2], collect: mode === "profiling" ? "profiling" : "all", profiling: { preset: "full", requests: 2, exportTimeoutSeconds: 10 } },
+          prefix1File: "p1", prefix2File: "p2", requests: 2, warmup: 1 }, concurrency: [1, 2], collect: mode === "profiling" ? "profiling" : "all", profiling: { exclusive: true, preset: "full", requests: 2, exportTimeoutSeconds: 10 } },
         output: { directory: join(root, "results") } }));
       const out: string[] = [], errors: string[] = [];
       const io = { out: (s: string) => out.push(s), error: (s: string) => errors.push(s) };

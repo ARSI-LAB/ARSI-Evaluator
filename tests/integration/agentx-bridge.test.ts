@@ -181,7 +181,7 @@ test.skipIf(!python).each(["standard", "service-collections", "profile-failure",
           ...(dual && { engine: "vllm", traceDirectory: join(root, "traces") }) },
         load: { tokenizer: ready.tokenizer, agentx: { pythonExecutable: python, cacheDir: join(root, "cache"),
           requestTimeoutSeconds: dual ? 30 : 10, ...(!dual && { networkLatency: { mode: "automatic", pingIntervalSeconds: 0.2 } }) } },
-      }, workload: dual ? { type: "replay", traces: 8 } : { type: "time-window", durationSeconds: 60 }, concurrency: dual && !rejected && !only ? [1, 8] : [1], ...(dual && { collect: only ? "profiling" : "all", profiling: { preset: "timeline", exportTimeoutSeconds: 5 } }) },
+      }, workload: dual ? { type: "replay", traces: 8 } : { type: "time-window", durationSeconds: 60 }, concurrency: dual && !rejected && !only ? [1, 8] : [1], ...(dual && { collect: only ? "profiling" : "all", profiling: { exclusive: true, preset: "timeline", exportTimeoutSeconds: 5 } }) },
       environment: "local", output: { directory: join(root, "runs") },
     }));
     const config = await loadConfig(configPath, {}, { ...process.env, AGENTX_FIXTURE_KEY: ready.key });

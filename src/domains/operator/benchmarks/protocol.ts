@@ -71,7 +71,7 @@ export function operatorProtocol(benchmark: UnitSource): EvaluationProtocol<Prep
         ...(result.score !== undefined && { score: result.score }) };
     },
     async materialize(value, { environment, prepareEnvironment }) {
-      return prepareEnvironment("verify", async signal => {
+      return prepareEnvironment("kernel", async signal => {
         if (!isPreparedOperatorTask(value) || !environment.materialize) throw new TypeError("Invalid kernel preparation");
         const spec = await environment.materialize(value.environment, signal);
         return { ...value, environment: spec };

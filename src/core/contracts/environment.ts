@@ -46,7 +46,7 @@ export type EnvironmentPreparationContext = { unitId: string; phase: "solve" | "
 export type EnvironmentPreparationTimings = {
   imageMs: number;
   runtimeMs: number;
-  solverMs: number;
+  executorMs: number;
   cache?: Partial<Record<"image" | "runtime" | "solver", PreparationCacheSource>>;
 };
 
@@ -216,7 +216,7 @@ export interface Environment {
   prepare(
     spec: EnvironmentSpec,
     paths: RuntimePaths,
-    phase: "solve" | "verify",
+    access: "public" | "private",
     signal: AbortSignal,
     activity?: ActivityListener,
   ): Promise<EnvironmentSession>;

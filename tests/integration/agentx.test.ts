@@ -84,7 +84,7 @@ test("paired steps lock the same corpus and concurrency and skip diagnostics on 
   const dir = await root();
   await writeFile(join(dir, "traces.jsonl"), '{"id":"trace"}\n');
   const bench = new AgentXBenchmark(parseAgentXConfig({ localPath: dir, cacheDir: join(dir, "cache"), concurrency: [1, 8],
-    measurementMode: "all", profiling: { traceDirectory: resolve(dir, "traces") } }), "local");
+    measurementMode: "all", profiling: { exclusive: true, traceDirectory: resolve(dir, "traces") } }), "local");
   const source = await bench.resolveSource(null, signal());
   const refs: EvaluationUnit[] = [];
   for await (const ref of bench.enumerate(source, signal())) refs.push(ref);
@@ -143,7 +143,7 @@ test.each(["installation", "environment"] as const)("batch preparation limits th
   expect(result.records[0]).toMatchObject({ executionStatus: "failed", errors: [{ code: "ENV_PREPARATION_TIMEOUT" }] });
   const timing = result.run.preparationRounds?.[0]?.units?.[0];
   expect(timing?.environmentTimeouts?.solve).toMatchObject({ baseSeconds: 0.05, multiplier: 1, finishedAt: expect.any(String) });
-  expect(timing?.phaseDurationMs.solveEnvironment).toBeGreaterThan(0);
+  expect(timing?.phaseDurationMs.load).toBeGreaterThan(0);
   expect(materialize).toHaveBeenCalledTimes(slow === "environment" ? 1 : 0);
   expect(execute).not.toHaveBeenCalled();
 });
@@ -307,7 +307,7 @@ test.each([
   const path = resolve(await root()), directory = join(path, "tokenizer");
   await mkdir(directory); await writeFile(join(directory, "tokenizer.json"), "controlled-tokenizer");
   const paths = { root: path, execution: join(path, "agent"), validation: join(path, "verifier"), products: join(path, "artifacts") };
-  const session = await new LocalEnvironment(path).prepare({ workdir: ".", image: null, initialFiles: [], runtime: [] }, paths, "solve", signal());
+  const session = await new LocalEnvironment(path).prepare({ workdir: ".", image: null, initialFiles: [], runtime: [] }, paths, "public", signal());
   cleanup.push(() => session.dispose(signal()));
   const stop = vi.fn(async () => {});
   async function* stream(text: string) { yield Buffer.from(text); }

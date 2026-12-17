@@ -440,9 +440,12 @@ export class LocalEnvironment implements Environment {
   async prepare(
     spec: EnvironmentSpec,
     paths: RuntimePaths,
-    phase: "solve" | "verify",
+    permission: "public" | "private",
     signal: AbortSignal,
   ): Promise<EnvironmentSession> {
+    if (!["public", "private"].includes(permission) || (permission === "public" && spec.build?.visibility === "verifier"))
+      throw new TypeError("Invalid environment access to private materials");
+    const phase = permission === "public" ? "solve" : "verify";
     aborted(signal);
     if (spec.services) throw new LocalEnvironmentError("ENV_CAPABILITY_UNSUPPORTED", "local environment cannot create container services");
     if (typeof spec.network === "object")

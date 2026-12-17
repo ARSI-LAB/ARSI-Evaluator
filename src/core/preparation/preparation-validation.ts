@@ -29,7 +29,7 @@ export function validPreparationBudget(value: Record<string, unknown>): boolean 
 export function assertEnvironmentTimeouts(value: unknown): void {
   if (value === undefined) return;
   if (!object(value) || !Object.entries(value).every(([phase, timing]) =>
-    ["solve", "verify"].includes(phase) && object(timing) &&
+    /^[a-z][a-z0-9_-]{0,63}$/u.test(phase) && object(timing) &&
     typeof timing.baseSeconds === "number" && Number.isFinite(timing.baseSeconds) && timing.baseSeconds > 0 &&
     positiveInteger(timing.concurrency) && timing.multiplier === Math.min(Number(timing.concurrency), 10) &&
     timing.timeoutSeconds === timing.baseSeconds * Number(timing.multiplier) &&
@@ -42,7 +42,7 @@ export function assertEnvironmentTimeouts(value: unknown): void {
     throw new TypeError("Invalid environment preparation timeout evidence");
 }
 function imageTiming(value: unknown): boolean {
-  if (!object(value) || !["imageMs", "runtimeMs", "solverMs"].every(key => duration(value[key]))) return false;
+  if (!object(value) || !["imageMs", "runtimeMs", "executorMs"].every(key => duration(value[key]))) return false;
   if (value.cache === undefined) return true;
   return object(value.cache) && Object.entries(value.cache).every(([key, source]) =>
     ["image", "runtime", "solver"].includes(key) && typeof source === "string" &&
@@ -72,12 +72,12 @@ export function assertPreparationDiagnostics(value: unknown): void {
       (task.queueDurationMs !== null && !duration(task.queueDurationMs)) ||
       (task.durationMs !== null && !duration(task.durationMs)) ||
       !object(task.phaseDurationMs) || !Object.entries(task.phaseDurationMs).every(([key, elapsed]) =>
-        ["solveEnvironment", "verifyEnvironment"].includes(key) && duration(elapsed)) ||
+        /^[a-z][a-z0-9_-]{0,63}$/u.test(key) && duration(elapsed)) ||
       (task.error !== undefined && typeof task.error !== "string") ||
       !failure(task.failure) ||
       (task.status === "ready" && (task.startedAt === null || task.finishedAt === null || task.durationMs === null || task.queueDurationMs === null)) ||
       (task.imagePhaseDurationMs !== undefined && (!object(task.imagePhaseDurationMs) ||
-        !Object.entries(task.imagePhaseDurationMs).every(([phase, timing]) => ["solve", "verify"].includes(phase) && imageTiming(timing)))))
+        !Object.entries(task.imagePhaseDurationMs).every(([phase, timing]) => /^[a-z][a-z0-9_-]{0,63}$/u.test(phase) && imageTiming(timing)))))
       throw new TypeError("Invalid preparation task timing");
   }
 }

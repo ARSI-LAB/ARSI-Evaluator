@@ -54,7 +54,7 @@ test.skipIf(!enabled)("AgentX finalizes a successful measurement with a private 
   let session: EnvironmentSession | undefined;
   try {
     session = await new DockerEnvironment().prepare({ image: PINNED_NODE_IMAGE, workdir: "/workspace",
-      runtime: [], initialFiles: [], network: "none" }, paths, "solve", signal);
+      runtime: [], initialFiles: [], network: "none" }, paths, "public", signal);
     await writeBridgeTrajectory(root, key);
     const publish = "const fs = require('node:fs'); fs.writeFileSync('/logs/agent/trajectory.json', fs.readFileSync(0), { mode: 0o600 });";
     const written = await readProcess(await session.start({ executable: "node", args: ["-e", publish], cwd: session.workdir,

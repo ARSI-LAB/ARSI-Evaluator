@@ -146,7 +146,7 @@ export interface EvaluationProtocol<T = unknown, R extends JsonValue = JsonValue
     executor?: RuntimeComponent;
     benchmark: UnitSource;
     /** One budget for all preparation work for a purpose, including the wait for shared installation. */
-    prepareEnvironment<T>(purpose: "solve" | "verify", work: (signal: AbortSignal) => Promise<T>, declaredSeconds?: number): Promise<T>;
+    prepareEnvironment<T>(purpose: string, work: (signal: AbortSignal) => Promise<T>, declaredSeconds?: number): Promise<T>;
     installation(signal: AbortSignal): Promise<import("./environment.js").RuntimeInstallation | undefined>;
     onProgress?: ProgressListener;
     signal: AbortSignal;

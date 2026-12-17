@@ -132,7 +132,7 @@ async function prepareSimpleAgent(
     initialFiles,
     runtime: solver.requirements(),
     installation,
-  }, attemptPaths, "solve", context.signal);
+  }, attemptPaths, "public", context.signal);
   const prepared = await solver.prepare!(session, context);
   return { session, prepared };
 }

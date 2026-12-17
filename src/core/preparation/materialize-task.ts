@@ -33,7 +33,7 @@ export function createUnitMaterializer(
               message: `Preparing ${purpose} environment; timeout ${budget.timeoutSeconds}s (base ${budget.baseSeconds}s × ${budget.multiplier}; preparation concurrency ${concurrency})` });
           });
         } finally {
-          if (timing) timing.phaseDurationMs[purpose === "solve" ? "solveEnvironment" : "verifyEnvironment"] = performance.now() - started;
+          if (timing) timing.phaseDurationMs[purpose] = performance.now() - started;
         }
       },
       installation: active => bounded(() => {

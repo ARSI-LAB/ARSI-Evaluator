@@ -43,7 +43,7 @@ test.skipIf(!python).each(["device", "host", "replay error", "no export", "start
     const addr = server.address();
     if (!addr || typeof addr === "string") throw new Error("Missing fixture address");
     const destination = join(root, "trace");
-    const measured = captureAgentXProfile({ endpoint: `http://127.0.0.1:${addr.port}/proxy/v1`, key,
+    const measured = captureAgentXProfile({ exclusive: true, endpoint: `http://127.0.0.1:${addr.port}/proxy/v1`, key,
       directory: root, destination, exportTimeoutSeconds: 2, signal: AbortSignal.timeout(15000) }, async () => {
       calls.push("load");
       if (kind === "replay error") throw new Error("controlled replay error");
@@ -106,7 +106,7 @@ test.skipIf(!python)("vLLM profiles only new ranks and computes same-rank overla
   try {
     const addr = server.address();
     if (!addr || typeof addr === "string") throw new Error("Missing address");
-    const result = await captureAgentXProfile({ provider: "vllm", preset: "full", endpoint: `http://127.0.0.1:${addr.port}/v1`, key: "fixture-key",
+    const result = await captureAgentXProfile({ exclusive: true, provider: "vllm", preset: "full", endpoint: `http://127.0.0.1:${addr.port}/v1`, key: "fixture-key",
       nodeMetrics: { endpoint: `http://127.0.0.1:${addr.port}/metrics`, names: ["fixture_gauge"] },
       directory: trace, destination: join(root, "artifacts"), exportTimeoutSeconds: 5, signal: AbortSignal.timeout(20000) },
     async () => { methods.push("load"); return 1; }, async () => { methods.push("warmup"); });
@@ -126,3 +126,32 @@ test.skipIf(!python)("vLLM profiles only new ranks and computes same-rank overla
     await rm(root, { recursive: true, force: true });
   }
 }, 30000);
+
+test.skipIf(!python)("global profiling refuses unowned operations and rechecks ownership before stopping", async () => {
+  const directory = await mkdtemp(resolve(".scratch/control-"));
+  const calls: string[] = [];
+  const server = createServer((req, res) => {
+    calls.push(req.url ?? "");
+    res.writeHead(200).end();
+  });
+  await new Promise<void>(done => server.listen(0, "127.0.0.1", done));
+  try {
+    const addr = server.address();
+    if (!addr || typeof addr === "string") throw new Error("missing address");
+    const options = { endpoint: `http://127.0.0.1:${addr.port}/v1`, key: "fixture", directory,
+      destination: join(directory, "result"), exportTimeoutSeconds: 2, signal: AbortSignal.timeout(15000) };
+    await expect(captureAgentXProfile(options, async () => 0)).rejects.toThrow(/exclusive/);
+    const authorized = { ...options, exclusive: true };
+    const lock = join(directory, ".arsi-profile.control");
+    await expect(captureAgentXProfile(authorized, async () => {
+      await expect(captureAgentXProfile(authorized, async () => 0)).rejects.toThrow(/EEXIST/);
+      await writeFile(lock, "{}");
+      return 1;
+    })).rejects.toThrow(/unconfirmed/);
+    expect(calls).toEqual(["/start_profile"]);
+    expect(await readFile(lock, "utf8")).toBe("{}");
+  } finally {
+    server.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});

@@ -22,14 +22,14 @@ test("collects engine counter deltas independently of profiling", () => {
     .toContain("Service collection checks passed");
 });
 test("validates service collection parameters before accessing the benchmark host", () => {
-  const serviceProfiler = { provider: "sglang", traceDirectory: "/shared/traces", service: "diagnostic", traceCount: 2 };
+  const serviceProfiler = { exclusive: true, provider: "sglang", traceDirectory: "/shared/traces", service: "diagnostic", traceCount: 2 };
   const raw = { ...selection, measurementMode: "all", concurrency: [1], dataCount: 2, serviceProfiler, engineMetrics: ["sglang:prompt_tokens_total"] };
   const normalized = parseNativeConfig(raw);
   expect(normalized).toMatchObject({ measurementMode: "all", concurrency: [1],
-    serviceProfiler: { provider: "sglang", preset: "full", traceDirectory: "/shared/traces", traceCount: 2 } });
+    serviceProfiler: { exclusive: true, provider: "sglang", preset: "full", traceDirectory: "/shared/traces", traceCount: 2 } });
   expect(normalized).not.toHaveProperty("profiling");
   expect(parseNativeConfig(normalized)).toEqual(normalized);
-  expect(() => parseNativeConfig({ ...selection, profiling: { traceDirectory: "/tmp", requestsPerPoint: 2 } })).toThrow(/collect/u);
+  expect(() => parseNativeConfig({ ...selection, profiling: { exclusive: true, traceDirectory: "/tmp", requestsPerPoint: 2 } })).toThrow(/collect/u);
   expect(() => parseNativeConfig({ ...raw, profiling: {} })).toThrow(/Conflicting/u);
   for (const change of [{ engineMetrics: [] }, { engineMetrics: [""] }, { serviceProfiler: { ...serviceProfiler, traceDirectory: "local" } },
     { serviceProfiler: { ...serviceProfiler, traceCount: 0 } }, { serviceProfiler: { ...serviceProfiler, unknown: true } }]) {
@@ -240,7 +240,7 @@ test("native-owned concurrency and dataset-only operations retain their distinct
 });
 
 test("a missing stop_profile confirmation blocks the following baseline", async () => {
-  const benchmark = new NativeBenchmark(parseNativeConfig({ ...selection, concurrency: [1, 8], measurementMode: "all", serviceProfiler: { provider: "sglang", traceDirectory: "/trace" } }), factory("."));
+  const benchmark = new NativeBenchmark(parseNativeConfig({ ...selection, concurrency: [1, 8], measurementMode: "all", serviceProfiler: { exclusive: true, provider: "sglang", traceDirectory: "/trace" } }), factory("."));
   const snapshot = aisbenchSnapshot();
   const solve = inferenceResult(snapshot.records[0])!.measurement!;
   solve.observations = { collections: [{ profiling: { status: "failed", error: "stop_profile unconfirmed" } }] };
