@@ -17,10 +17,20 @@ export type ReportBundle = {
   mode: "update" | "resume";
 };
 
+export type ReportLink = { label: string; path: string };
+export type ReportCell = string | number | ReportLink | { parts: readonly (string | ReportLink | { code: string })[] };
+export type ReportBlock =
+  | { type: "heading"; level: 2 | 3 | 4; text: string }
+  | { type: "text"; text: ReportCell }
+  | { type: "notice"; text: string; severity: "info" | "warning" }
+  | { type: "list"; items: readonly ReportCell[] }
+  | { type: "evidence"; label: string; path: string }
+  | { type: "table"; columns: readonly string[]; rows: readonly (readonly ReportCell[])[] };
+
 export type ReportSection = {
   id: string;
   order?: number;
-  lines: readonly string[];
+  blocks: readonly ReportBlock[];
 };
 export type ReportContributionContext = { snapshot: ResultSnapshot; metrics: MetricResults; evidenceRoot: string };
 export interface ReportContributor {
@@ -28,7 +38,7 @@ export interface ReportContributor {
   readonly renderedMetrics?: readonly string[];
   readonly labels?: {
     unit: string; activity: string; assessment: string; score?: string; summary?: string; index?: string;
-    durations?: readonly { phase: import("./result.js").Phase; label: string }[];
+    durations?: readonly { phase: string; label: string }[];
     groups?: Readonly<Record<string, string>>;
   };
   sections(context: ReportContributionContext): ReportSection[] | Promise<ReportSection[]>;

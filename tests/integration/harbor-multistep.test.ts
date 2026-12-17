@@ -97,8 +97,8 @@ test.each([
   const environment = value.components.environment.prepare.bind(value.components.environment);
   value.components.environment.prepare = async (...args) => {
     const session = await environment(...args);
-    session.transitionToVerification = async () => { value.events.push("to-verify"); };
-    session.transitionToSolve = async () => { value.events.push("to-solve"); };
+    session.enterPrivateAccess = async () => { value.events.push("to-verify"); };
+    session.resumePublicAccess = async () => { value.events.push("to-solve"); };
     session.quiesce = async () => { value.events.push("quiesce"); };
     return session;
   };
@@ -107,7 +107,7 @@ test.each([
   value.components.solver.solve = async (...args) => {
     const result = await solve(...args);
     if ((failure === "solve-timeout" && value.inputs.length === 1) || (forceZero && value.inputs.length === 2))
-      throw new PhaseTimeoutError("solve");
+      throw new PhaseTimeoutError("execute", "solve deadline", { code: "SOLVER_AGENT_TIMEOUT" });
     return result;
   };
   value.components.benchmark.verify = async () => {

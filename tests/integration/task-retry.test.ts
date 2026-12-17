@@ -121,7 +121,7 @@ test("DSH truncation creates a fresh attempt before honoring run.onError=abort",
   const attempts = await value.components.store.listAttempts();
   expect(attempts).toHaveLength(4);
   const failed = attempts.find(attempt => attempt.record?.executionStatus === "failed")!;
-  expect(failed.record?.errors[0]).toMatchObject({ code: "NETWORK_FAILURE", phase: "solve", details: { originalCode: "SOLVER_RESULT_INCOMPLETE" } });
+  expect(failed.record?.errors[0]).toMatchObject({ code: "NETWORK_FAILURE", phase: "execute", stage: "solve", details: { originalCode: "SOLVER_RESULT_INCOMPLETE" } });
   const causes = JSON.stringify(failed.record?.errors[0]?.causes);
   expect(causes).toContain("APIConnectionError");
   expect(causes).toContain("TransferEncodingError: 400");
@@ -262,7 +262,7 @@ test("a process CLI Agent deadline keeps the verifier score and preserves partia
   expect(result.records[0]).toMatchObject({ executionStatus: "completed", assessment: { status: "valid" } });
   const attempts = await value.components.store.listAttempts();
   expect(attempts.map(attempt => attempt.ordinal)).toEqual([1]);
-  expect(attempts[0]?.record).toMatchObject({ executionStatus: "completed", result: { payload: { solve: { observations: { incomplete: true } }, verdict: { score: 1 } } }, errors: [{ phase: "solve", code: "SOLVER_AGENT_TIMEOUT", message: expect.stringContaining("process CLI execution timed out") }],
+  expect(attempts[0]?.record).toMatchObject({ executionStatus: "completed", result: { payload: { solve: { observations: { incomplete: true } }, verdict: { score: 1 } } }, errors: [{ phase: "execute", stage: "solve", code: "SOLVER_AGENT_TIMEOUT", message: expect.stringContaining("process CLI execution timed out") }],
     warnings: [{ phase: "collect", code: "ARTIFACT_COLLECTION_INCOMPLETE" }] });
   for (const attempt of attempts) {
     const agent = join(value.config.experiment.output.directory, result.run.runId, "tasks",

@@ -20,7 +20,7 @@ export function parseWarmupSummary(value: unknown): WarmupSummary {
   const failures = result.failures.map(item => {
     const failure = expectRecord(item, "warmup failure");
     const metadata = expectRecord(failure.failure, "failure metadata");
-    if (!validFailureMetadata(metadata) || !["prepare", "install", "environment", "execute", "solve", "transfer", "verify", "collect", "cleanup", "store"].includes(String(metadata.phase)))
+    if (!validFailureMetadata(metadata) || !["prepare", "install", "environment", "execute", "transfer", "collect", "cleanup", "store"].includes(String(metadata.phase)))
       throw new TypeError("Invalid warmup failure metadata");
     return expectNonEmptyString(failure.unitId, "failed task ID");
   });

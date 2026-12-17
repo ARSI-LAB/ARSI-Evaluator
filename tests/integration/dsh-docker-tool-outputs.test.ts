@@ -1,3 +1,4 @@
+import { executionAccess } from "../../src/core/validation/environment-access.js";
 import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -20,8 +21,8 @@ test.skipIf(!enabled).each(["root", "nobody"])("%s tool output is verified live 
   try {
     session = await new DockerEnvironment().prepare({ image: process.env.EVALUATOR_DOCKER_TEST_IMAGE ?? PINNED_NODE_IMAGE,
       workdir: "/tmp", initialFiles: [], runtime: [], network: "none",
-      executionUsers: { solve: user }, installation: { id: "dsh-output-transfer", files: [dshOutputRuntimeFile()], commands: [], probes: [] },
-    }, paths, "public", signal);
+      executionUsers: { public: user }, installation: { id: "dsh-output-transfer", files: [dshOutputRuntimeFile()], commands: [], probes: [] },
+    }, paths, executionAccess, signal);
     const downloads: string[] = [];
     const download = session.download.bind(session);
     session.download = async (source, target, active) => { downloads.push(source); await download(source, target, active); };

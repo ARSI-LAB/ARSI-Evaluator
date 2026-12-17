@@ -222,7 +222,7 @@ test("maps only the process CLI's explicit deadline to a solve phase timeout and
   const process = processHandle({ stdout, stderr: "runtime cancelled", code: 124 });
 
   await expect(consumeJiuwenswarm(process.handle, value, "")).rejects.toMatchObject({
-    name: "PhaseTimeoutError", code: "SOLVER_AGENT_TIMEOUT", phase: "solve",
+    name: "PhaseTimeoutError", code: "SOLVER_AGENT_TIMEOUT", phase: "execute",
     message: "jiuwenswarm reported an error: process CLI execution timed out",
     cause: { code: "INTERNAL_ERROR" },
   });

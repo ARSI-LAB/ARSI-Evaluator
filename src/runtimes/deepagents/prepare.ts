@@ -348,7 +348,7 @@ async function deepagentsInput(preparation: BundlePreparation, input: PublicTask
     skillsDirectories: options.skills === "disabled" ? [] : input.skillsDirectories ?? [],
     imageTools: options.tools !== "none" && model.inputModalities?.includes("image") === true,
     webSearch: options.tools !== "none" && options.webSearch !== "disabled",
-    ...(options.webFetch === "enabled" ? { webFetch: typeof session.solveNetwork === "object"
-      ? { allowedHosts: normalizeAllowedHosts(session.solveNetwork.allowedHosts) } : {} } : {}),
+    ...(options.webFetch === "enabled" ? { webFetch: typeof session.executionNetwork === "object"
+      ? { allowedHosts: normalizeAllowedHosts(session.executionNetwork.allowedHosts) } : {} } : {}),
   }));
 }

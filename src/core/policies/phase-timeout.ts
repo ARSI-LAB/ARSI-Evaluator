@@ -5,11 +5,11 @@ import type { ErrorCode } from "../errors/registry.js";
 export class PhaseTimeoutError extends Error {
   readonly code: ErrorCode;
 
-  constructor(readonly phase: Phase, message = `${phase} exceeded its task-specific time limit`, options?: ErrorOptions) {
+  constructor(readonly phase: Phase, message = `${phase} exceeded its task-specific time limit`, options?: ErrorOptions & { code?: ErrorCode }) {
     super(message, options);
-    switch (phase) {
-      case "solve": this.code = "SOLVER_AGENT_TIMEOUT"; break;
-      case "verify": this.code = "VERIFY_TIMEOUT"; break;
+    if (options?.code) this.code = options.code;
+    else switch (phase) {
+      case "execute": this.code = "UNIT_TIMEOUT"; break;
       case "transfer": this.code = "TRANSFER_TIMEOUT"; break;
       case "cleanup": this.code = "CLEANUP_TIMEOUT"; break;
       case "store": this.code = "STORE_WRITE_FAILED"; break;

@@ -1,3 +1,4 @@
+import { withJournal, retireJournal } from "../resources/recovery.js";
 import { assertEnvironmentAccess } from "../validation/environment-access.js";
 import { join } from "node:path";
 import { evidencePath } from "../artifacts/artifacts.js";
@@ -32,7 +33,15 @@ import { unitId } from "../preparation/task-preparation.js";
 type Budget = RunTaskOptions & { started: number; startedAt: string; timeoutSeconds: number; cleanupTimeoutMs: number };
 type Components = Pick<RunComponents, "protocol" | "protocolIdentity" | "domain" | "benchmark" | "environment"> & { store: Pick<RunComponents["store"], "snapshot" | "observeWorkspace"> };
 
-export async function executeAttempt(
+export async function executeAttempt(entry: DispatchEntry, components: Components, attempt: AttemptPaths,
+  source: SourceLock, parent: AbortSignal, options: Budget) {
+  const { runId, unitId, attemptId } = entry.job;
+  const key = { runId, unitId, attemptId };
+  try { return await withJournal(key, () => executeManagedAttempt(entry, components, attempt, source, parent, options)); }
+  finally { await retireJournal(key); }
+}
+
+async function executeManagedAttempt(
   { job, preparation }: DispatchEntry, components: Components, attempt: AttemptPaths, source: SourceLock,
   parent: AbortSignal, options: Budget,
 ) {
@@ -69,6 +78,7 @@ export async function executeAttempt(
   let retained: unknown;
   let outcome: ExecutionFacts["executionStatus"] = "completed";
   let phase: Phase = "prepare";
+  let activityStage: string | undefined;
   const facts: ExecutionFacts = {
     key, cleanup: summary, stages: [], executionStatus: "failed", cleanupStatus: "cleaned", errors: [],
     ...(preparation.state === "ready" && preparation.readiness ? { readiness: structuredClone(preparation.readiness) } : {}),
@@ -124,9 +134,9 @@ export async function executeAttempt(
   // The interrupted stage can see the deadline before the host's catch block.
   // Resolve the policy once regardless of which side observes it first.
   function describeDeadline() {
-    const policy = protocol.deadline?.(phase);
+    const policy = protocol.deadline?.(phase, activityStage);
     const cause = new EvaluatorError(policy?.code ?? "UNIT_TIMEOUT", "Unit deadline exceeded");
-    return { policy, failure: classifyError(cause, { phase, secrets, ...(phase === "prepare" && { component: "task-source" }) }) };
+    return { policy, failure: classifyError(cause, { phase, secrets, ...(activityStage && { stage: activityStage }), ...(phase === "prepare" && { component: "task-source" }) }) };
   }
   let expired: ReturnType<typeof describeDeadline> | undefined;
   function unitDeadline() {
@@ -242,9 +252,9 @@ export async function executeAttempt(
       (facts.warnings ??= []).push(item);
       onProgress?.({ phase: item.phase, warning: true, message: item.code + ": " + item.message, unitId: key.unitId, attemptId: key.attemptId });
     },
-    failure(at, error, fallbackCode, prefix, cancellation, effect) {
+    failure(at, error, fallbackCode, prefix, cancellation, effect, diagnostic) {
       if (sealed) throw new Error("Attempt is closed");
-      const failure = classifyError(error, { phase: at, secrets, ...(fallbackCode && { fallbackCode }),
+      const failure = classifyError(error, { ...diagnostic, phase: at, secrets, ...(fallbackCode && { fallbackCode }),
         ...(at === "prepare" && { component: "task-source" }), ...(cancellation && { cancellation }) });
       if (prefix) failure.message = (redactDiagnostic(prefix, secrets) + failure.message).slice(0, 2048);
       if (failure.code === "NETWORK_FAILURE") (failure.details ??= {}).logPath = "result.json";
@@ -259,10 +269,11 @@ export async function executeAttempt(
       const active = settings.signal ? AbortSignal.any([signal, settings.signal]) : signal;
       active.throwIfAborted();
       phase = at;
+      activityStage = settings.stage ?? name;
       const start = performance.now();
       const message = redactDiagnostic(settings.message ?? name, secrets);
-      context.progress(message, at);
-      const operation = new LiveOperation(onProgress, { phase: at, unitId: key.unitId, attemptId: key.attemptId, message },
+      context.progress(message, settings.stage ?? at);
+      const operation = new LiveOperation(onProgress, { phase: settings.stage ?? at, unitId: key.unitId, attemptId: key.attemptId, message },
         secrets, undefined, [key.runId, key.unitId, key.attemptId, name].join("/"), at === "environment");
       try {
         // Cancellation ends the foreground wait, not ownership of the adapter's work.
@@ -281,6 +292,10 @@ export async function executeAttempt(
         if (!sealed) {
           const durationMs = performance.now() - start;
           facts.stages?.push({ name, durationMs });
+          if (at === "execute") {
+            const timings: Record<string, number> = facts.stageDurationMs ??= {};
+            timings[name] = (Object.hasOwn(timings, name) ? timings[name]! : 0) + durationMs;
+          }
           facts.phaseDurationMs[at] = (facts.phaseDurationMs[at] ?? 0) + durationMs;
         }
       }
@@ -318,14 +333,15 @@ export async function executeAttempt(
     facts.executionStatus = outcome;
     assessment = assess(result);
   } catch (error) {
-    const heartbeat = parent.aborted && parent.reason?.origin === "infrastructure";
+    const infrastructure = parent.aborted && parent.reason?.origin === "infrastructure";
     const timedOut = parent.aborted ? undefined : unitDeadline();
     const policy = timedOut?.policy;
     const code = error instanceof VerificationError ? "VERIFY_RESULT_INVALID" : undefined;
     if (preparation.state === "failed") facts.errors.push(normalizeFailure(preparation.failure, secrets));
     else if (timedOut) facts.errors.push(timedOut.failure);
-    else context.failure(phase, error, code, undefined, heartbeat ? "infrastructure" : parent.aborted ? "user" : undefined);
-    facts.executionStatus = heartbeat ? "failed" : parent.aborted ? "cancelled" : timedOut ? "timed-out" : "failed";
+    else context.failure(phase, error, code, undefined, infrastructure ? "infrastructure" : parent.aborted ? "user" : undefined,
+      undefined, activityStage ? { stage: activityStage } : undefined);
+    facts.executionStatus = infrastructure ? "failed" : parent.aborted ? "cancelled" : timedOut ? "timed-out" : "failed";
     assessment = undefined;
     result = undefined;
     if (policy?.result !== undefined) {

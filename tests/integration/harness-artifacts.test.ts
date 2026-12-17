@@ -28,7 +28,7 @@ async function fixture(options: Parameters<typeof harness>[1] = {}) {
   config.experiment.run.timeoutSeconds = timeoutSeconds;
   const open = components.environment.prepare.bind(components.environment);
   components.environment.prepare = async (...args) => ({
-    ...await open(...args), async transitionToVerification() {}, async transitionToSolve() {},
+    ...await open(...args), async enterPrivateAccess() {}, async resumePublicAccess() {},
   });
   async function run(onProgress?: ProgressListener) {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });

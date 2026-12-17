@@ -1,10 +1,11 @@
+import { isPhase } from "../contracts/result.js";
 import { isJsonValue as jsonValue, plainObject as object } from "../validation/json.js";
 import { evidencePath } from "../artifacts/artifacts.js";
 import type { AttemptRecord } from "../contracts/result.js";
 import { isErrorCode } from "../errors/registry.js";
 import { validFailureMetadata } from "../errors/validation.js";
 
-const phases = new Set(["prepare", "install", "environment", "execute", "solve", "transfer", "verify", "collect", "cleanup", "store"]);
+const validStage = (name: unknown) => text(name) && /^[a-z][a-z0-9_-]{0,63}$/u.test(name);
 function text(value: unknown): value is string {
   return typeof value === "string";
 }
@@ -39,7 +40,7 @@ export function assertAccounting(value: unknown): asserts value is NonNullable<A
 }
 
 export function validFailure(error: unknown): error is import("../contracts/result.js").Failure {
-  return object(error) && text(error.phase) && phases.has(error.phase) && text(error.code) && text(error.message) && validFailureMetadata(error);
+  return object(error) && text(error.phase) && isPhase(error.phase) && (error.stage === undefined || validStage(error.stage)) && text(error.code) && text(error.message) && validFailureMetadata(error);
 }
 
 /** Persisted JSON and remote workers are validation boundaries, even when callers are typed. */
@@ -56,7 +57,7 @@ export function assertAssessment(value: unknown): asserts value is import("../co
 
 const recordFields = new Set(["schemaVersion", "key", "executionStatus", "cleanup", "cleanupStatus", "assessment", "result",
   "stages", "accounting", "errors", "warnings", "collection", "trajectory", "environments", "startedAt", "finishedAt",
-  "durationMs", "phaseDurationMs", "readiness"]);
+  "durationMs", "phaseDurationMs", "stageDurationMs", "readiness"]);
 
 export function assertAttemptRecord(value: unknown, protocol?: import("../contracts/protocol.js").ProtocolIdentity): asserts value is AttemptRecord {
   if (!object(value) || value.schemaVersion !== 4 || Object.keys(value).some(field => !recordFields.has(field))) invalid("attempt schema");
@@ -97,9 +98,9 @@ export function assertAttemptRecord(value: unknown, protocol?: import("../contra
         warning =>
           object(warning) &&
           text(warning.phase) &&
-          phases.has(warning.phase) &&
+          isPhase(warning.phase) && (warning.stage === undefined || validStage(warning.stage)) &&
           isErrorCode(warning.code) &&
-          text(warning.message) && Object.keys(warning).every(key => ["phase", "code", "message"].includes(key)),
+          text(warning.message) && Object.keys(warning).every(key => ["phase", "stage", "code", "message"].includes(key)),
       ))
   )
     invalid("warnings");
@@ -124,8 +125,9 @@ export function assertAttemptRecord(value: unknown, protocol?: import("../contra
     !text(value.readiness.roundId) || !value.readiness.roundId || !timestamp(value.readiness.readyAt) ||
     !elapsed(value.readiness.queueDurationMs))) invalid("readiness");
   if (
+    (value.stageDurationMs !== undefined && (!object(value.stageDurationMs) || !Object.entries(value.stageDurationMs).every(([name, ms]) => validStage(name) && elapsed(ms)))) ||
     !object(value.phaseDurationMs) ||
-    !Object.entries(value.phaseDurationMs).every(([phase, duration]) => phases.has(phase) && elapsed(duration))
+    !Object.entries(value.phaseDurationMs).every(([phase, duration]) => isPhase(phase) && elapsed(duration))
   )
     invalid("phaseDurationMs");
 }

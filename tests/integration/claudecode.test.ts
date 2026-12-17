@@ -1,3 +1,4 @@
+import { executionAccess } from "../../src/core/validation/environment-access.js";
 import { createServer } from "node:http";
 import { access, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -71,7 +72,7 @@ test.skipIf(!enabled("local")).each(["none", "model-api"] as const)("Claude loca
     const solver = new ClaudeCodeSolver({ model: { name: model, endpoint: fixture.endpoint, provider: null, api: "anthropic-messages" },
       auth: { value: secret, reference: null } });
     const session = await new LocalEnvironment().prepare({ image: null, workdir: ".", network, initialFiles: [], runtime: solver.requirements(),
-      installation: await solver.runtimeInstallation(signal) }, paths, "public", signal);
+      installation: await solver.runtimeInstallation(signal) }, paths, executionAccess, signal);
     try {
       const result = await solver.solve({ id: "restricted", prompt: "Reply with the answer." }, session, {
         key: { runId: "local", unitId: "restricted", attemptId: "first" }, paths, signal });
@@ -103,7 +104,7 @@ test.skipIf(!enabled("local"))("Claude Code uses Bash locally and limits native 
     await writeFile(outside, "outside-private-sentinel");
     await writeFile(seed, "before");
     const session = await new LocalEnvironment().prepare({ image: null, workdir: ".", runtime: solver.requirements(),
-      installation: await solver.runtimeInstallation(signal), initialFiles: [{ source: seed, target: "proof.txt" }] }, paths, "public", signal);
+      installation: await solver.runtimeInstallation(signal), initialFiles: [{ source: seed, target: "proof.txt" }] }, paths, executionAccess, signal);
     try {
       const file = join(session.workdir, "proof.txt");
       const created = join(session.workdir, "created.txt");

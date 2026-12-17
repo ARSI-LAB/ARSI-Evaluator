@@ -44,12 +44,12 @@ export function storeRecord(key: AttemptKey = storeKey): AttemptRecord {
       verdict: { score: 1, passed: true, details: {} },
     } }, errors: [],
     collection: { status: "not-produced", groups: {} }, environments: { solve: null, verify: null },
-    startedAt: "2026-09-18T00:00:00.000Z", finishedAt: "2026-09-18T00:00:01.000Z", durationMs: 1000, phaseDurationMs: { solve: 900 },
+    startedAt: "2026-09-18T00:00:00.000Z", finishedAt: "2026-09-18T00:00:01.000Z", durationMs: 1000, phaseDurationMs: { execute: 900 }, stageDurationMs: { solve: 900 },
   };
 }
 
-export const fixtureFailure = (phase: Phase, code: ErrorCode, message: string) =>
-  classifyError(new EvaluatorError(code, message), { phase });
+export const fixtureFailure = (phase: Phase | "solve" | "verify", code: ErrorCode, message: string) =>
+  classifyError(new EvaluatorError(code, message), phase === "solve" || phase === "verify" ? { phase: "execute", stage: phase, service: phase === "solve" ? "model" : "verifier" } : { phase });
 
 export function measurementRecord(key: AttemptKey = storeKey): AttemptRecord {
   return { ...storeRecord(key), assessment: { status: "valid" },

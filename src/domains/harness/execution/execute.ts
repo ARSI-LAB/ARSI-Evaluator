@@ -4,7 +4,8 @@ import { harnessOptions, type HarnessOptions } from "../configuration.js";
 import { isHarnessBenchmark, solverContract } from "../contracts.js";
 import type { ProtocolContext } from "../../../core/contracts/protocol.js";
 import type { HarnessResult } from "../result.js";
-import type { ExecutionFacts, Phase } from "../../../core/contracts/result.js";
+import type { ExecutionFacts, Phase as HostPhase } from "../../../core/contracts/result.js";
+type Phase = HostPhase | "solve" | "verify";
 import type { AttemptStepResult } from "../contracts/result.js";
 import { collectAttemptAccounting } from "./attempt-accounting.js";
 import { join } from "node:path";
@@ -71,7 +72,9 @@ async function runSteps(
   let activeStep: AttemptStepResult | undefined;
   let stepErrorStart = 0;
   const failure: RecordAttemptFailure = (at, error, fallback, prefix, cancellation, effect) => {
-    record.errors.push(host.failure(at, error, error instanceof VerificationError ? "VERIFY_RESULT_INVALID" : fallback, prefix, cancellation, effect));
+    const diagnostic = at === "solve" ? { stage: at, service: "model" as const }
+      : at === "verify" ? { stage: at, service: "verifier" as const } : undefined;
+    record.errors.push(host.failure(at === "solve" || at === "verify" ? "execute" : at, error, error instanceof VerificationError ? "VERIFY_RESULT_INVALID" : fallback, prefix, cancellation, effect, diagnostic));
   };
   const resources = new AttemptResources(components, host, paths, dependenciesReady, failure);
   const stage: RunAttemptStage = async (at, work, activeSignal = taskSignal) => {
@@ -92,9 +95,11 @@ async function runSteps(
       return work(stageSignal, () => {});
     try {
       return await host.activity(at, work,
-        { phase: at, message: labels[at] ?? at, signal: stageSignal });
+        { ...(at === "solve" || at === "verify" ? { phase: "execute" as const, stage: at } : { phase: at }), message: labels[at] ?? at, signal: stageSignal });
     } catch (error) {
-      if (phaseDeadline?.aborted && !activeSignal.aborted) throw new PhaseTimeoutError(at);
+      if (phaseDeadline?.aborted && !activeSignal.aborted) throw at === "solve" || at === "verify"
+        ? new PhaseTimeoutError("execute", at + " deadline exceeded", { code: at === "solve" ? "SOLVER_AGENT_TIMEOUT" : "VERIFY_TIMEOUT" })
+        : new PhaseTimeoutError(at);
       throw error;
     }
   };
@@ -227,7 +232,7 @@ async function runSteps(
     }
   } catch (error) {
     if (!taskSignal.aborted) {
-      const agentDeadline = (phase as Phase) === "solve" && classifyError(error, { phase }).code === "SOLVER_AGENT_TIMEOUT";
+      const agentDeadline = (phase as Phase) === "solve" && classifyError(error, { phase: "execute", service: "model" }).code === "SOLVER_AGENT_TIMEOUT";
       failure(phase, error, undefined, "", agentDeadline ? "agent" : undefined, agentDeadline ? "timed-out" : "failed");
     }
   } finally {

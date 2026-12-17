@@ -655,7 +655,7 @@ export async function startPiRunner(): Promise<void> {
         ? error
         : new RunnerFailure("INTERNAL_ERROR", error instanceof Error ? error.message : String(error), { cause: error });
     const safe = auth === "" ? failure.message : failure.message.replaceAll(auth, "[redacted]");
-    const diagnostic = classifyError(failure, { phase: "solve", component: "model", secrets: [auth] });
+    const diagnostic = classifyError(failure, { phase: "execute", stage: "solve", service: "model", component: "model", secrets: [auth] });
     process.stderr.write(`${diagnostic.code}: ${safe}\n`);
     output({ schemaVersion: 1, type: "error", code: diagnostic.code, message: safe, details: diagnostic.details });
     process.exitCode = 1;

@@ -1,3 +1,6 @@
+import { renderReportSection } from "../../src/plugins/reporters/blocks.js";
+import { diagnosticBlocks, type Content } from "../../src/domains/shared/report-blocks.js";
+const markdown = (items: Content[]) => renderReportSection({ id: "test", blocks: diagnosticBlocks(items) }).join("\n");
 import { reporting } from "../../src/domains/inference-engine/reporting.js";
 import { tokenMeters } from "../../src/core/results/meters.js";
 import { testUnits } from "../fixtures/results/units.js";
@@ -246,6 +249,6 @@ test("a partial sampler inventory preserves the diagnostic and raw series locati
   const { renderAgentXTables } = await import("../../src/domains/inference-engine/reporters/agentx-tables.js");
   const lines = renderAgentXTables({ applicable: true, points: [{ unitId: "c1", measurement: null,
     collections: [{ profiling: { status: "partial", localMetrics: { endpoint: "local", rawSeries: "trace/node.jsonl" } } }] }] });
-  expect(lines.join("\n")).toContain("缺少汇总数据");
-  expect(lines.join("\n")).toContain("trace/node.jsonl");
+  expect(markdown(lines)).toContain("缺少汇总数据");
+  expect(markdown(lines)).toContain("trace/node.jsonl");
 });

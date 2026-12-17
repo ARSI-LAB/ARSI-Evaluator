@@ -98,8 +98,8 @@ export class NativeCodeSolver implements Solver {
         input: Buffer.from(JSON.stringify({ native: login?.input, apiKey: auth?.value, api: model.api, baseUrl, model: model.name,
           maxTokens: model.maxTokens, contextWindow: model.contextWindow, reasoningEffort: model.reasoningEffort,
           toolPolicy: sessionToolPolicy(this.name, this.config, session), outputDir: session.executionOutputDir, skillsDirectories: input.skillsDirectories, mcpServers: input.mcpServers,
-          fetchNetwork: typeof session.solveNetwork === "object"
-            ? { allowedHosts: normalizeAllowedHosts(session.solveNetwork.allowedHosts) } : session.solveNetwork ?? "bridge", maxTurns: this.config.maxTurns, prompt: input.prompt,
+          fetchNetwork: typeof session.executionNetwork === "object"
+            ? { allowedHosts: normalizeAllowedHosts(session.executionNetwork.allowedHosts) } : session.executionNetwork ?? "bridge", maxTurns: this.config.maxTurns, prompt: input.prompt,
           supportsImages: model.inputModalities?.includes("image") ?? false,
           supportsPdf: this.inputModalities.includes("pdf") && (model.inputModalities?.includes("pdf") ?? false), token, media }), "utf8"),
       }, context.signal);

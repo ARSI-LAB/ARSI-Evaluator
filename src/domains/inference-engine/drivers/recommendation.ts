@@ -84,7 +84,7 @@ export class RecommendationDriver implements WorkloadDriver {
         try {
           child.stdin.write(JSON.stringify({ ...request, diagnosticRequests }) + "\n");
           const failure = async () => clientFailure("GR diagnostic client failed", await stderr, service.auth.value);
-          const captured = await captureServiceProfile({ ...profile, collectorPython: this.config.pythonExecutable, endpoint: expectNonEmptyString(service.model.endpoint, "endpoint"),
+          const captured = await captureServiceProfile({ resources: context.resources, ...profile, collectorPython: this.config.pythonExecutable, endpoint: expectNonEmptyString(service.model.endpoint, "endpoint"),
             key: service.auth.value, directory: profile.traceDirectory, destination: join(directory, "trace"),
             exportTimeoutSeconds: profile.exportTimeoutSeconds, signal }, async () => {
             child.stdin.write("measure\n");

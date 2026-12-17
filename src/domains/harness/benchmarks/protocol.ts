@@ -31,9 +31,10 @@ export const harnessProtocol: EvaluationProtocol<PreparedTask, HarnessResult> = 
     await runtime?.recoverAttempts?.(keys, signal);
   },
   execute: executeHarness,
-  deadline(phase) {
-    if (phase === "verify") return { code: "VERIFY_TIMEOUT" };
-    if (phase !== "solve") return undefined;
+  deadline(phase, stage) {
+    if (phase !== "execute") return undefined;
+    if (stage === "verify") return { code: "VERIFY_TIMEOUT" };
+    if (stage !== "solve") return undefined;
     return {
       code: "SOLVER_AGENT_TIMEOUT", result: { solve: null, verdict: null },
       // The last completed step's answer is not an answer to the entire task.

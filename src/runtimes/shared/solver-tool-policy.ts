@@ -52,8 +52,8 @@ export function pickSolverToolPolicy(policy: SolverToolPolicy): SolverToolPolicy
   return Object.fromEntries(SOLVER_TOOL_FIELDS.filter(key => policy[key] !== undefined).map(key => [key, policy[key]]));
 }
 
-export function sessionToolPolicy<T extends SolverToolPolicy>(solver: string, policy: T, session: { solveNetwork?: EnvironmentSpec["network"] }): T {
-  const network = session.solveNetwork;
+export function sessionToolPolicy<T extends SolverToolPolicy>(solver: string, policy: T, session: { executionNetwork?: EnvironmentSpec["network"] }): T {
+  const network = session.executionNetwork;
   if (network === undefined || network === "bridge" || network === "host") return policy;
   const networkName = typeof network === "string" ? network : network.kind;
   if (policy.webSearch === "enabled") unsupportedToolPolicy(solver, `webSearch: enabled conflicts with task network ${networkName} because the available public search backends require unrestricted web search.`);

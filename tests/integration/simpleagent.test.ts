@@ -1,3 +1,4 @@
+import { executionAccess } from "../../src/core/validation/environment-access.js";
 import type { AtifTrajectory } from "../../src/core/artifacts/atif.js";
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
@@ -132,7 +133,7 @@ async function prepareSimpleAgent(
     initialFiles,
     runtime: solver.requirements(),
     installation,
-  }, attemptPaths, "public", context.signal);
+  }, attemptPaths, executionAccess, context.signal);
   const prepared = await solver.prepare!(session, context);
   return { session, prepared };
 }
@@ -428,7 +429,7 @@ describe("simpleagent runner", () => {
       signal: AbortSignal.timeout(25000), warning: ({ message }: { message: string }) => warnings.push(message) };
     const { session, prepared } = await prepareSimpleAgent(new LocalEnvironment(workspace), solver, attemptPaths, context);
     try {
-      Object.defineProperty(session, "solveNetwork", { value: { kind: "allowlist", allowedHosts: ["example.org"] } });
+      Object.defineProperty(session, "executionNetwork", { value: { kind: "allowlist", allowedHosts: ["example.org"] } });
       await prepared.solve({ id: "caps", prompt: "call web_fetch https://example.com/" }, context);
       const requests = (await readFile(statePath, "utf8")).trim().split("\n").map(line => JSON.parse(line))
         .filter(request => request.authorization === "Bearer " + auth.value);

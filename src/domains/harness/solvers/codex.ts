@@ -126,8 +126,8 @@ export class CodexSolver implements Solver {
         cwd: session.workdir,
         env: {},
         inheritEnv: false,
-        input: Buffer.from(JSON.stringify({ toolPolicy: policy, fetchNetwork: typeof session.solveNetwork === "object"
-          ? { allowedHosts: normalizeAllowedHosts(session.solveNetwork.allowedHosts) } : session.solveNetwork ?? "bridge",
+        input: Buffer.from(JSON.stringify({ toolPolicy: policy, fetchNetwork: typeof session.executionNetwork === "object"
+          ? { allowedHosts: normalizeAllowedHosts(session.executionNetwork.allowedHosts) } : session.executionNetwork ?? "bridge",
           outputDir: session.executionOutputDir, skillsDirectories: input.skillsDirectories, mcpServers: input.mcpServers,
           native: login?.input, apiKey: auth?.value, prompt: input.prompt, media, api: model.api, baseUrl: endpoint, model: model.name }), "utf8"),
       }, signal);

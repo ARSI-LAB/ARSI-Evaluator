@@ -153,7 +153,7 @@ export async function prepareDsh(
     const fallbackFetch = webFetch !== "disabled" && policy.mcp !== "disabled";
     const fallback = candidate.harness.actualVersion === DSH_VERSION && tools !== "none" &&
       (webSearch !== "disabled" || fallbackFetch);
-    const network = session.solveNetwork;
+    const network = session.executionNetwork;
     if (restricted || fallback) {
       const policyPatch = path(state, "tools.patch.yaml");
       const rows: Record<string, unknown>[] = restricted ? [

@@ -1,3 +1,4 @@
+import { executionAccess } from "../../src/core/validation/environment-access.js";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -61,7 +62,7 @@ sys.exit(subprocess.call(shlex.split(app), env={k: os.environ[k] for k in keep i
         const sessionFiles = [{ source: problem, target: "data/problem.py" }, { source: kernel, target: "data/candidate/kernel.py" },
           ...backend.runtimeFiles().map(({ origin, path }) => ({ source: origin, target: path }))];
         const session = await new LocalEnvironment(root).prepare({ workdir: ".", image: null, runtime: [], env: backend.environment(), initialFiles: sessionFiles },
-          { root, execution: join(root, "agent"), validation: join(root, "verifier"), products: join(root, "artifacts") }, "public", signal);
+          { root, execution: join(root, "agent"), validation: join(root, "verifier"), products: join(root, "artifacts") }, executionAccess, signal);
         try {
           const hashes = Object.fromEntries(await Promise.all(sessionFiles.map(async ({ source, target }) =>
             [target, createHash("sha256").update(await readFile(source)).digest("hex")] as const)));

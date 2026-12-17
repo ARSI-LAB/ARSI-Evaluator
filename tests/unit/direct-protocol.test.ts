@@ -1,3 +1,4 @@
+import { executionAccess } from "../../src/core/validation/environment-access.js";
 import { tokenMeters } from "../../src/core/results/meters.js";
 import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -149,7 +150,7 @@ test("case-folded evidence collisions cannot overwrite the original artifact", a
 test("a verification stage name does not grant public requests access to private service images", async () => {
   const { record } = await attempt(async context => {
     const build = { visibility: "verifier" as const, context: "hidden", dockerfile: "Dockerfile", sourceHash: "secret" };
-    await expect(context.environments.acquire({ stage: "verify", access: "public", spec: {
+    await expect(context.environments.acquire({ stage: "verify", access: executionAccess, spec: {
       workdir: "/work", initialFiles: [], image: null, runtime: [],
       services: { worker: { image: null, build, properties: {} } },
     } })).rejects.toThrow("private materials");

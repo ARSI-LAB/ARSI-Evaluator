@@ -1,3 +1,4 @@
+import { executionAccess } from "../../../core/validation/environment-access.js";
 import type { EvaluationProtocol, UnitSource } from "../../../core/contracts/protocol.js";
 import type { EffectiveConfig } from "../../../core/contracts/config.js";
 import type { PreparedWorkload } from "../workload.js";
@@ -38,7 +39,7 @@ export function inferenceProtocol(config: EffectiveConfig, benchmark: UnitSource
         const installation = await describe(signal);
         if (installation && !environment.supportsRuntimeInstallation) throw new Error("Environment cannot install the workload runtime");
         const spec = await environment.materialize({ ...task.environment,
-          runtime: [...task.environment.runtime, ...executor.requirements()], ...(installation && { installation }) }, signal);
+          runtime: [...task.environment.runtime, ...executor.requirements()], ...(installation && { installation }) }, signal, undefined, undefined, { unitId: task.workload.id, access: executionAccess });
         return { ...task, environment: spec };
       });
     },

@@ -48,7 +48,7 @@ test("persisted build evidence and remote retry flags cannot request another att
 });
 
 test("model and pull network failures are terminal after operation retries", () => {
-  expect(classifyError(new Error("HTTP 503"), { phase: "solve" })).toMatchObject({ code: "NETWORK_FAILURE", retryable: false });
+  expect(classifyError(new Error("HTTP 503"), { phase: "execute", stage: "solve", service: "model" })).toMatchObject({ code: "NETWORK_FAILURE", retryable: false });
   expect(classifyError(new Error("HTTP 503"), { phase: "environment", operation: "pull" }))
     .toMatchObject({ code: "NETWORK_FAILURE", retryable: false });
 });

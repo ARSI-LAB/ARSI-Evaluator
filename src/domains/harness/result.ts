@@ -53,7 +53,7 @@ export const harnessCodec: ResultCodec<HarnessResult> = {
   parse(value) { assertResult(value); return value; },
   validateAssessment(result, assessment, facts) {
     if (assessment.status !== "valid") return;
-    if (facts.executionStatus === "timed-out" && facts.errors.some(e => e.phase === "solve" && e.code === "SOLVER_AGENT_TIMEOUT") &&
+    if (facts.executionStatus === "timed-out" && facts.errors.some(e => e.stage === "solve" && e.code === "SOLVER_AGENT_TIMEOUT") &&
       !result.verdict && assessment.passed === false && assessment.score === 0) return;
     if (facts.executionStatus !== "completed" || !result.solve || !result.verdict || assessment.passed !== (result.verdict.passed ?? undefined) ||
       assessment.score !== result.verdict.score) throw new TypeError("Inconsistent harness verdict");
@@ -65,7 +65,7 @@ export function harnessResult(record: AttemptRecord | null | undefined): Harness
 }
 
 export function assessHarness(result: HarnessResult, facts: ExecutionFacts): Assessment {
-  if (facts.executionStatus === "timed-out" && !result.verdict && facts.errors.some(e => e.phase === "solve" && e.code === "SOLVER_AGENT_TIMEOUT"))
+  if (facts.executionStatus === "timed-out" && !result.verdict && facts.errors.some(e => e.stage === "solve" && e.code === "SOLVER_AGENT_TIMEOUT"))
     return { status: "valid", passed: false, score: 0, reason: "Agent deadline" };
   if (!result.verdict || !result.solve || facts.executionStatus !== "completed")
     return { status: "unavailable", reason: facts.errors[0]?.code ?? "Missing verification" };

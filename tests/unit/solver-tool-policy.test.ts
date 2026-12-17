@@ -75,16 +75,16 @@ test("AgentBundle and Pi runner preserve policy and exact external tool names", 
 
 test("solve network prevents both external search and provider-hosted search", () => {
   for (const network of ["none", "model-api", ["docs.example.org"]] as const) {
-    const solveNetwork = typeof network === "string" ? network : { kind: "allowlist" as const, allowedHosts: [...network] };
-    expect(sessionToolPolicy("codex", { mcp: "disabled" }, { solveNetwork })).toEqual({ mcp: "disabled", webSearch: "disabled",
-      ...(typeof solveNetwork === "string" ? { webFetch: "disabled" } : {}) });
-    expect(() => sessionToolPolicy("codex", { webSearch: "enabled" }, { solveNetwork })).toThrow(/network/u);
+    const executionNetwork = typeof network === "string" ? network : { kind: "allowlist" as const, allowedHosts: [...network] };
+    expect(sessionToolPolicy("codex", { mcp: "disabled" }, { executionNetwork })).toEqual({ mcp: "disabled", webSearch: "disabled",
+      ...(typeof executionNetwork === "string" ? { webFetch: "disabled" } : {}) });
+    expect(() => sessionToolPolicy("codex", { webSearch: "enabled" }, { executionNetwork })).toThrow(/network/u);
   }
-  for (const solveNetwork of ["none", "model-api"] as const) {
-    expect(() => sessionToolPolicy("qwencode", { webFetch: "enabled" }, { solveNetwork })).toThrow(new RegExp("qwencode: webFetch: enabled.*" + solveNetwork));
+  for (const executionNetwork of ["none", "model-api"] as const) {
+    expect(() => sessionToolPolicy("qwencode", { webFetch: "enabled" }, { executionNetwork })).toThrow(new RegExp("qwencode: webFetch: enabled.*" + executionNetwork));
   }
-  expect(sessionToolPolicy("codex", { webFetch: "enabled" }, { solveNetwork: { kind: "allowlist", allowedHosts: ["example.org"] } })).toEqual({ webFetch: "enabled", webSearch: "disabled" });
-  expect(sessionToolPolicy("codex", { skills: "disabled" }, { solveNetwork: "bridge" })).toEqual({ skills: "disabled" });
+  expect(sessionToolPolicy("codex", { webFetch: "enabled" }, { executionNetwork: { kind: "allowlist", allowedHosts: ["example.org"] } })).toEqual({ webFetch: "enabled", webSearch: "disabled" });
+  expect(sessionToolPolicy("codex", { skills: "disabled" }, { executionNetwork: "bridge" })).toEqual({ skills: "disabled" });
 });
 
 test.each(["subagent", "mcp", "skills"])("%s accepts only default or disabled", field => {

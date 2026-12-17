@@ -1,3 +1,4 @@
+import { executionAccess, privateAccess } from "../../src/core/validation/environment-access.js";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -31,7 +32,7 @@ test.skipIf(process.env.EVALUATOR_RETAINED_IMAGES_TEST !== "1")(
     const aTwo = new DockerEnvironment({ imageConfigFingerprint: configs[0]!, solverName: "two" });
     const bTwo = new DockerEnvironment({ imageConfigFingerprint: configs[1]!, solverName: "two" });
     const defaultSpec: EnvironmentSpec = { workdir: "/workspace", image: null, initialFiles: [], runtime: [], network: "none" };
-    const scope = (unitId: string, phase: "solve" | "verify" = "solve") => ({ unitId, phase });
+    const scope = (unitId: string, phase: "solve" | "verify" = "solve") => ({ unitId, access: phase === "solve" ? executionAccess : privateAccess });
     const install = (name: string): RuntimeInstallation => ({ id: name, files: [],
       commands: [{ executable: "node", args: ["-e", "require('node:fs').writeFileSync('solver', " + JSON.stringify(runId + name) + ")"] }],
       probes: [{ executable: "node", args: ["-e", "require('node:fs').statSync('solver')"] }] });
@@ -70,7 +71,7 @@ test.skipIf(process.env.EVALUATOR_RETAINED_IMAGES_TEST !== "1")(
       expect(first.prepared).toEqual(shared.prepared);
       expect(first.prepared).not.toEqual(other.prepared);
       const hit = await ready(b, defaultSpec, "default/a", "one");
-      expect(hit.preparationTiming?.cache?.solver).toBe("image");
+      expect(hit.preparationTiming?.cache?.executor).toBe("image");
       const defaultImages = await count(initial, 2); // The pinned Node image is also the default base.
       model = (await docker(["run", "--detach", "--pull", "never", "--entrypoint", "node", PINNED_NODE_IMAGE,
         "-e", "require('node:http').createServer((req,res) => res.end(req.url)).listen(19991, '0.0.0.0')"])).stdout.trim();
@@ -79,7 +80,7 @@ test.skipIf(process.env.EVALUATOR_RETAINED_IMAGES_TEST !== "1")(
       const gateway = new DockerEnvironment({ modelEndpoint, imageConfigFingerprint: configs[1]!, solverName: "one" });
       const isolated = await ready(gateway, { ...defaultSpec, network: "model-api" }, "default/a", "one");
       for (const attempt of ["first", "second"]) {
-        const session = await gateway.prepare(isolated, await paths(attempt, "default/a"), "public", signal);
+        const session = await gateway.prepare(isolated, await paths(attempt, "default/a"), executionAccess, signal);
         try {
           const output = await readProcess(await session.start({ executable: "sh",
             args: ["-ec", "test ! -f /workspace/marker; touch /workspace/marker"],
@@ -110,7 +111,7 @@ test.skipIf(process.env.EVALUATOR_RETAINED_IMAGES_TEST !== "1")(
       expect(preview.items.some(item => item.status === "candidate")).toBe(true);
       await docker(["rm", stopped]); stopped = undefined;
       expect((await scoped(configs[1]!, true)).items.filter(item => item.status === "deleted")).toHaveLength(2);
-      await expect(b.prepare(hit, await paths("lost", "default/a"), "public", signal)).rejects.toMatchObject({ code: "ENV_PREPARED_IMAGE_LOST" });
+      await expect(b.prepare(hit, await paths("lost", "default/a"), executionAccess, signal)).rejects.toMatchObject({ code: "ENV_PREPARED_IMAGE_LOST" });
       expect((await ready(b, defaultSpec, "default/a", "one")).prepared).toMatchObject(solver);
       await scoped(configs[1]!, true);
       expect((await imageRefs()).every(line => !defaultImages.has(line) || initial.has(line))).toBe(true);

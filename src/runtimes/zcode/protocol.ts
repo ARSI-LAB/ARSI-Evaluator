@@ -38,7 +38,7 @@ export function consumeZCode(handle: ProcessHandle, context: AttemptContext, sec
       if (terminal === "failed" || exit.code !== 0 || exit.signal !== null) {
         const fallbackCode = terminal === "failed" ? "SOLVER_RESULT_INCOMPLETE" : "SOLVER_PROCESS_CRASHED";
         const failure = classifyError(new Error(diagnostic || stderr || "ZCode did not complete its turn"), {
-          phase: "solve", component: "zcode", fallbackCode,
+          phase: "execute", stage: "solve", service: "model", component: "zcode", fallbackCode,
         });
         throw new EvaluatorError(failure.code, failure.message, failure.details);
       }

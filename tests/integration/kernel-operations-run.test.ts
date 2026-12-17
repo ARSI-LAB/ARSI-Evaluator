@@ -121,7 +121,7 @@ test.skipIf(process.platform === "win32")("YAML bench rejects an invalid duratio
   const result = await runOperation("bench", "completed", 0);
   expect(result.snapshot.records[0]).toMatchObject({ executionStatus: "failed", assessment: { status: "invalid" },
     result: { payload: { passed: null, details: { status: "unavailable" } } } });
-  expect(result.snapshot.records[0]?.errors).toEqual(expect.arrayContaining([expect.objectContaining({ phase: "verify" })]));
+  expect(result.snapshot.records[0]?.errors).toEqual(expect.arrayContaining([expect.objectContaining({ phase: "execute", stage: "evaluate" })]));
 });
 
 test.skipIf(process.platform === "win32")("omitting operation evaluates a local candidate and rebuilds its report without a service", async () => {

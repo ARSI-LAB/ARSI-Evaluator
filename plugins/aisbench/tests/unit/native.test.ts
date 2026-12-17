@@ -1,3 +1,5 @@
+import { operationResources } from "arsi-evaluator";
+import { renderReportSection } from "arsi-evaluator";
 import { testUnits } from "../../../../tests/fixtures/results/units.js";
 import { inferenceResult } from "arsi-evaluator";
 import { execFileSync } from "node:child_process";
@@ -158,14 +160,14 @@ test.each([false, true])("runs one selected concurrency point with service colle
     Object.assign(inferenceResult(record)!, { verdict, measurement: result });
     const metrics = await new AisbenchPerformanceMetrics().calculate(snapshot);
     expect(metrics.points[0]).toMatchObject({ status: "partial", groups: [{ concurrency: 1, status: "measured" }, { concurrency: 1, status: "missing" }] });
-    expect((await aisbenchReport.sections({ snapshot, metrics: {}, evidenceRoot: "" }))[0]?.lines.join("\n")).toContain("33 ms");
+    expect((await aisbenchReport.sections({ snapshot, metrics: {}, evidenceRoot: "" })).flatMap(section => renderReportSection(section)).join("\n")).toContain("33 ms");
     if (collect) {
       expect(metrics.points[0]).toMatchObject({ collections: [{ concurrency: 1 }] });
       const raw = inferenceResult(record)?.measurement?.observations;
       if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("Missing native observations");
       raw.collections = [{ dataset: "textvqa", concurrency: 1, performanceStatus: "measured",
         profiling: { status: "skipped", error: "Incomplete performance window" } }];
-      expect((await aisbenchReport.sections({ snapshot, metrics: {}, evidenceRoot: "" }))[0]?.lines.join("\n")).toContain("Ascend profiling · skipped");
+      expect((await aisbenchReport.sections({ snapshot, metrics: {}, evidenceRoot: "" })).flatMap(section => renderReportSection(section)).join("\n")).toContain("Ascend profiling · skipped");
     }
     expect(await readFile(join(paths.execution, "native-summary.json"), "utf8")).not.toContain("private");
     expect(await readNativeGroups(paths.execution)).toEqual([]);
@@ -183,8 +185,10 @@ test("generated inputs are shared across point jobs and each job gets its paired
   const solver = new AisbenchSshDriver(parseAisbenchSshConfig({ remote: { ssh: { host: "fixture", user: "u" },
     pythonExecutable: "/python", aisbenchVersion: "fixture", workRoot: "/jobs" }, tokenizerPath: "/vl" }), runtime);
   const input: { manifest?: string; release?(active: AbortSignal): Promise<void> } = {};
+  let operations = operationResources(signal);
   const resources: import("arsi-evaluator").ResourceScopeManager = {
     async acquire<T>(spec: import("arsi-evaluator").ResourceDefinition<T>) {
+      if (spec.scope !== "run") return operations.acquire(spec);
       expect(spec).toMatchObject({ key: "aisbench-input", scope: "run", ownership: "owned" });
       return { value: input as T, active: true, async release() {} };
     }, plan: unexpected,
@@ -214,6 +218,7 @@ test("generated inputs are shared across point jobs and each job gets its paired
       const paths = { root: dir, execution: join(dir, "agent"), products: join(dir, "artifacts"), validation: join(dir, "verifier") };
       const session = { id: "local", metadata: {}, workdir: ".", executionOutputDir: ".", validationOutputDir: ".",
         start: unexpected, upload: unexpected, download: unexpected, exportState: unexpected, restoreState: unexpected, dispose: unexpected };
+      operations = operationResources(signal);
       const result = await solver.runWorkload(task.workload, session, { key: { runId: "run", attemptId: "a", unitId: ref.id }, paths, signal, resources });
       expect(result.observations).toMatchObject({ groups: [{ concurrency: batch, status: "measured" }] });
     }

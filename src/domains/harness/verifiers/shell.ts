@@ -71,7 +71,7 @@ export class HarborShellVerifier implements Verifier {
     if (reward.code !== 0 || reward.signal !== null) {
       if (reward.code === 44 && exit.code !== 0) {
         const diagnostic = await run("tail -c 32768 /logs/verifier/test-stderr.txt /logs/verifier/test-stdout.txt");
-        const failure = classifyError(new Error(diagnostic.stdout), { phase: "verify" });
+        const failure = classifyError(new Error(diagnostic.stdout), { phase: "execute", stage: "verify", service: "verifier" });
         if (failure.code === "NETWORK_FAILURE") throw new EvaluatorError("NETWORK_FAILURE", "Verifier dependency transfer failed before producing reward", failure.details);
         if (/\b(?:EACCES|EPERM|Permission denied)\b/iu.test(diagnostic.stdout))
           throw new EvaluatorError("VERIFY_EXEC_FAILED", "Verifier encountered a file permission error before producing a reward. See verifier/test-stderr.txt.");

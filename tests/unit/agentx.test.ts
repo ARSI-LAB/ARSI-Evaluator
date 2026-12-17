@@ -240,9 +240,9 @@ test("a later point is held if the service profiler could still be running", asy
   inferenceResult(formal)!.steps = [{ name: "profiling", evidencePath: "profiling", errors: [], measurement: null, verdict: null,
     startedAt: formal.startedAt, finishedAt: formal.finishedAt }];
   formal.executionStatus = "failed";
-  formal.errors = [classifyError(new Error("control lost"), { phase: "solve", fallbackCode: "CLEANUP_FAILED" })];
+  formal.errors = [classifyError(new Error("control lost"), { phase: "execute", stage: "solve", service: "model", fallbackCode: "CLEANUP_FAILED" })];
   await expect(bench.validatePrerequisites(next, async () => value)).rejects.toThrow(/cleanup unconfirmed/u);
-  formal.errors = [classifyError(new Error("No rank exports"), { phase: "solve" })];
+  formal.errors = [classifyError(new Error("No rank exports"), { phase: "execute", stage: "solve", service: "model" })];
   await expect(bench.validatePrerequisites(next, async () => value)).resolves.toBeUndefined();
   expect(() => parseAgentXConfig({ concurrency: [1, 8], profiling: { exclusive: true, traceDirectory: "/shared", traceCount: 4 } })).toThrow(/cover every concurrency/u);
   expect(() => parseAgentXReplayConfig({ telemetry: { msprof: {} } })).toThrow(/benchmark.config.profiling/u);

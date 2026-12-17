@@ -47,7 +47,7 @@ export function consumeCodex(handle: ProcessHandle, context: AttemptContext, sec
       if (terminal === "turn.failed" || exit.code !== 0 || exit.signal !== null) {
         const message = diagnostic || stderr || `Codex exited with code ${exit.code} and signal ${exit.signal}`;
         const fallbackCode = terminal === "turn.failed" ? "SOLVER_RESULT_INCOMPLETE" : "SOLVER_PROCESS_CRASHED";
-        const failure = classifyError(new Error(message), { phase: "solve", component: "codex", fallbackCode });
+        const failure = classifyError(new Error(message), { phase: "execute", stage: "solve", service: "model", component: "codex", fallbackCode });
         throw new EvaluatorError(failure.code, failure.message, failure.details);
       }
       if (terminal !== "turn.completed") {

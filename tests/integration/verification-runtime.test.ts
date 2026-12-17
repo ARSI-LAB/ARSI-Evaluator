@@ -81,8 +81,8 @@ test.each(["batch", "pipeline", "worker"] as const)("%s prepares solver, solve, 
     transfer: { kind: "workspace-archive", workdir: ".", extraPaths: [] },
   });
   components.environment.materialize = async (spec, _signal, _progress, _activity, context) => {
-    calls.push(`${context?.unitId}:${context?.phase}`);
-    if (context?.phase === "solve") {
+    calls.push(`${context?.unitId}:${(context?.access.materials === "public" ? "solve" : "verify")}`);
+    if (context?.access.materials === "public") {
       expect(spec.installation).toEqual(installation);
       expect(spec.runtime).toEqual(components.solver.requirements());
     } else {
@@ -126,7 +126,7 @@ test.each(["verify-error", "cancel", "cleanup-error"] as const)("verifier lifecy
   if (mode === "cleanup-error") handle.dispose = async signal => { signal.throwIfAborted(); events.push("runtime.cleanup"); throw new Error("cannot remove verifier container"); };
   const snapshot = await runEngine({ components, config, signal: cancel.signal });
   expect(events).toContain("runtime.cleanup"); expect(events).toContain("solve.cleanup");
-  expect(snapshot.records[0]?.errors.some(error => error.phase === (mode === "cleanup-error" ? "cleanup" : "verify"))).toBe(true);
+  expect(snapshot.records[0]?.errors.some(error => mode === "cleanup-error" ? error.phase === "cleanup" : error.stage === "verify")).toBe(true);
   if (mode === "cleanup-error") expect(snapshot.records[0]).toMatchObject({ assessment: { status: "valid" }, result: { payload: { verdict: { score: 1 } } }, cleanupStatus: "unconfirmed",  });
 });
 
@@ -156,8 +156,8 @@ test("each step closes its private verifier before the next step can use the sol
   const prepareEnvironment = components.environment.prepare;
   components.environment.prepare = async (...args) => {
     const session = await prepareEnvironment(...args);
-    session.transitionToVerification = async () => {};
-    session.transitionToSolve = async () => { events.push("next.solve"); };
+    session.enterPrivateAccess = async () => {};
+    session.resumePublicAccess = async () => { events.push("next.solve"); };
     return session;
   };
   runtime.prepare = async task => ({

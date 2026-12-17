@@ -6,7 +6,6 @@ import type { AttemptRecord, JsonValue, Metrics, ReportContributor, ResultSnapsh
 import { parseCsv } from "./ssh/csv.js";
 import { pointStatus, recordsByTask } from "./metrics.js";
 import { expectRecord } from "./validation.js";
-import { escaped } from "./reporter.js";
 import { aisbenchMeasurementFiles } from "./measurement-files.js";
 import { resultDirectory } from "arsi-evaluator";
 import type { NativeConfig } from "./native-config.js";
@@ -177,76 +176,72 @@ export const aisbenchReport: ReportContributor = {
   id: "aisbench",
   async sections({ snapshot, evidenceRoot }) {
     const { points } = await new AisbenchPerformanceMetrics().calculate(snapshot);
-    const lines = ["## AISBench", ""];
+    const blocks: import("arsi-evaluator").ReportBlock[] = [{ type: "heading", level: 2, text: "AISBench" }];
+    const text = (value: string) => blocks.push({ type: "text", text: value });
+    const cells = (...values: unknown[]) => values.map(v => typeof v === "number" ? v : String(v ?? "—"));
+    const records = new Map(snapshot.records.map(r => [r.key.unitId, r]));
     for (const point of points) {
-      const record = snapshot.records.find(r => r.key.unitId === point.unitId);
+      const record = records.get(point.unitId);
       const root = record ? evidenceRoot + resultDirectory(snapshot.run, record.key) + "/" : "";
-      lines.push(`## ${escaped(point.unitId)} · ${escaped(point.status)}`, "");
-      if (point.manifestPath) lines.push(`远端多模态数据清单 ${escaped(point.manifestPath)}`, "");
-      else if (!point.groups.length && !point.collections?.some(c => expectRecord(c, "collection").profiling)) lines.push("未取得可识别的原生性能测量。请查看该测量点的日志和 outputs 目录。", "");
+      blocks.push({ type: "heading", level: 2, text: point.unitId + " · " + point.status });
+      if (point.manifestPath) text("远端多模态数据清单 " + point.manifestPath);
+      else if (!point.groups.length && !point.collections?.some(c => expectRecord(c, "collection").profiling))
+        text("未取得可识别的原生性能测量。请查看该测量点的日志和 outputs 目录。");
       for (const value of point.groups) {
         const group = expectRecord(value, "native performance group");
-        lines.push(`### ${escaped(String(group.model))} / ${escaped(String(group.dataset))}`, "",
-          `状态 ${escaped(String(group.status))} · 配置并发 ${escaped(String(group.concurrency ?? "—"))}`, "");
-        if (group.workload) lines.push(escaped(JSON.stringify(group.workload)), "");
-        if (typeof group.file === "string") lines.push(`原生文件 ${escaped((root ? root + "performance/" : "") + group.file)}`, "");
-        lines.push("| 原生指标 | 结果 |", "| --- | --- |");
-        for (const [key, amounts] of Object.entries(expectRecord(group.totals, "native totals")))
-          lines.push(`| ${escaped(key)} | ${escaped(JSON.stringify(amounts))} |`);
-        lines.push("");
+        blocks.push({ type: "heading", level: 3, text: String(group.model) + " / " + String(group.dataset) });
+        text("状态 " + String(group.status) + " · 配置并发 " + String(group.concurrency ?? "—"));
+        if (group.workload) text(JSON.stringify(group.workload));
+        if (typeof group.file === "string") text("原生文件 " + (root ? root + "performance/" : "") + group.file);
+        blocks.push({ type: "table", columns: ["原生指标", "结果"],
+          rows: Object.entries(expectRecord(group.totals, "native totals")).map(([key, value]) => [key, JSON.stringify(value)]) });
         if (Array.isArray(group.statistics) && group.statistics.length) {
-          const headers = Object.keys(expectRecord(group.statistics[0], "native statistics"));
-          lines.push("| " + headers.map(escaped).join(" | ") + " |", "| " + headers.map(() => "---").join(" | ") + " |");
-          for (const row of group.statistics) {
+          const columns = Object.keys(expectRecord(group.statistics[0], "native statistics"));
+          blocks.push({ type: "table", columns, rows: group.statistics.map(row => {
             const fields = expectRecord(row, "native statistics");
-            lines.push("| " + headers.map(key => escaped(String(fields[key] ?? ""))).join(" | ") + " |");
-          }
-          lines.push("");
+            return cells(...columns.map(key => fields[key] ?? ""));
+          }) });
         }
       }
       for (const item of ("collections" in point ? point.collections : undefined) ?? []) {
         const p = expectRecord(item, "AISBench service point");
         const title = point.managed ? (p.profiling ? "诊断轮" : "正式轮") : "服务端采集";
-        lines.push(`### ${title} · ${escaped(String(p.dataset ?? "—"))} · 并发 ${escaped(String(p.concurrency ?? "—"))}`, "");
-        if (p.error) lines.push(escaped(String(p.error)), "");
+        blocks.push({ type: "heading", level: 3, text: title + " · " + String(p.dataset ?? "—") + " · 并发 " + String(p.concurrency ?? "—") });
+        if (p.error) text(String(p.error));
         if (p.engine) {
           const engine = expectRecord(p.engine, "engine metrics");
           const window = expectRecord(engine.window ?? {}, "engine window");
-          lines.push(`推理引擎指标 · ${escaped(String(engine.status))}`, "",
-            "| 服务端指标 | 压测前 | 窗口均值 | 窗口峰值 | 压测后 | 计数器增量 |", "| --- | ---: | ---: | ---: | ---: | ---: |");
-          for (const raw of Array.isArray(engine.series) ? engine.series : []) {
-            const row = expectRecord(raw, "engine metric");
-            const samples = expectRecord(window[String(row.series)] ?? {}, "engine samples");
-            lines.push("| " + [row.series, row.before, samples.mean, samples.peak, row.after, row.delta].map(v => escaped(String(v ?? "—"))).join(" | ") + " |");
-          }
-          lines.push("");
-          if (Array.isArray(engine.missing) && engine.missing.length) lines.push("缺少指标 " + escaped(engine.missing.join(", ")), "");
-          if (Array.isArray(engine.errors)) for (const error of engine.errors) lines.push(escaped(String(error)), "");
+          text("推理引擎指标 · " + String(engine.status));
+          blocks.push({ type: "table", columns: ["服务端指标", "压测前", "窗口均值", "窗口峰值", "压测后", "计数器增量"],
+            rows: (Array.isArray(engine.series) ? engine.series : []).map(raw => {
+              const row = expectRecord(raw, "engine metric");
+              const samples = expectRecord(window[String(row.series)] ?? {}, "engine samples");
+              return cells(row.series, row.before, samples.mean, samples.peak, row.after, row.delta);
+            }) });
+          if (Array.isArray(engine.missing) && engine.missing.length) text("缺少指标 " + engine.missing.join(", "));
+          if (Array.isArray(engine.errors)) for (const error of engine.errors) text(String(error));
         }
         if (p.profiling) {
           const profile = expectRecord(p.profiling, "profiling");
-          lines.push(`Ascend profiling · ${escaped(String(profile.status))}`, "");
-          if (profile.error) lines.push(escaped(String(profile.error)), "");
+          text("Ascend profiling · " + String(profile.status));
+          if (profile.error) text(String(profile.error));
           if (profile.categories) {
-            lines.push("| 诊断指标 | 采集状态 | 数据来源或缺失原因 |", "| --- | --- | --- |");
-            for (const [name, raw] of Object.entries(expectRecord(profile.categories, "profiling categories"))) {
-              const category = expectRecord(raw, "profiling category");
-              lines.push("| " + [name, category.status, category.reason ?? category.source].map(v => escaped(String(v ?? "—"))).join(" | ") + " |");
-            }
-            lines.push("");
+            blocks.push({ type: "table", columns: ["诊断指标", "采集状态", "数据来源或缺失原因"],
+              rows: Object.entries(expectRecord(profile.categories, "profiling categories")).map(([name, raw]) => {
+                const category = expectRecord(raw, "profiling category");
+                return cells(name, category.status, category.reason ?? category.source);
+              }) });
           }
-          if (profile.traceDirectory) lines.push("服务端 trace 目录 " + escaped(String(profile.traceDirectory)), "");
+          if (profile.traceDirectory) text("服务端 trace 目录 " + String(profile.traceDirectory));
           for (const raw of Array.isArray(profile.exports) ? profile.exports : []) {
             const rank = expectRecord(raw, "Ascend export");
-            lines.push("导出文件 " + escaped(root + (point.managed ? "profiling/" : "") + String(rank.artifactDirectory)), "",
-              "| 设备证据 | 算子设备耗时 (µs) | 算子 Host 耗时 (µs) | Kernel 数 | Kernel 执行 (µs) | Kernel 等待 (µs) |",
-              "| --- | ---: | ---: | ---: | ---: | ---: |",
-              "| " + [rank.deviceEvidence, rank.operatorDeviceUs, rank.operatorHostUs, rank.kernelCount, rank.kernelDurationUs,
-                rank.kernelWaitUs].map(v => escaped(String(v ?? "—"))).join(" | ") + " |", "");
+            text("导出文件 " + root + (point.managed ? "profiling/" : "") + String(rank.artifactDirectory));
+            blocks.push({ type: "table", columns: ["设备证据", "算子设备耗时 (µs)", "算子 Host 耗时 (µs)", "Kernel 数", "Kernel 执行 (µs)", "Kernel 等待 (µs)"],
+              rows: [cells(rank.deviceEvidence, rank.operatorDeviceUs, rank.operatorHostUs, rank.kernelCount, rank.kernelDurationUs, rank.kernelWaitUs)] });
           }
         }
       }
     }
-    return [{ id: "aisbench", lines }];
+    return [{ id: "aisbench", blocks }];
   },
 };

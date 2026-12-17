@@ -1,3 +1,4 @@
+import { privateAccess } from "../../../core/validation/environment-access.js";
 import { rmdir } from "node:fs/promises";
 import type { ProtocolContext } from "../../../core/contracts/protocol.js";
 import { readDomainResult } from "../../../core/results/codec.js";
@@ -48,7 +49,7 @@ export function operatorProtocol(benchmark: UnitSource): EvaluationProtocol<Prep
           });
         }
       } }]);
-      const session = await context.activity("environment", async () => (await context.environments.acquire({ spec: task.environment, stage: "kernel", access: "private" })).value, { phase: "environment" });
+      const session = await context.activity("environment", async () => (await context.environments.acquire({ spec: task.environment, stage: "kernel", access: privateAccess })).value, { phase: "environment" });
       context.evidence.register("candidate/identity.json", { kind: "candidate-identity", group: "candidate", format: "json", required: true });
       context.evidence.register("logs", { kind: "log" }, true);
       context.evidence.register("profiling/raw", { kind: "profiler-trace", stage: "profiling", group: "profiler-trace" }, true);
@@ -67,7 +68,7 @@ export function operatorProtocol(benchmark: UnitSource): EvaluationProtocol<Prep
         });
       } catch (error) {
         if (!(error instanceof VerificationError) || context.signal.aborted) throw error;
-        context.failure("verify", error, "VERIFY_RESULT_INVALID");
+        context.failure("execute", error, "VERIFY_RESULT_INVALID", undefined, undefined, undefined, { stage: "evaluate" });
         return { passed: null, details: context.redact(error.evidence) };
       }
     },
@@ -81,7 +82,7 @@ export function operatorProtocol(benchmark: UnitSource): EvaluationProtocol<Prep
     async materialize(value, { environment, prepareEnvironment }) {
       return prepareEnvironment("kernel", async signal => {
         if (!isPreparedOperatorTask(value) || !environment.materialize) throw new TypeError("Invalid kernel preparation");
-        const spec = await environment.materialize(value.environment, signal);
+        const spec = await environment.materialize(value.environment, signal, undefined, undefined, { unitId: value.id, access: privateAccess });
         return { ...value, environment: spec };
       });
     },

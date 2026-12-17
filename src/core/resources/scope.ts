@@ -1,3 +1,4 @@
+import { trackResource } from "./recovery.js";
 import type { CleanupContext, CleanupEvent, CleanupPhase, CleanupAction, ResourceDefinition, ResourceLease,
   ResourceScopeManager, ResourceHandle } from "../contracts/resources.js";
 import { CleanupBudget, runCleanup, validateCleanup } from "./cleanup.js";
@@ -28,7 +29,7 @@ function actionsFor<T>(spec: ResourceDefinition<T>, value: T): CleanupAction[] {
       ...(prior ? phase === "collect" ? { requires: [prior] } : { after: [prior] } : {}),
       async run(active) {
         if (spec.ownership === "operation" && (phase === "stop" || phase === "release") &&
-          (!spec.target.active || !await spec.control())) throw new Error("External operation control unconfirmed");
+          (!spec.target.active || !await spec.control(active.signal))) throw new Error("External operation control unconfirmed");
         await run(value, active);
       } });
   }
@@ -72,12 +73,26 @@ export class ResourceScope implements ResourceScopeManager {
     if (spec.ownership !== "borrowed" && (!spec.cleanup || Object.entries(spec.cleanup).some(([phase, action]) =>
       !["stop", "confirm", "collect", "release"].includes(phase) || typeof action !== "function")))
       throw new TypeError("Invalid resource cleanup");
+    if (spec.ownership === "operation" && (typeof spec.control !== "function" || typeof spec.start !== "function"))
+      throw new TypeError("Invalid operation control");
+    if (spec.recovery && spec.ownership === "borrowed") throw new TypeError("Borrowed targets cannot be reclaimed");
     this.keys.add(key);
-    const create = (signal: AbortSignal) => spec.ownership === "owned" ? spec.create(signal)
-      : spec.ownership === "operation" ? spec.start(signal) : spec.acquire(signal);
+    let journal: Awaited<ReturnType<typeof trackResource>>;
+    const create = async (signal: AbortSignal) => {
+      signal.throwIfAborted();
+      if (spec.recovery) {
+        journal = await trackResource(spec.recovery, scope, spec.ownership);
+        if (signal.aborted) {
+          await journal?.finish();
+          signal.throwIfAborted();
+        }
+      }
+      return spec.ownership === "owned" ? spec.create(signal)
+        : spec.ownership === "operation" ? spec.start(signal) : spec.acquire(signal);
+    };
     const opening = (async () => {
       if (spec.ownership === "operation") {
-        if (!await spec.control() || parent?.returning || !spec.target.active)
+        if (!await spec.control(this.signal) || parent?.returning || !spec.target.active)
           throw new Error("External operation control unconfirmed");
         this.assertOpen();
       }
@@ -90,6 +105,7 @@ export class ResourceScope implements ResourceScopeManager {
           await runCleanup(actionsFor(spec, item), () => ({ signal, reason: "completed", remainingMs: () => signal.aborted ? 0 : Infinity }),
             (event, error) => { if (event.status !== "completed") failures.push(error); });
           if (failures.length) throw new AggregateError(failures, "Shared cleanup failed");
+          await journal?.finish();
         } });
       } else value = await create(this.signal);
       // A handoff after expiry gets a bounded orphan reaper. It never prolongs the attempt.
@@ -107,10 +123,17 @@ export class ResourceScope implements ResourceScopeManager {
           active = false;
           targets.delete(lease);
           const failures: unknown[] = [];
-          if (!pooled) await runCleanup(actionsFor(spec, value), phase => orphan?.context("cancelled", phase) ?? this.context(phase), (event, error) => {
+          if (!pooled) await runCleanup(actionsFor(spec, value), phase => ({ ...(orphan?.context("cancelled", phase) ?? this.context(phase)), ...(journal && { resource: journal.identity }) }), (event, error) => {
             this.observe(event, error);
             if (event.phase !== "collect" && event.status !== "completed") failures.push(error);
           });
+          if (!pooled && journal && !failures.length) {
+            try { await journal.finish(); }
+            catch (cause) {
+              failures.push(cause);
+              this.observe({ id: spec.key + ".journal", phase: "release", status: "unconfirmed", durationMs: 0 }, cause);
+            }
+          }
           if (pooled) this.returnLease?.({ key: spec.key, scope }, true);
           parent?.children.delete(lease);
           this.leases.delete(lease);
@@ -143,4 +166,13 @@ export class ResourceScope implements ResourceScopeManager {
       this.keys.clear();
     });
   }
+}
+
+/** Direct SDK calls without a protocol still share one deadline across nested operations. */
+export function operationResources(signal: AbortSignal, resources?: ResourceScopeManager): ResourceScopeManager {
+  if (resources) return resources;
+  let budget: CleanupBudget | undefined;
+  return new ResourceScope("stage", signal, phase =>
+    (budget ??= new CleanupBudget(120_000)).context(signal.aborted ? "cancelled" : "completed", phase),
+    () => { /* Explicit release propagates cleanup failures to the standalone caller. */ });
 }

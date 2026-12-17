@@ -20,7 +20,10 @@ if action == "lease":
         with os.fdopen(os.open(control, os.O_CREAT | os.O_WRONLY | os.O_EXCL, 0o600), "w") as out:
             json.dump({"version": 1, "owner": p["owner"], "target": p.get("target")}, out)
     else:
-        if control.is_symlink() or json.loads(control.read_text())["owner"] != p["owner"]:
+        if control.is_symlink() or not control.is_file() or control.stat().st_nlink != 1 or control.stat().st_size > 4096:
+            raise RuntimeError("Invalid profiling lease")
+        saved = json.loads(control.read_text())
+        if saved != {"version": 1, "owner": p["owner"], "target": p.get("target")}:
             raise RuntimeError("Lost profiling lease")
         if p["action"] == "release":
             control.unlink()

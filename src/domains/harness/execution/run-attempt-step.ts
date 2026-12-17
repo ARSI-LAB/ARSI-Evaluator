@@ -5,7 +5,8 @@ import { publishArtifactDirectory, validateArtifactDirectory } from "../../../co
 import { readCollectOutput } from "../../../core/artifacts/collect-output.js";
 import type { HarnessBenchmark } from "../contracts/benchmark.js";
 import type { AttemptStepResult } from "../contracts/result.js";
-import type { RuntimePaths, Phase } from "../../../core/contracts/result.js";
+import type { RuntimePaths, Phase as HostPhase } from "../../../core/contracts/result.js";
+type Phase = HostPhase | "solve" | "verify";
 import type { PreparedTask } from "../contracts/task.js";
 import { classifyError } from "../../../core/errors/classify.js";
 import { EvaluatorError } from "../../../core/errors/evaluator-error.js";
@@ -95,7 +96,7 @@ async function finishSolve(step: AttemptStep, context: StepContext, signal: Abor
   const { resources, stage, paths, host } = context;
   if (task.verificationMode !== "shared" && !task.collect?.length) return;
   if (!step.transitioned) {
-    await stage("transfer", active => resources.transitionToVerification(
+    await stage("transfer", active => resources.enterPrivateAccess(
       task.verificationMode === "shared" ? task.verificationNetwork : undefined, active), signal);
     step.transitioned = true;
   }
@@ -144,7 +145,7 @@ export async function runAttemptStep(
       const solved = await resources.solve(input, { key, paths, signal, prompt: input.prompt, activity, warning: warning => {
         if (!resources.acceptingResources) return;
         if (!isErrorCode(warning.code)) throw new EvaluatorError("SOLVER_PROTOCOL_INVALID", "Solver warning uses an unregistered error code");
-        host.warn({ phase: "solve", code: warning.code, message: warning.message });
+        host.warn({ phase: "execute", stage: "solve", code: warning.code, message: warning.message });
       } });
       try { assertSolveResult(solved); }
       catch (cause) { throw new EvaluatorError("SOLVER_PROTOCOL_INVALID", "Solver returned a malformed result", {}, { cause }); }
@@ -153,7 +154,7 @@ export async function runAttemptStep(
   } catch (error) {
     if (taskSignal.aborted || !context.scoreAfterSolveTimeout) throw error;
     const cancellation = error instanceof PhaseTimeoutError ? "agent" : undefined;
-    if (cancellation === undefined && classifyError(error, { phase: "solve" }).code !== "SOLVER_AGENT_TIMEOUT") throw error;
+    if (cancellation === undefined && classifyError(error, { phase: "execute", service: "model" }).code !== "SOLVER_AGENT_TIMEOUT") throw error;
     // The benchmark can still verify the workspace under its independent budget.
     failure("solve", error, undefined, "", cancellation, "observed");
     // Wait until the solver stops writing before grading its workspace.

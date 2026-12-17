@@ -1,7 +1,7 @@
 import type { ReportContributor } from "../../core/contracts/reporter.js";
 import { harnessResult } from "./result.js";
 import { evaluationPassed, isEvaluationComplete, isInvalidEvaluation, attemptTimeoutKind } from "../../core/results/evaluation-outcome.js";
-import { escaped } from "../../plugins/reporters/fields.js";
+import type { ReportBlock } from "../../core/contracts/reporter.js";
 
 export const reporting = {
   id: "harness",
@@ -12,9 +12,14 @@ export const reporting = {
   },
   sections({ snapshot }) {
     const records = snapshot.records;
-    const lines = [
-      `| 答对 / 答错 / 解题超时 | ${records.filter(record => isEvaluationComplete(record) && evaluationPassed(record) === true).length} / ${records.filter(record => isEvaluationComplete(record) && record.executionStatus === "completed" && evaluationPassed(record) === false).length} / ${records.filter(record => attemptTimeoutKind(record) === "agent").length} |`,
-      `Agent 解题超时 ${records.filter(record => attemptTimeoutKind(record) === "agent").length}；无效 ${records.filter(isInvalidEvaluation).length}。`,
+    const blocks: ReportBlock[] = [
+      { type: "table", columns: ["判分", "数量"], rows: [["答对 / 答错 / 解题超时", [
+        records.filter(record => isEvaluationComplete(record) && evaluationPassed(record) === true).length,
+        records.filter(record => isEvaluationComplete(record) && record.executionStatus === "completed" && evaluationPassed(record) === false).length,
+        records.filter(record => attemptTimeoutKind(record) === "agent").length,
+      ].join(" / ")]] },
+      { type: "text", text: "Agent 解题超时 " + records.filter(record => attemptTimeoutKind(record) === "agent").length +
+        "；无效 " + records.filter(isInvalidEvaluation).length + "。" },
     ];
     const fallbackScores = records.flatMap(record => {
       const details = harnessResult(record)?.verdict?.details;
@@ -22,16 +27,15 @@ export const reporting = {
         ? [{ record, details }] : [];
     });
     if (fallbackScores.length) {
-      lines.push("", "## 提交错误计零分", "",
-        "以下任务的评分脚本在读取或检查提交时失败。Evaluator 按失败处理规则计 0 分并纳入指标分母；这不是上游正常完成评分返回的原生分数。原始状态与奖励保存在各任务 result.json 的 result.payload.verdict.details 中。", "",
-        "| 任务 | 原始诊断 |", "| --- | --- |");
-      for (const { record, details } of fallbackScores) {
-        const evidence = details.evidence;
-        const evaluator = evidence && typeof evidence === "object" && !Array.isArray(evidence) ? evidence.evaluator : null;
-        const reason = evaluator && typeof evaluator === "object" && !Array.isArray(evaluator) ? evaluator.reason : null;
-        lines.push(`| ${escaped(record.key.unitId)} | ${escaped(typeof reason === "string" ? reason : "参见任务评分证据")} |`);
-      }
+      blocks.push({ type: "heading", level: 2, text: "提交错误计零分" },
+        { type: "notice", severity: "warning", text: "以下任务的评分脚本在读取或检查提交时失败。Evaluator 按失败处理规则计 0 分并纳入指标分母。原始状态与奖励保存在各任务 result.json 的 result.payload.verdict.details 中。" },
+        { type: "table", columns: ["任务", "原始诊断"], rows: fallbackScores.map(({ record, details }) => {
+          const evidence = details.evidence;
+          const evaluator = evidence && typeof evidence === "object" && !Array.isArray(evidence) ? evidence.evaluator : null;
+          const reason = evaluator && typeof evaluator === "object" && !Array.isArray(evaluator) ? evaluator.reason : null;
+          return [record.key.unitId, typeof reason === "string" ? reason : "参见任务评分证据"];
+        }) });
     }
-    return [{ id: "outcomes", lines }];
+    return [{ id: "outcomes", blocks }];
   },
 } satisfies ReportContributor;

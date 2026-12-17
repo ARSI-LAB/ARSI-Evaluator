@@ -1,3 +1,4 @@
+import { executionAccess } from "../../src/core/validation/environment-access.js";
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -41,7 +42,7 @@ async function setup() {
     const signal = AbortSignal.timeout(30_000);
     const installation = await solver.runtimeInstallation(signal);
     expect(installation.commands).toEqual([]);
-    const session = await environment.prepare({ image: null, workdir: ".", initialFiles: [], runtime: solver.requirements(), installation }, paths, "public", signal);
+    const session = await environment.prepare({ image: null, workdir: ".", initialFiles: [], runtime: solver.requirements(), installation }, paths, executionAccess, signal);
     try {
       const context = { key: { runId: "run", unitId: name, attemptId: "one" }, paths, signal };
       const handle = await solver.prepare(session, context);

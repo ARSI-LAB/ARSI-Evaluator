@@ -1,3 +1,4 @@
+import { executionAccess, privateAccess } from "../../src/core/validation/environment-access.js";
 import { unitId } from "../../src/core/preparation/task-preparation.js";
 import { harnessResult } from "../../src/domains/harness/result.js";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -108,7 +109,7 @@ test("all solve and verify environments become ready before any attempt starts",
   expect(snapshot.run.preparationRounds).toHaveLength(1);
   expect(snapshot.run.preparationRounds?.[0]?.status).toBe("ready");
   expect(contexts).toEqual(["a", "b", "c"].flatMap(unitId => [
-    { unitId, phase: "solve" }, { unitId, phase: "verify" },
+    { unitId, access: executionAccess }, { unitId, access: privateAccess },
   ]));
   expect(events.indexOf("solve.quiesce")).toBeLessThan(events.indexOf("export"));
   expect(events.indexOf("solve.cleanup")).toBeLessThan(events.indexOf("verify.environment"));
@@ -155,7 +156,7 @@ test.each([undefined, 1, 2])("batch preparation concurrency %s preserves the bar
   const started: string[] = [];
   let active = 0, maximum = 0;
   components.environment.materialize = async (spec, _signal, _ready, _activity, context) => {
-    if (context?.phase === "solve") {
+    if (context?.access.materials === "public") {
       started.push(context.unitId);
       maximum = Math.max(maximum, ++active);
       try { await gates.get(context.unitId)!.promise; } finally { active--; }

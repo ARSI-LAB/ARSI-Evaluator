@@ -77,11 +77,11 @@ export interface ProtocolContext {
   };
   component<T>(slot: string, contract: ComponentContract<T>): T;
   activity<T>(name: string, work: (signal: AbortSignal, activity: ActivityListener) => Promise<T>,
-    options?: { phase?: Phase; message?: string; signal?: AbortSignal }): Promise<T>;
-  progress(message: string, phase?: Phase): void;
+    options?: { phase?: Phase; stage?: string; message?: string; signal?: AbortSignal }): Promise<T>;
+  progress(message: string, phase?: string): void;
   environments: {
     acquire(request: {
-      stage: string; access: "public" | "private"; spec: EnvironmentSpec;
+      stage: string; access: import("./environment.js").EnvironmentAccess; spec: EnvironmentSpec;
       scope?: StageContext; signal?: AbortSignal; activity?: ActivityListener;
     }): Promise<import("./resources.js").ResourceLease<EnvironmentSession>>;
     observe(name: string, metadata: JsonValue): void;
@@ -102,7 +102,7 @@ export interface ProtocolContext {
   };
   warn(warning: Warning): void;
   failure(phase: Phase, error: unknown, fallback?: ErrorCode, prefix?: string, cancellation?: ErrorContext["cancellation"],
-    effect?: "observed" | "failed" | "timed-out"): Failure;
+    effect?: "observed" | "failed" | "timed-out", diagnostic?: Pick<ErrorContext, "stage" | "service">): Failure;
   redactText(value: string): string;
   redact(value: JsonValue): JsonValue;
 }
@@ -128,7 +128,7 @@ export interface EvaluationProtocol<T = unknown, R extends JsonValue = JsonValue
   validate?(config: EffectiveConfig, benchmark: UnitSource): void;
   parseTask(value: unknown): T;
   execute(task: T, context: ProtocolContext): Promise<unknown>;
-  deadline?(phase: Phase): {
+  deadline?(phase: Phase, stage?: string): {
     code: ErrorCode;
     result?: R;
     /** Enrich a scored timeout after cleanup. The host keeps the original assessment. */

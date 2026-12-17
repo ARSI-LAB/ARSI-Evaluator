@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile, appendFile } from "node:fs/promises";
 import { join, posix } from "node:path";
 import { setTimeout } from "node:timers/promises";
-import { EvaluatorError, TrajectoryWriter, bindService, bindComponentService, captureServiceProfile, validateServiceEvidence, fingerprintConfig, redactDiagnostic, redactEvidence } from "arsi-evaluator";
+import { operationResources, type RecoveryRecord, EvaluatorError, TrajectoryWriter, bindService, bindComponentService, captureServiceProfile, validateServiceEvidence, fingerprintConfig, redactDiagnostic, redactEvidence } from "arsi-evaluator";
 import type { JsonValue, WorkloadDriver, AttemptContext, EnvironmentSession, Workload, Measurement, PluginFactoryContext } from "arsi-evaluator";
 import { expectNonEmptyString, expectPositiveInteger, expectRecord } from "./validation.js";
 import { AisbenchRemoteClient, aisbenchBaseUrl } from "./ssh/client.js";
@@ -26,6 +26,21 @@ export class AisbenchSshDriver implements WorkloadDriver {
     const totals: Record<string, JsonValue> = Object.fromEntries(Object.entries(summary.rows.at(-1)!).map(([key, total]) => [key, { total }]));
     const datasets = { gsm8k: "gsm8k-completions", synthetic: "synthetic-text" };
     return [{ model, dataset: datasets[workload.dataset ?? "gsm8k"], concurrency: workload.concurrency, status: "measured", file: "aisbench_result.csv", totals, statistics: summary.rows, workload, metrics: normalizedMetrics(summary) }];
+  }
+  async recoverResource(record: RecoveryRecord, signal: AbortSignal) {
+    if (record.provider !== "aisbench-job") return "unhandled" as const;
+    const { runId, unitId, attemptId } = record.owner;
+    if (record.ownership !== "operation" || !["", "performance", "profiling", "warmup"].some(phase =>
+      fingerprintConfig([runId, unitId, ...(phase ? [phase, attemptId] : [])]) === record.operationId)) return "unknown" as const;
+    const client = await AisbenchRemoteClient.connect(this.config, await bundleDigest(), signal);
+    const path = posix.join(client.config.remote.workRoot, "jobs", record.operationId);
+    const fingerprint = record.targetDigest;
+    const status = await client.status(path, fingerprint, 0, signal);
+    if (status.state === "running")
+      await client.call("cancel", path, fingerprint, { restartToken: attemptId }, signal);
+    const final = await client.status(path, fingerprint, 0, signal);
+    return final.phase !== "supervisor-lost" && ["completed", "failed", "cancelled"].includes(final.state)
+      ? "confirmed" as const : "unknown" as const;
   }
   requirements() { return []; }
   async provenance() { return { bundleDigest: await bundleDigest(), aisbenchVersion: this.config.remote.aisbenchVersion }; }
@@ -91,7 +106,7 @@ export class AisbenchSshDriver implements WorkloadDriver {
       // Stop recorders as soon as the remote process exits. SSH downloads can take longer than the load itself.
       const terminal = Promise.withResolvers<void>();
       let diagnostics: Promise<Measurement> | undefined;
-      const captured = await captureServiceProfile({ ...profile, key: binding.auth.value,
+      const captured = await captureServiceProfile({ resources: context.resources, ...profile, key: binding.auth.value,
         endpoint: expectNonEmptyString(binding.model.endpoint, "profiling service endpoint"), directory: profile.traceDirectory,
         destination: join(directory, "trace"), signal: context.signal },
         async () => {
@@ -189,86 +204,111 @@ export class AisbenchSshDriver implements WorkloadDriver {
       return status;
     };
     let started = false, terminal = false, collected = false;
+    let failure: unknown;
     const log = async (text: string) => {
       const safe = redactDiagnostic(text, secrets);
       if (safe) { await appendFile(join(agentDir, "remote.log"), safe); context.activity?.({ lines: safe.split(/\r?\n/u).filter(Boolean).slice(-20) }); }
     };
+    context.activity?.({ message: "AISBench: deploying remote runner" });
+    await client.deploy(context.signal);
+    const scope = operationResources(context.signal, context.resources);
+    const key = "aisbench-" + (phase ?? "data");
+    const host = await scope.acquire({ key: key + "-host", ownership: "borrowed", acquire: async () => client });
     try {
-      context.activity?.({ message: "AISBench: deploying remote runner" });
-      await client.deploy(context.signal);
-      if (shared && !sharedManifest && !native.multimodalGeneration?.outputDirectory)
-        shared.release = async signal => { await client.call("release-generated-input", jobDir, fingerprint, {}, signal); };
-      let status = await readStatus(0, context.signal);
-      if (["missing", "failed", "cancelled"].includes(status.state)) {
-        started = true; // start response can be lost; cancellation must still find the job.
-        await client.call("start", jobDir, fingerprint, { config, restartToken: context.key.attemptId }, context.signal);
-        await appendFile(session, await sessionLine("start"));
-      } else started = true;
-      let offset = 0;
-      for (;;) {
-        status = await readStatus(offset, context.signal);
-        await log(status.log); offset = status.offset;
-        context.activity?.({ message: `AISBench: ${status.phase} (${status.state})`, activity: Boolean(status.log) });
-        if (status.state !== "running") break;
-        await setTimeout(this.config.remote.pollIntervalSeconds * 1000, undefined, { signal: context.signal });
-      }
-      terminal = ["completed", "failed", "cancelled"].includes(status.state);
-      if (!terminal) throw new Error("Remote measurement state is unconfirmed");
-      finished?.();
-      await client.download(jobDir, fingerprint, root, context.signal); collected = true;
-      if (status.state !== "completed" || status.exitCode !== 0) throw new Error(`AISBench remote measurement ${status.state} (exit ${status.exitCode}); see collected artifacts`);
-      const generator = workload && corpus === "gsm8k"
-        ? { generator: parseGeneratorIdentity(JSON.parse(await readFile(join(root, "generator-provenance.json"), "utf8"))) } : {};
-      {
-        let datasetOperation;
-        let expectedRequests;
-        if (native.multimodalGeneration || native.multimodalManifest) {
-          const plan = expectRecord(JSON.parse(await readFile(join(root, "native-plan.json"), "utf8")), "AISBench native plan");
-          const summary = expectRecord(plan.multimodalGeneration, "multimodal manifest summary");
-          const count = expectPositiveInteger(summary.requests, "manifest requests");
-          if (shared && !sharedManifest) shared.manifest = expectNonEmptyString(summary.manifestPath, "shared generated manifest");
-          if (dataOnly) {
-            if (plan.multimodalAction !== action) throw new Error("Unexpected multimodal operation in remote evidence");
-            datasetOperation = { action, manifestPath: expectNonEmptyString(summary.manifestPath, "manifestPath"),
-              manifestSha256: expectNonEmptyString(summary.manifestSha256, "manifestSha256"), requests: count };
-          } else if (!native.pressureSeconds && !native.options?.pressure) expectedRequests = native.dataCount ?? count;
+      const job = await scope.acquire({
+        key, ownership: "operation", target: host,
+        recovery: { provider: "aisbench-job", operationId: identity, targetDigest: fingerprint },
+        // The SSH supervisor validates the fingerprint, restart token and process identity under its job lock.
+        control: async () => host.active && host.value === client,
+        start: async () => jobDir,
+        cleanup: {
+          async stop(path, { signal }) {
+            if (started && !terminal) await client.call("cancel", path, fingerprint, { restartToken: context.key.attemptId }, signal);
+          },
+          async confirm(path, { signal }) {
+            if (!started || terminal) return;
+            const stopped = await client.status(path, fingerprint, 0, signal);
+            terminal = stopped.phase !== "supervisor-lost" && ["completed", "failed", "cancelled"].includes(stopped.state);
+            if (!terminal) throw new Error("Cancellation not terminal");
+          },
+          async collect(path, { signal }) {
+            if (terminal && !collected) {
+              try { await client.download(path, fingerprint, root, signal); }
+              catch (error) {
+                await log("\nRemote artifact collection incomplete; remote job retained for recovery.\n");
+                throw error;
+              }
+            }
+          },
+        },
+      });
+      try {
+        if (shared && !sharedManifest && !native.multimodalGeneration?.outputDirectory)
+          shared.release = async signal => { await client.call("release-generated-input", jobDir, fingerprint, {}, signal); };
+        let status = await readStatus(0, context.signal);
+        if (status.phase === "supervisor-lost") throw new EvaluatorError("CLEANUP_FAILED", "Remote supervisor lost");
+        if (["missing", "failed", "cancelled"].includes(status.state)) {
+          started = true; // start response can be lost; cancellation must still find the job.
+          await client.call("start", jobDir, fingerprint, { config, restartToken: context.key.attemptId }, context.signal);
+          await appendFile(session, await sessionLine("start"));
+        } else started = true;
+        let offset = 0;
+        for (;;) {
+          status = await readStatus(offset, context.signal);
+          await log(status.log); offset = status.offset;
+          context.activity?.({ message: `AISBench: ${status.phase} (${status.state})`, activity: Boolean(status.log) });
+          if (status.state !== "running") break;
+          await setTimeout(this.config.remote.pollIntervalSeconds * 1000, undefined, { signal: context.signal });
         }
-        const groups = workload ? await this.syntheticGroups(root, workload, service?.model.name ?? "", digest)
-          : dataOnly ? [] : await readNativeGroups(root, native.concurrency, expectedRequests ?? (phase && !native.pressureSeconds && !native.options?.pressure ? native.dataCount : undefined));
-        if (native.concurrency && groups.some(group => (group.concurrency === null ? !!phase : !native.concurrency?.includes(group.concurrency))))
-          throw new Error("Native AISBench reported a concurrency outside the selected measurement point");
-        const collections = metrics ? [{ dataset: groups.map(g => g.dataset).join(", "), concurrency: groups[0]?.concurrency ?? null,
-          performanceStatus: groups.length && groups.every(g => g.status === "measured") ? "measured" : "partial",
-          engine: validateServiceEvidence(JSON.parse(await readFile(join(root, "engine-window.json"), "utf8")), "engine") }]
-          : !phase && native.engineMetrics
-          ? await readServiceCollections(root, native) : undefined;
-        const observations = { kind: "aisbench", schemaVersion: 2, unitId: input.id, planDigest: fingerprintConfig(payload),
-          bundleDigest: digest, aisbenchVersion: this.config.remote.aisbenchVersion, ...generator, groups,
-          phase: dataOnly ? "data" : phase ?? "performance", provenance: { bundleDigest: digest }, collections: collections ?? [], ...(datasetOperation ? { datasetOperation } : {}) };
-        if (!phase) await writeFile(join(agentDir, "native-summary.json"), JSON.stringify(observations, null, 2) + "\n");
-        return { summary: datasetOperation ? `AISBench multimodal ${action} completed: ${datasetOperation.manifestPath}`
-          : `AISBench exited successfully; ${groups.length} native performance groups found`,
-          usage: { inputTokens: null, outputTokens: null, totalTokens: null }, observations };
-      }
-    } catch (error) {
-      let failure = error;
-      if (started && !terminal) {
-        try {
-          await client.call("cancel", jobDir, fingerprint, {}, AbortSignal.timeout(30000));
-          const stopped = await client.status(jobDir, fingerprint, 0, AbortSignal.timeout(30000));
-          if (!["completed", "failed", "cancelled"].includes(stopped.state)) throw new Error("Cancellation not terminal");
-        } catch (cause) {
-          failure = new EvaluatorError("CLEANUP_FAILED", "Remote cancellation unconfirmed; inspect remote-job.json before restarting",
-            {}, { cause: new AggregateError([error, cause], "AISBench failed to confirm a terminal state") });
+        terminal = status.phase !== "supervisor-lost" && ["completed", "failed", "cancelled"].includes(status.state);
+        if (!terminal) throw new Error("Remote measurement state is unconfirmed");
+        finished?.();
+        await client.download(jobDir, fingerprint, root, context.signal); collected = true;
+        if (status.state !== "completed" || status.exitCode !== 0) throw new Error(`AISBench remote measurement ${status.state} (exit ${status.exitCode}); see collected artifacts`);
+        const generator = workload && corpus === "gsm8k"
+          ? { generator: parseGeneratorIdentity(JSON.parse(await readFile(join(root, "generator-provenance.json"), "utf8"))) } : {};
+        {
+          let datasetOperation;
+          let expectedRequests;
+          if (native.multimodalGeneration || native.multimodalManifest) {
+            const plan = expectRecord(JSON.parse(await readFile(join(root, "native-plan.json"), "utf8")), "AISBench native plan");
+            const summary = expectRecord(plan.multimodalGeneration, "multimodal manifest summary");
+            const count = expectPositiveInteger(summary.requests, "manifest requests");
+            if (shared && !sharedManifest) shared.manifest = expectNonEmptyString(summary.manifestPath, "shared generated manifest");
+            if (dataOnly) {
+              if (plan.multimodalAction !== action) throw new Error("Unexpected multimodal operation in remote evidence");
+              datasetOperation = { action, manifestPath: expectNonEmptyString(summary.manifestPath, "manifestPath"),
+                manifestSha256: expectNonEmptyString(summary.manifestSha256, "manifestSha256"), requests: count };
+            } else if (!native.pressureSeconds && !native.options?.pressure) expectedRequests = native.dataCount ?? count;
+          }
+          const groups = workload ? await this.syntheticGroups(root, workload, service?.model.name ?? "", digest)
+            : dataOnly ? [] : await readNativeGroups(root, native.concurrency, expectedRequests ?? (phase && !native.pressureSeconds && !native.options?.pressure ? native.dataCount : undefined));
+          if (native.concurrency && groups.some(group => (group.concurrency === null ? !!phase : !native.concurrency?.includes(group.concurrency))))
+            throw new Error("Native AISBench reported a concurrency outside the selected measurement point");
+          const collections = metrics ? [{ dataset: groups.map(g => g.dataset).join(", "), concurrency: groups[0]?.concurrency ?? null,
+            performanceStatus: groups.length && groups.every(g => g.status === "measured") ? "measured" : "partial",
+            engine: validateServiceEvidence(JSON.parse(await readFile(join(root, "engine-window.json"), "utf8")), "engine") }]
+            : !phase && native.engineMetrics
+            ? await readServiceCollections(root, native) : undefined;
+          const observations = { kind: "aisbench", schemaVersion: 2, unitId: input.id, planDigest: fingerprintConfig(payload),
+            bundleDigest: digest, aisbenchVersion: this.config.remote.aisbenchVersion, ...generator, groups,
+            phase: dataOnly ? "data" : phase ?? "performance", provenance: { bundleDigest: digest }, collections: collections ?? [], ...(datasetOperation ? { datasetOperation } : {}) };
+          if (!phase) await writeFile(join(agentDir, "native-summary.json"), JSON.stringify(observations, null, 2) + "\n");
+          return { summary: datasetOperation ? `AISBench multimodal ${action} completed: ${datasetOperation.manifestPath}`
+            : `AISBench exited successfully; ${groups.length} native performance groups found`,
+            usage: { inputTokens: null, outputTokens: null, totalTokens: null }, observations };
+        }
+      } catch (error) {
+        failure = error;
+        throw error;
+      } finally {
+        try { await job.release(); }
+        catch (cause) {
           await writeFile(join(root, "cleanup-unconfirmed.json"), JSON.stringify({ jobDir, fingerprint }));
-          await log("\nRemote cancellation unconfirmed; inspect remote-job.json before restarting.\n");
+          throw new EvaluatorError("CLEANUP_FAILED", "Remote cancellation unconfirmed; inspect remote-job.json before restarting",
+            {}, { cause: new AggregateError([failure, cause], "AISBench failed to confirm a terminal state") });
         }
       }
-      if (started && !collected) {
-        try { await client.download(jobDir, fingerprint, root, AbortSignal.timeout(30000)); }
-        catch { await log("\nRemote artifact collection incomplete; remote job retained for recovery.\n"); }
-      }
-      throw failure;
-    }
+    } finally { await host.release(); }
   }
 }

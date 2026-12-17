@@ -31,8 +31,8 @@ test("CLI grants Docker access for a live run only", () => {
 
 test("restricted task networks fail before acquiring credentials", async () => {
   vi.clearAllMocks();
-  for (const solveNetwork of ["none", "model-api", "host"] as const) {
-    await expect(subscription(binding, { workdir: "/task", solveNetwork,
+  for (const executionNetwork of ["none", "model-api", "host"] as const) {
+    await expect(subscription(binding, { workdir: "/task", executionNetwork,
       async start() { throw Error("unexpected process"); }, async dispose() {} }, "/state/test", signal))
       .rejects.toMatchObject({ code: "ENV_CAPABILITY_UNSUPPORTED" });
   }
@@ -45,7 +45,7 @@ test.each([true, false])("cleanup after cancellation releases only after verific
   const dispose = vi.fn(async () => {});
   const commands: unknown[] = [];
   const lease = await subscription(binding, {
-    solveNetwork: "bridge", workdir: "/task", dispose,
+    executionNetwork: "bridge", workdir: "/task", dispose,
     async start(command, active) {
       commands.push(command);
       active.throwIfAborted();

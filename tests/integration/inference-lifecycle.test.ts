@@ -73,7 +73,7 @@ async function runPaired(name: string,
     const allocate = components.environment.prepare.bind(components.environment);
     components.environment.prepare = async (...args) => {
       const session = await allocate(...args);
-      if (mode === "resume") session.transitionToSolve = async () => { throw new Error("Cannot resume measurement"); };
+      if (mode === "resume") session.resumePublicAccess = async () => { throw new Error("Cannot resume measurement"); };
       const download = session.download.bind(session);
       session.download = async (path, destination, signal) => {
         if (path === mode) throw new Error("Download failed");

@@ -1,3 +1,6 @@
+import { renderReportSection } from "../../src/plugins/reporters/blocks.js";
+import { diagnosticBlocks, type Content } from "../../src/domains/shared/report-blocks.js";
+const markdown = (items: Content[]) => renderReportSection({ id: "test", blocks: diagnosticBlocks(items) }).join("\n");
 import { testUnits } from "../fixtures/results/units.js";
 import { inferenceResult } from "../../src/domains/inference-engine/result.js";
 import { expect, test } from "vitest";
@@ -40,7 +43,7 @@ test("offline p50, fast evidence and matching eager baseline are independent dec
   const result = await compare.calculate(run);
   expect(result).toMatchObject({ l128: "fail" });
   expect(result.points[0]).toMatchObject({ valid: true, deltaMs: 1 });
-  expect(renderRecommendationTable(result).join("\n")).toContain("未达标");
+  expect(markdown(renderRecommendationTable(result))).toContain("未达标");
   const otherSession = new RecommendationPerformanceMetrics([{ length: 128, comparisonKey: "1".repeat(64), p50Ms: 100 }]);
   const unmatched = await otherSession.calculate(run);
   expect(unmatched.l128).toBe("unassessed");
@@ -94,7 +97,7 @@ test("new graph and legacy eager gates can disagree on the same observations", a
   const result = await metrics.calculate(run);
   expect(result.northStar).toMatchObject({ gate: "graph", l128: "fail", overall: "fail" });
   expect(result.points.map(p => p.historical?.gateMs)).toEqual([35.22, 36.90, 41.01, 84.58, 169.99]);
-  expect(renderRecommendationTable(result).join("\n")).toContain(currentBudget);
+  expect(markdown(renderRecommendationTable(result))).toContain(currentBudget);
 });
 
 test("missing fast-path evidence differs from an explicit zero", () => {

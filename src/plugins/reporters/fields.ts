@@ -25,7 +25,7 @@ function percent(value: JsonValue | undefined): string {
 }
 const time = (value: JsonValue | undefined) => typeof value === "number" ? readableDuration(value) : "—";
 
-export function renderMetrics(metrics: MetricResults, rendered: readonly string[] = []): string[] {
+export function renderMetrics(metrics: MetricResults, rendered: readonly string[] = [], stageLabels: ReadonlyMap<string, string> = new Map()): string[] {
   const lines: string[] = ["## Metrics", ""];
   const scoreRows: string[] = [];
   const success = object(metrics["success-rate"]);
@@ -63,9 +63,10 @@ export function renderMetrics(metrics: MetricResults, rendered: readonly string[
       lines.push(`| 环境准备耗时 | ${time(total)} |`);
     }
     const stages: [string, JsonValue | undefined][] = [["单题执行", duration.units]];
-    const labels: Record<string, string> = { prepare: "任务准备", environment: "环境启动", install: "运行时安装", solve: "解题",
-      transfer: "产物传输", verify: "评分", collect: "证据收集", cleanup: "资源清理", store: "结果保存" };
+    const labels: Record<string, string> = { prepare: "任务准备", environment: "环境启动", install: "运行时安装", execute: "执行",
+      transfer: "产物传输", collect: "证据收集", cleanup: "资源清理", store: "结果保存" };
     for (const [phase, value] of Object.entries(object(duration.phases) ?? {})) stages.push([labels[phase] ?? phase, value]);
+    for (const [stage, value] of Object.entries(object(duration.stages) ?? {})) stages.push([stageLabels.get(stage) ?? stage, value]);
     lines.push("", "| 阶段 | 平均用时 | 最短用时 | 最长用时 | 任务数 |", "| --- | --- | --- | --- | --- |");
     for (const [label, value] of stages) {
       const stats = object(value);

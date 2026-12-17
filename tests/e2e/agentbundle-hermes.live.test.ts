@@ -1,3 +1,4 @@
+import { executionAccess } from "../../src/core/validation/environment-access.js";
 import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
@@ -52,7 +53,7 @@ test("live local hermes bundle installs once and answers through the mock model"
     const paths = { root: attempt, execution: join(attempt, "agent"), validation: join(attempt, "verifier"), products: join(attempt, "artifacts") };
     await mkdir(paths.execution, { recursive: true });
     const context = { key: { runId: "agentbundle-hermes-live", unitId: "task-1", attemptId: "attempt-1" }, paths, signal };
-    const session = await environment.prepare({ workdir: ".", image: null, initialFiles: [], runtime: solver.requirements(), installation }, paths, "public", signal);
+    const session = await environment.prepare({ workdir: ".", image: null, initialFiles: [], runtime: solver.requirements(), installation }, paths, executionAccess, signal);
     sessions.add(session);
     const prepared = await solver.prepare(session, context);
     try {

@@ -49,7 +49,7 @@ export async function requestChatLogprobs(model: ModelConfig, auth: RuntimeAuth,
       ...(model.reasoningEffort === undefined
         ? parameters.thinking === "disabled" ? { thinking: { type: "disabled" } } : {}
         : { reasoning_effort: model.reasoningEffort }) }),
-  }, { context: { phase: "solve", component: "model" }, maxAttempts: model.retry?.maxAttempts ?? 4 });
+  }, { context: { phase: "execute", stage: "solve", service: "model", component: "model" }, maxAttempts: model.retry?.maxAttempts ?? 4 });
   if (!response.ok) {
     const text = redactDiagnostic(await response.text(), [auth.value]).slice(0, 2000);
     const code = response.status === 401 || response.status === 403 ? "MODEL_AUTH_FAILED"

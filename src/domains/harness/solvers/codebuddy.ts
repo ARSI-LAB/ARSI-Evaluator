@@ -93,8 +93,8 @@ export class CodeBuddySolver implements Solver {
         inheritEnv: false,
         input: Buffer.from(JSON.stringify({
           container: !local, outputDir: session.executionOutputDir, skillsDirectories: input.skillsDirectories, mcpServers: input.mcpServers,
-          fetchNetwork: typeof session.solveNetwork === "object"
-            ? { allowedHosts: normalizeAllowedHosts(session.solveNetwork.allowedHosts) } : session.solveNetwork ?? "bridge",
+          fetchNetwork: typeof session.executionNetwork === "object"
+            ? { allowedHosts: normalizeAllowedHosts(session.executionNetwork.allowedHosts) } : session.executionNetwork ?? "bridge",
           apiKey: auth.value, api: model.api, baseUrl, model: model.name,
           maxTokens: model.maxTokens, contextWindow: model.contextWindow, reasoningEffort: model.reasoningEffort, maxTurns, toolPolicy,
           supportsImages: model.inputModalities?.includes("image") ?? false, prompt: input.prompt, token, media,

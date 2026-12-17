@@ -16,6 +16,7 @@ export function taskArchiveUrl(settings: ArchiveImageAcquisition, context: Image
   const parts = context.unitId.split("/").map(segment);
   // The benchmark download root already identifies the task namespace.
   const task = (parts.length > 1 ? parts.slice(1) : parts).join("/");
+  if (!/^[a-z][a-z0-9_-]{0,63}$/u.test(context.phase)) throw new TypeError("Invalid image stage");
   const file = context.service === undefined ? `${context.phase}.tar.gz` : `${context.phase}/services/${segment(context.service)}.tar.gz`;
   return `${settings.baseUrl.replace(/\/$/u, "")}/${task}/${platform}/${file}`;
 }

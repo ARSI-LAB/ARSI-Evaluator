@@ -30,7 +30,7 @@ test("a diagnostic stop failure keeps verified formal measurements for offline r
   const common = { startedAt: record.startedAt, finishedAt: record.finishedAt, evidencePath: "c8" };
   payload.steps = [
     { ...common, name: "performance", evidencePath: "performance", measurement: formal, verdict: { passed: null, details: null }, errors: [] },
-    { ...common, name: "profiling", evidencePath: "profiling", measurement: null, verdict: null, errors: [classifyError(new Error("stop_profile unconfirmed"), { phase: "solve" })] },
+    { ...common, name: "profiling", evidencePath: "profiling", measurement: null, verdict: null, errors: [classifyError(new Error("stop_profile unconfirmed"), { phase: "execute", stage: "solve", service: "model" })] },
   ];
   payload.measurement = null;
   payload.verdict = null;

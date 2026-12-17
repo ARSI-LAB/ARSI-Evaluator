@@ -153,7 +153,7 @@ function runtimeFailure(event: Record<string, unknown>, payload: Record<string, 
   // explicit deadline event; an arbitrary tool/model timeout is not this phase.
   if (event.channel_id === "process_cli" && event.ok === false && payload.event_type === "runtime.error" &&
     payload.error === "process CLI execution timed out") {
-    return new PhaseTimeoutError("solve", diagnostic.message, { cause: diagnostic });
+    return new PhaseTimeoutError("execute", diagnostic.message, { cause: diagnostic, code: "SOLVER_AGENT_TIMEOUT" });
   }
   return diagnostic;
 }

@@ -1,3 +1,4 @@
+import { executionAccess, privateAccess } from "../../../core/validation/environment-access.js";
 import type { EnvironmentSpec } from "../../../core/contracts/environment.js";
 import type { EvaluationProtocol } from "../../../core/contracts/protocol.js";
 import { imagePreparationProgress } from "../../../core/preparation/preparation-progress.js";
@@ -22,7 +23,7 @@ export const materializeHarness: NonNullable<EvaluationProtocol["materialize"]> 
       const ready = await environment.materialize!(spec, stageSignal,
         imagePreparationProgress(task.input.id, purpose, onProgress),
         purpose === "verify" ? event => operation.activity({ activity: event.activity ?? true }) : operation.activity,
-        { unitId: task.input.id, phase: purpose });
+        { unitId: task.input.id, access: purpose === "solve" ? executionAccess : privateAccess });
       stageSignal.throwIfAborted();
       if (timing && ready.preparationTiming) {
         timing.imagePhaseDurationMs ??= {};

@@ -1,3 +1,6 @@
+import { renderReportSection } from "../../src/plugins/reporters/blocks.js";
+import { diagnosticBlocks, type Content } from "../../src/domains/shared/report-blocks.js";
+const markdown = (items: Content[]) => renderReportSection({ id: "test", blocks: diagnosticBlocks(items) }).join("\n");
 import { kernelRecord, operatorIdentity } from "../fixtures/results/store-fixture.js";
 import { expect, test } from "vitest";
 import { prefixProfilingPaths } from "../../src/domains/operator/benchmarks/kernel/runtime/npu.js";
@@ -151,7 +154,7 @@ test("offline kernel reports use current profile metadata and link only declared
   snapshot.records = [kernelRecord(snapshot.records[0]!.key, { passed: true, score: 1, details: { protocol: "kernel-v1", profiling } })];
   const metrics = new KernelMetrics();
   const summary = await metrics.calculate(snapshot);
-  const report = renderKernelTables(summary).join("\n");
+  const report = markdown(renderKernelTables(summary));
   expect(report).toContain("/profiling/original-result.json)");
   expect(report).not.toMatch(/undeclared|unsafe\.log|outside\.csv/u);
   profiling.kernels[0]!.metadata.outputPolicy = "kernel-last-block-v1";
@@ -186,7 +189,7 @@ test("renderKernelTables renders rows and hides metrics summary", () => {
     rows: [{ unitId: "t1", valid: true, passed: true, referenceKind: "pytorch",
       referenceMs: 0.1, candidateMs: 0.05, speedup: 2, profilingRequested: false, profiling: null,
       evidencePath: "tasks/t1/attempts/a1" }] };
-  const text = renderKernelTables(metric, "http://e/").join("\n");
+  const text = markdown(renderKernelTables(metric));
   expect(text).toContain("## \u7b97\u5b50\u6b63\u786e\u6027\u4e0e\u6027\u80fd");
   expect(text).toContain("| t1 | true / true | pytorch | 0.1 | 0.05 | 2 |");
   expect(text).toContain("result.json");

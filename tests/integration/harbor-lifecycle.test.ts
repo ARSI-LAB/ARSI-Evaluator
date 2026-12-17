@@ -21,7 +21,7 @@ async function setup(shared: boolean, hookCode = 0) {
   const environment = value.components.environment.prepare.bind(value.components.environment);
   value.components.environment.prepare = async (...args) => {
     const session = await environment(...args);
-    session.transitionToVerification = async () => { value.events.push("transition"); };
+    session.enterPrivateAccess = async () => { value.events.push("transition"); };
     session.quiesce = async () => { value.events.push("quiesce"); };
     session.start = async (): Promise<ProcessHandle> => { value.events.push("hook"); return { stdout: (async function* () {})(), stderr: (async function* () {})(), done: Promise.resolve({ code: hookCode, signal: null }), async stop() {} }; };
     return session;
@@ -117,7 +117,7 @@ test.each(["hook", "transition", "quiesce"] as const)("a timeout followed by %s 
   const prepare = value.components.environment.prepare.bind(value.components.environment);
   value.components.environment.prepare = async (...args) => {
     const session = await prepare(...args);
-    if (failure === "transition") session.transitionToVerification = async () => { value.events.push("transition"); throw new Error("transition failed"); };
+    if (failure === "transition") session.enterPrivateAccess = async () => { value.events.push("transition"); throw new Error("transition failed"); };
     if (failure === "quiesce") session.quiesce = async () => { value.events.push("quiesce"); throw new Error("quiesce failed"); };
     return session;
   };

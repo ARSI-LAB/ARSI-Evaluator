@@ -11,7 +11,7 @@ export type ArchiveImageAcquisition = {
   baseUrl: string;
 };
 export type ImageAcquisition = RegistryImageAcquisition | ArchiveImageAcquisition;
-export type ImageRequestContext = { unitId: string; phase: "solve" | "verify"; service?: string };
+export type ImageRequestContext = { unitId: string; phase: string; service?: string };
 export type NetworkSettings = {
   proxy: Record<NetworkLocation, NetworkProxy>;
   sources: {

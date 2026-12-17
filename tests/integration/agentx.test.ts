@@ -1,3 +1,4 @@
+import { executionAccess } from "../../src/core/validation/environment-access.js";
 import { reporting } from "../../src/domains/inference-engine/reporting.js";
 import { testUnits } from "../fixtures/results/units.js";
 import { setTimeout as delay } from "node:timers/promises";
@@ -308,7 +309,7 @@ test.each([
   const path = resolve(await root()), directory = join(path, "tokenizer");
   await mkdir(directory); await writeFile(join(directory, "tokenizer.json"), "controlled-tokenizer");
   const paths = { root: path, execution: join(path, "agent"), validation: join(path, "verifier"), products: join(path, "artifacts") };
-  const session = await new LocalEnvironment(path).prepare({ workdir: ".", image: null, initialFiles: [], runtime: [] }, paths, "public", signal());
+  const session = await new LocalEnvironment(path).prepare({ workdir: ".", image: null, initialFiles: [], runtime: [] }, paths, executionAccess, signal());
   cleanup.push(() => session.dispose(signal()));
   const stop = vi.fn(async () => {});
   async function* stream(text: string) { yield Buffer.from(text); }

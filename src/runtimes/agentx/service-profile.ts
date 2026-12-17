@@ -1,7 +1,10 @@
+import type { ResourceScopeManager } from "../../core/contracts/resources.js";
+import { operationResources } from "../../core/resources/scope.js";
+import { identityDigest } from "../../core/resources/recovery.js";
 import { EvaluatorError } from "../../core/errors/evaluator-error.js";
 import { inferenceHttpError, inferenceServiceRoot } from "../shared/inference-endpoint.js";
 import { randomUUID } from "node:crypto";
-import { readFile, unlink } from "node:fs/promises";
+import { lstat, readFile, unlink } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { chmod, mkdir, mkdtemp, realpath, writeFile } from "node:fs/promises";
 import { ProfileNode } from "./profile-node.js";
@@ -13,6 +16,7 @@ import { agentXAssets, resolveAgentXPython } from "./runtime.js";
 const exec = promisify(execFile);
 
 type ProfileOptions = {
+  resources?: ResourceScopeManager | undefined;
   exclusive?: boolean; controlTarget?: string;
   endpoint: string; key: string; directory: string; destination: string; exportTimeoutSeconds: number;
   provider?: "vllm" | "sglang"; preset?: "full" | "timeline" | "compute" | "cache" | "bandwidth"; devices?: number[];
@@ -24,16 +28,19 @@ export async function captureServiceProfile<T>(options: ProfileOptions, measure:
   const global = !options.preset || options.preset === "full" || options.preset === "timeline";
   if (global && options.exclusive !== true) throw new TypeError("Global profiling requires explicit exclusive control");
   const node = options.serviceNode ? await ProfileNode.open(options.serviceNode, options.signal) : undefined;
+  const scope = operationResources(options.signal, options.resources);
+  let exportFailure: unknown;
+  const staging = node && await scope.acquire({
+    key: "profile-export", ownership: "owned", create: async () => node,
+    cleanup: { async collect(host, { signal }) {
+      try { await host.finish(options.destination, signal); }
+      catch (cause) { exportFailure = cause; throw cause; }
+    } },
+  });
   let result;
-  try { result = await captureWindow(options, node, measure, warmup); }
-  catch (error) {
-    try { await node?.finish(options.destination); }
-    catch (exportError) {
-      throw new Error([error, exportError].map(e => e instanceof Error ? e.message : String(e)).join(". "), { cause: error });
-    }
-    throw error;
-  }
-  await node?.finish(options.destination);
+  try { result = await captureWindow({ ...options, resources: scope }, node, measure, warmup); }
+  finally { await staging?.release(); }
+  if (exportFailure) throw exportFailure;
   return result;
 }
 
@@ -85,7 +92,11 @@ async function captureWindow<T>(options: ProfileOptions, node: ProfileNode | und
       await writeFile(lock, JSON.stringify({ version: 1, owner, target: options.controlTarget }), { flag: "wx", mode: 0o600 });
       return;
     }
-    if (JSON.parse(await readFile(lock, "utf8")).owner !== owner) throw new Error("Lost profiling lease");
+    const info = await lstat(lock);
+    if (!info.isFile() || info.nlink !== 1 || info.size > 4096) throw new Error("Invalid profiling lease");
+    const saved = JSON.parse(await readFile(lock, "utf8"));
+    if (saved.version !== 1 || saved.owner !== owner || saved.target !== options.controlTarget)
+      throw new Error("Lost profiling lease");
     if (action === "release") await unlink(lock);
   }
   const collector = join(agentXAssets, "collect_profile.py");
@@ -114,31 +125,53 @@ async function captureWindow<T>(options: ProfileOptions, node: ProfileNode | und
   }
 
   signal.throwIfAborted();
-  await lease("claim", signal);
-  let confirmed = true;
+  const scope = operationResources(signal, options.resources);
+  let state: "ready" | "starting" | "active" | "stopped" | "unknown" = "ready";
+  const target = await scope.acquire({
+    key: "profile-control", ownership: "borrowed",
+    async acquire(active) { await lease("claim", active); return owner; },
+    async returnLease(_, active) {
+      if (state === "ready" || state === "stopped") await lease("release", active.signal);
+    },
+  });
   try {
-    let stop = true;
-    let stopping: Promise<void> | undefined;
-    const stopService = () => stopping ??= (async () => {
-      try {
-        const stoppingSignal = AbortSignal.timeout(60000);
-        await lease("check", stoppingSignal);
-        const result = await post("stop_profile", fixed ? undefined : {}, stoppingSignal);
-        if (!result.ok) throw new Error(`HTTP ${result.status}`);
-      } catch (cause) {
-        confirmed = false;
+    const window = await scope.acquire({
+      key: "profile-window", ownership: "operation", target,
+      recovery: { provider: "service-profile", operationId: identityDigest(owner),
+        targetDigest: identityDigest(JSON.stringify([options.controlTarget ?? "", directory])) },
+      async control(active) { await lease("check", active); return true; },
+      async start() { return owner; },
+      cleanup: {
+        async stop(_, active) {
+          if (state === "ready" || state === "stopped") return;
+          state = "unknown";
+          const response = await post("stop_profile", fixed ? undefined : {}, active.signal);
+          if (!response.ok) throw new Error("HTTP " + response.status);
+          state = "stopped";
+        },
+        async confirm() {
+          if (state !== "ready" && state !== "stopped") throw new Error("Recording status unknown");
+        },
+      },
+    });
+    async function stopService() {
+      try { await window.release(); }
+      catch (cause) {
         throw new EvaluatorError("CLEANUP_FAILED", "Service stop_profile unconfirmed; check the service before collecting again", {}, { cause });
       }
-    })();
+    }
     let measurement: T;
     let resources: Record<string, unknown> = {};
     try {
+      signal.throwIfAborted();
+      state = "starting";
       const start = await post("start_profile", fixed ? undefined : { output_dir: trace, activities: ["CPU", "NPU"], record_shapes: true,
         with_stack: false, profile_by_stage: false }, AbortSignal.any([signal, AbortSignal.timeout(60000)]));
       if (!start.ok) {
-        stop = start.status >= 500;
+        state = start.status >= 500 ? "unknown" : "ready";
         throw inferenceHttpError("start_profile", start.status);
       }
+      state = "active";
       // A loopback model URL may also be an SSH tunnel. Only sample the coordinator when node access was configured.
       const localHost = full && (!!node || (local && (!!options.devices || !!options.samplerPython)));
       if (options.nodeMetrics || options.devices || localHost) {
@@ -148,7 +181,7 @@ async function captureWindow<T>(options: ProfileOptions, node: ProfileNode | und
       } else measurement = await measure();
     } finally {
       // Even a lost response to start may leave the service recording. Cleanup has its own deadline.
-      if (stop) await stopService();
+      await stopService();
     }
     signal.throwIfAborted();
     if (node) {
@@ -164,9 +197,7 @@ async function captureWindow<T>(options: ProfileOptions, node: ProfileNode | und
       maxBuffer: 16 * 1024 * 1024, windowsHide: true });
     return { measurement, profile: { ...resources, ...JSON.parse(stdout), preset: full ? "full" : "timeline" } };
   } finally {
-    if (confirmed) {
-      try { await lease("release", AbortSignal.timeout(10000)); }
-      catch (cause) { throw new EvaluatorError("CLEANUP_FAILED", "Profiling control release unconfirmed", {}, { cause }); }
-    }
+    try { await target.release(); }
+    catch (cause) { throw new EvaluatorError("CLEANUP_FAILED", "Profiling control release unconfirmed", {}, { cause }); }
   }
 }

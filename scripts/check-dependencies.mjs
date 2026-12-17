@@ -52,6 +52,10 @@ export function inspectDependencies(directory = root) {
   try { for (const file of files) {
     const source = program.getSourceFile(resolve(src, file));
     const contracts = [
+      [/^core\/contracts\/(?:environment|protocol)\.ts$/u, /(?:purpose|phase):\s*["'](?:solve|verify)["']/u],
+      [/^core\/(?:errors\/classify|execution\/attempt)\.ts$/u, /RAY_HEARTBEAT_TIMEOUT/u],
+      [/^core\/contracts\/reporter\.ts$/u, /\blines\??:\s*(?:readonly )?string\[\]/u],
+      [/^domains\/[^/]+\/(?:reporting\.ts|reporters\/)/u, /plugins\/reporters\//u],
       [/^core\/(execution|resources)\//u, /(?:benchmark|protocol)\.name\s*={2,3}\s*["']/u],
       [/^application\/plugins\/registry\.ts$/u, /Object\.defineProperties\s*\(/u],
       [/^plugins\/reporters\//u, /resultSchema|["'](?:agentx-performance|aisbench-performance|operator\.evaluation)["']/u],

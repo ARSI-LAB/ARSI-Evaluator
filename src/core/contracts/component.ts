@@ -1,3 +1,4 @@
+import type { RecoveryProvider } from "./resources.js";
 import type { ErrorCode } from "../errors/registry.js";
 import type { AttemptKey, RuntimePaths } from "./result.js";
 import type { ActivityListener } from "./activity.js";
@@ -41,7 +42,7 @@ export type AttemptContext = {
 /** Opaque, credential-free candidate/runtime identifiers; never host paths. */
 export type RuntimeProvenance = Record<string, string>;
 
-export interface RuntimeComponent {
+export interface RuntimeComponent extends RecoveryProvider {
   requirements(): RuntimeRequirement[];
   provenance?(signal: AbortSignal, previous?: RuntimeProvenance): Promise<RuntimeProvenance>;
   runtimeInstallation?(signal: AbortSignal): Promise<RuntimeInstallation>;

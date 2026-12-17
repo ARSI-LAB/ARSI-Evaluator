@@ -39,7 +39,7 @@ test.each(["batch", "pipeline"] as const)("%s prepares solve, verify, solver ins
   components.environment.supportsRuntimeInstallation = true;
   const specs: { spec: EnvironmentSpec; phase: string | undefined }[] = [];
   components.environment.materialize = async (spec, _signal, _ready, _activity, context) => {
-    specs.push({ spec, phase: context?.phase }); return spec;
+    specs.push({ spec, phase: (context?.access.materials === "public" ? "solve" : "verify") }); return spec;
   };
   const materializeVerifier = vi.fn(async () => ({ image: "verifier:ready" }));
   const prepareVerifier = vi.fn(async (): Promise<never> => { throw new Error("must not run"); });

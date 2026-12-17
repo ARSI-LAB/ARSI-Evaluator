@@ -106,7 +106,7 @@ export async function consumePiRunner(
   await writeFile(stderrPath, stderr, { encoding: "utf8", mode: 0o600 });
   if (signal.aborted) throw new DOMException("The operation was aborted", "AbortError");
   if (outcome.output?.type === "error") {
-    const network = identifyNetworkFailure([outcome.output], { phase: "solve", component: "model" });
+    const network = identifyNetworkFailure([outcome.output], { phase: "execute", service: "model", component: "model" });
     if (network) throw new EvaluatorError("NETWORK_FAILURE", outcome.output.message, network);
     throw new PiRunnerError(outcome.output.code, outcome.output.message);
   }

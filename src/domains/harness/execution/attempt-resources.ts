@@ -1,3 +1,4 @@
+import { executionAccess, privateAccess } from "../../../core/validation/environment-access.js";
 import type { HarnessBenchmark } from "../contracts/benchmark.js";
 import type { Solver } from "../contracts/solver.js";
 import type { ProtocolContext } from "../../../core/contracts/protocol.js";
@@ -5,7 +6,8 @@ import type { StageContext } from "../../../core/contracts/protocol.js";
 import type { ResourceLease } from "../../../core/contracts/resources.js";
 import type { ActivityListener } from "../../../core/contracts/activity.js";
 import type { EnvironmentSession, EnvironmentSpec, RuntimeInstallation } from "../../../core/contracts/environment.js";
-import type { RuntimePaths, Phase } from "../../../core/contracts/result.js";
+import type { RuntimePaths, Phase as HostPhase } from "../../../core/contracts/result.js";
+type Phase = HostPhase | "solve" | "verify";
 import type { PreparedSolver } from "../contracts/solver.js";
 import type { AttemptContext } from "../../../core/contracts/component.js";
 import type { PreparedTask, PublicTask } from "../contracts/task.js";
@@ -79,7 +81,7 @@ export class AttemptResources {
       ...(installation === undefined ? {} : { installation }),
     };
     this.environmentLease = await this.context.environments.acquire({
-      stage: "solve", access: "public", spec: environmentSpec, signal, activity,
+      stage: "solve", access: executionAccess, spec: environmentSpec, signal, activity,
     });
     this.solveSession = this.environmentLease.value;
     signal.throwIfAborted();
@@ -87,7 +89,7 @@ export class AttemptResources {
 
   openVerification(spec: EnvironmentSpec, signal: AbortSignal, activity: ActivityListener): Promise<EnvironmentSession> {
     const scope = this.verificationStage ??= this.context.openStage({ id: "verify" });
-    return this.context.environments.acquire({ stage: "verify", access: "private", spec, scope, signal,
+    return this.context.environments.acquire({ stage: "verify", access: privateAccess, spec, scope, signal,
       activity: privateActivity(activity) }).then(lease => lease.value);
   }
 
@@ -140,12 +142,12 @@ export class AttemptResources {
     this.solverHandle = undefined;
   }
 
-  async transitionToVerification(network: EnvironmentSpec["network"], signal: AbortSignal): Promise<void> {
+  async enterPrivateAccess(network: EnvironmentSpec["network"], signal: AbortSignal): Promise<void> {
     await this.releaseSolver(signal);
     signal.throwIfAborted();
     const session = this.solveEnvironment;
-    if (!session.transitionToVerification) throw new Error("Environment does not support verification phase transitions");
-    await session.transitionToVerification(network, signal);
+    if (!session.enterPrivateAccess) throw new Error("Environment does not support verification phase transitions");
+    await session.enterPrivateAccess(network, signal);
   }
 
   async quiesceSolve(signal: AbortSignal): Promise<void> {
@@ -170,8 +172,8 @@ export class AttemptResources {
 
   async returnToSolve(spec: EnvironmentSpec, signal: AbortSignal, activity: ActivityListener): Promise<void> {
     const session = this.solveEnvironment;
-    if (!session.transitionToSolve) throw new Error("Environment does not support returning to the solve phase");
-    await session.transitionToSolve(spec.network, signal, spec.executionUsers);
+    if (!session.resumePublicAccess) throw new Error("Environment does not support returning to the solve phase");
+    await session.resumePublicAccess(spec.network, signal, spec.executionUsers);
     signal.throwIfAborted();
     await this.prepareSolver(signal, activity);
   }

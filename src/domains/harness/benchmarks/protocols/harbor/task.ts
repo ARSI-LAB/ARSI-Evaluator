@@ -227,7 +227,7 @@ async function prepareHarborStage(
   const workdir = path(inferredWorkdir, "workdir");
   const solveEnv = await environment(declaredEnvironment, publicContext, workdir, "public", "solve", hardware, `Task ${id} environment`, composeServices);
   if (typeof users.solve === "string" || typeof users.verify === "string") solveEnv.executionUsers = {
-    ...(typeof users.solve === "string" ? { solve: users.solve } : {}), ...(typeof users.verify === "string" ? { verify: users.verify } : {}) };
+    ...(typeof users.solve === "string" ? { public: users.solve } : {}), ...(typeof users.verify === "string" ? { private: users.verify } : {}) };
   const mcpServers = (declaredEnvironment.mcp_servers ?? []);
   if (!Array.isArray(mcpServers)) invalid("mcp_servers must be an array");
   const publicMcp: NonNullable<PublicTask["mcpServers"]> = mcpServers.map(value => {
@@ -284,7 +284,7 @@ async function prepareHarborStage(
       verifyEnv = await environment(fallback, publicContext, verifyWorkdir, "public", "verify", hardware, `Task ${id} verifier.environment`, composeServices);
     }
     verifyEnv.network = phaseNetwork(declaredVerifier, table(declaredVerifier.environment ?? declaredEnvironment, "verifier.environment"));
-    if (typeof users.verify === "string") verifyEnv.executionUsers = { verify: users.verify };
+    if (typeof users.verify === "string") verifyEnv.executionUsers = { private: users.verify };
   }
   const hooks = document.verifier && declaredVerifier.collect !== undefined ? declaredVerifier.collect : [];
   const [namespace, ...taskPath] = id.split("/");

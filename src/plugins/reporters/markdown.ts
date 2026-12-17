@@ -1,3 +1,4 @@
+import { renderReportSection } from "./blocks.js";
 import type { Reporter, ReportContext, ReportContributor, ReportSection } from "../../core/contracts/reporter.js";
 import type { MetricResults } from "../../core/contracts/metrics.js";
 import type { ResultSnapshot } from "../../core/contracts/result.js";
@@ -48,8 +49,8 @@ export function renderMarkdown(snapshot: ResultSnapshot, metrics: MetricResults,
     snapshot.run.source ? `有效${labels?.assessment ?? "评分"}覆盖率：${valid}/${snapshot.run.units.length}（${coverage}）。` : "覆盖率未知。",
     `执行失败 ${records.filter(record => record.executionStatus === "failed").length}；超时 ${records.filter(record => attemptStatus(record) === "timeout").length}；取消 ${records.filter(record => record.executionStatus === "cancelled").length}；不支持 ${records.filter(record => attemptStatus(record) === "unsupported").length}。`,
     ...(snapshot.run.failure ? [`运行错误：${escaped(snapshot.run.failure.code)} ${escaped(snapshot.run.failure.message)}`, ""] : []),
-    ...renderMetrics(metrics, rendered),
-    ...sections.slice().sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || a.id.localeCompare(b.id)).flatMap(section => section.lines),
+    ...renderMetrics(metrics, rendered, new Map(labels?.durations?.map(d => [d.phase, d.label]))),
+    ...sections.slice().sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || a.id.localeCompare(b.id)).flatMap(section => renderReportSection(section, evidenceRoot)),
     "## Tasks", "",
     `| 任务 | 状态 | ${labels?.score ?? "评分"} | ${durations.map(d => escaped(d.label) + "用时（秒）").join(" | ")} | ${groups.map(([, name]) => escaped(name)).join(" / ") || "采集状态"} | 错误 | 证据 |`,
     "| " + Array(6 + durations.length).fill("---").join(" | ") + " |"];
@@ -60,7 +61,7 @@ export function renderMarkdown(snapshot: ResultSnapshot, metrics: MetricResults,
     const root = `${evidenceRoot}${resultDirectory(snapshot.run, record.key)}/`;
     const evidence = safe ? `[result](${root}result.json) · [文件清单](${root}files.json)${record.trajectory ? ` · [轨迹](${root}${record.trajectory})` : ""}` : "无有效证据路径";
     const errors = [...new Set(record.errors.map(error => error.code))].join("; ");
-    lines.push(`| ${escaped(id)} | ${attemptStatus(record)}${attemptTimeoutKind(record) ? ` (${attemptTimeoutKind(record)})` : ""} | ${evaluationScore(record) ?? "—"} | ${durations.map(d => duration(record.phaseDurationMs[d.phase])).join(" | ")} | ${groups.map(([key]) => record.collection.groups[key]?.status ?? "not-produced").join(" / ") || record.collection.status} | ${escaped(errors) || "—"} | ${evidence} |`);
+    lines.push(`| ${escaped(id)} | ${attemptStatus(record)}${attemptTimeoutKind(record) ? ` (${attemptTimeoutKind(record)})` : ""} | ${evaluationScore(record) ?? "—"} | ${durations.map(d => duration(record.stageDurationMs?.[d.phase] ?? Object.entries(record.phaseDurationMs).find(([phase]) => phase === d.phase)?.[1])).join(" | ")} | ${groups.map(([key]) => record.collection.groups[key]?.status ?? "not-produced").join(" / ") || record.collection.status} | ${escaped(errors) || "—"} | ${evidence} |`);
   }
   for (const record of records) if (record.cleanup?.quarantine)
     lines.push("", "Isolated evidence · " + escaped(record.key.unitId) + " · " + escaped(record.cleanup.quarantine));

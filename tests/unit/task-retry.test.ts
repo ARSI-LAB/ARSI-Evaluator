@@ -7,7 +7,7 @@ import { TaskQueue } from "../../src/core/execution/task-queue.js";
 import { onDemand } from "../../src/core/preparation/task-preparation.js";
 import { storeRecord } from "../fixtures/results/store-fixture.js";
 const job = { runId: "run-1", unitId: "a", attemptId: "first", ref: { id: "a", recordKey: "a" }, configFingerprint: "config" };
-const failure = (error: unknown, context: Parameters<typeof classifyError>[1] = { phase: "solve" }) => ({
+const failure = (error: unknown, context: Parameters<typeof classifyError>[1] = { phase: "execute", stage: "solve", service: "model" }) => ({
   ...storeRecord(job), executionStatus: "failed" as const, assessment: { status: "unavailable" as const, reason: "failure" }, errors: [classifyError(error, context)],
 });
 test.each([
@@ -30,7 +30,7 @@ test("automatic retries require solve failure, invalid score and successful clea
   const record = failure(error);
   expect(isStreamTaskRetryEligible(failure(Object.assign(error, { status: 400 })))).toBe(false);
   for (const phase of ["environment", "verify", "collect"] as const)
-    expect(isStreamTaskRetryEligible(failure(new Error("Response payload is not completed"), { phase }))).toBe(false);
+    expect(isStreamTaskRetryEligible(failure(new Error("Response payload is not completed"), phase === "verify" ? { phase: "execute", stage: "verify", service: "verifier" } : { phase }))).toBe(false);
   expect(isStreamTaskRetryEligible({ ...record, cleanupStatus: "unconfirmed" })).toBe(false);
   expect(isStreamTaskRetryEligible({ ...record, assessment: { status: "valid", score: 0, passed: false } })).toBe(false);
   expect(isStreamTaskRetryEligible({ ...record, executionStatus: "cancelled" })).toBe(false);
@@ -42,7 +42,7 @@ test.each(["HTTP 400", "HTTP 403 forbidden", "insufficient_quota", "CONTEXT_WIND
   expect(isManualRetryEligible(failure(new Error(message)))).toBe(false);
 });
 test.each(["prepare", "environment", "install", "verify"] as const)("phase deadline is not a transfer timeout: %s", phase => {
-  expect(isManualRetryEligible(failure(new PhaseTimeoutError(phase, "ECONNRESET after phase deadline"), { phase }))).toBe(false);
+  expect(isManualRetryEligible(failure(new PhaseTimeoutError(phase === "verify" ? "execute" : phase, "ECONNRESET after phase deadline"), phase === "verify" ? { phase: "execute", stage: "verify", service: "verifier" } : { phase }))).toBe(false);
 });
 test("build downloads, compilation and echoed recipes never retry the task", () => {
   const context = { phase: "environment" as const, operation: "build" };
@@ -53,7 +53,7 @@ test("build downloads, compilation and echoed recipes never retry the task", () 
 test("valid zero, forged retryable flag, mixed failure and unconfirmed cleanup never retry", () => {
   const record = failure(new Error("ECONNRESET"));
   expect(isManualRetryEligible({ ...record, assessment: { status: "valid", score: 0, passed: false } })).toBe(false);
-  expect(isManualRetryEligible({ ...record, errors: [{ ...classifyError(new Error("unknown"), { phase: "solve" }), code: "NETWORK_FAILURE", retryable: true }] })).toBe(false);
+  expect(isManualRetryEligible({ ...record, errors: [{ ...classifyError(new Error("unknown"), { phase: "execute", stage: "solve", service: "model" }), code: "NETWORK_FAILURE", retryable: true }] })).toBe(false);
   for (const phase of ["cleanup", "collect", "store"] as const)
     expect(isManualRetryEligible({ ...record, errors: [...record.errors, classifyError(new Error("failed"), { phase })] })).toBe(false);
 });
@@ -112,14 +112,14 @@ test("structured quota/auth/context errors take precedence over a wrapped networ
 });
 
 test("a failed assertion quoting a network error is not verifier network evidence", () => {
-  expect(isManualRetryEligible(failure(new Error('AssertionError: assert "ReadTimeout" in output'), { phase: "verify" }))).toBe(false);
+  expect(isManualRetryEligible(failure(new Error('AssertionError: assert "ReadTimeout" in output'), { phase: "execute", stage: "verify", service: "verifier" }))).toBe(false);
   expect(isManualRetryEligible(failure(new Error("ReadTimeout occurred earlier\nmake: *** Error 2"), { phase: "environment", operation: "build" }))).toBe(false);
 });
 
 test("verifier dependency transfers differ from an unavailable solver service", () => {
-  expect(isManualRetryEligible(failure(new Error("pip install failed: ReadTimeout"), { phase: "verify" }))).toBe(true);
-  expect(isManualRetryEligible(failure(new Error("curl: ECONNREFUSED http://127.0.0.1:8000"), { phase: "verify" }))).toBe(false);
-  expect(isManualRetryEligible(failure(new Error("ECONNREFUSED"), { phase: "verify" }))).toBe(false);
+  expect(isManualRetryEligible(failure(new Error("pip install failed: ReadTimeout"), { phase: "execute", stage: "verify", service: "verifier" }))).toBe(true);
+  expect(isManualRetryEligible(failure(new Error("curl: ECONNREFUSED http://127.0.0.1:8000"), { phase: "execute", stage: "verify", service: "verifier" }))).toBe(false);
+  expect(isManualRetryEligible(failure(new Error("ECONNREFUSED"), { phase: "execute", stage: "verify", service: "verifier" }))).toBe(false);
 });
 
 test("a crashing or malformed harness cannot turn incidental stderr into a network retry", () => {

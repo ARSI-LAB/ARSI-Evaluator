@@ -1,3 +1,4 @@
+import { executionAccess } from "../../src/core/validation/environment-access.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -31,7 +32,7 @@ test.skipIf(process.env.EVALUATOR_TEST_DOCKER !== "1")(
           validation: join(root, "verifier"),
           products: join(root, "artifacts"),
         },
-        "public",
+        executionAccess,
         signal,
       );
       try {
@@ -58,18 +59,18 @@ test.skipIf(process.env.EVALUATOR_TEST_DOCKER !== "1")(
       const ready = await environment.materialize({
         workdir: "/workspace", image: PINNED_NODE_IMAGE, initialFiles: [],
         runtime: [{ name: "node", version: "24.x", platform: "any" }],
-      }, signal, undefined, undefined, { unitId: "fixture/readable-image", phase: "solve" });
+      }, signal, undefined, undefined, { unitId: "fixture/readable-image", access: executionAccess });
       expect(ready.prepared).toMatchObject({
         baseImage: { pinnedReference: PINNED_NODE_IMAGE },
         runtime: { image: expect.stringMatching(/^arsi-evaluator\/base:linux-amd64-solver-runtime(?:-\d+)?$/u) },
       });
       const reused = await new DockerEnvironment().materialize({
         workdir: "/workspace", image: PINNED_NODE_IMAGE, initialFiles: [], runtime: [],
-      }, signal, undefined, undefined, { unitId: "fixture/readable-image", phase: "solve" });
+      }, signal, undefined, undefined, { unitId: "fixture/readable-image", access: executionAccess });
       expect(reused.preparationTiming?.cache?.runtime).toBe("image");
       const session = await environment.prepare(ready,
         { root, execution: join(root, "agent"), validation: join(root, "verifier"), products: join(root, "artifacts") },
-        "public", signal);
+        executionAccess, signal);
       try {
         await runDockerCommand("docker", ["exec", "--detach", session.id, "node", "-e",
           "const fs=require('node:fs');fs.writeFileSync('/workspace/counter','started');setInterval(()=>fs.appendFileSync('/workspace/counter','x'),10)"], { signal });

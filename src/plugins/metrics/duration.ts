@@ -1,6 +1,6 @@
 import { coverage, definition, metricFile } from "./files.js";
 import type { Metrics } from "../../core/contracts/metrics.js";
-import type { Phase, PreparationRound, ResultSnapshot } from "../../core/contracts/result.js";
+import type { PreparationRound, ResultSnapshot } from "../../core/contracts/result.js";
 import { selectedRecords } from "./records.js";
 
 function distribution(values: number[]) {
@@ -64,11 +64,16 @@ export function computeDuration(snapshot: ResultSnapshot) {
     const tasks = round.units?.filter(task => latestRound.get(task.unitId) === round.id);
     return [{ ...round, unitIds, ...(tasks ? { units: tasks, status: tasks.every(task => task.status === "ready") ? "ready" as const : round.status } : {}) }];
   });
-  const values: Partial<Record<Phase, number[]>> = {};
-  for (const record of records)
-    for (const [phase, elapsed] of Object.entries(record.phaseDurationMs)) {
-      (values[phase as Phase] ??= []).push(elapsed);
-    }
+  function distributions(field: "phaseDurationMs" | "stageDurationMs") {
+    const values = new Map<string, number[]>();
+    for (const record of records)
+      for (const [name, elapsed] of Object.entries(record[field] ?? {})) {
+        const samples = values.get(name) ?? [];
+        samples.push(elapsed);
+        values.set(name, samples);
+      }
+    return Object.fromEntries([...values].map(([name, samples]) => [name, distribution(samples)]));
+  }
   return {
     runWallTimeMs: snapshot.run.durationMs,
     ...(preparations ? {
@@ -79,7 +84,8 @@ export function computeDuration(snapshot: ResultSnapshot) {
       readyQueue: distribution(records.flatMap(record => record.readiness ? [record.readiness.queueDurationMs] : [])),
       observedExecutionConcurrency: observedConcurrency(records),
     } : {}),
-    phases: Object.fromEntries(Object.entries(values).map(([phase, elapsed]) => [phase, distribution(elapsed)])),
+    phases: distributions("phaseDurationMs"),
+    stages: distributions("stageDurationMs"),
   };
 }
 

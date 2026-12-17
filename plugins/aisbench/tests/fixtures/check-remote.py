@@ -16,7 +16,7 @@ from unittest.mock import patch
 runner = Path(sys.argv[1]).resolve()
 sys.path.insert(0, str(runner.parent))
 sys.path.insert(0, str(runner.parent / "upstream"))
-from remote import fixed_gsm8k_prefix_cache, prepare
+from remote import dispatch, fixed_gsm8k_prefix_cache, prepare
 from generator_identity import generator_identity
 
 with tempfile.TemporaryDirectory() as directory:
@@ -208,3 +208,25 @@ with tempfile.TemporaryDirectory(prefix="aisbench-remote-") as temp:
     assert not (broken / "private.json").exists()
     assert not (broken / "run").exists()
     print(json.dumps({"passed": True, "files": len(files)}))
+
+# A stale controller must not signal a replacement job or remove user input.
+with tempfile.TemporaryDirectory(prefix="aisbench-identity-") as directory:
+    root = Path(directory)
+    request = dict(action="cancel", jobDir=directory, fingerprint="same", restartToken="old")
+    state = dict(fingerprint="same", state="running", restartToken="current", identity="boot:1", pid=123)
+    (root / "state.json").write_text(json.dumps(state))
+    with patch("remote.os.killpg") as kill, patch("remote.identity", return_value="boot:1"):
+        try:
+            dispatch(request)
+            raise AssertionError("stale attempt cancelled the new job")
+        except ValueError as exc:
+            assert "identity" in str(exc)
+        assert not kill.called and not (root / "cancelled").exists()
+    request.update(restartToken="current")
+    with patch("remote.os.killpg") as kill, patch("remote.time.sleep"), patch("remote.identity", side_effect=["boot:1", "boot:2"]):
+        try:
+            dispatch(request)
+            raise AssertionError("changed process received SIGKILL")
+        except ValueError as exc:
+            assert "identity" in str(exc)
+        assert kill.call_count == 1

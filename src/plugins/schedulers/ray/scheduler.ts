@@ -422,7 +422,7 @@ export class RayScheduler implements UnitScheduler {
       await context.store.updateRemoteAttempt!({ key, state: "uncollected", message: "Ray execution retirement unconfirmed; node evidence retained" });
       if (signal.aborted) return null;
       return await saveInvalidAttempt(context.store, key, paths, startedAt, [
-        classifyError(error, { phase: "environment", cancellation: "infrastructure" }),
+        classifyError(error, { phase: "environment", cancellation: "infrastructure", fallbackCode: "RAY_HEARTBEAT_TIMEOUT" }),
         classifyError(Object.assign(new Error("Ray bridge did not confirm retirement; queued dispatch stopped"), { code: "CLEANUP_TIMEOUT" }), { phase: "cleanup" }),
       ]);
     } finally {

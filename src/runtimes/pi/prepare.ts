@@ -119,7 +119,7 @@ export async function preparePi(
           piConfigDir: codingAgentDir,
           piSettings: settings,
           ...toolConfig,
-          ...piFetchOptions(toolAccess, session.solveNetwork),
+          ...piFetchOptions(toolAccess, session.executionNetwork),
         });
           signal.throwIfAborted();
           return start(

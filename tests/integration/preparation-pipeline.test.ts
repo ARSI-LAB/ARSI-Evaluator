@@ -1,3 +1,4 @@
+import { executionAccess, privateAccess } from "../../src/core/validation/environment-access.js";
 import { reporting as contribution } from "../../src/domains/harness/reporting.js";
 import { unitId } from "../../src/core/preparation/task-preparation.js";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -129,7 +130,7 @@ test("concurrent preparation coalesces writes and persists readiness before publ
   expect(published.sort()).toEqual(refs.map(ref => ref.id).sort());
   expect(contexts).toHaveLength(refs.length * 2);
   expect(contexts).toEqual(expect.arrayContaining(refs.flatMap(ref => [
-    { unitId: ref.id, phase: "solve" }, { unitId: ref.id, phase: "verify" },
+    { unitId: ref.id, access: executionAccess }, { unitId: ref.id, access: privateAccess },
   ])));
   expect(saved[0]?.status).toBe("ready");
   expect(saved[0]?.units?.every(task => task.status === "ready")).toBe(true);
@@ -244,7 +245,7 @@ test.each(["solve", "verify"] as const)("pipeline preparation preserves the task
   }
   const result = await runEngine({ components, config, signal: new AbortController().signal });
   const record = result.records[0];
-  expect(record?.errors).toContainEqual(expect.objectContaining({ phase,
+  expect(record?.errors).toContainEqual(expect.objectContaining({ phase: "execute", stage: phase,
     code: phase === "solve" ? "SOLVER_AGENT_TIMEOUT" : "VERIFY_TIMEOUT" }));
   expect(record?.executionStatus).toBe(phase === "solve" ? "completed" : "failed");
   expect(record?.cleanupStatus).toBe("cleaned");

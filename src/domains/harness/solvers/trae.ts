@@ -137,8 +137,8 @@ export class TraeSolver implements Solver {
         env: {},
         inheritEnv: false,
         input: Buffer.from(JSON.stringify({ toolPolicy: policy, outputDir: session.executionOutputDir, skillsDirectories: input.skillsDirectories, mcpServers: input.mcpServers,
-          fetchNetwork: typeof session.solveNetwork === "object"
-            ? { allowedHosts: normalizeAllowedHosts(session.solveNetwork.allowedHosts) } : session.solveNetwork ?? "bridge",
+          fetchNetwork: typeof session.executionNetwork === "object"
+            ? { allowedHosts: normalizeAllowedHosts(session.executionNetwork.allowedHosts) } : session.executionNetwork ?? "bridge",
           apiKey: auth.value, prompt: input.prompt, media, relay, api: model.api, baseUrl: endpoint, model: model.name }), "utf8"),
       }, signal);
       return await consumeTrae(handle, { ...context, modelName: model.name, prompt: input.prompt }, auth.value);

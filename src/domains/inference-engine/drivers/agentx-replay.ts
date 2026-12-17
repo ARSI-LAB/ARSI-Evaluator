@@ -178,7 +178,7 @@ export class AgentXReplayDriver implements WorkloadDriver {
           await this.executeMeasurement({ ...input, payload: { ...workload, concurrency: 1, traceCount: 1 } },
             session, python, runner, lexicon, context, binding, undefined, true);
         };
-        const captured = await captureServiceProfile({
+        const captured = await captureServiceProfile({ resources: context.resources,
           endpoint: expectNonEmptyString(binding.model.endpoint, "AgentX profiling service"), key: binding.auth.value,
           ...profile, directory: profile.traceDirectory, destination: join(directory, "trace"),
           exportTimeoutSeconds: profile.exportTimeoutSeconds, signal: context.signal,

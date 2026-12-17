@@ -1,3 +1,4 @@
+import { executionAccess } from "../../src/core/validation/environment-access.js";
 import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { createServer, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
@@ -142,7 +143,7 @@ test.skipIf(!enabled("local"))("ZCode binds three model protocols and uses Bash 
         auth: { value: secret, reference: null } });
       try {
         const session = await environment.prepare({ image: null, workdir: ".", runtime: solver.requirements(),
-          installation: await solver.runtimeInstallation(signal), initialFiles: [] }, paths, "public", signal);
+          installation: await solver.runtimeInstallation(signal), initialFiles: [] }, paths, executionAccess, signal);
         try {
           if (runtimeRoot !== undefined) expect(session.runtime?.root).toBe(runtimeRoot);
           runtimeRoot = session.runtime?.root;

@@ -1,3 +1,4 @@
+import { executionAccess } from "../../core/validation/environment-access.js";
 import { tokenMeters } from "../../core/results/meters.js";
 import { lstat, mkdir } from "node:fs/promises";
 import type { AttemptContext } from "../../core/contracts/component.js";
@@ -18,13 +19,13 @@ async function openSession(input: PreparedWorkload, context: ProtocolContext) {
   const { environment, prepared } = context;
   await mkdir(context.paths.execution, { recursive: true });
   const spec = input.environment;
-  if (prepared) return (await context.environments.acquire({ spec, stage: "load", access: "public" })).value;
+  if (prepared) return (await context.environments.acquire({ spec, stage: "load", access: executionAccess })).value;
   const installation = await driver.runtimeInstallation?.(context.signal);
   if (installation) {
     if (!environment.supportsRuntimeInstallation) throw new Error("Environment cannot install the workload runtime");
     await environment.installRuntime?.(installation, context.signal, spec);
   }
-  return (await context.environments.acquire({ stage: "load", access: "public", spec: { ...spec, runtime: [...spec.runtime, ...driver.requirements()],
+  return (await context.environments.acquire({ stage: "load", access: executionAccess, spec: { ...spec, runtime: [...spec.runtime, ...driver.requirements()],
     ...(installation && { installation }) } })).value;
 }
 
@@ -53,8 +54,8 @@ async function measure(task: PreparedWorkload, name: string, session: Environmen
     const { network, executionUsers } = task.environment;
     try {
       await context.activity("resume", async signal => {
-        if (!session.transitionToSolve) throw new Error("Measurement environment cannot resume a quiesced session");
-        await session.transitionToSolve(network, signal, executionUsers);
+        if (!session.resumePublicAccess) throw new Error("Measurement environment cannot resume a quiesced session");
+        await session.resumePublicAccess(network, signal, executionUsers);
       }, { phase: "environment" });
     } catch (error) {
       if (!context.signal.aborted) step.errors.push(context.failure("environment", error));
@@ -124,7 +125,7 @@ async function measure(task: PreparedWorkload, name: string, session: Environmen
     });
     assertMeasurement(measured);
     step.measurement = measured;
-    phase = "verify";
+    phase = "execute";
     step.verdict = await context.activity("validate", signal => benchmark.verifyMeasurement(task, measured, signal), { phase });
   } catch (error) {
     if (!context.signal.aborted) {
@@ -170,7 +171,7 @@ export async function executeWorkload(task: PreparedWorkload, context: ProtocolC
       }
       if (steps.length === task.steps.length) throw new Error("Benchmark requested a step beyond the measurement plan");
     } catch (error) {
-      step.errors.push(context.failure("verify", error, "VERIFY_RESULT_INVALID"));
+      step.errors.push(context.failure("execute", error, "VERIFY_RESULT_INVALID", undefined, undefined, undefined, { stage: "validate" }));
       break;
     }
   }

@@ -65,7 +65,7 @@ test("markdown distinguishes affected tasks from repeated errors and preserves h
   snapshot.run.units = testUnits(["pass"]); snapshot.pendingUnitIds = []; snapshot.run.status = "completed";
   const record = snapshot.records[0]!;
   record.executionStatus = "timed-out";
-  record.phaseDurationMs.solve = 1234;
+  record.stageDurationMs!.solve = 1234;
   Object.assign(harnessResult(record)!, { solve: null, verdict: null });
   record.assessment = { status: "valid", score: 0, passed: false };
   record.collection = { status: "partial", groups: { "execution-trace": { status: "partial", expected: 1, collected: 0, missing: 0, incomplete: 1 } } };
@@ -79,7 +79,7 @@ test("markdown distinguishes affected tasks from repeated errors and preserves h
   const before = structuredClone(snapshot);
   const report = renderMarkdown(snapshot, {});
   expect(report).toContain("异常任务 1；错误记录 4（主流程 1；证据收集 2；资源清理 1）");
-  expect(report).toContain("| solve | SOLVER_AGENT_TIMEOUT | 1 | 1 |");
+  expect(report).toContain("| execute | SOLVER_AGENT_TIMEOUT | 1 | 1 |");
   expect(report).toContain("| collect | ARTIFACT_COLLECTION_INCOMPLETE | 1 | 2 |");
   expect(report).toContain("| cleanup | CLEANUP_FAILED | 1 | 1 |");
   expect(report).toContain("| pass | timeout (agent) | 0 | 1.23 |");
@@ -146,13 +146,13 @@ test("wall time is separate from task and phase distributions", () => {
   const duration = computeDuration(mixedSnapshot);
   expect(duration.runWallTimeMs).toBe(100);
   expect(duration.units).toEqual({ count: 3, minMs: 20, maxMs: 100, meanMs: 160 / 3 });
-  expect(duration.phases.solve).toEqual({ count: 2, minMs: 30, maxMs: 80, meanMs: 55 });
+  expect(duration.stages.solve).toEqual({ count: 2, minMs: 30, maxMs: 80, meanMs: 55 });
 });
 
 test("task rows display solve and verify seconds, preserve zero and leave missing or pending durations unknown", () => {
   const snapshot = structuredClone(mixedSnapshot);
-  snapshot.records[1]!.phaseDurationMs.solve = 0;
-  snapshot.records[1]!.phaseDurationMs.verify = 0;
+  snapshot.records[1]!.stageDurationMs!.solve = 0;
+  snapshot.records[1]!.stageDurationMs!.verify = 0;
   const report = renderMarkdown(snapshot, {});
   expect(report).toContain("| 任务 | 状态 | 评分 | 解题用时（秒） | 验证用时（秒） | 轨迹 / 产物 | 错误 | 证据 |");
   expect(report).toContain("| pass | completed | 1 | 0.08 | 0.01 |");

@@ -1,3 +1,4 @@
+import { executionAccess, privateAccess } from "../../src/core/validation/environment-access.js";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -26,19 +27,19 @@ test.skipIf(!enabled)("Docker task groups isolate services and restore sidecar a
     main: { image: null, properties: { network_mode: "service:api", depends_on: { api: { condition: "service_healthy" }, seeder: { condition: "service_completed_successfully" } } } } } };
   try {
     const paths = { root, execution: join(root, "agent"), validation: join(root, "verifier"), products: join(root, "artifacts") };
-    const solve = await environment.prepare(spec, paths, "public", signal()); sessions.push(solve);
+    const solve = await environment.prepare(spec, paths, executionAccess, signal()); sessions.push(solve);
     const cpu = await execute(solve, "const os=require('node:os');console.log(JSON.stringify({available:os.availableParallelism(),cpus:os.cpus().length,options:process.env.NODE_OPTIONS}))");
     expect(cpu.code).toBe(0);
     expect(JSON.parse(cpu.stdout)).toEqual({ available: 2, cpus: 2, options: "--require=/opt/evaluator/cpu-view.cjs --no-warnings" });
     expect((await execute(solve, "require('node:dns').lookup('host.docker.internal',(error,address)=>{if(error)throw error;console.log(require('node:net').isIP(address)>0)})")).stdout.trim()).toBe("true");
     expect((await execute(solve, "fetch('http://localhost:8080').then(async r=>console.log(await r.text()))")).stdout.trim()).toBe("isolated");
-    await solve.transitionToVerification?.(undefined, signal());
+    await solve.enterPrivateAccess?.(undefined, signal());
     if (!solve.startService) throw new Error("Missing service operations");
     const hook = await solve.startService("api", { executable: "node", args: ["-e", "require('fs').mkdirSync('/shared',{recursive:true});require('fs').writeFileSync('/shared/result.txt','collected')"], cwd: "/app", env: {}, input: null }, signal());
     expect((await readProcess(hook, signal())).code).toBe(0);
     await solve.quiesce?.(signal());
     const artifact = await solve.exportState({ kind: "artifacts", workdir: "/app", paths: ["/shared/result.txt"], services: { "/shared/result.txt": "api" } }, join(paths.products, "result.tar"), signal());
-    const verify = await environment.prepare({ image, workdir: "/app", runtime: [], initialFiles: [], network: "none" }, paths, "private", signal()); sessions.push(verify);
+    const verify = await environment.prepare({ image, workdir: "/app", runtime: [], initialFiles: [], network: "none" }, paths, privateAccess, signal()); sessions.push(verify);
     await verify.restoreState(artifact, signal());
     expect((await execute(verify, "console.log(require('fs').readFileSync('/shared/result.txt','utf8'))")).stdout.trim()).toBe("collected");
     expect(JSON.stringify(solve.metadata)).toContain("api");
@@ -63,7 +64,7 @@ test.skipIf(!enabled)("self-deleting task entrypoints are not replayed during qu
     const solve = await environment.prepare({ image: tag, workdir: "/app", runtime: [], initialFiles: [], network: "bridge",
       services: { main: { image: null, properties: {} }, evidence: { image, properties: {
         command: ["node", "-e", "require('fs').mkdirSync('/results');require('fs').writeFileSync('/results/score','official-evidence');setInterval(()=>{},3600000)"],
-      } } } }, paths, "public", signal());
+      } } } }, paths, executionAccess, signal());
     sessions.push(solve);
     expect((await execute(solve, "console.log(require('fs').readFileSync('/app/startups','utf8'))")).stdout.trim()).toBe("first");
     expect((await execute(solve, "try{require('fs').writeFileSync('/opt/evaluator/session-bootstrap/maintenance','')}catch(e){console.log(e.code)}")).stdout.trim()).toBe("EROFS");
@@ -72,7 +73,7 @@ test.skipIf(!enabled)("self-deleting task entrypoints are not replayed during qu
     await runDockerCommand(dockerExecutable, ["stop", "--time", "0", solve.id], { signal: signal() });
     const artifact = await solve.exportState({ kind: "artifacts", workdir: "/app", paths: ["/results/score", "/app/startups"],
       services: { "/results/score": "evidence" } }, join(paths.products, "result.tar"), signal());
-    const verify = await environment.prepare({ image, workdir: "/app", runtime: [], initialFiles: [], network: "none" }, paths, "private", signal());
+    const verify = await environment.prepare({ image, workdir: "/app", runtime: [], initialFiles: [], network: "none" }, paths, privateAccess, signal());
     sessions.push(verify);
     await verify.restoreState(artifact, signal());
     expect((await execute(verify, "console.log(require('fs').readFileSync('/results/score','utf8'))")).stdout.trim()).toBe("official-evidence");

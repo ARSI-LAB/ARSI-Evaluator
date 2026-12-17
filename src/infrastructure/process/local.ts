@@ -1,3 +1,5 @@
+import { processIdentity } from "./identity.js";
+import { trackResource } from "../../core/resources/recovery.js";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { writeFile, rm } from "node:fs/promises";
@@ -424,7 +426,7 @@ async function waitForSpawn(child: ChildProcessWithoutNullStreams): Promise<void
 export async function startLocalProcess(
   command: CommandSpec,
   signal: AbortSignal,
-  options: { inheritEnv?: boolean } = {},
+  options: { inheritEnv?: boolean; track?: boolean } = {},
 ): Promise<ProcessHandle> {
   if (signal.aborted) throw abortError();
   if (command.outputBufferBytes !== undefined && command.outputBufferBytes !== null &&
@@ -480,7 +482,17 @@ export async function startLocalProcess(
       resolve({ code, signal: exitSignal });
     });
   });
-  const done = closed.finally(() => spawned.cleanup());
+  const registration = (async () => {
+    if (!options.track || !child.pid || process.platform !== "linux") return;
+    const digest = processIdentity(child.pid);
+    if (!digest) return;
+    if (digest === "unknown") throw new Error("Cannot verify spawned process identity");
+    return trackResource({ provider: "process", operationId: String(child.pid), targetDigest: digest }, "stage", "owned");
+  })();
+  const done = closed.then(async exit => {
+    await (await registration)?.finish();
+    return exit;
+  }).finally(() => spawned.cleanup());
   let stopPromise: Promise<void> | null = null;
   const handle: ProcessHandle = {
     stdout,
@@ -530,6 +542,8 @@ export async function startLocalProcess(
   });
   if (command.input === null) child.stdin.end();
   else child.stdin.end(command.input);
+  try { await registration; }
+  catch (cause) { await handle.stop(ABORT_GRACE_MS); throw cause; }
   if (signal.aborted) abort();
   return handle;
 }

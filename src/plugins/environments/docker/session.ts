@@ -23,9 +23,9 @@ const PROCESS_STOP_GRACE_MS = 500;
 export type DockerMetadata = {
   executionUsers?: NonNullable<EnvironmentSpec["executionUsers"]>;
   executionOwner: DockerExecutionOwner;
-  solveNetwork?: NonNullable<EnvironmentSpec["network"]>;
+  executionNetwork?: NonNullable<EnvironmentSpec["network"]>;
   kind: "docker";
-  phase: "solve" | "verify";
+  materials: "public" | "private";
   platform: ContainerPlatform;
   platformResolution: PlatformResolution;
   containerId: string;
@@ -130,7 +130,7 @@ export class DockerSession implements EnvironmentSession {
     }
     if (gateway) this.gateway = gateway;
   }
-  get solveNetwork() { return this.metadata.solveNetwork; }
+  get executionNetwork() { return this.metadata.executionNetwork; }
   private active(): void {
     if (this.disposed) throw new DockerEnvironmentError("ENV_SESSION_CLOSED", `Docker session ${this.id} is disposed`);
   }
@@ -145,7 +145,7 @@ export class DockerSession implements EnvironmentSession {
     const pending = startDockerProcess(
       { dockerExecutable: this.dockerExecutable, containerId: this.id, command: this.command },
       { ...command, cwd, env: { ...command.env, ...this.processEnv },
-        ...(this.metadata.executionUsers?.[this.metadata.phase] === undefined ? {} : { user: this.metadata.executionUsers[this.metadata.phase] }) },
+        ...(this.metadata.executionUsers?.[this.metadata.materials] === undefined ? {} : { user: this.metadata.executionUsers[this.metadata.materials] }) },
       signal,
     );
     this.starting.add(pending);
@@ -167,7 +167,7 @@ export class DockerSession implements EnvironmentSession {
     await assertLinkFree(requested, "upload source");
     const actual = await realpath(requested);
     const privateRoot = ["/tests", "/environment", "/logs/verifier"].find(root => target === root || target.startsWith(root + "/"));
-    const privateTarget = this.metadata.phase === "verify" ? privateRoot : undefined;
+    const privateTarget = this.metadata.materials === "private" ? privateRoot : undefined;
     const writableRuntimeRoots = this.runtime?.stateRoot === undefined ? [] : [this.runtime.stateRoot];
     const destination = privateTarget
       ? { root: privateTarget, target: posix.normalize(target) }
@@ -184,9 +184,9 @@ export class DockerSession implements EnvironmentSession {
     this.active();
     signal.throwIfAborted();
     const allowed = containerFileTarget(this.workdir, source,
-      this.metadata.phase === "verify" ? ["/logs/verifier", "/tests"] : [this.executionOutputDir]);
+      this.metadata.materials === "private" ? ["/logs/verifier", "/tests"] : [this.executionOutputDir]);
     const origin = allowed.target;
-    const user = this.metadata.executionUsers?.[this.metadata.phase];
+    const user = this.metadata.executionUsers?.[this.metadata.materials];
     const state = JSON.parse(
       (await this.command(["inspect", this.id, "--format", "{{json .State}}"], { signal })).stdout,
     ) as { Running?: boolean; Paused?: boolean };
@@ -252,7 +252,7 @@ export class DockerSession implements EnvironmentSession {
       if (spec.kind === "artifacts" && spec.services && this.project) await this.project.snapshotArtifacts(this.id, spec, signal);
       if (spec.kind === "git-patch")
         return await exportGitPatch({ id: this.id, workdir: this.workdir, command: this.command,
-          user: this.metadata.executionUsers?.solve }, spec, target, signal);
+          user: this.metadata.executionUsers?.public }, spec, target, signal);
       return await exportWorkspace({ id: this.id, workdir: this.workdir, command: this.command }, spec, target, signal);
     } catch (error) {
       exportFailure = error;
@@ -277,13 +277,13 @@ export class DockerSession implements EnvironmentSession {
     this.active();
     if (artifact.spec.kind === "git-patch")
       return await restoreGitPatch({ id: this.id, workdir: this.workdir, command: this.command,
-        user: this.metadata.executionUsers?.verify }, artifact, this.metadata.executionOwner, signal);
+        user: this.metadata.executionUsers?.private }, artifact, this.metadata.executionOwner, signal);
     return await restoreWorkspace({ id: this.id, workdir: this.workdir, command: this.command }, artifact, this.metadata.executionOwner, signal);
   }
-  async transitionToVerification(network: EnvironmentSpec["network"], signal: AbortSignal): Promise<void> {
-    await this.transitionPhase("verify", network, signal);
+  async enterPrivateAccess(network: EnvironmentSpec["network"], signal: AbortSignal): Promise<void> {
+    await this.transitionAccess("private", network, signal);
   }
-  private async transitionPhase(phase: "solve" | "verify", network: EnvironmentSpec["network"], signal: AbortSignal): Promise<void> {
+  private async transitionAccess(materials: "public" | "private", network: EnvironmentSpec["network"], signal: AbortSignal): Promise<void> {
     this.active();
     validateNetworkPolicy(network);
     await Promise.allSettled(this.starting);
@@ -330,11 +330,11 @@ export class DockerSession implements EnvironmentSession {
       }
       await this.gateway?.suspend(signal);
     }
-    this.metadata.executionOwner = await prepareDockerExecutionUser(this.command, this.id, this.metadata.executionUsers?.[phase], signal);
-    this.metadata.phase = phase;
+    this.metadata.executionOwner = await prepareDockerExecutionUser(this.command, this.id, this.metadata.executionUsers?.[materials], signal);
+    this.metadata.materials = materials;
     await makeDockerLogsWritable(this.command, this.id, this.logOwners, signal);
   }
-  async transitionToSolve(network: EnvironmentSpec["network"], signal: AbortSignal, users?: EnvironmentSpec["executionUsers"]): Promise<void> {
+  async resumePublicAccess(network: EnvironmentSpec["network"], signal: AbortSignal, users?: EnvironmentSpec["executionUsers"]): Promise<void> {
     this.active();
     await this.quiesce(signal);
     // Private scripts and rewards must disappear before any network or Solver
@@ -357,9 +357,9 @@ export class DockerSession implements EnvironmentSession {
     }
     if (users === undefined) delete this.metadata.executionUsers;
     else this.metadata.executionUsers = users;
-    await this.transitionPhase("solve", network, signal);
-    if (network === undefined) delete this.metadata.solveNetwork;
-    else this.metadata.solveNetwork = network;
+    await this.transitionAccess("public", network, signal);
+    if (network === undefined) delete this.metadata.executionNetwork;
+    else this.metadata.executionNetwork = network;
   }
   async quiesce(signal: AbortSignal): Promise<void> {
     this.active();

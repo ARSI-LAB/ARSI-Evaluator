@@ -1,3 +1,4 @@
+import { executionAccess } from "../../src/core/validation/environment-access.js";
 import { execFileSync } from "node:child_process";
 import { cp, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -101,7 +102,7 @@ test("AgentBundleSolver 用真实模型解真实 office 任务，官方 docker v
       ],
       runtime: solver.requirements(),
       installation,
-    }, paths, "public", signal);
+    }, paths, executionAccess, signal);
     const prepared = await solver.prepare(session, context);
     try {
       const instruction = await readFile(join(taskDir, "instruction.md"), "utf8");

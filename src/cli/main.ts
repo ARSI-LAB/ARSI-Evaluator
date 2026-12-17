@@ -163,7 +163,7 @@ async function runCliCommand(
   const failure = (error: unknown) => {
     const text = formatError(error, secrets);
     const failurePhase: Phase = ["dispose", "recover"].includes(phase) ? "cleanup" : phase === "finalize" ? "store"
-      : phase === "solve" || phase === "verify" || phase === "cleanup" || phase === "transfer" || phase === "collect" || phase === "store" ? phase : "prepare";
+      : phase === "execute" || phase === "cleanup" || phase === "transfer" || phase === "collect" || phase === "store" ? phase : "prepare";
     const component = ["arguments", "config", "bootstrap", "resume"].includes(phase) ? "config" : phase === "report" ? "report"
       : phase === "source" || phase === "enumerate" ? "source" : ["scheduler", "execute"].includes(phase) ? "scheduler" : "runtime";
     const structured = classifyError(signal.aborted ? signal.reason : error, { phase: failurePhase, component, secrets,

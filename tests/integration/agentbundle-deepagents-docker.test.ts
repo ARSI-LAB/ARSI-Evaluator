@@ -1,3 +1,4 @@
+import { executionAccess } from "../../src/core/validation/environment-access.js";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { tmpdir } from "node:os";
@@ -53,7 +54,7 @@ test.skipIf(!dockerEnabled || !hostUv)(
           installation,
         },
         { root, execution: agentDir, validation: join(root, "verifier"), products: join(root, "artifacts") },
-        "public",
+        executionAccess,
         signal,
       );
       try {

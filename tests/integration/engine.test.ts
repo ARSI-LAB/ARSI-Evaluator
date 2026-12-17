@@ -157,8 +157,8 @@ test("Solver warnings preserve valid zero scores and do not interrupt verificati
     { sensitiveValues: ["fixture-key"], onProgress: event => progress.push(event) });
   expect(verify).toHaveBeenCalledOnce();
   expect(result).toMatchObject({ executionStatus: "completed", assessment: { status: "valid" }, result: { payload: { solve: { finalText: "" }, verdict: { score: 0 } } }, errors: [] });
-  expect(result.warnings).toEqual([{ phase: "solve", code: "SOLVER_OUTPUT_LIMIT", message: "finish_reason=length [redacted]" }]);
-  expect(progress).toContainEqual(expect.objectContaining({ warning: true, phase: "solve" }));
+  expect(result.warnings).toEqual([{ phase: "execute", stage: "solve", code: "SOLVER_OUTPUT_LIMIT", message: "finish_reason=length [redacted]" }]);
+  expect(progress).toContainEqual(expect.objectContaining({ warning: true, phase: "execute" }));
   expect(JSON.stringify(progress)).not.toContain("fixture-key");
 });
 
@@ -200,7 +200,7 @@ test.each([0, 127, 126])("collect logs retain diagnostics and only successful ho
   const environment = components.environment.prepare.bind(components.environment);
   components.environment.prepare = async (...args) => {
     const session = await environment(...args);
-    session.transitionToVerification = async () => {};
+    session.enterPrivateAccess = async () => {};
     session.startService = async () => ({ stdout: (async function* () { yield Buffer.from(code === 126 ? "bash: not found; fixture-key\n" : "capturing\n"); })(),
       stderr: (async function* () { if (code === 127) yield Buffer.from("bash: not found; fixture-key\n"); })(),
       done: Promise.resolve({ code, signal: null }), async stop() {} });
@@ -291,7 +291,7 @@ test.each(["failure", "timeout", "judge-timeout", "cancel"])("incomplete verific
   expect(record).toMatchObject({ executionStatus: mode === "cancel" ? "cancelled" : mode === "timeout" ? "timed-out" : "failed", assessment: { status: "unavailable" }, result: { payload: { verdict: { passed: null, details: { grades: [{ explanation: "completed [redacted]" }], failedRubric: { rawOutput: "invalid [redacted]" } } } } },
      });
   expect(harnessResult(record)?.verdict).not.toHaveProperty("score");
-  expect(record.errors[0]).toMatchObject({ phase: "verify" });
+  expect(record.errors[0]).toMatchObject({ phase: "execute", stage: "verify" });
   if (mode === "timeout" || mode === "judge-timeout") {
     expect(attemptTimeoutKind(record)).toBe("infrastructure");
     expect(record.errors[0]?.code).toBe("VERIFY_TIMEOUT");
@@ -430,7 +430,7 @@ test("task-specific solve timeout grades transferred state after the solver stop
   };
   const result = await runTask(onDemand(job), components, source, new AbortController().signal, { timeoutSeconds: 2, cleanupTimeoutMs: 1000 });
   expect(result).toMatchObject({ executionStatus: "completed", assessment: { status: "valid" }, result: { payload: { verdict: { score: 1 } } },  });
-  expect(result.errors[0]).toMatchObject({ phase: "solve", code: "SOLVER_AGENT_TIMEOUT", details: { originalName: "PhaseTimeoutError" } });
+  expect(result.errors[0]).toMatchObject({ phase: "execute", stage: "solve", code: "SOLVER_AGENT_TIMEOUT", details: { originalName: "PhaseTimeoutError" } });
   expect(events.filter(event => ["solve.settled", "export", "verify.environment", "restore", "verify"].includes(event)))
     .toEqual(["solve.settled", "export", "verify.environment", "restore", "verify"]);
 });
@@ -448,7 +448,7 @@ test.each([false, true])("verifier deadline is invalid and cleans the session af
   const result = await runTask(onDemand(job), components, source, new AbortController().signal, { timeoutSeconds: 2, cleanupTimeoutMs: 1000 });
   expect(result).toMatchObject({ executionStatus: "failed", assessment: { status: "unavailable" }, result: { payload: { verdict: null } },  });
   expect(attemptTimeoutKind(result)).toBe("infrastructure");
-  expect(result.errors).toContainEqual(expect.objectContaining({ phase: "verify", code: "VERIFY_TIMEOUT" }));
+  expect(result.errors).toContainEqual(expect.objectContaining({ phase: "execute", stage: "verify", code: "VERIFY_TIMEOUT" }));
   expect(events).toContain("verify.cleanup");
 });
 
@@ -535,7 +535,7 @@ test("cancellation during the solve-to-verify handoff waits for the same disposa
   const dispose = vi.fn(async () => { releasing.resolve(); await release.promise; });
   components.environment.prepare = async (...args) => {
     const session = await prepare(...args);
-    if (args[2] === "public") {
+    if (args[2].materials === "public") {
       session.quiesce = async () => {};
       session.dispose = dispose;
     }
@@ -567,7 +567,7 @@ async function latePreparationFixture() {
   const disposeSignals: AbortSignal[] = []; const disposeWasAborted: boolean[] = [];
   value.components.environment.prepare = async (...args) => {
     const session = await original(...args);
-    if (args[2] === "public") { solve = session; session.dispose = async () => {}; return session; }
+    if (args[2].materials === "public") { solve = session; session.dispose = async () => {}; return session; }
     verify = session; session.dispose = async active => { disposeSignals.push(active); disposeWasAborted.push(active.aborted); disposed.resolve(); };
     entered.resolve(); await release.promise; return session;
   };
@@ -852,6 +852,6 @@ test.each(["solve", "verify"] as const)("malformed %s output becomes a task diag
   } else components.benchmark.verify = async () => ({ score: NaN, passed: true, details: {} });
   const record = await runTask(onDemand(job), components, source, new AbortController().signal);
   expect(record).toMatchObject({ executionStatus: "failed", assessment: { status: "unavailable" }, result: { payload: { verdict: null } },  });
-  expect(record.errors[0]).toMatchObject({ phase, code: phase === "solve" ? "SOLVER_PROTOCOL_INVALID" : "VERIFY_RESULT_INVALID", retryable: false });
+  expect(record.errors[0]).toMatchObject({ phase: "execute", stage: phase, code: phase === "solve" ? "SOLVER_PROTOCOL_INVALID" : "VERIFY_RESULT_INVALID", retryable: false });
   expect(events.at(-1)).toBe("commit");
 });

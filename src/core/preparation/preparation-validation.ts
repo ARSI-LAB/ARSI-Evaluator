@@ -45,7 +45,7 @@ function imageTiming(value: unknown): boolean {
   if (!object(value) || !["imageMs", "runtimeMs", "executorMs"].every(key => duration(value[key]))) return false;
   if (value.cache === undefined) return true;
   return object(value.cache) && Object.entries(value.cache).every(([key, source]) =>
-    ["image", "runtime", "solver"].includes(key) && typeof source === "string" &&
+    ["image", "runtime", "executor"].includes(key) && typeof source === "string" &&
     ["memory", "shared", "image", "built", "reference"].includes(source));
 }
 

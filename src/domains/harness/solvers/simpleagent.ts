@@ -210,7 +210,7 @@ export class SimpleAgentSolver implements Solver {
       outputDir: session.executionOutputDir,
       ...(this.toolPolicy === undefined ? {} : { toolPolicy: this.toolPolicy }),
       toolAccess,
-      ...piFetchOptions(toolAccess, session.solveNetwork),
+      ...piFetchOptions(toolAccess, session.executionNetwork),
       ...(extensions === undefined ? {} : { extensions }),
     });
     const handle = await session.start(

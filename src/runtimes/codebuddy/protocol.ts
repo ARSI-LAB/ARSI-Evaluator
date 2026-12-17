@@ -28,7 +28,7 @@ export function consumeCodeBuddy(handle: ProcessHandle, context: AttemptContext,
         const diagnostic = redactDiagnostic(errors || resultText || stderr || `CodeBuddy exited with code ${exit.code} and signal ${exit.signal}`, secrets);
         const status = tokenCount(result?.api_error_status);
         const failure = classifyError(Object.assign(new Error(diagnostic), status === null ? {} : { status }), {
-          phase: "solve", component: "codebuddy", fallbackCode: failedResult ? "SOLVER_RESULT_INCOMPLETE" : "SOLVER_PROCESS_CRASHED",
+          phase: "execute", stage: "solve", service: "model", component: "codebuddy", fallbackCode: failedResult ? "SOLVER_RESULT_INCOMPLETE" : "SOLVER_PROCESS_CRASHED",
         });
         throw new EvaluatorError(failure.code, failure.message, failure.details);
       }

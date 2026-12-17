@@ -26,7 +26,7 @@ export function consumeNativeCode(name: string, handle: ProcessHandle, context: 
     finish(exit, stderr) {
       if (exit.code !== 0 || exit.signal !== null || error) {
         const failure = classifyError(new Error(error || stderr || `${name} exited with code ${exit.code}`), {
-          phase: "solve", component: name, fallbackCode: error === undefined ? "SOLVER_PROCESS_CRASHED" : "SOLVER_RESULT_INCOMPLETE",
+          phase: "execute", stage: "solve", service: "model", component: name, fallbackCode: error === undefined ? "SOLVER_PROCESS_CRASHED" : "SOLVER_RESULT_INCOMPLETE",
         });
         throw new EvaluatorError(failure.code, failure.message, failure.details);
       }

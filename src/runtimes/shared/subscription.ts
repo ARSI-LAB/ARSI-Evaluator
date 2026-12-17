@@ -10,11 +10,11 @@ export function authenticationEvidence(binding: HarnessBinding): Record<string, 
 }
 
 /** Secrets travel only in the launcher's stdin, never docker exec arguments. */
-export async function subscription(binding: HarnessBinding, session: Pick<EnvironmentSession, "runtime" | "start" | "workdir" | "dispose" | "solveNetwork">,
+export async function subscription(binding: HarnessBinding, session: Pick<EnvironmentSession, "runtime" | "start" | "workdir" | "dispose" | "executionNetwork">,
   home: string, signal: AbortSignal) {
   if (!("native" in binding)) return undefined;
-  if (session.solveNetwork === "none" || session.solveNetwork === "model-api" ||
-      (!session.runtime?.persistent && session.solveNetwork !== undefined && session.solveNetwork !== "bridge"))
+  if (session.executionNetwork === "none" || session.executionNetwork === "model-api" ||
+      (!session.runtime?.persistent && session.executionNetwork !== undefined && session.executionNetwork !== "bridge"))
     throw new EvaluatorError("ENV_CAPABILITY_UNSUPPORTED", "Native login requires provider network access and Docker bridge networking");
   const lease = await binding.native.acquire(signal);
   return {

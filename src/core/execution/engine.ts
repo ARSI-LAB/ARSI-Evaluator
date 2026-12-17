@@ -1,3 +1,4 @@
+import { recoverResources } from "../resources/recovery.js";
 import { unitId } from "../preparation/task-preparation.js";
 import type { RetryControlService, RetryController, RetryRequest, RetryAdmission } from "../contracts/retry-control.js";
 import { randomUUID } from "node:crypto";
@@ -350,9 +351,11 @@ export async function executeEngine({
           { at: new Date().toISOString(), attempts: keys, status }] });
       };
       try {
+        const recovered = components.scheduler.executionLocation === "remote" ? undefined : await recoverResources(keys,
+          [components.environment, ...(components.executor ? [components.executor] : [])], signal);
         if (components.scheduler.recoverAttempts) await components.scheduler.recoverAttempts(keys, signal);
         else if (components.environment.recoverAttempts) await components.environment.recoverAttempts(keys, signal);
-        else if (unconfirmedAttempts.length)
+        else if (unconfirmedAttempts.some(attempt => !recovered?.has(attempt.key)))
           throw new EvaluatorError("CLEANUP_FAILED", "The environment cannot confirm recovery of previous resources");
         if (components.scheduler.executionLocation !== "remote")
           await components.protocol.recover?.(components.benchmark, keys, signal, unconfirmedAttempts.length > 0);

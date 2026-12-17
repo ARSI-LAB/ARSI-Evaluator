@@ -1,3 +1,4 @@
+import { executionAccess } from "../../src/core/validation/environment-access.js";
 import { createServer } from "node:http";
 import { mkdtemp, rm, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -29,7 +30,7 @@ test("choice-logprobs sends one direct request and retains probability evidence 
   const root = await mkdtemp(join(tmpdir(), "choice-logprobs-"));
   const paths = { root, execution: join(root, "agent"), validation: join(root, "verifier"), products: join(root, "artifacts") };
   const signal = AbortSignal.timeout(10000);
-  const session = await new LocalEnvironment().prepare({ workdir: ".", image: null, initialFiles: [], runtime: [] }, paths, "public", signal);
+  const session = await new LocalEnvironment().prepare({ workdir: ".", image: null, initialFiles: [], runtime: [] }, paths, executionAccess, signal);
   try {
     const solver = new ChoiceLogprobsSolver({ topLogprobs: 20, thinking: "disabled" }, model, binding, "local");
     const result = await solver.solve({ id: "task", prompt: "question" }, session, { signal, paths, key: { runId: "run", unitId: "task", attemptId: "attempt" } });

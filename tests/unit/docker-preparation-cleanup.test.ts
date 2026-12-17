@@ -1,3 +1,4 @@
+import { executionAccess } from "../../src/core/validation/environment-access.js";
 import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -66,7 +67,7 @@ test.each([false, true])("Compose preparation releases its gateway even when pro
     const result = new DockerEnvironment({ modelEndpoint: "https://model.example.test/v1" }).prepare({ ...spec,
       network: "model-api", services: { main: { image: null, properties: {} } },
       prepared: { ...prepared, gatewayImage: digest, gatewayDigest: digest },
-    }, paths, "public", AbortSignal.timeout(5_000));
+    }, paths, executionAccess, AbortSignal.timeout(5_000));
     if (cleanupFails) await expect(result).rejects.toMatchObject({
       code: "CLEANUP_FAILED", cause: expect.objectContaining({ errors: [primary, cleanup] }),
     });
@@ -84,7 +85,7 @@ test.each([false, true])("standalone launch uses a resolved image and transfers 
   const build = vi.spyOn(DockerRuntime.prototype, "prepare").mockResolvedValue(runtime);
   const signal = AbortSignal.timeout(5_000);
   try {
-    const session = await new DockerEnvironment().prepare(hasReceipt ? { ...spec, prepared } : spec, paths, "public", signal);
+    const session = await new DockerEnvironment().prepare(hasReceipt ? { ...spec, prepared } : spec, paths, executionAccess, signal);
     try {
       expect(build).toHaveBeenCalledTimes(hasReceipt ? 0 : 1);
       expect(calls.find(args => args[0] === "create")).toEqual(expect.arrayContaining(["--pull", "never", digest]));
@@ -111,7 +112,7 @@ test("on-demand Compose resolves sidecar images without calling public materiali
   vi.spyOn(DockerComposeProject.prototype, "dispose").mockResolvedValue();
   try {
     await expect(environment.prepare({ ...spec, services: { api: { image: "fixture/api", properties: {} } } },
-      paths, "public", AbortSignal.timeout(5_000))).rejects.toBe(failure);
+      paths, executionAccess, AbortSignal.timeout(5_000))).rejects.toBe(failure);
     expect(launch).toHaveBeenCalledOnce();
     expect(materialize).not.toHaveBeenCalled();
     expect(await leaseCount()).toBe(0);
@@ -122,7 +123,7 @@ test("a missing prepared sidecar fails before Compose starts or Docker pulls an 
   const { root, paths, calls, spec, prepared, leaseCount } = await fixture();
   try {
     await expect(new DockerEnvironment().prepare({ ...spec, prepared, services: { api: { image: "fixture/api", properties: {} } } },
-      paths, "public", AbortSignal.timeout(5_000))).rejects.toMatchObject({ code: "ENV_PREPARED_IMAGE_LOST" });
+      paths, executionAccess, AbortSignal.timeout(5_000))).rejects.toMatchObject({ code: "ENV_PREPARED_IMAGE_LOST" });
     expect(calls.some(args => ["compose", "create", "pull", "build"].includes(args[0]!))).toBe(false);
     expect(await leaseCount()).toBe(0);
   } finally { await rm(root, { recursive: true, force: true }); }

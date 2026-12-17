@@ -32,16 +32,19 @@ export type RuntimePaths = {
   products: string;
 };
 
-export type Phase = "prepare" | "install" | "environment" | "execute" | "solve" | "transfer" | "verify" | "collect" | "cleanup" | "store";
+export const phases = ["prepare", "install", "environment", "execute", "transfer", "collect", "cleanup", "store"] as const;
+export type Phase = typeof phases[number];
+export function isPhase(name: string): name is Phase { return phases.some(p => p === name); }
 
 export type Failure = {
   phase: Phase;
+  stage?: string;
   code: ErrorCode;
   message: string;
 } & ErrorMetadata;
 
 /** Nonfatal diagnostics have no retry or dispatch policy. */
-export type Warning = Pick<Failure, "phase" | "code" | "message">;
+export type Warning = Pick<Failure, "phase" | "stage" | "code" | "message">;
 
 export type CollectionStatus = "complete" | "partial" | "missing" | "not-produced";
 export type Collection = {
@@ -84,6 +87,7 @@ export type ExecutionFacts = {
   finishedAt: string;
   durationMs: number;
   phaseDurationMs: Partial<Record<Phase, number>>;
+  stageDurationMs?: Record<string, number>;
   readiness?: { roundId: string; readyAt: string; queueDurationMs: number };
 };
 

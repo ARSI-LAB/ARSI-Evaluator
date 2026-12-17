@@ -158,7 +158,7 @@ test.each([true, false])("a unit deadline in step two keeps step evidence and at
   benchmark.verify = async () => ({ score: 0.8, passed: false, details: {} });
   benchmark.evaluateSteps = (_, steps) => ({ verdict: steps.at(-1)?.verdict ?? null, continue: true });
   const open = environment.prepare.bind(environment);
-  environment.prepare = async (...args) => ({ ...await open(...args), async transitionToSolve() {} });
+  environment.prepare = async (...args) => ({ ...await open(...args), async resumePublicAccess() {} });
   solver.inputModalities = ["text", "image"];
   const solve = solver.solve.bind(solver);
   const visited: string[] = [];
@@ -181,7 +181,7 @@ test.each([true, false])("a unit deadline in step two keeps step evidence and at
     expect(record).toMatchObject({ executionStatus: "timed-out", cleanupStatus: "cleaned",
       assessment: { status: "valid", passed: false, score: 0 }, accounting: { complete: false, observations: expect.arrayContaining([expect.objectContaining({ id: "totalTokens", value: 5 })]) } });
     const timeouts = record.errors.filter(error => error.code === "SOLVER_AGENT_TIMEOUT");
-    expect(timeouts).toMatchObject([{ phase: "solve" }]);
+    expect(timeouts).toMatchObject([{ phase: "execute", stage: "solve" }]);
     const payload = harnessResult(record);
     expect(payload).toMatchObject({ solve: null, verdict: null, inputAttachments: [image], steps: [
       { name: "first", solve: { finalText: "Answer: 42" }, verdict: { score: 0.8 }, errors: [] },

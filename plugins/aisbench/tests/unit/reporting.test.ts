@@ -1,3 +1,4 @@
+import { renderReportSection } from "arsi-evaluator";
 import { inferenceResult } from "arsi-evaluator";
 import { expect, test } from "vitest";
 import type { ResultSnapshot } from "arsi-evaluator";
@@ -8,7 +9,7 @@ import { aisbenchRecord, aisbenchSnapshot, aisbenchSummary } from "../fixtures/r
 const compute = (snapshot: ResultSnapshot) => new AisbenchPerformanceMetrics().calculate(snapshot);
 const recordOf = (snapshot: ResultSnapshot) => snapshot.records[0]!;
 async function render(snapshot: ResultSnapshot) {
-  return (await aisbenchReport.sections({ snapshot, evidenceRoot: "", metrics: {} })).flatMap(section => section.lines).join("\n");
+  return (await aisbenchReport.sections({ snapshot, evidenceRoot: "", metrics: {} })).flatMap(section => renderReportSection(section)).join("\n");
 }
 
 test("saved groups retain raw rows, prefix conditions and units without producing a whole report", async () => {

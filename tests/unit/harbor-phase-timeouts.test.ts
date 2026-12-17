@@ -91,7 +91,7 @@ test("a longer YAML verification ceiling also replaces the Shell verifier's inte
   const prepare = value.components.environment.prepare.bind(value.components.environment);
   value.components.environment.prepare = async (...args) => {
     const session = await prepare(...args);
-    session.transitionToVerification = async () => {};
+    session.enterPrivateAccess = async () => {};
     session.upload = async () => {};
     session.start = async (command, signal) => ({
       stdout: (async function* () { if (command.args[1]?.includes("fmt=json")) yield Buffer.from("txt\n1\n"); })(), stderr: (async function* () {})(), async stop() {},

@@ -148,7 +148,7 @@ function jiuwenswarmReasoning({ model }: BundlePreparation) {
   return model.reasoningEffort === undefined ? undefined : { modelName: model.name, level: model.reasoningEffort };
 }
 
-function configureJiuwenswarmTools(config: string, preparation: BundlePreparation, root: string, local: boolean, network: EnvironmentSession["solveNetwork"]) {
+function configureJiuwenswarmTools(config: string, preparation: BundlePreparation, root: string, local: boolean, network: EnvironmentSession["executionNetwork"]) {
   const doc = expectRecord(parseYaml(config), "JiuwenSwarm config");
   const mcp = expectRecord(doc.mcp ?? {}, "JiuwenSwarm MCP");
   const servers = mcp.servers ?? [];
@@ -292,7 +292,7 @@ export async function prepareJiuwenswarm(
     });
     await mkdir(dirname(configPath), { recursive: true });
     const configured = mergeJiuwenswarmModelConfig(installedConfig, images, reasoning, limits);
-    await writeFile(configPath, configureJiuwenswarmTools(configured, preparation, runtime.root, true, session.solveNetwork), { mode: 0o600 });
+    await writeFile(configPath, configureJiuwenswarmTools(configured, preparation, runtime.root, true, session.executionNetwork), { mode: 0o600 });
     return preparedAttempt(
       release,
       async (input, signal) => {
@@ -443,7 +443,7 @@ export async function prepareJiuwenswarmDocker(
     ).trim(),
   );
   const mergedConfig = configureJiuwenswarmTools(
-    mergeJiuwenswarmModelConfig(installedConfig, images, reasoning, limits), preparation, root, false, session.solveNetwork);
+    mergeJiuwenswarmModelConfig(installedConfig, images, reasoning, limits), preparation, root, false, session.executionNetwork);
   const configYaml = join(context.paths.execution, "jiuwenswarm-config.yaml");
   await mkdir(context.paths.execution, { recursive: true });
   await writeFile(configYaml, mergedConfig, { mode: 0o600 });

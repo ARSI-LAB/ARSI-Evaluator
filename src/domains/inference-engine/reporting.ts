@@ -1,3 +1,4 @@
+import { diagnosticBlocks } from "../shared/report-blocks.js";
 import { recommendationDataSource, profilingTable } from "../../domains/inference-engine/reporters/recommendation-collections.js";
 import { renderRecommendationTable } from "../../domains/inference-engine/reporters/recommendation-table.js";
 import { renderAgentXTables } from "../../domains/inference-engine/reporters/agentx-tables.js";
@@ -12,12 +13,12 @@ export const reporting = {
   renderedMetrics: ["agentx-performance", "recommendation-performance", "recommendation-profiling"],
   id: "inference",
   labels: { unit: "个测量点", activity: "测量", assessment: "测量", score: "评分（不适用）", summary: "性能测量已完成。", index: "AgentX 评测报告目录" },
-  sections({ snapshot, metrics, evidenceRoot }) {
-    return [{ id: "performance", lines: [
+  sections({ snapshot, metrics }) {
+    return [{ id: "performance", blocks: diagnosticBlocks([
       ...renderAgentXTables(metrics["agentx-performance"]),
-      ...recommendationDataSource(snapshot, evidenceRoot), ...renderRecommendationTable(metrics["recommendation-performance"]),
-      ...profilingTable(metrics["recommendation-profiling"], evidenceRoot),
-    ] }];
+      ...recommendationDataSource(snapshot), ...renderRecommendationTable(metrics["recommendation-performance"]),
+      ...profilingTable(metrics["recommendation-profiling"]),
+    ]) }];
   },
   unitReports(snapshot: ResultSnapshot, metrics: MetricResults): UnitReportTarget[] {
     const value = metrics["agentx-performance"];

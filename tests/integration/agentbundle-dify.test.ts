@@ -246,7 +246,7 @@ describe("AgentBundle Dify workflow", () => {
     const context = await attemptContext("transport");
     const error: unknown = await solve(makeSolver(), "transport-failure", context).catch((value: unknown) => value);
     expect(error).toMatchObject({ code: "INTERNAL_ERROR" });
-    expect(classifyError(error, { phase: "solve" }).details).toMatchObject({
+    expect(classifyError(error, { phase: "execute", stage: "solve", service: "model" }).details).toMatchObject({
       originalCode: expect.stringMatching(/^(?:UND_ERR_SOCKET|ECONNRESET)$/u), networkStage: "model-api",
     });
   });

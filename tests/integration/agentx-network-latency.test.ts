@@ -1,3 +1,4 @@
+import { executionAccess } from "../../src/core/validation/environment-access.js";
 import { reporting } from "../../src/domains/inference-engine/reporting.js";
 import { testUnits } from "../fixtures/results/units.js";
 import { inferenceCodec, inferenceResult } from "../../src/domains/inference-engine/result.js";
@@ -43,7 +44,7 @@ test.each(["automatic", "manual"])("YAML %s calibration reaches saved local and 
   for (const environmentName of ["local", "docker"]) {
     const paths = { root: join(directory, environmentName), execution: join(directory, environmentName, "agent"),
       validation: join(directory, environmentName, "verifier"), products: join(directory, environmentName, "artifacts") };
-    const session = await new LocalEnvironment(directory).prepare({ workdir: ".", image: null, initialFiles: [], runtime: [] }, paths, "public", signal());
+    const session = await new LocalEnvironment(directory).prepare({ workdir: ".", image: null, initialFiles: [], runtime: [] }, paths, executionAccess, signal());
     cleanup.push(() => session.dispose(signal()));
     session.runtime = { root: directory, identity: "controlled-runtime", persistent: false };
     async function* stream(text: string) { yield Buffer.from(text); }

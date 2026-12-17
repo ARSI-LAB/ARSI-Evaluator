@@ -1,0 +1,84 @@
+import { afterEach, expect, test } from "vitest";
+import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { recoverResources, trackResource, withJournal } from "../../src/core/resources/recovery.js";
+import { processIdentity, recoverProcess } from "../../src/infrastructure/process/identity.js";
+import { assertEnvironmentAccess, executionAccess, privateAccess } from "../../src/core/validation/environment-access.js";
+import { renderReportSection } from "../../src/plugins/reporters/blocks.js";
+import type { RecoveryRecord } from "../../src/core/contracts/resources.js";
+
+const key = { runId: "run", unitId: "unit", attemptId: "old" };
+const signal = new AbortController().signal;
+const root = await mkdtemp(join(tmpdir(), "resource-state-"));
+afterEach(async () => { await rm(root, { recursive: true, force: true }); });
+
+test("restart confirms operations before reclaiming their workspace and never trusts a different attempt", async () => {
+  const calls: string[] = [];
+  const receipt = { provider: "workspace", targetDigest: "a".repeat(64), operationId: "safe" };
+  await withJournal(key, async () => {
+    await expect(trackResource(receipt, "run", "borrowed")).rejects.toThrow(/Borrowed/);
+    await expect(trackResource({ ...receipt, operationId: "../escape" }, "stage", "owned")).rejects.toThrow(/Invalid/);
+    await trackResource(receipt, "attempt", "owned");
+    await trackResource({ ...receipt, provider: "session" }, "stage", "operation");
+  }, root);
+  let owned = false;
+  const provider = { async recoverResource(record: RecoveryRecord) {
+    calls.push(record.provider);
+    return owned ? "confirmed" as const : "unknown" as const;
+  } };
+  await recoverResources([{ ...key, attemptId: "different" }], [provider], signal, root);
+  expect(calls).toEqual([]);
+  await expect(recoverResources([key], [provider], signal, root)).rejects.toThrow(/Cannot confirm session/);
+  expect(calls).toEqual(["session"]);
+  owned = true;
+  expect(await recoverResources([key], [provider], signal, root)).toContain(key);
+  expect(calls).toEqual(["session", "session", "workspace"]);
+  expect(await readdir(root)).toEqual([]);
+});
+
+test("a damaged receipt prevents destructive recovery", async () => {
+  const handle = await withJournal(key, () => trackResource({ provider: "job", operationId: "id",
+    targetDigest: "1".repeat(64) }, "stage", "owned"), root);
+  const path = join(root, (await readdir(root))[0]!, handle!.identity.resourceId + ".json");
+  await writeFile(path, JSON.stringify({ ...handle!.identity, owner: { ...key, runId: "another" } }));
+  await expect(recoverResources([key], [], signal, root)).rejects.toThrow(/Invalid resource identity/);
+});
+
+test.skipIf(process.platform !== "linux")("a reused PID is left alone, but a matching process group is reclaimed", async () => {
+  const proc = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { detached: true, stdio: "ignore" });
+  await once(proc, "spawn");
+  const pid = proc.pid!;
+  const record: RecoveryRecord = { schemaVersion: 1, owner: key, resourceId: "fixture", scope: "stage",
+    ownership: "owned", provider: "process", targetDigest: "0".repeat(64), operationId: String(pid) };
+  try {
+    expect(await recoverProcess(record, signal)).toBe("unknown");
+    expect(proc.exitCode).toBeNull();
+    record.targetDigest = processIdentity(pid)!;
+    expect(await recoverProcess(record, signal)).toBe("confirmed");
+    expect(proc.signalCode).toBe("SIGTERM");
+  } finally { if (proc.exitCode === null && !proc.signalCode) proc.kill(); }
+});
+
+test("environment rights are independent of stage names and include service build contexts", () => {
+  const spec = { workdir: ".", initialFiles: [], runtime: [], image: null };
+  const build = { context: "tests", sourceHash: "hash", dockerfile: "Dockerfile", visibility: "verifier" as const };
+  assertEnvironmentAccess({ ...spec, build }, privateAccess);
+  expect(() => assertEnvironmentAccess({ ...spec, build }, executionAccess)).toThrow(/private/);
+  expect(() => assertEnvironmentAccess(spec, { ...privateAccess, authentication: "runtime" })).toThrow(/credentials/);
+  expect(() => assertEnvironmentAccess({ ...spec, network: "host" }, { ...executionAccess, network: "none" })).toThrow(/Network/);
+  expect(() => assertEnvironmentAccess(spec, { ...executionAccess, outputs: "validation" })).toThrow(/Output/);
+});
+
+test("report cells preserve raw data, reject malformed rows and resolve evidence under the selected run", () => {
+  const columns = ["label", "evidence"];
+  const report = renderReportSection({ id: "sample", blocks: [{ type: "table", columns, rows: [
+    ["a | b", { label: "raw", path: "observations/log (1).txt" }],
+  ] }] }, "../../");
+  expect(report[2]).toContain("a \\| b");
+  expect(report[2]).toContain("../../observations/log%20%281%29.txt");
+  expect(() => renderReportSection({ id: "bad", blocks: [{ type: "table", columns, rows: [["short"]] }] })).toThrow(/width/);
+  expect(() => renderReportSection({ id: "bad", blocks: [{ type: "evidence", label: "file", path: "../private" }] })).toThrow();
+});

@@ -1,3 +1,4 @@
+import { executionAccess, privateAccess } from "../../src/core/validation/environment-access.js";
 import { randomUUID } from "node:crypto";
 import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -61,7 +62,7 @@ test.skipIf(!enabled).each(combinations)("solve user %s and grading user %s use 
   try {
     shared = await environment.prepare({
       ...task.solveEnv, network: "none", initialFiles: [{ source: input, target: "initial" }],
-    }, paths("shared"), "public", signal);
+    }, paths("shared"), executionAccess, signal);
     await shared.upload(input, "uploaded", signal);
     const solved = await run(shared, `const f=require('node:fs');const a=require('node:assert/strict');
       a.equal(process.getuid(), ${solve === "root" ? 0 : 1000});
@@ -74,7 +75,7 @@ test.skipIf(!enabled).each(combinations)("solve user %s and grading user %s use 
     await shared.download("/logs/agent/live", join(root, "live"), signal);
     expect(await readFile(join(root, "live"), "utf8")).toBe("event");
     const exported = await shared.exportState(spec, join(root, "state.tar"), signal);
-    await shared.transitionToVerification?.("none", signal);
+    await shared.enterPrivateAccess?.("none", signal);
     const checked = await run(shared, `const f=require('node:fs');const a=require('node:assert/strict');
       a.equal(f.statSync('answer').mode & 0o777, 0o600);
       if (${verify === "root"}) a.equal(f.readFileSync('answer','utf8'),'42');
@@ -88,8 +89,8 @@ test.skipIf(!enabled).each(combinations)("solve user %s and grading user %s use 
     expect((await stat(join(paths("shared").validation, "reward.txt"))).uid).toBe(process.getuid?.());
 
     separate = await environment.prepare({
-      ...task.solveEnv, sharedLogs: false, network: "none", executionUsers: { verify },
-    }, paths("separate"), "private", signal);
+      ...task.solveEnv, sharedLogs: false, network: "none", executionUsers: { private: verify },
+    }, paths("separate"), privateAccess, signal);
     await separate.restoreState(exported, signal);
     const restored = await run(separate, `const f=require('node:fs');const a=require('node:assert/strict');
       a.equal(f.readFileSync('answer','utf8'),'42');a.equal(f.statSync('answer').uid,process.getuid());

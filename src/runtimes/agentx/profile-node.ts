@@ -37,8 +37,7 @@ export class ProfileNode {
     const command = [python, "-B", posix.join(this.root, "service_sampler.py"), JSON.stringify(settings)].map(quote).join(" ");
     return spawn("ssh", [...sshArgs, this.alias, command], { windowsHide: true, stdio: "pipe" });
   }
-  async finish(destination: string) {
-    const signal = AbortSignal.timeout(600000);
+  async finish(destination: string, signal: AbortSignal) {
     await mkdir(destination, { recursive: true });
     const stage = await mkdtemp(join(dirname(destination), ".node-export-"));
     try {

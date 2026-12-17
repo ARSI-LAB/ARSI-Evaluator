@@ -66,7 +66,7 @@ export function apply(ctx) {
     async prepare({ id }) { return { id, history: [["city", "Shanghai"]], query: "city" }; },
   }), undefined, {
     doctor: async (_, { check }) => check("Memory Service", async () => "Loopback listener available during execution"),
-    reporting: { id: "memory-service", sections() { return [{ id: "service", lines: ["## Memory Service"] }]; } },
+    reporting: { id: "memory-service", sections() { return [{ id: "service", blocks: [{ type: "heading", level: 2, text: "Memory Service" }] }]; } },
     diagnostics: { requirements() { return { host: [] }; } },
   });
 
@@ -76,7 +76,7 @@ export function apply(ctx) {
       id: "memory",
       labels: { activity: "Recall", assessment: "Recall", unit: "memories", index: "Memory Evaluation" },
       unitReports(snapshot) { return snapshot.run.units.map(({ id }) => ({ id: "recall", title: "Recall", unitId: id })); },
-      sections({ metrics }) { return [{ id: "recall", lines: ["## Memory recall", "", String(metrics.recall)] }]; },
+      sections({ metrics }) { return [{ id: "recall", blocks: [{ type: "heading", level: 2, text: "Memory recall" }, { type: "text", text: String(metrics.recall) }] }]; },
     },
     components: { backend: { contract: memory } }, results: { codec }, configuration: {
     normalize({ evaluation }) {

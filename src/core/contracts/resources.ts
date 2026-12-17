@@ -50,11 +50,21 @@ export type CleanupEvent = {
   blockedBy?: string;
 };
 type Actions<T> = Partial<Record<CleanupPhase, (value: T, context: CleanupContext) => Promise<void>>>;
-type ResourceSpec = { key: string; scope?: ResourceScope };
+/** Locators are reconstructed by the owning provider. Never persist a command, token or remote path. */
+export type RecoveryReceipt = {
+  provider: string;
+  targetDigest: string;
+  operationId: string;
+};
+export type RecoveryRecord = ResourceIdentity & RecoveryReceipt;
+export interface RecoveryProvider {
+  recoverResource?(record: RecoveryRecord, signal: AbortSignal): Promise<"confirmed" | "unknown" | "unhandled">;
+}
+type ResourceSpec = { key: string; scope?: ResourceScope; recovery?: RecoveryReceipt };
 export type ResourceDefinition<T> = ResourceSpec & (
   | { ownership: "owned"; create(signal: AbortSignal): Promise<T>; cleanup: Actions<T> }
   | { ownership: "borrowed"; acquire(signal: AbortSignal): Promise<T>; returnLease?(value: T, context: CleanupContext): Promise<void> }
-  | { ownership: "operation"; target: ResourceLease<unknown>; control(): Promise<boolean>;
+  | { ownership: "operation"; target: ResourceLease<unknown>; control(signal: AbortSignal): Promise<boolean>;
       start(signal: AbortSignal): Promise<T>; cleanup: Actions<T> }
 );
 export interface ResourceLease<T> {

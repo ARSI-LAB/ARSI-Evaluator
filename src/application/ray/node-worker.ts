@@ -1,3 +1,4 @@
+import { recoverResources } from "../../core/resources/recovery.js";
 import { unitId } from "../../core/preparation/task-preparation.js";
 import { restoreNetworkTemplate, validateNetworkSnapshot } from "../../config/network-schema.js";
 import { parseRuntimeServices } from "../../infrastructure/ray/runtime-services.js";
@@ -267,6 +268,8 @@ export async function executeRemoteNode(input: unknown, node: NodeConfig, token:
       cancellation.signal.throwIfAborted();
       const source = await validateSource();
       if (remote.previousAttempts.length) {
+        await recoverResources(remote.previousAttempts,
+          [components.environment, ...(components.executor ? [components.executor] : [])], cancellation.signal);
         await components.environment.recoverAttempts?.(remote.previousAttempts, cancellation.signal);
         await components.protocol.recover?.(components.benchmark, remote.previousAttempts, cancellation.signal, true);
       }

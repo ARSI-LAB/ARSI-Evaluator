@@ -1,3 +1,5 @@
+export { renderReportSection } from "./plugins/reporters/blocks.js";
+export { executionAccess, privateAccess, assertEnvironmentAccess } from "./core/validation/environment-access.js";
 export { assertAttemptRecord } from "./core/results/record-validation.js";
 export type * from "./core/contracts/hardware.js";
 export { nativeArguments } from "./core/validation/native-args.js";
@@ -141,6 +143,7 @@ export type { UnitSource, StageContext, StageIdentity, Protocol, ProtocolContext
 export type * from "./domains/inference-engine/workload.js";
 export type * from "./core/contracts/component.js";
 export type * from "./core/contracts/resources.js";
+export { operationResources } from "./core/resources/scope.js";
 export { componentValue } from "./core/contracts/component.js";
 export type { ProtocolInput, ProtocolConfiguration, NormalizedEvaluation } from "./config/profile-schema.js";
 export { solverContract, verifierContract } from "./domains/harness/contracts.js";

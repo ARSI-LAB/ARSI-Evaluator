@@ -59,7 +59,7 @@ export function consumeTrae(handle: ProcessHandle, context: AttemptContext, secr
       if (terminal === "turn.failed" || exit.code !== 0 || exit.signal !== null) {
         const message = diagnostic || stderr || `TRAE CLI exited with code ${exit.code} and signal ${exit.signal}`;
         const fallbackCode = terminal === "turn.failed" ? "SOLVER_RESULT_INCOMPLETE" : "SOLVER_PROCESS_CRASHED";
-        const failure = classifyError(new Error(message), { phase: "solve", component: "trae", fallbackCode });
+        const failure = classifyError(new Error(message), { phase: "execute", stage: "solve", service: "model", component: "trae", fallbackCode });
         throw new EvaluatorError(failure.code, failure.message, failure.details);
       }
       if (terminal !== "turn.completed" || finalText === undefined) {
