@@ -243,3 +243,30 @@ test("an earlier archive stays complete after later steps clear their workspace"
   expect(record).toMatchObject({ executionStatus: "completed", collection: { groups: { "work-products": { status: "complete" } } } });
   expect(report).toContain("| 轨迹不完整 / 产物不完整 | 0 / 0 |");
 });
+
+test.each([false, true])("step results survive publication even when cleanup is unconfirmed (%s)", async uncertain => {
+  const value = await multiStepFixture([]);
+  if (uncertain) value.failures.push("solve.cleanup");
+  const { record, output, missing } = await value.run();
+  expect(record.cleanupStatus).toBe(uncertain ? "unconfirmed" : "cleaned");
+  const inventory: FileManifest = JSON.parse(await readFile(join(output, "files.json"), "utf8"));
+  for (const name of ["first", "second", "third"]) {
+    const path = "steps/" + name + "/result.json";
+    expect(inventory.files).toContainEqual(expect.objectContaining({ path, kind: "step-result" }));
+    expect(JSON.parse(await readFile(join(output, path), "utf8"))).toMatchObject({ name });
+    expect(missing).not.toContain(path);
+  }
+});
+
+test("a missing archived step result is identified by its own relative path", async () => {
+  const value = await multiStepFixture([]);
+  const solve = value.components.solver.solve.bind(value.components.solver);
+  let calls = 0;
+  value.components.solver.solve = async (...args) => {
+    if (++calls === 2) await rm(join(args[2].paths.root, "steps/first/result.json"));
+    return solve(...args);
+  };
+  const { record, missing } = await value.run();
+  expect(missing).toContain("steps/first/result.json");
+  expect(record.collection.groups.steps).toMatchObject({ status: "partial", missing: 1, collected: 2 });
+});

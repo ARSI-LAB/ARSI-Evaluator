@@ -63,13 +63,15 @@ test("a stuck branch does not block unrelated disposal", async () => {
   expect(events.map(event => event.status)).toEqual(["completed", "timed-out"]);
 });
 
-test("published copies cannot be modified through late file handles", async () => {
+test.each([false, true])("late file handles cannot change published copies (shared root %s)", async shared => {
   const { open, mkdtemp, readFile, rm } = await import("node:fs/promises");
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
   const { workspace } = await import("../../src/core/artifacts/sealing.js");
   const target = await mkdtemp(join(tmpdir(), "sealed-"));
-  const work = await workspace(target, { runId: "r", unitId: "u", attemptId: "a" });
+  const parent = shared ? await mkdtemp(join(tmpdir(), "worker-")) : undefined;
+  const work = await workspace(target, { runId: "r", unitId: "u", attemptId: "a" }, parent);
+  if (parent) expect(work.root.startsWith(parent)).toBe(true);
   const fd = await open(join(work.root, "sample"), "w");
   try {
     await fd.write("finished");
@@ -78,6 +80,7 @@ test("published copies cannot be modified through late file handles", async () =
     expect(await readFile(join(target, "sample"), "utf8")).toBe("finished");
   } finally {
     await fd.close();
+    if (parent) await rm(parent, { recursive: true, force: true });
     await rm(target, { recursive: true, force: true });
   }
 });

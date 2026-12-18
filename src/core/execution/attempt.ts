@@ -48,9 +48,10 @@ async function executeManagedAttempt(
   const { protocol, protocolIdentity, environment, benchmark } = components;
 
   const outputs = protocol.outputs ?? { execution: "execution", validation: "validation", products: "outputs" };
-  const work = await workspace(attempt.root, { runId: job.runId, unitId: job.unitId, attemptId: job.attemptId });
+  const workspaceRoot = options.workspaceRoot ?? process.env.EVALUATOR_WORKSPACE_ROOT;
+  const work = await workspace(attempt.root, { runId: job.runId, unitId: job.unitId, attemptId: job.attemptId }, workspaceRoot);
   const { root } = work;
-  const paths = { root, execution: join(root, evidencePath(outputs.execution)), validation: join(root, evidencePath(outputs.validation)),
+  const paths = { root, verifyMounts: !!workspaceRoot, execution: join(root, evidencePath(outputs.execution)), validation: join(root, evidencePath(outputs.validation)),
     products: join(root, evidencePath(outputs.products)) };
   const { sensitiveValues: secrets = [], onProgress, pool: shared, started, startedAt, ...limits } = options;
   const rejectCredentials = protocolCredentialCheck(secrets);

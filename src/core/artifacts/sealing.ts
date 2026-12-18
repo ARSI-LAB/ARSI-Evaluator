@@ -3,13 +3,17 @@ import type { ResourceIdentity } from "../contracts/resources.js";
 import { constants } from "node:fs";
 import { copyFile, mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { hostname, tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import type { AttemptKey } from "../contracts/result.js";
 import { buildFileManifest, checkedPath } from "./artifacts.js";
 
 /** The writer never receives the store path. Even an open fd cannot mutate a published copy. */
-export async function workspace(target: string, key: AttemptKey) {
-  const base = await mkdtemp(join(tmpdir(), "arsi-"));
+export async function workspace(target: string, key: AttemptKey, parent?: string) {
+  if (parent !== undefined) {
+    if (!isAbsolute(parent)) throw new TypeError("Workspace root must be absolute");
+    await mkdir(parent, { recursive: true, mode: 0o700 });
+  }
+  const base = await mkdtemp(join(parent ?? tmpdir(), "arsi-"));
   const root = join(base, "active", encodeURIComponent(key.attemptId).replaceAll(".", "%2E"));
   await mkdir(root, { recursive: true });
   await copyFile(join(target, "allocation.json"), join(root, "allocation.json")).catch(error => {
@@ -33,16 +37,15 @@ export async function workspace(target: string, key: AttemptKey) {
       return { identity, finish: () => rename(entry + ".active", entry + ".released") };
     },
     async seal(prefix: string) {
-      let directory: string;
-      try { directory = await checkedPath(root, prefix); }
+      try { await checkedPath(root, prefix); }
       catch (error) {
         if (error instanceof Error && "code" in error && error.code === "ENOENT") return;
         throw error;
       }
-      const entries = await buildFileManifest(directory, []);
+      const entries = await buildFileManifest(root, [], undefined, [], prefix);
       for (const { path } of entries.files) {
-        const from = await checkedPath(directory, path);
-        const to = join(stable, prefix, path);
+        const from = await checkedPath(root, path);
+        const to = join(stable, path);
         await mkdir(dirname(to), { recursive: true });
         await copyFile(from, to, constants.COPYFILE_EXCL);
       }

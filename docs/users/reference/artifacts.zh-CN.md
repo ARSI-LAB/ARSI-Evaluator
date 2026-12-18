@@ -86,3 +86,7 @@ python3 scripts/read-results.py <run-dir>
 ## 如何定位执行失败
 
 `phase` 是公共流程中的位置，`stage` 是领域定义的活动。例如验证器中断时可以同时看到 `phase: execute` 和 `stage: verify`。`phaseDurationMs` 与 `stageDurationMs` 分别记录两种耗时。`efficiency/duration` 分别发布 `phases` 与 `stages`。两者会覆盖同一段时间，不能相加计算总耗时。运行时身份见 `manifest.executorRuntime`。节点的私有资源记录不属于结果文件。
+
+## 步骤和准备耗时
+
+多步骤 Harness 的每个已开始步骤都会登记 `steps/<name>/result.json`。即使最后的清理未确认，已封存的步骤结果也可在正式目录读取。未能保存的文件在 `files.json.missing` 中按具体步骤列出。

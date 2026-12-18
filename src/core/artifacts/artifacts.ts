@@ -81,7 +81,7 @@ export async function inspectFile(root: string, path: string): Promise<FileEntry
   return { path: normalized, size, sha256: hash.digest("hex") };
 }
 
-export async function buildFileManifest(root: string, expected: string[], onFile?: (count: number) => void, excludedRoots: readonly string[] = []): Promise<FileManifest> {
+export async function buildFileManifest(root: string, expected: string[], onFile?: (count: number) => void, excludedRoots: readonly string[] = [], subtree?: string): Promise<FileManifest> {
   const required = [...new Set(expected.map(evidencePath))];
   const result: FileManifest = { schemaVersion: 3, files: [], missing: [] };
   const recordFailure = (path: string, error: unknown) => {
@@ -125,7 +125,7 @@ export async function buildFileManifest(root: string, expected: string[], onFile
     recordFailure(inventorySentinel, error);
   }
   if (rootStat?.isSymbolicLink()) throw new Error("Evidence root cannot be a symlink");
-  if (rootStat) await walk(root, "");
+  if (rootStat) await walk(subtree ? await checkedPath(root, subtree) : root, subtree ? evidencePath(subtree) : "");
   const recorded = new Set([...result.files, ...result.missing].map(entry => entry.path));
   for (const path of required)
     if (!recorded.has(path)) result.missing.push({ path, reason: "not produced or not collected" });

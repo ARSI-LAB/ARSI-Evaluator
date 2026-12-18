@@ -9,6 +9,7 @@ import { EvaluatorError } from "../errors/evaluator-error.js";
 import { executeAttempt } from "./attempt.js";
 
 export type RunTaskOptions = {
+  workspaceRoot?: string;
   pool?: import("./resource-pool.js").ResourcePool;
   timeoutSeconds?: number;
   protocolOptions?: Record<string, JsonValue>;

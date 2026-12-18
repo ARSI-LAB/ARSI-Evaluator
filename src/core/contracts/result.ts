@@ -26,6 +26,7 @@ export type AttemptKey = {
 export type AttemptPaths = { root: string };
 
 export type RuntimePaths = {
+  verifyMounts?: boolean;
   root: string;
   execution: string;
   validation: string;

@@ -69,6 +69,7 @@ for variable in HTTP_PROXY HTTPS_PROXY NO_PROXY http_proxy https_proxy no_proxy 
 done
 
 docker --host unix:///var/run/docker.sock run --rm -it --init \
+  --env "EVALUATOR_WORKSPACE_ROOT=$repo_dir/.scratch/execution-workspaces" \
   --name arsi-evaluator-toolbox \
   --network host \
   --mount "type=bind,source=/var/run/docker.sock,target=/var/run/docker.sock" \

@@ -865,6 +865,38 @@ export class DockerEnvironment implements Environment {
     return undefined;
   }
 
+  /** A directory with the same name on the daemon may refer to unrelated storage. */
+  private async verifySharedMounts(mounts: DockerMount[], key: AttemptKey, phase: "solve" | "verify",
+    platform: ContainerPlatform, signal: AbortSignal) {
+    const probes: string[] = [];
+    const args = ["run", "--rm", "--network", "none", "--platform", platform, "--cap-drop", "ALL",
+      "--user", `${process.getuid?.() ?? 0}:${process.getgid?.() ?? 0}`, "--entrypoint", "node",
+      ...Object.entries(dockerAttemptLabels(key, phase)).flatMap(([key, value]) => ["--label", key + "=" + value])];
+    const challenge = randomUUID();
+    try {
+      for (const mount of mounts) {
+        const dir = await mkdtemp(join(mount.source, ".arsi-probe-"));
+        probes.push(dir);
+        await writeFile(join(dir, "in"), challenge, { flag: "wx" });
+        args.push("--mount", `type=bind,source=${dir},target=/probe-${probes.length}`);
+      }
+      const image = await this.addressableImage(this.runtimes.get(platform)?.nodeImage ?? this.nodeImage, signal);
+      await this.command([...args, image, "-e", [
+        'const fs = require("node:fs");',
+        'for (let i = 1; i <= Number(process.argv[1]); i++) {',
+        '  const root = "/probe-" + i;',
+        '  fs.writeFileSync(root + "/out", fs.readFileSync(root + "/in"), { flag: "wx" });',
+        '}',
+      ].join("\n"), String(probes.length)], { signal });
+      for (const dir of probes)
+        if (await readFile(join(dir, "out"), "utf8") !== challenge) throw new Error("Mount probe response mismatch");
+    } catch (cause) {
+      throw new DockerEnvironmentError("ENV_CONTAINER_START_FAILED",
+        "Docker must share the worker workspace at the same absolute path with read/write access", { cause });
+    } finally {
+      await Promise.all(probes.map(dir => rm(dir, { recursive: true, force: true })));
+    }
+  }
   private async startSession(
     spec: EnvironmentSpec, paths: RuntimePaths, key: AttemptKey, materials: "public" | "private", workdir: string,
     images: DockerLaunchImages, releaseImageLease: () => Promise<void>, signal: AbortSignal,
@@ -881,6 +913,7 @@ export class DockerEnvironment implements Environment {
     ]);
     const phase = materials === "public" ? "solve" : "verify";
     const mounts = await prepareLogMounts(paths, phase, agent, verifier, spec.sharedLogs);
+    if (paths.verifyMounts) await this.verifySharedMounts(mounts, key, phase, platform, signal);
     const { forwardedEnv, isolatedGateway, allowlist, modelPolicy, containerEnv } = await this.prepareLaunchEnvironment(spec, launchImage, signal);
     let gateway: GatewayHandle | undefined;
     let containerId: string | null = null;

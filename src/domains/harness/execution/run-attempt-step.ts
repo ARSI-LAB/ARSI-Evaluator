@@ -57,6 +57,7 @@ export function startAttemptStep(
   const stepPath = name === undefined ? "" : `steps/${name}`;
   const prefix = stepPath ? stepPath + "/" : "";
   if (stepPath) {
+    evidence.register(prefix + "result.json", { kind: "step-result", group: "steps", stage: name!, format: "json", required: true });
     evidence.trajectory(prefix + "agent/trajectory.json", prefix + "agent/session.jsonl", { stage: name!, required: false });
     evidence.artifacts(prefix + "artifacts");
     evidence.artifacts(prefix + "logs/artifacts");

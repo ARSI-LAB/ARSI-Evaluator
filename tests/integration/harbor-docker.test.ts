@@ -47,8 +47,8 @@ test.skipIf(!enabled).each(["shared", "separate"] as const)("Harbor Docker %s gr
     };
     await value.components.store.create(value.config.experiment.output.directory, { ...storeRun, source, units: testUnits([ref.id]) }, {});
     const record = await runTask(onDemand({ runId: storeRun.runId, unitId: ref.id, attemptId: "first", ref, configFingerprint: storeRun.configFingerprint }),
-      value.components, source, signal());
-    expect(record).toMatchObject({ executionStatus: "completed", assessment: { status: "valid" }, result: { payload: { verdict: { score: 1 } } }, cleanupStatus: "cleaned", collection: { groups: { "execution-trace": { status: "complete" } } } });
+      value.components, source, signal(), { workspaceRoot: process.env.EVALUATOR_WORKSPACE_ROOT ?? join(root, "workspaces") });
+    expect(record, JSON.stringify(record.errors)).toMatchObject({ executionStatus: "completed", assessment: { status: "valid" }, result: { payload: { verdict: { score: 1 } } }, cleanupStatus: "cleaned", collection: { groups: { "execution-trace": { status: "complete" } } } });
     expect(record.warnings ?? []).toEqual([]);
     const attempt = join(value.config.experiment.output.directory, storeRun.runId, "tasks", unitDigest(ref.id), "attempts/first");
     expect(JSON.parse(await readFile(join(attempt, "verifier/reward.json"), "utf8"))).toEqual({ reward: 1 });

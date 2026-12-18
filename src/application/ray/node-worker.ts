@@ -286,6 +286,7 @@ export async function executeRemoteNode(input: unknown, node: NodeConfig, token:
       cancellation.signal.throwIfAborted();
       const source = await validateSource();
       await runTask({ job: remote.job, preparation }, components, source, cancellation.signal, {
+        workspaceRoot: join(node.outputRoot, "workspaces"),
         timeoutSeconds: remote.safeConfig.timeoutSeconds,
         cleanupTimeoutMs: remote.safeConfig.cleanupTimeoutSeconds * 1000,
         ...(remote.safeConfig.protocolOptions && { protocolOptions: remote.safeConfig.protocolOptions }),

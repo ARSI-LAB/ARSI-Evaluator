@@ -86,3 +86,7 @@ Read `collection.status` and enumerate `collection.groups`. A group records expe
 ## Locating failures
 
 `phase` locates the failure in the common workflow. `stage` identifies the domain activity. A verification failure can have `phase: execute` and `stage: verify`. Look up the timings separately in `phaseDurationMs` and `stageDurationMs`, or in `phases` and `stages` under `efficiency/duration`. They overlap and must not be added to compute wall time. `manifest.executorRuntime` identifies the runtime. Private recovery receipts stay on the execution node.
+
+## Step results and preparation time
+
+Each started Harness step registers `steps/<name>/result.json`. Sealed steps remain available if final cleanup is unconfirmed. The attempt inventory lists missing step paths in `files.json.missing`.
