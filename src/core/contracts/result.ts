@@ -120,6 +120,14 @@ export type FileManifest = {
   missing: (Partial<EvidenceDescription> & { path: string; reason: string })[];
 };
 
+export type RecoveryProof = {
+  key: AttemptKey;
+  providers: string[];
+  resources: { provider: string; resourceId: string; targetDigest: string }[];
+  nodeId?: string;
+  hostname?: string;
+};
+
 export type RemoteAttemptState = {
   key: AttemptKey;
   nodeId: string | null;
@@ -155,7 +163,7 @@ export type RunManifest = {
   source: SourceLock | null;
   failure?: Failure | null;
   initializationFailures?: Failure[];
-  resourceRecoveries?: { at: string; attempts: AttemptKey[]; status: "confirmed" | "unconfirmed" }[];
+  resourceRecoveries?: { at: string; attempts: AttemptKey[]; proofs?: RecoveryProof[]; status: "confirmed" | "unconfirmed" }[];
   units: UnitEntry[];
   configFingerprint: string;
   /** Credential-free runtime selections for human-readable reporting. */

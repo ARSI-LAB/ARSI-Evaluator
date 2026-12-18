@@ -20,6 +20,7 @@ export type RayReady = {
   slots: number;
 };
 export type RayResult =
+  | { type: "recovered"; attemptId: string; result: { recovery: import("../../core/contracts/result.js").RecoveryProof; nodeId: string; hostname: string } }
   | { type: "prepared"; attemptId: string; result: { preparationDigest: string; nodeId: string; hostname: string; warnings?: string[];
       environmentTimeouts?: import("../../core/contracts/result.js").UnitPreparationTiming["environmentTimeouts"] } }
   | { type: "result"; attemptId: string; result: { receipt: UploadReceipt; nodeId: string; hostname: string; warnings?: string[] } }
@@ -42,7 +43,6 @@ export class RayClient {
   private readonly ready = Promise.withResolvers<RayReady>();
   private readonly exited = Promise.withResolvers<void>();
   private readonly pending = new Map<string, ReturnType<typeof Promise.withResolvers<RayResult>>>();
-  private readonly cleaned = Promise.withResolvers<void>();
   private readonly maintenance = new Map<string, { waiting: ReturnType<typeof Promise.withResolvers<ImageCleanupNode[]>>; preview: boolean; nodes: Set<string> }>();
   private readonly retired = new Map<string, ReturnType<typeof Promise.withResolvers<void>>>();
   private failure: Error | undefined;
@@ -54,12 +54,10 @@ export class RayClient {
   nodeSlots: Record<string, number> = {};
   constructor(private readonly options: RayClientOptions) {
     void this.ready.promise.catch(() => {});
-    void this.cleaned.promise.catch(() => {});
   }
   private fail(error: Error): void {
     this.failure ??= error;
     this.ready.reject(error);
-    this.cleaned.reject(error);
     for (const operation of this.maintenance.values()) operation.waiting.reject(error);
     this.maintenance.clear();
     for (const value of this.pending.values()) value.reject(error);
@@ -123,7 +121,7 @@ export class RayClient {
             this.nodeSlots = value.nodeSlots as Record<string, number>;
             this.slots = value.slots;
             this.ready.resolve(value as RayReady);
-          } else if (value.type === "result" || value.type === "prepared" || value.type === "failed") {
+          } else if (value.type === "result" || value.type === "recovered" || value.type === "prepared" || value.type === "failed") {
             if (typeof value.attemptId !== "string" || !this.pending.has(value.attemptId))
               throw new Error("Unexpected Ray attempt response");
             if (
@@ -178,8 +176,6 @@ export class RayClient {
             this.retired.delete(value.attemptId);
             if (value.confirmed) waiting.resolve();
             else waiting.reject(new Error("Ray attempt container cleanup was not confirmed"));
-          } else if (value.type === "cleaned") {
-            this.cleaned.resolve();
           } else throw new Error("Ray driver protocol failed");
         }
         if (bytes.length > 2 * 1024 * 1024) throw new Error("Ray response exceeds protocol limit");
@@ -238,18 +234,6 @@ export class RayClient {
       this.send({ type: "retire", key });
       await waiting.promise;
     } finally { signal.removeEventListener("abort", abort); }
-  }
-  /** Sweep leaked run containers on the selected nodes; the driver pins one cleanup per node. */
-  async cleanup(runId: string, signal: AbortSignal): Promise<void> {
-    signal.throwIfAborted();
-    const abort = () => this.cleaned.reject(new Error("Ray cleanup cancelled"));
-    signal.addEventListener("abort", abort, { once: true });
-    try {
-      this.send({ type: "cleanup", runId });
-      await this.cleaned.promise;
-    } finally {
-      signal.removeEventListener("abort", abort);
-    }
   }
   async cleanupImages(payload: unknown, nodes: string[], signal: AbortSignal): Promise<ImageCleanupNode[]> {
     signal.throwIfAborted();

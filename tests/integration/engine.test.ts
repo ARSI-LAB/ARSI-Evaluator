@@ -1,3 +1,4 @@
+import { trackResource, withJournal } from "../../src/core/resources/recovery.js";
 import { reporting } from "../../src/domains/harness/reporting.js";
 import { testUnits } from "../fixtures/results/units.js";
 import * as atif from "../../src/core/artifacts/read-atif.js";
@@ -854,4 +855,84 @@ test.each(["solve", "verify"] as const)("malformed %s output becomes a task diag
   expect(record).toMatchObject({ executionStatus: "failed", assessment: { status: "unavailable" }, result: { payload: { verdict: null } },  });
   expect(record.errors[0]).toMatchObject({ phase: "execute", stage: phase, code: phase === "solve" ? "SOLVER_PROTOCOL_INVALID" : "VERIFY_RESULT_INVALID", retryable: false });
   expect(events.at(-1)).toBe("commit");
+});
+
+test("a durable resource confirmation survives consecutive resumes and a new receipt is checked separately", async () => {
+  const { config, components, events } = await fixture({ fail: "solve.cleanup" });
+  config.experiment.run.unitIds = ["a"];
+  const signal = new AbortController().signal;
+  const first = await runEngine({ config, components, signal });
+  const key = first.records[0]!.key;
+  const resume = async () => {
+    await components.store.close();
+    return runEngine({ config, components, signal, resumeDirectory: join(config.experiment.output.directory, key.runId) });
+  };
+  const create = (operationId: string) => withJournal(key, () => trackResource({
+    provider: "session", targetDigest: "a".repeat(64), operationId,
+  }, "stage", "owned"));
+  const recover = vi.fn(async () => "confirmed" as const);
+  components.environment.recoverResource = recover;
+  const original = await create("one");
+  const second = await resume();
+  expect(second.run.resourceRecoveries?.at(-1)?.proofs?.[0]?.resources).toContainEqual({
+    provider: "session", targetDigest: "a".repeat(64), resourceId: original!.identity.resourceId,
+  });
+  expect((await resume()).records).toEqual(first.records);
+  expect(recover).toHaveBeenCalledTimes(1);
+  await create("two");
+  await resume();
+  expect(recover).toHaveBeenCalledTimes(2);
+  expect(events.filter(event => event === "solve")).toHaveLength(1);
+});
+
+test("multiple interrupted resumes progressively recover outstanding units without revisiting retired resources", async () => {
+  const failures = ["solve.cleanup"];
+  const { config, components, events } = await fixture({ fail: failures });
+  components.scheduler = new LocalScheduler(1);
+  const signal = new AbortController().signal;
+  const first = await runEngine({ config, components, signal });
+  const resume = async () => {
+    await components.store.close();
+    return runEngine({ config, components, signal, resumeDirectory: join(config.experiment.output.directory, first.run.runId) });
+  };
+  const calls: string[] = [];
+  components.environment.recoverResource = async record => {
+    calls.push(record.owner.unitId);
+    return "confirmed";
+  };
+  const register = (key: typeof first.records[number]["key"]) => withJournal(key, () =>
+    trackResource({ provider: "session", operationId: "one", targetDigest: "b".repeat(64) }, "stage", "owned"));
+  expect(first.records).toHaveLength(1);
+  await register(first.records[0]!.key);
+  const second = await resume();
+  expect(second.records).toHaveLength(2);
+  await register(second.records[1]!.key);
+  failures.pop();
+  const third = await resume();
+  expect(third.records.map(item => item.key.unitId)).toEqual(["a", "b", "c"]);
+  expect(calls).toEqual(["a", "b"]);
+  expect(events.filter(event => event === "solve")).toHaveLength(3);
+});
+
+test("remote recovery runs even with no pending work and never acknowledges an empty reply", async () => {
+  const { config, components, events } = await fixture({ fail: "solve.cleanup" });
+  config.experiment.run.unitIds = ["a"];
+  const signal = new AbortController().signal;
+  const first = await runEngine({ config, components, signal });
+  const key = first.records[0]!.key;
+  const resume = async () => {
+    await components.store.close();
+    return runEngine({ config, components, signal, resumeDirectory: join(config.experiment.output.directory, key.runId) });
+  };
+  const proof = { key, providers: ["environment/docker", "protocol/harness"], resources: [], nodeId: "original", hostname: "worker" };
+  const recover = vi.fn().mockResolvedValueOnce([]).mockResolvedValueOnce([proof]);
+  Object.assign(components.scheduler, { executionLocation: "remote", recoverAttempts: recover });
+  await expect(resume()).rejects.toMatchObject({ code: "CLEANUP_FAILED" });
+  const result = await resume();
+  expect(result.run.resourceRecoveries).toMatchObject([
+    { status: "unconfirmed", attempts: [key] }, { status: "confirmed", attempts: [key], proofs: [proof] },
+  ]);
+  expect(recover).toHaveBeenCalledTimes(2);
+  expect(events.filter(event => event === "solve")).toHaveLength(1);
+  expect(result.records).toEqual(first.records);
 });

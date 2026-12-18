@@ -5,7 +5,7 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { recoverResources, trackResource, withJournal } from "../../src/core/resources/recovery.js";
+import { hasPendingResources, prepareRecovery, trackResource, withJournal } from "../../src/core/resources/recovery.js";
 import { processIdentity, recoverProcess } from "../../src/infrastructure/process/identity.js";
 import { assertEnvironmentAccess, executionAccess, privateAccess } from "../../src/core/validation/environment-access.js";
 import { renderReportSection } from "../../src/plugins/reporters/blocks.js";
@@ -30,12 +30,14 @@ test("restart confirms operations before reclaiming their workspace and never tr
     calls.push(record.provider);
     return owned ? "confirmed" as const : "unknown" as const;
   } };
-  await recoverResources([{ ...key, attemptId: "different" }], [provider], signal, root);
+  await prepareRecovery([{ ...key, attemptId: "different" }], [provider], signal, root);
   expect(calls).toEqual([]);
-  await expect(recoverResources([key], [provider], signal, root)).rejects.toThrow(/Cannot confirm session/);
+  await expect(prepareRecovery([key], [provider], signal, root)).rejects.toThrow(/Cannot confirm session/);
   expect(calls).toEqual(["session"]);
   owned = true;
-  expect(await recoverResources([key], [provider], signal, root)).toContain(key);
+  const recovery = await prepareRecovery([key], [provider], signal, root);
+  expect(recovery.proofs.has(key)).toBe(true);
+  await recovery.retire();
   expect(calls).toEqual(["session", "session", "workspace"]);
   expect(await readdir(root)).toEqual([]);
 });
@@ -45,7 +47,7 @@ test("a damaged receipt prevents destructive recovery", async () => {
     targetDigest: "1".repeat(64) }, "stage", "owned"), root);
   const path = join(root, (await readdir(root))[0]!, handle!.identity.resourceId + ".json");
   await writeFile(path, JSON.stringify({ ...handle!.identity, owner: { ...key, runId: "another" } }));
-  await expect(recoverResources([key], [], signal, root)).rejects.toThrow(/Invalid resource identity/);
+  await expect(prepareRecovery([key], [], signal, root)).rejects.toThrow(/Invalid resource identity/);
 });
 
 test.skipIf(process.platform !== "linux")("a reused PID is left alone, but a matching process group is reclaimed", async () => {
@@ -94,4 +96,23 @@ test("a worker remount preserves workspace ownership but a replacement directory
   expect(workspaceIdentity(path + "2", stat)).not.toBe(expected);
   expect(workspaceIdentity(path, { ...stat, birthtimeNs: 0n })).not.toBe(
     workspaceIdentity(path, { ...stat, birthtimeNs: 0n, dev: 134n }));
+});
+
+test("provider receipts survive interruption between confirmation and manifest persistence", async () => {
+  const receipt = { provider: "session", targetDigest: "a".repeat(64), operationId: "one" };
+  const create = (operationId: string) => withJournal(key, () => trackResource({ ...receipt, operationId }, "stage", "owned"), root);
+  const calls: string[] = [];
+  const provider = { async recoverResource(record: RecoveryRecord) {
+    calls.push(record.operationId);
+    return "confirmed" as const;
+  } };
+  await create("first");
+  const interrupted = await prepareRecovery([key], [provider], signal, root);
+  await create("second");
+  const resumed = await prepareRecovery([key], [provider], signal, root);
+  expect(resumed.proofs.get(key)?.resources).toHaveLength(2);
+  expect(resumed.proofs.get(key)?.resources).toEqual(expect.arrayContaining(interrupted.proofs.get(key)!.resources));
+  expect(calls).toEqual(["first", "second"]);
+  expect(await hasPendingResources(resumed.proofs.get(key)!, root)).toBe(false);
+  expect(await readdir(root)).toEqual([]);
 });

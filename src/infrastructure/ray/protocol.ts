@@ -34,7 +34,7 @@ export type RemotePreparation = {
 export type RemoteJob = {
   solverRuntime?: { digest: string; entry: string };
   imageConfigFingerprint?: string;
-  schemaVersion: 5;
+  schemaVersion: 6;
   preparation: RemotePreparation | null;
   job: UnitJob;
   source: SourceLock;
@@ -43,7 +43,7 @@ export type RemoteJob = {
   packageDigest: string;
   uploadEndpoint: string;
   /** Only interrupted attempts and attempts whose cleanup was not confirmed. */
-  previousAttempts: AttemptKey[];
+  recovery?: { key: AttemptKey; nodeId: string; hostname: string };
   protocolDigest: string;
   runtimeProvenance?: RuntimeProvenance;
 };
@@ -162,8 +162,8 @@ export function validateRemoteJob(value: unknown, lookup?: ConfigTransportLookup
     "pluginVersions",
     "packageDigest",
     "uploadEndpoint",
-    "previousAttempts",
   ];
+  if (Object.hasOwn(object(value), "recovery")) fields.push("recovery");
   if (Object.hasOwn(object(value), "solverRuntime")) fields.push("solverRuntime");
   fields.push("protocolDigest", "preparation");
   if (Object.hasOwn(object(value), "runtimeProvenance")) fields.push("runtimeProvenance");
@@ -178,7 +178,7 @@ export function validateRemoteJob(value: unknown, lookup?: ConfigTransportLookup
   }
   if (record.imageConfigFingerprint !== undefined && (typeof record.imageConfigFingerprint !== "string" || !/^[a-f0-9]{64}$/u.test(record.imageConfigFingerprint))) throw new TypeError("Invalid image configuration fingerprint");
   if (Object.hasOwn(record, "runtimeProvenance")) validateRuntimeProvenance(record.runtimeProvenance);
-  if (record.schemaVersion !== 5) throw new TypeError("Unsupported Ray protocol version");
+  if (record.schemaVersion !== 6) throw new TypeError("Unsupported Ray protocol version");
   if (record.preparation !== null) {
     const preparation = object(record.preparation, ["roundId", "deadlineAt", "nodeId", "mode", "digest", "concurrency", "defaultTimeoutSeconds", "environmentTimeoutSeconds"]);
     safeId(preparation.roundId);
@@ -257,20 +257,14 @@ export function validateRemoteJob(value: unknown, lookup?: ConfigTransportLookup
     endpoint.hash
   )
     throw new TypeError("Ray collector must be an HTTPS origin");
-  if (!Array.isArray(record.previousAttempts) || record.previousAttempts.length > 10000)
-    throw new TypeError("Invalid previous Ray attempts");
-  const seen = new Set<string>();
-  for (const previous of record.previousAttempts) {
-    const key = object(previous, ["runId", "unitId", "attemptId"]);
+  if (record.recovery !== undefined) {
+    const recovery = object(record.recovery, ["key", "nodeId", "hostname"]);
+    const key = object(recovery.key, ["runId", "unitId", "attemptId"]);
+    text(recovery.nodeId);
+    text(recovery.hostname);
     safeId(key.attemptId);
-    if (
-      key.runId !== job.runId ||
-      key.unitId !== job.unitId ||
-      key.attemptId === job.attemptId ||
-      seen.has(key.attemptId as string)
-    )
-      throw new TypeError("Invalid previous Ray attempt identity");
-    seen.add(key.attemptId as string);
+    if (record.preparation !== null || key.runId !== job.runId || key.unitId !== job.unitId || key.attemptId === job.attemptId)
+      throw new TypeError("Invalid Ray recovery identity");
   }
   return structuredClone(record) as RemoteJob;
 }
@@ -283,7 +277,6 @@ export function projectRemoteJob(input: {
   network?: NetworkSnapshot;
   packageDigest: string;
   uploadEndpoint: string;
-  previousAttempts: AttemptKey[];
   configTransport?: ConfigTransportLookup;
 }): RemoteJob {
   if (input.job.runId !== input.run.runId || input.job.configFingerprint !== input.run.configFingerprint)
@@ -293,7 +286,7 @@ export function projectRemoteJob(input: {
   const components = Object.fromEntries(Object.entries(input.config.components).map(([slot, entry]) =>
     [slot, projectPortableSelection(entry, "component/" + input.config.protocol + "/" + slot, input.configTransport)]));
   return validateRemoteJob({
-    schemaVersion: 5,
+    schemaVersion: 6,
     preparation: null,
     ...(input.solverRuntime ? { solverRuntime: input.solverRuntime } : {}),
     job: input.job,
@@ -313,7 +306,6 @@ export function projectRemoteJob(input: {
     packageDigest: input.packageDigest,
     ...(input.run.runtimeProvenance === undefined ? {} : { runtimeProvenance: input.run.runtimeProvenance }),
     uploadEndpoint: input.uploadEndpoint,
-    previousAttempts: input.previousAttempts,
   }, input.configTransport);
 }
 

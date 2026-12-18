@@ -1,8 +1,8 @@
-import { recoverResources } from "../../core/resources/recovery.js";
+import { recoverOnNode } from "../../core/resources/recovery.js";
 import { unitId } from "../../core/preparation/task-preparation.js";
 import { restoreNetworkTemplate, validateNetworkSnapshot } from "../../config/network-schema.js";
 import { parseRuntimeServices } from "../../infrastructure/ray/runtime-services.js";
-import { readFile, mkdir, writeFile, rename } from "node:fs/promises";
+import { lstat, readFile, mkdir, writeFile, rename } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
@@ -65,11 +65,18 @@ export async function executeRemoteNode(input: unknown, node: NodeConfig, token:
     timeoutMs: 5000,
     retries: 1,
   });
+  // This marker lives only on the execution node. A replacement Ray node ID
+  // must still present the same private record before touching any resource.
+  const ownerFile = (id: string) => join(node.outputRoot, "owners", id + ".json");
+  if (!remote.recovery && remote.preparation?.mode !== "prepare") {
+    await mkdir(join(node.outputRoot, "owners"), { recursive: true, mode: 0o700 });
+    await writeFile(ownerFile(key.attemptId), JSON.stringify({ key, nodeId, hostname }), { flag: "wx", mode: 0o600, flush: true });
+  }
   const bindings = parseRuntimeServices(await client.control(
     "runtime",
     { key, nodeId, hostname, packageDigest, pluginVersions: versions },
     AbortSignal.timeout(30_000),
-  ), { preparation: remote.preparation?.mode === "prepare" });
+  ), { preparation: !!remote.recovery || remote.preparation?.mode === "prepare" });
   const secrets = [...Object.values(bindings).map(binding => binding.auth.value), token];
   const progress = new ProgressPublisher((snapshot, signal) => client.control("progress", { key, nodeId, snapshot }, signal), secrets);
   const cancellation = new AbortController();
@@ -171,6 +178,17 @@ export async function executeRemoteNode(input: unknown, node: NodeConfig, token:
       remote.packageDigest,
       packageDigest,
     );
+    if (remote.recovery) {
+      const owner = remote.recovery;
+      const marker = ownerFile(owner.key.attemptId);
+      const stat = await lstat(marker);
+      if (hostname !== owner.hostname || !stat.isFile() || stat.nlink !== 1 || stat.size > 16384 ||
+          fingerprintConfig(JSON.parse(await readFile(marker, "utf8"))) !== fingerprintConfig(owner))
+        throw new EvaluatorError("CLEANUP_FAILED", "Ray recovery ownership mismatch");
+      const result = await recoverOnNode([owner.key], components, cancellation.signal, new Set([owner.key]), environment.name);
+      // Preserve node-local confirmation markers for a lost RPC response.
+      return { nodeId, hostname, recovery: { ...result.proofs[0]!, nodeId: owner.nodeId, hostname } };
+    }
     const validateSource = () => progressOperation(progress.observe,
       { phase: "source", message: "Validating the node data source", unitId: key.unitId, attemptId: key.attemptId }, cancellation.signal, async activity => {
       const source = await components.benchmark.resolveSource(remote.source, cancellation.signal, activity);
@@ -267,12 +285,6 @@ export async function executeRemoteNode(input: unknown, node: NodeConfig, token:
     if (!previous) {
       cancellation.signal.throwIfAborted();
       const source = await validateSource();
-      if (remote.previousAttempts.length) {
-        await recoverResources(remote.previousAttempts,
-          [components.environment, ...(components.executor ? [components.executor] : [])], cancellation.signal);
-        await components.environment.recoverAttempts?.(remote.previousAttempts, cancellation.signal);
-        await components.protocol.recover?.(components.benchmark, remote.previousAttempts, cancellation.signal, true);
-      }
       await runTask({ job: remote.job, preparation }, components, source, cancellation.signal, {
         timeoutSeconds: remote.safeConfig.timeoutSeconds,
         cleanupTimeoutMs: remote.safeConfig.cleanupTimeoutSeconds * 1000,

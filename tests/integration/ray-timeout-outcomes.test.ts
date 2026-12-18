@@ -37,7 +37,7 @@ async function fixture(unitIds = ["a"], concurrency?: number, previous?: Attempt
   const safeConfig = {
     benchmark: { name: "fixture", config: {} }, environment: { name: "docker", config: { platform: "auto" } },
     protocol: "harness", runtimeSlot: "solver", components: { solver: { name: "fixture", config: {}, service: "default" } },
-    run: { maxUnits: null, unitIds, timeoutSeconds: 10, onError: "continue" },
+    run: { maxUnits: null, cleanupTimeoutSeconds: 120, unitIds, timeoutSeconds: 10, onError: "continue" },
     output: { directory: root },
   };
   await store.create(root, run, safeConfig);
@@ -48,7 +48,9 @@ async function fixture(unitIds = ["a"], concurrency?: number, previous?: Attempt
     { services: { default: { model: { name: "fixture", api: "openai-completions", provider: null, endpoint: null },
       auth: { value: "fixture-model-key", reference: null } } }, serviceName: "default", configDirectory: root, resolvePath: path => path });
   const log = vi.fn();
-  if (previous) vi.spyOn(store, "listAttempts").mockResolvedValueOnce(previous);
+  if (previous) Object.assign(run, { remoteAttempts: previous.map(({ key }) => ({
+    key, state: "collected", nodeId: "node", hostname: "original-host",
+  })) });
   await scheduler.setup({ run, store, safeConfig, log }, new AbortController().signal);
   const job = { runId: run.runId, unitId: "a", attemptId: "first", unit: { id: "a", directory: "a", dimensions: null }, ref: { id: "a", recordKey: "a" }, configFingerprint: run.configFingerprint };
   const execute = async () => {
@@ -62,21 +64,26 @@ async function fixture(unitIds = ["a"], concurrency?: number, previous?: Attempt
       solveEnv: { workdir: ".", image: null, initialFiles: [], runtime: [] }, verifyEnv: null, transfer: null })),
     policy: { version: "1", source: "fixture" }, preparation: { defaultTimeoutSeconds: 60 },
   }, { previous: [], sensitiveValues: [], onError: "continue", store, prepareUnit: async () => { throw new Error("Coordinator cannot prepare node resources"); } }, new AbortController().signal);
-  return { store, execute, scheduler, log, prepare };
+  return { store, execute, scheduler, log, prepare, job };
 }
 
-test("Ray requests recovery only for unfinished attempts and unconfirmed cleanup of this task", async () => {
-  function history(attemptId: string, ordinal: number, unitId = "a"): AttemptSummary {
-    const key = { runId: storeRun.runId, unitId, attemptId };
-    const record = storeRecord(key);
-    if (attemptId === "uncertain") record.cleanupStatus = "unconfirmed";
-    return { key, ordinal, allocatedAt: storeRun.startedAt, record: attemptId === "interrupted" ? null : record };
+test("Ray recovers an already scored unit without scheduling a replacement and rejects unrelated workers", async () => {
+  const key = { runId: storeRun.runId, unitId: "a", attemptId: "uncertain" };
+  const record = storeRecord(key);
+  record.cleanupStatus = "unconfirmed";
+  const { scheduler, job, store } = await fixture(["a"], 1, [{ key, record, ordinal: 1, allocatedAt: storeRun.startedAt }]);
+  const recover = () => scheduler.recoverAttempts([key], new AbortController().signal, new Map([["a", job]]));
+  bridge.submit.mockImplementationOnce(async remote => ({ type: "failed", attemptId: remote.job.attemptId, code: "RAY_WORKER_LOST" }));
+  await expect(recover()).rejects.toThrow(/did not confirm/);
+  const proof = { key, providers: ["environment/docker"], resources: [], nodeId: "node", hostname: "original-host" };
+  for (const hostname of ["another-host", "original-host"]) {
+    bridge.submit.mockImplementationOnce(async remote => ({ type: "recovered", attemptId: remote.job.attemptId,
+      result: { nodeId: "node", hostname, recovery: proof } }));
   }
-  const { execute } = await fixture(["a"], 1, [history("clean", 1), history("interrupted", 2),
-    history("uncertain", 3), history("interrupted", 1, "b")]);
-  bridge.submit.mockImplementation(async remote => ({ type: "failed", attemptId: remote.job.attemptId, code: "RAY_WORKER_LOST", retired: true }));
-  await execute();
-  expect(bridge.submit.mock.calls[0]?.[0].previousAttempts.map(key => key.attemptId)).toEqual(["interrupted", "uncertain"]);
+  await expect(recover()).rejects.toThrow(/did not confirm/);
+  expect(await recover()).toEqual([proof]);
+  expect(bridge.submit.mock.calls.every(([remote]) => remote.recovery?.key.attemptId === key.attemptId)).toBe(true);
+  expect(await store.listAttempts()).toEqual([]);
 });
 
 test("acknowledged non-network node failure is cleaned and never retried by the scheduler", async () => {

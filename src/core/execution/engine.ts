@@ -1,4 +1,4 @@
-import { recoverResources } from "../resources/recovery.js";
+import { acknowledgedRecoveries, hasPendingResources, recoverOnNode, recoveryKey } from "../resources/recovery.js";
 import { unitId } from "../preparation/task-preparation.js";
 import type { RetryControlService, RetryController, RetryRequest, RetryAdmission } from "../contracts/retry-control.js";
 import { randomUUID } from "node:crypto";
@@ -6,7 +6,7 @@ import { performance } from "node:perf_hooks";
 import type { RunComponents } from "../contracts/components.js";
 import { runtimeSelection, runtimeBinding } from "../policies/service-bindings.js";
 import { type ExecutionConfig } from "../contracts/config.js";
-import type { AttemptRecord, ResultSnapshot, RunManifest } from "../contracts/result.js";
+import type { AttemptKey, AttemptRecord, ResultSnapshot, RunManifest } from "../contracts/result.js";
 import type { UnitExecutor, UnitJob } from "../contracts/scheduler.js";
 import { fingerprintConfig, fingerprintResumeConfig, hasRunFormat } from "../results/run-manifest.js";
 import { runTask } from "./run-task.js";
@@ -166,7 +166,15 @@ export async function executeEngine({
   const sourceWasLocked = Boolean(previous?.source);
   const previousAttempts = previous ? await components.store.listAttempts() : [];
   for (const item of previousAttempts) if (item.record) validateDomainRecord(item.record, components.protocolIdentity, components.protocol.codec);
-  const unconfirmedAttempts = previousAttempts.filter(attempt => attempt.record && hasUnconfirmedCleanup(attempt.record));
+  const remote = components.scheduler.executionLocation === "remote";
+  const acknowledged = acknowledgedRecoveries(previous, remote);
+  const unresolved = new Set<AttemptKey>();
+  for (const { key, record } of previousAttempts) {
+    const proof = acknowledged.get(recoveryKey(key));
+    if (proof) {
+      if (!remote && await hasPendingResources(proof)) unresolved.add(key);
+    } else if (record ? hasUnconfirmedCleanup(record) : remote) unresolved.add(key);
+  }
   const resume = previous ? planResume(previous, previousAttempts, fingerprintResumeConfig(config.persisted)) : null;
   const service = runtimeSelection(config.experiment)?.service;
   const solverModel = service && config.experiment.services[service];
@@ -181,7 +189,7 @@ export async function executeEngine({
     if (!Number.isFinite(Date.parse(previous.startedAt)))
       throw new ResumeError("STORE_RECORD_INVALID", "Invalid original run start time");
     assertResumePluginVersions(previous.pluginVersions, components.pluginVersions);
-    if (previous.source !== null && (retryUnitIds ?? resume!.restartUnitIds).length === 0 && unconfirmedAttempts.length === 0) {
+    if (previous.source !== null && (retryUnitIds ?? resume!.restartUnitIds).length === 0 && unresolved.size === 0) {
       if (components.benchmark.validateSourceOnCompletedResume && previous.source) {
         const lockedSource = previous.source;
         const current = await progressOperation(onProgress, { phase: "source", message: `Validating locked source ${lockedSource.source}` }, signal,
@@ -341,29 +349,24 @@ export async function executeEngine({
     components.scheduler.validateCapacity?.(jobs.length);
     if (restart) {
       progress("recover", "Recovering interrupted environments");
-      const keys = previousAttempts.filter(attempt => restart.has(attempt.key.unitId) ||
-        attempt.record && hasUnconfirmedCleanup(attempt.record)).map(attempt => attempt.key);
-      // Distributed schedulers clean their own execution nodes; the coordinator
-      // itself has no runtime (e.g. the Ray head has no Docker daemon).
-      const recordRecovery = async (status: "confirmed" | "unconfirmed") => {
-        if (!keys.length) return;
-        await components.store.updateRun({ resourceRecoveries: [...previous?.resourceRecoveries ?? [],
-          { at: new Date().toISOString(), attempts: keys, status }] });
-      };
+      const keys = previousAttempts.filter(({ key }) => unresolved.has(key) ||
+        (!remote && restart.has(key.unitId) && !acknowledged.has(recoveryKey(key)))).map(item => item.key);
+      const history = previous?.resourceRecoveries ?? [];
+      let local: Awaited<ReturnType<typeof recoverOnNode>> | undefined;
       try {
-        const recovered = components.scheduler.executionLocation === "remote" ? undefined : await recoverResources(keys,
-          [components.environment, ...(components.executor ? [components.executor] : [])], signal);
-        if (components.scheduler.recoverAttempts) await components.scheduler.recoverAttempts(keys, signal);
-        else if (components.environment.recoverAttempts) await components.environment.recoverAttempts(keys, signal);
-        else if (unconfirmedAttempts.some(attempt => !recovered?.has(attempt.key)))
-          throw new EvaluatorError("CLEANUP_FAILED", "The environment cannot confirm recovery of previous resources");
-        if (components.scheduler.executionLocation !== "remote")
-          await components.protocol.recover?.(components.benchmark, keys, signal, unconfirmedAttempts.length > 0);
+        if (!remote) local = await recoverOnNode(keys, components, signal, unresolved, config.experiment.environment.name);
+        const proofs = local?.proofs ?? await components.scheduler.recoverAttempts?.(keys, signal, originals) ?? [];
+        const confirmed = new Set(proofs.filter(p => !remote || (p.nodeId && p.hostname && p.providers.length)).map(p => recoveryKey(p.key)));
+        if (keys.some(key => !confirmed.has(recoveryKey(key))))
+          throw new EvaluatorError("CLEANUP_FAILED", "Incomplete recovery acknowledgement");
+        if (keys.length) await components.store.updateRun({ resourceRecoveries: [...history,
+          { at: new Date().toISOString(), attempts: keys, status: "confirmed", proofs }] });
       } catch (error) {
-        await recordRecovery("unconfirmed");
+        if (keys.length) await components.store.updateRun({ resourceRecoveries: [...history,
+          { at: new Date().toISOString(), attempts: keys, status: "unconfirmed" }] });
         throw error;
       }
-      await recordRecovery("confirmed");
+      await local?.retire();
       if (jobs.length === 0) {
         // Keep the original attempt's cleanup observation for audit; never solve
         // an already scored task merely to clear its housekeeping diagnosis.

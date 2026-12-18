@@ -107,3 +107,9 @@ Each execution node keeps private version 1 receipts under `$HOME/.arsi-evaluato
 4. Global profiling requires explicit exclusivity and a matching lease version, target and owner. A controller crash does not transfer control. Have the service owner check the previous controller and recording window before reconciling a stranded lease.
 
 A provider implements `recoverResource(record, signal)` and returns `confirmed`, `unknown` or `unhandled`. Only confirmation retires the receipt. Collection errors are recorded separately from release failures.
+
+## Recovery acknowledgements and node storage
+
+Local recovery checks the run, unit, attempt, provider, resource ID and target digest. After provider confirmation the node renames the receipt to `.confirmed`. It removes that marker only after saving the proof in `resourceRecoveries[].proofs` in the manifest. A restart can finish this sequence safely. Each new receipt needs its own confirmation. An empty directory alone proves nothing.
+
+Ray dispatches recovery separately, even with no pending units. After a raylet restart the same host and private `owners/<attempt-id>.json` must identify the original attempt. If no unique owner responds, dispatch pauses and recovery remains unconfirmed. Rejoin the original worker with its storage and receipts intact. Recovery preserves previous scores. Upgrade coordinator and workers together to dispatch protocol version 6.

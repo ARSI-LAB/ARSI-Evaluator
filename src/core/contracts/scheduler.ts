@@ -1,4 +1,4 @@
-import type { AttemptKey, AttemptRecord, Failure, RunManifest } from "./result.js";
+import type { RecoveryProof, AttemptKey, AttemptRecord, Failure, RunManifest } from "./result.js";
 import type { JsonValue, EvaluationUnit } from "./task.js";
 import type { RunStore } from "./run-store.js";
 import type { ProgressListener } from "../progress/progress.js";
@@ -48,7 +48,7 @@ export interface UnitScheduler {
    * present it replaces environment.recoverAttempts: distributed schedulers clean
    * up on their execution nodes, where the coordinator itself has no runtime.
    */
-  recoverAttempts?(attempts: AttemptKey[], signal: AbortSignal): Promise<void>;
+  recoverAttempts?(attempts: AttemptKey[], signal: AbortSignal, originals: ReadonlyMap<string, UnitJob>): Promise<RecoveryProof[]>;
   /** Dispatch fully prepared jobs as they arrive; source.return() must cancel and drain preparation. */
   executeReady(jobs: AsyncIterable<UnitJob>, executor: UnitExecutor, signal: AbortSignal): AsyncIterable<AttemptRecord>;
 }

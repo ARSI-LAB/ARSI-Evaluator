@@ -28,7 +28,7 @@ test.each([undefined, true, false])("Ray carries phase limits and scoreAfterSolv
     run: { timeoutSeconds: 7200 }, protocolOptions: { solveTimeoutSeconds: 9000, verifyTimeoutSeconds: 120,
       ...(scoreAfterSolveTimeout === undefined ? {} : { scoreAfterSolveTimeout }) } }, registry.ctx.evaluator.configCatalog());
   const remote = projectRemoteJob({ job: { runId: mixedSnapshot.run.runId, unitId: "pass", attemptId: "phase-attempt", unit: { id: "pass", directory: "pass", dimensions: null }, ref: { id: "pass", recordKey: "pass" }, configFingerprint: mixedSnapshot.run.configFingerprint },
-    run: mixedSnapshot.run, config, packageDigest: `sha256:${"a".repeat(64)}`, uploadEndpoint: "https://collector.invalid", previousAttempts: [], configTransport: lookup });
+    run: mixedSnapshot.run, config, packageDigest: `sha256:${"a".repeat(64)}`, uploadEndpoint: "https://collector.invalid", configTransport: lookup });
   expect(remote.safeConfig).toMatchObject({ timeoutSeconds: 7200, protocolOptions: { solveTimeoutSeconds: 9000, verifyTimeoutSeconds: 120 } });
   expect(remote.safeConfig.protocolOptions?.scoreAfterSolveTimeout).toBe(scoreAfterSolveTimeout);
   expect(Object.hasOwn(remote.safeConfig.protocolOptions ?? {}, "scoreAfterSolveTimeout")).toBe(scoreAfterSolveTimeout !== undefined);
@@ -64,7 +64,7 @@ test.each(DEFINED_BENCHMARKS.map(item => item.definition.name))("%s Profile cach
   const config = resolveConfig("experiment.yaml", { services: { default: { model: "fixture", base_url: "https://model.invalid" } }, benchmark: selection, environment: "local" }, registry.ctx.evaluator.configCatalog());
   const portable = projectRemoteJob({
     job: { runId: mixedSnapshot.run.runId, unitId: "pass", attemptId: "new-attempt", unit: { id: "pass", directory: "pass", dimensions: null }, ref: { id: "pass", recordKey: "pass" }, configFingerprint: mixedSnapshot.run.configFingerprint },
-    run: mixedSnapshot.run, config, packageDigest: `sha256:${"a".repeat(64)}`, uploadEndpoint: "https://collector.invalid", previousAttempts: [],
+    run: mixedSnapshot.run, config, packageDigest: `sha256:${"a".repeat(64)}`, uploadEndpoint: "https://collector.invalid",
     configTransport: lookup,
   }).safeConfig.benchmark;
   expect(portable.config.cacheDir).toBeUndefined();

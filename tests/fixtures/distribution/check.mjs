@@ -174,10 +174,10 @@ if (spawnSync(openssl, ["version"], { windowsHide: true }).status !== 0) {
       outputRoot: join(dir, "worker"), caFile: join(security, "cert.pem"), pluginPatchPath: patch, tokenEnv: "DISTRIBUTION_TRANSFER_TOKEN" }));
     const workerEnv = { EVALUATOR_NODE_CONFIG: nodePath, DISTRIBUTION_TRANSFER_TOKEN: token };
     const savedRun = JSON.parse(await readFile(join(result.runDirectory, "manifest.json"), "utf8"));
-    const remote = { schemaVersion: 4, preparation: null, protocolDigest: api.fingerprintConfig(savedRun.protocol), job: { runId: randomUUID(), unitId: "task", attemptId: randomUUID(), unit: { id: "task", directory: "task", dimensions: null }, ref: { id: "task", recordKey: 0 }, configFingerprint: "a".repeat(64) },
+    const remote = { schemaVersion: 6, preparation: null, protocolDigest: api.fingerprintConfig(savedRun.protocol), job: { runId: randomUUID(), unitId: "task", attemptId: randomUUID(), unit: { id: "task", directory: "task", dimensions: null }, ref: { id: "task", recordKey: 0 }, configFingerprint: "a".repeat(64) },
       source: { source: "cli-fixture", revision: "fixed", files: [], metadata: {} },
-      safeConfig: { hardware: "npu", benchmark: { name: "cli-fixture", config: {} }, environment: { name: "local", config: {} }, protocol: "harness", runtimeSlot: "solver", components: { solver: { name: "cli-fixture", service: "default", config: {} } }, timeoutSeconds: 20 },
-      pluginVersions: registry.pluginVersions, packageDigest: digest, uploadEndpoint: collector.url, previousAttempts: [] };
+      safeConfig: { hardware: "npu", benchmark: { name: "cli-fixture", config: {} }, environment: { name: "local", config: {} }, protocol: "harness", runtimeSlot: "solver", components: { solver: { name: "cli-fixture", service: "default", config: {} } }, timeoutSeconds: 20, cleanupTimeoutSeconds: 120 },
+      pluginVersions: registry.pluginVersions, packageDigest: digest, uploadEndpoint: collector.url };
     const workerInput = job => JSON.stringify({ remote: job, nodeId: "controlled-node", hostname: "controlled-host" });
     const first = { ...remote, safeConfig: { ...remote.safeConfig,
       benchmark: { name: "cli-fixture", config: { mode: "private-verifier" } } } };
@@ -188,9 +188,9 @@ if (spawnSync(openssl, ["version"], { windowsHide: true }).status !== 0) {
     assert.equal(accepted[0].result.assessment.score, 1);
     assert.deepEqual(accepted[0].result.environments.verificationRuntime, { private: true });
     record("workerEntry accepts a private verifier without recovery on first execution and uploads evidence over HTTPS");
-    const retryJob = { ...first.job, runId: randomUUID(), attemptId: randomUUID() };
+    const retryJob = { ...first.job, attemptId: randomUUID() };
     const recovery = await run("dist/application/ray/node-worker.js", [], workerInput({ ...first, job: retryJob,
-      previousAttempts: [{ runId: retryJob.runId, unitId: retryJob.unitId, attemptId: randomUUID() }] }), workerEnv);
+      recovery: { key: { runId: retryJob.runId, unitId: retryJob.unitId, attemptId: first.job.attemptId }, nodeId: "controlled-node", hostname: "controlled-host" } }), workerEnv);
     assert.equal(recovery.code, 1);
     assert.equal(JSON.parse(recovery.stdout).errorCode, "CLEANUP_FAILED");
     assert.equal(accepted.length, 1);

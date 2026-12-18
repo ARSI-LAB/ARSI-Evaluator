@@ -80,7 +80,7 @@ test.each([false, true])("only a selected optional runtime is bound and sent to 
     config: experiment, run: { ...storeRun, protocol: { ...storeRun.protocol, name: experiment.protocol } },
     job: { runId: storeRun.runId, configFingerprint: storeRun.configFingerprint, attemptId: "attempt",
       unitId: "conversation/1", unit: { id: "conversation/1", directory: "session-1", dimensions: null }, ref: { id: "conversation/1", recordKey: 1 } },
-    packageDigest: "sha256:" + "a".repeat(64), uploadEndpoint: "https://collector.invalid", previousAttempts: [],
+    packageDigest: "sha256:" + "a".repeat(64), uploadEndpoint: "https://collector.invalid",
   });
   expect(remote.safeConfig.runtimeSlot).toBe(experiment.runtimeSlot);
   expect(Object.hasOwn(remote.safeConfig.components, "helper")).toBe(selected);

@@ -8,12 +8,12 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { EffectiveConfig } from "../../../core/contracts/config.js";
 import type { PluginFactoryContext } from "../../../core/contracts/plugin.js";
 import type { SchedulerContext, SchedulerPreparationContext, UnitScheduler, UnitJob, UnitExecutor } from "../../../core/contracts/scheduler.js";
-import type { AttemptKey, AttemptRecord, Failure, PreparationRound } from "../../../core/contracts/result.js";
+import type { RecoveryProof, AttemptKey, AttemptRecord, Failure, PreparationRound } from "../../../core/contracts/result.js";
 import { PACKAGE_RUNTIME_ID } from "../../../core/results/runtime-identity.js";
 import { loadPackageDigest } from "../../../infrastructure/provenance/package.js";
 import { LocalScheduler } from "../local/scheduler.js";
 import { runPreparationQueue } from "../shared/preparation-queue.js";
-import { hasUnconfirmedCleanup, isEvaluationComplete } from "../../../core/results/evaluation-outcome.js";
+import { isEvaluationComplete } from "../../../core/results/evaluation-outcome.js";
 import { saveInvalidAttempt } from "../../../core/results/invalid-attempt.js";
 import { formatError } from "../../../core/errors/diagnostics.js";
 import { failureDecision, requiresDispatchStop } from "../../../core/policies/error-policy.js";
@@ -43,7 +43,6 @@ export class RayScheduler implements UnitScheduler {
   private client: RayClient | undefined;
   private server: Awaited<ReturnType<typeof startTransferReceiver>> | undefined;
   private packageDigest = "";
-  private recoveryKeys = new Map<string, AttemptKey[]>();
   private solverRuntime: RuntimePayload | undefined;
   private readonly prepared = new Map<string, RemotePreparation>();
   constructor(
@@ -57,8 +56,6 @@ export class RayScheduler implements UnitScheduler {
     if (!context.store.importAttempt || !context.store.updateRemoteAttempt)
       throw new Error("Ray requires a store with remote admission and lifecycle support");
     this.context = context;
-    const unresolved = (await context.store.listAttempts()).filter(item => !item.record || hasUnconfirmedCleanup(item.record));
-    this.recoveryKeys = Map.groupBy(unresolved.map(item => item.key), key => key.unitId);
     const config = context.safeConfig as unknown as EffectiveConfig;
     await this.connect({ session: context.run, safeConfig: context.safeConfig,
       ...(context.log ? { log: context.log } : {}), ...(context.onProgress ? { onProgress: context.onProgress } : {}) }, signal,
@@ -220,7 +217,7 @@ export class RayScheduler implements UnitScheduler {
       ...(this.solverRuntime ? { solverRuntime: { digest: this.solverRuntime.digest, entry: this.solverRuntime.entry } } : {}),
       ...(this.runtime.network ? { network: networkSnapshot(this.runtime.network, this.runtime.benchmarkName ?? "unknown") } : {}),
               job: preparationJob, run: context.session, config: this.portableExperiment(context.safeConfig as unknown as EffectiveConfig),
-              packageDigest: this.packageDigest, uploadEndpoint: this.collectorUrl(), previousAttempts: [],
+              packageDigest: this.packageDigest, uploadEndpoint: this.collectorUrl(),
               ...(this.configTransport ? { configTransport: this.configTransport } : {}),
             }), preparation }, this.configTransport);
             control.register(key, this.packageDigest, context.session.pluginVersions, true);
@@ -306,18 +303,7 @@ export class RayScheduler implements UnitScheduler {
       client = this.client!,
       control = this.control!;
     const key = { runId: job.runId, unitId: job.unitId, attemptId: job.attemptId };
-    const config = context.safeConfig as unknown as EffectiveConfig;
-    const projected = projectRemoteJob({
-      ...(this.solverRuntime ? { solverRuntime: { digest: this.solverRuntime.digest, entry: this.solverRuntime.entry } } : {}),
-      ...(this.runtime.network ? { network: networkSnapshot(this.runtime.network, this.runtime.benchmarkName ?? "unknown") } : {}),
-      job,
-      run: context.run,
-      config: { ...this.portableExperiment(config), run: { ...config.run, timeoutSeconds } },
-      packageDigest: this.packageDigest,
-      uploadEndpoint: this.collectorUrl(),
-      previousAttempts: this.recoveryKeys.get(job.unitId) ?? [],
-      ...(this.configTransport ? { configTransport: this.configTransport } : {}),
-    });
+    const projected = this.project(job, timeoutSeconds);
     const preparation = this.prepared.get(job.unitId);
     if (context.run.preparationKind === "planned" && !preparation) throw new Error("Ray task has not passed the preparation barrier");
     const remote = preparation ? validateRemoteJob({ ...projected, preparation }, this.configTransport) : projected;
@@ -430,10 +416,63 @@ export class RayScheduler implements UnitScheduler {
       signal.removeEventListener("abort", cancel);
     }
   }
-  /** Sweep run containers leaked by interrupted attempts from every live node. */
-  async recoverAttempts(attempts: AttemptKey[], signal: AbortSignal): Promise<void> {
-    if (!this.client) throw new Error("Ray scheduler setup is required");
-    await this.client.cleanup(this.context!.run.runId, signal);
+  private project(job: UnitJob, timeoutSeconds: number) {
+    const context = this.context!;
+    const config = context.safeConfig as unknown as EffectiveConfig;
+    return projectRemoteJob({
+      ...(this.solverRuntime ? { solverRuntime: { digest: this.solverRuntime.digest, entry: this.solverRuntime.entry } } : {}),
+      ...(this.runtime.network ? { network: networkSnapshot(this.runtime.network, this.runtime.benchmarkName ?? "unknown") } : {}),
+      job,
+      run: context.run,
+      config: { ...this.portableExperiment(config), run: { ...config.run, timeoutSeconds } },
+      packageDigest: this.packageDigest,
+      uploadEndpoint: this.collectorUrl(),
+      ...(this.configTransport ? { configTransport: this.configTransport } : {}),
+    });
+  }
+
+  async recoverAttempts(attempts: AttemptKey[], signal: AbortSignal, originals: ReadonlyMap<string, UnitJob>) {
+    const { client, context, control } = this;
+    if (!client || !context || !control) throw new Error("Ray scheduler setup is required");
+    const placements = new Map(context.run.remoteAttempts?.map(item => [item.key.attemptId, item]));
+    const proofs: RecoveryProof[] = [];
+    for (const key of attempts) {
+      signal.throwIfAborted();
+      const owner = placements.get(key.attemptId);
+      const original = originals.get(key.unitId);
+      if (!owner?.nodeId || !owner.hostname || owner.key.runId !== key.runId || owner.key.unitId !== key.unitId || !original)
+        throw new EvaluatorError("CLEANUP_FAILED", "Unknown original Ray worker for " + key.attemptId);
+      const job = { ...original, attemptId: randomUUID() };
+      const recovery = { key, nodeId: owner.nodeId, hostname: owner.hostname };
+      const remote = validateRemoteJob({ ...this.project(job, (context.safeConfig as unknown as EffectiveConfig).run.timeoutSeconds), recovery }, this.configTransport);
+      const request = { ...key, attemptId: job.attemptId };
+      control.register(request, this.packageDigest, context.run.pluginVersions, true);
+      const deadline = AbortSignal.any([signal, AbortSignal.timeout(this.config.startupTimeoutMs + remote.safeConfig.cleanupTimeoutSeconds * 1000)]);
+      const cancelled = Promise.withResolvers<never>();
+      const abort = () => {
+        control.cancel(request);
+        cancelled.reject(new EvaluatorError("CLEANUP_FAILED", "Ray recovery interrupted"));
+        try { client.cancel(request.attemptId, false); } catch { /* The bridge disconnected during cancellation. */ }
+      };
+      deadline.addEventListener("abort", abort, { once: true });
+      try {
+        const response = await Promise.race([client.submit(remote), cancelled.promise]);
+        const proof = response.type === "recovered" ? response.result.recovery : undefined;
+        if (response.type !== "recovered" || response.attemptId !== request.attemptId ||
+            !client.nodes.includes(response.result.nodeId) || response.result.hostname !== owner.hostname ||
+            (client.nodes.includes(owner.nodeId) && owner.nodeId !== response.result.nodeId) ||
+            proof?.nodeId !== owner.nodeId || proof.hostname !== owner.hostname || proof.key?.attemptId !== key.attemptId ||
+            proof.key.runId !== key.runId || proof.key.unitId !== key.unitId || !Array.isArray(proof.providers) ||
+            !proof.providers.length || !proof.providers.every(p => typeof p === "string" && p.length > 0) ||
+            !Array.isArray(proof.resources) || !proof.resources.every(r => proof.providers.includes(r.provider) &&
+              /^[a-f0-9-]{36}$/u.test(r.resourceId) && /^[a-f0-9]{64}$/u.test(r.targetDigest)))
+          throw new EvaluatorError("CLEANUP_FAILED", "Original Ray worker did not confirm " + key.attemptId);
+        proofs.push(proof);
+      } finally {
+        deadline.removeEventListener("abort", abort);
+      }
+    }
+    return proofs;
   }
 
   validateCapacity(taskCount: number): void {
