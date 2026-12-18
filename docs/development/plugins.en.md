@@ -8,18 +8,18 @@ This guide covers host components, domain protocols, explicit patches and Ray de
 
 ## Adding a domain protocol
 
-Start with [the memory evaluation](add-domain.en.md). The runnable example includes a local service, two recovery policies and a custom metric. The interfaces below describe how to implement it.
+A domain protocol runs and assesses one unit. Metric components compute statistics from saved results. A single plugin can register both. See the [custom domain example](add-domain.en.md) and [metric development guide](built-in-role-development.en.md).
 
 ### Protocols, components and configuration
 
 1. Publish the default `protocol` and optional `protocols` allowlist with `registerProfile`. Declaring only a default limits selection to that protocol. If no default is declared or inherited, the experiment must name a protocol. User YAML selects the source, version and scenario under `benchmark` and configures the domain under `evaluation`. Profiles place component defaults in `defaults.components`.
 2. Use `register("benchmark", …)` for a [UnitSource](../../src/core/contracts/protocol.ts). Enumerate independently scheduled `EvaluationUnit` objects. Return a domain task with the same `id` from `prepare`. Implement `planRun` when needed. Each domain chooses its execution steps.
 3. Use `registerComponent(contract, name, validate, factory, transport?, extensions?)` for a domain capability. Supply a versioned contract ID such as `memory.backend@1` and a runtime type guard. Names must be unique within the contract. Validate settings before instantiation. Import public types from the package root.
-4. Call `registerDomain(definition)` with slots, a pure result codec and `create(config, source)`. Each slot specifies a contract, requirement, service policy and optional default. At most one may use `runtime: true` to install a runtime. Declare benchmark service references in `benchmarkServiceFields`. Return `components` and optional `protocolOptions` from `normalize` with disjoint field names. Use `validateOptions` to check portable settings on the host and Ray workers, `resolveReferences` to resolve configuration references, and `validateProfile` and `validateResolved` to validate domain settings. Do not start evaluation during registration, preview or validation.
+4. Call `registerDomain(definition)` with component slots in `components`, configuration rules in `configuration`, a codec in `results.codec`, and a protocol factory in `execution.create(config, source)`. Each slot specifies a contract, requirement, service policy and optional default. At most one may use `runtime: true` to install a runtime. Declare benchmark service references in `benchmarkServiceFields`. Return `components` and optional `protocolOptions` from `normalize` with disjoint field names. Use `validateOptions` to check portable settings on the host and Ray workers, `resolveReferences` to resolve configuration references, and `validateProfile` and `validateResolved` to validate domain settings. Do not start evaluation during registration, preview or validation.
 5. In `execute`, obtain components with `context.component(slot, contract)`. Use `runStage` for a scoped stage and `activity` for timing and pass its signal to long operations. `resources.acquire` requires an explicit ownership declaration. Register other cleanup with `resources.plan`. Declare shared keys, scopes, access and state in advance. See [resource ownership](architecture.en.md#resource-ownership-and-recovery).
 6. Write unique relative paths with `evidence.write`. Use `evidence.retain` to preserve partial data on interruption. Use `codec.parse` for validation only. Return an assessment from `assess` and check its consistency offline with `codec.validateAssessment` when needed. Use the same codec during execution and reporting.
 
-[Registration](../../src/config/profile-schema.ts) and [execution](../../src/core/contracts/protocol.ts) have distinct interfaces. Load only trusted modules in the host process.
+The [domain registration interface](../../src/application/plugins/domain.ts) combines [configuration rules](../../src/config/profile-schema.ts) and the [execution protocol](../../src/core/contracts/protocol.ts). Load only trusted modules in the host process.
 
 ### Optional components and execution deadlines
 

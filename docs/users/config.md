@@ -4,7 +4,7 @@ With `services.<name>.auth: native`, the solver uses the official login. Omit `b
 
 > English | [中文](./config.zh-CN.md)
 
-Choose a `benchmark` first. All three protocols use `arsi-evaluator run <experiment.yaml>`.
+Choose a `benchmark`, then supply the settings for its protocol. The table shows the three built-in domains. Start a run with `arsi-evaluator run <experiment.yaml>`.
 
 | Goal | Inputs | Scale |
 | --- | --- | --- |
@@ -111,7 +111,7 @@ Omitting `hardware` in public YAML selects `npu`. The saved configuration always
 | Name | Decision | Examples |
 | --- | --- | --- |
 | `benchmark` | Select a dataset, load tool or candidate source | `gsm8k`, `aisbench`, `kernel` |
-| `protocol` | Choose the evaluation method | `harness`, `infer-engine`, `operator` |
+| `protocol` | Choose the evaluation method | `harness`, `infer-engine`, `operator`, or a [plugin-defined protocol](../development/add-domain.en.md) supported by the benchmark |
 | `evaluation` | Configure that method | A solver and verifier, or a load target and workload |
 | `services` | Model endpoints and credential references for Harness | `services.default`, `services.judge` |
 | `environment` | Where to execute | Host `local` or container `docker` |

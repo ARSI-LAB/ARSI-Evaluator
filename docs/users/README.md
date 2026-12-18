@@ -4,7 +4,7 @@ See [Native subscription login](native-auth.md) for Codex, Claude Code, Kimi Cod
 
 > English | [中文](./README.zh-CN.md)
 
-Start with [installation](installation.md), then choose the question you want to answer.
+Start with [installation](installation.md), then choose an example from the three built-in domains.
 
 | Question | Protocol | Try it |
 | --- | --- | --- |
@@ -12,9 +12,11 @@ Start with [installation](installation.md), then choose the question you want to
 | How much traffic can a service handle and how fast does it respond? | `infer-engine` | [AgentX](quick-start/agentx.md) · [AISBench](benchmarks/aisbench.md) · [Recommendation](benchmarks/recommendation.md) |
 | Is a kernel correct and how fast is it on an NPU? | `operator` | [Measure an existing kernel](benchmarks/kernel-npu.md) |
 
-Start any of the three evaluations with `arsi-evaluator run <yaml>`. Choose a `benchmark` and normally keep its default `protocol`. Select questions for an agent, a workload and concurrency points for a service, or a candidate manifest for kernels. See the [configuration guide](config.md).
+Start a run with `arsi-evaluator run <yaml>`. The `benchmark` selects the source of evaluation units. The `protocol` determines how to run each unit and assess its result. You can usually keep the benchmark’s default protocol and follow the [configuration guide](config.md) to fill in `evaluation`.
 
-![From YAML to a report, the scheduler dispatches work, the chosen protocol runs each attempt and saved results feed the metrics](../../imgs/01-framework-project-overview-v2.png)
+![The scheduler dispatches units, a built-in or custom protocol executes each attempt, and the framework saves results and publishes metrics and reports.](../../imgs/01-framework-project-overview-v2.png)
+
+`Custom` represents a domain supplied by a plugin. To load an external plugin, run `arsi-evaluator run <yaml> --patch <patch.yaml>`. To define your own workflow and metrics, see [Add an evaluation domain](../development/add-domain.en.md).
 
 [Local datasets](local-datasets.md) · [Node.js SDK](sdk.md) · [Run with an agent](../../skills/arsi-evaluator/SKILL.md) · [Generate YAML interactively](../../skills/arsi-evaluator-setup/SKILL.md)
 

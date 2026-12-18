@@ -2,18 +2,21 @@
 
 > English | [中文](./architecture.md)
 
-Compare three evaluations. A math benchmark schedules a question, obtains an answer and grades it. A service test can schedule one load point and combine many requests to measure throughput and latency. A kernel evaluation selects a candidate, checks its output and measures performance as configured.
+## How domains and the framework work together
 
-They share **run management, unit selection and dispatch, and a record for each attempt**. Each protocol decides how many steps to run, which tools it needs and what constitutes a valid outcome.
+**Each domain defines its workflow and metrics.** An agent can answer a question and have it graded, with success rate calculated across valid binary assessments. A service test can measure latency and throughput at each concurrency level and optionally run a separate profiling pass. A kernel evaluation can check accuracy, measure execution time, and compute speedup.
 
-| Question | Responsible code | Example |
+**The framework manages the run.** The five verbs in the [architecture diagram](../../imgs/01-flowchart-evaluation-architecture.png) describe the workflow. A plugin can contribute at several points. For example, a benchmark can prepare inputs and supply report sections.
+
+| Step | Framework responsibilities | Domain and plugin contributions |
 | --- | --- | --- |
-| What can be evaluated? | The benchmark or workload source, `UnitSource` | List a question, a load point or a kernel as a selectable unit |
-| Where does it run, when does it stop and where is it saved? | `core` using environment, scheduler and store interfaces | Assign attempt IDs, enforce deadlines, collect files and release resources |
-| How is a unit evaluated? | The domain's `EvaluationProtocol` | Answer and grade, issue requests and measure, or execute and check a candidate |
-| What can we conclude? | Protocol `assess`, then metrics and reports over saved results | A wrong answer can be a valid zero. A service measurement can be valid without a score |
+| Prepare | Select units by ID and coordinate preparation and warmup | A `UnitSource` lists units and prepares questions, workloads, or kernel inputs |
+| Schedule | Assign execution locations and attempt IDs, manage concurrency and retries | Define what can be scheduled independently, shared resource needs, and recovery constraints |
+| Run | Manage deadlines, cancellation, scoped resources, and cleanup | `EvaluationProtocol.execute` organizes stages and `assess` determines validity and any score |
+| Save | Commit attempts, check files, and index results by unit | Validate domain data with `results.codec` and declare which evidence to keep and why |
+| Report | Build a snapshot from saved records and publish categorized metrics and reports | Metric components define populations and calculations. `reporting.sections` supplies domain content |
 
-For memory evaluation, one conversation is a unit. The protocol writes history and asks the question. The shared scheduler dispatches the conversation once. Try the [complete example](add-domain.en.md).
+A wrong answer can be a valid zero. A successful service measurement can have latency and throughput without a score. When [adding a domain](add-domain.en.md), start by deciding what counts as one unit and which results qualify for each metric.
 
 [Repository rules](../../AGENTS.md) · [Plugin development](plugins.en.md) · [Integrating a benchmark](benchmarks.en.md) · [Extending diagnostics and inspection](plugins.en.md#extend-doctor-and-inspect)
 

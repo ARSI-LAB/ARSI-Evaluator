@@ -4,7 +4,7 @@
 
 This page describes the shared fields of an experiment YAML. For options under a component's `config`, use the [plugin option index](#plugin-option-index). For separate files, see the [network YAML reference](network.md) and [plugin patch format](../../development/plugins.en.md#reference-external-plugins-with---patch).
 
-`benchmark` selects the source, `protocol` selects the evaluation method and `evaluation` contains method-specific settings. Profile defaults precede experiment YAML and applicable CLI overrides. Arrays replace prior values. Substitute a real service name for `<name>` in paths. `components` and `protocolOptions` are internal fields. See [examples for all three methods](../config.md#choose-an-experiment-mode).
+`benchmark` selects the source, `protocol` selects the evaluation method and `evaluation` contains method-specific settings. Profile defaults precede experiment YAML and applicable CLI overrides. Arrays replace prior values. Substitute a real service name for `<name>` in paths. `components` and `protocolOptions` are internal fields. See [examples for the three built-in domains](../config.md#choose-an-experiment-mode).
 
 `infer-engine` rejects `services`, `benchmark.scenario`, `run.unitIds`, `run.maxUnits`, `run.offset`, `run.sampling` and scheduler `concurrency`. For data generation or validation only, also omit `evaluation.concurrency` and `evaluation.collect`.
 

@@ -4,7 +4,7 @@
 
 > [English](./README.md) | 中文
 
-先看[安装指南](installation.zh-CN.md)，再按想知道的事情选一个例子。
+先看[安装指南](installation.zh-CN.md)，再从三个内置评测领域中选择一个例子。
 
 | 想知道什么 | 评测方式 | 从这里开始 |
 | --- | --- | --- |
@@ -12,9 +12,11 @@
 | 推理服务能处理多少请求、响应有多快 | `infer-engine` | [AgentX](quick-start/agentx.zh-CN.md) · [AISBench](benchmarks/aisbench.zh-CN.md) · [推荐](benchmarks/recommendation.zh-CN.md) |
 | 一个算子算得对不对、在 NPU 上跑多快 | `operator` | [测量已有算子](benchmarks/kernel-npu.zh-CN.md) |
 
-三种评测都用 `arsi-evaluator run <yaml>` 启动。选好 `benchmark` 后，通常可以沿用它预设的 `protocol`。做题时选题目，压测时选负载和并发档，测算子时提供候选清单。示例见[配置指南](config.zh-CN.md)。
+用 `arsi-evaluator run <yaml>` 启动实验。`benchmark` 选择评测来源，`protocol` 决定怎样执行和判定结果。通常可以沿用 Benchmark 预设的协议，按[配置指南](config.zh-CN.md)填写 `evaluation`。
 
-![从 YAML 到报告，调度器分配任务，选定的评测协议执行每次尝试，再根据已保存的结果计算指标](../../imgs/01-framework-project-overview-v2.png)
+![调度器分配评测对象，内置或自定义协议执行每次尝试，框架保存结果并生成指标和报告](../../imgs/01-framework-project-overview-v2.png)
+
+图中的 `Custom` 表示插件提供的评测领域。已有插件可用 `arsi-evaluator run <yaml> --patch <patch.yaml>` 加载。要自行定义流程和指标，请看[新增评测领域](../development/add-domain.md)。
 
 [本地数据集](local-datasets.zh-CN.md) · [Node.js SDK](sdk.zh-CN.md) · [让 Agent 运行评测](../../skills/arsi-evaluator/SKILL.md) · [通过问答生成配置](../../skills/arsi-evaluator-setup/SKILL.md)
 

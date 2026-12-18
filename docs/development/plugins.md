@@ -8,18 +8,18 @@
 
 ## 新增领域协议
 
-先看[如何增加记忆评测](add-domain.md)。示例提供一个完整的本地服务、两种恢复策略和自己的指标，能直接运行。下文列出实现时的接口。
+领域协议定义一个评测单元如何执行、如何判定，指标组件从已保存的结果计算统计值。两者可以在同一个插件里注册。参见[自定义领域示例](add-domain.md)和[指标开发指南](built-in-role-development.md)。
 
 ### 协议、组件与配置
 
 1. 调用 `registerProfile` 发布默认 `protocol` 和可选的 `protocols` 列表。覆盖项必须属于该列表。只声明默认协议时仅允许使用该协议。未提供或继承默认协议时，实验必须显式指定 `protocol`。公开 YAML 在 `benchmark` 下选择来源、版本和场景，在 `evaluation` 下填写领域参数。Profile 中的组件默认值写在 `defaults.components`。
 2. 用 `register("benchmark", …)` 提供 [UnitSource](../../src/core/contracts/protocol.ts)。`enumerate` 返回可独立调度的 `EvaluationUnit`，`prepare` 返回有相同 `id` 的领域任务。`planRun` 可选。无需为新领域实现求解或验证接口。
 3. 通过 `registerComponent(contract, name, validate, factory, transport?, extensions?)` 注册能力。契约提供带版本标识和运行时类型检查。例如 `memory.backend@1`。同一契约下的实现名唯一。`validate` 先检查配置，工厂随后创建实例。插件从包根导入公共类型。
-4. 用 `registerDomain(definition)` 声明组件槽、纯结果编解码器和 `create(config, source)`。`components` 中每个槽指定契约、是否必选、服务和默认实现。至多一个槽可设 `runtime: true` 以安装运行时。`benchmarkServiceFields` 声明题库使用的服务引用，例如 Harness 的 `judgeService`。`normalize` 将领域参数解析为 `components` 和可选的 `protocolOptions`，两者的字段名不能重叠。`validateOptions` 在本机和 Ray 节点校验可传输的领域参数。`resolveReferences` 只解析配置引用，`validateProfile` 和 `validateResolved` 校验领域设置。注册、预览及校验阶段不能启动评测。
+4. 用 `registerDomain(definition)` 声明组件槽 `components`、配置规则 `configuration`、结果编解码器 `results.codec` 和协议工厂 `execution.create(config, source)`。`components` 中每个槽指定契约、是否必选、服务和默认实现。至多一个槽可设 `runtime: true` 以安装运行时。`benchmarkServiceFields` 声明题库使用的服务引用，例如 Harness 的 `judgeService`。`normalize` 将领域参数解析为 `components` 和可选的 `protocolOptions`，两者的字段名不能重叠。`validateOptions` 在本机和 Ray 节点校验可传输的领域参数。`resolveReferences` 只解析配置引用，`validateProfile` 和 `validateResolved` 校验领域设置。注册、预览及校验阶段不能启动评测。
 5. 在 `execute` 中调用 `context.component(slot, contract)`。用 `runStage` 管理阶段，用 `activity` 记录操作耗时，将 `signal` 传给所有长操作。显式声明所有权，资源用 `resources.acquire` 获取，其他清理动作交给 `resources.plan`。跨尝试复用的键、作用域、独占策略和状态须预先声明。详见[资源和恢复](architecture.md#资源和恢复)。
 6. 用 `evidence.write` 独占写入尝试目录内的相对路径，用 `evidence.retain` 留下中断时可用的部分数据。`codec.parse` 负责验证，不填默认值或转换旧数据。`assess` 只返回结论。离线需要检验结论一致性时使用 `codec.validateAssessment`。在线与离线必须使用同一编解码器。
 
-[协议注册类型](../../src/config/profile-schema.ts)和[执行上下文](../../src/core/contracts/protocol.ts)分别定义了装配期和执行期能力。插件在宿主进程运行，只加载可信代码。
+[领域注册接口](../../src/application/plugins/domain.ts)组合[配置规则](../../src/config/profile-schema.ts)和[执行协议](../../src/core/contracts/protocol.ts)。插件在宿主进程运行，只加载可信代码。
 
 ### 可选组件和执行时限
 

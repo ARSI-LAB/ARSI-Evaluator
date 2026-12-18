@@ -4,7 +4,7 @@
 
 本页列出实验 YAML 的公共字段。各组件 `config` 里的专属参数见[插件参数索引](#插件参数索引)。独立配置文件见[网络 YAML 参考](network.zh-CN.md)和[插件 patch 格式](../../development/plugins.md#用---patch-引用外部插件)。
 
-`benchmark` 选择评测来源，`protocol` 选择评测方式，`evaluation` 放该方式的参数。框架先应用预设的默认值，再合并实验 YAML 和允许的命令行覆盖项。数组整体替换。字段路径中的 `<name>` 要换成实际服务名。`components` 和 `protocolOptions` 是内部字段。[三种方式的示例](../config.zh-CN.md#按场景选择配置)
+`benchmark` 选择评测来源，`protocol` 选择评测方式，`evaluation` 放该方式的参数。框架先应用预设的默认值，再合并实验 YAML 和允许的命令行覆盖项。数组整体替换。字段路径中的 `<name>` 要换成实际服务名。`components` 和 `protocolOptions` 是内部字段。[三个内置领域的配置示例](../config.zh-CN.md#按场景选择配置)
 
 使用 `infer-engine` 时，省略 `services`、`benchmark.scenario`、`run.unitIds`、`run.maxUnits`、`run.offset`、`run.sampling` 和调度器的 `concurrency`，这些字段会被拒绝。只生成或校验数据时，还要省略 `evaluation.concurrency` 和 `evaluation.collect`。
 

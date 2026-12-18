@@ -59,7 +59,9 @@ try {
 }
 ```
 
-三种评测都调用 `run({ configPath })`。更换 YAML 就能改测[作答](quick-start.zh-CN.md)、[推理服务](benchmarks/inference-workloads.zh-CN.md)或[已有算子](benchmarks/kernel-npu.zh-CN.md)。请提供该文件引用的环境变量、数据和运行条件。算子无需模型密钥。
+内置领域共用 `run({ configPath })`。更换 YAML 就能改测[作答](quick-start.zh-CN.md)、[推理服务](benchmarks/inference-workloads.zh-CN.md)或[已有算子](benchmarks/kernel-npu.zh-CN.md)。请提供该文件引用的环境变量、数据和运行条件。算子无需模型密钥。
+
+如果实验使用[外部插件提供的评测领域](../development/add-domain.md)，调用 `run({ configPath, patchPath })` 加载插件。`patchPath` 指向插件清单，作用与 CLI 的 `--patch` 相同。
 
 ### 读取每个任务的结论
 

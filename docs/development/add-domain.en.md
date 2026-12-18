@@ -1,10 +1,15 @@
-# Add an evaluation protocol
+# Add a custom evaluation domain
 
 > English | [中文](./add-domain.md)
 
-Suppose a memory service stores “the city is Shanghai” and later answers a question about the city. Retrying the question alone would lose the context. Schedule **one conversation** and keep writing, retrieval and evaluation as three stages of one attempt.
+For a new dataset, [add a benchmark](benchmarks.en.md). If saved results already contain the data needed for a new metric, [add a metric component](built-in-role-development.en.md). Register a domain protocol when existing protocols cannot describe your units, workflow, or result semantics.
 
-For another dataset that follows the usual answer-and-grade flow, [add a benchmark](benchmarks.en.md). Consider a new protocol when the task, execution or outcome needs different semantics. This guide uses the [memory example](../../tests/fixtures/memory/plugin.mjs) to show how to do that in a separate module.
+The [memory evaluation plugin](../../tests/fixtures/memory/plugin.mjs) stores “the city is Shanghai” and asks for the city later. Retrying the question alone would lose the context, so **one conversation** is the unit of evaluation.
+
+- **Workflow.** The protocol writes, retrieves, and evaluates within one attempt. It records whether the retrieved answer was correct in `recalled`.
+- **Metrics.** The `recall` metric divides correct retrievals by conversations with valid assessments. With no valid assessments, its value is `null` and its status is `unavailable`.
+
+The framework schedules conversations, manages resources and cleanup, saves attempts, and publishes reports. See [how domains and the framework work together](architecture.en.md#how-domains-and-the-framework-work-together).
 
 ## Run the example
 

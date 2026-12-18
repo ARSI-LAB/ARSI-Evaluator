@@ -59,7 +59,9 @@ try {
 }
 ```
 
-All three methods use `run({ configPath })`. Choose YAML for [agent tasks](quick-start.md), [inference](benchmarks/inference-workloads.md) or [kernels](benchmarks/kernel-npu.md). Provide the variables, data and runtime required by the file. Kernel evaluation requires no model key.
+The built-in domains share `run({ configPath })`. Choose YAML for [agent tasks](quick-start.md), [inference](benchmarks/inference-workloads.md) or [kernels](benchmarks/kernel-npu.md). Provide the variables, data and runtime required by the file. Kernel evaluation requires no model key.
+
+For a [domain provided by an external plugin](../development/add-domain.en.md), use `run({ configPath, patchPath })`. Set `patchPath` to the same plugin patch file you would pass to `--patch` on the CLI.
 
 ### Read each task's outcome
 

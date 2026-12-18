@@ -27,21 +27,22 @@
 
 ## ℹ️ 简介
 
-**ARSI-Evaluator** 可以回答三种不同的问题。模型能把题做对吗？服务同时处理多个请求时有多快？一个算子算得准吗，花了多长时间？
+**ARSI-Evaluator** 是一个插件化的统一评测框架，支持 **Agent Harness 能力评测、推理引擎性能评测和算子性能评测**，并可扩展至更多评测场景。
 
-三种评测共用任务安排、环境准备、结果保存和报告生成。每种评测自己决定一次要做什么、留下哪些证据，以及怎样判断结果。比如一道题可以得零分，一次成功的压测可以只有延迟和吞吐量。
+框架通过 YAML 配置和可组合的评测组件组织评测流程，支持本地、容器及分布式执行，提供结果记录、故障诊断与断点续跑等能力。
 
-![模型与智能体、推理引擎、算子三类评测共用准备、调度、保存和报告流程，各自决定执行步骤和判断标准](imgs/01-flowchart-evaluation-architecture.png)
+![ARSI-Evaluator 评测架构与执行流程](imgs/01-flowchart-evaluation-architecture.png)
 
-了解各部分如何协作，参见[源码架构与执行流程](docs/development/architecture.md)。
+*ARSI-Evaluator 整体架构概览，详细设计参见 [源码架构与执行流程](docs/development/architecture.md)。*
 
 ## ⚙️ 功能介绍
 
-- 从 [Playbook](playbook/README.md) 选一份实验配置。`benchmark` 选择要测的内容，`evaluation` 填该领域需要的设置。[配置指南](docs/users/config.zh-CN.md)
-- 按场景选择本地、Docker 或 Ray。先用 `inspect` 看最终配置，再用 `doctor` 查依赖。[运行方式](docs/users/usage.zh-CN.md#本地docker-与-ray)
-- [产物规范](docs/users/reference/artifacts.zh-CN.md) 说明如何读取 `results.jsonl`、分类指标和原始证据。
-- 从保存的结果[离线生成报告](docs/users/reference/results.zh-CN.md)，把执行失败和模型答错分开看。支持续跑的实验可[接着运行](docs/users/usage.zh-CN.md#续跑与重建报告)或[补测网络失败的任务](docs/users/network-retry.zh-CN.md)。
-- 通过 [插件](docs/development/README.md#第一次新增组件)增加一种评测、接入新的模型或自定义指标，通过 [Node.js SDK](docs/users/sdk.zh-CN.md) 在程序里运行。
+- **多场景评测**：支持 Agent Harness、推理引擎和算子评测，兼容多种 Benchmark 与自定义任务。 [Benchmark 列表](docs/users/README.zh-CN.md#现在能测哪些-benchmark)
+- **多种 Agent 接入**：支持内置 SimpleAgent，并可通过 AgentBundle 接入 DSH、Dify、Pi、DeepAgents 等 Agent Harness。 [Agent 接入](docs/users/solvers.zh-CN.md)
+- **灵活的执行方式**：支持本地、Docker 和 Ray 分布式执行，提供并发控制、环境预热及网络配置。 [执行模式](docs/users/usage.zh-CN.md#本地docker-与-ray)
+- **可靠的评测流程**：支持执行证据留存、故障诊断、中断续跑及网络失败补测。 [续跑与恢复](docs/users/usage.zh-CN.md#续跑与重建报告) · [网络补测](docs/users/network-retry.zh-CN.md)
+- **指标与轨迹分析**：支持评测指标统计、离线报告生成，以及通过 Tracer 查看执行轨迹与反馈。 [结果与报告](docs/users/usage.zh-CN.md#如何读结果)
+- **插件与 SDK 扩展**：支持自定义评测组件，并提供 Node.js SDK 集成评测能力。 [插件开发](docs/development/README.md#第一次新增组件) · [SDK 集成](docs/users/sdk.zh-CN.md)
 
 ## 🧪 支持的 Benchmark
 
@@ -49,9 +50,9 @@ ARSI-Evaluator 覆盖以下三类评测场景，完整支持列表及运行条�
 
 | 评测方向 | 代表性 Benchmark | 评测内容 |
 | --- | --- | --- |
-| 模型与 Agent 能力 | GSM8K、MMLU、SWE-bench、Terminal-Bench、WorkBuddy、OfficeQA、DocOps 等 | 跑一道题或一段交互，检查答案、代码或交付文件。[题库指南](docs/users/benchmarks/README.zh-CN.md) |
-| 推理引擎性能 | [AgentX](docs/users/benchmarks/agentx.zh-CN.md)、[AISBench](docs/users/benchmarks/aisbench.zh-CN.md)、[推荐场景](docs/users/benchmarks/recommendation.zh-CN.md) | 控制请求量和并发，测量吞吐量、首个 token 的等待时间等。 |
-| 算子正确性与性能 | [Kernel](docs/users/benchmarks/kernel-npu.zh-CN.md) | 用已有候选实现和参考实现检查计算结果，按所选操作测量耗时或分析性能。 |
+| 模型与 Agent 能力评测 | GSM8K、MMLU、SWE-bench、Terminal-Bench、WorkBuddy、OfficeQA 等 | 覆盖问答、编程、终端、办公及网页等任务，支持自定义 Harbor 任务。 |
+| 推理引擎性能评测 | AgentX、AISBench、[SGLang-GR 推荐](docs/users/benchmarks/recommendation.zh-CN.md) | 支持 Agent 请求轨迹回放与模型服务压测，测量吞吐量、延迟及 Prefix Cache 等性能指标。 [AgentX 指南](docs/users/benchmarks/agentx.zh-CN.md) · [AISBench 指南](plugins/aisbench/README.md) |
+| 算子性能评测 | kernel | 验证算子正确性，测量执行耗时与加速比。 [算子评测指南](docs/users/benchmarks/kernel-npu.zh-CN.md) |
 
 ## 📊 评测结果
 
@@ -114,22 +115,32 @@ ARSI-Evaluator 覆盖以下三类评测场景，完整支持列表及运行条�
 
 ### 手动安装
 
-#### 1. 安装 CLI
+#### 1. 准备环境
 
-准备 Git、Node.js 24.x（至少 24.22.1）和仓库指定的 pnpm 11.22.0。缺少 pnpm 时可执行 `npm install -g pnpm@11.22.0`。
+需要 Node.js 24.x（至少 24.22.1）、Git 和 pnpm。首次安装推荐使用 pnpm 11.22.0。
+
+如果已安装 pnpm 且全局命令目录已加入 `PATH`，可直接跳到第 2 步。如果只缺少全局命令目录配置，只需执行 `pnpm setup`。
+
+```bash
+npm install -g pnpm@11.22.0
+pnpm setup
+```
+
+执行 `pnpm setup` 后，请重新打开终端。
+
+#### 2. 安装 CLI
 
 ```bash
 git clone https://github.com/ARSI-LAB/ARSI-Evaluator.git arsi-evaluator
 cd arsi-evaluator
 pnpm install --frozen-lockfile
-pnpm build
 pnpm add -g .
 arsi-evaluator --help
 ```
 
-成功显示帮助信息即完成安装。
+成功显示帮助信息即完成安装。安装依赖时会自动构建 CLI。全局命令指向本地仓库，请保留仓库目录及其依赖。
 
-#### 2. 安装 Agent Skill（可选）
+#### 3. 安装 Agent Skill（可选）
 
 在目标项目目录执行以下命令，为编程 Agent 安装配套的 Skill：
 
@@ -157,7 +168,7 @@ arsi-evaluator run playbook/gsm8k/gsm8k-quick-start.yaml
 
 `inspect` 用于检查实验配置，`run` 执行评测。完成后可在结果目录中的 `report.md` 查看评测报告。完整操作步骤及命令行示例参见[快速上手指南](docs/users/quick-start.zh-CN.md)。
 
-要评测终端任务，按 [Terminal-Bench 入门](docs/users/quick-start/terminalbench.zh-CN.md)准备 Docker。要测服务速度，按 [AgentX 入门](docs/users/quick-start/agentx.zh-CN.md)选择负载。已有算子实现可以直接从 [NPU 算子指南](docs/users/benchmarks/kernel-npu.zh-CN.md)开始，无需设置上述模型变量。
+其他评测场景可参考 [Terminal-Bench 4.0 入门](docs/users/quick-start/terminalbench.zh-CN.md)和 [AgentX 性能入门](docs/users/quick-start/agentx.zh-CN.md)。更多实验配置见 [Playbook 示例](playbook/README.md)。
 
 ## 🔥 评测前预热（可选）
 
@@ -204,4 +215,3 @@ Tracer 会按需启动本地 Collector。在运行 Collector 的机器上，通�
 
 感谢 [Cordis](https://github.com/cordiverse/cordis) 和 [Harbor](https://github.com/harbor-framework/harbor) 的维护者与贡献者。ARSI-Evaluator 使用 Cordis 管理插件及其生命周期，并支持遵循 Harbor 协议执行和验证评测任务。
 
-[执行、资源归属和异常恢复](docs/development/resource-lifecycle.md)

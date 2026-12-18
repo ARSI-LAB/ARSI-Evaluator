@@ -6,17 +6,34 @@
 
 ## 直接安装
 
-准备好 Evaluator 仓库、Node.js **24.22.1 或更新的 24.x**、pnpm **11 或 12** 和 Git。
+### 1. 准备环境
 
-没有 pnpm 时，先运行 `npm install --global pnpm`。然后在 **Evaluator 仓库根目录**执行：
+需要 Node.js 24.x（至少 24.22.1）、Git 和 pnpm。首次安装推荐使用 pnpm 11.22.0。
+
+如果已安装 pnpm 且全局命令目录已加入 `PATH`，可直接跳到第 2 步。如果只缺少全局命令目录配置，只需执行 `pnpm setup`。
 
 ```bash
+npm install -g pnpm@11.22.0
+pnpm setup
+```
+
+执行 `pnpm setup` 后，请重新打开终端。
+
+仓库的 [package.json](../../package.json) 指定了 `pnpm@11.22.0`。已有 pnpm 的用户可以沿用当前安装。进入仓库后，pnpm 可能会自动下载并切换到指定版本。可在仓库外和仓库内分别运行 `pnpm --version`，查看实际使用的版本。
+
+### 2. 安装 CLI
+
+如果已经克隆仓库，请在仓库根目录从 `pnpm install --frozen-lockfile` 开始执行。
+
+```bash
+git clone https://github.com/ARSI-LAB/ARSI-Evaluator.git arsi-evaluator
+cd arsi-evaluator
 pnpm install --frozen-lockfile
 pnpm add -g .
 arsi-evaluator --help
 ```
 
-看到帮助信息即安装成功。pnpm 会从公开的 GitHub 仓库下载 AgentBundle SDK 并自动构建。请保留 Evaluator 目录及其依赖。 [AgentBundle 仓库](https://github.com/ARSI-LAB/agentbundle)
+看到帮助信息即安装成功。安装依赖时，pnpm 会从 GitHub 下载 [AgentBundle SDK](https://github.com/ARSI-LAB/agentbundle) 并自动构建 SDK 和 Evaluator，无需再执行 `pnpm build`。`pnpm add -g .` 将全局命令链接到本地仓库，请保留仓库目录及其依赖。
 
 顶层 `--help` 列出各命令用途。使用 `arsi-evaluator run --help` 查看运行参数，使用 `arsi-evaluator cleanup images --help` 查看嵌套命令；各命令的帮助会列出位置参数和选项含义。
 
@@ -24,13 +41,12 @@ arsi-evaluator --help
 
 ## 安装全局命令
 
-上面的 `pnpm add -g .` 会注册命令。如果提示全局目录未配置或找不到命令，运行：
+如果 `pnpm add -g .` 提示全局命令目录未配置，或终端找不到 `arsi-evaluator`，先运行 `pnpm bin -g`。如果目录已配置，检查该目录是否在当前终端的 `PATH` 中。如果尚未配置，执行 `pnpm setup` 并重新打开终端。然后回到仓库根目录，重试 `pnpm add -g .` 和 `arsi-evaluator --help`。
 
-```bash
-pnpm setup
-```
+## 安装问题排查
 
-按提示重新打开终端，再回到 Evaluator 仓库重试 `pnpm add -g .` 和 `arsi-evaluator --help`。
+- **下载失败**。检查当前终端能否访问 npm 包仓库和 GitHub。首次切换 pnpm 版本时也可能需要联网。请在安装前配置好 pnpm 和 Git 所需的代理。Evaluator 的 `--network` 选项只在运行 Evaluator 时生效。
+- **Linux 提示缺少 `libatomic.so.1`**。如果错误出现在 pnpm 自动切换版本时，可先在仓库外执行 `npm install -g pnpm@11.22.0`。如果仍缺少该库，请安装系统提供的运行库（Ubuntu 和 Debian 上为 `libatomic1`）。
 
 ## 在任意目录运行
 

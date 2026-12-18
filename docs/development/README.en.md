@@ -9,7 +9,7 @@ These guides are for developers modifying Evaluator or writing plugins. For inst
 | What you want to do | Start here | Further reading |
 | --- | --- | --- |
 | Add a dataset to an existing protocol | [Benchmark development](benchmarks.en.md) | [Requirements and acceptance](benchmark-evaluation-requirements.en.md) |
-| Add an evaluation protocol, such as memory recall across a conversation | [Run the memory example](add-domain.en.md) | [Execution and resources](architecture.en.md) |
+| Define units, workflows, and metrics for a new domain | [Run the memory example](add-domain.en.md) | [Domain and framework responsibilities](architecture.en.md#how-domains-and-the-framework-work-together) |
 | Add a way to answer tasks in `harness` | [Add a Solver](add-solver.en.md) | [Models, runtimes and cleanup](solver-development.en.md) |
 | Implement an existing shared role | [Choose an extension point](add-built-in-plugin.en.md) | [Add a metric step by step](built-in-role-development.en.md) |
 | Load a file you wrote through `--patch` | [Add an external plugin](add-external-plugin.en.md) | [TypeScript, package loading, and Ray](external-plugins.en.md) |

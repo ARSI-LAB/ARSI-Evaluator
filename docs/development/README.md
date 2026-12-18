@@ -9,7 +9,7 @@
 | 你想做什么 | 从这里开始 | 需要深入时 |
 | --- | --- | --- |
 | 增加一个使用现有评测方式的数据集 | [Benchmark 开发](benchmarks.md) | [评测要求和验收](benchmark-evaluation-requirements.md) |
-| 增加一种评测方式，如整段对话的记忆测评 | [从本地记忆示例开始](add-domain.md) | [执行流程与资源](architecture.md) |
+| 为新领域定义评测对象、执行流程和指标 | [从本地记忆示例开始](add-domain.md) | [领域与公共框架如何分工](architecture.md#领域与公共框架如何分工) |
 | 给 `harness` 增加一个作答方式 | [新增 Solver](add-solver.md) | [模型、运行时和资源清理](solver-development.md) |
 | 在已有公共角色下增加实现 | [选择插件入口](add-built-in-plugin.md) | [一步步添加指标](built-in-role-development.md) |
 | 把自己写的文件用 `--patch` 加载进来 | [新增外部插件](add-external-plugin.md) | [TypeScript、包名加载和 Ray](external-plugins.md) |

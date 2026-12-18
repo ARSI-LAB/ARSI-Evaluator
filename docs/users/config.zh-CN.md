@@ -4,7 +4,7 @@
 
 > [English](./config.md) | 中文
 
-先选 `benchmark`，再看它需要什么。三种评测都用同一条 `arsi-evaluator run <实验文件>` 命令。
+先选 `benchmark`，再按评测协议填写实验参数。下表列出三个内置领域，都用 `arsi-evaluator run <实验文件>` 启动。
 
 | 想做什么 | 需要提供 | 怎样控制规模 |
 | --- | --- | --- |
@@ -90,7 +90,7 @@ benchmark:
 | 名称 | 你要决定什么 | 例子 |
 | --- | --- | --- |
 | `benchmark` | 选择题库、负载工具或候选来源 | `gsm8k`、`aisbench`、`kernel` |
-| `protocol` | 用哪种方法评测 | `harness`、`infer-engine`、`operator` |
+| `protocol` | 用哪种方法评测 | `harness`、`infer-engine`、`operator`，或由[插件注册](../development/add-domain.md)且该 Benchmark 支持的协议名 |
 | `evaluation` | 设置该方法的行为 | 作答工具、验证器，或压测目标和负载 |
 | `services` | Harness 要调用的模型和认证引用 | `services.default`、`services.judge` |
 | `environment` | 在哪执行 | 本机 `local`、容器 `docker` |

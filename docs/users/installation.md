@@ -6,17 +6,34 @@
 
 ## Install from Source
 
-Prepare the Evaluator repository, Node.js **24.22.1 or later 24.x**, pnpm **11 or 12**, and Git.
+### 1. Set Up Your Environment
 
-If pnpm is missing, run `npm install --global pnpm`. Then run these commands from the **Evaluator repository root**:
+You need Node.js 24.x (24.22.1 or later), Git, and pnpm. We recommend pnpm 11.22.0 for new installations.
+
+If pnpm is already installed and its global bin directory is on your `PATH`, skip to step 2. If only the global bin directory needs configuring, run just `pnpm setup`.
 
 ```bash
+npm install -g pnpm@11.22.0
+pnpm setup
+```
+
+After running `pnpm setup`, reopen your terminal.
+
+The repository pins `pnpm@11.22.0` in [package.json](../../package.json). You can keep your existing pnpm installation. When you run pnpm in the repository, it may automatically download and switch to the pinned version. Run `pnpm --version` outside and inside the repository to check which version is active.
+
+### 2. Install the CLI
+
+If you already cloned the repository, start with `pnpm install --frozen-lockfile` in the repository root.
+
+```bash
+git clone https://github.com/ARSI-LAB/ARSI-Evaluator.git arsi-evaluator
+cd arsi-evaluator
 pnpm install --frozen-lockfile
 pnpm add -g .
 arsi-evaluator --help
 ```
 
-The help output confirms installation. pnpm fetches the AgentBundle SDK from its public GitHub repository and builds it automatically. Keep the Evaluator directory and its dependencies. [AgentBundle on GitHub](https://github.com/ARSI-LAB/agentbundle)
+The help output confirms installation. During installation, pnpm fetches the [AgentBundle SDK](https://github.com/ARSI-LAB/agentbundle) from GitHub and builds both the SDK and Evaluator automatically. You can skip `pnpm build`. The global command registered by `pnpm add -g .` links to the local repository, so keep the directory and its dependencies in place.
 
 Top-level `--help` lists command purposes. Use `arsi-evaluator run --help` for run parameters, or `arsi-evaluator cleanup images --help` for nested commands. Each command describes its arguments and options.
 
@@ -24,13 +41,12 @@ After updating the source, run `pnpm install --frozen-lockfile` again. When usin
 
 ## Register the Global CLI
 
-The `pnpm add -g .` command above registers the CLI. If the global directory is not configured or the command cannot be found, run:
+If `pnpm add -g .` reports a missing global bin directory or your shell cannot find `arsi-evaluator`, run `pnpm bin -g`. If it prints a directory, check that the directory is on your current shell's `PATH`. If the directory is not configured, run `pnpm setup` and reopen the terminal. Return to the repository root and retry `pnpm add -g .` and `arsi-evaluator --help`.
 
-```bash
-pnpm setup
-```
+## Troubleshoot Installation
 
-Reopen the terminal as instructed, return to the Evaluator repository, and retry `pnpm add -g .` and `arsi-evaluator --help`.
+- **Download failures**. Check that your terminal can reach the npm registry and GitHub. Switching pnpm versions for the first time may also require network access. Configure any required proxies for pnpm and Git before installation. Evaluator's `--network` option only applies when running Evaluator.
+- **Missing `libatomic.so.1` on Linux**. If the error occurs when pnpm switches versions, try running `npm install -g pnpm@11.22.0` outside the repository. If the library is still missing, install your distribution's runtime package (`libatomic1` on Ubuntu and Debian).
 
 ## Run from Any Directory
 
