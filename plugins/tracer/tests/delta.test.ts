@@ -77,7 +77,11 @@ test("MMLU-Pro runs report the selected Harness through the stored run summary",
         });
         const summary = run.configSummary;
         if (!summary || typeof summary !== "object" || Array.isArray(summary)) throw new Error("missing run summary");
-        expect(summary).toMatchObject({ protocol: "harness", executor });
+        expect(summary).toMatchObject({ protocol: "harness", executor, evaluation: {
+          solveTimeoutSeconds: expect.toBeOneOf([null, expect.any(Number)]),
+          verifyTimeoutSeconds: expect.toBeOneOf([null, expect.any(Number)]),
+          scoreAfterSolveTimeout: expect.toBeOneOf([null, true, false]),
+        } });
         db.upsertRun(executor, executor, executor === "opencode" ? "minimaxcode" : null, run.configFingerprint, summary);
       } finally {
         await fixture.dispose();
@@ -132,4 +136,12 @@ test("unexplained fingerprint changes and incomplete metadata cannot establish i
   expect(attributionOf({ ...config, hardware: "cpu" }, config)).toMatchObject({ changed: "infra", keys: ["hardware"] });
   expect(computeDelta({ config }, pop, { config }, pop, "parent")[0].attribution).toMatchObject({ changed: "unknown" });
   expect(computeDelta(null, pop, null, pop, "parent")[0].attribution).toMatchObject({ changed: "unknown" });
+});
+
+test("a budget-only change explains the possible gain and identifies both time limits", () => {
+  const settings = (solveTimeoutSeconds: number) => ({ ...config,
+    evaluation: { solveTimeoutSeconds, verifyTimeoutSeconds: 20, scoreAfterSolveTimeout: false } });
+  expect(attributionOf(settings(120), settings(60))).toMatchObject({
+    keys: ["evaluation"], note: expect.stringMatching(/evaluation\.solveTimeoutSeconds 60 → 120.*budget/),
+  });
 });

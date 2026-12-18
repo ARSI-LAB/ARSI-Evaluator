@@ -1,3 +1,4 @@
+import { harnessOptions } from "../configuration.js";
 import type { EvaluationProtocol } from "../../../core/contracts/protocol.js";
 import type { PreparedTask } from "../contracts/task.js";
 import { EvaluatorError } from "../../../core/errors/evaluator-error.js";
@@ -12,6 +13,14 @@ export const harnessProtocol: EvaluationProtocol<PreparedTask, HarnessResult> = 
   liveTrajectory: "agent/trajectory.json",
   outputs: { execution: "agent", validation: "verifier", products: "artifacts" }, evidenceName: unit => unit.id, codec: harnessCodec,
   recovery: () => "resume",
+  comparisonSettings(config) {
+    const settings = harnessOptions(config.protocolOptions);
+    return {
+      solveTimeoutSeconds: settings.solveTimeoutSeconds ?? null,
+      verifyTimeoutSeconds: settings.verifyTimeoutSeconds ?? null,
+      scoreAfterSolveTimeout: settings.scoreAfterSolveTimeout ?? null,
+    };
+  },
   networkRetry: { maxRetries: 2, eligible: isStreamTaskRetryEligible,
     message: "Model response truncated. Restarting the entire task. Previous tools will run again." },
   subject: config => config.components.solver?.service ? config.services[config.components.solver.service]?.name ?? config.components.solver.service : config.benchmark.name,

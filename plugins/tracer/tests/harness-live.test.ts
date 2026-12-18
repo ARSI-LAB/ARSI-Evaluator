@@ -112,8 +112,9 @@ test.each(["hermes", "deepagents"])("%s reaches the Collector before the runner 
     expect(times.every(at => Number.isFinite(Date.parse(at)))).toBe(true);
     await writeFile(finish, "");
     expect((await result).finalText.trim()).toBe("done");
+    // This standalone tailer has no store to replay the committed document.
+    await vi.waitFor(() => expect(observed()?.extra.complete).toBe(true));
     await tail.stop();
-    expect(observed()?.extra.complete).toBe(true);
     expect(observed()?.steps.flatMap(step => step.tool_calls ?? [])).toHaveLength(1);
     expect(observed()?.steps.flatMap(step => step.observation?.results ?? [])).toEqual([
       { ...observation, content: isHermes ? "read completed\nAGENTS.md: Use the local [redacted] instructions" : "read completed" },

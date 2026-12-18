@@ -96,3 +96,9 @@ If a Collector is already running, stop it before restarting with the new variab
 - Run `arsi-evaluator tracer logs --lines 50` to inspect startup errors. If the Collector entry point is missing in a source installation, run `pnpm build` and retry.
 
 [Artifact specification](reference/artifacts.md)
+
+## Final trajectories and budget changes
+
+Live traces show progress. After commit, Tracer replays the primary ATIF trajectory from the published file inventory. The Collector deduplicates revisions. For multi-step runs the combined trajectory takes priority.
+
+For Harness comparisons, inspect `solveTimeoutSeconds`, `verifyTimeoutSeconds` and `scoreAfterSolveTimeout` under `configSummary.evaluation`. Null indicates no explicit override. The comparison lists old and new values when a time limit or scoring rule changes. Keep those settings constant when attributing gains to the agent.

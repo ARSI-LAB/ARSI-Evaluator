@@ -23,7 +23,7 @@ function domain(key: string, protocol: unknown): string {
     case "prompt_hash": case "tools": return "harness";
     case "model": case "provider": case "api": case "reasoningEffort": return "model";
     case "infra": case "hardware": case "environment": case "scheduler": return "infra";
-    case "benchmark": case "run": return "benchmark";
+    case "benchmark": case "evaluation": case "run": return "benchmark";
     default: return "other";
   }
 }
@@ -64,6 +64,18 @@ export function attribution(run: Obj | null, parent: Obj | null, lang: Lang) {
   if (keys.includes("protocol")) return describe(changed, msg(lang,
     "The evaluation protocol changed. The two runs cannot be compared directly.",
     "评测协议发生变化，两轮结果无法直接比较。"), "protocol_changed");
+  if (keys.includes("evaluation")) {
+    const settings = (value: unknown): Obj =>
+      value && typeof value === "object" && !Array.isArray(value) ? value as Obj : {};
+    const a = settings(previous.evaluation), b = settings(current.evaluation);
+    const display = (value: unknown) => value ?? msg(lang, "default", "默认");
+    const changes = [...new Set([...Object.keys(a), ...Object.keys(b)])]
+      .filter(key => !isDeepStrictEqual(a[key], b[key]))
+      .map(key => `evaluation.${key} ${display(a[key])} → ${display(b[key])}`).join(", ");
+    return describe(changed, msg(lang,
+      `Evaluation settings changed (${changes}). The budget or scoring policy may explain the difference.`,
+      `评测设置发生变化（${changes}）。结果差异可能来自时间预算或判分规则。`), "benchmark_changed");
+  }
   if (domains.has("benchmark")) return describe(changed, msg(lang,
     "The benchmark or task scope changed. The two runs cannot be compared directly.",
     "评测集或任务范围发生变化，两轮结果无法直接比较。"), "benchmark_changed");

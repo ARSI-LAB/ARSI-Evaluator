@@ -113,6 +113,8 @@ export interface EvaluationProtocol<T = unknown, R extends JsonValue = JsonValue
   readonly layoutVersion: number;
   readonly root: string;
   readonly liveTrajectory?: string;
+  /** Only explicitly public settings belong in comparisons. */
+  comparisonSettings?(config: EffectiveConfig): Record<string, number | boolean | null>;
   readonly outputs?: { execution: string; validation: string; products: string };
   /** The host enforces network failure, cleanup, cancellation and recovery eligibility first. */
   readonly networkRetry?: {

@@ -233,3 +233,48 @@ test("offline discovery uses the registered ATIF document and skips component tr
     expect(() => collectDirEntries(root)).toThrow("checksum");
   } finally { await rm(root, { recursive: true, force: true }); }
 });
+
+test.each([0, 1, 2])("the committed primary trajectory wins after live revision %i", async revision => {
+  await mkdir(resolve(".scratch"), { recursive: true });
+  const root = await mkdtemp(resolve(".scratch/tracer-final-"));
+  const db = collector(root);
+  const client = new TracerClient(parseTracerConfig({ autostart: false }), () => {});
+  vi.spyOn(client, "begin").mockResolvedValue();
+  const accepted: number[] = [];
+  vi.spyOn(client, "ingest").mockImplementation(async (session, lines) => {
+    for (const line of lines) {
+      const doc = JSON.parse(line);
+      if (await handleDoc(session, doc) && doc.extra?.revision) accepted.push(doc.extra.revision);
+    }
+  });
+  const store = new TracerStore(new LocalRunStore(), client, () => {});
+  const record = storeRecord();
+  const { key } = record;
+  try {
+    await store.create(root, { ...storeRun, protocol: { ...storeRun.protocol, liveTrajectory: "agent/trajectory.json" } }, {});
+    const paths = await store.allocate(key);
+    const work = join(root, "active");
+    await mkdir(join(work, "agent"), { recursive: true });
+    store.observeWorkspace(key, { ...paths, root: work });
+    if (revision) {
+      await writeFile(join(work, "agent/trajectory.json"), fixtureTrajectory(revision === 1 ? [1] : [1, 2], key));
+      await vi.waitFor(() => expect(db.trajectoryRevision(key.runId, key.attemptId)).toBe(revision), { timeout: 3000 });
+    }
+    await rm(work, { recursive: true });
+    const final = fixtureTrajectory([1, 2], key);
+    await mkdir(join(paths.root, "agent"));
+    await writeFile(join(paths.root, "agent/trajectory.json"), final);
+    const files = await buildFileManifest(paths.root, []);
+    Object.assign(files.files[0]!, { kind: "trajectory", format: "atif" });
+    await store.commit(record, files);
+    await store.flush();
+    expect(accepted).toEqual(revision === 1 ? [1, 2] : [2]);
+    expect(db.listTraces(key.runId, key.attemptId).filter(row => row.kind === "trajectory").map(row => row.payload))
+      .toEqual([JSON.parse(final)]);
+  } finally {
+    await store.close();
+    db.close();
+    RT.store = null;
+    await rm(root, { recursive: true, force: true });
+  }
+});

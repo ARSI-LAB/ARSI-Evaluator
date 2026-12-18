@@ -190,22 +190,23 @@ export class TracerStore implements RunStore {
    * waiting for the Collector; run finish and dispose flush the queue before closing the epoch.
    */
   private async mirrorAttempt(record: AttemptRecord, paths: AttemptPaths | undefined, tailer: TrajectoryTailer | undefined, files: FileManifest): Promise<void> {
+    // A live writer can disappear before the first poll. Always finish from the committed inventory.
+    const stopped = tailer?.stop();
     const trajectories = files.files.filter(file => file.kind === "trajectory" && file.format === "atif");
     const primary = trajectories.find(file => file.primary);
     const sources = primary ? [primary] : trajectories;
-    const lines = (await Promise.all(sources.filter(file => !tailer || file.path !== this.run?.liveTrajectory)
+    const lines = (await Promise.all(sources
       .map(file => this.readTrajectory(record, paths, file.path)))).flat();
     const summaries = (await Promise.all(files.files.filter(file => file.kind === "agentx-summary")
       .map(file => this.readSummary(record, paths, file.path, file.stage)))).filter(summary => summary !== null);
     const state = JSON.stringify(record);
     const bytes = lines.reduce((total, line) => total + line.length, 0) + summaries.reduce((total, entry) => total + entry.line.length, 0) + state.length;
-    const queued = this.mirror.enqueue(keyOf(record.key), bytes, async () => {
-      if (tailer) await tailer.stop();
+    this.mirror.enqueue(keyOf(record.key), bytes, async () => {
+      await stopped;
       if (lines.length) await this.client.ingest(record.key.attemptId, lines);
       for (const summary of summaries) await this.client.ingest(summary.session, [summary.line]);
       await this.client.ingest(record.key.attemptId, [state]);
     });
-    if (!queued) void tailer?.stop().catch(() => {});
   }
 
   /**

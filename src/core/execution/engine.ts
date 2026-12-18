@@ -221,6 +221,7 @@ export async function executeEngine({
         metrics: experiment.metrics.map(metric => metric.name),
         reporter: experiment.reporter.name,
         run: experiment.run,
+        evaluation: components.protocol.comparisonSettings?.(experiment),
       },
       (_key, value: unknown) =>
         typeof value === "string" && bound?.auth?.value ? value.replaceAll(bound.auth.value, "[redacted]") : value,

@@ -23,13 +23,12 @@ export class TrajectoryTailer {
     this.timer.unref?.();
   }
 
-  /** Stops polling and forwards whatever is already on disk. */
+  /** Drain any active poll. Only the committed store may supply the final revision. */
   async stop(): Promise<void> {
     if (this.timer !== null) {
       clearInterval(this.timer);
       this.timer = null;
     }
-    this.inflight = this.inflight.then(() => this.poll());
     await this.inflight;
   }
 

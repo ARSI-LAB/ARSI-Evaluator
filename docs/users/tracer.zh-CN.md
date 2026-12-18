@@ -96,3 +96,9 @@ arsi-evaluator tracer serve
 - 用 `arsi-evaluator tracer logs --lines 50` 查看启动错误。如果源码安装找不到 Collector 入口，执行 `pnpm build` 后重试。
 
 [产物规范](reference/artifacts.zh-CN.md)
+
+## 最终轨迹和预算变化
+
+运行时的轨迹用于查看进度。一次执行提交后，Tracer 从正式文件清单读取最终 ATIF 主轨迹并补送，Collector 按修订号去重。多步骤评测优先使用合并轨迹。
+
+对比 Harness 实验时，查看 `configSummary.evaluation` 中的 `solveTimeoutSeconds`、`verifyTimeoutSeconds` 和 `scoreAfterSolveTimeout`。空值表示没有显式覆盖。预算或超时判分规则变化时，对比说明会列出前后值。建议固定这些条件后再判断能力变化。
