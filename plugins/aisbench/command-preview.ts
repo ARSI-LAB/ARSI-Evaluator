@@ -48,7 +48,7 @@ function nativeArgv(config: NativeConfig, experiment: EffectiveConfig, service: 
     port: endpoint?.port || (endpoint?.protocol === "https:" ? "443" : "80"),
     key: "[redacted]",
   });
-  const tokenizer = experiment.solver.config.tokenizerPath;
+  const tokenizer = experiment.components.driver?.config.tokenizerPath;
   const datasetArgs = config.backend ? ["--models", ...config.backend, "--datasets", ...(config.datasets ?? []).map(d => d.name),
     "--summarizer", config.summarizer ?? "default_perf"] : [];
   return ["ais_bench", ...datasetArgs, ...binding, ...args, ...render(templates.performance, { workDir }),
@@ -66,7 +66,7 @@ export const previewNative: NonNullable<ExperimentCommands<NativeConfig>["inspec
     for (const phase of phases) {
       const diagnostic = phase === "profiling";
       const selected = diagnostic ? diagnosticWindow(native, diagnosticRequestCount(native)) : native;
-      const service = diagnostic ? config.serviceProfiler?.service ?? experiment.solver.service : experiment.solver.service;
+      const service = diagnostic ? config.serviceProfiler?.service ?? experiment.components.driver?.service : experiment.components.driver?.service;
       const argv = fixed ? render(templates.fixedGsm8k, { workDir, summarizer: "default_perf",
         warmups: String(diagnostic ? 0 : native.syntheticWorkload?.warmups ?? 0) }) : nativeArgv(selected, experiment, service);
       plannedCommands.push({ point, phase, argv, ...(!fixed && (selected.stream !== undefined || selected.options) ? {
@@ -77,7 +77,7 @@ export const previewNative: NonNullable<ExperimentCommands<NativeConfig>["inspec
   return {
     executable: "ais_bench", arguments: [...(file ? [file] : []), ...(config.nativeArgs ?? [])], plannedCommands,
     ...(fixed ? {} : { actualCommandArtifact: "native-plan.json" }),
-    ...(experiment.solver.service ? { service: experiment.solver.service } : {}),
+    ...(experiment.components.driver?.service ? { service: experiment.components.driver?.service } : {}),
     concurrency: config.concurrency ?? "configured",
     managed: ["service binding", "credentials", "--mode perf", "--work-dir"],
     sources: Object.fromEntries(Object.entries(origins).filter(([key]) => key === "target" || ["benchmark.config.nativeArgs",

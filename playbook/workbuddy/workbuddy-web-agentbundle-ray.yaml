@@ -10,12 +10,13 @@ services:
 benchmark:
   name: workbuddy
   scenario: web
+scheduler:
+  name: ray
+  concurrency: 2
+evaluation:
   solver:
     name: agentbundle
     config:
       path: ./bundles/dsh-workbuddy-web
   verifier:
     service: judge
-scheduler:
-  name: ray
-  concurrency: 2

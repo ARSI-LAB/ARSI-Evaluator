@@ -1,6 +1,7 @@
 import type { ProcessHandle } from "../../core/contracts/environment.js";
-import type { SolveResult, Usage } from "../../core/contracts/result.js";
-import type { AttemptContext } from "../../core/contracts/solver.js";
+import type { SolveResult } from "../../domains/harness/contracts/result.js";
+import type { Usage } from "../../core/contracts/result.js";
+import type { AttemptContext } from "../../core/contracts/component.js";
 import type { JsonValue } from "../../core/contracts/task.js";
 import { classifyError } from "../../core/errors/classify.js";
 import { redactDiagnostic } from "../../core/errors/diagnostics.js";
@@ -46,7 +47,7 @@ export function consumeCodex(handle: ProcessHandle, context: AttemptContext, sec
       if (terminal === "turn.failed" || exit.code !== 0 || exit.signal !== null) {
         const message = diagnostic || stderr || `Codex exited with code ${exit.code} and signal ${exit.signal}`;
         const fallbackCode = terminal === "turn.failed" ? "SOLVER_RESULT_INCOMPLETE" : "SOLVER_PROCESS_CRASHED";
-        const failure = classifyError(new Error(message), { phase: "solve", component: "codex", fallbackCode });
+        const failure = classifyError(new Error(message), { phase: "execute", stage: "solve", service: "model", component: "codex", fallbackCode });
         throw new EvaluatorError(failure.code, failure.message, failure.details);
       }
       if (terminal !== "turn.completed") {

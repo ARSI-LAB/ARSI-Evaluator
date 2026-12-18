@@ -1,3 +1,4 @@
+import { isHarnessBenchmark } from "../../src/domains/harness/contracts.js";
 vi.mock("../../src/application/diagnostics/network.js", () => ({ diagnoseNetwork: async () => [] }));
 import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -25,7 +26,7 @@ async function fixture(name: string) {
     { id: "controlled-solver", name: join(dirname(examples), "cli/plugin.mjs") },
   ] }]));
   await writeFile(file, stringify({ services: { default: { model: "fixture", base_url: "https://fixture.invalid", api_key: "${KEY}" } },
-    benchmark: { name, solver: "cli-fixture" }, run: { maxTasks: 2 }, output: { directory: "./results" } }));
+    benchmark: { name }, evaluation: { solver: "cli-fixture" }, run: { maxUnits: 2 }, output: { directory: "./results" } }));
   return { root, patchPath, file };
 }
 
@@ -35,6 +36,7 @@ test.each(["example-definition", "example-protocol", "example-harbor"])("%s has 
   const registry = await openPluginRegistry(f.patchPath);
   try {
     const benchmark = await createBenchmark(registry, config, f.root);
+    if (!isHarnessBenchmark(benchmark)) throw new Error("Unexpected benchmark contract");
     const signal = AbortSignal.timeout(5000);
     const source = await benchmark.resolveSource(null, signal);
     assertSourceLock(source);

@@ -2,7 +2,7 @@
 
 > [English](./network-retry.md) | 中文
 
-`arsi-evaluator retry` 为原 Run 中因明确网络故障而无效的题目创建新的完整 Attempt。它不改变任务集合、数据来源、模型、Solver、官方时限或评分规则。零分、正常答错和有效的 Agent 超时都禁止补测；没有网络证据的失败也不会被选中。
+想补测前先看 `manifest.json` 中的 `protocol.recovery`。如果是 `single-run`，例如绑定推理服务的压测，只能新开一次运行。允许恢复时，`arsi-evaluator retry` 会在原运行里重新执行有明确网络故障的任务，保留上一次的记录。有效零分、正常答错和有效的智能体超时都不会补测。
 
 ![图中区分原 Attempt 内的请求重试、响应截断且确认清理后的自动重跑，以及在原 Run 中创建新 Attempt 的手动补测](imgs/10-flowchart-network-retry.png)
 
@@ -33,10 +33,10 @@ Evaluator 另提供模型断流的任务级兜底：Harness 返回失败，且�
 
 ```bash
 arsi-evaluator retry --run <run-id>
-arsi-evaluator retry --run <run-directory> --task-id terminal-bench/example --request-id network-fix-1 --reason "registry network restored"
+arsi-evaluator retry --run <run-directory> --unit-id terminal-bench/example --request-id network-fix-1 --reason "registry network restored"
 ```
 
-重复传入 `--task-id` 可选择多道题；省略时筛选全部符合条件的网络失败任务。没有符合条件的题目时，命令正常返回，不创建新的执行记录。补测已结束的评测时，可传入 `--network network.yaml` 更换下载源或代理。仍在运行的评测继续使用启动时的网络配置。
+重复传入 `--unit-id` 可选择多道题；省略时筛选全部符合条件的网络失败任务。没有符合条件的题目时，命令正常返回，不创建新的执行记录。补测已结束的评测时，可传入 `--network network.yaml` 更换下载源或代理。仍在运行的评测继续使用启动时的网络配置。
 
 可用 Run ID 或结果目录指定原评测。ID 索引默认保存在 `~/.arsi-evaluator/runs/`，可用 `EVALUATOR_RUN_INDEX_DIR` 修改。跨主机复制结果后，请直接传结果目录。Ray Jobs 需要通过原网关操作远端 run，并保留原网关认证；下载到本机的结果副本不能直接代替远端 run。
 
@@ -56,7 +56,7 @@ arsi-evaluator retry --run <run-directory> --task-id terminal-bench/example --re
 
 ## 哪些失败可以补测
 
-错误码需为 `NETWORK_FAILURE`，且记录中明确说明网络故障原因。程序还会检查该题是否已有有效评分、资源是否已释放；不是所有超时或失败都能补测。
+先检查 `manifest.json` 中的 `protocol.recovery` 为 `resume`。当前尝试必须没有有效结论、没有被取消、已经确认清理，且所有错误都为 `NETWORK_FAILURE`，其中至少一项能识别出具体网络故障。发生过网络错误而最后正常判分的任务不符合条件。
 
 | 操作 | 可以补测的证据 | 不能据此补测 |
 | --- | --- | --- |
@@ -74,7 +74,7 @@ arsi-evaluator retry --run <run-directory> --task-id terminal-bench/example --re
 
 每题只使用一个合法有效结果，不选最高分。如果首次 Docker Pull 失败、补测得到官方零分，最新报告显示该题正常完成、评分 0，原网络错误不再进入失败列表和错误统计。如果所有题目都有有效结果，且没有未解决的清理或运行级故障，Run 从 `error` 恢复为 `completed`。
 
-- `tasks/.../attempts/` 保留原始失败、轨迹、日志和新 Attempt。
+- 在 `<protocol.root>/<单元目录>/attempts/` 保留原始失败和新尝试的结果、轨迹及日志。Harness 的根目录是 `tasks`。详见[结果文件](reference/results.zh-CN.md)。
 - `manifest.json` 保留初始化失败与准备轮次历史。
 - `retry` 更新根目录报告；若之前执行过 `--resume`，同时更新 `reports/current.json` 指向的续跑报告，不新增目录。
 - 显式 `--resume` 另建 `reports/resume-N/`；首次续跑前的报告保存在 `reports/initial/`，此前的续跑报告保留。报告生成中断时，可用下方命令重新生成。
@@ -86,3 +86,5 @@ arsi-evaluator report <run-directory>
 最新报告只统计当前结果和仍未解决的运行故障，历史失败仍可在各次执行目录查看。`attempt-accounting` 累计所有执行中已知的 Token、耗时和费用；缺失用量会单独标记，不能把已知费用当作完整账单。
 
 数据首次下载失败时，仍会保留 Run ID，但题目数暂时显示为未确定；恢复成功后才会显示实际题目范围。
+
+[产物规范](reference/artifacts.zh-CN.md)

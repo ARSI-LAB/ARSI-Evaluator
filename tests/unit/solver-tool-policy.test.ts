@@ -1,13 +1,13 @@
 import { expect, test } from "vitest";
-import { parseSolverToolPolicy, sessionToolPolicy } from "../../src/core/validation/solver-tool-policy.js";
-import { parseAgentBundleConfig } from "../../src/plugins/solvers/agentbundle.js";
-import { parseClaudeCodeConfig } from "../../src/plugins/solvers/claudecode.js";
-import { parseCodeBuddyConfig } from "../../src/plugins/solvers/codebuddy.js";
-import { parseCodexConfig } from "../../src/plugins/solvers/codex.js";
-import { parseNativeCodeConfig } from "../../src/plugins/solvers/native-code.js";
-import { parseSimpleAgentConfig } from "../../src/plugins/solvers/simpleagent.js";
-import { parseTraeConfig } from "../../src/plugins/solvers/trae.js";
-import { parseZCodeConfig } from "../../src/plugins/solvers/zcode.js";
+import { parseSolverToolPolicy, sessionToolPolicy } from "../../src/runtimes/shared/solver-tool-policy.js";
+import { parseAgentBundleConfig } from "../../src/domains/harness/solvers/agentbundle.js";
+import { parseClaudeCodeConfig } from "../../src/domains/harness/solvers/claudecode.js";
+import { parseCodeBuddyConfig } from "../../src/domains/harness/solvers/codebuddy.js";
+import { parseCodexConfig } from "../../src/domains/harness/solvers/codex.js";
+import { parseNativeCodeConfig } from "../../src/domains/harness/solvers/native-code.js";
+import { parseSimpleAgentConfig } from "../../src/domains/harness/solvers/simpleagent.js";
+import { parseTraeConfig } from "../../src/domains/harness/solvers/trae.js";
+import { parseZCodeConfig } from "../../src/domains/harness/solvers/zcode.js";
 import { parseRunnerInput, projectRunnerInput } from "../../src/runtimes/pi/protocol.js";
 
 test.each([parseClaudeCodeConfig, parseCodeBuddyConfig, parseSimpleAgentConfig, parseTraeConfig, parseZCodeConfig])(
@@ -63,7 +63,7 @@ test("AgentBundle and Pi runner preserve policy and exact external tool names", 
 
   const toolAccess = { webSearch: "disabled", webSearchTools: ["mcp__search__query"] } as const;
   const input = projectRunnerInput({
-    key: { runId: "r", taskId: "t", attemptId: "a" },
+    key: { runId: "r", unitId: "t", attemptId: "a" },
     input: { id: "t", prompt: "Respond with text." },
     model: { name: "fixture", endpoint: "http://127.0.0.1/v1", api: "openai-completions", provider: null },
     auth: { value: "fixture", reference: null },
@@ -75,16 +75,16 @@ test("AgentBundle and Pi runner preserve policy and exact external tool names", 
 
 test("solve network prevents both external search and provider-hosted search", () => {
   for (const network of ["none", "model-api", ["docs.example.org"]] as const) {
-    const solveNetwork = typeof network === "string" ? network : { kind: "allowlist" as const, allowedHosts: [...network] };
-    expect(sessionToolPolicy("codex", { mcp: "disabled" }, { solveNetwork })).toEqual({ mcp: "disabled", webSearch: "disabled",
-      ...(typeof solveNetwork === "string" ? { webFetch: "disabled" } : {}) });
-    expect(() => sessionToolPolicy("codex", { webSearch: "enabled" }, { solveNetwork })).toThrow(/network/u);
+    const executionNetwork = typeof network === "string" ? network : { kind: "allowlist" as const, allowedHosts: [...network] };
+    expect(sessionToolPolicy("codex", { mcp: "disabled" }, { executionNetwork })).toEqual({ mcp: "disabled", webSearch: "disabled",
+      ...(typeof executionNetwork === "string" ? { webFetch: "disabled" } : {}) });
+    expect(() => sessionToolPolicy("codex", { webSearch: "enabled" }, { executionNetwork })).toThrow(/network/u);
   }
-  for (const solveNetwork of ["none", "model-api"] as const) {
-    expect(() => sessionToolPolicy("qwencode", { webFetch: "enabled" }, { solveNetwork })).toThrow(new RegExp("qwencode: webFetch: enabled.*" + solveNetwork));
+  for (const executionNetwork of ["none", "model-api"] as const) {
+    expect(() => sessionToolPolicy("qwencode", { webFetch: "enabled" }, { executionNetwork })).toThrow(new RegExp("qwencode: webFetch: enabled.*" + executionNetwork));
   }
-  expect(sessionToolPolicy("codex", { webFetch: "enabled" }, { solveNetwork: { kind: "allowlist", allowedHosts: ["example.org"] } })).toEqual({ webFetch: "enabled", webSearch: "disabled" });
-  expect(sessionToolPolicy("codex", { skills: "disabled" }, { solveNetwork: "bridge" })).toEqual({ skills: "disabled" });
+  expect(sessionToolPolicy("codex", { webFetch: "enabled" }, { executionNetwork: { kind: "allowlist", allowedHosts: ["example.org"] } })).toEqual({ webFetch: "enabled", webSearch: "disabled" });
+  expect(sessionToolPolicy("codex", { skills: "disabled" }, { executionNetwork: "bridge" })).toEqual({ skills: "disabled" });
 });
 
 test.each(["subagent", "mcp", "skills"])("%s accepts only default or disabled", field => {

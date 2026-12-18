@@ -14,7 +14,20 @@ root = Path(__file__).resolve().parent
 destination = root / "trace"
 action = sys.argv[1]
 p = json.load(sys.stdin)
-if action == "prepare":
+if action == "lease":
+    control = Path(p["directory"]).resolve(strict=True) / ".arsi-profile.control"
+    if p["action"] == "claim":
+        with os.fdopen(os.open(control, os.O_CREAT | os.O_WRONLY | os.O_EXCL, 0o600), "w") as out:
+            json.dump({"version": 1, "owner": p["owner"], "target": p.get("target")}, out)
+    else:
+        if control.is_symlink() or not control.is_file() or control.stat().st_nlink != 1 or control.stat().st_size > 4096:
+            raise RuntimeError("Invalid profiling lease")
+        saved = json.loads(control.read_text())
+        if saved != {"version": 1, "owner": p["owner"], "target": p.get("target")}:
+            raise RuntimeError("Lost profiling lease")
+        if p["action"] == "release":
+            control.unlink()
+elif action == "prepare":
     directory = Path(p["directory"]).resolve(strict=True)
     if not directory.is_dir() or not os.access(directory, os.R_OK | os.W_OK | os.X_OK):
         raise ValueError("Service trace directory is not accessible")

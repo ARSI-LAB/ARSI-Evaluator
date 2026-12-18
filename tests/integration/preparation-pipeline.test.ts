@@ -1,3 +1,6 @@
+import { executionAccess, privateAccess } from "../../src/core/validation/environment-access.js";
+import { reporting as contribution } from "../../src/domains/harness/reporting.js";
+import { unitId } from "../../src/core/preparation/task-preparation.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -6,16 +9,19 @@ import { afterEach, expect, test, vi } from "vitest";
 import { harness } from "../fixtures/engine/fakes.js";
 import { runEngine } from "../../src/application/run-engine.js";
 import { parseEffectiveConfig } from "../../src/config/effective.js";
-import { planBenchmarkRun } from "../../src/plugins/benchmarks/shared/plan-run.js";
+import { planBenchmarkRun } from "../../src/domains/harness/benchmarks/plan-run.js";
 import { LocalScheduler } from "../../src/plugins/schedulers/local/scheduler.js";
 import { computeDuration } from "../../src/plugins/metrics/duration.js";
-import { renderMarkdown } from "../../src/plugins/reporters/markdown.js";
+import { renderMarkdown as renderBase } from "../../src/plugins/reporters/markdown.js";
+function renderMarkdown(snapshot: Parameters<typeof renderBase>[0], metrics: Parameters<typeof renderBase>[1], evidenceRoot = "") {
+  return renderBase(snapshot, metrics, evidenceRoot, contribution.sections({ snapshot, metrics, evidenceRoot }), contribution.labels);
+}
 import { consumeDsh } from "../../src/runtimes/dsh/protocol.js";
 import { dshStream, interruptedResponse } from "../fixtures/engine/dsh-stream.js";
 import type { ProgressEvent } from "../../src/core/progress/progress.js";
-import { HarborTaskError } from "../../src/plugins/benchmarks/agent-harness/protocols/harbor/compatibility.js";
+import { HarborTaskError } from "../../src/domains/harness/benchmarks/protocols/harbor/compatibility.js";
 import { assertDockerCapacity } from "../../src/infrastructure/containers/resources.js";
-import { createTaskPreparer } from "../../src/core/preparation/materialize-task.js";
+import { createUnitPreparer } from "../../src/core/preparation/materialize-task.js";
 import type { PreparationRound } from "../../src/core/contracts/result.js";
 import type { EnvironmentPreparationContext } from "../../src/core/contracts/environment.js";
 
@@ -29,14 +35,14 @@ async function fixture(budget = 20) {
   config.experiment.run.preparation = { mode: "pipeline", concurrency: 2, lookahead: 2 };
   components.benchmark.planRun = (refs, source, signal) =>
     planBenchmarkRun(components.benchmark, refs, source, signal, { version: "test-v1", source: "test" }, budget);
-  const prepareTask = components.benchmark.prepare.bind(components.benchmark);
+  const prepareUnit = components.benchmark.prepare.bind(components.benchmark);
   components.benchmark.prepare = async (...args) => {
-    const task = await prepareTask(...args);
+    const task = await prepareUnit(...args);
     task.solveEnv.image = args[0].id;
     if (task.verifyEnv) task.verifyEnv.image = `${args[0].id}:verify`;
     return task;
   };
-  components.environment.materialize = async spec => ({ ...spec, preparationTiming: { imageMs: 2, runtimeMs: 1, solverMs: 0, cache: { image: "image" } } });
+  components.environment.materialize = async spec => ({ ...spec, preparationTiming: { imageMs: 2, runtimeMs: 1, executorMs: 0, cache: { image: "image" } } });
   const prepare = components.environment.prepare.bind(components.environment);
   components.environment.prepare = async (...args) => {
     const session = await prepare(...args);
@@ -57,8 +63,8 @@ test.each(["batch", "pipeline"] as const)("%s allows cumulative preparation beyo
   expect(result.run.status).toBe("completed");
   expect(inputs).toHaveLength(3);
   const round = result.run.preparationRounds?.[0];
-  expect(round).toMatchObject({ budgetSeconds: null, deadlineAt: null, timeoutPolicy: "task-concurrency-v1" });
-  expect(round?.tasks?.every(task => task.environmentTimeouts?.solve?.timeoutSeconds === 0.15 &&
+  expect(round).toMatchObject({ budgetSeconds: null, deadlineAt: null, timeoutPolicy: "unit-concurrency-v1" });
+  expect(round?.units?.every(task => task.environmentTimeouts?.solve?.timeoutSeconds === 0.15 &&
     task.environmentTimeouts.verify?.timeoutSeconds === 0.15)).toBe(true);
   expect(computeDuration(result).preparation?.[0]?.environmentTimeouts).toHaveLength(6);
 });
@@ -73,7 +79,7 @@ test("one task timing out while awaiting a shared installation does not cancel a
   });
   components.environment.supportsRuntimeInstallation = true;
   components.solver.runtimeInstallation = describe;
-  const prepare = createTaskPreparer(components);
+  const prepare = createUnitPreparer(components);
   const source = await components.benchmark.resolveSource(null, round.signal);
   const a = await components.benchmark.prepare({ id: "a", recordKey: "a" }, source, round.signal);
   const b = await components.benchmark.prepare({ id: "b", recordKey: "b" }, source, round.signal);
@@ -86,7 +92,7 @@ test("one task timing out while awaiting a shared installation does not cancel a
     await failure;
     expect(round.signal.aborted).toBe(false);
     gate.resolve({ id: "shared", files: [], commands: [], probes: [] });
-    expect((await other).input.id).toBe("b");
+    expect(unitId(await other)).toBe("b");
     expect(describe).toHaveBeenCalledTimes(1);
   } finally { round.abort(); gate.resolve({ id: "shared", files: [], commands: [], probes: [] }); await other.catch(() => {}); }
 });
@@ -110,24 +116,24 @@ test("concurrent preparation coalesces writes and persists readiness before publ
     await new Promise<void>(resolve => setImmediate(resolve));
     if (update.preparationRounds) saved = structuredClone(update.preparationRounds);
   };
-  const prepared = await components.scheduler.prepareTasks!([], plan, {
+  const prepared = await components.scheduler.prepareUnits!([], plan, {
     previous: [], settings: { mode: "pipeline", concurrency: 20, lookahead: 50 }, sensitiveValues: [],
-    store: components.store, prepareTask: createTaskPreparer(components),
+    store: components.store, prepareUnit: createUnitPreparer(components),
   }, signal);
   const pipeline = prepared.pipeline!;
   const published: string[] = [];
-  for await (const item of pipeline.tasks) {
-    expect(saved[0]?.tasks?.find(task => task.taskId === item.task.input.id)?.status).toBe("ready");
-    published.push(item.task.input.id);
+  for await (const item of pipeline.units) {
+    expect(saved[0]?.units?.find(task => task.unitId === unitId(item.unit))?.status).toBe("ready");
+    published.push(unitId(item.unit));
   }
   await pipeline.completion;
   expect(published.sort()).toEqual(refs.map(ref => ref.id).sort());
   expect(contexts).toHaveLength(refs.length * 2);
   expect(contexts).toEqual(expect.arrayContaining(refs.flatMap(ref => [
-    { taskId: ref.id, phase: "solve" }, { taskId: ref.id, phase: "verify" },
+    { unitId: ref.id, access: executionAccess }, { unitId: ref.id, access: privateAccess },
   ])));
   expect(saved[0]?.status).toBe("ready");
-  expect(saved[0]?.tasks?.every(task => task.status === "ready")).toBe(true);
+  expect(saved[0]?.units?.every(task => task.status === "ready")).toBe(true);
   expect(writes).toBeLessThan(50);
 });
 
@@ -140,10 +146,10 @@ test("unsupported planning entries are recorded while other pipeline tasks run",
     return prepare(...args);
   };
   const snapshot = await runEngine({ components, config, signal: new AbortController().signal });
-  expect(snapshot.run.taskIds).toEqual(["a", "b", "c"]);
+  expect(snapshot.run.units.map(unit => unit.id)).toEqual(["a", "b", "c"]);
   expect(inputs.map(input => input.id).sort()).toEqual(["a", "c"]);
-  expect(snapshot.records.find(record => record.key.taskId === "b")).toMatchObject({ executionStatus: "failed", solve: null });
-  expect(snapshot.records.filter(record => record.scoreStatus === "valid")).toHaveLength(2);
+  expect(snapshot.records.find(record => record.key.unitId === "b")).toMatchObject({ executionStatus: "failed", assessment: { status: "unavailable" } });
+  expect(snapshot.records.filter(record => record.assessment.status === "valid")).toHaveLength(2);
 });
 
 test("oversized task environments do not call the solver or block smaller tasks", async () => {
@@ -156,8 +162,8 @@ test("oversized task environments do not call the solver or block smaller tasks"
   };
   const result = await runEngine({ components, config, signal: new AbortController().signal });
   expect(inputs.map(input => input.id).sort()).toEqual(["a", "c"]);
-  expect(result.records.find(record => record.key.taskId === "b")).toMatchObject({
-    scoreStatus: "invalid", solve: null, errors: [expect.objectContaining({ code: "ENV_RESOURCE_REQUIREMENTS_UNMET" })],
+  expect(result.records.find(record => record.key.unitId === "b")).toMatchObject({
+    assessment: { status: "unavailable" }, errors: [expect.objectContaining({ code: "ENV_RESOURCE_REQUIREMENTS_UNMET" })],
   });
 });
 
@@ -166,10 +172,10 @@ test.each(["omitted", "duplicate", "foreign", "reordered"])("rejects %s run plan
   const planRun = components.benchmark.planRun!;
   components.benchmark.planRun = async (...args) => {
     const plan = await planRun(...args);
-    if (kind === "omitted") plan.tasks.pop();
-    else if (kind === "duplicate") plan.tasks[1] = plan.tasks[0]!;
-    else if (kind === "foreign") plan.tasks[0]!.input.id = "foreign";
-    else plan.tasks.reverse();
+    if (kind === "omitted") plan.units.pop();
+    else if (kind === "duplicate") plan.units[1] = plan.units[0]!;
+    else if (kind === "foreign") plan.units[0]!.id = "foreign";
+    else plan.units.reverse();
     return plan;
   };
   await expect(runEngine({ components, config, signal: new AbortController().signal })).rejects.toThrow(/locked task selection/);
@@ -184,7 +190,7 @@ test("waiting for a slow solver does not consume the preparation clock", async (
   components.solver.solve = async (...args) => { await new Promise(resolve => setTimeout(resolve, 250)); return solve(...args); };
   const result = await runEngine({ components, config, signal: new AbortController().signal });
   expect(result.records).toHaveLength(3);
-  expect(result.records.every(record => record.scoreStatus === "valid")).toBe(true);
+  expect(result.records.every(record => record.assessment.status === "valid")).toBe(true);
 });
 
 test.each(["pipeline", "batch"])("%s preparation timeout remains task-local and other tasks continue", async mode => {
@@ -202,25 +208,25 @@ test.each(["pipeline", "batch"])("%s preparation timeout remains task-local and 
     if (spec.image === "a" || spec.image === "a:verify") {
       await delay(120, undefined, { signal });
       progress?.({ imageMs: 120, cache: "reference" });
-      return { ...spec, preparationTiming: { imageMs: 120, runtimeMs: 1, solverMs: 0, cache: { image: "reference" } } };
+      return { ...spec, preparationTiming: { imageMs: 120, runtimeMs: 1, executorMs: 0, cache: { image: "reference" } } };
     }
     return materialize(spec, signal, progress);
   };
   const result = await runEngine({ components, config, signal: new AbortController().signal });
   expect(result.run.status).toBe("error");
-  expect(result.records.find(record => record.key.taskId === "a")).toMatchObject({ scoreStatus: "invalid",
+  expect(result.records.find(record => record.key.unitId === "a")).toMatchObject({ assessment: { status: "unavailable" },
     errors: [expect.objectContaining({ code: "ENV_PREPARATION_TIMEOUT" })] });
   expect(inputs.map(input => input.id).sort()).toEqual(["b", "c"]);
   const round = result.run.preparationRounds?.[0];
   expect(round?.budgetSeconds).toBeNull();
-  const timing = round?.tasks?.find(task => task.taskId === "a");
+  const timing = round?.units?.find(task => task.unitId === "a");
   expect(timing?.environmentTimeouts?.solve).toMatchObject({ baseSeconds: 0.04, multiplier: mode === "batch" ? 1 : 2 });
   expect(timing?.status).toBe("error");
 });
 
 test.each(["solve", "verify"] as const)("pipeline preparation preserves the task's %s deadline and session cleanup", async phase => {
   const { components, config, events } = await fixture();
-  config.experiment.run.taskIds = ["a"];
+  config.experiment.run.unitIds = ["a"];
   const prepare = components.benchmark.prepare.bind(components.benchmark);
   components.benchmark.prepare = async (...args) => ({ ...await prepare(...args),
     preparationTimeoutSeconds: { solve: 20, verify: 20 }, phaseTimeoutSeconds: { [phase]: 0.05 } });
@@ -239,7 +245,7 @@ test.each(["solve", "verify"] as const)("pipeline preparation preserves the task
   }
   const result = await runEngine({ components, config, signal: new AbortController().signal });
   const record = result.records[0];
-  expect(record?.errors).toContainEqual(expect.objectContaining({ phase,
+  expect(record?.errors).toContainEqual(expect.objectContaining({ phase: "execute", stage: phase,
     code: phase === "solve" ? "SOLVER_AGENT_TIMEOUT" : "VERIFY_TIMEOUT" }));
   expect(record?.executionStatus).toBe(phase === "solve" ? "completed" : "failed");
   expect(record?.cleanupStatus).toBe("cleaned");
@@ -268,13 +274,13 @@ test.each(["pipeline", "batch"])("%s reports numbered image progress before the 
   try {
     await reported.promise;
     expect(events).toContainEqual(expect.objectContaining({
-      phase: "prepare", taskId: "b", taskNumber: 2, taskTotal: 3,
+      phase: "prepare", unitId: "b", unitNumber: 2, unitTotal: 3,
       message: "Task image build completed; purpose=solve; elapsed 1.2s; source=new build",
     }));
-    expect(events.some(event => event.taskId === "b" && event.message.startsWith("Environment ready"))).toBe(false);
+    expect(events.some(event => event.unitId === "b" && event.message.startsWith("Environment ready"))).toBe(false);
   } finally { gate.resolve(); }
   expect((await running).run.status).toBe("completed");
-  expect(events).toContainEqual(expect.objectContaining({ taskId: "b", taskNumber: 2, taskTotal: 3,
+  expect(events).toContainEqual(expect.objectContaining({ unitId: "b", unitNumber: 2, unitTotal: 3,
     message: "Task image ready; purpose=verify; elapsed 1.2s; source=in-process cache",
   }));
 });
@@ -301,7 +307,7 @@ test.each(["explicit", "omitted", "empty", "mode-only", "concurrency-only", "loo
     await vi.waitFor(() => expect(inputs.map(input => input.id)).toContain("b"));
     expect(aReady).toBe(false);
     const live = await components.store.snapshot();
-    expect(live.run.preparationRounds?.[0]?.tasks?.find(task => task.taskId === "a")?.status).toBe("preparing");
+    expect(live.run.preparationRounds?.[0]?.units?.find(task => task.unitId === "a")?.status).toBe("preparing");
   } finally { gate.resolve(); }
   const snapshot = await running;
   expect(snapshot.run.status).toBe("completed");
@@ -310,8 +316,8 @@ test.each(["explicit", "omitted", "empty", "mode-only", "concurrency-only", "loo
   const round = snapshot.run.preparationRounds?.[0];
   expect(round).toMatchObject({ mode: "pipeline", concurrency: 2,
     lookahead: settings === "explicit" || settings === "lookahead-only" ? 2 : 10, status: "ready" });
-  expect(round?.tasks?.every(task => task.status === "ready" && task.durationMs !== null)).toBe(true);
-  expect(computeDuration(snapshot).preparation?.[0]?.tasks?.count).toBe(3);
+  expect(round?.units?.every(task => task.status === "ready" && task.durationMs !== null)).toBe(true);
+  expect(computeDuration(snapshot).preparation?.[0]?.units?.count).toBe(3);
   expect(computeDuration(snapshot).readyQueue?.count).toBe(3);
   const markdown = renderMarkdown(snapshot, { duration: computeDuration(snapshot) });
   expect(markdown).toContain("环境准备耗时");
@@ -380,11 +386,11 @@ test("continue records invalid preparation failures without retrying or fabricat
   };
   const snapshot = await runEngine({ components, config, signal: new AbortController().signal });
   expect(snapshot.run.status).toBe("error");
-  expect(snapshot.pendingTaskIds).toEqual([]);
-  expect(snapshot.records.map(record => record.key.taskId).sort()).toEqual(["a", "b", "c"]);
-  expect(snapshot.records.find(record => record.key.taskId === "a")).toMatchObject({ executionStatus: "failed", solve: null, verdict: null });
-  expect((await components.store.listAttempts()).filter(attempt => attempt.key.taskId === "a")).toHaveLength(1);
-  expect(snapshot.run.preparationRounds?.[0]?.tasks?.find(task => task.taskId === "a")?.error).toContain("[redacted]");
+  expect(snapshot.pendingUnitIds).toEqual([]);
+  expect(snapshot.records.map(record => record.key.unitId).sort()).toEqual(["a", "b", "c"]);
+  expect(snapshot.records.find(record => record.key.unitId === "a")).toMatchObject({ executionStatus: "failed",  });
+  expect((await components.store.listAttempts()).filter(attempt => attempt.key.unitId === "a")).toHaveLength(1);
+  expect(snapshot.run.preparationRounds?.[0]?.units?.find(task => task.unitId === "a")?.error).toContain("[redacted]");
   expect(JSON.stringify(snapshot)).not.toContain("fixture-key");
 });
 
@@ -408,14 +414,14 @@ test("preparation abort cancels a live solver and drains both stages", async () 
   const running = runEngine({ components, config, signal: new AbortController().signal });
   const assertion = expect(running).rejects.toThrow("bad recipe");
   await entered.promise;
-  await vi.waitFor(async () => expect((await components.store.snapshot()).run.preparationRounds?.[0]?.tasks?.find(task => task.taskId === "c")?.status).toBe("preparing"));
+  await vi.waitFor(async () => expect((await components.store.snapshot()).run.preparationRounds?.[0]?.units?.find(task => task.unitId === "c")?.status).toBe("preparing"));
   fail.resolve();
   await assertion;
   expect(drained).toBe(true);
   const snapshot = await components.store.snapshot();
   expect(snapshot.run.status).toBe("error");
-  expect(snapshot.records.find(record => record.key.taskId === "b")?.executionStatus).toBe("cancelled");
-  expect(snapshot.records.find(record => record.key.taskId === "a")?.executionStatus).toBe("failed");
+  expect(snapshot.records.find(record => record.key.unitId === "b")?.executionStatus).toBe("cancelled");
+  expect(snapshot.records.find(record => record.key.unitId === "a")?.executionStatus).toBe("failed");
 });
 
 test.each(["solve", "verify"] as const)("environment deadlines drain blocked %s preparation and let running tasks finish", async phase => {
@@ -439,16 +445,16 @@ test.each(["solve", "verify"] as const)("environment deadlines drain blocked %s 
   release.resolve();
   await entered.promise;
   const snapshot = await running;
-  expect(snapshot.records.find(record => record.key.taskId === "b")?.executionStatus).toBe("completed");
+  expect(snapshot.records.find(record => record.key.unitId === "b")?.executionStatus).toBe("completed");
   expect(snapshot.run.status).toBe("error");
   expect(snapshot.run.preparationRounds?.[0]?.status).toBe("error");
-  expect(snapshot.pendingTaskIds).toEqual([]);
-  expect(snapshot.records.filter(record => record.executionStatus === "failed").map(record => record.key.taskId).sort()).toEqual(["a", "c"]);
+  expect(snapshot.pendingUnitIds).toEqual([]);
+  expect(snapshot.records.filter(record => record.executionStatus === "failed").map(record => record.key.unitId).sort()).toEqual(["a", "c"]);
   expect(drained.sort()).toEqual(phase === "solve" ? ["a", "c"] : ["a:verify", "c:verify"]);
-  const timings = snapshot.run.preparationRounds?.[0]?.tasks;
+  const timings = snapshot.run.preparationRounds?.[0]?.units;
   for (const id of ["a", "c"]) {
-    const timing = timings?.find(task => task.taskId === id);
-    expect(timing?.phaseDurationMs[phase === "solve" ? "solveEnvironment" : "verifyEnvironment"]).toBeGreaterThan(0);
+    const timing = timings?.find(task => task.unitId === id);
+    expect(timing?.phaseDurationMs[phase === "solve" ? "solve" : "verify"]).toBeGreaterThan(0);
     expect(timing?.finishedAt).not.toBeNull();
   }
 });
@@ -477,8 +483,8 @@ test("external cancellation interrupts a pending readiness read and drains prepa
 
 test("model truncation replans a pipeline task with a batch preparation barrier", async () => {
   const { components, config } = await fixture();
-  const prepareTasks = vi.spyOn(components.scheduler, "prepareTasks");
-  config.experiment.run.taskIds = ["a"];
+  const prepareUnits = vi.spyOn(components.scheduler, "prepareUnits");
+  config.experiment.run.unitIds = ["a"];
   config.experiment.run.timeoutSeconds = 2;
   let prepared = 0, calls = 0;
   components.environment.materialize = async spec => {
@@ -497,7 +503,7 @@ test("model truncation replans a pipeline task with a batch preparation barrier"
   expect(attempts[0]?.record?.readiness?.roundId).toBe(snapshot.run.preparationRounds?.[0]?.id);
   expect(attempts[1]?.record).toMatchObject({ executionStatus: "completed" });
   expect(attempts[1]?.record?.readiness).toBeUndefined();
-  expect(prepareTasks.mock.calls.map(call => call[2].settings?.mode)).toEqual(["pipeline", "batch"]);
+  expect(prepareUnits.mock.calls.map(call => call[2].settings?.mode)).toEqual(["pipeline", "batch"]);
 }, 15_000);
 
 test("pipeline rejects unsupported distributed scheduling explicitly", async () => {
@@ -519,7 +525,7 @@ test("attempt fail-fast stops ready dispatch before refilling its execution slot
   expect(started).toEqual(["a"]);
   expect(snapshot.records).toHaveLength(1);
   expect(snapshot.records[0]?.executionStatus).toBe("failed");
-  expect(snapshot.pendingTaskIds).toEqual(["b", "c"]);
+  expect(snapshot.pendingUnitIds).toEqual(["b", "c"]);
 });
 
 test("resume prepares only pending tasks and preserves the previous timing round", async () => {

@@ -13,7 +13,7 @@ const roots: string[] = [];
 async function directory() { const root = await mkdtemp(join(tmpdir(), "multimodal-runner-")); roots.push(root); return root; }
 afterEach(async () => { await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
 const image = { name: "figure.png", mediaType: "image/png", data: fixturePNG().toString("base64") };
-const key = { runId: "r", taskId: "t", attemptId: "a" };
+const key = { runId: "r", unitId: "t", attemptId: "a" };
 async function program(executable: string, args: string[], input: unknown, cwd: string) {
   const child = spawn(executable, args, { cwd, env: { ...process.env, EVALUATOR_MEDIA_OUTPUT: cwd }, windowsHide: true });
   const output: Buffer[] = []; const errors: Buffer[] = [];

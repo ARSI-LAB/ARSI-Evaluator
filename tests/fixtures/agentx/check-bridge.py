@@ -206,7 +206,7 @@ class Handler(BaseHTTPRequestHandler):
 server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
 thread = threading.Thread(target=server.serve_forever, daemon=True)
 thread.start()
-request = {"schemaVersion": 1, "key": {"runId": "controlled", "taskId": "point", "attemptId": "attempt"},
+request = {"schemaVersion": 1, "key": {"runId": "controlled", "unitId": "point", "attemptId": "attempt"},
            "workload": {"schemaVersion": 1, "kind": "agentx", "variant": "256k", "mode": "smoke",
                         "durationSeconds": 2, "seed": 42, "concurrency": 1,
                         "dataset": "semianalysisai/cc-traces-weka-062126-256k",

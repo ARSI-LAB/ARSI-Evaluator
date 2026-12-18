@@ -10,9 +10,9 @@ const roots: string[] = [];
 async function context(): Promise<AttemptContext> {
   const root = await mkdtemp(join(tmpdir(), "dsh-protocol-"));
   roots.push(root);
-  const paths = { root, agent: join(root, "agent"), verifier: join(root, "verifier"), artifacts: join(root, "artifacts") };
+  const paths = { root, execution: join(root, "agent"), validation: join(root, "verifier"), products: join(root, "artifacts") };
   await Promise.all(Object.values(paths).map(path => mkdir(path, { recursive: true })));
-  return { key: { runId: "run", taskId: "task", attemptId: "attempt" }, paths, signal: new AbortController().signal };
+  return { key: { runId: "run", unitId: "task", attemptId: "attempt" }, paths, signal: new AbortController().signal };
 }
 async function* bytes(text: string) { yield Buffer.from(text); }
 const opening = [
@@ -41,7 +41,7 @@ test.each([{ label: "DSH", code: 1 }, { label: "DSH", code: 0 }, { label: "DEEPA
     { ...value, warning: warning => warnings.push(warning) }, "", undefined, label);
     expect(result.finalText).toBe("partial answer");
     expect(warnings).toEqual([expect.objectContaining({ code: "SOLVER_OUTPUT_LIMIT" })]);
-    const trajectory = await readFile(join(value.paths.agent, "trajectory.json"), "utf8");
+    const trajectory = await readFile(join(value.paths.execution, "trajectory.json"), "utf8");
     expect(trajectory).toContain('"type":"warning"');
     expect(trajectory).toContain('"reason":{"kind":"max-tokens"}');
     expect(trajectory).toContain('"status":"completed"');
@@ -86,8 +86,8 @@ test("does not use an earlier completed turn to accept a partially executed next
 test("keeps the full output reference and the real status with concurrent pending calls", async () => {
   const value = await context();
   const text = "complete output\n".repeat(20000);
-  await mkdir(join(value.paths.agent, "tool-outputs"));
-  await writeFile(join(value.paths.agent, "tool-outputs", "call.txt"), text);
+  await mkdir(join(value.paths.execution, "tool-outputs"));
+  await writeFile(join(value.paths.execution, "tool-outputs", "call.txt"), text);
   const event = { type: "tool_result", callId: "call", status: "error", result: "preview", truncated: true,
     originalBytes: Buffer.byteLength(text), resultRef: "agent/tool-outputs/call.txt",
     sha256: createHash("sha256").update(text).digest("hex") };
@@ -98,12 +98,12 @@ test("keeps the full output reference and the real status with concurrent pendin
     { type: "tool_result", callId: "second", status: "completed", result: "ok" },
     ...closing, { type: "final", text: "answer" }]), value, "");
   expect(result.finalText).toBe("answer");
-  const trajectory = await readFile(join(value.paths.agent, "trajectory.json"), "utf8");
+  const trajectory = await readFile(join(value.paths.execution, "trajectory.json"), "utf8");
   expect(trajectory).toContain('"truncated":true');
   expect(trajectory).toContain('"callId":"call"');
   expect(trajectory).toContain('"status":"error"');
   expect(trajectory).toContain('"resultRef":"agent/tool-outputs/call.txt"');
-  const session = await readFile(join(value.paths.agent, "session.jsonl"), "utf8");
+  const session = await readFile(join(value.paths.execution, "session.jsonl"), "utf8");
   expect(session).toContain(JSON.stringify(event));
 });
 
@@ -116,7 +116,7 @@ test("never guesses a call or outcome from a bare truncated result", async () =>
 
 test.each(["missing", "checksum", "size", "escape", "symlink", "metadata", "no-reference"])("rejects %s tool output evidence", async kind => {
   const value = await context();
-  const directory = join(value.paths.agent, "tool-outputs");
+  const directory = join(value.paths.execution, "tool-outputs");
   await mkdir(directory);
   const text = "full text";
   const event: Record<string, unknown> = { type: "tool_result", callId: "call", status: "completed", result: "preview",
@@ -144,22 +144,22 @@ test.each(["missing", "checksum", "size", "escape", "symlink", "metadata", "no-r
 
 test("an abnormal exit retains already verified output evidence", async () => {
   const value = await context();
-  await mkdir(join(value.paths.agent, "tool-outputs"));
-  await writeFile(join(value.paths.agent, "tool-outputs", "call.txt"), "retained");
+  await mkdir(join(value.paths.execution, "tool-outputs"));
+  await writeFile(join(value.paths.execution, "tool-outputs", "call.txt"), "retained");
   await expect(consumeDsh(handle([...opening,
     { type: "tool_call", callId: "call", tool: "bash", input: {} },
     { type: "tool_result", callId: "call", status: "completed", result: "preview", truncated: true,
       originalBytes: 8, resultRef: "agent/tool-outputs/call.txt", sha256: createHash("sha256").update("retained").digest("hex") },
   ], 137), value, "")).rejects.toMatchObject({ code: "SOLVER_PROCESS_CRASHED" });
-  expect(await readFile(join(value.paths.agent, "tool-outputs", "call.txt"), "utf8")).toBe("retained");
-  expect(await readFile(join(value.paths.agent, "trajectory.json"), "utf8")).toContain('"resultRef"');
+  expect(await readFile(join(value.paths.execution, "tool-outputs", "call.txt"), "utf8")).toBe("retained");
+  expect(await readFile(join(value.paths.execution, "trajectory.json"), "utf8")).toContain('"resultRef"');
 });
 
 test("cancellation keeps output files and the reference received before stopping", async () => {
   const value = await context();
   const controller = new AbortController();
-  await mkdir(join(value.paths.agent, "tool-outputs"));
-  await writeFile(join(value.paths.agent, "tool-outputs", "call.txt"), "retained");
+  await mkdir(join(value.paths.execution, "tool-outputs"));
+  await writeFile(join(value.paths.execution, "tool-outputs", "call.txt"), "retained");
   const records = [...opening, { type: "tool_call", callId: "call", tool: "bash", input: {} },
     { type: "tool_result", callId: "call", status: "completed", result: "preview", truncated: true,
       originalBytes: 8, resultRef: "agent/tool-outputs/call.txt", sha256: createHash("sha256").update("retained").digest("hex") }];
@@ -169,14 +169,14 @@ test("cancellation keeps output files and the reference received before stopping
     controller.abort(new DOMException("cancelled", "AbortError"));
   })();
   await expect(consumeDsh(process, { ...value, signal: controller.signal }, "")).rejects.toMatchObject({ name: "AbortError" });
-  expect(await readFile(join(value.paths.agent, "tool-outputs", "call.txt"), "utf8")).toBe("retained");
-  expect(await readFile(join(value.paths.agent, "trajectory.json"), "utf8")).toContain('"resultRef"');
+  expect(await readFile(join(value.paths.execution, "tool-outputs", "call.txt"), "utf8")).toBe("retained");
+  expect(await readFile(join(value.paths.execution, "trajectory.json"), "utf8")).toContain('"resultRef"');
 });
 
 test("reports an interrupted process exit and persists it rather than blaming the JSON protocol", async () => {
   const value = await context();
   await expect(consumeDsh(handle(opening, 137), value, "")).rejects.toMatchObject({ code: "SOLVER_PROCESS_CRASHED" });
-  expect(await readFile(join(value.paths.agent, "trajectory.json"), "utf8")).toContain('"exit":{"code":137,"signal":null}');
+  expect(await readFile(join(value.paths.execution, "trajectory.json"), "utf8")).toContain('"exit":{"code":137,"signal":null}');
 });
 
 test("keeps a model rejection's specific diagnostic instead of replacing it with exit 1", async () => {

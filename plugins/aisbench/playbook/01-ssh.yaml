@@ -1,26 +1,29 @@
-mode: infer-engine
-target:
-  service:
-    model: ${MODEL_NAME}
-    base_url: ${MODEL_ENDPOINT}
-    api_key: ${MODEL_API_KEY}
-  load:
-    tokenizer: /data/tokenizers/model
-    ssh:
-      host: benchmark-server
-      user: benchmark
-      port: 22
-      identityFile: ${SSH_IDENTITY_FILE}
-    aisbench:
-      podInfo:
-      - 127.0.0.1:8000
-      pythonExecutable: /opt/conda/envs/aisbench/bin/python
-      aisbenchWorkPath: /opt/benchmark
-      workRoot: /data/evaluator/aisbench
-      pollIntervalSeconds: 10
-      version: ${AISBENCH_VERSION}
+protocol: infer-engine
 benchmark:
   name: aisbench
+output:
+  directory: ../../../results/aisbench-ssh
+evaluation:
+  target:
+    service:
+      model: ${MODEL_NAME}
+      base_url: ${MODEL_ENDPOINT}
+      api_key: ${MODEL_API_KEY}
+    load:
+      tokenizer: /data/tokenizers/model
+      ssh:
+        host: benchmark-server
+        user: benchmark
+        port: 22
+        identityFile: ${SSH_IDENTITY_FILE}
+      aisbench:
+        podInfo:
+          - 127.0.0.1:8000
+        pythonExecutable: /opt/conda/envs/aisbench/bin/python
+        aisbenchWorkPath: /opt/benchmark
+        workRoot: /data/evaluator/aisbench
+        pollIntervalSeconds: 10
+        version: ${AISBENCH_VERSION}
   workload:
     type: synthetic-text
     inputTokens: 2048
@@ -35,6 +38,4 @@ benchmark:
       seed: 42
     testType: stream
     requestRate: 0
-  concurrency: [16]
-output:
-  directory: ../../../results/aisbench-ssh
+  concurrency: [ 16 ]

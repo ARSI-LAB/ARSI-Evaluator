@@ -2,11 +2,17 @@
 
 > [English](./concurrency.md) | 中文
 
-本地默认使用流水线，环境就绪的题目在有空闲执行位置时立即开始解题；准备并发默认等于 `scheduler.concurrency`，无需额外填写 `run.preparation`。Ray 仍使用整批准备屏障。本文说明任务并发、准备预算、执行与清理的关系。第一次使用请先看[两题快速上手](quick-start.zh-CN.md)。
+先分清两个数字。`scheduler.concurrency` 限制能同时执行多少个任务。`run.preparation.concurrency` 限制同时准备多少个任务的依赖。推理压测要调的是服务同时处理的请求数或会话数，请看[负载并发](benchmarks/inference-workloads.zh-CN.md)。内置算子评测在本机串行执行。
 
-![质量评测先准备资源再派发 attempt，求解和验证后释放资源，最后收集并提交结果](imgs/03-flowchart-attempt-execution-v2.png)
+| 任务如何准备 | 何时开始执行 |
+| --- | --- |
+| 本地流水线（常用于有准备计划的做题任务） | 单个任务准备好且有空位就开始，准备并发默认跟随执行并发 |
+| 本地整批或 Ray 整批 | 等本轮准备完成再派发 |
+| 题库没有提供准备计划 | 在执行节点按需准备，无法用流水线提前准备 |
 
-图中的“释放资源”表示单次 attempt 的最终清理；分离验证还会在阶段切换时提前回收求解环境。轨迹和产物可能在执行中写出，最终文件清单和结果在清理后提交。失败和取消也会尝试保留可收集的证据。
+调度器每次分发一个完整任务。比如多轮对话占用一个执行位置，对话内的步骤由该评测安排。成功、失败或取消后都会尝试清理并保存证据。跨任务共享资源的协议还可能限制并发。
+
+![调度器分发完整的评测单元，每次尝试都要准备输入、执行该领域的步骤、清理资源并保存证据](imgs/03-flowchart-attempt-execution-v2.png)
 
 ## 任务数量与滚动补位
 
@@ -28,7 +34,7 @@ HumanEval 的 Python 验证镜像和 `harbor-python` 的辅助验证镜像也计
 
 本地两种模式的准备并发都由 `run.preparation.concurrency` 控制，省略时使用 `scheduler.concurrency`；执行并发也未设置时，二者默认均为 1；Profile 显式声明的并发（例如 AgentX 的串行准备）仍采用该声明值。Ray 按节点槽位容量分配任务，该字段限制每节点准备并发，缺省采用 Scheduler 上限或已发现槽位。Docker 的共享运行时安装、任务镜像和验证器依赖都计入对应环境的准备时限。`manifest.json` 的 `preparationRounds` 保存准备政策、可选整轮上限、每题每环境的基础时限、有效并发、倍率、实际时限和时间记录；Ray 另记 `nodeConcurrency`。续跑创建新轮次，重新计算时限并保留历史。duration 指标与报告支持离线读取；历史记录没有单环境预算时显示未知，不根据整批预算推算。
 
-续跑要求配置、来源、外部插件和 Solver 身份匹配，允许使用更新并重新构建后的 Evaluator 代码。更换准备模式后应新建 run；历史结果可离线报告，详见[续跑说明](usage.zh-CN.md#续跑与重建报告)。
+续跑要求配置、来源、外部插件和 Solver 身份匹配，允许使用更新并重新构建后的 Evaluator 代码。更换准备模式后应新建 run；当前格式的结果可离线报告，详见[续跑说明](usage.zh-CN.md#续跑与重建报告)。
 
 网络访问只在对应请求、下载或拉取操作内有限重试。重试耗尽后记录失败，不自动创建新 Attempt。运行中和结束后的显式手动命令见[网络操作重试与手动补测](network-retry.zh-CN.md)。
 
@@ -36,9 +42,11 @@ HumanEval 的 Python 验证镜像和 `harbor-python` 的辅助验证镜像也计
 
 质量型 Benchmark 的 Agent 解题超时后，只要整题还有时间，默认停止解题并用已有产物运行 verifier。验证成功时保存实际结果和解题超时记录。为验证准备产物失败或 verifier 执行失败时，记录实际错误，评测无效。
 
-设为 `run.scoreAfterSolveTimeout: false` 时，解题超时跳过 verifier，整题计有效 0 分。整题在解题时耗尽 `run.timeoutSeconds` 也会跳过该步的 verifier。有效 0 分记录为 `executionStatus: agent_timeout`、`scoreStatus: valid` 和 `verdict: null`，清理和保存完成后补位，`--resume` 跳过此类任务。[run 配置](config.zh-CN.md#整题与阶段超时)
+设为 `evaluation.scoreAfterSolveTimeout: false` 时，解题超时跳过 verifier，整题计有效 0 分。整题在解题时耗尽 `run.timeoutSeconds` 也会跳过该步的 verifier。有效 0 分记录为 `executionStatus: timed-out`、`assessment.status: valid` 和 `result.payload.verdict: null`，清理和保存完成后补位，`--resume` 跳过此类任务。[run 配置](config.zh-CN.md#整题与阶段超时)
 
-性能型 AgentX 超时属于未完成测量，不产生正确率或零分；普通时限耗尽不能通过网络补测重做。
+Harness 已完成验证后，释放环境有单独的时限。即使清理结束时已经超过 `run.timeoutSeconds`，已得到的成绩仍然保留。超时或取消时已记录的用量也会保留，详见[结果文件](reference/results.zh-CN.md)。
+
+AgentX 超时属于未完成测量，不产生正确率或零分，也不能通过网络补测重做。使用 `evaluation.collect: all` 时，每个并发档先完成正式测量，恢复同一环境后再开始诊断。两轮证据分别保存在 `performance/` 和 `profiling/` 下。中断后，驱动要等待服务停止采集或远端作业退出。如果无法确认，框架记录 `cleanupStatus: unconfirmed`，即便设置了 `run.onError: continue` 也停止派发。请先核对服务端状态再启动新测量。
 
 模型请求传输超时等可恢复网络失败由模型 SDK 在同一会话内重试单次请求；预算耗尽后结束当前 Attempt，不从头求解。普通验证或框架阶段预算耗尽也不会自动补测。无效题保留未评分原因；得到有效零分后清除该题最新报告中的历史网络错误。阶段时限默认采用任务声明，只有显式 YAML 阶段配置才覆盖它；正常答错不补测。
 
@@ -49,7 +57,9 @@ run:
 
 资源清理或远程进程退出未确认时会停止派发，保留证据，不启动可能重叠的手动重跑。
 
-整批和流水线由本地 Scheduler 按 `run.preparation.mode` 选择，不会按任务数或资源自动切换。本地省略整个 `preparation` 或其中的 `mode` 时使用 `pipeline`，省略准备并发时使用执行并发；Ray 省略模式时使用 `batch`。AgentX 不支持流水线，其 Profile 明确设置串行整批准备。整批模式允许多个任务并行准备，但全部准备结束后才执行。两种模式及 Ray 节点调用相同的单题准备步骤，依次准备 Solver runtime、求解环境、验证环境和验证器依赖；显式手动补测也由 Scheduler 重新安排准备。
+在本地做题时，有准备计划的题库通常用 `pipeline`。要先准备好整批题目，设置 `run.preparation.mode: batch`。准备并发可以大于 1，全部准备结束后才执行。Ray 默认整批准备。手动补测时，调度器会重新安排所需的准备工作。
+
+实际设置以 `inspect` 展开的配置为准。AgentX、AISBench 和推荐负载都预设了 `batch`，准备并发为 1。调整每档压力请用 `evaluation.concurrency`。作答环境和私有验证环境的准备步骤仅适用于需要它们的题库。
 
 ## 本地整批并行准备
 
@@ -87,7 +97,7 @@ run:
 
 流水线下，明确网络准备失败可以有限补测；其他准备失败直接报错。已尝试准备但失败的题目保留诊断并记为 `invalid`，未开始准备的题仍为 pending。显式设置 `onError: abort` 会停止准备和派发并取消活跃任务；默认 `continue` 继续其余题，准备超时时允许已就绪及正在执行的题目完成，最终 run 仍标记 error。网络补测重新创建准备轮次和完整 Attempt。修改准备模式或并发后不能续跑旧配置的 run，须新开 run；相同配置续跑只重新准备未完成或无效题，跳过 Agent 解题超时。
 
-`manifest.json` 的 `preparationRounds.tasks` 记录每题准备排队、环境准备、求解／验证环境的耗时，以及 Docker 的任务镜像、Runtime 和 Solver 准备耗时、缓存来源。attempt 的 `readiness` 记录就绪后等待执行槽位的时间。duration 指标与 Markdown 报告支持离线读取；历史结果没有这些字段时保持未知。准备与执行的耗时有重叠，不能直接相加作为总墙钟。
+`manifest.json` 的 `preparationRounds[].units` 记录每题准备排队、环境准备、求解／验证环境的耗时，以及 Docker 的任务镜像、Runtime 和 Solver 准备耗时、缓存来源。attempt 的 `readiness` 记录就绪后等待执行槽位的时间。duration 指标与 Markdown 报告支持离线读取；没有采集到的字段保持未知。准备与执行的耗时有重叠，不能直接相加作为总墙钟。
 
 memory 表示同进程已完成缓存，shared 表示合并同进程正在准备的请求，image 表示已有镜像，built 表示新构建，reference 表示直接指定镜像引用；这些指标不表示 BuildKit 层缓存命中率。共享 Solver 安装继续复用，各题仍创建独立工作区及容器。流水线不支持 Ray，显式请求时会报错；Ray 保留原整批协议。
 
@@ -96,6 +106,8 @@ memory 表示同进程已完成缓存，shared 表示合并同进程正在准备
 本地整批及流水线模式默认输出 `[prepare]` 进度，不需要设置 `EVALUATOR_DEBUG`。Docker 任务镜像就绪后立即显示任务序号、ID、解题／验证用途、镜像准备耗时及缓存来源，例如 `Task 1/50 task=workbuddy/xxx Task image build completed; purpose=solve; elapsed 120.0s; source=new build`。缓存复用和直接指定镜像显示 `Task image ready`，不误报为重新构建。此时仍可能继续准备 Runtime 和 Solver；流水线的 `Environment ready` 表示整题环境已准备完成。Ray 节点也会回传环境准备和执行活动；交互终端的多任务显示规则见[实时执行预览](usage.zh-CN.md#实时执行预览)。
 
 ## 求解与验证的资源生命周期
+
+以下是 Harness 把作答和验证放在不同容器时的行为。压测或算子评测各自决定执行步骤。
 
 内置 Docker session 在导出前停止整个容器进程空间，再仅启动 Evaluator 的固定空闲入口供受控导出使用。静止后拒绝新的任务进程和写入请求。确认求解容器回收之后才创建验证容器；回收失败不进入验证。
 

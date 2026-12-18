@@ -5,11 +5,13 @@ import { isAbsolute, join, relative, sep } from "node:path";
 import type { ModelConfig, RuntimeAuth } from "../../core/contracts/config.js";
 
 import type { ProcessHandle } from "../../core/contracts/environment.js";
-import type { AttemptContext, PreparedSolver } from "../../core/contracts/solver.js";
-import type { SolveResult } from "../../core/contracts/result.js";
-import type { JsonValue, PublicTask } from "../../core/contracts/task.js";
+import type { PreparedSolver } from "../../domains/harness/contracts/solver.js";
+import type { AttemptContext } from "../../core/contracts/component.js";
+import type { SolveResult } from "../../domains/harness/contracts/result.js";
+import type { JsonValue } from "../../core/contracts/task.js";
+import type { PublicTask } from "../../domains/harness/contracts/task.js";
 import { canonicalJson } from "../../core/results/run-manifest.js";
-import type { SolverToolPolicy, WebToolNames } from "../../core/validation/solver-tool-policy.js";
+import type { SolverToolPolicy, WebToolNames } from "../shared/solver-tool-policy.js";
 import { AgentBundleError, type VerifiedBundle } from "./cli.js";
 
 

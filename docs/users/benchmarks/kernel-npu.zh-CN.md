@@ -2,7 +2,7 @@
 
 > [English](./kernel-npu.md) | 中文
 
-`kernel` 在昇腾 NPU 上验证已有候选，输出正确性、参考耗时、候选耗时和加速比，并可采集候选的详细硬件性能指标。`kernel-replay` 仅提交固定产物，不生成或修复代码，不调用模型。独立运行只需要 Evaluator、输入样例和 NPU 运行时。与 RSI 联合使用时，由 RSI Proposer 生成新候选，再通过完整 SDK 评测冻结产物；正确性、计时和详细 profiling 均由本协议完成。静态源码诊断、模型分析瓶颈和修改 kernel 由优化器负责。
+`kernel` 在昇腾 NPU 上验证已有候选，输出正确性、参考耗时、候选耗时和加速比，并可采集候选的详细硬件性能指标。`operator` 仅提交固定产物，不生成或修复代码，不调用模型。独立运行只需要 Evaluator、输入样例和 NPU 运行时。与 RSI 联合使用时，由 RSI Proposer 生成新候选，再通过完整 SDK 评测冻结产物；正确性、计时和详细 profiling 均由本协议完成。静态源码诊断、模型分析瓶颈和修改 kernel 由优化器负责。
 
 ![NPU 算子评测先对照参考结果检查正确性，通过后计时并报告耗时与加速比，也可选择采集详细性能指标](imgs/01-flowchart-kernel-npu.png)
 
@@ -14,7 +14,7 @@
 
 先按[安装指南](../installation.zh-CN.md)准备 Evaluator 依赖。AgentBundle SDK 由 pnpm 从 GitHub 自动下载并构建，不需要同级源码仓库；即使不使用 AgentBundle Solver，内置插件的静态导入仍需要该依赖。
 
-需要 Linux、可用 NPU、CANN、torch、torch_npu、triton-ascend；详细采集模块还依赖 pandas、NumPy 和 Jinja2。Python 应使用已验证可运行算子的解释器；启动前加载其 CANN 环境。仅支持 `local` 环境与 `local` 调度器，并发固定为 1；确保指定设备没有其他计时任务。验证由本 Benchmark 内置 worker 执行，不能另配 `benchmark.verifier`。仅运行可信候选。Python 使用当前系统账户的权限，可以访问该账户的文件与进程。运行模型生成的代码时，使用独立评测账户或主机，并将模型凭据与私有文件保存在其权限范围之外。
+需要 Linux、可用 NPU、CANN、torch、torch_npu、triton-ascend；详细采集模块还依赖 pandas、NumPy 和 Jinja2。Python 应使用已验证可运行算子的解释器；启动前加载其 CANN 环境。仅支持 `local` 环境与 `local` 调度器，并发固定为 1；确保指定设备没有其他计时任务。验证由本 Benchmark 内置 worker 执行，不能另配 `evaluation.verifier`。仅运行可信候选。Python 使用当前系统账户的权限，可以访问该账户的文件与进程。运行模型生成的代码时，使用独立评测账户或主机，并将模型凭据与私有文件保存在其权限范围之外。
 
 kernel worker 按白名单继承 Python 和 CANN 路径、编译器设置、设备绑定等运行时变量。模型密钥应仅由调用模型的进程持有。
 
@@ -25,7 +25,7 @@ cp playbook/kernel/existing.yaml experiment.yaml
 arsi-evaluator run experiment.yaml
 ```
 
-使用 `mode: operator` 和 `benchmark.config.manifest` 即可选择本地清单。Kernel 使用本地执行器和内置验证，运行、诊断和离线报告均无需模型凭据。
+选择 `protocol: operator` 和 `benchmark.name: kernel`。把候选清单路径填在 `benchmark.config.manifest` 下，Python 解释器填在 `benchmark.config.python` 下。算子评测直接运行已有代码并检查结果，省略 `services`、`evaluation` 和 `benchmark.scenario`。运行、检查环境和离线重建报告都不需要模型密钥。
 
 ## 选择操作
 
@@ -48,7 +48,7 @@ arsi-evaluator run experiment.yaml
 例如，在完整实验中使用以下 Benchmark 配置：
 
 ```yaml
-mode: operator
+protocol: operator
 benchmark:
   name: kernel
   config:
@@ -64,19 +64,19 @@ benchmark:
 
 `bench` 默认 seed 为 `[0]`、warmup 为 `25`、repeat 为 `100`，并且只接受一个 seed。`precision` 与 `evaluate` 默认 seeds 为 `[0, 1, 2]`，共用默认容差 `atol: 0.001`、`rtol: 0.001`，不按张量 dtype 切换默认值。`evaluate` 默认 warmup 为 `5`、repeat 为 `20`；`precision` 不使用这些计时设置。`precision` 与 `bench` 拒绝 `profiling.enabled: true`；单独诊断请使用 `profile`。
 
-四种操作均支持清单任务选择、声明的多文件候选目录和来源锁，并使用下文的进程限制。严格 `precision` 结果保留正确性 assessment 和实际环境，但不含计时证据。`bench` 结果只证明候选耗时，不能证明数值正确性或严格契约检查通过。
+所有操作均支持清单任务选择、声明的多文件候选目录和来源锁，并使用下文的进程限制。严格 `precision` 结果保留正确性 assessment 和实际环境，但不含计时证据。`bench` 结果只证明候选耗时，不能证明数值正确性或严格契约检查通过。
 
 ## 任务文件
 
 参考、候选及依赖均使用清单目录内的相对路径。每个任务都要声明候选导入目录 `candidateRoot`，单文件任务也是如此。候选入口放在该目录内，参考放在目录外。`candidate` 指定入口，`files` 列出其余所需文件，包括包初始化文件、参考依赖和候选资源。候选源文件必须是普通文件，路径中不得包含符号链接。
 
-四种操作均保留声明的包结构。例如，入口 `candidate/kernels/kernel.py` 可以从 `.tiling` 导入函数，清单需列出 `candidate/kernels/__init__.py` 和 `candidate/kernels/tiling.py`。参考从清单目录导入模块。参考与候选运行在同一 Python 进程，顶层辅助模块应使用不同名称。
+所有操作均保留声明的包结构。例如，入口 `candidate/kernels/kernel.py` 可以从 `.tiling` 导入函数，清单需列出 `candidate/kernels/__init__.py` 和 `candidate/kernels/tiling.py`。参考从清单目录导入模块。参考与候选运行在同一 Python 进程，顶层辅助模块应使用不同名称。
 
 Profiling 将声明的候选文件复制到独立目录。`profiling.metadata.sources.candidateFiles` 按相对候选根的路径排序，记录每个文件及其 SHA-256。缓存标识包含入口路径、所有候选文件和内核选择策略。SDK 的缓存标识还包含参考路径、锁定的参考依赖和运行时文件。任何辅助文件变化都会使缓存失效。所有操作均使用清单声明的完整来源清单。
 
 Profiling 优先选择入口中的第一个 Triton `@jit` 函数，再按路径顺序检查已声明的 Python 辅助模块。如果都没有定义该函数，则使用入口文件的主文件名。`metadata.kernelSelection` 记录选择策略、源路径和选中的名称。
 
-Ascend C 任务（`format: ascendc`）要求严格契约和单个 seed。候选和参考实现均无需 Triton 时，环境记录中的 Triton 版本可以为空。`evaluate` 完成后，`verdict.details.hotspots` 按预热后候选设备核的累计耗时排名，同耗时按名称排序。每项记录核名称、启动次数、累计耗时（微秒）及其占候选设备总耗时的比例。要用 msprof 采集排名第一的核，将完整热点记录作为同一候选、case 和 seed 的 `assessedHotspots` 传给 `profile`。记录中的 `candidateTreeSha256` 标识入口路径和全部已锁定的候选文件。候选文件有改动或旧记录缺少此摘要时，重新运行 `evaluate`。
+Ascend C 任务（`format: ascendc`）要求严格契约和单个 seed。候选和参考实现均无需 Triton 时，环境记录中的 Triton 版本可以为空。`evaluate` 完成后，`result.payload.details.hotspots` 按预热后候选设备核的累计耗时排名，同耗时按名称排序。每项记录核名称、启动次数、累计耗时（微秒）及其占候选设备总耗时的比例。要用 msprof 采集排名第一的核，将完整热点记录作为同一候选、case 和 seed 的 `assessedHotspots` 传给 `profile`。记录中的 `candidateTreeSha256` 标识入口路径和全部已锁定的候选文件。候选文件有改动或旧记录缺少此摘要时，重新运行 `evaluate`。
 
 ```json
 {
@@ -118,7 +118,7 @@ Manifest 的任务可提供 `contract`，包含 caseId、输入张量契约、�
 }
 ```
 
-严格成功要求所有检查通过，并取得 Python、torch、torch_npu、Triton、CANN、驱动、设备与可见设备的实际身份。缺少环境身份属于无效测量。`verdict.details.assessment` 保存检查和实际设置；Benchmark 会核对请求的 seeds 和容差；`evaluate` 还会核对 warmup、repeat 和计时证据。
+严格成功要求所有检查通过，并取得 Python、torch、torch_npu、Triton、CANN、驱动、设备与可见设备的实际身份。缺少环境身份属于无效测量。`result.payload.details.assessment` 保存检查和实际设置；Benchmark 会核对请求的 seeds 和容差；`evaluate` 还会核对 warmup、repeat 和计时证据。
 
 严格计时保存 schemaVersion 2 / `profiler-flow/v1` 证据，通过 CPU→NPU flow 关联分配设备 kernel 到 profiler Step。原 CSV Step Id 原样保留，不改写，也不作为唯一关联依据。审计拒绝缺失或歧义证据并排除 warmup Step。均值包含每次调用的全部设备 kernel，不包含主机发射时延；CSV 与 trace 随结果保存。公共 SDK 导出契约、assessment、计时证据解析和逐样本审计接口。
 
@@ -129,7 +129,7 @@ Manifest 的任务可提供 `contract`，包含 caseId、输入张量契约、�
 NPU backend 负责 Python/msprof 执行、设备绑定和清理；Benchmark 负责任务身份与裁决验证。默认 `operation: evaluate` 在精度和计时成功后可采集诊断。独立 `operation: profile` 默认使用单 seed `[0]` 并启用新采集，可按清单逐个处理所选任务。显式配置须保持单 seed、`profiling.enabled: true` 和 `cacheEnabled: false`。该操作跳过精度与计时，返回不带候选分数的 performance 结果。
 
 ```yaml
-mode: operator
+protocol: operator
 benchmark:
   name: kernel
   config:
@@ -196,7 +196,7 @@ Replay 使用未修改的 `problem.get_inputs()` 和配置中的第一个 seed�
 
 `KA_MSPROF_CACHE_DISABLED=1` 会禁用磁盘缓存，即使显式设置了 `cacheDir`。否则目录依次取 `cacheDir`、`KA_MSPROF_CACHE_DIR`、`~/.kernel_agent/msprof_cache`。命中要求候选字节、候选树的布局及各文件哈希、参考哈希、case、seed、warmup、collection 与设备范围一致；缓存中的 replay 元数据会重新校验，仍可读取的缓存 profile 证据复制到当前 attempt。`profiling.metadata.cacheRequested`、`cacheEnabled` 与 `cacheHit` 分别表示缓存请求、实际启用和复用。
 
-发布已完成的独立诊断前，Benchmark 核对有效 case/seed/warmup/collection、trace 可用状态、冻结候选与参考哈希、完整候选树证据，以及 replay 逻辑设备 0；不匹配属于验证失败。采集失败返回 `verdict.details.status: unavailable`、`verdict.passed: null`，不包含候选分数，与完整评测中的候选不正确区分。
+独立采集完成后，Evaluator 会核对 case、seed、预热次数、采集选项、trace 的可用状态、候选和参考文件的摘要、候选目录中的文件清单，以及回放使用的逻辑设备 0。若核对失败，结果无效。若诊断返回 `result.payload.details.status: unavailable`，`assessment.status` 也为 `unavailable`，表示这次没有拿到测量数据。
 
 指标解析沿用 ngo-agent 的 block 表、末行选择和数值保留三位小数。空白、非数值和非有限 CSV 单元格不进入逐 block 指标，真实零值保留。Roofline 缺少的输入保持 null。依赖硬编码硬件规格推导的 UB 占比与核利用率标为不可用；硬件事实来自已核实上下文。Roofline 优先检查欠利用：最高管道利用率低于 0.8 时判为 `no`；否则利用率不低于 0.4 的管道按 scalar → vec → mte2 → mte3 顺序归类。Roofline 分类只提供方向，不能证明加速。Profiler 耗时不替代 referenceMs/candidateMs。
 
@@ -215,11 +215,15 @@ Replay 使用未修改的 `problem.get_inputs()` 和配置中的第一个 seed�
 
 ## 指标与结果
 
-`evaluate` 与 `precision` 使用 `quality` 类型，`bench` 与 `profile` 使用 `performance` 类型。Quality 结果的 `passed/score` 只表示输出等价性，通过为 1，候选错误或不正确为 0。正确但更慢的候选仍为通过，`speedup < 1`。Performance 操作的 `verdict.passed: null`，不带候选分数；不能用其结果证明正确性或加速比。
+每个候选的结果在 `kernels/<directory>/attempts/<attempt-id>/result.json`。同一目录中的 `candidate/identity.json` 保存候选文件的摘要。先按[结果说明](../reference/results.zh-CN.md)确认这次执行是否拿到有效结果。
+
+- `evaluate`、`precision`、`full-call` 都检查正确性。`assessment.passed` 表示是否通过，`assessment.score` 通过为 1，未通过为 0。速度另算，正确但更慢的候选仍然通过。
+- `bench` 只计时，`profile` 只采集性能数据。两者的 `assessment` 都省略 `passed` 和 `score`。原始记录中的 `result.payload.passed` 为 `null`，不能据此判断正确性。
+- `result.payload.details` 保存实际测量值。`evaluate` 的 `speedup` 小于 1 表示候选更慢。`full-call` 的时间在 `fullCall.meanMs` 中，代表整轮调用的平均时长。
 
 评测使用随包发布的 NPU 计时器，并将计时模块纳入来源锁。`evaluate` 的参考与候选均使用 `triton_only=False`，统计整个调用中所有设备 kernel 的耗时，不含 CPU 发射开销。`bench` 使用 `triton_only=True`，保留候选 Triton kernel 的纯计时范围。`precision` 不调用计时器。内置计时器保留真实 ReduceSum 等归约耗时，逐行验证 CSV 耗时是否为有限非负数；缺列、空数据、记录数不完整或非正总耗时均视为无效测量。预热在有效样本之外，耗时单位为 ms。`evaluate` 计时使用最后一个测试种子的输入，`bench` 使用唯一 seed 的输入；多种 shape 应拆成独立任务。
 
-`metrics.json` 的 `metrics["kernel"]` 字段包含：
+从 `metrics/index.json` 查找正确性、计时、加速比和诊断文件。下表列出各文件 `data` 中的主要统计量。
 
 | 字段 | 含义 |
 | --- | --- |
@@ -237,9 +241,9 @@ Replay 使用未修改的 `problem.get_inputs()` 和配置中的第一个 seed�
 
 `faster` 按加速比严格大于 1 计数，不代表统计显著提升；接近 1 的差异需要重复实验判断。运行前保持驱动和 Python 依赖版本一致，来源锁不替代环境版本管理。
 
-`evaluate`、`precision` 和 `bench` 的 attempt 保存 `verifier/kernel-result.json`；独立 profiling 将校验后的诊断回执保存为 `verifier/kernel-profile-result.json`。Profiling 保存 `verifier/kernel-profile.json`、`kernel-profile.raw.json` 和 `kernel-profile_profiling_root/` 产物树，包含 replay 元数据、原始 CSV、请求的 trace、`profiling/original-result.json` 和日志。通过 `profiling.artifacts` 获取相对 verifier 的实际路径。每次采集都有独立的 replay 结果、profiler 输出和 Triton 缓存。kernel 的产物列表指向选中的采集，顶层列表另保留失败尝试以供排查。失败时查看 `profiling.error` 和 `profiling/logs/profiler.log`。同一日志目录中的 `console.log` 对应首次尝试，`console-attempt-N.log` 对应第 N 次尝试。超时没有完整结果时查看 attempt 的 `errors`；框架负责停止 worker 进程组。已保存结果支持离线报告重建。
+`precision` 写入 `correctness/result.json`，`bench` 和 `full-call` 写入 `performance/result.json`。`evaluate` 一次执行，正确性和实际产生的计时分开保存。诊断文件位于 `profiling/`，包括 `summary.json`、`raw.json` 和 `raw/` 原生目录。独立采集另存 `receipt.json`。`profiling.artifacts` 的路径相对 `profiling/`。采集失败时查看 `profiling.error` 及原始日志，超时查看尝试的 `errors`。
 
-`report.md` 展示所选 block、指标、L2 结论、采集状态及证据链接。`metrics.json` 记录总体覆盖率与逐题摘要。RSI 需要性能反馈时读取 `tasks/<task-key>/attempts/<attempt-id>/result.json` 的 `verdict.details.profiling`：
+`report.md` 展示所选 block、指标、L2 结论、采集状态及证据链接。`metrics/execution/profiling.json` 记录总体覆盖率与逐题摘要。RSI 需要性能反馈时读取 `kernels/<directory>/attempts/<attempt-id>/result.json` 的 `result.payload.details.profiling`：
 
 ```text
 profiling.status / error                    # 采集状态与错误
@@ -260,7 +264,9 @@ profiling.artifacts                        # 相对 verifier/ 的原始证据路
 
 已完成的采集在 profile 和 kernel 元数据中都要求 `kernel-original-f542-v1`。重放回执和诊断协议均记录实际使用的 `inputUnmodified`。
 
-调用方通过 `executionStatus`、`scoreStatus`、`verdict.passed` 判断原有正确性和计时是否有效，通过 `profiling.status` 单独判断详细采集是否返回结果；采集失败不等于候选不正确。需要消费数值指标时还应检查所需字段实际存在且为有限数值，不能仅看进程退出码。该能力沿用 Evaluator CLI 和 Node.js SDK，不新增 HTTP 服务；Python 调用方可用子进程执行 CLI 后读取上述 JSON。报告重建从已保存 JSON 计算，不调用模型或再次运行 NPU。
+检查 `executionStatus` 和 `assessment.status` 后，有正确性结论时读 `assessment.passed`。如果请求了详细采集，再检查 `result.payload.details.profiling.status`。采集失败时，已有的精度结果可能仍然有效。计算加速比等指标前，确认需要的数值存在且有限。
+
+Node.js 可用 `operatorResult(record)` 读取算子结果。Python 可以调用 CLI 后读取上述 JSON。`report` 读取当前版本保存的记录，不需要模型或 NPU。中断后可用相同配置和来源续跑。输出目录中有多次运行时，给 `--resume` 指定运行 ID。
 
 ```bash
 # 使用 run 输出的结果目录；无需模型凭证或重新执行算子。
@@ -279,10 +285,12 @@ arsi-evaluator run experiment.yaml --resume
 
 SDK 先检查精度，再开始计时。候选入口缺失或签名不匹配时，精度判定失败并记录 `candidateAbiFailure`。精度失败时样本列表为空，均值为 null。构建、复位和执行错误记为基础设施故障。
 
-每轮用一对 NPU Event 测量全部复位和调用。`verdict.details.fullCall` 记录 case、seed、调用 ID、适配器摘要、环境、容差、有效轮次的样本（毫秒）及其算术均值。预热轮次不计入均值。
+每轮用一对 NPU Event 测量全部复位和调用。`result.payload.details.fullCall` 记录 case、seed、调用 ID、适配器摘要、环境、容差、有效轮次的样本（毫秒）及其算术均值。预热轮次不计入均值。
 
 ## 与 RSI 框架对接
 
-RSI 的 `application.kernel` 封存候选源码，`proposer.operator` 生成改动，`evaluator.operatorbench` 通过完整 `Evaluator.run()` SDK 调用 kernel Benchmark 与 kernel-replay Solver。RSI 安装固定提交的 `arsi-evaluator`，通过实验配置选择相同的 Benchmark 操作。Measurement 证据链接原生结果与 verifier 产物；证据可用性及校准用于标记可信度，与候选生成区分。
+RSI 的 `application.kernel` 封存候选源码，`proposer.operator` 生成改动，`evaluator.operatorbench` 通过完整 `Evaluator.run()` SDK 调用 kernel Benchmark 与 operator 协议。RSI 安装固定提交的 `arsi-evaluator`，通过实验配置选择相同的 Benchmark 操作。Measurement 证据链接原生结果与 verifier 产物；证据可用性及校准用于标记可信度，与候选生成区分。
 
 SDK 拥有运行资产、依赖和 prepare/build 生命周期。契约与计时验证通过公共导出消费。独立安装包测试只能证明打包和软件链路，真实精度与性能仍须在 NPU 验证。
+
+[产物规范](../reference/artifacts.zh-CN.md)

@@ -1,3 +1,7 @@
+import { executionAccess } from "../../src/core/validation/environment-access.js";
+import { createHash } from "node:crypto";
+import { harnessIdentity } from "../fixtures/results/store-fixture.js";
+import { harnessProtocol } from "../../src/domains/harness/benchmarks/protocol.js";
 import { randomUUID } from "node:crypto";
 import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { execFile } from "node:child_process";
@@ -9,18 +13,18 @@ import { expect, test } from "vitest";
 import type { RunComponents } from "../../src/core/contracts/components.js";
 import { runTask } from "../../src/core/execution/run-task.js";
 import { onDemand } from "../../src/core/preparation/task-preparation.js";
-import { safeTaskKey } from "../../src/core/artifacts/artifacts.js";
+import { unitDigest } from "../../src/core/artifacts/artifacts.js";
 import { DockerEnvironment } from "../../src/plugins/environments/docker/environment.js";
 import { PINNED_NODE_IMAGE } from "../../src/infrastructure/containers/runtime-contract.js";
 import { LocalRunStore } from "../../src/plugins/stores/local.js";
 import { LocalScheduler } from "../../src/plugins/schedulers/local/scheduler.js";
 import { readProcess } from "../../src/infrastructure/process/output.js";
-import { trajectoryLines } from "../fixtures/results/store-fixture.js";
+import { fixtureTrajectory } from "../fixtures/results/store-fixture.js";
 import { restoreLogOwnersSource } from "../../src/infrastructure/containers/log-ownership.js";
 import { dshOutputRuntimeFile } from "../../src/runtimes/dsh/runtime.js";
 import type { EnvironmentSession } from "../../src/core/contracts/environment.js";
 import { readAtif } from "../../src/core/artifacts/read-atif.js";
-import { AgentXReplaySolver, parseAgentXReplayConfig } from "../../src/plugins/solvers/agentx-replay.js";
+import { AgentXReplayDriver, parseAgentXReplayConfig } from "../../src/domains/inference-engine/drivers/agentx-replay.js";
 import { profileExport, workload, writeBridgeTrajectory } from "../fixtures/agentx/export.js";
 
 const enabled = process.env.EVALUATOR_TEST_DOCKER === "1" && process.platform === "linux" && process.getuid?.() !== 0;
@@ -45,36 +49,36 @@ test.skipIf(!enabled)("root DSH exports are readable by the coordinator before q
 
 test.skipIf(!enabled)("AgentX finalizes a successful measurement with a private Docker trajectory before quiescence", async () => {
   const root = await mkdtemp(join(tmpdir(), "evaluator-agentx-owner-"));
-  const paths = { root, agent: join(root, "agent"), verifier: join(root, "verifier"), artifacts: join(root, "artifacts") };
-  const key = { runId: "run", taskId: "point", attemptId: "attempt" };
+  const paths = { root, execution: join(root, "agent"), validation: join(root, "verifier"), products: join(root, "artifacts") };
+  const key = { runId: "run", unitId: "point", attemptId: "attempt" };
   const signal = AbortSignal.timeout(120_000);
   let session: EnvironmentSession | undefined;
   try {
     session = await new DockerEnvironment().prepare({ image: PINNED_NODE_IMAGE, workdir: "/workspace",
-      runtime: [], initialFiles: [], network: "none" }, paths, "solve", signal);
+      runtime: [], initialFiles: [], network: "none" }, paths, executionAccess, signal);
     await writeBridgeTrajectory(root, key);
     const publish = "const fs = require('node:fs'); fs.writeFileSync('/logs/agent/trajectory.json', fs.readFileSync(0), { mode: 0o600 });";
     const written = await readProcess(await session.start({ executable: "node", args: ["-e", publish], cwd: session.workdir,
       env: {}, input: await readFile(join(root, "trajectory.json")) }, signal), signal);
     expect(written.code, written.stderr).toBe(0);
-    const trajectory = join(paths.agent, "trajectory.json");
+    const trajectory = join(paths.execution, "trajectory.json");
     await expect(readFile(trajectory)).rejects.toMatchObject({ code: "EACCES" });
 
     const tokenizer = join(root, "tokenizer");
     await mkdir(tokenizer);
     await writeFile(join(tokenizer, "tokenizer.json"), "{}");
-    const solver = new AgentXReplaySolver(parseAgentXReplayConfig({ tokenizer, cacheDir: join(root, "cache") }), {
+    const solver = new AgentXReplayDriver(parseAgentXReplayConfig({ tokenizer, cacheDir: join(root, "cache") }), {
       services: { default: { model: { name: "fixture", api: "openai-completions", endpoint: "http://localhost:8000", provider: null },
-        auth: { value: "fixture", reference: null } } }, solverService: "default", environmentName: "docker",
+        auth: { value: "fixture", reference: null } } }, serviceName: "default", environmentName: "docker",
       configDirectory: root, resolvePath: name => resolve(root, name),
     });
     const terminal = { schemaVersion: 1, type: "result", export: profileExport() };
     session.start = async () => ({ stdout: Readable.from([Buffer.from(JSON.stringify(terminal))]), stderr: Readable.from([]),
       done: Promise.resolve({ code: 0, signal: null }), async stop() {} });
-    const solved = await solver.solve({ id: key.taskId, prompt: "fixture", payload: { ...workload, collection: { type: "performance" } } },
+    const solved = await solver.runWorkload({ id: key.unitId, label: "fixture", payload: { ...workload, collection: { type: "performance" } } },
       session, { key, paths, signal });
     expect(JSON.parse(await readFile(join(root, "performance", "collections.json"), "utf8")).points[0].performanceStatus).toBe("measured");
-    expect((await readAtif(root, key))?.extra).toMatchObject({ complete: true, final_text: solved.finalText });
+    expect((await readAtif(root, key, "agent/trajectory.json"))?.extra).toMatchObject({ complete: true, final_text: solved.summary });
     const file = await stat(trajectory);
     expect(file.uid).toBe(process.getuid?.());
     expect(file.mode & 0o777).toBe(0o600);
@@ -93,13 +97,14 @@ test.skipIf(!enabled).each(["success", "failure", "cancel"] as const)(
     const controller = new AbortController();
     const store = new LocalRunStore();
     const environment = new DockerEnvironment();
-    const components: RunComponents = {
+    const components: RunComponents & { benchmark: import("../../src/index.js").HarnessBenchmark } = {
+    protocol: harnessProtocol, protocolIdentity: harnessIdentity,
       store, environment, scheduler: new LocalScheduler(4), pluginVersions: { fixture: "1" }, metrics: [],
       reporter: { async render() { return "fixture"; } },
       benchmark: {
         async resolveSource() { return source; }, async *enumerate() { for (const id of ids) yield { id, recordKey: id }; },
         async prepare(ref) { return {
-          input: { id: ref.id, prompt: "File ownership fixture" }, verification: {}, verificationMode: "shared",
+          id: ref.id, input: { id: ref.id, prompt: "File ownership fixture" }, verification: {}, verificationMode: "shared",
           solveEnv: { image: PINNED_NODE_IMAGE, workdir: "/workspace", initialFiles: [], runtime: [], sharedLogs: true, network: "none" },
           verifyEnv: null, transfer: null,
         }; },
@@ -111,11 +116,11 @@ test.skipIf(!enabled).each(["success", "failure", "cancel"] as const)(
           return { score: 1, passed: true, details: {} };
         },
       },
-      solver: {
+      domain: new Map([["solver", { contract: "harness.solver@1", value: {
         requirements: () => [],
         async solve(_input, session, context) {
-          const lines = trajectoryLines(mode === "cancel" ? [1] : [1, 2], context.key);
-          const script = "const fs=require('node:fs');fs.writeFileSync('/logs/agent/session.jsonl','{}\\n',{mode:0o600});fs.writeFileSync('/logs/agent/trajectory.jsonl',process.argv[1],{mode:0o600});";
+          const lines = fixtureTrajectory(mode === "cancel" ? [1] : [1, 2], context.key);
+          const script = "const fs=require('node:fs');fs.writeFileSync('/logs/agent/session.jsonl','{}\\n',{mode:0o600});fs.writeFileSync('/logs/agent/trajectory.json',process.argv[1],{mode:0o600});";
           const result = await readProcess(await session.start({ executable: "node", args: ["-e", script, lines],
             cwd: session.workdir, env: {}, input: null }, context.signal), context.signal);
           if (result.code !== 0) throw new Error(result.stderr);
@@ -123,20 +128,20 @@ test.skipIf(!enabled).each(["success", "failure", "cancel"] as const)(
           if (mode === "cancel") { controller.abort(new Error("fixture cancellation")); context.signal.throwIfAborted(); }
           return { finalText: "fixture", usage: { inputTokens: null, outputTokens: null, totalTokens: null } };
         },
-      },
+      } satisfies import("../../src/index.js").Solver }]]),
     };
     try {
-      await store.create(root, { schemaVersion: 1, evaluationKind: "quality", runId, source, taskIds: ids, configFingerprint: "fixture",
+      await store.create(root, { schemaVersion: 4, preparationKind: "on-demand", protocol: harnessIdentity, runId, source, units: ids.map(id => ({ id, directory: createHash("sha256").update(id).digest("hex"), dimensions: null })), configFingerprint: "fixture",
         pluginVersions: { fixture: "1" }, startedAt: new Date().toISOString(), finishedAt: null, durationMs: null, status: "running" }, {});
-      const records = await Promise.all(ids.map(taskId => runTask(onDemand({ runId, taskId, attemptId: randomUUID(),
-        configFingerprint: "fixture", ref: { id: taskId, recordKey: taskId } }), components, source, controller.signal, { timeoutSeconds: 120 })));
+      const records = await Promise.all(ids.map(unitId => runTask(onDemand({ runId, unitId, attemptId: randomUUID(),
+        configFingerprint: "fixture", ref: { id: unitId, recordKey: unitId } }), components, source, controller.signal, { timeoutSeconds: 120 })));
       for (const record of records) {
-        const attempt = join(root, runId, "tasks", safeTaskKey(record.key.taskId), "attempts", record.key.attemptId);
-        expect(record.collection.trajectory).toBe(mode === "cancel" ? "partial" : "complete");
+        const attempt = join(root, runId, "tasks", unitDigest(record.key.unitId), "attempts", record.key.attemptId);
+        expect((record.collection.groups["execution-trace"]?.status ?? "not-produced")).toBe(mode === "cancel" ? "partial" : "complete");
         expect(JSON.parse(await readFile(join(attempt, "files.json"), "utf8")).missing).toEqual([]);
         if (mode === "success") expect(record.errors).toEqual([]);
         else expect(record.executionStatus).toBe(mode === "cancel" ? "cancelled" : "failed");
-        for (const name of ["session.jsonl", "trajectory.jsonl"]) {
+        for (const name of ["session.jsonl", "trajectory.json"]) {
           const file = join(attempt, "agent", name);
           expect((await readFile(file, "utf8")).length).toBeGreaterThan(0);
           expect((await stat(file)).uid).toBe(process.getuid?.());
@@ -150,7 +155,7 @@ test.skipIf(!enabled).each(["success", "failure", "cancel"] as const)(
 
 test.skipIf(!enabled)("Docker recovery hands private logs from an interrupted container back to the host", async () => {
   const root = await mkdtemp(join(tmpdir(), "evaluator-interrupted-logs-"));
-  const key = { runId: randomUUID(), taskId: "fixture", attemptId: randomUUID() };
+  const key = { runId: randomUUID(), unitId: "fixture", attemptId: randomUUID() };
   const agent = join(root, key.attemptId, "agent");
   const container = "evaluator-log-recovery-" + key.attemptId;
   const docker = (args: string[]) => promisify(execFile)("docker", args, { timeout: 30_000 });
@@ -158,7 +163,7 @@ test.skipIf(!enabled)("Docker recovery hands private logs from an interrupted co
     await mkdir(agent, { recursive: true });
     await chmod(agent, 0o777);
     await docker(["run", "--detach", "--pull", "never", "--name", container, "--network", "none",
-      "--label", "arsi-evaluator.run=" + key.runId, "--label", "arsi-evaluator.task=" + key.taskId,
+      "--label", "arsi-evaluator.run=" + key.runId, "--label", "arsi-evaluator.unit=" + key.unitId,
       "--label", "arsi-evaluator.attempt=" + key.attemptId, "--label", "arsi-evaluator.phase=solve",
       "--mount", "type=bind,source=" + agent + ",target=/logs/agent", "--entrypoint", "node",
       PINNED_NODE_IMAGE, "-e", "setInterval(() => {}, 60000)"]);

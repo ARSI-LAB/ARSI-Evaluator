@@ -4,9 +4,9 @@ import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test } from "vitest";
-import { RecommendationBenchmark } from "../../src/plugins/benchmarks/inference-engine/recommendation/benchmark.js";
-import { northStarLengths, parseRecommendationConfig } from "../../src/plugins/benchmarks/inference-engine/recommendation/config.js";
-import { summarizeSamples } from "../../src/plugins/benchmarks/inference-engine/recommendation/evidence.js";
+import { RecommendationBenchmark } from "../../src/domains/inference-engine/benchmarks/recommendation/benchmark.js";
+import { northStarLengths, parseRecommendationConfig } from "../../src/domains/inference-engine/benchmarks/recommendation/config.js";
+import { summarizeSamples } from "../../src/domains/inference-engine/benchmarks/recommendation/evidence.js";
 
 const inputs = { promptDir: "prompts", prefix1File: "prefix1.json", prefix2File: "prefix2.json" };
 const signal = new AbortController().signal;
@@ -26,7 +26,7 @@ test.each(["sglang", "vllm"])("%s validates request counts independently for eac
     scenario: "custom", inputs: [{ length: 128, file: "prompts" }], prefix1File: "p1", prefix2File: "p2",
     concurrency: [1, 4, 2], warmup: 8, requests: 4,
   };
-  const profiling = { provider, traceDirectory: "/traces" };
+  const profiling = { exclusive: true, provider, traceDirectory: "/traces" };
   const both = { ...point, measurementMode: "all", profiling: { ...profiling, traceCount: 4 } };
   const diagnostic = { ...both, measurementMode: "profiling", requests: 1 };
 
@@ -53,7 +53,7 @@ test("resume rejects changed catalogs and the prepared task carries original pat
   const refs = [];
   for await (const ref of bench.enumerate(source, signal)) refs.push(ref);
   const task = await bench.prepare(refs[0]!, source, signal);
-  expect(task.input.payload).toMatchObject({ workload: { digests: Object.fromEntries(source.files.map(f => [f.path, f.sha256])) },
+  expect(task.workload.payload).toMatchObject({ workload: { digests: Object.fromEntries(source.files.map(f => [f.path, f.sha256])) },
     files: { "prefix1.json": join(dir, "a"), "prompts-128.json": join(dir, "prompt") } });
   await expect(bench.resolveSource(source, signal)).resolves.toEqual(source);
   await writeFile(join(dir, "a"), '{"0": [0]}');
@@ -68,12 +68,14 @@ test("the GR client rejects incomplete or illegal SIDs, non-finite scores, and t
 
 test("warmups stay outside p50 and failed or absent samples invalidate the point", () => {
   const workload = { requests: 2, warmup: 1 };
-  const sample = (phase: string, index: number, e2eMs: number) => ({ phase, index, e2eMs, promptCount: 1, error: null });
+  const sample = (phase: string, index: number, e2eMs: number) => ({ phase, index, e2eMs, promptCount: 1, error: null, status: "ok",
+    choiceCount: 1, sidValid: true, scoresFinite: true, outputTokens: 3 });
   const samples = [sample("warmup", 0, 1000), sample("measure", 0, 2), sample("measure", 1, 6)];
-  const summary = (items: unknown[], resetOk = true) => summarizeSamples({ samples: items, version: 1, resetOk }, workload);
+  const summary = (items: unknown[], resetOk = true) => summarizeSamples({ samples: items, version: 2, wallSeconds: 1, resetOk }, workload);
+  expect(() => summarizeSamples({ samples, version: 1, resetOk: true }, workload)).toThrow(/observations/);
   expect(summary(samples)).toMatchObject({ p50Ms: 2, successfulRequests: 2, prompts: 2, valid: true });
   expect(summary(samples.slice(0, 2)).p50Ms).toBeNull();
-  expect(summary([samples[0], samples[1], { ...samples[2], error: "invalid candidate" }]).p50Ms).toBeNull();
+  expect(summary([samples[0], samples[1], { ...samples[2], status: "error", error: "invalid candidate" }]).p50Ms).toBeNull();
   expect(summary(samples, false).p50Ms).toBeNull();
   expect(() => summary([...samples, samples[2]])).toThrow(/duplicate/);
 });

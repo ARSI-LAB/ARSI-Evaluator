@@ -10,7 +10,7 @@ import { parseImageCleanupRequest, parseImageCleanupSummary } from "../../src/in
 const id = `sha256:${"a".repeat(64)}`, otherId = `sha256:${"b".repeat(64)}`;
 const source = "official/task:v1", base = "arsi-evaluator/task:solve-base-a", agent = "arsi-evaluator/task:solve-agent-a";
 const signal = () => AbortSignal.timeout(10_000);
-const owner = (configFingerprint = "a".repeat(64)) => ({ configFingerprint, taskId: "task", phase: "solve" });
+const owner = (configFingerprint = "a".repeat(64)) => ({ configFingerprint, unitId: "task", phase: "solve" });
 let directory: string;
 beforeEach(async () => { directory = await mkdtemp(join(tmpdir(), "image-cleanup-test-")); });
 afterEach(async () => { await rm(directory, { recursive: true, force: true }); });
@@ -157,7 +157,7 @@ test("210 tasks sharing one image add one owner per configuration", async () => 
   const shared = "arsi-evaluator/shared:solve-runtime-a";
   fake.images.set(shared, id);
   for (let index = 0; index < 210; index++) {
-    await fake.inventory.use({ ...owner(), taskId: `test:${index}` }, signal(), () => fake.inventory.associatePrepared(shared, signal()));
+    await fake.inventory.use({ ...owner(), unitId: `test:${index}` }, signal(), () => fake.inventory.associatePrepared(shared, signal()));
   }
   const file = (await readdir(directory)).find(file => file.endsWith(".json"))!;
   const data = JSON.parse(await readFile(join(directory, file), "utf8"));
@@ -172,7 +172,7 @@ test("writing a legacy inventory compacts its task owners and keeps shared alias
   const data = JSON.parse(await readFile(file, "utf8")) as { entries: Array<{ owners: Array<ReturnType<typeof owner>> }> };
   const otherConfig = "b".repeat(64);
   for (const entry of data.entries) {
-    entry.owners = [owner(otherConfig), ...Array.from({ length: 210 }, (_, index) => ({ ...owner(), taskId: `test:${index}` }))];
+    entry.owners = [owner(otherConfig), ...Array.from({ length: 210 }, (_, index) => ({ ...owner(), unitId: `test:${index}` }))];
   }
   await writeFile(file, JSON.stringify(data));
   const release = await fake.inventory.lease(signal());
@@ -280,13 +280,13 @@ test("derived images are removed before shared inputs; cached use records transi
 });
 
 test("configuration ownership ignores scheduling, outputs, credentials and declared node-local fields", () => {
-  const config = { benchmark: { name: "tasks", config: { cacheDir: "local-a", source: "test", token: "secret" } }, solver: { name: "solver", config: {} }, output: "a", services: { key: "secret" } };
+  const config = { benchmark: { name: "tasks", config: { cacheDir: "local-a", source: "test", token: "secret" } }, protocol: "harness", runtimeSlot: "solver", components: { solver: { name: "solver", config: {} } }, output: "a", services: { key: "secret" } };
   const lookup = () => ({ nodeLocal: { cacheDir: "cache" as const }, secretFields: ["token"] });
   expect(fingerprintImageConfig(config, lookup)).toBe(fingerprintImageConfig({ ...config, output: "b", services: {}, benchmark: { ...config.benchmark, config: { ...config.benchmark.config, cacheDir: "local-b", token: "other" } } }, lookup));
 });
 test("different task selections keep distinct shared-image associations", () => {
-  const config = { benchmark: { name: "tasks", config: {} }, run: { taskIds: ["task-a"] } };
-  expect(fingerprintImageConfig(config)).not.toBe(fingerprintImageConfig({ ...config, run: { taskIds: ["task-b"] } }));
+  const config = { benchmark: { name: "tasks", config: {} }, run: { unitIds: ["task-a"] } };
+  expect(fingerprintImageConfig(config)).not.toBe(fingerprintImageConfig({ ...config, run: { unitIds: ["task-b"] } }));
 });
 
 test("cleanup protocol rejects invalid selectors and impossible preview deletion reports", () => {

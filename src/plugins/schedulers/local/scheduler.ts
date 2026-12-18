@@ -1,27 +1,27 @@
-import type { TaskExecutor, TaskJob, TaskScheduler } from "../../../core/contracts/scheduler.js";
+import type { UnitExecutor, UnitJob, UnitScheduler } from "../../../core/contracts/scheduler.js";
 import type { AttemptRecord } from "../../../core/contracts/result.js";
-import type { BenchmarkRunPlan } from "../../../core/contracts/benchmark.js";
+import type { UnitPlan } from "../../../core/contracts/benchmark.js";
 import type { PreparationContext, ScheduledPreparation } from "../../../core/contracts/preparation.js";
 import { prepareBatch } from "./preparation.js";
 import { preparePipeline } from "./preparation-pipeline.js";
 
 type Settled = { ok: true; record: AttemptRecord } | { ok: false; error: unknown };
 
-export class LocalScheduler implements TaskScheduler {
+export class LocalScheduler implements UnitScheduler {
   constructor(private readonly concurrency: number) {
     if (!Number.isSafeInteger(concurrency) || concurrency < 1)
       throw new TypeError("concurrency must be a positive integer");
   }
 
-  async prepareTasks(_jobs: TaskJob[], plan: BenchmarkRunPlan, context: PreparationContext, signal: AbortSignal): Promise<ScheduledPreparation> {
+  async prepareUnits(_jobs: UnitJob[], plan: UnitPlan, context: PreparationContext, signal: AbortSignal): Promise<ScheduledPreparation> {
     const settings = { mode: "pipeline" as const, concurrency: this.concurrency, ...context.settings };
     if (settings.mode === "pipeline") return { pipeline: preparePipeline(plan, context, signal, settings) };
     if (settings.lookahead !== undefined)
       throw new TypeError("Batch preparation does not accept lookahead");
-    return { tasks: await prepareBatch(plan, { ...context, settings }, signal) };
+    return { units: await prepareBatch(plan, { ...context, settings }, signal) };
   }
 
-  async *executeReady(jobs: AsyncIterable<TaskJob>, executor: TaskExecutor, signal: AbortSignal): AsyncIterable<AttemptRecord> {
+  async *executeReady(jobs: AsyncIterable<UnitJob>, executor: UnitExecutor, signal: AbortSignal): AsyncIterable<AttemptRecord> {
     const iterator = jobs[Symbol.asyncIterator]();
     const controller = new AbortController();
     const active = new Map<number, Promise<void>>();

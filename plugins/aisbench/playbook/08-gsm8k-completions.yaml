@@ -1,7 +1,8 @@
-mode: infer-engine
-target: vllm-tp2
+protocol: infer-engine
 benchmark:
   name: aisbench
+evaluation:
+  target: vllm-tp2
   workload:
     type: dataset
     dataset: gsm8k_gen
@@ -10,5 +11,5 @@ benchmark:
     requests: 100
     requestRate: 0
     warmups: 0
-  concurrency: [1, 8]
+  concurrency: [ 1, 8 ]
   collect: performance

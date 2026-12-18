@@ -4,7 +4,7 @@
 
 [网络配置入口](network.zh-CN.md)
 
-镜像获取配置分为两层：
+以下配置适用于 Evaluator 准备的 Docker 镜像，写在 `--network` 指定的文件中。推理服务由使用者提前启动，`evaluation.target.service` 指向该服务。内置算子评测使用本机运行环境。Docker 下载设置分为两层。
 
 1. 用 `docker.pull.method` 选择默认方式，供共享镜像和未单独配置的题库任务镜像使用。示例：[Docker 原生拉取](#docker-原生拉取)、[Node.js 下载后端](#nodejs-下载后端)、[skopeo 下载后端](#skopeo-下载后端)。
 2. 按需添加 `docker.benchmarks.<题库名>`，为指定题库的任务镜像单独选择获取方式。示例：[在默认配置上添加 ModelScope 任务镜像下载](#从-modelscope-下载任务镜像)。
@@ -144,7 +144,7 @@ arsi-evaluator warmup experiment.yaml --network network-skopeo.yaml
 
 Evaluator 检查下载文件的镜像平台和镜像 ID，再通过临时引用导入 Docker。相同镜像 ID 共用一个本地引用，发布者使用的标签不会恢复。可按下方步骤比较下载的镜像与原仓库镜像的 ID。
 
-用 `environment.platform` 选择要下载的镜像平台，`auto` 使用执行节点的原生平台。同一下载地址优先复用已有镜像，清理镜像后可以用本机缓存的镜像文件重新导入。不同下载地址各自记录下载结果。发布更新时请换用新的版本地址。
+任务没有指定平台时，可以在实验的 `environment.config.platform` 选择镜像平台，简写为 `environment.platform`。`auto` 使用执行节点的原生平台。优先级见[平台规则](deployment/docker-platform.zh-CN.md)。同一下载地址优先复用已有镜像，清理镜像后可以用本机缓存的镜像文件重新导入。不同下载地址各自记录下载结果。发布更新时请换用新的版本地址。
 
 Evaluator 的 ModelScope 仓库提供部分题库的官方任务镜像，具体可用镜像见仓库文件列表。 [ModelScope 仓库](https://www.modelscope.cn/datasets/evolving-foundry/ember-evaluator) · [单个和批量上传指引](../development/image-archives.md#上传到-modelscope)
 

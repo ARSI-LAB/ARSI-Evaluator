@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { fingerprintConfig } from "arsi-evaluator";
 import type { AttemptRecord, ResultSnapshot } from "arsi-evaluator";
 import type { AisbenchSummary } from "../../evidence.js";
@@ -17,13 +18,20 @@ export function aisbenchSummary(): AisbenchSummary {
 export function aisbenchRecord(): AttemptRecord {
   const summary = aisbenchSummary();
   return {
-    key: { runId: "run-1", taskId: `aisbench-${fingerprintConfig(summary.workload).slice(-16)}`, attemptId: "attempt-1" },
-    evaluationKind: "performance", executionStatus: "completed", scoreStatus: "not-applicable", cleanupStatus: "cleaned",
-    solve: { finalText: "AISBench completed", usage: { inputTokens: null, outputTokens: null, totalTokens: null }, observations: summary },
-    verdict: { passed: null, details: { measurement: "aisbench", rowCount: 1, aisbenchVersion: "1.0.0" } }, errors: [],
-    collection: { trajectory: "not-produced", artifacts: "complete" }, environments: { solve: null, verify: null },
+    key: { runId: "run-1", unitId: `aisbench-${fingerprintConfig(summary.workload).slice(-16)}`, attemptId: "attempt-1" },
+    schemaVersion: 4, executionStatus: "completed", assessment: { status: "valid" }, cleanupStatus: "cleaned",
+    result: { schema: "inference.measurement", version: 1, payload: {
+      measurement: { summary: "AISBench completed", usage: { inputTokens: null, outputTokens: null, totalTokens: null }, observations: {
+        kind: "aisbench", schemaVersion: 2, unitId: "aisbench-" + fingerprintConfig(summary.workload).slice(-16),
+        bundleDigest: summary.bundleDigest, aisbenchVersion: summary.aisbenchVersion, phase: "performance",
+        planDigest: fingerprintConfig(summary.workload), collections: [], groups: [{ dataset: "gsm8k", model: "fixture",
+          concurrency: 16, status: "measured", totals: summary.rows[0]!, statistics: summary.rows, workload: summary.workload }],
+      } },
+      verdict: { passed: null, details: { measurement: "aisbench", rowCount: 1, aisbenchVersion: "1.0.0" } },
+    } }, errors: [],
+    collection: { status: "complete", groups: { "performance": { status: "complete", expected: 1, collected: 1, incomplete: 0, missing: 0 } } }, environments: { solve: null, verify: null },
     startedAt: "2026-11-02T00:00:00.000Z", finishedAt: "2026-11-02T00:00:02.000Z", durationMs: 2000,
-    phaseDurationMs: { solve: 1500, verify: 100, collect: 200, cleanup: 200 },
+    stageDurationMs: { performance: 1500, validate: 100 }, phaseDurationMs: { execute: 1600, collect: 200, cleanup: 200 },
   };
 }
 
@@ -31,15 +39,16 @@ export function aisbenchSnapshot(): ResultSnapshot {
   const record = aisbenchRecord();
   return {
     run: {
-      schemaVersion: 1, executionVersion: 2, evaluationKind: "performance", runId: "run-1",
-      source: { source: "github:rayn-zzz/aisbench_auto_tools_prefix", revision: "ac06bd619726663ac8c7b0c84c9b3cdbb041b062",
+      schemaVersion: 4, preparationKind: "planned", protocol: { name: "infer-engine", version: "3", resultSchema: "inference.measurement",
+        resultVersion: 1, layoutVersion: 2, root: "measurements", recovery: "single-run", subject: "fixture-model" }, runId: "run-1",
+      source: { source: "aisbench", revision: "ac06bd619726663ac8c7b0c84c9b3cdbb041b062",
         files: [], metadata: { bundleDigest: "a".repeat(64) } },
-      taskIds: [record.key.taskId], configFingerprint: "fixture-config",
-      configSummary: { benchmark: "aisbench", solver: "aisbench-ssh", model: "fixture-model", environment: "local", scheduler: "local" },
+      units: [record.key.unitId].map(id => ({ id, directory: createHash("sha256").update(id).digest("hex"), dimensions: null })), configFingerprint: "fixture-config",
+      configSummary: { benchmark: "aisbench", executor: "aisbench-ssh", model: "fixture-model", environment: "local", scheduler: "local" },
       identity: { evaluator: { name: "arsi-evaluator", version: "0.1.0" }, runtime: { node: "v24.22.1", platform: "linux", arch: "x64" } },
       pluginVersions: { "aisbench-plugin": "fixture-plugin-version" },
       startedAt: record.startedAt, finishedAt: record.finishedAt, durationMs: 2000, status: "completed",
     },
-    records: [record], pendingTaskIds: [], digest: "fixture-snapshot",
+    records: [record], pendingUnitIds: [], digest: "fixture-snapshot",
   };
 }

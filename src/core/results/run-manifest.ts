@@ -1,6 +1,11 @@
 import { createHash } from "node:crypto";
 import type { JsonValue } from "../contracts/task.js";
 
+/** This checks only the envelope. Each store must validate the complete manifest. */
+export function hasRunFormat(header: unknown): boolean {
+  return !!header && typeof header === "object" && "schemaVersion" in header && header.schemaVersion === 4;
+}
+
 /** Stable JSON for configuration and snapshot identity, independent of object insertion order. */
 export function canonicalJson(value: JsonValue): string {
   if (value === null || typeof value !== "object") {
@@ -25,16 +30,8 @@ export function fingerprintConfig(config: JsonValue): string {
  */
 export function fingerprintResumeConfig(persisted: JsonValue): string {
   if (persisted !== null && typeof persisted === "object" && !Array.isArray(persisted)) {
-    const { output: _output, network: _network, hardware, ...rest } = persisted;
-    // Preserve historical NPU fingerprints while rejecting a change to GPU.
-    if (hardware !== undefined && hardware !== "npu") rest.hardware = hardware;
-    // Task profiles can now spell out the historical default without invalidating old runs.
-    const benchmark = rest.benchmark;
-    if (benchmark && typeof benchmark === "object" && !Array.isArray(benchmark) && benchmark.evaluationScenario === "task") {
-      const { evaluationScenario: _scenario, ...selection } = benchmark;
-      rest.benchmark = selection;
-    }
-    return fingerprintConfig(rest as JsonValue);
+    const { output: _output, network: _network, ...rest } = persisted;
+    return fingerprintConfig(rest);
   }
   return fingerprintConfig(persisted);
 }

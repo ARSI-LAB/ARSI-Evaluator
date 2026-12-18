@@ -18,13 +18,13 @@ try {
   const auth = JSON.parse(await readFile(authPath, "utf8"));
   await rm(authPath);
   const config = JSON.parse(await readFile(join(runRoot, "config.yaml"), "utf8"));
-  const reference = solverRuntimeReference(config.solver);
+  const reference = config.runtimeSlot && solverRuntimeReference(config.components[config.runtimeSlot]);
   if (reference) {
     const root = process.env.EVALUATOR_JOBS_ROOT ?? "/jobs";
     const archives = join(root, "solver-runtime-archives");
     await retainRunSolverRuntime(runRoot, { ...reference, file: runtimeArchivePath(archives, reference.digest) }, controller.signal);
   }
-  const required = new Set([config.solver.service, config.verifier?.service, config.benchmark.config?.judgeService]);
+  const required = new Set([...Object.values(config.components).map(item => item.service), ...(config.benchmarkServiceFields ?? []).map(key => config.benchmark.config[key])]);
   for (const [name, service] of Object.entries(config.services)) {
     if (!required.has(name)) continue;
     const variable = /^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$/u.exec(service.apiKey ?? "")?.[1];
@@ -37,7 +37,7 @@ try {
   const request = control.requests.find(item => item.requestId === requestId);
   if (!request) throw new Error("Recovery request missing");
   progress = await createJobsProgressPublisher(jobId, Object.values(auth));
-  process.exitCode = await retryRun({ run: runRoot, requestId, taskIds: request.taskIds }, controller.signal,
+  process.exitCode = await retryRun({ run: runRoot, requestId, unitIds: request.unitIds }, controller.signal,
     text => process.stdout.write(text + "\n"), event => progress?.observe(event));
 } finally {
   await progress?.close();

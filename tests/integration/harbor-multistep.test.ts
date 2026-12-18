@@ -1,22 +1,24 @@
+import { testUnits } from "../fixtures/results/units.js";
+import { harnessResult } from "../../src/domains/harness/result.js";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { afterEach, expect, test } from "vitest";
-import { loadGenericHarborTask } from "../../src/plugins/benchmarks/agent-harness/protocols/harbor/task.js";
-import { parseHarborConfig } from "../../src/plugins/benchmarks/agent-harness/protocols/harbor/config.js";
-import { HarborShellVerifier } from "../../src/plugins/verifiers/shell.js";
-import { evaluateHarborSteps } from "../../src/plugins/benchmarks/agent-harness/protocols/harbor/steps.js";
+import { loadGenericHarborTask } from "../../src/domains/harness/benchmarks/protocols/harbor/task.js";
+import { parseHarborConfig } from "../../src/domains/harness/benchmarks/protocols/harbor/config.js";
+import { HarborShellVerifier } from "../../src/domains/harness/verifiers/shell.js";
+import { evaluateHarborSteps } from "../../src/domains/harness/benchmarks/protocols/harbor/steps.js";
 import { runTask } from "../../src/core/execution/run-task.js";
 import { onDemand } from "../../src/core/preparation/task-preparation.js";
 import { writeFixture } from "../fixtures/dataset-tasks.js";
 import { harness, source } from "../fixtures/engine/fakes.js";
 import { storeRun, fixtureFailure } from "../fixtures/results/store-fixture.js";
-import type { PreparedTask } from "../../src/core/contracts/task.js";
+import type { PreparedTask } from "../../src/domains/harness/contracts/task.js";
 import { assertAttemptRecord } from "../../src/core/results/record-validation.js";
 import { readTrajectoryPrefix } from "../../src/core/artifacts/trajectory-recovery.js";
 import { PhaseTimeoutError } from "../../src/core/policies/phase-timeout.js";
-import type { AttemptStepResult } from "../../src/core/contracts/result.js";
+import type { AttemptStepResult } from "../../src/domains/harness/contracts/result.js";
 
 const roots: string[] = [];
 afterEach(async () => { for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }); });
@@ -95,8 +97,8 @@ test.each([
   const environment = value.components.environment.prepare.bind(value.components.environment);
   value.components.environment.prepare = async (...args) => {
     const session = await environment(...args);
-    session.transitionToVerification = async () => { value.events.push("to-verify"); };
-    session.transitionToSolve = async () => { value.events.push("to-solve"); };
+    session.enterPrivateAccess = async () => { value.events.push("to-verify"); };
+    session.resumePublicAccess = async () => { value.events.push("to-solve"); };
     session.quiesce = async () => { value.events.push("quiesce"); };
     return session;
   };
@@ -105,36 +107,35 @@ test.each([
   value.components.solver.solve = async (...args) => {
     const result = await solve(...args);
     if ((failure === "solve-timeout" && value.inputs.length === 1) || (forceZero && value.inputs.length === 2))
-      throw new PhaseTimeoutError("solve");
+      throw new PhaseTimeoutError("execute", "solve deadline", { code: "SOLVER_AGENT_TIMEOUT" });
     return result;
   };
   value.components.benchmark.verify = async () => {
     const score = verified++ === 0 ? reward : 1;
     return { score, passed: score >= 1, details: { rewards: { reward: score } } };
   };
-  await value.components.store.create(value.config.experiment.output.directory, { ...storeRun, source, taskIds: ["a"] }, {});
+  await value.components.store.create(value.config.experiment.output.directory, { ...storeRun, source, units: testUnits(["a"]) }, {});
   try {
-    const record = await runTask(onDemand({ runId: storeRun.runId, taskId: "a", attemptId: "first", ref: { id: "a", recordKey: "a" },
-      configFingerprint: storeRun.configFingerprint }), value.components, source, signal(), forceZero ? { scoreAfterSolveTimeout: false } : {});
+    const record = await runTask(onDemand({ runId: storeRun.runId, unitId: "a", attemptId: "first", ref: { id: "a", recordKey: "a" },
+      configFingerprint: storeRun.configFingerprint }), value.components, source, signal(), forceZero ? { protocolOptions: { scoreAfterSolveTimeout: false } } : {});
     expect(record.errors).toHaveLength(failure === "none" ? 0 : 1);
     if (forceZero) {
       expect(record.errors[0]?.code).toBe("SOLVER_AGENT_TIMEOUT");
-      expect(record.steps?.[0]?.verdict?.score).toBe(reward);
-      expect(record.steps?.[0]?.errors).toEqual([]);
-      expect(record.steps?.[1]?.errors.map(error => error.code)).toEqual(["SOLVER_AGENT_TIMEOUT"]);
+      expect(harnessResult(record)?.steps?.[0]?.verdict?.score).toBe(reward);
+      expect(harnessResult(record)?.steps?.[0]?.errors).toEqual([]);
+      expect(harnessResult(record)?.steps?.[1]?.errors.map(error => error.code)).toEqual(["SOLVER_AGENT_TIMEOUT"]);
     }
-    expect(record).toMatchObject({ executionStatus: forceZero ? "agent_timeout" : "completed",
-      scoreStatus: "valid",
-      verdict: score === null ? null : { score },
-      solve: { usage: { totalTokens: (failure === "solve-timeout" || forceZero ? count - 1 : count) * 5 } } });
+    expect(record).toMatchObject({ executionStatus: forceZero ? "timed-out" : "completed",
+      assessment: { status: "valid" }, result: { payload: { verdict: score === null ? null : { score }, solve: { usage: { totalTokens: (failure === "solve-timeout" || forceZero ? count - 1 : count) * 5 } } } },
+       });
     expect(verified).toBe(forceZero ? count - 1 : count);
-    expect(record.steps).toHaveLength(count);
+    expect(harnessResult(record)?.steps).toHaveLength(count);
     expect(value.inputs.map(input => input.prompt)).toEqual(["first", "second"].slice(0, count));
     expect(value.events.filter(event => event === "solve.environment")).toHaveLength(1);
     expect(value.events.filter(event => event === "to-solve")).toHaveLength(count - 1);
     assertAttemptRecord(record);
     const output = join(value.config.experiment.output.directory, record.key.runId, "tasks", createHash("sha256").update("a").digest("hex"), "attempts", "first");
-    expect((await readTrajectoryPrefix(output, record.key)).state).toBe("complete");
+    expect((await readTrajectoryPrefix(output, record.key, "agent/trajectory.json")).state).toBe("complete");
     expect(await readFile(join(output, "steps/first/agent/session.jsonl"), "utf8")).toContain("fixture");
   } finally { await value.dispose(); }
 });

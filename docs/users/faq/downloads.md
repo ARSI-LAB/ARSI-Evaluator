@@ -58,4 +58,4 @@ Try `PIP_IGNORE_INSTALLED=1` only for explicit distutils uninstall errors in ima
 
 ## Can I Retry Only Failed Tasks After Download Failures?
 
-After restoring networking, use [network recovery](../network-retry.md). Only tasks with explicit evidence, no valid score, and confirmed cleanup qualify. Missing images, permanent permissions, dependency conflicts, and ordinary timeouts do not.
+Check for `protocol.recovery: resume` in `manifest.json`. A task needs evidence of network failure, no valid assessment, no cancellation and confirmed cleanup. Missing images, permanent permissions errors, dependency conflicts and ordinary timeouts do not qualify. After restoring connectivity, follow [network recovery](../network-retry.md). Start a new run for live service measurements.

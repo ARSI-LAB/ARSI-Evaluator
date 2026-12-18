@@ -1,3 +1,4 @@
+import { measurementPath } from "../fixtures/results/measurement-path.js";
 import { createServer } from "node:http";
 import { execFileSync } from "node:child_process";
 import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -7,7 +8,47 @@ import { text } from "node:stream/consumers";
 import { parse, stringify } from "yaml";
 import { expect, test } from "vitest";
 import { runCli } from "../../src/cli/main.js";
-import { northStarLengths } from "../../src/plugins/benchmarks/inference-engine/recommendation/config.js";
+import { northStarLengths } from "../../src/domains/inference-engine/benchmarks/recommendation/config.js";
+
+test.each(["/v1/gr/catalog", "/v1/gr/beam_search"])("GR stops the sweep when %s rejects authentication", async route => {
+  const dir = await mkdtemp(join(tmpdir(), "gr-service-auth-"));
+  const calls: string[] = [];
+  const server = createServer((req, res) => {
+    calls.push(req.url ?? "");
+    req.resume();
+    if (req.url === route) res.writeHead(401);
+    res.end("{}");
+  });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Invalid fixture endpoint");
+    await writeFile(join(dir, "prompts.json"), '["prompt"]');
+    await writeFile(join(dir, "p1.json"), '{"0":[0]}');
+    await writeFile(join(dir, "p2.json"), '{"0,0":[0]}');
+    const config = join(dir, "auth.yaml");
+    const pythonExecutable = execFileSync(process.platform === "win32" ? "python" : "python3",
+      ["-c", "import sys; print(sys.executable)"], { encoding: "utf8" }).trim();
+    await writeFile(config, stringify({ benchmark: { name: "recommendation", config: { tag: "base" } },
+      evaluation: { target: { service: { model: "fixture", base_url: `http://127.0.0.1:${address.port}` },
+        load: { recommendation: { pythonExecutable } } }, concurrency: [1, 2],
+        workload: { type: "custom", inputs: [{ length: 128, file: "prompts.json" }],
+          prefix1File: "p1.json", prefix2File: "p2.json", warmup: 1, requests: 2 } },
+      output: { directory: join(dir, "results") } }));
+    const out: string[] = [], errors: string[] = [];
+    const code = await runCli(["run", config, "--api-key", "test-secret"],
+      { out: message => out.push(message), error: message => errors.push(message) });
+    expect(calls.filter(path => path === route), errors.join("\n")).toEqual([route]);
+    expect(code).not.toBe(0);
+    const path = await measurementPath(out.at(-1)!, "L128-c1");
+    const result = JSON.parse(await readFile(join(path, "result.json"), "utf8"));
+    expect(result.errors[0]).toMatchObject({ code: "MODEL_AUTH_FAILED", action: "abort_run", details: { httpStatus: 401 } });
+    expect(calls.filter(path => path === "/health")).toHaveLength(1);
+  } finally {
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 30000);
 
 test("five-length GR run uses single prompts, resets after warmup, and rebuilds the report offline", async () => {
   const dir = await mkdtemp(join(tmpdir(), "gr-north-star-"));
@@ -47,12 +88,10 @@ test("five-length GR run uses single prompts, resets after warmup, and rebuilds 
     await writeFile(join(dir, "p1.json"), '{"0":[0]}');
     await writeFile(join(dir, "p2.json"), '{"0,0":[0]}');
     const config = join(dir, "experiment.yaml");
-    await writeFile(config, stringify({ mode: "infer-engine",
-      target: { service: { model: "fixture", base_url: `http://127.0.0.1:${addr.port}` },
+    await writeFile(config, stringify({ protocol: "infer-engine",
+      benchmark: { name: "recommendation", config: { tag: "fast" } }, evaluation: { target: { service: { model: "fixture", base_url: `http://127.0.0.1:${addr.port}` },
         load: { recommendation: { pythonExecutable: execFileSync(process.platform === "win32" ? "python" : "python3",
-          ["-c", "import sys; print(sys.executable)"], { encoding: "utf8" }).trim() } } },
-      benchmark: { name: "recommendation", workload: { type: "north-star", promptDir: ".", prefix1File: "p1.json", prefix2File: "p2.json" },
-        config: { tag: "fast" } },
+          ["-c", "import sys; print(sys.executable)"], { encoding: "utf8" }).trim() } } }, workload: { type: "north-star", promptDir: ".", prefix1File: "p1.json", prefix2File: "p2.json" } },
       output: { directory: join(dir, "results") } }));
     const out: string[] = [], errors: string[] = [];
     const io = { out: (line: string) => out.push(line), error: (line: string) => errors.push(line) };
@@ -62,6 +101,8 @@ test("five-length GR run uses single prompts, resets after warmup, and rebuilds 
     expect(rc, errors.join("\n") + "\n" + out.join("\n")).toBe(0);
     expect(events).toEqual(northStarLengths.flatMap(() => ["health", "catalog", ...prompts.slice(0, 2), "reset", ...prompts, ...prompts, "snapshot"]));
     const run = out.at(-1)!;
+    const trajectory = JSON.parse(await readFile(join(await measurementPath(run, "L128-c1"), "performance/driver/trajectory.json"), "utf8"));
+    expect(trajectory.extra.complete).toBe(true);
     const baseYaml = join(dir, "base.yaml");
     const baseConfig = parse(await readFile(config, "utf8"));
     baseConfig.benchmark.config.tag = "base";
@@ -69,12 +110,12 @@ test("five-length GR run uses single prompts, resets after warmup, and rebuilds 
     expect(await runCli(["run", baseYaml, "--api-key", "EMPTY"], io), errors.join("\n")).toBe(0);
     const base = out.at(-1)!;
     extraChoice = true;
-    baseConfig.benchmark.workload = { type: "custom", inputs: [{ length: 128, file: "prompts_128_batch_4.json" }],
+    baseConfig.evaluation.workload = { type: "custom", inputs: [{ length: 128, file: "prompts_128_batch_4.json" }],
       prefix1File: "p1.json", prefix2File: "p2.json", warmup: 0, requests: 1 };
     await writeFile(baseYaml, stringify(baseConfig));
     await runCli(["run", baseYaml, "--api-key", "EMPTY"], io);
     const invalidRun = out.at(-1)!;
-    const invalidSample = JSON.parse(await readFile(join(invalidRun, "L128-c1/performance/outputs/session.jsonl"), "utf8"));
+    const invalidSample = JSON.parse(await readFile(join(await measurementPath(invalidRun, "L128-c1"), "performance/outputs/session.jsonl"), "utf8"));
     expect(invalidSample).toMatchObject({ status: "error", expectedChoiceCount: 1, choiceCount: 2, outputTokens: 0 });
     expect(JSON.parse(invalidSample.responseJson).choices).toEqual([
       { output_ids: [151669, 159861, 168053], score: -0.75 }, { output_ids: [151669, 159861, 168053], score: -1 },
@@ -82,7 +123,7 @@ test("five-length GR run uses single prompts, resets after warmup, and rebuilds 
     await close();
     expect(await runCli(["report", invalidRun], io)).toBe(0);
     const invalidMetrics = JSON.parse(await readFile(join(invalidRun, "metrics/recommendation/performance.json"), "utf8"));
-    expect(invalidMetrics.points[0].performance.values).toMatchObject({ valid: false, p50Ms: null, successfulRequests: 0,
+    expect(invalidMetrics.data.points[0].performance.values).toMatchObject({ valid: false, p50Ms: null, successfulRequests: 0,
       client: { failed: 1, outputTokens: 0, outputTokensPerSecond: 0 } });
     expect(await runCli(["compare-recommendation", base, run], io), errors.join("\n")).toBe(0);
     const comparison = JSON.parse(out.at(-1)!);
@@ -90,9 +131,9 @@ test("five-length GR run uses single prompts, resets after warmup, and rebuilds 
     expect(comparison.points.map((p: { length: number }) => p.length)).toEqual(northStarLengths);
     expect(comparison.points[0]).toMatchObject({ verified: 8, sidMatches: 8, scoreMatches: 8, fastpath: { fastpathStatus: "hit" } });
     const metrics = JSON.parse(await readFile(join(run, "metrics/recommendation/performance.json"), "utf8"));
-    expect(metrics.points).toHaveLength(5);
-    expect(metrics.points[0].performance.values).toMatchObject({ fast: "hit", northStar: { budgetVersion: "gr-a2-2026-11-23" } });
-    const sessions = (await readdir(run, { recursive: true })).filter(file => file.endsWith(join("agent", "session.jsonl")));
+    expect(metrics.data.points).toHaveLength(5);
+    expect(metrics.data.points[0].performance.values).toMatchObject({ fast: "hit", northStar: { budgetVersion: "gr-a2-2026-11-23" } });
+    const sessions = (await readdir(run, { recursive: true })).filter(file => file.endsWith(join("driver", "session.jsonl")));
     expect(sessions).toHaveLength(5);
     for (const file of sessions) {
       const records = (await readFile(join(run, file), "utf8")).trim().split("\n").map(line => JSON.parse(line));
@@ -104,7 +145,7 @@ test("five-length GR run uses single prompts, resets after warmup, and rebuilds 
         expect(r).toMatchObject({ choiceCount: 1, sidValid: true, scoresFinite: true, status: "ok", outputTokens: 3 });
       }
     }
-    for (const entry of metrics.points) {
+    for (const entry of metrics.data.points) {
       const point = entry.performance.values;
       expect(point).toMatchObject({ successfulRequests: 8, prompts: 8, fastpathForward: 5,
         client: { success: 8, failed: 0, outputTokens: 24, meanOutputTokens: 3, sidValidRequests: 8, scoresFiniteRequests: 8 } });

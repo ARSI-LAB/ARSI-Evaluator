@@ -3,10 +3,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { CommandSpec, EnvironmentSession, ProcessHandle } from "../../src/core/contracts/environment.js";
-import type { AttemptContext } from "../../src/core/contracts/solver.js";
+import type { AttemptContext } from "../../src/core/contracts/component.js";
 import { verifyBundleCandidate } from "../../src/runtimes/agentbundle/sdk.js";
 import { JIUWENSWARM_VERSION } from "../../src/runtimes/jiuwenswarm/runtime.js";
-import { AgentBundleSolver } from "../../src/plugins/solvers/agentbundle.js";
+import { AgentBundleSolver } from "../../src/domains/harness/solvers/agentbundle.js";
 
 const fixtureBundle = join(import.meta.dirname, "..", "fixtures", "agentbundle", "jiuwenswarm");
 const signal = new AbortController().signal;
@@ -53,8 +53,8 @@ function fakeLocalSession(options: {
   const session: EnvironmentSession = {
     id: "local-1",
     workdir: "/workspace",
-    agentOutputDir: "/logs/agent",
-    verifierOutputDir: "/logs/verifier",
+    executionOutputDir: "/logs/agent",
+    validationOutputDir: "/logs/verifier",
     metadata: {},
     runtime: {
       root: options.runtimeRoot,
@@ -103,10 +103,10 @@ function fakeLocalSession(options: {
   return { session, started, solveSpec: () => solve };
 }
 
-function attemptContext(paths: { root: string; agent: string }): AttemptContext {
+function attemptContext(paths: { root: string; execution: string }): AttemptContext {
   return {
-    key: { runId: "run-1", taskId: "test:0", attemptId: "attempt-1" },
-    paths: { ...paths, verifier: join(paths.root, "verifier"), artifacts: join(paths.root, "artifacts") },
+    key: { runId: "run-1", unitId: "test:0", attemptId: "attempt-1" },
+    paths: { ...paths, validation: join(paths.root, "verifier"), products: join(paths.root, "artifacts") },
     signal,
   };
 }
@@ -121,14 +121,14 @@ function localSolver(jiuwenswarmTimeoutSeconds?: number) {
   );
 }
 
-async function agentPaths(prefix: string): Promise<{ root: string; agent: string; runtimeRoot: string; stateRoot: string }> {
+async function agentPaths(prefix: string): Promise<{ root: string; execution: string; runtimeRoot: string; stateRoot: string }> {
   const root = await realpath(await mkdtemp(join(tmpdir(), prefix)));
   const agent = join(root, "agent");
   const runtimeRoot = join(root, "runtime");
   const stateRoot = join(runtimeRoot, "state");
   await mkdir(agent, { recursive: true });
   await mkdir(stateRoot, { recursive: true });
-  return { root, agent, runtimeRoot, stateRoot };
+  return { root, execution: agent, runtimeRoot, stateRoot };
 }
 
 describe("agentbundle jiuwenswarm local preparation", () => {
@@ -186,7 +186,7 @@ describe("agentbundle jiuwenswarm local preparation", () => {
       });
       expect(solve?.inheritEnv).toBe(false);
 
-      const installation = JSON.parse(await readFile(join(paths.agent, "installation.json"), "utf8"));
+      const installation = JSON.parse(await readFile(join(paths.execution, "installation.json"), "utf8"));
       expect(installation).toMatchObject({
         digest,
         harness: HARNESS,

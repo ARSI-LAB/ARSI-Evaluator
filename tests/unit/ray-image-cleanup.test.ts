@@ -12,7 +12,7 @@ beforeEach(() => { vi.clearAllMocks(); });
 function scheduler() {
   return new RayScheduler({ endpoint: "auto", pythonExecutable: "python", startupTimeoutMs: 1000,
     heartbeatTimeoutMs: 1000, cancelGraceMs: 100, collector: { host: "unused", port: 0, keyFile: "absent", certFile: "absent", tokenEnv: "ABSENT_TEST_TOKEN" } },
-  { services: {}, solverService: "", configDirectory: ".", resolvePath: path => path });
+  { services: {}, serviceName: "", configDirectory: ".", resolvePath: path => path });
 }
 const node = (nodeId: string, daemonId = nodeId): ImageCleanupNode => ({ nodeId, daemonId, items: [] });
 const environment = { name: "docker", config: {} };

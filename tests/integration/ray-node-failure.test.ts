@@ -17,7 +17,7 @@ sys.modules["ray"] = types.SimpleNamespace(__version__="2.58.0",
     get_runtime_context=lambda: types.SimpleNamespace(get_node_id=lambda: "worker-node"))
 os.environ["EVALUATOR_NODE_CONFIG"] = sys.argv[2]
 try:
-    runner({"safeConfig": {"timeoutSeconds": 5}})
+    runner({"preparation": None, "safeConfig": {"timeoutSeconds": 5, "cleanupTimeoutSeconds": 120}})
 except module["RetiredNodeFailure"] as error:
     wrapped = type("RayTaskError", (Exception,), {})("sensitive exception text")
     wrapped.cause = error
@@ -42,7 +42,10 @@ test.skipIf(!available).each([
   } finally { await rm(root, { recursive: true, force: true }); }
 }, 15_000);
 
-test.skipIf(!available)("successful Node responses preserve bounded runtime warnings across the Python bridge", async () => {
+test.skipIf(!available).each([
+  ["on-demand", null],
+  ["prepared", { mode: "execute", nodeId: "worker-node" }],
+])("%s execution preserves receipts and bounded runtime warnings across the Python bridge", async (_, preparation) => {
   const root = await mkdtemp(join(tmpdir(), "ray-node-warning-"));
   try {
     const warning = "Benchmark requires linux/amd64 on linux/arm64; QEMU may reduce performance";
@@ -51,8 +54,9 @@ test.skipIf(!available)("successful Node responses preserve bounded runtime warn
     await writeFile(worker, `process.stdin.resume(); process.stdin.on("end", () => process.stdout.write(${JSON.stringify(JSON.stringify(response))}));\n`);
     const config = join(root, "node.json");
     await writeFile(config, JSON.stringify({ nodeExecutable: process.execPath, workerEntry: worker }));
-    const successful = script.slice(0, script.indexOf("try:\n")) + 'print(json.dumps(runner({"safeConfig": {"timeoutSeconds": 5}})))\n';
-    const { stdout } = await execute(python, ["-c", successful, resolve("src/infrastructure/ray/python/driver.py"), config], { timeout: 10_000 });
+    const successful = script.slice(0, script.indexOf("try:\n")) + "print(json.dumps(runner(json.loads(sys.argv[3]))))\n";
+    const payload = JSON.stringify({ preparation, safeConfig: { timeoutSeconds: 5, cleanupTimeoutSeconds: 120 } });
+    const { stdout } = await execute(python, ["-c", successful, resolve("src/infrastructure/ray/python/driver.py"), config, payload], { timeout: 10_000 });
     expect(JSON.parse(stdout)).toEqual(response);
   } finally { await rm(root, { recursive: true, force: true }); }
 }, 15_000);
@@ -67,7 +71,7 @@ test.skipIf(!available)("preparation without a round deadline preserves environm
     await writeFile(worker, `process.stdin.resume(); process.stdin.on("end", () => process.stdout.write(${JSON.stringify(JSON.stringify(response))}));\n`);
     await writeFile(config, JSON.stringify({ nodeExecutable: process.execPath, workerEntry: worker }));
     const setup = script.slice(0, script.indexOf("try:\n"));
-    const payload = '{"preparation": {"mode": "prepare", "deadlineAt": None}, "safeConfig": {"timeoutSeconds": 5}}';
+    const payload = '{"preparation": {"mode": "prepare", "deadlineAt": None}, "safeConfig": {"timeoutSeconds": 5, "cleanupTimeoutSeconds": 120}}';
     const successful = setup + `print(json.dumps(runner(${payload})))\n`;
     expect(JSON.parse((await execute(python, ["-c", successful, resolve("src/infrastructure/ray/python/driver.py"), config], { timeout: 10_000 })).stdout)).toEqual(response);
     await writeFile(worker, `process.stdin.resume(); process.stdin.on("end", () => { process.stdout.write(${JSON.stringify(JSON.stringify({ errorCode: "ENV_PREPARATION_TIMEOUT", environmentTimeouts: timing }))}); process.exitCode = 1; });\n`);

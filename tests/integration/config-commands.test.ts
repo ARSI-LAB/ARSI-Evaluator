@@ -27,23 +27,23 @@ test("inspect shows reloadable configuration without credentials or dataset I/O"
   expect(JSON.parse(stdout.at(-1) ?? "").experiment.services.default.model).toBe("fixture");
   expect(await runCli(["inspect", path], io)).toBe(0);
   const exported = JSON.parse(stdout.at(-1) ?? "").experiment;
-  expect(exported.benchmark.solver).toEqual({ name: "simpleagent", config: {}, service: "default" });
+  expect(exported.evaluation.solver).toEqual({ name: "simpleagent", config: {}, service: "default" });
   expect(exported.services.default.api_key).toBe("${UNSET_CONFIG_TEST_KEY}");
   expect(stderr.join("\n")).not.toMatch(/source|enumerate|bootstrap|ERROR/);
 });
 
-test("inspect explain, export and reload offset and maxTasks", async () => {
+test("inspect explain, export and reload offset and maxUnits", async () => {
   const { root, path, config, stdout, stderr, io } = await setup();
-  await writeFile(path, stringify({ ...config, run: { offset: 10, maxTasks: 5 } }));
+  await writeFile(path, stringify({ ...config, run: { offset: 10, maxUnits: 5 } }));
   expect(await runCli(["inspect", path], io), stderr.join("\n")).toBe(0);
   expect(JSON.parse(stdout.at(-1) ?? "").experiment.run.offset).toBe(10);
   expect(await runCli(["inspect", path], io), stderr.join("\n")).toBe(0);
   const exported = stringify(JSON.parse(stdout.at(-1) ?? "").experiment);
-  expect(parse(exported).run).toMatchObject({ offset: 10, maxTasks: 5 });
+  expect(parse(exported).run).toMatchObject({ offset: 10, maxUnits: 5 });
   const resolvedPath = join(root, "resolved.yaml");
   await writeFile(resolvedPath, exported);
   expect(await runCli(["inspect", resolvedPath], io), stderr.join("\n")).toBe(0);
-  expect(JSON.parse(stdout.at(-1) ?? "").experiment.run).toMatchObject({ offset: 10, maxTasks: 5 });
+  expect(JSON.parse(stdout.at(-1) ?? "").experiment.run).toMatchObject({ offset: 10, maxUnits: 5 });
 });
 
 test.each(["local", "ray"])("%s inspect do not call factories, resolve datasets or instantiate execution resources", async scheduler => {
@@ -79,13 +79,13 @@ test("profile registrations roll back with their Cordis plugin lifecycle", async
       context.evaluator.registerProfile({ id: "temporary", role: "benchmark", plugin: { name: "harbor", config: {} } });
     } };
     const fiber = ctx.plugin(plugin); await fiber;
-    expect(ctx.evaluator.profiles().map(profile => profile.id)).toEqual(["temporary"]);
-    await fiber.dispose(); expect(ctx.evaluator.profiles()).toEqual([]);
+    expect(ctx.evaluator.configCatalog().profiles.map(profile => profile.id)).toEqual(["temporary"]);
+    await fiber.dispose(); expect(ctx.evaluator.configCatalog().profiles).toEqual([]);
     await expect(ctx.plugin({ inject: ["evaluator"], apply(context: Context) {
       context.evaluator.registerProfile({ id: "rolled-back", role: "benchmark", plugin: { name: "harbor", config: {} } });
       throw new Error("apply failed");
     } })).rejects.toThrow("apply failed");
-    expect(ctx.evaluator.profiles()).toEqual([]);
+    expect(ctx.evaluator.configCatalog().profiles).toEqual([]);
   } finally { await ctx.fiber.dispose(); }
 });
 
@@ -101,11 +101,11 @@ test("inspect preserves credential references without exposing their values", as
 test("resolved relative paths retain the experiment-directory convention", async () => {
   const { root, path, config, stdout, io } = await setup();
   await cp("tests/fixtures/agentbundle/deepagents", join(root, "agent"), { recursive: true });
-  await writeFile(path, stringify({ ...config, benchmark: { name: "deepswe", solver: { name: "agentbundle", config: { path: "./agent" } } }, output: { directory: "./out" } }));
+  await writeFile(path, stringify({ ...config, benchmark: { name: "deepswe" }, evaluation: { solver: { name: "agentbundle", config: { path: "./agent" } } }, output: { directory: "./out" } }));
   expect(await runCli(["inspect", path], io)).toBe(0);
   const result = JSON.parse(stdout[0] ?? "").experiment;
   expect(result.output.directory).toBe(join(root, "out"));
-  expect(result.benchmark.solver.config.path).toBe("./agent");
+  expect(result.evaluation.solver.config.path).toBe("./agent");
   expect(await readFile(path, "utf8")).toContain("./agent");
 });
 
@@ -121,12 +121,12 @@ test("resolve preserves public credential-variable names without model budgets",
   const { root, path, config, stdout, io } = await setup();
   await cp("tests/fixtures/agentbundle/deepagents", join(root, "bundle"), { recursive: true });
   await writeFile(path, stringify({ ...config,
-    benchmark: { name: "deepswe", solver: { name: "agentbundle", config: { path: "./bundle", maxTokens: 12345 } } },
+    benchmark: { name: "deepswe" }, evaluation: { solver: { name: "agentbundle", config: { path: "./bundle", maxTokens: 12345 } } },
     scheduler: { name: "ray", nodes: 2 },
     deployment: { kind: "ray-jobs", endpoint: "https://cluster.invalid", caFile: "./ca.pem", tokenEnv: "GATEWAY_AUTH_KEY" },
   }));
   expect(await runCli(["inspect", path], io)).toBe(0);
   const result = JSON.parse(stdout[0] ?? "").experiment;
   expect(result.deployment.tokenEnv).toBe("GATEWAY_AUTH_KEY");
-  expect(result.benchmark.solver.config.maxTokens).toBe(12345);
+  expect(result.evaluation.solver.config.maxTokens).toBe(12345);
 });

@@ -11,8 +11,8 @@ import { afterEach, expect, test, vi } from "vitest";
 import { stringify } from "yaml";
 import { runCli } from "../../src/cli/main.js";
 import type { PluginFactoryContext } from "../../src/core/contracts/plugin.js";
-import type { Solver } from "../../src/core/contracts/solver.js";
-import { assertResumeSolverProvenance, assertSolverProvenance } from "../../src/core/results/solver-provenance.js";
+import type { Solver } from "../../src/domains/harness/contracts/solver.js";
+import { assertResumeRuntimeProvenance, assertRuntimeProvenance } from "../../src/core/results/runtime-provenance.js";
 import { runDockerCommand } from "../../src/infrastructure/containers/command.js";
 import { DockerRuntime } from "../../src/infrastructure/containers/runtime.js";
 import { PINNED_NODE_IMAGE, type DockerCommand } from "../../src/infrastructure/containers/runtime-contract.js";
@@ -68,7 +68,7 @@ test("inspect resolves configured sources offline and rejects an unrecognized pa
   const cli = { out: (line: string) => stdout.push(line), error: (line: string) => stderr.push(line) };
   const write = (runtime: unknown) => writeFile(yaml, stringify({
     services: { default: { model: "fixture", base_url: "https://model.invalid/v1", api_key: "${UNSET_SOLVER_RUNTIME_TEST_KEY}" } },
-    benchmark: { name: "terminalbench", solver: { name: "codex", config: { runtime } } },
+    benchmark: { name: "terminalbench" }, evaluation: { solver: { name: "codex", config: { runtime } } },
     environment: { name: "docker", config: { dockerExecutable: "absent-docker-fixture", platform: "linux/amd64" } },
   }));
   await write({ path: "./candidate" });
@@ -96,7 +96,7 @@ test.each([
   const stdout: string[] = [];
   await writeFile(yaml, stringify({
     services: { default: { model: "fixture", base_url: "https://model.invalid/v1", api_key: "${UNSET_SOLVER_RUNTIME_TEST_KEY}" } },
-    benchmark: { name: "terminalbench", solver: name },
+    benchmark: { name: "terminalbench" }, evaluation: { solver: name },
     environment: { name: "docker", config: { dockerExecutable: "absent-docker-fixture", platform: "linux/amd64" } },
   }));
   expect(await runCli(["inspect", yaml], { out: line => stdout.push(line), error: () => {} })).toBe(0);
@@ -114,7 +114,7 @@ test("inspect rejects a native Linux arm64 candidate for an explicit Linux amd64
   const yaml = join(root, "experiment.yaml");
   await writeFile(yaml, stringify({
     services: { default: { model: "fixture", base_url: "https://model.invalid/v1", api_key: "${UNSET_SOLVER_RUNTIME_TEST_KEY}" } },
-    benchmark: { name: "terminalbench", solver: { name: "codex", config: { runtime: { path: "./native-codex" } } } },
+    benchmark: { name: "terminalbench" }, evaluation: { solver: { name: "codex", config: { runtime: { path: "./native-codex" } } } },
     environment: { name: "docker", config: { platform: "linux/amd64" } },
   }));
   const stdout: string[] = [];
@@ -300,7 +300,7 @@ test("JiuwenSwarm refuses an unverified release and uses a Python prerelease che
   }
 }, 30_000);
 
-test("a changed Evaluator launcher preserves selected-runtime resume, while worker and legacy checks retain recipe validation", async () => {
+test("a changed Evaluator launcher preserves selected-runtime resume, while worker checks retain recipe validation", async () => {
   const root = await fixture();
   const launcher = join(root, "launcher.mjs");
   const runtimeInstallation = async (active: AbortSignal) => {
@@ -314,16 +314,16 @@ test("a changed Evaluator launcher preserves selected-runtime resume, while work
     await writeFile(launcher, "export const launcher = 1;");
     const locked = await original.solver.provenance!(signal);
     const { runtimeSourceContent: _content, ...legacy } = locked;
-    expect(() => assertResumeSolverProvenance(legacy, locked)).not.toThrow();
+    expect(() => assertResumeRuntimeProvenance(legacy, locked)).toThrow("SOURCE_CHANGED");
     await writeFile(launcher, "export const launcher = 2;");
     const actual = await updated.solver.provenance!(signal);
     expect(actual.runtimeContent).not.toBe(locked.runtimeContent);
     expect(locked.runtimeRecipeContent).toBeTruthy();
     expect(actual.runtimeRecipeContent).not.toBe(locked.runtimeRecipeContent);
     expect(actual.runtimeSourceContent).toBe(locked.runtimeSourceContent);
-    expect(() => assertResumeSolverProvenance(locked, actual)).not.toThrow();
-    expect(() => assertResumeSolverProvenance(legacy, actual)).toThrow("SOURCE_CHANGED");
-    expect(() => assertSolverProvenance(locked, actual)).toThrow("SOURCE_CHANGED");
+    expect(() => assertResumeRuntimeProvenance(locked, actual)).not.toThrow();
+    expect(() => assertResumeRuntimeProvenance(legacy, actual)).toThrow("SOURCE_CHANGED");
+    expect(() => assertRuntimeProvenance(locked, actual)).toThrow("SOURCE_CHANGED");
   } finally { await Promise.all([original.dispose(), updated.dispose()]); }
 });
 
@@ -380,7 +380,7 @@ test("a local candidate is snapshotted and a same-version byte change gets a new
       const newIdentity = await updated.solver.provenance!(signal);
       expect(newIdentity.harnessVersion).toBe(locked.harnessVersion);
       expect(newIdentity.runtimeContent).not.toBe(locked.runtimeContent);
-      expect(() => assertResumeSolverProvenance(locked, newIdentity)).toThrow("SOURCE_CHANGED");
+      expect(() => assertResumeRuntimeProvenance(locked, newIdentity)).toThrow("SOURCE_CHANGED");
     } finally { await updated.dispose(); }
   } finally { await original.dispose(); }
 });
@@ -566,7 +566,7 @@ test("explicit pinned version includes the actual dependency lock", async () => 
   };
   const a = await get("first"), b = await get("second");
   expect(a.runtimeDependencyContent).toBeTruthy();
-  expect(() => assertResumeSolverProvenance(a, b)).toThrow("SOURCE_CHANGED");
+  expect(() => assertResumeRuntimeProvenance(a, b)).toThrow("SOURCE_CHANGED");
 });
 
 test("unlocked package dependencies are frozen before installation", async () => {
@@ -603,7 +603,7 @@ test("custom builds run only during installation, from the frozen working tree a
   try {
     const [installation, info] = await Promise.all([selected.solver.runtimeInstallation!(signal), selected.solver.provenance!(signal)]);
     expect(info.runtimeReproducibility).toBe("limited");
-    expect(() => assertResumeSolverProvenance(info, info)).toThrow("SOURCE_CHANGED");
+    expect(() => assertResumeRuntimeProvenance(info, info)).toThrow("SOURCE_CHANGED");
     await expect(readFile(join(project, "cli.cjs"))).rejects.toMatchObject({ code: "ENOENT" });
     await writeFile(join(project, "implementation.cjs"), "throw Error('changed')");
     const prepared = await prepareLocalRuntime(installation, join(root, "cache"), signal);
@@ -721,7 +721,7 @@ test("the public SDK resolves an omitted runtime and records the actual version"
   const yaml = join(root, "experiment.yaml");
   await writeFile(yaml, stringify({
     services: { default: { model: "fixture", base_url: "https://model.invalid/v1", api: "openai-responses", api_key: "${KEY}" } },
-    benchmark: { name: "gsm8k", solver: "codex" },
+    benchmark: { name: "gsm8k" }, evaluation: { solver: "codex" },
   }));
   const fetch = vi.spyOn(NetworkRuntime.prototype, "fetch").mockImplementation(async () =>
     Response.json({ name: "@openai/codex", version: "0.167.0" }));
@@ -730,7 +730,7 @@ test("the public SDK resolves an omitted runtime and records the actual version"
     const components = await bootstrap(config, root);
     try {
       expect(components.runtimeReference?.digest).toBeTruthy();
-      const solver = components.solver;
+      const solver = components.executor!;
       const [info] = await Promise.all([solver.provenance?.(signal), solver.runtimeInstallation?.(signal)]);
       expect(info).toMatchObject({ harnessVersion: "0.167.0", runtimeSelection: "latest" });
       expect(fetch).toHaveBeenCalledOnce();
@@ -781,7 +781,7 @@ test("the latest DSH release cannot bypass the bundle version constraint", async
 
 test("a missing latest archive cannot trigger fresh resolution on resume", async () => {
   const root = await fixture();
-  await writeFile(join(root, "manifest.json"), JSON.stringify({ solverRuntime: { entry: "runtime", digest: "a".repeat(64) } }));
+  await writeFile(join(root, "manifest.json"), JSON.stringify({ executorRuntime: { name: "codex", slot: "solver", entry: "runtime", digest: "a".repeat(64) } }));
   for (const config of [{}, { runtime: { version: "latest" } }]) {
     await expect(prepareRaySolverRuntime({ name: "codex", config }, "docker", root, () => {
       throw Error("Unexpected registry query");

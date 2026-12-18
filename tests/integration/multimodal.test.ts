@@ -36,7 +36,7 @@ test.each([true, false])("Pi preserves image order and checks tool images agains
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   const address = server.address(); if (!address || typeof address === "string") throw new Error("missing server port");
   try {
-    const running = run(projectRunnerInput({ key: { runId: "r", taskId: "t", attemptId: "a" },
+    const running = run(projectRunnerInput({ key: { runId: "r", unitId: "t", attemptId: "a" },
       input: { id: "t", prompt: "View the attachments and read screenshot.png." },
       media: vision ? [{ name: "first.png", mediaType: "image/png", data: png.toString("base64") },
         { name: "second.png", mediaType: "image/png", data: fixturePNG(true).toString("base64") }] : [],

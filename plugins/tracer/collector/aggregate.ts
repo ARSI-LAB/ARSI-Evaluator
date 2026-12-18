@@ -4,6 +4,7 @@ import { type Lang, msg } from "./i18n.js";
 import { round } from "./num.js";
 import { makeFeedback } from "./schema.js";
 import { buildSignals } from "./signals.js";
+import { compareTasks, type TaskComparison } from "./task-comparison.js";
 
 const PERF_TTFT_P95_MS = 1000.0;
 const PERF_CACHE_HIT_MIN = 0.5;
@@ -114,7 +115,14 @@ function mean(values: number[]): number {
 export function population(traces: Obj[], outcomes: Obj[]): Obj {
   const latenciesByTask = traces && traces.length > 0 ? taskLatency(traces) : new Map<string, number>();
   const latencies: number[] = [];
+  let successSamples = 0;
+  let successes = 0;
   for (const outcome of outcomes) {
+    // An explicit failure is a sample. A score without pass/fail is only a reward.
+    if (outcome.success != null) {
+      successSamples++;
+      if (outcome.success) successes++;
+    }
     let value = outcome.latency_ms ?? outcome.latencyMs;
     if (value === null || value === undefined) {
       value = latenciesByTask.get(String(outcome.attempt_id ?? "")) ?? latenciesByTask.get(String(outcome.session ?? ""));
@@ -123,7 +131,6 @@ export function population(traces: Obj[], outcomes: Obj[]): Obj {
     if (value !== null && value !== undefined) latencies.push(Number(value));
   }
   const rewards = outcomes.filter(outcome => outcome.reward !== null && outcome.reward !== undefined).map(outcome => Number(outcome.reward));
-  const successes = outcomes.map(outcome => (outcome.success ? 1 : 0));
   const costs = outcomes.filter(outcome => outcome.cost_usd !== null && outcome.cost_usd !== undefined).map(outcome => Number(outcome.cost_usd));
   const stepsCounts: number[] = [];
   const spans = new Map<string, [number, number]>();
@@ -156,8 +163,12 @@ export function population(traces: Obj[], outcomes: Obj[]): Obj {
     }));
   return {
     tasks: outcomes.length,
-    success_rate: successes.length > 0 ? round(mean(successes), 4) : null,
+    successes,
+    success_samples: successSamples,
+    missing_pass_fail: outcomes.length - successSamples,
+    success_rate: successSamples > 0 ? round(successes / successSamples, 4) : null,
     reward_mean: rewards.length > 0 ? round(mean(rewards), 4) : null,
+    latency_samples: latencies.length,
     p50_latency_ms: percentile(latencies, 50),
     p95_latency_ms: percentile(latencies, 95),
     cost_usd: costs.length > 0 ? round(costs.reduce((sum, cost) => sum + cost, 0), 6) : null,
@@ -552,16 +563,16 @@ export function attachParentPerf(
   return out;
 }
 
-export function buildFeedback(
+/** Use one snapshot of the parent's outcomes for both the reported rates and the verdict. */
+export function compareWithParent(
   epoch: string,
   run: Obj | null,
-  traces: Obj[],
+  pop: Obj,
   outcomes: Obj[],
-  store: StoreLike | null = null,
-  lang: Lang = "en",
-): Obj {
-  const pop = population(traces, outcomes);
-  const signals = buildSignals(traces, outcomes, pop, lang);
+  store: StoreLike | null,
+  lang: Lang,
+) {
+  let matches: TaskComparison | null = null;
   let delta: Obj | null = null;
   let explain: string | null = null;
   let parentEpoch: string | null = null;
@@ -569,8 +580,10 @@ export function buildFeedback(
     const [resolvedEpoch, parentRun] = findParent(store, epoch, run);
     parentEpoch = resolvedEpoch;
     if (parentEpoch) {
-      const parentPopulation = population(store.listTraces(parentEpoch), store.listOutcomes(parentEpoch));
-      [delta, explain] = computeDelta(run, pop, parentRun, parentPopulation, parentEpoch, lang);
+      const previous = store.listOutcomes(parentEpoch);
+      const parentPopulation = population(store.listTraces(parentEpoch), previous);
+      matches = compareTasks(outcomes, previous);
+      [delta, explain] = computeDelta(run, pop, parentRun, parentPopulation, parentEpoch, lang, matches);
     } else {
       explain = msg(
         lang,
@@ -579,7 +592,22 @@ export function buildFeedback(
       );
     }
   }
-  const feedback = makeFeedback(epoch, run, pop, signals, delta, explain) as unknown as Obj;
+  return { parentEpoch, delta, explain, matches };
+}
+
+export function prepareFeedback(
+  epoch: string,
+  run: Obj | null,
+  traces: Obj[],
+  outcomes: Obj[],
+  store: StoreLike | null = null,
+  lang: Lang = "en",
+) {
+  const pop = population(traces, outcomes);
+  const signals = buildSignals(traces, outcomes, pop, lang);
+  const comparison = compareWithParent(epoch, run, pop, outcomes, store, lang);
+  const { parentEpoch, delta, explain } = comparison;
+  const feedback: Obj = { ...makeFeedback(epoch, run, pop, signals, delta, explain) };
   // Lets the frontend distinguish profiling runs so tasks=0 / steps=0 are not read as real execution results.
   feedback.profiling = isProfilingRun(traces);
   if (feedback.profiling) {
@@ -595,5 +623,5 @@ export function buildFeedback(
   }
   // Only goes into the returned payload, never into population: otherwise the LLM facts digest changes and every old analysis is invalidated.
   feedback.tokens = tokenTotals(outcomes);
-  return feedback;
+  return { feedback, context: { run, traces, outcomes, population: pop, signals, comparison } };
 }

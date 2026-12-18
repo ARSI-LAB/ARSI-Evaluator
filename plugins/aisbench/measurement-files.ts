@@ -1,5 +1,7 @@
-import { measurementDirectory, serviceDiagnosticSection } from "arsi-evaluator";
-import type { JsonValue, MeasurementMetricFile, ResultSnapshot } from "arsi-evaluator";
+import { normalizedMetrics } from "./evidence.js";
+import { findUnit } from "arsi-evaluator";
+import { resultDirectory, serviceDiagnosticSection } from "arsi-evaluator";
+import type { JsonValue, MeasurementSeries, ResultSnapshot } from "arsi-evaluator";
 
 type Row = Record<string, JsonValue>;
 function row(value: JsonValue | undefined): Row {
@@ -13,19 +15,20 @@ function coverage(states: JsonValue[]): string {
   return states.some(s => s === "measured" || s === "partial" || s === "host-only") ? "partial" : "unavailable";
 }
 
-export function aisbenchMeasurementFiles(snapshot: ResultSnapshot, value: JsonValue): MeasurementMetricFile[] {
-  const metric = row(value), layout = snapshot.run.resultLayout;
-  if (!layout || metric.applicable !== true) return [];
-  const points = new Map(rows(metric.points).map(p => [p.taskId, p]));
+export function aisbenchMeasurementFiles(snapshot: ResultSnapshot, value: JsonValue): MeasurementSeries[] {
+  const metric = row(value), layout = snapshot.run;
+  if (!layout.requestedMetrics || metric.applicable !== true) return [];
+  const points = new Map(rows(metric.points).map(p => [p.unitId, p]));
   return layout.requestedMetrics.map(path => {
-    const file: MeasurementMetricFile = { path, status: {}, points: [] };
-    for (const id of snapshot.run.taskIds) {
-      const point = points.get(id) ?? {}, concurrency = layout.points[id];
+    const file: MeasurementSeries = { path, status: {}, points: [] };
+    for (const id of snapshot.run.units.map(unit => unit.id)) {
+      const point = points.get(id) ?? {}, concurrency = findUnit(layout, id)!.dimensions;
       if (concurrency === undefined) throw new Error(`Missing measurement point for ${id}`);
-      const label = measurementDirectory(concurrency);
+      const label = findUnit(layout, id)!.directory;
+      const record = snapshot.records.find(r => r.key.unitId === id);
       const profiling = path !== "service/requests" && path !== "engine/engine";
       const phase = profiling ? "profiling" : "performance";
-      const source = label + "/" + phase;
+      const source = record ? resultDirectory(snapshot.run, record.key) + "/" + phase : phase;
       const collections = rows(point.collections);
       if (profiling && point.managed) {
         const profile = row(collections.find(c => c.profiling)?.profiling);
@@ -37,14 +40,13 @@ export function aisbenchMeasurementFiles(snapshot: ResultSnapshot, value: JsonVa
       let status = "unavailable";
       let values: Row = {};
       if (path === "service/requests") {
-        if (point.measurement) {
-          status = "measured";
-          values = { workload: point.workload ?? null, statistics: point.metrics ?? {}, rows: row(point.measurement).rows ?? [] };
-        } else {
-          const groups = rows(point.groups).map(g => ({ ...g, file: typeof g.file === "string" ? source + "/" + g.file : null }));
-          status = coverage(groups.map(g => row(g).status ?? "missing"));
-          values = { groups };
-        }
+        const groups = rows(point.groups).map((g, index) => ({
+          ...g, file: typeof g.file === "string" ? source + "/" + g.file : null,
+          ...(g.workload && Array.isArray(g.statistics) && g.statistics.length
+            ? { metrics: normalizedMetrics(rows(g.statistics), index) } : {}),
+        }));
+        status = coverage(groups.map(g => row(g).status ?? "missing"));
+        values = { groups };
       } else if (path === "engine/engine") {
         const datasets = collections.filter(c => c.engine).map(c => {
           const engine = row(c.engine);

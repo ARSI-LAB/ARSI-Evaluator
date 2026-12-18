@@ -15,8 +15,8 @@ import { LocalEnvironment } from "../../src/plugins/environments/local/environme
 import { DockerEnvironment } from "../../src/plugins/environments/docker/environment.js";
 import { PINNED_NODE_IMAGE } from "../../src/infrastructure/containers/runtime-contract.js";
 import { LocalScheduler } from "../../src/plugins/schedulers/local/scheduler.js";
-import { SimpleAgentSolver } from "../../src/plugins/solvers/simpleagent.js";
-import { HarborBenchmark } from "../../src/plugins/benchmarks/agent-harness/protocols/harbor/index.js";
+import { SimpleAgentSolver } from "../../src/domains/harness/solvers/simpleagent.js";
+import { HarborBenchmark } from "../../src/domains/harness/benchmarks/protocols/harbor/index.js";
 import { mixedSnapshot } from "../fixtures/results/mixed-run/fixture.js";
 import { PACKAGE_RUNTIME_ID } from "../../src/core/results/runtime-identity.js";
 import { loadPackageDigest } from "../../src/infrastructure/provenance/package.js";
@@ -62,7 +62,7 @@ describe("Cordis evaluator registry", () => {
           "metrics",
           "orphan",
           () => ({}),
-          () => ({ name: "orphan", async compute() { return null; } }),
+          () => ({ name: "orphan", async compute() { return { value: null, files: [] }; } }),
         );
         throw new Error("apply failed after register");
       },
@@ -83,7 +83,7 @@ describe("Cordis evaluator registry", () => {
           "metrics",
           "temporary",
           () => ({}),
-          () => ({ name: "temporary", async compute() { return null; } }),
+          () => ({ name: "temporary", async compute() { return { value: null, files: [] }; } }),
         );
       },
     };
@@ -106,7 +106,7 @@ describe("Cordis evaluator registry", () => {
           "metrics",
           "duplicate",
           () => ({}),
-          () => ({ name: "first", async compute() { return null; } }),
+          () => ({ name: "first", async compute() { return { value: null, files: [] }; } }),
         );
       },
     });
@@ -119,7 +119,7 @@ describe("Cordis evaluator registry", () => {
           "metrics",
           "duplicate",
           () => ({}),
-          () => ({ name: "second", async compute() { return null; } }),
+          () => ({ name: "second", async compute() { return { value: null, files: [] }; } }),
         );
       },
     })).rejects.toThrow(/duplicate/i);
@@ -191,13 +191,13 @@ describe("bootstrap", () => {
   });
   test("selects builtin simpleagent with runtime model/auth and rejects private config", async () => {
     const loaded = await loadConfig(fixture("valid", "experiment.yaml"), { apiKey: "fixture-secret" }, {});
-    loaded.experiment.solver = { name: "simpleagent", config: { runtime: { version: "1.1.0" } }, service: "default" };
+    loaded.experiment.components.solver = { name: "simpleagent", config: { runtime: { version: "1.1.0" } }, service: "default" };
     const components = await bootstrapWithPatch(loaded, fixture("valid"));
     try {
-      expect(components.solver).toBeInstanceOf(SimpleAgentSolver);
-      expect(components.solver.requirements().map(requirement => requirement.name)).toEqual(["node", "shell"]);
+      expect(components.executor).toBeInstanceOf(SimpleAgentSolver);
+      expect(components.executor?.requirements().map(requirement => requirement.name)).toEqual(["node", "shell"]);
     } finally { await components.dispose(); }
-    loaded.experiment.solver.config = { apiKey: "wrong-place" };
+    loaded.experiment.components.solver.config = { apiKey: "wrong-place" };
     await expect(bootstrapWithPatch(loaded, fixture("valid"))).rejects.toThrow(/simpleagent/);
   });
 
@@ -208,7 +208,7 @@ describe("bootstrap", () => {
     const components = await bootstrapWithPatch(loaded, fixture("valid"));
     try {
       expect(components.metrics.map(metric => metric.name)).toEqual(["success-rate", "duration", "usage"]);
-      expect(await components.metrics[0]!.compute(mixedSnapshot)).toMatchObject({ selected: 4, passed: 1, rate: 1 / 3 });
+      expect((await components.metrics[0]!.compute(mixedSnapshot)).value).toMatchObject({ selected: 4, passed: 1, rate: 1 / 3 });
       expect(await components.reporter.render(mixedSnapshot, {})).toContain("未完成");
     } finally { await components.dispose(); }
   });
@@ -268,13 +268,13 @@ describe("bootstrap", () => {
     const loaded = await loadConfig(fixture("valid", "experiment.yaml"), { apiKey: "fixture-secret" }, {});
     loaded.experiment.benchmark = { name: "harbor", config: {} };
     for (const name of ["harbor-shell", "harbor-python"]) {
-      loaded.experiment.verifier = { name, config: {} };
+      loaded.experiment.components.verifier = { name, config: {} };
       const components = await bootstrapWithPatch(loaded, fixture("valid"));
       await components.dispose();
     }
-    loaded.experiment.verifier = { name: "harbor-python", config: { requireService: true } };
+    loaded.experiment.components.verifier = { name: "harbor-python", config: { requireService: true } };
     await expect(bootstrapWithPatch(loaded, fixture("valid"))).rejects.toThrow(/explicit verifier.service/);
-    delete loaded.experiment.verifier;
+    delete loaded.experiment.components.verifier;
     for (const name of ["workbuddybench", "deepswebench"]) {
       loaded.experiment.benchmark = { name, config: {} };
       await expect(bootstrapWithPatch(loaded, fixture("valid"))).rejects.toThrow(/unknown benchmark/);
@@ -285,7 +285,7 @@ describe("bootstrap", () => {
     const loaded = await loadConfig(fixture("valid", "experiment.yaml"), { apiKey: "fixture-secret" }, {});
     loaded.experiment.benchmark = { name: "harbor", config: { dataset: "terminal-bench@2.0", cacheDir: "./harbor-cache", taskProfiles: { custom: { workdir: "/app", extraPaths: ["/data"] } } } };
     const components = await bootstrapWithPatch(loaded, fixture("valid"));
-    try { expect(components.benchmark).toBeInstanceOf(HarborBenchmark); expect(typeof components.benchmark.verify).toBe("function"); }
+    try { expect(components.benchmark).toBeInstanceOf(HarborBenchmark); expect("verify" in components.benchmark && typeof components.benchmark.verify).toBe("function"); }
     finally { await components.dispose(); }
     for (const config of [{ dataset: "terminal-bench@2.0", unexpected: true }, { dataset: "terminal-bench@2.0", taskProfiles: { custom: { workdir: "/", extraPaths: [] } } }, { dataset: "terminal-bench@2.0", taskProfiles: { custom: { workdir: "/app", extraPaths: [], mounts: [] } } }]) {
       loaded.experiment.benchmark.config = config;
@@ -293,7 +293,7 @@ describe("bootstrap", () => {
     }
   });
 
-  test("instantiates third-party plugins for all seven roles", async () => {
+  test("instantiates the six common roles and a protocol-specific component", async () => {
     const loaded = await loadConfig(
       fixture("valid", "experiment.yaml"),
       { apiKey: "fixture-secret" },
@@ -303,9 +303,9 @@ describe("bootstrap", () => {
     const components = await bootstrapWithPatch(loaded, fixture("valid"));
 
     expect(state().created).toEqual([
+      "solver",
       "benchmark",
       "environment",
-      "solver",
       "metrics",
       "reporter",
       "store",

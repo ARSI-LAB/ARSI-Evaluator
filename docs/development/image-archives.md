@@ -106,10 +106,15 @@ ms-hub upload "$repo" ./terminalbench4.0 terminalbench4.0 \
 
 ### 上传后配置下载
 
-在仓库文件页面确认上传路径，再将网络 YAML 中的 `baseUrl` 设置为对应题库目录的下载地址。例如，上传到官方仓库的 `master` 分支、`terminalbench4.0/` 目录时：
+在仓库文件页面确认上传路径，再更新网络文件中对应题库的 `baseUrl`。例如上传到官方仓库 `master` 分支的 `terminalbench4.0/` 目录时，下面这份配置可以独立使用。合并到现有文件时只更新同名条目。
 
 ```yaml
-baseUrl: https://modelscope.cn/datasets/evolving-foundry/ember-evaluator/resolve/master/terminalbench4.0
+docker:
+  benchmarks:
+    terminalbench:
+      method: archive
+      provider: modelscope
+      baseUrl: https://modelscope.cn/datasets/evolving-foundry/ember-evaluator/resolve/master/terminalbench4.0
 ```
 
 上传到其他仓库、分支或目录时，替换 URL 中对应部分。使用下方 `warmup` 命令验证选中任务的镜像能下载、加载；需要确认镜像与官方版本一致时，按[镜像 ID 核验方法](../users/image-downloads.zh-CN.md#核验-modelscope-镜像)检查。

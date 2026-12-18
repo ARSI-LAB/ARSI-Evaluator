@@ -16,8 +16,8 @@ afterEach(async () => { await Promise.all(roots.splice(0).map(root => rm(root, {
 async function fixture(checkout = false) {
   const root = await realpath(await mkdtemp(join(tmpdir(), "DSH output evidence ")));
   roots.push(root);
-  const paths = { root: join(root, "attempt"), agent: join(root, "attempt", "agent"),
-    verifier: join(root, "attempt", "verifier"), artifacts: join(root, "attempt", "artifacts") };
+  const paths = { root: join(root, "attempt"), execution: join(root, "attempt", "agent"),
+    validation: join(root, "attempt", "verifier"), products: join(root, "attempt", "artifacts") };
   await Promise.all(Object.values(paths).map(path => mkdir(path, { recursive: true })));
   const module = checkout ? join(root, "packages", "bundle", "headless", "src", "json-stream.ts")
     : join(root, "node_modules", "@deepseek-ai", "dsh-headless", "lib", "json-stream-fixture.js");
@@ -72,11 +72,11 @@ test.each(["direct", "local-launcher", "path-shim", "checkout-ts"])("%s retains 
   ];
   const signal = AbortSignal.timeout(20_000);
   const handle = await startLocalProcess({ executable: process.execPath, args, cwd: root,
-    env: { EVALUATOR_DSH_OUTPUT_DIR: paths.agent, ARSI_EVALUATOR_API_KEY: secret, NODE_OPTIONS: "--stack-trace-limit=17" },
+    env: { EVALUATOR_DSH_OUTPUT_DIR: paths.execution, ARSI_EVALUATOR_API_KEY: secret, NODE_OPTIONS: "--stack-trace-limit=17" },
     input: Buffer.from(JSON.stringify(inputs)) }, signal);
-  const result = await consumeDsh(handle, { key: { runId: "run", taskId: mode, attemptId: "one" }, paths, signal }, secret);
+  const result = await consumeDsh(handle, { key: { runId: "run", unitId: mode, attemptId: "one" }, paths, signal }, secret);
   expect(result.finalText).toBe("answer");
-  const session = await readFile(join(paths.agent, "session.jsonl"), "utf8");
+  const session = await readFile(join(paths.execution, "session.jsonl"), "utf8");
   expect(session).not.toContain(secret);
   const records = session.trim().split("\n").map(line => JSON.parse(line));
   const outputs = records.filter(record => record.type === "tool_result");
@@ -105,14 +105,14 @@ test.each(["direct", "local-launcher", "path-shim", "checkout-ts"])("%s retains 
 
 test("a blocked output directory fails the process and never publishes a fabricated successful result", async () => {
   const { root, paths, entry } = await fixture();
-  await writeFile(join(paths.agent, "tool-outputs"), "blocked");
+  await writeFile(join(paths.execution, "tool-outputs"), "blocked");
   const signal = AbortSignal.timeout(15_000);
   const handle = await startLocalProcess({ executable: process.execPath,
     args: ["--import", pathToFileURL(dshOutputRuntimeFile().source).href, entry], cwd: root,
-    env: { EVALUATOR_DSH_OUTPUT_DIR: paths.agent },
+    env: { EVALUATOR_DSH_OUTPUT_DIR: paths.execution },
     input: Buffer.from(JSON.stringify([{ type: "tool_result", callId: "call", status: "completed", result: "x".repeat(300 * 1024) }])) }, signal);
-  await expect(consumeDsh(handle, { key: { runId: "run", taskId: "blocked", attemptId: "one" }, paths, signal }, ""))
+  await expect(consumeDsh(handle, { key: { runId: "run", unitId: "blocked", attemptId: "one" }, paths, signal }, ""))
     .rejects.toMatchObject({ code: "SOLVER_PROCESS_CRASHED" });
-  expect(await readFile(join(paths.agent, "session.jsonl"), "utf8")).not.toContain('"type":"tool_result"');
-  expect(await readFile(join(paths.agent, "stderr.log"), "utf8")).toContain("EEXIST");
+  expect(await readFile(join(paths.execution, "session.jsonl"), "utf8")).not.toContain('"type":"tool_result"');
+  expect(await readFile(join(paths.execution, "stderr.log"), "utf8")).toContain("EEXIST");
 });

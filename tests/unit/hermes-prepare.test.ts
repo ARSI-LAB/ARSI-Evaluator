@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, vi } from "vitest";
 import type { EnvironmentSession, ProcessHandle } from "../../src/core/contracts/environment.js";
-import type { AttemptContext } from "../../src/core/contracts/solver.js";
+import type { AttemptContext } from "../../src/core/contracts/component.js";
 import { prepareHermes } from "../../src/runtimes/hermes/prepare.js";
 
 function completed(stdout: string): ProcessHandle {
@@ -26,14 +26,14 @@ test("Hermes Docker install and solve use the provisioned tools under isolated h
     return completed(command.executable === "cat" ? "{}\n" : "done\n");
   });
   const session: EnvironmentSession = {
-    id: "container", workdir: "/app", agentOutputDir: "/logs/agent", verifierOutputDir: "/logs/verifier", metadata: {},
+    id: "container", workdir: "/app", executionOutputDir: "/logs/agent", validationOutputDir: "/logs/verifier", metadata: {},
     runtime: { root: runtimeRoot, stateRoot: `${runtimeRoot}/state`, persistent: false, identity: "pinned" },
     start, upload: async () => {}, download: async () => {}, exportState: async () => { throw new Error("unexpected export"); },
     restoreState: async () => {}, dispose: async () => {},
   };
   const signal = new AbortController().signal;
-  const context: AttemptContext = { key: { runId: "run", taskId: "task", attemptId: "try" }, signal,
-    paths: { root, agent: join(root, "agent"), artifacts: join(root, "artifacts"), verifier: join(root, "verifier") } };
+  const context: AttemptContext = { key: { runId: "run", unitId: "task", attemptId: "try" }, signal,
+    paths: { root, execution: join(root, "agent"), products: join(root, "artifacts"), validation: join(root, "verifier") } };
   try {
     const prepared = await prepareHermes({ path: "fixture", harnessVersion: "0.21.6", options: { tools: "none" },
       model: { name: "fake", endpoint: "https://example.test/v1", api: "openai-completions", provider: null },

@@ -6,11 +6,12 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { delimiter, dirname, join, posix } from "node:path";
 import { parse, stringify } from "yaml";
-import { pickSolverToolPolicy } from "../../core/validation/solver-tool-policy.js";
+import { pickSolverToolPolicy } from "../shared/solver-tool-policy.js";
 import { expectRecord } from "../../core/validation/input.js";
 
 import type { EnvironmentSession } from "../../core/contracts/environment.js";
-import type { AttemptContext, PreparedSolver } from "../../core/contracts/solver.js";
+import type { PreparedSolver } from "../../domains/harness/contracts/solver.js";
+import type { AttemptContext } from "../../core/contracts/component.js";
 
 import { canonicalJson } from "../../core/results/run-manifest.js";
 import { AgentBundleError, cliJson, cliOutput, parseInstalledBundle, parseVerifiedBundle, type VerifiedBundle } from "../agentbundle/cli.js";
@@ -132,9 +133,9 @@ export async function prepareDsh(
     sameCandidate(candidate, installed);
     if (installed.home !== home || installed.profile !== profile)
       throw new AgentBundleError("SOLVER_PROTOCOL_INVALID", "CLI installed outside the requested home or profile");
-    await mkdir(context.paths.agent, { recursive: true });
-    const modelFile = join(context.paths.agent, "model.patch.yaml");
-    const permissions = join(context.paths.agent, "permissions.patch.yaml");
+    await mkdir(context.paths.execution, { recursive: true });
+    const modelFile = join(context.paths.execution, "model.patch.yaml");
+    const permissions = join(context.paths.execution, "permissions.patch.yaml");
     await writeFile(modelFile, modelPatch, { mode: 0o600 });
     await writeFile(permissions, permissionPatch, { mode: 0o600 });
     const patch = path(state, "permissions.patch.yaml");
@@ -152,7 +153,7 @@ export async function prepareDsh(
     const fallbackFetch = webFetch !== "disabled" && policy.mcp !== "disabled";
     const fallback = candidate.harness.actualVersion === DSH_VERSION && tools !== "none" &&
       (webSearch !== "disabled" || fallbackFetch);
-    const network = session.solveNetwork;
+    const network = session.executionNetwork;
     if (restricted || fallback) {
       const policyPatch = path(state, "tools.patch.yaml");
       const rows: Record<string, unknown>[] = restricted ? [
@@ -192,7 +193,7 @@ export async function prepareDsh(
       const content = stringify(rows);
       if (customHome) await writeHomeConfig(policyPatch, content);
       else {
-        const file = join(context.paths.agent, "tools.patch.yaml");
+        const file = join(context.paths.execution, "tools.patch.yaml");
         await writeFile(file, content, { mode: 0o600 });
         await session.upload(file, policyPatch, context.signal);
       }
@@ -200,7 +201,7 @@ export async function prepareDsh(
     }
     context.signal.throwIfAborted();
     await writeFile(
-      join(context.paths.agent, "installation.json"),
+      join(context.paths.execution, "installation.json"),
       JSON.stringify({ ...installed, runtimeIdentity: runtime.identity, preparationIdentity: identity }),
       { mode: 0o600 },
     );
@@ -221,7 +222,7 @@ export async function prepareDsh(
             config: { providerName: "evaluator-task", includeDefaultRoots: false, customSkillDirs: input.skillsDirectories } });
         }
         if (resources.length) {
-          const file = join(context.paths.agent, "task-resources.patch.yaml");
+          const file = join(context.paths.execution, "task-resources.patch.yaml");
           const overlay = path(state, "task-resources.patch.yaml");
           const content = stringify([{ insert: resources }]);
           await writeFile(file, content, { mode: 0o600 });
@@ -240,7 +241,7 @@ export async function prepareDsh(
             if (diagnostic) throw new AgentBundleError("BENCHMARK_UNSUPPORTED", diagnostic);
           }
           const media = await loadAttachments(input, session, { ...context, signal });
-          const sdkPatch = join(context.paths.agent, "sdk.patch.yaml");
+          const sdkPatch = join(context.paths.execution, "sdk.patch.yaml");
           await writeFile(sdkPatch, dshSdkPatch(profile, session.workdir));
           const sdkOverlay = path(state, "sdk.patch.yaml");
           if (customHome) await writeHomeConfig(sdkOverlay, await readFile(sdkPatch, "utf8"));
@@ -251,7 +252,7 @@ export async function prepareDsh(
             input: Buffer.from(JSON.stringify({ dsh, home, profile, key: context.key, patches: [...attemptOverlays, sdkOverlay],
               moduleBase: local && preparation.localDsh ? preparation.localDsh.entry
                 : path(runtime.root, preparation.dshSdkBase ?? "package.json"),
-              workdir: session.workdir, outputDir: session.agentOutputDir, prompt: input.prompt, media,
+              workdir: session.workdir, outputDir: session.executionOutputDir, prompt: input.prompt, media,
               provider: preparation.model.endpoint === null ? preparation.model.provider : DSH_ENDPOINT_PROVIDER, model: preparation.model.name,
               reasoningEffort: preparation.model.reasoningEffort })), }, signal);
         }
@@ -261,7 +262,7 @@ export async function prepareDsh(
             args: [...(local && preparation.localDsh ? [] : ["--import", outputHook]), dsh, "--profile", profile,
               ...attemptOverlays.flatMap(overlay => ["--patch", overlay]), "--json"],
             cwd: session.workdir,
-            env: { ...env, [DSH_AUTH_ENV]: preparation.auth.value, EVALUATOR_DSH_OUTPUT_DIR: session.agentOutputDir },
+            env: { ...env, [DSH_AUTH_ENV]: preparation.auth.value, EVALUATOR_DSH_OUTPUT_DIR: session.executionOutputDir },
             inheritEnv: false,
             input: Buffer.from(input.prompt),
           },
@@ -269,7 +270,7 @@ export async function prepareDsh(
         );
       },
       (handle, solveContext, signal, input) => input.attachments?.length
-        ? consumePiRunner(handle, preparation.auth.value, join(solveContext.paths.agent, "stderr.log"), signal, solveContext.warning, solveContext.activity)
+        ? consumePiRunner(handle, preparation.auth.value, join(solveContext.paths.execution, "stderr.log"), signal, solveContext.warning, solveContext.activity)
         : consumeDsh(handle, { ...solveContext, signal, environment: session, modelName: preparation.model.name }, preparation.auth.value),
       ["text", "image"],
     );

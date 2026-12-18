@@ -1,3 +1,4 @@
+import { assertEnvironmentAccess, executionAccess } from "../../../core/validation/environment-access.js";
 import { runDockerCommand } from "../../../infrastructure/containers/command.js";
 import { DockerEnvironmentError } from "../../../infrastructure/containers/error.js";
 import { NetworkRuntime } from "../../../infrastructure/network/runtime.js";
@@ -25,7 +26,7 @@ import { dockerActivity, observeDockerCommand, withDockerActivity } from "../../
 import type { ActivityListener } from "../../../core/contracts/activity.js";
 import { constrainDockerCpus, cpuBudgetNodeOptions, cpuCountForBudget } from "../../../infrastructure/containers/cpu.js";
 import type { ContainerPlatform, Environment, EnvironmentSession, EnvironmentSpec, EnvironmentPreparationTimings, EnvironmentImageReady, EnvironmentPreparationContext, PreparationCacheSource, RuntimeRequirement } from "../../../core/contracts/environment.js";
-import type { AttemptKey, AttemptPaths } from "../../../core/contracts/result.js";
+import type { AttemptKey, RuntimePaths } from "../../../core/contracts/result.js";
 import type { JsonValue } from "../../../core/contracts/task.js";
 import { validateNetworkPolicy } from "../../../core/policies/network-policy.js";
 import { EGRESS_PROXY_ENV } from "../../../infrastructure/network/egress-proxy.js";
@@ -102,21 +103,21 @@ function versionMatches(actual: string, expected: string): boolean {
   return actual === normalized || actual.startsWith(`${normalized}.`);
 }
 
-async function allocationKey(paths: AttemptPaths): Promise<AttemptKey> {
+async function allocationKey(paths: RuntimePaths): Promise<AttemptKey> {
   try {
     const value = JSON.parse(await readFile(join(paths.root, "allocation.json"), "utf8")) as {
       key?: Partial<AttemptKey>;
     };
     if (
       typeof value.key?.runId === "string" &&
-      typeof value.key.taskId === "string" &&
+      typeof value.key.unitId === "string" &&
       typeof value.key.attemptId === "string"
     )
       return value.key as AttemptKey;
   } catch {}
   return {
     runId: basename(dirname(dirname(dirname(paths.root)))) || "unknown",
-    taskId: basename(dirname(dirname(paths.root))) || "unknown",
+    unitId: basename(dirname(dirname(paths.root))) || "unknown",
     attemptId: basename(paths.root) || "unknown",
   };
 }
@@ -199,7 +200,7 @@ function readDockerPreparationReceipt(prepared: EnvironmentSpec["prepared"]): Do
 }
 
 async function prepareLogMounts(
-  paths: AttemptPaths, phase: "solve" | "verify", agent: string, verifier: string, sharedLogs: boolean | undefined,
+  paths: RuntimePaths, phase: "solve" | "verify", agent: string, verifier: string, sharedLogs: boolean | undefined,
 ): Promise<DockerMount[]> {
   const mounts: DockerMount[] = [];
   if (sharedLogs === true) {
@@ -426,8 +427,8 @@ export class DockerEnvironment implements Environment {
   }
   private async describeTaskBuild(spec: EnvironmentSpec, platform: ContainerPlatform, signal: AbortSignal, scope?: DockerImageScope) {
     if (!spec.build) throw new DockerEnvironmentError("ENV_IMAGE_REFERENCE_INVALID", "Docker environment requires image or build");
-    const constraintTaskId = scope && Object.hasOwn(this.buildPipConstraints, scope.taskId) ? scope.taskId : "*";
-    const pipConstraints = scope?.service ? [] : this.buildPipConstraints[constraintTaskId] ?? [];
+    const constraintUnitId = scope && Object.hasOwn(this.buildPipConstraints, scope.unitId) ? scope.unitId : "*";
+    const pipConstraints = scope?.service ? [] : this.buildPipConstraints[constraintUnitId] ?? [];
     const context = await validateBuildContext(spec.build.context, spec.build.dockerfile);
     const { modes: sourceModes, hash: sourceHash } = await inspectBuildContext(context.context, signal, "TRANSFER_UNSAFE");
     let network;
@@ -531,16 +532,16 @@ export class DockerEnvironment implements Environment {
     }, observe);
   }
   private async baseImage(spec: EnvironmentSpec, platform: ContainerPlatform, signal: AbortSignal,
-    observe?: (source: PreparationCacheSource) => void, scope?: DockerImageScope, usesTaskSource = true,
+    observe?: (source: PreparationCacheSource) => void, scope?: DockerImageScope, usesUnitSource = true,
     described?: Awaited<ReturnType<DockerEnvironment["describeTaskBuild"]>>, preferred?: string): Promise<ResolvedBaseImage> {
     const archive = this.taskArchive;
-    if (archive && scope && usesTaskSource) {
+    if (archive && scope && usesUnitSource) {
       const reference = spec.image;
       const activity = dockerActivity();
       const load = () => archive.loader.load(scope, platform, signal, observe, preferred);
       if (reference === null) return load().catch((error: unknown) => {
         if (error instanceof TaskArchiveUnavailableError) {
-          const image = `${scope.taskId}/${scope.phase}${scope.service ? `/${scope.service}` : ""}`;
+          const image = `${scope.unitId}/${scope.phase}${scope.service ? `/${scope.service}` : ""}`;
           throw new DockerEnvironmentError("ENV_IMAGE_PULL_FAILED", `Task image archive unavailable for ${image} (${platform}); no registry image declared for fallback`, error);
         }
         throw error;
@@ -558,10 +559,10 @@ export class DockerEnvironment implements Environment {
         onFallback: () => activity?.({ message: `Task image archive unavailable; trying ${reference}`, activity: true }),
       });
     }
-    const reference = await this.taskImage(spec, platform, signal, observe, usesTaskSource, scope, described, preferred);
-    const key = "source:" + createHash("sha256").update(JSON.stringify([reference, platform, usesTaskSource,
+    const reference = await this.taskImage(spec, platform, signal, observe, usesUnitSource, scope, described, preferred);
+    const key = "source:" + createHash("sha256").update(JSON.stringify([reference, platform, usesUnitSource,
       this.network.settings.docker])).digest("hex");
-    const pull = usesTaskSource ? this.pullTaskImage : this.pullImage;
+    const pull = usesUnitSource ? this.pullTaskImage : this.pullImage;
     const resolved = await acquireBaseImage(this.imageInventory, reference, platform, key, pull, signal, scope, preferred);
     return { reference, pinnedReference: resolved.reference, id: resolved.digest };
   }
@@ -589,10 +590,12 @@ export class DockerEnvironment implements Environment {
       throw new DockerEnvironmentError("ENV_RUNTIME_INSTALL_FAILED", "verifier environments cannot install solver runtimes");
     if (spec.resources?.cpus !== undefined) cpuCountForBudget(spec.resources.cpus);
   }
-  private imageOwner(context?: EnvironmentPreparationContext) {
+  private imageOwner(context?: DockerImageScope) {
     return context && this.imageConfigFingerprint ? { configFingerprint: this.imageConfigFingerprint, ...context } : undefined;
   }
-  async materialize(spec: EnvironmentSpec, signal: AbortSignal, onImageReady?: (timing: EnvironmentImageReady) => void, activity?: ActivityListener, context?: EnvironmentPreparationContext): Promise<EnvironmentSpec> {
+  async materialize(spec: EnvironmentSpec, signal: AbortSignal, onImageReady?: (timing: EnvironmentImageReady) => void, activity?: ActivityListener, request?: EnvironmentPreparationContext): Promise<EnvironmentSpec> {
+    assertEnvironmentAccess(spec, request?.access ?? executionAccess);
+    const context: DockerImageScope | undefined = request && { unitId: request.unitId, phase: request.access.materials === "public" ? "solve" : "verify" };
     return this.imageInventory.use(this.imageOwner(context), signal, () => withDockerActivity(activity, async () => {
       this.validatePreparation(spec, context?.phase);
       await this.admitResources(spec, signal);
@@ -606,37 +609,37 @@ export class DockerEnvironment implements Environment {
     return this.imageInventory.cleanup(request, signal);
   }
   private async prepareDependencies(spec: EnvironmentSpec, resolution: PlatformResolution,
-    signal: AbortSignal, context?: EnvironmentPreparationContext, onImageReady?: (timing: EnvironmentImageReady) => void) {
+    signal: AbortSignal, context?: DockerImageScope, onImageReady?: (timing: EnvironmentImageReady) => void) {
     const { platform } = resolution;
     const nodeRuntime = await this.preparePlatform(resolution, signal);
     const cache: NonNullable<EnvironmentPreparationTimings["cache"]> = {};
     const imageStarted = performance.now();
     const phase = context?.phase ?? "solve";
-    const hasTaskSource = spec.image !== null || Boolean(spec.build);
-    const imageScope = hasTaskSource ? spec.imageScope : undefined;
+    const hasUnitSource = spec.image !== null || Boolean(spec.build);
+    const imageScope = hasUnitSource ? spec.imageScope : undefined;
     const baseName = dockerImageReference(platform, "base", imageScope);
     const finalName = dockerImageReference(platform, phase === "verify" ? "verify" : `solver-${this.solverName}`, imageScope);
     const defaultImage = this.defaultImage === null ? this.nodeImage : this.imageOverrides[this.defaultImage] ?? this.defaultImage;
-    const baseSpec = hasTaskSource ? spec : { ...spec, image: defaultImage };
+    const baseSpec = hasUnitSource ? spec : { ...spec, image: defaultImage };
     let imageMs = 0;
     let runtimeMs = 0;
     const noteImage = () => {
       imageMs = performance.now() - imageStarted;
       onImageReady?.({ imageMs, ...(cache.image === undefined ? {} : { cache: cache.image }) });
     };
-    const archive = this.taskArchive && context && hasTaskSource ? this.taskArchive.loader.source(context, platform) : undefined;
+    const archive = this.taskArchive && context && hasUnitSource ? this.taskArchive.loader.source(context, platform) : undefined;
     const describe = baseSpec.image === null && !archive
       ? await this.describeTaskBuild(baseSpec, platform, signal, context) : undefined;
-    const reference = baseSpec.image !== null && hasTaskSource && Object.hasOwn(this.imageOverrides, baseSpec.image)
+    const reference = baseSpec.image !== null && hasUnitSource && Object.hasOwn(this.imageOverrides, baseSpec.image)
       ? this.imageOverrides[baseSpec.image]! : baseSpec.image;
     const source = archive ?? describe?.buildTag ?? reference;
     const acquireMain = async (active: AbortSignal): Promise<ResolvedBaseImage> => {
-      if (!hasTaskSource && (baseSpec.image === this.nodeImage || baseSpec.image === this.nodeImage.split("@")[0])) {
+      if (!hasUnitSource && (baseSpec.image === this.nodeImage || baseSpec.image === this.nodeImage.split("@")[0])) {
         const id = await nodeRuntime.nodeImageDigest(active, baseName);
         cache.image = "reference";
         return { reference: baseSpec.image!, pinnedReference: nodeRuntime.nodeImage, id };
       }
-      return this.baseImage(baseSpec, platform, active, cacheSource => { cache.image = cacheSource; }, context, hasTaskSource, describe,
+      return this.baseImage(baseSpec, platform, active, cacheSource => { cache.image = cacheSource; }, context, hasUnitSource, describe,
         phase === "verify" ? finalName : baseName);
     };
     const prepareMain = async (active: AbortSignal, verifyKey?: string) => {
@@ -648,7 +651,7 @@ export class DockerEnvironment implements Environment {
       const input = verifyKey ? await this.addressableImage(baseImage.pinnedReference, active) : undefined;
       try {
         const runtime = await nodeRuntime.prepare(baseImage.pinnedReference, spec.runtime, active,
-          source => { if (spec.installation) cache.solver = source; else cache.runtime = source; }, context, spec.installation, baseImage.id, finalName);
+          source => { if (spec.installation) cache.executor = source; else cache.runtime = source; }, context, spec.installation, baseImage.id, finalName);
         // A registry result must not satisfy the archive verification cache on the next preparation.
         if (verifyKey && !baseImage.fromArchiveFallback) await this.imageInventory.retain(runtime.image, platform, active,
           { key: verifyKey, source: { reference: baseImage.reference, id: baseImage.id } });
@@ -685,7 +688,7 @@ export class DockerEnvironment implements Environment {
           : prepareMain(active, verifyKey);
       })
       : await prepareMain(signal);
-    const solverMs = spec.installation ? runtimeMs : 0;
+    const executorMs = spec.installation ? runtimeMs : 0;
     if (spec.installation) runtimeMs = 0;
     const solverImage = runtime.installation ? { image: runtime.image, digest: runtime.digest, runtime: runtime.installation } : null;
     const launchImage = await this.addressableImage(runtime.image, signal);
@@ -700,7 +703,7 @@ export class DockerEnvironment implements Environment {
       if (name === "main") continue;
       const sidecar: EnvironmentSpec = { workdir: "/", image: service.image, initialFiles: [], runtime: [],
         ...(service.build ? { build: service.build } : {}) };
-      const scope: DockerImageScope = { taskId: context?.taskId ?? "shared", phase: context?.phase ?? "solve", service: name };
+      const scope: DockerImageScope = { unitId: context?.unitId ?? "shared", phase: context?.phase ?? "solve", service: name };
       const describeSidecar = sidecar.image === null && !this.taskArchive
         ? await this.describeTaskBuild(sidecar, platform, signal, scope) : undefined;
       const sidecarSource = this.taskArchive ? this.taskArchive.loader.source(scope, platform) : describeSidecar?.buildTag ??
@@ -715,31 +718,33 @@ export class DockerEnvironment implements Environment {
       kind: "docker", platform, platformResolution: resolution, baseImage, runtime, solverImage: solverImage ?? null,
       launchImage, gatewayImage, gatewayDigest, serviceImages,
     };
-    return { prepared, preparationTiming: { imageMs, runtimeMs, solverMs, cache } };
+    return { prepared, preparationTiming: { imageMs, runtimeMs, executorMs, cache } };
   }
   async prepare(
     spec: EnvironmentSpec,
-    paths: AttemptPaths,
-    phase: "solve" | "verify",
+    paths: RuntimePaths,
+    access: import("../../../core/contracts/environment.js").EnvironmentAccess,
     signal: AbortSignal,
     activity?: ActivityListener,
   ): Promise<EnvironmentSession> {
+    assertEnvironmentAccess(spec, access);
+    const phase: "solve" | "verify" = access.materials === "public" ? "solve" : "verify";
     signal.throwIfAborted();
     this.validatePreparation(spec, phase);
     const workdir = containerWorkdir(spec.workdir);
     const key = await allocationKey(paths);
-    const context = { taskId: key.taskId, phase };
+    const context = { unitId: key.unitId, phase };
     const receipt = readDockerPreparationReceipt(spec.prepared);
     const { value: session } = await this.imageInventory.hold(receipt ? undefined : this.imageOwner(context), signal,
       release => withDockerActivity(activity, async () => {
         await this.admitResources(spec, signal);
         const images = await this.resolveLaunchImages(spec, receipt, context, signal);
-        return this.startSession(spec, paths, key, phase, workdir, images, release, signal);
+        return this.startSession(spec, paths, key, access.materials, workdir, images, release, signal);
       }));
     return session;
   }
   private async resolveLaunchImages(spec: EnvironmentSpec, receipt: DockerPreparationReceipt | undefined,
-    context: EnvironmentPreparationContext, signal: AbortSignal): Promise<DockerLaunchImages> {
+    context: DockerImageScope, signal: AbortSignal): Promise<DockerLaunchImages> {
     const resolution = await this.resolvePlatform(spec, signal);
     if (receipt) {
       if ((receipt.platform ?? DOCKER_PLATFORM) !== resolution.platform)
@@ -813,7 +818,7 @@ export class DockerEnvironment implements Environment {
   private async stageContainerFiles(containerId: string, spec: EnvironmentSpec, workdir: string, owner: DockerExecutionOwner, signal: AbortSignal): Promise<string> {
     if (workdir.startsWith("/workspace/")) await prepareDockerWorkdir(this.command, containerId, "/workspace", owner, signal);
     const resolvedWorkdir = validateDockerWorkdir(await prepareDockerWorkdir(this.command, containerId, workdir, owner, signal));
-    if (spec.executionUsers?.solve !== undefined)
+    if (spec.executionUsers?.public !== undefined)
       await this.command(["exec", "--user", "0:0", containerId, "git", "config", "--system", "--add", "safe.directory", workdir], { signal })
         .catch(error => { signal.throwIfAborted(); if (!(error instanceof DockerEnvironmentError)) throw error; });
     for (const file of spec.initialFiles) {
@@ -860,8 +865,40 @@ export class DockerEnvironment implements Environment {
     return undefined;
   }
 
+  /** A directory with the same name on the daemon may refer to unrelated storage. */
+  private async verifySharedMounts(mounts: DockerMount[], key: AttemptKey, phase: "solve" | "verify",
+    platform: ContainerPlatform, signal: AbortSignal) {
+    const probes: string[] = [];
+    const args = ["run", "--rm", "--network", "none", "--platform", platform, "--cap-drop", "ALL",
+      "--user", `${process.getuid?.() ?? 0}:${process.getgid?.() ?? 0}`, "--entrypoint", "node",
+      ...Object.entries(dockerAttemptLabels(key, phase)).flatMap(([key, value]) => ["--label", key + "=" + value])];
+    const challenge = randomUUID();
+    try {
+      for (const mount of mounts) {
+        const dir = await mkdtemp(join(mount.source, ".arsi-probe-"));
+        probes.push(dir);
+        await writeFile(join(dir, "in"), challenge, { flag: "wx" });
+        args.push("--mount", `type=bind,source=${dir},target=/probe-${probes.length}`);
+      }
+      const image = await this.addressableImage(this.runtimes.get(platform)?.nodeImage ?? this.nodeImage, signal);
+      await this.command([...args, image, "-e", [
+        'const fs = require("node:fs");',
+        'for (let i = 1; i <= Number(process.argv[1]); i++) {',
+        '  const root = "/probe-" + i;',
+        '  fs.writeFileSync(root + "/out", fs.readFileSync(root + "/in"), { flag: "wx" });',
+        '}',
+      ].join("\n"), String(probes.length)], { signal });
+      for (const dir of probes)
+        if (await readFile(join(dir, "out"), "utf8") !== challenge) throw new Error("Mount probe response mismatch");
+    } catch (cause) {
+      throw new DockerEnvironmentError("ENV_CONTAINER_START_FAILED",
+        "Docker must share the worker workspace at the same absolute path with read/write access", { cause });
+    } finally {
+      await Promise.all(probes.map(dir => rm(dir, { recursive: true, force: true })));
+    }
+  }
   private async startSession(
-    spec: EnvironmentSpec, paths: AttemptPaths, key: AttemptKey, phase: "solve" | "verify", workdir: string,
+    spec: EnvironmentSpec, paths: RuntimePaths, key: AttemptKey, materials: "public" | "private", workdir: string,
     images: DockerLaunchImages, releaseImageLease: () => Promise<void>, signal: AbortSignal,
   ): Promise<DockerSession> {
     signal.throwIfAborted();
@@ -871,10 +908,12 @@ export class DockerEnvironment implements Environment {
     // remains private to the coordinator regardless of its startup umask.
     await chmod(await writable(paths.root, "attempt directory"), 0o700);
     const [agent, verifier] = await Promise.all([
-      writable(paths.agent, "agent output directory"),
-      writable(paths.verifier, "verifier output directory"),
+      writable(paths.execution, "agent output directory"),
+      writable(paths.validation, "verifier output directory"),
     ]);
+    const phase = materials === "public" ? "solve" : "verify";
     const mounts = await prepareLogMounts(paths, phase, agent, verifier, spec.sharedLogs);
+    if (paths.verifyMounts) await this.verifySharedMounts(mounts, key, phase, platform, signal);
     const { forwardedEnv, isolatedGateway, allowlist, modelPolicy, containerEnv } = await this.prepareLaunchEnvironment(spec, launchImage, signal);
     let gateway: GatewayHandle | undefined;
     let containerId: string | null = null;
@@ -916,7 +955,7 @@ export class DockerEnvironment implements Environment {
       const cpuVisibility = spec.resources?.cpus === undefined ? undefined
         : await constrainDockerCpus(this.command, containerId, spec.resources.cpus, signal);
       const runtimes = await preflightRuntimes(this.command, containerId, spec.runtime, signal, platform);
-      const executionOwner = await prepareDockerExecutionUser(this.command, containerId, spec.executionUsers?.[phase], signal);
+      const executionOwner = await prepareDockerExecutionUser(this.command, containerId, spec.executionUsers?.[materials], signal);
       const resolvedWorkdir = await this.stageContainerFiles(containerId, spec, workdir, executionOwner, signal);
       if (gateway) {
         // The loopback forwarder bridges container-local HTTP to the shared
@@ -928,11 +967,11 @@ export class DockerEnvironment implements Environment {
       const modelEndpoint = this.modelEndpointMapping(spec, isolatedGateway, modelPolicy, gateway);
       signal.throwIfAborted();
       const metadata: DockerMetadata = {
-        ...(spec.network === undefined ? {} : { solveNetwork: spec.network }),
+        ...(spec.network === undefined ? {} : { executionNetwork: spec.network }),
         ...(spec.executionUsers === undefined ? {} : { executionUsers: spec.executionUsers }),
         executionOwner,
         kind: "docker",
-        phase,
+        materials,
         platform,
         platformResolution: resolution,
         containerId,

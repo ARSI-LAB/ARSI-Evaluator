@@ -10,72 +10,72 @@ Obtain [task specifications](benchmark-evaluation-requirements.en.md#2-complete-
 
 See [Source architecture and execution flow](architecture.en.md) for directory responsibilities, calls, and dependency limits. This guide owns the implementation locations for task conversion, scoring, Profiles, and protocols.
 
-Benchmarks are grouped by evaluation target: agent-harness, inference-engine and operator. All three use the existing engine and component contracts. Source clients organize external downloads. Determine whether new behavior is record reading, task conversion, existing-protocol configuration, or a new protocol:
+Identify the domain first. `src/domains/harness` owns responses and verification, `src/domains/inference-engine` owns load testing and `src/domains/operator` owns kernel evaluation. Each defines its own protocol, benchmarks and profiles. The table starts with common integration choices.
 
 | Approach | Scope | Code changes |
 | --- | --- | --- |
 | `BenchmarkDefinition + DatasetRecordSource` | Record-readable sources with mostly text inputs/results | Definition handles public/private conversion/scoring; Source pins/reads data |
 | Harbor Profile | Tasks expressible with Harbor/existing environments/verifiers | Add source/component defaults without copying execution |
-| Full `Benchmark` | Custom task environments/state delivery/protocol | Implement contracts below, reusing environments/verification/scheduling/storage |
+| Custom domain | Distinct task, execution or assessment semantics | Implement `UnitSource` and a protocol, or reuse `HarnessBenchmark` for answer-based evaluation |
 
 Avoid benchmark-name branches in Engine/Solver. New sources should not duplicate task conversion/scoring.
 
 | Directory | Responsibility |
 | --- | --- |
-| `src/plugins/benchmarks/agent-harness/definitions/` | Evaluator-defined task conversion/private answers/scoring, e.g. GSM8K |
-| `src/plugins/benchmarks/agent-harness/protocols/harbor/` | Harbor environments/artifacts/verifiers |
+| `src/domains/harness/benchmarks/definitions/` | Evaluator-defined task conversion/private answers/scoring, e.g. GSM8K |
+| `src/domains/harness/benchmarks/protocols/harbor/` | Harbor environments/artifacts/verifiers |
 | `src/plugins/benchmarks/index.ts` | Composes the three category registration functions; not an evidence import entry |
-| `src/plugins/benchmarks/inference-engine/agentx/` | Workloads, saved results, telemetry and statistical evidence |
-| `src/plugins/benchmarks/operator/kernel/` | Precision, timing, profiling, scoring and Python assets |
-| `src/plugins/benchmarks/<category>/profiles/` | Default combinations/sources/versions/scenarios |
+| `src/domains/inference-engine/benchmarks/agentx/` | Workloads, saved results, telemetry and statistical evidence |
+| `src/domains/operator/benchmarks/kernel/` | Precision, timing, profiling, scoring and Python assets |
+| `src/domains/<domain>/benchmarks/profiles/` | Default combinations/sources/versions/scenarios |
 | `src/infrastructure/datasets/sources/` | HF/GitHub downloads/caches/locks |
 | `src/infrastructure/datasets/input-readers/` | JSONL/Parquet/CSV records; Harbor TOML and Compose semantics live in Harbor's readers directory |
 | `src/infrastructure/datasets/cache.ts` | Shared content-addressed cache |
 
 ![Adapters own sources/cache; benchmarks create public tasks/private verification; solvers never read hidden answers](../users/imgs/04-framework-benchmark-boundary.png)
 
-The fork marks delivery boundaries: public input reaches Solver; private materials remain for verification. `runTask` calls Benchmark.verify with solve results/declared state. Solvers do not invoke verifiers. Adapters own downloads, benchmarks own scoring.
+This illustration applies to Harness. Solvers receive public input. The Harness protocol passes the answer and allowed artifacts to `HarnessBenchmark.verify` or a private verification runtime. Other domains define their own steps.
 
 ## Where to Add New Behavior
 
-| Requirement | Implementation and registration |
-| --- | --- |
-| Questions, choices, code tasks or custom scoring | agent-harness/definitions, source configuration, Profile and agent-harness/index.ts |
-| Harbor task set | agent-harness/profiles; change protocols/harbor only for protocol differences |
-| Independent Agent evaluation | A standalone Benchmark under agent-harness, with Solver/Verifier as needed; no requirement to extend DefinedBenchmark |
-| Inference engine workload | inference-engine Benchmark, workload Solver, evidence, metrics and Profile |
-| Operator evaluation | operator Benchmark, execution backend, precision/timing evidence, metrics and Profile |
-| Agent framework | Runtime installation/bridge code and its Solver |
-| Lifecycle phase or cross-task state | Design core/contracts first, then change execution, preparation, scheduling and recovery |
+| Requirement | Implementation and registration | What to verify |
+| --- | --- | --- |
+| Questions, choices, code tasks or custom scoring | Harness definitions, dataset source, profile and `harness/benchmarks/index.ts` | Public and private inputs, scoring and source recovery |
+| Harbor task set | Harness profiles and, when behavior differs, `protocols/harbor` | Single and multiple steps, state transfer, verifier resources and cancellation |
+| Independent agent benchmark | Implement `HarnessBenchmark` with solvers and verifiers as needed | Isolation of public inputs and private grading |
+| Inference workload | Inference benchmark, `WorkloadDriver`, evidence and profile | Measurement conditions, evidence coverage and offline metrics |
+| Operator evaluation | `OperatorBenchmark`, execution backend, precision and timing evidence, profile | Error classification, precision, timing and profiling |
+| Agent framework | Runtime installation, bridge and solver | Process communication, credential redaction, cancellation and artifacts |
+| New stages or cross-task state | Use `stage` and `resources` in the protocol. Specify the scope and whether state can be recreated | Isolation, cancellation, recovery and cleanup |
 
-Register Benchmarks and Profiles in each category's index.ts. Profiles retain the existing IDs, inheritance and cross-category duplicate checks. The root plugin entry only composes registration modules. Use shared only for existing reuse. Specialized Metrics/Reporters remain in their role directories and import explicit evidence modules.
+Register sources and profiles in the domain entry. Keep domain metrics and report sections alongside that domain. Share code across domains only where it is reused.
 
-AgentX evidence processes saved output without loading installers, samplers or network probes. The Solver connects runtime output to evidence parsing. Runtime modules do not import Benchmarks; shared version constants live in a runtime leaf module without I/O.
+AgentX evidence processes saved output without loading installers, samplers or network probes. The WorkloadDriver connects runtime output to evidence parsing. Runtime modules do not import Benchmarks; shared version constants live in a runtime leaf module without I/O.
 
 Put unit tests in tests/unit, component/registration/config/resume tests in tests/integration and reusable inputs in tests/fixtures. Cover success, failure, cancellation, cleanup and offline reporting. Record real Docker/Ray/NPU/model acceptance separately from controlled tests.
 
-## Limits for Future Memory Evaluation
+## Direct protocol for memory evaluation
 
-A possible sequence is environment ready → import history → ask → verify → clean up. Benchmark owns history interpretation, ordering and scoring; Solver receives public questions; core manages timeouts, cancellation, records and cleanup. Specify isolation and recovery separately for within-task history and cross-task shared state.
-
-Benchmark.prepare() runs before environment creation and cannot initialize a running memory service. Existing multi-step tasks also have the bash setup.sh initialization convention. New lifecycle stages require an explicit contract design before execution/scheduling changes. No placeholder hooks, workflow DSL or sample memory service are introduced for this future use case.
+The [memory example](add-domain.en.md) treats a conversation as a unit. Writing history and querying it happen in the same attempt. It illustrates when to add a protocol and how to reuse scheduling, persistence and reporting.
 
 ## Full Benchmark Interface
 
-[Benchmark](../../src/core/contracts/benchmark.ts) requires four methods:
+All three sources implement [UnitSource](../../src/core/contracts/protocol.ts). The first three methods are required.
 
 | Method | Requirements |
 | --- | --- |
 | `resolveSource(previous, signal)` | Return locked sources; validate `previous` on resume, never treating changed content as original |
-| `enumerate(source, signal)` | Unique/stable `TaskRef` IDs and deterministic order |
-| `prepare(ref, source, signal)` | `PreparedTask` with `input.id === ref.id`; no actual solving |
-| `verify(task, result, session, signal)` | Legal `VerifyResult` from private materials/delivered state |
+| `enumerate(source, signal)` | Unique/stable `EvaluationUnit` IDs and deterministic order |
+| `prepare(ref, source, signal)` | Return a domain task with `id === ref.id`. Harness also requires `input.id === ref.id` |
+| Optional `planRun(refs, source, signal)` | Plan selected units and the preparation budget in advance |
 
-[PreparedTask](../../src/core/contracts/task.ts) separates public input/private verification. solveEnv/verifyEnv/transfer declare environments/state. `shared` requires verifyEnv/transfer null. Separate environments/transfers must pair; never assume `shared` node filesystems.
+Domain methods come next. The [HarnessBenchmark](../../src/domains/harness/contracts/benchmark.ts) interface in `harness` also requires `verify(task, result, session, signal)`. Inference and operator benchmarks use `verifyMeasurement` and `evaluate` respectively, as described below.
 
-Put platform/resources in [EnvironmentSpec](../../src/core/contracts/environment.ts). phaseTimeoutSeconds.solve/verify bounds execution; preparationTimeoutSeconds.solve/verify supplies bases. planRun returns tasks/preparation.defaultTimeoutSeconds. Scheduler provides effective node `concurrency`; common preparation multiplies by `min(C, 10)`, with no default round cap. External schedulers pass concurrency/defaultTimeoutSeconds/roundSignal/optional `environmentTimeoutSeconds` through TaskPreparationContext. Shared description work uses `roundSignal`; task phases use their own signals. See [preparation budgets](../users/config.md#environment-preparation-timeouts).
+Harness uses [PreparedTask](../../src/domains/harness/contracts/task.ts) to separate public input/private verification. solveEnv/verifyEnv/transfer declare environments/state. `shared` requires verifyEnv/transfer null. Separate environments/transfers must pair; never assume `shared` node filesystems.
 
-Optional `validateRun(config)` performs resource-free cross-component checks, called by bootstrap/dry-run/engine. discloseAnswer exposes controlled evidence without changing public inputs. `validateSourceOnCompletedResume` requests source checks for completed resume.
+Put platform/resources in [EnvironmentSpec](../../src/core/contracts/environment.ts). phaseTimeoutSeconds.solve/verify bounds execution; preparationTimeoutSeconds.solve/verify supplies bases. planRun returns tasks/preparation.defaultTimeoutSeconds. Scheduler provides effective node `concurrency`; common preparation multiplies by `min(C, 10)`, with no default round cap. External schedulers pass concurrency/defaultTimeoutSeconds/roundSignal/optional `environmentTimeoutSeconds` through UnitPreparationContext. Shared description work uses `roundSignal`; task phases use their own signals. See [preparation budgets](../users/config.md#environment-preparation-timeouts).
+
+The optional `validateRun(config)` checks combinations of components without allocating resources. `validateSourceOnCompletedResume` requests source validation even on completed runs. Harness-specific `discloseAnswer` allows controlled retention of a reference answer without changing solver inputs.
 
 ## Evaluator-Defined Conversion and Scoring
 
@@ -89,7 +89,7 @@ GSM8K example:
 
 1. `definitions/gsm8k.ts` defines question/answer conversion, prompts, extraction/comparison.
 2. `definitions/index.ts` associates it with `openai/gsm8k` file selection, owning download policy without I/O.
-3. `plugins/benchmarks/agent-harness/index.ts` registers `gsm8k` through Cordis; factory injects `HuggingFaceFilesSource` into DefinedBenchmark.
+3. `domains/harness/benchmarks/index.ts` registers `gsm8k` through Cordis; factory injects `HuggingFaceFilesSource` into DefinedBenchmark.
 4. `infrastructure/datasets/sources/huggingface/` owns networking/HF_TOKEN/mirrors/cache/locks.
 
 Other-source adapters reuse definitions without scoring/Engine changes. Third-party plugins import DefinedBenchmark/BenchmarkDefinition/DatasetRecordSource from the package root, register through Cordis, and load explicit patches. Registration/validation starts no downloads/evaluations. Public contracts/reusable capabilities are root exports.
@@ -122,10 +122,11 @@ Download changes require lock/offline-resume tests; Definition changes require p
 | --- | --- |
 | import/apply/validate/Profile | Declarations/checks only, no downloads/containers/models |
 | resolveSource | Lock source/version/digests with cancellable source I/O |
-| enumerate | Stable unique IDs from locked sources, no solving |
-| prepare/planRun | Public/private materials, locked input materialization; no solve processes/models; return plans/budgets |
-| Solver.prepare/solve | Public inputs/environment only; own subprocess/PreparedSolver lifetime, no verification |
-| Benchmark.verify/Verifier | Interpret answers/evidence; private verification protocols, not scheduling/storage |
+| enumerate | List unique, stable `EvaluationUnit` values from the locked source |
+| prepare / planRun | Prepare domain inputs. Optional `planRun` returns the batch plan and preparation budget. Leave actual evaluation to execution |
+| Protocol execute | Acquire resources and produce evidence in one attempt. The protocol organizes answering, generating load or evaluating a kernel |
+| Harness solver / verification | Give the solver only the public task and environment. The benchmark or verifier uses private materials and an optional separate verification environment |
+| Protocol codec / assess | Validate results and derive the conclusion from execution facts and evidence. Offline readers use the same schema checks |
 | Metrics/Reporter | Offline ResultSnapshot calculations; configDirectory/resolvePath only, no model auth |
 
 One command owns one Registry shared explicitly across config/assembly; independent loadConfig/bootstrap calls own lifetimes. Validate all selected components before factories. Creators release resources through Cordis effects/Sessions/PreparedSolver on success/failure/cancellation.
@@ -136,9 +137,11 @@ All I/O/process/container work must propagate/respond to AbortSignal. Promise ti
 
 Absent `VerifyResult.score` means unmeasured, not zero; `passed: null` means no binary judgment. Continuous-only scores need no invented thresholds. Confirm official rewards/thresholds/denominators through [scoring requirements](benchmark-evaluation-requirements.en.md#9-verify-official-scoring-and-result-definitions) before implementing.
 
-Ground-truth-free performance protocols set `Benchmark.evaluationKind = "performance"`, pass public workloads through `payload`, and return offline summaries in observations. Verification checks identities/artifacts/completeness and returns `passed: null` without score; core marks not-applicable. Preparation mode is independent; core does not parse traces. See [AgentX](../users/benchmarks/agentx.md).
+Inference uses [WorkloadBenchmark and WorkloadDriver](../../src/domains/inference-engine/workload.ts). Drivers return a measurement. `verifyMeasurement` checks its identity, artifact format and completeness. A valid performance observation can omit both `assessment.passed` and `assessment.score`. Read the measurement from `inferenceResult(record)`.
 
-To retain partial diagnostics, import `VerificationError` and throw new `VerificationError`(message,jsonEvidence,{cause}). Core saves redacted evidence in scoreless passed:null verdict.details while attempts remain invalid/cancelled. Offline metrics exclude them; resume reruns. Ordinary exceptions keep existing handling without benchmark-specific classes.
+An operator plugin implements [OperatorBenchmark](../../src/domains/operator/contracts.ts) and selects `protocol: operator`. Return a `PreparedOperatorTask` with a candidate digest, an environment and verification inputs. In `evaluate(task, session, signal)` use the provided session to evaluate the candidate and return a `VerifyResult`. The protocol saves the digest as `candidate/identity.json`. The [local addition example](../../tests/fixtures/operator/plugin.mjs) produces only a correctness judgment. Read its evidence with `operatorResult(record)`.
+
+For incomplete Harness grading, throw `new VerificationError(message, jsonEvidence, { cause })`. The protocol may retain redacted diagnostics under `result.payload.verdict.details`. Check `assessment.status` before counting scores. Preserve cancellation and cleanup facts separately.
 
 Framework owns `AttemptRecord.trajectory`, with or without verdict. `VerifyResult` accepts no `trajectory`; verifiers cannot redeclare evidence paths through legacy fields.
 
@@ -159,11 +162,15 @@ export function apply(ctx) {
 }
 ```
 
-ConfigProfile/UserConfig/ResolvedProfiles/resolveConfig are root exports. Profiles support versions/scenarios/defaultVersion/defaultScenario. `$default` marks verifier default service binding. Solver profiles use role:solver/plugin to select implementations. Explicit patches load modules; registration/validation allocates no evaluation resources.
+This example inherits `harness` from `harbor`. A standalone profile normally sets `protocol`. To allow alternatives, list the default and all supported overrides in `protocols`. If no default is declared or inherited, the experiment must specify one. `versions` and `scenarios` supply layers of settings, with `defaultVersion` and `defaultScenario` selecting defaults.
+
+The profile's `plugin` points to the implementation. `defaults.components` can preselect components, as in WorkBuddy Web's `verifier.service: $default`. An experiment selects its service using `evaluation.verifier.service`. Keep plugin defaults separate from [public YAML](../users/reference/experiment-yaml.md). Import `ConfigProfile`, `UserConfig`, `ResolvedProfiles` and the pure `resolveConfig` function from the package root. Use asynchronous `loadConfig` for external target files.
 
 Built-ins live in each category’s profiles directory. Inheriting harbor YAML publishes compatible datasets without Loader/Engine edits. External plugins may read packaged YAML through readProfileDirectory/registerProfile. Duplicate IDs/cycles/missing parents fail. Ship files in packages/node digests; built-in YAML already ships.
 
 ## Three Runnable Integration Examples
+
+All three use `harness`. `example-protocol` is a benchmark name. For a new `protocol`, see the [memory example](add-domain.en.md).
 
 Complete two-task examples live in [fixtures](../../tests/fixtures/benchmark-examples). Plugins import roots only and share [patch.yaml](../../tests/fixtures/benchmark-examples/patch.yaml), without core/registry edits.
 
@@ -173,7 +180,7 @@ These validate discovery/config/execution during development. Real dataset image
 | --- | --- | --- |
 | Definition+Source | [definition.mjs](../../tests/fixtures/benchmark-examples/definition.mjs), [source.mjs](../../tests/fixtures/benchmark-examples/source.mjs), [definition.yaml](../../tests/fixtures/benchmark-examples/definition.yaml) | Records→public questions/private scoring |
 | Harbor Profile | [harbor-profile.mjs](../../tests/fixtures/benchmark-examples/harbor-profile.mjs), [tasks](../../tests/fixtures/benchmark-examples/harbor), [harbor.yaml](../../tests/fixtures/benchmark-examples/harbor.yaml) | Existing instruction/TOML/test files reuse Harbor |
-| Full protocol | [protocol.mjs](../../tests/fixtures/benchmark-examples/protocol.mjs), [protocol.yaml](../../tests/fixtures/benchmark-examples/protocol.yaml) | Custom sources/TaskRefs/environments/verification through Benchmark |
+| Custom Harness benchmark | [protocol.mjs](../../tests/fixtures/benchmark-examples/protocol.mjs), [protocol.yaml](../../tests/fixtures/benchmark-examples/protocol.yaml) | Own the source, task preparation and verification while retaining `harness` |
 
 Follow [installation](../users/installation.md), build, set MODEL_NAME/MODEL_ENDPOINT/MODEL_API_KEY, then run from root in WSL/Bash:
 
@@ -200,9 +207,9 @@ arsi-evaluator run .scratch/benchmark-init/experiment.yaml --patch tests/fixture
 
 ### Example Boundaries
 
-Shared `source.mjs` checks cancellation/records/content on every read and rejects source changes; it serves this two-task example only. Full protocol validates TaskRef and keeps answers in verification. Harbor injects hidden tests only during `verification`, never public images/inputs. To pin bytes, record SourceLock.files hashes like real adapters; example revision pins parsed content.
+Shared `source.mjs` checks cancellation/records/content on every read and rejects source changes; it serves this two-task example only. Full protocol validates EvaluationUnit and keeps answers in verification. Harbor injects hidden tests only during `verification`, never public images/inputs. To pin bytes, record SourceLock.files hashes like real adapters; example revision pins parsed content.
 
-No background resources means no extra dispose. Adding processes/temp directories requires creator-owned Cordis effects/Session.dispose/PreparedSolver.dispose, including failure/abort. Never unlock and hand off still-writing directories. Optional `planRun` supports batch preparation; ordinary protocols need only four required methods without new framework mechanisms.
+These examples create no extra background processes. Use Cordis effects, Session.dispose or PreparedSolver.dispose to release processes and temporary directories you create, including on failure or cancellation. Omit `planRun` to prepare on demand on the execution node.
 
 For complex performance protocols, follow AgentX: Benchmark sources/points, adapter replay, saved observations for metrics/reports, no new component category.
 
@@ -215,3 +222,7 @@ Reuse [registry lifecycle](../../tests/integration/registry-lifecycle.test.ts), 
 See [development rules](../../AGENTS.md#代码开发规范) for checks/build/tests. Distinguish controlled regression from real runs; final delivery cites integration acceptance.
 
 [Development documentation](README.en.md) · [Requirements/acceptance](benchmark-evaluation-requirements.en.md) · [Plugin development/loading](plugins.en.md)
+
+## Image and PDF tasks
+
+In `harness`, use `PublicTask.attachments` to declare public files. See [multimodal development](multimodal.en.md) for an example, source locking, preparation paths and verification.

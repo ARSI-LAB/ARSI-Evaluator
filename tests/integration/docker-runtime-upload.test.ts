@@ -1,3 +1,4 @@
+import { executionAccess } from "../../src/core/validation/environment-access.js";
 import { randomUUID } from "node:crypto";
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -25,7 +26,7 @@ test.skipIf(!enabled)("Docker uploads resolve the image workdir alias and reject
     const attempt = join(root, "attempt");
     session = await new DockerEnvironment({ platform: "linux/amd64" }).prepare({
       image, workdir: "/var/run/job", runtime: [], network: "none", initialFiles: [{ source, target: "input" }],
-    }, { root: attempt, agent: join(attempt, "agent"), verifier: join(attempt, "verifier"), artifacts: join(attempt, "artifacts") }, "solve", signal);
+    }, { root: attempt, execution: join(attempt, "agent"), validation: join(attempt, "verifier"), products: join(attempt, "artifacts") }, executionAccess, signal);
     await session.upload(source, "/var/run/job/uploaded", signal);
     const result = await readProcess(await session.start({
       executable: "cat", args: ["input", "uploaded"], cwd: session.workdir, env: {}, input: null,
@@ -59,12 +60,12 @@ test.skipIf(!enabled).each(["nobody", "dev"] as const)(
       const spec: EnvironmentSpec = {
         image, workdir: "/tmp", runtime: [], initialFiles: [], network: "none",
         installation: { id: "upload-permissions-fixture", files: [{ source: shared, target: "shared.txt" }], commands: [], probes: [] },
-        ...(user === "dev" ? { executionUsers: { solve: "dev", verify: "root" } } : {}),
+        ...(user === "dev" ? { executionUsers: { public: "dev", private: "root" } } : {}),
       };
       const attempt = join(root, "attempt");
       session = await new DockerEnvironment().prepare(spec, {
-        root: attempt, agent: join(attempt, "agent"), verifier: join(attempt, "verifier"), artifacts: join(attempt, "artifacts"),
-      }, "solve", signal());
+        root: attempt, execution: join(attempt, "agent"), validation: join(attempt, "verifier"), products: join(attempt, "artifacts"),
+      }, executionAccess, signal());
       const activeSession = session;
       const execute = async (code: string) => {
         const result = await readProcess(await activeSession.start({ executable: "node", args: ["-e", code],
@@ -115,9 +116,9 @@ test.skipIf(!enabled).each(["nobody", "dev"] as const)(
       await expect(session.upload(patch, `${state}/bundle/outside-link`, signal())).rejects.toThrow();
       await expect(session.upload(patch, stateRoot, signal())).rejects.toMatchObject({ code: "TRANSFER_UNSAFE" });
       if (user === "dev") {
-        await session.transitionToVerification?.("none", signal());
+        await session.enterPrivateAccess?.("none", signal());
         expect(await execute("console.log(process.getuid())")).toBe("0\n");
-        await session.transitionToSolve?.("none", signal(), spec.executionUsers);
+        await session.resumePublicAccess?.("none", signal(), spec.executionUsers);
         await execute(check);
         await session.upload(patch, `${state}/permissions.patch.yaml`, signal());
         expect(await execute(`console.log(require('fs').statSync(${JSON.stringify(state + "/permissions.patch.yaml")}).uid)`)).toBe("2001\n");

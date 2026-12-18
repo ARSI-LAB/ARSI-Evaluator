@@ -98,7 +98,7 @@ test("ZCode only includes portable BigModel records and Kimi ignores personal MC
 });
 
 test("HTTP 429 retains rate-limit evidence for the existing retry policy", () => {
-  expect(classifyError(new Error("HTTP 429"), { phase: "solve", component: "codex" })).toMatchObject({
+  expect(classifyError(new Error("HTTP 429"), { phase: "execute", stage: "solve", service: "model", component: "codex" })).toMatchObject({
     code: "NETWORK_FAILURE", details: { networkReason: "rate-limit", httpStatus: 429 },
   });
 });
@@ -109,5 +109,5 @@ test.each([
   ["Usage quota exceeded", "MODEL_QUOTA_EXHAUSTED"],
   ["Too many requests", "MODEL_RATE_LIMIT"],
 ])("classifies native refusal %s", (message, expected) => {
-  expect(classifyError(new Error(message), { phase: "solve", component: "codex" }).code).toBe(expected);
+  expect(classifyError(new Error(message), { phase: "execute", stage: "solve", service: "model", component: "codex" }).code).toBe(expected);
 });

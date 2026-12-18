@@ -1,85 +1,85 @@
-# 内置基础插件开发
+# 在已有角色下添加一个指标
 
 > [English](./built-in-role-development.en.md) | 中文
 
-本例添加与 `environment`、`scheduler` 等并列的 `runGuard` 角色。实验可以选择一个运行检查器。内置实现 `task-limit` 只检查实验声明的 `run.maxTasks`，拒绝未指定任务数上限或上限超过策略值的运行。省略 `runGuard` 的实验沿用原执行流程。
+这里实现一个示例指标 `assessed-count`。假设选了两题，一题答错，另一题的验证器没有启动。我们希望报告“选了 2 题，有效评测 1 题”。答错的那一题有明确结论。这和计算正确率是两件事。
 
-## 1. 定义角色和接口
+下面的名称需要在完成示例代码并重新构建后才能使用。若想先试现有指标，见[选择插件入口](add-built-in-plugin.md)。
 
-新建 `src/core/contracts/run-guard.ts`。调用方只传检查需要的数据。
+## 1. 读取已保存的结果
+
+在 `src/plugins/metrics/assessed-count.ts` 新建以下实现。`selectedRecords` 校验当前选中的记录，`isEvaluationComplete` 结合执行状态与评测结论判断是否有效。补测前的记录保留在历史中，不会重复计数。
 
 ```ts
-export interface RunGuard {
-  assertAllowed(maxTasks: number | null): void;
+import type { Metrics } from "../../core/contracts/metrics.js";
+import type { ResultSnapshot } from "../../core/contracts/result.js";
+import { isEvaluationComplete } from "../../core/results/evaluation-outcome.js";
+import { selectedRecords } from "./records.js";
+
+export class AssessedCountMetrics implements Metrics {
+  readonly name = "assessed-count";
+
+  async compute(snapshot: ResultSnapshot): ReturnType<Metrics["compute"]> {
+    const current = selectedRecords(snapshot);
+    const value = {
+      selected: snapshot.run.units.length,
+      assessed: current.filter(isEvaluationComplete).length,
+    };
+    return { value, files: [{ category: "quality", group: "assessed-count",
+      version: 1, status: "complete", scope: "selected-results",
+      definitions: [{ id: "assessed-count", version: 1, unit: "count", population: "selected-units",
+        aggregation: "count", samples: snapshot.run.units.length }], data: value }] };
+  }
 }
 ```
 
-在 [plugin.ts](../../src/core/contracts/plugin.ts) 导入 `RunGuard`，在 `PluginRole` 中加入 `"runGuard"`，在 `RoleImplementations` 中加入 `runGuard: RunGuard`。工厂沿用现有的 `PluginFactoryContext`。[注册表](../../src/application/plugins/registry.ts) 按角色和名称存取组件，这里沿用现有的 `register()` 和 `prepare()`。
+`selected` 包含尚未完成的任务。`assessed` 包含判错的有效结果、合法的智能体超时零分和有效但没有分数的测量。它不会把缺失的判定当作零分，也不要求每条记录有 `passed`。
 
-## 2. 注册一个内置实现
+## 2. 在现有入口注册
 
-新建 `src/plugins/run-guards/index.ts`。校验函数只检查插件配置。工厂创建组件，运行检查留给 `assertAllowed()`。
-
-```ts
-import type { Context } from "@deepseek-ai/cordis";
-import type { RunGuard } from "../../core/contracts/run-guard.js";
-import { expectPositiveInteger, expectRecord, rejectUnknown } from "../../core/validation/input.js";
-
-export function apply(ctx: Context): void {
-  ctx.evaluator.register("runGuard", "task-limit", (value: unknown) => {
-    const config = expectRecord(value, "task-limit");
-    rejectUnknown(config, ["maxTasks"], "task-limit");
-    return { maxTasks: expectPositiveInteger(config.maxTasks, "task-limit.maxTasks") };
-  }, (config): RunGuard => ({
-    assertAllowed(maxTasks) {
-      if (maxTasks === null || maxTasks > config.maxTasks) {
-        throw new Error(`run.maxTasks must be at most ${config.maxTasks}`);
-      }
-    },
-  }));
-}
-```
-
-在 [src/plugins/index.ts](../../src/plugins/index.ts) 导入 `apply as runGuards`，并在总入口的 `apply(ctx)` 中调用 `runGuards(ctx)`。
-
-## 3. 让实验配置能选择它
-
-| 文件 | 改动 |
-| --- | --- |
-| [user-schema.ts](../../src/config/user-schema.ts) | 给 `UserConfig` 加 `runGuard?: string \| PluginSelection`。在顶层字段的允许列表中加入 `runGuard`，如果 `record.runGuard !== undefined`，用 `normalizeSelection(record.runGuard, "runGuard")` 填写 `result.runGuard`。 |
-| [config.ts](../../src/core/contracts/config.ts) | 给 `EffectiveConfig` 加 `runGuard?: Selection`。 |
-| [effective.ts](../../src/config/effective.ts) | 在 `parseEffectiveConfig()` 的返回对象中，有值时加入 `runGuard: parseSelection(source.runGuard, "runGuard")`。字段缺省时省略该属性。 |
-| [load.ts](../../src/config/load.ts) | 在插件校验块内加入 `if (experiment.runGuard) registry.validate("runGuard", experiment.runGuard);`，让 `inspect` 检查注册名及私有配置。 |
-
-本例的字段由用户 YAML 显式指定，沿用 [resolve.ts](../../src/config/resolve.ts) 合并用户配置的流程。若需要让 Benchmark Profile 提供默认选择，再在 [profile-schema.ts](../../src/config/profile-schema.ts) 允许该字段，并检查默认值与用户配置的合并规则。
-
-## 4. 创建组件并在运行时调用
-
-在 [components.ts](../../src/core/contracts/components.ts) 导入接口，给 `RunComponents` 加 `runGuard?: RunGuard`。在 [create-components.ts](../../src/application/plugins/create-components.ts) 的 `createRunComponents()` 中，先和其他角色一起准备工厂。
+在[指标入口](../../src/plugins/metrics/index.ts)的导入区加入以下代码。
 
 ```ts
-const guardSelection = config.experiment.runGuard;
-const createRunGuard = guardSelection === undefined
-  ? undefined
-  : ctx.evaluator.prepare("runGuard", guardSelection);
+import { AssessedCountMetrics } from "./assessed-count.js";
 ```
 
-工厂通过校验后，用现有的 `runtime` 创建实例。
+在同一文件的 `apply(ctx)` 中，紧接 `empty` 校验函数之后加入以下注册。`empty` 会拒绝未知配置字段。
 
 ```ts
-const runGuard = await createRunGuard?.(runtime);
+ctx.evaluator.register("metrics", "assessed-count", empty, () => new AssessedCountMetrics());
 ```
 
-在返回对象中添加 `...(runGuard === undefined ? {} : { runGuard })`。在 [engine.ts](../../src/core/execution/engine.ts) 的 `executeEngine()` 中，放在打开历史运行和准备任务之前，即现有 `signal.throwIfAborted()` 后面。
+公共角色和实验字段沿用 `metrics`。指标只用快照即可计算，离线生成报告时不需要模型、容器或设备。
 
-```ts
-components.runGuard?.assertAllowed(config.experiment.run.maxTasks);
+## 3. 选用新指标
+
+在仓库根目录复制实验，把 YAML 片段追加到副本。已有 `metrics` 时合并列表，避免产生重复键。
+
+```bash
+mkdir -p .scratch/metric-example
+cp playbook/gsm8k/gsm8k-quick-start.yaml .scratch/metric-example/experiment.yaml
 ```
 
-这样每次进入 Engine 都会执行检查，包括续跑和重新启动 Engine 的补测。它检查一次运行的配置，运行中的在线补测不会因此逐题重新检查。`inspect` 只校验选择和插件配置，真正的运行才执行检查。
+```yaml
+metrics:
+  - name: success-rate
+  - name: assessed-count
+```
 
-## 5. 验证和扩展范围
+按[快速入门](../users/quick-start.zh-CN.md)设置模型服务，再检查类型、构建、运行已有回归测试和示例。最后一条命令会请求模型。
 
-- 运行 `pnpm check:dependencies`、`pnpm typecheck` 和 `pnpm build`，再按[最小示例](add-built-in-plugin.md#最小示例)验证。还可用不存在的实现名或无效的 `maxTasks` 检查 `inspect` 是否拒绝配置。用允许范围内的任务数跑一次受控评测，确认 Engine 能继续执行。
-- 可选字段需要覆盖旧 YAML 和已保存配置，确认省略字段时仍能运行和续跑。若新角色持有进程或连接，在所属 Cordis 插件上下文用 `ctx.effect()` 注册清理，并验证成功、失败和取消。
-- 本例验证本机执行。接入 Ray 前，确定角色在协调端还是节点执行，再检查配置传输、版本校验和凭证脱敏。若要开放给独立 TypeScript 插件，从 [包根](../../src/index.ts) 导出新接口。
+```bash
+pnpm typecheck
+pnpm build
+pnpm exec vitest run tests/unit/metrics.test.ts tests/integration/plugin-loading.test.ts
+node dist/cli.js inspect .scratch/metric-example/experiment.yaml
+node dist/cli.js run .scratch/metric-example/experiment.yaml
+```
+
+## 4. 检查数字
+
+- 在 `inspect` 中确认 `experiment.metrics` 包含 `assessed-count`。检查运行目录的 `metrics/quality/assessed-count.json`，两题都正常判完时两个计数都为 2，即便有题答错。
+- 用 `node dist/cli.js report <run-dir>` 从保存的记录重算。无论是否能连接模型，计数应一致。
+- 给新代码补测试，覆盖一条有效零分、一条验证不可用、同一题多次尝试、无记录和损坏的快照。现有测试只覆盖已有实现。
+
+领域指标实现放在 `src/domains/<领域>/metrics/`，统计所需业务数据由领域解码器读取。分类和版本见 [产物规范](../users/reference/artifacts.zh-CN.md)。

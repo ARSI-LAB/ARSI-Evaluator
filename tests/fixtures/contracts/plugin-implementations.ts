@@ -1,14 +1,14 @@
 import type {
   Verifier,
   AttemptRecord,
-  Benchmark,
+  HarnessBenchmark,
   Environment,
   Metrics,
   Reporter,
   ResultSnapshot,
   RunStore,
   Solver,
-  TaskScheduler,
+  UnitScheduler,
 } from "../../../src/index.js";
 
 const unreachable = (): never => {
@@ -20,7 +20,7 @@ export const benchmarkFixture = {
   enumerate: async function* () {},
   prepare: async () => unreachable(),
   verify: async () => unreachable(),
-} satisfies Benchmark;
+} satisfies HarnessBenchmark;
 
 export const environmentFixture = {
   prepare: async () => unreachable(),
@@ -33,7 +33,7 @@ export const solverFixture = {
 
 export const metricsFixture = {
   name: "fixture",
-  compute: async () => null,
+  compute: async () => ({ value: null, files: [] }),
 } satisfies Metrics;
 
 export const reporterFixture = {
@@ -54,7 +54,7 @@ export const runStoreFixture = {
 
 export const schedulerFixture = {
   executeReady: async function* (): AsyncIterable<AttemptRecord> {},
-} satisfies TaskScheduler;
+} satisfies UnitScheduler;
 
 export const verifierFixture: Verifier = {
   async prepare(task) { return { id: task.id }; },

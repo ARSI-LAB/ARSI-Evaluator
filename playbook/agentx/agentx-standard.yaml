@@ -1,14 +1,15 @@
-mode: infer-engine
-target:
-  service:
-    model: ${MODEL_NAME}
-    base_url: ${MODEL_ENDPOINT}
-    api_key: ${MODEL_API_KEY}
-  load:
-    tokenizer: ${MODEL_NAME}
+protocol: infer-engine
 benchmark:
   name: agentx
+evaluation:
+  target:
+    service:
+      model: ${MODEL_NAME}
+      base_url: ${MODEL_ENDPOINT}
+      api_key: ${MODEL_API_KEY}
+    load:
+      tokenizer: ${MODEL_NAME}
   workload:
     type: time-window
     durationSeconds: 3600
-  concurrency: [1, 4, 8]
+  concurrency: [ 1, 4, 8 ]

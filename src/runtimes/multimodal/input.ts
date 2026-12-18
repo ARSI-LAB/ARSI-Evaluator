@@ -6,8 +6,9 @@ import { tmpdir } from "node:os";
 import { promisify } from "node:util";
 import { resizeImage } from "@earendil-works/pi-coding-agent";
 import type { EnvironmentSession } from "../../core/contracts/environment.js";
-import type { AttemptContext } from "../../core/contracts/solver.js";
-import type { InputModality, PublicTask } from "../../core/contracts/task.js";
+import type { AttemptContext } from "../../core/contracts/component.js";
+import type { InputModality } from "../../core/contracts/task.js";
+import type { PublicTask } from "../../domains/harness/contracts/task.js";
 import { EvaluatorError } from "../../core/errors/evaluator-error.js";
 import { attachmentModalities, parseTaskAttachments } from "../../core/validation/multimodal.js";
 import { acquireRuntimeLock } from "../../infrastructure/runtime-installation/lock.js";
@@ -34,7 +35,7 @@ export async function loadAttachments(input: PublicTask, session: EnvironmentSes
   context.signal.throwIfAborted();
   const attachments = parseTaskAttachments(input.attachments ?? []);
   if (!attachments.length) return [];
-  const root = join(context.paths.agent, "input-media");
+  const root = join(context.paths.execution, "input-media");
   await mkdir(root, { recursive: true });
   const encoded: EncodedAttachment[] = [];
   let total = 0;
@@ -111,7 +112,7 @@ export async function loadAttachments(input: PublicTask, session: EnvironmentSes
     }
   }
   const identity = createHash("sha256").update(JSON.stringify(attachments)).digest("hex");
-  await writeFile(join(root, `${identity}.json`), JSON.stringify({ taskId: input.id, attachments,
+  await writeFile(join(root, `${identity}.json`), JSON.stringify({ unitId: input.id, attachments,
     inputs: encoded.map(({ name, mediaType, data }) => ({ name, mediaType, sha256: createHash("sha256").update(Buffer.from(data, "base64")).digest("hex") })) }) + "\n");
   return encoded;
 }

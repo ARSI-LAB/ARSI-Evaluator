@@ -81,12 +81,13 @@ services:
 
 benchmark:
   name: gsm8k
+evaluation:
   solver:
     name: codex
 
 environment: local
 run:
-  maxTasks: 1
+  maxUnits: 1
 ```
 
 ```bash
@@ -121,6 +122,7 @@ benchmark:
   name: simpleqa
   config:
     judgeService: judge
+evaluation:
   solver:
     name: codex
     service: candidate

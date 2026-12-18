@@ -1,12 +1,15 @@
+import { testUnits } from "../fixtures/results/units.js";
+import { isHarnessBenchmark } from "../../src/domains/harness/contracts.js";
+import { harnessResult } from "../../src/domains/harness/result.js";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test } from "vitest";
 import { writeFixture } from "../fixtures/dataset-tasks.js";
-import { parseHarborConfig } from "../../src/plugins/benchmarks/agent-harness/protocols/harbor/config.js";
-import { loadGenericHarborTask } from "../../src/plugins/benchmarks/agent-harness/protocols/harbor/task.js";
-import { HarborShellVerifier } from "../../src/plugins/verifiers/shell.js";
-import type { PhaseTimeoutOverrides } from "../../src/core/contracts/task.js";
+import { parseHarborConfig } from "../../src/domains/harness/benchmarks/protocols/harbor/config.js";
+import { loadGenericHarborTask } from "../../src/domains/harness/benchmarks/protocols/harbor/task.js";
+import { HarborShellVerifier } from "../../src/domains/harness/verifiers/shell.js";
+import type { PhaseTimeoutOverrides } from "../../src/domains/harness/contracts/task.js";
 import { loadConfig } from "../../src/application/config.js";
 import { openPluginRegistry } from "../../src/application/plugins/open-registry.js";
 import { createBenchmark } from "../../src/application/plugins/create-components.js";
@@ -58,11 +61,12 @@ test("YAML run overrides reach the actual Harbor component through bootstrap", a
   const file = join(root, "experiment.yaml");
   await writeFile(file, JSON.stringify({ services: { default: { model: "fixture", base_url: "http://127.0.0.1:1" } },
     benchmark: { name: "harbor", config: { source: { kind: "local", path: "./dataset" }, cacheDir: "./cache", tasks: { root: "tasks", id: "directory" } } },
-    run: { solveTimeoutSeconds: 23, verifyTimeoutSeconds: 29 } }));
+    evaluation: { solveTimeoutSeconds: 23, verifyTimeoutSeconds: 29 } }));
   const config = await loadConfig(file, {}, {}, { allowMissingAuth: true });
   const registry = await openPluginRegistry();
   try {
     const benchmark = await createBenchmark(registry, config, root);
+    if (!isHarnessBenchmark(benchmark)) throw new Error("Unexpected benchmark contract");
     const signal = AbortSignal.timeout(5000), source = await benchmark.resolveSource(null, signal);
     const refs = [];
     for await (const ref of benchmark.enumerate(source, signal)) refs.push(ref);
@@ -87,19 +91,19 @@ test("a longer YAML verification ceiling also replaces the Shell verifier's inte
   const prepare = value.components.environment.prepare.bind(value.components.environment);
   value.components.environment.prepare = async (...args) => {
     const session = await prepare(...args);
-    session.transitionToVerification = async () => {};
+    session.enterPrivateAccess = async () => {};
     session.upload = async () => {};
     session.start = async (command, signal) => ({
       stdout: (async function* () { if (command.args[1]?.includes("fmt=json")) yield Buffer.from("txt\n1\n"); })(), stderr: (async function* () {})(), async stop() {},
-      done: (async () => { await delay(70, undefined, { signal }); await writeFile(join(session.verifierOutputDir, "reward.txt"), "1\n"); return { code: 0, signal: null }; })(),
+      done: (async () => { await delay(70, undefined, { signal }); await writeFile(join(session.validationOutputDir, "reward.txt"), "1\n"); return { code: 0, signal: null }; })(),
     });
     return session;
   };
   try {
-    await value.components.store.create(value.config.experiment.output.directory, { ...storeRun, source, taskIds: ["a"] }, {});
-    const result = await runTask(onDemand({ runId: storeRun.runId, taskId: "a", attemptId: "yaml-grading-override", ref: { id: "a", recordKey: "a" }, configFingerprint: storeRun.configFingerprint }),
-      value.components, source, new AbortController().signal, { timeoutSeconds: 2, verifyTimeoutSeconds: 1 });
+    await value.components.store.create(value.config.experiment.output.directory, { ...storeRun, source, units: testUnits(["a"]) }, {});
+    const result = await runTask(onDemand({ runId: storeRun.runId, unitId: "a", attemptId: "yaml-grading-override", ref: { id: "a", recordKey: "a" }, configFingerprint: storeRun.configFingerprint }),
+      value.components, source, new AbortController().signal, { timeoutSeconds: 2, protocolOptions: { verifyTimeoutSeconds: 1 } });
     expect(result.executionStatus, JSON.stringify(result.errors)).toBe("completed");
-    expect(result.verdict?.score).toBe(1);
+    expect(harnessResult(result)?.verdict?.score).toBe(1);
   } finally { await value.dispose(); }
 });

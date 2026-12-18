@@ -1,3 +1,4 @@
+import { driverContract } from "../../src/domains/inference-engine/contracts.js";
 import { access, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -17,10 +18,11 @@ test("unregistering a component also removes its doctor and inspect callbacks", 
     const file = join(import.meta.dirname, "../../plugins/aisbench/playbook/08-gsm8k-completions.yaml");
     const { experiment } = await loadConfig(file, {}, { MODEL_API_KEY: "fixture-key" }, { registry });
     const name = "temporary-preview";
-    const unregister = registry.ctx.evaluator.register("solver", name, value => value, () => {
+    const unregister = registry.ctx.evaluator.registerComponent(driverContract, name, value => value, () => {
       throw new Error("Command discovery must not create the solver");
     }, undefined, { doctor: async () => {}, inspect: () => undefined });
-    const selected = { ...experiment, solver: { ...experiment.solver, name } };
+    if (!experiment.components.driver) throw new Error("Expected driver");
+    const selected = { ...experiment, components: { ...experiment.components, driver: { ...experiment.components.driver, name } } };
     for (const command of ["doctor", "inspect"] as const) {
       expect([...registry.ctx.evaluator.experimentCommands(experiment, command)].map(entry => entry.name)).not.toContain(name);
       expect([...registry.ctx.evaluator.experimentCommands(selected, command)].map(entry => entry.name)).toContain(name);
@@ -29,7 +31,7 @@ test("unregistering a component also removes its doctor and inspect callbacks", 
     for (const command of ["doctor", "inspect"] as const) {
       const names = [...registry.ctx.evaluator.experimentCommands(selected, command)].map(entry => entry.name);
       expect(names).not.toContain(name);
-      expect(names).toContain("aisbench-native");
+      expect(names.filter(n => n === "aisbench")).toHaveLength(1);
     }
   } finally { await registry.dispose(); }
 });
@@ -38,12 +40,12 @@ test("Registry disposal releases a simpleagent's staged bundle", async () => {
   const root = await mkdtemp(join(tmpdir(), "staging-lifecycle-"));
   const file = join(root, "experiment.yaml");
   await writeFile(file, stringify({ services: { default: { model: "fixture", base_url: "https://fixture.invalid", api_key: "${KEY}" } },
-    benchmark: { name: "gsm8k", solver: { name: "simpleagent", config: { runtime: { version: "1.1.0" }, bundle: { path: join(import.meta.dirname, "../fixtures/pi-bundle") } } } } }));
+    benchmark: { name: "gsm8k" }, evaluation: { solver: { name: "simpleagent", config: { runtime: { version: "1.1.0" }, bundle: { path: join(import.meta.dirname, "../fixtures/pi-bundle") } } } } }));
   const config = await loadConfig(file, {}, { KEY: "fixture-key" });
   const components = await bootstrap(config, root);
   try {
-    if (!components.solver.runtimeInstallation) throw new Error("Missing Pi runtime installation");
-    const installation = await components.solver.runtimeInstallation(AbortSignal.timeout(5000));
+    if (!components.executor?.runtimeInstallation) throw new Error("Missing Pi runtime installation");
+    const installation = await components.executor.runtimeInstallation(AbortSignal.timeout(5000));
     const bundle = installation.files.find(file => file.target === "bundle")?.source;
     if (!bundle) throw new Error("Missing staged bundle");
     await access(bundle);
@@ -63,6 +65,7 @@ export function apply(ctx) {
   const log = ${JSON.stringify(pathToFileURL(log).href)};
   appendFileSync(new URL(log), "registered\\n");
   ctx.effect(() => () => appendFileSync(new URL(log), "disposed\\n"));
+  ctx.evaluator.registerProfile({ role: "benchmark", id: "fixture", protocol: "harness" });
   ctx.evaluator.register("benchmark", "fixture", value => value, () => ({
     async resolveSource() { return { source: "fixture", revision: "1", files: [], metadata: null }; },
     async *enumerate() { throw new Error("fixture enumeration failure"); },
@@ -74,7 +77,7 @@ export function apply(ctx) {
     await writeFile(patch, stringify([{ insert: [{ id: "lifecycle", name: "./plugin.mjs" }] }]));
     const config = join(root, "experiment.yaml");
     await writeFile(config, stringify({ services: { default: { model: "fixture", base_url: "https://fixture.invalid" } },
-      benchmark: { name: "fixture", solver: { name: "kernel-replay" } }, output: { directory: "./results" } }));
+      benchmark: "fixture", evaluation: { solver: "choice-logprobs" }, environment: "local", output: { directory: "./results" } }));
     const errors: string[] = [];
     expect(await runCli(["run", config, "--patch", patch, "--api-key", "fixture-key", ...flags],
       { out() {}, error: text => { errors.push(text); } })).toBe(2);
@@ -92,7 +95,7 @@ test("invalid service references fail before any factory, including standalone a
     await writeFile(join(root, "plugin.mjs"), `import { appendFileSync } from "node:fs";
 export const inject = ["evaluator"];
 export function apply(ctx) {
-  ctx.evaluator.register("verifier", "controlled", value => value, () => {
+  ctx.evaluator.registerComponent({ id: "harness.verifier@1", accepts: value => !!value }, "controlled", value => value, () => {
     appendFileSync(new URL(${JSON.stringify(pathToFileURL(log).href)}), "created");
     throw new Error("verifier factory must not run");
   });
@@ -100,7 +103,7 @@ export function apply(ctx) {
     const patchPath = join(root, "patch.yaml"), file = join(root, "experiment.yaml");
     await writeFile(patchPath, stringify([{ insert: [{ id: "controlled", name: "./plugin.mjs" }] }]));
     const config = { services: { default: { model: "fixture", base_url: "https://fixture.invalid", api_key: "${KEY}" } },
-      benchmark: { name: "simpleqa", config: { judgeService: "default" }, verifier: "controlled" } };
+      benchmark: { name: "simpleqa", config: { judgeService: "default" } }, evaluation: { verifier: "controlled" } };
     await writeFile(file, stringify(config));
     const loaded = await loadConfig(file, {}, { KEY: "private-key" }, { patchPath });
     loaded.experiment.benchmark.config.judgeService = "missing";
@@ -141,6 +144,7 @@ export const inject = ["evaluator"];
 export function apply(ctx) {
   const log = new URL(${JSON.stringify(pathToFileURL(log).href)});
   appendFileSync(log, "registered\\n");
+  ctx.evaluator.registerProfile({ role: "benchmark", id: "resource-fixture", protocol: "harness" });
   ctx.evaluator.register("benchmark", "resource-fixture", config => config, config => {
     const resource = new URL(${JSON.stringify(pathToFileURL(resource).href)});
     writeFileSync(resource, "allocated");

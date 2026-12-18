@@ -3,9 +3,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
 import type { ExitResult, ProcessHandle } from "../../src/core/contracts/environment.js";
-import type { AttemptContext } from "../../src/core/contracts/solver.js";
+import type { AttemptContext } from "../../src/core/contracts/component.js";
 import type { ServiceBinding } from "../../src/core/contracts/plugin.js";
-import { ClaudeCodeSolver, parseClaudeCodeConfig } from "../../src/plugins/solvers/claudecode.js";
+import { ClaudeCodeSolver, parseClaudeCodeConfig } from "../../src/domains/harness/solvers/claudecode.js";
 import { consumeClaudeCode } from "../../src/runtimes/claudecode/protocol.js";
 
 const secret = "fixture-claude-key";
@@ -15,8 +15,8 @@ afterEach(async () => { await Promise.all(roots.splice(0).map(root => rm(root, {
 async function attempt(signal = new AbortController().signal): Promise<AttemptContext> {
   const agent = await mkdtemp(join(tmpdir(), "claude-protocol-"));
   roots.push(agent);
-  return { key: { runId: "run", taskId: "task", attemptId: "attempt" },
-    paths: { root: agent, agent, verifier: agent, artifacts: agent }, signal };
+  return { key: { runId: "run", unitId: "task", attemptId: "attempt" },
+    paths: { root: agent, execution: agent, validation: agent, products: agent }, signal };
 }
 
 async function* chunks(...values: Uint8Array[]) {
@@ -40,9 +40,9 @@ test("Claude Code handles split UTF-8, includes cached input and redacts evidenc
   expect(await consumeClaudeCode(processWith(chunks(output.subarray(0, split), output.subarray(split))), context, secret))
     .toEqual({ finalText: "答案\n[redacted]", usage: { inputTokens: 17, outputTokens: 7, totalTokens: 24 } });
   for (const filename of ["session.jsonl", "trajectory.json", "stderr.log"]) {
-    expect(await readFile(join(context.paths.agent, filename), "utf8")).not.toContain(secret);
+    expect(await readFile(join(context.paths.execution, filename), "utf8")).not.toContain(secret);
   }
-  const doc = JSON.parse(await readFile(join(context.paths.agent, "trajectory.json"), "utf8"));
+  const doc = JSON.parse(await readFile(join(context.paths.execution, "trajectory.json"), "utf8"));
   expect(doc).toMatchObject({ agent: { name: "claudecode" }, extra: { complete: true },
     final_metrics: { total_prompt_tokens: 17, total_completion_tokens: 7 } });
 });
@@ -66,7 +66,7 @@ test.each([
   const handle = processWith(stdout, code);
   await expect(consumeClaudeCode(handle, context, secret)).rejects.toMatchObject({ code: expected });
   expect(handle.stop).toHaveBeenCalledOnce();
-  const trajectory = await readFile(join(context.paths.agent, "trajectory.json"), "utf8");
+  const trajectory = await readFile(join(context.paths.execution, "trajectory.json"), "utf8");
   expect(trajectory).toContain('"type":"error"');
   expect(trajectory).not.toContain('"type":"end"');
 });
@@ -83,7 +83,7 @@ test("Claude Code returns the last completed turn and sums each result's usage",
     finalText: "Final answer", usage: { inputTokens: 51, outputTokens: 18, totalTokens: 69 },
   });
   expect(handle.stop).not.toHaveBeenCalled();
-  const events = (await readFile(join(context.paths.agent, "session.jsonl"), "utf8")).trim().split("\n")
+  const events = (await readFile(join(context.paths.execution, "session.jsonl"), "utf8")).trim().split("\n")
     .map(line => JSON.parse(line).result_index);
   expect(events).toEqual([0, undefined, 1]);
 });
@@ -109,7 +109,7 @@ test.each([new DOMException("cancelled", "AbortError"), new DOMException("timed 
     controller.abort(reason);
     await expect(result).rejects.toBe(reason);
     expect(handle.stop).toHaveBeenCalledOnce();
-    expect(await readFile(join(context.paths.agent, "session.jsonl"), "utf8")).toContain('"type":"assistant"');
+    expect(await readFile(join(context.paths.execution, "session.jsonl"), "utf8")).toContain('"type":"assistant"');
   },
 );
 

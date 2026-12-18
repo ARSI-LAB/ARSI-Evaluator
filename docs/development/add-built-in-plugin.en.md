@@ -1,46 +1,37 @@
-# Add a Built-in Component Role
+# Add a built-in plugin
 
 > English | [中文](./add-built-in-plugin.md)
 
-This example adds `runGuard` alongside the eight existing component roles, such as Benchmark, Environment, and Solver. It checks the configured task limit before an evaluation starts to catch runs that exceed the intended budget.
+Identify the behavior that needs to change. Counting selected tasks and usable outcomes only requires a metric over saved results. Changing how an agent solves a task belongs in a `harness` component.
 
-Follow the guide to add the `runGuard` role and its `task-limit` implementation to the source. To add an implementation of an existing role, such as another metric, see [Add a built-in implementation for an existing role](plugins.en.md#add-a-built-in-implementation-for-an-existing-role).
-
-![Define and register a new built-in component role alongside the eight existing roles, wire it into the evaluator, and select an implementation in YAML](imgs/02-flowchart-built-in-role.png)
-
-## Minimal example
-
-| Step | Change |
-| --- | --- |
-| Define the role | Create `src/core/contracts/run-guard.ts` and add `runGuard` to `PluginRole` and `RoleImplementations`. |
-| Register the built-in implementation | Create `src/plugins/run-guards/index.ts` to register `task-limit`. Call that entry point from `src/plugins/index.ts`. |
-| Read the configuration | Accept an optional `runGuard` field in experiment YAML. Parse the selection and validate the chosen implementation. |
-| Call the component | Create the selected instance during component assembly and invoke it before the Engine starts task preparation. |
-
-After following the [full implementation steps](built-in-role-development.en.md#1-define-the-role-and-contract), copy the [local GSM8K example](../../playbook/gsm8k/gsm8k-quick-start.yaml). Use Bash or WSL from the repository root.
-
-```bash
-mkdir -p .scratch/run-guard-example
-cp playbook/gsm8k/gsm8k-quick-start.yaml .scratch/run-guard-example/experiment.yaml
+```mermaid
+flowchart LR
+  P[Cordis] --> R[register] --> C[Benchmark · Environment · Scheduler · Store · Metrics · Reporter]
+  P --> D[registerDomain] --> H[Configuration · Execution · Results · Reporting · Diagnostics]
+  P --> S[registerComponent] --> X[Solver · Verifier · Driver · Custom contract]
 ```
 
-The example's `run.maxTasks` is 2. Add `runGuard` at the same level as `run` in the copy.
+## Choose an extension point
+
+| Change | Starting point | Registration |
+| --- | --- | --- |
+| Read a dataset, list load points or enumerate kernels | [Benchmarks in the relevant domain](benchmarks.en.md) | `register("benchmark", …)` and `registerProfile` |
+| Start environments, schedule work or persist results | `environments`, `schedulers` or `stores` under [shared plugins](../../src/plugins/) | `register` with `environment`, `scheduler` or `store` |
+| Compute metrics or render reports | [Metrics](../../src/plugins/metrics/index.ts) or [reporters](../../src/plugins/reporters/index.ts) | `register("metrics", …)` or `register("reporter", …)` |
+| Replace an agent, private verifier or load generator | [Harness](../../src/domains/harness/) or [inference](../../src/domains/inference-engine/) | `registerComponent` with `solverContract`, `verifierContract` or `driverContract` |
+| Define different units, execution and outcome semantics | [Add an evaluation protocol](add-domain.en.md) | `registerDomain` with any required domain components |
+
+The six shared roles are `benchmark`, `environment`, `scheduler`, `store`, `metrics` and `reporter`. A role describes a component's job. A kernel metric, for instance, can apply only to operator evaluations. Keep the calculation in its domain and connect it through the shared registration entry point.
+
+## Trace an existing implementation
+
+Read `compute` in [duration.ts](../../src/plugins/metrics/duration.ts), then find the `duration` registration in [index.ts](../../src/plugins/metrics/index.ts). Merge the following entry into the top-level `metrics` list in an existing experiment. Keep the other metrics you want to compute.
 
 ```yaml
-runGuard:
-  name: task-limit
-  config:
-    maxTasks: 1
+metrics:
+  - name: duration
 ```
 
-Build Evaluator, inspect the configuration, then run the evaluation.
+Follow the [worked example](built-in-role-development.en.md) to implement a new metric. For a separately published module, [load an external plugin with a patch](add-external-plugin.en.md). See [plugin development and loading](plugins.en.md) for registration, transport and cleanup.
 
-```bash
-export MODEL_NAME=unused-example MODEL_ENDPOINT=http://127.0.0.1:1/v1 MODEL_API_KEY=fixture-only
-pnpm typecheck
-pnpm build
-node dist/cli.js inspect .scratch/run-guard-example/experiment.yaml
-node dist/cli.js run .scratch/run-guard-example/experiment.yaml
-```
-
-`inspect` should show `task-limit` as `experiment.runGuard.name`. `run` should exit with a nonzero status and show `run.maxTasks must be at most 1`. Task preparation and model calls have yet to start. This checks both that the configuration selects the component and that the Engine invokes it.
+[Resource lifecycle and extension points](resource-lifecycle.en.md)

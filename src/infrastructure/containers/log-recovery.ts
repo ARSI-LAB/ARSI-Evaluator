@@ -67,7 +67,7 @@ export async function restoreInterruptedDockerLogs(command: DockerCommand, keys:
   for (const key of keys) {
     const run = dockerLabelValue(key.runId);
     const attempts = runs.get(run) ?? new Set<string>();
-    attempts.add(JSON.stringify([dockerLabelValue(key.taskId), dockerLabelValue(key.attemptId)]));
+    attempts.add(JSON.stringify([dockerLabelValue(key.unitId), dockerLabelValue(key.attemptId)]));
     runs.set(run, attempts);
   }
   for (const [run, attempts] of runs) {
@@ -83,7 +83,7 @@ export async function restoreInterruptedDockerLogs(command: DockerCommand, keys:
       const attempt = labels?.[DOCKER_ATTEMPT_LABEL.attempt];
       if (!container || !labels || !attempt || labels[DOCKER_ATTEMPT_LABEL.run] !== run ||
           !["solve", "verify"].includes(labels[DOCKER_ATTEMPT_LABEL.phase] ?? "") ||
-          !attempts.has(JSON.stringify([labels[DOCKER_ATTEMPT_LABEL.task], attempt]))) continue;
+          !attempts.has(JSON.stringify([labels[DOCKER_ATTEMPT_LABEL.unit], attempt]))) continue;
       const mounts = attemptLogMounts(container, attempt);
       if (mounts.length) containers.push({ id, image: container.Image, mounts });
     }

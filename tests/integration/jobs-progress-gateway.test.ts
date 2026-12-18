@@ -71,8 +71,8 @@ test.skipIf(!available)("authenticated Jobs gateway keeps previews in RAM and re
     await access(resolve(entrypoint!));
     const staged = JSON.parse(await readFile(join(jobs, warmupId, "input.json"), "utf8"));
     expect(staged).toMatchObject({ operation: "warmup", serviceAuth: {} });
-    const warmup = { status: "ready", taskIds: ["a"], readyTaskIds: ["a"], failures: [], preparationRounds: [],
-      placements: [{ taskId: "a", nodeId: "node-a" }], durationMs: 10 };
+    const warmup = { status: "ready", unitIds: ["a"], readyUnitIds: ["a"], failures: [], preparationRounds: [],
+      placements: [{ unitId: "a", nodeId: "node-a" }], durationMs: 10 };
     await writeFile(join(jobs, warmupId, "warmup.json"), JSON.stringify(warmup));
     expect(await activeClient.call(`/jobs/${warmupId}/warmup`)).toEqual(warmup);
     const candidate = join(root, "build.js");
@@ -107,7 +107,7 @@ test.skipIf(!available)("authenticated Jobs gateway keeps previews in RAM and re
       { ...submission, operation: "cleanup-images", serviceAuth: { default: "forbidden" }, cleanup: { all: true, execute: true } },
     ]) await expect(activeClient.call(`/jobs/${randomUUID()}/submit`, invalid)).rejects.toMatchObject({ statusCode: 409 });
     publisher = new ProgressPublisher((snapshot, signal) => client.call(`/jobs/${id}/progress`, snapshot, signal), ["fixture-secret"]);
-    const operation = new LiveOperation(publisher.observe, { phase: "solve", message: "waiting", taskId: "task" }, ["fixture-secret"]);
+    const operation = new LiveOperation(publisher.observe, { phase: "solve", message: "waiting", unitId: "task" }, ["fixture-secret"]);
     operation.update({ lines: ["active tool output fixture-secret"] });
     await new Promise(done => setTimeout(done, 1200));
     const first = parseProgressSnapshot(await client!.call(`/jobs/${id}/progress`));

@@ -39,7 +39,7 @@ async function experiment(mode = "pass") {
   ] }]));
   await writeFile(config, JSON.stringify({
     services: { default: { model: "fixture", base_url: "https://fixture.invalid", api_key: "${EXTENSION_KEY}" } },
-    benchmark: { name: "cli-fixture", solver: { name: "cli-fixture", config: { mode } } },
+    benchmark: { name: "cli-fixture" }, evaluation: { solver: { name: "cli-fixture", config: { mode } } },
     environment: "local", output: { directory: "./results" },
   }));
   vi.stubEnv("EXTENSION_KEY", "fixture-secret");
@@ -69,7 +69,7 @@ test("retry restores extension options instead of constructing the decorator wit
   const io = { out() {}, error() {} };
   expect(await runCli(["run", config, "--patch", patch, "--audit-url", "https://retry.invalid"], io)).toBe(1);
   const runId = (await readdir(join(root, "results")))[0]!;
-  await retryRun({ run: join(root, "results", runId), taskIds: [] }, new AbortController().signal, () => {});
+  await retryRun({ run: join(root, "results", runId), unitIds: [] }, new AbortController().signal, () => {});
   const calls = (await readFile(join(root, "audit.jsonl"), "utf8")).trim().split("\n").map(line => JSON.parse(line));
   expect(calls.length).toBeGreaterThan(1);
   expect(calls.every(call => call.config.url === "https://retry.invalid")).toBe(true);

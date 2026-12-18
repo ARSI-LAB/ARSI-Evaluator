@@ -45,7 +45,7 @@ function docker() {
     images.set(imported, image);
     return { reference: imported, verifiedDigest: digest };
   };
-  const acquire = (platform: ContainerPlatform = "linux/amd64", scope?: { phase: "solve" | "verify"; taskId: string }) =>
+  const acquire = (platform: ContainerPlatform = "linux/amd64", scope?: { phase: "solve" | "verify"; unitId: string }) =>
     inventory.use(undefined, signal, () => acquireBaseImage(inventory, reference, platform, platform, pull, signal, scope));
   return { image, images, calls, acquire, inventory, signal };
 }
@@ -69,11 +69,11 @@ test("an imported alias is released when the same image already has a user refer
 
 test("verify-only imported input is released after use, and solve input stays retained", async () => {
   const fake = docker();
-  await expect(fake.acquire("linux/amd64", { phase: "verify", taskId: "verify" })).resolves.toMatchObject({ reference: imported, id });
+  await expect(fake.acquire("linux/amd64", { phase: "verify", unitId: "verify" })).resolves.toMatchObject({ reference: imported, id });
   await fake.inventory.releaseBuildInput(imported, id, fake.signal);
   expect(fake.images.has(imported)).toBe(false);
-  await fake.acquire("linux/amd64", { phase: "solve", taskId: "solve" });
-  await fake.acquire("linux/amd64", { phase: "verify", taskId: "verify" });
+  await fake.acquire("linux/amd64", { phase: "solve", unitId: "solve" });
+  await fake.acquire("linux/amd64", { phase: "verify", unitId: "verify" });
   await fake.inventory.releaseBuildInput(imported, id, fake.signal);
   expect(fake.images.has(imported)).toBe(true);
 });

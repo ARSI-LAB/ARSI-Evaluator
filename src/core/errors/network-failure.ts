@@ -13,7 +13,7 @@ function own(value: unknown, key: string): unknown {
 
 /** Called only at a failed operation boundary, never against prompts or successful tool output. */
 export function identifyNetworkFailure(values: readonly unknown[], context: {
-  phase: string; component?: string; operation?: string;
+  phase: string; service?: string; component?: string; operation?: string;
 }): NetworkEvidence | null {
   if (["cleanup", "collect", "store", "transfer"].includes(context.phase)) return null;
   const details = values.map(value => own(value, "details"));
@@ -37,8 +37,8 @@ export function identifyNetworkFailure(values: readonly unknown[], context: {
     else if (context.component === "scheduler") stage = "scheduler";
     else if (operation === "pull") stage = "docker-pull";
     else if (operation === "build" || context.phase === "install") stage = "docker-build";
-    else if (context.phase === "verify") stage = "verifier";
-    else if (context.phase === "solve" || context.component === "model") stage = "model-api";
+    else if (context.service === "verifier") stage = "verifier";
+    else if (context.service === "model" || context.component === "model") stage = "model-api";
   }
   if (!["docker-pull", "docker-build", "model-api", "dataset", "verifier", "scheduler"].includes(String(stage))) return null;
   if (stage === "verifier" && !declaredStage && context.component !== "model") {

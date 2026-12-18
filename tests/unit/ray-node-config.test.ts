@@ -6,7 +6,7 @@ import {
 } from "../../src/infrastructure/ray/node-config.js";
 import { localizePortableSelection, projectRemoteJob, validateRemoteJob } from "../../src/infrastructure/ray/protocol.js";
 import { openPluginRegistry, type PluginRegistry } from "../../src/application/plugins/open-registry.js";
-import { DEFINED_BENCHMARKS } from "../../src/plugins/benchmarks/agent-harness/definitions/index.js";
+import { DEFINED_BENCHMARKS } from "../../src/domains/harness/benchmarks/definitions/index.js";
 import { resolveConfig } from "../../src/config/resolve.js";
 import { mixedSnapshot } from "../fixtures/results/mixed-run/fixture.js";
 
@@ -25,19 +25,22 @@ const lookup = (role: string, name: string) => registry.ctx.evaluator.configTran
 test.each([undefined, true, false])("Ray carries phase limits and scoreAfterSolveTimeout %j", scoreAfterSolveTimeout => {
   const config = resolveConfig("experiment.yaml", { services: { default: { model: "fixture", base_url: "https://model.invalid" } },
     benchmark: { name: "harbor", config: {} }, environment: "local",
-    run: { timeoutSeconds: 7200, solveTimeoutSeconds: 9000, verifyTimeoutSeconds: 120,
-      ...(scoreAfterSolveTimeout === undefined ? {} : { scoreAfterSolveTimeout }) } }, []);
-  const remote = projectRemoteJob({ job: { runId: mixedSnapshot.run.runId, taskId: "pass", attemptId: "phase-attempt", ref: { id: "pass", recordKey: "pass" }, configFingerprint: mixedSnapshot.run.configFingerprint },
-    run: mixedSnapshot.run, config, packageDigest: `sha256:${"a".repeat(64)}`, uploadEndpoint: "https://collector.invalid", previousAttempts: [], configTransport: lookup });
-  expect(remote.safeConfig).toMatchObject({ timeoutSeconds: 7200, solveTimeoutSeconds: 9000, verifyTimeoutSeconds: 120 });
-  expect(remote.safeConfig.scoreAfterSolveTimeout).toBe(scoreAfterSolveTimeout);
-  expect(Object.hasOwn(remote.safeConfig, "scoreAfterSolveTimeout")).toBe(scoreAfterSolveTimeout !== undefined);
+    run: { timeoutSeconds: 7200 }, protocolOptions: { solveTimeoutSeconds: 9000, verifyTimeoutSeconds: 120,
+      ...(scoreAfterSolveTimeout === undefined ? {} : { scoreAfterSolveTimeout }) } }, registry.ctx.evaluator.configCatalog());
+  const remote = projectRemoteJob({ job: { runId: mixedSnapshot.run.runId, unitId: "pass", attemptId: "phase-attempt", unit: { id: "pass", directory: "pass", dimensions: null }, ref: { id: "pass", recordKey: "pass" }, configFingerprint: mixedSnapshot.run.configFingerprint },
+    run: mixedSnapshot.run, config, packageDigest: `sha256:${"a".repeat(64)}`, uploadEndpoint: "https://collector.invalid", configTransport: lookup });
+  expect(remote.safeConfig).toMatchObject({ timeoutSeconds: 7200, protocolOptions: { solveTimeoutSeconds: 9000, verifyTimeoutSeconds: 120 } });
+  expect(remote.safeConfig.protocolOptions?.scoreAfterSolveTimeout).toBe(scoreAfterSolveTimeout);
+  expect(Object.hasOwn(remote.safeConfig.protocolOptions ?? {}, "scoreAfterSolveTimeout")).toBe(scoreAfterSolveTimeout !== undefined);
   expect(validateRemoteJob(remote, lookup)).toEqual(remote);
   for (const key of ["solveTimeoutSeconds", "verifyTimeoutSeconds"]) for (const value of [0, -1, "10", null]) {
-    expect(() => validateRemoteJob({ ...remote, safeConfig: { ...remote.safeConfig, [key]: value } }, lookup)).toThrow(key);
+    expect(() => validateRemoteJob({ ...remote, safeConfig: { ...remote.safeConfig, protocolOptions: { [key]: value } } }, lookup)).toThrow(key);
   }
-  expect(() => validateRemoteJob({ ...remote, safeConfig: { ...remote.safeConfig, scoreAfterSolveTimeout: "false" } }, lookup))
-    .toThrow("run.scoreAfterSolveTimeout must be a boolean");
+  expect(() => validateRemoteJob({ ...remote, safeConfig: { ...remote.safeConfig, protocolOptions: { scoreAfterSolveTimeout: "false" } } }, lookup))
+    .toThrow("evaluation.scoreAfterSolveTimeout must be a boolean");
+  for (const field of [{ token: "fixture" }, { nested: { file: "/local/fixture" } }]) {
+    expect(() => validateRemoteJob({ ...remote, safeConfig: { ...remote.safeConfig, protocolOptions: field } }, lookup)).toThrow();
+  }
 });
 
 test("Ray node config resolves a preinstalled plugin patch relative to its own file", () => {
@@ -58,10 +61,10 @@ test("Ray Jobs resolves its deployment patch path against the process directory"
 
 test.each(DEFINED_BENCHMARKS.map(item => item.definition.name))("%s Profile caches are replaced with node-local paths for Ray", name => {
   const selection = { name, config: { cacheDir: resolve("coordinator/cache") } };
-  const config = resolveConfig("experiment.yaml", { services: { default: { model: "fixture", base_url: "https://model.invalid" } }, benchmark: selection, environment: "local" }, []);
+  const config = resolveConfig("experiment.yaml", { services: { default: { model: "fixture", base_url: "https://model.invalid" } }, benchmark: selection, environment: "local" }, registry.ctx.evaluator.configCatalog());
   const portable = projectRemoteJob({
-    job: { runId: mixedSnapshot.run.runId, taskId: "pass", attemptId: "new-attempt", ref: { id: "pass", recordKey: "pass" }, configFingerprint: mixedSnapshot.run.configFingerprint },
-    run: mixedSnapshot.run, config, packageDigest: `sha256:${"a".repeat(64)}`, uploadEndpoint: "https://collector.invalid", previousAttempts: [],
+    job: { runId: mixedSnapshot.run.runId, unitId: "pass", attemptId: "new-attempt", unit: { id: "pass", directory: "pass", dimensions: null }, ref: { id: "pass", recordKey: "pass" }, configFingerprint: mixedSnapshot.run.configFingerprint },
+    run: mixedSnapshot.run, config, packageDigest: `sha256:${"a".repeat(64)}`, uploadEndpoint: "https://collector.invalid",
     configTransport: lookup,
   }).safeConfig.benchmark;
   expect(portable.config.cacheDir).toBeUndefined();

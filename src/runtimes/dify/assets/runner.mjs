@@ -3,7 +3,7 @@
 // environment (host for local, task container for docker).
 //
 // stdin:  {"schemaVersion":1,"baseUrl":...,"apiKey":...,"task":...,
-//          "appId":...,"attempt":{runId,taskId,attemptId},"outputDir":"..."}
+//          "appId":...,"attempt":{runId,unitId,attemptId},"outputDir":"..."}
 // stdout: exactly one terminal line
 //         {"schemaVersion":1,"type":"result","result":{finalText,usage}} or
 //         {"schemaVersion":1,"type":"error","code":...,"message":...}
@@ -196,7 +196,7 @@ async function writeEvidence(input, observation, startedAt, finalTextValue) {
   if (finalTextValue) steps.push({ step_id: steps.length + 1, source: "agent", timestamp: finishedAt, message: redact(finalTextValue, input.apiKey) });
   const trajectory = { schema_version: "ATIF-v1.7", session_id: key.attemptId, trajectory_id: key.attemptId,
     agent: { name: "dify", version: "unknown" }, steps, final_metrics: { total_steps: steps.length, ...(tokens != null && { extra: { total_tokens: tokens } }) },
-    extra: { run_id: key.runId, task_id: key.taskId, attempt_id: key.attemptId, revision: steps.length, started_at: startedAt,
+    extra: { run_id: key.runId, task_id: key.unitId, attempt_id: key.attemptId, revision: steps.length, started_at: startedAt,
       ended_at: finishedAt, complete: true, final_text: redact(finalTextValue, input.apiKey), native_events: [session], status: observation.runId === null ? "lost-protocol" : observation.status } };
   const path = join(input.outputDir, "trajectory.json");
   const temporary = path + "." + randomUUID() + ".tmp";

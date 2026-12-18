@@ -204,7 +204,7 @@ export type GatewayHandle = {
  */
 export function gatewayVolumeName(key: AttemptKey, phase: "solve" | "verify"): string {
   const identity = createHash("sha256")
-    .update(JSON.stringify([key.runId, key.taskId, key.attemptId, phase]))
+    .update(JSON.stringify([key.runId, key.unitId, key.attemptId, phase]))
     .digest("hex")
     .slice(0, 24);
   return `arsi-evaluator-gateway-${identity}`;

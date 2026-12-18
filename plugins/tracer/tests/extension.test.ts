@@ -1,3 +1,4 @@
+import { fixtureTrajectory } from "../../../tests/fixtures/results/store-fixture.js";
 import { createServer } from "node:http";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -48,7 +49,7 @@ test("tracer mirrors accepted remote evidence and preserves absent Store capabil
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("No server address");
   const client = new TracerClient(parseTracerConfig({ url: `http://127.0.0.1:${address.port}`, autostart: false }), () => {});
-  const paths = { root, agent: join(root, "agent"), verifier: join(root, "verifier"), artifacts: join(root, "artifacts") };
+  const paths = { root, execution: join(root, "agent"), validation: join(root, "verifier"), products: join(root, "artifacts") };
   const inner: RunStore = {
     async create() {}, async open() { return mixedSnapshot.run; }, async allocate() { return paths; },
     async listAttempts() { return []; }, async updateRun() {}, async commit() {},
@@ -56,7 +57,7 @@ test("tracer mirrors accepted remote evidence and preserves absent Store capabil
   };
   const bare = new TracerStore(inner, client, () => {});
   expect(bare.importAttempt).toBeUndefined();
-  expect(bare.currentTaskResult).toBeUndefined();
+  expect(bare.currentUnitResult).toBeUndefined();
   expect(bare.updateRemoteAttempt).toBeUndefined();
   expect(bare.controlDirectory).toBeUndefined();
   let accepted = false;
@@ -68,17 +69,17 @@ test("tracer mirrors accepted remote evidence and preserves absent Store capabil
   directory = root;
   expect(store.controlDirectory).toBe(root);
   try {
-    await mkdir(paths.agent);
-    await writeFile(join(paths.agent, "trajectory.jsonl"), '{"seq":1,"type":"start"}\n');
+    await mkdir(paths.execution);
     const record = mixedSnapshot.records[0]!;
-    const files = { schemaVersion: 1 as const, files: [], missing: [] };
+    await writeFile(join(paths.execution, "trajectory.json"), fixtureTrajectory([1, 2], record.key));
+    const files = { schemaVersion: 3 as const, files: [{ kind: "trajectory", format: "atif", path: "agent/trajectory.json", size: 0, sha256: "0".repeat(64) }], missing: [] };
     expect(await store.importAttempt!(record, files, root)).toBe(false);
     expect(requests).toEqual([]);
     accepted = true;
     expect(await store.importAttempt!(record, files, root)).toBe(true);
     await store.flush();
-    expect(requests.some(item => item.text.includes('"type":"start"'))).toBe(true);
-    expect(requests.some(item => item.text.includes(record.key.taskId))).toBe(true);
+    expect(requests.some(item => item.text.includes('ATIF-v1.7'))).toBe(true);
+    expect(requests.some(item => item.text.includes(record.key.unitId))).toBe(true);
   } finally {
     await store.close();
     await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
@@ -100,7 +101,7 @@ test("commit releases the scheduler before a slow Collector finishes uploading",
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("No server address");
   const client = new TracerClient(parseTracerConfig({ url: `http://127.0.0.1:${address.port}`, autostart: false }), () => {});
-  const paths = { root, agent: join(root, "agent"), verifier: join(root, "verifier"), artifacts: join(root, "artifacts") };
+  const paths = { root, execution: join(root, "agent"), validation: join(root, "verifier"), products: join(root, "artifacts") };
   const inner: RunStore = {
     async create() {}, async open() { return mixedSnapshot.run; }, async allocate() { return paths; },
     async listAttempts() { return []; }, async updateRun() {}, async commit() {},
@@ -110,7 +111,7 @@ test("commit releases the scheduler before a slow Collector finishes uploading",
   try {
     await store.create(root, mixedSnapshot.run, null);
     const record = mixedSnapshot.records[0]!;
-    const files = { schemaVersion: 1 as const, files: [], missing: [] };
+    const files = { schemaVersion: 3 as const, files: [], missing: [] };
     const started = Date.now();
     await store.commit(record, files);
     expect(Date.now() - started).toBeLessThan(150);

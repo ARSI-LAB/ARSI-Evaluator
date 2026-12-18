@@ -4,10 +4,10 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
 import type { CommandSpec, EnvironmentSession, ProcessHandle } from "../../src/core/contracts/environment.js";
-import type { AttemptContext } from "../../src/core/contracts/solver.js";
+import type { AttemptContext } from "../../src/core/contracts/component.js";
 import { verifyBundleCandidate } from "../../src/runtimes/agentbundle/sdk.js";
 import { JIUWENSWARM_PROCESS_CLI_MARKER, JIUWENSWARM_VERSION } from "../../src/runtimes/jiuwenswarm/runtime.js";
-import { AgentBundleSolver } from "../../src/plugins/solvers/agentbundle.js";
+import { AgentBundleSolver } from "../../src/domains/harness/solvers/agentbundle.js";
 
 const fixtureBundle = join(import.meta.dirname, "..", "fixtures", "agentbundle", "jiuwenswarm");
 const signal = new AbortController().signal;
@@ -58,8 +58,8 @@ function fakeDockerSession(options: SessionOptions = {}): {
   const session: EnvironmentSession = {
     id: "container-12",
     workdir: "/workspace",
-    agentOutputDir: "/logs/agent",
-    verifierOutputDir: "/logs/verifier",
+    executionOutputDir: "/logs/agent",
+    validationOutputDir: "/logs/verifier",
     metadata: {},
     runtime: {
       root: "/opt/evaluator-agent",
@@ -113,10 +113,10 @@ function fakeDockerSession(options: SessionOptions = {}): {
   return { session, started, solveSpec: () => solve, uploaded };
 }
 
-function attemptContext(paths: { root: string; agent: string }): AttemptContext {
+function attemptContext(paths: { root: string; execution: string }): AttemptContext {
   return {
-    key: { runId: "run-1", taskId: "test:0", attemptId: "attempt-1" },
-    paths: { ...paths, verifier: join(paths.root, "verifier"), artifacts: join(paths.root, "artifacts") },
+    key: { runId: "run-1", unitId: "test:0", attemptId: "attempt-1" },
+    paths: { ...paths, validation: join(paths.root, "verifier"), products: join(paths.root, "artifacts") },
     signal,
   };
 }
@@ -131,11 +131,11 @@ function dockerSolver(jiuwenswarmTimeoutSeconds?: number, reasoningEffort?: "low
   );
 }
 
-async function agentPaths(prefix: string): Promise<{ root: string; agent: string }> {
+async function agentPaths(prefix: string): Promise<{ root: string; execution: string }> {
   const root = await mkdtemp(join(tmpdir(), prefix));
   const agent = join(root, "agent");
   await mkdir(agent, { recursive: true });
-  return { root, agent };
+  return { root, execution: agent };
 }
 
 it("an explicit service effort selects the native JiuwenSwarm model preset", async () => {
@@ -218,7 +218,7 @@ describe("agentbundle jiuwenswarm docker preparation", () => {
         PATH: "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
       });
 
-      const installation = JSON.parse(await readFile(join(paths.agent, "installation.json"), "utf8"));
+      const installation = JSON.parse(await readFile(join(paths.execution, "installation.json"), "utf8"));
       expect(installation).toMatchObject({
         digest,
         harness: HARNESS,
@@ -275,7 +275,7 @@ describe("agentbundle jiuwenswarm docker preparation", () => {
     const paths = await agentPaths("jiuwenswarm-docker-probe-logs-");
     try {
       const prepared = await solver.prepare(session, attemptContext(paths));
-      expect(JSON.parse(await readFile(join(paths.agent, "installation.json"), "utf8"))).toMatchObject({ digest });
+      expect(JSON.parse(await readFile(join(paths.execution, "installation.json"), "utf8"))).toMatchObject({ digest });
       await prepared.dispose?.(signal);
     } finally {
       await rm(paths.root, { recursive: true, force: true });

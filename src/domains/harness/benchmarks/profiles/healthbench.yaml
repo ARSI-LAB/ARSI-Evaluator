@@ -1,0 +1,10 @@
+id: healthbench
+role: benchmark
+protocol: harness
+plugin:
+  name: healthbench
+  config:
+    judgeService: judge
+    cacheDir: ${EVALUATOR_CACHE_DIR}/huggingface
+defaults:
+  metrics: [quality-score, success-rate, duration, usage]

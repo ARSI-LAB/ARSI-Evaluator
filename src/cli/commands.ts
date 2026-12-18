@@ -8,7 +8,7 @@ export type Command = (
   | { kind: "benchmark-list"; json: boolean; patchPath?: string }
   | { kind: "benchmark-info"; name: string; patchPath?: string }
   | { kind: "cleanup-images"; file?: string; all: boolean; execute: boolean; patchPath?: string }
-  | { kind: "retry"; run: string; taskIds: string[]; requestId?: string; reason?: string }
+  | { kind: "retry"; run: string; unitIds: string[]; requestId?: string; reason?: string }
   | { kind: "help"; text: string; exitCode?: number }
   | { kind: "init"; name: string; output: string; patchPath?: string }
   | { kind: "doctor"; file: string; overrides: CliOverrides; patchPath?: string }
@@ -16,9 +16,9 @@ export type Command = (
   | { kind: "compare-recommendation"; base: string; fast: string }
   | { kind: "report"; directory: string }
   | { kind: "plugin"; plugin: PluginCliCommand; argv: string[] }
-  | { kind: "run"; allowNativeAuthInDocker?: boolean; file: string; overrides: CliOverrides; resume?: string | null; taskIdsFile?: string; patchPath?: string }
-  | { kind: "warmup"; file: string; overrides: CliOverrides; taskIdsFile?: string; patchPath?: string }
-  | { kind: "dry-run"; file: string; overrides: CliOverrides; taskIdsFile?: string; patchPath?: string }
+  | { kind: "run"; allowNativeAuthInDocker?: boolean; file: string; overrides: CliOverrides; resume?: string | null; unitIdsFile?: string; patchPath?: string }
+  | { kind: "warmup"; file: string; overrides: CliOverrides; unitIdsFile?: string; patchPath?: string }
+  | { kind: "dry-run"; file: string; overrides: CliOverrides; unitIdsFile?: string; patchPath?: string }
 ) & { networkConfigPath?: string };
 
 
@@ -27,9 +27,9 @@ import type { PluginCliCommand } from "../core/contracts/plugin-extension.js";
 
 interface Options extends Omit<CliOverrides, "plugins"> {
   allowNativeAuthInDocker?: boolean;
-  patch?: string; taskIdsFile?: string; resume?: boolean | string; dryRun?: boolean;
+  patch?: string; unitIdsFile?: string; resume?: boolean | string; dryRun?: boolean;
   all?: boolean; yes?: boolean; benchmark?: string; output?: string; json?: boolean;
-  run?: string; taskId?: string[]; requestId?: string; reason?: string;
+  run?: string; unitId?: string[]; requestId?: string; reason?: string;
   network?: string;
 }
 
@@ -79,19 +79,19 @@ export function parseCommand(argv: string[], extensions: CliExtensions = { comma
     return { overrides, ...networkOptions(opts), ...(opts.patch === undefined ? {} : { patchPath: resolve(opts.patch) }) };
   };
   for (const name of ["run", "warmup", "doctor", "inspect"] as const) {
-    const cmd = network(patch(program.command(name).description(name === "run" ? "Execute an experiment and save results" : name === "warmup" ? "Prepare task images and runtimes without solving tasks" : name === "inspect" ? "Show resolved experiment, network settings and solver source without downloads" : "Check experiment configuration, runtime prerequisites, and network connectivity")
+    const cmd = network(patch(program.command(name).description(name === "run" ? "Execute an experiment and save results" : name === "warmup" ? "Prepare images and runtimes without executing units" : name === "inspect" ? "Show resolved experiment, network settings and solver source without downloads" : "Check experiment configuration, runtime prerequisites, and network connectivity")
       .argument("<yaml>", "Experiment YAML file")));
     if (name === "run") model(cmd);
     if (name === "run" || name === "warmup") {
-      progress(cmd).option("--task-ids-file <json>", "Select tasks from a JSON object containing a taskIds array; overrides sampling");
+      progress(cmd).option("--unit-ids-file <json>", "Select units from a JSON object containing a unitIds array; overrides sampling");
     }
-    if (name === "run") cmd.option("--allow-native-auth-in-docker", "Allow personal credentials in trusted local Docker tasks")
-      .option("--dry-run", "Resolve the dataset and list selected task IDs without solving tasks")
+    if (name === "run") cmd.option("--allow-native-auth-in-docker", "Allow personal credentials in trusted local Docker environments")
+      .option("--dry-run", "Resolve the dataset and list selected unit IDs without executing units")
       .addOption(new Option("--resume [run-id]", "Resume a saved run; omit the ID to select automatically").conflicts("dryRun"));
     cmd.addHelpText("after", `\nExample:\n  arsi-evaluator ${name} experiment.yaml`);
     cmd.action((file: string, opts: Options) => {
       result = { kind: name === "run" && opts.dryRun ? "dry-run" : name, file, ...common(opts),
-        ...(opts.taskIdsFile === undefined ? {} : { taskIdsFile: opts.taskIdsFile }),
+        ...(opts.unitIdsFile === undefined ? {} : { unitIdsFile: opts.unitIdsFile }),
         ...(opts.allowNativeAuthInDocker && !opts.dryRun ? { allowNativeAuthInDocker: true } : {}),
         ...(opts.resume === undefined ? {} : { resume: opts.resume === true ? null : String(opts.resume) }) };
     });
@@ -114,10 +114,10 @@ export function parseCommand(argv: string[], extensions: CliExtensions = { comma
     .action((directory: string) => { result = { kind: "report", directory }; });
   network(progress(program.command("retry").description("Retry network failures within an existing run")))
     .requiredOption("--run <id-or-directory>", "Saved run ID or run directory")
-    .option("--task-id <id>", "Restrict retries to this task; may be repeated", (value: string, previous: string[]) => [...previous, value], [])
+    .option("--unit-id <id>", "Restrict retries to this unit; may be repeated", (value: string, previous: string[]) => [...previous, value], [])
     .option("--request-id <id>", "Idempotency identifier for this retry request")
     .option("--reason <text>", "Reason recorded with the retry request")
-    .action((opts: Options) => { result = { kind: "retry", run: String(opts.run), taskIds: opts.taskId ?? [], ...networkOptions(opts), ...(opts.requestId === undefined ? {} : { requestId: opts.requestId }), ...(opts.reason === undefined ? {} : { reason: opts.reason }) }; });
+    .action((opts: Options) => { result = { kind: "retry", run: String(opts.run), unitIds: opts.unitId ?? [], ...networkOptions(opts), ...(opts.requestId === undefined ? {} : { requestId: opts.requestId }), ...(opts.reason === undefined ? {} : { reason: opts.reason }) }; });
   patch(program.command("cleanup").description("Manage evaluator resources").command("images").description("Preview evaluator image references; remove them only with --yes")
     .argument("[yaml]", "Experiment YAML defining the image scope")
     .option("--all", "Include all evaluator image references; required when YAML is omitted")
@@ -157,7 +157,7 @@ export function parseCommand(argv: string[], extensions: CliExtensions = { comma
     for (const option of cmd.options) {
       let seen = false;
       cmd.on(`option:${option.name()}`, () => {
-        if (seen && option.long !== "--task-id") throw new TypeError(`Repeated ${option.long} option`);
+        if (seen && option.long !== "--unit-id") throw new TypeError(`Repeated ${option.long} option`);
         seen = true;
       });
     }

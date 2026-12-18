@@ -13,7 +13,7 @@
 | 2.0 | [SimpleAgent 示例](../../../playbook/terminalbench/terminalbench-simpleagent.yaml)，使用 Docker 和任务内验证器 |
 | 4.0 | [全量示例](../../../playbook/terminalbench/terminalbench-4.0.yaml)，官方 v4.0.0 预构建归档、固定 SHA-256、amd64 任务镜像 |
 
-4.0 来源包含对应提交的 66 道任务；这是来源范围，不表示所有任务都已执行或通过。首次运行先按快速入门限制两题。默认 Agent 时限为每题 28800 秒，外层整题预算为 86400 秒；完整默认值见[Profile](../../../src/plugins/benchmarks/agent-harness/profiles/terminalbench.yaml)。
+4.0 来源包含对应提交的 66 道任务；这是来源范围，不表示所有任务都已执行或通过。首次运行先按快速入门限制两题。默认 Agent 时限为每题 28800 秒，外层整题预算为 86400 秒；完整默认值见[Profile](../../../src/domains/harness/benchmarks/profiles/terminalbench.yaml)。
 
 ## 环境与支持条件
 
@@ -21,4 +21,4 @@
 
 ARM64 节点运行 amd64 镜像需要 QEMU/binfmt，见[Docker 平台规则](../deployment/docker-platform.zh-CN.md)。求解与验证的镜像选择、网络和产物交付见[Harbor 指南](harbor.zh-CN.md#执行与验证边界)，预算与并发见[环境准备](../concurrency.zh-CN.md)。
 
-结果保存在实验输出目录，按任务内验证器产生的奖励评分。切换版本或数据来源后开始新 run，不能绕过来源锁续跑旧实验。
+Terminal-Bench 使用 `harness`。任务内的测试脚本负责给分。打开[单题结果](../reference/results.zh-CN.md)，用 `assessment.status` 确认评分有效，再读 `assessment.score`。遇到零分，检查 `verifier/` 的日志，确认测试确实执行。更换版本或来源后新建运行。

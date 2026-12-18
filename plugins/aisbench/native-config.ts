@@ -157,10 +157,10 @@ export function parseNativeConfig(value: unknown): NativeConfig {
   rejectUnknown(v, ["backend", "datasets", "configFile", "files", "remoteConfigFile", "concurrency", "dataCount", "requestRate",
     "warmups", "maxOutputTokens", "stream", "pressureSeconds", "speculativeDecoding", "generationParams", "summarizer", "options",
     "multimodalGeneration", "multimodalManifest", "multimodalAction", "profiling", "engineMetrics", "measurementMode", "serviceProfiler", "nativeArgs", "nativeConcurrency", "syntheticText", "syntheticWorkload"], "aisbench native config");
-  // Older native YAML used SGLang's output_dir protocol and always ran a formal pass first.
-  // Translate it at the input boundary, before building any tasks or remote commands.
-  const legacy = v.measurementMode === undefined && v.profiling !== undefined;
-  const mode = legacy ? "all" : v.measurementMode;
+  const mode = v.measurementMode;
+  if (v.serviceProfiler !== undefined && v.profiling !== undefined) throw new TypeError("Conflicting profiler settings");
+  if ((v.serviceProfiler !== undefined || v.profiling !== undefined) && (mode === undefined || mode === "performance"))
+    throw new TypeError("Service profiling requires evaluation.collect: profiling or all");
   const result: NativeConfig = {};
   if (v.nativeArgs !== undefined) result.nativeArgs = nativeArguments(v.nativeArgs, aisbenchManagedArgs);
   if (v.nativeConcurrency === true) {
@@ -177,15 +177,7 @@ export function parseNativeConfig(value: unknown): NativeConfig {
     if (mode !== "performance" && mode !== "profiling" && mode !== "all") throw new TypeError("Invalid AISBench collect");
     result.measurementMode = mode;
     if (mode !== "performance") {
-      if (legacy) {
-        const { requestsPerPoint, ...profile } = expectRecord(v.profiling, "profiling");
-        if (v.serviceProfiler !== undefined || (requestsPerPoint !== undefined && profile.traceCount !== undefined))
-          throw new TypeError("Conflicting profiling settings; use benchmark.collect and target.profiling.traceCount");
-        if (v.warmups !== undefined && v.warmups !== 1)
-          throw new TypeError("The shared profiler uses one diagnostic warmup. Set benchmark.collect explicitly to use warmups for the formal pass");
-        result.serviceProfiler = parseServiceProfile({ provider: "sglang", ...profile,
-          ...(requestsPerPoint === undefined ? {} : { traceCount: requestsPerPoint }) }, "vllm");
-      } else result.serviceProfiler = parseServiceProfile(v.serviceProfiler ?? v.profiling, "vllm");
+      result.serviceProfiler = parseServiceProfile(v.serviceProfiler ?? v.profiling, "vllm");
       if (result.nativeArgs?.some(arg => ["--pressure", "--pressure-time"].includes(arg.split("=")[0]!)))
         throw new TypeError("Native pressure mode cannot guarantee a bounded profiling window");
       if (v.configFile || v.remoteConfigFile) throw new TypeError("Cannot confirm profiler service binding for an opaque native config file; use native --models/--datasets or workload.type: dataset");
@@ -234,7 +226,6 @@ export function parseNativeConfig(value: unknown): NativeConfig {
   for (const field of ["concurrency", "dataCount"] as const) {
     if (v[field] !== undefined) result[field] = list(v[field], field).map(item => expectPositiveInteger(item, field));
   }
-  if (legacy && !result.concurrency) result.concurrency = [1];
   const count = result.concurrency?.length ?? 1;
   if (result.dataCount && result.dataCount.length !== count) {
     if (Array.isArray(v.dataCount)) throw new TypeError("dataCount list length must match concurrency");
@@ -285,8 +276,6 @@ export function parseNativeConfig(value: unknown): NativeConfig {
   }
   if (result.serviceProfiler && ["prepare", "validate"].includes(result.multimodalAction ?? "run"))
     throw new TypeError("Service profiling requires a measurement workload");
-  if (legacy && result.dataCount?.some(n => n < (result.serviceProfiler?.traceCount ?? 1)))
-    throw new TypeError("profiling.requestsPerPoint exceeds dataCount");
   if (v.engineMetrics !== undefined) {
     if ((!result.measurementMode && !result.backend) || ["prepare", "validate"].includes(result.multimodalAction ?? "run"))
       throw new TypeError("Service metrics require a measurement workload with a bound service");

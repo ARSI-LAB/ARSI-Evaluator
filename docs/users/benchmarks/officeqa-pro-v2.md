@@ -46,7 +46,7 @@ JSON/PDF, single-machine, and Ray Playbooks have no task limits and run all 90 q
 arsi-evaluator run playbook/officeqa-pro-v2/officeqa-pro-v2-parsed-json-full.yaml
 ```
 
-For a small check, add `run.maxTasks: 2`. Select an ID with `run.taskIds: ["0"]`; quote numeric IDs to keep strings. Limiting questions does not shrink the corpus. Start a new run when switching to all tasks.
+For a small check, add `run.maxUnits: 2`. Select an ID with `run.unitIds: ["0"]`; quote numeric IDs to keep strings. Limiting questions does not shrink the corpus. Start a new run when switching to all tasks.
 
 ## Document Formats and Options
 
@@ -68,7 +68,7 @@ benchmark:
 | `dockerExecutable` | `docker`, used by private scoring containers |
 | `tolerance` | `0`; relative numerical `tolerance` in `[0, 1]`, e.g. `0.01` means 1% |
 
-Defaults: Docker, simpleagent, local concurrency 1, 3600 seconds per task, and 3600 seconds for batch preparation. Replace agents using [solvers](../solvers.md). Host local environments and extra verifiers/judges are unsupported.
+OfficeQA Pro V2 uses `harness` with Docker, SimpleAgent and local scheduling, one task at a time. The task and environment preparation budgets each default to 3,600 seconds. Change the agent via [`evaluation.solver`](../solvers.md). The benchmark's own script grades answers. Omit `evaluation.verifier`. No judge model is required. Local host environments are unsupported.
 
 JSON retains official `document.elements` and page structures. Public documents live in `/corpus` with original names; agents work in `/workspace`. Images provide Python 3, ripgrep, `pdftotext`, and `pdftoppm`. See the [original PDF example](../../../playbook/officeqa-pro-v2/officeqa-pro-v2-original-pdf.yaml).
 
@@ -80,9 +80,9 @@ Scoring directly calls `reward.py` from `databricks/officeqa@7b9a3c154ef9fb40215
 
 The prompt requests a short one-line answer inside `<FINAL_ANSWER>…</FINAL_ANSWER>`, with explanation outside. Extraction and number, currency, accounting-negative, unit, percentage, label, and list matching follow the pinned script. `tolerance: 0` means zero numerical tolerance, not literal string equality. Inputs outside official answer rules may score zero.
 
-Each task scores 0 or 1. Reports use existing success-rate, duration, and token metrics. Verification details save script revision, SHA-256, tolerance, and corpus format. Python/Docker startup failures, timeouts, cancellation, or invalid output are not valid zeros. Label different formats/tolerances separately; PDF and parsed JSON have different input conditions.
+Check `assessment.status` in the [attempt result](../reference/results.md) first. A graded answer has `assessment.score` of 0 or 1. Read `result.payload.verdict.details` for the scoring script revision, SHA-256, tolerance and corpus format. Investigate container startup failures, grading timeouts, cancellation and invalid output separately. Label the format and tolerance when comparing scores.
 
-Reference answers are omitted from results by default. `run.includeTaskAnswer: true` writes them only after solving and never provides them to solvers. `/workspace` is collected as an artifact; trajectories use existing result paths.
+Reference answers are omitted by default. With `evaluation.includeTaskAnswer: true`, reviewers can read `result.payload.task.answer` after solving. The agent has no access to this answer while working. Evaluator collects `/workspace` as a task artifact.
 
 Resume and offline reports:
 

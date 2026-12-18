@@ -2,12 +2,12 @@ import { expect, test } from "vitest";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { NpuKernelBackend } from "../../src/plugins/benchmarks/operator/kernel/runtime/npu.js";
+import { NpuKernelBackend } from "../../src/domains/operator/benchmarks/kernel/runtime/npu.js";
 import { readProcess } from "../../src/infrastructure/process/output.js";
 import { startLocalProcess } from "../../src/infrastructure/process/local.js";
-import { parseKernelConfig } from "../../src/plugins/benchmarks/operator/kernel/index.js";
-import { MsProfCache } from "../../src/plugins/benchmarks/operator/kernel/msprof-cache.js";
-import { validateKernelExecOptions } from "../../src/plugins/benchmarks/operator/kernel/runtime/execution.js";
+import { parseKernelConfig } from "../../src/domains/operator/benchmarks/kernel/index.js";
+import { MsProfCache } from "../../src/domains/operator/benchmarks/kernel/msprof-cache.js";
+import { validateKernelExecOptions } from "../../src/domains/operator/benchmarks/kernel/runtime/execution.js";
 import type { EnvironmentSession } from "../../src/core/contracts/environment.js";
 
 test("kernel configuration accepts large seed sets and explicit resource limits", () => {
@@ -36,7 +36,7 @@ test("NPU worker accepts complete results beyond one MiB and honors an explicit 
   const root = await mkdtemp(join(tmpdir(), "kernel-output-"));
   const response = { status: "incorrect", error: "x".repeat(1024 * 1024 + 128) };
   const bytes = Buffer.from(JSON.stringify(response));
-  const session: EnvironmentSession = { id: "fixture", workdir: root, agentOutputDir: root, verifierOutputDir: root, metadata: null,
+  const session: EnvironmentSession = { id: "fixture", workdir: root, executionOutputDir: root, validationOutputDir: root, metadata: null,
     async start() { return { stdout: (async function* () { yield bytes; })(), stderr: (async function* () {})(),
       done: Promise.resolve({ code: 0, signal: null }), async stop() {} }; },
     async upload() {}, async download() {}, async exportState() { throw new Error("unused"); }, async restoreState() {}, async dispose() {} };

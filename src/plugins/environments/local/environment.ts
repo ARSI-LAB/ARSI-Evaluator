@@ -1,3 +1,8 @@
+import { recoverProcess } from "../../../infrastructure/process/identity.js";
+import { identityDigest, trackResource } from "../../../core/resources/recovery.js";
+import type { RecoveryRecord } from "../../../core/contracts/resources.js";
+import { basename } from "node:path";
+import { assertEnvironmentAccess, executionAccess } from "../../../core/validation/environment-access.js";
 import type { ErrorCode } from "../../../core/errors/registry.js";
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
@@ -21,7 +26,7 @@ import type {
   TransferArtifact,
   TransferSpec,
 } from "../../../core/contracts/environment.js";
-import type { AttemptPaths } from "../../../core/contracts/result.js";
+import type { RuntimePaths } from "../../../core/contracts/result.js";
 import { startLocalProcess } from "../../../infrastructure/process/local.js";
 import { findBash } from "../../../infrastructure/shell/bash.js";
 import { findPowerShell, shellToolName } from "../../../infrastructure/shell/shell.js";
@@ -216,20 +221,21 @@ class LocalSession implements EnvironmentSession {
   constructor(
     private readonly workspace: string,
     readonly workdir: string,
-    readonly agentOutputDir: string,
-    readonly verifierOutputDir: string,
-    phase: "solve" | "verify",
+    readonly executionOutputDir: string,
+    readonly validationOutputDir: string,
+    materials: "public" | "private",
     runtimes: { name: string; version: string; executable: string }[],
     runtime?: RuntimeLocation,
     private readonly defaultEnv: Record<string, string> = {},
-    readonly solveNetwork?: EnvironmentSpec["network"],
+    readonly executionNetwork?: EnvironmentSpec["network"],
+    private readonly receipt?: Awaited<ReturnType<typeof trackResource>>,
   ) {
     if (runtime) this.runtime = runtime;
     this.metadata = {
       kind: "local",
       platform: process.platform,
       arch: process.arch,
-      phase,
+      materials,
       runtimes,
       ...(runtime ? { installation: runtime } : {}),
     };
@@ -266,7 +272,7 @@ class LocalSession implements EnvironmentSession {
     const handle = await startLocalProcess(
       { ...command, cwd, env: { ...this.defaultEnv, ...command.env } },
       signal,
-      command.inheritEnv === undefined ? {} : { inheritEnv: command.inheritEnv },
+      { track: true, ...(command.inheritEnv !== undefined && { inheritEnv: command.inheritEnv }) },
     );
     this.processes.add(handle);
     void handle.done.finally(() => this.processes.delete(handle)).catch(() => {});
@@ -277,8 +283,8 @@ class LocalSession implements EnvironmentSession {
     if (this.quiesced) throw new Error("Session is quiesced; new work is forbidden");
     this.active();
     aborted(signal);
-    const verifierTarget = this.metadata.phase === "verify" && isAbsolute(target) && isWithin(this.verifierOutputDir, target)
-      ? this.verifierOutputDir : null;
+    const verifierTarget = this.metadata.materials === "private" && isAbsolute(target) && isWithin(this.validationOutputDir, target)
+      ? this.validationOutputDir : null;
     const runtimeTarget = verifierTarget ?? (
       isAbsolute(target) && this.runtime?.stateRoot !== undefined && isWithin(this.runtime.stateRoot, target)
         ? this.runtime.stateRoot
@@ -368,19 +374,19 @@ class LocalSession implements EnvironmentSession {
     await Promise.all([...this.processes].map(handle => handle.stop(PROCESS_STOP_GRACE_MS)));
     signal.throwIfAborted();
   }
-  async transitionToVerification(network: EnvironmentSpec["network"], signal: AbortSignal): Promise<void> {
+  async enterPrivateAccess(network: EnvironmentSpec["network"], signal: AbortSignal): Promise<void> {
     this.active();
     if (network === "none" || network === "model-api" || typeof network === "object")
       throw new LocalEnvironmentError("ENV_CAPABILITY_UNSUPPORTED", "Local environment cannot enforce network isolation");
     signal.throwIfAborted();
     await Promise.all([...this.processes].map(handle => handle.stop(PROCESS_STOP_GRACE_MS)));
-    this.metadata.phase = "verify";
+    this.metadata.materials = "private";
   }
 
-  async transitionToSolve(network: EnvironmentSpec["network"], signal: AbortSignal, users?: EnvironmentSpec["executionUsers"]): Promise<void> {
+  async resumePublicAccess(network: EnvironmentSpec["network"], signal: AbortSignal, users?: EnvironmentSpec["executionUsers"]): Promise<void> {
     this.active();
     // Only resume consecutive public solve steps. Local cannot isolate a previous private verification workspace.
-    if (this.metadata.phase !== "solve" || users || (network !== undefined && network !== "bridge" && network !== "host"))
+    if (this.metadata.materials !== "public" || users || (network !== undefined && network !== "bridge" && network !== "host"))
       throw new LocalEnvironmentError("ENV_CAPABILITY_UNSUPPORTED", "Local environment can only resume public solve steps on the host network");
     await this.quiesce(signal);
     this.quiesced = false;
@@ -390,14 +396,49 @@ class LocalSession implements EnvironmentSession {
     if (this.disposal) return this.disposal;
     this.disposed = true;
     this.disposal = (async () => {
-      await Promise.all([...this.processes].map(handle => handle.stop(PROCESS_STOP_GRACE_MS).catch(() => {})));
+      await Promise.all([...this.processes].map(async handle => {
+        await handle.stop(PROCESS_STOP_GRACE_MS);
+        await handle.done;
+      }));
+      _signal.throwIfAborted();
+      if (this.receipt && await workspaceDigest(this.workspace) !== this.receipt.identity.targetDigest)
+        throw new Error("Local workspace identity changed");
       await rm(this.workspace, { recursive: true, force: true });
+      await this.receipt?.finish();
     })();
     return this.disposal;
   }
 }
 
+async function workspaceDigest(path: string) {
+  const stat = await lstat(path, { bigint: true });
+  if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error("Unsafe workspace identity");
+  return workspaceIdentity(path, stat);
+}
+
+/** Docker may remount the same writable layer under another device number.
+ * A canonical path, inode and creation time survive that remount. On file
+ * systems without birth time, retain the stricter device check. */
+export function workspaceIdentity(path: string, stat: { ino: bigint; dev: bigint; birthtimeNs: bigint; uid: bigint }) {
+  const generation = stat.birthtimeNs > 0n ? "birth-" + stat.birthtimeNs : "device-" + stat.dev;
+  return identityDigest(JSON.stringify([path, String(stat.uid), String(stat.ino), generation]));
+}
+
 export class LocalEnvironment implements Environment {
+  async recoverResource(record: RecoveryRecord, signal: AbortSignal) {
+    if (record.provider === "process") return recoverProcess(record, signal);
+    if (record.provider !== "workspace") return "unhandled" as const;
+    if (record.ownership !== "owned" || !/^arsi-evaluator-local-[a-zA-Z0-9]{6}$/u.test(record.operationId))
+      return "unknown" as const;
+    const path = join(await realpath(this.temporaryRoot), record.operationId);
+    try {
+      const actual = await workspaceDigest(path);
+      if (actual !== record.targetDigest) return "unknown" as const;
+      signal.throwIfAborted();
+      await rm(path, { recursive: true });
+    } catch (error) { if (!errno(error, "ENOENT")) throw error; }
+    return "confirmed" as const;
+  }
   readonly supportsRuntimeInstallation = true;
   private readonly materializedRuntimes = new WeakMap<RuntimeInstallation, { configuration: string; location: RuntimeLocation }>();
   constructor(
@@ -406,7 +447,9 @@ export class LocalEnvironment implements Environment {
     private readonly network?: import("../../../core/contracts/network.js").NetworkAccess,
   ) {}
 
-  async materialize(spec: EnvironmentSpec, signal: AbortSignal): Promise<EnvironmentSpec> {
+  async materialize(spec: EnvironmentSpec, signal: AbortSignal, _image?: unknown, _activity?: unknown,
+    request?: import("../../../core/contracts/environment.js").EnvironmentPreparationContext): Promise<EnvironmentSpec> {
+    assertEnvironmentAccess(spec, request?.access ?? executionAccess);
     aborted(signal);
     if (spec.services) throw new LocalEnvironmentError("ENV_CAPABILITY_UNSUPPORTED", "local environment cannot create container services");
     if (typeof spec.network === "object")
@@ -439,10 +482,13 @@ export class LocalEnvironment implements Environment {
 
   async prepare(
     spec: EnvironmentSpec,
-    paths: AttemptPaths,
-    phase: "solve" | "verify",
+    paths: RuntimePaths,
+    permission: import("../../../core/contracts/environment.js").EnvironmentAccess,
     signal: AbortSignal,
   ): Promise<EnvironmentSession> {
+    assertEnvironmentAccess(spec, permission);
+    if (permission.network === "none") throw new TypeError("Local cannot guarantee network isolation");
+    const materials = permission.materials;
     aborted(signal);
     if (spec.services) throw new LocalEnvironmentError("ENV_CAPABILITY_UNSUPPORTED", "local environment cannot create container services");
     if (typeof spec.network === "object")
@@ -450,26 +496,30 @@ export class LocalEnvironment implements Environment {
     if (spec.image !== null)
       throw new LocalEnvironmentError("ENV_CAPABILITY_UNSUPPORTED", "local environment cannot run container images");
     await Promise.all([
-      writableDirectory(paths.agent, "agent output directory"),
-      writableDirectory(paths.verifier, "verifier output directory"),
+      writableDirectory(paths.execution, "agent output directory"),
+      writableDirectory(paths.validation, "verifier output directory"),
     ]);
     const runtimes = [];
     for (const requirement of spec.runtime) runtimes.push(await checkRuntime(requirement));
-    if (phase === "verify" && spec.installation)
+    if (materials === "private" && spec.installation)
       throw new LocalEnvironmentError("ENV_RUNTIME_INSTALL_FAILED", "verifier environments cannot install solver runtimes");
     const prepared = spec.prepared;
     if (prepared !== undefined && (!prepared || typeof prepared !== "object" || Array.isArray(prepared) || prepared.kind !== "local"))
       throw new LocalEnvironmentError("ENV_PREPARATION_FAILED", "Invalid local preparation receipt");
     const receipt = prepared as { runtime: RuntimeLocation | null } | undefined;
+    if (!permission.install && receipt?.runtime) throw new TypeError("Prepared runtime access denied");
     const runtime = receipt ? receipt.runtime ?? undefined : spec.installation
       ? await prepareLocalRuntime(spec.installation, this.installationRoot, signal, this.network)
       : undefined;
     aborted(signal);
 
     const createdWorkspace = await mkdtemp(join(this.temporaryRoot, "arsi-evaluator-local-"));
+    let workspaceReceipt: Awaited<ReturnType<typeof trackResource>>;
     try {
       // Windows temp paths may use an 8.3 alias while realpath returns the long name.
       const workspace = await realpath(createdWorkspace);
+      workspaceReceipt = await trackResource({ provider: "workspace", operationId: basename(workspace),
+        targetDigest: await workspaceDigest(workspace) }, "attempt", "owned");
       for (const file of spec.initialFiles) {
         aborted(signal);
         const destination = resolveRelative(workspace, file.target, "initial file target");
@@ -486,9 +536,12 @@ export class LocalEnvironment implements Environment {
       await mkdir(workdir, { recursive: true });
       await access(workdir, constants.R_OK | constants.W_OK);
       aborted(signal);
-      return new LocalSession(workspace, workdir, paths.agent, paths.verifier, phase, runtimes, runtime, spec.env, spec.network);
+      return new LocalSession(workspace, workdir, paths.execution, paths.validation, materials, runtimes, runtime, spec.env, spec.network, workspaceReceipt);
     } catch (error) {
+      if (workspaceReceipt && await workspaceDigest(await realpath(createdWorkspace)) !== workspaceReceipt.identity.targetDigest)
+        throw new Error("Local workspace identity changed", { cause: error });
       await rm(createdWorkspace, { recursive: true, force: true });
+      await workspaceReceipt?.finish();
       throw error;
     }
   }

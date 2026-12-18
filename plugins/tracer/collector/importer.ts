@@ -1,15 +1,21 @@
 /** Import offline result directories or uploaded files into the store. */
-import { readdirSync, readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { readdirSync, readFileSync, lstatSync } from "node:fs";
 import { basename, dirname, join, relative, sep } from "node:path";
 
-import { EVENT_STEP_SEQ, EVENT_TYPES, broadcast, handleDoc } from "./ingest.js";
+import { TRAJECTORY_SEQ, broadcast, handleDoc, guessKind } from "./ingest.js";
 import { RT } from "./runtime.js";
 
 const UUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
-export const STATIC_NAMES = new Set(["agentx-summary.json", "trajectory.jsonl", "trajectory.json"]);
 const MAX_FILES = 5000;
 
-type Entry = [string, string];
+type Entry = [string, string, string?, string?];
+
+function kindOf(text: string, declared?: string): string {
+  if (declared) return declared;
+  try { return guessKind(JSON.parse(text)); }
+  catch { return "unknown"; }
+}
 type Obj = Record<string, unknown>;
 
 export interface ImportResult {
@@ -60,35 +66,23 @@ function summarySession(rel: string, data: unknown): string {
 function entryIdentities(entries: Entry[]) {
   const ids: string[] = [];
   const documents = new Map<string, { run: string; session: string }>();
-  for (const [rel, text] of entries) {
-    if (basename(rel) === "trajectory.json") {
+  for (const [rel, text, kind, group] of entries) {
+    if (kindOf(text, kind) === "trajectory") {
       try {
         const document = asObject(JSON.parse(text));
         const run = asObject(document.extra).run_id;
         const session = document.trajectory_id ?? document.session_id;
         if (typeof run === "string" && !ids.includes(run)) ids.push(run);
         if (typeof run === "string" && typeof session === "string") {
-          documents.set(parts(rel).join("/"), { run, session });
+          documents.set(group ?? dirname(rel), { run, session });
         }
       } catch { /* Count invalid documents during import. */ }
-      continue;
-    }
-    if (basename(rel) !== "trajectory.jsonl") continue;
-    for (const line of text.split(/\r?\n/)) {
-      let key: unknown;
-      try {
-        key = asObject(JSON.parse(line) as unknown).key;
-      } catch {
-        continue;
-      }
-      const runId = asObject(key).runId;
-      if (runId && !ids.includes(String(runId))) ids.push(String(runId));
     }
   }
   return { ids, documents };
 }
 
-/** Import (relative path, text) pairs, dispatching by file name. */
+/** Import (relative path, text) pairs, using registered purposes or standalone document content. */
 export async function importStatic(entries: Entry[], fixedEpoch: string, fallbackEpoch: string): Promise<ImportResult> {
   const counts = { summary: 0, trajectory: 0, skipped: 0, errors: 0 };
   const epochs: string[] = [];
@@ -102,15 +96,10 @@ export async function importStatic(entries: Entry[], fixedEpoch: string, fallbac
     return epoch;
   };
 
-  const names = new Set(entries.map(([rel]) => rel));
-  for (const [rel, text] of [...entries].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0))) {
-    const name = basename(rel);
-    // A migrated directory may also contain the old JSONL. Import its canonical document once.
-    if (name === "trajectory.jsonl" && names.has(rel.slice(0, -1))) continue;
-    if (name === "agentx-summary.json") {
-      const directory = parts(rel).slice(0, -1);
-      const identity = documents.get([...directory, "trajectory.json"].join("/"))
-        ?? documents.get([...directory, "agent", "trajectory.json"].join("/"));
+  for (const [rel, text, kind, group] of [...entries].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0))) {
+    const name = kindOf(text, kind);
+    if (name === "summary") {
+      const identity = documents.get(group ?? dirname(rel));
       const epoch = fixedEpoch || identity?.run || epochOf(rel);
       if (!epochs.includes(epoch)) epochs.push(epoch);
       let data: unknown;
@@ -127,46 +116,7 @@ export async function importStatic(entries: Entry[], fixedEpoch: string, fallbac
         counts.summary += 1;
         broadcast(event);
       }
-    } else if (name === "trajectory.jsonl") {
-      const epoch = epochOf(rel);
-      const attempt = staticAttempt(rel);
-      // Skip a file already rebuilt from events to avoid double-counting steps.
-      if (parts(rel).length > 1 && RT.store !== null && RT.store.listEvents(epoch, attempt).length > 0) {
-        counts.skipped += 1;
-        continue;
-      }
-      let accepted = 0;
-      let skipped = 0;
-      for (const line of text.split(/\r?\n/)) {
-        if (!line.trim()) continue;
-        let parsed: unknown;
-        try {
-          parsed = JSON.parse(line) as unknown;
-        } catch {
-          counts.errors += 1;
-          continue;
-        }
-        const record = asObject(parsed);
-        if (Object.keys(record).length === 0 || typeof record.type !== "string" || !EVENT_TYPES.has(record.type)) {
-          skipped += 1;
-          continue;
-        }
-        const key = asObject(record.key);
-        const lineEpoch = fixedEpoch || String(key.runId ?? epoch);
-        const lineAttempt = String(key.attemptId ?? attempt);
-        if (!epochs.includes(lineEpoch)) epochs.push(lineEpoch);
-        record.epoch = lineEpoch;
-        const event = await handleDoc(lineAttempt, record);
-        if (event === null) {
-          skipped += 1;
-        } else {
-          accepted += 1;
-          broadcast(event);
-        }
-      }
-      counts.trajectory += accepted;
-      counts.skipped += skipped;
-    } else if (name === "trajectory.json") {
+    } else if (name === "trajectory") {
       let data: unknown;
       try {
         data = JSON.parse(text) as unknown;
@@ -175,7 +125,7 @@ export async function importStatic(entries: Entry[], fixedEpoch: string, fallbac
         continue;
       }
       const record = asObject(data);
-      if (!Array.isArray(record.steps)) {
+      if (record.schema_version !== "ATIF-v1.7" || !Array.isArray(record.steps)) {
         counts.skipped += 1;
         continue;
       }
@@ -183,7 +133,7 @@ export async function importStatic(entries: Entry[], fixedEpoch: string, fallbac
       const epoch = fixedEpoch || (typeof meta.run_id === "string" ? meta.run_id : epochOf(rel));
       if (!epochs.includes(epoch)) epochs.push(epoch);
       const session = String(record.trajectory_id ?? record.session_id ?? staticAttempt(rel));
-      const event = await handleDoc(null, { session, epoch, seq: EVENT_STEP_SEQ, data });
+      const event = await handleDoc(null, { session, epoch, seq: TRAJECTORY_SEQ, data });
       if (event === null) {
         counts.skipped += 1;
       } else {
@@ -214,17 +164,31 @@ export async function importStatic(entries: Entry[], fixedEpoch: string, fallbac
 export function collectDirEntries(root: string): Entry[] {
   const entries: Entry[] = [];
   const walk = (dir: string): void => {
-    for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
-      const path = join(dir, entry.name);
-      if (entry.isDirectory()) {
-        walk(path);
-      } else if (entry.isFile() && STATIC_NAMES.has(entry.name)) {
-        try {
-          entries.push([relative(root, path).split(sep).join("/"), readFileSync(path, "utf8")]);
-        } catch {
-          // Skip unreadable artifacts.
-        }
+    const children = readdirSync(dir, { withFileTypes: true });
+    if (!children.some(entry => entry.isFile() && entry.name === "files.json") ||
+        !children.some(entry => entry.isFile() && entry.name === "allocation.json")) {
+      for (const child of children) if (child.isDirectory()) walk(join(dir, child.name));
+      return;
+    }
+    const inventory = asObject(JSON.parse(readFileSync(join(dir, "files.json"), "utf8")));
+    if (inventory.schemaVersion !== 3 || !Array.isArray(inventory.files)) throw new Error("Unsupported evidence inventory");
+    const files = inventory.files.map(asObject);
+    const merged = files.some(file => file.kind === "trajectory" && file.format === "atif" && file.primary);
+    for (const file of files) {
+      const kind = file.kind === "agentx-summary" ? "summary" :
+        file.kind === "trajectory" && file.format === "atif" && (!merged || file.primary) ? "trajectory" : null;
+      if (!kind || typeof file.path !== "string") continue;
+      let path = dir;
+      for (const part of file.path.split("/")) {
+        if (!part || [".", ".."].includes(part) || /[\\:]/u.test(part)) throw new Error("Unsafe evidence path");
+        path = join(path, part);
+        if (lstatSync(path).isSymbolicLink()) throw new Error("Symlink in evidence path");
       }
+      if (!lstatSync(path).isFile()) throw new Error("Invalid evidence file");
+      const bytes = readFileSync(path);
+      if (createHash("sha256").update(bytes).digest("hex") !== file.sha256) throw new Error("Evidence checksum mismatch");
+      entries.push([relative(root, path).split(sep).join("/"), bytes.toString("utf8"), kind,
+        JSON.stringify([dir, file.stage ?? null])]);
     }
   };
   walk(root);
@@ -240,7 +204,7 @@ export function parseFilesPayload(files: unknown): Entry[] {
     const record = item as Obj;
     const rel = String(record.path ?? "").trim();
     const text = record.text;
-    if (rel && typeof text === "string" && STATIC_NAMES.has(basename(rel))) entries.push([rel, text]);
+    if (rel && typeof text === "string" && ["summary", "trajectory"].includes(kindOf(text))) entries.push([rel, text]);
   }
   return entries;
 }

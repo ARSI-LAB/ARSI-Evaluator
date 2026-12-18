@@ -5,15 +5,15 @@ import { fileURLToPath } from "node:url";
 import { afterEach, expect, test, vi } from "vitest";
 import { LocalFileSource, LocalRecordSource } from "../../src/infrastructure/datasets/sources/local/files-source.js";
 import { LocalZipJsonSource } from "../../src/infrastructure/datasets/sources/local/zip-json-source.js";
-import { DEFINED_BENCHMARKS } from "../../src/plugins/benchmarks/agent-harness/definitions/index.js";
+import { DEFINED_BENCHMARKS } from "../../src/domains/harness/benchmarks/definitions/index.js";
 import { openPluginRegistry } from "../../src/application/plugins/open-registry.js";
 import { createBenchmark } from "../../src/application/plugins/create-components.js";
 import { loadConfig } from "../../src/application/config.js";
 import { stringify } from "yaml";
 import { projectPortableSelection } from "../../src/infrastructure/ray/protocol.js";
-import { OfficeQAProV2Benchmark, parseOfficeQAProV2Config } from "../../src/plugins/benchmarks/agent-harness/definitions/officeqa-pro-v2/index.js";
-import { AgentXBenchmark, parseAgentXConfig } from "../../src/plugins/benchmarks/inference-engine/agentx/agentx-benchmark.js";
-import { parseWorkload } from "../../src/plugins/benchmarks/inference-engine/agentx/evidence/summary.js";
+import { OfficeQAProV2Benchmark, parseOfficeQAProV2Config } from "../../src/domains/harness/benchmarks/definitions/officeqa-pro-v2/index.js";
+import { AgentXBenchmark, parseAgentXConfig } from "../../src/domains/inference-engine/benchmarks/agentx/agentx-benchmark.js";
+import { parseWorkload } from "../../src/domains/inference-engine/benchmarks/agentx/evidence/summary.js";
 import { officeQAFiles } from "../fixtures/officeqa.js";
 
 async function collect<T>(values: AsyncIterable<T>): Promise<T[]> { const rows: T[] = []; for await (const row of values) rows.push(row); return rows; }
@@ -115,8 +115,8 @@ test("AgentX prepares a local trace without downloading and carries a content re
   const lock = await benchmark.resolveSource(null, signal());
   const ref = (await collect(benchmark.enumerate(lock, signal())))[0]!;
   const task = await benchmark.prepare(ref, lock, signal());
-  expect(task.solveEnv.initialFiles[0]?.source).toBe(join(path, "traces.jsonl"));
-  expect(parseWorkload(task.input.payload).revision).toMatch(/^local:[a-f0-9]{64}$/);
+  expect(task.environment.initialFiles[0]?.source).toBe(join(path, "traces.jsonl"));
+  expect(parseWorkload(task.workload.payload).revision).toMatch(/^local:[a-f0-9]{64}$/);
 });
 
 test.each(["pdf", "parsed-json"] as const)("OfficeQA reads local questions and the complete %s corpus", async format => {

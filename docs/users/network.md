@@ -2,7 +2,7 @@
 
 > English | [中文](network.zh-CN.md)
 
-`--network` selects a network YAML for proxies, download sources, and image acquisition. The experiment YAML selects the benchmark, model, tasks, and execution environment:
+Use `--network` for a separate YAML file that configures proxies, downloads and image sources. Keep the evaluation settings in the experiment YAML. Agent tasks use `services`, load tests use `evaluation.target` for the service and load host, and kernels use `benchmark.config.manifest`.
 
 ```bash
 arsi-evaluator run experiment.yaml --network network.yaml
@@ -47,6 +47,6 @@ This file changes Terminal-Bench task image acquisition only; the selected tasks
 
 ## Web tool network policy
 
-Use the Solver's `webSearch` and `webFetch` switches to control web tools. With unrestricted web access, Solvers with native tools use them first. Supplementary tools call public Exa MCP when a native call reports a detectable failure. Exa requests do not use the model API key. Pi and SimpleAgent use direct HTTP for Evaluator-provided fetch, including on unrestricted task networks. For harnesses with native fetch, `mcp: disabled` also suppresses Evaluator's supplementary fetch.
+For agent tasks, set `webSearch` and `webFetch` under [`evaluation.solver.config`](solvers.md). With unrestricted web access, Solvers with native tools use them first. Supplementary tools call public Exa MCP when a native call reports a detectable failure. Exa requests do not use the model API key. Pi and SimpleAgent use direct HTTP for Evaluator-provided fetch, including on unrestricted task networks. For harnesses with native fetch, `mcp: disabled` also suppresses Evaluator's supplementary fetch.
 
 `none` and `model-api` environments disable supplementary web tools. With a domain allowlist, supplementary fetch uses direct HTTP and checks each redirect, and supplementary search is disabled.

@@ -9,7 +9,7 @@ afterEach(async () => { await Promise.all(roots.splice(0).map(root => rm(root, {
 
 async function fixture(): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), "evaluator-checkout-build-")); roots.push(root);
-  for (const dir of ["src", "scripts", "dist", "bin", "src/infrastructure/ray/python", "src/application/ray/entries", "src/plugins/verifiers/python/runtime", "src/runtimes/pi", "src/runtimes/dsh/assets", "src/runtimes/deepagents/assets", "src/runtimes/dify/assets", "src/runtimes/jiuwenswarm/assets", "src/runtimes/agentbundle/assets", "src/plugins/benchmarks/agent-harness/profiles", "src/plugins/benchmarks/inference-engine/profiles", "src/plugins/benchmarks/operator/profiles"]) await mkdir(join(root, dir), { recursive: true });
+  for (const dir of ["src", "scripts", "dist", "bin", "src/infrastructure/ray/python", "src/application/ray/entries", "src/domains/harness/verifiers/python/runtime", "src/runtimes/pi", "src/runtimes/dsh/assets", "src/runtimes/deepagents/assets", "src/runtimes/dify/assets", "src/runtimes/jiuwenswarm/assets", "src/runtimes/agentbundle/assets", "src/domains/harness/benchmarks/profiles", "src/domains/inference-engine/benchmarks/profiles", "src/domains/operator/benchmarks/profiles"]) await mkdir(join(root, dir), { recursive: true });
   await writeFile(join(root, "package.json"), JSON.stringify({ type: "module" }));
   await writeFile(join(root, "package-lock.json"), JSON.stringify({ packages: { "": {} } }));
   await mkdir(join(root, "src/infrastructure/network"), { recursive: true });
@@ -20,13 +20,13 @@ async function fixture(): Promise<string> {
   await mkdir(join(root, "src/infrastructure/models"), { recursive: true });
   await cp(new URL("../../src/infrastructure/models/reasoning-effort.mjs", import.meta.url),
     join(root, "src/infrastructure/models/reasoning-effort.mjs"));
-  await cp(new URL("../../src/plugins/benchmarks/agent-harness/definitions/scoring/", import.meta.url), join(root, "src/plugins/benchmarks/agent-harness/definitions/scoring"), { recursive: true });
-  await cp(new URL("../../src/plugins/benchmarks/agent-harness/definitions/officeqa-pro-v2/runtime/", import.meta.url), join(root, "src/plugins/benchmarks/agent-harness/definitions/officeqa-pro-v2/runtime"), { recursive: true });
-  await mkdir(join(root, "src/plugins/benchmarks/operator/kernel/runtime"), { recursive: true });
+  await cp(new URL("../../src/domains/harness/benchmarks/definitions/scoring/", import.meta.url), join(root, "src/domains/harness/benchmarks/definitions/scoring"), { recursive: true });
+  await cp(new URL("../../src/domains/harness/benchmarks/definitions/officeqa-pro-v2/runtime/", import.meta.url), join(root, "src/domains/harness/benchmarks/definitions/officeqa-pro-v2/runtime"), { recursive: true });
+  await mkdir(join(root, "src/domains/operator/benchmarks/kernel/runtime"), { recursive: true });
   for (const name of ["precision.py", "replay_contract.py", "timing.py", "msprof_replay.py", "strict.py", "timing_evidence.py"])
-    await writeFile(join(root, "src/plugins/benchmarks/operator/kernel/runtime", name), "# packaged worker fixture\n");
+    await writeFile(join(root, "src/domains/operator/benchmarks/kernel/runtime", name), "# packaged worker fixture\n");
   await writeFile(join(root, "src/cli.ts"), "fixture");
-  await writeFile(join(root, "src/plugins/benchmarks/agent-harness/profiles/fixture.yaml"), "id: fixture\n");
+  await writeFile(join(root, "src/domains/harness/benchmarks/profiles/fixture.yaml"), "id: fixture\n");
   await writeFile(join(root, "src/runtimes/dify/assets/runner.mjs"), "export {};\n");
   for (const runtime of ["codex", "claudecode", "zcode", "trae", "codebuddy", "qwencode", "kimicode", "minimaxcode", "opencode"]) {
     const assets = join(root, "src/runtimes", runtime, "assets");
@@ -43,7 +43,7 @@ async function fixture(): Promise<string> {
   await writeFile(join(root, "src/runtimes/sglang-gr/assets/measure.py"), "# GR client fixture\n");
   await mkdir(join(root, "src/runtimes/hermes/assets"), { recursive: true });
   await writeFile(join(root, "src/runtimes/hermes/assets/runner.py"), "# Hermes output capture fixture\n");
-  for (const name of ["worker.py", "workbuddy.py", "Dockerfile", "build-runtime.py"]) await writeFile(join(root, "src/plugins/verifiers/python/runtime", name), "fixture\n");
+  for (const name of ["worker.py", "workbuddy.py", "Dockerfile", "build-runtime.py"]) await writeFile(join(root, "src/domains/harness/verifiers/python/runtime", name), "fixture\n");
   await writeFile(join(root, "src/runtimes/agentbundle/assets/run.mjs"), "export {};\n");
   for (const name of ["jobs-entry", "jobs-gateway", "jobs-retry-entry"]) await writeFile(join(root, `src/application/ray/entries/${name}.mjs`), "export {};\n");
   for (const name of ["cli-bootstrap.mjs", "package-runtime.mjs"]) await cp(new URL(`../../scripts/${name}`, import.meta.url), join(root, `scripts/${name}`));
@@ -61,7 +61,7 @@ if (process.argv[2] === "build") {
   await mkdir("dist/core/errors", { recursive: true });
   await mkdir("dist/infrastructure/network", { recursive: true });
   await mkdir("dist/core/progress", { recursive: true });
-  await mkdir("dist/plugins/benchmarks/agent-harness/definitions/scoring", { recursive: true });
+  await mkdir("dist/domains/harness/benchmarks/definitions/scoring", { recursive: true });
   await writeFile("dist/infrastructure/network/env-proxy.js", "export {};\\n");
   for (const name of ["classify", "network-failure", "evaluator-error", "registry"])
     await writeFile("dist/core/errors/" + name + ".js", "export {};\\n");
@@ -95,7 +95,7 @@ test.skipIf(process.platform === "win32")("concurrent stale-checkout CLI starts 
   expect(results, JSON.stringify(results)).toEqual(results.map(() => ({ code: 0, output: expect.stringContaining("fixture-run-ok") })));
   expect((await readFile(join(root, "builds.log"), "utf8")).trim().split("\n")).toHaveLength(1);
   expect(await readFile(join(root, "dist/cli-runtime.js"), "utf8")).not.toContain('await import("./cli-runtime.js")');
-  expect(await readFile(join(root, "dist/plugins/benchmarks/agent-harness/profiles/fixture.yaml"), "utf8")).toBe("id: fixture\n");
+  expect(await readFile(join(root, "dist/domains/harness/benchmarks/profiles/fixture.yaml"), "utf8")).toBe("id: fixture\n");
   expect(await readFile(join(root, "dist/runtimes/dify/assets/runner.mjs"), "utf8")).toBe("export {};\n");
   expect(await readFile(join(root, "dist/infrastructure/network/package-mirror.mjs"), "utf8")).toBe("export {};\n");
   expect(await readFile(join(root, "dist/runtimes/shared/assets/stage-attachments.mjs"), "utf8")).toBe("export {};\n");

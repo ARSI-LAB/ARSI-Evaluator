@@ -1,9 +1,9 @@
-import { modelWithLimits } from "../../src/plugins/solvers/agent-limits.js";
+import { modelWithLimits } from "../../src/domains/harness/solvers/agent-limits.js";
 import { expect, test } from "vitest";
 import { parseInstalledBundle } from "../../src/runtimes/agentbundle/cli.js";
 import { parse } from "yaml";
 import { dshModelPatch } from "../../src/runtimes/dsh/model.js";
-import { parseAgentBundleConfig } from "../../src/plugins/solvers/agentbundle.js";
+import { parseAgentBundleConfig } from "../../src/domains/harness/solvers/agentbundle.js";
 
 const model = { name: "office-model", endpoint: "https://example.invalid/v1", provider: null, api: "openai-completions" };
 

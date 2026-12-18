@@ -5,10 +5,11 @@ services:
 
 benchmark:
   name: gsm8k
+evaluation:
   solver:
     name: codex
 
 environment: local
 
 run:
-  maxTasks: 1
+  maxUnits: 1

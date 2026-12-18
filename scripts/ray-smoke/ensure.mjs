@@ -33,7 +33,7 @@ export async function stageDeploymentBuildContext(workspace = root) {
     await rm(target, { recursive: true, force: true });
   };
   try {
-    for (const path of ["dist", "scripts", "tests/fixtures/ray/plugin.mjs"]) {
+    for (const path of ["dist", "scripts", "playbook/network", "tests/fixtures/ray/plugin.mjs"]) {
       const destination = join(directory, path);
       await mkdir(dirname(destination), { recursive: true });
       await cp(join(workspace, path), destination, { recursive: true });
@@ -63,6 +63,7 @@ export async function deploymentFingerprint(packageDigest, workspace = root) {
   const files = [];
   for (const path of [
     "scripts",
+    "playbook/network",
     "tests/fixtures/ray/plugin.mjs",
     "node_modules/agent-bundle-core/package.json",
     "node_modules/agent-bundle-core/dist",

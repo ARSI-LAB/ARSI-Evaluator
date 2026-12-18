@@ -4,21 +4,23 @@
 
 This example adds a built-in Solver called `fixed-answer`. It returns an answer from YAML and runs the full evaluation on one local multiple-choice question.
 
-You will edit two source files. Create `src/plugins/solvers/fixed-answer.ts` and register it in `src/plugins/solvers/index.ts`. Put the test CSV and YAML under `.scratch/solver-example/`. Follow the [installation guide](../users/installation.md) to install dependencies, then run the commands below from the repository root in Bash or WSL.
+You will edit two source files. Create `src/domains/harness/solvers/fixed-answer.ts` and register it in `src/domains/harness/solvers/index.ts`. Put the test CSV and YAML under `.scratch/solver-example/`. Follow the [installation guide](../users/installation.md) to install dependencies, then run the commands below from the repository root in Bash or WSL.
 
-![Add an implementation under the existing Solver role, register it, and select it through benchmark.solver.name in YAML](imgs/03-flowchart-add-solver.png)
+This is a `harness` component. Register it with `registerComponent(solverContract, …)` and select it via `evaluation.solver.name`. For load generators or existing kernels, see [extension points](add-built-in-plugin.en.md).
+
+![Implement fixed-answer, register it with solverContract and select it with evaluation.solver.name](imgs/03-flowchart-add-solver.png)
 
 ## Minimal example
 
 ### 1. Write the Solver
 
-Create `src/plugins/solvers/fixed-answer.ts`. `parseFixedAnswerConfig()` accepts one non-empty `answer` string. `solve()` returns that text and saves two files that record this execution.
+Create `src/domains/harness/solvers/fixed-answer.ts`. `parseFixedAnswerConfig()` accepts one non-empty `answer` string. `solve()` returns that text and saves two files that record this execution.
 
 ```ts
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { TrajectoryWriter } from "../../core/artifacts/trajectory.js";
-import type { Solver } from "../../core/contracts/solver.js";
+import { TrajectoryWriter } from "../../../core/artifacts/trajectory.js";
+import type { Solver } from "../contracts/solver.js";
 
 export function parseFixedAnswerConfig(value: unknown): { answer: string } {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
@@ -38,9 +40,9 @@ export function createFixedAnswerSolver(config: { answer: string }): Solver {
       const { key, paths, signal } = context;
       signal.throwIfAborted();
       const usage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
-      await writeFile(join(paths.agent, "session.jsonl"), JSON.stringify({ taskId: input.id, answer: config.answer }) + "\n",
+      await writeFile(join(paths.execution, "session.jsonl"), JSON.stringify({ unitId: input.id, answer: config.answer }) + "\n",
         { encoding: "utf8", mode: 0o600, signal });
-      const writer = new TrajectoryWriter(join(paths.agent, "trajectory.json"), key);
+      const writer = new TrajectoryWriter(join(paths.execution, "trajectory.json"), key);
       try {
         await writer.append("start", { solver: "fixed-answer", prompt: input.prompt });
         await writer.append("usage", usage);
@@ -54,7 +56,7 @@ export function createFixedAnswerSolver(config: { answer: string }): Solver {
 
 ### 2. Register the name `fixed-answer`
 
-Add this import at the top of [`src/plugins/solvers/index.ts`](../../src/plugins/solvers/index.ts).
+Add this import at the top of [`src/domains/harness/solvers/index.ts`](../../src/domains/harness/solvers/index.ts).
 
 ```ts
 import { createFixedAnswerSolver, parseFixedAnswerConfig } from "./fixed-answer.js";
@@ -63,7 +65,7 @@ import { createFixedAnswerSolver, parseFixedAnswerConfig } from "./fixed-answer.
 Add this line inside the existing `apply(ctx)` function in the same file. The second argument, `fixed-answer`, is the name you will use in YAML.
 
 ```ts
-ctx.evaluator.register("solver", "fixed-answer", parseFixedAnswerConfig, createFixedAnswerSolver);
+ctx.evaluator.registerComponent(solverContract, "fixed-answer", parseFixedAnswerConfig, createFixedAnswerSolver);
 ```
 
 ### 3. Add one local question and an experiment file
@@ -75,7 +77,7 @@ Question,Correct Answer,Incorrect Answer 1,Incorrect Answer 2,Incorrect Answer 3
 What is 6 times 7?,42,36,40,49
 ```
 
-Create `experiment.yaml` in the same directory. `benchmark.config.localPath` points to the CSV. `benchmark.solver.name` selects the Solver you registered, and `benchmark.solver.config.answer` is the text it will return.
+Create `experiment.yaml` in the same directory. `benchmark.config.localPath` points to the CSV. `evaluation.solver.name` selects the Solver you registered, and `evaluation.solver.config.answer` is the text it will return.
 
 ```yaml
 services:
@@ -87,16 +89,17 @@ benchmark:
   name: gpqa
   config:
     localPath: ./gpqa.csv
+environment: local
+run:
+  maxUnits: 1
+output:
+  directory: ./results
+evaluation:
   solver:
     name: fixed-answer
     service: default
     config:
       answer: "Answer: A"
-environment: local
-run:
-  maxTasks: 1
-output:
-  directory: ./results
 ```
 
 ### 4. Check the configuration and run one question
@@ -113,8 +116,8 @@ node dist/cli.js run .scratch/solver-example/experiment.yaml
 
 Check these results.
 
-- The `inspect` output shows `fixed-answer` at `experiment.benchmark.solver.name`.
-- `run` prints the results directory. Find the attempt's `result.json` there and check that `solve.finalText` is `Answer: A`, `executionStatus` is `completed`, and `scoreStatus` is `valid`. GPQA shuffles the choices, so a score of zero is fine for this check.
+- The `inspect` output shows `fixed-answer` at `experiment.evaluation.solver.name`.
+- `run` prints the results directory. Find the attempt's `result.json` there and check that `result.payload.solve.finalText` is `Answer: A`, `executionStatus` is `completed`, and `assessment.status` is `valid`. GPQA shuffles the choices, so a score of zero is fine for this check.
 - The same attempt directory contains `agent/trajectory.json` and `agent/session.jsonl`.
 
 To check that validation works, set `answer` to a number and rerun `inspect`. It should report an error.

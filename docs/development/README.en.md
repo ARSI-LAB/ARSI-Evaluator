@@ -8,17 +8,22 @@ These guides are for developers modifying Evaluator or writing plugins. For inst
 
 | What you want to do | Start here | Further reading |
 | --- | --- | --- |
-| Write a Solver that answers questions | [Add a Solver](add-solver.en.md) | [Models, runtimes, and cleanup](solver-development.en.md) |
-| Add a component role alongside Environment and Scheduler | [Add a built-in component role](add-built-in-plugin.en.md) | [Contract, registration, configuration, and execution](built-in-role-development.en.md) |
+| Add a dataset to an existing protocol | [Benchmark development](benchmarks.en.md) | [Requirements and acceptance](benchmark-evaluation-requirements.en.md) |
+| Define units, workflows, and metrics for a new domain | [Run the memory example](add-domain.en.md) | [Domain and framework responsibilities](architecture.en.md#how-domains-and-the-framework-work-together) |
+| Add a way to answer tasks in `harness` | [Add a Solver](add-solver.en.md) | [Models, runtimes and cleanup](solver-development.en.md) |
+| Implement an existing shared role | [Choose an extension point](add-built-in-plugin.en.md) | [Add a metric step by step](built-in-role-development.en.md) |
 | Load a file you wrote through `--patch` | [Add an external plugin](add-external-plugin.en.md) | [TypeScript, package loading, and Ray](external-plugins.en.md) |
 
 ## Other development guides
 
 | Goal | Guide |
 | --- | --- |
-| Add an implementation of an existing role, such as a metric | [Add a built-in implementation for an existing role](plugins.en.md#add-a-built-in-implementation-for-an-existing-role) |
+| Register shared components, protocols and their components | [Plugin development and loading](plugins.en.md) |
 | Integrate datasets: check official requirements, configure images, platforms, resources, and timeouts, and verify acceptance | [Benchmark requirements and acceptance](benchmark-evaluation-requirements.en.md) |
 | Write plugins: implement contracts, register profiles, manage resources, and run regression tests | [Benchmark development](benchmarks.en.md) |
+| Pass images or PDFs to a model | [Attachments and model inputs](multimodal.en.md) |
+| Prepare and verify task images | [Image archives](image-archives.md) (Chinese) |
+| Understand repository synchronization | [GitCode sync](gitcode-sync.md) (Chinese) |
 | Throw structured errors and preserve diagnostics | [Plugin error handling](diagnostics.en.md) |
 | Check Office Ray slots and the AgentX bridge protocol | [Runtime and concurrency validation](runtime-validation.en.md) |
 | Find directory responsibilities, dependency rules, execution order, and resource ownership | [Source architecture and execution flow](architecture.en.md) |

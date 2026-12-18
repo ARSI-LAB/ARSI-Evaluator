@@ -1,3 +1,4 @@
+import { componentValue, solverContract } from "../../src/index.js";
 import { spawn, type ChildProcess } from "node:child_process";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { copyFile, cp, mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -5,8 +6,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 
-import type { AttemptContext, AttemptKey, AttemptPaths, CommandSpec, EnvironmentSession, ProcessHandle } from "../../src/index.js";
-import { AgentBundleSolver } from "../../src/plugins/solvers/agentbundle.js";
+import type { AttemptContext, AttemptKey, RuntimePaths, CommandSpec, EnvironmentSession, ProcessHandle } from "../../src/index.js";
+import { AgentBundleSolver } from "../../src/domains/harness/solvers/agentbundle.js";
 import { EvaluatorError } from "../../src/core/errors/evaluator-error.js";
 import { verifyBundleCandidate } from "../../src/runtimes/agentbundle/sdk.js";
 import { classifyError } from "../../src/core/errors/classify.js";
@@ -86,13 +87,13 @@ async function startServer(): Promise<void> {
   baseUrl = `http://127.0.0.1:${address.port}`;
 }
 
-async function paths(name: string): Promise<AttemptPaths> {
+async function paths(name: string): Promise<RuntimePaths> {
   const base = join(root, name);
   const result = {
     root: base,
-    agent: join(base, "agent"),
-    verifier: join(base, "verifier"),
-    artifacts: join(base, "artifacts"),
+    execution: join(base, "agent"),
+    validation: join(base, "verifier"),
+    products: join(base, "artifacts"),
   };
   await Promise.all(Object.values(result).map(path => mkdir(path, { recursive: true })));
   return result;
@@ -126,8 +127,8 @@ function fakeSession(agentDir: string): EnvironmentSession {
   return {
     id: "fake",
     workdir: root,
-    agentOutputDir: agentDir,
-    verifierOutputDir: root,
+    executionOutputDir: agentDir,
+    validationOutputDir: root,
     metadata: { kind: "local" },
     runtime: { root: runtimeRoot, persistent: true, identity: "fixture-runtime" },
     start,
@@ -140,7 +141,7 @@ function fakeSession(agentDir: string): EnvironmentSession {
 }
 
 async function attemptContext(name: string): Promise<AttemptContext> {
-  const key: AttemptKey = { runId: "eval-run-1", taskId: "task-1", attemptId: "attempt-1" };
+  const key: AttemptKey = { runId: "eval-run-1", unitId: "task-1", attemptId: "attempt-1" };
   return { key, paths: await paths(name), signal: new AbortController().signal };
 }
 
@@ -152,7 +153,7 @@ function makeSolver(options: { registryPath?: string; bundlePath?: string; baseU
 }
 
 async function solve(solver: AgentBundleSolver, prompt: string, context: AttemptContext) {
-  const prepared = await solver.prepare(fakeSession(context.paths.agent), context);
+  const prepared = await solver.prepare(fakeSession(context.paths.execution), context);
   try { return await prepared.solve({ id: "task-1", prompt }, context); }
   finally { await prepared.dispose?.(signal); }
 }
@@ -190,14 +191,14 @@ describe("AgentBundle Dify workflow", () => {
     expect(payload.response_mode).toBe("streaming");
     expect(result.finalText).toBe("report body");
     expect(result.usage).toEqual({ inputTokens: null, outputTokens: null, totalTokens: 123 });
-    const trace = await readFile(join(context.paths.agent, "dify-run-trace.jsonl"), "utf8");
+    const trace = await readFile(join(context.paths.execution, "dify-run-trace.jsonl"), "utf8");
     const lines = trace.trim().split("\n").map(line => JSON.parse(line) as Record<string, unknown>);
-    expect(lines[0]).toMatchObject({ kind: "dify-run-header", difyRunId: "dify-run-1", attempt: { runId: "eval-run-1", taskId: "task-1", attemptId: "attempt-1" } });
+    expect(lines[0]).toMatchObject({ kind: "dify-run-header", difyRunId: "dify-run-1", attempt: { runId: "eval-run-1", unitId: "task-1", attemptId: "attempt-1" } });
     expect(lines.at(-1)).toMatchObject({ kind: "dify-run-summary", difyRunId: "dify-run-1", status: "succeeded", totalTokens: 123 });
     expect(lines.filter(line => line["kind"] === "dify-node")).toHaveLength(1);
 
-    const trajectory = await readFile(join(context.paths.agent, "trajectory.json"), "utf8");
-    const native = (await readFile(join(context.paths.agent, "session.jsonl"), "utf8")).trim().split("\n").map(line => JSON.parse(line));
+    const trajectory = await readFile(join(context.paths.execution, "trajectory.json"), "utf8");
+    const native = (await readFile(join(context.paths.execution, "session.jsonl"), "utf8")).trim().split("\n").map(line => JSON.parse(line));
     expect(JSON.parse(trajectory)).toMatchObject({ extra: { native_events: native, final_text: result.finalText },
       final_metrics: { extra: { total_tokens: result.usage.totalTokens } } });
     const doc = JSON.parse(trajectory);
@@ -205,7 +206,7 @@ describe("AgentBundle Dify workflow", () => {
       extra: { run_id: "eval-run-1", task_id: "task-1", attempt_id: "attempt-1", complete: true, status: "succeeded" },
       final_metrics: { extra: { total_tokens: 123 } } });
     expect(doc.steps.at(-1)).toMatchObject({ source: "agent", message: "report body" });
-    const session = JSON.parse(await readFile(join(context.paths.agent, "session.jsonl"), "utf8")) as Record<string, unknown>;
+    const session = JSON.parse(await readFile(join(context.paths.execution, "session.jsonl"), "utf8")) as Record<string, unknown>;
     expect(session).toMatchObject({ kind: "dify", difyRunId: "dify-run-1", appId: "app-installed-1" });
   });
 
@@ -218,7 +219,7 @@ describe("AgentBundle Dify workflow", () => {
     expect((error as Error).message).not.toContain(API_KEY);
     expect(JSON.stringify(error)).not.toContain(API_KEY);
     expect((error as Error).message).toContain("[redacted]");
-    const trajectory = await readFile(join(context.paths.agent, "trajectory.json"), "utf8");
+    const trajectory = await readFile(join(context.paths.execution, "trajectory.json"), "utf8");
     expect(JSON.parse(trajectory).extra).toMatchObject({ complete: true, status: "failed" });
   });
 
@@ -245,7 +246,7 @@ describe("AgentBundle Dify workflow", () => {
     const context = await attemptContext("transport");
     const error: unknown = await solve(makeSolver(), "transport-failure", context).catch((value: unknown) => value);
     expect(error).toMatchObject({ code: "INTERNAL_ERROR" });
-    expect(classifyError(error, { phase: "solve" }).details).toMatchObject({
+    expect(classifyError(error, { phase: "execute", stage: "solve", service: "model" }).details).toMatchObject({
       originalCode: expect.stringMatching(/^(?:UND_ERR_SOCKET|ECONNRESET)$/u), networkStage: "model-api",
     });
   });
@@ -253,7 +254,7 @@ describe("AgentBundle Dify workflow", () => {
   test("prepare returns a solver bound to the same execution", async () => {
     const solver = makeSolver();
     const context = await attemptContext("prepared");
-    const prepared = await solver.prepare(fakeSession(context.paths.agent), context);
+    const prepared = await solver.prepare(fakeSession(context.paths.execution), context);
     try { expect((await prepared.solve({ id: "task-1", prompt: "整理纪要" }, context)).finalText).toBe("report body"); }
     finally { await prepared.dispose?.(signal); }
   });
@@ -262,17 +263,17 @@ describe("AgentBundle Dify workflow", () => {
 describe("AgentBundle Dify preparation", () => {
   test("bootstrap resolves relative paths and rejects the removed solver registration", async () => {
     const configPath = join(root, "experiment.yaml");
-    await writeFile(configPath, `services:\n  default:\n    model: dify-internal-binding\n    base_url: http://127.0.0.1:9/v1\n    api_key: \${KEY}\nbenchmark:\n  name: gsm8k\n  solver:\n    name: agentbundle\n    config:\n      path: ./bundle\n      dify:\n        baseUrl: ${baseUrl}\n        registryPath: ./bootstrap-registry.json\n`);
+    await writeFile(configPath, `services:\n  default:\n    model: dify-internal-binding\n    base_url: http://127.0.0.1:9/v1\n    api_key: \${KEY}\nbenchmark:\n  name: gsm8k\nevaluation:\n  solver:\n    name: agentbundle\n    config:\n      path: ./bundle\n      dify:\n        baseUrl: ${baseUrl}\n        registryPath: ./bootstrap-registry.json\n`);
     await cp(fixture, join(root, "bundle"), { recursive: true });
     const loaded = await loadConfig(configPath, {}, { KEY: "unused-key" });
     const components = await bootstrap(loaded, root);
     try {
-      expect(components.solver).toBeInstanceOf(AgentBundleSolver);
+      expect(componentValue(components.domain, "solver", solverContract)).toBeInstanceOf(AgentBundleSolver);
       const context = await attemptContext("bootstrap");
-      await (await components.solver.prepare?.(fakeSession(context.paths.agent), context))?.dispose?.(signal);
+      await (await componentValue(components.domain, "solver", solverContract)?.prepare?.(fakeSession(context.paths.execution), context))?.dispose?.(signal);
       expect(await readFile(join(root, "bootstrap-registry.json"), "utf8")).toContain("app-installed-1");
     } finally { await components.dispose(); }
-    loaded.experiment.solver = { name: "dify", service: "default", config: {} };
+    loaded.experiment.components.solver = { name: "dify", service: "default", config: {} };
     await expect(bootstrap(loaded, root)).rejects.toThrow(/dify/);
   });
 
@@ -292,14 +293,14 @@ describe("AgentBundle Dify preparation", () => {
     const solver = makeSolver({ registryPath });
     const context = await attemptContext("cancel-install");
     const controller = new AbortController();
-    const flight = solver.prepare(fakeSession(context.paths.agent), { ...context, signal: controller.signal });
+    const flight = solver.prepare(fakeSession(context.paths.execution), { ...context, signal: controller.signal });
     const rejected = expect(flight).rejects.toMatchObject({ name: "AbortError" });
     await arrived.promise;
     controller.abort();
     await rejected;
     await closed.promise;
     onImport = undefined;
-    await (await solver.prepare(fakeSession(context.paths.agent), context)).dispose?.(signal);
+    await (await solver.prepare(fakeSession(context.paths.execution), context)).dispose?.(signal);
     expect(requests.filter(request => request.path.endsWith("/workflows/publish"))).toHaveLength(1);
   });
 
@@ -309,7 +310,7 @@ describe("AgentBundle Dify preparation", () => {
       response.end(JSON.stringify({ message: "failed with controlled-admin-key" }));
     };
     const context = await attemptContext("install-failure");
-    const error: unknown = await makeSolver().prepare(fakeSession(context.paths.agent), context).catch((value: unknown) => value);
+    const error: unknown = await makeSolver().prepare(fakeSession(context.paths.execution), context).catch((value: unknown) => value);
     expect(error).toMatchObject({ code: "ENV_RUNTIME_INSTALL_FAILED" });
     expect(formatError(error)).not.toContain("controlled-admin-key");
     expect(formatError(error)).toContain("[redacted]");
@@ -318,7 +319,7 @@ describe("AgentBundle Dify preparation", () => {
 
   test("stops a malformed runner and redacts stderr and protocol error causes", async () => {
     const context = await attemptContext("bad-protocol");
-    const session = fakeSession(context.paths.agent);
+    const session = fakeSession(context.paths.execution);
     let stops = 0;
     session.start = async () => {
       async function* stdout() { yield Buffer.from(`${API_KEY}\n`); }
@@ -330,7 +331,7 @@ describe("AgentBundle Dify preparation", () => {
       const error: unknown = await prepared.solve({ id: "task-1", prompt: "text" }, context).catch((value: unknown) => value);
       expect(error).toMatchObject({ code: "SOLVER_PROTOCOL_INVALID" });
       expect(formatError(error)).not.toContain(API_KEY);
-      expect(await readFile(join(context.paths.agent, "runner-stderr.log"), "utf8")).toBe("stderr [redacted]");
+      expect(await readFile(join(context.paths.execution, "runner-stderr.log"), "utf8")).toBe("stderr [redacted]");
       expect(stops).toBe(1);
     } finally { await prepared.dispose?.(signal); }
   });
@@ -352,12 +353,12 @@ describe("AgentBundle Dify preparation", () => {
     const solver = makeSolver();
     await solver.provenance(signal);
     const contexts = await Promise.all([attemptContext("parallel-1"), attemptContext("parallel-2")]);
-    const prepared = await Promise.all(contexts.map(context => solver.prepare(fakeSession(context.paths.agent), context)));
+    const prepared = await Promise.all(contexts.map(context => solver.prepare(fakeSession(context.paths.execution), context)));
     expect(requests.filter(request => request.path === "/console/api/apps/imports")).toHaveLength(1);
     expect(requests.filter(request => request.path.endsWith("/api-keys"))).toHaveLength(1);
     expect(requests.every(request => request.authorization === "Bearer controlled-admin-key")).toBe(true);
     for (const context of contexts) {
-      const evidence = await readFile(join(context.paths.agent, "installation.json"), "utf8");
+      const evidence = await readFile(join(context.paths.execution, "installation.json"), "utf8");
       expect(JSON.parse(evidence)).toMatchObject({ harness: { name: "dify" }, appId: "app-installed-1" });
       expect(evidence).not.toContain(API_KEY);
       expect(evidence).not.toContain("controlled-admin-key");
@@ -379,17 +380,17 @@ describe("AgentBundle Dify preparation", () => {
     await solver.provenance(signal);
     await writeFile(join(bundlePath, "workflow.yaml"), "kind: app\nchanged: true\n");
     const context = await attemptContext("changed");
-    await expect(solver.prepare(fakeSession(context.paths.agent), context)).rejects.toMatchObject({ code: "SOURCE_CHANGED" });
+    await expect(solver.prepare(fakeSession(context.paths.execution), context)).rejects.toMatchObject({ code: "SOURCE_CHANGED" });
     expect(requests).toHaveLength(0);
   });
 
   test("does not reuse an installation from another service", async () => {
     const registryPath = join(root, "foreign-registry.json");
     const context = await attemptContext("foreign");
-    const prepared = await makeSolver({ registryPath }).prepare(fakeSession(context.paths.agent), context);
+    const prepared = await makeSolver({ registryPath }).prepare(fakeSession(context.paths.execution), context);
     await prepared.dispose?.(signal);
     requests = [];
-    await expect(makeSolver({ registryPath, baseUrl: "http://other-service.invalid" }).prepare(fakeSession(context.paths.agent), context))
+    await expect(makeSolver({ registryPath, baseUrl: "http://other-service.invalid" }).prepare(fakeSession(context.paths.execution), context))
       .rejects.toThrow(/different service/);
     expect(requests).toHaveLength(0);
   });
@@ -397,23 +398,23 @@ describe("AgentBundle Dify preparation", () => {
   test("reused installations need no Console credentials and reject a missing Service API key", async () => {
     const registryPath = join(root, "reuse-registry.json");
     const context = await attemptContext("reuse");
-    await (await makeSolver({ registryPath }).prepare(fakeSession(context.paths.agent), context)).dispose?.(signal);
+    await (await makeSolver({ registryPath }).prepare(fakeSession(context.paths.execution), context)).dispose?.(signal);
     const previous = process.env.DIFY_ADMIN_API_KEY;
     delete process.env.DIFY_ADMIN_API_KEY;
     try {
       requests = [];
-      await (await makeSolver({ registryPath }).prepare(fakeSession(context.paths.agent), context)).dispose?.(signal);
+      await (await makeSolver({ registryPath }).prepare(fakeSession(context.paths.execution), context)).dispose?.(signal);
       expect(requests).toHaveLength(0);
       const records: Record<string, unknown>[] = JSON.parse(await readFile(registryPath, "utf8"));
       for (const record of records) delete record.apiKey;
       await writeFile(registryPath, JSON.stringify(records));
-      await expect(makeSolver({ registryPath }).prepare(fakeSession(context.paths.agent), context)).rejects.toMatchObject({ code: "MODEL_AUTH_FAILED" });
+      await expect(makeSolver({ registryPath }).prepare(fakeSession(context.paths.execution), context)).rejects.toMatchObject({ code: "MODEL_AUTH_FAILED" });
     } finally { process.env.DIFY_ADMIN_API_KEY = previous; }
   });
 
   test("disposing a running attempt stops the runner and preserves cancellation", async () => {
     const context = await attemptContext("cancel");
-    const prepared = await makeSolver().prepare(fakeSession(context.paths.agent), context);
+    const prepared = await makeSolver().prepare(fakeSession(context.paths.execution), context);
     const flight = prepared.solve({ id: "task-1", prompt: "hang-workflow" }, context);
     const rejected = expect(flight).rejects.toMatchObject({ name: "AbortError" });
     await prepared.dispose?.(signal);
@@ -424,7 +425,7 @@ describe("AgentBundle Dify preparation", () => {
   test("Docker execution uses POSIX runner paths without uploading a bundle", async () => {
     const context = await attemptContext("docker");
     let command: CommandSpec | undefined;
-    const session = fakeSession(context.paths.agent);
+    const session = fakeSession(context.paths.execution);
     session.runtime = { root: "/opt/evaluator-agent", identity: "docker-runtime", persistent: false };
     session.workdir = "/workspace";
     session.start = async spec => {

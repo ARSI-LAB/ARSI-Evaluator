@@ -5,7 +5,7 @@ import { createConnection } from "node:net";
 import { connect } from "node:tls";
 import { promisify } from "node:util";
 import type { LoadedConfig } from "../../config/loaded.js";
-import type { PluginRole } from "../../core/contracts/plugin.js";
+import { runtimeSelection } from "../../core/policies/service-bindings.js";
 import { redactDiagnostic } from "../../core/errors/diagnostics.js";
 import { JobsClient } from "../../infrastructure/ray/jobs-client.js";
 import { parseJobsConfig } from "../../config/jobs.js";
@@ -70,14 +70,15 @@ export async function diagnose(config: LoadedConfig, file: string, signal: Abort
       else checks.push({ name: "Ray cluster", status: "not-checked", detail: "auto/local clusters are not started during diagnostics" });
     }
     const { experiment } = config;
-    const serviceBindings: Partial<Record<PluginRole, string | undefined>> = {
-      benchmark: experiment.solver.service, solver: experiment.solver.service, verifier: experiment.verifier?.service,
+    const serviceBindings: Record<string, string | undefined> = {
+      benchmark: runtimeSelection(experiment)?.service,
+      ...Object.fromEntries(Object.entries(experiment.components).map(([slot, item]) => [slot, item.service])),
     };
     for (const entry of registry.ctx.evaluator.experimentCommands(experiment, "doctor")) {
       signal.throwIfAborted();
       try {
         const context = { directory, signal, check };
-        if (entry.role === "metrics" || entry.role === "reporter") {
+        if (entry.reporting) {
           await entry.commands.doctor?.(entry.config, context);
         } else {
           const service = serviceBindings[entry.role];

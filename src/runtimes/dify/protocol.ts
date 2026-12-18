@@ -3,8 +3,8 @@ import { join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import type { ActivityListener } from "../../core/contracts/activity.js";
 import type { ProcessHandle } from "../../core/contracts/environment.js";
-import type { SolveResult } from "../../core/contracts/result.js";
-import type { AttemptContext } from "../../core/contracts/solver.js";
+import type { SolveResult } from "../../domains/harness/contracts/result.js";
+import type { AttemptContext } from "../../core/contracts/component.js";
 import { EvaluatorError } from "../../core/errors/evaluator-error.js";
 import { formatError, redactDiagnostic } from "../../core/errors/diagnostics.js";
 import { safeLiveText } from "../../core/progress/live-progress.js";
@@ -68,7 +68,7 @@ async function protocol(handle: ProcessHandle, activity: ActivityListener): Prom
 
 export async function consumeDify(handle: ProcessHandle, context: AttemptContext, signal: AbortSignal, apiKey: string): Promise<SolveResult> {
   let outcome: Awaited<ReturnType<typeof protocol>>;
-  const writeStderr = (stderr: string) => writeFile(join(context.paths.agent, "runner-stderr.log"), redact(stderr, apiKey), { mode: 0o600 });
+  const writeStderr = (stderr: string) => writeFile(join(context.paths.execution, "runner-stderr.log"), redact(stderr, apiKey), { mode: 0o600 });
   try {
     outcome = await protocol(handle, item => context.activity?.({ ...item,
       ...(item.message === undefined ? {} : { message: safeLiveText(item.message, [apiKey]) }),

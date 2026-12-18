@@ -1,3 +1,4 @@
+import { executionAccess } from "../../src/core/validation/environment-access.js";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
@@ -12,7 +13,7 @@ import {
   jiuwenswarmDockerRuntimeInstallation,
 } from "../../src/runtimes/jiuwenswarm/runtime.js";
 import { resolveLinuxUvBinary } from "../../src/infrastructure/runtime-installation/uv-binary.js";
-import { AgentBundleSolver } from "../../src/plugins/solvers/agentbundle.js";
+import { AgentBundleSolver } from "../../src/domains/harness/solvers/agentbundle.js";
 import type { CommandSpec, EnvironmentSession } from "../../src/core/contracts/environment.js";
 import type { JsonValue } from "../../src/core/contracts/task.js";
 
@@ -75,8 +76,8 @@ test.skipIf(!dockerEnabled || !hostUv || checkout === "")(
           ],
           installation,
         },
-        { root, agent: agentDir, verifier: join(root, "verifier"), artifacts: join(root, "artifacts") },
-        "solve",
+        { root, execution: agentDir, validation: join(root, "verifier"), products: join(root, "artifacts") },
+        executionAccess,
         signal,
       );
       try {
@@ -104,12 +105,12 @@ test.skipIf(!dockerEnabled || !hostUv || checkout === "")(
         );
         const paths = {
           root,
-          agent: agentDir,
-          verifier: join(root, "verifier"),
-          artifacts: join(root, "artifacts"),
+          execution: agentDir,
+          validation: join(root, "verifier"),
+          products: join(root, "artifacts"),
         };
         const prepared = await solver.prepare(session, {
-          key: { runId: "run-it", taskId: "test:0", attemptId: "attempt-1" },
+          key: { runId: "run-it", unitId: "test:0", attemptId: "attempt-1" },
           paths,
           signal,
         });

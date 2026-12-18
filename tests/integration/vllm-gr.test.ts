@@ -1,3 +1,4 @@
+import { measurementPath } from "../fixtures/results/measurement-path.js";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
@@ -45,10 +46,8 @@ test("vLLM constrained completions keep scoreless SIDs, isolate failures and rep
     const manifestPath = join(dir, "manifest.json");
     await writeFile(manifestPath, JSON.stringify({ ...manifest, prefix2Sha256: "0".repeat(64) }));
     const yaml = join(dir, "experiment.yaml");
-    await writeFile(yaml, stringify({ mode: "infer-engine", target: { service: { engine: "vllm", model: "onerec", traceDirectory: join(dir, "trace"), base_url: "http://127.0.0.1:" + addr.port },
-      load: { tokenizer: join(dir, "tokenizer"), recommendation: { pythonExecutable: execFileSync(process.platform === "win32" ? "python" : "python3", ["-c", "import sys; print(sys.executable)"], { encoding: "utf8" }).trim() } } },
-      benchmark: { name: "recommendation", collect: "all", config: { constraintManifest: manifestPath }, profiling: { preset: "timeline", exportTimeoutSeconds: 1 },
-        workload: { type: "custom", inputs: [{ length: 3, file: "prompts" }], prefix1File: "p1", prefix2File: "p2", warmup: 1, requests: 2 } },
+    await writeFile(yaml, stringify({ protocol: "infer-engine", benchmark: { name: "recommendation", config: { constraintManifest: manifestPath } }, evaluation: { target: { service: { engine: "vllm", model: "onerec", traceDirectory: join(dir, "trace"), base_url: "http://127.0.0.1:" + addr.port },
+      load: { tokenizer: join(dir, "tokenizer"), recommendation: { pythonExecutable: execFileSync(process.platform === "win32" ? "python" : "python3", ["-c", "import sys; print(sys.executable)"], { encoding: "utf8" }).trim() } } }, collect: "all", profiling: { exclusive: true, preset: "timeline", exportTimeoutSeconds: 1 }, workload: { type: "custom", inputs: [{ length: 3, file: "prompts" }], prefix1File: "p1", prefix2File: "p2", warmup: 1, requests: 2 } },
       output: { directory: join(dir, "runs") } }));
     const out: string[] = [], errors: string[] = [];
     const io = { out: (s: string) => out.push(s), error: (s: string) => errors.push(s) };
@@ -59,12 +58,12 @@ test("vLLM constrained completions keep scoreless SIDs, isolate failures and rep
     expect(events).toEqual([]);
     await runCli(["run", yaml, "--api-key", "EMPTY"], io);
     const run = out.at(-1)!;
-    const metric = async (path: string) => JSON.parse(await readFile(join(path, "metrics/recommendation/performance.json"), "utf8")).points[0].performance.values;
+    const metric = async (path: string) => JSON.parse(await readFile(join(path, "metrics/recommendation/performance.json"), "utf8")).data.points[0].performance.values;
     expect(await metric(run), await readFile(join(run, "report.md"), "utf8") + errors.join("\n")).toMatchObject({ valid: true, successfulRequests: 2, resetOk: null, client: { scoresFiniteRequests: null, outputTokens: 6 } });
     expect(sent[0]).toMatchObject({ model: "onerec", n: 128, max_tokens: 5, vllm_xargs: { result_width: 1 } });
     expect(events).toContain("/start_profile");
     expect(events.some(e => e.includes("gr_counters"))).toBe(false);
-    const raw = await readFile(join(run, "L3-c1/performance/outputs/session.jsonl"), "utf8");
+    const raw = await readFile(join(await measurementPath(run, "L3-c1"), "performance/outputs/session.jsonl"), "utf8");
     const rows = raw.trim().split("\n").map(line => JSON.parse(line));
     expect(rows.map(row => row.phase)).toEqual(["warmup", "measure", "measure"]);
     expect(rows[1]).toMatchObject({ inputTokens: 3, sidComponentCount: 3, outputTokens: 3, httpMaxTokens: 5,

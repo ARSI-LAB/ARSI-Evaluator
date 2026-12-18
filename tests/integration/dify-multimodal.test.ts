@@ -82,7 +82,7 @@ test("Dify uploads unchanged PDFs, binds document and image IDs in order, and re
     const child = spawn(process.execPath, [resolve("src/runtimes/dify/assets/runner.mjs")], { windowsHide: true });
     let stdout = ""; child.stdout.on("data", chunk => { stdout += String(chunk); }); child.stderr.resume();
     child.stdin.end(JSON.stringify({ schemaVersion: 1, baseUrl: `http://127.0.0.1:${address.port}`, apiKey: "test-key",
-      appId: "app", task: "look", attempt: { runId: "r", taskId: "t", attemptId: "a" }, outputDir: root, filesInput: "files",
+      appId: "app", task: "look", attempt: { runId: "r", unitId: "t", attemptId: "a" }, outputDir: root, filesInput: "files",
       media: [{ name: "paper.pdf", mediaType: "application/pdf", data: fixturePDF().toString("base64") },
         { name: "image.png", mediaType: "image/png", data: fixturePNG().toString("base64") }] }));
     const code = await new Promise<number | null>((resolve, reject) => { child.on("error", reject); child.on("close", resolve); });

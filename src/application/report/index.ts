@@ -1,13 +1,15 @@
-import { resolveRunStatus } from "../../core/results/task-result-resolver.js";
+import { assertCodec, validateSnapshot } from "../../core/results/codec.js";
+import type { ResultCodec } from "../../core/contracts/protocol.js";
+import * as benchmarks from "../../plugins/benchmarks/index.js";
+import { resolveRunStatus } from "../../core/results/unit-result-resolver.js";
 import { Context, type Plugin } from "@deepseek-ai/cordis";
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { parse } from "yaml";
-import type { Metrics } from "../../core/contracts/metrics.js";
+import type { Metrics, PublishedMetric } from "../../core/contracts/metrics.js";
 import type { Reporter } from "../../core/contracts/reporter.js";
 import type { RunStore } from "../../core/contracts/run-store.js";
 import type { RunManifest } from "../../core/contracts/result.js";
-import { DEFAULT_METRICS } from "../../config/defaults.js";
 import { expectRecord, parseSelection } from "../../core/validation/input.js";
 import { bundledPluginPatchPath } from "../../infrastructure/provenance/package.js";
 import { loadPluginModule } from "../plugins/load-module.js";
@@ -17,30 +19,37 @@ import * as metricsPlugin from "../../plugins/metrics/index.js";
 import * as reportersPlugin from "../../plugins/reporters/index.js";
 import { aggregateMetrics } from "../../plugins/metrics/aggregate.js";
 import { LocalRunStore } from "../../plugins/stores/local.js";
-import { taskReportSnapshot } from "./snapshot.js";
-import type { TaskReportDocument } from "../../core/contracts/reporter.js";
+import { unitReportSnapshot } from "./snapshot.js";
+import type { UnitReportDocument } from "../../core/contracts/reporter.js";
 
-export async function saveReport(store: RunStore, metrics: Metrics[], reporter: Reporter, mode: "update" | "resume" = "update"): Promise<void> {
+export async function saveReport(store: RunStore, metrics: Metrics[], reporter: Reporter, codec: ResultCodec, mode: "update" | "resume" = "update"): Promise<void> {
   const snapshot = await store.snapshot();
-  const values = await aggregateMetrics(snapshot, metrics);
-  const targets = reporter.taskReports?.(structuredClone(snapshot), structuredClone(values)) ?? [];
-  const documents: TaskReportDocument[] = [];
-  if (typeof store.saveReportBundle !== "function") throw new TypeError("RunStore must implement saveReportBundle()");
-  const ids = new Set<string>(), tasks = new Set<string>();
-  for (const target of targets) {
-    if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/u.test(target.id) || ids.has(target.id.toLowerCase()) || tasks.has(target.taskId))
-      throw new TypeError("Invalid or duplicate task report target");
-    ids.add(target.id.toLowerCase()); tasks.add(target.taskId);
-    const scoped = taskReportSnapshot(snapshot, target.taskId);
-    const selected = await aggregateMetrics(scoped, metrics);
-    documents.push({ ...target, snapshotDigest: scoped.digest, metrics: selected,
-      markdown: await reporter.render(structuredClone(scoped), structuredClone(selected),
-        { taskId: target.taskId, evidenceRoot: "../../" }) });
+  validateSnapshot(snapshot, codec);
+  const files: PublishedMetric[] = [];
+  const documents: UnitReportDocument[] = [];
+  let markdown: string;
+  try {
+    const values = await aggregateMetrics(snapshot, metrics, files);
+    const targets = reporter.unitReports?.(structuredClone(snapshot), structuredClone(values)) ?? [];
+    if (typeof store.saveReportBundle !== "function") throw new TypeError("RunStore must implement saveReportBundle()");
+    const ids = new Set<string>(), units = new Set<string>();
+    for (const target of targets) {
+      if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/u.test(target.id) || ids.has(target.id.toLowerCase()) || units.has(target.unitId))
+        throw new TypeError("Invalid or duplicate unit report target");
+      ids.add(target.id.toLowerCase()); units.add(target.unitId);
+      const scoped = unitReportSnapshot(snapshot, target.unitId);
+      const scopedFiles: PublishedMetric[] = [];
+      const selected = await aggregateMetrics(scoped, metrics, scopedFiles);
+      documents.push({ ...target, snapshotDigest: scoped.digest, files: scopedFiles,
+        markdown: await reporter.render(structuredClone(scoped), structuredClone(selected),
+          { unitId: target.unitId, evidenceRoot: "../../" }) });
+    }
+    markdown = await reporter.render(structuredClone(snapshot), structuredClone(values));
+  } catch (error) {
+    await store.saveReportBundle({ snapshotDigest: snapshot.digest, mode, files: [], documents: [], markdown: null });
+    throw error;
   }
-  const markdown = await reporter.render(structuredClone(snapshot), structuredClone(values));
-  const files = snapshot.run.resultLayout ? metrics.flatMap(plugin =>
-    plugin.measurementFiles?.(snapshot, values[plugin.name] ?? null) ?? []) : undefined;
-  await store.saveReportBundle(snapshot.digest, values, markdown, documents, mode, files);
+  await store.saveReportBundle({ snapshotDigest: snapshot.digest, mode, files, markdown, documents });
 }
 
 async function loadReporting(manifest: RunManifest, runDir: string) {
@@ -48,18 +57,25 @@ async function loadReporting(manifest: RunManifest, runDir: string) {
     parse(await readFile(join(runDir, "config.yaml"), "utf8"), { maxAliasCount: 100 }),
     "saved configuration",
   );
-  const metrics = saved.metrics === undefined ? [...DEFAULT_METRICS] : saved.metrics;
+  const metrics = saved.metrics;
   if (!Array.isArray(metrics)) throw new TypeError("saved metrics must be a list");
   const selections = metrics.map((value, index) => parseSelection(value, `metrics[${index}]`));
-  const reporter = parseSelection(saved.reporter ?? { name: "markdown", config: {} }, "reporter");
+  const reporter = parseSelection(saved.reporter, "reporter");
   const ctx = new Context();
   try {
     await ctx.plugin(registry);
+    await ctx.plugin(benchmarks);
     await ctx.plugin(metricsPlugin);
     await ctx.plugin(reportersPlugin);
     const directory = resolve(manifest.pluginRuntime?.configDirectory ?? runDir);
     const patchPath = manifest.pluginRuntime?.patchPath ?? join(directory, "cordis.patch.yaml");
     const providers = new Set<string>();
+    const protocolName = manifest.protocol.name;
+    const protocolProvider = manifest.pluginRuntime?.reportingProviders?.["protocol:" + protocolName];
+    if (protocolProvider) providers.add(protocolProvider);
+    const benchmark = saved.benchmark === undefined ? undefined : parseSelection(saved.benchmark, "benchmark");
+    const benchmarkProvider = benchmark && manifest.pluginRuntime?.reportingProviders?.["benchmark:" + benchmark.name];
+    if (benchmarkProvider) providers.add(benchmarkProvider);
     for (const selection of [
       ...selections.map(selection => ({ role: "metrics" as const, name: selection.name })),
       { role: "reporter" as const, name: reporter.name },
@@ -85,6 +101,8 @@ async function loadReporting(manifest: RunManifest, runDir: string) {
         await ctx.plugin(await loadInstalledPlugin(installed) as Plugin);
       }
     }
+    const { codec } = ctx.evaluator.protocol(protocolName).results;
+    assertCodec(codec, manifest.protocol);
     const createMetrics = selections.map(selection => ctx.evaluator.prepare("metrics", selection));
     const createReporter = ctx.evaluator.prepare("reporter", reporter);
     const runtime = {
@@ -93,7 +111,12 @@ async function loadReporting(manifest: RunManifest, runDir: string) {
     };
     const instances: Metrics[] = [];
     for (const create of createMetrics) instances.push(await create(runtime));
-    return { metrics: instances, reporter: await createReporter(runtime), dispose: () => ctx.fiber.dispose() };
+    const provider = ctx.evaluator.protocol(protocolName).reporting;
+    const renderer = await createReporter(runtime);
+    const content = benchmark && ctx.evaluator.benchmarkReport(benchmark.name);
+    if (benchmarkProvider && !content) throw new Error("Saved benchmark reporting extension is unavailable");
+    renderer.configure?.([...(provider ? [provider] : []), ...(content ? [content] : []), ...instances.flatMap(m => m.reporting ?? [])]);
+    return { codec, metrics: instances, reporter: renderer, dispose: () => ctx.fiber.dispose() };
   } catch (error) {
     await ctx.fiber.dispose();
     throw error;
@@ -104,14 +127,15 @@ export async function rebuildReport(runDir: string): Promise<void> {
   const store = new LocalRunStore();
   try {
     const manifest = await store.open(resolve(runDir));
-    if (manifest.status !== "running" && manifest.status !== "cancelled") {
-      const snapshot = await store.snapshot();
-      const status = resolveRunStatus(snapshot);
-      if (status !== manifest.status) await store.updateRun({ status });
-    }
     const reporting = await loadReporting(manifest, resolve(runDir));
     try {
-      await saveReport(store, reporting.metrics, reporting.reporter);
+      if (manifest.status !== "running" && manifest.status !== "cancelled") {
+        const snapshot = await store.snapshot();
+        validateSnapshot(snapshot, reporting.codec);
+        const status = resolveRunStatus(snapshot);
+        if (status !== manifest.status) await store.updateRun({ status });
+      }
+      await saveReport(store, reporting.metrics, reporting.reporter, reporting.codec);
     } finally {
       await reporting.dispose();
     }

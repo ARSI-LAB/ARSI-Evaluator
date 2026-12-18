@@ -14,14 +14,14 @@ import {
   checkedPath,
 } from "arsi-evaluator";
 import type {
-  Benchmark,
+  HarnessBenchmark,
   EnvironmentSession,
   EnvironmentSpec,
   JsonValue,
   PreparedTask,
   SolveResult,
   SourceLock,
-  TaskRef,
+  EvaluationUnit,
   VerifyResult,
   GitTreeEntry,
 } from "arsi-evaluator";
@@ -51,7 +51,7 @@ type DocOpsMetadata = {
   repository: string;
   requestedRevision: string;
   commit: string;
-  taskIds: string[];
+  unitIds: string[];
 };
 
 const defaultTransport: DocOpsTransport = {
@@ -90,14 +90,14 @@ function commitFromResponse(value: unknown): string {
 function metadata(source: SourceLock): DocOpsMetadata {
   const value = source.metadata;
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid DocOps source metadata");
-  const { repository, requestedRevision, commit, taskIds } = value;
+  const { repository, requestedRevision, commit, unitIds } = value;
   if (typeof repository !== "string" || !REPOSITORY_PATTERN.test(repository) || typeof requestedRevision !== "string" ||
-      typeof commit !== "string" || !COMMIT_PATTERN.test(commit) || !Array.isArray(taskIds) ||
-      taskIds.some(id => typeof id !== "string" || !id)) throw new Error("Invalid DocOps source metadata");
-  return { repository, requestedRevision, commit, taskIds: [...taskIds] as string[] };
+      typeof commit !== "string" || !COMMIT_PATTERN.test(commit) || !Array.isArray(unitIds) ||
+      unitIds.some(id => typeof id !== "string" || !id)) throw new Error("Invalid DocOps source metadata");
+  return { repository, requestedRevision, commit, unitIds: [...unitIds] as string[] };
 }
 
-function taskIdsFromTree(tree: readonly GitTreeEntry[]): string[] {
+function unitIdsFromTree(tree: readonly GitTreeEntry[]): string[] {
   const ids = new Set<string>();
   for (const entry of tree) {
     const match = /^tasks\/([^/]+)\/task\.toml$/u.exec(entry.path);
@@ -123,8 +123,8 @@ export function parseDocOpsConfig(value: unknown): DocOpsConfig {
   return { repository, revision, cacheDir: expectNonEmptyString(config.cacheDir ?? ".cache/docops", "docops.cacheDir") };
 }
 
-export class DocOpsBenchmark implements Benchmark {
-  readonly planRun: NonNullable<Benchmark["planRun"]> = (refs, source, signal, activity) =>
+export class DocOpsBenchmark implements HarnessBenchmark {
+  readonly planRun: NonNullable<HarnessBenchmark["planRun"]> = (refs, source, signal, activity) =>
     planBenchmarkRun(this, refs, source, signal,
       { version: "docops-preparation-v2", source: "DocOpsBenchmark:declared-build-timeouts" }, 600, activity);
   private readonly verifier = new HarborShellVerifier();
@@ -153,7 +153,7 @@ export class DocOpsBenchmark implements Benchmark {
     if (source.files.length !== 1 || !treeFile || treeFile.origin !== this.treeUrl(details.commit)) throw new Error("Invalid locked DocOps tree inventory");
     const object = await this.cache.bytes.fetch(treeFile.origin, treeFile.sha256, signal);
     const tree = parseGitTree(JSON.parse(await readFile(object.path, "utf8")));
-    if (JSON.stringify(taskIdsFromTree(tree)) !== JSON.stringify(details.taskIds)) throw new Error("DocOps task inventory differs from the locked source");
+    if (JSON.stringify(unitIdsFromTree(tree)) !== JSON.stringify(details.unitIds)) throw new Error("DocOps task inventory differs from the locked source");
     return tree;
   }
 
@@ -168,26 +168,26 @@ export class DocOpsBenchmark implements Benchmark {
     const treeOrigin = this.treeUrl(commit);
     const treeObject = await this.cache.bytes.fetch(treeOrigin, null, signal);
     const tree = parseGitTree(JSON.parse(await readFile(treeObject.path, "utf8")));
-    const taskIds = taskIdsFromTree(tree);
+    const unitIds = unitIdsFromTree(tree);
     return {
       source: "docops",
       revision: commit,
       files: [{ path: `trees/${commit}.json`, origin: treeOrigin, sha256: treeObject.sha256 }],
-      metadata: { repository: this.config.repository, requestedRevision: this.config.revision, commit, taskIds },
+      metadata: { repository: this.config.repository, requestedRevision: this.config.revision, commit, unitIds },
     };
   }
 
-  async *enumerate(source: SourceLock, signal: AbortSignal): AsyncIterable<TaskRef> {
+  async *enumerate(source: SourceLock, signal: AbortSignal): AsyncIterable<EvaluationUnit> {
     await this.lockedTree(source, signal);
-    for (const id of metadata(source).taskIds) {
+    for (const id of metadata(source).unitIds) {
       signal.throwIfAborted();
       yield { id, recordKey: id };
     }
   }
 
-  async prepare(ref: TaskRef, source: SourceLock, signal: AbortSignal): Promise<PreparedTask> {
+  async prepare(ref: EvaluationUnit, source: SourceLock, signal: AbortSignal): Promise<PreparedTask> {
     const details = metadata(source);
-    if (typeof ref.recordKey !== "string" || ref.recordKey !== ref.id || !details.taskIds.includes(ref.id)) throw new Error("Invalid DocOps task reference");
+    if (typeof ref.recordKey !== "string" || ref.recordKey !== ref.id || !details.unitIds.includes(ref.id)) throw new Error("Invalid DocOps task reference");
     const tree = await this.lockedTree(source, signal);
     const prefix = `tasks/${ref.id}/`;
     const entries = tree.filter(entry => entry.path.startsWith(prefix) && entry.type !== "tree");
@@ -196,7 +196,7 @@ export class DocOpsBenchmark implements Benchmark {
     }
     const preparedRoot = join(this.cacheDir, "prepared");
     await mkdir(preparedRoot, { recursive: true });
-    const identity = fingerprintConfig({ repository: details.repository, commit: details.commit, taskId: ref.id } as unknown as JsonValue);
+    const identity = fingerprintConfig({ repository: details.repository, commit: details.commit, unitId: ref.id } as unknown as JsonValue);
     const taskDir = await mkdtemp(join(preparedRoot, `${identity.slice(0, 16)}-`));
     try {
       for (const entry of entries) {
@@ -244,7 +244,7 @@ export class DocOpsBenchmark implements Benchmark {
       const timeoutSeconds = positiveNumber(document.verifier.timeout_sec, 300, "verifier.timeout_sec");
       const buildTimeoutSeconds = positiveNumber(document.environment.build_timeout_sec, 600, "environment.build_timeout_sec");
       return {
-        input: { id: ref.id, prompt: instruction },
+        id: ref.id, input: { id: ref.id, prompt: instruction },
         preparationTimeoutSeconds: { solve: buildTimeoutSeconds, verify: buildTimeoutSeconds },
         verification: { descriptor: await this.verifier.prepare({ id: ref.id, taskDir, datasetDir: taskDir, workdir: outputRoot, timeoutSeconds }, signal), env: {} },
         solveEnv: environment,

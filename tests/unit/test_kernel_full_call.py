@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-runtime = Path(__file__).resolve().parents[2] / 'src/plugins/benchmarks/operator/kernel/runtime'
+runtime = Path(__file__).resolve().parents[2] / 'src/domains/operator/benchmarks/kernel/runtime'
 spec = importlib.util.spec_from_file_location('precision', runtime / 'precision.py')
 sys.path.insert(0, str(runtime))
 precision = importlib.util.module_from_spec(spec)

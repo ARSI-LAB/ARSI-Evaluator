@@ -31,7 +31,7 @@ arsi-evaluator logout codex
 
 将对应环境变量设为订阅允许的官方模型 ID，保留原始拼写。下表每份示例最多运行一题。
 
-下表列出独立登录使用的版本，对应 `auth status --json` 的 `runtimeVersion`。新实验默认解析最新发行版，可通过 `benchmark.solver.config.runtime.version` 指定确切版本。实际执行版本见 `manifest.json` 的 `solverProvenance.harnessVersion`。为避免将凭据交给任意程序，原生认证禁止自定义运行时路径和 `runtime.source: local`。仍可用 `auth.source: system` 复用已有登录。
+下表列出独立登录使用的版本，对应 `auth status --json` 的 `runtimeVersion`。新实验默认解析最新发行版，可通过 `evaluation.solver.config.runtime.version` 指定确切版本。实际执行版本见 `manifest.json` 的 `runtimeProvenance.harnessVersion`。为避免将凭据交给任意程序，原生认证禁止自定义运行时路径和 `runtime.source: local`。仍可用 `auth.source: system` 复用已有登录。
 
 | Harness | 登录 CLI | ID | GSM8K |
 | --- | --- | --- | --- |
@@ -47,11 +47,12 @@ services:
     model: ${CODEX_MODEL}
 benchmark:
   name: gsm8k
+evaluation:
   solver:
     name: codex
 environment: local
 run:
-  maxTasks: 1
+  maxUnits: 1
 ```
 
 可将 `auth: native` 改成 `auth: { mode: native, source: system }` 或 `auth: { mode: native, source: managed }` 来固定来源。仅限所选 Solver 服务。普通 Judge 和 Verifier 请另配直连或网关服务。同一服务禁止声明 `gateway`、`api`、`provider`、`base_url`、`api_key`。允许覆盖模型名，禁止覆盖端点或认证。原生模式不支持显式请求重试策略、Codex、Kimi 和 ZCode 的全工具禁用和输出上限，以及 Kimi 与 ZCode 的上下文覆盖。

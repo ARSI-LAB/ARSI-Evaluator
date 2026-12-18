@@ -1,3 +1,4 @@
+import { executionAccess } from "../../src/core/validation/environment-access.js";
 import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { createServer, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
@@ -5,12 +6,12 @@ import { join } from "node:path";
 import { expect, test } from "vitest";
 import { executeWarmup } from "../../src/application/warmup.js";
 import { loadNetworkConfig } from "../../src/config/network.js";
-import { safeTaskKey } from "../../src/core/artifacts/artifacts.js";
+import { unitDigest } from "../../src/core/artifacts/artifacts.js";
 import { PINNED_NODE_IMAGE } from "../../src/infrastructure/containers/runtime-contract.js";
 import { NetworkRuntime } from "../../src/infrastructure/network/runtime.js";
 import { Evaluator } from "../../src/index.js";
 import { LocalEnvironment } from "../../src/plugins/environments/local/environment.js";
-import { ZCodeSolver } from "../../src/plugins/solvers/zcode.js";
+import { ZCodeSolver } from "../../src/domains/harness/solvers/zcode.js";
 import { writeFixture } from "../fixtures/dataset-tasks.js";
 
 const secret = "fixture-zcode-service-secret";
@@ -136,13 +137,13 @@ test.skipIf(!enabled("local"))("ZCode binds three model protocols and uses Bash 
       const bash = api === "openai-completions";
       const mock = await fixture(api, false, bash);
       const agent = join(root, api, "agent");
-      const paths = { root: join(root, api), agent, verifier: join(root, api, "verifier"), artifacts: join(root, api, "artifacts") };
-      const key = { runId: "local", taskId: api, attemptId: "first" };
+      const paths = { root: join(root, api), execution: agent, validation: join(root, api, "verifier"), products: join(root, api, "artifacts") };
+      const key = { runId: "local", unitId: api, attemptId: "first" };
       const solver = new ZCodeSolver({ model: { name: model, provider: null, endpoint: mock.endpoint, api, maxTokens: 777, contextWindow: 160000 },
         auth: { value: secret, reference: null } });
       try {
         const session = await environment.prepare({ image: null, workdir: ".", runtime: solver.requirements(),
-          installation: await solver.runtimeInstallation(signal), initialFiles: [] }, paths, "solve", signal);
+          installation: await solver.runtimeInstallation(signal), initialFiles: [] }, paths, executionAccess, signal);
         try {
           if (runtimeRoot !== undefined) expect(session.runtime?.root).toBe(runtimeRoot);
           runtimeRoot = session.runtime?.root;
@@ -187,10 +188,9 @@ test.skipIf(!enabled("docker"))("ZCode uses the Docker model gateway and scores 
     });
     await writeFile(configPath, JSON.stringify({
       services: { fixture: { model, base_url: mock.endpoint, api: "openai-completions", api_key: "${ZCODE_FIXTURE_KEY}" } },
-      benchmark: { name: "harbor", config: { source: { kind: "local", path: "./dataset" } },
-        solver: { name: "zcode", service: "fixture" } },
+      benchmark: { name: "harbor", config: { source: { kind: "local", path: "./dataset" } } }, evaluation: { solver: { name: "zcode", service: "fixture" } },
       environment: "docker",
-      run: { maxTasks: 1, preparation: { environmentTimeoutSeconds: 1800, roundTimeoutSeconds: 1800 } },
+      run: { maxUnits: 1, preparation: { environmentTimeoutSeconds: 1800, roundTimeoutSeconds: 1800 } },
       output: { directory: "./results" },
     }));
     const networkConfigPath = process.env.EVALUATOR_ZCODE_TEST_NETWORK;
@@ -198,19 +198,18 @@ test.skipIf(!enabled("docker"))("ZCode uses the Docker model gateway and scores 
       ...(networkConfigPath === undefined ? {} : { networkConfigPath }) };
     const warmup = await executeWarmup(options);
     expect(warmup, JSON.stringify(warmup.failures)).toMatchObject({ status: "ready", failures: [] });
-    expect(warmup.readyTaskIds).toHaveLength(1);
+    expect(warmup.readyUnitIds).toHaveLength(1);
     expect(mock.requests).toEqual([]);
     const result = await new Evaluator().run({ ...options, env: { ZCODE_FIXTURE_KEY: secret } });
     if (result.kind !== "local") throw new Error("Expected evaluation on the local scheduler");
     const [attempt] = result.snapshot.records;
-    expect(attempt, JSON.stringify(attempt?.errors)).toMatchObject({ executionStatus: "completed", scoreStatus: "valid", verdict: { score: 1 },
-      collection: { trajectory: "complete" }, solve: { finalText: answer, usage: { inputTokens: 30, outputTokens: 14, totalTokens: 44 } } });
-    expect(result.snapshot.run.solverProvenance).toMatchObject({ zcodeVersion: "0.17.1" });
+    expect(attempt, JSON.stringify(attempt?.errors)).toMatchObject({ executionStatus: "completed", assessment: { status: "valid" }, result: { payload: { verdict: { score: 1 }, solve: { finalText: answer, usage: { inputTokens: 30, outputTokens: 14, totalTokens: 44 } } } }, collection: { groups: { "execution-trace": { status: "complete" } } },  });
+    expect(result.snapshot.run.runtimeProvenance).toMatchObject({ zcodeVersion: "0.17.1" });
     expect(mock.requests).toHaveLength(2);
     for (const request of mock.requests) expect(request).toMatchObject({ model, authenticated: true });
     expect(mock.requests[1]?.input).toContain("written");
     if (!attempt) throw new Error("Missing attempt");
-    await checkEvidence(join(result.runDirectory, "tasks", safeTaskKey(attempt.key.taskId), "attempts", attempt.key.attemptId, "agent"));
+    await checkEvidence(join(result.runDirectory, "tasks", attempt.key.unitId, "attempts", attempt.key.attemptId, "agent"));
   } finally {
     await mock.close();
     await rm(root, { recursive: true, force: true });

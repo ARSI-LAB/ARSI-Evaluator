@@ -23,13 +23,15 @@ arsi-evaluator doctor playbook/deepswe/deepswe-simpleagent.yaml
 arsi-evaluator run playbook/deepswe/deepswe-simpleagent.yaml
 ```
 
-首次运行先在所选 YAML 中限制 `run.maxTasks`，确认镜像、模型和验证都可用后再新建全量实验。默认题目范围、来源和版本见[内置 Profile](../../../src/plugins/benchmarks/agent-harness/profiles/deepswe.yaml)；选题与续跑见[日常操作](../usage.zh-CN.md)。
+首次运行先在所选 YAML 中限制 `run.maxUnits`，确认镜像、模型和验证都可用后再新建全量实验。默认题目范围、来源和版本见[内置 Profile](../../../src/domains/harness/benchmarks/profiles/deepswe.yaml)；选题与续跑见[日常操作](../usage.zh-CN.md)。
 
 ## 环境与验证
 
 求解阶段使用 `task.toml` 指定的预构建任务镜像，独立验证按任务声明构建 `tests/Dockerfile`。任务 TOML 未声明架构，而所用镜像只有 amd64 时，在实验 YAML 中设置 `environment.platform: linux/amd64`。ARM64 节点还需可用的 QEMU/binfmt；平台选择与检测见[Docker 平台](../deployment/docker-platform.zh-CN.md)。
 
-任务 CPU、内存和验证时限来自任务声明，实验整题预算与环境准备预算分别计时，见[并发与环境准备](../concurrency.zh-CN.md)。评分使用任务原生奖励，`f2p`、`p2p`、`partial` 维度由保存结果汇总；不要更改官方测试来消除任务失败。
+DeepSWE 使用 `harness`。任务声明决定 CPU、内存和验证时限。整题和环境准备分别计时，见[并发与环境准备](../concurrency.zh-CN.md)。
+
+先看[每题结果](../reference/results.zh-CN.md)中的 `assessment.status` 和 `assessment.score`，再看 `result.payload.verdict` 和原始测试日志。`harbor-score` 从保存的奖励汇总 `f2p`、`p2p`、`partial`。缺失的维度不能按 0 计算。保留官方测试，区分测试未通过和测试未运行。
 
 ## 常见问题
 

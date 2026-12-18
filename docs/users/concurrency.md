@@ -2,11 +2,17 @@
 
 > English | [中文](./concurrency.zh-CN.md)
 
-Local execution defaults to a pipeline: tasks start solving as soon as their environments and execution slots are ready. Preparation concurrency defaults to `scheduler.concurrency`; `run.preparation` is optional. Ray retains a batch preparation barrier. This guide explains task concurrency, preparation budgets, execution, and cleanup. Start with [two questions](quick-start.md).
+Separate two limits. `scheduler.concurrency` caps tasks executing at once. `run.preparation.concurrency` caps tasks preparing dependencies at once. To control concurrent requests or sessions at an inference service, see [workload concurrency](benchmarks/inference-workloads.md). Built-in operator evaluation runs serially on the local machine.
 
-![Quality evaluation prepares resources, dispatches attempts, solves and verifies, releases resources, then collects and commits results](imgs/03-flowchart-attempt-execution-v2.png)
+| Preparation mode | When execution starts |
+| --- | --- |
+| Local pipeline, typical for planned agent tasks | A ready task can start in a free slot. Preparation concurrency follows execution concurrency by default |
+| Local batch or Ray batch | Dispatch waits for the preparation round |
+| No preparation plan | Prepare on demand at the execution node. No advance pipeline is available |
 
-Resource release here means final attempt cleanup; separate verification also releases solve environments at phase transitions. Trajectories/artifacts may be written during execution; final manifests/results commit after cleanup. Failures and cancellation also retain available evidence where possible.
+The scheduler dispatches whole units. A multi-turn conversation, for instance, occupies one slot and its protocol controls the steps. Completion, failure and cancellation all trigger cleanup and evidence collection. Shared resources can impose additional limits.
+
+![The scheduler dispatches a whole unit. Each attempt prepares inputs, runs the domain steps, cleans up and saves evidence](imgs/03-flowchart-attempt-execution-v2.png)
 
 ## Task Limits and Rolling Dispatch
 
@@ -28,7 +34,7 @@ Effective concurrency is fixed after round allocation: Local takes the smaller o
 
 Both local modes use `run.preparation.concurrency`, defaulting to `scheduler.concurrency`; if execution concurrency is also omitted, both default to 1. Profiles with explicit concurrency (such as AgentX serial preparation) keep their declared values. Ray allocates by node slots; the field caps per-node preparation, otherwise using Scheduler limits/discovered slots. Shared Docker runtime, images, and verifier dependencies count toward their environment budgets. `manifest.json` `preparationRounds` saves policy, optional round cap, per-task/environment base, concurrency, multiplier, effective limit, and timestamps; Ray also saves `nodeConcurrency`. Resume creates a new round and retains history. Duration/report metrics read offline; missing historical environment budgets remain unknown rather than inferred from batch budgets.
 
-Resume requires matching configuration, sources, external plugins, and solver identity; updated and rebuilt Evaluator code is allowed. Start a new run after changing preparation modes. Historical results support offline reports; see [resume](usage.md#resume-and-rebuild-reports).
+Resume requires matching configuration, sources, external plugins, and solver identity; updated and rebuilt Evaluator code is allowed. Start a new run after changing preparation modes. Current-format runs support offline reports; see [resume](usage.md#resume-and-rebuild-reports).
 
 Network retries occur within requests/downloads/pulls and are bounded. Exhaustion records failure without a new attempt. See [operation retries and manual recovery](network-retry.md) for explicit commands during/after runs.
 
@@ -36,9 +42,11 @@ Network retries occur within requests/downloads/pulls and are bounded. Exhaustio
 
 For quality benchmarks, an Agent solve timeout stops solving and grades the work already produced if the task still has time. Successful verification saves the actual verdict and the solve timeout diagnostic. Failure to prepare the work for grading or to run the verifier makes the attempt invalid.
 
-Set `run.scoreAfterSolveTimeout: false` to skip the verifier after a solve timeout and count the whole task as a valid zero. Exhausting `run.timeoutSeconds` while solving also skips the verifier for that step. A valid timeout zero is recorded as `executionStatus: agent_timeout`, `scoreStatus: valid` and `verdict: null`. Dispatch continues after cleanup and persistence, and resume skips the task. [Run configuration](config.md#whole-task-and-phase-timeouts)
+Set `evaluation.scoreAfterSolveTimeout: false` to skip the verifier after a solve timeout and count the whole task as a valid zero. Exhausting `run.timeoutSeconds` while solving also skips the verifier for that step. A valid timeout zero is recorded as `executionStatus: timed-out`, `assessment.status: valid` and `result.payload.verdict: null`. Dispatch continues after cleanup and persistence, and resume skips the task. [Run configuration](config.md#whole-task-and-phase-timeouts)
 
-AgentX timeout is an incomplete measurement, without accuracy or zero score. Ordinary deadlines are ineligible for network retries.
+After Harness finishes verification, final environment disposal has a separate deadline. A score already obtained survives cleanup that finishes past `run.timeoutSeconds`. Observed usage survives interruption as described in [result files](reference/results.md).
+
+An AgentX timeout leaves an incomplete measurement with no accuracy or zero score. Ordinary deadlines are ineligible for network retries. With `evaluation.collect: all`, each concurrency point runs the formal pass, resumes the same environment and starts diagnostics. Evidence goes to `performance/` and `profiling/` separately. On interruption the driver waits for the profiler to stop or the remote job to exit. If termination cannot be confirmed, the framework records `cleanupStatus: unconfirmed` and halts dispatch even under `run.onError: continue`. Check the service before starting a new measurement.
 
 Recoverable model transport timeouts retry the individual request in the same SDK session. Budget exhaustion ends the attempt without restarting solving. Verification/framework budget exhaustion also does not automatically rerun. Invalid tasks retain unscored reasons; a valid zero removes historical network errors from the latest report. Task phase limits apply unless explicitly overridden by YAML. Wrong answers are not retried.
 
@@ -49,7 +57,9 @@ run:
 
 Unconfirmed cleanup or remote process exit stops dispatch, retaining evidence and preventing overlapping manual reruns.
 
-Local Scheduler selects batch/pipeline through `run.preparation.mode`, without automatic capacity/task-count switching. Local omitted preparation/mode means `pipeline`, with execution concurrency used for preparation. Ray omitted `mode` means `batch`. AgentX disallows `pipeline` and explicitly uses serial `batch` preparation. Batch may prepare concurrently but starts execution only afterward. Both modes/Ray call the same task steps: Solver runtime, solve environment, verification environment, verifier dependencies. Manual retries also reschedule preparation.
+Planned local agent tasks normally use `pipeline`. Set `run.preparation.mode: batch` to prepare the entire batch first. Multiple preparations can run in parallel, but execution waits for all of them. Ray defaults to batch preparation. The scheduler also arranges preparation for manual retries.
+
+Use `inspect` to check the resolved settings. AgentX, AISBench and recommendation workloads specify `batch` with preparation concurrency 1. Set `evaluation.concurrency` for load points. Only benchmarks that need solving or private grading environments prepare them.
 
 ## Local Parallel Batch Preparation
 
@@ -87,7 +97,7 @@ Here preparation is limited to two and execution to four. Tasks enter readiness 
 
 Explicit network preparation failures may receive bounded recovery; other failures return directly. Failed prepared tasks retain diagnostics and become `invalid`; untouched tasks remain pending. `onError: abort` stops preparation/dispatch and cancels active work. Default `continue` runs others; preparation timeout permits ready/running tasks to finish but final run remains error. Network retries create new rounds/full attempts. Mode/concurrency changes require a new run. Same-configuration resume prepares only unfinished/invalid tasks and skips agent timeouts.
 
-`preparationRounds.tasks` records queueing, environment preparation, separate solve/verify durations, and Docker task-image/runtime/Solver durations and cache sources. Attempt `readiness` records waits for execution slots. Reports/duration metrics read offline; absent historical fields remain unknown. Preparation/execution overlap, so their times cannot simply be added as wall-clock duration.
+`preparationRounds[].units` records queueing, environment preparation, separate solve/verify durations, and Docker task-image/runtime/Solver durations and cache sources. Attempt `readiness` records waits for execution slots. Reports/duration metrics read offline; missing fields remain unknown. Preparation/execution overlap, so their times cannot simply be added as wall-clock duration.
 
 memory means completed in-process cache; shared means coalesced active preparation; image means existing image; built means new build; reference means explicitly supplied image. These are not BuildKit layer hit rates. Shared Solver installs are reused while tasks keep independent workspaces/containers. Ray rejects explicit pipeline and retains batch protocols.
 
@@ -95,7 +105,9 @@ Tasks with the same build inputs reuse Docker image tags in the same phase and s
 
 Local batch/pipeline emit `[prepare]` by default without `EVALUATOR_DEBUG`. Task image readiness prints index, ID, purpose, elapsed time, and source, e.g. `Task 1/50 task=workbuddy/xxx Task image build completed; purpose=solve; elapsed 120.0s; source=new build`. Reused/explicit images say `Task image ready`, without claiming rebuilds. Runtime/Solver work may remain; pipeline `Environment ready` means full task readiness. Ray returns preparation/execution activity too. See [live previews](usage.md#live-execution-previews) for interactive multi-task display.
 
-## Solve and Verification Resource Lifetimes
+## Solve and Verify Resource Lifecycle
+
+This section describes Harness tasks with separate solver and verification containers. Load tests and kernel evaluations define their own execution steps.
 
 Before export, Docker sessions stop the entire container process space, then start only a fixed Evaluator idle entry for controlled exports. Quiesced sessions reject task processes/writes. Verification containers start only after confirmed solve cleanup; cleanup failure prevents verification.
 

@@ -5,7 +5,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { harness } from "../fixtures/engine/fakes.js";
 import { runEngine } from "../../src/application/run-engine.js";
 import { EvaluatorError } from "../../src/core/errors/evaluator-error.js";
-import { planBenchmarkRun } from "../../src/plugins/benchmarks/shared/plan-run.js";
+import { planBenchmarkRun } from "../../src/domains/harness/benchmarks/plan-run.js";
 
 const cleanup: (() => Promise<void>)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0)) await close(); });
@@ -35,19 +35,18 @@ test.each(cases)("$mode / $code plans remaining tasks and obeys onError=$onError
 
   const snapshot = await runEngine({ components, config, signal: new AbortController().signal });
   expect(planned).toEqual(["a", "b", "c"]);
-  expect(snapshot.records.find(record => record.key.taskId === "b")).toMatchObject({
-    executionStatus: "failed", scoreStatus: "invalid", solve: null, verdict: null,
-    errors: [expect.objectContaining({ code, scope: "attempt" })],
+  expect(snapshot.records.find(record => record.key.unitId === "b")).toMatchObject({
+    executionStatus: "failed", assessment: { status: "unavailable" }, errors: [expect.objectContaining({ code, scope: "attempt" })],
   });
   if (onError === "continue") {
     expect(inputs.map(input => input.id).sort()).toEqual(["a", "c"]);
-    expect(snapshot.records.filter(record => record.scoreStatus === "valid")).toHaveLength(2);
-    expect(snapshot.pendingTaskIds).toEqual([]);
+    expect(snapshot.records.filter(record => record.assessment.status === "valid")).toHaveLength(2);
+    expect(snapshot.pendingUnitIds).toEqual([]);
   } else {
     expect(inputs).toEqual([]);
     expect(components.environment.materialize).not.toHaveBeenCalled();
     expect(snapshot.records).toHaveLength(1);
-    expect(snapshot.pendingTaskIds).toEqual(["a", "c"]);
+    expect(snapshot.pendingUnitIds).toEqual(["a", "c"]);
     expect(snapshot.run.status).toBe("error");
   }
 });

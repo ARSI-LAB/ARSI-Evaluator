@@ -9,12 +9,13 @@ test.each(["solver", "verifier", "benchmark-judge"])("retry rejects runtime-only
   try {
     const saved = {
       services: { default: { apiKey: role === "solver" ? "[runtime-provided]" : "${KEY}" }, judge: { apiKey: "[runtime-provided]" } },
-      solver: { service: "default" },
-      ...(role === "verifier" ? { verifier: { service: "judge" } } : {}),
+      protocol: "harness", runtimeSlot: "solver", components: { solver: { service: "default" },
+        ...(role === "verifier" ? { verifier: { service: "judge" } } : {}) },
+      ...(role === "benchmark-judge" ? { benchmarkServiceFields: ["judgeService"] } : {}),
       benchmark: { config: role === "benchmark-judge" ? { judgeService: "judge" } : {} },
     };
     await writeFile(join(root, "config.yaml"), JSON.stringify(saved));
-    await expect(retryRun({ run: root, taskIds: [] }, new AbortController().signal, () => {}))
+    await expect(retryRun({ run: root, unitIds: [] }, new AbortController().signal, () => {}))
       .rejects.toThrow(/runtime-only credential/);
     expect(await readdir(root)).toEqual(["config.yaml"]);
   } finally { await rm(root, { recursive: true, force: true }); }

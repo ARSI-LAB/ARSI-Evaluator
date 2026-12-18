@@ -1,3 +1,4 @@
+import { isHarnessBenchmark } from "../../src/domains/harness/contracts.js";
 import "../fixtures/network-fetch.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -6,7 +7,7 @@ import { Context } from "@deepseek-ai/cordis";
 import { expect, test, vi } from "vitest";
 import { apply as registerEvaluator } from "../../src/application/plugins/registry.js";
 import * as builtins from "../../src/plugins/index.js";
-import { DefinedBenchmark } from "../../src/plugins/benchmarks/agent-harness/definitions/defined-benchmark.js";
+import { DefinedBenchmark } from "../../src/domains/harness/benchmarks/definitions/defined-benchmark.js";
 import { completeJudge } from "../../src/infrastructure/models/judge.js";
 
 vi.mock("../../src/infrastructure/models/judge.js", () => ({ completeJudge: vi.fn() }));
@@ -41,12 +42,13 @@ test("DefinedBenchmark loads locked JSONL tasks, scores answers, and resumes fro
       model,
       auth,
       services: { default: { model, auth }, judge: { model, auth } },
-      solverService: "default",
+      serviceName: "default",
       configDirectory: root,
       resolvePath(path: string) { return join(root, path); },
     };
     const selection = { name: "math500", config: { cacheDir: "dataset-cache", judgeService: "judge" } };
     const benchmark = await context.evaluator.create("benchmark", selection, runtime);
+    if (!isHarnessBenchmark(benchmark)) throw new Error("Unexpected benchmark contract");
     expect(benchmark).toBeInstanceOf(DefinedBenchmark);
 
     const signal = new AbortController().signal;
@@ -73,6 +75,7 @@ test("DefinedBenchmark loads locked JSONL tasks, scores answers, and resumes fro
 
     vi.stubGlobal("fetch", () => { throw new Error("Resume unexpectedly requested remote data"); });
     const resumed = await context.evaluator.create("benchmark", selection, runtime);
+    if (!isHarnessBenchmark(resumed)) throw new Error("Unexpected benchmark contract");
     expect(await resumed.resolveSource(lock, signal)).toEqual(lock);
     expect((await resumed.prepare(refs[1]!, lock, signal)).input.prompt).toContain("What is two plus three?");
   } finally {

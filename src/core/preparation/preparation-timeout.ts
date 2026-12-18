@@ -20,7 +20,7 @@ export function preparationTimeoutMs(seconds: number, label = "Preparation timeo
 
 /** Time only admitted work; callers retain and drain operations after cancellation. */
 export async function withPreparationTimeout<T>(
-  purpose: "solve" | "verify", baseSeconds: number, concurrency: number, signal: AbortSignal,
+  purpose: string, baseSeconds: number, concurrency: number, signal: AbortSignal,
   work: (signal: AbortSignal) => Promise<T>, observe?: (timing: PreparationStageTiming) => void,
   elapsedMs = 0,
 ): Promise<T> {

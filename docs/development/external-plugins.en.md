@@ -77,21 +77,14 @@ Create `tsconfig.json`:
 
 ## 2. Implement and compile the plugin
 
-Use component types exported from the package root. Cordis's `Context` type does not declare the `evaluator` service that Evaluator injects. Declare the `register()` signature used by these examples in `src/context.ts`. The `inject` declaration tells Cordis which service the plugin needs at runtime.
+Use the public registry type to declare the subset needed by this plugin in `src/context.ts`.
 
 ```ts
 import type { Context } from "@deepseek-ai/cordis";
-import type { PluginConfigValidator, PluginFactory, PluginRole } from "arsi-evaluator";
+import type { EvaluatorRegistry } from "arsi-evaluator";
 
 export type EvaluatorPluginContext = Context & {
-  evaluator: {
-    register<R extends PluginRole, T>(
-      role: R,
-      name: string,
-      validate: PluginConfigValidator<T>,
-      factory: PluginFactory<R, T>,
-    ): () => Promise<void>;
-  };
+  evaluator: Pick<EvaluatorRegistry, "register" | "registerComponent">;
 };
 ```
 
@@ -117,17 +110,21 @@ export function apply(ctx: EvaluatorPluginContext): void {
     (): Metrics => ({
       name: "valid-count",
       async compute(snapshot) {
-        return {
-          valid: snapshot.records.filter(record => record.scoreStatus === "valid").length,
-          selected: snapshot.run.taskIds.length,
+        const value = {
+          valid: snapshot.records.filter(record => record.assessment.status === "valid").length,
+          selected: snapshot.run.units.length,
         };
+        return { value, files: [{ category: "quality", group: "valid-count",
+          version: 1, status: "complete", scope: "selected-results",
+          definitions: [{ id: "valid-count", version: 1, unit: "count", population: "selected-units",
+            aggregation: "count", samples: snapshot.run.units.length }], data: value }] };
       },
     }),
   );
 }
 ```
 
-`valid` counts valid scoring outcomes, not correct answers. Performance evaluations use `scoreStatus: not-applicable` and are excluded. The metric reads saved snapshots only, needs no model key, and works when rebuilding reports offline.
+`valid` counts all valid assessments, including successful measurements with no correctness label. For correct answers, additionally check `record.assessment.passed === true`. This metric needs only the saved snapshot.
 
 Install and build for the first time:
 
@@ -138,24 +135,25 @@ pnpm build
 
 Commit the plugin's own `pnpm-lock.yaml` after the first installation; use `pnpm install --frozen-lockfile` thereafter. Rebuild after editing TypeScript. Evaluator rejects `.ts` entry points, and its root build does not compile this independent project.
 
-Other components use the same `register(role, name, validate, factory)` API. Import public types from the package root, not `arsi-evaluator/src/...`. Keep `validate` free of resource allocation. Factories can resolve experiment-relative paths with `runtime.resolvePath()`. Register long-lived resources with the plugin scope, for example `ctx.effect(() => () => resource.close())`; release attempt resources through their session contracts. See [component contracts and lifecycles](plugins.en.md).
+For host roles use `register`. For domain slots use `registerComponent` with a versioned contract. Import public types from `arsi-evaluator`. Validate settings without starting work or allocating resources.
 
 ### Solver in a standalone project
 
-Use the project structure from step 1. Save the [fixed-answer Solver implementation](add-solver.en.md#minimal-example) as `src/fixed-answer.ts` in the standalone project. Change the Solver type import to `import type { Solver } from "arsi-evaluator"`. Use this `src/index.ts` and run `pnpm build` in the standalone project.
+Use the project structure from step 1. Save the [fixed-answer Solver implementation](add-solver.en.md#minimal-example) as `src/fixed-answer.ts` in the standalone project. Import both the writer and the Solver type with `import { TrajectoryWriter, type Solver } from "arsi-evaluator"`. Use this `src/index.ts` and run `pnpm build` in the standalone project.
 
 ```ts
+import { solverContract } from "arsi-evaluator";
 import type { EvaluatorPluginContext } from "./context.js";
 import { createFixedAnswerSolver, parseFixedAnswerConfig } from "./fixed-answer.js";
 
 export const inject = ["evaluator"];
 
 export function apply(ctx: EvaluatorPluginContext): void {
-  ctx.evaluator.register("solver", "external-fixed-answer", parseFixedAnswerConfig, createFixedAnswerSolver);
+  ctx.evaluator.registerComponent(solverContract, "external-fixed-answer", parseFixedAnswerConfig, createFixedAnswerSolver);
 }
 ```
 
-Follow step 3 to write a file-based patch with `name` set to `./dist/index.js` and an `id` such as `custom-solver`. Save `experiment.yaml` and `gpqa.csv` from the Solver example in the standalone project. Set `benchmark.solver.name` to `external-fixed-answer` in the YAML and set `EXAMPLE_SOLVER_KEY` as shown in the example. Run these commands in the standalone project.
+Follow step 3 to write a file-based patch with `name` set to `./dist/index.js` and an `id` such as `custom-solver`. Save `experiment.yaml` and `gpqa.csv` from the Solver example in the standalone project. Set `evaluation.solver.name` to `external-fixed-answer` in the YAML and set `EXAMPLE_SOLVER_KEY` as shown in the example. Run these commands in the standalone project.
 
 ```bash
 arsi-evaluator inspect experiment.yaml --patch cordis.patch.yaml
@@ -206,9 +204,6 @@ services:
     api_key: ${MODEL_API_KEY}
 benchmark:
   name: gsm8k
-  solver:
-    name: simpleagent
-    service: default
 environment: local
 scheduler:
   name: local
@@ -220,21 +215,25 @@ metrics:
   - name: valid-count
     config: {}
 run:
-  maxTasks: 1
+  maxUnits: 1
 output:
   directory: ./results
+evaluation:
+  solver:
+    name: simpleagent
+    service: default
 ```
 
-An explicit `metrics` list replaces the defaults, so retain any built-in metrics you need. Other roles use these field paths, each containing its own `{ name, config }` selection:
+An explicit `metrics` list replaces the defaults. This example keeps three common metrics and adds `valid-count`. The configuration depends on what the module registers.
 
-| Role | User YAML location |
+| Registration | Where to configure it |
 | --- | --- |
-| `benchmark` | `benchmark` |
-| `solver` / `verifier` | `benchmark.solver` / `benchmark.verifier` |
-| `environment` / `scheduler` / `store` / `reporter` | Same-named top-level field |
-| `metrics` | Entry in the top-level `metrics` list |
+| Shared role via `register` | Top-level `benchmark`, `environment`, `scheduler`, `store`, `reporter` or the `metrics` list |
+| Harness component via `registerComponent` | `evaluation.solver` or `evaluation.verifier`. Use `service` to select a declared model service when needed |
+| Inference driver via `registerComponent` | Selected by the inference protocol and profile. See [targets and workloads](../users/benchmarks/inference-workloads.md) |
+| New protocol via `registerDomain` | Top-level `protocol` selects the name and `evaluation` supplies the options. See the [memory example](add-domain.en.md) |
 
-Select the Solver model service through `benchmark.solver.service`; a model-backed Verifier uses `benchmark.verifier.service`. Private configuration belongs in the component's `config`, not in the patch. For Profile defaults, see [Benchmark development](benchmarks.en.md).
+The patch only locates code. See [benchmark development](benchmarks.en.md) for defaults.
 
 ## 5. Validate loading and run
 
@@ -248,7 +247,7 @@ arsi-evaluator run experiment.yaml --patch cordis.patch.yaml
 
 - `inspect` validates the experiment configuration, registered component names, and plugin options. It prints the resolved experiment configuration and redacted network settings.
 - `--dry-run` also resolves the dataset, enumerates tasks, and selects them; it may download data. It does not call the Solver or validate metric computation, report rendering, and every runtime capability.
-- A real run calls the model. Inspect `metrics.valid-count` in the output run's `metrics.json`. This example selects one task; `valid` depends on its scoring status. The built-in Markdown reporter does not guarantee display of arbitrary custom metrics, so verify the JSON first.
+- A real run calls the model. Read `data` in `metrics/quality/valid-count.json`. The example selects one unit. Its validity depends on the actual assessment.
 
 `--patch` adds plugins to the default set, with a path relative to the working directory. Module paths and package resolution are relative to the patch directory. Experiment output and factory paths resolved by `resolvePath()` are relative to the experiment YAML.
 
@@ -301,3 +300,7 @@ Local loading does not prove Ray compatibility. Plugins must also satisfy remote
 | Plugin missing during report rebuild | Check the original patch project, compiled files, and dependencies |
 
 Before delivery, verify compilation, patch loading, rejection of unknown fields, a controlled run, custom result fields, and offline report rebuilding. Resource-owning plugins also need failure and cancellation cleanup checks; Ray deployment requires separate node validation. See the independently packaged [DocOps plugin](../../plugins/docops/README.md) and [plugin error handling](diagnostics.en.md).
+
+[Artifact specification](../users/reference/artifacts.md)
+
+[Resource lifecycle and extension points](resource-lifecycle.en.md)

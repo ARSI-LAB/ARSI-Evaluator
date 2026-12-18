@@ -4,6 +4,7 @@ import type { Deployment } from "./deployment.js";
 import type { JsonValue } from "../core/contracts/task.js";
 
 export type LoadedConfig = ExecutionConfig & {
+  requirements?: Partial<import("../core/contracts/diagnostics.js").NetworkProbePlan>[];
   deployment?: Deployment;
   publicExperiment?: JsonValue;
   /** Input names for inspection and export. Workers receive only resolved services. */

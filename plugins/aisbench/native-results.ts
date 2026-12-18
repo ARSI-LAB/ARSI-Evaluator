@@ -1,12 +1,13 @@
+import { serviceMetricFiles } from "arsi-evaluator";
+import { inferenceResult } from "arsi-evaluator";
 import { glob, readFile } from "node:fs/promises";
 import { dirname, join, posix } from "node:path";
-import type { AttemptRecord, JsonValue, Metrics, Reporter, ResultSnapshot } from "arsi-evaluator";
+import type { AttemptRecord, JsonValue, Metrics, ReportContributor, ResultSnapshot } from "arsi-evaluator";
 import { parseCsv } from "./ssh/csv.js";
 import { pointStatus, recordsByTask } from "./metrics.js";
 import { expectRecord } from "./validation.js";
-import { escaped } from "./reporter.js";
 import { aisbenchMeasurementFiles } from "./measurement-files.js";
-import { measurementDirectory } from "arsi-evaluator";
+import { resultDirectory } from "arsi-evaluator";
 import type { NativeConfig } from "./native-config.js";
 
 type Group = { model: string; dataset: string; concurrency: number | null; status: string; file: string | null;
@@ -85,13 +86,15 @@ export async function readNativeGroups(root: string, concurrency?: number[], exp
   return [...groups.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([, group]) => group);
 }
 
-function phaseResults(record: AttemptRecord | undefined, taskId: string, digest: unknown) {
+function phaseResults(record: AttemptRecord | undefined, unitId: string, digest: unknown) {
   if (!record) return;
-  const steps = record.steps ?? [{ name: "", solve: record.solve, verdict: record.verdict, errors: record.errors }];
+  const result = inferenceResult(record);
+  if (!result || (!result.steps && pointStatus(record) !== "completed")) return;
+  const steps = result.steps ?? [{ name: "", measurement: result.measurement, verdict: result.verdict, errors: record.errors }];
   const groups: JsonValue[] = [], collections: JsonValue[] = [];
   let managed = false, formal = false;
   for (const step of steps) {
-    const raw = step.solve?.observations;
+    const raw = step.measurement?.observations;
     const data = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : undefined;
     const phase = step.name || data?.phase;
     if (phase !== "profiling" && phase !== "performance") continue;
@@ -101,7 +104,7 @@ function phaseResults(record: AttemptRecord | undefined, taskId: string, digest:
       if (phase === "profiling") collections.push({ dataset: "diagnostic", profiling: { status: "failed", error: step.errors.map(e => e.message).join(", ") || "Incomplete diagnostic" } });
       continue;
     }
-    if (data.phase !== phase || data.kind !== "aisbench-native" || data.taskId !== taskId || data.bundleDigest !== digest || !Array.isArray(data.groups))
+    if (data.schemaVersion !== 2 || data.phase !== phase || data.kind !== "aisbench" || data.unitId !== unitId || data.bundleDigest !== digest || !Array.isArray(data.groups))
       throw new TypeError("Invalid AISBench phase evidence");
     if (phase === "performance") groups.push(...data.groups);
     if (Array.isArray(data.collections)) collections.push(...data.collections);
@@ -110,34 +113,48 @@ function phaseResults(record: AttemptRecord | undefined, taskId: string, digest:
   const success = (!formal || groups.length > 0) && groups.every(g => expectRecord(g, "group").status === "measured") &&
     collections.every(c => { const p = expectRecord(c, "collection"); return [p.engine, p.profiling].every(s => s === undefined || expectRecord(s, "section").status === "measured"); });
   const state = pointStatus(record);
-  if (record.steps && !record.steps.some(s => s.name === "profiling"))
+  if (result.steps && !result.steps.some(s => s.name === "profiling"))
     collections.push({ dataset: "diagnostic", profiling: { status: "skipped", error: "Formal measurement did not complete" } });
-  return { taskId, status: state === "completed" && (groups.length || collections.length) && success ? "measured"
+  return { unitId, status: state === "completed" && (groups.length || collections.length) && success ? "measured"
     : groups.length || collections.length ? "partial" : state, groups, collections, managed: true };
 }
 
-export class NativePerformanceMetrics implements Metrics {
-  readonly measurementFiles = aisbenchMeasurementFiles;
-  readonly name = "aisbench-native-performance";
+export class AisbenchPerformanceMetrics implements Metrics {
+  readonly reporting = aisbenchReport;
+  readonly series = aisbenchMeasurementFiles;
+  readonly name = "aisbench-performance";
   async compute(snapshot: ResultSnapshot) {
-    if (snapshot.run.evaluationKind !== "performance" || snapshot.run.source?.source !== "aisbench:native") return { applicable: false, points: [] };
+    const value = await this.calculate(snapshot);
+    const series = this.series(snapshot, value);
+    return { value, files: serviceMetricFiles(series.length ? series : [{
+      path: "service/requests", points: [], status: { service: "unavailable" },
+    }]) };
+  }
+
+  async calculate(snapshot: ResultSnapshot) {
+    if (snapshot.run.protocol.resultSchema !== "inference.measurement" || snapshot.run.source?.source !== "aisbench") return { applicable: false, points: [] };
     const records = recordsByTask(snapshot);
     const digest = expectRecord(snapshot.run.source.metadata, "AISBench source").bundleDigest;
-    const points = snapshot.run.taskIds.map((taskId): { taskId: string; status: string; groups: JsonValue[]; collections?: JsonValue[]; manifestPath?: string; managed?: boolean } => {
-      const record = records.get(taskId);
+    const points = snapshot.run.units.map(unit => unit.id).map((unitId): { unitId: string; status: string; groups: JsonValue[]; collections?: JsonValue[]; manifestPath?: string; managed?: boolean } => {
+      const record = records.get(unitId);
       const status = pointStatus(record);
-      const phases = phaseResults(record, taskId, digest);
+      const raw = record && inferenceResult(record)?.measurement?.observations;
+      const provenance = snapshot.run.runtimeProvenance;
+      if (raw && provenance && (typeof raw !== "object" || Array.isArray(raw) ||
+          provenance.bundleDigest !== raw.bundleDigest || provenance.aisbenchVersion !== raw.aisbenchVersion))
+        throw new TypeError("AISBench measurement differs from runtime provenance");
+      const phases = phaseResults(record, unitId, digest);
       if (phases) return phases;
-      if (status !== "completed") return { taskId, status, groups: [] };
-      const evidence = expectRecord(record?.solve?.observations, "native AISBench evidence");
-      if (evidence.kind !== "aisbench-native" || evidence.schemaVersion !== 1 || evidence.bundleDigest !== digest ||
-          evidence.taskId !== taskId || !Array.isArray(evidence.groups)) throw new TypeError("Invalid native AISBench evidence");
+      if (status !== "completed") return { unitId, status, groups: [] };
+      const evidence = expectRecord(inferenceResult(record)?.measurement?.observations, "native AISBench evidence");
+      if (evidence.kind !== "aisbench" || evidence.schemaVersion !== 2 || evidence.bundleDigest !== digest ||
+          evidence.unitId !== unitId || !Array.isArray(evidence.groups)) throw new TypeError("Invalid native AISBench evidence");
       const groups: JsonValue[] = evidence.groups;
       if (evidence.datasetOperation) {
         const op = expectRecord(evidence.datasetOperation, "multimodal operation");
         if ((op.action !== "prepare" && op.action !== "validate") || typeof op.manifestPath !== "string" || groups.length)
           throw new TypeError("Invalid AISBench multimodal operation evidence");
-        return { taskId, status: op.action === "prepare" ? "prepared" : "validated", manifestPath: op.manifestPath, groups };
+        return { unitId, status: op.action === "prepare" ? "prepared" : "validated", manifestPath: op.manifestPath, groups };
       }
       const collections = evidence.collections;
       if (collections !== undefined && !Array.isArray(collections)) throw new TypeError("Invalid AISBench service collections");
@@ -147,85 +164,84 @@ export class NativePerformanceMetrics implements Metrics {
           return p.performanceStatus === "measured" && [p.engine, p.profiling].every(part =>
             part === undefined || expectRecord(part, "AISBench collection").status === "measured");
         }));
-      return { taskId, status: !groups.length ? "unrecognized" : complete ? "measured" : "partial", groups,
+      return { unitId, status: !groups.length ? "unrecognized" : complete ? "measured" : "partial", groups,
         ...(collections ? { collections } : {}) };
     });
     return { applicable: true, points };
   }
 }
 
-export class NativeMarkdownReporter implements Reporter {
-  async render(snapshot: ResultSnapshot) {
-    const { points } = await new NativePerformanceMetrics().compute(snapshot);
-    const lines = ["# AISBench 原生性能报告", "", `Run ${escaped(snapshot.run.runId)} · ${escaped(snapshot.run.status)}`, ""];
-    if (snapshot.run.resultLayout) lines.push("[分类指标](metrics/index.json)", "");
+export const aisbenchReport: ReportContributor = {
+  renderedMetrics: ["aisbench-performance"],
+  id: "aisbench",
+  async sections({ snapshot, evidenceRoot }) {
+    const { points } = await new AisbenchPerformanceMetrics().calculate(snapshot);
+    const blocks: import("arsi-evaluator").ReportBlock[] = [{ type: "heading", level: 2, text: "AISBench" }];
+    const text = (value: string) => blocks.push({ type: "text", text: value });
+    const cells = (...values: unknown[]) => values.map(v => typeof v === "number" ? v : String(v ?? "—"));
+    const records = new Map(snapshot.records.map(r => [r.key.unitId, r]));
     for (const point of points) {
-      const root = snapshot.run.resultLayout ? measurementDirectory(snapshot.run.resultLayout.points[point.taskId]) + "/" : "";
-      lines.push(`## ${escaped(point.taskId)} · ${escaped(point.status)}`, "");
-      if (point.manifestPath) lines.push(`远端多模态数据清单 ${escaped(point.manifestPath)}`, "");
-      else if (!point.groups.length && !point.collections?.some(c => expectRecord(c, "collection").profiling)) lines.push("未取得可识别的原生性能测量。请查看该测量点的日志和 outputs 目录。", "");
+      const record = records.get(point.unitId);
+      const root = record ? evidenceRoot + resultDirectory(snapshot.run, record.key) + "/" : "";
+      blocks.push({ type: "heading", level: 2, text: point.unitId + " · " + point.status });
+      if (point.manifestPath) text("远端多模态数据清单 " + point.manifestPath);
+      else if (!point.groups.length && !point.collections?.some(c => expectRecord(c, "collection").profiling))
+        text("未取得可识别的原生性能测量。请查看该测量点的日志和 outputs 目录。");
       for (const value of point.groups) {
         const group = expectRecord(value, "native performance group");
-        lines.push(`### ${escaped(String(group.model))} / ${escaped(String(group.dataset))}`, "",
-          `状态 ${escaped(String(group.status))} · 配置并发 ${escaped(String(group.concurrency ?? "—"))}`, "");
-        if (typeof group.file === "string") lines.push(`原生文件 ${escaped((root ? root + "performance/" : "") + group.file)}`, "");
-        lines.push("| 原生指标 | 结果 |", "| --- | --- |");
-        for (const [key, amounts] of Object.entries(expectRecord(group.totals, "native totals")))
-          lines.push(`| ${escaped(key)} | ${escaped(JSON.stringify(amounts))} |`);
-        lines.push("");
+        blocks.push({ type: "heading", level: 3, text: String(group.model) + " / " + String(group.dataset) });
+        text("状态 " + String(group.status) + " · 配置并发 " + String(group.concurrency ?? "—"));
+        if (group.workload) text(JSON.stringify(group.workload));
+        if (typeof group.file === "string") text("原生文件 " + (root ? root + "performance/" : "") + group.file);
+        blocks.push({ type: "table", columns: ["原生指标", "结果"],
+          rows: Object.entries(expectRecord(group.totals, "native totals")).map(([key, value]) => [key, JSON.stringify(value)]) });
         if (Array.isArray(group.statistics) && group.statistics.length) {
-          const headers = Object.keys(expectRecord(group.statistics[0], "native statistics"));
-          lines.push("| " + headers.map(escaped).join(" | ") + " |", "| " + headers.map(() => "---").join(" | ") + " |");
-          for (const row of group.statistics) {
+          const columns = Object.keys(expectRecord(group.statistics[0], "native statistics"));
+          blocks.push({ type: "table", columns, rows: group.statistics.map(row => {
             const fields = expectRecord(row, "native statistics");
-            lines.push("| " + headers.map(key => escaped(String(fields[key] ?? ""))).join(" | ") + " |");
-          }
-          lines.push("");
+            return cells(...columns.map(key => fields[key] ?? ""));
+          }) });
         }
       }
       for (const item of ("collections" in point ? point.collections : undefined) ?? []) {
         const p = expectRecord(item, "AISBench service point");
         const title = point.managed ? (p.profiling ? "诊断轮" : "正式轮") : "服务端采集";
-        lines.push(`### ${title} · ${escaped(String(p.dataset ?? "—"))} · 并发 ${escaped(String(p.concurrency ?? "—"))}`, "");
-        if (p.error) lines.push(escaped(String(p.error)), "");
+        blocks.push({ type: "heading", level: 3, text: title + " · " + String(p.dataset ?? "—") + " · 并发 " + String(p.concurrency ?? "—") });
+        if (p.error) text(String(p.error));
         if (p.engine) {
           const engine = expectRecord(p.engine, "engine metrics");
           const window = expectRecord(engine.window ?? {}, "engine window");
-          lines.push(`推理引擎指标 · ${escaped(String(engine.status))}`, "",
-            "| 服务端指标 | 压测前 | 窗口均值 | 窗口峰值 | 压测后 | 计数器增量 |", "| --- | ---: | ---: | ---: | ---: | ---: |");
-          for (const raw of Array.isArray(engine.series) ? engine.series : []) {
-            const row = expectRecord(raw, "engine metric");
-            const samples = expectRecord(window[String(row.series)] ?? {}, "engine samples");
-            lines.push("| " + [row.series, row.before, samples.mean, samples.peak, row.after, row.delta].map(v => escaped(String(v ?? "—"))).join(" | ") + " |");
-          }
-          lines.push("");
-          if (Array.isArray(engine.missing) && engine.missing.length) lines.push("缺少指标 " + escaped(engine.missing.join(", ")), "");
-          if (Array.isArray(engine.errors)) for (const error of engine.errors) lines.push(escaped(String(error)), "");
+          text("推理引擎指标 · " + String(engine.status));
+          blocks.push({ type: "table", columns: ["服务端指标", "压测前", "窗口均值", "窗口峰值", "压测后", "计数器增量"],
+            rows: (Array.isArray(engine.series) ? engine.series : []).map(raw => {
+              const row = expectRecord(raw, "engine metric");
+              const samples = expectRecord(window[String(row.series)] ?? {}, "engine samples");
+              return cells(row.series, row.before, samples.mean, samples.peak, row.after, row.delta);
+            }) });
+          if (Array.isArray(engine.missing) && engine.missing.length) text("缺少指标 " + engine.missing.join(", "));
+          if (Array.isArray(engine.errors)) for (const error of engine.errors) text(String(error));
         }
         if (p.profiling) {
           const profile = expectRecord(p.profiling, "profiling");
-          lines.push(`Ascend profiling · ${escaped(String(profile.status))}`, "");
-          if (profile.error) lines.push(escaped(String(profile.error)), "");
+          text("Ascend profiling · " + String(profile.status));
+          if (profile.error) text(String(profile.error));
           if (profile.categories) {
-            lines.push("| 诊断指标 | 采集状态 | 数据来源或缺失原因 |", "| --- | --- | --- |");
-            for (const [name, raw] of Object.entries(expectRecord(profile.categories, "profiling categories"))) {
-              const category = expectRecord(raw, "profiling category");
-              lines.push("| " + [name, category.status, category.reason ?? category.source].map(v => escaped(String(v ?? "—"))).join(" | ") + " |");
-            }
-            lines.push("");
+            blocks.push({ type: "table", columns: ["诊断指标", "采集状态", "数据来源或缺失原因"],
+              rows: Object.entries(expectRecord(profile.categories, "profiling categories")).map(([name, raw]) => {
+                const category = expectRecord(raw, "profiling category");
+                return cells(name, category.status, category.reason ?? category.source);
+              }) });
           }
-          if (profile.traceDirectory) lines.push("服务端 trace 目录 " + escaped(String(profile.traceDirectory)), "");
+          if (profile.traceDirectory) text("服务端 trace 目录 " + String(profile.traceDirectory));
           for (const raw of Array.isArray(profile.exports) ? profile.exports : []) {
             const rank = expectRecord(raw, "Ascend export");
-            lines.push("导出文件 " + escaped(root + (point.managed ? "profiling/" : "") + String(rank.artifactDirectory)), "",
-              "| 设备证据 | 算子设备耗时 (µs) | 算子 Host 耗时 (µs) | Kernel 数 | Kernel 执行 (µs) | Kernel 等待 (µs) |",
-              "| --- | ---: | ---: | ---: | ---: | ---: |",
-              "| " + [rank.deviceEvidence, rank.operatorDeviceUs, rank.operatorHostUs, rank.kernelCount, rank.kernelDurationUs,
-                rank.kernelWaitUs].map(v => escaped(String(v ?? "—"))).join(" | ") + " |", "");
+            text("导出文件 " + root + (point.managed ? "profiling/" : "") + String(rank.artifactDirectory));
+            blocks.push({ type: "table", columns: ["设备证据", "算子设备耗时 (µs)", "算子 Host 耗时 (µs)", "Kernel 数", "Kernel 执行 (µs)", "Kernel 等待 (µs)"],
+              rows: [cells(rank.deviceEvidence, rank.operatorDeviceUs, rank.operatorHostUs, rank.kernelCount, rank.kernelDurationUs, rank.kernelWaitUs)] });
           }
         }
       }
     }
-    return lines.join("\n");
-  }
-}
+    return [{ id: "aisbench", blocks }];
+  },
+};

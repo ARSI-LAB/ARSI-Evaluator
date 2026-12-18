@@ -1,14 +1,17 @@
+import { operatorResult } from "../../src/domains/operator/benchmarks/protocol.js";
+import { KernelBenchmark, parseKernelConfig } from "../../src/domains/operator/benchmarks/kernel/index.js";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { afterEach, expect, test } from "vitest";
-import { safeTaskKey } from "../../src/core/artifacts/artifacts.js";
+import { unitDigest } from "../../src/core/artifacts/artifacts.js";
 import { rebuildReport } from "../../src/application/report/index.js";
 import { Evaluator } from "../../src/application/evaluator.js";
 
 const roots: string[] = [];
 afterEach(async () => { await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
 
-async function runOperation(operation: "precision" | "bench" | "full-call" | undefined, status: string, candidateMs: number | null) {
+async function prepareOperation(operation: "precision" | "bench" | "full-call" | undefined, status: string, candidateMs: number | null,
+  mixed?: "abort" | "continue") {
   await mkdir(".scratch", { recursive: true });
   const root = await mkdtemp(resolve(".scratch/kernel-operation-"));
   roots.push(root);
@@ -42,51 +45,89 @@ process.stdin.on("end", () => {
 });
 `, { mode: 0o755 });
   if (operation === "full-call") await writeFile(join(root, "replay.py"), "# synthetic adapter");
-  await writeFile(join(root, "tasks.json"), JSON.stringify({ tasks: [{ id: "candidate", problem: "problem.py", candidateRoot: "candidate",
-    candidate: "candidate/kernel.py", files: ["candidate/helper.py"], ...(operation === "full-call" ? { replay: "replay.py" } : {}), referenceKind: "pytorch" }] }));
+  const tasks = (mixed ? ["first", "missing-replay", "last"] : ["candidate"]).map(id => ({
+    id, problem: "problem.py", candidateRoot: "candidate", candidate: "candidate/kernel.py", files: ["candidate/helper.py"],
+    ...(operation === "full-call" && id !== "missing-replay" ? { replay: "replay.py" } : {}), referenceKind: "pytorch",
+  }));
+  await writeFile(join(root, "tasks.json"), JSON.stringify({ tasks }));
   const configPath = join(root, "experiment.yaml");
   await writeFile(configPath, JSON.stringify({
-    mode: "operator",
+    protocol: "operator",
+    ...(mixed && { run: { onError: mixed } }),
     benchmark: { name: "kernel", config: { operation, manifest: "tasks.json", python: worker, seeds: [42], warmup: 7, repeat: 11 } },
     output: { directory: "./results" },
   }));
+  return configPath;
+}
+
+test.skipIf(process.platform === "win32").each(["continue", "abort"] as const)(
+  "full-call isolates a missing replay according to run.onError=%s", async onError => {
+    const configPath = await prepareOperation("full-call", "passed", 1.25, onError);
+    const result = await new Evaluator().run({ configPath, env: {} });
+    if (result.kind !== "local") throw new Error("expected local run");
+    const { records, pendingUnitIds, run } = result.snapshot;
+    expect(run.status).toBe("error");
+    expect(records.find(record => record.key.unitId === "missing-replay")).toMatchObject({
+      executionStatus: "failed", assessment: { status: "unavailable" },
+      errors: [{ code: "TASK_DATA_INVALID", phase: "prepare", message: expect.stringContaining("replay") }],
+    });
+    const valid = ["first", "last"];
+    expect(records.filter(record => record.assessment.status === "valid").map(record => record.key.unitId).sort())
+      .toEqual(onError === "continue" ? valid : []);
+    expect(pendingUnitIds).toEqual(onError === "continue" ? [] : valid);
+  });
+
+test("changing a locked kernel input invalidates the entire plan even with a task-local error", async () => {
+  const root = dirname(await prepareOperation("full-call", "passed", 1.25, "continue"));
+  const benchmark = new KernelBenchmark(parseKernelConfig({ operation: "full-call", manifest: join(root, "tasks.json") }));
+  const signal = new AbortController().signal;
+  const source = await benchmark.resolveSource(null, signal);
+  const refs = [];
+  for await (const ref of benchmark.enumerate(source, signal)) refs.push(ref);
+  await writeFile(join(root, "candidate/helper.py"), "def run(x): return x + 1\n");
+  await expect(benchmark.planRun(refs, source, signal)).rejects.toThrow(/source changed/i);
+});
+
+async function runOperation(...args: Parameters<typeof prepareOperation>) {
+  const configPath = await prepareOperation(...args);
   const result = await new Evaluator().run({ configPath, env: {} });
   if (result.kind !== "local") throw new Error("expected local run");
-  const native = JSON.parse(await readFile(join(result.runDirectory, `tasks/${safeTaskKey("candidate")}/attempts/${result.snapshot.records[0]!.key.attemptId}/verifier/kernel-result.json`), "utf8"));
+  expect(result.snapshot.records[0]?.result?.payload).not.toHaveProperty("solve");
+  expect(result.snapshot.run.protocol).toMatchObject({ name: "operator", root: "kernels" });
+  const native = JSON.parse(await readFile(join(result.runDirectory, `kernels/candidate/attempts/${result.snapshot.records[0]!.key.attemptId}/${args[0] === "precision" || args[0] === undefined ? "correctness" : "performance"}/result.json`), "utf8"));
   return { ...result, native };
 }
 
 test.skipIf(process.platform === "win32").each([true, false])("YAML precision records correctness without performance (%s)", async passed => {
   const result = await runOperation("precision", passed ? "passed" : "incorrect", null);
-  expect(result.snapshot.run.evaluationKind).toBe("quality");
-  expect(result.snapshot.records[0]).toMatchObject({ executionStatus: "completed", scoreStatus: "valid",
-    verdict: { passed, score: passed ? 1 : 0, details: { operation: "precision", candidateMs: null, speedup: null } } });
+  expect(result.snapshot.records[0]).toMatchObject({ executionStatus: "completed", assessment: { status: "valid" },
+    result: { payload: { passed, score: passed ? 1 : 0, details: { operation: "precision", candidateMs: null, speedup: null } } } });
   expect(result.native.request).toMatchObject({ operation: "precision", seeds: [42], warmup: 7, repeat: 11 });
   expect(Object.keys(result.native.request.hashes)).toContain("data/candidate/helper.py");
 });
 
 test.skipIf(process.platform === "win32")("YAML bench publishes only candidate timing and no correctness score", async () => {
   const result = await runOperation("bench", "completed", 0.125);
-  expect(result.snapshot.run.evaluationKind).toBe("performance");
-  expect(result.snapshot.records[0]).toMatchObject({ executionStatus: "completed", scoreStatus: "not-applicable",
-    verdict: { passed: null, details: { operation: "bench", candidateMs: 0.125, timingScope: "triton-kernels" } } });
-  expect(result.snapshot.records[0]?.verdict).not.toHaveProperty("score");
+  expect(result.snapshot.records[0]).toMatchObject({ executionStatus: "completed", assessment: { status: "valid" },
+    result: { payload: { passed: null, details: { operation: "bench", candidateMs: 0.125, timingScope: "triton-kernels" } } } });
+  expect(operatorResult(result.snapshot.records[0]!)).not.toHaveProperty("score");
   const report = await readFile(join(result.runDirectory, "report.md"), "utf8");
   expect(report).toContain("0.125");
-  const metrics = JSON.parse(await readFile(join(result.runDirectory, "metrics.json"), "utf8"));
-  expect(metrics.metrics.kernel).toMatchObject({ measured: 1, passed: 0, rows: [{ candidateMs: 0.125, speedup: null, passed: null }] });
+  const metrics = JSON.parse(await readFile(join(result.runDirectory, "metrics/performance/latency.json"), "utf8"));
+  expect(metrics.data).toMatchObject({ measured: 1, passed: 0, rows: [{ candidateMs: 0.125, speedup: null, passed: null }] });
 });
 
 test.skipIf(process.platform === "win32")("YAML bench rejects an invalid duration without turning it into a candidate zero score", async () => {
   const result = await runOperation("bench", "completed", 0);
-  expect(result.snapshot.records[0]).toMatchObject({ executionStatus: "failed", scoreStatus: "not-applicable", verdict: { passed: null, details: { status: "unavailable" } } });
-  expect(result.snapshot.records[0]?.errors).toEqual(expect.arrayContaining([expect.objectContaining({ phase: "verify" })]));
+  expect(result.snapshot.records[0]).toMatchObject({ executionStatus: "failed", assessment: { status: "invalid" },
+    result: { payload: { passed: null, details: { status: "unavailable" } } } });
+  expect(result.snapshot.records[0]?.errors).toEqual(expect.arrayContaining([expect.objectContaining({ phase: "execute", stage: "evaluate" })]));
 });
 
 test.skipIf(process.platform === "win32")("omitting operation evaluates a local candidate and rebuilds its report without a service", async () => {
   const result = await runOperation(undefined, "incorrect", null);
   expect(result.native.request.operation).toBe("evaluate");
-  expect(result.snapshot.records[0]?.verdict).toMatchObject({ score: 0, passed: false });
+  expect(operatorResult(result.snapshot.records[0]!)).toMatchObject({ score: 0, passed: false });
   const file = join(result.runDirectory, "report.md");
   const report = await readFile(file, "utf8");
   await rm(file);
@@ -96,10 +137,10 @@ test.skipIf(process.platform === "win32")("omitting operation evaluates a local 
 
 test.skipIf(process.platform === "win32")("YAML full-call saves a locked replay and reports valid precision and complete-round latency", async () => {
   const result = await runOperation("full-call", "passed", 1.25);
-  expect(result.snapshot.records[0]).toMatchObject({ executionStatus: "completed", scoreStatus: "valid",
-    verdict: { passed: true, details: { fullCall: { meanMs: 1.25, invocationIds: ["i0"] } } } });
+  expect(result.snapshot.records[0]).toMatchObject({ executionStatus: "completed", assessment: { status: "valid" },
+    result: { payload: { passed: true, details: { fullCall: { meanMs: 1.25, invocationIds: ["i0"] } } } } });
   expect(result.native.request.hashes[result.native.request.replay]).toMatch(/^[0-9a-f]{64}$/);
-  const metrics = JSON.parse(await readFile(join(result.runDirectory, "metrics.json"), "utf8"));
-  expect(metrics.metrics.kernel).toMatchObject({ measured: 1, passed: 1, rows: [{ valid: true, candidateMs: 1.25, speedup: null }] });
+  const metrics = JSON.parse(await readFile(join(result.runDirectory, "metrics/performance/latency.json"), "utf8"));
+  expect(metrics.data).toMatchObject({ measured: 1, passed: 1, rows: [{ valid: true, candidateMs: 1.25, speedup: null }] });
   expect(await readFile(join(result.runDirectory, "report.md"), "utf8")).toContain("Full-call");
 });

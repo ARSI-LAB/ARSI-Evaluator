@@ -54,7 +54,7 @@ test.skipIf(process.env.EVALUATOR_TEST_DOCKER !== "1")(
       const inventory = new DockerImageInventory(command);
       const pull = createDockerImagePuller(inventory.command);
       const acquire = (phase: "solve" | "verify") => inventory.use(undefined, signal, () =>
-        acquireBaseImage(inventory, source, "linux/amd64", source, pull, signal, { taskId: name, phase }));
+        acquireBaseImage(inventory, source, "linux/amd64", source, pull, signal, { unitId: name, phase }));
       const first = await acquire("solve");
       images.add(first.reference);
       expect(first.reference).toBe(source);

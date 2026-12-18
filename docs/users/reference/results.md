@@ -1,0 +1,104 @@
+# Reading an evaluation
+
+> English | [中文](./results.zh-CN.md)
+
+Open `report.md` in the run directory printed by the CLI. To investigate one question, load point or kernel, start with `manifest.json` and open the corresponding `result.json`. **Execution, validity and correctness answer three separate questions.**
+
+## Find the files
+
+```mermaid
+flowchart TD
+    R["Run directory"] --> M["manifest.json<br/>Selection and recovery"]
+    R --> P["report.md<br/>Run summary"]
+    M --> J["results.jsonl"]
+    R --> I["metrics/index.json"]
+    M --> D["Find the attempt by protocol and unit"]
+    D --> A["result.json<br/>Execution, assessment and cleanup"]
+    D --> F["files.json<br/>Collected and missing files"]
+```
+
+The manifest identifies a run by `runId`. Each entry in `units` uses `id` to match the `unitId` in its result. Retries create new attempts. Steps within one question share the same attempt.
+
+| `protocol.name` | `protocol.root` | `result.schema` | What to read in `result.payload` |
+| --- | --- | --- | --- |
+| `harness` | `tasks` | `harness.result` | `solve` for the response, `verdict` for the judgement and optional `steps` for multi-step work |
+| `infer-engine` | `measurements` | `inference.measurement` | `measurement` for the observation, `verdict` for its checks and optional `steps` |
+| `operator` | `kernels` | `operator.evaluation` | `details` for correctness checks and measurements |
+
+A run using the built-in local store has the following layout. Some files are only present when the corresponding data was produced.
+
+```text
+<run-dir>/
+  manifest.json
+  config.yaml
+  report.md
+  results.jsonl
+  publication.json
+  metrics/index.json
+  metrics/<category>/<group>.json
+  <protocol.root>/<directory>/attempts/<attemptId>/
+    allocation.json
+    result.json
+    files.json
+```
+
+- Follow `path` in `results.jsonl` to the selected attempt. Use `directory` in `manifest.units` or `unitDirectory(manifest, unitId)` to locate all attempts.
+- Look up paths and statuses in `files` in `metrics/index.json` and read `data` in the category file. A null path means no file is available.
+- `files.json` lists files, checksums and missing items. `config.yaml` is the saved, redacted configuration. Edit the original experiment YAML to change a run.
+
+## Interpret an attempt
+
+In `result.json`, confirm `key.unitId` and `key.attemptId`, then check the following in order.
+
+1. **Did execution finish?** `executionStatus` is `completed`, `failed`, `timed-out` or `cancelled`. For errors, inspect `phase`, `code` and `message` in `errors`. Check `warnings` for nonfatal issues.
+2. **Is there a usable outcome?** `assessment.status` is `valid` for a usable conclusion. For `invalid` or `unavailable`, read `assessment.reason`. A complete evaluation requires a valid assessment and execution that completed or timed out.
+3. **What was the outcome?** Read `assessment.passed` and `assessment.score` only when present. A wrong answer can be a valid zero. Some tasks provide a continuous score only. A valid load test can omit both fields. Read its throughput and latency instead.
+4. **Is the evidence complete?** Check `collection.status` and enumerate `collection.groups`. Harness may include `execution-trace` and `work-products`. An unregistered group can be absent. Read `cleanupStatus` separately for resource release. Check `accounting.complete` when present and preserve unknown usage as unknown.
+
+| `collection.status` | What was saved |
+| --- | --- |
+| `not-produced` | No artifacts were saved and none were flagged as missing |
+| `complete` | Artifacts were saved and none were flagged as missing |
+| `partial` | Some artifacts were saved and others are missing |
+| `missing` | Artifacts are missing and none were saved |
+
+The report counts both `partial` and `missing` as incomplete. For example, if a Harbor archive export fails after a timeout or cancellation, look for `artifacts/artifacts.tar` in the `missing` list in `files.json`. For a multi-step task, check `steps/<name>/artifacts/artifacts.tar` for each step that ran. Archive completeness describes file collection. Check the assessment for correctness.
+
+With `evaluation.collect: all`, check `assessment.status` for the whole point, then inspect each pass in `result.payload.steps`. If the performance measurement succeeds but downloading its required files fails, the diagnostic pass is skipped. The point has `executionStatus: failed` and `assessment.status: invalid`. The performance pass keeps its own verdict and the overall `result.payload.verdict` is `null`.
+
+If `run.timeoutSeconds` expires during solving, Harness assigns a valid zero to the whole task. Both `result.payload.solve` and `result.payload.verdict` are `null`. For multi-step tasks, look in `result.payload.steps` for the steps that ran and `SOLVER_AGENT_TIMEOUT` on the interrupted step. Each step also has its own `steps/<name>/result.json`. If only the solve phase expires and the unit still has time, `evaluation.scoreAfterSolveTimeout` controls whether verification continues.
+
+With `evaluation.includeTaskAnswer` enabled, `result.payload.task` contains the current prompt and any reference answer the benchmark permits it to disclose. Input attachment metadata is recorded separately in `result.payload.inputAttachments` regardless of that setting.
+
+After a unit timeout or cancellation, Harness reads any saved trajectory. For example, if it already reports 12 input tokens, 20 output tokens and USD 0.01, the record keeps these values and sets `accounting.complete` to `false`. Use the figures to reconcile observed usage. The provider’s records determine final charges. Check `assessment` separately for scoring.
+
+Here is an excerpt from a graded response.
+
+```json
+{
+  "schemaVersion": 4,
+  "executionStatus": "completed",
+  "assessment": { "status": "valid", "passed": false, "score": 0 }
+}
+```
+
+Grading finished and the answer failed. An agent that runs out of time without a verdict can also receive a valid zero for `SOLVER_AGENT_TIMEOUT`. Investigate environment timeouts and missing verification separately. If a task's grading script can emit zero on script failure, check the test log and native scoring files too.
+
+`result` can be absent. Responses, measurements and verdicts may be null. Check the schema and version before using `harnessResult(record)`, `inferenceResult(record)` or `operatorResult(record)`. Aggregate the selected attempts to avoid counting retries as additional questions.
+
+## Rebuild a report or continue a run
+
+```bash
+arsi-evaluator report <run-dir>
+```
+
+`report` uses saved evidence and the reporting plugins without calling the model. It cannot recover missing measurements. Before continuing, check `protocol.recovery` in `manifest.json`.
+
+- `resume` allows `arsi-evaluator run <experiment.yaml> --resume <run-id>` with the original experiment. The evaluator checks configuration, source and version consistency. Only eligible failures qualify for [targeted retries](../network-retry.md).
+- `single-run` applies to a service-bound load test. Start a new run to repeat the test. Each run keeps its own set of measurements.
+
+The manifest and attempt records use version 4. Harness and inference payloads use version 1 and operator payloads use version 2. Open older runs with their original release.
+
+[Daily operations](../usage.md) · [Scoring](scoring.md) · [Errors](errors.md) · [CLI](cli.md)
+
+[Artifact specification](artifacts.md)

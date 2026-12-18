@@ -1,17 +1,17 @@
 import { assertJsonValue } from "../../core/validation/input.js";
 import type { PreparationRound, ResultSnapshot } from "../../core/contracts/result.js";
 import { fingerprintConfig } from "../../core/results/run-manifest.js";
-import { resolveRunStatus } from "../../core/results/task-result-resolver.js";
+import { resolveRunStatus } from "../../core/results/unit-result-resolver.js";
 
-function preparationForTask(round: PreparationRound, taskId: string): PreparationRound {
-  const tasks = round.tasks?.filter(task => task.taskId === taskId);
-  const timing = tasks?.[0];
+function preparationForTask(round: PreparationRound, unitId: string): PreparationRound {
+  const units = round.units?.filter(task => task.unitId === unitId);
+  const timing = units?.[0];
   const { error: _error, failure: _failure, ...rest } = round;
   let status: PreparationRound["status"] = "preparing";
   if (timing?.status === "ready" || timing?.status === "error" || timing?.status === "cancelled") status = timing.status;
-  return { ...rest, taskIds: [taskId],
-    ...(tasks ? { tasks } : {}),
-    ...(round.placements ? { placements: round.placements.filter(item => item.taskId === taskId) } : {}),
+  return { ...rest, unitIds: [unitId],
+    ...(units ? { units } : {}),
+    ...(round.placements ? { placements: round.placements.filter(item => item.unitId === unitId) } : {}),
     startedAt: timing?.queuedAt ?? round.startedAt,
     finishedAt: timing?.finishedAt ?? null,
     status,
@@ -21,16 +21,16 @@ function preparationForTask(round: PreparationRound, taskId: string): Preparatio
 }
 
 /** Select before computing metrics, including accounting for previous attempts. */
-export function taskReportSnapshot(snapshot: ResultSnapshot, taskId: string): ResultSnapshot {
-  if (!snapshot.run.taskIds.includes(taskId)) throw new TypeError(`Unknown report task: ${taskId}`);
+export function unitReportSnapshot(snapshot: ResultSnapshot, unitId: string): ResultSnapshot {
+  if (!snapshot.run.units.map(unit => unit.id).includes(unitId)) throw new TypeError(`Unknown report task: ${unitId}`);
   const scoped = { ...snapshot, run: { ...snapshot.run } };
-  scoped.records = scoped.records.filter(record => record.key.taskId === taskId);
-  scoped.pendingTaskIds = scoped.pendingTaskIds.filter(id => id === taskId);
-  if (scoped.attemptHistory) scoped.attemptHistory = scoped.attemptHistory.filter(attempt => attempt.key.taskId === taskId);
-  scoped.run.taskIds = [taskId];
+  scoped.records = scoped.records.filter(record => record.key.unitId === unitId);
+  scoped.pendingUnitIds = scoped.pendingUnitIds.filter(id => id === unitId);
+  if (scoped.attemptHistory) scoped.attemptHistory = scoped.attemptHistory.filter(attempt => attempt.key.unitId === unitId);
+  scoped.run.units = snapshot.run.units.filter(unit => unit.id === unitId);
   if (scoped.run.preparationRounds) scoped.run.preparationRounds = scoped.run.preparationRounds
-    .filter(round => round.taskIds.includes(taskId)).map(round => preparationForTask(round, taskId));
-  if (scoped.run.remoteAttempts) scoped.run.remoteAttempts = scoped.run.remoteAttempts.filter(attempt => attempt.key.taskId === taskId);
+    .filter(round => round.unitIds.includes(unitId)).map(round => preparationForTask(round, unitId));
+  if (scoped.run.remoteAttempts) scoped.run.remoteAttempts = scoped.run.remoteAttempts.filter(attempt => attempt.key.unitId === unitId);
   // Parent failures and wall time belong to the index, not to a different task.
   delete scoped.run.failure;
   delete scoped.run.initializationFailures;

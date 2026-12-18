@@ -1,6 +1,6 @@
 import type { ProcessHandle } from "../../core/contracts/environment.js";
-import type { SolveResult } from "../../core/contracts/result.js";
-import type { AttemptContext } from "../../core/contracts/solver.js";
+import type { SolveResult } from "../../domains/harness/contracts/result.js";
+import type { AttemptContext } from "../../core/contracts/component.js";
 import { classifyError } from "../../core/errors/classify.js";
 import { redactDiagnostic } from "../../core/errors/diagnostics.js";
 import { EvaluatorError } from "../../core/errors/evaluator-error.js";
@@ -26,7 +26,7 @@ export function consumeNativeCode(name: string, handle: ProcessHandle, context: 
     finish(exit, stderr) {
       if (exit.code !== 0 || exit.signal !== null || error) {
         const failure = classifyError(new Error(error || stderr || `${name} exited with code ${exit.code}`), {
-          phase: "solve", component: name, fallbackCode: error === undefined ? "SOLVER_PROCESS_CRASHED" : "SOLVER_RESULT_INCOMPLETE",
+          phase: "execute", stage: "solve", service: "model", component: name, fallbackCode: error === undefined ? "SOLVER_PROCESS_CRASHED" : "SOLVER_RESULT_INCOMPLETE",
         });
         throw new EvaluatorError(failure.code, failure.message, failure.details);
       }

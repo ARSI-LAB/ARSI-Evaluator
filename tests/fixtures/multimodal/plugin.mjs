@@ -5,6 +5,7 @@ import { parseTaskAttachments } from "arsi-evaluator";
 
 export const inject = ["evaluator"];
 export function apply(ctx) {
+  ctx.evaluator.registerProfile({ role: "benchmark", id: "multimodal-example", protocol: "harness" });
   ctx.evaluator.register("benchmark", "multimodal-example", value => {
     if (!value || typeof value !== "object" || Array.isArray(value) ||
         Object.keys(value).some(key => !["mode", "rendererVersion"].includes(key)) ||
@@ -29,7 +30,7 @@ export function apply(ctx) {
             config.mode === "native" ? { kind: "pdf", mode: "native" } :
               { kind: "pdf", mode: "pages", pages: [1], dpi: 144, rendererVersion: config.rendererVersion }) }]);
         return {
-          input: { id: ref.id, prompt: "Inspect the attached figure. Name the left and right colours in English. Reply with exactly two lowercase words, left first.", attachments },
+          id: ref.id, input: { id: ref.id, prompt: "Inspect the attached figure. Name the left and right colours in English. Reply with exactly two lowercase words, left first.", attachments },
           verification: { answer: "red blue" },
           solveEnv: { workdir: ".", image: null, initialFiles: [{ source, target: path }], runtime: [] },
           verifyEnv: null, transfer: null,

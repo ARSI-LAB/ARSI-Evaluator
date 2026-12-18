@@ -5,8 +5,9 @@ services:
     api_key: ${MODEL_API_KEY}
 benchmark:
   name: mmlu
+environment: local
+evaluation:
   solver:
     name: choice-logprobs
     config:
       thinking: disabled
-environment: local

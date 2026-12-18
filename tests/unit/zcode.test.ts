@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
 import type { ExitResult, ProcessHandle } from "../../src/core/contracts/environment.js";
 import type { ServiceBinding } from "../../src/core/contracts/plugin.js";
-import { parseZCodeConfig, ZCodeSolver } from "../../src/plugins/solvers/zcode.js";
+import { parseZCodeConfig, ZCodeSolver } from "../../src/domains/harness/solvers/zcode.js";
 import { consumeZCode } from "../../src/runtimes/zcode/protocol.js";
 
 const secrets = ["fixture-service-secret", "fixture-relay-token"];
@@ -14,8 +14,8 @@ afterEach(async () => { await Promise.all(roots.splice(0).map(root => rm(root, {
 async function context(signal = new AbortController().signal) {
   const agent = await mkdtemp(join(tmpdir(), "zcode-protocol-"));
   roots.push(agent);
-  return { key: { runId: "run", taskId: "task", attemptId: "attempt" },
-    paths: { root: agent, agent, verifier: agent, artifacts: agent }, signal };
+  return { key: { runId: "run", unitId: "task", attemptId: "attempt" },
+    paths: { root: agent, execution: agent, validation: agent, products: agent }, signal };
 }
 
 async function* chunks(...parts: string[]) {
@@ -40,7 +40,7 @@ test("ZCode preserves the native stream and links file tool evidence in ATIF", a
     complete, { ...result, response: "marker" },
   ];
   await consumeZCode(processWith(jsonl(...events)), attempt, secrets);
-  const doc = JSON.parse(await readFile(join(attempt.paths.agent, "trajectory.json"), "utf8"));
+  const doc = JSON.parse(await readFile(join(attempt.paths.execution, "trajectory.json"), "utf8"));
   expect(doc.extra.native_events).toEqual(events);
   expect(doc.steps.find((step: { tool_calls?: unknown }) => step.tool_calls)).toMatchObject({
     tool_calls: [{ tool_call_id: "r1", function_name: "Read", arguments: { file_path: "marker.txt" } }],
@@ -67,7 +67,7 @@ test("ZCode reads the final response and redacts both credentials without adding
     finalText: "答案 [redacted] [redacted]", usage: { inputTokens: 15, outputTokens: 8, totalTokens: 23 },
   });
   for (const name of ["session.jsonl", "trajectory.json", "stderr.log"]) {
-    const evidence = await readFile(join(attempt.paths.agent, name), "utf8");
+    const evidence = await readFile(join(attempt.paths.execution, name), "utf8");
     for (const secret of secrets) expect(evidence).not.toContain(secret);
   }
   await expect(consumeZCode(processWith(jsonl(complete, { type: "result", response: "" })), await context(), secrets))
@@ -87,7 +87,7 @@ test.each([
   const handle = processWith(output, code);
   await expect(consumeZCode(handle, attempt, secrets)).rejects.toMatchObject({ code: expected });
   expect(handle.stop).toHaveBeenCalledOnce();
-  expect(await readFile(join(attempt.paths.agent, "trajectory.json"), "utf8")).toContain('"type":"error"');
+  expect(await readFile(join(attempt.paths.execution, "trajectory.json"), "utf8")).toContain('"type":"error"');
 });
 
 test.each(["AbortError", "TimeoutError"])("ZCode stops the process and retains events on %s", async name => {
@@ -102,7 +102,7 @@ test.each(["AbortError", "TimeoutError"])("ZCode stops the process and retains e
   controller.abort(reason);
   await expect(solved).rejects.toBe(reason);
   expect(handle.stop).toHaveBeenCalledOnce();
-  expect(await readFile(join(attempt.paths.agent, "session.jsonl"), "utf8")).toContain("turn.started");
+  expect(await readFile(join(attempt.paths.execution, "session.jsonl"), "utf8")).toContain("turn.started");
 });
 
 test("ZCode validates service settings without requiring credentials during preparation", async () => {

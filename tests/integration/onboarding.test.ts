@@ -25,12 +25,12 @@ async function fixture() {
 export const inject = ["evaluator"];
 export function apply(ctx) {
   const event = value => appendFileSync(${JSON.stringify(events)}, value + "\\n");
-  ctx.evaluator.registerProfile({ id: "fixture", role: "benchmark", plugin: { name: "fixture", config: {} },
-    defaults: { environment: "local", benchmark: { solver: { name: "fixture-solver" } } } });
+  ctx.evaluator.registerProfile({ id: "fixture", role: "benchmark", protocol: "harness", plugin: { name: "fixture", config: {} },
+    defaults: { environment: "local", components: { solver: { name: "fixture-solver" } } } });
   ctx.evaluator.register("benchmark", "fixture", v => v, () => ({
     async resolveSource() { event("source"); return { source: "memory", revision: "1", files: [], metadata: null }; },
     async *enumerate() { yield { id: "a", recordKey: "a" }; },
-    async prepare() { return { input: { id: "a", prompt: "6 times 7" }, verification: "private-expected",
+    async prepare() { return { id: "a", input: { id: "a", prompt: "6 times 7" }, verification: "private-expected",
       solveEnv: { workdir: ".", image: null, initialFiles: [], runtime: [] }, verifyEnv: null, transfer: null }; },
     async verify(task, result) { return { score: result.finalText === "42" ? 1 : 0, passed: result.finalText === "42", details: {} }; }
   }), undefined, {
@@ -39,10 +39,10 @@ export function apply(ctx) {
       await check("fixture dependency", async () => { if (config.unavailable) throw new Error(process.env.MODEL_API_KEY); });
     }
   });
-  ctx.evaluator.register("solver", "unused-solver", v => v, () => { throw Error("unused factory"); }, undefined, {
+  ctx.evaluator.registerComponent({ id: "harness.solver@1", accepts: value => typeof value?.solve === "function" }, "unused-solver", v => v, () => { throw Error("unused factory"); }, undefined, {
     inspect() { throw Error("unused inspect"); }, doctor() { throw Error("unused doctor"); }
   });
-  ctx.evaluator.register("solver", "fixture-solver", v => v, () => { event("solver-factory"); return {
+  ctx.evaluator.registerComponent({ id: "harness.solver@1", accepts: value => typeof value?.solve === "function" }, "fixture-solver", v => v, () => { event("solver-factory"); return {
     requirements() { return []; }, async solve(input) { if (JSON.stringify(input).includes("private-expected")) throw new Error("private material leaked"); return { finalText: "42", usage: { inputTokens: null, outputTokens: null, totalTokens: null } }; }
   }; }, undefined, {
     inspect(config) { if (config.preview) return { executable: "fixture-solver", arguments: [], plannedCommands: [] }; }
@@ -91,7 +91,7 @@ test("multiple selected components contribute previews and a failed diagnostic p
   const f = await fixture();
   await writeFile(f.file, stringify({
     services: { default: { model: "fixture", base_url: "https://fixture.invalid", api_key: "${MODEL_API_KEY}" } },
-    benchmark: { name: "fixture", config: { unavailable: true }, solver: { name: "fixture-solver", config: { preview: true } } },
+    benchmark: { name: "fixture", config: { unavailable: true } }, evaluation: { solver: { name: "fixture-solver", config: { preview: true } } },
   }));
   const evaluator = new Evaluator();
   const options = { configPath: f.file, patchPath: f.patch };
@@ -141,15 +141,15 @@ test("benchmark info inherits the parent's default scenario", async () => {
 test.skipIf(process.platform === "win32")("doctor applies the same Python versions and PYTHON_BIN selection as AgentX", async () => {
   const f = await fixture();
   const python = join(f.root, "python");
-  await writeFile(f.file, stringify({ mode: "infer-engine", target: { service: { model: "fixture", base_url: "https://fixture.invalid", api_key: "${MODEL_API_KEY}" } },
-    benchmark: { name: "agentx", workload: { type: "replay", traces: 2 } } }));
+  await writeFile(f.file, stringify({ protocol: "infer-engine", benchmark: { name: "agentx" }, evaluation: { target: { service: { model: "fixture", base_url: "https://fixture.invalid", api_key: "${MODEL_API_KEY}" } }, workload: { type: "replay", traces: 2 } } }));
   const registry = await openPluginRegistry();
   try {
     const config = await loadConfig(f.file, {}, process.env, { registry });
     await writeFile(python, "#!/bin/sh\nprintf '3.10.12\\n'\n"); await chmod(python, 0o700);
-    config.experiment.solver.config.pythonExecutable = python;
+    if (!config.experiment.components.driver) throw new Error("Expected driver");
+    config.experiment.components.driver.config.pythonExecutable = python;
     expect(await diagnose(config, f.file, AbortSignal.timeout(5000), registry)).toContainEqual(expect.objectContaining({ name: "AgentX Python", status: "failed" }));
-    delete config.experiment.solver.config.pythonExecutable;
+    delete config.experiment.components.driver.config.pythonExecutable;
     vi.stubEnv("PYTHON_BIN", python);
     await writeFile(python, '#!/bin/sh\nprintf "3.12.8\\n"\nprintf selected > "$0.selected"\n');
     expect(await diagnose(config, f.file, AbortSignal.timeout(5000), registry)).toContainEqual(expect.objectContaining({ name: "AgentX Python", status: "passed" }));

@@ -1,3 +1,4 @@
+import { executionAccess, privateAccess } from "../../src/core/validation/environment-access.js";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -11,7 +12,7 @@ import { runDockerCommand } from "../../src/infrastructure/containers/command.js
 import { PINNED_NODE_IMAGE } from "../../src/infrastructure/containers/runtime-contract.js";
 import { readProcess } from "../../src/infrastructure/process/output.js";
 import { DockerEnvironment } from "../../src/plugins/environments/docker/environment.js";
-import { OfficeQAProV2Benchmark, parseOfficeQAProV2Config } from "../../src/plugins/benchmarks/agent-harness/definitions/officeqa-pro-v2/index.js";
+import { OfficeQAProV2Benchmark, parseOfficeQAProV2Config } from "../../src/domains/harness/benchmarks/definitions/officeqa-pro-v2/index.js";
 import { officeQAFiles } from "../fixtures/officeqa.js";
 
 test.skipIf(process.env.EVALUATOR_RETAINED_IMAGES_TEST !== "1")(
@@ -31,7 +32,7 @@ test.skipIf(process.env.EVALUATOR_RETAINED_IMAGES_TEST !== "1")(
     const aTwo = new DockerEnvironment({ imageConfigFingerprint: configs[0]!, solverName: "two" });
     const bTwo = new DockerEnvironment({ imageConfigFingerprint: configs[1]!, solverName: "two" });
     const defaultSpec: EnvironmentSpec = { workdir: "/workspace", image: null, initialFiles: [], runtime: [], network: "none" };
-    const scope = (taskId: string, phase: "solve" | "verify" = "solve") => ({ taskId, phase });
+    const scope = (unitId: string, phase: "solve" | "verify" = "solve") => ({ unitId, access: phase === "solve" ? executionAccess : privateAccess });
     const install = (name: string): RuntimeInstallation => ({ id: name, files: [],
       commands: [{ executable: "node", args: ["-e", "require('node:fs').writeFileSync('solver', " + JSON.stringify(runId + name) + ")"] }],
       probes: [{ executable: "node", args: ["-e", "require('node:fs').statSync('solver')"] }] });
@@ -53,12 +54,12 @@ test.skipIf(process.env.EVALUATOR_RETAINED_IMAGES_TEST !== "1")(
       expect(added.every(line => !line.includes("arsi-evaluator/shared"))).toBe(true);
       return new Set(await imageRefs());
     };
-    const paths = async (attemptId: string, taskId: string) => {
+    const paths = async (attemptId: string, unitId: string) => {
       const directory = join(root, attemptId);
       await mkdir(directory);
-      const key = { runId, taskId, attemptId };
+      const key = { runId, unitId, attemptId };
       await writeFile(join(directory, "allocation.json"), JSON.stringify({ key }));
-      return { root: directory, agent: join(directory, "agent"), verifier: join(directory, "verifier"), artifacts: join(directory, "artifacts") };
+      return { root: directory, execution: join(directory, "agent"), validation: join(directory, "verifier"), products: join(directory, "artifacts") };
     };
     let stopped: string | undefined;
     let model: string | undefined;
@@ -70,7 +71,7 @@ test.skipIf(process.env.EVALUATOR_RETAINED_IMAGES_TEST !== "1")(
       expect(first.prepared).toEqual(shared.prepared);
       expect(first.prepared).not.toEqual(other.prepared);
       const hit = await ready(b, defaultSpec, "default/a", "one");
-      expect(hit.preparationTiming?.cache?.solver).toBe("image");
+      expect(hit.preparationTiming?.cache?.executor).toBe("image");
       const defaultImages = await count(initial, 2); // The pinned Node image is also the default base.
       model = (await docker(["run", "--detach", "--pull", "never", "--entrypoint", "node", PINNED_NODE_IMAGE,
         "-e", "require('node:http').createServer((req,res) => res.end(req.url)).listen(19991, '0.0.0.0')"])).stdout.trim();
@@ -79,7 +80,7 @@ test.skipIf(process.env.EVALUATOR_RETAINED_IMAGES_TEST !== "1")(
       const gateway = new DockerEnvironment({ modelEndpoint, imageConfigFingerprint: configs[1]!, solverName: "one" });
       const isolated = await ready(gateway, { ...defaultSpec, network: "model-api" }, "default/a", "one");
       for (const attempt of ["first", "second"]) {
-        const session = await gateway.prepare(isolated, await paths(attempt, "default/a"), "solve", signal);
+        const session = await gateway.prepare(isolated, await paths(attempt, "default/a"), executionAccess, signal);
         try {
           const output = await readProcess(await session.start({ executable: "sh",
             args: ["-ec", "test ! -f /workspace/marker; touch /workspace/marker"],
@@ -110,7 +111,7 @@ test.skipIf(process.env.EVALUATOR_RETAINED_IMAGES_TEST !== "1")(
       expect(preview.items.some(item => item.status === "candidate")).toBe(true);
       await docker(["rm", stopped]); stopped = undefined;
       expect((await scoped(configs[1]!, true)).items.filter(item => item.status === "deleted")).toHaveLength(2);
-      await expect(b.prepare(hit, await paths("lost", "default/a"), "solve", signal)).rejects.toMatchObject({ code: "ENV_PREPARED_IMAGE_LOST" });
+      await expect(b.prepare(hit, await paths("lost", "default/a"), executionAccess, signal)).rejects.toMatchObject({ code: "ENV_PREPARED_IMAGE_LOST" });
       expect((await ready(b, defaultSpec, "default/a", "one")).prepared).toMatchObject(solver);
       await scoped(configs[1]!, true);
       expect((await imageRefs()).every(line => !defaultImages.has(line) || initial.has(line))).toBe(true);
@@ -142,8 +143,8 @@ test.skipIf(process.env.EVALUATOR_RETAINED_IMAGES_TEST !== "1")(
       expect(receipt).toEqual(sharedReceipt);
       const hadPython = [...initial].some(line => line.includes(" python 3.12-slim "));
       await count(initial, hadPython ? 3 : 4);
-      const key = { runId, taskId: task.input.id, attemptId: "score" };
-      const verifier = await office.verificationRuntime.prepare(task, receipt, { key, paths: await paths(key.attemptId, key.taskId), signal });
+      const key = { runId, unitId: task.input.id, attemptId: "score" };
+      const verifier = await office.verificationRuntime.prepare(task, receipt, { key, paths: await paths(key.attemptId, key.unitId), signal });
       try {
         const verdict = await verifier.verify({ finalText: "<FINAL_ANSWER>21.58</FINAL_ANSWER>",
           usage: { inputTokens: null, outputTokens: null, totalTokens: null } }, null, signal);

@@ -20,7 +20,7 @@ type State = {
   progressEnded?: boolean;
   progressInterrupted?: boolean;
 };
-const identity = (key: AttemptKey) => JSON.stringify([key.runId, key.taskId, key.attemptId]);
+const identity = (key: AttemptKey) => JSON.stringify([key.runId, key.unitId, key.attemptId]);
 function object(value: unknown, fields: string[]): Record<string, unknown> {
   if (
     !value ||
@@ -51,7 +51,7 @@ export class RayControl {
       for (const state of this.attempts.values()) if (state.progressSeen !== undefined && !state.progressEnded && !state.progressInterrupted && Date.now() - state.progressSeen > 10_000) {
         state.progressInterrupted = true;
         try { this.onProgress?.({ phase: "progress", message: "Progress connection interrupted; node heartbeats and evaluation continue independently", transient: true,
-          taskId: state.key.taskId, attemptId: state.key.attemptId, connection: "interrupted" }); } catch { /* Presentation only. */ }
+          unitId: state.key.unitId, attemptId: state.key.attemptId, connection: "interrupted" }); } catch { /* Presentation only. */ }
       }
     }, 1000);
     this.progressTimer.unref();
@@ -62,7 +62,7 @@ export class RayControl {
     const state = this.attempts.get(identity(key));
     if (state) state.progressEnded = true;
     for (const event of this.progress.snapshot()) {
-      if (!event.live || event.taskId !== key.taskId || event.attemptId !== key.attemptId || !["started", "updated"].includes(event.live.status)) continue;
+      if (!event.live || event.unitId !== key.unitId || event.attemptId !== key.attemptId || !["started", "updated"].includes(event.live.status)) continue;
       const terminal = { ...event, live: { ...event.live, sequence: event.live.sequence + 1, status } };
       if (this.progress.observe(terminal)) {
         try { this.onProgress?.(terminal); } catch { /* Presentation cannot prevent result handling. */ }
@@ -92,7 +92,7 @@ export class RayControl {
   async handle(route: "runtime" | "control" | "progress", input: unknown): Promise<unknown> {
     if (route === "progress") {
       const value = object(input, ["key", "nodeId", "snapshot"]);
-      const key = object(value.key, ["runId", "taskId", "attemptId"]);
+      const key = object(value.key, ["runId", "unitId", "attemptId"]);
       Object.values(key).forEach(label); label(value.nodeId);
       const state = this.attempts.get(identity(key as AttemptKey));
       if (!state || state.nodeId === null || state.nodeId !== value.nodeId) throw new TransferError("RAY_PROTOCOL_INVALID", "Progress node handshake is required", 409);
@@ -103,12 +103,12 @@ export class RayControl {
       if (state.progressInterrupted) {
         state.progressInterrupted = false;
         try { this.onProgress?.({ phase: "progress", message: "Progress connection restored", transient: true,
-          taskId: state.key.taskId, attemptId: state.key.attemptId, connection: "connected" }); } catch { /* Presentation only. */ }
+          unitId: state.key.unitId, attemptId: state.key.attemptId, connection: "connected" }); } catch { /* Presentation only. */ }
       }
       const secrets = Object.values(this.services).map(binding => binding.auth.value);
       for (const event of snapshot.events) {
         if (!event.live) continue;
-        const safe = safeProgress({ ...event, taskId: state.key.taskId, attemptId: state.key.attemptId,
+        const safe = safeProgress({ ...event, unitId: state.key.unitId, attemptId: state.key.attemptId,
           live: { ...event.live, id: `${state.key.attemptId}/${event.live.id}`,
             ...(event.live.parentId ? { parentId: `${state.key.attemptId}/${event.live.parentId}` } : {}) } }, secrets);
         // Deduplication is performed by the terminal/cache; observers receive safe identities only.
@@ -124,7 +124,7 @@ export class RayControl {
         ? ["key", "nodeId", "hostname", "packageDigest", "pluginVersions"]
         : ["key", "nodeId", "state"],
     );
-    const key = object(value.key, ["runId", "taskId", "attemptId"]);
+    const key = object(value.key, ["runId", "unitId", "attemptId"]);
     Object.values(key).forEach(label);
     label(value.nodeId);
     const state = this.attempts.get(identity(key as AttemptKey));

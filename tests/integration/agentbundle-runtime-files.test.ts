@@ -8,7 +8,7 @@ import { parseInstalledBundle } from "../../src/runtimes/agentbundle/cli.js";
 import { agentBundleRuntimeFiles } from "../../src/runtimes/agentbundle/runtime-files.js";
 import { AGENT_BUNDLE_CORE_VERSION } from "../../src/runtimes/agentbundle/sdk.js";
 import { dshRuntimeInstallation } from "../../src/runtimes/dsh/runtime.js";
-import { AgentBundleSolver } from "../../src/plugins/solvers/agentbundle.js";
+import { AgentBundleSolver } from "../../src/domains/harness/solvers/agentbundle.js";
 import { copyRuntimeInventory, runtimeInventory } from "../../src/infrastructure/runtime-installation/install.js";
 
 const execFileAsync = promisify(execFile);

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import { Evaluator } from "../../src/index.js";
-import { safeTaskKey } from "../../src/core/artifacts/artifacts.js";
+import { unitDigest } from "../../src/core/artifacts/artifacts.js";
 import { PINNED_NODE_IMAGE } from "../../src/infrastructure/containers/runtime-contract.js";
 import { CODEBUDDY_VERSION } from "../../src/runtimes/codebuddy/runtime.js";
 import { writeFixture } from "../fixtures/dataset-tasks.js";
@@ -100,13 +100,9 @@ async function smoke(environment: "local" | "docker"): Promise<void> {
     await writeFile(configPath, JSON.stringify({
       services: { selected: { model, base_url: fixture.endpoint, api: docker ? "openai-responses" : "openai-completions",
         api_key: "${CODEBUDDY_FIXTURE_KEY}", maxTokens: 1024, contextWindow: 65536 } },
-      benchmark: {
-        name: docker ? "harbor" : "gpqa",
-        config: docker ? { source: { kind: "local", path: "./dataset" } } : { localPath: "./gpqa.csv" },
-        solver: { name: "codebuddy", service: "selected", config: { maxTokens, contextWindow, maxTurns: 4 } },
-      },
+      benchmark: { name: docker ? "harbor" : "gpqa", config: docker ? { source: { kind: "local", path: "./dataset" } } : { localPath: "./gpqa.csv" } }, evaluation: { solver: { name: "codebuddy", service: "selected", config: { maxTokens, contextWindow, maxTurns: 4 } } },
       environment,
-      run: { maxTasks: 1, preparation: { environmentTimeoutSeconds: 900, roundTimeoutSeconds: 900 } },
+      run: { maxUnits: 1, preparation: { environmentTimeoutSeconds: 900, roundTimeoutSeconds: 900 } },
       output: { directory: "./results" },
     }));
     const networkConfigPath = process.env.EVALUATOR_CODEBUDDY_TEST_NETWORK;
@@ -116,15 +112,14 @@ async function smoke(environment: "local" | "docker"): Promise<void> {
     const [attempt] = result.snapshot.records;
     if (!attempt) throw new Error("Missing attempt");
     expect(attempt, JSON.stringify(attempt.errors)).toMatchObject({
-      executionStatus: "completed", scoreStatus: "valid", verdict: { score: 1 }, collection: { trajectory: "complete" },
-      solve: { finalText: expect.stringContaining(docker ? "文件已写入" : "答案已算出"), usage: { inputTokens: 30, outputTokens: 14, totalTokens: 44 } },
-    });
-    expect(result.snapshot.run.solverProvenance).toMatchObject({ codebuddyVersion: CODEBUDDY_VERSION });
+      executionStatus: "completed", assessment: { status: "valid" }, result: { payload: { verdict: { score: 1 }, solve: { finalText: expect.stringContaining(docker ? "文件已写入" : "答案已算出"), usage: { inputTokens: 30, outputTokens: 14, totalTokens: 44 } } } }, collection: { groups: { "execution-trace": { status: "complete" } } },
+      });
+    expect(result.snapshot.run.runtimeProvenance).toMatchObject({ codebuddyVersion: CODEBUDDY_VERSION });
     expect(fixture.requests).toHaveLength(2);
     for (const request of fixture.requests) expect(request).toMatchObject({ model, authenticated: true, maxOutput: maxTokens });
     expect(fixture.requests[1]?.toolOutput).toContain("FILE_AND_KEY_OK");
     if (!docker) expect(fixture.requests[0]?.input).toContain("计算");
-    const agent = join(result.runDirectory, "tasks", safeTaskKey(attempt.key.taskId), "attempts", attempt.key.attemptId, "agent");
+    const agent = join(result.runDirectory, "tasks", attempt.key.unitId, "attempts", attempt.key.attemptId, "agent");
     const nativeLog = await readFile(join(agent, "session.jsonl"), "utf8");
     expect(nativeLog).not.toContain(secret);
     const nativeResult = nativeLog.trim().split("\n").map(line => JSON.parse(line)).find(event => event.type === "result");

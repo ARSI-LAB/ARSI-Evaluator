@@ -10,7 +10,7 @@ import sys
 import threading
 import time
 
-PROTOCOL = 2
+PROTOCOL = 3
 RAY_VERSION = "2.58.0"
 PYTHON_VERSION = (3, 12, 14)
 MAX_MESSAGE = 2 * 1024 * 1024
@@ -79,15 +79,16 @@ def run_node(job):
     try:
         child.stdin.write(json.dumps(payload).encode("utf-8"))
         child.stdin.close()
-        preparation = job.get("preparation", {})
-        if preparation.get("mode") == "prepare" and preparation.get("deadlineAt") is not None:
+        preparation = job["preparation"]
+        preparing = preparation is not None and preparation["mode"] == "prepare"
+        if preparing and preparation["deadlineAt"] is not None:
             from datetime import datetime
             remaining = datetime.fromisoformat(preparation["deadlineAt"].replace("Z", "+00:00")).timestamp() - time.time()
             deadline = time.monotonic() + max(0, remaining) + 30
-        elif preparation.get("mode") == "prepare":
+        elif preparing:
             deadline = float("inf")  # Stage timers and the coordinator own preparation cancellation.
         else:
-            deadline = time.monotonic() + job["safeConfig"]["timeoutSeconds"] + 300
+            deadline = time.monotonic() + job["safeConfig"]["timeoutSeconds"] + max(300, job["safeConfig"]["cleanupTimeoutSeconds"] + 30)
         interrupted = False
         while child.poll() is None:
             try:
@@ -99,7 +100,7 @@ def run_node(job):
                 # Coordinator control has already requested cancellation. Leave bounded
                 # time for the independently polling Node process to collect and clean up.
                 if not interrupted:
-                    deadline = min(deadline, time.monotonic() + 90)
+                    deadline = min(deadline, time.monotonic() + max(90, job["safeConfig"]["cleanupTimeoutSeconds"] + 30))
                     interrupted = True
         reader.join(timeout=5)
         if child.returncode != 0 or len(output) > 65536 or reader.is_alive():
@@ -116,8 +117,10 @@ def run_node(job):
                     pass
             raise RuntimeError("Ray node worker failed; inspect retained node attempt evidence")
         result = json.loads(output.decode("utf-8"))
-        fields = {"preparationDigest", "nodeId", "hostname"} if preparation.get("mode") == "prepare" else {"receipt", "nodeId", "hostname"}
-        optional_fields = {"warnings", "environmentTimeouts"} if preparation.get("mode") == "prepare" else {"warnings"}
+        fields = {"preparationDigest", "nodeId", "hostname"} if preparing else {"receipt", "nodeId", "hostname"}
+        if job.get("recovery"):
+            fields = {"recovery", "nodeId", "hostname"}
+        optional_fields = {"warnings", "environmentTimeouts"} if preparing else {"warnings"}
         if not isinstance(result, dict) or set(result) - optional_fields != fields:
             raise RuntimeError("Invalid Ray node worker response")
         warnings = result.get("warnings", [])
@@ -136,13 +139,25 @@ def run_node(job):
     return result
 
 
-def run_cleanup(node_id, run_id, attempt_id=None):
+def owns_attempt(owner):
+    if socket.gethostname() != owner["hostname"]:
+        return False
+    with open(os.environ["EVALUATOR_NODE_CONFIG"], encoding="utf-8") as file:
+        config = json.load(file)
+    path = os.path.join(config["outputRoot"], "owners", owner["key"]["attemptId"] + ".json")
+    try:
+        with open(path, encoding="utf-8") as file:
+            return json.load(file) == owner
+    except (OSError, ValueError):
+        return False
+
+
+def run_cleanup(node_id, run_id, attempt_id):
     # Removes containers leaked by an interrupted attempt on this node. Runs
     # without evaluator_slot so it is never blocked by busy evaluation slots.
     import subprocess
     command = ["docker", "ps", "--all", "--quiet", "--filter", f"label=arsi-evaluator.run={run_id}"]
-    if attempt_id is not None:
-        command.extend(["--filter", f"label=arsi-evaluator.attempt={attempt_id}"])
+    command.extend(["--filter", f"label=arsi-evaluator.attempt={attempt_id}"])
     listed = subprocess.run(command,
                             capture_output=True, text=True, timeout=60)
     if listed.returncode != 0:
@@ -349,7 +364,20 @@ def main():
                         raise RuntimeError("Ray slot or attempt identity violation")
                     preparation = job.get("preparation")
                     runner = remote
-                    if not preparation:
+                    owner = job.get("recovery")
+                    if owner:
+                        # A restarted raylet can have a new id. Locate the original
+                        # private volume, never substitute an arbitrary live worker.
+                        probe = ray.remote(max_retries=0, num_cpus=0)(owns_attempt)
+                        refs = [probe.options(scheduling_strategy=NodeAffinitySchedulingStrategy(
+                            node_id=node, soft=False)).remote(owner) for node in nodes]
+                        matches = [node for node, match in zip(nodes, ray.get(refs, timeout=30)) if match]
+                        if len(matches) != 1:
+                            emit({"type": "failed", "attemptId": attempt, "code": "CLEANUP_FAILED"})
+                            continue
+                        selected_node = matches[0]
+                        runner = remote.options(scheduling_strategy=NodeAffinitySchedulingStrategy(node_id=selected_node, soft=False))
+                    elif not preparation:
                         # Restrict every attempt to the same selection used for preparation and cleanup.
                         selected_node = min(nodes, key=lambda node: (sum(1 for entry in pending_nodes.values() if entry == node) / node_capacity_by_id[node], node))
                         runner = remote.options(scheduling_strategy=NodeAffinitySchedulingStrategy(node_id=selected_node, soft=False))
@@ -365,24 +393,6 @@ def main():
                     if command["key"]["attemptId"] in pending:
                         raise RuntimeError("Cannot retire an active Ray attempt")
                     threading.Thread(target=retire_attempt, args=(command["key"],), daemon=True).start()
-                elif kind == "cleanup":
-                    if pending:
-                        raise RuntimeError("Ray cleanup requires no pending attempts")
-                    cleanup = ray.remote(max_retries=0, num_cpus=0)(run_cleanup)
-                    references = [cleanup.options(scheduling_strategy=NodeAffinitySchedulingStrategy(node_id=node_id, soft=False)).remote(node_id, command["runId"])
-                                  for node_id in nodes]
-                    results = []
-                    deadline = time.monotonic() + 180
-                    remaining = references
-                    while remaining:
-                        if time.monotonic() >= deadline:
-                            for reference in remaining:
-                                ray.cancel(reference, force=True)
-                            raise RuntimeError("Ray node cleanup timed out")
-                        done, remaining = ray.wait(remaining, num_returns=len(remaining), timeout=1)
-                        for reference in done:
-                            results.append(ray.get(reference))
-                    emit({"type": "cleaned", "removed": sum(item["removed"] for item in results)})
                 elif kind == "cleanup-images":
                     requested_nodes = command["nodes"]
                     if pending or not isinstance(requested_nodes, list) or any(node not in nodes for node in requested_nodes):
@@ -414,7 +424,7 @@ def main():
                     del pending_nodes[attempt]
                     try:
                         result = ray.get(reference)
-                        emit({"type": "prepared" if attempt in preparation_attempts else "result", "attemptId": attempt, "result": result})
+                        emit({"type": "recovered" if "recovery" in result else "prepared" if attempt in preparation_attempts else "result", "attemptId": attempt, "result": result})
                     except Exception as error:
                         # Exception text may include serialized task state. Keep it out
                         # of diagnostics and retain the node-local evidence instead.

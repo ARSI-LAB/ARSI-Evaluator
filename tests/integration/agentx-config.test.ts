@@ -12,8 +12,7 @@ test.each([60, 120, 3600])("YAML durationSeconds=%s overrides the profile withou
   const root = await mkdtemp(resolve(".scratch/agentx-duration-config-"));
   const file = join(root, "experiment.yaml");
   await writeFile(file, stringify({
-    mode: "infer-engine", target: { service: { model: "fixture/model", base_url: "http://localhost:8000/v1", api_key: "${AGENTX_CONFIG_KEY}" } },
-    benchmark: { name: "agentx", workload: { type: "time-window", durationSeconds } },
+    protocol: "infer-engine", benchmark: { name: "agentx" }, evaluation: { target: { service: { model: "fixture/model", base_url: "http://localhost:8000/v1", api_key: "${AGENTX_CONFIG_KEY}" } }, workload: { type: "time-window", durationSeconds } },
   }));
   const fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Unexpected external request"));
   try {
@@ -38,8 +37,7 @@ test.each([
   const file = join(root, "removed-scenario.yaml");
   vi.stubEnv("AGENTX_CONFIG_KEY", "fixture-key");
   await writeFile(file, stringify({
-    mode: "infer-engine", target: { service: { model: "fixture/model", base_url: "http://localhost:8000/v1", api_key: "${AGENTX_CONFIG_KEY}" } },
-    benchmark: { name: "agentx", ...selection },
+    protocol: "infer-engine", benchmark: { name: "agentx", config: selection.config }, evaluation: { workload: selection.workload, target: { service: { model: "fixture/model", base_url: "http://localhost:8000/v1", api_key: "${AGENTX_CONFIG_KEY}" } } },
   }));
   const fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Unexpected external request"));
   try {
@@ -47,7 +45,7 @@ test.each([
       const messages: string[] = [];
       const code = await runCli(args, { out: text => { messages.push(text); }, error: text => { messages.push(text); } });
       expect(code).not.toBe(0);
-      expect(messages.join("\n")).toMatch(/unknown benchmark.workload.type smoke|benchmark.config.mode/iu);
+      expect(messages.join("\n")).toMatch(/unknown evaluation.workload.type smoke|benchmark.config.mode/iu);
     }
     expect(fetch).not.toHaveBeenCalled();
   } finally {

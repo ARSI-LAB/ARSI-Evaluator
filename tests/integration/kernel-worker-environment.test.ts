@@ -1,10 +1,11 @@
+import { executionAccess } from "../../src/core/validation/environment-access.js";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
-import { kernelProfile } from "../../src/plugins/benchmarks/operator/kernel/runtime/profile.js";
-import { NpuKernelBackend } from "../../src/plugins/benchmarks/operator/kernel/runtime/npu.js";
+import { kernelProfile } from "../../src/domains/operator/benchmarks/kernel/runtime/profile.js";
+import { NpuKernelBackend } from "../../src/domains/operator/benchmarks/kernel/runtime/npu.js";
 import { LocalEnvironment } from "../../src/plugins/environments/local/environment.js";
 
 const python = process.env.PYTHON_BIN ?? "python3";
@@ -30,7 +31,7 @@ test.skipIf(!linuxPython).each(["evaluate", "precision", "bench", "profile", "di
     const keys = ["ASCEND_HOME_PATH", "ASCEND_OPP_PATH", "TOOLCHAIN_HOME", "ASCEND_RT_VISIBLE_DEVICES", "KERNEL_NPU_DEVICE",
       "OPENAI_API_KEY", "ASCEND_PRIVATE_TOKEN", "HTTPS_PROXY", "MY_KERNEL_SETTING"];
     const probe = `{k: os.environ.get(k) for k in ${JSON.stringify(keys)}}`;
-    vi.stubEnv("KERNEL_ATOM_DIR", resolve("src/plugins/benchmarks/operator/kernel/runtime"));
+    vi.stubEnv("KERNEL_ATOM_DIR", resolve("src/domains/operator/benchmarks/kernel/runtime"));
     vi.stubEnv("OPENAI_API_KEY", "fixture-key");
     vi.stubEnv("ASCEND_PRIVATE_TOKEN", "fixture-token");
     vi.stubEnv("HTTPS_PROXY", "http://fixture:password@localhost");
@@ -61,7 +62,7 @@ sys.exit(subprocess.call(shlex.split(app), env={k: os.environ[k] for k in keep i
         const sessionFiles = [{ source: problem, target: "data/problem.py" }, { source: kernel, target: "data/candidate/kernel.py" },
           ...backend.runtimeFiles().map(({ origin, path }) => ({ source: origin, target: path }))];
         const session = await new LocalEnvironment(root).prepare({ workdir: ".", image: null, runtime: [], env: backend.environment(), initialFiles: sessionFiles },
-          { root, agent: join(root, "agent"), verifier: join(root, "verifier"), artifacts: join(root, "artifacts") }, "solve", signal);
+          { root, execution: join(root, "agent"), validation: join(root, "verifier"), products: join(root, "artifacts") }, executionAccess, signal);
         try {
           const hashes = Object.fromEntries(await Promise.all(sessionFiles.map(async ({ source, target }) =>
             [target, createHash("sha256").update(await readFile(source)).digest("hex")] as const)));

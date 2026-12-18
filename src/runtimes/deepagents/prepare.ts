@@ -1,6 +1,6 @@
 import { normalizeAllowedHosts } from "../../core/policies/network-policy.js";
-import { pickSolverToolPolicy } from "../../core/validation/solver-tool-policy.js";
-import type { PublicTask } from "../../core/contracts/task.js";
+import { pickSolverToolPolicy } from "../shared/solver-tool-policy.js";
+import type { PublicTask } from "../../domains/harness/contracts/task.js";
 import { resolveModelInput } from "../multimodal/model.js";
 import { loadAttachments, requireInputModalities } from "../multimodal/input.js";
 import { createHash } from "node:crypto";
@@ -10,7 +10,8 @@ import { pathToFileURL } from "node:url";
 import { parse as parseYaml } from "yaml";
 
 import type { EnvironmentSession } from "../../core/contracts/environment.js";
-import type { AttemptContext, PreparedSolver } from "../../core/contracts/solver.js";
+import type { PreparedSolver } from "../../domains/harness/contracts/solver.js";
+import type { AttemptContext } from "../../core/contracts/component.js";
 
 import { canonicalJson } from "../../core/results/run-manifest.js";
 import { AgentBundleError, cliJson, cliOutput, parseInstalledBundle, parseVerifiedBundle, type VerifiedBundle } from "../agentbundle/cli.js";
@@ -114,9 +115,9 @@ export async function prepareDeepagentsDocker(
   const identity = createHash("sha256")
     .update(canonicalJson({ kind: "deepagents-docker", candidate, runtime: runtime.identity }))
     .digest("hex");
-  await mkdir(context.paths.agent, { recursive: true });
+  await mkdir(context.paths.execution, { recursive: true });
   await writeFile(
-    join(context.paths.agent, "installation.json"),
+    join(context.paths.execution, "installation.json"),
     JSON.stringify({
       digest: candidate.digest,
       harness: verified.harness,
@@ -150,7 +151,7 @@ export async function prepareDeepagentsDocker(
             HOME: "/tmp",
             ...(certifi === undefined || certifi === "" ? {} : { SSL_CERT_FILE: certifi }),
             ...selection,
-            EVALUATOR_MEDIA_OUTPUT: session.agentOutputDir,
+            EVALUATOR_MEDIA_OUTPUT: session.executionOutputDir,
             ...(binding.secretEnvName === null ? {} : { [binding.secretEnvName]: preparation.auth.value }),
           },
           inheritEnv: false,
@@ -300,9 +301,9 @@ export async function prepareDeepagentsLocal(
       );
     }
     context.signal.throwIfAborted();
-    await mkdir(context.paths.agent, { recursive: true });
+    await mkdir(context.paths.execution, { recursive: true });
     await writeFile(
-      join(context.paths.agent, "installation.json"),
+      join(context.paths.execution, "installation.json"),
       JSON.stringify({ ...installed, runtimeIdentity: runtime.identity, preparationIdentity: identity }),
       { mode: 0o600 },
     );
@@ -317,7 +318,7 @@ export async function prepareDeepagentsLocal(
             env: {
               ...env,
               ...binding.selection,
-              EVALUATOR_MEDIA_OUTPUT: session.agentOutputDir,
+              EVALUATOR_MEDIA_OUTPUT: session.executionOutputDir,
               ...(binding.secretEnvName === null ? {} : { [binding.secretEnvName]: preparation.auth.value }),
             },
             inheritEnv: false,
@@ -347,7 +348,7 @@ async function deepagentsInput(preparation: BundlePreparation, input: PublicTask
     skillsDirectories: options.skills === "disabled" ? [] : input.skillsDirectories ?? [],
     imageTools: options.tools !== "none" && model.inputModalities?.includes("image") === true,
     webSearch: options.tools !== "none" && options.webSearch !== "disabled",
-    ...(options.webFetch === "enabled" ? { webFetch: typeof session.solveNetwork === "object"
-      ? { allowedHosts: normalizeAllowedHosts(session.solveNetwork.allowedHosts) } : {} } : {}),
+    ...(options.webFetch === "enabled" ? { webFetch: typeof session.executionNetwork === "object"
+      ? { allowedHosts: normalizeAllowedHosts(session.executionNetwork.allowedHosts) } : {} } : {}),
   }));
 }

@@ -1,42 +1,51 @@
+import { reporting as contribution } from "../../src/domains/inference-engine/reporting.js";
+import { testUnits } from "../fixtures/results/units.js";
+import { inferenceCodec } from "../../src/domains/inference-engine/result.js";
+import { validateDomainRecord } from "../../src/core/results/codec.js";
+import { fixtureFailure } from "../fixtures/results/store-fixture.js";
+import { inferenceResult } from "../../src/domains/inference-engine/result.js";
 import { classifyError } from "../../src/core/errors/classify.js";
 import { expect, test } from "vitest";
-import { normalizeAgentXExport, parseAgentXSummary, parseWorkload, agentXUsage } from "../../src/plugins/benchmarks/inference-engine/agentx/evidence/summary.js";
-import { parseAgentXConfig, AgentXBenchmark } from "../../src/plugins/benchmarks/inference-engine/agentx/agentx-benchmark.js";
-import { agentXEndpoint, parseAgentXReplayConfig } from "../../src/plugins/solvers/agentx-replay.js";
-import { readProfileDirectory } from "../../src/infrastructure/profiles/read.js";
+import { normalizeAgentXExport, parseAgentXSummary, parseWorkload, agentXUsage } from "../../src/domains/inference-engine/benchmarks/agentx/evidence/summary.js";
+import { parseAgentXConfig, AgentXBenchmark } from "../../src/domains/inference-engine/benchmarks/agentx/agentx-benchmark.js";
+import { agentXEndpoint, parseAgentXReplayConfig } from "../../src/domains/inference-engine/drivers/agentx-replay.js";
+import { openPluginRegistry } from "../../src/application/plugins/open-registry.js";
 import { resolveInput } from "../../src/config/resolve.js";
-import { assertAttemptRecord, assertVerifyResult } from "../../src/core/results/record-validation.js";
-import { finalizeAttemptOutcome, evaluationScore, isEvaluationComplete } from "../../src/core/results/evaluation-outcome.js";
+import { assertAttemptRecord } from "../../src/core/results/record-validation.js";
+import { assertVerifyResult } from "../../src/domains/shared/verdict.js";
+import { evaluationScore, isEvaluationComplete } from "../../src/core/results/evaluation-outcome.js";
 import { computeSuccessRate } from "../../src/plugins/metrics/success-rate.js";
-import { HarborScoreMetrics } from "../../src/plugins/metrics/harbor-score.js";
-import { AgentXPerformanceMetrics } from "../../src/plugins/metrics/agentx-performance.js";
-import { renderMarkdown } from "../../src/plugins/reporters/markdown.js";
+import { HarborScoreMetrics } from "../../src/domains/harness/metrics/harbor-score.js";
+import { AgentXPerformanceMetrics } from "../../src/domains/inference-engine/metrics/agentx-performance.js";
+import { renderMarkdown as renderBase } from "../../src/plugins/reporters/markdown.js";
+function renderMarkdown(snapshot: Parameters<typeof renderBase>[0], metrics: Parameters<typeof renderBase>[1], evidenceRoot = "") {
+  return renderBase(snapshot, metrics, evidenceRoot, contribution.sections({ snapshot, metrics, evidenceRoot }), contribution.labels);
+}
 import type { EffectiveConfig } from "../../src/core/contracts/config.js";
 import type { ResultSnapshot } from "../../src/core/contracts/result.js";
-import { storeRecord, storeRun } from "../fixtures/results/store-fixture.js";
+import { measurementRecord, storeRun, inferenceIdentity } from "../fixtures/results/store-fixture.js";
 import { workload, lexicon, profileExport } from "../fixtures/agentx/export.js";
 
 function snapshot(): ResultSnapshot {
   const summary = normalizeAgentXExport(profileExport(), workload, lexicon);
-  const record = storeRecord({ runId: "run-1", taskId: "point-1", attemptId: "attempt-1" });
-  record.evaluationKind = "performance";
-  record.verdict = { passed: null, details: {} };
-  if (record.solve) record.solve.observations = summary;
-  finalizeAttemptOutcome(record);
-  return { run: { ...storeRun, evaluationKind: "performance", taskIds: ["point-1"], status: "completed",
+  const record = measurementRecord({ runId: "run-1", unitId: "point-1", attemptId: "attempt-1" });
+  inferenceResult(record)!.measurement!.observations = summary;
+  return { run: { ...storeRun, protocol: inferenceIdentity, units: testUnits(["point-1"]), status: "completed",
     source: { source: "fixture", revision: workload.revision, files: [{ path: "traces.jsonl", sha256: workload.sha256, origin: "https://fixture.invalid/traces" }], metadata: {} } },
-    records: [record], pendingTaskIds: [], digest: "snapshot" };
+    records: [record], pendingUnitIds: [], digest: "snapshot" };
 }
 
 test("AgentX profile exposes standard and replay, and rejects the removed smoke scenario", async () => {
-  const profiles = await readProfileDirectory(new URL("../../src/plugins/benchmarks/inference-engine/profiles/", import.meta.url));
-  const source = { mode: "infer-engine" as const, services: { default: { model: "fixture/model", base_url: "http://localhost:8000/v1" } }, benchmark: { name: "agentx" } };
+  const registry = await openPluginRegistry();
+  const profiles = registry.ctx.evaluator.configCatalog();
+  await registry.dispose();
+  const source = { protocol: "infer-engine" as const, services: { default: { model: "fixture/model", base_url: "http://localhost:8000/v1" } }, benchmark: { name: "agentx" } };
   const standard = resolveInput("experiment.yaml", source, profiles).source;
-  expect(standard.solver).toMatchObject({ name: "agentx-replay" });
+  expect(standard.components).toMatchObject({ driver: { name: "agentx-replay" } });
   expect(standard.scheduler).toEqual({ name: "local", config: { concurrency: 1 } });
   expect(standard.metrics).toEqual(expect.arrayContaining([{ name: "agentx-performance", config: {} }]));
   expect(standard.run).toMatchObject({ timeoutSeconds: 10800, preparation: { mode: "batch", concurrency: 1 } });
-  expect(Object.keys(profiles.find(profile => profile.id === "agentx")?.scenarios ?? {})).toEqual(["standard", "replay"]);
+  expect(Object.keys(profiles.profiles.find(profile => profile.id === "agentx")?.scenarios ?? {})).toEqual(["standard", "replay"]);
   expect(() => resolveInput("experiment.yaml", { ...source, benchmark: { name: "agentx", scenario: "smoke" } }, profiles)).toThrow(/scenario/iu);
   const replay = resolveInput("experiment.yaml", { ...source, benchmark: { name: "agentx", scenario: "replay", config: { traceCount: 50 } } }, profiles).source;
   expect(replay.benchmark).toMatchObject({ config: { mode: "replay", durationSeconds: 86400, traceCount: 50 } });
@@ -90,13 +99,13 @@ test("full replay requires a finite trace selection and rejects incomplete cover
 test("cross-component validation rejects collisions, unsupported execution and short budgets", () => {
   const benchmark = new AgentXBenchmark(parseAgentXConfig({}), "local");
   const config: EffectiveConfig = { services: { default: { name: "fixture", endpoint: "http://localhost:8000", api: "openai-completions", provider: null } },
-    benchmark: { name: "agentx", config: {} }, solver: { name: "agentx-replay", config: {}, service: "default" },
+    benchmark: { name: "agentx", config: {} }, protocol: "infer-engine", runtimeSlot: "driver", components: { driver: { name: "agentx-replay", config: {}, service: "default" } },
     environment: { name: "local", config: {} }, scheduler: { name: "local", config: { concurrency: 1 } },
     metrics: [], reporter: { name: "markdown", config: {} }, store: { name: "local", config: {} },
-    run: { maxTasks: null, taskIds: null, timeoutSeconds: 10800, }, output: { directory: ".scratch" } };
+    run: { maxUnits: null, unitIds: null, timeoutSeconds: 10800, }, output: { directory: ".scratch" } };
   expect(() => benchmark.validateRun(config)).not.toThrow();
   for (const mutate of [
-    (c: EffectiveConfig) => { c.solver.name = "simpleagent"; },
+    (c: EffectiveConfig) => { if (!c.components.driver) throw new Error("Expected driver"); c.components.driver.name = "simpleagent"; },
     (c: EffectiveConfig) => { c.scheduler.config.concurrency = 2; },
     (c: EffectiveConfig) => { c.scheduler.name = "ray"; },
     (c: EffectiveConfig) => { c.run.timeoutSeconds = 300; },
@@ -104,7 +113,8 @@ test("cross-component validation rejects collisions, unsupported execution and s
   ]) { const changed = structuredClone(config); mutate(changed); expect(() => benchmark.validateRun(changed)).toThrow(); }
   const docker = structuredClone(config);
   docker.environment.name = "docker";
-  docker.solver.config.telemetry = { ascend: { mode: "local", devices: [{ deviceId: 4 }] } };
+  if (!docker.components.driver) throw new Error("Expected driver");
+  docker.components.driver.config.telemetry = { ascend: { mode: "local", devices: [{ deviceId: 4 }] } };
   expect(() => benchmark.validateRun(docker)).not.toThrow();
 });
 
@@ -137,16 +147,16 @@ test("malformed, cancelled or incompatible exports cannot become valid observati
 
 test("performance records have no correctness verdict, zero score or scoring denominator", async () => {
   const value = snapshot(), record = value.records[0];
-  expect(record?.scoreStatus).toBe("not-applicable");
+  expect(record?.assessment.status).toBe("valid");
   expect(record && evaluationScore(record)).toBeUndefined();
   expect(() => assertAttemptRecord(record)).not.toThrow();
   const invalid = structuredClone(record);
-  if (!invalid?.verdict) throw new Error("fixture verdict missing");
-  invalid.verdict.score = 0;
-  expect(() => assertAttemptRecord(invalid)).toThrow();
+  if (!invalid) throw new Error("fixture missing");
+  inferenceResult(invalid)!.verdict!.score = 0;
+  expect(() => validateDomainRecord(invalid, inferenceIdentity, inferenceCodec)).toThrow();
   expect(computeSuccessRate(value)).toMatchObject({ applicable: false, denominator: null, rate: null, passed: null });
-  expect(await new HarborScoreMetrics({ dimensions: [] }).compute(value)).toMatchObject({ applicable: false, meanReward: null });
-  const metrics = await new AgentXPerformanceMetrics().compute(value);
+  expect(await new HarborScoreMetrics({ dimensions: [] }).calculate(value)).toMatchObject({ applicable: false, meanReward: null });
+  const metrics = await new AgentXPerformanceMetrics().calculate(value);
   const markdown = renderMarkdown(value, { "agentx-performance": metrics });
   expect(markdown).toContain("评分（不适用）");
   expect(markdown).not.toContain("| 计分题数 |");
@@ -160,32 +170,33 @@ test("incomplete performance measurements are retriable and corrupted source ide
   const value = snapshot();
   const record = value.records[0];
   if (!record) throw new Error("fixture missing");
-  record.executionStatus = "cancelled"; record.scoreStatus = record.evaluationKind === "performance" ? "not-applicable" : "invalid"; record.solve = null; record.verdict = null;
-  finalizeAttemptOutcome(record);
+  record.executionStatus = "cancelled";
+  record.assessment = { status: "unavailable", reason: "cancelled" };
+  record.errors = [fixtureFailure("execute", "RUN_CANCELLED", "cancelled")];
+  delete record.result;
   expect(isEvaluationComplete(record)).toBe(false);
-  expect(record.scoreStatus).toBe("not-applicable");
+  expect(record.assessment.status).toBe("unavailable");
   expect(() => assertAttemptRecord(record)).not.toThrow();
   const corrupt = snapshot();
   if (!corrupt.run.source) throw new Error("fixture source missing");
   corrupt.run.source.revision = "e".repeat(40);
-  await expect(new AgentXPerformanceMetrics().compute(corrupt)).rejects.toThrow(/source lock/);
+  await expect(new AgentXPerformanceMetrics().calculate(corrupt)).rejects.toThrow(/source lock/);
 });
 
 test("concurrency points retain their own percentiles in metrics and reports", async () => {
   const value = snapshot(), first = value.records[0];
   if (!first) throw new Error("fixture missing");
   const second = structuredClone(first);
-  second.key = { ...second.key, taskId: "point-8", attemptId: "attempt-8" };
-  if (!second.solve) throw new Error("fixture solve missing");
+  second.key = { ...second.key, unitId: "point-8", attemptId: "attempt-8" };
   const raw = profileExport();
-  second.solve.observations = normalizeAgentXExport({ ...raw,
+  inferenceResult(second)!.measurement!.observations = normalizeAgentXExport({ ...raw,
     time_to_first_token: { unit: "ms", avg: 80, p50: 60, p95: 140, p99: 200, count: 80 },
   }, { ...workload, concurrency: 8 }, lexicon);
-  value.run.taskIds.push("point-8");
-  value.run.taskIds.push("pending-point");
-  value.pendingTaskIds.push("pending-point");
+  value.run.units.push({id: "point-8", directory: "point-8", dimensions: null});
+  value.run.units.push({id: "pending-point", directory: "pending-point", dimensions: null});
+  value.pendingUnitIds.push("pending-point");
   value.records.push(second);
-  const metrics = await new AgentXPerformanceMetrics().compute(value);
+  const metrics = await new AgentXPerformanceMetrics().calculate(value);
   const markdown = renderMarkdown(value, { "agentx-performance": metrics });
   expect(markdown).toContain("| point-1 | TTFT | ms | 12 | 10 | 25 | 31 | 120 |");
   expect(markdown).toContain("| point-8 | TTFT | ms | 80 | 60 | 140 | 200 | 80 |");
@@ -200,53 +211,47 @@ test("concurrency points retain their own percentiles in metrics and reports", a
   expect(markdown).not.toContain('"measurement"');
 });
 
-test("offline reports keep the artifact paths and task pairing of split-attempt runs", async () => {
+test("each independent measurement links to its own attempt directory", async () => {
   const value = snapshot();
   const formal = value.records[0];
-  if (!formal?.solve) throw new Error("Fixture has no solve");
-  formal.key.taskId = "agentx-256k-standard-c1";
-  formal.solve.observations = normalizeAgentXExport(profileExport(), { ...workload, collection: { type: "performance" } }, lexicon);
+  if (!formal) throw new Error("Fixture has no solve");
+  formal.key.unitId = "agentx-256k-standard-c1";
+  inferenceResult(formal)!.measurement!.observations = normalizeAgentXExport(profileExport(), { ...workload, collection: { type: "performance" } }, lexicon);
   const profiling = structuredClone(formal);
-  profiling.key = { ...formal.key, taskId: formal.key.taskId + "-profiling", attemptId: "diagnostic" };
-  if (!profiling.solve) throw new Error("Missing solve");
-  profiling.solve.observations = { ...normalizeAgentXExport(profileExport(), { ...workload, collection: { type: "profiling",
-    profiling: { traceDirectory: "/shared", exportTimeoutSeconds: 5 } } }, lexicon),
+  profiling.key = { ...formal.key, unitId: formal.key.unitId + "-profiling", attemptId: "diagnostic" };
+  inferenceResult(profiling)!.measurement!.observations = { ...normalizeAgentXExport(profileExport(), { ...workload, collection: { type: "profiling",
+    profiling: { exclusive: true, traceDirectory: "/shared", exportTimeoutSeconds: 5 } } }, lexicon),
     deviceProfile: { status: "measured", traceDirectory: "/shared", exports: [{ deviceEvidence: true }] } };
   value.records.push(profiling);
-  value.run.taskIds = value.records.map(r => r.key.taskId);
-  const metrics = await new AgentXPerformanceMetrics().compute(value);
+  value.run.units = testUnits(value.records.map(r => r.key.unitId));
+  const metrics = await new AgentXPerformanceMetrics().calculate(value);
   expect(metrics).toMatchObject({ points: [{ status: "measured", collections: [{
-    performanceDirectory: expect.stringContaining("/attempt-1/artifacts/agentx/outputs/point-1"),
-    profiling: { status: "measured", artifactDirectory: expect.stringContaining("/diagnostic/artifacts/agentx/profiling/point-1") }
+    performanceDirectory: expect.stringContaining("/attempt-1/performance/outputs"),
+    profiling: { status: "measured", artifactDirectory: expect.stringContaining("/diagnostic/profiling/outputs") }
   }] }] });
 });
 
 test("a later point is held if the service profiler could still be running", async () => {
-  const bench = new AgentXBenchmark(parseAgentXConfig({ concurrency: [1, 8], measurementMode: "all", profiling: { traceDirectory: "/shared" } }), "local");
+  const bench = new AgentXBenchmark(parseAgentXConfig({ concurrency: [1, 8], measurementMode: "all", profiling: { exclusive: true, traceDirectory: "/shared" } }), "local");
   const value = snapshot();
   const formal = value.records[0];
   if (!formal) throw new Error("Missing fixture");
   const next = { id: "agentx-256k-standard-c8", recordKey: { concurrency: 8 } };
-  formal.steps = [{ name: "profiling", evidencePath: "steps/profiling", errors: [], solve: null, verdict: null,
+  inferenceResult(formal)!.steps = [{ name: "profiling", evidencePath: "profiling", errors: [], measurement: null, verdict: null,
     startedAt: formal.startedAt, finishedAt: formal.finishedAt }];
   formal.executionStatus = "failed";
-  formal.errors = [classifyError(new Error("AgentX stop_profile unconfirmed"), { phase: "solve" })];
+  formal.errors = [classifyError(new Error("control lost"), { phase: "execute", stage: "solve", service: "model", fallbackCode: "CLEANUP_FAILED" })];
   await expect(bench.validatePrerequisites(next, async () => value)).rejects.toThrow(/cleanup unconfirmed/u);
-  formal.errors = [classifyError(new Error("No rank exports"), { phase: "solve" })];
+  formal.errors = [classifyError(new Error("No rank exports"), { phase: "execute", stage: "solve", service: "model" })];
   await expect(bench.validatePrerequisites(next, async () => value)).resolves.toBeUndefined();
-  expect(() => parseAgentXConfig({ concurrency: [1, 8], profiling: { traceDirectory: "/shared", traceCount: 4 } })).toThrow(/cover every concurrency/u);
+  expect(() => parseAgentXConfig({ concurrency: [1, 8], profiling: { exclusive: true, traceDirectory: "/shared", traceCount: 4 } })).toThrow(/cover every concurrency/u);
   expect(() => parseAgentXReplayConfig({ telemetry: { msprof: {} } })).toThrow(/benchmark.config.profiling/u);
 });
 
-test("legacy msprof summaries remain available to offline reports", async () => {
-  const value = snapshot();
-  const solve = value.records[0]?.solve;
-  if (!solve) throw new Error("Fixture has no solve result");
-  solve.observations = { ...normalizeAgentXExport(profileExport(), workload, lexicon), msprof: {
-    schemaVersion: 1, kind: "profiling-summary", aggregate: { device_count: 1, mac_fp16_ratio_mean: 0.5 },
-    devices: { "0": { mac_fp16_ratio: 0.5, mac_int8_ratio: null, samples: 10 } }, availability: {}, csv_parse_errors: [] } };
-  const metrics = await new AgentXPerformanceMetrics().compute(value);
-  expect(renderMarkdown(value, { "agentx-performance": metrics })).toContain("msprof 服务级 profiling");
+test("retired telemetry formats fail validation before reporting", () => {
+  const current = normalizeAgentXExport(profileExport(), workload, lexicon);
+  expect(() => parseAgentXSummary({ ...current, msprof: { schemaVersion: 1 } })).toThrow(/msprof/);
+  expect(() => parseAgentXSummary({ ...current, telemetry: { schemaVersion: 1, sources: [] } })).toThrow(/telemetry/);
 });
 
 test.each([
@@ -254,7 +259,7 @@ test.each([
   ["profiling", ["c1-profiling", "c8-profiling"]],
   ["all", ["c1", "c8"]],
 ] as const)("one YAML selector schedules %s and preserves diagnostic-only report points", async (mode, suffixes) => {
-  const config = parseAgentXConfig({ measurementMode: mode, concurrency: [1, 8], profiling: { traceDirectory: "/shared" } });
+  const config = parseAgentXConfig({ measurementMode: mode, concurrency: [1, 8], profiling: { exclusive: true, traceDirectory: "/shared" } });
   const bench = new AgentXBenchmark(config, "local");
   const data = snapshot();
   if (!data.run.source) throw new Error("Missing fixture source");
@@ -267,8 +272,8 @@ test.each([
     expect(config.profiling?.preset).toBe("full");
     await bench.validatePrerequisites(first, async () => data);
     data.records = [];
-    data.run.taskIds = tasks.map(t => t.id);
-    const metric = await new AgentXPerformanceMetrics().compute(data);
+    data.run.units = testUnits(tasks.map(t => t.id));
+    const metric = await new AgentXPerformanceMetrics().calculate(data);
     expect(metric).toMatchObject({ points: [{ measurement: null }, { measurement: null }] });
     const report = renderMarkdown(data, { "agentx-performance": metric });
     expect(report).toContain("serving diagnostics");

@@ -16,9 +16,11 @@
 
 ## 编写新插件
 
-从[外部插件接入指南的 valid-count 示例](../../../docs/development/external-plugins.md#2-实现并编译插件)起步，复用其中的 TypeScript 项目配置、完整指标实现和实验 YAML。按组件职责选择 `benchmark`、`verifier`、`environment`、`solver`、`metrics`、`reporter`、`store` 或 `scheduler`。
+从[外部插件接入指南的 valid-count 示例](../../../docs/development/external-plugins.md#2-实现并编译插件)起步，复用其中的 TypeScript 项目配置、完整指标实现和实验 YAML。从 `arsi-evaluator` 包根导入公开类型。导出 `inject = ["evaluator"]`，在 `apply(ctx)` 中按用途选择注册方法。
 
-- 从 `arsi-evaluator` 包根导入公共类型。导出 `inject = ["evaluator"]`，在 `apply(ctx)` 中调用 `ctx.evaluator.register(role, name, validate, factory)`。同一 role 下注册名唯一。默认配置用 `registerProfile()`。
+- `ctx.evaluator.register(role, name, validate, factory)` 注册公共角色。只接受 `benchmark`、`environment`、`scheduler`、`store`、`metrics`、`reporter`。同一角色下名字唯一。
+- `ctx.evaluator.registerComponent(contract, name, validate, factory)` 注册一种评测需要的能力。做题用 `solverContract` 和 `verifierContract`，压测用 `driverContract`。内置算子评测直接运行候选，省略这些组件。
+- `ctx.evaluator.registerProfile()` 声明默认配置。要扩展评测流程本身，参照[新增评测类型](../../../docs/development/add-domain.md)用 `registerDomain()` 注册流程、结果格式与续跑规则。
 - `validate` 只校验配置。工厂通过 `runtime` 获取路径、模型与认证，资源接入 Cordis 或组件生命周期。求解器使用公开任务，私有验证材料留在验证边界内。
 - 在插件项目构建 JavaScript，按上述步骤加载。用有效配置和错误配置检查校验与加载，再通过小样本运行检查产物。涉及持久化的组件同时检查续跑或离线报告。
 

@@ -10,23 +10,23 @@
 
 整体目录职责、调用流程和依赖限制见[源码架构与执行流程](architecture.md)；本文维护题目转换、评分、Profile 与协议实现的具体位置。
 
-Benchmark 一级目录按评测对象分为 Agent Harness、推理引擎性能和算子性能，三类共用现有执行框架、八类组件和 Profile 注册表。类别不出现在 YAML 中，也不改变评分流程。每类内部再按题目转换或协议组织代码；数据获取按外部来源组织：
+先确定服务于哪类评测。`src/domains/harness` 负责作答与验证，`src/domains/inference-engine` 负责压测，`src/domains/operator` 负责算子。每个目录都有自己的协议、Benchmark 和 Profile。下表先列常用的题库接入方式。
 
 | 实现方式 | 适用范围 | 需要修改的代码 |
 | --- | --- | --- |
 | `BenchmarkDefinition + DatasetRecordSource` | 来源可按记录读取，求解输入和结果主要是文本 | Definition 实现公开/私有转换和评分；Source 实现来源固定与记录读取 |
 | Harbor Profile | 任务已能用 Harbor 协议、现有 Environment 和 Verifier 表达 | 增加 Profile 声明默认来源与组件组合，不复制协议执行代码 |
-| 完整 `Benchmark` | 需要自行构造任务环境、状态交付或新的执行协议 | 实现下节接口，复用已有环境、验证、调度和存储契约 |
+| 自定义领域 | 任务、执行或判定方式不同 | 实现 `UnitSource` 与协议。基于答案的场景可复用 `HarnessBenchmark` |
 
 不要在 Engine 或 Solver 中增加按 Benchmark 名称判断的业务分支。新增下载来源也不应复制已有题目转换和评分。
 
 | 目录 | 职责 |
 | --- | --- |
-| `src/plugins/benchmarks/agent-harness/definitions/` | Evaluator 定义 GSM8K 等题库的题目转换、私有答案和评分规则 |
-| `src/plugins/benchmarks/agent-harness/protocols/harbor/` | 按 Harbor 任务协议组合环境、产物及 Verifier |
+| `src/domains/harness/benchmarks/definitions/` | Evaluator 定义 GSM8K 等题库的题目转换、私有答案和评分规则 |
+| `src/domains/harness/benchmarks/protocols/harbor/` | 按 Harbor 任务协议组合环境、产物及 Verifier |
 | `src/plugins/benchmarks/index.ts` | 调用三类注册入口；不作为证据解析的导入入口 |
-| `src/plugins/benchmarks/inference-engine/agentx/` | 推理负载、保存结果、遥测和统计证据 |
-| `src/plugins/benchmarks/operator/kernel/` | 算子精度、计时、profiling、评分与 Python 资源 |
+| `src/domains/inference-engine/benchmarks/agentx/` | 推理负载、保存结果、遥测和统计证据 |
+| `src/domains/operator/benchmarks/kernel/` | 算子精度、计时、profiling、评分与 Python 资源 |
 | 各类别的 `profiles/` | 内置默认组合、数据来源政策、版本和场景 |
 | `src/infrastructure/datasets/sources/` | 按 Hugging Face、GitHub 等来源实现下载、缓存和来源锁定 |
 | `src/infrastructure/datasets/input-readers/` | 读取 JSONL、Parquet、CSV 等记录；Harbor TOML 与 Compose 语义在 Harbor 的 readers 目录 |
@@ -34,48 +34,48 @@ Benchmark 一级目录按评测对象分为 Agent Harness、推理引擎性能�
 
 ![数据适配器负责来源和缓存，Benchmark 生成公开任务与私有验证材料，Solver 不读取隐藏答案](../users/imgs/04-framework-benchmark-boundary.png)
 
-图中的分叉表示材料的交付边界：公开输入传给 Solver，私有材料保留给验证流程；`runTask` 调用 `Benchmark.verify()`，并传入求解结果及按声明交付的状态。Solver 不直接调用验证器。下载来源和题目评分分别由 adapter 与 Benchmark 负责。
+上图适用于 Harness。Solver 只接收公开输入，协议将答案与允许交付的产物传给 `HarnessBenchmark.verify` 或私有验证运行时。其他领域自行组织内部步骤。
 
 ## 新需求的修改入口
 
 | 需求 | 实现和注册位置 | 验证重点 |
 | --- | --- | --- |
-| 问答、选择题、代码题与自定义评分 | agent-harness/definitions、来源配置、Profile、agent-harness/index.ts | 公开输入与私有答案隔离、评分和来源恢复 |
-| Harbor 任务集 | agent-harness/profiles；协议差异才修改 protocols/harbor | 单步/多步、状态传输、验证资源与取消 |
-| 独立 Agent 测评 | agent-harness 下独立目录，实现 Benchmark，按需增加 Solver/Verifier | 当前准备/求解/验证契约能否表达流程；无需继承 DefinedBenchmark |
-| 推理引擎负载 | inference-engine 下的 Benchmark、负载 Solver、evidence 和 Profile | 测量条件、证据完整性、离线指标 |
-| 算子测评 | operator 下的 Benchmark、执行后端、精度/计时证据和 Profile | 错误分类、精度门槛、计时和 profiling |
+| 问答、选择题、代码题与自定义评分 | harness/benchmarks/definitions、来源配置、Profile、harness/benchmarks/index.ts | 公开输入与私有答案隔离、评分和来源恢复 |
+| Harbor 任务集 | harness/benchmarks/profiles；协议差异才修改 protocols/harbor | 单步/多步、状态传输、验证资源与取消 |
+| 独立 Agent 评测 | harness 下实现 `HarnessBenchmark`，按需增加 Solver 和 Verifier | 公开输入与私有验证的隔离 |
+| 推理引擎负载 | inference-engine 下的 Benchmark、WorkloadDriver、evidence 和 Profile | 测量条件、证据完整性、离线指标 |
+| 算子测评 | `OperatorBenchmark`、执行后端、精度/计时证据和 Profile | 错误分类、精度门槛、计时和 profiling |
 | 新 Agent 框架 | runtimes 下安装描述/桥接，以及对应 Solver | 进程协议、认证脱敏、取消和运行产物 |
-| 新生命周期或跨任务状态 | 先设计 core/contracts，再调整执行、准备、调度和恢复 | 并发隔离、重试、续跑和资源释放 |
+| 新步骤或跨任务状态 | 在评测协议中使用 `stage` 和 `resources`。先声明共享范围及状态能否重建 | 并发隔离、取消、能否续跑和资源释放 |
 
-在所属类别的 index.ts 注册 Benchmark 与 Profile；新增 Profile 不改变原有 ID、继承和跨类别重名检查。根 plugins 入口只组合注册函数。只有已有多个调用方的功能才进入 shared。专属 Metrics/Reporter 保留在各自角色目录，直接引用明确的证据模块。
+在领域入口注册来源与 Profile。领域专属指标、报告与证据放在该领域目录里。跨领域复用已有实现时再引入 shared。
 
-AgentX 的 evidence 只读取保存结果，依赖链不加载安装器、采样进程或网络探测。Solver 调用 runtimes/agentx 后把原始输出交给 evidence。Runtime 不反向引用 Benchmark；双方共享的版本常量放在无 I/O 的 runtime 叶子模块。
+AgentX 的 evidence 只读取保存结果，依赖链不加载安装器、采样进程或网络探测。WorkloadDriver 调用 runtimes/agentx 后把原始输出交给 evidence。Runtime 不反向引用 Benchmark；双方共享的版本常量放在无 I/O 的 runtime 叶子模块。
 
 单元测试放 tests/unit，跨组件流程和注册/配置/续跑测试放 tests/integration，可复用输入放 tests/fixtures。至少验证正常、失败、取消、资源释放和离线报告；真实 Docker、Ray、NPU 或模型验收单独记录，不能用 Mock 结果代替。
 
-## 未来记忆评测的接口边界
+## 记忆评测的直接协议
 
-可能的流程是“环境就绪 → 写入历史 → 提问 → 验证 → 清理”。历史解释、写入顺序和评分属于 Benchmark，公开问题由 Solver 执行，核心负责超时、取消、记录与释放。样本内多轮状态和跨样本共享状态需要分别明确隔离与恢复要求。
-
-当前 Benchmark.prepare() 在环境创建前执行，不能直接初始化已经运行的记忆服务；现有多步任务还有 bash setup.sh 初始化约定。现有接口不能任意增加新的生命周期阶段。实际需求超出这些边界时，先设计明确的契约，再修改执行和调度流程。本仓库没有为未来记忆评测增加空 hook、通用工作流 DSL 或占位服务。
+[记忆评测](add-domain.md)把一整段对话作为一个单元，在同一次尝试里先写入历史再提问。这个例子展示什么时候要增加协议，以及怎样让它和现有评测使用相同的调度、保存和报告流程。
 
 ## 完整 Benchmark 接口
 
-[Benchmark](../../src/core/contracts/benchmark.ts) 有四个必需方法：
+三类来源都实现 [UnitSource](../../src/core/contracts/protocol.ts)。前三个方法必需。
 
 | 方法 | 实现要求 |
 | --- | --- |
 | `resolveSource(previous, signal)` | 返回锁定来源；恢复时检查 `previous`，不能将变化后的内容视为原来源 |
-| `enumerate(source, signal)` | 产生唯一、稳定的 `TaskRef`；固定记录顺序，避免选题和恢复时 ID 变化 |
-| `prepare(ref, source, signal)` | 返回 `PreparedTask`，并保证 `input.id === ref.id`；不启动正式求解 |
-| `verify(task, result, session, signal)` | 根据私有材料和交付状态验证结果，返回合法 `VerifyResult` |
+| `enumerate(source, signal)` | 产生唯一、稳定的 `EvaluationUnit`；固定记录顺序，避免选题和恢复时 ID 变化 |
+| `prepare(ref, source, signal)` | 返回 `id === ref.id` 的领域任务。Harness 还要求 `input.id === ref.id` |
+| 可选 `planRun(refs, source, signal)` | 提前规划所选单元及准备预算 |
 
-[PreparedTask](../../src/core/contracts/task.ts) 用 `input` 保存公开输入、`verification` 保存私有描述；`solveEnv`、`verifyEnv` 和 `transfer` 声明环境与状态传输。`shared` 模式复用求解环境，`verifyEnv` 和 `transfer` 都必须为 `null`。独立验证的环境与传输必须配套，不能在 Benchmark 中假定执行节点共享文件系统。
+领域决定后续方法。`harness` 的 [HarnessBenchmark](../../src/domains/harness/contracts/benchmark.ts) 还需要 `verify(task, result, session, signal)`。推理引擎和算子分别使用 `verifyMeasurement` 和 `evaluate`，详见下文。
 
-任务要求的平台和资源填写到 [EnvironmentSpec](../../src/core/contracts/environment.ts) 的 `platform`、`resources`。`phaseTimeoutSeconds.solve`、`.verify` 只表示执行阶段上限；`preparationTimeoutSeconds.solve`、`.verify` 分别表示两个环境的准备基础时限。`planRun()` 返回任务及 `preparation.defaultTimeoutSeconds`，Scheduler 提供本节点有效准备并发，公共准备函数按基础值乘 `min(C, 10)` 计时，默认不设置整轮上限。外部 Scheduler 调用准备回调时，通过 `TaskPreparationContext` 传入 `concurrency`、`defaultTimeoutSeconds`、`roundSignal` 及可选 `environmentTimeoutSeconds`；共享描述工作使用 roundSignal，单任务阶段使用自己的信号。相关配置见[环境准备时限](../users/config.zh-CN.md#环境准备时限)。
+Harness 在 [PreparedTask](../../src/domains/harness/contracts/task.ts) 中用 `input` 保存公开输入、`verification` 保存私有描述；`solveEnv`、`verifyEnv` 和 `transfer` 声明环境与状态传输。`shared` 模式复用求解环境，`verifyEnv` 和 `transfer` 都必须为 `null`。独立验证的环境与传输必须配套，不能在 Benchmark 中假定执行节点共享文件系统。
 
-可选 `validateRun(config)` 只做跨组件配置检查，bootstrap、dry-run 和 engine 都调用它；不得分配资源。`discloseAnswer()` 用于受控答案证据，不改变 Solver 的公开输入；`validateSourceOnCompletedResume` 用于已完成运行恢复时仍需检查来源的实现。
+任务要求的平台和资源填写到 [EnvironmentSpec](../../src/core/contracts/environment.ts) 的 `platform`、`resources`。`phaseTimeoutSeconds.solve`、`.verify` 只表示执行阶段上限；`preparationTimeoutSeconds.solve`、`.verify` 分别表示两个环境的准备基础时限。`planRun()` 返回任务及 `preparation.defaultTimeoutSeconds`，Scheduler 提供本节点有效准备并发，公共准备函数按基础值乘 `min(C, 10)` 计时，默认不设置整轮上限。外部 Scheduler 调用准备回调时，通过 `UnitPreparationContext` 传入 `concurrency`、`defaultTimeoutSeconds`、`roundSignal` 及可选 `environmentTimeoutSeconds`；共享描述工作使用 roundSignal，单任务阶段使用自己的信号。相关配置见[环境准备时限](../users/config.zh-CN.md#环境准备时限)。
+
+通用的 `validateRun(config)` 可做跨组件配置检查，不能分配资源。`validateSourceOnCompletedResume` 让已完成的运行在续跑时也检查来源。Harness 专有的 `discloseAnswer` 可在允许披露时保留参考答案，不能改变作答组件收到的输入。
 
 ## Evaluator 定义题目转换与评分
 
@@ -89,7 +89,7 @@ GSM8K 示例：
 
 1. `definitions/gsm8k.ts` 定义 `gsm8kDefinition`：转换 question/answer 字段、生成 Prompt、提取和比较答案。
 2. `definitions/index.ts` 的内置组合清单关联该 Definition 和 `openai/gsm8k` 的文件选择声明。此处维护下载哪些数据的政策，不执行下载。
-3. `plugins/benchmarks/agent-harness/index.ts` 通过 Cordis 注册 `gsm8k`。工厂创建 `HuggingFaceFilesSource`，将其注入 `DefinedBenchmark`。
+3. `domains/harness/benchmarks/index.ts` 通过 Cordis 注册 `gsm8k`。工厂创建 `HuggingFaceFilesSource`，将其注入 `DefinedBenchmark`。
 4. 实际网络访问、HF_TOKEN、镜像地址、内容缓存和来源锁均由 `infrastructure/datasets/sources/huggingface/` 实现。
 
 给其他来源实现 adapter 后，可以复用相同 Definition；不需要修改题目转换、评分或 Engine。第三方插件可从包根导入 `DefinedBenchmark`、`BenchmarkDefinition` 和 `DatasetRecordSource`，通过现有 Cordis 注册与显式 patch 加载。注册和校验阶段不能启动下载或评测。公共契约和复用能力由包根导出。
@@ -122,10 +122,11 @@ Definition 需要额外验证进程时，可通过 `verificationRuntime(context)
 | --- | --- |
 | import / apply / validate / Profile | 只声明和校验，不下载数据、分配容器或调用模型 |
 | resolveSource | 锁定来源、版本和内容摘要，允许受 AbortSignal 控制的来源 I/O |
-| enumerate | 依据锁定来源枚举唯一、稳定的 TaskRef，不启动求解 |
-| prepare / planRun | 构造公开任务与私有验证材料；允许物化已锁定输入，不创建正式求解进程或模型调用；planRun 返回完整任务计划和准备预算 |
-| Solver.prepare / solve | 只消费公开输入和执行环境；持有自己的子进程/PreparedSolver 生命周期，不读取 verification |
-| Benchmark.verify / Verifier | Benchmark 解释答案或测量证据；独立 Verifier 负责其私有执行环境的验证协议，不负责调度和存储 |
+| enumerate | 按锁定来源列出唯一、稳定的 `EvaluationUnit` |
+| prepare / planRun | 准备领域需要的输入。可选的 `planRun` 返回整批计划和准备预算，正式测评留到执行阶段 |
+| 协议的 execute | 在一次尝试内取得资源，运行本领域的步骤并返回证据。模型作答、发压、评测算子分别由各自协议组织 |
+| Harness 的 Solver / 验证 | Solver 只接收公开任务和运行环境。题库或 Verifier 用私有材料判定，按需启动独立验证环境 |
+| 协议的 codec / assess | 校验结果，依据执行事实和证据给出结论。离线读取使用同一份格式检查 |
 | Metrics / Reporter | 只从 ResultSnapshot 离线计算；工厂上下文只有 configDirectory/resolvePath，不提供模型认证 |
 
 一个命令持有一个 Registry，在配置和装配间显式共享；独立 loadConfig/bootstrap 调用持有自己的生命周期。所有选中组件先校验，再调用工厂。资源由创建它的 Cordis effect、Session 或 PreparedSolver 释放，失败和取消也遵循同一规则。
@@ -136,9 +137,11 @@ Definition 需要额外验证进程时，可通过 `verificationRuntime(context)
 
 `VerifyResult.score` 缺省表示没有测得分数，不等于零分；`passed: null` 表示没有测量二元正确性。质量评测可以只有连续 score，不应为此虚构阈值。官方奖励、成功阈值和报告分母应先按[评分口径](benchmark-evaluation-requirements.md#9-核对官方评分与结果口径)确认，再实现对应返回值。
 
-AgentX 等无 ground truth 的性能协议使用 `Benchmark.evaluationKind = "performance"`，通过公开任务 `payload` 传递负载，Solver 通过 `observations` 返回可离线处理的摘要。验证检查 Workload 身份、产物格式和测量完整性，返回 `passed: null` 且不填写 score；核心将评分状态记为 `not-applicable`。准备模式与 evaluationKind 独立，Core 不理解具体 Trace 格式。协议实例见 [AgentX](../users/benchmarks/agentx.zh-CN.md)。
+推理使用 [WorkloadBenchmark 和 WorkloadDriver](../../src/domains/inference-engine/workload.ts)。驱动返回测量，`verifyMeasurement` 校验负载身份、产物格式和完整性。性能测量可以有效且不包含 `assessment.passed` 和 `assessment.score`。用 `inferenceResult(record)` 读取测量。
 
-评分途中需要保留诊断证据时，可从包根导入 `VerificationError`，抛出 `new VerificationError(message, jsonEvidence, { cause })`。Core 将脱敏后的证据保存在无 score、passed:null 的 verdict.details，attempt 仍为无效或取消；离线统计不会将其计入合法评分，续跑会重新执行。普通异常继续按现有失败路径处理，不需要为每种 Benchmark 增加异常类。
+算子插件实现 [OperatorBenchmark](../../src/domains/operator/contracts.ts)，声明 `protocol: operator`。`prepare` 返回 `PreparedOperatorTask`，包含候选摘要、执行环境和验证输入。`evaluate(task, session, signal)` 使用分配好的会话评测候选，返回 `VerifyResult`。协议把摘要保存到 `candidate/identity.json`。[本地加法示例](../../tests/fixtures/operator/plugin.mjs) 只判定正确性，未测量分数。可以用 `operatorResult(record)` 读取证据。
+
+Harness 评分未完成时可抛出 `new VerificationError(message, jsonEvidence, { cause })`，协议可将脱敏诊断保存在 `result.payload.verdict.details`。统计分数前检查 `assessment.status`，取消与清理状态独立记录。
 
 轨迹路径由框架写入 `AttemptRecord.trajectory`，有无 verdict 都使用这个位置。`VerifyResult` 不接受 `trajectory` 字段；Verifier 只返回验证结果，不能通过旧字段重复声明证据位置。
 
@@ -159,11 +162,15 @@ export function apply(ctx) {
 }
 ```
 
-类型 ConfigProfile、UserConfig、ResolvedProfiles 与纯函数 resolveConfig 从包根导出。Profile 支持 versions、scenarios、defaultVersion、defaultScenario；Web 使用的 `$default` 是 verifier.service 的默认服务绑定标记。Solver Profile 使用 role: solver，并通过 plugin 选择真实 Solver。模块通过现有显式 --patch 加载，注册与校验阶段不得启动评测资源。
+这个例子继承 `harbor` 的 `harness` 协议。独立 Profile 通常直接声明 `protocol`。若允许使用其他协议，在 `protocols` 中同时列出默认项和允许的覆盖项。没有声明或继承默认项时，实验必须自己指定。`versions` 和 `scenarios` 可以分层提供配置，`defaultVersion` 和 `defaultScenario` 指定缺省选择。
+
+Profile 中的 `plugin` 指向实际实现，`defaults.components` 可以预选组件，例如 WorkBuddy Web 的 `verifier.service: $default`。实验作者使用 `evaluation.verifier.service` 指定实际服务。请分清插件内部的默认配置和[公开 YAML](../users/reference/experiment-yaml.zh-CN.md)。类型 `ConfigProfile`、`UserConfig`、`ResolvedProfiles` 及纯函数 `resolveConfig` 从包根导出。需要解析外部目标文件时用异步 `loadConfig`。
 
 内置声明位于各类别的 profiles 目录。增加继承 harbor 的 YAML 即可发布使用相同协议的数据集，无需修改 Loader 或 Engine。外部插件可以用包根导出的 readProfileDirectory 读取自己的随包 YAML，再逐个 registerProfile。重复标识、继承环、缺失父项均报错。文件必须随包发布并纳入节点版本摘要；本仓库构建已经包含内置 Profile YAML。
 
 ## 三种可运行的接入示例
+
+这三种示例都沿用 `harness`。`example-protocol` 是题库注册名。若要新增 `protocol`，请看[记忆评测示例](add-domain.md)。
 
 完整文件在 [tests/fixtures/benchmark-examples](../../tests/fixtures/benchmark-examples)，每种示例均有两道题。插件只从包根导入，使用同一个 [patch.yaml](../../tests/fixtures/benchmark-examples/patch.yaml)，无需修改 Core 或内置注册表。
 
@@ -173,7 +180,7 @@ export function apply(ctx) {
 | --- | --- | --- |
 | Definition + Source | [definition.mjs](../../tests/fixtures/benchmark-examples/definition.mjs)、[source.mjs](../../tests/fixtures/benchmark-examples/source.mjs)、[definition.yaml](../../tests/fixtures/benchmark-examples/definition.yaml) | 来源可按记录读取，转换公开问题并用私有答案评分 |
 | Harbor Profile | [harbor-profile.mjs](../../tests/fixtures/benchmark-examples/harbor-profile.mjs)、[任务目录](../../tests/fixtures/benchmark-examples/harbor)、[harbor.yaml](../../tests/fixtures/benchmark-examples/harbor.yaml) | 已有 instruction.md、task.toml 和 tests/test.sh，复用 Harbor 生命周期 |
-| 完整协议插件 | [protocol.mjs](../../tests/fixtures/benchmark-examples/protocol.mjs)、[protocol.yaml](../../tests/fixtures/benchmark-examples/protocol.yaml) | 需要自行控制来源、TaskRef、环境声明和验证；仍实现同一个 Benchmark 接口 |
+| 自定义 Harness 题库 | [protocol.mjs](../../tests/fixtures/benchmark-examples/protocol.mjs)、[protocol.yaml](../../tests/fixtures/benchmark-examples/protocol.yaml) | 自己控制来源、任务准备和验证，仍使用 `harness` |
 
 先按[安装指南](../users/installation.zh-CN.md)安装依赖并构建，设置 `MODEL_NAME`、`MODEL_ENDPOINT`、`MODEL_API_KEY`，在仓库根目录执行（WSL / Bash）：
 
@@ -184,7 +191,7 @@ arsi-evaluator doctor tests/fixtures/benchmark-examples/definition.yaml --patch 
 arsi-evaluator run tests/fixtures/benchmark-examples/definition.yaml --patch tests/fixtures/benchmark-examples/patch.yaml
 ```
 
-将 `definition.yaml` 替换成 `protocol.yaml` 即运行完整协议示例，替换成 `harbor.yaml` 即运行 Harbor 示例。Harbor 需要可用的 Docker 和固定 Node 镜像，模型需要能调用工具并写入任务文件。`doctor` 执行下载和构建探针，不调用模型；实际运行可能下载运行时。结果目录在仓库 `.scratch/benchmark-examples/`，将 `run` 输出的目录传给 `arsi-evaluator report <run-dir>` 即可离线重建，无需认证。报告重建根据已保存的报告插件来源装配 Metrics/Reporter，命令无需重复传 patch。
+将 `definition.yaml` 替换成 `protocol.yaml` 即运行自定义 Harness 题库示例，替换成 `harbor.yaml` 即运行 Harbor 示例。Harbor 需要可用的 Docker 和固定 Node 镜像，模型需要能调用工具并写入任务文件。`doctor` 执行下载和构建探针，不调用模型；实际运行可能下载运行时。结果目录在仓库 `.scratch/benchmark-examples/`，将 `run` 输出的目录传给 `arsi-evaluator report <run-dir>` 即可离线重建，无需认证。报告重建根据已保存的报告插件来源装配 Metrics/Reporter，命令无需重复传 patch。
 
 需要从 `init` 生成配置时，把示例数据复制到输出目录，使 Profile 的相对路径仍然成立：
 
@@ -200,9 +207,9 @@ arsi-evaluator run .scratch/benchmark-init/experiment.yaml --patch tests/fixture
 
 ### 示例的边界
 
-两个记录示例共享的 `source.mjs` 每次读取都检查取消、记录结构与内容身份，恢复时拒绝来源改变；它只服务这个两题示例。完整协议显式校验 TaskRef，答案只放在 `verification`。Harbor 的私有测试只在验证阶段注入，不能放进公开镜像或 Solver 输入。需要固定原始文件字节时，应像已有数据 adapter 一样在 SourceLock.files 记录字节摘要；示例 revision 固定的是解析后的题目内容。
+两个记录示例共享的 `source.mjs` 每次读取都检查取消、记录结构与内容身份，恢复时拒绝来源改变；它只服务这个两题示例。`example-protocol` 显式检查单元引用，答案只放在 `verification`。Harbor 的私有测试只在验证阶段注入，不能放进公开镜像或 Solver 输入。需要固定原始文件字节时，应像已有数据 adapter 一样在 SourceLock.files 记录字节摘要；示例 revision 固定的是解析后的题目内容。
 
-示例不启动后台资源，因此没有额外 dispose；接入进程或临时目录后，应由创建者接入 Cordis effect、Session.dispose 或 PreparedSolver.dispose。失败与 AbortSignal 触发后同样释放，不能把一个已解锁但仍在写入的目录交给后续任务。可选 `planRun` 用于已有批准备流程；普通协议可以只实现 `resolveSource`、`enumerate`、`prepare` 和 `verify` 四个必需方法，不需要增加新的框架抽象。
+示例本身没有额外后台进程。自己的实现如果创建进程或临时目录，创建者应接入 Cordis effect、Session.dispose 或 PreparedSolver.dispose，失败和取消时也要回收。`planRun` 可选，省略时在执行节点按需准备。
 
 复杂性能协议可继续参考 AgentX：来源/测量点在 Benchmark，请求回放在 adapter，统计和报告只读已保存 observations；不新增插件类别。
 
@@ -218,4 +225,4 @@ arsi-evaluator run .scratch/benchmark-init/experiment.yaml --patch tests/fixture
 
 ## 图片与 PDF 题目
 
-新增多模态题目时，使用 `PublicTask.attachments` 声明公开文件，不把附件藏在 `payload` 中。最小例子、来源锁、准备路径及验证要求见[多模态插件开发](multimodal.md)。
+在 `harness` 下用 `PublicTask.attachments` 声明公开文件。最小例子、来源锁、准备路径及验证要求见[多模态插件开发](multimodal.md)。

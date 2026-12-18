@@ -1,11 +1,12 @@
-import { pickSolverToolPolicy } from "../../core/validation/solver-tool-policy.js";
+import { pickSolverToolPolicy } from "../shared/solver-tool-policy.js";
 import { loadAttachments } from "../multimodal/input.js";
 import { createHash } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join, posix } from "node:path";
 
 import type { EnvironmentSession } from "../../core/contracts/environment.js";
-import type { AttemptContext, PreparedSolver } from "../../core/contracts/solver.js";
+import type { PreparedSolver } from "../../domains/harness/contracts/solver.js";
+import type { AttemptContext } from "../../core/contracts/component.js";
 
 import type { JsonValue } from "../../core/contracts/task.js";
 import { canonicalJson } from "../../core/results/run-manifest.js";
@@ -88,9 +89,9 @@ export async function preparePi(
     sameCandidate(candidate, installed);
     if (installed.home !== home || installed.profile !== profile || installed.codingAgentDir === undefined)
       throw new AgentBundleError("SOLVER_PROTOCOL_INVALID", "CLI did not return the requested Pi home/profile/config directory");
-    await mkdir(context.paths.agent, { recursive: true });
+    await mkdir(context.paths.execution, { recursive: true });
     await writeFile(
-      join(context.paths.agent, "installation.json"),
+      join(context.paths.execution, "installation.json"),
       JSON.stringify({
         ...installed,
         runtimeIdentity: runtime.identity,
@@ -114,11 +115,11 @@ export async function preparePi(
           model,
           auth: preparation.auth,
           workdir: session.workdir,
-          outputDir: session.agentOutputDir,
+          outputDir: session.executionOutputDir,
           piConfigDir: codingAgentDir,
           piSettings: settings,
           ...toolConfig,
-          ...piFetchOptions(toolAccess, session.solveNetwork),
+          ...piFetchOptions(toolAccess, session.executionNetwork),
         });
           signal.throwIfAborted();
           return start(
@@ -133,7 +134,7 @@ export async function preparePi(
         );
       },
       (handle, solveContext, signal) =>
-        consumePiRunner(handle, preparation.auth.value, join(solveContext.paths.agent, "stderr.log"), signal, solveContext.warning, solveContext.activity),
+        consumePiRunner(handle, preparation.auth.value, join(solveContext.paths.execution, "stderr.log"), signal, solveContext.warning, solveContext.activity),
       ["text", "image"],
     );
   } catch (error) {

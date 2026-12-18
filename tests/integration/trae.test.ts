@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, vi } from "vitest";
 import { Evaluator } from "../../src/index.js";
-import { safeTaskKey } from "../../src/core/artifacts/artifacts.js";
+import { unitDigest } from "../../src/core/artifacts/artifacts.js";
 import { PINNED_NODE_IMAGE } from "../../src/infrastructure/containers/runtime-contract.js";
 import { TRAE_VERSION } from "../../src/runtimes/trae/runtime.js";
 import { writeFixture } from "../fixtures/dataset-tasks.js";
@@ -85,13 +85,9 @@ async function smoke(environment: "local" | "docker"): Promise<void> {
     });
     await writeFile(configPath, JSON.stringify({
       services: { selected: { model, base_url: fixture.endpoint, api: "openai-responses", api_key: "${TRAE_FIXTURE_KEY}" } },
-      benchmark: {
-        name: docker ? "harbor" : "gpqa",
-        config: docker ? { source: { kind: "local", path: "./dataset" } } : { localPath: "./gpqa.csv" },
-        solver: { name: "trae", service: "selected" },
-      },
+      benchmark: { name: docker ? "harbor" : "gpqa", config: docker ? { source: { kind: "local", path: "./dataset" } } : { localPath: "./gpqa.csv" } }, evaluation: { solver: { name: "trae", service: "selected" } },
       environment,
-      run: { maxTasks: 1, preparation: { environmentTimeoutSeconds: 900, roundTimeoutSeconds: 900 } },
+      run: { maxUnits: 1, preparation: { environmentTimeoutSeconds: 900, roundTimeoutSeconds: 900 } },
       output: { directory: "./results" },
     }));
     const networkConfigPath = process.env.EVALUATOR_TRAE_TEST_NETWORK;
@@ -101,11 +97,10 @@ async function smoke(environment: "local" | "docker"): Promise<void> {
     const [attempt] = result.snapshot.records;
     if (!attempt) throw new Error("Missing attempt");
     expect(attempt, JSON.stringify(attempt.errors)).toMatchObject({
-      executionStatus: "completed", scoreStatus: "valid", verdict: { score: 1 }, collection: { trajectory: "complete" },
-      solve: { finalText: expect.stringContaining(docker ? "文件已写入" : "答案已算出"),
-        usage: { inputTokens: 45, outputTokens: 21, totalTokens: 66 } },
-    });
-    expect(result.snapshot.run.solverProvenance).toMatchObject({ traeVersion: TRAE_VERSION });
+      executionStatus: "completed", assessment: { status: "valid" }, result: { payload: { verdict: { score: 1 }, solve: { finalText: expect.stringContaining(docker ? "文件已写入" : "答案已算出"),
+        usage: { inputTokens: 45, outputTokens: 21, totalTokens: 66 } } } }, collection: { groups: { "execution-trace": { status: "complete" } } },
+      });
+    expect(result.snapshot.run.runtimeProvenance).toMatchObject({ traeVersion: TRAE_VERSION });
     expect(fixture.requests).toHaveLength(3);
     for (const request of fixture.requests) expect(request).toMatchObject({ model, authenticated: true });
     const commandOutput = JSON.parse(fixture.requests[1]?.input ?? "[]").find((item: { type: string }) => item.type === "function_call_output");
@@ -115,7 +110,7 @@ async function smoke(environment: "local" | "docker"): Promise<void> {
       expect(fixture.requests[0]?.input).not.toMatch(/\.agents[/\\]+skills/u);
       expect((await readFile(outsideFile, "utf8")).trim()).toBe(marker);
     }
-    const agent = join(result.runDirectory, "tasks", safeTaskKey(attempt.key.taskId), "attempts", attempt.key.attemptId, "agent");
+    const agent = join(result.runDirectory, "tasks", attempt.key.unitId, "attempts", attempt.key.attemptId, "agent");
     for (const filename of ["session.jsonl", "trajectory.json", "stderr.log"]) {
       expect(await readFile(join(agent, filename), "utf8")).not.toContain(secret);
     }

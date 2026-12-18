@@ -7,7 +7,7 @@ function object(value: unknown): value is Record<string, unknown> {
 export function validFailureMetadata(value: Record<string, unknown>): boolean {
   const metadata = ["schemaVersion", "category", "scope", "severity", "retryable", "action", "hint", "details", "causes"];
   if (value.schemaVersion !== 1 || !isErrorCode(value.code)) return false;
-  if (Object.keys(value).some(key => !["phase", "code", "message", ...metadata].includes(key)) ||
+  if (Object.keys(value).some(key => !["phase", "stage", "code", "message", ...metadata].includes(key)) ||
     typeof value.message !== "string" || value.message.length > 2048) return false;
   const definition = ERROR_CODES[value.code];
   if (value.category !== definition.category || value.scope !== definition.scope || value.action !== definition.action || value.retryable !== false ||

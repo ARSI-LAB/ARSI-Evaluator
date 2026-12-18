@@ -2,11 +2,16 @@ services:
   default:
     model: ${MODEL_NAME}
     base_url: ${DIFY_BASE}/v1
-    inputModalities: [text, pdf]
+    inputModalities: [ text, pdf ]
 benchmark:
   name: multimodal-example
   config:
     mode: native
+environment:
+  name: local
+output:
+  directory: ../../../.scratch/multimodal-dify-pdf-native
+evaluation:
   solver:
     name: agentbundle
     config:
@@ -14,7 +19,3 @@ benchmark:
       dify:
         baseUrl: ${DIFY_BASE}
         filesInput: files
-environment:
-  name: local
-output:
-  directory: ../../../.scratch/multimodal-dify-pdf-native

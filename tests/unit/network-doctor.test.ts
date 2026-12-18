@@ -1,3 +1,4 @@
+import { parseNetworkProbePlan } from "../../src/application/diagnostics/network-plan.js";
 import { expect, test, vi, afterEach } from "vitest";
 import { stat } from "node:fs/promises";
 import { join } from "node:path";
@@ -82,4 +83,17 @@ test.each([["0", "passed"], ["30", "not-checked"]])("dataset archive samples rep
 test.skipIf(process.platform === "win32")("missing probe executable rejects with ENOENT instead of crashing", async () => {
   await expect(networkCommand(join(process.cwd(), "missing-doctor-test-executable"), [],
     { env: {}, signal: AbortSignal.timeout(5000) })).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+test("domain service checks merge identical declarations and never issue writes", async () => {
+  const endpoint = { name: "memory", url: "https://memory.test/ready" };
+  const base = { host: [], docker: false, dockerBuild: false };
+  const plan = parseNetworkProbePlan({ ...base, endpoints: [endpoint, endpoint] });
+  for (const url of ["https://memory.test/?token=private", "https://user@memory.test/", "file:///tmp/file"])
+    expect(() => parseNetworkProbePlan({ ...base, endpoints: [{ ...endpoint, url }] })).toThrow();
+  const network = new NetworkRuntime(networkDocument({}, {}));
+  const fetch = vi.spyOn(network, "fetch").mockResolvedValue(new Response(null, { status: 204 }));
+  const probes = await diagnoseNetwork(network, AbortSignal.timeout(5000), { plan });
+  expect(fetch).toHaveBeenCalledExactlyOnceWith(endpoint.url, expect.objectContaining({ method: "HEAD", redirect: "error" }));
+  expect(probes.find(p => p.name === "service-memory")?.status).toBe("passed");
 });

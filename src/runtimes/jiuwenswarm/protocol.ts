@@ -2,8 +2,9 @@ import type { ErrorCode } from "../../core/errors/registry.js";
 import { open, writeFile, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 import type { ProcessHandle } from "../../core/contracts/environment.js";
-import type { SolveResult, Usage } from "../../core/contracts/result.js";
-import type { AttemptContext } from "../../core/contracts/solver.js";
+import type { SolveResult } from "../../domains/harness/contracts/result.js";
+import type { Usage } from "../../core/contracts/result.js";
+import type { AttemptContext } from "../../core/contracts/component.js";
 import type { JsonValue } from "../../core/contracts/task.js";
 import { PhaseTimeoutError } from "../../core/policies/phase-timeout.js";
 import { ModelOutputTruncatedError } from "../../core/policies/model-output-truncated.js";
@@ -152,7 +153,7 @@ function runtimeFailure(event: Record<string, unknown>, payload: Record<string, 
   // explicit deadline event; an arbitrary tool/model timeout is not this phase.
   if (event.channel_id === "process_cli" && event.ok === false && payload.event_type === "runtime.error" &&
     payload.error === "process CLI execution timed out") {
-    return new PhaseTimeoutError("solve", diagnostic.message, { cause: diagnostic });
+    return new PhaseTimeoutError("execute", diagnostic.message, { cause: diagnostic, code: "SOLVER_AGENT_TIMEOUT" });
   }
   return diagnostic;
 }
@@ -268,9 +269,9 @@ export async function consumeJiuwenswarm(
   limits: typeof DEFAULT_LIMITS = DEFAULT_LIMITS,
 ): Promise<SolveResult> {
   context.activity?.({ message: "JiuwenSwarm is running; this executor does not provide live tool details", activity: false });
-  const sessionPath = join(context.paths.agent, "session.jsonl");
-  const stderrPath = join(context.paths.agent, "stderr.log");
-  const trajectory = new TrajectoryWriter(join(context.paths.agent, "trajectory.json"), context.key);
+  const sessionPath = join(context.paths.execution, "session.jsonl");
+  const stderrPath = join(context.paths.execution, "stderr.log");
+  const trajectory = new TrajectoryWriter(join(context.paths.execution, "trajectory.json"), context.key);
   // The trajectory must begin with a durable start event: the collection gate
   // reads the prefix back and rejects any other first sequence type.
   await trajectory.append("start", { harness: "jiuwenswarm", ...(context.modelName && { model: context.modelName }), ...(context.prompt !== undefined && { prompt: redactText(context.prompt, secret) }) }, true);
@@ -317,7 +318,7 @@ export async function consumeJiuwenswarm(
       }
     }
     const envelope = parseJiuwenswarmEnvelope(stdoutText.text);
-    const nativeEnvelope = externalizeMedia(redact(envelope, secret), context.paths.agent);
+    const nativeEnvelope = externalizeMedia(redact(envelope, secret), context.paths.execution);
     await session.appendFile(`${JSON.stringify(nativeEnvelope)}\n`, "utf8");
     await trajectory.append("native_event", nativeEnvelope);
     let deltas = "";
@@ -389,7 +390,7 @@ export async function consumeJiuwenswarm(
         await trajectory.appendAt("tool_call", toolCallData(payload, secret), at);
       } else if (eventType === "chat.tool_result" || eventType === "tool.result") {
         await flushOutput();
-        await trajectory.appendAt("tool_result", externalizeMedia(toolResultData(payload, secret), context.paths.agent), at);
+        await trajectory.appendAt("tool_result", externalizeMedia(toolResultData(payload, secret), context.paths.execution), at);
       }
       if (eventType === "chat.usage_summary") {
         const mapped = usageOf(payload);

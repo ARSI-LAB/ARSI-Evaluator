@@ -64,9 +64,9 @@ test("downloads, locks, enumerates and translates a DocOps 1.1 task", async () =
   expect(task.transfer).toEqual({ kind: "workspace-archive", workdir: "/root/submission", extraPaths: [] });
   expect(task.verification).toMatchObject({ descriptor: { id: "sample-docops", workdir: "/root/submission", timeoutSeconds: 30 }, env: {} });
   const plan = await benchmark.planRun(refs, source, signal());
-  expect(plan.tasks.map(task => task.input.id)).toEqual(["sample-docops"]);
+  expect(plan.units.map(task => task.input.id)).toEqual(["sample-docops"]);
   expect(plan.preparation.defaultTimeoutSeconds).toBe(600);
-  expect(plan.tasks[0]?.preparationTimeoutSeconds).toEqual({ solve: 60, verify: 60 });
+  expect(plan.units[0]?.preparationTimeoutSeconds).toEqual({ solve: 60, verify: 60 });
   expect(plan.policy).toEqual({ version: "docops-preparation-v2", source: "DocOpsBenchmark:declared-build-timeouts" });
   expect((await readFile(join(task.solveEnv.build!.context, "input.txt"), "utf8")).trim()).toBe("docops-fixture");
 

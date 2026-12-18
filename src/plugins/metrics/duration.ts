@@ -1,5 +1,6 @@
+import { coverage, definition, metricFile } from "./files.js";
 import type { Metrics } from "../../core/contracts/metrics.js";
-import type { Phase, PreparationRound, ResultSnapshot } from "../../core/contracts/result.js";
+import type { PreparationRound, ResultSnapshot } from "../../core/contracts/result.js";
 import { selectedRecords } from "./records.js";
 
 function distribution(values: number[]) {
@@ -27,28 +28,28 @@ function observedConcurrency(intervals: { startedAt: string | null; finishedAt: 
 function preparationMetrics(round: PreparationRound) {
   return {
     id: round.id, status: round.status, budgetSeconds: round.budgetSeconds,
-    ...(round.timeoutPolicy ? { timeoutPolicy: round.timeoutPolicy } : {}),
+    timeoutPolicy: round.timeoutPolicy,
     ...(round.nodeConcurrency ? { nodeConcurrency: round.nodeConcurrency } : {}),
     wallTimeMs: round.finishedAt === null ? null : Date.parse(round.finishedAt) - Date.parse(round.startedAt),
-    ...(round.tasks ? {
+    ...(round.units ? {
       mode: round.mode ?? "batch", concurrency: round.concurrency ?? 1,
-      observedPreparationConcurrency: observedConcurrency(round.tasks),
-      queued: distribution(round.tasks.flatMap(task => task.queueDurationMs === null ? [] : [task.queueDurationMs])),
-      tasks: distribution(round.tasks.flatMap(task => task.durationMs === null ? [] : [task.durationMs])),
-      environmentTimeouts: round.tasks.flatMap(task => Object.entries(task.environmentTimeouts ?? {}).map(([phase, timing]) =>
-        ({ taskId: task.taskId, phase, ...timing }))),
-      environments: Object.fromEntries((["solveEnvironment", "verifyEnvironment"] as const).map(phase => [phase,
-        distribution(round.tasks?.flatMap(task => {
+      observedPreparationConcurrency: observedConcurrency(round.units),
+      queued: distribution(round.units.flatMap(task => task.queueDurationMs === null ? [] : [task.queueDurationMs])),
+      units: distribution(round.units.flatMap(task => task.durationMs === null ? [] : [task.durationMs])),
+      environmentTimeouts: round.units.flatMap(task => Object.entries(task.environmentTimeouts ?? {}).map(([phase, timing]) =>
+        ({ unitId: task.unitId, phase, ...timing }))),
+      environments: Object.fromEntries([...new Set(round.units.flatMap(unit => Object.keys(unit.phaseDurationMs)))].map(phase => [phase,
+        distribution(round.units?.flatMap(task => {
           const elapsed = task.phaseDurationMs[phase];
           return elapsed === undefined ? [] : [elapsed];
         }) ?? []),
       ])),
-      images: Object.fromEntries((["imageMs", "runtimeMs", "solverMs"] as const).map(phase => [phase,
-        distribution(round.tasks?.flatMap(task => Object.values(task.imagePhaseDurationMs ?? {}).map(timing =>
+      images: Object.fromEntries((["imageMs", "runtimeMs", "executorMs"] as const).map(phase => [phase,
+        distribution(round.units?.flatMap(task => Object.values(task.imagePhaseDurationMs ?? {}).map(timing =>
           timing[phase])) ?? []),
       ])),
-      cache: round.tasks.flatMap(task => Object.values(task.imagePhaseDurationMs ?? {}).flatMap(timing =>
-        Object.entries(timing.cache ?? {}).map(([phase, source]) => ({ taskId: task.taskId, phase, source })))),
+      cache: round.units.flatMap(task => Object.values(task.imagePhaseDurationMs ?? {}).flatMap(timing =>
+        Object.entries(timing.cache ?? {}).map(([phase, source]) => ({ unitId: task.unitId, phase, source })))),
     } : {}),
   };
 }
@@ -56,35 +57,47 @@ function preparationMetrics(round: PreparationRound) {
 export function computeDuration(snapshot: ResultSnapshot) {
   const records = selectedRecords(snapshot);
   const latestRound = new Map<string, string>();
-  for (const round of snapshot.run.preparationRounds ?? []) for (const taskId of round.taskIds) latestRound.set(taskId, round.id);
+  for (const round of snapshot.run.preparationRounds ?? []) for (const unitId of round.unitIds) latestRound.set(unitId, round.id);
   const preparations = snapshot.run.preparationRounds?.flatMap(round => {
-    const taskIds = round.taskIds.filter(taskId => latestRound.get(taskId) === round.id);
-    if (!taskIds.length) return [];
-    const tasks = round.tasks?.filter(task => latestRound.get(task.taskId) === round.id);
-    return [{ ...round, taskIds, ...(tasks ? { tasks, status: tasks.every(task => task.status === "ready") ? "ready" as const : round.status } : {}) }];
+    const unitIds = round.unitIds.filter(unitId => latestRound.get(unitId) === round.id);
+    if (!unitIds.length) return [];
+    const tasks = round.units?.filter(task => latestRound.get(task.unitId) === round.id);
+    return [{ ...round, unitIds, ...(tasks ? { units: tasks, status: tasks.every(task => task.status === "ready") ? "ready" as const : round.status } : {}) }];
   });
-  const values: Partial<Record<Phase, number[]>> = {};
-  for (const record of records)
-    for (const [phase, elapsed] of Object.entries(record.phaseDurationMs)) {
-      (values[phase as Phase] ??= []).push(elapsed);
-    }
+  function distributions(field: "phaseDurationMs" | "stageDurationMs") {
+    const values = new Map<string, number[]>();
+    for (const record of records)
+      for (const [name, elapsed] of Object.entries(record[field] ?? {})) {
+        const samples = values.get(name) ?? [];
+        samples.push(elapsed);
+        values.set(name, samples);
+      }
+    return Object.fromEntries([...values].map(([name, samples]) => [name, distribution(samples)]));
+  }
   return {
     runWallTimeMs: snapshot.run.durationMs,
     ...(preparations ? {
       preparation: preparations.map(preparationMetrics),
     } : {}),
-    tasks: distribution(records.map(record => record.durationMs)),
+    units: distribution(records.map(record => record.durationMs)),
     ...(records.some(record => record.readiness) ? {
       readyQueue: distribution(records.flatMap(record => record.readiness ? [record.readiness.queueDurationMs] : [])),
       observedExecutionConcurrency: observedConcurrency(records),
     } : {}),
-    phases: Object.fromEntries(Object.entries(values).map(([phase, elapsed]) => [phase, distribution(elapsed)])),
+    phases: distributions("phaseDurationMs"),
+    stages: distributions("stageDurationMs"),
   };
 }
 
 export class DurationMetrics implements Metrics {
   readonly name = "duration";
   async compute(snapshot: ResultSnapshot) {
+    const value = await this.calculate(snapshot);
+    return { value, files: [metricFile("efficiency", this.name, value, coverage(snapshot.records.length, snapshot.run.units.length),
+      definition("duration", "ms", "distribution", "selected-results", snapshot.records.length, "lower"))] };
+  }
+
+  async calculate(snapshot: ResultSnapshot) {
     return computeDuration(snapshot);
   }
 }

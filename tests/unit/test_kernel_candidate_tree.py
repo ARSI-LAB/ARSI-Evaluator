@@ -12,7 +12,7 @@ import types
 import unittest
 from unittest.mock import patch
 
-runtime = Path(__file__).resolve().parents[2] / 'src/plugins/benchmarks/operator/kernel/runtime'
+runtime = Path(__file__).resolve().parents[2] / 'src/domains/operator/benchmarks/kernel/runtime'
 sys.path.insert(0, str(runtime))
 import precision
 import msprof_replay
@@ -107,7 +107,7 @@ class CandidateTreeTests(unittest.TestCase):
              patch.object(sys, 'stdout', io.StringIO()), \
              patch.object(sys, 'stderr', io.StringIO()), \
              patch.object(precision, 'native_output', side_effect=lambda _: contextlib.nullcontext()):
-            precision.main()
+            precision.main(sys.stdout)
         return json.loads(output.read_text())
 
     def test_missing_operation_retains_evaluate_and_source_identity(self):

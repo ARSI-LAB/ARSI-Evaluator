@@ -26,9 +26,10 @@ function output() {
 }
 async function savedRun(config: JsonValue = { model: { apiKey: "${MISSING_KEY}" } }, manifest: RunManifest = mixedSnapshot.run) {
   const root = await mkdtemp(join(tmpdir(), "evaluator-cli-")); roots.push(root);
-  const store = new LocalRunStore(); await store.create(root, manifest, config);
+  const store = new LocalRunStore(); await store.create(root, manifest, { metrics: [{ name: "success-rate", config: {} }], reporter: { name: "markdown", config: {} },
+    ...(config && typeof config === "object" && !Array.isArray(config) ? config : {}) });
   for (const record of mixedSnapshot.records) {
-    await store.allocate(record.key); await store.commit(record, { files: [], missing: [] });
+    await store.allocate(record.key); await store.commit(record, { schemaVersion: 3, files: [], missing: [] });
   }
   await store.close(); return join(root, manifest.runId);
 }
@@ -36,13 +37,13 @@ async function savedRun(config: JsonValue = { model: { apiKey: "${MISSING_KEY}" 
 test("report rebuilds stored results without model authentication and preserves the digest", async () => {
   const runDir = await savedRun(); const { io, stdout, stderr } = output();
   expect(await runCli(["report", runDir], io)).toBe(0);
-  const metrics = JSON.parse(await readFile(join(runDir, "metrics.json"), "utf8"));
-  expect(metrics.metrics["success-rate"]).toMatchObject({ selected: 4, rate: 1 / 3 });
+  const metrics = JSON.parse(await readFile(join(runDir, "metrics/quality/success-rate.json"), "utf8"));
+  expect(metrics.data).toMatchObject({ selected: 4, rate: 1 / 3 });
   const report = await readFile(join(runDir, "report.md"), "utf8");
   expect(report).toContain(metrics.snapshotDigest); expect(report).toContain("未完成");
   expect(stderr.join("\n")).toContain("[report]"); expect(stderr.join("\n")).not.toContain("ERROR"); expect(stdout.join("\n")).toContain("report.md");
   expect(await runCli(["report", runDir], io)).toBe(0);
-  expect(await readFile(join(runDir, "metrics.json"), "utf8")).toBe(JSON.stringify(metrics, null, 2) + "\n");
+  expect(await readFile(join(runDir, "metrics/quality/success-rate.json"), "utf8")).toBe(JSON.stringify(metrics, null, 2) + "\n");
 });
 
 test("offline built-in reports ignore unavailable unrelated inserted modules", async () => {
@@ -180,7 +181,7 @@ async function experiment(mode: string, options: { tasks?: string[]; run?: Recor
   vi.stubEnv("CLI_FIXTURE_KEY", "SENSITIVE_FOR_TEST_ONLY");
   const config = {
     services: { default: { model: "fixture", base_url: "https://fixture.invalid", api: "openai-completions", ...(options.missingModelApiKeyEnv ? { api_key: `\${${options.missingModelApiKeyEnv}}` } : options.omitModelApiKey ? {} : { api_key: "${CLI_FIXTURE_KEY}" }) } },
-    benchmark: { name: "cli-fixture", config: { mode, ...(options.tasks === undefined ? {} : { tasks: options.tasks }) }, solver: { name: "cli-fixture", service: "default", config: { mode } } }, environment: { name: "local" },
+    benchmark: { name: "cli-fixture", config: { mode, ...(options.tasks === undefined ? {} : { tasks: options.tasks }) } }, evaluation: { solver: { name: "cli-fixture", service: "default", config: { mode } } }, environment: { name: "local" },
     run: { onError: "abort", ...options.run },
     ...(mode === "report-error" ? { reporter: { name: "cli-error" } } : {}), output: { directory: "./runs" },
   };
@@ -202,8 +203,8 @@ test("default usage errors show CONFIG_INVALID and an explanation", async () => 
   expect(invalid.stderr.join("\n")).toContain("Check configuration, plugins and runtime dependencies");
 });
 
-test("CLI dry-run lists the selected task IDs without model auth or creating a run", async () => {
-  const { root, file } = await experiment("pass", { tasks: ["a", "b", "c"], run: { taskIds: ["c", "a"], offset: 1, maxTasks: 1 }, missingModelApiKeyEnv: "MISSING_MODEL_KEY" });
+test("CLI dry-run lists the selected unit IDs without model auth or creating a run", async () => {
+  const { root, file } = await experiment("pass", { tasks: ["a", "b", "c"], run: { unitIds: ["c", "a"], offset: 1, maxUnits: 1 }, missingModelApiKeyEnv: "MISSING_MODEL_KEY" });
   const { io, stdout, stderr } = output(); let solveCalls = 0; let prepareCalls = 0; let solverFactoryCalls = 0;
   (globalThis as Record<string, unknown>).__cliOnSolve = () => { solveCalls++; };
   (globalThis as Record<string, unknown>).__cliOnPrepare = () => { prepareCalls++; };
@@ -211,7 +212,7 @@ test("CLI dry-run lists the selected task IDs without model auth or creating a r
 
   expect(await runCli(runArgs(file, "--dry-run"), io), stderr.join("\n")).toBe(0);
 
-  expect(stdout).toEqual(['{"taskIds":["c"]}']);
+  expect(stdout).toEqual(['{"unitIds":["c"]}']);
   expect(solveCalls).toBe(0);
   expect(prepareCalls).toBe(0);
   expect(solverFactoryCalls).toBe(0);
@@ -224,69 +225,69 @@ test("CLI resolves a relative --patch path from the current working directory", 
   const { io, stdout } = output();
 
   expect(await runCli(["run", file, "--dry-run", "--patch", relative(process.cwd(), patchFile)], io)).toBe(0);
-  expect(stdout).toEqual(['{"taskIds":["a"]}']);
+  expect(stdout).toEqual(['{"unitIds":["a"]}']);
 });
 
-test("CLI dry-run uses an explicit task ID file without sampling or truncating", async () => {
+test("CLI dry-run uses an explicit unit ID file without sampling or truncating", async () => {
   const { root, file } = await experiment("pass", {
     tasks: ["a", "b", "c"],
-    run: { taskIds: ["b"], offset: 2, maxTasks: 1, sampling: { strategy: "random", seed: 41 } },
+    run: { unitIds: ["b"], offset: 2, maxUnits: 1, sampling: { strategy: "random", seed: 41 } },
   });
-  const taskIdsFile = join(root, "held-in.json");
-  await writeFile(taskIdsFile, JSON.stringify({ taskIds: ["c", "a"] }));
+  const unitIdsFile = join(root, "held-in.json");
+  await writeFile(unitIdsFile, JSON.stringify({ unitIds: ["c", "a"] }));
   const { io, stdout } = output();
 
-  expect(await runCli(runArgs(file, "--dry-run", "--task-ids-file", taskIdsFile), io)).toBe(0);
+  expect(await runCli(runArgs(file, "--dry-run", "--unit-ids-file", unitIdsFile), io)).toBe(0);
 
-  expect(stdout).toEqual(['{"taskIds":["a","c"]}']);
+  expect(stdout).toEqual(['{"unitIds":["a","c"]}']);
   await expect(readdir(join(root, "runs"))).rejects.toMatchObject({ code: "ENOENT" });
 });
 
 test("CLI run stores the explicit task set despite YAML filters", async () => {
   const { root, file } = await experiment("pass", {
     tasks: ["a", "b", "c"],
-    run: { taskIds: ["b"], offset: 2, maxTasks: 1, sampling: { strategy: "random", seed: 41 } },
+    run: { unitIds: ["b"], offset: 2, maxUnits: 1, sampling: { strategy: "random", seed: 41 } },
   });
-  const taskIdsFile = join(root, "held-in.json");
-  await writeFile(taskIdsFile, JSON.stringify({ taskIds: ["c", "a"] }));
+  const unitIdsFile = join(root, "held-in.json");
+  await writeFile(unitIdsFile, JSON.stringify({ unitIds: ["c", "a"] }));
   const { io, stderr } = output();
 
-  expect(await runCli(runArgs(file, "--task-ids-file", taskIdsFile), io), stderr.join("\n")).toBe(0);
+  expect(await runCli(runArgs(file, "--unit-ids-file", unitIdsFile), io), stderr.join("\n")).toBe(0);
 
   const [runId] = await readdir(join(root, "runs"));
   const manifest = JSON.parse(await readFile(join(root, "runs", runId!, "manifest.json"), "utf8")) as RunManifest;
-  expect(manifest.taskIds).toEqual(["a", "c"]);
+  expect(manifest.units.map(unit => unit.id)).toEqual(["a", "c"]);
 });
 
 test.each([
-  ["empty", { taskIds: [] }],
-  ["duplicate", { taskIds: ["a", "a"] }],
-])("CLI dry-run rejects %s task ID lists", async (_label, contents) => {
+  ["empty", { unitIds: [] }],
+  ["duplicate", { unitIds: ["a", "a"] }],
+])("CLI dry-run rejects %s unit ID lists", async (_label, contents) => {
   const { root, file } = await experiment("pass", { tasks: ["a", "b"] });
-  const taskIdsFile = join(root, "invalid-task-ids.json");
-  await writeFile(taskIdsFile, JSON.stringify(contents));
+  const unitIdsFile = join(root, "invalid-task-ids.json");
+  await writeFile(unitIdsFile, JSON.stringify(contents));
   const { io, stdout, stderr } = output();
 
-  expect(await runCli(runArgs(file, "--dry-run", "--task-ids-file", taskIdsFile), io)).toBe(2);
+  expect(await runCli(runArgs(file, "--dry-run", "--unit-ids-file", unitIdsFile), io)).toBe(2);
 
   expect(stdout).toEqual([]);
-  expect(stderr.join("\n")).toMatch(/taskIds|task ID/i);
+  expect(stderr.join("\n")).toMatch(/unitIds|unit ID/i);
 });
 
-test("CLI dry-run rejects malformed task ID JSON and unknown IDs", async () => {
+test("CLI dry-run rejects malformed unit ID JSON and unknown IDs", async () => {
   const { root, file } = await experiment("pass", { tasks: ["a", "b"] });
-  const taskIdsFile = join(root, "task-ids.json");
+  const unitIdsFile = join(root, "task-ids.json");
   const { io, stdout, stderr } = output();
 
-  await writeFile(taskIdsFile, "{");
-  expect(await runCli(runArgs(file, "--dry-run", "--task-ids-file", taskIdsFile), io)).toBe(2);
+  await writeFile(unitIdsFile, "{");
+  expect(await runCli(runArgs(file, "--dry-run", "--unit-ids-file", unitIdsFile), io)).toBe(2);
   expect(stdout).toEqual([]);
   expect(stderr.join("\n")).toMatch(/valid JSON/);
 
-  await writeFile(taskIdsFile, JSON.stringify({ taskIds: ["missing"] }));
-  expect(await runCli(runArgs(file, "--dry-run", "--task-ids-file", taskIdsFile), io)).toBe(2);
+  await writeFile(unitIdsFile, JSON.stringify({ unitIds: ["missing"] }));
+  expect(await runCli(runArgs(file, "--dry-run", "--unit-ids-file", unitIdsFile), io)).toBe(2);
   expect(stdout).toEqual([]);
-  expect(stderr.join("\n")).toMatch(/task ID|task id|unknown|not found/i);
+  expect(stderr.join("\n")).toMatch(/unit ID|unit id|unknown|not found/i);
 });
 
 test("ordinary run still requires model authentication", async () => {
@@ -367,10 +368,10 @@ test("CLI streams task phases before solve finishes and leaves stdout usable as 
   await entered.promise;
   const duringSolve = stderr.join("\n");
   controller.abort(); expect(await running).toBe(130);
-  expect(duringSolve).toContain("[info] [prepare] Task 1/1 task=task Preparing task");
+  expect(duringSolve).toContain("[info] [prepare] Unit 1/1 unit=task Preparing evaluation unit");
   expect(duringSolve).toContain("[environment]");
   expect(duringSolve).toContain("[solve]");
-  expect(duringSolve).toContain("task=task");
+  expect(duringSolve).toContain("unit=task");
   expect(duringSolve).not.toContain("attempt=");
   expect(stderr.join("\n")).toContain("[report]");
   expect(stderr.join("\n")).not.toContain("[dispose]");
@@ -387,7 +388,7 @@ test("CLI prints failed attempt phase and nested cause with credentials redacted
   expect(diagnostic).not.toMatch(/\p{Script=Han}/u);
   expect(diagnostic).toContain("Network operation failed.");
   expect(diagnostic).toContain("[solve]");
-  expect(diagnostic).toContain("task=task");
+  expect(diagnostic).toContain("unit=task");
   expect(diagnostic).toContain("ECONNREFUSED");
   expect(diagnostic).toContain("[redacted]");
   expect(diagnostic).not.toContain("INTERNAL_STACK_FRAME");
@@ -417,7 +418,7 @@ test.each(["", "0", "false"])("CLI info progress hides implementation details wh
   for (const phase of ["source", "prepare", "environment", "solve", "verify", "report"]) expect(text).toContain(`[${phase}]`);
   for (const phase of ["config", "bootstrap", "enumerate", "store", "cleanup", "collect", "finalize", "dispose"]) expect(text).not.toContain(`[${phase}]`);
   expect(text).not.toContain("attempt=");
-  expect(text).toContain("Task 1/1");
+  expect(text).toContain("Unit 1/1");
   expect(text).not.toMatch(/\p{Script=Han}/u);
 });
 
@@ -454,7 +455,7 @@ test("CLI Agent deadline exits zero, persists its classification and rebuilds a 
   try {
     await store.open(runDirectory);
     expect(await store.listAttempts()).toHaveLength(1);
-    expect((await store.snapshot()).records[0]).toMatchObject({ executionStatus: "agent_timeout", verdict: null });
+    expect((await store.snapshot()).records[0]).toMatchObject({ executionStatus: "timed-out", result: { payload: { verdict: null } } });
   } finally { await store.close(); }
   expect(await runCli(["report", runDirectory], output().io)).toBe(0);
   const report = await readFile(join(runDirectory, "report.md"), "utf8");

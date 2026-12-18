@@ -1,6 +1,8 @@
+import { recoverOnNode } from "../../core/resources/recovery.js";
+import { unitId } from "../../core/preparation/task-preparation.js";
 import { restoreNetworkTemplate, validateNetworkSnapshot } from "../../config/network-schema.js";
 import { parseRuntimeServices } from "../../infrastructure/ray/runtime-services.js";
-import { readFile, mkdir, writeFile, rename } from "node:fs/promises";
+import { lstat, readFile, mkdir, writeFile, rename } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
@@ -11,14 +13,16 @@ import { type LoadedConfig } from "../../config/loaded.js";
 import { PACKAGE_RUNTIME_ID } from "../../core/results/runtime-identity.js";
 import { loadPackageDigest } from "../../infrastructure/provenance/package.js";
 import { fingerprintConfig } from "../../core/results/run-manifest.js";
-import { assertSolverProvenance, resolveSolverProvenance } from "../../core/results/solver-provenance.js";
+import { assertRuntimeProvenance, resolveRuntimeProvenance } from "../../core/results/runtime-provenance.js";
 import { runTask } from "../../core/execution/run-task.js";
 import { classifyError } from "../../core/errors/classify.js";
 import { redactDiagnostic } from "../../core/errors/diagnostics.js";
 import { EvaluatorError } from "../../core/errors/evaluator-error.js";
-import type { FileManifest, RunManifest, TaskPreparationTiming } from "../../core/contracts/result.js";
-import type { PreparedTask, JsonValue } from "../../core/contracts/task.js";
-import { safeTaskKey } from "../../core/artifacts/artifacts.js";
+import type { FileManifest, RunManifest, UnitPreparationTiming } from "../../core/contracts/result.js";
+import type { PreparedUnit } from "../../core/contracts/protocol.js";
+import type { JsonValue } from "../../core/contracts/task.js";
+import { validateLayout } from "../../core/results/layout.js";
+import { resultDirectory, unitDigest } from "../../core/artifacts/artifacts.js";
 import { TransferClient } from "../../infrastructure/transfer/client.js";
 import { validateUploadManifest } from "../../infrastructure/transfer/protocol.js";
 import { assertWorkerVersions, localizePortableSelection, validateRemoteJob } from "../../infrastructure/ray/protocol.js";
@@ -27,8 +31,8 @@ import { parseNodeConfig, type NodeConfig } from "../../infrastructure/ray/node-
 import { ProgressPublisher } from "../../core/progress/progress-wire.js";
 import { progressOperation } from "../../core/progress/progress-operation.js";
 import { assertEnvironmentTimeouts } from "../../core/preparation/preparation-validation.js";
-import { createTaskMaterializer } from "../../core/preparation/materialize-task.js";
-import type { TaskPreparation } from "../../core/preparation/task-preparation.js";
+import { createUnitMaterializer } from "../../core/preparation/materialize-task.js";
+import type { UnitPreparation } from "../../core/preparation/task-preparation.js";
 
 export async function executeRemoteNode(input: unknown, node: NodeConfig, token: string, registry: PluginRegistry): Promise<unknown> {
   if (Number(process.versions.node.split(".")[0]) !== 24) throw new Error("Ray node requires Node 24");
@@ -49,7 +53,7 @@ export async function executeRemoteNode(input: unknown, node: NodeConfig, token:
   const remote = validateRemoteJob(envelope.remote, lookup);
   if (remote.preparation && remote.preparation.nodeId !== nodeId)
     throw new Error("Ray worker differs from prepared node placement");
-  const key = { runId: remote.job.runId, taskId: remote.job.taskId, attemptId: remote.job.attemptId };
+  const key = { runId: remote.job.runId, unitId: remote.job.unitId, attemptId: remote.job.attemptId };
   await registry.loadRecordedPlugins(remote.pluginVersions);
   const packageDigest = await loadPackageDigest();
   const versions = registry.pluginVersions;
@@ -61,11 +65,18 @@ export async function executeRemoteNode(input: unknown, node: NodeConfig, token:
     timeoutMs: 5000,
     retries: 1,
   });
+  // This marker lives only on the execution node. A replacement Ray node ID
+  // must still present the same private record before touching any resource.
+  const ownerFile = (id: string) => join(node.outputRoot, "owners", id + ".json");
+  if (!remote.recovery && remote.preparation?.mode !== "prepare") {
+    await mkdir(join(node.outputRoot, "owners"), { recursive: true, mode: 0o700 });
+    await writeFile(ownerFile(key.attemptId), JSON.stringify({ key, nodeId, hostname }), { flag: "wx", mode: 0o600, flush: true });
+  }
   const bindings = parseRuntimeServices(await client.control(
     "runtime",
     { key, nodeId, hostname, packageDigest, pluginVersions: versions },
     AbortSignal.timeout(30_000),
-  ), { preparation: remote.preparation?.mode === "prepare" });
+  ), { preparation: !!remote.recovery || remote.preparation?.mode === "prepare" });
   const secrets = [...Object.values(bindings).map(binding => binding.auth.value), token];
   const progress = new ProgressPublisher((snapshot, signal) => client.control("progress", { key, nodeId, snapshot }, signal), secrets);
   const cancellation = new AbortController();
@@ -88,11 +99,11 @@ export async function executeRemoteNode(input: unknown, node: NodeConfig, token:
         )) as { cancelled?: unknown; reason?: unknown };
         if (typeof response.cancelled !== "boolean") throw new Error("Invalid Ray control response");
         if (response.cancelled) cancellation.abort(response.reason === "infrastructure-timeout"
-          ? Object.assign(new Error("Ray coordinator detected infrastructure timeout"), { code: "RAY_HEARTBEAT_TIMEOUT" })
+          ? Object.assign(new Error("Ray coordinator detected infrastructure timeout"), { code: "RAY_HEARTBEAT_TIMEOUT", origin: "infrastructure" })
           : new Error("Coordinator cancelled Ray task"));
         failures = 0;
       } catch {
-        if (++failures >= 3) cancellation.abort(Object.assign(new Error("Ray coordinator heartbeat unavailable"), { code: "RAY_HEARTBEAT_TIMEOUT" }));
+        if (++failures >= 3) cancellation.abort(Object.assign(new Error("Ray coordinator heartbeat unavailable"), { code: "RAY_HEARTBEAT_TIMEOUT", origin: "infrastructure" }));
       }
       try {
         await delay(1000, undefined, { signal: heartbeatStop.signal });
@@ -102,45 +113,48 @@ export async function executeRemoteNode(input: unknown, node: NodeConfig, token:
     }
   })();
   const root = join(node.outputRoot, "jobs", key.attemptId);
-  let preparationTiming: TaskPreparationTiming | undefined;
+  let preparationTiming: UnitPreparationTiming | undefined;
   const warnings = new Set<string>();
   try {
     const benchmark = localizePortableSelection(remote.safeConfig.benchmark, "benchmark", node, lookup);
     const environment = localizePortableSelection(remote.safeConfig.environment, "environment", node, lookup);
-    const solver = localizePortableSelection(remote.safeConfig.solver, "solver", node, lookup);
+    const { protocol, runtimeSlot } = remote.safeConfig;
+    const fields = registry.ctx.evaluator.protocol(protocol).configuration.benchmarkServiceFields?.filter(key => Object.hasOwn(benchmark.config, key));
+    const selections = Object.fromEntries(Object.entries(remote.safeConfig.components).map(([slot, selection]) =>
+      [slot, localizePortableSelection(selection, "component/" + protocol + "/" + slot, node, lookup)]));
+    const solver = runtimeSlot ? selections[runtimeSlot] : undefined;
+    const transport = solver && lookup("component/" + protocol + "/" + runtimeSlot, solver.name);
     let binding;
-    const reference = remote.solverRuntime ?? solverRuntimeReference(solver);
-    const selection = solver.config.runtime;
+    const reference = remote.solverRuntime ?? (solver && solverRuntimeReference(solver));
+    const selection = solver?.config.runtime;
     if (!reference && selection && typeof selection === "object" && ("path" in selection || "source" in selection) &&
-        lookup("solver", solver.name)?.solverRuntimeInput)
+        transport?.solverRuntimeInput)
       throw new TypeError("Ray worker requires the submitted solver runtime archive");
     if (reference) {
-      if (environment.name !== "docker" || !lookup("solver", solver.name)?.solverRuntimeInput)
+      if (environment.name !== "docker" || !transport?.solverRuntimeInput)
         throw new TypeError("Ray solver archive requires a supported Docker Solver");
       const source = await client.solverRuntime(join(node.outputRoot, "solver-runtime-inputs"), reference.digest, cancellation.signal);
       binding = { ...reference, file: source + ".tar.gz", path: join(source, reference.entry) };
     }
-    const service = remote.safeConfig.solver.service;
     const config: LoadedConfig = {
       ...(remote.safeConfig.network ? { network: restoreNetworkTemplate(remote.safeConfig.network.template, process.env), benchmarkName: remote.safeConfig.network.benchmarkName } : {}),
       experiment: {
-        hardware: remote.safeConfig.hardware ?? "npu",
+        hardware: remote.safeConfig.hardware,
         services: Object.fromEntries(Object.entries(bindings).map(([name, binding]) => [name, binding.model])),
         benchmark,
         environment,
-        solver,
-        ...(remote.safeConfig.verifier ? { verifier: localizePortableSelection(remote.safeConfig.verifier, "verifier", node, lookup) } : {}),
+        ...(fields?.length && { benchmarkServiceFields: fields }),
+        ...(remote.safeConfig.protocolOptions && { protocolOptions: remote.safeConfig.protocolOptions }),
+        protocol, components: selections, ...(runtimeSlot && { runtimeSlot }),
         metrics: [...DEFAULT_METRICS],
         reporter: { name: "markdown", config: {} },
         store: { name: "local", config: {} },
         scheduler: { name: "local", config: { concurrency: 1 } },
         run: {
-          taskIds: [key.taskId],
-          maxTasks: null,
+          unitIds: [key.unitId],
+          maxUnits: null,
           timeoutSeconds: remote.safeConfig.timeoutSeconds,
-          ...(remote.safeConfig.solveTimeoutSeconds === undefined ? {} : { solveTimeoutSeconds: remote.safeConfig.solveTimeoutSeconds }),
-          ...(remote.safeConfig.verifyTimeoutSeconds === undefined ? {} : { verifyTimeoutSeconds: remote.safeConfig.verifyTimeoutSeconds }),
-          ...(remote.safeConfig.scoreAfterSolveTimeout === undefined ? {} : { scoreAfterSolveTimeout: remote.safeConfig.scoreAfterSolveTimeout }),
+          cleanupTimeoutSeconds: remote.safeConfig.cleanupTimeoutSeconds,
         },
         output: { directory: root },
       },
@@ -151,24 +165,37 @@ export async function executeRemoteNode(input: unknown, node: NodeConfig, token:
       if (warnings.size < 8) warnings.add(redactDiagnostic(message, secrets)
         .replace(/[\u0000-\u001f\u007f]/gu, " ").slice(0, 4096));
     }, remote.imageConfigFingerprint, binding ? { solverRuntimeBinding: binding } : {});
-    const solverProvenance = await resolveSolverProvenance(components.solver, cancellation.signal, [
+    if (remote.protocolDigest !== fingerprintConfig(components.protocolIdentity))
+      throw new Error("Ray node evaluation protocol differs from dispatch");
+    const runtimeProvenance = await resolveRuntimeProvenance(components.executor, cancellation.signal, [
       ...secrets,
       token,
-    ], remote.solverProvenance);
-    assertSolverProvenance(remote.solverProvenance, solverProvenance);
+    ], remote.runtimeProvenance);
+    assertRuntimeProvenance(remote.runtimeProvenance, runtimeProvenance);
     assertWorkerVersions(
       remote.pluginVersions,
       { ...components.pluginVersions, [PACKAGE_RUNTIME_ID]: packageDigest },
       remote.packageDigest,
       packageDigest,
     );
+    if (remote.recovery) {
+      const owner = remote.recovery;
+      const marker = ownerFile(owner.key.attemptId);
+      const stat = await lstat(marker);
+      if (hostname !== owner.hostname || !stat.isFile() || stat.nlink !== 1 || stat.size > 16384 ||
+          fingerprintConfig(JSON.parse(await readFile(marker, "utf8"))) !== fingerprintConfig(owner))
+        throw new EvaluatorError("CLEANUP_FAILED", "Ray recovery ownership mismatch");
+      const result = await recoverOnNode([owner.key], components, cancellation.signal, new Set([owner.key]), environment.name);
+      // Preserve node-local confirmation markers for a lost RPC response.
+      return { nodeId, hostname, recovery: { ...result.proofs[0]!, nodeId: owner.nodeId, hostname } };
+    }
     const validateSource = () => progressOperation(progress.observe,
-      { phase: "source", message: "Validating the node data source", taskId: key.taskId, attemptId: key.attemptId }, cancellation.signal, async activity => {
+      { phase: "source", message: "Validating the node data source", unitId: key.unitId, attemptId: key.attemptId }, cancellation.signal, async activity => {
       const source = await components.benchmark.resolveSource(remote.source, cancellation.signal, activity);
       if (fingerprintConfig(source) !== fingerprintConfig(remote.source)) throw new Error("Ray node source lock mismatch");
       let matches = 0;
       for await (const ref of components.benchmark.enumerate(source, cancellation.signal, activity)) {
-        if (ref.id !== key.taskId) continue;
+        if (ref.id !== key.unitId) continue;
         if (fingerprintConfig(ref) !== fingerprintConfig(remote.job.ref)) throw new Error("Ray node task reference mismatch");
         matches++;
       }
@@ -176,25 +203,25 @@ export async function executeRemoteNode(input: unknown, node: NodeConfig, token:
       return source;
     });
     const preparationFile = remote.preparation
-      ? join(node.outputRoot, "preparations", key.runId, remote.preparation.roundId, `${safeTaskKey(key.taskId)}.json`)
+      ? join(node.outputRoot, "preparations", key.runId, remote.preparation.roundId, `${unitDigest(key.unitId)}.json`)
       : null;
-    let preparation: TaskPreparation = { state: "on-demand" };
+    let preparation: UnitPreparation = { state: "on-demand" };
     if (remote.preparation?.mode === "prepare") {
       const source = await validateSource();
-      if (!components.environment.materialize) throw new Error("Node environment lacks batch materialization");
+      const sourcePlugin = components.benchmark;
       const task = await progressOperation(progress.observe,
-        { phase: "prepare", message: "Reading node task files", taskId: key.taskId, attemptId: key.attemptId }, cancellation.signal,
-        activity => components.benchmark.prepare(remote.job.ref, source, cancellation.signal, activity));
-      if (task.input.id !== key.taskId || (task.transfer !== null && task.verifyEnv === null))
+        { phase: "prepare", message: "Reading node task files", unitId: key.unitId, attemptId: key.attemptId }, cancellation.signal,
+        activity => sourcePlugin.prepare(remote.job.ref, source, cancellation.signal, activity));
+      if (unitId(task) !== key.unitId)
         throw new Error("Invalid prepared task identity or transfer");
-      const timing: TaskPreparationTiming = preparationTiming = { taskId: key.taskId, status: "preparing", queuedAt: new Date().toISOString(),
+      const timing: UnitPreparationTiming = preparationTiming = { unitId: key.unitId, status: "preparing", queuedAt: new Date().toISOString(),
         startedAt: new Date().toISOString(), finishedAt: null, queueDurationMs: 0, durationMs: null, phaseDurationMs: {} };
-      const ready = await createTaskMaterializer(components, { sensitiveValues: secrets, onProgress: progress.observe })(
-        { state: "described", task }, cancellation.signal, { roundId: remote.preparation.roundId, attemptId: key.attemptId, timing,
+      const ready = await createUnitMaterializer(components, { sensitiveValues: secrets, onProgress: progress.observe })(
+        { state: "described", unit: task }, cancellation.signal, { roundId: remote.preparation.roundId, attemptId: key.attemptId, timing,
           concurrency: remote.preparation.concurrency, defaultTimeoutSeconds: remote.preparation.defaultTimeoutSeconds,
           roundSignal: cancellation.signal,
           ...(remote.preparation.environmentTimeoutSeconds === null ? {} : { environmentTimeoutSeconds: remote.preparation.environmentTimeoutSeconds }) });
-      const evidence = { task: ready.task, packageDigest, source, configFingerprint: remote.job.configFingerprint };
+      const evidence = { unit: ready.unit, packageDigest, source, configFingerprint: remote.job.configFingerprint };
       const digest = fingerprintConfig(evidence);
       cancellation.signal.throwIfAborted();
       await mkdir(dirname(preparationFile!), { recursive: true });
@@ -211,21 +238,25 @@ export async function executeRemoteNode(input: unknown, node: NodeConfig, token:
       // the entire local receipt before trusting any private paths or image IDs.
       if (fingerprintConfig(evidence as JsonValue) !== remote.preparation.digest)
         throw new Error("Node preparation receipt differs from the ready barrier");
-      const receipt = evidence as { task: PreparedTask; packageDigest: string; source: JsonValue; configFingerprint: string };
+      const receipt = evidence as { unit: PreparedUnit; packageDigest: string; source: JsonValue; configFingerprint: string };
       if (receipt.packageDigest !== packageDigest || receipt.configFingerprint !== remote.job.configFingerprint ||
-        fingerprintConfig(receipt.source) !== fingerprintConfig(remote.source) || receipt.task.input.id !== key.taskId)
+        fingerprintConfig(receipt.source) !== fingerprintConfig(remote.source) || unitId(receipt.unit) !== key.unitId)
         throw new Error("Node preparation receipt differs from dispatch");
-      preparation = { state: "ready", task: receipt.task };
+      preparation = { state: "ready", unit: receipt.unit };
     }
+    const unit = remote.job.unit;
+    if (!unit || unit.id !== key.unitId) throw new Error("Missing assigned Ray unit");
+    validateLayout([unit]);
     const manifest: RunManifest = {
-      schemaVersion: 1,
-      evaluationKind: components.benchmark.evaluationKind ?? "quality",
+      units: [unit],
+      schemaVersion: 4,
+      preparationKind: remote.preparation ? "planned" : "on-demand",
+      protocol: components.protocolIdentity,
       runId: key.runId,
-      taskIds: [key.taskId],
       source: remote.source,
       configFingerprint: remote.job.configFingerprint,
       pluginVersions: remote.pluginVersions,
-      ...(solverProvenance === undefined ? {} : { solverProvenance }),
+      ...(runtimeProvenance === undefined ? {} : { runtimeProvenance }),
       startedAt: new Date().toISOString(),
       finishedAt: null,
       durationMs: null,
@@ -238,10 +269,11 @@ export async function executeRemoteNode(input: unknown, node: NodeConfig, token:
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
-    if (existing) assertSolverProvenance(existing.solverProvenance, solverProvenance);
+    if (existing) assertRuntimeProvenance(existing.runtimeProvenance, runtimeProvenance);
     if (
       existing &&
-      (existing.configFingerprint !== manifest.configFingerprint ||
+      (fingerprintConfig(existing.protocol) !== fingerprintConfig(manifest.protocol) ||
+        existing.configFingerprint !== manifest.configFingerprint ||
         fingerprintConfig(existing.source) !== fingerprintConfig(remote.source) ||
         fingerprintConfig(existing.pluginVersions) !== fingerprintConfig(remote.pluginVersions))
     )
@@ -253,14 +285,11 @@ export async function executeRemoteNode(input: unknown, node: NodeConfig, token:
     if (!previous) {
       cancellation.signal.throwIfAborted();
       const source = await validateSource();
-      await components.environment.recoverAttempts?.(remote.previousAttempts, cancellation.signal);
-      await components.benchmark.verificationRuntime?.recoverAttempts?.(remote.previousAttempts, cancellation.signal);
       await runTask({ job: remote.job, preparation }, components, source, cancellation.signal, {
+        workspaceRoot: join(node.outputRoot, "workspaces"),
         timeoutSeconds: remote.safeConfig.timeoutSeconds,
-        ...(remote.safeConfig.solveTimeoutSeconds === undefined ? {} : { solveTimeoutSeconds: remote.safeConfig.solveTimeoutSeconds }),
-        ...(remote.safeConfig.verifyTimeoutSeconds === undefined ? {} : { verifyTimeoutSeconds: remote.safeConfig.verifyTimeoutSeconds }),
-        ...(remote.safeConfig.scoreAfterSolveTimeout === undefined ? {} : { scoreAfterSolveTimeout: remote.safeConfig.scoreAfterSolveTimeout }),
-        includeTaskAnswer: remote.safeConfig.includeTaskAnswer === true,
+        cleanupTimeoutMs: remote.safeConfig.cleanupTimeoutSeconds * 1000,
+        ...(remote.safeConfig.protocolOptions && { protocolOptions: remote.safeConfig.protocolOptions }),
         sensitiveValues: secrets,
         onProgress: progress.observe,
       });
@@ -271,10 +300,9 @@ export async function executeRemoteNode(input: unknown, node: NodeConfig, token:
     if (!record) throw new Error("Ray task has no durable result");
     uploading = true;
     await client.control("control", { key, nodeId, state: "uploading" }, AbortSignal.timeout(15_000));
-    const evidence = join(root, key.runId, "tasks", safeTaskKey(key.taskId), "attempts", key.attemptId);
+    const evidence = join(root, key.runId, resultDirectory(manifest, key));
     const files = JSON.parse(await readFile(join(evidence, "files.json"), "utf8")) as FileManifest;
     const upload = validateUploadManifest({
-      schemaVersion: 1,
       key,
       transferId: key.attemptId,
       ...files,
@@ -396,7 +424,7 @@ export async function startNodeWorker(): Promise<void> {
       await writeFile(
         join(root, "worker-error.json"),
         JSON.stringify({
-          key: { runId: remote.job.runId, taskId: remote.job.taskId, attemptId: remote.job.attemptId },
+          key: { runId: remote.job.runId, unitId: remote.job.unitId, attemptId: remote.job.attemptId },
           code,
         }) + "\n",
         { flag: "wx" },

@@ -3,7 +3,6 @@ import { readdirSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const RESULT_FILES = ["agentx-summary.json", "trajectory.json", "trajectory.jsonl"] as const;
 const MAX_SCAN_DEPTH = 4;
 const SKIPPED_DIRS = new Set(["node_modules", "__pycache__"]);
 
@@ -44,31 +43,10 @@ function isDirectory(path: string): boolean {
   }
 }
 
-/** Whether a directory holds importable artifacts, checked on fixed patterns only. */
+/** Discovery only checks public entry points. The importer verifies the inventory. */
 export function hasResults(path: string): boolean {
-  if (RESULT_FILES.some(name => isFile(join(path, name)) || isFile(join(path, "agent", name)))) return true;
-  for (const point of subdirs(path).filter(name => /^c[0-9]+$/.test(name))) {
-    for (const phase of subdirs(join(path, point))) {
-      if (RESULT_FILES.some(name => isFile(join(path, point, phase, "agent", name)))) return true;
-    }
-  }
-  for (const task of subdirs(join(path, "tasks"))) {
-    if (hasAgentArtifacts(join(path, "tasks", task))) return true;
-  }
-  for (const run of subdirs(path)) {
-    for (const task of subdirs(join(path, run, "tasks"))) {
-      if (hasAgentArtifacts(join(path, run, "tasks", task))) return true;
-    }
-  }
-  return false;
-}
-
-function hasAgentArtifacts(taskDir: string): boolean {
-  for (const attempt of subdirs(join(taskDir, "attempts"))) {
-    const agent = join(taskDir, "attempts", attempt, "agent");
-    if (RESULT_FILES.some(name => isFile(join(agent, name)))) return true;
-  }
-  return false;
+  return isFile(join(path, "files.json")) || isFile(join(path, "manifest.json")) ||
+    subdirs(path).some(name => isFile(join(path, name, "manifest.json")));
 }
 
 /**

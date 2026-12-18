@@ -115,22 +115,32 @@ ARSI-Evaluator 覆盖以下三类评测场景，完整支持列表及运行条�
 
 ### 手动安装
 
-#### 1. 安装 CLI
+#### 1. 准备环境
 
-需要 Node.js 24.x（至少 24.22.1）、pnpm 11 或 12 和 Git。未安装 pnpm 时，可执行 `npm install -g pnpm`。
+需要 Node.js 24.x（至少 24.22.1）、Git 和 pnpm。首次安装推荐使用 pnpm 11.22.0。
+
+如果已安装 pnpm 且全局命令目录已加入 `PATH`，可直接跳到第 2 步。如果只缺少全局命令目录配置，只需执行 `pnpm setup`。
+
+```bash
+npm install -g pnpm@11.22.0
+pnpm setup
+```
+
+执行 `pnpm setup` 后，请重新打开终端。
+
+#### 2. 安装 CLI
 
 ```bash
 git clone https://github.com/ARSI-LAB/ARSI-Evaluator.git arsi-evaluator
 cd arsi-evaluator
 pnpm install --frozen-lockfile
-pnpm build
 pnpm add -g .
 arsi-evaluator --help
 ```
 
-成功显示帮助信息即完成安装。
+成功显示帮助信息即完成安装。安装依赖时会自动构建 CLI。全局命令指向本地仓库，请保留仓库目录及其依赖。
 
-#### 2. 安装 Agent Skill（可选）
+#### 3. 安装 Agent Skill（可选）
 
 在目标项目目录执行以下命令，为编程 Agent 安装配套的 Skill：
 

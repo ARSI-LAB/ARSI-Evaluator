@@ -9,7 +9,7 @@ import { text } from "node:stream/consumers";
 import { stringify } from "yaml";
 import { expect, test } from "vitest";
 import { runCli } from "../../src/cli/main.js";
-import { northStarLengths, parseRecommendationConfig } from "../../src/plugins/benchmarks/inference-engine/recommendation/config.js";
+import { northStarLengths, parseRecommendationConfig } from "../../src/domains/inference-engine/benchmarks/recommendation/config.js";
 
 test("generated mode keeps the north-star workload and rejects conflicting data sources", () => {
   const config = { dataMode: "generated", prefix1File: "a", prefix2File: "b" };
@@ -51,9 +51,8 @@ test("generated data can be replayed byte for byte and is verified before servic
     const python = process.env.GR_TEST_PYTHON ?? execFileSync(process.platform === "win32" ? "python" : "python3",
       ["-c", "import sys; print(sys.executable)"], { encoding: "utf8" }).trim();
     const save = async (source: Record<string, unknown>) => writeFile(yaml, stringify({
-      mode: "infer-engine", target: { service: { model: "test", base_url: "http://127.0.0.1:" + address.port },
-        load: { tokenizer, recommendation: { lengthToleranceTokens: 3, pythonExecutable: python } } },
-      benchmark: { name: "recommendation", workload: { type: "custom", prefix1File: "a", prefix2File: "b", warmup: 1, requests: 5, ...source } },
+      protocol: "infer-engine", benchmark: { name: "recommendation" }, evaluation: { target: { service: { model: "test", base_url: "http://127.0.0.1:" + address.port },
+        load: { tokenizer, recommendation: { lengthToleranceTokens: 3, pythonExecutable: python } } }, workload: { type: "custom", prefix1File: "a", prefix2File: "b", warmup: 1, requests: 5, ...source } },
       output: { directory: root } }));
     const generator = { seed: 42, lengths: [128, 256], samplesPerLength: 3 };
     const generate = (settings = generator) => save({ dataMode: "generated", generator: settings });
@@ -89,7 +88,7 @@ test("generated data can be replayed byte for byte and is verified before servic
     expect(requests).toEqual(expectedRequests);
     expect(await readdir(join(root, "datasets"))).toEqual([id]);
     expect(await readFile(join(generated, "report.md"), "utf8")).toContain("../datasets/" + id + "/dataset.json");
-    const metrics = async (run: string) => JSON.parse(await readFile(join(run, "metrics/recommendation/performance.json"), "utf8")).points[0].performance.values;
+    const metrics = async (run: string) => JSON.parse(await readFile(join(run, "metrics/recommendation/performance.json"), "utf8")).data.points[0].performance.values;
     const m = await metrics(generated);
     expect(m).toMatchObject({ dataMode: "generated", generatedManifestSha256: id });
     await save({ dataMode: "files", inputs });

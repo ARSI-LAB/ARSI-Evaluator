@@ -3,9 +3,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
 import type { ExitResult, ProcessHandle } from "../../src/core/contracts/environment.js";
-import type { AttemptContext } from "../../src/core/contracts/solver.js";
+import type { AttemptContext } from "../../src/core/contracts/component.js";
 import type { ServiceBinding } from "../../src/core/contracts/plugin.js";
-import { CodexSolver, parseCodexConfig } from "../../src/plugins/solvers/codex.js";
+import { CodexSolver, parseCodexConfig } from "../../src/domains/harness/solvers/codex.js";
 import { consumeCodex } from "../../src/runtimes/codex/protocol.js";
 
 const secret = "fixture-api-key";
@@ -15,8 +15,8 @@ afterEach(async () => { await Promise.all(roots.splice(0).map(root => rm(root, {
 async function attempt(signal = new AbortController().signal): Promise<AttemptContext> {
   const agent = await mkdtemp(join(tmpdir(), "codex-protocol-"));
   roots.push(agent);
-  return { key: { runId: "run", taskId: "task", attemptId: "attempt" },
-    paths: { root: agent, agent, verifier: agent, artifacts: agent }, signal };
+  return { key: { runId: "run", unitId: "task", attemptId: "attempt" },
+    paths: { root: agent, execution: agent, validation: agent, products: agent }, signal };
 }
 
 async function* chunks(...values: Uint8Array[]) {
@@ -36,6 +36,18 @@ const jsonl = (...events: object[]) => Buffer.from(events.map(event => JSON.stri
 const message = (text: string) => ({ type: "item.completed", item: { type: "agent_message", text } });
 const complete = { type: "turn.completed", usage: { input_tokens: 13, cached_input_tokens: 5, output_tokens: 7, reasoning_output_tokens: 2 } };
 
+test("a short placeholder does not corrupt answer text, event fields or saved trajectories", async () => {
+  const context = await attempt();
+  const output = jsonl({ type: "turn.started" }, message("linux x64 / Bearer x"), complete);
+  const result = await consumeCodex(processWith(chunks(output)), context, "x");
+  expect(result.finalText).toBe("linux x64 / Bearer [redacted]");
+  for (const file of ["session.jsonl", "trajectory.json"]) {
+    const evidence = await readFile(join(context.paths.execution, file), "utf8");
+    expect(evidence).toContain(result.finalText);
+    expect(evidence).not.toContain("Bearer x");
+  }
+});
+
 test("Codex reads split UTF-8 events, selects the last answer and removes the key from all evidence", async () => {
   const context = await attempt();
   const output = jsonl({ type: "turn.started" }, message("working"), message(`答案\n${secret}`), complete);
@@ -43,11 +55,11 @@ test("Codex reads split UTF-8 events, selects the last answer and removes the ke
   const result = await consumeCodex(processWith(chunks(output.subarray(0, split), output.subarray(split))), context, secret);
   expect(result).toEqual({ finalText: "答案\n[redacted]", usage: { inputTokens: 13, outputTokens: 7, totalTokens: 20 } });
   for (const filename of ["session.jsonl", "trajectory.json", "stderr.log"]) {
-    expect(await readFile(join(context.paths.agent, filename), "utf8")).not.toContain(secret);
+    expect(await readFile(join(context.paths.execution, filename), "utf8")).not.toContain(secret);
   }
-  const trajectory = JSON.parse(await readFile(join(context.paths.agent, "trajectory.json"), "utf8"));
+  const trajectory = JSON.parse(await readFile(join(context.paths.execution, "trajectory.json"), "utf8"));
   expect(trajectory).toMatchObject({ schema_version: "ATIF-v1.7", session_id: context.key.attemptId,
-    extra: { run_id: context.key.runId, task_id: context.key.taskId, complete: true } });
+    extra: { run_id: context.key.runId, task_id: context.key.unitId, complete: true } });
   expect(trajectory.steps).toContainEqual(expect.objectContaining({ source: "agent", message: "答案\n[redacted]" }));
 });
 
@@ -60,7 +72,7 @@ test("native OAuth fields are removed from failed events, stderr and ATIF", asyn
   const failure = await consumeCodex(handle, context, secrets).catch((error: unknown) => error);
   expect(failure).toMatchObject({ code: "MODEL_AUTH_FAILED" });
   const evidence = await Promise.all(["session.jsonl", "trajectory.json", "stderr.log"].map(file =>
-    readFile(join(context.paths.agent, file), "utf8")));
+    readFile(join(context.paths.execution, file), "utf8")));
   for (const value of secrets) expect([String(failure), ...evidence].join("\n")).not.toContain(value);
 });
 
@@ -78,7 +90,7 @@ test("CLI JSONL preserves the final answer and evidence after 64 MiB of valid ev
   }
   const result = await consumeCodex(processWith(output()), context, secret);
   expect(result.finalText).toBe("<FINAL_ANSWER>42</FINAL_ANSWER>");
-  expect((await stat(join(context.paths.agent, "session.jsonl"))).size).toBeGreaterThan(64 * 1024 * 1024);
+  expect((await stat(join(context.paths.execution, "session.jsonl"))).size).toBeGreaterThan(64 * 1024 * 1024);
 }, 15_000);
 
 test.each([
@@ -91,7 +103,7 @@ test.each([
   const handle = processWith(stdout, code);
   await expect(consumeCodex(handle, context, secret)).rejects.toMatchObject({ code: expected });
   expect(handle.stop).toHaveBeenCalledOnce();
-  const trajectory = await readFile(join(context.paths.agent, "trajectory.json"), "utf8");
+  const trajectory = await readFile(join(context.paths.execution, "trajectory.json"), "utf8");
   expect(trajectory).toContain('"type":"error"');
   expect(trajectory).not.toContain('"type":"end"');
 });
@@ -108,7 +120,7 @@ test.each([new DOMException("cancelled", "AbortError"), new DOMException("timed 
     controller.abort(reason);
     await expect(result).rejects.toBe(reason);
     expect(handle.stop).toHaveBeenCalledOnce();
-    expect(await readFile(join(context.paths.agent, "session.jsonl"), "utf8")).toContain('"type":"turn.started"');
+    expect(await readFile(join(context.paths.execution, "session.jsonl"), "utf8")).toContain('"type":"turn.started"');
   },
 );
 

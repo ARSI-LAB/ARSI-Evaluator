@@ -1,3 +1,4 @@
+import { executionAccess } from "../../src/core/validation/environment-access.js";
 import { execFile } from "node:child_process";
 import { mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -29,18 +30,18 @@ test.skipIf(process.env.EVALUATOR_TEST_DOCKER !== "1" || process.platform !== "l
     const asset = join(context, "package.json");
     await writeFile(asset, "{}", { mode: 0o600 });
     const attempt = join(context, "attempt");
-    const paths = { root: attempt, agent: join(attempt, "agent"), verifier: join(attempt, "verifier"), artifacts: join(attempt, "artifacts") };
+    const paths = { root: attempt, execution: join(attempt, "agent"), validation: join(attempt, "verifier"), products: join(attempt, "artifacts") };
     session = await environment.prepare({ image, workdir: "/workspace", initialFiles: [], runtime: [], network: "none", installation: {
       id: "private-nonroot", files: [{ source: asset, target: "package.json" }], commands: [],
       probes: [{ executable: "node", args: ["-e", "if(process.env.EXPECT_TASK_USER&&process.getuid()===0)throw Error('privileged probe');require('fs').readFileSync('package.json')"] }],
-    } }, paths, "solve", signal);
+    } }, paths, executionAccess, signal);
     const run = async (source: string) => readProcess(await session!.start({ executable: "node", args: ["-e", source], cwd: "/workspace", env: {}, input: null }, signal), signal);
     const proof = await run("if(process.getuid()!==65534)throw Error('USER changed');if(process.env.PIP_INDEX_URL!=='https://packages.example.test/simple')throw Error('pip mirror missing');const fs=require('fs');fs.writeFileSync('/logs/agent/child.log','ok',{mode:0o600});fs.mkdirSync('/workspace/readonly/nested',{recursive:true});fs.writeFileSync('/workspace/readonly/nested/export.txt','artifact',{mode:0o444});fs.chmodSync('/workspace/readonly/nested',0o555);fs.chmodSync('/workspace/readonly',0o555);fs.writeFileSync('/opt/evaluator-agent/state/proof','ok');console.log('nonroot-ok')");
     expect(proof).toMatchObject({ code: 0, stdout: "nonroot-ok\n" });
     expect((await stat(attempt)).mode & 0o777).toBe(0o700);
     await session.quiesce!(signal);
-    expect((await stat(paths.agent)).mode & 0o777).toBe(0o700);
-    await session.transitionToVerification!(undefined, signal);
+    expect((await stat(paths.execution)).mode & 0o777).toBe(0o700);
+    await session.enterPrivateAccess!(undefined, signal);
     const verified = await run("require('fs').writeFileSync('/logs/verifier/reward.txt','0')");
     expect(verified.code).toBe(0);
     const guarded = await run("const fs=require('fs'),cp=require('child_process');const token='abcdefab-1234-1234-1234-abcdefabcdef';const stage='/opt/evaluator/transfers/'+token;fs.mkdirSync('/workspace/guard');fs.writeFileSync('/workspace/guard/proof','untouched',{mode:0o600});fs.chmodSync('/workspace/guard',0o555);fs.mkdirSync(stage+'/nested',{recursive:true});fs.symlinkSync('/workspace/guard',stage+'/nested/outside');fs.chmodSync(stage+'/nested',0o555);cp.execFileSync(process.execPath,['/opt/evaluator/workspace-transfer.mjs','cleanup',token]);if(fs.existsSync(stage)||(fs.statSync('/workspace/guard').mode&0o777)!==0o555||fs.readFileSync('/workspace/guard/proof','utf8')!=='untouched')throw Error('cleanup escaped staging')");
@@ -51,8 +52,8 @@ test.skipIf(process.env.EVALUATOR_TEST_DOCKER !== "1" || process.platform !== "l
     expect(manifest.entries.find(entry => entry.path === "payload/0")?.mode).toBe(0o555);
     expect(manifest.entries.find(entry => entry.path === "payload/0/nested/export.txt")?.mode).toBe(0o444);
     await session.dispose(signal); session = undefined;
-    expect((await stat(paths.verifier)).mode & 0o777).toBe(0o700);
-    expect((await stat(join(paths.agent, "child.log"))).uid).toBe(process.getuid?.());
+    expect((await stat(paths.validation)).mode & 0o777).toBe(0o700);
+    expect((await stat(join(paths.execution, "child.log"))).uid).toBe(process.getuid?.());
   } finally {
     process.umask(previous);
     if (previousPip === undefined) delete process.env.PIP_INDEX_URL;

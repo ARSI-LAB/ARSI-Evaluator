@@ -22,6 +22,11 @@ test("diagnostics redact known credentials, URL authentication, query strings an
   expect(redactDiagnostic("\u001b[31mtest\r")).not.toContain("\u001b");
 });
 
+test("diagnostics preserve ordinary words containing a short placeholder and redact separate credentials", () => {
+  expect(redactDiagnostic("execute linux x64 x aa=abc Bearer x", ["x", "abc"]))
+    .toBe("execute linux x64 [redacted] aa=[redacted] Bearer [redacted]");
+});
+
 test("diagnostics tolerate thrown primitives and circular error causes", () => {
   expect(formatError(null)).toBe("null");
   expect(formatError("failure")).toBe("failure");

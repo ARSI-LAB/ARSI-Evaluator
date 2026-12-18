@@ -1,8 +1,8 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "vitest";
-import { parseKernelConfig, parseKernelManifest } from "../../src/plugins/benchmarks/operator/kernel/index.js";
-import { kernelFullCallVerdict } from "../../src/plugins/benchmarks/operator/kernel/full-call.js";
+import { parseKernelConfig, parseKernelManifest } from "../../src/domains/operator/benchmarks/kernel/index.js";
+import { kernelFullCallVerdict } from "../../src/domains/operator/benchmarks/kernel/full-call.js";
 
 test("full-call replay locks a separate task adapter and measures one selected seed", () => {
   expect(parseKernelConfig({ operation: "full-call", manifest: "tasks.json" }).seeds).toEqual([0]);

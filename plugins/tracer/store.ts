@@ -15,7 +15,7 @@ import type { JsonValue } from "arsi-evaluator";
 import type { TracerClient } from "./client.js";
 import { TrajectoryTailer } from "./tail.js";
 
-const keyOf = (key: AttemptKey) => `${key.runId}/${key.taskId}/${key.attemptId}`;
+const keyOf = (key: AttemptKey) => `${key.runId}/${key.unitId}/${key.attemptId}`;
 
 /** Payload bytes the mirror may retain while the Collector is slow; beyond this, uploads are dropped with a warning. */
 const MIRROR_BUDGET_BYTES = 64 * 1024 * 1024;
@@ -25,7 +25,7 @@ export class TracerStore implements RunStore {
   private readonly allocations = new Map<string, AttemptPaths>();
   private readonly tails = new Map<string, TrajectoryTailer>();
   private readonly mirror: MirrorQueue;
-  private runId: string | null = null;
+  private run?: { id: string; liveTrajectory?: string };
   private runDirectory: string | null = null;
 
   constructor(
@@ -35,7 +35,7 @@ export class TracerStore implements RunStore {
   ) {
     this.mirror = new MirrorQueue(MIRROR_BUDGET_BYTES, message => warn(message, "warning"));
     if ("controlDirectory" in inner) Object.defineProperty(this, "controlDirectory", { get: () => inner.controlDirectory });
-    if (inner.currentTaskResult) this.currentTaskResult = inner.currentTaskResult.bind(inner);
+    if (inner.currentUnitResult) this.currentUnitResult = inner.currentUnitResult.bind(inner);
     if (inner.updateRemoteAttempt) this.updateRemoteAttempt = inner.updateRemoteAttempt.bind(inner);
     const importAttempt = inner.importAttempt?.bind(inner);
     if (importAttempt) this.importAttempt = async (record, files, sourceRoot) => {
@@ -44,7 +44,7 @@ export class TracerStore implements RunStore {
       const key = keyOf(record.key);
       const tailer = this.tails.get(key);
       this.tails.delete(key);
-      const paths = this.allocations.get(key) ?? { root: sourceRoot, agent: join(sourceRoot, "agent"), verifier: join(sourceRoot, "verifier"), artifacts: join(sourceRoot, "artifacts") };
+      const paths = this.allocations.get(key) ?? { root: sourceRoot };
       this.allocations.delete(key);
       await this.mirrorAttempt(record, paths, tailer, files);
       return true;
@@ -52,30 +52,35 @@ export class TracerStore implements RunStore {
   }
 
   declare readonly controlDirectory?: string;
-  currentTaskResult?: (taskId: string) => Promise<AttemptRecord | null>;
+  currentUnitResult?: (unitId: string) => Promise<AttemptRecord | null>;
   importAttempt?: (record: AttemptRecord, files: FileManifest, sourceRoot: string) => Promise<boolean>;
   updateRemoteAttempt?: (update: RemoteAttemptUpdate) => Promise<void>;
 
   async create(root: string, manifest: RunManifest, safeConfig: JsonValue): Promise<void> {
     await this.inner.create(root, manifest, safeConfig);
-    this.runId = manifest.runId;
-    this.runDirectory = join(root, manifest.runId);
-    await this.client.begin(manifest.runId, manifest.configFingerprint, manifest.configSummary);
+    await this.begin(join(root, manifest.runId), manifest);
   }
 
   async open(runDir: string): Promise<RunManifest> {
     const manifest = await this.inner.open(runDir);
-    this.runId = manifest.runId;
-    this.runDirectory = runDir;
-    await this.client.begin(manifest.runId, manifest.configFingerprint, manifest.configSummary);
+    await this.begin(runDir, manifest);
     return manifest;
+  }
+
+  private async begin(directory: string, manifest: RunManifest) {
+    this.run = { id: manifest.runId, ...(manifest.protocol.liveTrajectory && { liveTrajectory: manifest.protocol.liveTrajectory }) };
+    this.runDirectory = directory;
+    await this.client.begin(manifest.runId, manifest.configFingerprint, manifest.configSummary);
   }
 
   async allocate(key: AttemptKey): Promise<AttemptPaths> {
     const paths = await this.inner.allocate(key);
     this.allocations.set(keyOf(key), paths);
-    if (!paths.measurementPoint) this.tail(key, paths);
     return paths;
+  }
+
+  observeWorkspace(key: AttemptKey, paths: AttemptPaths): void {
+    if (this.run?.liveTrajectory) this.tail(key, paths, this.run.liveTrajectory);
   }
 
   listAttempts(): Promise<AttemptSummary[]> {
@@ -84,11 +89,11 @@ export class TracerStore implements RunStore {
 
   async updateRun(patch: Parameters<RunStore["updateRun"]>[0]): Promise<void> {
     await this.inner.updateRun(patch);
-    if (this.runId && patch.status !== undefined && patch.status !== "running") {
+    if (this.run && patch.status !== undefined && patch.status !== "running") {
       await this.stopTails();
       // Finish must observe every attempt: the export reads what the Collector has already stored.
       await this.mirror.flush();
-      await this.client.finish(this.runId);
+      await this.client.finish(this.run.id);
       await this.exportArtifacts();
     }
   }
@@ -99,7 +104,7 @@ export class TracerStore implements RunStore {
    * the UI. Best effort: a failure here must never change the run outcome.
    */
   private async exportArtifacts(): Promise<void> {
-    const runId = this.runId;
+    const runId = this.run?.id;
     const base = this.runDirectory;
     if (!runId || !base) return;
     const epoch = encodeURIComponent(runId);
@@ -162,11 +167,11 @@ export class TracerStore implements RunStore {
     return this.mirror.flush();
   }
 
-  private tail(key: AttemptKey, paths: AttemptPaths): void {
+  private tail(key: AttemptKey, paths: AttemptPaths, path: string): void {
     const id = keyOf(key);
     void this.tails.get(id)?.stop();
     const tailer = new TrajectoryTailer(
-      join(paths.agent, "trajectory.json"),
+      join(paths.root, path),
       lines => this.client.ingest(key.attemptId, lines),
       this.warn,
     );
@@ -185,26 +190,23 @@ export class TracerStore implements RunStore {
    * waiting for the Collector; run finish and dispose flush the queue before closing the epoch.
    */
   private async mirrorAttempt(record: AttemptRecord, paths: AttemptPaths | undefined, tailer: TrajectoryTailer | undefined, files: FileManifest): Promise<void> {
-    const hasRoot = files.files.some(entry => entry.path === "agent/trajectory.json");
-    const archived = files.files.filter(entry => entry.path.endsWith("/agent/trajectory.json"));
-    let lines: string[] = [];
-    if (!hasRoot && archived.length) {
-      lines = (await Promise.all(archived.map(entry => this.readTrajectory(record, paths, entry.path)))).flat();
-    } else if (!tailer || !hasRoot) {
-      lines = await this.readTrajectory(record, paths);
-    }
-    const summaryPaths = files.files.map(entry => entry.path).filter(path => path.endsWith("/agentx-summary.json"));
-    const summaries = (await Promise.all((summaryPaths.length ? summaryPaths : ["agent/agentx-summary.json"])
-      .map(path => this.readSummary(record, paths, path)))).filter(summary => summary !== null);
+    // A live writer can disappear before the first poll. Always finish from the committed inventory.
+    const stopped = tailer?.stop();
+    const trajectories = files.files.filter(file => file.kind === "trajectory" && file.format === "atif");
+    const primary = trajectories.find(file => file.primary);
+    const sources = primary ? [primary] : trajectories;
+    const lines = (await Promise.all(sources
+      .map(file => this.readTrajectory(record, paths, file.path)))).flat();
+    const summaries = (await Promise.all(files.files.filter(file => file.kind === "agentx-summary")
+      .map(file => this.readSummary(record, paths, file.path, file.stage)))).filter(summary => summary !== null);
     const state = JSON.stringify(record);
     const bytes = lines.reduce((total, line) => total + line.length, 0) + summaries.reduce((total, entry) => total + entry.line.length, 0) + state.length;
-    const queued = this.mirror.enqueue(keyOf(record.key), bytes, async () => {
-      if (tailer) await tailer.stop();
+    this.mirror.enqueue(keyOf(record.key), bytes, async () => {
+      await stopped;
       if (lines.length) await this.client.ingest(record.key.attemptId, lines);
       for (const summary of summaries) await this.client.ingest(summary.session, [summary.line]);
       await this.client.ingest(record.key.attemptId, [state]);
     });
-    if (!queued) void tailer?.stop().catch(() => {});
   }
 
   /**
@@ -213,12 +215,11 @@ export class TracerStore implements RunStore {
    * epoch and already carries kind="agentx", so wrap it with epoch/session/seq; a
    * fixed seq keeps re-reports from retries and resumes idempotent.
    */
-  private async readSummary(record: AttemptRecord, paths: AttemptPaths | undefined, path: string): Promise<{ session: string; line: string } | null> {
+  private async readSummary(record: AttemptRecord, paths: AttemptPaths | undefined, path: string, phase?: string): Promise<{ session: string; line: string } | null> {
     if (!paths) return null;
     try {
       const text = await readFile(join(paths.root, path), "utf8");
-      const phase = path.slice(0, path.lastIndexOf("/"));
-      const session = paths.measurementPoint && phase !== "agent" ? record.key.attemptId + "/" + phase : record.key.attemptId;
+      const session = phase ? record.key.attemptId + "/" + phase : record.key.attemptId;
       return { session, line: JSON.stringify({ session, epoch: record.key.runId, seq: 1, data: JSON.parse(text) as unknown }) };
     } catch (error) {
       if (!isMissing(error)) {
@@ -229,15 +230,11 @@ export class TracerStore implements RunStore {
   }
 
   /** Fallback for attempts without a tailer, e.g. a resumed run that never allocated. */
-  private async readTrajectory(record: AttemptRecord, paths: AttemptPaths | undefined, archivedPath?: string): Promise<string[]> {
+  private async readTrajectory(record: AttemptRecord, paths: AttemptPaths | undefined, archivedPath: string): Promise<string[]> {
     if (!paths) return [];
     try {
-      try {
-        const text = await readFile(archivedPath ? join(paths.root, archivedPath) : join(paths.agent, "trajectory.json"), "utf8");
-        return [JSON.stringify(JSON.parse(text))];
-      } catch (error) { if (!isMissing(error)) throw error; }
-      const text = await readFile(join(paths.agent, "trajectory.jsonl"), "utf8");
-      return text.split(/\r?\n/).filter(line => line.trim() !== "");
+      const text = await readFile(join(paths.root, archivedPath), "utf8");
+      return [JSON.stringify(JSON.parse(text))];
     } catch (error) {
       if (!isMissing(error)) this.clientWarn(record, error);
       return [];

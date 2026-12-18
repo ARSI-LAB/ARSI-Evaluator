@@ -1,6 +1,6 @@
 export type RetryRequest = {
   requestId: string;
-  taskIds: string[];
+  unitIds: string[];
   reason: string;
   status: "pending" | "accepted" | "completed" | "rejected";
   bindings: Record<string, string>;
@@ -9,7 +9,7 @@ export type RetryRequest = {
 
 export type RetryInput = {
   requestId?: string;
-  taskIds: string[];
+  unitIds: string[];
   reason?: string;
 };
 

@@ -1,3 +1,4 @@
+import { operatorResult } from "../../src/domains/operator/benchmarks/protocol.js";
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -26,10 +27,10 @@ async function fixture(ids: string[], selected: string[], taskTimeout: number) {
   await writeFile(join(root, "manifest.json"), JSON.stringify({ tasks }));
   const configPath = join(root, "config.yaml");
   await writeFile(configPath, JSON.stringify({
-    mode: "operator",
+    protocol: "operator",
     benchmark: { name: "kernel", config: { manifest: "manifest.json", operation: "profile", seeds: [0],
       timeoutSeconds: 30, profiling: { enabled: true, cacheEnabled: false, collection: "Default", roundNum: 0, msprofBin: msprof } } },
-    run: { taskIds: selected, timeoutSeconds: taskTimeout }, output: { directory: "./results" },
+    run: { unitIds: selected, timeoutSeconds: taskTimeout }, output: { directory: "./results" },
   }));
   const run = () => new Evaluator().run({ configPath, env: {} });
   return { root, msprof, run };
@@ -52,7 +53,7 @@ writeFileSync(replay, JSON.stringify({ seed: 0, warmup: 25, inputUnmodified: tru
 `, { mode: 0o755 });
   const result = await run();
   if (result.kind !== "local") throw new Error("expected a local result");
-  expect(result.snapshot.run.taskIds).toEqual(["first", "last"]);
+  expect(result.snapshot.run.units.map(unit => unit.id)).toEqual(["first", "last"]);
   expect(result.snapshot.records).toHaveLength(2);
   const report = await readFile(join(result.runDirectory, "report.md"), "utf8");
   expect(report).toContain("| first / kernel | 0 | 0.5 |");
@@ -62,10 +63,12 @@ writeFileSync(replay, JSON.stringify({ seed: 0, warmup: 25, inputUnmodified: tru
     expect(artifact.metrics["0"].aiv_vec_ratio).toBe(0.5);
   }
   expect(report.match(/\]\([^)]+\/original-result\.json\)/gu)).toHaveLength(2);
-  for (const { key, verdict } of result.snapshot.records) {
-    const hash = createHash("sha256").update(`# ${key.taskId}\ndef kernel_function(x): return x\n`).digest("hex");
+  for (const record of result.snapshot.records) {
+    const { key } = record;
+    const verdict = operatorResult(record);
+    const hash = createHash("sha256").update(`# ${key.unitId}\ndef kernel_function(x): return x\n`).digest("hex");
     expect(verdict).toMatchObject({ passed: null, details: { status: "completed", candidateSha256: hash,
-      diagnosticProtocol: { caseId: key.taskId, seeds: [0] }, profiling: { metadata: { cacheRequested: false, roundNum: 0 } } } });
+      diagnosticProtocol: { caseId: key.unitId, seeds: [0] }, profiling: { metadata: { cacheRequested: false, roundNum: 0 } } } });
   }
 });
 
@@ -81,8 +84,8 @@ setInterval(() => {}, 1000);
 `, { mode: 0o755 });
   const result = await run();
   if (result.kind !== "local") throw new Error("expected a local result");
-  expect(result.snapshot.records[0]).toMatchObject({ executionStatus: "failed", scoreStatus: "not-applicable", cleanupStatus: "cleaned", verdict: null });
-  expect(result.snapshot.records[0]?.errors).toEqual(expect.arrayContaining([expect.objectContaining({ phase: "verify" })]));
+  expect(result.snapshot.records[0]).toMatchObject({ executionStatus: "timed-out", assessment: { status: "unavailable" }, cleanupStatus: "cleaned" });
+  expect(result.snapshot.records[0]?.errors).toEqual(expect.arrayContaining([expect.objectContaining({ phase: "execute" })]));
   const pid = Number(await readFile(stopped, "utf8"));
   expect(() => process.kill(pid, 0)).toThrowError(expect.objectContaining({ code: "ESRCH" }));
 }, 15000);

@@ -4,7 +4,9 @@
 
 For dataset integrators and experiment reviewers: prerequisites, configuration, and verifying official requirements. Deliverables are task specifications, experiment YAML, and real-run acceptance results.
 
-Covers pinned sources, official images, platforms, per-task resources/timeouts, public/private materials, delivery, scoring, and acceptance. Current implementation defines fields/limits; sample budgets illustrate locations. Formal evaluation uses official requirements and records actual measurements.
+This guide focuses on `harness` datasets and Harbor tasks. Pin the source and version, confirm platform, resources, public inputs and scoring rules, then check a small set of known outputs. Adjust example budgets for the actual task.
+
+For inference, fix the service, requests and concurrency levels and check [measurement evidence](../users/benchmarks/inference-workloads.md). For kernels, pin the candidate, inputs and device and check [correctness and performance](../users/benchmarks/kernel-npu.md) separately. In all three cases preserve execution records and state what remains unverified.
 
 See [installation](../users/installation.md) for dependencies and [configuration](../users/config.md) for components. If existing components cannot express requirements, use [benchmark development](benchmarks.en.md) for interfaces/registration/lifecycles/regression tests.
 
@@ -172,8 +174,8 @@ Ray currently requests1 CPU+1evaluator_slot per task, without resource-weighted 
 | Time item | Field | Meaning/default |
 | --- | --- | --- |
 | Whole attempt | `run.timeoutSeconds` | Execution budget per attempt, default 7200/profile override; not whole experiment |
-| Solve | `run.solveTimeoutSeconds` then agent.timeout_sec | Starts at solve; absent means only whole-attempt cap |
-| Verify | `run.verifyTimeoutSeconds` then verifier.timeout_sec | Starts at verify; absent means only whole-attempt cap |
+| Solve | `evaluation.solveTimeoutSeconds` then agent.timeout_sec | Starts at solve; absent means only whole-attempt cap |
+| Verify | `evaluation.verifyTimeoutSeconds` then verifier.timeout_sec | Starts at verify; absent means only whole-attempt cap |
 | Early preparation | Environment build_timeout_sec/run.preparation | Base×min(node effective concurrency,10), no default round cap |
 | Collect commands | verifier.collect timeout_sec | Per command, default 60 seconds, also outer-phase bound |
 | Cleanup | No ordinary YAML option | Independent bounded cleanup; may finish after attempt deadline; inspect status |
@@ -200,7 +202,7 @@ Early preparation is outside task execution. No default round cap. [Configuratio
 | Outcome | Handling |
 | --- | --- |
 | Normal solve/verify, official zero | Valid zero |
-| Recognized quality agent timeout | Verify surviving work by default within the remaining task budget and retain the verdict and solve timeout. Record `agent_timeout` and a valid zero if the task deadline has expired or grading after timeout is disabled |
+| Recognized quality agent timeout | Verify surviving work by default within the remaining task budget and retain the verdict and solve timeout. Record `timed-out` and a valid zero if the task deadline has expired or grading after timeout is disabled |
 | Preparation/startup/verification timeout | Failure, not ordinary wrong-answer zero |
 | User cancellation | Cancelled, not zero |
 | Performance timeout | Infrastructure failure, not quality timeout zero |
@@ -243,7 +245,9 @@ Ordinary missing artifacts retain manifests/ARTIFACT_COLLECTION_INCOMPLETE warni
 
 ## 9. Verify Official Scoring and Result Definitions
 
-Use official entry/rewards. Shell prefers `/logs/verifier/reward.json` then `reward.txt`; main rewards must be finite. Missing/malformed/sentinel rewards fail verification rather than hide as zero. Nonzero script exits with valid rewards retain both exit/reward.
+Use the task's official entry point and reward definition. The shell verifier reads `/logs/verifier/reward.json` first, then `reward.txt`. The main reward must be finite. Missing rewards, malformed output and configured error sentinels fail verification.
+
+**For a zero, check that grading actually ran.** A nonzero exit with a valid reward records the exit code and uses the reward. Inspect logs and native evidence such as executed test counts, failing cases or the grading report. A dependency installation failure that also writes zero blocks acceptance. It cannot establish model quality. See the [result guide](../users/reference/results.md).
 
 Before acceptance, verify known outputs against:
 
@@ -338,12 +342,7 @@ benchmark:
     scoring:
       primary: reward
       passThreshold: 1
-      errorValues: [-1]
-  solver:
-    name: simpleagent
-    service: default
-  verifier:
-    name: harbor-shell
+      errorValues: [ -1 ]
 
 environment:
   name: docker
@@ -357,11 +356,17 @@ scheduler:
 
 run:
   timeoutSeconds: 2400
-  verifyTimeoutSeconds: 300
   onError: continue
 
 output:
   directory: ./results/my-benchmark
+evaluation:
+  verifyTimeoutSeconds: 300
+  solver:
+    name: simpleagent
+    service: default
+  verifier:
+    name: harbor-shell
 ```
 
 Paths use the YAML directory. For Ray, replace local sources and check node images/source/access credentials. See [implementation examples](benchmarks.en.md#three-runnable-integration-examples) for plugin code/controlled tests.
@@ -393,7 +398,7 @@ Use identical --patch for checks/execution. Offline reports use saved provenance
 | File delivery | Complete required state, ordinary absence distinct from transfer failure |
 | Failure evidence | Clear diagnostics for missing/invalid rewards, images/platforms/resources |
 | Concurrency | Increase from1, measure resources/rate limits/disk/preparation |
-| Resume | Matching identity recovers; source changes reject; failures follow policies |
+| Recovery | Check `protocol.recovery` in `manifest.json`. For `resume`, verify matching configuration, source, protocol and plugins. For `single-run`, check rejection of resume and retries |
 | Offline reporting | Rebuild without model/judge calls |
 | Ray | Independent materialization/pulls/platforms/plugins/auth/slots validated |
 

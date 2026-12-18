@@ -7,6 +7,8 @@ import { identifyNetworkFailure } from "./network-failure.js";
 
 export type ErrorContext = {
   phase: Phase;
+  stage?: string;
+  service?: "model" | "verifier";
   component?: string;
   operation?: string;
   fallbackCode?: ErrorCode;
@@ -48,15 +50,18 @@ function timeout(values: unknown[]): boolean {
 }
 function phaseCode(phase: Phase): ErrorCode {
   return ({ prepare: "TASK_DATA_INVALID", install: "ENV_RUNTIME_INSTALL_FAILED", environment: "ENV_PREPARATION_FAILED",
-    solve: "INTERNAL_ERROR", transfer: "TRANSFER_FAILED", verify: "VERIFY_EXEC_FAILED",
+    execute: "INTERNAL_ERROR", transfer: "TRANSFER_FAILED",
     collect: "ARTIFACT_COLLECTION_INCOMPLETE", cleanup: "CLEANUP_FAILED", store: "STORE_WRITE_FAILED" } as const)[phase];
 }
 
 function selectCode(values: unknown[], context: ErrorContext): ErrorCode {
   if (context.cancellation === "user") return "RUN_CANCELLED";
   if (context.cancellation === "agent") return "SOLVER_AGENT_TIMEOUT";
-  if (context.cancellation === "infrastructure") return "RAY_HEARTBEAT_TIMEOUT";
   const codes = strings(values, "code");
+  if (context.cancellation === "infrastructure") {
+    for (const code of codes) if (isErrorCode(code) && ERROR_CODES[code].category === "scheduler") return code;
+    return context.fallbackCode ?? "SCHEDULER_UNAVAILABLE";
+  }
   const critical = codes.find(code => isErrorCode(code) && ["abort_run", "stop_dispatch"].includes(ERROR_CODES[code].action));
   if (critical && isErrorCode(critical)) return critical;
   if (identifyNetworkFailure(values, context)) {
@@ -83,7 +88,7 @@ function selectCode(values: unknown[], context: ErrorContext): ErrorCode {
   if (/cannot connect to the docker daemon|is the docker daemon running/iu.test(message)) return "ENV_DOCKER_DAEMON_UNAVAILABLE";
   // Model diagnostics are interpreted only at a model/solve boundary; registry
   // HTTP 403/429 must never be confused with a model rejection.
-  if (context.phase === "solve" || context.component === "model") {
+  if (context.service === "model" || context.component === "model") {
     const statuses = values.map(value => own(value, "status") ?? own(value, "statusCode"));
     const hasStatus = (...wanted: number[]) => statuses.some(status => typeof status === "number" && wanted.includes(status));
     if (/insufficient_quota|quota[ _-]exceeded|credit.*exhaust|billing.*limit|reached your usage limit|hit your usage limit/iu.test(diagnostics)) return "MODEL_QUOTA_EXHAUSTED";
@@ -100,9 +105,9 @@ function selectCode(values: unknown[], context: ErrorContext): ErrorCode {
   if (timedOut) {
     if (context.operation === "pull") return "ENV_IMAGE_PULL_TIMEOUT";
     if (context.operation === "build") return "ENV_IMAGE_BUILD_TIMEOUT";
-    if (context.phase === "verify") return "VERIFY_TIMEOUT";
+    if (context.service === "verifier") return "VERIFY_TIMEOUT";
     if (context.phase === "transfer") return "TRANSFER_TIMEOUT";
-    if (context.phase === "solve") return "SOLVER_AGENT_TIMEOUT";
+    if (context.service === "model") return "SOLVER_AGENT_TIMEOUT";
     if (["prepare", "environment", "install"].includes(context.phase) && context.component !== "source") return "ENV_PREPARATION_TIMEOUT";
   }
   if (canonical === "ENV_PREPARATION_FAILED") {
@@ -119,6 +124,7 @@ function selectCode(values: unknown[], context: ErrorContext): ErrorCode {
   if (context.operation === "create" || context.operation === "start") return "ENV_CONTAINER_START_FAILED";
   if (context.fallbackCode && isErrorCode(context.fallbackCode)) return context.fallbackCode;
   if (context.component === "scheduler") return "SCHEDULER_UNAVAILABLE";
+  if (context.service === "verifier") return "VERIFY_EXEC_FAILED";
   return phaseCode(context.phase);
 }
 
@@ -175,7 +181,7 @@ export function classifyError(error: unknown, context: ErrorContext): Failure {
   });
   const raw = own(error, "message");
   const message = safe(typeof raw === "string" ? raw : typeof error === "string" ? error : "Unknown error");
-  return { phase: context.phase, code, message, schemaVersion: 1, category: policy.category, scope: policy.scope,
+  return { phase: context.phase, ...(context.stage && { stage: context.stage }), code, message, schemaVersion: 1, category: policy.category, scope: policy.scope,
     severity: code === "SOLVER_AGENT_TIMEOUT" || code === "RUN_CANCELLED" ? "info" : "error",
     retryable: false, action: policy.action,
     hint: policy.hint, details, causes };
@@ -188,7 +194,7 @@ export function failureMessage(failure: Failure): string {
 
 export function normalizeFailure(failure: Failure, secrets?: readonly string[]): Failure {
   const normalized = classifyError(new EvaluatorError(failure.code, failure.message, failure.details),
-    { phase: failure.phase, ...(secrets ? { secrets } : {}) });
+    { phase: failure.phase, ...(failure.stage && { stage: failure.stage }), ...(secrets ? { secrets } : {}) });
   normalized.causes = (failure.causes ?? []).slice(0, 15).map(cause => ({
     message: redactDiagnostic(cause.message, secrets).slice(0, 2048),
     ...(cause.code ? { code: redactDiagnostic(cause.code, secrets).slice(0, 2048) } : {}),

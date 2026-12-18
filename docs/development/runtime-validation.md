@@ -6,6 +6,16 @@
 
 [开发文档](README.md) · [用户并发指南](../users/concurrency.zh-CN.md)
 
+## 先检查共享行为与领域边界
+
+构建后从仓库根目录运行以下受控测试。
+
+```bash
+pnpm exec vitest run tests/integration/domain-protocol.test.ts tests/integration/operator-protocol.test.ts tests/integration/inference-workload.test.ts tests/integration/benchmark-examples.test.ts
+```
+
+分别覆盖[外部记忆协议](add-domain.md)、算子评测、推理负载和 Harness 题库。重点检查任务是否按预期分发，结果能否在服务关闭后读取，以及不支持续跑的运行能否拒绝续跑。真实推理服务、NPU 设备和跨机器网络需要单独验收。
+
 ## SimpleAgent 受控集成测试
 
 构建后执行：
@@ -45,4 +55,4 @@ docker compose -f scripts/ray-smoke/compose.yaml -f scripts/ray-smoke/jobs.yaml 
 
 ## 检查结果的记录方式
 
-正式实验放在 `docs/experiments/`，临时日志和探针放在 `.scratch/`，不要追加到用户指南。
+正式实验放在 `docs/experiment/`，临时日志和探针放在 `.scratch/`，不要追加到用户指南。

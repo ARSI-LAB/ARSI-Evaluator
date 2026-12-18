@@ -12,7 +12,7 @@ body:
     id: component
     attributes:
       label: Affected Component
-      description: "Select the area most closely related to the request."
+      description: "Select the closest area. Describe the relevant agent, inference, operator or other workflow below."
       options:
         - Benchmark / Dataset
         - Evaluation Engine / Scheduling

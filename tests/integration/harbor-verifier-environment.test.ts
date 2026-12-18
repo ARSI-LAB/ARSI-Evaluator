@@ -2,9 +2,9 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
-import { loadGenericHarborTask } from "../../src/plugins/benchmarks/agent-harness/protocols/harbor/task.js";
-import { parseHarborConfig } from "../../src/plugins/benchmarks/agent-harness/protocols/harbor/config.js";
-import { HarborShellVerifier } from "../../src/plugins/verifiers/shell.js";
+import { loadGenericHarborTask } from "../../src/domains/harness/benchmarks/protocols/harbor/task.js";
+import { parseHarborConfig } from "../../src/domains/harness/benchmarks/protocols/harbor/config.js";
+import { HarborShellVerifier } from "../../src/domains/harness/verifiers/shell.js";
 import type { EnvironmentSession, ProcessHandle } from "../../src/core/contracts/environment.js";
 import { writeFixture } from "../fixtures/dataset-tasks.js";
 
@@ -114,7 +114,7 @@ test("a dedicated verifier executes image-baked tests without overwriting them",
   let calls = 0;
   const handle = (stdout: string): ProcessHandle => ({ stdout: (async function* () { yield Buffer.from(stdout); })(),
     stderr: (async function* () {})(), done: Promise.resolve({ code: 0, signal: null }), async stop() {} });
-  const session: EnvironmentSession = { id: "grading", workdir: "/app", agentOutputDir: "/logs/agent", verifierOutputDir: "/logs/verifier", metadata: {},
+  const session: EnvironmentSession = { id: "grading", workdir: "/app", executionOutputDir: "/logs/agent", validationOutputDir: "/logs/verifier", metadata: {},
     upload, async start() { return handle(++calls === 1 ? "" : "txt\n0\n"); }, async download() {},
     async exportState() { throw new Error("unused"); }, async restoreState() {}, async dispose() {} };
   expect(await new HarborShellVerifier().verify(task.verification, session, signal())).toMatchObject({ rewards: { reward: 0 } });

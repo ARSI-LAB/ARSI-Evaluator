@@ -31,7 +31,7 @@ Status distinguishes the installed CLI, pinned login CLI and credential source f
 
 Set the indicated variable to an official model ID available on your plan. Evaluator preserves the ID. Each example selects at most one question.
 
-The table lists the managed login versions (the `runtimeVersion` field in `auth status --json`). New evaluations resolve the latest release by default. To pin a release, set `benchmark.solver.config.runtime.version` to an exact version. Check `solverProvenance.harnessVersion` in `manifest.json` for the version used. Native authentication rejects custom paths and `runtime.source: local` to keep credentials away from arbitrary executables. You can still use `auth.source: system` to reuse an existing login.
+The table lists the managed login versions (the `runtimeVersion` field in `auth status --json`). New evaluations resolve the latest release by default. To pin a release, set `evaluation.solver.config.runtime.version` to an exact version. Check `runtimeProvenance.harnessVersion` in `manifest.json` for the version used. Native authentication rejects custom paths and `runtime.source: local` to keep credentials away from arbitrary executables. You can still use `auth.source: system` to reuse an existing login.
 
 | Harness | Login CLI | ID | GSM8K |
 | --- | --- | --- | --- |
@@ -47,11 +47,12 @@ services:
     model: ${CODEX_MODEL}
 benchmark:
   name: gsm8k
+evaluation:
   solver:
     name: codex
 environment: local
 run:
-  maxTasks: 1
+  maxUnits: 1
 ```
 
 Pin the source with `auth: { mode: native, source: system }` or `auth: { mode: native, source: managed }`. Only the selected solver service can use native login. Give HTTP judges and verifiers separate direct or gateway services. Omit `gateway`, `api`, `provider`, `base_url` and `api_key` on the native service. Model name overrides are supported. Endpoint and credential overrides are rejected. Native mode rejects explicit request retries, all-tools-off and output limits for Codex, Kimi and ZCode, and context overrides for Kimi and ZCode.

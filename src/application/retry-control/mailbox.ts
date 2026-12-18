@@ -81,18 +81,18 @@ export async function controlTransaction<T>(directory: string, operation: (state
   }
 }
 function normalizeInput(input: unknown): Required<RetryInput> {
-  if (!input || typeof input !== "object" || !("taskIds" in input) || !Array.isArray(input.taskIds) ||
-    input.taskIds.some((id: unknown) => typeof id !== "string" || id.length === 0 || id.length > 4096)) throw new TypeError("Invalid task selection");
+  if (!input || typeof input !== "object" || !("unitIds" in input) || !Array.isArray(input.unitIds) ||
+    input.unitIds.some((id: unknown) => typeof id !== "string" || id.length === 0 || id.length > 4096)) throw new TypeError("Invalid task selection");
   const requestId = "requestId" in input ? input.requestId : randomUUID();
   if (typeof requestId !== "string") throw new TypeError("Invalid request ID");
   const reason = "reason" in input ? input.reason : "manual network recovery";
   if (typeof reason !== "string") throw new TypeError("Invalid retry reason");
-  return { requestId: safeId(requestId), taskIds: [...new Set<string>(input.taskIds)].sort(), reason: reason.slice(0, 2048) };
+  return { requestId: safeId(requestId), unitIds: [...new Set<string>(input.unitIds)].sort(), reason: reason.slice(0, 2048) };
 }
 function appendRequest(state: State, input: Required<RetryInput>): RetryRequest {
   const previous = state.requests.find(item => item.requestId === input.requestId);
   if (previous) {
-    if (JSON.stringify(previous.taskIds) !== JSON.stringify(input.taskIds)) throw new Error("Request ID reused with another selection");
+    if (JSON.stringify(previous.unitIds) !== JSON.stringify(input.unitIds)) throw new Error("Request ID reused with another selection");
     return previous;
   }
   const request: RetryRequest = { ...input, status: "pending", bindings: {} };
@@ -129,12 +129,12 @@ export async function submitRetry(directory: string, input: RetryInput,
       !("requestId" in receipt.request) || receipt.request.requestId !== normalized.requestId) throw new Error("Invalid retry receipt");
     const request = receipt.request;
     if (!("status" in request) || (request.status !== "pending" && request.status !== "accepted" && request.status !== "completed" && request.status !== "rejected") ||
-      !("reason" in request) || typeof request.reason !== "string" || !("taskIds" in request) || JSON.stringify(request.taskIds) !== JSON.stringify(normalized.taskIds) ||
+      !("reason" in request) || typeof request.reason !== "string" || !("unitIds" in request) || JSON.stringify(request.unitIds) !== JSON.stringify(normalized.unitIds) ||
       !("bindings" in request) || !request.bindings || typeof request.bindings !== "object" || Array.isArray(request.bindings)) throw new Error("Invalid retry receipt");
     const bindings: [string, string][] = [];
-    for (const [taskId, attemptId] of Object.entries(request.bindings)) {
+    for (const [unitId, attemptId] of Object.entries(request.bindings)) {
       if (typeof attemptId !== "string") throw new Error("Invalid retry receipt");
-      bindings.push([taskId, attemptId]);
+      bindings.push([unitId, attemptId]);
     }
     return { active: true, request: { ...normalized, reason: request.reason, status: request.status, bindings: Object.fromEntries(bindings),
       ...("message" in request && typeof request.message === "string" ? { message: request.message } : {}) } };

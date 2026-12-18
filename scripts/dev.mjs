@@ -29,8 +29,8 @@ const RUNTIME_FREE = args.includes("--help")
   || command.startsWith("kernel-")
   || ["help", "tracer", "report"].includes(command);
 const runtimeAssets = [
-  "dist/adapters/harness/pi/runner.js",
-  "dist/adapters/harness/pi/builtin-provenance.json",
+  "dist/runtimes/pi/runner.js",
+  "dist/runtimes/pi/builtin-provenance.json",
   "dist/runtimes/agentx/assets/reasoning_effort.py",
   "dist/package-provenance.json",
   "dist/bundled-plugins.patch.yaml",

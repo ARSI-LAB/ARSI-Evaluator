@@ -1,3 +1,4 @@
+import { harnessResult } from "../../src/domains/harness/result.js";
 import { spawn } from "node:child_process";
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -37,7 +38,7 @@ function launch(executable: string, args: string[], cwd: string, env: NodeJS.Pro
 async function exercise(solver: Solver, fault: Fault) {
   const root = await mkdtemp(join(output ?? tmpdir(), `real-task-${solver}-${fault}-`));
   const value = harness(root);
-  value.config.experiment.run.taskIds = ["a"];
+  value.config.experiment.run.unitIds = ["a"];
   value.config.experiment.run.timeoutSeconds = 150;
   value.config.experiment.run.onError = "abort";
   const calls: { attempt: number; stream: boolean; title: boolean; fault: string }[] = [];
@@ -93,7 +94,7 @@ async function exercise(solver: Solver, fault: Fault) {
       const cli = "/opt/evaluator-agent/node_modules/@deepseek-ai/dsh/lib/bin.js";
       const docker = ["run", "--rm", "--network", "host", "--user", `${process.getuid!()}:${process.getgid!()}`, "-i", "-v", `${session.workdir}:${session.workdir}`, "-w", session.workdir,
         "-v", `${resolve("src/runtimes/dsh/assets/output-hook.mjs")}:/tmp/evaluator-output-hook.mjs:ro`,
-        "-v", `${context.paths.agent}:${context.paths.agent}`, "-e", `EVALUATOR_DSH_OUTPUT_DIR=${context.paths.agent}`,
+        "-v", `${context.paths.execution}:${context.paths.execution}`, "-e", `EVALUATOR_DSH_OUTPUT_DIR=${context.paths.execution}`,
         "-e", `HOME=${home}`, "-e", `DSH_HOME=${home}`, "-e", "DSH_PERMISSION_MODE=danger-full-access", "-e", "ARSI_EVALUATOR_API_KEY=fixture-key", "-e", "DSH_TELEMETRY_DISABLED=1", "--entrypoint", "node", image!];
       const setup = { stdout: "", stderr: "" };
       const config = launch("docker", [...docker, cli, "--profile", "evaluator", "--from-default-profile", "headless", "--dump-config"], session.workdir, env, "", setup);
@@ -111,7 +112,7 @@ async function exercise(solver: Solver, fault: Fault) {
         : consumeDsh(handle, context, "fixture-key", undefined, solver.toUpperCase()));
     } finally {
       capture.code = (await handle.done).code;
-      await writeFile(join(context.paths.agent, "real-process.json"), JSON.stringify(capture, null, 2));
+      await writeFile(join(context.paths.execution, "real-process.json"), JSON.stringify(capture, null, 2));
     }
   };
   try {
@@ -122,7 +123,7 @@ async function exercise(solver: Solver, fault: Fault) {
     const summary = { solver, fault, root, requests: calls.filter(call => !call.title).length, calls,
       taskAttempts: attempts.length, automaticRetries: retries, status: result.run.status,
       attempts: attempts.map(item => ({ ordinal: item.ordinal, key: item.key, executionStatus: item.record?.executionStatus,
-        scoreStatus: item.record?.scoreStatus, cleanupStatus: item.record?.cleanupStatus, errors: item.record?.errors })) };
+        assessmentStatus: item.record?.assessment.status, cleanupStatus: item.record?.cleanupStatus, errors: item.record?.errors })) };
     await writeFile(join(root, "summary.json"), JSON.stringify(summary, null, 2));
     await writeFile(join(root, "processes.json"), JSON.stringify(processes, null, 2));
     console.log(JSON.stringify(summary));
@@ -137,8 +138,8 @@ async function exercise(solver: Solver, fault: Fault) {
     expect(new Set(attempts.map(item => item.key.attemptId)).size).toBe(expectedAttempts);
     expect(attempts.every(item => item.record?.cleanupStatus === "cleaned")).toBe(true);
     for (const item of attempts.filter(item => item.record?.executionStatus === "failed")) {
-      expect(item.record?.scoreStatus).toBe("invalid");
-      expect(item.record?.verdict).toBeNull();
+      expect(item.record?.assessment.status).toBe("unavailable");
+      expect(harnessResult(item.record)?.verdict).toBeNull();
     }
     if (fault.startsWith("sse-")) expect(attempts[0]?.record?.errors[0]?.details.networkReason).toBe("response-truncated");
     // Document the actual gap: Python harnesses erase the physical truncation

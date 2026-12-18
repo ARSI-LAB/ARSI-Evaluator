@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { ActivityListener } from "../../core/contracts/activity.js";
-import type { Benchmark } from "../../core/contracts/benchmark.js";
+import type { UnitSource, PreparedUnit } from "../../core/contracts/protocol.js";
 import { safeLiveText } from "../../core/progress/live-progress.js";
 
 const scope = new AsyncLocalStorage<ActivityListener | undefined>();
@@ -33,9 +33,9 @@ export function manifestActivity(): (count: number) => void {
   };
 }
 
-type DatasetBenchmark = Pick<Benchmark, "resolveSource" | "enumerate" | "prepare">;
+type DatasetBenchmark<T extends PreparedUnit> = Pick<UnitSource<T>, "resolveSource" | "enumerate" | "prepare">;
 
-export function observeDatasetSource(source: DatasetBenchmark): DatasetBenchmark {
+export function observeDatasetSource<T extends PreparedUnit>(source: DatasetBenchmark<T>): DatasetBenchmark<T> {
   return {
     resolveSource: (previous, signal, activity) => withDatasetActivity(activity, () => source.resolveSource(previous, signal, activity)),
     prepare: (ref, lock, signal, activity) => withDatasetActivity(activity, () => source.prepare(ref, lock, signal, activity)),

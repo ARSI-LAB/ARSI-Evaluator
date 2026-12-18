@@ -24,9 +24,9 @@ function parseConstraints(value: unknown): string[] {
 export function parseBuildPipConstraints(value: unknown = {}): Record<string, string[]> {
   if (!value || typeof value !== "object" || Array.isArray(value))
     throw new TypeError("docker buildPipConstraints must map task IDs (or *) to package version constraints");
-  return Object.fromEntries(Object.entries(value).map(([taskId, constraints]) => {
-    if (!taskId.trim() || /[\r\n\0]/u.test(taskId)) throw new TypeError("Invalid task ID in docker buildPipConstraints");
-    return [taskId, parseConstraints(constraints)];
+  return Object.fromEntries(Object.entries(value).map(([unitId, constraints]) => {
+    if (!unitId.trim() || /[\r\n\0]/u.test(unitId)) throw new TypeError("Invalid task ID in docker buildPipConstraints");
+    return [unitId, parseConstraints(constraints)];
   }));
 }
 

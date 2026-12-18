@@ -42,20 +42,20 @@ The example has no task limit and runs all supported tasks. For a first run, add
 
 ```yaml
 run:
-  maxTasks: 2
+  maxUnits: 2
 ```
 
 ```bash
 arsi-evaluator run playbook/terminalbench/terminalbench-4.0.yaml
 ```
 
-Docker prepares the task environment; the agent operates inside the container, and the task verifier checks completion. Initial image pulls may be slow. See [Harbor execution and verification boundaries](../benchmarks/harbor.md#execution-and-verification-boundaries) for environments, networking, and verification materials. Once execution works, remove `run.maxTasks` and start a new full experiment.
+Docker prepares the task environment; the agent operates inside the container, and the task verifier checks completion. Initial image pulls may be slow. See [Harbor execution and verification boundaries](../benchmarks/harbor.md#execution-and-verification-boundaries) for environments, networking, and verification materials. Once execution works, remove `run.maxUnits` and start a new full experiment.
 
 ## 4. Read Reports and Resume
 
-The example writes to `results/terminalbench-4.0/<RUN_ID>/`. Open `report.md` for scores, duration, and failures; inspect `tasks/` for attempts, trajectories, and verification evidence.
+Use the directory printed by the command. The default for this example is `results/terminalbench/terminalbench-4.0/<RUN_ID>/` under the installation. Start with `report.md`, then check [attempt results](../reference/results.md), trajectories and test logs under `tasks/`.
 
-With configuration, sources, external plugins, candidate bundles, and harness versions unchanged, resume unfinished tasks. Evaluator code may be updated and rebuilt first:
+Keep the experiment configuration, task sources, plugins and evaluated software unchanged to resume unfinished tasks. When the output directory contains multiple runs, add the run ID after `--resume`.
 
 ```bash
 arsi-evaluator run playbook/terminalbench/terminalbench-4.0.yaml --resume

@@ -25,7 +25,7 @@ function percent(value: JsonValue | undefined): string {
 }
 const time = (value: JsonValue | undefined) => typeof value === "number" ? readableDuration(value) : "—";
 
-export function renderMetrics(metrics: MetricResults): string[] {
+export function renderMetrics(metrics: MetricResults, rendered: readonly string[] = [], stageLabels: ReadonlyMap<string, string> = new Map()): string[] {
   const lines: string[] = ["## Metrics", ""];
   const scoreRows: string[] = [];
   const success = object(metrics["success-rate"]);
@@ -52,18 +52,21 @@ export function renderMetrics(metrics: MetricResults): string[] {
   const duration = object(metrics.duration);
   if (duration) {
     lines.push("### 耗时", "", "| 指标 | 结果 |", "| --- | --- |", `| 整批运行 | ${time(duration.runWallTimeMs)} |`);
-    const preparationBudgets = Array.isArray(duration.preparation)
-      ? duration.preparation.filter(value => object(value)?.timeoutPolicy === "task-concurrency-v1") : [];
+    const preparationBudgets = Array.isArray(duration.preparation) ? duration.preparation.filter(value => {
+      const timings = object(value)?.environmentTimeouts;
+      return Array.isArray(timings) && timings.length > 0;
+    }) : [];
     if (Array.isArray(duration.preparation) && duration.preparation.length) {
       const elapsed = duration.preparation.map(value => object(value)?.wallTimeMs);
       const total = elapsed.every(value => typeof value === "number")
         ? elapsed.reduce<number>((sum, value) => sum + (typeof value === "number" ? value : 0), 0) : null;
       lines.push(`| 环境准备耗时 | ${time(total)} |`);
     }
-    const stages: [string, JsonValue | undefined][] = [["单题执行", duration.tasks]];
-    const labels: Record<string, string> = { prepare: "任务准备", environment: "环境启动", install: "运行时安装", solve: "解题",
-      transfer: "产物传输", verify: "评分", collect: "证据收集", cleanup: "资源清理", store: "结果保存" };
+    const stages: [string, JsonValue | undefined][] = [["单题执行", duration.units]];
+    const labels: Record<string, string> = { prepare: "任务准备", environment: "环境启动", install: "运行时安装", execute: "执行",
+      transfer: "产物传输", collect: "证据收集", cleanup: "资源清理", store: "结果保存" };
     for (const [phase, value] of Object.entries(object(duration.phases) ?? {})) stages.push([labels[phase] ?? phase, value]);
+    for (const [stage, value] of Object.entries(object(duration.stages) ?? {})) stages.push([stageLabels.get(stage) ?? stage, value]);
     lines.push("", "| 阶段 | 平均用时 | 最短用时 | 最长用时 | 任务数 |", "| --- | --- | --- | --- | --- |");
     for (const [label, value] of stages) {
       const stats = object(value);
@@ -91,10 +94,14 @@ export function renderMetrics(metrics: MetricResults): string[] {
 
   const usage = object(metrics.usage);
   const cumulative = object(metrics["attempt-accounting"]);
-  if (usage || cumulative) {
+  const tokens = Array.isArray(cumulative?.meters) ? cumulative.meters.map(object).filter(m =>
+    m?.source === "executor" && m.unit === "token" && !m.stage && typeof m.id === "string") : [];
+  const cumulativeTokens = tokens.length ? Object.fromEntries(tokens.map(m => [String(m?.id),
+    { ...m, partialAttempts: cumulative?.partialAttempts ?? null }])) : undefined;
+  if (usage || cumulativeTokens) {
     lines.push("### 模型用量", "", "| 范围 | 输入 token | 输出 token | 总 token | 覆盖记录 | 不完整记录 |",
       "| --- | --- | --- | --- | --- | --- |");
-    for (const [label, value, selected] of [["最终结果", usage, usage?.selected], ["运行累计", object(cumulative?.usage), cumulative?.attempts]] as const) {
+    for (const [label, value, selected] of [["最终结果", usage, usage?.selected], ["运行累计", cumulativeTokens, cumulative?.attempts]] as const) {
       if (!value) continue;
       const input = object(value.inputTokens), output = object(value.outputTokens), total = object(value.totalTokens);
       lines.push(`| ${label} | ${number(input?.total)} | ${number(output?.total)} | ${number(total?.total)} | ${number(total?.covered)} / ${number(selected)} | ${number(total?.partialAttempts)} |`);
@@ -102,7 +109,7 @@ export function renderMetrics(metrics: MetricResults): string[] {
     lines.push("");
   }
 
-  const builtins = new Set(["success-rate", "harbor-score", "quality-score", "duration", "usage", "attempt-accounting", "agentx-performance", "recommendation-performance", "recommendation-profiling", "kernel"]);
+  const builtins = new Set(["success-rate", "harbor-score", "quality-score", "duration", "usage", "attempt-accounting", ...rendered]);
   const extraRows: string[] = [];
   const extra = (name: string, value: JsonValue) => {
     if (value !== null && typeof value === "object" && Object.keys(value).length) {

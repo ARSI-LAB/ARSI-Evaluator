@@ -6,9 +6,10 @@ services:
 benchmark:
   name: terminalbench
   version: "2.0"
+run:
+  timeoutSeconds: 3600
+evaluation:
   solver:
     name: agentbundle
     config:
       path: ${AGENT_BUNDLE_PATH}
-run:
-  timeoutSeconds: 3600

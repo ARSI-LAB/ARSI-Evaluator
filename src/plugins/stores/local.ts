@@ -1,6 +1,8 @@
+import type { ResultCodec } from "../../core/contracts/protocol.js";
+import { assertCodec, validateDomainRecord } from "../../core/results/codec.js";
+import { assertProtocolIdentity } from "../../core/execution/bind-protocol.js";
 import type { ErrorCode } from "../../core/errors/registry.js";
 import { validFailureMetadata } from "../../core/errors/validation.js";
-import { upgradeStoredResult } from "../../core/results/stored-result.js";
 import { registerRunLocation } from "../../infrastructure/filesystem/run-index.js";
 import { randomUUID } from "node:crypto";
 import { copyFile, mkdir, open, readFile, readdir, rename, rm, lstat, realpath } from "node:fs/promises";
@@ -20,19 +22,19 @@ import type {
   RunManifest,
 } from "../../core/contracts/result.js";
 import type { JsonValue } from "../../core/contracts/task.js";
-import type { MeasurementMetricFile, MetricResults } from "../../core/contracts/metrics.js";
-import { fingerprintConfig } from "../../core/results/run-manifest.js";
-import { checkedPath, measurementDirectory, resultDirectory, safeTaskKey, verifyFileManifest } from "../../core/artifacts/artifacts.js";
+import { fingerprintConfig, hasRunFormat } from "../../core/results/run-manifest.js";
+import { validateLayout, findUnit } from "../../core/results/layout.js";
+import { checkedPath, unitDirectory, resultDirectory, verifyFileManifest } from "../../core/artifacts/artifacts.js";
 import { readAtif } from "../../core/artifacts/read-atif.js";
-import { assertAttemptRecord, trajectoryType } from "../../core/results/record-validation.js";
-import { inspectReportPair } from "./report-state.js";
-import { selectAttemptRecords } from "../../core/results/task-result-resolver.js";
+import { assertAttemptRecord } from "../../core/results/record-validation.js";
+import { diagnosePublication, publishReport } from "./report-state.js";
+import { selectAttemptRecords } from "../../core/results/unit-result-resolver.js";
 import { isEvaluationComplete } from "../../core/results/evaluation-outcome.js";
 import { assertSourceLock } from "../../core/results/source-lock.js";
-import { validateSolverProvenance } from "../../core/results/solver-provenance.js";
+import { validateRuntimeProvenance } from "../../core/results/runtime-provenance.js";
 import { assertRunIdentity } from "../../core/results/run-identity.js";
 import { assertPreparationDiagnostics, validPreparationBudget } from "../../core/preparation/preparation-validation.js";
-import type { TaskReportDocument } from "../../core/contracts/reporter.js";
+import type { ReportBundle } from "../../core/contracts/reporter.js";
 
 
 export class StoreError extends Error {
@@ -55,7 +57,7 @@ function errno(error: unknown, code: string): boolean {
   return typeof error === "object" && error !== null && "code" in error && error.code === code;
 }
 function sameKey(a: AttemptKey, b: AttemptKey): boolean {
-  return a.runId === b.runId && a.taskId === b.taskId && a.attemptId === b.attemptId;
+  return a.runId === b.runId && a.unitId === b.unitId && a.attemptId === b.attemptId;
 }
 async function exists(path: string): Promise<boolean> {
   try {
@@ -93,33 +95,24 @@ function serialized(value: unknown): string {
 function validateRun(run: RunManifest): void {
   safeId(run.runId);
   try {
-    const taskIds = new Set(run.taskIds);
-    if (!["quality", "performance"].includes(run.evaluationKind)) throw new TypeError("Invalid evaluation kind");
-    const layout = run.resultLayout;
-    if (layout !== undefined) {
-      if (layout.kind !== "inference-engine" || ![1, 2].includes(layout.version) || run.evaluationKind !== "performance" ||
-          !layout.points || Array.isArray(layout.points) || typeof layout.points !== "object" ||
-          !Array.isArray(layout.requestedMetrics) || layout.requestedMetrics.some(name => !/^[a-z]+\/[a-z]+$/u.test(name)))
-        throw new TypeError("Invalid measurement layout");
-      const points = Object.values(layout.points);
-      if (points.some(c => layout.version === 1 && typeof c !== "number") || new Set(points.map(measurementDirectory)).size !== points.length ||
-          run.taskIds.some(id => !Object.hasOwn(layout.points, id))) throw new TypeError("Invalid measurement points");
-    }
+    const unitIds = new Set(run.units.map(unit => unit.id));
+    assertProtocolIdentity(run.protocol);
+    validateLayout(run.units);
     if (run.source !== null) assertSourceLock(run.source);
-    else if (run.taskIds.length) throw new TypeError("Uninitialized run cannot declare tasks");
+    else if (run.units.length) throw new TypeError("Uninitialized run cannot declare tasks");
     for (const failure of [...(run.initializationFailures ?? []), ...(run.failure ? [run.failure] : [])])
       if (!failure || !validFailureMetadata(failure)) throw new TypeError("Invalid run failure evidence");
-    if (run.solverProvenance !== undefined) validateSolverProvenance(run.solverProvenance);
-    if (run.executionVersion !== undefined && run.executionVersion !== 2)
-      throw new TypeError("Unsupported execution version");
+    if (run.runtimeProvenance !== undefined) validateRuntimeProvenance(run.runtimeProvenance);
+    if (run.preparationKind !== "planned" && run.preparationKind !== "on-demand")
+      throw new TypeError("Unsupported preparation kind");
     if (run.preparationRounds !== undefined) {
       if (!Array.isArray(run.preparationRounds)) throw new TypeError("Invalid preparation history");
       const ids = new Set<string>();
       for (const round of run.preparationRounds) {
-        if (!round || !Array.isArray(round.taskIds)) throw new TypeError("Invalid preparation round");
-        const roundTasks = new Set(round.taskIds);
+        if (!round || !Array.isArray(round.unitIds)) throw new TypeError("Invalid preparation round");
+        const roundTasks = new Set(round.unitIds);
         if (typeof round.id !== "string" || ids.has(round.id) ||
-          round.taskIds.some(id => !taskIds.has(id)) || roundTasks.size !== round.taskIds.length ||
+          round.unitIds.some(id => !unitIds.has(id)) || roundTasks.size !== round.unitIds.length ||
           !round.policy || typeof round.policy.version !== "string" || typeof round.policy.source !== "string" ||
           !validPreparationBudget(round) || !Number.isFinite(Date.parse(round.startedAt)) ||
           !["preparing", "ready", "error", "cancelled"].includes(round.status) ||
@@ -131,9 +124,9 @@ function validateRun(run: RunManifest): void {
         assertPreparationDiagnostics(round);
         if (round.placements !== undefined) {
           if (!Array.isArray(round.placements) ||
-            round.placements.length > round.taskIds.length ||
-            new Set(round.placements.map(item => item.taskId)).size !== round.placements.length ||
-            round.placements.some(item => !roundTasks.has(item.taskId) || typeof item.nodeId !== "string" || !item.nodeId ||
+            round.placements.length > round.unitIds.length ||
+            new Set(round.placements.map(item => item.unitId)).size !== round.placements.length ||
+            round.placements.some(item => !roundTasks.has(item.unitId) || typeof item.nodeId !== "string" || !item.nodeId ||
               typeof item.digest !== "string" || !/^[a-f0-9]{64}$/u.test(item.digest)))
             throw new TypeError("Invalid preparation placement evidence");
         }
@@ -141,10 +134,10 @@ function validateRun(run: RunManifest): void {
     }
     if (run.identity !== undefined) assertRunIdentity(run.identity);
     if (
-      run.schemaVersion !== 1 ||
-      !Array.isArray(run.taskIds) ||
-      run.taskIds.some(id => typeof id !== "string") ||
-      taskIds.size !== run.taskIds.length ||
+      !hasRunFormat(run) ||
+      !Array.isArray(run.units.map(unit => unit.id)) ||
+      run.units.map(unit => unit.id).some(id => typeof id !== "string") ||
+      unitIds.size !== run.units.length ||
       typeof run.configFingerprint !== "string" ||
       !["running", "completed", "cancelled", "error"].includes(run.status)
     )
@@ -169,7 +162,7 @@ function validateRun(run: RunManifest): void {
       if (!Array.isArray(run.remoteAttempts)) throw new TypeError("Invalid remote attempt diagnostics");
       const seen = new Set<string>();
       for (const item of run.remoteAttempts) {
-        if (!item?.key || item.key.runId !== run.runId || !taskIds.has(item.key.taskId))
+        if (!item?.key || item.key.runId !== run.runId || !unitIds.has(item.key.unitId))
           throw new StoreError("STORE_RECORD_INVALID", "Remote diagnostics differ from the run selection");
         validateRemoteState(item);
         const key = JSON.stringify(item.key);
@@ -237,7 +230,12 @@ async function reclaimDeadWriter(directory: string): Promise<void> {
 }
 
 export class LocalRunStore implements RunStore {
-  constructor(private readonly runIndexDirectory?: string) {}
+  constructor(private readonly runIndexDirectory?: string, private readonly codec?: ResultCodec) {}
+
+  private validate(record: AttemptRecord, run: RunManifest) {
+    if (this.codec) validateDomainRecord(record, run.protocol, this.codec);
+    else assertAttemptRecord(record, run.protocol);
+  }
   private directory: string | null = null;
   private run: RunManifest | null = null;
   private token: string | null = null;
@@ -290,6 +288,7 @@ export class LocalRunStore implements RunStore {
     return this.write(async () => {
       if (this.directory) throw new StoreError("STORE_STATE_INVALID", "Close the previous run first");
       validateRun(manifest);
+      if (this.codec) assertCodec(this.codec, manifest.protocol);
       const output = resolve(root);
       const runId = safeId(manifest.runId);
       let directory = join(output, runId);
@@ -302,7 +301,7 @@ export class LocalRunStore implements RunStore {
       }
       await this.lock(directory);
       try {
-        if (!manifest.resultLayout) await mkdir(join(directory, "tasks"));
+        await mkdir(join(directory, manifest.protocol.root));
         // JSON syntax is valid YAML, and avoids an additional parser dependency in storage.
         await atomicWrite(join(directory, "config.yaml"), serialized(safe));
         await atomicWrite(join(directory, "manifest.json"), serialized(manifest));
@@ -318,11 +317,16 @@ export class LocalRunStore implements RunStore {
   async open(runDir: string): Promise<RunManifest> {
     return this.write(async () => {
       const directory = resolve(runDir);
+      // Check before acquiring (or reclaiming) a writer lock, then re-read under the lock.
+      const header = await json<unknown>(await checkedPath(directory, "manifest.json"));
+      if (!hasRunFormat(header))
+        throw new StoreError("STORE_RECORD_INVALID", "Unsupported run format. Use the Evaluator release that created the run.");
       await this.lock(directory);
       try {
         const manifest = await json<RunManifest>(await checkedPath(directory, "manifest.json"));
-        upgradeStoredResult(manifest);
         validateRun(manifest);
+        if (this.codec) assertCodec(this.codec, manifest.protocol);
+        await diagnosePublication(directory, atomicWrite);
         this.run = manifest;
         return structuredClone(manifest);
       } catch (error) {
@@ -334,34 +338,30 @@ export class LocalRunStore implements RunStore {
 
   private paths(key: AttemptKey): AttemptPaths {
     const { directory, run } = this.active();
-    if (key.runId !== run.runId || !run.taskIds.includes(key.taskId))
+    if (key.runId !== run.runId || !findUnit(run, key.unitId))
       throw new StoreError("STORE_RECORD_INVALID", "Attempt not selected in this run");
     safeId(key.attemptId);
     const root = join(directory, resultDirectory(run, key));
-    return { ...(run.resultLayout ? { measurementPoint: true } : {}), root, agent: join(root, "agent"), verifier: join(root, "verifier"), artifacts: join(root, "artifacts") };
+    return { root };
   }
 
   async allocate(key: AttemptKey): Promise<AttemptPaths> {
     return this.write(async () => {
       const paths = this.paths(key);
       const { directory } = this.active();
-      if (paths.measurementPoint) {
-        await mkdir(paths.root); // Exclusive creation prevents a second measurement from overwriting the first.
-        const allocation: AttemptSummary = { key, ordinal: 1, allocatedAt: new Date().toISOString(), record: null };
-        await atomicWrite(join(paths.root, "measurement.json"), serialized(allocation));
-        return paths;
-      }
-      const relativeParent = `tasks/${safeTaskKey(key.taskId)}/attempts`;
-      await checkedPath(directory, "tasks");
-      const taskDir = join(directory, "tasks", safeTaskKey(key.taskId));
+      const { run } = this.active();
+      const unit = unitDirectory(run, key.unitId);
+      const relativeParent = unit + "/attempts";
+      await checkedPath(directory, run.protocol.root);
+      const taskDir = join(directory, unit);
       if (!(await exists(taskDir))) await mkdir(taskDir);
-      await checkedPath(directory, `tasks/${safeTaskKey(key.taskId)}`);
+      await checkedPath(directory, unit);
       const parent = join(taskDir, "attempts");
       if (!(await exists(parent))) await mkdir(parent);
       await checkedPath(directory, relativeParent);
       // Ordinals belong to one task. Full-run integrity checks remain in
       // listAttempts/snapshot, rather than rescanning every scored artifact here.
-      const attempts = await this.readAttempts([key.taskId]);
+      const attempts = await this.readAttempts([key.unitId]);
       const ordinal = (attempts.at(-1)?.ordinal ?? 0) + 1;
       try {
         await mkdir(paths.root);
@@ -379,33 +379,15 @@ export class LocalRunStore implements RunStore {
         record: null,
       };
       await atomicWrite(join(paths.root, "allocation.json"), serialized(allocation));
-      await Promise.all([paths.agent, paths.verifier, paths.artifacts].map(path => mkdir(path)));
       return paths;
     });
   }
 
-  private async readAttempts(taskIds?: readonly string[]): Promise<AttemptSummary[]> {
+  private async readAttempts(unitIds?: readonly string[]): Promise<AttemptSummary[]> {
     const { directory, run } = this.active();
     const summaries: AttemptSummary[] = [];
-    for (const taskId of taskIds ?? run.taskIds) {
-      if (run.resultLayout) {
-        const name = measurementDirectory(run.resultLayout.points[taskId]);
-        if (!await exists(join(directory, name))) continue;
-        const root = await checkedPath(directory, name);
-        const saved = await json<AttemptSummary>(await checkedPath(root, "measurement.json"));
-        if (saved.key.runId !== run.runId || saved.key.taskId !== taskId || saved.ordinal !== 1 || !Number.isFinite(Date.parse(saved.allocatedAt)))
-          throw new StoreError("STORE_RECORD_INVALID", "Invalid measurement identity");
-        safeId(saved.key.attemptId);
-        if (saved.record !== null) {
-          assertAttemptRecord(saved.record, true);
-          if (!sameKey(saved.record.key, saved.key) || saved.record.evaluationKind !== run.evaluationKind)
-            throw new StoreError("STORE_RECORD_INVALID", "Measurement does not match its point");
-          await verifyFileManifest(root, await json<FileManifest>(await checkedPath(root, "files.json")), true);
-        }
-        summaries.push(saved);
-        continue;
-      }
-      const parent = `tasks/${safeTaskKey(taskId)}/attempts`;
+    for (const unitId of unitIds ?? run.units.map(unit => unit.id)) {
+      const parent = unitDirectory(run, unitId) + "/attempts";
       if (!(await exists(join(directory, parent)))) continue;
       await checkedPath(directory, parent);
       const attempts: AttemptSummary[] = [];
@@ -416,7 +398,7 @@ export class LocalRunStore implements RunStore {
         const allocation = await json<AttemptSummary>(await checkedPath(root, "allocation.json"));
         if (
           allocation.key.runId !== run.runId ||
-          allocation.key.taskId !== taskId ||
+          allocation.key.unitId !== unitId ||
           allocation.key.attemptId !== attemptId ||
           !Number.isSafeInteger(allocation.ordinal) ||
           allocation.ordinal < 1
@@ -425,11 +407,10 @@ export class LocalRunStore implements RunStore {
         let record: AttemptRecord | null = null;
         if (await exists(join(root, "result.json"))) {
           record = await json<AttemptRecord>(await checkedPath(root, "result.json"));
-          upgradeStoredResult(record);
-          assertAttemptRecord(record);
+          this.validate(record, run);
           if (
             !sameKey(record.key, allocation.key) ||
-            !["completed", "agent_timeout", "failed", "cancelled"].includes(record.executionStatus)
+            !["completed", "timed-out", "failed", "cancelled"].includes(record.executionStatus)
           ) {
             throw new StoreError("STORE_RECORD_INVALID", "Result identity/status does not match allocation");
           }
@@ -444,20 +425,20 @@ export class LocalRunStore implements RunStore {
     return summaries;
   }
 
-  async currentTaskResult(taskId: string): Promise<AttemptRecord | null> {
+  async currentUnitResult(unitId: string): Promise<AttemptRecord | null> {
     await this.queue;
-    return this.readTaskResult(this.active().run, taskId);
+    return this.readUnitResult(this.active().run, unitId);
   }
 
-  private async readTaskResult(run: RunManifest, taskId: string): Promise<AttemptRecord | null> {
-    if (!run.taskIds.includes(taskId)) throw new StoreError("STORE_RECORD_INVALID", "Unknown task selection");
-    return selectAttemptRecords({ ...run, taskIds: [taskId] }, await this.readAttempts([taskId]))[0] ?? null;
+  private async readUnitResult(run: RunManifest, unitId: string): Promise<AttemptRecord | null> {
+    if (!findUnit(run, unitId)) throw new StoreError("STORE_RECORD_INVALID", "Unknown task selection");
+    return selectAttemptRecords({ ...run, units: [findUnit(run, unitId)!] }, await this.readAttempts([unitId]))[0] ?? null;
   }
 
-  async remoteTaskResult(taskId: string): Promise<{ record: AttemptRecord; remote: RemoteAttemptState } | null> {
+  async remoteUnitResult(unitId: string): Promise<{ record: AttemptRecord; remote: RemoteAttemptState } | null> {
     await this.queue;
     const { run } = this.active();
-    const record = await this.readTaskResult(run, taskId);
+    const record = await this.readUnitResult(run, unitId);
     if (!record) return null;
     const remote = run.remoteAttempts?.find(item => sameKey(item.key, record.key));
     return remote ? { record, remote: structuredClone(remote) } : null;
@@ -468,22 +449,17 @@ export class LocalRunStore implements RunStore {
     return this.readAttempts();
   }
 
-  async updateRun({ measurementPoints, ...patch }: Parameters<RunStore["updateRun"]>[0]): Promise<void> {
+  async updateRun(patch: Parameters<RunStore["updateRun"]>[0]): Promise<void> {
     return this.write(async () => {
       const { directory, run } = this.active();
-      if (Object.keys(patch).some(key => !["status", "finishedAt", "durationMs", "preparationRounds", "source", "taskIds", "failure", "initializationFailures"].includes(key)))
+      if (Object.keys(patch).some(key => !["status", "finishedAt", "durationMs", "preparationRounds", "source", "units", "requestedMetrics", "failure", "initializationFailures", "resourceRecoveries"].includes(key)))
         throw new StoreError("STORE_RECORD_INVALID", "Immutable run fields cannot change");
-      if (run.source !== null && (patch.source !== undefined || patch.taskIds !== undefined))
+      if (run.source !== null && (patch.source !== undefined || patch.units !== undefined))
         throw new StoreError("STORE_RECORD_INVALID", "Locked source and task selection cannot change");
-      if ((patch.source !== undefined) !== (patch.taskIds !== undefined))
+      if ((patch.source !== undefined) !== (patch.units !== undefined))
         throw new StoreError("STORE_RECORD_INVALID", "Source and task selection must be admitted together");
       const next = { ...run, ...patch };
-      if (measurementPoints !== undefined) {
-        if (!run.resultLayout || !patch.source || !patch.taskIds || Object.keys(run.resultLayout.points).length ||
-            Object.keys(measurementPoints).length !== patch.taskIds.length)
-          throw new StoreError("STORE_RECORD_INVALID", "Measurement points must be locked with the initial selection");
-        next.resultLayout = { ...run.resultLayout, points: structuredClone(measurementPoints) };
-      }
+      if (patch.requestedMetrics && !patch.source) throw new StoreError("STORE_RECORD_INVALID", "Locked metric requests");
       validateRun(next);
       await atomicWrite(join(directory, "manifest.json"), serialized(next));
       this.run = next;
@@ -496,27 +472,9 @@ export class LocalRunStore implements RunStore {
 
   private async publish(record: AttemptRecord, files: FileManifest): Promise<void> {
     const { directory, run } = this.active();
-    assertAttemptRecord(record, !!run.resultLayout);
-    if (record.evaluationKind !== run.evaluationKind)
-      throw new StoreError("STORE_RECORD_INVALID", "Attempt evaluation kind differs from its run");
+    this.validate(record, run);
     const paths = this.paths(record.key);
     await checkedPath(directory, relative(directory, paths.root));
-    if (paths.measurementPoint) {
-      const path = await checkedPath(paths.root, "measurement.json");
-      const saved = await json<AttemptSummary>(path);
-      if (!sameKey(saved.key, record.key) || saved.record !== null)
-        throw new StoreError("STORE_CONFLICT", "Cannot replace an existing measurement");
-      await verifyFileManifest(paths.root, files, true);
-      if (record.collection.trajectory === "complete") {
-        const phases = record.steps?.map(step => step.evidencePath) ??
-          files.files.filter(f => /^[a-z][a-z0-9_-]*\/agent\/trajectory\.jsonl?$/u.test(f.path)).map(f => f.path.split("/")[0]!);
-        if (!phases.length) throw new StoreError("STORE_RECORD_INVALID", "Missing measurement trajectory");
-        for (const phase of phases) await this.checkTrajectory(paths.root, files, record.key, phase + "/");
-      }
-      await atomicWrite(join(paths.root, "files.json"), serialized(files));
-      await atomicWrite(path, serialized({ ...saved, record }));
-      return;
-    }
     const allocation = await json<AttemptSummary>(await checkedPath(paths.root, "allocation.json"));
     if (!sameKey(allocation.key, record.key)) throw new StoreError("STORE_RECORD_INVALID", "Mismatched allocation");
     const resultPath = join(paths.root, "result.json");
@@ -525,7 +483,17 @@ export class LocalRunStore implements RunStore {
       if (stat.isFile()) throw new StoreError("STORE_CONFLICT", "Cannot overwrite committed attempt");
     }
     await verifyFileManifest(paths.root, files);
-    if (record.collection.trajectory === "complete") await this.checkTrajectory(paths.root, files, record.key);
+    if ((record.collection.groups["execution-trace"]?.status ?? "not-produced") === "complete") {
+      const entries = files.files.filter(file => file.kind === "trajectory" && file.format === "atif" && file.required);
+      if (!entries.length) throw new StoreError("STORE_RECORD_INVALID", "Missing trajectory");
+      for (const file of entries) {
+        if (!file.sessionPath || !files.files.some(other => other.path === file.sessionPath && other.kind === "session"))
+          throw new StoreError("STORE_RECORD_INVALID", "Missing registered session");
+        try {
+          if (!(await readAtif(paths.root, record.key, file.path))?.extra.complete) throw new Error("ATIF trajectory not closed");
+        } catch (error) { throw new StoreError("STORE_RECORD_INVALID", "Malformed or unrelated trajectory", error); }
+      }
+    }
     await atomicWrite(join(paths.root, "files.json"), serialized(files));
     await atomicWrite(resultPath, serialized(record));
   }
@@ -534,9 +502,9 @@ export class LocalRunStore implements RunStore {
     const record = structuredClone(input);
     const files = structuredClone(inventory);
     return this.write(async () => {
-      assertAttemptRecord(record);
+      this.validate(record, this.active().run);
       const paths = this.paths(record.key);
-      const attempts = await this.readAttempts([record.key.taskId]);
+      const attempts = await this.readAttempts([record.key.unitId]);
       const allocation = attempts.find(item => sameKey(item.key, record.key));
       if (!allocation) throw new StoreError("STORE_RECORD_INVALID", "Remote attempt was not allocated by this coordinator");
       const latest = attempts.at(-1)!;
@@ -626,18 +594,17 @@ export class LocalRunStore implements RunStore {
       validateRemoteState(item);
       if (item.state === "collected") {
         const committed = await json<AttemptRecord>(await checkedPath(paths.root, "result.json"));
-        upgradeStoredResult(committed);
-        assertAttemptRecord(committed);
+        this.validate(committed, run);
         if (!sameKey(committed.key, input.key))
           throw new StoreError("STORE_RECORD_INVALID", "Collected evidence differs from attempt identity");
         await verifyFileManifest(paths.root, await json<FileManifest>(await checkedPath(paths.root, "files.json")));
       }
       if (old?.state === "collected" && (item.receipt !== old.receipt || item.transferId !== old.transferId))
         throw new StoreError("TRANSFER_CONFLICT", "Cannot replace an accepted receipt");
-      const order = new Map(run.taskIds.map((id, index) => [id, index]));
+      const order = new Map(run.units.map(unit => unit.id).map((id, index) => [id, index]));
       const remoteAttempts = [...(run.remoteAttempts ?? []).filter(value => !sameKey(value.key, item.key)), item].sort(
         (a, b) =>
-          (order.get(a.key.taskId) ?? -1) - (order.get(b.key.taskId) ?? -1) ||
+          (order.get(a.key.unitId) ?? -1) - (order.get(b.key.unitId) ?? -1) ||
           a.key.attemptId.localeCompare(b.key.attemptId),
       );
       const next = { ...run, remoteAttempts };
@@ -646,40 +613,12 @@ export class LocalRunStore implements RunStore {
     });
   }
 
-  private async checkTrajectory(root: string, files: FileManifest, key: AttemptKey, prefix = ""): Promise<void> {
-    if (files.files.some(entry => entry.path === prefix + "agent/trajectory.json")) {
-      if (!files.files.some(entry => entry.path === prefix + "agent/session.jsonl"))
-        throw new StoreError("STORE_RECORD_INVALID", "Missing agent/session.jsonl");
-      try {
-        if (!(await readAtif(join(root, prefix), key))?.extra.complete) throw new Error("ATIF trajectory not closed");
-      } catch (error) { throw new StoreError("STORE_RECORD_INVALID", "Malformed or unrelated trajectory", error); }
-      return;
-    }
-    for (const required of ["agent/trajectory.jsonl", "agent/session.jsonl"]) {
-      if (!files.files.some(entry => entry.path === prefix + required))
-        throw new StoreError("STORE_RECORD_INVALID", `Missing ${required}`);
-    }
-    const contents = await readFile(await checkedPath(root, prefix + "agent/trajectory.jsonl"), "utf8");
-    const lines = contents.trimEnd().split("\n");
-    let seq = 1;
-    let end = false;
-    try {
-      for (const line of lines) {
-        if (end) throw new TypeError("Events after end");
-        end = trajectoryType(JSON.parse(line), key, seq++) === "end";
-      }
-    } catch (error) {
-      throw new StoreError("STORE_RECORD_INVALID", "Malformed or unrelated trajectory", error);
-    }
-    if (!end || !contents.endsWith("\n")) throw new StoreError("STORE_RECORD_INVALID", "Trajectory not closed");
-  }
-
   private async readSnapshot(): Promise<ResultSnapshot> {
     const { run } = this.active();
     const attempts = await this.readAttempts();
     const records = selectAttemptRecords(run, attempts);
-    const finished = new Set(records.filter(record => record.executionStatus !== "cancelled").map(record => record.key.taskId));
-    const value = { run: structuredClone(run), records, attemptHistory: attempts, pendingTaskIds: run.taskIds.filter(id => !finished.has(id)) };
+    const finished = new Set(records.filter(record => record.executionStatus !== "cancelled").map(record => record.key.unitId));
+    const value = { run: structuredClone(run), records, attemptHistory: attempts, pendingUnitIds: run.units.map(unit => unit.id).filter(id => !finished.has(id)) };
     return { ...value, digest: fingerprintConfig(value as unknown as JsonValue) };
   }
   async snapshot(): Promise<ResultSnapshot> {
@@ -687,147 +626,16 @@ export class LocalRunStore implements RunStore {
     return this.readSnapshot();
   }
 
-  async saveReportBundle(digest: string, metrics: MetricResults, markdown: string, documents: TaskReportDocument[], mode: "update" | "resume" = "update", measurementFiles: MeasurementMetricFile[] = []): Promise<void> {
+  async saveReportBundle(bundle: ReportBundle): Promise<void> {
     return this.write(async () => {
-      const { directory, run } = this.active();
-      if ((await this.readSnapshot()).digest !== digest)
+      const { directory } = this.active();
+      const snapshot = await this.readSnapshot();
+      if (snapshot.digest !== bundle.snapshotDigest)
         throw new StoreError("STORE_SNAPSHOT_CHANGED", "Cannot publish a stale snapshot");
-      if (run.resultLayout) {
-        if (mode === "resume" || documents.length) throw new StoreError("REPORT_FAILED", "Measurement runs use one run report");
-        const root = join(directory, "metrics");
-        await mkdir(root, { recursive: true });
-        await checkedPath(directory, "metrics");
-        const files = new Map(measurementFiles.map(file => [file.path, file]));
-        if (files.size !== measurementFiles.length) throw new StoreError("REPORT_FAILED", "Duplicate metric category file");
-        const index: Record<string, JsonValue> = {};
-        const names = new Set([...run.resultLayout.requestedMetrics, ...files.keys()]);
-        for (const name of names) {
-          if (!/^[a-z]+\/[a-z]+$/u.test(name)) throw new StoreError("REPORT_FAILED", "Invalid metric category path");
-          const file = files.get(name);
-          if (!file) {
-            index[name] = { path: null, status: Object.fromEntries(run.taskIds.map(id =>
-              [measurementDirectory(run.resultLayout!.points[id]), "unavailable"])) };
-            continue;
-          }
-          if (!file.points.length) {
-            index[name] = { status: file.status, path: null };
-            continue;
-          }
-          const path = name + ".json";
-          const group = name.split("/")[0]!;
-          await mkdir(join(root, group), { recursive: true });
-          await checkedPath(root, group);
-          await atomicWrite(join(root, path), serialized({ schemaVersion: 1, snapshotDigest: digest, points: file.points }));
-          index[name] = { path, status: file.status };
-        }
-        await atomicWrite(join(directory, "report.md"), `<!-- snapshotDigest: ${digest} -->\n<!-- revision: 1 -->\n${markdown}\n`);
-        await atomicWrite(join(root, "index.json"), serialized({ schemaVersion: 1, snapshotDigest: digest, files: index }));
-        return;
+      try { await publishReport(directory, snapshot, bundle, atomicWrite); }
+      catch (error) {
+        throw new StoreError("REPORT_FAILED", error instanceof Error ? error.message : "Report publication failed", error);
       }
-      const ids = new Set<string>(), remaining = new Set(run.taskIds);
-      for (const document of documents) {
-        if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/u.test(document.id) || ids.has(document.id.toLowerCase()) ||
-            !remaining.delete(document.taskId) || !/^[a-f0-9]{64}$/u.test(document.snapshotDigest))
-          throw new StoreError("REPORT_FAILED", "Unsafe or duplicate independent report target");
-        ids.add(document.id.toLowerCase());
-      }
-      const references = documents.map(({ id, taskId, title, snapshotDigest }) => ({ id, taskId, title, snapshotDigest }));
-      let revision = 1;
-      const documentTexts = (document: TaskReportDocument) => ({
-        metrics: serialized({ schemaVersion: 1, revision, snapshotDigest: document.snapshotDigest,
-          parentSnapshotDigest: digest, taskId: document.taskId, metrics: document.metrics }),
-        report: `<!-- snapshotDigest: ${document.snapshotDigest} -->\n<!-- revision: ${revision} -->\n<!-- parentSnapshotDigest: ${digest} -->\n${document.markdown}\n`,
-      });
-      try {
-        const current = await json<{ revision?: number }>(join(directory, "metrics.json"));
-        // Retain existing envelope metadata when replacing a report.
-        if (Number.isSafeInteger(current.revision) && current.revision !== undefined && current.revision > 0) revision = current.revision;
-      } catch (error) { if (!errno(error, "ENOENT") && !(error instanceof SyntaxError)) throw error; }
-      const recovery = await inspectReportPair(directory, digest);
-      if (recovery) await atomicWrite(join(directory, "report-recovery.json"), serialized(recovery));
-      const metricsText = serialized({ schemaVersion: 1, revision, snapshotDigest: digest, metrics,
-        ...(documents.length ? { reports: references } : {}) });
-      const reportText = `<!-- snapshotDigest: ${digest} -->\n<!-- revision: ${revision} -->\n${markdown}\n`;
-      const files = new Map<string, string>([["metrics.json", metricsText], ["report.md", reportText]]);
-      for (const document of documents) {
-        const texts = documentTexts(document);
-        files.set(`points/${document.id}/metrics.json`, texts.metrics);
-        files.set(`points/${document.id}/report.md`, texts.report);
-      }
-      // Only explicit resume creates a directory. Retries and offline rebuilds update it.
-      const reports = join(directory, "reports");
-      let current: string | undefined;
-      if (await exists(reports)) {
-        await checkedPath(directory, "reports");
-        try {
-          const state = await json<{ directory: unknown }>(await checkedPath(directory, "reports/current.json"));
-          if (typeof state.directory !== "string" || !/^resume-[1-9]\d*$/u.test(state.directory))
-            throw new StoreError("REPORT_FAILED", "Invalid current report directory");
-          current = state.directory;
-        } catch (error) { if (!errno(error, "ENOENT")) throw error; }
-      }
-      const publish = async (name: string, contents: Map<string, string>, create: boolean) => {
-        const target = join(reports, name);
-        const temporary = create ? join(reports, `.report-${randomUUID()}`) : target;
-        await mkdir(temporary, { recursive: true });
-        await checkedPath(directory, relative(directory, temporary).replaceAll("\\", "/"));
-        try {
-          for (const [path, text] of contents) {
-            let parent = temporary;
-            for (const segment of path.split("/").slice(0, -1)) {
-              parent = join(parent, segment);
-              await mkdir(parent, { recursive: true });
-              await checkedPath(directory, relative(directory, parent).replaceAll("\\", "/"));
-            }
-            const relocated = path.endsWith(".md") ? text.replace(/\]\(([^)]+)\)/gu, (match, link: string) => {
-              if (/^(?:[a-z][a-z\d+.-]*:|[/#])/iu.test(link)) return match;
-              const target = relative(directory, resolve(directory, dirname(path), link.replace(/[?#].*$/u, ""))).replaceAll("\\", "/");
-              return contents.has(target) ? match : `](../../${link})`;
-            }) : text;
-            await atomicWrite(join(temporary, path), relocated);
-          }
-          if (create) await rename(temporary, target);
-        } finally { if (create) await rm(temporary, { recursive: true, force: true }); }
-      };
-      if (mode === "resume") {
-        await mkdir(reports, { recursive: true });
-        await checkedPath(directory, "reports");
-        if (current === undefined && !await exists(join(reports, "initial")) && await exists(join(directory, "report.md"))) {
-          const previous = new Map<string, string>();
-          for (const name of ["report.md", "metrics.json"]) {
-            if (await exists(join(directory, name))) previous.set(name, await readFile(await checkedPath(directory, name), "utf8"));
-          }
-          const saved = JSON.parse(previous.get("metrics.json") ?? "{}") as { reports?: { id: string }[] };
-          for (const report of saved.reports ?? []) {
-            if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/u.test(report.id)) throw new StoreError("REPORT_FAILED", "Unsafe saved report ID");
-            for (const file of ["report.md", "metrics.json"]) {
-              const path = `points/${report.id}/${file}`;
-              if (await exists(join(directory, path))) previous.set(path, await readFile(await checkedPath(directory, path), "utf8"));
-            }
-          }
-          await publish("initial", previous, true);
-        }
-        const names = (await readdir(reports)).filter(name => /^resume-[1-9]\d*$/u.test(name));
-        current = `resume-${Math.max(0, ...names.map(name => Number(name.slice(7)))) + 1}`;
-        await publish(current, files, true);
-        await atomicWrite(join(reports, "current.json"), serialized({ directory: current }));
-      } else if (current !== undefined) await publish(current, files, false);
-      if (documents.length) {
-        await mkdir(join(directory, "points"), { recursive: true });
-        await checkedPath(directory, "points");
-        for (const document of documents) {
-          const target = join(directory, "points", document.id);
-          await mkdir(target, { recursive: true });
-          await checkedPath(directory, "points/" + document.id);
-          const texts = documentTexts(document);
-          await atomicWrite(join(target, "metrics.json"), texts.metrics);
-          await atomicWrite(join(target, "report.md"), texts.report);
-        }
-      }
-      await atomicWrite(join(directory, "metrics.json"), metricsText);
-      await atomicWrite(join(directory, "report.md"), reportText);
-      if (recovery) await atomicWrite(join(directory, "report-recovery.json"),
-        serialized({ ...recovery, status: "repaired", rebuiltDigest: digest, repairedAt: new Date().toISOString() }));
     });
   }
 

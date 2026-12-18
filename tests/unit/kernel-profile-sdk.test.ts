@@ -3,8 +3,8 @@ import { cp, mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/pr
 import { join, dirname } from "node:path";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
-import { kernelProfile } from "../../src/plugins/benchmarks/operator/kernel/runtime/profile.js";
-import { KernelBenchmark, parseKernelConfig } from "../../src/plugins/benchmarks/operator/kernel/index.js";
+import { kernelProfile } from "../../src/domains/operator/benchmarks/kernel/runtime/profile.js";
+import { KernelBenchmark, parseKernelConfig } from "../../src/domains/operator/benchmarks/kernel/index.js";
 import type { EnvironmentSession, CommandSpec, ProcessHandle } from "../../src/core/contracts/environment.js";
 
 async function fixture(
@@ -68,14 +68,14 @@ async function fixture(
     ...(nestedReference ? { problem: "refs/pkg/problem.py" } : {}),
     ...(inputUnmodified === undefined ? {} : { contract }) }] }));
   const workdir = join(dir, "work");
-  const verifierOutputDir = join(workdir, "verifier");
-  await mkdir(verifierOutputDir, { recursive: true });
+  const validationOutputDir = join(workdir, "verifier");
+  await mkdir(validationOutputDir, { recursive: true });
   const commands: CommandSpec[] = [];
   let stopped = 0;
   const stopGrace: number[] = [];
   let replayRequest: unknown;
   const session: EnvironmentSession = {
-    id: "session", workdir, verifierOutputDir, agentOutputDir: join(workdir, "agent"), metadata: null,
+    id: "session", workdir, validationOutputDir, executionOutputDir: join(workdir, "agent"), metadata: null,
     async upload(source, target) { await mkdir(dirname(join(workdir, target)), { recursive: true }); await cp(source, join(workdir, target)); },
     async download(source, target) { await cp(join(workdir, source), target); },
     async exportState() { throw new Error("unused"); }, async restoreState() {}, async dispose() {},
@@ -113,17 +113,14 @@ async function fixture(
   const signal = new AbortController().signal;
   const source = await benchmark.resolveSource(null, signal);
   const task = await benchmark.prepare({ id: "fixed", recordKey: "fixed" }, source, signal);
-  for (const file of task.solveEnv.initialFiles) await session.upload(file.source, file.target, signal);
-  const payload = task.input.payload;
-  if (!payload || typeof payload !== "object" || Array.isArray(payload) || typeof payload.candidateSha256 !== "string") throw new Error("missing candidate hash");
-  const solve = { finalText: payload.candidateSha256, usage: { inputTokens: null, outputTokens: null, totalTokens: null } };
-  return { dir, commands, benchmark, task, session, signal, solve, stopGrace, request: () => replayRequest, stopped: () => stopped };
+  for (const file of task.environment.initialFiles) await session.upload(file.source, file.target, signal);
+  return { dir, commands, benchmark, task, session, signal, stopGrace, request: () => replayRequest, stopped: () => stopped };
 }
 
 test("profiling honors configured output capacity and cleanup grace", async () => {
   const f = await fixture("complete", 0, "profile", "Default", { outputBytes: 1024, outputLimitBytes: 8, cleanupGraceMs: 43 });
   try {
-    const verdict = await f.benchmark.verify(f.task, f.solve, f.session, f.signal);
+    const verdict = await f.benchmark.evaluate(f.task, f.session, f.signal);
     expect(verdict).toMatchObject({ passed: null, details: { status: "unavailable", profiling: { error: expect.stringContaining("output exceeds limit") } } });
     expect(f.stopGrace).toEqual([43, 43]);
   } finally { await rm(f.dir, { recursive: true, force: true }); }
@@ -132,9 +129,9 @@ test("profiling honors configured output capacity and cleanup grace", async () =
 test("failed profiler preserves complete native console output", async () => {
   const f = await fixture("complete", 0, "profile", "Default", { outputBytes: 5000, exitCode: 1 });
   try {
-    const verdict = await f.benchmark.verify(f.task, f.solve, f.session, f.signal);
+    const verdict = await f.benchmark.evaluate(f.task, f.session, f.signal);
     expect(verdict).toMatchObject({ passed: null, details: { status: "unavailable" } });
-    const consoleText = await readFile(join(f.session.verifierOutputDir, "kernel-profile_profiling_root/profiling/logs/console.log"), "utf8");
+    const consoleText = await readFile(join(f.session.executionOutputDir, "raw/profiling/logs/console.log"), "utf8");
     expect(consoleText).toBe("x".repeat(5000));
   } finally { await rm(f.dir, { recursive: true, force: true }); }
 });
@@ -142,8 +139,7 @@ test("failed profiler preserves complete native console output", async () => {
 test("independent profile uses the SDK session and frozen seed without running precision or benchmark", async () => {
   const f = await fixture();
   try {
-    expect(f.benchmark.evaluationKind).toBe("performance");
-    const verdict = await f.benchmark.verify(f.task, f.solve, f.session, f.signal);
+    const verdict = await f.benchmark.evaluate(f.task, f.session, f.signal);
     expect(verdict.passed).toBeNull(); expect(verdict).not.toHaveProperty("score");
     expect(verdict.details).toMatchObject({ operation: "profile", protocol: "kernel-profile/v1", status: "completed", cleanup: "confirmed",
       diagnosticProtocol: { caseId: "fixed", seeds: [42], warmup: 7, collection: "PipeTimeline,Default", capture: "after-warmup-mstx-range", selectionPolicy: "last" },
@@ -154,7 +150,7 @@ test("independent profile uses the SDK session and frozen seed without running p
     expect(f.commands).toHaveLength(1); expect(f.stopped()).toBeGreaterThanOrEqual(1);
     expect(f.commands[0]?.args).toContain("--mstx=on");
     expect(f.commands[0]?.args).toContain("--mstx-include=rsi_operator_profile");
-    const raw = await readFile(join(f.session.verifierOutputDir, "kernel-profile.raw.json"), "utf8");
+    const raw = await readFile(join(f.session.executionOutputDir, "raw.json"), "utf8");
     expect(raw).not.toContain('"core_utilization"'); expect(raw).not.toContain('"ub_ratio"');
   } finally { await rm(f.dir, { recursive: true, force: true }); }
 });
@@ -164,7 +160,7 @@ test("a successful retry with no output cannot claim the failed attempt's captur
     attempts: [{ writeEvidence: true, code: 1 }, { writeEvidence: false, code: 0 }],
   });
   try {
-    const verdict = await f.benchmark.verify(f.task, f.solve, f.session, f.signal);
+    const verdict = await f.benchmark.evaluate(f.task, f.session, f.signal);
     expect(f.commands).toHaveLength(2);
     expect(verdict.details).toMatchObject({
       status: "unavailable",
@@ -178,7 +174,7 @@ test("a retry publishes evidence from the successful attempt and retains both lo
     outputBytes: 5, attempts: [{ writeEvidence: true, code: 1 }, { writeEvidence: true, code: 0 }],
   });
   try {
-    const verdict = await f.benchmark.verify(f.task, f.solve, f.session, f.signal);
+    const verdict = await f.benchmark.evaluate(f.task, f.session, f.signal);
     expect(verdict.details).toMatchObject({ profiling: {
       status: "completed",
       artifacts: expect.arrayContaining([
@@ -193,11 +189,11 @@ test("a retry publishes evidence from the successful attempt and retains both lo
 test("a repeated capture links evidence from its own output directory", async () => {
   const f = await fixture();
   try {
-    const firstRoot = join(f.session.verifierOutputDir, "kernel-profile_profiling_root");
-    await mkdir(firstRoot);
-    const verdict = await f.benchmark.verify(f.task, f.solve, f.session, f.signal);
+    const firstRoot = join(f.session.executionOutputDir, "raw");
+    await mkdir(firstRoot, { recursive: true });
+    const verdict = await f.benchmark.evaluate(f.task, f.session, f.signal);
     expect(verdict.details).toMatchObject({ profiling: {
-      artifacts: expect.arrayContaining(["kernel-profile_profiling_root_1/profiling/result.json"]),
+      artifacts: expect.arrayContaining(["raw_1/profiling/result.json"]),
     } });
   } finally { await rm(f.dir, { recursive: true, force: true }); }
 });
@@ -205,17 +201,17 @@ test("a repeated capture links evidence from its own output directory", async ()
 test("missing diagnostic artifacts are unavailable, not candidate failure, and retain raw evidence", async () => {
   const f = await fixture("missing");
   try {
-    const verdict = await f.benchmark.verify(f.task, f.solve, f.session, f.signal);
+    const verdict = await f.benchmark.evaluate(f.task, f.session, f.signal);
     expect(verdict).toMatchObject({ passed: null, details: { status: "unavailable", cleanup: "confirmed", profiling: { status: "failed" } } });
     expect(verdict).not.toHaveProperty("score");
-    expect(await readFile(join(f.session.verifierOutputDir, "kernel-profile.raw.json"), "utf8")).toContain("msprof did not create");
+    expect(await readFile(join(f.session.executionOutputDir, "raw.json"), "utf8")).toContain("msprof did not create");
   } finally { await rm(f.dir, { recursive: true, force: true }); }
 });
 
 test("profile replays receive the manifest's mutable input policy", async () => {
   const f = await fixture("complete", 0, "profile", "Default", { inputUnmodified: false });
   try {
-    const verdict = await f.benchmark.verify(f.task, f.solve, f.session, f.signal);
+    const verdict = await f.benchmark.evaluate(f.task, f.session, f.signal);
     expect(verdict.details).toMatchObject({ status: "completed" });
     expect(f.request()).toMatchObject({ inputUnmodified: false });
   } finally { await rm(f.dir, { recursive: true, force: true }); }
@@ -223,7 +219,7 @@ test("profile replays receive the manifest's mutable input policy", async () => 
 
 test("unconfirmed profile cleanup remains an infrastructure error", async () => {
   const f = await fixture("cleanup");
-  try { await expect(f.benchmark.verify(f.task, f.solve, f.session, f.signal)).rejects.toThrow(/cleanup unconfirmed/i); }
+  try { await expect(f.benchmark.evaluate(f.task, f.session, f.signal)).rejects.toThrow(/cleanup unconfirmed/i); }
   finally { await rm(f.dir, { recursive: true, force: true }); }
 });
 
@@ -241,7 +237,7 @@ test("cancelling an SDK diagnostic propagates without starting precision or anot
   const f = await fixture();
   try {
     const controller = new AbortController(); controller.abort(new Error("cancelled diagnostic"));
-    await expect(f.benchmark.verify(f.task, f.solve, f.session, controller.signal)).rejects.toThrow(/cancelled diagnostic/);
+    await expect(f.benchmark.evaluate(f.task, f.session, controller.signal)).rejects.toThrow(/cancelled diagnostic/);
     expect(f.commands).toHaveLength(0);
   } finally { await rm(f.dir, { recursive: true, force: true }); }
 });
@@ -255,7 +251,7 @@ test.each([
   vi.stubEnv("ASCEND_RT_VISIBLE_DEVICES", "0,1");
   const f = await fixture("complete", device);
   try {
-    const verdict = await f.benchmark.verify(f.task, f.solve, f.session, f.signal);
+    const verdict = await f.benchmark.evaluate(f.task, f.session, f.signal);
     expect(verdict.details).toMatchObject({ status: "completed" });
     expect(f.commands).toHaveLength(1);
     expect(f.commands[0]?.env).toMatchObject({
@@ -263,7 +259,7 @@ test.each([
       ASCEND_RT_VISIBLE_DEVICES: visible,
       KERNEL_NPU_DEVICE: "0",
     });
-    expect(f.task.solveEnv.env).toMatchObject({
+    expect(f.task.environment.env).toMatchObject({
       ASCEND_VISIBLE_DEVICES: visible,
       ASCEND_RT_VISIBLE_DEVICES: visible,
       KERNEL_NPU_DEVICE: "0",
@@ -282,7 +278,7 @@ test("evaluate prepares a single configured card with logical device zero", asyn
   vi.stubEnv("ASCEND_RT_VISIBLE_DEVICES", "0,1");
   const f = await fixture("complete", 0, "evaluate");
   try {
-    expect(f.task.solveEnv.env).toMatchObject({
+    expect(f.task.environment.env).toMatchObject({
       ASCEND_VISIBLE_DEVICES: "0",
       ASCEND_RT_VISIBLE_DEVICES: "0",
       KERNEL_NPU_DEVICE: "0",
@@ -298,7 +294,7 @@ test("evaluate prepares a single configured card with logical device zero", asyn
 test.each(["no-trace", "complete"] as const)("explicit Default diagnostics use PMU evidence and ignore pipeline trace (%s)", async (mode) => {
   const f = await fixture(mode, 0, "profile", "Default");
   try {
-    const verdict = await f.benchmark.verify(f.task, f.solve, f.session, f.signal);
+    const verdict = await f.benchmark.evaluate(f.task, f.session, f.signal);
     expect(verdict).toMatchObject({ passed: null, details: {
       status: "completed", cleanup: "confirmed", diagnosticProtocol: { collection: "Default", capture: "after-warmup-mstx-range" },
       profiling: { metadata: { collection: "Default",
@@ -310,7 +306,7 @@ test.each(["no-trace", "complete"] as const)("explicit Default diagnostics use P
     expect(f.commands).toHaveLength(1);
     expect(f.commands[0]?.args).toContain("--aic-metrics=Default");
     expect(f.stopped()).toBeGreaterThanOrEqual(1);
-    const output: unknown = JSON.parse(await readFile(join(f.session.verifierOutputDir, "kernel-profile.json"), "utf8"));
+    const output: unknown = JSON.parse(await readFile(join(f.session.executionOutputDir, "summary.json"), "utf8"));
     expect(output).toMatchObject({ trace_analysis: null, roofline: { vec_rate: 0.7 } });
   } finally { await rm(f.dir, { recursive: true, force: true }); }
 });
@@ -318,7 +314,7 @@ test.each(["no-trace", "complete"] as const)("explicit Default diagnostics use P
 test("full diagnostics still require trace and never retry as Default", async () => {
   const f = await fixture("no-trace");
   try {
-    const verdict = await f.benchmark.verify(f.task, f.solve, f.session, f.signal);
+    const verdict = await f.benchmark.evaluate(f.task, f.session, f.signal);
     expect(verdict).toMatchObject({ passed: null, details: {
       status: "unavailable", diagnosticProtocol: { collection: "PipeTimeline,Default" },
       profiling: { status: "failed", error: expect.stringContaining("No trace.json") },
@@ -332,7 +328,7 @@ test("full diagnostics still require trace and never retry as Default", async ()
 test("Default diagnostics still require the complete PMU CSV set", async () => {
   const f = await fixture("missing-l2", 0, "profile", "Default");
   try {
-    const verdict = await f.benchmark.verify(f.task, f.solve, f.session, f.signal);
+    const verdict = await f.benchmark.evaluate(f.task, f.session, f.signal);
     expect(verdict).toMatchObject({ passed: null, details: { status: "unavailable", diagnosticProtocol: { collection: "Default" },
       profiling: { error: expect.stringContaining("No L2Cache.csv") } } });
   } finally { await rm(f.dir, { recursive: true, force: true }); }
@@ -349,7 +345,7 @@ test("profiling collection is explicit, defaults to full, and rejects unsupporte
 test("Default diagnostics retain the actual replay seed check", async () => {
   const f = await fixture("wrong-seed", 0, "profile", "Default");
   try {
-    const verdict = await f.benchmark.verify(f.task, f.solve, f.session, f.signal);
+    const verdict = await f.benchmark.evaluate(f.task, f.session, f.signal);
     expect(verdict).toMatchObject({ passed: null, details: { status: "unavailable", diagnosticProtocol: { collection: "Default" },
       profiling: { error: expect.stringContaining("Replay effective input protocol mismatch") } } });
     expect(f.commands).toHaveLength(1);
@@ -360,7 +356,7 @@ test("Default diagnostics retain the actual replay seed check", async () => {
 test("diagnostics reject replay receipts missing the input mutation policy", async () => {
   const f = await fixture("missing-input-policy", 0, "profile", "Default");
   try {
-    const verdict = await f.benchmark.verify(f.task, f.solve, f.session, f.signal);
+    const verdict = await f.benchmark.evaluate(f.task, f.session, f.signal);
     expect(verdict).toMatchObject({ details: { status: "unavailable",
       profiling: { error: expect.stringContaining("Replay effective input protocol mismatch") } } });
   } finally { await rm(f.dir, { recursive: true, force: true }); }
@@ -369,7 +365,7 @@ test("diagnostics reject replay receipts missing the input mutation policy", asy
 test.each(["Default", "PipeTimeline,Default"] as const)("diagnostics require actual capture receipts (%s)", async (collection) => {
   const f = await fixture("wrong-capture", 0, "profile", collection);
   try {
-    const verdict = await f.benchmark.verify(f.task, f.solve, f.session, f.signal);
+    const verdict = await f.benchmark.evaluate(f.task, f.session, f.signal);
     expect(verdict).toMatchObject({ passed: null, details: { status: "unavailable", diagnosticProtocol: { collection },
       profiling: { error: expect.stringContaining("Replay effective capture protocol mismatch") } } });
     expect(f.commands).toHaveLength(1);
@@ -381,7 +377,7 @@ test("capture cache preserves receipts and separates collection and seed protoco
   const f = await fixture();
   try {
     const args = { problem: join(f.dir, "problem.py"), kernel: join(f.dir, "candidate/kernel.py"), candidateRoot: join(f.dir, "candidate"),
-      candidateFiles: [{ path: "kernel.py", sha256: f.solve.finalText }],
+      candidateFiles: [{ path: "kernel.py", sha256: f.task.candidateSha256 }],
       round: 1, seed: 42, warmup: 7, caseId: "fixed", cacheEnabled: true, cacheDir: join(f.dir, "cache") };
     const options = { env: { ASCEND_RT_VISIBLE_DEVICES: "0", KERNEL_NPU_DEVICE: "0" } };
     const execution = { session: f.session, atomDirectory: join(f.session.workdir, "runtime") };
@@ -410,7 +406,7 @@ test("capture cache preserves receipts and separates collection and seed protoco
 test("SDK profiling stages the declared candidate tree and binds every helper hash", async () => {
   const f = await fixture("complete", 0, "profile", "Default", { candidateTree: true });
   try {
-    const verdict = await f.benchmark.verify(f.task, f.solve, f.session, f.signal);
+    const verdict = await f.benchmark.evaluate(f.task, f.session, f.signal);
     expect(verdict).toMatchObject({ details: { status: "completed" } });
     const request = f.request() as { candidateRoot: string; candidate: string; hashes: Record<string, string>; problem: string };
     expect(request.candidate).toBe(join(request.candidateRoot, "kernels/problem.py"));
@@ -421,7 +417,7 @@ test("SDK profiling stages the declared candidate tree and binds every helper ha
         "runtime/precision.py", "runtime/replay_contract.py", "runtime/timing.py", "runtime/strict.py", "runtime/timing_evidence.py", "runtime/msprof_replay.py"]
         .map(path => join(f.session.workdir, path)),
       join(request.candidateRoot, "kernels/__init__.py"), request.candidate, join(request.candidateRoot, "kernels/tiling.py")].sort());
-    const raw = JSON.parse(await readFile(join(f.session.verifierOutputDir, "kernel-profile.raw.json"), "utf8"));
+    const raw = JSON.parse(await readFile(join(f.session.executionOutputDir, "raw.json"), "utf8"));
     expect(raw.metadata.sources.candidateFiles).toEqual(await treeFiles(join(f.dir, "candidate")));
   } finally { await rm(f.dir, { recursive: true, force: true }); }
 });
@@ -488,10 +484,10 @@ test("explicit profile trees reject unsafe, changed, missing and incomplete sour
 test("explicit tree profiling selects the declared helper Triton kernel in the actual msprof argv", async () => {
   const f = await fixture("complete", 0, "profile", "Default", { candidateTree: true, helperKernel: true });
   try {
-    const verdict = await f.benchmark.verify(f.task, f.solve, f.session, f.signal);
+    const verdict = await f.benchmark.evaluate(f.task, f.session, f.signal);
     expect(verdict).toMatchObject({ details: { status: "completed" } });
     expect(f.commands[0]?.args).toContain("--kernel-name=vector_add_impl");
-    const raw = JSON.parse(await readFile(join(f.session.verifierOutputDir, "kernel-profile.raw.json"), "utf8"));
+    const raw = JSON.parse(await readFile(join(f.session.executionOutputDir, "raw.json"), "utf8"));
     expect(raw.metadata.kernelSelection).toMatchObject({ policy: "entry-first-then-declared-python/v1", sourcePath: "kernels/tiling.py", kernelName: "vector_add_impl" });
     const candidateRoot = join(f.dir, "candidate");
     const kernel = join(candidateRoot, "kernels/problem.py");
@@ -511,7 +507,7 @@ test("explicit tree profiling selects the declared helper Triton kernel in the a
 test("SDK profile replay retains the reference import root and all locked dependency hashes", async () => {
   const f = await fixture("complete", 0, "profile", "Default", { candidateTree: true, nestedReference: true });
   try {
-    const verdict = await f.benchmark.verify(f.task, f.solve, f.session, f.signal);
+    const verdict = await f.benchmark.evaluate(f.task, f.session, f.signal);
     expect(verdict).toMatchObject({ details: { status: "completed" } });
     const request = f.request() as { dataRoot: string; problem: string; hashes: Record<string, string> };
     expect(request.dataRoot).toBe(join(f.session.workdir, "data"));
@@ -557,7 +553,7 @@ test("profile reference dependency context invalidates cache, checks cache-hit b
 test("Ascend C captures the observed cumulative hotspot and preserves its assessment", async () => {
   const f = await fixture("complete", 0, "profile", "Default", { ascendc: true });
   try {
-    const verdict = await f.benchmark.verify(f.task, f.solve, f.session, f.signal);
+    const verdict = await f.benchmark.evaluate(f.task, f.session, f.signal);
     expect(f.commands[0]?.args).toContain("--kernel-name=observed_op");
     expect(verdict.details).toMatchObject({ status: "completed", diagnosticProtocol: { scope: "observed-candidate-hotspot" },
       profiling: { metadata: { assessedHotspots: { kernels: [{ name: "observed_op", share: 1 }] } } } });

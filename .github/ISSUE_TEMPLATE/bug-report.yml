@@ -31,7 +31,7 @@ body:
     id: reproduction
     attributes:
       label: Steps to Reproduce
-      description: "Include the command or minimal YAML configuration, if possible."
+      description: "Include the command, benchmark, protocol and a minimal redacted YAML configuration if possible."
       placeholder: |
         1. Configure ...
         2. Run `arsi-evaluator ...`
@@ -54,7 +54,7 @@ body:
     id: logs
     attributes:
       label: Logs / Error Messages
-      description: "Paste redacted logs, stack traces, or links to artifacts."
+      description: "Include redacted errors, executionStatus, assessment.status and cleanupStatus from result.json, when available."
       render: shell
     validations:
       required: false

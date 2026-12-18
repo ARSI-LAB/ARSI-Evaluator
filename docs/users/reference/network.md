@@ -4,7 +4,7 @@
 
 [Network configuration](../network.md)
 
-To customize networking, copy an example, edit download URLs or proxies, then check for environment overrides. Once it works, you can select it as your default file.
+Put the fields on this page in the file selected by `--network`. Copy an example, edit download URLs or proxies, then check for environment overrides. You can set the file as the default once it works. Keep model endpoints, inference targets and kernel manifests in the [experiment configuration](experiment-yaml.md).
 
 ## Edit mirrors.yaml
 

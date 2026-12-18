@@ -2,7 +2,7 @@
 
 > English | [中文](./agentx.zh-CN.md)
 
-AgentX uses `doctor → run --dry-run → run` like other benchmarks. Start inference services manually beforehand; Evaluator calls YAML HTTP endpoints only. Prefer local replay without task containers. Host hardware sampling starts during `run` and stops afterward.
+Start your inference service, then use `doctor → run --dry-run → run` to check and run the experiment. Put the endpoint under `evaluation.target.service` and replay settings under `evaluation.workload`. This guide uses local replay without a task container. When enabled, host hardware sampling runs for the duration of the measurement.
 
 [Project home](../../../README.md) · [User documentation](../README.md) · [Full AgentX guide](../benchmarks/agentx.md)
 
@@ -29,7 +29,7 @@ Toolbox shares the Evaluator repository and supplies Node/pnpm/Python/compilers.
 
 ## 2. Configure YAML and Model Variables
 
-Select YAML by service type. Standard defaults to one hour per point. `benchmark.workload.durationSeconds: 60` sets 60-second measurements plus preparation/warmup/teardown. Custom durations are not formally comparable one-hour scores; see [measurement windows](../benchmarks/agentx.md#concurrency-and-configuration).
+Select YAML by service type. Standard defaults to one hour per point. `evaluation.workload.durationSeconds: 60` sets 60-second measurements plus preparation/warmup/teardown. Custom durations are not formally comparable one-hour scores; see [measurement windows](../benchmarks/agentx.md#concurrency-and-configuration).
 
 | Setting | Self-hosted inference | Online model API |
 | --- | --- | --- |
@@ -88,29 +88,30 @@ Unauthenticated services still need a nonempty key placeholder such as EMPTY. Mo
 Self-hosted collection example (omit `telemetry` for online APIs):
 
 ```yaml
-mode: infer-engine
-target:
-  service:
-    model: ${MODEL_NAME}
-    base_url: ${MODEL_ENDPOINT}
-    api_key: ${MODEL_API_KEY}
-    devices:
-    - 4
-    telemetry:
-      vllm:
-        endpoint: http://127.0.0.1:8000/metrics
-      ascend:
-        mode: local
-  load:
-    tokenizer: /path/to/tokenizer
+protocol: infer-engine
 benchmark:
   name: agentx
+evaluation:
+  target:
+    service:
+      model: ${MODEL_NAME}
+      base_url: ${MODEL_ENDPOINT}
+      api_key: ${MODEL_API_KEY}
+      devices:
+        - 4
+      telemetry:
+        vllm:
+          endpoint: http://127.0.0.1:8000/metrics
+        ascend:
+          mode: local
+    load:
+      tokenizer: /path/to/tokenizer
   workload:
     type: time-window
-  concurrency: [1, 4, 8]
+  concurrency: [ 1, 4, 8 ]
 ```
 
-To retain raw and network-adjusted latency, set `target.load.agentx.networkLatency.mode` to `automatic`. It probes each second by default; reports include RTT, probe status, and both latency sets. Omission disables it. See [network calibration](../benchmarks/agentx.md#network-latency-calibration).
+To retain raw and network-adjusted latency, set `evaluation.target.load.agentx.networkLatency.mode` to `automatic`. It probes each second by default; reports include RTT, probe status, and both latency sets. Omission disables it. See [network calibration](../benchmarks/agentx.md#network-latency-calibration).
 
 Local replay runs in Evaluator's environment without AgentX images/containers. Toolbox maps no NPU and uses no privileged mode. Sampling always runs on the host using existing `npu-smi info`, without installs, driver changes, or device-share. Toolbox startup prepares an idle control channel without device queries; `run` starts sampling selected cards. Direct-host runs start a local sampler automatically without toolbox. Completion, failure, cancellation, or disconnect stops it.
 
@@ -126,14 +127,16 @@ arsi-evaluator run "$EVALUATOR_CONFIG"
 
 Run in order and fix failures before proceeding. `doctor` performs network download probes without inference or device sampling. dry-run resolves/downloads sources and lists points without harness installation/sampling. `run` prepares venv/data, configured samplers, warmup, measurements, and reports. Initial installs/full corpus rebuilds may take time. Keep foreground terminals connected; use your existing job manager for background execution.
 
-`[1, 4, 8]` are sequential active-session-tree levels, each one hour by default or 60 seconds with `durationSeconds: 60`, plus other stages. They are not fixed concurrent HTTP request counts. Run after configuration checks pass.
+`[1, 4, 8]` measures one, four and eight concurrent session trees in sequence. Each tree can issue multiple requests. The default is one hour per point. Setting `evaluation.workload.durationSeconds` to `60` measures one minute per point, plus setup, warmup and shutdown.
 
 ## 4. Read and rebuild the report
 
-Open `<RUN_ID>/report.md` under the YAML's `output.directory`. To compare TTFT P95 across points, open `metrics/service/requests.json`. Read `metrics/index.json` for category paths and coverage. Find raw evidence in `c1/`, `c4/` and `c8/`. Check Harness validity, request errors and collection coverage in the report.
+Open `<RUN_ID>/report.md` under the YAML's `output.directory`. To compare TTFT P95 across points, open `metrics/service/requests.json`. Read `metrics/index.json` for category paths and coverage. Find raw evidence in `measurements/c1/attempts/`, `measurements/c4/attempts/` and `measurements/c8/attempts/`. Check Harness validity, request errors and collection coverage in the report.
 
 ```bash
 arsi-evaluator report /path/to/results/RUN_ID
 ```
 
-Offline rebuilding uses the saved run directory. Execute the YAML again for a fresh measurement. See the [AgentX guide](../benchmarks/agentx.md) for metric definitions.
+Keep the full [run directory](../reference/results.md) to rebuild the report offline. Run the YAML again to repeat the measurement. AgentX does not support `--resume` or `retry`. See the [AgentX guide](../benchmarks/agentx.md) for metric definitions.
+
+[Artifact specification](../reference/artifacts.md)

@@ -12,7 +12,7 @@ export const aisbenchTarget: InferenceTargetAdapter = {
     const multimodal = workload.type === "synthetic-multimodal";
     return {
       ...(engine === "sglang" ? { performanceDefaults: { engineMetrics: sglangEngineMetrics } } : {}),
-      solverConfig: {
+      driverConfig: {
         remote: { ...remote, ssh, aisbenchVersion: expectNonEmptyString(version, "target.load.aisbench.version") },
         ...(load.tokenizer === undefined ? {} : { tokenizerPath: load.tokenizer }),
         ...(podInfo === undefined ? {} : { podInfo }),

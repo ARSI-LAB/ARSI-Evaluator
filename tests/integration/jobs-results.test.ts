@@ -1,3 +1,4 @@
+import { storeRun } from "../fixtures/results/store-fixture.js";
 import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -36,7 +37,7 @@ test("downloading into an existing run directory merges manifests, reports, and 
       await mkdir(join(remote, "tasks", "task-a", "attempts", id), { recursive: true });
       await writeFile(
         join(remote, "tasks", "task-a", "attempts", id, "result.json"),
-        JSON.stringify({ key: { taskId: "task-a", attemptId: id }, status }),
+        JSON.stringify({ key: { unitId: "task-a", attemptId: id }, status }),
       );
     };
     const writeRun = async (attemptId: string, attemptStatus: string, remoteAttempts: unknown[]) => {
@@ -44,14 +45,17 @@ test("downloading into an existing run directory merges manifests, reports, and 
       await attempt(attemptId, attemptStatus);
       await writeFile(
         join(remote, "manifest.json"),
-        JSON.stringify({ runId, remoteAttempts }),
+        JSON.stringify({ ...storeRun, unitIds: ["task-a"], runId, remoteAttempts }),
       );
-      await writeFile(join(remote, "metrics.json"), JSON.stringify({ "success-rate": attemptStatus }));
+      await mkdir(join(remote, "metrics/quality"), { recursive: true });
+      await writeFile(join(remote, "metrics/index.json"), JSON.stringify({ files: { "quality/success-rate": { path: "quality/success-rate.json" } } }));
+      await writeFile(join(remote, "metrics/quality/success-rate.json"), JSON.stringify({ attemptId, attemptStatus }));
+      await writeFile(join(remote, "results.jsonl"), JSON.stringify({ attemptId }) + "\n");
       await writeFile(join(remote, "report.md"), `report for ${attemptId}`);
     };
 
     // First download creates the directory through the rename path.
-    await writeRun("attempt-1", "completed", [{ key: { runId, taskId: "task-a", attemptId: "attempt-1" } }]);
+    await writeRun("attempt-1", "completed", [{ key: { runId, unitId: "task-a", attemptId: "attempt-1" } }]);
     await mkdir(join(remote, "reports/resume-1"), { recursive: true });
     await writeFile(join(remote, "reports/current.json"), JSON.stringify({ directory: "resume-1" }));
     await writeFile(join(remote, "reports/resume-1/report.md"), "first resumed report");
@@ -60,7 +64,7 @@ test("downloading into an existing run directory merges manifests, reports, and 
 
     // A resumed job downloads again into the same directory: the manifests must
     // merge (raw JSON text used to reach mergeManifests and crash the download).
-    await writeRun("attempt-2", "completed", [{ key: { runId, taskId: "task-a", attemptId: "attempt-2" } }]);
+    await writeRun("attempt-2", "completed", [{ key: { runId, unitId: "task-a", attemptId: "attempt-2" } }]);
     await mkdir(join(remote, "reports/resume-2"), { recursive: true });
     await writeFile(join(remote, "reports/current.json"), JSON.stringify({ directory: "resume-2" }));
     await writeFile(join(remote, "reports/resume-2/report.md"), "second resumed report");
@@ -72,6 +76,8 @@ test("downloading into an existing run directory merges manifests, reports, and 
       "attempt-1",
       "attempt-2",
     ]);
+    expect(JSON.parse(await readFile(join(destination, "metrics/quality/success-rate.json"), "utf8")).attemptId).toBe("attempt-2");
+    expect(JSON.parse(await readFile(join(destination, "results.jsonl"), "utf8")).attemptId).toBe("attempt-2");
     expect(await readFile(join(destination, "report.md"), "utf8")).toBe("report for attempt-2");
     expect(JSON.parse(await readFile(join(destination, "reports/current.json"), "utf8"))).toEqual({ directory: "resume-2" });
     expect(await readFile(join(destination, "reports/resume-1/report.md"), "utf8")).toBe("first resumed report");

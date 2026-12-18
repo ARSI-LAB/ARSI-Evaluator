@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
 import { runCli } from "../../src/cli/main.js";
 import { executeWarmup, warmupSelectedTasks } from "../../src/application/warmup.js";
-import { planBenchmarkRun } from "../../src/plugins/benchmarks/shared/plan-run.js";
+import { planBenchmarkRun } from "../../src/domains/harness/benchmarks/plan-run.js";
 import { harness } from "../fixtures/engine/fakes.js";
 import { EvaluatorError } from "../../src/core/errors/evaluator-error.js";
 import type { EnvironmentSpec } from "../../src/core/contracts/environment.js";
@@ -39,13 +39,13 @@ test.each(["batch", "pipeline"] as const)("%s prepares solve, verify, solver ins
   components.environment.supportsRuntimeInstallation = true;
   const specs: { spec: EnvironmentSpec; phase: string | undefined }[] = [];
   components.environment.materialize = async (spec, _signal, _ready, _activity, context) => {
-    specs.push({ spec, phase: context?.phase }); return spec;
+    specs.push({ spec, phase: (context?.access.materials === "public" ? "solve" : "verify") }); return spec;
   };
   const materializeVerifier = vi.fn(async () => ({ image: "verifier:ready" }));
   const prepareVerifier = vi.fn(async (): Promise<never> => { throw new Error("must not run"); });
   components.benchmark = { ...components.benchmark, verificationRuntime: { materialize: materializeVerifier, prepare: prepareVerifier } };
   const result = await warmupSelectedTasks(components, config, new AbortController().signal);
-  expect(result).toMatchObject({ status: "ready", taskIds: ["a", "b", "c"], readyTaskIds: ["a", "b", "c"], failures: [],
+  expect(result).toMatchObject({ status: "ready", unitIds: ["a", "b", "c"], readyUnitIds: ["a", "b", "c"], failures: [],
     preparationRounds: [{ status: "ready" }] });
   expect(components.solver.runtimeInstallation).toHaveBeenCalledTimes(1);
   expect(specs.filter(item => item.phase === "solve").map(item => item.spec)).toEqual(Array.from({ length: 3 }, () =>
@@ -56,13 +56,13 @@ test.each(["batch", "pipeline"] as const)("%s prepares solve, verify, solver ins
   for (const call of forbidden) expect(call).not.toHaveBeenCalled();
 });
 
-test("warmup uses YAML task IDs and offset", async () => {
+test("warmup uses YAML unit IDs and offset", async () => {
   const { components, config } = await fixture();
-  config.experiment.run.taskIds = ["b", "c"];
+  config.experiment.run.unitIds = ["b", "c"];
   config.experiment.run.offset = 1;
   const materialize = vi.spyOn(components.environment, "materialize");
   const result = await warmupSelectedTasks(components, config, new AbortController().signal);
-  expect(result.readyTaskIds).toEqual(["c"]);
+  expect(result.readyUnitIds).toEqual(["c"]);
   expect(materialize).toHaveBeenCalledTimes(2);
 });
 
@@ -70,11 +70,11 @@ test.each(["batch", "pipeline"] as const)("%s reports partial preparation failur
   const { components, config } = await fixture(mode);
   config.experiment.run.onError = "continue";
   components.environment.materialize = async (spec, _signal, _ready, _activity, context) => {
-    if (context?.taskId === "b") throw new Error("failed secret-token");
+    if (context?.unitId === "b") throw new Error("failed secret-token");
     return spec;
   };
   const result = await warmupSelectedTasks(components, config, new AbortController().signal, undefined, ["secret-token"]);
-  expect(result).toMatchObject({ status: "error", readyTaskIds: ["a", "c"], failures: [{ taskId: "b" }] });
+  expect(result).toMatchObject({ status: "error", readyUnitIds: ["a", "c"], failures: [{ unitId: "b" }] });
   expect(JSON.stringify(result)).not.toContain("secret-token");
 });
 
@@ -88,8 +88,8 @@ test.each(["abort", "continue"] as const)("metadata failures follow onError=%s b
   };
   const result = await warmupSelectedTasks(components, config, new AbortController().signal);
   expect(result.status).toBe("error");
-  expect(result.failures.map(item => item.taskId)).toEqual(["b"]);
-  expect(result.readyTaskIds).toEqual(onError === "continue" ? ["a", "c"] : []);
+  expect(result.failures.map(item => item.unitId)).toEqual(["b"]);
+  expect(result.readyUnitIds).toEqual(onError === "continue" ? ["a", "c"] : []);
 });
 
 test.each(["batch", "pipeline"] as const)("%s stops and drains preparation on cancellation", async mode => {
@@ -152,7 +152,7 @@ test("a mismatched benchmark plan cannot prepare unselected tasks", async () => 
   const planRun = components.benchmark.planRun!;
   components.benchmark.planRun = async (...args) => {
     const plan = await planRun(...args);
-    plan.tasks.reverse();
+    plan.units.reverse();
     return plan;
   };
   const materialize = vi.spyOn(components.environment, "materialize");
@@ -166,9 +166,9 @@ async function cliFixture() {
   const file = join(root, "experiment.yaml"), patch = join(root, "patch.yaml");
   const experiment = {
     services: { default: { model: "unused-model", base_url: "http://model.invalid", api_key: "${WARMUP_MISSING_KEY}" } },
-    benchmark: { name: "warmup-fixture", config: {}, solver: { name: "warmup-fixture", service: "default", config: {} } },
+    benchmark: { name: "warmup-fixture", config: {} }, evaluation: { solver: { name: "warmup-fixture", service: "default", config: {} } },
     environment: { name: "warmup-fixture", config: {} }, scheduler: { name: "local", config: { concurrency: 2 } },
-    run: { maxTasks: 1 }, output: { directory: join(root, "results") },
+    run: { maxUnits: 1 }, output: { directory: join(root, "results") },
   };
   await writeFile(file, JSON.stringify(experiment));
   await writeFile(patch, JSON.stringify([{ insert: [{ id: "warmup-fixture", name: join(import.meta.dirname, "../fixtures/warmup/plugin.mjs") }] }]));
@@ -180,11 +180,11 @@ async function cliFixture() {
   return { root, file, patch, experiment, events, stdout, stderr, io };
 }
 
-test("standalone warmup loads a patch without API keys, honors task ID overrides and leaves no run directory", async () => {
+test("standalone warmup loads a patch without API keys, honors unit ID overrides and leaves no run directory", async () => {
   const { root, file, patch, events, stdout, stderr, io } = await cliFixture();
-  const ids = join(root, "ids.json"); await writeFile(ids, JSON.stringify({ taskIds: ["b", "c"] }));
-  expect(await runCli(["warmup", file, "--patch", patch, "--task-ids-file", ids, "--progress", "plain"], io), stderr.join("\n")).toBe(0);
-  expect(stdout).toEqual(["Image warmup: 2/2 tasks ready; 0 failed"]);
+  const ids = join(root, "ids.json"); await writeFile(ids, JSON.stringify({ unitIds: ["b", "c"] }));
+  expect(await runCli(["warmup", file, "--patch", patch, "--unit-ids-file", ids, "--progress", "plain"], io), stderr.join("\n")).toBe(0);
+  expect(stdout).toEqual(["Image warmup: 2/2 units ready; 0 failed"]);
   expect(events.filter(item => item.name === "materialize").map(item => item.value).sort()).toEqual(["b", "c"]);
   expect(events.at(-1)?.name).toBe("dispose");
   expect(stderr.join("\n")).not.toMatch(/entering the solve queue|ERROR/);
@@ -200,10 +200,10 @@ test.each([
   await writeFile(file, JSON.stringify({
     ...experiment,
     services: { default: { ...experiment.services.default, api } },
-    benchmark: { ...experiment.benchmark, solver: { name: solver, service: "default", config: { runtime: { version } } } },
+    benchmark: { ...experiment.benchmark }, evaluation: { solver: { name: solver, service: "default", config: { runtime: { version } } } },
   }));
   expect(await runCli(["warmup", file, "--patch", patch, "--progress", "plain"], io), stderr.join("\n")).toBe(0);
-  expect(stdout).toEqual(["Image warmup: 1/1 tasks ready; 0 failed"]);
+  expect(stdout).toEqual(["Image warmup: 1/1 units ready; 0 failed"]);
   expect(events.filter(item => item.name === "materialize").map(item => item.value)).toEqual(["a"]);
   await expect(access(join(root, "results"))).rejects.toThrow();
 });
@@ -214,10 +214,10 @@ test("CLI returns 1 for partial warmup and redacts source credentials from its s
   await writeFile(file, JSON.stringify({ ...experiment, run: { onError: "continue" },
     environment: { name: "warmup-fixture", config: { failTask: "b" } } }));
   expect(await runCli(["warmup", file, "--patch", patch], io)).toBe(1);
-  expect(stdout[0]).toBe("Image warmup: 2/3 tasks ready; 1 failed");
+  expect(stdout[0]).toBe("Image warmup: 2/3 units ready; 1 failed");
   expect(stdout).toHaveLength(2);
   expect(stdout[1]).toMatch(/^b: .*Fixture preparation failed/);
-  expect(stdout.join("\n")).not.toMatch(/preparationRounds|durationMs|readyTaskIds/);
+  expect(stdout.join("\n")).not.toMatch(/preparationRounds|durationMs|readyUnitIds/);
   expect([...stdout, ...stderr].join("\n")).not.toContain("fixture-private-token");
 });
 

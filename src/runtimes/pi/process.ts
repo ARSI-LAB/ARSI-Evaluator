@@ -3,7 +3,7 @@ import { EvaluatorError } from "../../core/errors/evaluator-error.js";
 import { identifyNetworkFailure } from "../../core/errors/network-failure.js";
 import { writeFile } from "node:fs/promises";
 import type { ProcessHandle } from "../../core/contracts/environment.js";
-import type { SolveResult } from "../../core/contracts/result.js";
+import type { SolveResult } from "../../domains/harness/contracts/result.js";
 import { parseRunnerOutput, type RunnerOutput } from "./protocol.js";
 import { StringDecoder } from "node:string_decoder";
 import type { ActivityListener } from "../../core/contracts/activity.js";
@@ -106,7 +106,7 @@ export async function consumePiRunner(
   await writeFile(stderrPath, stderr, { encoding: "utf8", mode: 0o600 });
   if (signal.aborted) throw new DOMException("The operation was aborted", "AbortError");
   if (outcome.output?.type === "error") {
-    const network = identifyNetworkFailure([outcome.output], { phase: "solve", component: "model" });
+    const network = identifyNetworkFailure([outcome.output], { phase: "execute", service: "model", component: "model" });
     if (network) throw new EvaluatorError("NETWORK_FAILURE", outcome.output.message, network);
     throw new PiRunnerError(outcome.output.code, outcome.output.message);
   }

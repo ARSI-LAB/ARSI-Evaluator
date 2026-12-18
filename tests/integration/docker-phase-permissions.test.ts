@@ -1,3 +1,4 @@
+import { executionAccess, privateAccess } from "../../src/core/validation/environment-access.js";
 import { randomUUID } from "node:crypto";
 import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -7,9 +8,9 @@ import type { EnvironmentSession, TransferSpec } from "../../src/core/contracts/
 import { runDockerCommand } from "../../src/infrastructure/containers/command.js";
 import { PINNED_NODE_IMAGE } from "../../src/infrastructure/containers/runtime-contract.js";
 import { readProcess } from "../../src/infrastructure/process/output.js";
-import { loadGenericHarborTask, parseHarborConfig } from "../../src/plugins/benchmarks/agent-harness/protocols/harbor/index.js";
+import { loadGenericHarborTask, parseHarborConfig } from "../../src/domains/harness/benchmarks/protocols/harbor/index.js";
 import { DockerEnvironment } from "../../src/plugins/environments/docker/environment.js";
-import { HarborShellVerifier } from "../../src/plugins/verifiers/shell.js";
+import { HarborShellVerifier } from "../../src/domains/harness/verifiers/shell.js";
 
 const enabled = process.platform === "linux" && process.env.EVALUATOR_TEST_DOCKER === "1";
 const image = "evaluator-phase-users:" + randomUUID();
@@ -35,7 +36,7 @@ test.skipIf(!enabled).each(combinations)("solve user %s and grading user %s use 
   const root = await mkdtemp(join(fixture, "task-"));
   const paths = (phase: string) => {
     const dir = join(root, phase);
-    return { root: dir, agent: join(dir, "agent"), verifier: join(dir, "verifier"), artifacts: join(dir, "artifacts") };
+    return { root: dir, execution: join(dir, "agent"), validation: join(dir, "verifier"), products: join(dir, "artifacts") };
   };
   const signal = AbortSignal.timeout(140_000);
   const environment = new DockerEnvironment();
@@ -61,7 +62,7 @@ test.skipIf(!enabled).each(combinations)("solve user %s and grading user %s use 
   try {
     shared = await environment.prepare({
       ...task.solveEnv, network: "none", initialFiles: [{ source: input, target: "initial" }],
-    }, paths("shared"), "solve", signal);
+    }, paths("shared"), executionAccess, signal);
     await shared.upload(input, "uploaded", signal);
     const solved = await run(shared, `const f=require('node:fs');const a=require('node:assert/strict');
       a.equal(process.getuid(), ${solve === "root" ? 0 : 1000});
@@ -74,7 +75,7 @@ test.skipIf(!enabled).each(combinations)("solve user %s and grading user %s use 
     await shared.download("/logs/agent/live", join(root, "live"), signal);
     expect(await readFile(join(root, "live"), "utf8")).toBe("event");
     const exported = await shared.exportState(spec, join(root, "state.tar"), signal);
-    await shared.transitionToVerification?.("none", signal);
+    await shared.enterPrivateAccess?.("none", signal);
     const checked = await run(shared, `const f=require('node:fs');const a=require('node:assert/strict');
       a.equal(f.statSync('answer').mode & 0o777, 0o600);
       if (${verify === "root"}) a.equal(f.readFileSync('answer','utf8'),'42');
@@ -84,12 +85,12 @@ test.skipIf(!enabled).each(combinations)("solve user %s and grading user %s use 
     expect((await verifier.verify(task.verification, shared, signal)).rewards).toEqual({ reward: 1 });
     await shared.dispose(signal);
     shared = undefined;
-    expect((await stat(join(paths("shared").agent, "live"))).uid).toBe(process.getuid?.());
-    expect((await stat(join(paths("shared").verifier, "reward.txt"))).uid).toBe(process.getuid?.());
+    expect((await stat(join(paths("shared").execution, "live"))).uid).toBe(process.getuid?.());
+    expect((await stat(join(paths("shared").validation, "reward.txt"))).uid).toBe(process.getuid?.());
 
     separate = await environment.prepare({
-      ...task.solveEnv, sharedLogs: false, network: "none", executionUsers: { verify },
-    }, paths("separate"), "verify", signal);
+      ...task.solveEnv, sharedLogs: false, network: "none", executionUsers: { private: verify },
+    }, paths("separate"), privateAccess, signal);
     await separate.restoreState(exported, signal);
     const restored = await run(separate, `const f=require('node:fs');const a=require('node:assert/strict');
       a.equal(f.readFileSync('answer','utf8'),'42');a.equal(f.statSync('answer').uid,process.getuid());

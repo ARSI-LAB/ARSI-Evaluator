@@ -104,7 +104,7 @@ To continue the previous evaluation, use identical configuration with `--resume`
 arsi-evaluator run playbook/terminalbench/terminalbench-4.0.yaml --resume
 ```
 
-Resume still checks/prepares environments, skips valid results, and reruns unfinished/invalid tasks. Evaluator code may be updated and rebuilt; configuration, sources, external plugins, candidate bundles, and harness versions must still match. See [resume](../usage.md#resume-and-rebuild-reports). New runs without resume also reuse images.
+Resume checks the environment and skips tasks with valid results. Keep configuration, sources, external plugins and evaluated software unchanged. Supply the run ID after `--resume` if the output directory contains multiple runs. Live service measurements require a new run even in Docker. See [resume and offline reports](../usage.md#resume-and-rebuild-reports).
 
 ## Can ARM64 Nodes Run amd64 Images?
 
@@ -195,7 +195,7 @@ Preventing accidental test overparallelism removes one OOM cause, without guaran
 
 ## Do Cleanup or Collection Failures Mean Wrong Answers?
 
-No. In `result.json`, `scoreStatus` determines validity and `cleanupStatus` confirms release; `files.json` lists missing/unreadable evidence.
+Read the [attempt result](../reference/results.md) first. `assessment.status` describes validity and `cleanupStatus` indicates whether resource release is confirmed. Check `collection` and `files.json` for trajectory and artifact collection status and missing files.
 
 - CLEANUP_TIMEOUT/CLEANUP_FAILED: inspect container IDs, operations, and daemon. Unconfirmed release stops dispatch; recover cleanup before resume. Whole-task limits do not extend cleanup.
 - `ARTIFACT_COLLECTION_INCOMPLETE`: trajectories/sessions/deliverables may be missing. Valid verifier scores remain with incomplete evidence.

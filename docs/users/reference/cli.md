@@ -9,7 +9,7 @@ Each row shows the full command. Replace placeholders such as `<yaml>` with actu
 | Full command | What it does | Optional flags |
 | --- | --- | --- |
 | `arsi-evaluator --help` | Show the commands available in this installation. `-h` is shorthand for `--help`. | — |
-| `arsi-evaluator <command> --help` | Show help for a command or subcommand, for example `arsi-evaluator kernel profile --help`. | — |
+| `arsi-evaluator <command> --help` | Show help for a command or subcommand, for example `arsi-evaluator run --help`. | — |
 | `arsi-evaluator help [command]` | Show help for a top-level command. Running `arsi-evaluator` or `arsi-evaluator help` displays top-level help. | — |
 
 ## Choose a Benchmark and configure an experiment
@@ -26,7 +26,7 @@ Each row shows the full command. Replace placeholders such as `<yaml>` with actu
 | Full command | What it does | Optional flags |
 | --- | --- | --- |
 | `arsi-evaluator doctor <yaml>` | Check experiment configuration, runtime prerequisites, and network connectivity. | `--patch <path>`, `--network <yaml>` |
-| `arsi-evaluator warmup <yaml>` | Prepare images and runtime dependencies for selected tasks. Solving and scoring take place during the evaluation. | `--patch <path>`, `--network <yaml>`, `--progress <mode>`, `--task-ids-file <json>` |
+| `arsi-evaluator warmup <yaml>` | Prepare images and runtime dependencies for selected tasks. Solving and scoring take place during the evaluation. | `--patch <path>`, `--network <yaml>`, `--progress <mode>`, `--unit-ids-file <json>` |
 | `arsi-evaluator cleanup images [yaml]` | Preview evaluator image references by default. Pass `--yes` to remove them. Omitting the experiment YAML requires `--all`, and using `--patch` requires the YAML. | `--all`, `--yes`, `--patch <path>` |
 
 ## Run evaluations, retry tasks, and rebuild reports
@@ -36,14 +36,15 @@ Each row shows the full command. Replace placeholders such as `<yaml>` with actu
 | `arsi-evaluator login <harness>` | Reuse or start [official login](../native-auth.md). | `--source system\|managed`, `--environment local\|docker` |
 | `arsi-evaluator auth status [harness]` | Check CLI versions and available sources for Local and Docker. | `--json` |
 | `arsi-evaluator logout <harness>` | Remove local managed credentials only. | — |
-| `arsi-evaluator run <yaml>` | Run an evaluation and save the results. | `--patch <path>`, `--network <yaml>`, `--progress <mode>`, `--task-ids-file <json>`, `--model <name>`, `--endpoint <url>`, `--api-key <key>`, `--api-key-env <name>`, `--allow-native-auth-in-docker` |
+| `arsi-evaluator run <yaml>` | Run an evaluation and save the results. | `--patch <path>`, `--network <yaml>`, `--progress <mode>`, `--unit-ids-file <json>`, `--model <name>`, `--endpoint <url>`, `--api-key <key>`, `--api-key-env <name>`, `--allow-native-auth-in-docker` |
 | `arsi-evaluator run <yaml> --dry-run` | Resolve the dataset and list the selected task IDs. The CLI may download the dataset as needed. | See the `run` row |
-| `arsi-evaluator run <yaml> --resume [run-id]` | Continue a saved run. Omit the ID to let the CLI select a resumable run. | See the `run` row |
+| `arsi-evaluator run <yaml> --resume [run-id]` | Restart incomplete or invalid tasks in a run that supports resume. | See `run` |
 | `arsi-evaluator run <yaml> --tracer [url]` | Run an evaluation and mirror attempt evidence to Tracer. Pass a URL to use another Collector endpoint. | See the `run` row |
-| `arsi-evaluator retry --run <id-or-directory>` | Rerun eligible network failures within the original run. Repeat `--task-id` to narrow the selection, use `--request-id` to deduplicate submissions, and record the reason with `--reason`. | `--task-id <id>`, `--request-id <id>`, `--reason <text>`, `--network <yaml>`, `--progress <mode>` |
-| `arsi-evaluator report <run-dir>` | Rebuild metrics and `report.md` offline from saved results without a model API key. | — |
+| `arsi-evaluator retry --run <id-or-directory>` | Rerun eligible network failures within the original run. Repeat `--unit-id` to narrow the selection, use `--request-id` to deduplicate submissions, and record the reason with `--reason`. | `--unit-id <id>`, `--request-id <id>`, `--reason <text>`, `--network <yaml>`, `--progress <mode>` |
+| `arsi-evaluator report <run-dir>` | Rebuild a report from saved results and reporting plugins without model credentials. | — |
+| `arsi-evaluator compare-recommendation <base-run-dir> <fast-run-dir>` | [Compare recommendation candidates and scores](../benchmarks/recommendation.md) per request and write JSON. | — |
 
-`--dry-run` and `--resume` are mutually exclusive. [Network retry eligibility](../network-retry.md#commands)
+`--dry-run` and `--resume` are mutually exclusive. Pass a run ID to `--resume`. Omit the ID only when the output directory contains exactly one run. `retry --run` also accepts a run directory. Neither recovery mode is available when `protocol.recovery` in `manifest.json` is `single-run`. See [results](results.md) and [retry eligibility](../network-retry.md#commands).
 
 `inspect` and `run --dry-run` check explicit sources offline without running custom builds. `protocol: pending` means installation checks are still required. Use `warmup` when supported by the benchmark. `run --resume` checks the current source. On `SOURCE_CHANGED` restore the original input or start a new run. `retry` reuses retained snapshots and locks for eligible failures. See [Solver configuration](../solvers.md).
 
@@ -69,19 +70,22 @@ For Collector management, `--url` selects the endpoint, `--port` overrides its p
 
 ## Measure kernels
 
-| Full command | What it does | Optional flags |
-| --- | --- | --- |
-| `arsi-evaluator kernel precision --problem <path> --kernel <path> --out <json>` | Validate the candidate kernel against the reference on an NPU. Pass a quoted, space-separated list to `--seeds`. The default is `"0 1"`. | `--seeds <list>`, `--device <n>`, `--python <executable>` |
-| `arsi-evaluator kernel bench --problem <path> --kernel <path> --out <json>` | Measure candidate kernel runtime on an NPU. Use `kernel precision` for correctness checks. | `--device <n>`, `--python <executable>` |
-| `arsi-evaluator kernel profile --problem <path> --kernel <path> --out <json>` | Collect candidate kernel profiling data independently. The round index, replay seed, and warmup count default to `0`, `0`, and `25`, respectively. | `--round <n>`, `--seed <n>`, `--warmup <n>`, `--device <n>`, `--python <executable>` |
+Use the same `run` command. Supply a candidate manifest in the [kernel experiment](../../../playbook/kernel/existing.yaml) and set `benchmark.config.operation` to `evaluate`, `precision`, `bench`, `profile` or `full-call`. See [choosing an operation](../benchmarks/kernel-npu.md#choosing-an-operation).
 
-For `kernel` commands, `--problem` points to the problem and reference definition, `--kernel` to the candidate implementation, and `--out` to the result JSON. `--device` takes a logical NPU index and `--python` selects the Python executable. A device value of `0` uses the worker's environment, with device `0` as the fallback. [Kernel examples](../benchmarks/kernel-npu.md#independent-measurement-atoms)
+```bash
+arsi-evaluator inspect playbook/kernel/existing.yaml
+arsi-evaluator run playbook/kernel/existing.yaml
+```
+
+Set `KERNEL_MANIFEST` and `KERNEL_EVAL_PYTHON` first. Use `arsi-evaluator report <run-dir>` to rebuild a saved report without executing kernels again.
 
 ## Options used by multiple commands
 
 - `--patch <path>` loads an explicit plugin patch. The CLI resolves the patch path from the current working directory. Installed extensions and explicit patches can add commands or `run` flags. Plugin commands also accept `--patch` for discovery. [External plugin loading](../../development/add-external-plugin.en.md)
 - `--network <yaml>` selects a network configuration for the invocation. `--progress <mode>` accepts `auto` (default), `tty`, or `plain`. [Network configuration](../network.md) · [Live execution previews](../usage.md#live-execution-previews)
-- `--task-ids-file <json>` reads a JSON object containing a `taskIds` array. It replaces the configured task IDs and clears the offset, maximum task count, and sampling settings. With `--resume [run-id]`, leaving out the ID lets the CLI select a resumable run automatically. [Task selection](../usage.md#preview-and-save-actual-task-ids) · [Resume](../usage.md#resume-and-rebuild-reports)
+- `--unit-ids-file <json>` reads `unitIds` from JSON, replacing configured IDs and clearing sampling, offset and task limits. Select inference requests through the workload. See [task selection](../usage.md).
 - `run --model` and `run --endpoint` override the Solver model and API endpoint. Supply the key through `--api-key-env <name>` or `--api-key <key>`, which are mutually exclusive. The environment variable form keeps the key out of the command line. [Model services](../solvers.md)
 
 See [exit codes](errors.md) for command failures.
+
+[Artifact specification](artifacts.md)

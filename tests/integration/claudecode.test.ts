@@ -1,13 +1,14 @@
+import { executionAccess } from "../../src/core/validation/environment-access.js";
 import { createServer } from "node:http";
 import { access, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import { Evaluator } from "../../src/index.js";
-import { safeTaskKey } from "../../src/core/artifacts/artifacts.js";
+import { unitDigest } from "../../src/core/artifacts/artifacts.js";
 import { PINNED_NODE_IMAGE } from "../../src/infrastructure/containers/runtime-contract.js";
 import { LocalEnvironment } from "../../src/plugins/environments/local/environment.js";
-import { ClaudeCodeSolver } from "../../src/plugins/solvers/claudecode.js";
+import { ClaudeCodeSolver } from "../../src/domains/harness/solvers/claudecode.js";
 import { CLAUDE_CODE_VERSION } from "../../src/runtimes/claudecode/runtime.js";
 import { writeFixture } from "../fixtures/dataset-tasks.js";
 
@@ -64,17 +65,17 @@ async function checkEvidence(agent: string): Promise<void> {
 
 test.skipIf(!enabled("local")).each(["none", "model-api"] as const)("Claude local hides both web tools on %s by default", async network => {
   const root = await mkdtemp(join(tmpdir(), "arsi-claude-network-"));
-  const paths = { root, agent: join(root, "agent"), verifier: join(root, "verifier"), artifacts: join(root, "artifacts") };
+  const paths = { root, execution: join(root, "agent"), validation: join(root, "verifier"), products: join(root, "artifacts") };
   const fixture = await messagesFixture(false, []);
   const signal = AbortSignal.timeout(180_000);
   try {
     const solver = new ClaudeCodeSolver({ model: { name: model, endpoint: fixture.endpoint, provider: null, api: "anthropic-messages" },
       auth: { value: secret, reference: null } });
     const session = await new LocalEnvironment().prepare({ image: null, workdir: ".", network, initialFiles: [], runtime: solver.requirements(),
-      installation: await solver.runtimeInstallation(signal) }, paths, "solve", signal);
+      installation: await solver.runtimeInstallation(signal) }, paths, executionAccess, signal);
     try {
       const result = await solver.solve({ id: "restricted", prompt: "Reply with the answer." }, session, {
-        key: { runId: "local", taskId: "restricted", attemptId: "first" }, paths, signal });
+        key: { runId: "local", unitId: "restricted", attemptId: "first" }, paths, signal });
       expect(result.finalText).toBe(finalText);
       expect(fixture.requests[0]?.tools).toContain("Bash");
       expect(fixture.requests[0]?.tools).not.toContain("WebFetch");
@@ -91,8 +92,8 @@ test.skipIf(!enabled("local"))("Claude Code uses Bash locally and limits native 
   const steps: Tool[] = [];
   const fixture = await messagesFixture(false, steps);
   const signal = AbortSignal.timeout(900_000);
-  const paths = { root, agent: join(root, "agent"), verifier: join(root, "verifier"), artifacts: join(root, "artifacts") };
-  const key = { runId: "local", taskId: "file-test", attemptId: "first" };
+  const paths = { root, execution: join(root, "agent"), validation: join(root, "verifier"), products: join(root, "artifacts") };
+  const key = { runId: "local", unitId: "file-test", attemptId: "first" };
   const solver = new ClaudeCodeSolver({
     model: { name: model, endpoint: fixture.endpoint, provider: null, api: "anthropic-messages", maxTokens: 1024, contextWindow: 200_000 },
     auth: { value: secret, reference: null } });
@@ -103,7 +104,7 @@ test.skipIf(!enabled("local"))("Claude Code uses Bash locally and limits native 
     await writeFile(outside, "outside-private-sentinel");
     await writeFile(seed, "before");
     const session = await new LocalEnvironment().prepare({ image: null, workdir: ".", runtime: solver.requirements(),
-      installation: await solver.runtimeInstallation(signal), initialFiles: [{ source: seed, target: "proof.txt" }] }, paths, "solve", signal);
+      installation: await solver.runtimeInstallation(signal), initialFiles: [{ source: seed, target: "proof.txt" }] }, paths, executionAccess, signal);
     try {
       const file = join(session.workdir, "proof.txt");
       const created = join(session.workdir, "created.txt");
@@ -120,7 +121,7 @@ test.skipIf(!enabled("local"))("Claude Code uses Bash locally and limits native 
           command: 'test -z "${ANTHROPIC_API_KEY:-}${ANTHROPIC_AUTH_TOKEN:-}" && printf answer > result.txt && echo written',
           description: "Write the answer",
         } });
-      const result = await solver.solve({ id: key.taskId, prompt: "检查文件并给出结果" }, session, { key, paths, signal });
+      const result = await solver.solve({ id: key.unitId, prompt: "检查文件并给出结果" }, session, { key, paths, signal });
       expect(result).toEqual({ finalText, usage: { inputTokens: 198, outputTokens: 63, totalTokens: 261 } });
       expect(await readFile(file, "utf8")).toBe("after");
       expect(fixture.requests[5]?.input.slice(-600)).not.toContain('"is_error":true');
@@ -139,7 +140,7 @@ test.skipIf(!enabled("local"))("Claude Code uses Bash locally and limits native 
       expect(fixture.requests[7]?.input.slice(-600)).toContain('"is_error":true');
       expect(fixture.requests[8]?.input).toMatch(/"type":"tool_result","content":"written(?:\\n)?"/u);
       expect(await readFile(join(session.workdir, "result.txt"), "utf8")).toBe("answer");
-      await checkEvidence(paths.agent);
+      await checkEvidence(paths.execution);
     } finally {
       await session.dispose(AbortSignal.timeout(10_000));
     }
@@ -170,10 +171,9 @@ test.skipIf(!enabled("docker"))("Claude Code uses Bash and scores its file throu
     });
     await writeFile(configPath, JSON.stringify({
       services: { fixture: { model, base_url: fixture.endpoint, api: "anthropic-messages", api_key: "${CLAUDE_FIXTURE_KEY}" } },
-      benchmark: { name: "harbor", config: { source: { kind: "local", path: "./dataset" } },
-        solver: { name: "claudecode", service: "fixture" } },
+      benchmark: { name: "harbor", config: { source: { kind: "local", path: "./dataset" } } }, evaluation: { solver: { name: "claudecode", service: "fixture" } },
       environment: "docker",
-      run: { maxTasks: 1, preparation: { environmentTimeoutSeconds: 900, roundTimeoutSeconds: 900 } },
+      run: { maxUnits: 1, preparation: { environmentTimeoutSeconds: 900, roundTimeoutSeconds: 900 } },
       output: { directory: "./results" },
     }));
     const networkConfigPath = process.env.EVALUATOR_CLAUDECODE_TEST_NETWORK;
@@ -186,11 +186,10 @@ test.skipIf(!enabled("docker"))("Claude Code uses Bash and scores its file throu
     expect(fixture.requests[0]?.tools).toContain("Bash");
     expect(fixture.requests[1]?.input).toContain("VERSION_CODENAME=bookworm");
     expect(fixture.requests[2]?.input).toMatch(/"type":"tool_result","content":"written(?:\\n)?"/u);
-    expect(attempt, JSON.stringify(attempt?.errors)).toMatchObject({ executionStatus: "completed", scoreStatus: "valid", verdict: { score: 1 },
-      collection: { trajectory: "complete" }, solve: { finalText, usage: { inputTokens: 66, outputTokens: 21, totalTokens: 87 } } });
+    expect(attempt, JSON.stringify(attempt?.errors)).toMatchObject({ executionStatus: "completed", assessment: { status: "valid" }, result: { payload: { verdict: { score: 1 }, solve: { finalText, usage: { inputTokens: 66, outputTokens: 21, totalTokens: 87 } } } }, collection: { groups: { "execution-trace": { status: "complete" } } },  });
     if (!attempt) throw new Error("Missing attempt");
-    expect(result.snapshot.run.solverProvenance).toMatchObject({ claudeCodeVersion: CLAUDE_CODE_VERSION });
-    await checkEvidence(join(result.runDirectory, "tasks", safeTaskKey(attempt.key.taskId), "attempts", attempt.key.attemptId, "agent"));
+    expect(result.snapshot.run.runtimeProvenance).toMatchObject({ claudeCodeVersion: CLAUDE_CODE_VERSION });
+    await checkEvidence(join(result.runDirectory, "tasks", attempt.key.unitId, "attempts", attempt.key.attemptId, "agent"));
   } finally {
     await fixture.close();
     await rm(root, { recursive: true, force: true });

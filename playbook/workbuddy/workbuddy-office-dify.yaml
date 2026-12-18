@@ -8,6 +8,9 @@ services:
 benchmark:
   name: workbuddy
   scenario: office
+run:
+  timeoutSeconds: 900
+evaluation:
   solver:
     name: agentbundle
     config:
@@ -15,5 +18,3 @@ benchmark:
       dify:
         baseUrl: ${DIFY_BASE_URL}
         registryPath: ${DIFY_REGISTRY_PATH}
-run:
-  timeoutSeconds: 900

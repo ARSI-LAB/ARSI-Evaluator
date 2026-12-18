@@ -5,8 +5,9 @@ test("human metrics show scores and usage without field paths or explanations", 
   const metrics = { "success-rate": { selected: 90, denominator: 90, passed: 51, rate: 51 / 90, invalid: 0, pending: 0 },
     usage: { selected: 90, inputTokens: { total: 168034992, covered: 85 }, outputTokens: { total: 1931853, covered: 85 },
       totalTokens: { total: 169966845, covered: 85 } },
-    "attempt-accounting": { attempts: 90, usage: { totalTokens: { total: 264392856, covered: 90, partialAttempts: 5 } },
-      cost: { knownTotal: 12.5, unknownAttempts: 5, currency: "USD" } } };
+    "attempt-accounting": { attempts: 90, partialAttempts: 5, meters: [
+      { id: "totalTokens", unit: "token", source: "executor", total: 264392856, covered: 90 },
+      { id: "cost", unit: "USD", source: "executor", total: 12.5, covered: 85 }] } };
   const original = structuredClone(metrics);
   const markdown = renderMetrics(metrics).join("\n");
   expect(markdown).toContain("| 正确率 | 56.67% |");

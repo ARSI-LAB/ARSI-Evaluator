@@ -1,3 +1,6 @@
+import { createHash } from "node:crypto";
+import { openPluginRegistry } from "../../src/application/plugins/open-registry.js";
+import { harnessIdentity } from "../fixtures/results/store-fixture.js";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
@@ -19,6 +22,9 @@ import { projectRemoteJob, validateRemoteJob } from "../../src/infrastructure/ra
 import { LocalRunStore } from "../../src/plugins/stores/local.js";
 import { rebuildReport } from "../../src/application/report/index.js";
 
+const registry = await openPluginRegistry();
+const profiles = registry.ctx.evaluator.configCatalog();
+await registry.dispose();
 const roots: string[] = [];
 const services = { default: { model: "fixture/model", base_url: "http://127.0.0.1:8000/v1", api_key: "${HARDWARE_TEST_KEY}" } };
 const env = { ...process.env, HARDWARE_TEST_KEY: "fixture-key" };
@@ -55,50 +61,49 @@ test.each([null, "GPU", "cuda", "cpu", "", 0, {}, []])("rejects invalid hardware
 });
 
 test("Profile hardware defaults apply unless overridden by YAML", () => {
-  const profile = parseConfigProfile({ id: "fixture", role: "benchmark", defaults: { hardware: "gpu" } });
-  expect(resolveConfig("experiment.yaml", parseUserConfig({ services, benchmark: "fixture" }), [profile]).hardware).toBe("gpu");
-  expect(resolveConfig("experiment.yaml", parseUserConfig({ services, benchmark: "fixture", hardware: "npu" }), [profile]).hardware).toBe("npu");
+  const profile = parseConfigProfile({ id: "fixture", role: "benchmark", protocol: "harness", defaults: { hardware: "gpu" } });
+  expect(resolveConfig("experiment.yaml", parseUserConfig({ services, benchmark: "fixture" }), { ...profiles, profiles: [profile] }).hardware).toBe("gpu");
+  expect(resolveConfig("experiment.yaml", parseUserConfig({ services, benchmark: "fixture", hardware: "npu" }), { ...profiles, profiles: [profile] }).hardware).toBe("npu");
 });
 
-test("historical NPU config fingerprint is preserved; GPU cannot resume it", async () => {
+test("hardware is part of the identity and incomplete saved configurations are rejected", async () => {
   const { root, file } = await configFile({});
   const loaded = await loadConfig(file, {}, env);
   const historical = { ...loaded.experiment, services: { default: { ...loaded.experiment.services.default, apiKey: "${HARDWARE_TEST_KEY}" } } };
   delete historical.hardware;
-  delete historical.benchmark.evaluationScenario;
   const { output: _output, ...original } = historical;
   expect(resumeFingerprint(historical)).toBe(fingerprint(original));
-  expect(resumeFingerprint({ ...historical, hardware: "npu" })).toBe(fingerprint(original));
+  expect(resumeFingerprint({ ...historical, hardware: "npu" })).not.toBe(fingerprint(original));
   expect(resumeFingerprint({ ...historical, hardware: "gpu" })).not.toBe(fingerprint(original));
-  expect(resumeFingerprint({ ...historical, hardware: "npu", network: { benchmarkName: "fixture", template: {} } })).toBe(fingerprint(original));
+  expect(resumeFingerprint({ ...historical, hardware: "npu", network: { benchmarkName: "fixture", template: {} } })).toBe(resumeFingerprint({ ...historical, hardware: "npu" }));
   expect(resumeFingerprint({ ...historical, hardware: "gpu", network: { benchmarkName: "fixture", template: {} } }))
     .toBe(resumeFingerprint({ ...historical, hardware: "gpu" }));
   const saved = join(root, "old.yaml"); await writeFile(saved, stringify(historical));
-  expect((await loadSavedConfig(saved, env)).experiment.hardware).toBe("npu");
+  await expect(loadSavedConfig(saved, env)).rejects.toThrow(/hardware/);
 });
 
 test.each(["npu", "gpu"] as const)("Ray job preserves %s and rejects invalid wire values", async hardware => {
-  const config = resolveConfig("experiment.yaml", parseUserConfig({ services, benchmark: "fixture", hardware }), []);
+  const config = resolveConfig("experiment.yaml", parseUserConfig({ services, protocol: "harness", benchmark: "fixture", hardware }), profiles);
   const network = { benchmarkName: "fixture", template: { sources: { huggingface: "https://hf.example" } } };
   const job = projectRemoteJob({ config, network,
-    job: { runId: "run", taskId: "task", attemptId: "attempt", ref: { id: "task", recordKey: "task" }, configFingerprint: "config" },
-    run: { runId: "run", configFingerprint: "config", pluginVersions: {}, source: { source: "fixture", revision: "1", files: [], metadata: {} } },
-    packageDigest: `sha256:${"a".repeat(64)}`, uploadEndpoint: "https://collector.invalid", previousAttempts: [] });
+    job: { runId: "run", unitId: "task", attemptId: "attempt", unit: { id: "task", directory: "task", dimensions: null }, ref: { id: "task", recordKey: "task" }, configFingerprint: "config" },
+    run: { protocol: harnessIdentity, runId: "run", configFingerprint: "config", pluginVersions: {}, source: { source: "fixture", revision: "1", files: [], metadata: {} } },
+    packageDigest: `sha256:${"a".repeat(64)}`, uploadEndpoint: "https://collector.invalid" });
   const restored = validateRemoteJob(JSON.parse(JSON.stringify(job)));
   expect(restored.safeConfig.hardware).toBe(hardware);
   expect(restored.safeConfig.network).toEqual(network);
   expect(() => validateRemoteJob({ ...job, safeConfig: { ...job.safeConfig, hardware: "cuda" } })).toThrow("hardware");
-  const old = structuredClone(job); delete old.safeConfig.hardware;
-  expect(validateRemoteJob(old).safeConfig.hardware).toBeUndefined();
+  const { hardware: _hardware, ...incomplete } = job.safeConfig;
+  expect(() => validateRemoteJob({ ...job, safeConfig: incomplete })).toThrow();
 });
 
-test("historical run without hardware rebuilds its report offline", async () => {
+test("a schema v4 snapshot needs only reporting settings for offline reconstruction", async () => {
   const { root } = await configFile({});
   const runId = randomUUID(), store = new LocalRunStore();
   const saved = { metrics: [{ name: "duration", config: {} }], reporter: { name: "markdown", config: {} } };
   const fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Unexpected network access"));
   try {
-    await store.create(root, { schemaVersion: 1, evaluationKind: "quality", runId, source: null, taskIds: [],
+    await store.create(root, { schemaVersion: 4, preparationKind: "on-demand", protocol: harnessIdentity, runId, source: null, units: [].map(id => ({ id, directory: createHash("sha256").update(id).digest("hex"), dimensions: null })),
       configFingerprint: fingerprint(saved), pluginVersions: {}, startedAt: new Date().toISOString(),
       finishedAt: null, durationMs: null, status: "cancelled" }, saved);
   } finally { await store.close(); }
@@ -119,17 +124,16 @@ test.each([
 });
 
 test.each([undefined, { vllm: { endpoint: "http://127.0.0.1:8000/metrics" } }])("GPU AgentX supports API replay and engine telemetry %j", async telemetry => {
-  const { root, file } = await configFile({ mode: "infer-engine", services: undefined, hardware: "gpu", target: { service: { ...services.default, ...(telemetry ? { telemetry } : {}) } }, benchmark: { name: "agentx", workload: { type: "time-window" } } });
+  const { root, file } = await configFile({ protocol: "infer-engine", services: undefined, hardware: "gpu", benchmark: { name: "agentx" }, evaluation: { target: { service: { ...services.default, ...(telemetry ? { telemetry } : {}) } }, workload: { type: "time-window" } } });
   const loaded = await loadConfig(file, {}, env);
   const components = await bootstrap(loaded, root);
   await components.dispose();
 });
 
 test.each([
-  { mode: "operator", benchmark: { name: "kernel", config: { manifest: "missing.json" } } },
+  { protocol: "operator", benchmark: { name: "kernel", config: { manifest: "missing.json" } } },
   ...[{ mode: "local", devices: [{ deviceId: 0 }] }, { endpoint: "http://127.0.0.1:9999/metrics", deviceId: 0, chipId: 0 }]
-    .map(ascend => ({ mode: "infer-engine", target: { service: { ...services.default, telemetry: { ascend } } },
-      benchmark: { name: "agentx", workload: { type: "time-window" } } })),
+    .map(ascend => ({ protocol: "infer-engine", benchmark: { name: "agentx" }, evaluation: { target: { service: { ...services.default, telemetry: { ascend } } }, workload: { type: "time-window" } } })),
 ])("GPU rejects unsupported combination before source/model/device work: %j", async input => {
   const { file } = await configFile({ ...input, services: undefined, hardware: "gpu" });
   vi.stubEnv("HARDWARE_TEST_KEY", "fixture-key");

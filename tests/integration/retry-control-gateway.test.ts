@@ -11,7 +11,7 @@ import { controlTransaction, RetryControl } from "../../src/application/retry-co
 import { createGatewayCertificate } from "../fixtures/ray/gateway-certificate.js";
 
 const available = spawnSync("openssl", ["version"], { windowsHide: true }).status === 0 && existsSync("dist/application/retry-control/mailbox.js");
-test.skipIf(!available)("Jobs gateway delivers IPC requests to the active original or recovery coordinator without creating another Job", async () => {
+test.skipIf(!available)("Jobs gateway routes live retries by IPC and submits packaged entries for new and stopped jobs", async () => {
   const root = await mkdtemp(join(tmpdir(), "retry-gateway-"));
   const jobs = join(root, "jobs"), security = join(root, "security");
   const jobId = randomUUID(), runId = randomUUID(), recoveryId = randomUUID();
@@ -20,9 +20,13 @@ test.skipIf(!available)("Jobs gateway delivers IPC requests to the active origin
   let child: ChildProcess | undefined;
   let control: RetryControl | undefined;
   const states = new Map<string, string>([[jobId, "RUNNING"], [recoveryId, "RUNNING"]]);
-  let submissions = 0;
-  const backend = createServer((req, res) => {
-    if (req.method === "POST") submissions++;
+  const entrypoints: string[] = [];
+  const backend = createServer(async (req, res) => {
+    if (req.method === "POST") {
+      let payload = "";
+      for await (const chunk of req) payload += chunk.toString();
+      entrypoints.push(JSON.parse(payload).entrypoint);
+    }
     res.setHeader("content-type", "application/json");
     res.end(JSON.stringify({ status: states.get(req.url?.split("/").at(-1) ?? "") ?? "RUNNING" }));
   });
@@ -57,7 +61,7 @@ test.skipIf(!available)("Jobs gateway delivers IPC requests to the active origin
     });
     const client = new JobsClient(`https://127.0.0.1:${port}`, await readFile(join(security, "cert.pem")), token);
     const request = (requestId: string) => client.call(`/jobs/${jobId}/retry`, {
-      runId, requestId, taskIds: ["a"], reason: "network restored", pluginVersions: {}, serviceAuth: { default: "fixture-key" },
+      runId, requestId, unitIds: ["a"], reason: "network restored", pluginVersions: {}, serviceAuth: { default: "fixture-key" },
     });
     expect(await request("original")).toMatchObject({ requestId: "original", status: "accepted" });
     expect(await request("original")).toMatchObject({ requestId: "original", status: "accepted" });
@@ -65,12 +69,25 @@ test.skipIf(!available)("Jobs gateway delivers IPC requests to the active origin
     await controlTransaction(runRoot, async state => { state.recoveryJobId = recoveryId; });
     expect(await request("recovery")).toMatchObject({ requestId: "recovery", status: "accepted" });
     expect(admitted).toEqual(["original", "recovery"]);
-    expect(submissions).toBe(0);
+    expect(entrypoints).toEqual([]);
     await controlTransaction(runRoot, async state => { expect(state.accepting).toBe(true); });
     await control.close();
     await expect(request("unavailable")).rejects.toMatchObject({ statusCode: 409 });
     await controlTransaction(runRoot, async state => { expect(state.requests.map(item => item.requestId)).toEqual(["original", "recovery"]); });
-    expect(submissions).toBe(0);
+    expect(entrypoints).toEqual([]);
+
+    states.set(recoveryId, "SUCCEEDED");
+    await expect(request("offline")).resolves.toMatchObject({ requestId: "offline", status: "submitted" });
+    const newId = randomUUID();
+    await client.call(`/jobs/${newId}/submit`, { config: { components: {} }, pluginVersions: {}, serviceAuth: {} });
+    expect(entrypoints).toEqual([
+      `node /opt/evaluator/dist/application/ray/entries/jobs-retry-entry.mjs ${jobId} ${runId} offline`,
+      `node /opt/evaluator/dist/application/ray/entries/jobs-entry.mjs ${newId}`,
+    ]);
+    for (const command of entrypoints) {
+      const path = command.split(" ")[1]?.replace(/^\/opt\/evaluator\//u, "");
+      expect(path && existsSync(resolve(path))).toBe(true);
+    }
   } finally {
     if (child && child.exitCode === null) {
       const stopped = new Promise<void>(resolve => child?.once("exit", () => resolve())); child.kill(); await stopped;

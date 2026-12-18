@@ -7,7 +7,7 @@ import { afterAll, expect, test } from "vitest";
 import { loadConfig, loadSavedConfig } from "../../src/application/config.js";
 import { inspectExperiment } from "../../src/application/inspection.js";
 import { exportConfig } from "../../src/config/export.js";
-import { solverBinding } from "../../src/core/policies/service-bindings.js";
+import { runtimeBinding } from "../../src/core/policies/service-bindings.js";
 import { parseRuntimeServices } from "../../src/infrastructure/ray/runtime-services.js";
 import { completeJudge } from "../../src/infrastructure/models/judge.js";
 import { createHarnessModel } from "../../src/runtimes/pi/model.js";
@@ -21,7 +21,7 @@ const secret = "fictional-gateway-test-secret";
 const experiment = {
   gateways: { shared: { type: "magpie" } },
   services: { main: { gateway: "shared", model: id }, judge: { model: "grader", base_url: "https://example.org/v1", api_key: "${JUDGE}" } },
-  benchmark: { name: "simpleqa", solver: { name: "codex", service: "main" }, config: { judgeService: "judge" } },
+  benchmark: { name: "simpleqa", config: { judgeService: "judge" } }, evaluation: { solver: { name: "codex", service: "main" } },
   environment: "local",
 };
 
@@ -49,15 +49,15 @@ test("inspect, export, saved resume and Ray wire preserve the local binding and 
     expect(restored.experiment).toEqual(config.experiment);
     expect(restored.auths).toEqual(config.auths);
   }
-  const { model, auth } = solverBinding(config);
+  const { model, auth } = runtimeBinding(config);
   expect(parseRuntimeServices({ services: { main: { model, auth } } }).main).toEqual({ model, auth });
 });
 
 test("the published playbook loads without a model API key or a running Magpie", async () => {
   const loaded = await loadConfig("playbook/gsm8k/gsm8k-magpie-codex.yaml", {}, { MAGPIE_MODEL: id });
-  expect(loaded.experiment.run.maxTasks).toBe(1);
-  expect(loaded.experiment.solver.name).toBe("codex");
-  expect(solverBinding(loaded).model).toMatchObject({ name: id, endpoint, api: "openai-responses" });
+  expect(loaded.experiment.run.maxUnits).toBe(1);
+  expect(loaded.experiment.components.solver!.name).toBe("codex");
+  expect(runtimeBinding(loaded).model).toMatchObject({ name: id, endpoint, api: "openai-responses" });
 });
 
 test("remote gateway requires a reference and CLI overrides affect only the selected service", async () => {
@@ -67,7 +67,7 @@ test("remote gateway requires a reference and CLI overrides affect only the sele
   await expect(loadConfig(file, {}, {})).rejects.toThrow(/missing environment variable KEY/);
   const env = { KEY: secret, OTHER: "override-key" };
   const loaded = await loadConfig(file, { model: "changed", endpoint, apiKeyEnv: "OTHER" }, env);
-  expect(solverBinding(loaded)).toMatchObject({ model: { name: "changed", endpoint }, auth: { value: env.OTHER } });
+  expect(runtimeBinding(loaded)).toMatchObject({ model: { name: "changed", endpoint }, auth: { value: env.OTHER } });
   expect(loaded.experiment.services.judge?.endpoint).toBe("https://gw.example.org/v1");
   expect(loaded.auths.judge?.value).toBe(secret);
   expect(loaded.resolution?.origins["services.main.endpoint"]).toBe("CLI override");
@@ -92,7 +92,7 @@ test.each([
       benchmark: "gsm8k", environment: "local",
     });
     const loaded = await loadConfig(file, {}, { KEY: secret });
-    const binding = solverBinding(loaded);
+    const binding = runtimeBinding(loaded);
     const { runtime, model } = await createHarnessModel(binding.model, binding.auth);
     const result = await runtime.completeSimple(model, {
       messages: [{ role: "user", content: "read input", timestamp: 1 }],
@@ -123,7 +123,7 @@ test("gateway authentication failure stays on the requested service and redacts 
         backup: { base_url: "http://127.0.0.1:" + host.port + "/backup", model: "other", api_key: "${OTHER}" } },
       benchmark: "gsm8k", environment: "local",
     });
-    const binding = solverBinding(await loadConfig(file, {}, { KEY: secret, OTHER: "other-value" }));
+    const binding = runtimeBinding(await loadConfig(file, {}, { KEY: secret, OTHER: "other-value" }));
     const result = completeJudge("example", binding.model, binding.auth, AbortSignal.timeout(5000));
     await expect(result).rejects.toThrow(/401|unauthorized|MODEL_AUTH_FAILED/i);
     await expect(result).rejects.not.toThrow(secret);

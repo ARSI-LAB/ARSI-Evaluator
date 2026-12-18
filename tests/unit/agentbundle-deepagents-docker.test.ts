@@ -3,9 +3,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { CommandSpec, EnvironmentSession, ProcessHandle } from "../../src/core/contracts/environment.js";
-import type { AttemptContext } from "../../src/core/contracts/solver.js";
+import type { AttemptContext } from "../../src/core/contracts/component.js";
 import { verifyBundleCandidate } from "../../src/runtimes/agentbundle/sdk.js";
-import { AgentBundleSolver } from "../../src/plugins/solvers/agentbundle.js";
+import { AgentBundleSolver } from "../../src/domains/harness/solvers/agentbundle.js";
 
 const fixtureBundle = join(import.meta.dirname, "..", "fixtures", "agentbundle", "deepagents");
 const signal = new AbortController().signal;
@@ -48,8 +48,8 @@ function fakeDockerSession(options: SessionOptions = {}): {
   const session: EnvironmentSession = {
     id: "container-12",
     workdir: "/workspace",
-    agentOutputDir: "/logs/agent",
-    verifierOutputDir: "/logs/verifier",
+    executionOutputDir: "/logs/agent",
+    validationOutputDir: "/logs/verifier",
     metadata: {},
     runtime: {
       root: "/opt/evaluator-agent",
@@ -99,10 +99,10 @@ function fakeDockerSession(options: SessionOptions = {}): {
   return { session, started, solveSpec: () => solve };
 }
 
-function attemptContext(paths: { root: string; agent: string }): AttemptContext {
+function attemptContext(paths: { root: string; execution: string }): AttemptContext {
   return {
-    key: { runId: "run-1", taskId: "test:0", attemptId: "attempt-1" },
-    paths: { ...paths, verifier: join(paths.root, "verifier"), artifacts: join(paths.root, "artifacts") },
+    key: { runId: "run-1", unitId: "test:0", attemptId: "attempt-1" },
+    paths: { ...paths, validation: join(paths.root, "verifier"), products: join(paths.root, "artifacts") },
     signal,
   };
 }
@@ -125,9 +125,9 @@ describe("agentbundle deepagents docker preparation", () => {
       verifyDigest: digest,
       modelEndpoint: { baseUrl: "http://127.0.0.1:9090/v1", originEndpoint: model.endpoint },
     });
-    const paths = { root: await mkdtemp(join(tmpdir(), "deepagents-docker-prepare-")), agent: "" };
-    paths.agent = join(paths.root, "agent");
-    await mkdir(paths.agent, { recursive: true });
+    const paths = { root: await mkdtemp(join(tmpdir(), "deepagents-docker-prepare-")), execution: "" };
+    paths.execution = join(paths.root, "agent");
+    await mkdir(paths.execution, { recursive: true });
     try {
       const solver = new AgentBundleSolver(
         fixtureBundle,
@@ -180,7 +180,7 @@ describe("agentbundle deepagents docker preparation", () => {
         SSL_CERT_FILE: "/opt/evaluator-agent/deepagents/home/lib/python3.12/site-packages/certifi/cacert.pem",
       });
 
-      const installation = JSON.parse(await readFile(join(paths.agent, "installation.json"), "utf8"));
+      const installation = JSON.parse(await readFile(join(paths.execution, "installation.json"), "utf8"));
       expect(installation).toMatchObject({
         digest,
         harness: { name: "deepagents", versionRange: ">=0.7,<0.8", actualVersion: "0.7.15" },
@@ -207,9 +207,9 @@ describe("agentbundle deepagents docker preparation", () => {
       { environmentName: "docker" },
     );
     await solver.provenance(signal);
-    const paths = { root: await mkdtemp(join(tmpdir(), "deepagents-docker-probe-")), agent: "" };
-    paths.agent = join(paths.root, "agent");
-    await mkdir(paths.agent, { recursive: true });
+    const paths = { root: await mkdtemp(join(tmpdir(), "deepagents-docker-probe-")), execution: "" };
+    paths.execution = join(paths.root, "agent");
+    await mkdir(paths.execution, { recursive: true });
     try {
       await expect(solver.prepare(session, attemptContext(paths))).rejects.toMatchObject({
         code: "SOURCE_CHANGED",
@@ -230,9 +230,9 @@ describe("agentbundle deepagents docker preparation", () => {
       { environmentName: "docker" },
     );
     await solver.provenance(signal);
-    const paths = { root: await mkdtemp(join(tmpdir(), "deepagents-docker-digest-")), agent: "" };
-    paths.agent = join(paths.root, "agent");
-    await mkdir(paths.agent, { recursive: true });
+    const paths = { root: await mkdtemp(join(tmpdir(), "deepagents-docker-digest-")), execution: "" };
+    paths.execution = join(paths.root, "agent");
+    await mkdir(paths.execution, { recursive: true });
     try {
       await expect(solver.prepare(session, attemptContext(paths))).rejects.toMatchObject({
         code: "SOURCE_CHANGED",

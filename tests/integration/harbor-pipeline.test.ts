@@ -8,12 +8,12 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { create, Header } from "tar";
 import { afterEach, expect, test, vi } from "vitest";
-import { HarborBenchmark, parseHarborConfig, scoreHarborEvidence } from "../../src/plugins/benchmarks/agent-harness/protocols/harbor/index.js";
-import { HarborShellVerifier, parseRewardEvidence } from "../../src/plugins/verifiers/shell.js";
-import { loadGenericHarborTask } from "../../src/plugins/benchmarks/agent-harness/protocols/harbor/task.js";
+import { HarborBenchmark, parseHarborConfig, scoreHarborEvidence } from "../../src/domains/harness/benchmarks/protocols/harbor/index.js";
+import { HarborShellVerifier, parseRewardEvidence } from "../../src/domains/harness/verifiers/shell.js";
+import { loadGenericHarborTask } from "../../src/domains/harness/benchmarks/protocols/harbor/task.js";
 import { materializeDirectory } from "../../src/infrastructure/datasets/sources/directory.js";
 import { validatePortableSelection } from "../../src/infrastructure/ray/protocol.js";
-import { harborConfigTransport } from "../../src/plugins/benchmarks/agent-harness/protocols/harbor/config-transport.js";
+import { harborConfigTransport } from "../../src/domains/harness/benchmarks/protocols/harbor/config-transport.js";
 import type { EnvironmentSession, ProcessHandle } from "../../src/core/contracts/environment.js";
 import { validateTransferSpec } from "../../src/infrastructure/filesystem/workspace-transfer.js";
 import { writeFixture } from "../fixtures/dataset-tasks.js";
@@ -212,7 +212,7 @@ test("a nonzero verifier exit still accepts valid reward evidence", async () => 
     stdout: (async function* () { yield Buffer.from(stdout); })(), stderr: (async function* () {})(),
     done: Promise.resolve({ code, signal: null }), async stop() {},
   });
-  const session: EnvironmentSession = { id: "verify", workdir: "/workspace", agentOutputDir: root, verifierOutputDir: root, metadata: {},
+  const session: EnvironmentSession = { id: "verify", workdir: "/workspace", executionOutputDir: root, validationOutputDir: root, metadata: {},
     async upload(_source, target) { calls.push(target); }, async start(command) { calls.push(command.executable); return calls.length === 2 ? handle("", 1) : handle('json\n{"reward":0,"f2p":0.25}', 0); },
     async download() {}, async exportState() { throw new Error("unused"); }, async restoreState() {}, async dispose() {},
   };
@@ -222,9 +222,9 @@ test("a nonzero verifier exit still accepts valid reward evidence", async () => 
 });
 
 test("Ray transports verifier selection while rejecting host-only sources and inline secrets", () => {
-  expect(validatePortableSelection({ name: "harbor-python", service: "judge", config: { requireService: true } }, "verifier")).toMatchObject({ service: "judge" });
+  expect(validatePortableSelection({ name: "harbor-python", service: "judge", config: { requireService: true } }, "component/harness/verifier")).toMatchObject({ service: "judge" });
   expect(() => validatePortableSelection({ name: "harbor", config: { source: { kind: "local", path: "relative" } } }, "benchmark", () => harborConfigTransport)).toThrow(/cannot distribute/);
-  expect(() => validatePortableSelection({ name: "harbor-python", config: { apiKey: "secret" } }, "verifier")).toThrow(/Credentials/);
+  expect(() => validatePortableSelection({ name: "harbor-python", config: { apiKey: "secret" } }, "component/harness/verifier")).toThrow(/Credentials/);
 });
 
 
@@ -301,7 +301,7 @@ test("Python task declarations are preserved and cannot use a shell stub", async
   const root = await fixture('[verifier]\nimport_path = "fixture.verifier:Verifier"\n');
   const prepare = (verifier: Parameters<typeof loadGenericHarborTask>[4]) => loadGenericHarborTask(join(root, "tasks/example"), root, "example", parseHarborConfig({}), verifier, signal());
   await expect(prepare(new HarborShellVerifier())).rejects.toThrow(/Python/);
-  const privateVerifier = { async prepare(task: import("../../src/core/contracts/verifier.js").VerificationTask) { return { ...task }; }, async verify() { return { rewards: { reward: 1 }, details: {} }; } };
+  const privateVerifier = { async prepare(task: import("../../src/domains/harness/contracts/verifier.js").VerificationTask) { return { ...task }; }, async verify() { return { rewards: { reward: 1 }, details: {} }; } };
   expect((await prepare(privateVerifier)).verification).toMatchObject({ descriptor: { importPath: "fixture.verifier:Verifier" } });
 });
 

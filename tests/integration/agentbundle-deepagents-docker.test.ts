@@ -1,3 +1,4 @@
+import { executionAccess } from "../../src/core/validation/environment-access.js";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { tmpdir } from "node:os";
@@ -9,7 +10,7 @@ import { DockerEnvironment } from "../../src/plugins/environments/docker/environ
 import { buildFileManifest } from "../../src/core/artifacts/artifacts.js";
 import { fingerprintConfig } from "../../src/core/results/run-manifest.js";
 import { deepagentsDockerRuntimeInstallation } from "../../src/runtimes/deepagents/runtime.js";
-import { AgentBundleSolver } from "../../src/plugins/solvers/agentbundle.js";
+import { AgentBundleSolver } from "../../src/domains/harness/solvers/agentbundle.js";
 import type { JsonValue } from "../../src/core/contracts/task.js";
 
 const execFileAsync = promisify(execFile);
@@ -52,8 +53,8 @@ test.skipIf(!dockerEnabled || !hostUv)(
           ],
           installation,
         },
-        { root, agent: agentDir, verifier: join(root, "verifier"), artifacts: join(root, "artifacts") },
-        "solve",
+        { root, execution: agentDir, validation: join(root, "verifier"), products: join(root, "artifacts") },
+        executionAccess,
         signal,
       );
       try {
@@ -74,14 +75,14 @@ test.skipIf(!dockerEnabled || !hostUv)(
         const prepared = await solver.prepare(
           session,
           {
-            key: { runId: "run-it", taskId: "test:0", attemptId: "attempt-1" },
-            paths: { root, agent: agentDir, verifier: join(root, "verifier"), artifacts: join(root, "artifacts") },
+            key: { runId: "run-it", unitId: "test:0", attemptId: "attempt-1" },
+            paths: { root, execution: agentDir, validation: join(root, "verifier"), products: join(root, "artifacts") },
             signal,
           },
         );
         const result = await prepared.solve({ id: "test:0", prompt: marker }, {
-          key: { runId: "run-it", taskId: "test:0", attemptId: "attempt-1" },
-          paths: { root, agent: agentDir, verifier: join(root, "verifier"), artifacts: join(root, "artifacts") },
+          key: { runId: "run-it", unitId: "test:0", attemptId: "attempt-1" },
+          paths: { root, execution: agentDir, validation: join(root, "verifier"), products: join(root, "artifacts") },
           signal,
         });
         expect(result.finalText).toContain(`Answer: ${marker}`);

@@ -4,7 +4,7 @@
 
 [Network configuration](network.md)
 
-Image acquisition has two configuration levels:
+The following settings apply to Docker images prepared by Evaluator. Put them in the file selected by `--network`. Inference tests use the existing service at `evaluation.target.service`. Built-in operator tests use the local runtime. Docker downloads have two configuration levels.
 
 1. Select a default with `docker.pull.method` for shared images and task images without a benchmark-specific setting. Examples: [Docker native pull](#docker-native-pull), [Node.js backend](#nodejs-download-backend), and [skopeo backend](#skopeo-download-backend).
 2. Optionally add `docker.benchmarks.<benchmark>` to select acquisition for a specific benchmark's task images. Example: [add ModelScope task image downloads to the default configuration](#download-task-images-from-modelscope).
@@ -144,7 +144,7 @@ If ModelScope or Hugging Face returns `404` for a task image, or the download ex
 
 Evaluator checks the downloaded image's platform and ID, then imports it under a temporary reference. Images with the same ID reuse one local reference, and the publisher's tags are discarded. Follow the steps below to compare a downloaded image with the original registry image.
 
-Select the platform with `environment.platform`. The value `auto` uses the execution node's native platform. Evaluator reuses an existing image for the same URL and can load the cached image file again after cleanup. Each URL has its own download record. Use a new version URL when publishing an update.
+When the task does not specify a platform, use `environment.config.platform` or the shorthand `environment.platform` in the experiment. The value `auto` uses the execution node’s native platform. See [platform selection](deployment/docker-platform.md). Evaluator reuses an existing image for the same URL and can load the cached image file again after cleanup. Each URL has its own download record. Use a new version URL when publishing an update.
 
 The Evaluator ModelScope repository hosts official task images for selected benchmarks. Check its file tree for available images. [ModelScope repository](https://www.modelscope.cn/datasets/evolving-foundry/ember-evaluator) · [Single-file and batch upload guide (Chinese)](../development/image-archives.md#上传到-modelscope)
 

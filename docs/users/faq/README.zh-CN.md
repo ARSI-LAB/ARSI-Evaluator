@@ -16,9 +16,13 @@ Evaluator 导入内置插件时会用到 AgentBundle SDK，因此即使选择 Si
 
 先[注册全局 CLI](../installation.zh-CN.md#安装全局命令)，并确认在同一个 Linux、WSL 或 Windows 环境中运行。跨目录时传入 YAML 的绝对路径；配置内部相对路径仍以 YAML 所在目录为基准，`--patch` 则以当前工作目录为基准，见[任意目录运行](../installation.zh-CN.md#在任意目录运行)。
 
+### 配置里应该把模型写在哪里？
+
+智能体做题时，把模型写在 `services`，用 `evaluation.solver.service` 选择。测推理服务时，使用 `evaluation.target.service` 或在 `targets.yaml` 中登记目标。测现有算子只需提供候选清单和运行环境。各有一份示例，见[配置指南](../config.zh-CN.md)。
+
 ### doctor 通过后，为什么正式运行仍可能失败？
 
-`doctor` 检查部分下载和 Docker 构建操作，不发送模型请求。`not-checked` 表示该项未完成检查。即使检查通过，仍需先预热、再选少量题目实际运行，见[快速上手](../quick-start.zh-CN.md#4-先检查再运行)。
+`doctor` 只检查当前实验能提前确认的条件，`not-checked` 表示还没查到。做题可先试一两题。压测服务可先选一个并发档。算子要在真实设备上运行才能确认结果。具体步骤见[快速上手](../quick-start.zh-CN.md#4-先检查再运行)。
 
 ## 下载、容器与资源
 
@@ -74,11 +78,11 @@ replay 完整执行有限 Trace，包含冷启动、等待和排空，与正式 
 
 ### 执行成功、零分、无效和清理失败有什么区别？
 
-命令成功退出表示流程完成，不表示模型答对。查看 `executionStatus`、`scoreStatus` 和 `cleanupStatus`，不要只看错误文本或进程退出码。合法零分、Agent 超时、基础设施失败和缺失评分的处理见[评分说明](../reference/scoring.zh-CN.md)和[错误码](../reference/errors.zh-CN.md)。
+打开[每次尝试的结果](../reference/results.zh-CN.md)。`executionStatus` 表示程序有没有跑完，`assessment.status` 表示能不能采用这次结论，`cleanupStatus` 表示资源是否确认释放。只有检查对错的项目才有 `assessment.passed`。合法零分、超时和缺少评分的例子见[评分说明](../reference/scoring.zh-CN.md)和[错误码](../reference/errors.zh-CN.md)。
 
 ### 为什么修改配置后不能续跑原 run？
 
-续跑要求来源、选题、模型配置、外部插件及待评测 Bundle、Harness 版本匹配。Evaluator 代码允许更新并重新构建后续跑，已有有效结果会保留，其他任务使用新代码执行。更换题数、并发、准备方式或模型后应新建 run；原结果保留后仍可离线报告，见[续跑说明](../usage.zh-CN.md#续跑与重建报告)。
+先看 `manifest.json` 中的 `protocol.recovery`。`single-run` 表示本次结果来自一次独立的在线压测。要重新测量，请启动新运行。`resume` 则表示这种评测支持续跑，需要保持选题、来源、配置、插件和被测程序匹配。切换题数、模型或并发时，请新建运行。旧格式结果用当时的版本查看。详见[续跑说明](../usage.zh-CN.md#续跑与重建报告)。
 
 ## 调试日志
 

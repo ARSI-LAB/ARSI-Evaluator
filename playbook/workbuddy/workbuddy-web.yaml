@@ -1,4 +1,4 @@
-# Web 默认使用 default 服务作为裁判；可通过 benchmark.verifier.service 指定独立服务。
+# Web 默认使用 default 服务作裁判。独立裁判服务填在 evaluation.verifier.service。
 services:
   default:
     model: ${MODEL_NAME}

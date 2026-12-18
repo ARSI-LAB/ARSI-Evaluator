@@ -1,3 +1,4 @@
+import { harnessProtocol } from "../../../src/domains/harness/benchmarks/protocol.js";
 import { mkdir, writeFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
@@ -6,7 +7,7 @@ import type { LoadedConfig } from "../../../src/config/loaded.js";
 import type { EnvironmentSession, PublicTask, SourceLock } from "../../../src/index.js";
 import { LocalRunStore } from "../../../src/plugins/stores/local.js";
 import { LocalScheduler } from "../../../src/plugins/schedulers/local/scheduler.js";
-import { trajectoryLines } from "../results/store-fixture.js";
+import { harnessIdentity, fixtureTrajectory } from "../results/store-fixture.js";
 
 export const source: SourceLock = { source: "fixture", revision: "immutable", files: [], metadata: {} };
 export function harness(root: string, options: { fail?: string | readonly string[]; transfer?: boolean; wait?: boolean; missingSession?: boolean } = {}) {
@@ -17,7 +18,13 @@ export function harness(root: string, options: { fail?: string | readonly string
     events.push(event);
     if (options.fail === event || (Array.isArray(options.fail) && options.fail.includes(event))) throw new Error(`injected ${event}`);
   };
-  const components: RunComponents = {
+  const components: Omit<RunComponents, "benchmark"> & {
+    benchmark: import("../../../src/index.js").HarnessBenchmark;
+    solver: import("../../../src/index.js").Solver;
+  } = {
+    protocol: harnessProtocol, protocolIdentity: harnessIdentity,
+    get domain() { return new Map([["solver", { contract: "harness.solver@1", value: this.solver }]]); },
+    get executor() { return this.solver; },
     store, scheduler: new LocalScheduler(2), pluginVersions: { fixture: "1" },
     metrics: [], reporter: { async render() { return "fixture"; } },
     benchmark: {
@@ -26,7 +33,7 @@ export function harness(root: string, options: { fail?: string | readonly string
       async prepare(ref) {
         step("prepare");
         return {
-          input: { id: ref.id, prompt: "Public question", hidden: "private-solution" }, verification: { expected: "private-solution" },
+          id: ref.id, input: { id: ref.id, prompt: "Public question", hidden: "private-solution" }, verification: { expected: "private-solution" },
           solveEnv: { workdir: ".", image: null, initialFiles: [], runtime: [] },
           verifyEnv: options.transfer ? { workdir: ".", image: null, initialFiles: [], runtime: [] } : null,
           transfer: options.transfer ? { kind: "workspace-archive", workdir: ".", extraPaths: [] } : null,
@@ -39,12 +46,13 @@ export function harness(root: string, options: { fail?: string | readonly string
       },
     },
     environment: {
-      async prepare(spec, paths, phase) {
+      async prepare(spec, paths, access) {
+        const phase = access.materials === "public" ? "solve" : "verify";
         step(`${phase}.environment`);
         if (phase === "solve" && !spec.runtime.some(requirement => requirement.name === "node")) throw new Error("solver runtime lost");
         const workspace = join(root, "workspaces", paths.root.split(/[\\/]/).at(-1)!, phase); await mkdir(workspace, { recursive: true });
         const session: EnvironmentSession = {
-          id: `${phase}-id`, workdir: workspace, agentOutputDir: paths.agent, verifierOutputDir: paths.verifier,
+          id: `${phase}-id`, workdir: workspace, executionOutputDir: paths.execution, validationOutputDir: paths.validation,
           metadata: { phase, fixture: true },
           async start() { throw new Error("unused fixture start"); },
           async upload() { throw new Error("unused fixture upload"); },
@@ -65,25 +73,26 @@ export function harness(root: string, options: { fail?: string | readonly string
     solver: {
       requirements: () => [{ name: "node", version: "24", platform: "any" }],
       async solve(input, _session, context) {
-        inputs.push(input); await writeFile(join(context.paths.agent, "trajectory.jsonl"), trajectoryLines([1], context.key));
+        inputs.push(input); await writeFile(join(context.paths.execution, "trajectory.json"), fixtureTrajectory([1], context.key));
         step("solve"); entered.resolve();
         if (options.wait) await new Promise<void>((_resolve, reject) => {
           if (context.signal.aborted) reject(context.signal.reason);
           else context.signal.addEventListener("abort", () => reject(context.signal.reason), { once: true });
         });
-        await writeFile(join(context.paths.agent, "trajectory.jsonl"), trajectoryLines([1, 2], context.key));
-        if (!options.missingSession) await writeFile(join(context.paths.agent, "session.jsonl"), '{"fixture":true}\n');
+        await writeFile(join(context.paths.execution, "trajectory.json"), fixtureTrajectory([1, 2], context.key));
+        if (!options.missingSession) await writeFile(join(context.paths.execution, "session.jsonl"), '{"fixture":true}\n');
         return { finalText: "Answer: 42", usage: { inputTokens: 2, outputTokens: 3, totalTokens: 5 } };
       },
     },
   };
-  const config: LoadedConfig = {
+  const config: LoadedConfig & { experiment: { components: { solver: import("../../../src/index.js").ComponentSelection } } } = {
     experiment: {
       services: { default: { name: "fixture", provider: "openai", endpoint: "http://fixture.invalid", api: "openai-completions" } },
-      benchmark: { name: "fixture", config: {} }, solver: { name: "fixture", config: {}, service: "default" },
+      benchmark: { name: "fixture", config: {} }, protocol: "harness", runtimeSlot: "solver",
+      components: { solver: { name: "fixture", config: {}, service: "default" } },
       environment: { name: "fixture", config: {} }, metrics: [], reporter: { name: "fixture", config: {} },
       store: { name: "local", config: {} }, scheduler: { name: "local", config: { concurrency: 2 } },
-      run: { maxTasks: null, taskIds: null, timeoutSeconds: 10 }, output: { directory: join(root, "runs") },
+      run: { maxUnits: null, unitIds: null, timeoutSeconds: 10 }, output: { directory: join(root, "runs") },
     },
     persisted: { fixture: true }, auths: { default: { value: "fixture-key", reference: null } },
   };

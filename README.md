@@ -115,22 +115,32 @@ Run arsi-evaluator --help to verify the CLI and confirm that you can discover an
 
 ### Manual Installation
 
-#### 1. Install the CLI
+#### 1. Set Up Your Environment
 
-You need Node.js 24.x (at least 24.22.1), pnpm 11 or 12, and Git. If pnpm is missing, run `npm install -g pnpm`.
+You need Node.js 24.x (24.22.1 or later), Git, and pnpm. We recommend pnpm 11.22.0 for new installations.
+
+If pnpm is already installed and its global bin directory is on your `PATH`, skip to step 2. If only the global bin directory needs configuring, run just `pnpm setup`.
+
+```bash
+npm install -g pnpm@11.22.0
+pnpm setup
+```
+
+After running `pnpm setup`, reopen your terminal.
+
+#### 2. Install the CLI
 
 ```bash
 git clone https://github.com/ARSI-LAB/ARSI-Evaluator.git arsi-evaluator
 cd arsi-evaluator
 pnpm install --frozen-lockfile
-pnpm build
 pnpm add -g .
 arsi-evaluator --help
 ```
 
-The help output confirms the CLI is installed.
+The help output confirms the CLI is installed. pnpm builds the CLI automatically during installation. Keep the repository and its dependencies in place because the global command links to this directory.
 
-#### 2. Install the Agent Skill (Optional)
+#### 3. Install the Agent Skill (Optional)
 
 Run the following commands in your target project to install the Skills for your coding agent.
 

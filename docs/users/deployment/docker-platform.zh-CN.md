@@ -19,7 +19,7 @@ environment:
 
 仅支持 `linux/amd64`、`linux/arm64`，不按 Benchmark 名称猜测架构，也不通过修改 Dockerfile 将一种架构转换为另一种。
 
-WorkBuddy 的可复制 Playbook 用以下配置补充其 amd64 镜像要求，不需要其他平台选项：
+WorkBuddy 的 Code、Office 和 Web 默认使用 amd64 任务镜像。其他 Docker 实验也可以在 YAML 中指定所需平台。
 
 ```yaml
 environment:
@@ -38,6 +38,6 @@ DeepSWE 1.1 的任务 TOML 只声明 Linux 和预制镜像地址，没有架构�
 
 Local 和 Ray 使用同一解析及检测逻辑。Ray 的 `auto` 在实际 worker 的 Docker daemon 上解析，而不是采用协调端机器的架构；已准备任务仍绑定准备节点。混合架构集群按容量调度，不会自动优先选择原生架构节点；需要避免模拟时，应使用与任务镜像匹配的执行节点。
 
-外部 Benchmark 可通过公开契约在 `solveEnv`、`verifyEnv` 中分别声明 `platform`，无需增加专属配置或核心分支。环境提前安装 solver 时会接收相应任务环境，避免自动平台与任务声明不同导致安装到错误架构。
+开发智能体题库时，可在 `harness` 任务的 `solveEnv` 和 `verifyEnv` 分别声明 `platform`。作答工具也会按对应任务环境安装。推理服务与算子运行环境由各自的评测方式决定，见[架构说明](../../development/architecture.md)。
 
 [返回用户手册](../README.zh-CN.md) · [快速上手](../quick-start.zh-CN.md)

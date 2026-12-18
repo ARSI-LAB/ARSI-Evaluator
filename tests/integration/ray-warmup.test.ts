@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { RayScheduler } from "../../src/plugins/schedulers/ray/scheduler.js";
 import { warmupSelectedTasks } from "../../src/application/warmup.js";
-import { planBenchmarkRun } from "../../src/plugins/benchmarks/shared/plan-run.js";
+import { planBenchmarkRun } from "../../src/domains/harness/benchmarks/plan-run.js";
 import type { RayResult } from "../../src/infrastructure/ray/client.js";
 import type { RemoteJob } from "../../src/infrastructure/ray/protocol.js";
 import type { ReceiverServerOptions } from "../../src/infrastructure/transfer/https.js";
@@ -48,7 +48,7 @@ async function fixture(count = 6) {
   const scheduler = new RayScheduler({ endpoint: "local", pythonExecutable: "unused", startupTimeoutMs: 1000,
     heartbeatTimeoutMs: 1000, cancelGraceMs: 1000, collector: { certFile: cert, keyFile: cert,
       tokenEnv: "WARMUP_RAY_TOKEN", host: "127.0.0.1", port: 0 } },
-  { configDirectory: root, solverService: "default", resolvePath: path => path,
+  { configDirectory: root, serviceName: "default", resolvePath: path => path,
     services: { default: { model: { name: "fixture", endpoint: null, provider: null, api: "openai-completions" },
       auth: { value: "", reference: "WARMUP_MODEL_API_KEY" } } } });
   components.scheduler = scheduler;
@@ -70,11 +70,11 @@ test("six warmup tasks go to exactly one of two nodes; coordinator never prepare
   const solve = vi.spyOn(components.solver, "solve"), verify = vi.spyOn(components.benchmark, "verify");
   const execute = vi.spyOn(components.scheduler, "executeReady");
   const result = await warmupSelectedTasks(components, config, new AbortController().signal);
-  expect(result.status).toBe("ready"); expect(result.readyTaskIds).toHaveLength(6);
-  expect(result.placements.filter(item => item.nodeId === "node-a").map(item => item.taskId)).toEqual(["t0", "t2", "t4"]);
-  expect(result.placements.filter(item => item.nodeId === "node-b").map(item => item.taskId)).toEqual(["t1", "t3", "t5"]);
+  expect(result.status).toBe("ready"); expect(result.readyUnitIds).toHaveLength(6);
+  expect(result.placements.filter(item => item.nodeId === "node-a").map(item => item.unitId)).toEqual(["t0", "t2", "t4"]);
+  expect(result.placements.filter(item => item.nodeId === "node-b").map(item => item.unitId)).toEqual(["t1", "t3", "t5"]);
   expect(bridge.submit).toHaveBeenCalledTimes(6);
-  expect(new Set(bridge.submit.mock.calls.map(([remote]) => remote.job.taskId)).size).toBe(6);
+  expect(new Set(bridge.submit.mock.calls.map(([remote]) => remote.job.unitId)).size).toBe(6);
   expect(bridge.server.mock.calls[0]?.[0].receiver).toBeUndefined();
   expect(bridge.env.WARMUP_MODEL_API_KEY).toBeUndefined();
   for (const call of [create, allocate, solve, verify, execute]) expect(call).not.toHaveBeenCalled();
@@ -95,9 +95,9 @@ test("capacity weighting and node ordering are the same for warmup and formal pr
   await scheduler.setup({ run, safeConfig: config.persisted, store: components.store }, new AbortController().signal);
   const refs = []; for await (const ref of components.benchmark.enumerate(source, new AbortController().signal)) refs.push(ref);
   const plan = await components.benchmark.planRun!(refs, source, new AbortController().signal);
-  const prepared = await scheduler.prepareTasks(refs.map(ref => ({ runId: run.runId, taskId: ref.id, ref,
+  const prepared = await scheduler.prepareUnits(refs.map(ref => ({ runId: run.runId, unitId: ref.id, unit: { id: ref.id, directory: ref.id, dimensions: null }, ref,
     attemptId: `attempt-${ref.id}`, configFingerprint: run.configFingerprint })), plan, {
-    previous: [], sensitiveValues: [], store: { async updateRun() {} }, prepareTask: async () => { throw new Error("coordinator preparation is forbidden"); },
+    previous: [], sensitiveValues: [], store: { async updateRun() {} }, prepareUnit: async () => { throw new Error("coordinator preparation is forbidden"); },
   }, new AbortController().signal);
   expect(prepared.placements).toEqual(warmed.placements);
   for (const [remote] of bridge.submit.mock.calls) {
@@ -109,21 +109,21 @@ test("capacity weighting and node ordering are the same for warmup and formal pr
 test("nodes with no assigned task receive no preparation request", async () => {
   const { components, config } = await fixture(1);
   const result = await warmupSelectedTasks(components, config, new AbortController().signal);
-  expect(result.placements).toEqual([{ taskId: "t0", nodeId: "node-a" }]);
+  expect(result.placements).toEqual([{ unitId: "t0", nodeId: "node-a" }]);
   expect(bridge.submit).toHaveBeenCalledTimes(1);
 });
 
 test("a failed task keeps its placement and cannot be counted as ready or moved to another node", async () => {
   const { components, config } = await fixture();
   config.experiment.run.onError = "continue";
-  bridge.submit.mockImplementation(async remote => remote.job.taskId === "t1"
+  bridge.submit.mockImplementation(async remote => remote.job.unitId === "t1"
     ? { type: "failed", attemptId: remote.job.attemptId, code: "ENV_PREPARATION_FAILED", retired: true, originalName: "Error" }
     : { type: "prepared", attemptId: remote.job.attemptId, result: { nodeId: remote.preparation!.nodeId, hostname: "host", preparationDigest: "b".repeat(64) } });
   const result = await warmupSelectedTasks(components, config, new AbortController().signal);
-  expect(result).toMatchObject({ status: "error", failures: [{ taskId: "t1" }] });
-  expect(result.readyTaskIds).not.toContain("t1");
-  expect(result.placements.find(item => item.taskId === "t1")).toEqual({ taskId: "t1", nodeId: "node-b" });
-  expect(bridge.submit.mock.calls.filter(([job]) => job.job.taskId === "t1")).toHaveLength(1);
+  expect(result).toMatchObject({ status: "error", failures: [{ unitId: "t1" }] });
+  expect(result.readyUnitIds).not.toContain("t1");
+  expect(result.placements.find(item => item.unitId === "t1")).toEqual({ unitId: "t1", nodeId: "node-b" });
+  expect(bridge.submit.mock.calls.filter(([job]) => job.job.unitId === "t1")).toHaveLength(1);
 });
 
 test("unconfirmed remote retirement stops the preparation round", async () => {

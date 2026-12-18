@@ -2,12 +2,12 @@ import type { AttemptRecord, AttemptSummary, RunManifest } from "../contracts/re
 import { lstat, readFile, readdir, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { checkedPath } from "../artifacts/artifacts.js";
-import { selectAttemptRecords } from "../results/task-result-resolver.js";
+import { selectAttemptRecords } from "../results/unit-result-resolver.js";
 import { isEvaluationComplete } from "../results/evaluation-outcome.js";
 import { isEvaluatorRuntimeId } from "../results/runtime-identity.js";
 
 import { ResumeError } from "./resume-error.js";
-export type ResumePlan = { skipTaskIds: string[]; restartTaskIds: string[] };
+export type ResumePlan = { skipUnitIds: string[]; restartUnitIds: string[] };
 
 export function assertResumePluginVersions(previous: Record<string, string>, current: Record<string, string>): void {
   const names = new Set([...Object.keys(previous), ...Object.keys(current)]);
@@ -19,7 +19,7 @@ export function assertResumePluginVersions(previous: Record<string, string>, cur
 
 
 export function assertResumable(run: RunManifest): void {
-  if (run.resultLayout) throw new ResumeError("CONFIG_INVALID", "Inference measurements are single-run; start a new run to measure again.");
+  if (run.protocol.recovery === "single-run") throw new ResumeError("CONFIG_INVALID", "This protocol is single-run; start a new run to measure again.");
 }
 
 export function planResume(run: RunManifest, attempts: AttemptSummary[], configFingerprint: string): ResumePlan {
@@ -31,11 +31,11 @@ export function planResume(run: RunManifest, attempts: AttemptSummary[], configF
   const completed = new Set(
     selectAttemptRecords(run, attempts)
       .filter(isEvaluationComplete)
-      .map(record => record.key.taskId),
+      .map(record => record.key.unitId),
   );
   return {
-    skipTaskIds: run.taskIds.filter(id => completed.has(id)),
-    restartTaskIds: run.taskIds.filter(id => !completed.has(id)),
+    skipUnitIds: run.units.map(unit => unit.id).filter(id => completed.has(id)),
+    restartUnitIds: run.units.map(unit => unit.id).filter(id => !completed.has(id)),
   };
 }
 

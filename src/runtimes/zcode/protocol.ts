@@ -1,6 +1,6 @@
 import type { ProcessHandle } from "../../core/contracts/environment.js";
-import type { SolveResult } from "../../core/contracts/result.js";
-import type { AttemptContext } from "../../core/contracts/solver.js";
+import type { SolveResult } from "../../domains/harness/contracts/result.js";
+import type { AttemptContext } from "../../core/contracts/component.js";
 import { classifyError } from "../../core/errors/classify.js";
 import { redactDiagnostic } from "../../core/errors/diagnostics.js";
 import { EvaluatorError } from "../../core/errors/evaluator-error.js";
@@ -38,7 +38,7 @@ export function consumeZCode(handle: ProcessHandle, context: AttemptContext, sec
       if (terminal === "failed" || exit.code !== 0 || exit.signal !== null) {
         const fallbackCode = terminal === "failed" ? "SOLVER_RESULT_INCOMPLETE" : "SOLVER_PROCESS_CRASHED";
         const failure = classifyError(new Error(diagnostic || stderr || "ZCode did not complete its turn"), {
-          phase: "solve", component: "zcode", fallbackCode,
+          phase: "execute", stage: "solve", service: "model", component: "zcode", fallbackCode,
         });
         throw new EvaluatorError(failure.code, failure.message, failure.details);
       }

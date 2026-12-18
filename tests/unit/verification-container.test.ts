@@ -2,8 +2,8 @@ import type { SpawnOptions } from "node:child_process";
 import { afterEach, expect, test, vi } from "vitest";
 import { recoverDockerAttempts } from "../../src/infrastructure/containers/recovery.js";
 import type { DockerCommand } from "../../src/infrastructure/containers/runtime-contract.js";
-import { humanevalDefinition } from "../../src/plugins/benchmarks/agent-harness/definitions/humaneval.js";
-import { createVerifierContainer, materializeVerifierImage } from "../../src/plugins/verifiers/shared/container.js";
+import { humanevalDefinition } from "../../src/domains/harness/benchmarks/definitions/humaneval.js";
+import { createVerifierContainer, materializeVerifierImage } from "../../src/domains/harness/verifiers/shared/container.js";
 
 const state = vi.hoisted(() => ({ calls: [] as string[][], missing: false, started: true, removalError: false,
   exitCode: 0, script: "", image: "sha256:" + "a".repeat(64) }));
@@ -27,8 +27,8 @@ vi.mock("node:child_process", async importOriginal => {
   } };
 });
 afterEach(() => { state.calls.length = 0; state.missing = false; state.started = true; state.removalError = false; state.exitCode = 0; state.script = ""; });
-const key = { runId: "run", taskId: "task", attemptId: "attempt" };
-const paths = { root: ".", agent: ".", verifier: ".", artifacts: "." };
+const key = { runId: "run", unitId: "task", attemptId: "attempt" };
+const paths = { root: ".", execution: ".", validation: ".", products: "." };
 const solved = { finalText: "    return 42", usage: { inputTokens: null, outputTokens: null, totalTokens: null } };
 const signal = () => AbortSignal.timeout(5000);
 
@@ -40,7 +40,7 @@ test("missing verifier images are pulled during materialization and resolved to 
 
 test("Docker recovery looks up and verifies the ARSI-Evaluator attempt labels", async () => {
   const id = "a".repeat(12);
-  const labels = { "arsi-evaluator.run": "run", "arsi-evaluator.task": "task", "arsi-evaluator.attempt": "attempt", "arsi-evaluator.phase": "verify" };
+  const labels = { "arsi-evaluator.run": "run", "arsi-evaluator.unit": "task", "arsi-evaluator.attempt": "attempt", "arsi-evaluator.phase": "verify" };
   const docker = vi.fn<DockerCommand>()
     .mockResolvedValueOnce({ stdout: id, stderr: "" })
     .mockResolvedValueOnce({ stdout: JSON.stringify([{ Config: { Labels: labels } }]), stderr: "" })
@@ -48,7 +48,7 @@ test("Docker recovery looks up and verifies the ARSI-Evaluator attempt labels", 
   await recoverDockerAttempts(docker, [key], signal());
   expect(docker.mock.calls.map(([args]) => args)).toEqual([
     ["ps", "--all", "--quiet", "--filter", "label=arsi-evaluator.run=run",
-      "--filter", "label=arsi-evaluator.task=task", "--filter", "label=arsi-evaluator.attempt=attempt"],
+      "--filter", "label=arsi-evaluator.unit=task", "--filter", "label=arsi-evaluator.attempt=attempt"],
     ["inspect", id],
     ["rm", "--force", id],
   ]);
@@ -62,13 +62,13 @@ test.each([0, 1])("HumanEval requires completed tests in a prepared, labelled of
     process.exit(${code}); });`;
   const runtime = humanevalDefinition.verificationRuntime!({ dockerExecutable: "fixture" });
   const defined = humanevalDefinition.prepare("task", { selection: "test", value: { prompt: "def answer():\n", test: "def check(f): assert f() == 42", entry_point: "answer" } }, 0, null);
-  const task = { ...defined, solveEnv: { workdir: ".", image: null, runtime: [], initialFiles: [] }, verifyEnv: null, transfer: null };
+  const task = { id: defined.input.id, ...defined, solveEnv: { workdir: ".", image: null, runtime: [], initialFiles: [] }, verifyEnv: null, transfer: null };
   const receipt = await runtime.materialize(task, signal());
   expect(state.calls.map(args => args[0])).toEqual(["image"]);
   const handle = await runtime.prepare(task, receipt, { key, paths, signal: signal() });
   const creation = state.calls.find(args => args[0] === "create")!;
   expect(creation).toEqual(expect.arrayContaining(["--pull", "never", "--network", "none", "--read-only", "--pids-limit", "64", state.image,
-    "arsi-evaluator.run=run", "arsi-evaluator.task=task", "arsi-evaluator.attempt=attempt", "arsi-evaluator.phase=verify"]));
+    "arsi-evaluator.run=run", "arsi-evaluator.unit=task", "arsi-evaluator.attempt=attempt", "arsi-evaluator.phase=verify"]));
   expect(state.calls.some(args => args[0] === "start")).toBe(false);
   try { expect(await handle.verify(solved, null, signal())).toMatchObject({ score: code === 0 ? 1 : 0, passed: code === 0, details: { timedOut: false } }); }
   finally { await handle.dispose(signal()); }
@@ -89,7 +89,7 @@ test("HumanEval exit zero without a completion marker is a failed answer", async
   const defined = humanevalDefinition.prepare("task", { selection: "test", value: {
     prompt: "def answer():\n", test: "def check(f): assert f() == 42", entry_point: "answer",
   } }, 0, null);
-  const task = { ...defined, solveEnv: { workdir: ".", image: null, runtime: [], initialFiles: [] }, verifyEnv: null, transfer: null };
+  const task = { id: defined.input.id, ...defined, solveEnv: { workdir: ".", image: null, runtime: [], initialFiles: [] }, verifyEnv: null, transfer: null };
   const receipt = await runtime.materialize(task, signal());
   const handle = await runtime.prepare(task, receipt, { key, paths, signal: signal() });
   try {

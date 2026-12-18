@@ -1,3 +1,4 @@
+import { executionAccess, privateAccess } from "../../src/core/validation/environment-access.js";
 import { NetworkRuntime } from "../../src/infrastructure/network/runtime.js";
 import { createHash } from "node:crypto";
 import { create } from "tar";
@@ -76,7 +77,7 @@ else if (args[0] === "build") {
   const actual = reference === "fixture/arm-only" ? process.env.EVALUATOR_TEST_IMAGE_PLATFORM :
     args.includes("--platform") ? args[3] : "linux/amd64";
   if (process.env.EVALUATOR_TEST_NODE_MIRROR && reference.startsWith("node:")) { console.error("No such image"); process.exit(1); }
-  if (reference.includes(":solve-task-") || process.env.EVALUATOR_TEST_RUNTIME_ID && reference.includes("-runtime-")) { console.error("No such image"); process.exit(1); }
+  if (reference.includes(":solve-task-") || reference.includes(":verify-task-") || process.env.EVALUATOR_TEST_RUNTIME_ID && reference.includes("-runtime-")) { console.error("No such image"); process.exit(1); }
   if (args.some(arg => arg.includes("-archive-")) && !fs.existsSync(log + ".loaded")) { console.error("No such image"); process.exit(1); }
   if ((isPin(reference) || isRegistryFixture(reference)) && !fs.existsSync(pinFile(reference))) { console.error("No such image"); process.exit(1); }
   if (process.env.EVALUATOR_TEST_SIDECAR_INDEX) {
@@ -153,7 +154,7 @@ test("per-task pip constraints reach the build snapshot and change the cached im
   for (const constraints of [[], ["pytest<8"], ["pytest>=9"]]) {
     await rm(log, { force: true }); await rm(log + ".constraints", { force: true });
     const environment = new DockerEnvironment({ dockerExecutable: "fixture-docker", buildPipConstraints: { "*": ["anyio<4.15"], example: constraints } });
-    await environment.materialize(spec, AbortSignal.timeout(15_000), undefined, undefined, { taskId: "example", phase: "solve" });
+    await environment.materialize(spec, AbortSignal.timeout(15_000), undefined, undefined, { unitId: "example", access: executionAccess });
     const built = await readFile(log, "utf8");
     expect(built.includes("ENV PIP_CONSTRAINT=")).toBe(Boolean(constraints.length));
     if (constraints.length) expect(await readFile(log + ".constraints", "utf8")).toBe(constraints.join("\n") + "\n");
@@ -168,7 +169,7 @@ test("per-task pip constraints reach the build snapshot and change the cached im
 test("pip constraints for another task do not alter an explicit pytest>=9 build", async () => {
   const { spec, log } = await fixture("FROM fixture/base\nRUN pip install 'pytest>=9'\n");
   const environment = new DockerEnvironment({ dockerExecutable: "fixture-docker", buildPipConstraints: { old: ["pytest<8"] } });
-  await environment.materialize(spec, AbortSignal.timeout(15_000), undefined, undefined, { taskId: "constructor", phase: "solve" });
+  await environment.materialize(spec, AbortSignal.timeout(15_000), undefined, undefined, { unitId: "constructor", access: executionAccess });
   const built = await readFile(log, "utf8");
   expect(built).not.toContain("PIP_CONSTRAINT");
   expect(built).toContain("RUN pip install 'pytest>=9'");
@@ -179,11 +180,11 @@ test("materialization reuses a source reference and shares the solve result acro
   vi.stubEnv("EVALUATOR_TEST_COMMAND_LOG", log + ".commands");
   vi.stubEnv("EVALUATOR_TEST_RUNTIME_ID", "sha256:" + "f".repeat(64));
   const signal = AbortSignal.timeout(15_000);
-  const context = { taskId: "terminal-bench/atrx-vep-crispr", phase: "solve" as const };
+  const context = { unitId: "terminal-bench/atrx-vep-crispr", access: executionAccess };
   const main = { ...spec, image: "fixture/base", services: { redis: { image: "fixture/redis", properties: {} } } };
   const a = await environment.materialize(main, signal, undefined, undefined, context);
-  const b = await environment.materialize(main, signal, undefined, undefined, { ...context, taskId: "terminal-bench/other" });
-  const verify = await environment.materialize(main, signal, undefined, undefined, { ...context, phase: "verify" });
+  const b = await environment.materialize(main, signal, undefined, undefined, { ...context, unitId: "terminal-bench/other" });
+  const verify = await environment.materialize(main, signal, undefined, undefined, { ...context, access: privateAccess });
   expect(a.prepared).toMatchObject({ baseImage: { pinnedReference: "fixture/base" },
     runtime: { image: "arsi-evaluator/base:linux-amd64-solver-runtime" } });
   expect(verify.prepared).toMatchObject({ baseImage: { pinnedReference: "fixture/base" },
@@ -203,9 +204,9 @@ test("moving a source tag gives the next task a different final image key", asyn
   const main = { ...spec, image: "fixture/mutable" };
   const firstId = `sha256:${"a".repeat(64)}`;
   const secondId = `sha256:${"c".repeat(64)}`;
-  const first = await environment.materialize(main, signal, undefined, undefined, { taskId: "first", phase: "solve" });
+  const first = await environment.materialize(main, signal, undefined, undefined, { unitId: "first", access: executionAccess });
   vi.stubEnv("EVALUATOR_TEST_MUTABLE_ID", secondId);
-  const second = await environment.materialize(main, signal, undefined, undefined, { taskId: "second", phase: "solve" });
+  const second = await environment.materialize(main, signal, undefined, undefined, { unitId: "second", access: executionAccess });
   expect(first.prepared).toMatchObject({ baseImage: { id: firstId, pinnedReference: "fixture/mutable" } });
   expect(second.prepared).toMatchObject({ baseImage: { id: secondId, pinnedReference: "fixture/mutable" } });
   expect(first.prepared).not.toEqual(second.prepared);
@@ -222,7 +223,7 @@ test.each([
   vi.stubEnv("EVALUATOR_TEST_COMMAND_LOG", log + ".commands");
   const environment = new DockerEnvironment({ dockerExecutable: "fixture-docker", platform: "linux/amd64" });
   const signal = AbortSignal.timeout(15_000);
-  const context = { taskId: "terminal-bench/payments-pipeline-fix", phase: "solve" as const };
+  const context = { unitId: "terminal-bench/payments-pipeline-fix", access: executionAccess };
   const ready = await environment.materialize({ ...spec, image: "fixture/main", services: {
     main: { image: null, properties: { depends_on: ["kafka"] } },
     kafka: { image, properties: {} },
@@ -237,7 +238,7 @@ test.each([
   if (!prepared || typeof prepared !== "object" || Array.isArray(prepared)) throw new Error("Missing preparation receipt");
   const serviceImages = prepared.serviceImages;
   if (!serviceImages || typeof serviceImages !== "object" || Array.isArray(serviceImages) || typeof serviceImages.kafka !== "string") throw new Error("Missing Kafka image");
-  const paths = { root: join(spec.build.context, "attempt"), agent: log, verifier: log, artifacts: log };
+  const paths = { root: join(spec.build.context, "attempt"), execution: log, validation: log, products: log };
   const command = vi.fn(async (args: string[]) => {
     if (args.includes("up")) {
       const document = JSON.parse(await readFile(join(paths.root, "compose-solve.json"), "utf8"));
@@ -248,7 +249,7 @@ test.each([
     return { stdout: args.includes("ps") ? "c".repeat(64) : "null", stderr: "" };
   });
   const project = new DockerComposeProject(command, "fixture-docker", ready, paths,
-    { runId: "run", taskId: context.taskId, attemptId: "attempt" }, "solve");
+    { runId: "run", unitId: context.unitId, attemptId: "attempt" }, "solve");
   try {
     await expect(project.create({ image: `sha256:${"a".repeat(64)}`, platform: "linux/amd64", command: ["node", "idle.mjs"] },
       { kafka: serviceImages.kafka }, {}, signal)).resolves.toBe("c".repeat(64));
@@ -290,16 +291,18 @@ test.each(["public", "verifier"] as const)("%s task builds inherit the npm regis
   vi.stubEnv("NPM_CONFIG_REGISTRY", "https://packages.example.test/");
   vi.stubEnv("EVALUATOR_TEST_COMMAND_LOG", log + ".commands");
   const selected = { ...spec, build: { ...spec.build, visibility } };
-  await new DockerEnvironment({ dockerExecutable: "fixture-docker" }).materialize(selected, AbortSignal.timeout(15_000));
+  await new DockerEnvironment({ dockerExecutable: "fixture-docker" }).materialize(selected, AbortSignal.timeout(15_000), undefined, undefined,
+    { unitId: "fixture", access: visibility === "public" ? executionAccess : privateAccess });
   const built = await readFile(log, "utf8");
   for (const name of ["NPM_CONFIG_REGISTRY", "npm_config_registry", "COREPACK_NPM_REGISTRY"])
     expect(built.match(new RegExp("^ARG " + name + "$", "gmu"))).toHaveLength(3);
   const commands: string[][] = (await readFile(log + ".commands", "utf8")).trim().split("\n").map(line => JSON.parse(line));
   expect(commands.find(args => args[0] === "build")).toContain("NPM_CONFIG_REGISTRY=https://packages.example.test");
   vi.stubEnv("NPM_CONFIG_REGISTRY", "https://other-packages.example.test/");
-  await new DockerEnvironment({ dockerExecutable: "fixture-docker" }).materialize(selected, AbortSignal.timeout(15_000));
+  await new DockerEnvironment({ dockerExecutable: "fixture-docker" }).materialize(selected, AbortSignal.timeout(15_000), undefined, undefined,
+    { unitId: "fixture", access: visibility === "public" ? executionAccess : privateAccess });
   const updated: string[][] = (await readFile(log + ".commands", "utf8")).trim().split("\n").map(line => JSON.parse(line));
-  const tags = updated.filter(args => args[0] === "image" && args[1] === "inspect").flat().filter(arg => arg.includes(":solve-task-"));
+  const tags = updated.filter(args => args[0] === "image" && args[1] === "inspect").flat().filter(arg => arg.includes(visibility === "public" ? ":solve-task-" : ":verify-task-"));
   expect(new Set(tags).size).toBe(2);
   expect(await readFile(dockerfile, "utf8")).toBe(recipe);
 });
@@ -326,7 +329,7 @@ test.each(["", "    ", "\t"])("builds task Dockerfiles with %j instruction inden
   expect(ready.preparationTiming?.cache).toEqual({ image: "built", runtime: "image" });
   expect(ready.preparationTiming?.imageMs).toBeGreaterThanOrEqual(0);
   expect(ready.preparationTiming?.runtimeMs).toBeGreaterThanOrEqual(0);
-  expect(ready.preparationTiming?.solverMs).toBe(0);
+  expect(ready.preparationTiming?.executorMs).toBe(0);
   const built = await readFile(log, "utf8");
   expect(built).toContain(`${indent}from fixture/base AS build\nARG HF_ENDPOINT\nARG PIP_INDEX_URL`);
   expect(built).toContain(`${indent}FROM build\nARG HF_ENDPOINT\nARG PIP_INDEX_URL`);
@@ -597,8 +600,8 @@ test("identical public corpora build once and use the same image references acro
   vi.stubEnv("EVALUATOR_TEST_COMMAND_LOG", log + ".commands");
   const publicSpec = { ...spec, build: { ...spec.build, visibility: "public" as const } };
   const receipts = [];
-  for (const taskId of ["qid_7", "qid_9"])
-    receipts.push((await environment.materialize(publicSpec, AbortSignal.timeout(15_000), undefined, undefined, { taskId, phase: "solve" })).prepared);
+  for (const unitId of ["qid_7", "qid_9"])
+    receipts.push((await environment.materialize(publicSpec, AbortSignal.timeout(15_000), undefined, undefined, { unitId, access: executionAccess })).prepared);
   expect(receipts[0]).toEqual(receipts[1]);
   const calls: string[][] = (await readFile(log + ".commands", "utf8")).trim().split("\n").map(line => JSON.parse(line));
   const builds = calls.filter(args => args[0] === "build" && !args.some(arg => arg.startsWith("NODE_IMAGE=")));
@@ -619,7 +622,7 @@ test("private verifier build receipts cannot launch a solve environment", async 
   const { environment, spec } = await fixture("FROM fixture/base\n");
   const privateSpec = { ...spec, build: { ...spec.build, visibility: "verifier" as const } };
   const root = join(spec.build.context, "attempt");
-  await expect(environment.prepare(privateSpec, { root, agent: join(root, "agent"), verifier: join(root, "verifier"), artifacts: join(root, "artifacts") }, "solve", AbortSignal.timeout(1000))).rejects.toThrow(/Private verifier/);
+  await expect(environment.prepare(privateSpec, { root, execution: join(root, "agent"), validation: join(root, "verifier"), products: join(root, "artifacts") }, executionAccess, AbortSignal.timeout(1000))).rejects.toThrow(/private/i);
 });
 
 test.skipIf(process.platform === "win32")("task image cache distinguishes file and directory modes without changing the content source lock", async () => {
@@ -687,7 +690,7 @@ test("archive selection uses the requested platform and bypasses an existing pin
       network, platform: "linux/arm64", allowEmulation: false });
     const sourceImage = `fixture/original@sha256:${"d".repeat(64)}`;
     const prepared = await environment.materialize({ ...spec, image: sourceImage, platform: "linux/amd64" },
-      AbortSignal.timeout(15000), undefined, undefined, { taskId: "terminal-bench/task-a", phase: "solve" });
+      AbortSignal.timeout(15000), undefined, undefined, { unitId: "terminal-bench/task-a", access: executionAccess });
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(String(fetch.mock.calls[0]![0])).toBe("https://modelscope.cn/datasets/team/images/resolve/master/terminalbench4.0/task-a/linux/arm64/solve.tar.gz");
     expect(prepared.prepared).toMatchObject({ baseImage: { pinnedReference: "arsi-evaluator/base:linux-arm64-base" } });
@@ -710,7 +713,7 @@ test.each(["solve", "verify"] as const)("falls back to declared %s and Compose i
   const service = `fixture/registry-service@sha256:${"e".repeat(64)}`;
   const environment = new DockerEnvironment({ dockerExecutable: "fixture-docker", benchmarkName: "terminalbench", network });
   const materialize = () => environment.materialize({ ...spec, image: source, services: { db: { image: service, properties: {} } } },
-    AbortSignal.timeout(20_000), undefined, undefined, { taskId: "terminal-bench/task-a", phase });
+    AbortSignal.timeout(20_000), undefined, undefined, { unitId: "terminal-bench/task-a", access: phase === "solve" ? executionAccess : privateAccess });
   const calls = async (): Promise<string[][]> => (await readFile(log + ".commands", "utf8")).trim().split("\n").map(line => JSON.parse(line));
   try {
     const prepared = await materialize();
@@ -750,7 +753,7 @@ test.each([404, 403, 200])("reports an unusable archive (HTTP %i) with its own f
     const environment = new DockerEnvironment({ dockerExecutable: "fixture-docker", benchmarkName: "terminalbench", network });
     const image = status === 404 ? null : "fixture/registry-solve:fixed";
     await expect(environment.materialize({ ...spec, image }, AbortSignal.timeout(15_000), undefined, undefined,
-      { taskId: "terminal-bench/task-a", phase: "solve" })).rejects.toThrow(status === 404 ? "no registry image declared" : "Cannot load task image archive");
+      { unitId: "terminal-bench/task-a", access: executionAccess })).rejects.toThrow(status === 404 ? "no registry image declared" : "Cannot load task image archive");
     expect(fetch).toHaveBeenCalledTimes(1);
     const calls: string[][] = (await readFile(log + ".commands", "utf8")).trim().split("\n").map(line => JSON.parse(line));
     expect(calls.some(args => ["build", "pull", "load"].includes(args[0]!))).toBe(false);

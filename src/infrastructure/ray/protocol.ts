@@ -1,3 +1,4 @@
+import { fingerprintConfig } from "../../core/results/run-manifest.js";
 import { validateNetworkSnapshot } from "../../config/network-schema.js";
 import { parsePluginActivations } from "../../core/plugins/activation.js";
 import type { NetworkSnapshot } from "../../core/contracts/network.js";
@@ -6,19 +7,18 @@ import { parseHardware } from "../../config/hardware.js";
 import type { ConfigTransportLookup } from "../../core/contracts/config-transport.js";
 import type { EffectiveConfig, Selection } from "../../core/contracts/config.js";
 import type { AttemptKey, RunManifest } from "../../core/contracts/result.js";
-import type { TaskJob } from "../../core/contracts/scheduler.js";
-import type { SourceLock, PhaseTimeoutOverrides } from "../../core/contracts/task.js";
+import type { UnitJob } from "../../core/contracts/scheduler.js";
+import type { SourceLock } from "../../core/contracts/task.js";
 import { assertSourceLock } from "../../core/results/source-lock.js";
-import type { SolverProvenance } from "../../core/contracts/solver.js";
-import { validateSolverProvenance } from "../../core/results/solver-provenance.js";
+import type { RuntimeProvenance } from "../../core/contracts/component.js";
+import { validateRuntimeProvenance } from "../../core/results/runtime-provenance.js";
 import { preparationTimeoutMs, preparationConcurrency } from "../../core/preparation/preparation-timeout.js";
 import { fingerprintImageConfig } from "../../core/policies/image-config.js";
-import { parseEvaluationScenario } from "../../core/validation/input.js";
 
-export type RemoteConfig = Pick<EffectiveConfig, "hardware" | "benchmark" | "environment" | "solver" | "verifier"> & PhaseTimeoutOverrides & {
+export type RemoteConfig = Pick<EffectiveConfig, "protocol" | "benchmark" | "environment" | "components" | "runtimeSlot" | "protocolOptions"> & {
+  hardware: NonNullable<EffectiveConfig["hardware"]>;
   timeoutSeconds: number;
-  scoreAfterSolveTimeout?: boolean;
-  includeTaskAnswer?: boolean;
+  cleanupTimeoutSeconds: number;
   network?: NetworkSnapshot;
 };
 export type RemotePreparation = {
@@ -34,16 +34,18 @@ export type RemotePreparation = {
 export type RemoteJob = {
   solverRuntime?: { digest: string; entry: string };
   imageConfigFingerprint?: string;
-  schemaVersion: 1 | 2;
-  preparation?: RemotePreparation;
-  job: TaskJob;
+  schemaVersion: 6;
+  preparation: RemotePreparation | null;
+  job: UnitJob;
   source: SourceLock;
   safeConfig: RemoteConfig;
   pluginVersions: Record<string, string>;
   packageDigest: string;
   uploadEndpoint: string;
-  previousAttempts: AttemptKey[];
-  solverProvenance?: SolverProvenance;
+  /** Only interrupted attempts and attempts whose cleanup was not confirmed. */
+  recovery?: { key: AttemptKey; nodeId: string; hostname: string };
+  protocolDigest: string;
+  runtimeProvenance?: RuntimeProvenance;
 };
 
 function object(value: unknown, fields?: readonly string[]): Record<string, unknown> {
@@ -111,11 +113,7 @@ export function validatePortablePluginActivations(value: unknown) {
 export function validatePortableSelection(value: unknown, role: string, lookup?: ConfigTransportLookup): Selection {
   const fields = ["name", "config"];
   const selection = object(value);
-  if (role === "solver" || (role === "verifier" && Object.hasOwn(selection, "service"))) fields.push("service");
-  if (role === "benchmark" && Object.hasOwn(selection, "evaluationScenario")) {
-    parseEvaluationScenario(selection.evaluationScenario);
-    fields.push("evaluationScenario");
-  }
+  if (role.startsWith("component/") && Object.hasOwn(selection, "service")) fields.push("service");
   const record = object(value, fields);
   text(record.name);
   if (fields.includes("service")) text(record.service);
@@ -164,13 +162,14 @@ export function validateRemoteJob(value: unknown, lookup?: ConfigTransportLookup
     "pluginVersions",
     "packageDigest",
     "uploadEndpoint",
-    "previousAttempts",
   ];
+  if (Object.hasOwn(object(value), "recovery")) fields.push("recovery");
   if (Object.hasOwn(object(value), "solverRuntime")) fields.push("solverRuntime");
-  if (Object.hasOwn(object(value), "solverProvenance")) fields.push("solverProvenance");
-  if (Object.hasOwn(object(value), "preparation")) fields.push("preparation");
+  fields.push("protocolDigest", "preparation");
+  if (Object.hasOwn(object(value), "runtimeProvenance")) fields.push("runtimeProvenance");
   if (Object.hasOwn(object(value), "imageConfigFingerprint")) fields.push("imageConfigFingerprint");
   const record = object(value, fields);
+  if ((typeof record.protocolDigest !== "string" || !/^[a-f0-9]{64}$/u.test(record.protocolDigest))) throw new TypeError("Invalid Ray protocol digest");
   if (record.solverRuntime !== undefined) {
     const ref = object(record.solverRuntime, ["digest", "entry"]);
     if (typeof ref.digest !== "string" || !/^[a-f0-9]{64}$/u.test(ref.digest) ||
@@ -178,11 +177,9 @@ export function validateRemoteJob(value: unknown, lookup?: ConfigTransportLookup
       ref.entry.split("/").some(segment => segment === "." || segment === "..")) throw new TypeError("Invalid solver runtime reference");
   }
   if (record.imageConfigFingerprint !== undefined && (typeof record.imageConfigFingerprint !== "string" || !/^[a-f0-9]{64}$/u.test(record.imageConfigFingerprint))) throw new TypeError("Invalid image configuration fingerprint");
-  if (Object.hasOwn(record, "solverProvenance")) validateSolverProvenance(record.solverProvenance);
-  if (record.schemaVersion !== 1 && record.schemaVersion !== 2) throw new TypeError("Unsupported Ray protocol version");
-  if ((record.schemaVersion === 2) !== Object.hasOwn(record, "preparation"))
-    throw new TypeError("Ray batch protocol requires preparation identity");
-  if (record.preparation !== undefined) {
+  if (Object.hasOwn(record, "runtimeProvenance")) validateRuntimeProvenance(record.runtimeProvenance);
+  if (record.schemaVersion !== 6) throw new TypeError("Unsupported Ray protocol version");
+  if (record.preparation !== null) {
     const preparation = object(record.preparation, ["roundId", "deadlineAt", "nodeId", "mode", "digest", "concurrency", "defaultTimeoutSeconds", "environmentTimeoutSeconds"]);
     safeId(preparation.roundId);
     text(preparation.nodeId);
@@ -200,37 +197,43 @@ export function validateRemoteJob(value: unknown, lookup?: ConfigTransportLookup
         typeof preparation.digest !== "string" || !/^[a-f0-9]{64}$/u.test(preparation.digest)))
       throw new TypeError("Invalid Ray preparation receipt");
   }
-  const job = object(record.job, ["runId", "taskId", "attemptId", "ref", "configFingerprint"]);
+  const job = object(record.job, ["runId", "unitId", "attemptId", "ref", "unit", "configFingerprint"]);
   safeId(job.runId);
   safeId(job.attemptId);
-  text(job.taskId);
+  text(job.unitId);
+  const assigned = object(job.unit, ["id", "directory", "dimensions"]);
+  if (assigned.id !== job.unitId) throw new TypeError("Ray unit identity mismatch");
+  text(assigned.directory);
+  portable(assigned.dimensions, "dimensions");
   text(job.configFingerprint);
-  const ref = object(job.ref, ["id", "recordKey"]);
-  if (ref.id !== job.taskId) throw new TypeError("Ray task reference differs from task identity");
+  const ref = object(job.ref, ["id", "recordKey", ...(Object.hasOwn(object(job.ref), "dimensions") ? ["dimensions"] : [])]);
+  if (ref.id !== job.unitId) throw new TypeError("Ray task reference differs from task identity");
   portable(ref.recordKey, "recordKey");
+  if (ref.dimensions !== undefined) portable(ref.dimensions, "dimensions");
   assertSourceLock(record.source);
   portable(record.source, "source");
-  const configFields = ["benchmark", "environment", "solver", "timeoutSeconds"];
-  for (const key of ["solveTimeoutSeconds", "verifyTimeoutSeconds", "scoreAfterSolveTimeout"])
+  const configFields = ["benchmark", "environment", "timeoutSeconds", "cleanupTimeoutSeconds", "protocol", "components", "hardware"];
+  for (const key of ["runtimeSlot", "protocolOptions", "network"])
     if (Object.hasOwn(object(record.safeConfig), key)) configFields.push(key);
-  if (Object.hasOwn(object(record.safeConfig), "includeTaskAnswer")) configFields.push("includeTaskAnswer");
-  if (Object.hasOwn(object(record.safeConfig), "verifier")) configFields.push("verifier");
-  if (Object.hasOwn(object(record.safeConfig), "network")) configFields.push("network");
-  if (Object.hasOwn(object(record.safeConfig), "hardware")) configFields.push("hardware");
   const config = object(record.safeConfig, configFields);
   if (config.network !== undefined) validateNetworkSnapshot(config.network);
   parseHardware(config.hardware);
-  for (const key of ["solveTimeoutSeconds", "verifyTimeoutSeconds"]) {
-    const value = config[key];
-    if (value !== undefined && (typeof value !== "number" || !Number.isFinite(value) || value <= 0)) throw new TypeError(`Invalid Ray ${key}`);
+  if (typeof config.protocol !== "string" || !/^[a-z][a-z0-9-]*$/u.test(config.protocol)) throw new TypeError("Invalid remote protocol");
+  if (config.protocolOptions !== undefined) {
+    const options = object(config.protocolOptions);
+    portable(options, "protocolOptions");
+    lookup?.("protocol", config.protocol)?.validate?.(structuredClone(options));
   }
-  if (Object.hasOwn(config, "scoreAfterSolveTimeout") && typeof config.scoreAfterSolveTimeout !== "boolean")
-    throw new TypeError("run.scoreAfterSolveTimeout must be a boolean");
-  if (Object.hasOwn(config, "includeTaskAnswer") && config.includeTaskAnswer !== true)
-    throw new TypeError("run.includeTaskAnswer must be true when present");
-  if (config.verifier !== undefined) validatePortableSelection(config.verifier, "verifier", lookup);
-  for (const role of ["benchmark", "environment", "solver"]) validatePortableSelection(config[role], role, lookup);
+  const components = object(config.components);
+  if (config.runtimeSlot !== undefined && (typeof config.runtimeSlot !== "string" || !Object.hasOwn(components, config.runtimeSlot)))
+    throw new TypeError("Invalid execution runtime slot");
+  for (const [slot, selection] of Object.entries(components)) {
+    if (!/^[a-z][a-z0-9-]*$/u.test(slot) || slot === "constructor") throw new TypeError("Invalid Ray component slot");
+    validatePortableSelection(selection, "component/" + config.protocol + "/" + slot, lookup);
+  }
+  for (const role of ["benchmark", "environment"]) validatePortableSelection(config[role], role, lookup);
   if (
+    typeof config.cleanupTimeoutSeconds !== "number" || !Number.isSafeInteger(config.cleanupTimeoutSeconds) || config.cleanupTimeoutSeconds <= 0 ||
     typeof config.timeoutSeconds !== "number" ||
     !Number.isFinite(config.timeoutSeconds) ||
     config.timeoutSeconds <= 0
@@ -254,43 +257,37 @@ export function validateRemoteJob(value: unknown, lookup?: ConfigTransportLookup
     endpoint.hash
   )
     throw new TypeError("Ray collector must be an HTTPS origin");
-  if (!Array.isArray(record.previousAttempts) || record.previousAttempts.length > 10000)
-    throw new TypeError("Invalid previous Ray attempts");
-  const seen = new Set<string>();
-  for (const previous of record.previousAttempts) {
-    const key = object(previous, ["runId", "taskId", "attemptId"]);
+  if (record.recovery !== undefined) {
+    const recovery = object(record.recovery, ["key", "nodeId", "hostname"]);
+    const key = object(recovery.key, ["runId", "unitId", "attemptId"]);
+    text(recovery.nodeId);
+    text(recovery.hostname);
     safeId(key.attemptId);
-    if (
-      key.runId !== job.runId ||
-      key.taskId !== job.taskId ||
-      key.attemptId === job.attemptId ||
-      seen.has(key.attemptId as string)
-    )
-      throw new TypeError("Invalid previous Ray attempt identity");
-    seen.add(key.attemptId as string);
+    if (record.preparation !== null || key.runId !== job.runId || key.unitId !== job.unitId || key.attemptId === job.attemptId)
+      throw new TypeError("Invalid Ray recovery identity");
   }
   return structuredClone(record) as RemoteJob;
 }
 
 export function projectRemoteJob(input: {
   solverRuntime?: { digest: string; entry: string };
-  job: TaskJob;
-  run: Pick<RunManifest, "runId" | "source" | "configFingerprint" | "pluginVersions" | "solverProvenance">;
+  job: UnitJob;
+  run: Pick<RunManifest, "runId" | "source" | "configFingerprint" | "pluginVersions" | "protocol" | "runtimeProvenance">;
   config: EffectiveConfig;
   network?: NetworkSnapshot;
   packageDigest: string;
   uploadEndpoint: string;
-  previousAttempts: AttemptKey[];
   configTransport?: ConfigTransportLookup;
 }): RemoteJob {
   if (input.job.runId !== input.run.runId || input.job.configFingerprint !== input.run.configFingerprint)
     throw new TypeError("Ray job differs from its run");
   const benchmark = projectPortableSelection(input.config.benchmark, "benchmark", input.configTransport);
   const environment = projectPortableSelection(input.config.environment, "environment", input.configTransport);
-  const solver = projectPortableSelection(input.config.solver, "solver", input.configTransport);
-  const verifier = input.config.verifier ? projectPortableSelection(input.config.verifier, "verifier", input.configTransport) : undefined;
+  const components = Object.fromEntries(Object.entries(input.config.components).map(([slot, entry]) =>
+    [slot, projectPortableSelection(entry, "component/" + input.config.protocol + "/" + slot, input.configTransport)]));
   return validateRemoteJob({
-    schemaVersion: 1,
+    schemaVersion: 6,
+    preparation: null,
     ...(input.solverRuntime ? { solverRuntime: input.solverRuntime } : {}),
     job: input.job,
     imageConfigFingerprint: fingerprintImageConfig(input.config as unknown as import("../../core/contracts/task.js").JsonValue, input.configTransport),
@@ -300,19 +297,15 @@ export function projectRemoteJob(input: {
       hardware: input.config.hardware ?? "npu",
       benchmark,
       environment,
-      solver,
-      ...(verifier ? { verifier } : {}),
-      timeoutSeconds: input.config.run.timeoutSeconds,
-      ...(input.config.run.solveTimeoutSeconds === undefined ? {} : { solveTimeoutSeconds: input.config.run.solveTimeoutSeconds }),
-      ...(input.config.run.verifyTimeoutSeconds === undefined ? {} : { verifyTimeoutSeconds: input.config.run.verifyTimeoutSeconds }),
-      ...(input.config.run.scoreAfterSolveTimeout === undefined ? {} : { scoreAfterSolveTimeout: input.config.run.scoreAfterSolveTimeout }),
-      ...(input.config.run.includeTaskAnswer === true ? { includeTaskAnswer: true } : {}),
+      protocol: input.config.protocol, components, ...(input.config.runtimeSlot && { runtimeSlot: input.config.runtimeSlot }),
+      timeoutSeconds: input.config.run.timeoutSeconds, cleanupTimeoutSeconds: input.config.run.cleanupTimeoutSeconds ?? 120,
+      ...(input.config.protocolOptions && { protocolOptions: structuredClone(input.config.protocolOptions) }),
     },
+    protocolDigest: fingerprintConfig(input.run.protocol),
     pluginVersions: input.run.pluginVersions,
     packageDigest: input.packageDigest,
-    ...(input.run.solverProvenance === undefined ? {} : { solverProvenance: input.run.solverProvenance }),
+    ...(input.run.runtimeProvenance === undefined ? {} : { runtimeProvenance: input.run.runtimeProvenance }),
     uploadEndpoint: input.uploadEndpoint,
-    previousAttempts: input.previousAttempts,
   }, input.configTransport);
 }
 

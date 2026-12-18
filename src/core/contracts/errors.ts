@@ -1,7 +1,6 @@
 export type ErrorCategory = "configuration" | "data" | "infrastructure" | "solver" | "model" | "verifier" | "scheduler" | "storage" | "cleanup" | "network";
 export type ErrorScope = "request" | "attempt" | "node" | "run" | "resource";
-/** retry_attempt describes historical records only; current errors never emit it. */
-export type ErrorAction = "retry_attempt" | "abort_run" | "stop_dispatch" | "finalize";
+export type ErrorAction = "abort_run" | "stop_dispatch" | "finalize";
 export type ErrorDetails = {
   networkStage?: string;
   networkReason?: string;

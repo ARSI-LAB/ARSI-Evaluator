@@ -62,7 +62,7 @@ function args(value: JsonValue | undefined): Fields {
 export function newTrajectory(key: AttemptKey, name = "evaluator"): AtifTrajectory {
   return { schema_version: "ATIF-v1.7", session_id: key.attemptId, trajectory_id: key.attemptId,
     agent: { name, version: "unknown" }, steps: [], final_metrics: { total_steps: 0 },
-    extra: { run_id: key.runId, task_id: key.taskId, attempt_id: key.attemptId, status: "running", complete: false, revision: 0 } };
+    extra: { run_id: key.runId, task_id: key.unitId, attempt_id: key.attemptId, status: "running", complete: false, revision: 0 } };
 }
 
 /** Fold runtime notifications directly into the currently published ATIF conversation. */

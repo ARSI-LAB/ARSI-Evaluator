@@ -8,6 +8,9 @@ test("dependency checks cover types, exports, dynamic imports, require, package-
   const root = await mkdtemp(join(tmpdir(), "evaluator-dependencies-"));
   try {
     const sources = {
+      "domains/operator/value.ts": 'export type Value = number;',
+      "domains/harness/task.ts": 'import type { Value } from "../operator/value.js";',
+      "plugins/stores/leak.ts": 'import "../../domains/operator/value.js";',
       "core/types.ts": 'import type { Value } from "../plugins/value.js"; export type Copy = Value;',
       "core/exports.ts": 'export { value } from "../plugins/value.js";',
       "core/dynamic.ts": 'export const load = () => import("../plugins/value.js");',
@@ -31,7 +34,9 @@ test("dependency checks cover types, exports, dynamic imports, require, package-
       "boundary:core/require.ts -> plugins/value.ts",
       "boundary:core/root.ts -> arsi-evaluator",
       "boundary:core/types.ts -> plugins/value.ts",
+      "boundary:domains/harness/task.ts -> domains/operator/value.ts",
       "boundary:infrastructure/loader.ts -> config/load.ts",
+      "boundary:plugins/stores/leak.ts -> domains/operator/value.ts",
       "cycle:core/first.ts -> core/second.ts",
       "cycle:core/second.ts -> core/first.ts",
     ]);

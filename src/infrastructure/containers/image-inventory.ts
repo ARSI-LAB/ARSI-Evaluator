@@ -12,10 +12,11 @@ import { imageReference } from "./registry-image.js";
 import { acquireRuntimeLock } from "../runtime-installation/lock.js";
 import { applicationCacheRoot } from "../runtime-installation/install.js";
 
-type Owner = { configFingerprint: string; taskId: string; phase: string };
+type Owner = { configFingerprint: string; unitId: string; phase: string };
 type ImageSource = { reference: string; id: string };
 type ImageKey = { key: string; digest: string; source?: ImageSource };
-type Entry = { reference: string; id: string; owned: boolean; owners: Owner[]; dependencies: string[]; keys?: ImageKey[]; retained?: true; buildInput?: true };
+type ImageOwner = Pick<Owner, "configFingerprint" | "phase">;
+type Entry = { reference: string; id: string; owned: boolean; owners: ImageOwner[]; dependencies: string[]; keys?: ImageKey[]; retained?: true; buildInput?: true };
 type Lease = { token: string; pid: number; host: string; runOwner?: string };
 type Inventory = { schemaVersion: 1; daemonId: string; inventoryId: string; entries: Entry[]; leases: Lease[] };
 type Scope = { owner?: Owner; touched: Set<string>; seen: Set<string>; token: string; lease?: Promise<() => Promise<void>> };
@@ -80,7 +81,7 @@ export class DockerImageInventory {
       // Older inventories stored one owner per task and phase. Cleanup selects by configuration.
       if (entry.owners.length > 1) {
         const configs = new Set<string>();
-        entry.owners = entry.owners.filter((owner: Owner) => {
+        entry.owners = entry.owners.filter((owner: ImageOwner) => {
           if (configs.has(owner.configFingerprint)) return false;
           configs.add(owner.configFingerprint);
           return true;
@@ -171,7 +172,7 @@ export class DockerImageInventory {
       }
       const owner = scope.owner;
       const associate = (record: Entry) => {
-        if (owner && !record.owners.some(value => value.configFingerprint === owner.configFingerprint)) record.owners.push(owner);
+        if (owner && !record.owners.some(value => value.configFingerprint === owner.configFingerprint)) record.owners.push({ configFingerprint: owner.configFingerprint, phase: owner.phase });
       };
       if (entry) associate(entry);
       const ids = new Set([image.id, ...(entry?.dependencies ?? [])]);
@@ -558,7 +559,7 @@ export class DockerImageInventory {
   }
 }
 
-function validOwner(value: unknown): value is Owner {
+function validOwner(value: unknown): value is ImageOwner {
   return Boolean(value && typeof value === "object" && "configFingerprint" in value && typeof value.configFingerprint === "string" &&
-    "taskId" in value && typeof value.taskId === "string" && "phase" in value && typeof value.phase === "string");
+    "phase" in value && typeof value.phase === "string");
 }

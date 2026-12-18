@@ -1,4 +1,4 @@
-/** SQLite persistence for runs, traces, events, outcomes, sessions and analyses. */
+/** SQLite persistence for runs, traces, outcomes, sessions and analyses. */
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -9,6 +9,8 @@ CREATE TABLE IF NOT EXISTS runs(
   candidate_id TEXT,
   parent_id TEXT,
   fingerprint TEXT,
+  config TEXT,
+  artifacts TEXT,
   started_at REAL,
   finished_at REAL,
   status TEXT
@@ -45,16 +47,6 @@ CREATE TABLE IF NOT EXISTS sessions(
   stats TEXT,
   PRIMARY KEY(epoch, session)
 );
-CREATE TABLE IF NOT EXISTS events(
-  epoch TEXT,
-  attempt TEXT,
-  seq INTEGER,
-  type TEXT,
-  at TEXT,
-  payload TEXT,
-  ingested_at REAL,
-  PRIMARY KEY(epoch, attempt, seq)
-);
 CREATE TABLE IF NOT EXISTS feedback(
   epoch TEXT PRIMARY KEY,
   payload TEXT,
@@ -81,20 +73,12 @@ CREATE TABLE IF NOT EXISTS experience(
 
 const INDEXES = `
 CREATE INDEX IF NOT EXISTS idx_traces_epoch ON traces(epoch);
-CREATE INDEX IF NOT EXISTS idx_events_attempt ON events(epoch, attempt);
 CREATE INDEX IF NOT EXISTS idx_outcomes_epoch ON outcomes(epoch);
 CREATE INDEX IF NOT EXISTS idx_sessions_updated ON sessions(updated_at);
 CREATE INDEX IF NOT EXISTS idx_analyses_epoch ON analyses(epoch);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_traces_event
   ON traces(epoch, event_id) WHERE event_id IS NOT NULL;
 `;
-
-/** Columns added after the first release; created on demand for existing databases. */
-const ADDED_COLUMNS: Record<string, Record<string, string>> = {
-  traces: { event_id: "TEXT" },
-  runs: { status: "TEXT", finished_at: "REAL", artifacts: "TEXT", config: "TEXT" },
-  outcomes: { attempt_id: "TEXT", payload: "TEXT" },
-};
 
 export type Row = Record<string, unknown>;
 export type SqlValue = string | number | null | Uint8Array;
@@ -115,20 +99,16 @@ export class TraceStore {
   constructor(readonly path: string) {
     if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
     this.db = new DatabaseSync(path);
-    this.db.exec("PRAGMA journal_mode=WAL;");
-    this.db.exec(DDL);
-    this.addMissingColumns();
-    this.db.exec(INDEXES);
-  }
-
-  private addMissingColumns(): void {
-    for (const [table, columns] of Object.entries(ADDED_COLUMNS)) {
-      const existing = new Set(
-        (this.db.prepare(`PRAGMA table_info(${table})`).all() as Row[]).map(row => String(row.name)),
-      );
-      for (const [name, kind] of Object.entries(columns)) {
-        if (!existing.has(name)) this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${kind}`);
-      }
+    try {
+      const version = this.db.prepare("PRAGMA user_version").get()?.user_version;
+      const empty = !this.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' LIMIT 1").get();
+      if (version !== 2 && !(version === 0 && empty))
+        throw new Error("Unsupported Tracer database version. Select a new empty database.");
+      this.db.exec("PRAGMA journal_mode=WAL;");
+      this.db.exec("BEGIN IMMEDIATE;" + DDL + INDEXES + "PRAGMA user_version=2; COMMIT;");
+    } catch (error) {
+      this.db.close();
+      throw error;
     }
   }
 
@@ -212,7 +192,7 @@ export class TraceStore {
   /**
    * Write or overwrite a rebuilt trace; returns whether it was inserted for the first time.
    *
-   * The same attempt is rebuilt incrementally from events; later results overwrite earlier ones without double counting.
+   * A newer ATIF revision replaces the previous checkpoint for the same attempt.
    */
   putTrace(epoch: string, session: string, seq: number, kind: string, payload: unknown): boolean {
     const exists =
@@ -232,28 +212,6 @@ export class TraceStore {
     const row = this.db.prepare("SELECT json_extract(payload,'$.extra.revision') AS revision FROM traces WHERE epoch=? AND session=? AND seq=0")
       .get(epoch, session);
     return typeof row?.revision === "number" ? row.revision : null;
-  }
-
-  /** Store one raw event row; only the first row per (epoch, attempt, seq) is kept. */
-  addEvent(epoch: string, attempt: string, seq: number | null, type: string, at: string | null, payload: unknown): boolean {
-    if (seq === null) {
-      this.auto += 1;
-      seq = this.auto;
-    }
-    const result = this.db
-      .prepare(
-        "INSERT OR IGNORE INTO events(epoch,attempt,seq,type,at,payload,ingested_at) " +
-          "VALUES(?,?,?,?,?,?,?)",
-      )
-      .run(epoch, attempt, Math.trunc(seq), type, at, JSON.stringify(payload), nowSeconds());
-    return Number(result.changes) > 0;
-  }
-
-  listEvents(epoch: string, attempt: string): unknown[] {
-    const rows = this.db
-      .prepare("SELECT payload FROM events WHERE epoch=? AND attempt=? ORDER BY seq")
-      .all(epoch, attempt) as Row[];
-    return rows.map(row => JSON.parse(String(row.payload)) as unknown);
   }
 
   touchSession(
@@ -320,7 +278,7 @@ export class TraceStore {
   }
 
   addOutcome(epoch: string, data: Record<string, unknown>): void {
-    const taskId = String(data.task_id ?? data.taskId ?? "");
+    const unitId = String(data.task_id ?? data.unitId ?? "");
     this.db
       .prepare(
         "INSERT OR REPLACE INTO outcomes(epoch,task_id,success,reward,latency_ms,cost_usd," +
@@ -328,8 +286,8 @@ export class TraceStore {
       )
       .run(
         epoch,
-        taskId,
-        data.success ? 1 : 0,
+        unitId,
+        data.success == null ? null : data.success ? 1 : 0,
         (data.reward ?? null) as SqlValue,
         (data.latency_ms ?? data.latencyMs ?? null) as SqlValue,
         (data.cost_usd ?? data.costUsd ?? null) as SqlValue,
@@ -411,19 +369,9 @@ export class TraceStore {
       const item: Row = { ...row };
       const raw = item.payload;
       delete item.payload;
-      if (typeof raw === "string" && raw) {
-        try {
-          const merged = JSON.parse(raw) as unknown;
-          if (merged !== null && typeof merged === "object" && !Array.isArray(merged)) {
-            for (const [key, value] of Object.entries(merged)) {
-              if (!(key in item)) item[key] = value;
-            }
-          }
-        } catch {
-          // Ignore unreadable legacy payloads.
-        }
-      }
-      return item;
+      const data = parseJson<Record<string, unknown>>(raw);
+      if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error("Invalid stored outcome");
+      return { ...data, ...item };
     });
   }
 
@@ -480,7 +428,6 @@ export class TraceStore {
           "  SELECT epoch FROM runs" +
           "  UNION SELECT epoch FROM traces" +
           "  UNION SELECT epoch FROM outcomes" +
-          "  UNION SELECT epoch FROM events" +
           ") " +
           "SELECT e.epoch,r.candidate_id,r.parent_id,r.started_at," +
           "COALESCE(r.status,'unknown') AS status,r.finished_at," +
@@ -488,7 +435,6 @@ export class TraceStore {
           "(SELECT COUNT(*) FROM outcomes o WHERE o.epoch=e.epoch) AS outcomes," +
           "COALESCE(r.started_at," +
           "  (SELECT MAX(ingested_at) FROM traces t WHERE t.epoch=e.epoch)," +
-          "  (SELECT MAX(ingested_at) FROM events ev WHERE ev.epoch=e.epoch)," +
           "  (SELECT MAX(recorded_at) FROM outcomes o WHERE o.epoch=e.epoch),0) AS last_at " +
           "FROM epochs e LEFT JOIN runs r ON r.epoch=e.epoch " +
           "ORDER BY last_at DESC",
@@ -497,7 +443,7 @@ export class TraceStore {
   }
 
   deleteEpoch(epoch: string): boolean {
-    for (const table of ["traces", "outcomes", "sessions", "feedback", "events", "analyses"]) {
+    for (const table of ["traces", "outcomes", "sessions", "feedback", "analyses"]) {
       this.db.prepare(`DELETE FROM ${table} WHERE epoch=?`).run(epoch);
     }
     this.db.prepare("DELETE FROM runs WHERE epoch=?").run(epoch);
@@ -512,12 +458,10 @@ export class TraceStore {
           "  SELECT epoch FROM runs" +
           "  UNION SELECT epoch FROM traces" +
           "  UNION SELECT epoch FROM outcomes" +
-          "  UNION SELECT epoch FROM events" +
           ") " +
           "SELECT e.epoch, COALESCE(r.status,'unknown') AS status, " +
           "MAX(COALESCE(r.finished_at,0)," +
           "  COALESCE((SELECT MAX(ingested_at) FROM traces t WHERE t.epoch=e.epoch),0)," +
-          "  COALESCE((SELECT MAX(ingested_at) FROM events ev WHERE ev.epoch=e.epoch),0)," +
           "  COALESCE((SELECT MAX(recorded_at) FROM outcomes o WHERE o.epoch=e.epoch),0)," +
           "  COALESCE(r.started_at,0)) AS last_at " +
           "FROM epochs e LEFT JOIN runs r ON r.epoch=e.epoch",
@@ -535,7 +479,7 @@ export class TraceStore {
   }
 
   purge(vacuum = true): boolean {
-    for (const table of ["traces", "outcomes", "sessions", "feedback", "runs", "experience", "events"]) {
+    for (const table of ["traces", "outcomes", "sessions", "feedback", "runs", "experience"]) {
       this.db.exec(`DELETE FROM ${table}`);
     }
     if (vacuum) this.db.exec("VACUUM");

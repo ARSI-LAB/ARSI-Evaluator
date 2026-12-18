@@ -1,3 +1,4 @@
+import { harnessResult } from "../../src/domains/harness/result.js";
 import { copyFile, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -24,7 +25,7 @@ async function fixture(mode = "pass", extra: Record<string, unknown> = {}) {
   await writeFile(patchPath, JSON.stringify([{ insert: [{ id: "sdk-fixture", name: "./plugin.mjs" }] }]));
   await writeFile(configPath, JSON.stringify({
     services: { default: { model: "sdk-fixture", base_url: "https://fixture.invalid", api_key: "${SDK_KEY}" } },
-    benchmark: { name: "cli-fixture", config: { mode }, solver: { name: "cli-fixture", config: { mode } } },
+    benchmark: { name: "cli-fixture", config: { mode } }, evaluation: { solver: { name: "cli-fixture", config: { mode } } },
     environment: "local", run: { },
     output: { directory: "./results" },
     ...(mode === "report-error" ? { reporter: "cli-error" } : {}), ...extra,
@@ -46,7 +47,7 @@ test.each(["pass", "wrong", "error"])("public SDK runs %s with a persisted repor
   expect(result.runDirectory).toMatch(new RegExp("results"));
   if (result.kind !== "local") throw new Error("Expected a local result");
   expect(result.snapshot.run.status).toBe(mode === "error" ? "error" : "completed");
-  expect(result.snapshot.records[0]?.verdict?.passed).toBe(mode === "pass" ? true : mode === "wrong" ? false : undefined);
+  expect(harnessResult(result.snapshot.records[0])?.verdict?.passed).toBe(mode === "pass" ? true : mode === "wrong" ? false : undefined);
   expect(await readFile(result.reportPath!, "utf8")).toContain("sdk-fixture");
   expect(JSON.stringify(events)).not.toContain("SDK_SENSITIVE_TEST_VALUE");
   expect(await readFile(join(result.runDirectory, "config.yaml"), "utf8")).not.toContain("SDK_SENSITIVE_TEST_VALUE");
@@ -55,26 +56,26 @@ test.each(["pass", "wrong", "error"])("public SDK runs %s with a persisted repor
   try { await store.open(result.runDirectory); } finally { await store.close(); }
 });
 
-test("SDK applies YAML offset and maxTasks", async () => {
+test("SDK applies YAML offset and maxUnits", async () => {
   const { root, options } = await fixture("pass", {
-    benchmark: { name: "cli-fixture", config: { mode: "pass", tasks: ["a", "b", "c"] }, solver: { name: "cli-fixture", config: { mode: "pass" } } },
-    run: { offset: 1, maxTasks: 1 },
+    benchmark: { name: "cli-fixture", config: { mode: "pass", tasks: ["a", "b", "c"] } }, evaluation: { solver: { name: "cli-fixture", config: { mode: "pass" } } },
+    run: { offset: 1, maxUnits: 1 },
   });
   const result = await new Evaluator().run(options);
   if (result.kind !== "local") throw new Error("Expected a local result");
   expect(result.exitCode).toBe(0);
-  expect(result.snapshot.run.taskIds).toEqual(["b"]);
+  expect(result.snapshot.run.units.map(unit => unit.id)).toEqual(["b"]);
   await released(root);
 });
 
 test("SDK uses bundled reporting alongside an explicit plugin and rebuilds the report", async () => {
-  const { options } = await fixture("pass", { metrics: ["aisbench-performance"], reporter: "aisbench-markdown" });
+  const { options } = await fixture("pass", { metrics: ["aisbench-performance"], reporter: "markdown" });
   const sdk = new Evaluator();
   const result = await sdk.run(options);
   if (result.kind !== "local") throw new Error("Expected a local result");
   expect(result.exitCode).toBe(0);
   expect(await sdk.report(result.runDirectory)).toBe(result.reportPath);
-  expect(await readFile(join(result.runDirectory, "metrics.json"), "utf8")).toContain("aisbench-performance");
+  expect(await readFile(join(result.runDirectory, "metrics/index.json"), "utf8")).toContain("aisbench-performance");
 });
 
 test("SDK rejects a different plugin using a bundled plugin ID", async () => {

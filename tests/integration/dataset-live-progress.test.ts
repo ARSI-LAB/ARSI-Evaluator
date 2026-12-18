@@ -9,12 +9,12 @@ import { afterEach, expect, test, vi } from "vitest";
 import { DatasetCache } from "../../src/infrastructure/datasets/cache.js";
 import { withDatasetActivity } from "../../src/infrastructure/datasets/activity.js";
 import { extractHttpArchive } from "../../src/infrastructure/datasets/sources/http/archive.js";
-import { HarborBenchmark } from "../../src/plugins/benchmarks/agent-harness/protocols/harbor/harbor-benchmark.js";
-import { parseHarborConfig } from "../../src/plugins/benchmarks/agent-harness/protocols/harbor/config.js";
+import { HarborBenchmark } from "../../src/domains/harness/benchmarks/protocols/harbor/harbor-benchmark.js";
+import { parseHarborConfig } from "../../src/domains/harness/benchmarks/protocols/harbor/config.js";
 import { writeFixture } from "../fixtures/dataset-tasks.js";
-import { planBenchmarkRun } from "../../src/plugins/benchmarks/shared/plan-run.js";
+import { planBenchmarkRun } from "../../src/domains/harness/benchmarks/plan-run.js";
 import { progressOperation } from "../../src/core/progress/progress-operation.js";
-import { enumerateSelectedTasks } from "../../src/core/selection/task-selection.js";
+import { enumerateSelectedUnits } from "../../src/core/selection/task-selection.js";
 import { runEngine } from "../../src/application/run-engine.js";
 import type { ComponentActivity } from "../../src/core/contracts/activity.js";
 import type { ProgressEvent } from "../../src/core/progress/progress.js";
@@ -176,7 +176,7 @@ test("planning reports each task before preparation ends, retains failures, and 
   expect(events.filter(event => event.live?.status === "started")).toHaveLength(1);
   gate.resolve();
   const result = await pending;
-  expect(result.tasks).toHaveLength(2); expect(result.preparationFailures).toHaveLength(1);
+  expect(result.units).toHaveLength(2); expect(result.preparationFailures).toHaveLength(1);
   expect(events.at(-1)?.live?.lines).toContain("Planning completed 3/3; 2 succeeded, 1 failed");
   expect(events.at(-1)?.live?.status).toBe("completed");
   const elapsed = events.flatMap(event => event.live ? [event.live.elapsedMs] : []);
@@ -192,11 +192,11 @@ test("engine forwards source and enumeration observations without persisting tem
   const result = await runEngine({ components: fixture.components, config: fixture.config, signal: new AbortController().signal,
     onProgress: event => events.push(event) });
   expect(events.some(event => event.phase === "source" && event.live?.lines.includes("来源文件 3/7"))).toBe(true);
-  expect(events.some(event => event.phase === "enumerate" && event.live?.lines.includes("Enumeration completed: 3 tasks available, 3 selected"))).toBe(true);
+  expect(events.some(event => event.phase === "enumerate" && event.live?.lines.includes("Enumeration completed: 3 units available, 3 selected"))).toBe(true);
   expect(JSON.stringify(result)).not.toContain("来源文件 3/7");
   expect(JSON.stringify(result)).not.toContain("Enumeration completed");
   // Existing plugins which omit the optional activity arguments still enumerate normally.
-  const selection = await enumerateSelectedTasks(fixture.components.benchmark, source, fixture.config.experiment.run, new AbortController().signal);
+  const selection = await enumerateSelectedUnits(fixture.components.benchmark, source, fixture.config.experiment.run, new AbortController().signal);
   expect(selection.selected).toHaveLength(3);
 });
 
@@ -215,9 +215,9 @@ test("real Harbor local source and batch planning forward directory, checksum an
   const lock = await benchmark.resolveSource(null, signal, activity);
   expect(lines(events)).toContain("Source digests completed: 4 files");
   expect(lines(events)).toContain("Scanning task directory 1/1");
-  const { selected } = await enumerateSelectedTasks(benchmark, lock, { maxTasks: null, taskIds: null }, signal, activity);
+  const { selected } = await enumerateSelectedUnits(benchmark, lock, { maxUnits: null, unitIds: null }, signal, activity);
   const plan = await benchmark.planRun(selected, lock, signal, activity);
-  expect(plan.tasks).toHaveLength(1);
+  expect(plan.units).toHaveLength(1);
   expect(events.some(event => event.message === "Planning task 1/1 fixture/example")).toBe(true);
   expect(lines(events)).toContain("Planning completed 1/1");
   expect(lines(events)).not.toMatch(/private-check-body|tests\/test.sh/u);

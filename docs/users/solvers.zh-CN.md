@@ -4,17 +4,18 @@
 
 > [English](./solvers.md) | 中文
 
-Benchmark 决定任务和评分，Solver 决定模型请求或 Agent 怎样执行。普通 Agent 任务可先用默认 SimpleAgent 跑通；MMLU 和 AgentX 使用各自的默认 Solver。修改后先做配置检查，并开始新的 run。
+本页讲 `harness` 如何选择模型和作答工具。题库决定任务和判分规则，`evaluation.solver` 决定谁来作答。第一次可用默认的 SimpleAgent。要压测服务，请看[推理负载配置](benchmarks/inference-workloads.zh-CN.md)。要测已有算子，请看[算子指南](benchmarks/kernel-npu.zh-CN.md)。
 
 ## 选择运行时来源
 
-省略 `benchmark.solver.config.runtime` 或写 `runtime: { version: latest }`，新实验会在准备时查询最新发布版本。npm 包使用配置源的 `latest` 标签，可能指向 RC。TRAE 使用公开稳定版，ZCode 使用最新 GitHub Release 对应源码中的 CLI 版本，Hermes 使用最新 GitHub Release，DeepAgents 选择配置的 Python 索引中未撤回的最新稳定版 wheel。JiuwenSwarm 沿用配套的 Headless 工作区，Dify 使用远端服务。
+省略 `evaluation.solver.config.runtime` 或写 `runtime: { version: latest }`，新实验会在准备时查询最新发布版本。npm 包使用配置源的 `latest` 标签，可能指向 RC。TRAE 使用公开稳定版，ZCode 使用最新 GitHub Release 对应源码中的 CLI 版本，Hermes 使用最新 GitHub Release，DeepAgents 选择配置的 Python 索引中未撤回的最新稳定版 wheel。JiuwenSwarm 沿用配套的 Headless 工作区，Dify 使用远端服务。
 
-`inspect` 离线显示 `latest`。`warmup` 和每次新 `run` 分别解析一次，可能选到不同版本。实验在 `manifest.json` 的 `solverProvenance` 中记录实际的 `harnessVersion` 或 `piSdkVersion`。Worker、续跑和补测复用原实验的归档，仍受下文的可复现性限制。发布源不可达、Bundle 版本范围不匹配或所需补丁不可用时，准备会失败。可通过 `--network` 配置网络，或像下面这样显式固定版本。
+`inspect` 离线显示 `latest`。`warmup` 和每次新 `run` 分别解析一次，可能选到不同版本。实验在 `manifest.json` 的 `runtimeProvenance` 中记录实际的 `harnessVersion` 或 `piSdkVersion`。Worker、续跑和补测复用原实验的归档，仍受下文的可复现性限制。发布源不可达、Bundle 版本范围不匹配或所需补丁不可用时，准备会失败。可通过 `--network` 配置网络，或像下面这样显式固定版本。
 
 ```yaml
 benchmark:
   name: terminalbench
+evaluation:
   solver:
     name: codex
     config:
@@ -44,6 +45,7 @@ JiuwenSwarm 请用 `runtime.path` 或 `runtime.source: local` 选择带 headless
 ```yaml
 benchmark:
   name: terminalbench
+evaluation:
   solver:
     name: codex
     config:
@@ -63,7 +65,7 @@ benchmark:
 
 Git 工作区按磁盘内容收集已跟踪文件和未被忽略的新增文件，包括 `src/session` 下的修改。请包含依赖锁、初始化子模块、移除认证文件，并把实验输出放在源码树外。原生 CLI 在 Local 下使用 `source: local` 直接调用本机安装。无法迁移依赖时，Docker 需要显式指定源码或目标平台的产物。
 
-在 `manifest.json` 的 `solverProvenance` 中分别比较源码摘要 `runtimeSourceContent` 和依赖摘要 `runtimeDependencyContent`。`runtimeRecipeContent` 标识安装步骤、启动脚本和探针，`runtimeContent` 标识完整安装输入。使用自选入口安装的原生 CLI 还会在 `agent/solver-runtime.json` 记录目标平台和入口文件摘要。默认安装路径不保证有该文件。
+在 `manifest.json` 的 `runtimeProvenance` 中分别比较源码摘要 `runtimeSourceContent` 和依赖摘要 `runtimeDependencyContent`。`runtimeRecipeContent` 标识安装步骤、启动脚本和探针，`runtimeContent` 标识完整安装输入。使用自选入口安装的原生 CLI 还会在 `agent/solver-runtime.json` 记录目标平台和入口文件摘要。默认安装路径不保证有该文件。
 
 `runtimeReproducibility: limited` 只支持本次单机实验，不能用于 Ray、续跑或补测。自定义 `build`、以解释器启动的自定义 `entry` 和直接使用本机安装都属于这一类。需要跨节点或补测时，请提供可迁移的原生二进制或适配器能识别的带锁发布包。补测应保留原运行的私有目录 `.solver-runtime`，其中可能包含源码。请勿将该目录作为公开报告分享。
 
@@ -71,7 +73,7 @@ Pi、DSH 和 JiuwenSwarm 只在 Local 支持 `source: local`。DeepAgents 和 He
 
 ## 控制工具和网页访问
 
-在 `benchmark.solver.config` 中设置以下字段。省略字段或使用 `default` 保留原生行为。显式禁用优先于自动审批。
+在 `evaluation.solver.config` 中设置以下字段。省略字段或使用 `default` 保留原生行为。显式禁用优先于自动审批。
 
 | 字段 | 可用值 | 实际行为 |
 | --- | --- | --- |
@@ -114,15 +116,14 @@ local 中的文件和 Shell 操作使用当前操作系统用户的权限，可�
 
 网页开关控制模型可调用的网页工具。保留 Bash 时，命令能否联网由求解环境决定。MMLU-Pro 可在 Docker 中设置 `benchmark.config.solveNetwork: model-api`，让每个求解容器只访问模型 API。可直接使用 [MMLU-Pro Playbook](../../playbook/mmlu-pro/mmlu-pro-simpleagent.yaml)。
 
-
 ## 生成限额与附件
 
-在 `benchmark.solver.config` 中填写正整数。`maxTokens` 限制一次模型回复的输出 token 数。`maxTurns` 限制主 Agent 在一次求解中的执行轮数，各 Harness 按自己的循环计数。`contextWindow` 设置 Harness 用于自动压缩的上下文容量。Harness 可以提前压缩，为下一次回复和摘要预留空间。
+在 `evaluation.solver.config` 中填写正整数。`maxTokens` 限制一次模型回复的输出 token 数。`maxTurns` 限制主 Agent 在一次求解中的执行轮数，各 Harness 按自己的循环计数。`contextWindow` 设置 Harness 用于自动压缩的上下文容量。Harness 可以提前压缩，为下一次回复和摘要预留空间。
 
 Solver 的 `maxTokens` 和 `contextWindow` 优先于当前服务的同名字段，省略则沿用服务配置。两处都省略时使用当前 Harness 和模型的默认配置。填写不支持的字段会报告 Harness 和字段名。AgentBundle 先读取 Bundle 确定实际 Harness，再检查限额。
 
 ```yaml
-benchmark:
+evaluation:
   solver:
     name: claudecode
     config:
@@ -158,6 +159,8 @@ Claude Code 的窗口范围是 100,000–1,000,000 token。Codex 和 TRAE 的 `e
 
 ## 选哪一种 Solver
 
+![Harness 只把公开输入交给作答工具，私有测试留到验证时使用](imgs/05-framework-solver-harness.png)
+
 | Solver | 用途 | 额外准备 |
 | --- | --- | --- |
 | `simpleagent` | 内置 Pi Agent，普通质量题与需要工具/文件操作的任务 | 支持工具调用的模型 API；可选 Pi Bundle |
@@ -168,12 +171,11 @@ Claude Code 的窗口范围是 100,000–1,000,000 token。Codex 和 TRAE 的 `e
 | `trae` | 用 TRAE CLI 2.0 处理文本、图片和 PDF 页图，执行 shell 命令 | 支持流式 Chat Completions、Responses 或 Messages 和工具调用的模型服务 |
 | `codebuddy` | 用 CodeBuddy Code 处理文本、图片和 PDF，执行 shell 命令 | 支持流式 Chat Completions 或 Responses 和工具调用的模型服务 |
 | `qwencode`、`kimicode`、`minimaxcode`、`opencode` | 使用对应的正式 Code CLI，处理文本、图片、PDF 页图与工具任务 | 支持流式 Chat Completions、Responses 或 Messages 的模型服务 |
-| `agentx-replay` | 按 Trace 请求模型，测量服务性能 | AgentX 所需的流式 API、长上下文、tokenizer 和 Python 或 Docker |
 | `choice-logprobs` | 直接请求单个输出位置的候选概率，供 MMLU 评分 | local 环境；模型服务必须实际返回 logprobs/top_logprobs；按需关闭思考 |
 
-`simpleagent` 是框架通用默认值。AgentX Profile 自动选择 `agentx-replay`；MMLU Profile 自动选择 `choice-logprobs`。MMLU 不能仅靠 Agent 最后输出的字母评分，服务要求、候选缺失处理及 Chat 适配差异见[评分规则](reference/scoring.zh-CN.md#mmlu-概率评分与服务要求)。
+Harness 默认用 `simpleagent`。MMLU 预设 `choice-logprobs`，需要模型服务返回候选概率，详见[评分要求](reference/scoring.zh-CN.md#mmlu-概率评分与服务要求)。
 
-每次选择一条求解路径。EnvironmentSession 表示运行接口和进程执行边界，不表示 Solver 插件代码被整体移动进容器；Harness 适配器负责读取输出并构造 `SolveResult`。评分仍由 Benchmark 执行，AgentX 的性能回放见[专项指南](benchmarks/agentx.zh-CN.md)。
+即使用 Docker 执行任务，作答插件仍可能在宿主进程中运行，通过执行环境调用工具。作答组件只能读取公开输入。题库或私有验证器负责判分。查看答案和判定时读[结果文件](reference/results.zh-CN.md)。
 
 ## 模型服务与独立裁判
 
@@ -195,20 +197,20 @@ benchmark:
     judgeService: judge
 environment: local
 run:
-  maxTasks: 2
+  maxUnits: 2
 output:
   directory: ./results/simpleqa
 ```
 
 按[快速上手](quick-start.zh-CN.md#3-设置模型变量)的方式设置六个环境变量，然后运行 `doctor` 和 `run`。把 `simpleqa` 换成 `healthbench` 即使用 HealthBench 的 Profile。
 
-- `benchmark.solver.service` 选择求解服务；省略时优先用 `services.default`，否则使用唯一服务。多个非 default 服务必须明确选择。
+- `evaluation.solver.service` 选择求解服务；省略时优先用 `services.default`，否则使用唯一服务。多个非 default 服务必须明确选择。
 - **SimpleQA/HealthBench** 用 `benchmark.config.judgeService` 选择裁判，不会自动把被测模型当作裁判。`init` 会为它们生成 judge 服务变量；想显式复用同一个服务，可填 `judgeService: default`。
-- **Harbor/WorkBuddy** 的模型验证器使用 `benchmark.verifier.service`。Web 要求裁判，Office 的模型评分可选，详见[Harbor 指南](benchmarks/harbor.zh-CN.md)。这与记录型 Benchmark 的 `judgeService` 不是同一个配置入口。
+- **Harbor/WorkBuddy** 的模型验证器使用 `evaluation.verifier.service`。Web 要求裁判，Office 的模型评分可选，详见[Harbor 指南](benchmarks/harbor.zh-CN.md)。这与记录型 Benchmark 的 `judgeService` 不是同一个配置入口。
 
 `api` 缺省为 `openai-completions`。显式 `base_url` 使用 Chat Completions 时，Pi/SimpleAgent 和内置 Judge 在未给当前调用设置 `maxTokens` 时不发送客户端输出上限；填写正整数时才发送。其他 Provider 和外部 Harness 保留各自协议的配置规则。
 
-如需限制当前服务回复，可以在该服务条目增加 `maxTokens: 8192`。模型请求重试使用 `services.<名称>.retry.maxAttempts`，耗尽后结束当前 Attempt，不自动从头求解。
+可在服务条目设置 `maxTokens: 8192` 限制回复。支持重试设置的适配器读取 `services.<名称>.retry.maxAttempts`。符合条件的模型断流还可能触发整题重跑，详见[重试与补测](network-retry.zh-CN.md)。
 
 ## SimpleAgent（基于 Pi）
 
@@ -223,6 +225,7 @@ output:
 ```yaml
 benchmark:
   name: gsm8k
+evaluation:
   solver:
     name: simpleagent
     config:
@@ -241,6 +244,7 @@ Pi Bundle 的 `bundle.yaml` 必须声明 `extensionPolicy: run-v1`。每次求�
 ```yaml
 benchmark:
   name: gsm8k
+evaluation:
   solver:
     config:
       toolPolicy:
@@ -267,14 +271,15 @@ services:
     api_key: ${CODEX_API_KEY}
 benchmark:
   name: gsm8k
+environment: local
+run:
+  maxUnits: 1
+output:
+  directory: ./results/codex
+evaluation:
   solver:
     name: codex
     service: codex
-environment: local
-run:
-  maxTasks: 1
-output:
-  directory: ./results/codex
 ```
 
 - `base_url` 填 API 基址，例如 `https://api.openai.com/v1`，Codex 在该地址下请求 `/responses`。可用 `contextWindow` 指定自动压缩阈值。此 Solver 不支持服务字段 `maxTokens` 和 `retry`。
@@ -298,14 +303,15 @@ services:
     api_key: ${CLAUDE_API_KEY}
 benchmark:
   name: gsm8k
+environment: local
+run:
+  maxUnits: 1
+output:
+  directory: ./results/claudecode
+evaluation:
   solver:
     name: claudecode
     service: claude
-environment: local
-run:
-  maxTasks: 1
-output:
-  directory: ./results/claudecode
 ```
 
 - `base_url` 填 API 基址。Claude Code 会在该地址下请求 `/v1/messages`，通过 `x-api-key` 传递认证。Anthropic 原生服务可填 `https://api.anthropic.com`，DeepSeek 兼容服务可填 `https://api.deepseek.com/anthropic`。
@@ -329,17 +335,18 @@ services:
     api_key: ${ZCODE_API_KEY}
 benchmark:
   name: gsm8k
-  solver:
-    name: zcode
-    service: zcode
 environment: local
 run:
-  maxTasks: 1
+  maxUnits: 1
   preparation:
     environmentTimeoutSeconds: 1800
     roundTimeoutSeconds: 1800
 output:
   directory: ./results/zcode
+evaluation:
+  solver:
+    name: zcode
+    service: zcode
 ```
 
 示例给首次构建预留 30 分钟，可按网络情况调整。
@@ -371,17 +378,18 @@ services:
     api_key: ${TRAE_API_KEY}
 benchmark:
   name: gsm8k
-  solver:
-    name: trae
-    service: trae
 environment: local
 run:
-  maxTasks: 1
+  maxUnits: 1
   preparation:
     environmentTimeoutSeconds: 900
     roundTimeoutSeconds: 900
 output:
   directory: ./results/trae
+evaluation:
+  solver:
+    name: trae
+    service: trae
 ```
 
 - TRAE 按所选模型服务的 `api` 请求接口。在 `base_url` 后，`openai-completions` 拼接 `/chat/completions`，`openai-responses` 拼接 `/responses`，`anthropic-messages` 拼接 `/messages`。`base_url` 需要包含服务要求的 API 前缀，例如连接 LiteLLM 时包含 `/v1`。服务字段 `maxTokens` 和 `retry` 须省略。
@@ -403,26 +411,27 @@ services:
     base_url: ${CODEBUDDY_ENDPOINT}
     api: openai-completions
     api_key: ${CODEBUDDY_API_KEY}
-    contextWindow: 200000  # 按所选模型服务的上下文容量填写。
+    contextWindow: 200000 # 按所选模型服务的上下文容量填写。
 benchmark:
   name: gsm8k
-  solver:
-    name: codebuddy
-    service: codebuddy
-    config:
-      maxTurns: 2000
 environment: local
 run:
-  maxTasks: 1
+  maxUnits: 1
   preparation:
     environmentTimeoutSeconds: 900
     roundTimeoutSeconds: 900
 output:
   directory: ./results/codebuddy
+evaluation:
+  solver:
+    name: codebuddy
+    service: codebuddy
+    config:
+      maxTurns: 2000
 ```
 
 - `base_url` 填 API 基址，例如 `https://api.openai.com/v1`。也可选 `api: openai-responses`。`services.<名称>.contextWindow` 写入原生 `maxInputTokens`，CodeBuddy 用它计算自动压缩阈值。`maxTokens` 指定模型输出上限。省略 `retry`。
-- `solver.config.maxTurns` 接受正整数，映射到 CodeBuddy 原生 `--max-turns`，限制每次求解的 Agent 执行轮数。省略时不传该参数，保留 CLI 默认值。轮数限制与 `run.solveTimeoutSeconds` 分别生效，先达到的限制会结束求解。
+- `evaluation.solver.config.maxTurns` 接受正整数，映射到 CodeBuddy 原生 `--max-turns`，限制每次求解的 Agent 执行轮数。省略时不传该参数，保留 CLI 默认值。轮数限制与 `evaluation.solveTimeoutSeconds` 分别生效，先达到的限制会结束求解。
 - Windows 原生开放 PowerShell，WSL 和 Docker 开放 Bash。本机命令按宿主进程权限运行，只用于可信任务。Docker 命令在任务容器内执行。
 - 工作区的 `.codebuddy/models.json` 会覆盖实验指定的模型端点，发现该文件时 Solver 会在启动 CLI 前报错。使用图片或 PDF `pages` 附件时，设置 `inputModalities: [text, image]`。原始 PDF 需声明 `pdf`，CodeBuddy 将其作为文件发送。每次 attempt 在 `agent/` 下保存脱敏的会话事件、轨迹和 stderr。见[图片与 PDF 评测](multimodal.zh-CN.md)。
 
@@ -451,11 +460,14 @@ services:
     reasoningEffort: low
     maxTokens: 65536
     # 只有所选模型支持图片时才声明 image。
-    inputModalities: [text, image]
+    inputModalities: [ text, image ]
 benchmark:
   name: mmlu_pro
   config:
     solveNetwork: model-api
+environment: docker
+evaluation:
+  solveTimeoutSeconds: 600
   solver:
     name: qwencode # 或 kimicode、minimaxcode、opencode
     config:
@@ -464,12 +476,9 @@ benchmark:
       webSearch: disabled
       webFetch: disabled
       maxTurns: 2000
-environment: docker
-run:
-  solveTimeoutSeconds: 600
 ```
 
-`maxTokens` 控制单次回复的输出，`maxTurns` 设置原生步数，`solveTimeoutSeconds` 设置整题时限。Qwen、Kimi、MiniMax 和 OpenCode 的 1 轮与 2 轮对照分别产生 1 次和 2 次主 Agent 请求。省略 Solver 限额时沿用服务配置和 CLI 默认值。MiniMax 自定义模型默认单次输出上限为 16,384 token。Kimi 的原生 Chat 配置不发送输出上限，Evaluator 在模型转发入口补上显式 `maxTokens`。Kimi 和 MiniMax 的未知自定义模型默认使用 200,000 token 上下文，可通过 `contextWindow` 指定服务实际容量。
+`maxTokens` 控制单次回复的输出，`maxTurns` 设置原生步数，`evaluation.solveTimeoutSeconds` 设置解题时限。Qwen、Kimi、MiniMax 和 OpenCode 的 1 轮与 2 轮对照分别产生 1 次和 2 次主 Agent 请求。省略 Solver 限额时沿用服务配置和 CLI 默认值。MiniMax 自定义模型默认单次输出上限为 16,384 token。Kimi 的原生 Chat 配置不发送输出上限，Evaluator 在模型转发入口补上显式 `maxTokens`。Kimi 和 MiniMax 的未知自定义模型默认使用 200,000 token 上下文，可通过 `contextWindow` 指定服务实际容量。
 
 使用直连或网关时，四者均按所选服务的 `api` 选择协议；显式设置服务 `reasoningEffort` 时，Qwen Code、Kimi Code 和 OpenCode 通过各自的原生会话设置选择档位，MiniMax Code 使用原生 `--effort`。请求格式以及辅助请求是否继承档位均由 CLI 决定。Qwen Code 原生可选的最低档位是 `low`。模型 key 只留在转发进程，子 CLI 使用临时本地令牌。Qwen、Kimi、OpenCode 使用原生 ACP 输入图片，MiniMax 使用原生 `exec --file`。OpenCode 三种协议均可传原始 PDF。Qwen 的 Chat Completions 和 Messages 可传原始 PDF，Responses 使用页图。Kimi 的 ACP 会丢弃二进制资源，MiniMax 的 `--file` 对 PDF 只发送路径说明，这两者使用页图。默认将任务提供的技能目录和 MCP 服务传给所选 CLI。
 
@@ -504,16 +513,17 @@ services:
     api_key: ${MODEL_API_KEY}
 benchmark:
   name: gsm8k
+environment: local
+run:
+  maxUnits: 2
+  timeoutSeconds: 900
+output:
+  directory: ./results/gsm8k-agentbundle
+evaluation:
   solver:
     name: agentbundle
     config:
       path: ${AGENT_BUNDLE_PATH}
-environment: local
-run:
-  maxTasks: 2
-  timeoutSeconds: 900
-output:
-  directory: ./results/gsm8k-agentbundle
 ```
 
 `AGENT_BUNDLE_PATH` 建议使用绝对路径。Evaluator 会读取 Bundle 声明的 Harness，检查内容身份，再选择适配器，不通过目录名猜测。本地 Harness 还会检查解析出的版本是否满足声明范围；远程 Dify 的版本限制见下文。Bundle 修改后应开始新 run。
@@ -529,7 +539,7 @@ output:
 
 某些 Harness 需要本机预装运行时，或在 Docker 准备阶段安装依赖；本机目录不会自动变成容器/远端可用路径。先确认 Bundle 和 Harness 的部署条件，再按 [Playbook](../../playbook/README.md) 选对应环境。
 
-已有安装位置可用 `dshhome`、`dshprofile`、`hermeshome`、`jiuwenswarmhome` 等 Solver 配置指定；`jiuwenswarmTimeoutSeconds` 只针对对应 Harness。pi 的额外设置放在 `benchmark.solver.config.pi.settings`，其他 Harness 不接受这个字段。
+已有安装位置可用 `dshhome`、`dshprofile`、`hermeshome`、`jiuwenswarmhome` 等 Solver 配置指定；`jiuwenswarmTimeoutSeconds` 只针对对应 Harness。pi 的额外设置放在 `evaluation.solver.config.pi.settings`，其他 Harness 不接受这个字段。
 
 本机 DSH 只做文本题时可以不安装图片 SDK。图片题要求使用已验证的 CLI 版本 0.2.2-rc.1，且从该入口能加载同版本的 `@deepseek-ai/dsh-sdk-client` 和 `@deepseek-ai/dsh-llm/assistant-stream`。`inspect` 静态检查这两个模块，提示缺包或版本不匹配。Evaluator 不改写本机安装。显式指定 `runtime.source: local` 时，分别记录 CLI 和实际依赖的摘要，依赖摘要包含选用的图片 SDK。该模式仍只适合单次本机实验。
 
@@ -537,7 +547,7 @@ Local 和 Docker 默认安装 npm 的 DSH `latest` 版本，同时检查 Bundle 
 
 支持输出限额的 Bundle 使用 Solver 的 `maxTokens` 覆盖服务同名字段。Evaluator 的配置与执行方式见本页；Bundle 的制作、格式与安装见上述 AgentBundle 项目文档。
 
-使用 DSH 时，`services.<名称>.contextWindow` 设置当前模型用于压缩计算的上下文容量。使用原生 DeepSeek API Key 路由时，显式填写会为所选模型配置本地目录条目。上下文容量需要给单次回复上限和 Profile 的压缩预留量留出空间，默认预留 65,536 Token。DSH 的普通任务循环没有原生 `maxTurns` 配置，可以用 `run.solveTimeoutSeconds` 设置整题时限。
+使用 DSH 时，`services.<名称>.contextWindow` 设置当前模型用于压缩计算的上下文容量。使用原生 DeepSeek API Key 路由时，显式填写会为所选模型配置本地目录条目。上下文容量需要给单次回复上限和 Profile 的压缩预留量留出空间，默认预留 65,536 Token。DSH 的普通任务循环没有原生 `maxTurns` 配置，可以用 `evaluation.solveTimeoutSeconds` 设置解题时限。
 
 ## Docker 环境准备与网络
 
@@ -557,19 +567,20 @@ services:
     api_key: ${MODEL_API_KEY}
 benchmark:
   name: gsm8k
+environment: local
+run:
+  maxUnits: 2
+  timeoutSeconds: 900
+output:
+  directory: ./results/gsm8k-dify
+evaluation:
   solver:
     name: agentbundle
     config:
       path: ${DIFY_BUNDLE_PATH}
       dify:
         baseUrl: ${DIFY_BASE_URL}
-        registryPath: ${DIFY_REGISTRY_PATH}  # 可选
-environment: local
-run:
-  maxTasks: 2
-  timeoutSeconds: 900
-output:
-  directory: ./results/gsm8k-dify
+        registryPath: ${DIFY_REGISTRY_PATH} # 可选
 ```
 
 `path` 指向 Dify Bundle；`dify.baseUrl` 填服务地址，例如 `https://dify.example`，不要带 `/v1`、`/workflows/run`、认证信息、查询参数或片段。安装与执行都使用这个地址，不受 SDK 环境变量 `DIFY_BASE` 覆盖。Workflow 接收名为 `task` 的文本输入，返回文本字段 `report` 或 `answer`；其他输出对象保存为 JSON 文本。
@@ -580,17 +591,14 @@ services 保留框架要求的服务元数据，上例中的 `MODEL_API_KEY` 仅
 
 `dify.registryPath` 是安装记录文件，相对路径按 YAML 所在目录解析。省略时放在 SDK 默认记录目录下的 `dify/<服务地址摘要>/installations.json`。同一台机器上共享记录文件的并发 attempt 使用文件锁，只创建一个应用；远端节点使用各自的记录文件，不保证跨节点只安装一次。显式记录文件包含其他服务的同一 Bundle 时会报错，需换用另一文件。记录文件含 Service API key，不要提交；评测结果中的 `installation.json` 只保存不含密钥的安装证据。应用按 persistent 模式保留，评测结束不删除远程应用。
 
-来源记录保存 Bundle 摘要、Runner 摘要及版本、Bundle 声明的平台版本范围。目前不探测远程 Dify 平台实际版本，也不保证服务端工作流未被外部修改。旧 `solver.name: dify`、`bundlePath`、`apiKeyEnv` 和 `appId` 配置不再接受；请改用上面的 Bundle 写法并开始新 run，已有结果仍可离线生成报告。
+来源记录保存 Bundle 摘要、Runner 摘要及版本、Bundle 声明的平台版本范围。运行时无法确认远程 Dify 的实际版本或工作流是否被外部修改。使用上面的 Bundle 配置新建运行。旧格式结果请使用当时的版本生成报告。
 
 **Dify Harness 当前不把工作流生成的文件同步回任务环境。** Office、代码仓库修改等文件交付任务应使用能写入 EnvironmentSession 的 SimpleAgent 或其他 AgentBundle Harness。[Office Dify YAML](../../playbook/workbuddy/workbuddy-office-dify.yaml) 仅展示配置组合。
 
 ## 用 AgentX 测服务性能
 
-不需要先制作 AgentBundle。选择 `benchmark.name: agentx` 后，由专用 Solver 发送 Trace 请求；API 必须满足流式、`ignore_eos`、完整上下文与输出长度要求。
+AgentX 属于 `infer-engine`。选 `benchmark: agentx` 后，评测器用 `agentx-replay` 驱动发压。请设置 `evaluation.target` 和 `evaluation.workload`，不要把驱动填入 `evaluation.solver`。有限回放的会话数写在 `evaluation.workload.traces`。正式成绩还需核对测量条件和请求覆盖。
 
-- `replay`：显式指定 `traceCount`，完整跑完有限 Trace，适合适配验收。
-- `standard`：固定的标准测量窗口及负载规则。
-
-vLLM `/metrics` 和 Ascend 采样端点是可选项，不配置时只测模型 API。`replay` 不能作为正式可比成绩，standard 也要通过上游和本地的有效性检查。完整参数、Python 条件及 NPU 采集方式见 [AgentX 指南](benchmarks/agentx.zh-CN.md)。
+[快速入门](quick-start/agentx.zh-CN.md) · [AgentX 指南](benchmarks/agentx.zh-CN.md) · [AISBench](benchmarks/aisbench.zh-CN.md)
 
 [返回用户手册](README.zh-CN.md) · [日常操作](usage.zh-CN.md) · [完整配置参考](config.zh-CN.md)

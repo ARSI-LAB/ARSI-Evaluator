@@ -1,3 +1,7 @@
+import { testUnits } from "../fixtures/results/units.js";
+import { harnessIdentity } from "../fixtures/results/store-fixture.js";
+import { harnessResult } from "../../src/domains/harness/result.js";
+import { harnessProtocol } from "../../src/domains/harness/benchmarks/protocol.js";
 import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -5,7 +9,7 @@ import type { Server } from "node:http";
 import { afterEach, expect, test } from "vitest";
 
 import type { RunComponents } from "../../src/core/contracts/components.js";
-import { safeTaskKey } from "../../src/core/artifacts/artifacts.js";
+import { unitDigest } from "../../src/core/artifacts/artifacts.js";
 import type { EnvironmentSession } from "../../src/core/contracts/environment.js";
 import { runTask } from "../../src/core/execution/run-task.js";
 import { onDemand } from "../../src/core/preparation/task-preparation.js";
@@ -13,7 +17,7 @@ import { DocOpsBenchmark, DocOpsDockerEnvironment } from "../../plugins/docops/i
 import { runDockerCommand } from "arsi-evaluator";
 import { LocalScheduler } from "../../src/plugins/schedulers/local/scheduler.js";
 import { LocalRunStore } from "../../src/plugins/stores/local.js";
-import { storeRun, trajectoryLines } from "../fixtures/results/store-fixture.js";
+import { storeRun, fixtureTrajectory } from "../fixtures/results/store-fixture.js";
 import { startDocOpsFixtureSource } from "../fixtures/docops-source.js";
 
 const fixture = join(import.meta.dirname, "../fixtures/docops");
@@ -45,10 +49,10 @@ test.skipIf(process.env.EVALUATOR_TEST_DOCKER !== "1")(
   servers.push(remote.server);
   const benchmark = new DocOpsBenchmark({ repository: "fixture/docops", revision: "main", cacheDir: join(root, "cache") }, remote.transport);
   const source = await benchmark.resolveSource(null, new AbortController().signal);
-  const taskId = "sample-docops";
+  const unitId = "sample-docops";
   const store = new LocalRunStore();
   stores.push(store);
-  const manifest = { ...storeRun, source, taskIds: [taskId] };
+  const manifest = { ...storeRun, source, units: testUnits([unitId]) };
   await store.create(join(root, "runs"), manifest, {});
   const docker = new DocOpsDockerEnvironment({
     profile: "amd",
@@ -58,6 +62,7 @@ test.skipIf(process.env.EVALUATOR_TEST_DOCKER !== "1")(
   }, { apiBase: remote.transport.apiBase, lfsBase: remote.transport.rawBase });
   const containerIds: string[] = [];
   const components: RunComponents = {
+    protocol: harnessProtocol, protocolIdentity: harnessIdentity,
     benchmark,
     environment: {
       async prepare(spec, paths, phase, signal) {
@@ -66,15 +71,15 @@ test.skipIf(process.env.EVALUATOR_TEST_DOCKER !== "1")(
         return session;
       },
     },
-    solver: {
+    domain: new Map([["solver", { contract: "harness.solver@1", value: {
       requirements: () => [],
       async solve(_input, session, context) {
         await shell(session, "cat /root/input.txt > output.txt", context.signal);
-        await writeFile(join(context.paths.agent, "trajectory.jsonl"), trajectoryLines([1, 2], context.key));
-        await writeFile(join(context.paths.agent, "session.jsonl"), "{}\n");
+        await writeFile(join(context.paths.execution, "trajectory.json"), fixtureTrajectory([1, 2], context.key));
+        await writeFile(join(context.paths.execution, "session.jsonl"), "{}\n");
         return { finalText: "created document", usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 } };
       },
-    },
+    } satisfies import("../../src/index.js").Solver }]]),
     store,
     scheduler: new LocalScheduler(1),
     metrics: [],
@@ -83,15 +88,15 @@ test.skipIf(process.env.EVALUATOR_TEST_DOCKER !== "1")(
   };
   const record = await runTask(onDemand({
     runId: manifest.runId,
-    taskId,
+    unitId,
     attemptId: "docops-pass",
-    ref: { id: taskId, recordKey: taskId },
+    ref: { id: unitId, recordKey: unitId },
     configFingerprint: manifest.configFingerprint,
   }), components, source, new AbortController().signal, { timeoutSeconds: 180, cleanupTimeoutMs: 15_000 });
 
   expect(record.errors).toEqual([]);
   expect(record.executionStatus).toBe("completed");
-  expect(record.verdict).toMatchObject({ score: 1, passed: true });
+  expect(harnessResult(record)?.verdict).toMatchObject({ score: 1, passed: true });
   expect(containerIds).toHaveLength(2);
   expect(new Set(containerIds).size).toBe(2);
   for (const id of containerIds) await expect(runDockerCommand("docker", ["inspect", id])).rejects.toThrow(/no such/iu);
@@ -99,7 +104,7 @@ test.skipIf(process.env.EVALUATOR_TEST_DOCKER !== "1")(
   const attemptRoot = snapshot.records[0]!.key.attemptId;
   expect(attemptRoot).toBe("docops-pass");
   const runDir = join(root, "runs", manifest.runId);
-  const verifierRewards = await readFile(join(runDir, "tasks", safeTaskKey(taskId), "attempts", "docops-pass", "verifier", "reward.txt"), "utf8");
+  const verifierRewards = await readFile(join(runDir, "tasks", unitDigest(unitId), "attempts", "docops-pass", "verifier", "reward.txt"), "utf8");
   expect(verifierRewards).toBe("1\n");
   },
   180_000,

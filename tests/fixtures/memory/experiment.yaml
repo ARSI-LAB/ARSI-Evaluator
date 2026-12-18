@@ -1,0 +1,5 @@
+benchmark: memory-example
+evaluation:
+  namespace: cities
+output:
+  directory: ./results

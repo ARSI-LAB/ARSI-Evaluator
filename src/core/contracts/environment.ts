@@ -1,5 +1,6 @@
+import type { RecoveryProvider } from "./resources.js";
 import type { JsonValue } from "./task.js";
-import type { AttemptKey, AttemptPaths, Warning } from "./result.js";
+import type { AttemptKey, RuntimePaths, Warning } from "./result.js";
 import type { ActivityListener } from "./activity.js";
 
 export type RuntimeRequirement = {
@@ -27,7 +28,7 @@ export type RuntimeInstallation = {
   localRoot?: string;
   /** Target restriction for an existing native artifact. */
   dockerPlatform?: ContainerPlatform;
-  /** Build tools installed in the solver stage, excluded from the task image. */
+  /** Build tools installed in the executor stage, excluded from the task image. */
   dockerPackages?: string[];
 };
 
@@ -39,15 +40,27 @@ export type RuntimeLocation = {
 };
 
 export type PreparationCacheSource = "memory" | "shared" | "image" | "built" | "reference";
-/** Transient notification before runtime and solver image preparation. */
+/** Transient notification before runtime and executor image preparation. */
 export type EnvironmentImageReady = { imageMs: number; cache?: PreparationCacheSource };
 /** Optional display identity, supplied by the caller rather than task metadata. */
-export type EnvironmentPreparationContext = { taskId: string; phase: "solve" | "verify" };
+export type EnvironmentAccess = {
+  materials: "public" | "private";
+  workspace: "read-write" | "read-only";
+  inputs: boolean;
+  network: "configured" | "none";
+  install: boolean;
+  mounts: boolean;
+  executionUser: boolean;
+  outputs: "execution" | "validation";
+  /** Credentials may be bound only by the host to the selected runtime. */
+  authentication: "runtime" | "none";
+};
+export type EnvironmentPreparationContext = { unitId: string; access: EnvironmentAccess };
 export type EnvironmentPreparationTimings = {
   imageMs: number;
   runtimeMs: number;
-  solverMs: number;
-  cache?: Partial<Record<"image" | "runtime" | "solver", PreparationCacheSource>>;
+  executorMs: number;
+  cache?: Partial<Record<"image" | "runtime" | "executor", PreparationCacheSource>>;
 };
 
 export type ContainerPlatform = "linux/amd64" | "linux/arm64";
@@ -62,7 +75,7 @@ export type ContainerService = {
 export type EnvironmentSpec = {
   /** Logical repository for a task-provided Docker image. */
   imageScope?: { dataset: string; taskPath?: string };
-  executionUsers?: { solve?: string; verify?: string };
+  executionUsers?: Partial<Record<"public" | "private", string>>;
   services?: Record<string, ContainerService>;
   healthcheck?: { command: string; intervalSeconds: number; timeoutSeconds: number; retries: number; startPeriodSeconds: number; startIntervalSeconds: number };
   /** Benchmark-declared target, independent of the execution node architecture. */
@@ -172,22 +185,22 @@ export type TransferArtifact = {
 };
 
 export interface EnvironmentSession {
-  readonly solveNetwork?: EnvironmentSpec["network"];
+  readonly executionNetwork?: EnvironmentSpec["network"];
   id: string;
   workdir: string;
-  agentOutputDir: string;
+  executionOutputDir: string;
   /** Environment-local path; use upload/download rather than coordinator filesystem I/O. */
-  verifierOutputDir: string;
+  validationOutputDir: string;
   metadata: JsonValue;
   runtime?: RuntimeLocation;
   /** Present when an isolated environment maps the model endpoint. */
   modelEndpoint?: ModelEndpointMapping;
   /** Stop writers and reject new work while keeping controlled export available. */
   quiesce?(signal: AbortSignal): Promise<void>;
-  /** Finish solver access while preserving the container for collection/shared verification. */
-  transitionToVerification?(network: EnvironmentSpec["network"], signal: AbortSignal): Promise<void>;
-  /** Stop verification, erase private test material and restore the solve network. */
-  transitionToSolve?(network: EnvironmentSpec["network"], signal: AbortSignal, users?: EnvironmentSpec["executionUsers"]): Promise<void>;
+  /** Finish public access while preserving the container for collection/shared verification. */
+  enterPrivateAccess?(network: EnvironmentSpec["network"], signal: AbortSignal): Promise<void>;
+  /** Stop verification, erase private test material and restore the public network. */
+  resumePublicAccess?(network: EnvironmentSpec["network"], signal: AbortSignal, users?: EnvironmentSpec["executionUsers"]): Promise<void>;
   start(command: CommandSpec, signal: AbortSignal): Promise<ProcessHandle>;
   /** Trusted collection only; the Solver continues to execute in main. */
   startService?(service: string, command: CommandSpec, signal: AbortSignal): Promise<ProcessHandle>;
@@ -198,7 +211,7 @@ export interface EnvironmentSession {
   dispose(signal: AbortSignal): Promise<void>;
 }
 
-export interface Environment {
+export interface Environment extends RecoveryProvider {
   /** Hold image maintenance off throughout preparation and execution. */
   acquireImageLease?(signal: AbortSignal): Promise<() => Promise<void>>;
   cleanupImages?(request: import("./image-cleanup.js").ImageCleanupRequest, signal: AbortSignal): Promise<import("./image-cleanup.js").ImageCleanupNode>;
@@ -208,15 +221,15 @@ export interface Environment {
   /** Reclaim only these stale attempts after the run writer lock is held. */
   recoverAttempts?(keys: AttemptKey[], signal: AbortSignal): Promise<void>;
   /**
-   * Prepare the task-independent part of a solver runtime ahead of the timed
+   * Prepare the task-independent part of an executor runtime ahead of the timed
    * environment phase; attempts share it and prepare() must not depend on it.
    * The optional task spec supplies target-platform requirements, not task data to install.
    */
   installRuntime?(installation: RuntimeInstallation, signal: AbortSignal, spec?: EnvironmentSpec, activity?: ActivityListener): Promise<void>;
   prepare(
     spec: EnvironmentSpec,
-    paths: AttemptPaths,
-    phase: "solve" | "verify",
+    paths: RuntimePaths,
+    access: EnvironmentAccess,
     signal: AbortSignal,
     activity?: ActivityListener,
   ): Promise<EnvironmentSession>;

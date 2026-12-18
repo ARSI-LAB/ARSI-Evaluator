@@ -17,7 +17,7 @@ test("Python driver selection excludes ineligible nodes and freezes a capacity-o
 });
 
 test("insufficient capacity fails instead of silently lowering requested concurrency", () => {
-  expect(() => assertRayCapacity(24, 25, 50)).toThrow(/24 task slots; 25 required/);
+  expect(() => assertRayCapacity(24, 25, 50)).toThrow(/24 unit slots; 25 required/);
   expect(() => assertRayCapacity(10, 25, 10)).not.toThrow();
   expect(() => assertRayCapacity(25, 25, 50)).not.toThrow();
   expect(() => assertRayCapacity(3, undefined, 50)).not.toThrow();
@@ -43,7 +43,7 @@ test.each([2, 4])("Ray Client forwards node count %s and exposes bounded startup
       if (input.type !== "start") return;
       if (input.nodes > 3) { process.stdout.write(JSON.stringify({type:"fatal", code:"RayNodeSelectionError", nodeSelection:{requested:input.nodes,available:3}})+"\\n"); return; }
       const nodes = ["a", "b", "c"].slice(0, input.nodes);
-      process.stdout.write(JSON.stringify({type:"ready",schemaVersion:2,rayVersion:"2.58.0",pythonVersion:"3.12.14",nodes,slots:nodes.length,nodeSlots:Object.fromEntries(nodes.map(id=>[id,1]))})+"\\n");
+      process.stdout.write(JSON.stringify({type:"ready",schemaVersion:3,rayVersion:"2.58.0",pythonVersion:"3.12.14",nodes,slots:nodes.length,nodeSlots:Object.fromEntries(nodes.map(id=>[id,1]))})+"\\n");
     });`);
   const client = new RayClient({ pythonExecutable: process.execPath, driverPath, endpoint: "auto", startupTimeoutMs: 10000, env: process.env, nodes });
   try {
@@ -55,9 +55,9 @@ test.each([2, 4])("Ray Client forwards node count %s and exposes bounded startup
 test("Jobs submission preserves nodes and concurrency while projecting connection credentials away", async () => {
   const directory = await mkdtemp(join(tmpdir(), "ray-jobs-selection-"));
   const config = { services: { default: { name: "fixture", endpoint: "https://model.invalid", api: "openai-completions", provider: null } },
-    benchmark: { name: "gsm8k", config: {} }, solver: { name: "simpleagent", config: {}, service: "default" },
+    benchmark: { name: "gsm8k", config: {} }, protocol: "harness", runtimeSlot: "solver", components: { solver: { name: "simpleagent", config: {}, service: "default" } },
     environment: { name: "docker", config: {} }, store: { name: "local", config: {} }, reporter: { name: "markdown", config: {} },
-    metrics: [], run: { maxTasks: null, taskIds: null, timeoutSeconds: 300 }, output: { directory }, scheduler: { name: "ray", config: {} } };
+    metrics: [], run: { maxUnits: null, unitIds: null, timeoutSeconds: 300 }, output: { directory }, scheduler: { name: "ray", config: {} } };
   const calls: unknown[] = [];
   const client = new JobsClient("https://cluster.invalid", Buffer.alloc(0), "gateway-credential");
   const create = vi.spyOn(JobsClient, "create").mockResolvedValue(client);
@@ -68,7 +68,7 @@ test("Jobs submission preserves nodes and concurrency while projecting connectio
   const model = config.services.default;
   const auth = { value: "model-secret", reference: "MODEL_KEY" };
   const scheduler = new RayJobsDeployment(parseJobsConfig({ endpoint: "https://cluster.invalid", caFile: "ca.pem", concurrency: 25, nodes: 2, managedLocal: false }),
-    { services: { default: { model, auth } }, solverService: "default", configDirectory: directory, resolvePath: path => join(directory, path) });
+    { services: { default: { model, auth } }, serviceName: "default", configDirectory: directory, resolvePath: path => join(directory, path) });
   try {
     assertJsonValue(config);
     await expect(scheduler.submitExperiment(config, {}, { signal: AbortSignal.timeout(10000), log: () => {} })).rejects.toThrow("submission captured");

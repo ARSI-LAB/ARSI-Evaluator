@@ -1,4 +1,5 @@
 import { expect, test } from "vitest";
+import { RayControl } from "../../src/infrastructure/ray/control.js";
 import { parseRuntimeServices } from "../../src/infrastructure/ray/runtime-services.js";
 
 const model = { name: "solver", endpoint: "https://model.invalid/v1", api: "openai-completions", provider: null };
@@ -9,6 +10,15 @@ test("worker runtime uses one service table and keeps solver and judge credentia
   expect(parseRuntimeServices({ services })).toEqual(services);
 });
 
+test.each([true, false])("workers accept a protocol with no model services (preparation=%s)", async preparation => {
+  const control = new RayControl({}, async () => {});
+  const key = { runId: "run", unitId: "task", attemptId: "attempt" };
+  const pluginVersions = { evaluator: "fixture" };
+  control.register(key, "digest", pluginVersions, preparation);
+  const runtime = await control.handle("runtime", { key, nodeId: "node", hostname: "host", packageDigest: "digest", pluginVersions });
+  expect(parseRuntimeServices(runtime, { preparation })).toEqual({});
+});
+
 test("only preparation workers accept model metadata without credentials", () => {
   const input = { services: { solver: { model, auth: { value: "", reference: null } } } };
   expect(parseRuntimeServices(input, { preparation: true }).solver?.auth.value).toBe("");
@@ -16,7 +26,7 @@ test("only preparation workers accept model metadata without credentials", () =>
 });
 
 test.each([
-  { model, auth }, { services, model, auth }, { services: {} },
+  { model, auth }, { services, model, auth }, {}, { services: [] },
   { services: { solver: { model, auth: { ...auth, reference: "COORDINATOR_KEY" } } } },
   { services: { solver: { model: { ...model, apiKey: "private" }, auth } } },
 ])("worker rejects old or malformed runtime service input", input => {

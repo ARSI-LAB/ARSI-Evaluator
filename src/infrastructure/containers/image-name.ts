@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
-import type { ContainerPlatform, EnvironmentPreparationContext, EnvironmentSpec } from "../../core/contracts/environment.js";
+import type { ContainerPlatform, EnvironmentSpec } from "../../core/contracts/environment.js";
 
-export type DockerImageScope = EnvironmentPreparationContext & { service?: string };
+export type DockerImageScope = { unitId: string; phase: "solve" | "verify"; service?: string };
 
 export const DOCKER_IMAGE_NAMESPACE = "arsi-evaluator";
 

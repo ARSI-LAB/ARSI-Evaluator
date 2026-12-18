@@ -40,7 +40,9 @@ def identity(pid):
     try:
         # starttime remains stable across argv changes and prevents PID reuse.
         fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
-        return fields[19] if fields[0] != "Z" else None
+        if fields[0] == "Z" or int(fields[2]) != pid or int(fields[3]) != pid:
+            return None
+        return Path("/proc/sys/kernel/random/boot_id").read_text().strip() + ":" + fields[19]
     except (OSError, IndexError):
         return None
 
@@ -58,7 +60,7 @@ def status(root, offset=0):
     if not (root / "state.json").exists():
         return {"state": "missing", "phase": "missing", "heartbeat": None, "exitCode": None, "log": "", "offset": 0}
     value = load(root / "state.json")
-    if value["state"] == "running" and value.get("pid") and identity(value["pid"]) != value.get("identity"):
+    if value["state"] == "running" and (not value.get("identity") or identity(value["pid"]) != value["identity"]):
         value.update(state="failed", phase="supervisor-lost", exitCode=-1)
     log = root / "artifacts/runner.log"
     chunk = b""
@@ -327,7 +329,7 @@ def dispatch(request):
         if action == "release-generated-input":
             if not state_path.exists():
                 return {}
-            if status(root)["state"] not in TERMINAL:
+            if load(state_path)["state"] not in TERMINAL:
                 raise ValueError("Cannot release generated input for an active job")
             target = root / "generated-input"
             if target.exists():
@@ -359,8 +361,13 @@ def dispatch(request):
             return status(root, int(request.get("offset", 0)))
         if action == "cancel":
             state = load(state_path)
-            (root / "cancelled").touch(mode=0o600)
-            if state["state"] not in TERMINAL and identity(state.get("pid")) == state.get("identity"):
+            if state["state"] not in TERMINAL:
+                def verify_owner():
+                    if (state.get("restartToken") != request.get("restartToken") or not state.get("identity")
+                            or identity(state["pid"]) != state["identity"]):
+                        raise ValueError("Cannot verify remote job identity")
+                verify_owner()
+                (root / "cancelled").touch(mode=0o600)
                 try:
                     os.killpg(state["pid"], signal.SIGTERM)
                 except ProcessLookupError:
@@ -370,16 +377,23 @@ def dispatch(request):
                         break
                     time.sleep(.1)
                 else:
+                    verify_owner()
                     try:
                         os.killpg(state["pid"], signal.SIGKILL)
                     except ProcessLookupError:
                         pass
+                    for _ in range(50):
+                        if identity(state["pid"]) is None:
+                            break
+                        time.sleep(.1)
+                    else:
+                        raise ValueError("Remote supervisor termination unconfirmed")
                     state.update(state="cancelled", phase="killed", exitCode=-9)
                     atomic(state_path, state)
                     cleanup_private(root)
             return status(root)
         if action == "manifest":
-            if status(root)["state"] == "running":
+            if load(state_path)["state"] not in TERMINAL:
                 raise ValueError("Artifacts are not final")
             files = []
             for item in sorted((root / "artifacts").rglob("*")):
@@ -392,7 +406,7 @@ def dispatch(request):
             length, offset = int(request.get("length", 262144)), int(request.get("offset", 0))
             if length < 1 or length > 262144 or offset < 0:
                 raise ValueError("Invalid chunk range")
-            if status(root)["state"] == "running":
+            if load(state_path)["state"] not in TERMINAL:
                 raise ValueError("Artifacts are not final")
             with public_file(root, request["path"]).open("rb") as stream:
                 stream.seek(offset)

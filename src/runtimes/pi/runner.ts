@@ -1,4 +1,4 @@
-import { pickSolverToolPolicy, PI_WEB_FETCH_TOOL_NAMES } from "../../core/validation/solver-tool-policy.js";
+import { pickSolverToolPolicy, PI_WEB_FETCH_TOOL_NAMES } from "../shared/solver-tool-policy.js";
 import { searchWeb } from "../../infrastructure/network/web-search.mjs";
 import { fetchWebPage } from "../../infrastructure/network/web-fetch.mjs";
 import { requireInputModalities } from "../multimodal/input.js";
@@ -24,7 +24,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import type { JsonValue } from "../../core/contracts/task.js";
-import type { SolveResult } from "../../core/contracts/result.js";
+import type { SolveResult } from "../../domains/harness/contracts/result.js";
 import { parseRunnerInput, type RunnerInput, type RunnerOutput } from "./protocol.js";
 import { TrajectoryWriter } from "../../core/artifacts/trajectory.js";
 import { findBash } from "../../infrastructure/shell/bash.js";
@@ -655,7 +655,7 @@ export async function startPiRunner(): Promise<void> {
         ? error
         : new RunnerFailure("INTERNAL_ERROR", error instanceof Error ? error.message : String(error), { cause: error });
     const safe = auth === "" ? failure.message : failure.message.replaceAll(auth, "[redacted]");
-    const diagnostic = classifyError(failure, { phase: "solve", component: "model", secrets: [auth] });
+    const diagnostic = classifyError(failure, { phase: "execute", stage: "solve", service: "model", component: "model", secrets: [auth] });
     process.stderr.write(`${diagnostic.code}: ${safe}\n`);
     output({ schemaVersion: 1, type: "error", code: diagnostic.code, message: safe, details: diagnostic.details });
     process.exitCode = 1;

@@ -3,8 +3,8 @@ import { parseGateways, type GatewayInput } from "./model-gateway.js";
 import type { HardwareKind } from "../core/contracts/hardware.js";
 import { parseHardware } from "./hardware.js";
 import { parseDeployment, type Deployment } from "./deployment.js";
-import { expectNonEmptyString, expectPositiveInteger, expectRecord, parseMode, rejectUnknown } from "../core/validation/input.js";
-import type { EffectiveConfig, ExperimentMode, ReasoningEffort } from "../core/contracts/config.js";
+import { expectNonEmptyString, expectPositiveInteger, expectRecord, parseProtocol, parseProtocolOptions, rejectUnknown } from "../core/validation/input.js";
+import type { EffectiveConfig, ProtocolName, ReasoningEffort } from "../core/contracts/config.js";
 import { parseReasoningEffort } from "../core/validation/reasoning-effort.js";
 
 export type PluginSelection = { name?: string; config?: Record<string, unknown>; service?: string };
@@ -14,11 +14,6 @@ export type BenchmarkSelection = Omit<PluginSelection, "service"> & {
   name: string;
   version?: string;
   scenario?: string;
-  workload?: Record<string, unknown>;
-  concurrency?: number[];
-  collect?: string;
-  solver?: string | PluginSelection;
-  verifier?: string | PluginSelection;
 };
 export function parseNativeAuth(value: unknown): import("../core/contracts/config.js").NativeAuth {
   if (value === "native") return { mode: "native" };
@@ -43,8 +38,10 @@ export type ServiceInput = {
   | { auth?: never; gateway: string; base_url?: never; api_key?: never; provider?: never }
 );
 export type UserConfig = {
-  mode?: ExperimentMode;
-  /** Defaults to NPU for existing callers and saved configurations. */
+  protocol?: ProtocolName;
+  protocolOptions?: EffectiveConfig["protocolOptions"];
+  components?: Record<string, string | PluginSelection>;
+  /** Defaults to NPU in public experiment YAML. */
   hardware?: HardwareKind;
   deployment?: Deployment;
   gateways?: Record<string, GatewayInput>;
@@ -87,12 +84,10 @@ export function normalizeComponentSelection(value: unknown, role: "environment" 
 
 export function parseUserConfig(value: unknown): UserConfig {
   const record = expectRecord(value, "configuration");
-  rejectUnknown(record, ["mode", "hardware", "gateways", "services", "benchmark", "environment", "scheduler", "store", "reporter", "metrics", "run", "output", "deployment"], "configuration");
-  const mode = parseMode(record.mode);
-  if (record.gateways !== undefined && mode !== "harness") throw new TypeError("gateways requires harness mode");
+  rejectUnknown(record, ["protocol", "protocolOptions", "components", "hardware", "gateways", "services", "benchmark", "environment", "scheduler", "store", "reporter", "metrics", "run", "output", "deployment"], "configuration");
+  if (record.gateways !== undefined && record.protocol !== undefined && record.protocol !== "harness") throw new TypeError("gateways requires harness protocol");
   const gateways = record.gateways === undefined ? undefined : parseGateways(record.gateways);
   const services = expectRecord(record.services ?? {}, "services");
-  if (mode === "harness" && !Object.keys(services).length) throw new TypeError("services must declare at least one service");
   const parsedServices: UserConfig["services"] = {};
   for (const [name, service] of Object.entries(services)) {
     if (!/^[A-Za-z_][A-Za-z0-9_-]*$/u.test(name)) throw new TypeError(`services.${name} is not a valid service name`);
@@ -102,7 +97,7 @@ export function parseUserConfig(value: unknown): UserConfig {
     const model = expectNonEmptyString(entry.model, `${path}.model`);
     let parsed: ServiceInput;
     if (entry.auth !== undefined) {
-      if (mode !== "harness") throw new TypeError("native authentication requires harness mode");
+      if (record.protocol !== undefined && record.protocol !== "harness") throw new TypeError("native authentication requires harness protocol");
       for (const key of ["base_url", "api_key", "provider", "api", "gateway"]) {
         if (entry[key] !== undefined) throw new TypeError(`${path}.auth cannot be combined with ${key}`);
       }
@@ -132,20 +127,17 @@ export function parseUserConfig(value: unknown): UserConfig {
     parsedServices[name] = parsed;
   }
   const rawBenchmark = typeof record.benchmark === "string" ? { name: record.benchmark } : expectRecord(record.benchmark, "benchmark");
-  rejectUnknown(rawBenchmark, ["name", "config", "version", "scenario", "solver", "verifier", "workload", "concurrency", "collect"], "benchmark");
-  if (rawBenchmark.concurrency !== undefined && !Array.isArray(rawBenchmark.concurrency)) throw new TypeError("benchmark.concurrency must be an array");
+  rejectUnknown(rawBenchmark, ["name", "config", "version", "scenario"], "benchmark");
   const benchmark: BenchmarkSelection = {
     name: expectNonEmptyString(rawBenchmark.name, "benchmark.name"),
-    ...(rawBenchmark.workload === undefined ? {} : { workload: expectRecord(rawBenchmark.workload, "benchmark.workload") }),
-    ...(rawBenchmark.collect === undefined ? {} : { collect: expectNonEmptyString(rawBenchmark.collect, "benchmark.collect") }),
-    ...(rawBenchmark.concurrency === undefined ? {} : { concurrency: rawBenchmark.concurrency.map(n => expectPositiveInteger(n, "benchmark.concurrency")) }),
     ...(rawBenchmark.config === undefined ? {} : { config: structuredClone(expectRecord(rawBenchmark.config, "benchmark.config")) }),
     ...(rawBenchmark.version === undefined ? {} : { version: expectNonEmptyString(rawBenchmark.version, "benchmark.version") }),
     ...(rawBenchmark.scenario === undefined ? {} : { scenario: expectNonEmptyString(rawBenchmark.scenario, "benchmark.scenario") }),
-    ...(rawBenchmark.solver === undefined ? {} : { solver: normalizeSelection(rawBenchmark.solver, "benchmark.solver", [], true) }),
-    ...(rawBenchmark.verifier === undefined ? {} : { verifier: normalizeSelection(rawBenchmark.verifier, "benchmark.verifier", [], true) }),
   };
-  const result: UserConfig = { ...(mode !== "harness" ? { mode } : {}), services: parsedServices, benchmark,
+  const components = Object.fromEntries(Object.entries(expectRecord(record.components ?? {}, "components"))
+    .map(([key, value]) => [key, normalizeSelection(value, "evaluation." + key, [], true)]));
+  const result: UserConfig = { ...(record.protocol === undefined ? {} : { protocol: parseProtocol(record.protocol) }), services: parsedServices, components, benchmark,
+    ...(record.protocolOptions === undefined ? {} : { protocolOptions: parseProtocolOptions(record.protocolOptions) }),
     ...(gateways === undefined ? {} : { gateways }),
     ...(record.hardware === undefined ? {} : { hardware: parseHardware(record.hardware) }),
     ...(record.deployment === undefined ? {} : { deployment: parseDeployment(record.deployment) }) };

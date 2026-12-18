@@ -1,3 +1,4 @@
+import { executionAccess } from "../../src/core/validation/environment-access.js";
 import { createServer } from "node:http";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -28,7 +29,7 @@ test.skipIf(!enabled)("Docker enforces task allowlists, preserves the model rout
   try {
     session = await environment.prepare({ image: PINNED_NODE_IMAGE, workdir: "/app", runtime: [], initialFiles: [],
       network: { kind: "allowlist", allowedHosts: ["host.docker.internal", "pypi.org"] } },
-    { root, agent: join(root, "agent"), verifier: join(root, "verifier"), artifacts: join(root, "artifacts") }, "solve", signal());
+    { root, execution: join(root, "agent"), validation: join(root, "verifier"), products: join(root, "artifacts") }, executionAccess, signal());
     expect((await execute(`fetch(${JSON.stringify(origin + "/allowed")}).then(async r=>console.log(r.status,await r.text()))`)).stdout).toContain("200 fixture");
     const model = session.modelEndpoint?.baseUrl;
     const metadata = session.metadata;
@@ -44,11 +45,11 @@ test.skipIf(!enabled)("Docker enforces task allowlists, preserves the model rout
     // A program that ignores proxy variables cannot obtain a direct TCP route.
     expect((await execute('const s=require("node:net").connect(443,"1.1.1.1");s.on("connect",()=>process.exit(2));s.on("error",()=>console.log("isolated"));s.setTimeout(2000,()=>{console.log("isolated");s.destroy()})',
       { HTTP_PROXY: "", HTTPS_PROXY: "", NODE_USE_ENV_PROXY: "0" })).stdout).toContain("isolated");
-    await session.transitionToVerification!({ kind: "allowlist", allowedHosts: [] }, signal());
+    await session.enterPrivateAccess!({ kind: "allowlist", allowedHosts: [] }, signal());
     expect((await execute(`fetch(${JSON.stringify(origin + "/allowed")}).then(r=>console.log(r.status === 403 ? "denied" : "unexpected")).catch(()=>console.log("denied"))`)).stdout).toContain("denied");
-    await session.transitionToVerification!("bridge", signal());
+    await session.enterPrivateAccess!("bridge", signal());
     expect((await execute(`fetch(${JSON.stringify(origin + "/public")}).then(async r=>console.log(r.status,await r.text()))`)).stdout).toContain("200 fixture");
-    await session.transitionToVerification!("none", signal());
+    await session.enterPrivateAccess!("none", signal());
     expect((await execute('fetch("https://pypi.org",{signal:AbortSignal.timeout(2000)}).then(()=>process.exit(2)).catch(()=>console.log("offline"))')).stdout).toContain("offline");
   } finally {
     await session?.dispose(signal());

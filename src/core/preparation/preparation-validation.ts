@@ -18,18 +18,18 @@ function positiveInteger(value: unknown): boolean {
 }
 
 export function validPreparationBudget(value: Record<string, unknown>): boolean {
-  if (value.timeoutPolicy !== undefined && value.timeoutPolicy !== "task-concurrency-v1") return false;
+  if (value.timeoutPolicy !== "unit-concurrency-v1") return false;
   if (value.budgetSeconds === null)
-    return value.timeoutPolicy === "task-concurrency-v1" && value.deadlineAt === null;
+    return value.deadlineAt === null;
   return typeof value.budgetSeconds === "number" && Number.isFinite(value.budgetSeconds) && value.budgetSeconds > 0 &&
-    (value.deadlineAt === null ? value.timeoutPolicy === "task-concurrency-v1" && value.mode === "pipeline"
+    (value.deadlineAt === null ? value.mode === "pipeline"
       : timestamp(value.deadlineAt) && timestamp(value.startedAt) && Date.parse(String(value.deadlineAt)) > Date.parse(String(value.startedAt)));
 }
 
 export function assertEnvironmentTimeouts(value: unknown): void {
   if (value === undefined) return;
   if (!object(value) || !Object.entries(value).every(([phase, timing]) =>
-    ["solve", "verify"].includes(phase) && object(timing) &&
+    /^[a-z][a-z0-9_-]{0,63}$/u.test(phase) && object(timing) &&
     typeof timing.baseSeconds === "number" && Number.isFinite(timing.baseSeconds) && timing.baseSeconds > 0 &&
     positiveInteger(timing.concurrency) && timing.multiplier === Math.min(Number(timing.concurrency), 10) &&
     timing.timeoutSeconds === timing.baseSeconds * Number(timing.multiplier) &&
@@ -42,14 +42,13 @@ export function assertEnvironmentTimeouts(value: unknown): void {
     throw new TypeError("Invalid environment preparation timeout evidence");
 }
 function imageTiming(value: unknown): boolean {
-  if (!object(value) || !["imageMs", "runtimeMs", "solverMs"].every(key => duration(value[key]))) return false;
+  if (!object(value) || !["imageMs", "runtimeMs", "executorMs"].every(key => duration(value[key]))) return false;
   if (value.cache === undefined) return true;
   return object(value.cache) && Object.entries(value.cache).every(([key, source]) =>
-    ["image", "runtime", "solver"].includes(key) && typeof source === "string" &&
+    ["image", "runtime", "executor"].includes(key) && typeof source === "string" &&
     ["memory", "shared", "image", "built", "reference"].includes(source));
 }
 
-/** Optional diagnostics remain compatible with historical batch manifests. */
 export function assertPreparationDiagnostics(value: unknown): void {
   if (!object(value)) throw new TypeError("Invalid preparation diagnostics");
   if (!failure(value.failure)) throw new TypeError("Invalid preparation failure");
@@ -60,25 +59,25 @@ export function assertPreparationDiagnostics(value: unknown): void {
     (value.lookahead !== undefined && (!positiveInteger(value.lookahead) ||
       (typeof value.concurrency === "number" && Number(value.lookahead) < value.concurrency))))
     throw new TypeError("Invalid preparation limits");
-  if (value.tasks === undefined) return;
-  if (!Array.isArray(value.tasks) || !Array.isArray(value.taskIds) || value.tasks.length !== value.taskIds.length)
+  if (value.units === undefined) return;
+  if (!Array.isArray(value.units) || !Array.isArray(value.unitIds) || value.units.length !== value.unitIds.length)
     throw new TypeError("Invalid preparation task timings");
-  const pending = new Set(value.taskIds);
-  for (const task of value.tasks) {
+  const pending = new Set(value.unitIds);
+  for (const task of value.units) {
     if (object(task)) assertEnvironmentTimeouts(task.environmentTimeouts);
-    if (!object(task) || typeof task.taskId !== "string" || !pending.delete(task.taskId) ||
+    if (!object(task) || typeof task.unitId !== "string" || !pending.delete(task.unitId) ||
       typeof task.status !== "string" || !["queued", "preparing", "ready", "error", "cancelled"].includes(task.status) ||
       !timestamp(task.queuedAt) || (task.startedAt !== null && !timestamp(task.startedAt)) ||
       (task.finishedAt !== null && !timestamp(task.finishedAt)) ||
       (task.queueDurationMs !== null && !duration(task.queueDurationMs)) ||
       (task.durationMs !== null && !duration(task.durationMs)) ||
       !object(task.phaseDurationMs) || !Object.entries(task.phaseDurationMs).every(([key, elapsed]) =>
-        ["solveEnvironment", "verifyEnvironment"].includes(key) && duration(elapsed)) ||
+        /^[a-z][a-z0-9_-]{0,63}$/u.test(key) && duration(elapsed)) ||
       (task.error !== undefined && typeof task.error !== "string") ||
       !failure(task.failure) ||
       (task.status === "ready" && (task.startedAt === null || task.finishedAt === null || task.durationMs === null || task.queueDurationMs === null)) ||
       (task.imagePhaseDurationMs !== undefined && (!object(task.imagePhaseDurationMs) ||
-        !Object.entries(task.imagePhaseDurationMs).every(([phase, timing]) => ["solve", "verify"].includes(phase) && imageTiming(timing)))))
+        !Object.entries(task.imagePhaseDurationMs).every(([phase, timing]) => /^[a-z][a-z0-9_-]{0,63}$/u.test(phase) && imageTiming(timing)))))
       throw new TypeError("Invalid preparation task timing");
   }
 }

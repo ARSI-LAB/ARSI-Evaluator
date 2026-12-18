@@ -27,7 +27,7 @@ arsi-evaluator doctor /path/to/config.yaml
 arsi-evaluator run /path/to/config.yaml
 ```
 
-示例配置见 [Playbook](../../../playbook/README.md)。重新进入容器后需要重新设置模型变量；使用 Ray 时，参阅 [Ray 配置](../config.zh-CN.md#ray-与执行节点)。
+重新进入容器后，需要重新设置示例所引用的环境变量。这里说的是运行 Evaluator 的管理容器。做题时，Docker 还会按题目创建单独的任务容器。AgentX 需要已经启动的服务，算子评测还需要进程能直接访问 NPU，仅启动管理容器不能满足这些条件。参见 [Playbook](../../../playbook/README.md) 和 [Ray 配置](../config.zh-CN.md#ray-与执行节点)。
 
 需要另开终端进入正在运行的容器时，在宿主机执行：
 

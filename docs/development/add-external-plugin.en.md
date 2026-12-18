@@ -4,7 +4,9 @@
 
 This example adds a metric called `external-completed-count` using a single JavaScript file. You need three files. `completed-count.mjs` defines the calculation, `cordis.patch.yaml` tells Evaluator which file to load, and `experiment.yaml` selects the metric.
 
-![Overview of external plugin development, loading with --patch, and integration into the evaluation workflow](imgs/01-flowchart-external-plugin.png)
+Use `--patch` to load the module, then select the metric in `metrics`. This example counts records with `executionStatus` equal to `completed`. To count usable outcomes, see the [assessed count example](built-in-role-development.en.md).
+
+![Load a JavaScript metric with --patch and select it in the experiment to count completed attempts](imgs/01-flowchart-external-plugin.png)
 
 Put all three files under `.scratch/external-plugin-example/`. Follow the [installation guide](../users/installation.md) to build Evaluator, then run the commands below from the repository root in Bash or WSL.
 
@@ -26,7 +28,17 @@ export function apply(ctx) {
   }, () => ({
     name: "external-completed-count",
     async compute(snapshot) {
-      return { completed: snapshot.records.filter(record => record.executionStatus === "completed").length };
+      const value = { completed: snapshot.records.filter(record => record.executionStatus === "completed").length };
+      return {
+        value,
+        files: [{
+          category: "execution", group: "external-completed-count", version: 1,
+          scope: "selected-results", status: "complete",
+          definitions: [{ id: "completed", version: 1, unit: "count", aggregation: "count",
+            population: "selected-units", samples: snapshot.run.units.length }],
+          data: value,
+        }],
+      };
     },
   }));
 }

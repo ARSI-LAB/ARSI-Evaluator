@@ -2,7 +2,7 @@
 
 > English | [中文](./scoring.zh-CN.md)
 
-Completion, score, binary correctness, and cleanup describe different facts. Quality score may be absent; passed:null means binary correctness was not measured and can coexist with continuous scores. Performance must use passed:null without score. Missing scores are not zeros; absent correctness does not justify invented pass thresholds.
+Read the [execution and assessment fields](results.md) first. This guide explains how `harness` grades answers and how the denominator is formed. Check coverage alongside scores.
 
 ## Record-Based Benchmark Scoring
 
@@ -20,7 +20,7 @@ This page records rules, references, pinned versions, and adaptations. Prompts, 
 | DROP | drop-official-annotations-v1 | Each annotation is one alternative containing all required spans; optimal one-to-one F1 alignment with Python rounding; passed=EM |
 | HumanEval | Single pass@1 | Catches Python exceptions including SystemExit; requires normal completion marker, not exit 0 alone. Linux tests3 seconds, Docker attached process30 seconds |
 | SimpleQA | simpleqa-simple-evals-v1 | Full pinned judge template; first A/B/C classification, unmatched=NOT_ATTEMPTED. score/passed=CORRECT; details retain class/raw response. Requests failing remain verification failures |
-| HealthBench | healthbench-simple-evals-v1 | Full conversation/final response/weighted rubric per judge request. Satisfied positive/negative weights divided by positive sum; negative task scores possible; passed:null |
+| HealthBench | healthbench-simple-evals-v1 | The judge sees the conversation, final answer and one rubric item at a time. Sum the weights of satisfied items and divide by the total positive weight. Scores can be negative. `assessment.passed` is omitted. |
 | OfficeQA Pro V2 | Pinned official script | Unmodified reward.py, default numerical tolerance0; see [OfficeQA](../benchmarks/officeqa-pro-v2.md) |
 
 MATH-500/SimpleQA/HealthBench templates/parsers follow [OpenAI simple-evals652c89d](https://github.com/openai/simple-evals/tree/652c89d0ca9df547706735883097e9537d40dc47). Users choose judges. Invalid HealthBench output fails without unbounded retries. Solver inputs flatten original messages as text; judges retain message structure. Conditions may differ from official runners; evidence keeps `officialComparable`:false.
@@ -44,23 +44,24 @@ MATH-500/SimpleQA/HealthBench templates/parsers follow [OpenAI simple-evals652c8
 
 OfficeQA `reward.py` SHA-256 is `0d91698c87df6d889339aac36f63ae0966607f169890b0bf8b472b26bfe8138f`. Full predictions go directly to `score_answer` for extraction/matching. Infrastructure failures produce no scores; answers are not packaged.
 
-Copied templates retain [MIT licensing](../../../src/plugins/benchmarks/agent-harness/definitions/scoring/LICENSE-MIT). OfficeQA [Apache license](../../../src/plugins/benchmarks/agent-harness/definitions/officeqa-pro-v2/runtime/LICENSE-APACHE)/[NOTICE](../../../src/plugins/benchmarks/agent-harness/definitions/officeqa-pro-v2/runtime/NOTICE) remain beside scripts and ship in builds.
+Copied templates retain [MIT licensing](../../../src/domains/harness/benchmarks/definitions/scoring/LICENSE-MIT). OfficeQA [Apache license](../../../src/domains/harness/benchmarks/definitions/officeqa-pro-v2/runtime/LICENSE-APACHE)/[NOTICE](../../../src/domains/harness/benchmarks/definitions/officeqa-pro-v2/runtime/NOTICE) remain beside scripts and ship in builds.
 
 ## MMLU Probability Scoring and Service Requirements
 
 MMLU defaults to choice-logprobs/local, directly querying without agents/tools. Services must accept logprobs:true/top_logprobs and return `choices[0].logprobs.content[0]` token/logprob/nonempty candidates. Text-only/null/missing probabilities fail without `Answer: B` fallback.
 
-Requests use `max_tokens: 1`,`temperature: 0`,stream:false. `benchmark.solver.config.topLogprobs` defaults 20, range 1–20. One-position requests override general maxTokens. No thinking switch is sent by default; configure `thinking: disabled` for reasoning-first services. Thinking tokens fail to avoid scoring reasoning probabilities. `services.<name>.retry.maxAttempts` defaults 4 including first; exhaustion reports networking without automatic task reruns.
+Requests use `max_tokens: 1`,`temperature: 0`,stream:false. `evaluation.solver.config.topLogprobs` defaults 20, range 1–20. One-position requests override general maxTokens. No thinking switch is sent by default; configure `thinking: disabled` for reasoning-first services. Thinking tokens fail to avoid scoring reasoning probabilities. `services.<name>.retry.maxAttempts` defaults 4 including first; exhaustion reports networking without automatic task reruns.
 
 ```yaml
 benchmark:
   name: mmlu
+environment: local
+evaluation:
   solver:
     name: choice-logprobs
     config:
       topLogprobs: 20
       thinking: disabled
-environment: local
 ```
 
 Tokens such as ` B` and space-B group by trimmed uppercase letters; each choice uses maximum logprob, including known generated-token probability. Missing options use -100 as [original](https://github.com/hendrycks/test/blob/4450500f923c49f1fb1dd3d99108a0bd9717b660/evaluate.py), recorded in missingChoices. Ties prefer A/B/C/D order; all-missing therefore chooses A with all omissions recorded, not evidence of valid probabilities for every option.
@@ -124,14 +125,14 @@ Every valid MATH-500 response calls the equivalence judge, even text-identical a
 
 HealthBench requires no extra fixed reply cap. Without `maxTokens`, explicit Chat Solver/Judge requests omit token caps; server decides. Explicit caps remain effective. Truncation/invalid judge output/call failures remain failures. `parameters.maxTokens:null` and `outputLimit:provider-default` mean no client cap was sent.
 
-Partial HealthBench failure retains completed grades and `failedRubric` index/criterion/weight/raw output (null on call failure)/cause, plus judge identity/attempted prompt hashes, with credentials redacted. verdict has no score, passed:null, scoreStatus:invalid. Timeout/cancellation retain execution status; offline metrics exclude scores and resume reruns the task.
+On a HealthBench grading failure, `result.payload.verdict.details.grades` can retain completed rubrics and `failedRubric` identifies the failed item. The judge, prompt hashes and sanitized failure information remain available. Incomplete grading yields no usable score. Inspect `executionStatus` and `assessment.status` separately.
 
 ## Metric Denominators
 
 quality-score mean/rawMean use valid measured scores; measured reports coverage. HealthBench clamps overall mean to[0,1] while retaining raw mean. SimpleQA separately aggregates classes, unattempted rate, attempted accuracy, and F1.
 
-success-rate excludes verified `passed: null` samples from correctness denominators. With no binary judgments it returns `applicable: false` and an empty denominator. Other quality tasks use the number selected minus the number explicitly invalid. Pending tasks keep reports incomplete. Successful grading after an Agent solve timeout uses the actual verdict. Records with `agent_timeout` status count as valid zeros. Judge and infrastructure timeouts invalidate the attempt.
+`success-rate` starts with the selected count and subtracts invalid items and valid measurements without `assessment.passed`. Pending items are shown as `pending` and may still contribute to the denominator. When valid unmeasured outcomes leave a zero denominator, the result is `applicable: false`. For example, one correct answer, one wrong answer and one verification failure with nothing pending yield 1/2. Count a timeout as zero only when the assessment says so.
 
-Performance has no quality denominator. Completeness, request error rate, and comparability are separate. Engine wall time/warmup/cleanup are outside request timing; see [AgentX](../benchmarks/agentx.md).
+Inference reports focus on coverage, request errors, throughput and latency. Keep warmup, cleanup and overall elapsed time separate from request measurements. See [AgentX](../benchmarks/agentx.md) and [AISBench](../benchmarks/aisbench.md). Kernel operations report correctness and timing separately. Timing alone cannot establish correctness. See [kernel results](../benchmarks/kernel-npu.md).
 
 [User guide](../README.md) · [Quick start](../quick-start.md)

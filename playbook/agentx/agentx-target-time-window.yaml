@@ -1,9 +1,11 @@
-mode: infer-engine
-target: vllm-tp2
+protocol: infer-engine
 benchmark:
   name: agentx
+evaluation:
+  target: vllm-tp2
   workload:
     type: time-window
     durationSeconds: 300
-  concurrency: [1, 8]
+  concurrency: [ 1, 8 ]
   collect: all
+  profiling: { exclusive: true }

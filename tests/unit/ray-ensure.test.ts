@@ -22,15 +22,17 @@ describe("local Ray environment reuse", () => {
     const directory = await mkdtemp(join(tmpdir(), "ray-pnpm-context-"));
     const workspace = join(directory, "evaluator"), sdk = join(directory, "linked-sdk");
     try {
-      for (const path of ["dist", "scripts", "tests/fixtures/ray", "node_modules"]) await mkdir(join(workspace, path), { recursive: true });
+      for (const path of ["dist", "scripts", "playbook/network", "tests/fixtures/ray", "node_modules"]) await mkdir(join(workspace, path), { recursive: true });
       await mkdir(join(sdk, "dist"), { recursive: true });
       await writeFile(join(sdk, "package.json"), '{"name":"agent-bundle-core"}');
       await writeFile(join(sdk, "dist/index.js"), "export const sdk = true;\n");
       await writeFile(join(workspace, "dist/index.js"), "export {};\n");
+      await writeFile(join(workspace, "playbook/network/official.yaml"), "proxy: {}\n");
       await writeFile(join(workspace, "tests/fixtures/ray/plugin.mjs"), "export {};\n");
       await symlink(sdk, join(workspace, "node_modules/agent-bundle-core"), process.platform === "win32" ? "junction" : "dir");
       const context = await stageDeploymentBuildContext(workspace);
       try {
+        expect(await readFile(join(context.directory, "playbook/network/official.yaml"), "utf8")).toBe("proxy: {}\n");
         expect((await lstat(join(context.directory, "node_modules/agent-bundle-core"))).isSymbolicLink()).toBe(false);
         expect(await readFile(join(context.directory, "node_modules/agent-bundle-core/dist/index.js"), "utf8")).toContain("sdk = true");
       } finally { await context.dispose(); }
@@ -60,6 +62,9 @@ describe("local Ray environment reuse", () => {
       await mkdir(join(workspace, "scripts"), { recursive: true });
       await mkdir(join(workspace, "tests", "fixtures", "ray"), { recursive: true });
       await mkdir(join(workspace, "node_modules", "agent-bundle-core", "dist"), { recursive: true });
+      await mkdir(join(workspace, "playbook", "network"), { recursive: true });
+      const network = join(workspace, "playbook", "network", "official.yaml");
+      await writeFile(network, "proxy: {}\n");
       const script = join(workspace, "scripts", "start.mjs");
       await writeFile(script, "old");
       await writeFile(join(workspace, "tests", "fixtures", "ray", "plugin.mjs"), "fixture");
@@ -68,7 +73,10 @@ describe("local Ray environment reuse", () => {
       const first = await deploymentFingerprint(digest, workspace);
       expect(await deploymentFingerprint(digest, workspace)).toBe(first);
       await writeFile(script, "new");
-      expect(await deploymentFingerprint(digest, workspace)).not.toBe(first);
+      const second = await deploymentFingerprint(digest, workspace);
+      expect(second).not.toBe(first);
+      await writeFile(network, "proxy: null\n");
+      expect(await deploymentFingerprint(digest, workspace)).not.toBe(second);
     } finally {
       await rm(workspace, { recursive: true, force: true });
     }

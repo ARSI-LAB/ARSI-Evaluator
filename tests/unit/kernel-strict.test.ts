@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
-import { parseKernelContract, parseKernelAssessment, KERNEL_TENSOR_DTYPES } from "../../src/plugins/benchmarks/operator/kernel/strict.js";
-import { parseKernelManifest } from "../../src/plugins/benchmarks/operator/kernel/index.js";
+import { parseKernelContract, parseKernelAssessment, KERNEL_TENSOR_DTYPES } from "../../src/domains/operator/benchmarks/kernel/strict.js";
+import { parseKernelManifest } from "../../src/domains/operator/benchmarks/kernel/index.js";
 
 const contract = { caseId: "fixed", inputs: [{ shape: [2, 4], dtype: "float16", contiguous: true }],
   output: { shape: [2, 2, 2], dtype: "float16", contiguous: true, independent: true }, inputUnmodified: true };
@@ -26,8 +26,8 @@ test("strict assessment rejects missing checks and unknown check states", () => 
   expect(() => parseKernelAssessment({ checks: [] }, parseKernelContract(contract), [42])).toThrow();
 });
 
-import { kernelContractDigest, KERNEL_CHECK_IDS } from "../../src/plugins/benchmarks/operator/kernel/strict.js";
-import { kernelVerdict } from "../../src/plugins/benchmarks/operator/kernel/result.js";
+import { kernelContractDigest, KERNEL_CHECK_IDS } from "../../src/domains/operator/benchmarks/kernel/strict.js";
+import { kernelVerdict } from "../../src/domains/operator/benchmarks/kernel/result.js";
 const parsed = parseKernelContract(contract);
 const assessment = () => ({ contractSha256: kernelContractDigest(parsed),
   checks: [0, 1].flatMap(call => KERNEL_CHECK_IDS.map(id => ({ id, seed: 42, call, status: "passed", message: "" }))),

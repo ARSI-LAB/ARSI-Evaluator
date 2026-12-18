@@ -4,15 +4,11 @@ services:
     model: fixture-model
     base_url: https://example.invalid/v1
     api_key: ${FIXTURE_KEY}
+protocol: harness
 benchmark:
   name: fixture-benchmark
   config:
     marker: wrong
-  solver:
-    name: fixture-solver
-    service: default
-    config:
-      marker: solver
 environment:
   name: fixture-environment
   config:
@@ -36,3 +32,9 @@ scheduler:
     concurrency: 1
 output:
   directory: ./results
+evaluation:
+  solver:
+    name: fixture-solver
+    service: default
+    config:
+      marker: solver

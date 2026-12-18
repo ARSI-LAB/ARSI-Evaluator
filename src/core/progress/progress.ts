@@ -16,10 +16,10 @@ export type LiveProgress = {
 export type ProgressEvent = {
   phase: string;
   message: string;
-  taskId?: string;
+  unitId?: string;
   attemptId?: string;
-  taskNumber?: number;
-  taskTotal?: number;
+  unitNumber?: number;
+  unitTotal?: number;
   error?: boolean;
   warning?: boolean;
   failure?: Failure;

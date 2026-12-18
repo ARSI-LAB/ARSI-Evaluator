@@ -3,11 +3,12 @@ import { join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { TrajectoryWriter } from "../../core/artifacts/trajectory.js";
 import type { ExitResult, ProcessHandle } from "../../core/contracts/environment.js";
-import type { SolveResult } from "../../core/contracts/result.js";
-import type { AttemptContext } from "../../core/contracts/solver.js";
+import type { SolveResult } from "../../domains/harness/contracts/result.js";
+import type { AttemptContext } from "../../core/contracts/component.js";
 import type { JsonValue } from "../../core/contracts/task.js";
 import { redactDiagnostic, redactEvidence } from "../../core/errors/diagnostics.js";
 import { EvaluatorError } from "../../core/errors/evaluator-error.js";
+import { redactCredentials } from "../../core/validation/credentials.js";
 import { assertJsonValue } from "../../core/validation/input.js";
 
 const MAX_STDERR_BYTES = 1024 * 1024;
@@ -178,7 +179,7 @@ export async function consumeCliJsonl(
   handle: ProcessHandle, context: AttemptContext, secrets: readonly string[], protocol: CliProtocol,
 ): Promise<SolveResult> {
   const { signal, paths, key } = context;
-  const trajectory = new TrajectoryWriter(join(paths.agent, "trajectory.json"), key);
+  const trajectory = new TrajectoryWriter(join(paths.execution, "trajectory.json"), key);
   let session: FileHandle | undefined;
   let stderr: FileHandle | undefined;
   let pending: Promise<unknown>[] = [handle.done];
@@ -190,8 +191,8 @@ export async function consumeCliJsonl(
   signal.addEventListener("abort", onAbort, { once: true });
   if (signal.aborted) onAbort();
   try {
-    session = await open(join(paths.agent, "session.jsonl"), "a", 0o600);
-    stderr = await open(join(paths.agent, "stderr.log"), "a", 0o600);
+    session = await open(join(paths.execution, "session.jsonl"), "a", 0o600);
+    stderr = await open(join(paths.execution, "stderr.log"), "a", 0o600);
     await trajectory.append("start", redactEvidence({ solver: protocol.solver, ...(context.modelName && { model: context.modelName }), ...(context.prompt !== undefined && { prompt: context.prompt }) }, secrets));
     const sessionLog = session;
     const stdout = readEvents(handle.stdout, protocol.label, async event => {
@@ -205,10 +206,7 @@ export async function consumeCliJsonl(
     const [exit, , stderrTail] = await Promise.all([handle.done, stdout, stderrOutput]);
     signal.throwIfAborted();
     const result = protocol.finish(exit, stderrTail);
-    let finalText = result.finalText;
-    for (const secret of secrets) {
-      if (secret) finalText = finalText.replaceAll(secret, "[redacted]").replaceAll(encodeURIComponent(secret), "[redacted]");
-    }
+    const finalText = redactCredentials(result.finalText, secrets);
     await trajectory.append("usage", result.usage);
     await trajectory.append("end", { status: "completed", finalText }, true);
     return { ...result, finalText };

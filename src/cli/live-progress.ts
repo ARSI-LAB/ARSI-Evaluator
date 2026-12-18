@@ -7,9 +7,9 @@ type Entry = { event: ProgressEvent; received: number; order: number };
 const running = (event: ProgressEvent) => event.live?.status === "started" || event.live?.status === "updated";
 
 function taskPrefix(event: ProgressEvent): string {
-  if (!event.taskId) return "";
-  const position = event.taskNumber ? `Task ${event.taskNumber}/${event.taskTotal} ` : "";
-  return `${position}${event.taskId} `;
+  if (!event.unitId) return "";
+  const position = event.unitNumber ? `Unit ${event.unitNumber}/${event.unitTotal} ` : "";
+  return `${position}${event.unitId} `;
 }
 
 /** Owns only its bottom-of-terminal region. Plain logs and results remain ordinary lines. */
@@ -63,15 +63,15 @@ export class CliLiveProgress {
       if (event.summary) { this.summary = event.summary; this.total = event.summary.total; }
       if (event.connection) {
         if (event.connection === "unsupported") { this.close(); return; }
-        const key = event.taskId ?? "cluster";
+        const key = event.unitId ?? "cluster";
         if (event.connection === "interrupted") this.interrupted.add(key); else this.interrupted.delete(key);
         this.schedule(); return;
       }
-      if (event.taskTotal !== undefined) this.total = event.taskTotal;
-      if (!event.transient && event.taskId && event.phase === "task" && event.message.startsWith("Finished:")) this.completed.add(event.taskId);
+      if (event.unitTotal !== undefined) this.total = event.unitTotal;
+      if (!event.transient && event.unitId && event.phase === "unit" && event.message.startsWith("Finished:")) this.completed.add(event.unitId);
       const live = event.live;
       if (!live) {
-        if (!event.taskId && !event.transient) {
+        if (!event.unitId && !event.transient) {
           const previous = this.fallback;
           this.fallback = { event, received: now, order: previous?.event.phase === event.phase ? previous.order : now };
         }
@@ -83,9 +83,9 @@ export class CliLiveProgress {
       if (running(event)) this.entries.set(live.id, { event, received: now, order: previous?.order ?? ++this.order });
       else {
         this.entries.delete(live.id);
-        if (!event.taskId && this.fallback?.event.phase === event.phase) this.fallback = undefined;
+        if (!event.unitId && this.fallback?.event.phase === event.phase) this.fallback = undefined;
         this.ended.set(live.id, now);
-        if (live.status === "completed" && live.preparation && event.taskId) this.prepared.add(event.taskId);
+        if (live.status === "completed" && live.preparation && event.unitId) this.prepared.add(event.unitId);
         this.erase();
         const task = taskPrefix(event);
         const icon = live.status === "completed" ? "✓" : live.status === "cancelled" ? "−" : "✗";
@@ -117,11 +117,11 @@ export class CliLiveProgress {
     const width = Math.max(1, (this.stream.columns || 80) - 1);
     const tasks = new Map<string, Entry>();
     for (const entry of this.entries.values()) {
-      const key = entry.event.taskId ?? entry.event.live?.id ?? "global";
+      const key = entry.event.unitId ?? entry.event.live?.id ?? "global";
       if ((tasks.get(key)?.order ?? -1) <= entry.order) tasks.set(key, entry);
     }
     let entries = [...tasks.values()];
-    if (entries.some(entry => entry.event.taskId !== undefined)) entries = entries.filter(entry => entry.event.taskId !== undefined);
+    if (entries.some(entry => entry.event.unitId !== undefined)) entries = entries.filter(entry => entry.event.unitId !== undefined);
     if (!entries.length && this.fallback && !["complete", "dispose", "finalize"].includes(this.fallback.event.phase)) entries = [this.fallback];
     if (!entries.length) return;
     const age = (entry: Entry) => (entry.event.live?.idleMs ?? 0) + now - entry.received;

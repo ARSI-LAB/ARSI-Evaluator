@@ -1,4 +1,4 @@
-mode: operator
+protocol: operator
 benchmark:
   name: kernel
   config:

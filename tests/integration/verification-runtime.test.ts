@@ -1,3 +1,5 @@
+import { testUnits } from "../fixtures/results/units.js";
+import { harnessResult } from "../../src/domains/harness/result.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,20 +9,20 @@ import { storeRun } from "../fixtures/results/store-fixture.js";
 import { runEngine } from "../../src/application/run-engine.js";
 import { runTask } from "../../src/core/execution/run-task.js";
 import { onDemand } from "../../src/core/preparation/task-preparation.js";
-import { planBenchmarkRun } from "../../src/plugins/benchmarks/shared/plan-run.js";
-import type { VerificationRuntime, VerificationRuntimeSession } from "../../src/core/contracts/verification-runtime.js";
+import { planBenchmarkRun } from "../../src/domains/harness/benchmarks/plan-run.js";
+import type { VerificationRuntime, VerificationRuntimeSession } from "../../src/domains/harness/contracts/verification-runtime.js";
 import type { EnvironmentSpec } from "../../src/core/contracts/environment.js";
-import { createTaskPreparer } from "../../src/core/preparation/materialize-task.js";
+import { createUnitPreparer } from "../../src/core/preparation/materialize-task.js";
 
 const cleanup: (() => Promise<void>)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0)) await close(); });
-const job = { runId: "run-1", taskId: "a", attemptId: "attempt-1", ref: { id: "a", recordKey: "a" }, configFingerprint: "config-hash" };
+const job = { runId: "run-1", unitId: "a", attemptId: "attempt-1", ref: { id: "a", recordKey: "a" }, configFingerprint: "config-hash" };
 async function fixture(mode: "direct" | "batch" | "pipeline" = "direct") {
   const root = await mkdtemp(join(tmpdir(), "verification-runtime-"));
   const value = harness(root);
   const { components, config, events } = value;
   cleanup.push(async () => { await value.dispose(); await rm(root, { recursive: true, force: true }); });
-  config.experiment.run.taskIds = ["a"];
+  config.experiment.run.unitIds = ["a"];
   config.experiment.run.onError = "continue";
   const handle: VerificationRuntimeSession = {
     metadata: { image: "private-image" },
@@ -59,7 +61,7 @@ test.each(["direct", "batch", "pipeline"] as const)("%s waits for verifier depen
   finally { ready.resolve(); }
   const snapshot = await running;
   expect(snapshot.records[0]).toMatchObject({ executionStatus: "completed", cleanupStatus: "cleaned",
-    environments: { verificationRuntime: { image: "private-image" } }, verdict: { score: 1 } });
+    environments: { verificationRuntime: { image: "private-image" } }, result: { payload: { verdict: { score: 1 } } } });
   expect(events.filter(event => event.startsWith("runtime."))).toEqual(["runtime.materialize", "runtime.prepare", "runtime.verify", "runtime.cleanup"]);
   expect(events).not.toContain("verify");
   expect(JSON.stringify(inputs)).not.toMatch(/private-image|private-solution|verificationRuntime/);
@@ -68,7 +70,7 @@ test.each(["direct", "batch", "pipeline"] as const)("%s waits for verifier depen
 test.each(["batch", "pipeline", "worker"] as const)("%s prepares solver, solve, verify and private dependencies in order", async mode => {
   const { components, config, runtime, handle } = await fixture(mode === "worker" ? "batch" : mode);
   handle.verify = async () => ({ score: 1, passed: true, details: {} });
-  config.experiment.run.taskIds = ["a", "b", "c"];
+  config.experiment.run.unitIds = ["a", "b", "c"];
   const calls: string[] = [];
   const installation = { id: "solver-runtime", files: [], commands: [], probes: [] };
   components.solver.runtimeInstallation = vi.fn(async () => installation);
@@ -79,29 +81,29 @@ test.each(["batch", "pipeline", "worker"] as const)("%s prepares solver, solve, 
     transfer: { kind: "workspace-archive", workdir: ".", extraPaths: [] },
   });
   components.environment.materialize = async (spec, _signal, _progress, _activity, context) => {
-    calls.push(`${context?.taskId}:${context?.phase}`);
-    if (context?.phase === "solve") {
+    calls.push(`${context?.unitId}:${(context?.access.materials === "public" ? "solve" : "verify")}`);
+    if (context?.access.materials === "public") {
       expect(spec.installation).toEqual(installation);
       expect(spec.runtime).toEqual(components.solver.requirements());
     } else {
       expect(spec.installation).toBeUndefined();
       expect(spec.runtime).toEqual([]);
     }
-    return { ...spec, preparationTiming: { imageMs: 1, runtimeMs: 2, solverMs: 3 } } satisfies EnvironmentSpec;
+    return { ...spec, preparationTiming: { imageMs: 1, runtimeMs: 2, executorMs: 3 } } satisfies EnvironmentSpec;
   };
   runtime.materialize = async task => { calls.push(`${task.input.id}:private`); return { image: "private-image" }; };
   if (mode === "worker") {
     const signal = new AbortController().signal;
-    const materialize = createTaskPreparer(components);
+    const materialize = createUnitPreparer(components);
     const tasks = await Promise.all(["a", "b", "c"].map(async id => {
       const task = await components.benchmark.prepare({ id, recordKey: id }, source, signal);
       return materialize(task, signal, { roundId: "worker-round", attemptId: id, concurrency: 3, defaultTimeoutSeconds: 5, roundSignal: signal });
     }));
-    expect(tasks.every(task => task.verificationRuntime !== undefined)).toBe(true);
+    expect(tasks.every(task => "verificationRuntime" in task && task.verificationRuntime !== undefined)).toBe(true);
   } else {
     const snapshot = await runEngine({ components, config, signal: new AbortController().signal });
     expect(snapshot.run.status).toBe("completed");
-    expect(snapshot.run.preparationRounds?.[0]?.tasks?.every(task => task.status === "ready")).toBe(true);
+    expect(snapshot.run.preparationRounds?.[0]?.units?.every(task => task.status === "ready")).toBe(true);
   }
   expect(components.solver.runtimeInstallation).toHaveBeenCalledTimes(1);
   for (const id of ["a", "b", "c"]) expect(calls.filter(call => call.startsWith(`${id}:`))).toEqual([`${id}:solve`, `${id}:verify`, `${id}:private`]);
@@ -113,7 +115,7 @@ test.each(["direct", "batch", "pipeline"] as const)("%s preparation failure prev
   const snapshot = await runEngine({ components, config, signal: new AbortController().signal });
   expect(inputs).toHaveLength(0); expect(events).not.toContain("runtime.prepare");
   expect(snapshot.records[0]?.errors.some(error => error.message.includes("verifier dependency unavailable"))).toBe(true);
-  expect(snapshot.records[0]?.scoreStatus).toBe("invalid");
+  expect(snapshot.records[0]?.assessment.status).toBe("unavailable");
 });
 
 test.each(["verify-error", "cancel", "cleanup-error"] as const)("verifier lifecycle records %s and attempts all cleanup", async mode => {
@@ -124,13 +126,13 @@ test.each(["verify-error", "cancel", "cleanup-error"] as const)("verifier lifecy
   if (mode === "cleanup-error") handle.dispose = async signal => { signal.throwIfAborted(); events.push("runtime.cleanup"); throw new Error("cannot remove verifier container"); };
   const snapshot = await runEngine({ components, config, signal: cancel.signal });
   expect(events).toContain("runtime.cleanup"); expect(events).toContain("solve.cleanup");
-  expect(snapshot.records[0]?.errors.some(error => error.phase === (mode === "cleanup-error" ? "cleanup" : "verify"))).toBe(true);
-  if (mode === "cleanup-error") expect(snapshot.records[0]).toMatchObject({ scoreStatus: "valid", cleanupStatus: "unconfirmed", verdict: { score: 1 } });
+  expect(snapshot.records[0]?.errors.some(error => mode === "cleanup-error" ? error.phase === "cleanup" : error.stage === "verify")).toBe(true);
+  if (mode === "cleanup-error") expect(snapshot.records[0]).toMatchObject({ assessment: { status: "valid" }, result: { payload: { verdict: { score: 1 } } }, cleanupStatus: "unconfirmed",  });
 });
 
 test("a verifier handle returned after cancellation and cleanup deadline is still disposed", async () => {
   const { components, root, runtime, handle } = await fixture();
-  await components.store.create(join(root, "runs"), { ...storeRun, source, taskIds: ["a"] }, {});
+  await components.store.create(join(root, "runs"), { ...storeRun, source, units: testUnits(["a"]) }, {});
   const cancel = new AbortController(), released = Promise.withResolvers<void>(), disposed = Promise.withResolvers<void>();
   runtime.prepare = async () => { cancel.abort(new Error("cancel while opening verifier")); await released.promise; return handle; };
   handle.dispose = async signal => { signal.throwIfAborted(); disposed.resolve(); };
@@ -143,9 +145,9 @@ test("a verifier handle returned after cancellation and cleanup deadline is stil
 
 test("each step closes its private verifier before the next step can use the solve environment", async () => {
   const { components, root, runtime, events } = await fixture();
-  const prepareTask = components.benchmark.prepare.bind(components.benchmark);
+  const prepareUnit = components.benchmark.prepare.bind(components.benchmark);
   components.benchmark.prepare = async (...args) => {
-    const task = await prepareTask(...args);
+    const task = await prepareUnit(...args);
     return { ...task, steps: ["first", "second"].map(name => ({
       name, task: { ...task, input: { ...task.input, prompt: name }, verificationMode: "shared" },
     })) };
@@ -154,8 +156,8 @@ test("each step closes its private verifier before the next step can use the sol
   const prepareEnvironment = components.environment.prepare;
   components.environment.prepare = async (...args) => {
     const session = await prepareEnvironment(...args);
-    session.transitionToVerification = async () => {};
-    session.transitionToSolve = async () => { events.push("next.solve"); };
+    session.enterPrivateAccess = async () => {};
+    session.resumePublicAccess = async () => { events.push("next.solve"); };
     return session;
   };
   runtime.prepare = async task => ({
@@ -166,10 +168,10 @@ test("each step closes its private verifier before the next step can use the sol
     },
     async dispose() { events.push(`close:${task.input.prompt}`); },
   });
-  await components.store.create(join(root, "runs"), { ...storeRun, source, taskIds: ["a"] }, {});
+  await components.store.create(join(root, "runs"), { ...storeRun, source, units: testUnits(["a"]) }, {});
   const record = await runTask(onDemand(job), components, source, new AbortController().signal);
   expect(record).toMatchObject({ executionStatus: "completed", cleanupStatus: "cleaned" });
-  expect(record.steps?.map(step => step.verdict?.score)).toEqual([1, 1]);
+  expect(harnessResult(record)?.steps?.map(step => step.verdict?.score)).toEqual([1, 1]);
   expect(events.filter(event => /^(verify:|close:|next\.solve|solve\.cleanup)/u.test(event))).toEqual([
     "verify:first", "close:first", "next.solve", "verify:second", "close:second", "solve.cleanup",
   ]);
@@ -177,10 +179,10 @@ test("each step closes its private verifier before the next step can use the sol
 
 test("ready tasks missing verifier receipts fail without rerunning preparation or the model", async () => {
   const { components, root, runtime, inputs } = await fixture();
-  await components.store.create(join(root, "runs"), { ...storeRun, source, taskIds: ["a"] }, {});
+  await components.store.create(join(root, "runs"), { ...storeRun, source, units: testUnits(["a"]) }, {});
   const task = await components.benchmark.prepare(job.ref, source, new AbortController().signal);
   const materialize = vi.spyOn(runtime, "materialize");
-  const record = await runTask({ job, preparation: { state: "ready", task } }, components, source, new AbortController().signal);
+  const record = await runTask({ job, preparation: { state: "ready", unit: task } }, components, source, new AbortController().signal);
   expect(record.errors[0]?.message).toContain("verification runtime receipt");
   expect(materialize).not.toHaveBeenCalled(); expect(inputs).toHaveLength(0);
 });

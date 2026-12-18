@@ -12,48 +12,60 @@ Harbor 数据集通过任务目录中的指令、环境声明和验证入口完�
 
 ## 一个新数据集只增加 YAML
 
-数据集含 `tasks/<目录>/task.toml`、`instruction.md`、`environment/` 和 `tests/` 时，可以配置固定归档：
+如果数据集按任务提供 `task.toml`、`instruction.md`、`environment/` 和 `tests/`，可以直接用 `harness` 评测。下面用 Terminal-Bench 4.0 的真实归档演示如何指定来源和评分方式，只运行一题。
 
 ```yaml
+protocol: harness
+services:
+  default:
+    model: ${MODEL_NAME}
+    base_url: ${MODEL_ENDPOINT}
+    api_key: ${MODEL_API_KEY}
 benchmark:
   name: harbor
   config:
-    dataset: example@1.0
+    dataset: terminal-bench@4.0.0
     source:
       kind: archive
-      url: https://example.org/example-1.0.tar.gz
-      sha256: <归档的 64 位 SHA-256>
-      root: example-1.0
-    tasks:
+      url: https://github.com/harbor-framework/terminal-bench/releases/download/v4.0.0/terminal-bench-prebuilt-v4.0.0.tar.gz
+      sha256: 6d2c57cbcb1a75b5cdc0b0f989747fa68cdc65df8ff0a6893045a70ced7e668e
       root: tasks
+    tasks:
+      root: .
       id: task.name
-      expectedCount: 100
-    defaults:
-      workdir: /workspace
+      expectedCount: 66
+    taskProfiles:
+      terminal-bench/vpp-loss-divergence:
+        workdir: /app
     scoring:
       primary: reward
       passThreshold: 1
-      errorValues: [-1]
-  verifier:
-    name: harbor-shell
+evaluation:
   solver:
     name: simpleagent
     service: default
+  verifier:
+    name: harbor-shell
+environment:
+  name: docker
+  config:
+    platform: linux/amd64
+run:
+  maxUnits: 1
+  timeoutSeconds: 86400
 ```
 
-以上片段与已有实验的 `services`、`environment: docker`、调度及输出配置组合。可直接复制 [DeepSWE 单机](../../../playbook/deepswe/deepswe-simpleagent.yaml)、[WorkBuddy Code](../../../playbook/workbuddy/workbuddy-code-simpleagent.yaml) 或 [WorkBuddy Office](../../../playbook/workbuddy/workbuddy-office-ray.yaml) 后修改来源。
+只想运行 Terminal-Bench 时，直接使用[内置实验](../../../playbook/terminalbench/terminalbench-4.0.yaml)。接入自己的数据时，替换归档地址、SHA-256、目录、任务数量、任务专用设置和评分规则。作答用 `evaluation.solver`，判题用 `evaluation.verifier`。
 
-省略 `source` 时使用 Harbor registry 和 `dataset` 标识。其他来源为：
+省略 `source` 时按 `dataset` 从 Harbor 获取任务。也可以把下面的片段放在 `benchmark.config` 下。第一段使用 [DeepSWE](../../../playbook/deepswe/deepswe-simpleagent.yaml) 的固定提交，更换来源时也要调整 `dataset`、任务筛选和评分规则。
 
 ```yaml
-# 固定 GitHub 提交；path 是仓库内的数据集目录
 source:
   kind: github
-  repository: owner/repository
-  revision: <40 位 commit>
+  repository: datacurve-ai/deep-swe
+  revision: 0b9fabbb63b9104d678fe965e1632f2dd9eaa2ea
   path: tasks
-  # 可选：仓库相对路径，排除与任务无关的文档或目录。
-  # exclude: [tasks/README.md]
+  exclude: [tasks/README.md]
 tasks:
   root: .
   id: metadata.task_id
@@ -98,7 +110,7 @@ Compose 同时声明 image 和 build 时只选择 image，不要求未采用的�
 
 只有协议明确约定了交付目录时，接入配置才应通过 `benchmark.config.defaults.artifactPaths` 提供默认路径；任务自身的 `artifacts` 声明优先，空数组会禁用默认值。配置明确指定的 `taskProfiles.extraPaths` 也属于额外收集声明；`artifacts = []` 同样禁用它。这些配置不改变 solver 工作目录和验证规则。需要保留交付文件时，应按题目声明准确的路径；明确声明的路径不存在时，仍记录 `ARTIFACT_COLLECTION_INCOMPLETE`，由官方验证器决定奖励。
 
-求解超时且整题还有时间时，默认让 verifier 评分已有工作区，并保留实际奖励和超时记录。用 `run.scoreAfterSolveTimeout: false` 将本次 run 的解题超时改为直接计有效 0 分。其他求解错误结束当前 attempt，并保存错误和已有产物。[run 配置](../config.zh-CN.md#整题与阶段超时)
+求解超时且整题还有时间时，默认让 verifier 评分已有工作区，并保留实际奖励和超时记录。用 `evaluation.scoreAfterSolveTimeout: false` 将本次 run 的解题超时改为直接计有效 0 分。其他求解错误结束当前 attempt，并保存错误和已有产物。[run 配置](../config.zh-CN.md#整题与阶段超时)
 
 `defaults.timeoutMultiplier` 缩放任务声明的求解及验证时限，显式 run 阶段时限优先。`defaults.agentUser` / `defaults.verifierUser` 补充缺省执行用户。多容器任务收集前，已停止的 main 只以 Evaluator 的维护入口重新启动，不重放任务启动脚本。sidecar 保持运行，以便执行 `verifier.collect` 并保存快照。收集命令失败会记录错误，并在停止写入后尝试导出已有文件。无法停止写入或完成导出时仍报告产物收集失败。
 
@@ -133,6 +145,8 @@ shared 阶段切换先停止所有求解进程，再切换白名单或断开出�
 
 Shell verifier 执行数据集原有 `tests/test.sh`，优先读取 `reward.json`，其次读取 `reward.txt`。奖励映射中的值必须为有限数；非零退出码若同时产生有效奖励，保留退出码并采用奖励。没有奖励、格式错误和配置的错误哨兵按验证失败记录，不能当成普通零分。
 
+遇到零分，先打开[这次尝试的结果](../reference/results.zh-CN.md)，看 `assessment.status` 和 `result.payload.verdict`。再检查 `verifier/` 里的日志和奖励文件。有些脚本在依赖安装失败时也会写出 0，复核时要确认测试真的执行过。
+
 远程 Solver 也必须能向任务环境交付文件。当前 AgentBundle 的 Dify Harness 只返回文本，没有将工作流文件同步到 EnvironmentSession；Dify Office YAML 仅展示配置组合，完整 Office 文件评测应使用 simpleagent 或具备文件操作能力的 AgentBundle。
 
 ## Ray、指标与扩展
@@ -141,10 +155,10 @@ Ray 节点按同一固定来源重新物化数据，不传协调端绝对路径�
 
 使用 `harbor-score` 汇总主分数；`config.dimensions: [f2p, p2p, partial]` 汇总保存的奖励维度，采用与主分数相同的有效任务分母；已验证结果缺少某维度时，该维度为 `null`。指标和 Markdown 报告支持离线重建，无需 judge 凭据或重新执行任务。续跑要求来源、配置和插件版本与原 run 一致。
 
-新数据集使用已有来源和受支持任务能力、已有 verifier 时，只需 YAML。如果新增执行协议或非标准判分机制，应扩展外部 adapter 或注册 Verifier 组件，无需修改 Engine 或 Solver。
+如果只更换题库且原有判题方式够用，改 YAML 即可。需要新的判题方法时，按[插件指南](../../development/plugins.md)用 `registerComponent(verifierContract, …)` 注册，在 `evaluation.verifier` 中选用。只有评测流程本身不同，才需要考虑[增加评测类型](../../development/add-domain.md)。
 
 ## 渐进式 Profile 配置
 
-DeepSWE 与 WorkBuddy 可以直接通过 `benchmark.name: deepswe/workbuddy` 选择内置 Profile。Profile 展开为本文的通用 Harbor 配置，来源与评分保持一致。新格式 Web 默认使用 default 服务作为裁判；Office 默认关闭模型评分。最简 YAML、独立裁判和自定义数据集声明见[渐进式配置](../config.zh-CN.md)。
+直接使用 `benchmark.name: deepswe` 或 `benchmark.name: workbuddy` 即可加载对应的来源和评分规则。WorkBuddy Web 默认使用默认模型服务作裁判，Office 默认关闭模型裁判。独立裁判的写法见 [WorkBuddy 指南](workbuddy.zh-CN.md)，通用选项见[配置指南](../config.zh-CN.md)。
 
 [返回用户手册](../README.zh-CN.md) · [快速上手](../quick-start.zh-CN.md)

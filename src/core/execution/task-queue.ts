@@ -1,5 +1,5 @@
 import type { AttemptRecord } from "../contracts/result.js";
-import type { TaskJob } from "../contracts/scheduler.js";
+import type { UnitJob } from "../contracts/scheduler.js";
 import type { DispatchEntry } from "../preparation/task-preparation.js";
 
 type QueuedAttempt = DispatchEntry & { expectedFailure?: string };
@@ -15,31 +15,31 @@ export class TaskQueue implements AsyncIterable<QueuedAttempt> {
   private closed = false;
   private finishing = false;
   constructor(private readonly beforeClose: () => Promise<boolean> = async () => true) {}
-  discard(job: TaskJob): void { this.active.delete(job.taskId); this.wake(); }
+  discard(job: UnitJob): void { this.active.delete(job.unitId); this.wake(); }
   setInitialSource(source: AsyncIterable<DispatchEntry>): void { this.initial = source[Symbol.asyncIterator](); }
   private wake(): void { this.changed.resolve(); this.changed = Promise.withResolvers<void>(); }
-  private available(taskId: string): boolean {
-    return !this.closed && !this.active.has(taskId) && !this.reserved.has(taskId) && !this.queue.some(entry => entry.job.taskId === taskId);
+  private available(unitId: string): boolean {
+    return !this.closed && !this.active.has(unitId) && !this.reserved.has(unitId) && !this.queue.some(entry => entry.job.unitId === unitId);
   }
   reserve(entry: DispatchEntry, expectedFailure: string): { commit(): void; release(): void } | undefined {
     const { job } = entry;
-    if (this.finishing || !this.available(job.taskId)) return undefined;
-    this.reserved.add(job.taskId);
+    if (this.finishing || !this.available(job.unitId)) return undefined;
+    this.reserved.add(job.unitId);
     let released = false;
     const release = () => {
       if (released) return;
-      released = true; this.reserved.delete(job.taskId); this.wake();
+      released = true; this.reserved.delete(job.unitId); this.wake();
     };
     return { commit: () => { if (!released) { release(); this.add(entry, expectedFailure); } }, release };
   }
   add(entry: DispatchEntry, expectedFailure?: string): boolean {
-    if (!this.available(entry.job.taskId)) return false;
+    if (!this.available(entry.job.unitId)) return false;
     this.queue.push(expectedFailure === undefined ? entry : { ...entry, expectedFailure });
     this.wake();
     return true;
   }
   initialComplete(): void { this.initialDone = true; this.wake(); }
-  complete(record: AttemptRecord): void { this.active.delete(record.key.taskId); this.wake(); }
+  complete(record: AttemptRecord): void { this.active.delete(record.key.unitId); this.wake(); }
   close(): void { this.closed = true; void this.initial?.return?.().catch(() => {}); this.wake(); }
   async *[Symbol.asyncIterator](): AsyncIterator<QueuedAttempt> {
     while (!this.closed) {
@@ -47,11 +47,11 @@ export class TaskQueue implements AsyncIterable<QueuedAttempt> {
         const item = await this.initial.next();
         if (this.closed) break;
         if (item.done) this.initialDone = true;
-        else { this.active.add(item.value.job.taskId); yield item.value; continue; }
+        else { this.active.add(item.value.job.unitId); yield item.value; continue; }
       }
       const changed = this.changed.promise;
       const entry = this.queue.shift();
-      if (entry) { this.active.add(entry.job.taskId); yield entry; continue; }
+      if (entry) { this.active.add(entry.job.unitId); yield entry; continue; }
       if (this.initialDone && !this.active.size && !this.reserved.size && !this.finishing) {
         this.finishing = true;
         try { if (await this.beforeClose()) this.closed = true; } finally { this.finishing = false; }

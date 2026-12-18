@@ -4,17 +4,18 @@ With `services.<name>.auth: native`, the solver uses the official login. Omit `b
 
 > English | [中文](./solvers.zh-CN.md)
 
-Benchmarks define tasks and scoring; solvers define model requests and agent execution. Start ordinary agent tasks with default SimpleAgent. MMLU and AgentX have dedicated defaults. Check configuration and start a new run after changes.
+This page covers models and agents for `harness`. The benchmark supplies the task and grading rules. `evaluation.solver` selects who answers. Start with SimpleAgent. For load tests see [inference workloads](benchmarks/inference-workloads.md). For kernels see the [kernel guide](benchmarks/kernel-npu.md).
 
 ## Choose a runtime source
 
-Omit `benchmark.solver.config.runtime` or set `runtime: { version: latest }` to resolve the latest release during preparation. npm uses the configured registry's `latest` tag, which may point to an RC. TRAE uses the public stable channel. ZCode reads the CLI version from the latest GitHub release's source. Hermes uses the latest GitHub release. DeepAgents selects the latest stable, non-yanked wheel on the configured Python index. JiuwenSwarm retains its companion headless checkout and Dify uses the remote service.
+Omit `evaluation.solver.config.runtime` or set `runtime: { version: latest }` to resolve the latest release during preparation. npm uses the configured registry's `latest` tag, which may point to an RC. TRAE uses the public stable channel. ZCode reads the CLI version from the latest GitHub release's source. Hermes uses the latest GitHub release. DeepAgents selects the latest stable, non-yanked wheel on the configured Python index. JiuwenSwarm retains its companion headless checkout and Dify uses the remote service.
 
-`inspect` reports `latest` offline. Each `warmup` and new `run` resolves independently, so versions may differ. Check `solverProvenance.harnessVersion` or `solverProvenance.piSdkVersion` in `manifest.json` for the actual release. Workers, resume and retry reuse the archived inputs subject to the reproducibility limits below. Preparation fails if the registry is unavailable, the Bundle range excludes the release, or the release lacks a required patch. Configure access with `--network` or pin an exact version as shown below.
+`inspect` reports `latest` offline. Each `warmup` and new `run` resolves independently, so versions may differ. Check `runtimeProvenance.harnessVersion` or `runtimeProvenance.piSdkVersion` in `manifest.json` for the actual release. Workers, resume and retry reuse the archived inputs subject to the reproducibility limits below. Preparation fails if the registry is unavailable, the Bundle range excludes the release, or the release lacks a required patch. Configure access with `--network` or pin an exact version as shown below.
 
 ```yaml
 benchmark:
   name: terminalbench
+evaluation:
   solver:
     name: codex
     config:
@@ -44,6 +45,7 @@ Use exactly one of `version`, `path` and `source`. For a native CLI with a diffe
 ```yaml
 benchmark:
   name: terminalbench
+evaluation:
   solver:
     name: codex
     config:
@@ -63,7 +65,7 @@ Each command takes an executable, literal arguments and an optional working dire
 
 Git checkouts use current tracked files and unignored additions, including changes under `src/session`. Include the lockfile, initialize submodules and remove credentials before staging. Keep results outside the source tree. Installed native CLIs selected with `source: local` use their actual installation on Local. When a dependency tree cannot be moved to Docker, provide an explicit checkout or a compatible build instead.
 
-Check `manifest.json` for `solverProvenance`. Compare `runtimeSourceContent` and `runtimeDependencyContent` separately. `runtimeRecipeContent` identifies installation steps, launchers and probes. `runtimeContent` identifies the combined installation inputs. Native CLIs installed through the selected entry launcher also record the platform and entry checksum in `agent/solver-runtime.json`. Default installations may omit this file.
+Check `manifest.json` for `runtimeProvenance`. Compare `runtimeSourceContent` and `runtimeDependencyContent` separately. `runtimeRecipeContent` identifies installation steps, launchers and probes. `runtimeContent` identifies the combined installation inputs. Native CLIs installed through the selected entry launcher also record the platform and entry checksum in `agent/solver-runtime.json`. Default installations may omit this file.
 
 `runtimeReproducibility: limited` allows one run on a single host. Ray, resume and retry are unavailable for custom `build` commands, interpreter-based custom entries and direct reuse of host installations. For distributed runs and retries, supply a portable binary or a recognized locked release package. Keep the original private `.solver-runtime` directory for retries. It can contain source code and should stay out of public reports.
 
@@ -71,7 +73,7 @@ Pi, DSH and JiuwenSwarm support `source: local` only on Local. For DeepAgents an
 
 ## Configure tools and web access
 
-Set the following fields under `benchmark.solver.config`. Omitted fields and `default` preserve the harness defaults. Explicit restrictions take precedence over automatic permission approval.
+Set the following fields under `evaluation.solver.config`. Omitted fields and `default` preserve the harness defaults. Explicit restrictions take precedence over automatic permission approval.
 
 | Field | Values | Effect |
 | --- | --- | --- |
@@ -114,15 +116,14 @@ For Hermes or DeepAgents installation, use `--network network.yaml` to configure
 
 The environment controls whether shell commands can access the network. For MMLU-Pro, `benchmark.config.solveNetwork: model-api` with Docker allows the solve container to reach only the model API. See the [MMLU-Pro Playbook](../../playbook/mmlu-pro/mmlu-pro-simpleagent.yaml).
 
-
 ## Generation limits and attachments
 
-Set positive integers under `benchmark.solver.config`. `maxTokens` caps the output tokens in one model response. `maxTurns` caps iterations of the main agent during one solve, as counted by the harness. `contextWindow` configures the context capacity used for automatic compaction. Harnesses can compact earlier to reserve space for a response or a summary.
+Set positive integers under `evaluation.solver.config`. `maxTokens` caps the output tokens in one model response. `maxTurns` caps iterations of the main agent during one solve, as counted by the harness. `contextWindow` configures the context capacity used for automatic compaction. Harnesses can compact earlier to reserve space for a response or a summary.
 
 Solver values for `maxTokens` and `contextWindow` take precedence over the same service fields. Omitting both levels preserves harness and model defaults. An unsupported setting reports the harness and field name. AgentBundle checks limits after reading the Bundle to identify its harness.
 
 ```yaml
-benchmark:
+evaluation:
   solver:
     name: claudecode
     config:
@@ -158,6 +159,8 @@ Images and rendered PDF pages require an image-capable model. Original PDFs requ
 
 ## Choose a Solver
 
+![Harness gives the solver only public inputs. Private tests are used during verification](imgs/05-framework-solver-harness.png)
+
 | Solver | Purpose | Prerequisites |
 | --- | --- | --- |
 | `simpleagent` | Built-in Pi Agent for quality tasks and tool/file operations | Model API with tool calling; optional Pi Bundle |
@@ -168,12 +171,11 @@ Images and rendered PDF pages require an image-capable model. Original PDFs requ
 | `trae` | TRAE CLI 2.0 for text, images, PDF pages, and shell commands | Model service with streaming Chat Completions, Responses, or Messages and tool calling |
 | `codebuddy` | CodeBuddy Code for text, images, PDFs, and shell commands | Model service with streaming Chat Completions or Responses and tool calling |
 | `qwencode`, `kimicode`, `minimaxcode`, `opencode` | Official Code CLIs for text, images, PDF pages and tool tasks | A streaming Chat Completions, Responses or Messages service |
-| `agentx-replay` | Trace-driven model requests for service performance | Streaming API, long context, tokenizer, and Python or Docker |
 | `choice-logprobs` | Candidate probabilities at one output position for MMLU | local environment; actual logprobs/top_logprobs support; disable thinking when needed |
 
-`simpleagent` is the framework default. AgentX profiles select `agentx-replay`; MMLU profiles select `choice-logprobs`. MMLU cannot be scored solely from an agent's final letter. See [scoring](reference/scoring.md#mmlu-probability-scoring-and-service-requirements) for service requirements, missing candidates, and Chat adaptation differences.
+Harness defaults to `simpleagent`. MMLU selects `choice-logprobs` and requires candidate probabilities from the service. See [scoring requirements](reference/scoring.md#mmlu-probability-scoring-and-service-requirements).
 
-Select one solving path per configuration. EnvironmentSession represents execution interfaces and process boundaries; it does not move all solver plugin code into containers. Harness adapters read output and construct `SolveResult`. Benchmarks still score tasks. See [AgentX](benchmarks/agentx.md) for performance replay.
+With Docker, plugin code can still run on the host and invoke tools through the task environment. A solver receives public input only. The benchmark or a private verifier grades the response. See [result files](reference/results.md).
 
 ## Model Services and Independent Judges
 
@@ -195,20 +197,20 @@ benchmark:
     judgeService: judge
 environment: local
 run:
-  maxTasks: 2
+  maxUnits: 2
 output:
   directory: ./results/simpleqa
 ```
 
 Set all six environment variables as shown in [quick start](quick-start.md#3-set-model-variables), then `run` `doctor` and `run`. Replace `simpleqa` with `healthbench` to use its profile.
 
-- `benchmark.solver.service` selects the solving service. If omitted, it prefers `services.default`, otherwise the sole service. Multiple non-default services require explicit selection.
+- `evaluation.solver.service` selects the solving service. If omitted, it prefers `services.default`, otherwise the sole service. Multiple non-default services require explicit selection.
 - **SimpleQA/HealthBench** select judges through `benchmark.config.judgeService`; the evaluated model is not automatically used as judge. `init` generates judge variables. Use `judgeService: default` to reuse the default service explicitly.
-- **Harbor/WorkBuddy** model verifiers use `benchmark.verifier.service`. Web requires a judge; Office model scoring is optional. See [Harbor](benchmarks/harbor.md). This differs from record-based benchmarks' `judgeService` field.
+- **Harbor/WorkBuddy** model verifiers use `evaluation.verifier.service`. Web requires a judge; Office model scoring is optional. See [Harbor](benchmarks/harbor.md). This differs from record-based benchmarks' `judgeService` field.
 
 `api` defaults to `openai-completions`. With an explicit Chat Completions `base_url`, Pi/SimpleAgent and built-in judges send a client output cap only when an effective `maxTokens` is set. For SimpleAgent, `solver.config.maxTokens` takes precedence over the selected service value. Other providers and external harnesses retain their protocol-specific rules.
 
-Add `maxTokens: 8192` to a service to limit replies. Configure model request retries with `services.<name>.retry.maxAttempts`; exhaustion ends the current attempt without restarting the solution.
+Use `maxTokens: 8192` on a service to cap replies. Supported adapters read `services.<name>.retry.maxAttempts`. Confirmed stream truncation may also trigger a whole-task retry. See [network retries](network-retry.md).
 
 ## SimpleAgent (Based on Pi)
 
@@ -223,6 +225,7 @@ Supply a Pi Bundle to customize instructions, skills, extensions or settings. Ap
 ```yaml
 benchmark:
   name: gsm8k
+evaluation:
   solver:
     name: simpleagent
     config:
@@ -241,6 +244,7 @@ Tool commands have separate timeouts. Increasing the task budget does not make s
 ```yaml
 benchmark:
   name: gsm8k
+evaluation:
   solver:
     config:
       toolPolicy:
@@ -267,14 +271,15 @@ services:
     api_key: ${CODEX_API_KEY}
 benchmark:
   name: gsm8k
+environment: local
+run:
+  maxUnits: 1
+output:
+  directory: ./results/codex
+evaluation:
   solver:
     name: codex
     service: codex
-environment: local
-run:
-  maxTasks: 1
-output:
-  directory: ./results/codex
 ```
 
 - Set `base_url` to the API base, for example `https://api.openai.com/v1`. Codex sends requests to `/responses` under that base. `contextWindow` sets the automatic compaction threshold. The solver rejects the `maxTokens` and `retry` service fields.
@@ -298,14 +303,15 @@ services:
     api_key: ${CLAUDE_API_KEY}
 benchmark:
   name: gsm8k
+environment: local
+run:
+  maxUnits: 1
+output:
+  directory: ./results/claudecode
+evaluation:
   solver:
     name: claudecode
     service: claude
-environment: local
-run:
-  maxTasks: 1
-output:
-  directory: ./results/claudecode
 ```
 
 - Set `base_url` to the API base. Claude Code sends requests to `/v1/messages` under that base and authenticates via `x-api-key`. Use `https://api.anthropic.com` for Anthropic or `https://api.deepseek.com/anthropic` for DeepSeek's compatible API.
@@ -329,17 +335,18 @@ services:
     api_key: ${ZCODE_API_KEY}
 benchmark:
   name: gsm8k
-  solver:
-    name: zcode
-    service: zcode
 environment: local
 run:
-  maxTasks: 1
+  maxUnits: 1
   preparation:
     environmentTimeoutSeconds: 1800
     roundTimeoutSeconds: 1800
 output:
   directory: ./results/zcode
+evaluation:
+  solver:
+    name: zcode
+    service: zcode
 ```
 
 The preparation timeouts allow up to 30 minutes for the initial build and can be adjusted for your network.
@@ -371,17 +378,18 @@ services:
     api_key: ${TRAE_API_KEY}
 benchmark:
   name: gsm8k
-  solver:
-    name: trae
-    service: trae
 environment: local
 run:
-  maxTasks: 1
+  maxUnits: 1
   preparation:
     environmentTimeoutSeconds: 900
     roundTimeoutSeconds: 900
 output:
   directory: ./results/trae
+evaluation:
+  solver:
+    name: trae
+    service: trae
 ```
 
 - The selected service's `api` controls the request path. TRAE appends `/chat/completions` for `openai-completions`, `/responses` for `openai-responses`, or `/messages` for `anthropic-messages` to `base_url`. Include any API prefix required by the service (for example, `/v1` for LiteLLM). Omit the service fields `maxTokens` and `retry`.
@@ -403,26 +411,27 @@ services:
     base_url: ${CODEBUDDY_ENDPOINT}
     api: openai-completions
     api_key: ${CODEBUDDY_API_KEY}
-    contextWindow: 200000  # Set to the selected service's context capacity.
+    contextWindow: 200000 # Set to the selected service's context capacity.
 benchmark:
   name: gsm8k
-  solver:
-    name: codebuddy
-    service: codebuddy
-    config:
-      maxTurns: 2000
 environment: local
 run:
-  maxTasks: 1
+  maxUnits: 1
   preparation:
     environmentTimeoutSeconds: 900
     roundTimeoutSeconds: 900
 output:
   directory: ./results/codebuddy
+evaluation:
+  solver:
+    name: codebuddy
+    service: codebuddy
+    config:
+      maxTurns: 2000
 ```
 
 - Set `base_url` to the API base, such as `https://api.openai.com/v1`. You can also select `api: openai-responses`. `services.<name>.contextWindow` sets the model's native `maxInputTokens`, which CodeBuddy uses to calculate when to compact. `maxTokens` sets the model output limit. Omit `retry`.
-- `solver.config.maxTurns` accepts a positive integer and maps to CodeBuddy's native `--max-turns`, limiting agentic turns per solve. When omitted, Evaluator leaves the CLI default unchanged. The turn limit and `run.solveTimeoutSeconds` apply independently; whichever is reached first ends the solve.
+- `evaluation.solver.config.maxTurns` accepts a positive integer and maps to CodeBuddy's native `--max-turns`, limiting agentic turns per solve. When omitted, Evaluator leaves the CLI default unchanged. The turn limit and `evaluation.solveTimeoutSeconds` apply independently; whichever is reached first ends the solve.
 - Native Windows exposes PowerShell. WSL and Docker expose Bash. Local commands run with the host process's permissions, so use local mode for trusted tasks. Docker commands run in the task container.
 - A workspace `.codebuddy/models.json` can override the selected endpoint. The solver reports an error before starting CodeBuddy when the file is present. For images and PDF `pages` attachments, declare `inputModalities: [text, image]`. Declare `pdf` to send original PDF files. Each attempt saves redacted events, trajectory, and stderr under `agent/`. See [image and PDF evaluations](multimodal.md).
 
@@ -430,7 +439,7 @@ output:
 
 Evaluator verifies and applies version-specific patches to CodeBuddy 2.183.0, Kimi 2.7.0, and MiniMax 0.7.8 during installation. CodeBuddy can disable project and plugin skills. Kimi can disable skills and project MCP, and MiniMax can disable project MCP and enforce its main-agent turn limit before dispatch. Solver provenance records `capabilityPatchSha256`. The installation contains `capability-patch-receipt.json` with the upstream and patched SHA-256 of each file.
 
-Select `qwencode`, `kimicode`, `minimaxcode`, or `opencode` in `benchmark.solver.name`. Evaluator defaults to the latest official CLI releases in an isolated runtime. Kimi Code reuses login state only in explicit native mode.
+Select `qwencode`, `kimicode`, `minimaxcode`, or `opencode` in `evaluation.solver.name`. Evaluator defaults to the latest official CLI releases in an isolated runtime. Kimi Code reuses login state only in explicit native mode.
 
 | Solver | Package | Tested reference version | `solver.config.maxTurns` |
 | --- | --- | --- | --- |
@@ -449,11 +458,14 @@ services:
     reasoningEffort: low
     maxTokens: 65536
     # Declare image only when the selected model supports it.
-    inputModalities: [text, image]
+    inputModalities: [ text, image ]
 benchmark:
   name: mmlu_pro
   config:
     solveNetwork: model-api
+environment: docker
+evaluation:
+  solveTimeoutSeconds: 600
   solver:
     name: qwencode # kimicode, minimaxcode, or opencode
     config:
@@ -462,12 +474,9 @@ benchmark:
       webSearch: disabled
       webFetch: disabled
       maxTurns: 2000
-environment: docker
-run:
-  solveTimeoutSeconds: 600
 ```
 
-`maxTokens` sets the per-response output cap, `maxTurns` sets the native step limit, and `run.solveTimeoutSeconds` sets the task deadline. At limits of 1 and 2, Qwen, Kimi, MiniMax, and OpenCode issued 1 and 2 main-agent requests respectively. Omitted solver limits use the service settings and CLI defaults. MiniMax custom models default to 16,384 output tokens. Kimi omits its native output cap on Chat requests, so Evaluator applies an explicit `maxTokens` at the relay. Unknown custom models in Kimi and MiniMax default to a 200,000-token window. Set `contextWindow` for the actual service capacity.
+`maxTokens` sets the per-response output cap, `maxTurns` sets the native step limit, and `evaluation.solveTimeoutSeconds` sets the solve deadline. At limits of 1 and 2, Qwen, Kimi, MiniMax, and OpenCode issued 1 and 2 main-agent requests respectively. Omitted solver limits use the service settings and CLI defaults. MiniMax custom models default to 16,384 output tokens. Kimi omits its native output cap on Chat requests, so Evaluator applies an explicit `maxTokens` at the relay. Unknown custom models in Kimi and MiniMax default to a 200,000-token window. Set `contextWindow` for the actual service capacity.
 
 For direct and gateway services all four select Chat Completions, Responses, or Messages from the selected service's `api`. An explicit service `reasoningEffort` selects a native session effort in Qwen Code, Kimi Code and OpenCode. MiniMax Code receives it through its native `--effort` flag. The CLI decides how the selected effort is encoded and whether secondary requests inherit it. Qwen Code's native selector starts at `low`. Real model credentials remain in the relay process; child CLIs receive a temporary local token. Qwen, Kimi, and OpenCode receive initial images over native ACP; MiniMax uses native `exec --file`. OpenCode transmits original PDFs over all three APIs. Qwen supports original PDFs on Chat Completions and Messages, and requires pages on Responses. Kimi drops binary ACP resources. MiniMax sends a file reference without the PDF bytes. Use pages mode for these two CLIs. Task skill directories and MCP servers are passed to the selected CLI when enabled.
 
@@ -502,16 +511,17 @@ services:
     api_key: ${MODEL_API_KEY}
 benchmark:
   name: gsm8k
+environment: local
+run:
+  maxUnits: 2
+  timeoutSeconds: 900
+output:
+  directory: ./results/gsm8k-agentbundle
+evaluation:
   solver:
     name: agentbundle
     config:
       path: ${AGENT_BUNDLE_PATH}
-environment: local
-run:
-  maxTasks: 2
-  timeoutSeconds: 900
-output:
-  directory: ./results/gsm8k-agentbundle
 ```
 
 Prefer an absolute `AGENT_BUNDLE_PATH`. Evaluator reads the declared harness and checks content identity before selecting an adapter; directory names are not used to guess. Local harnesses also check their resolved versions against the declared ranges; see below for remote Dify version limits. Start a new run after bundle changes.
@@ -527,7 +537,7 @@ Prefer an absolute `AGENT_BUNDLE_PATH`. Evaluator reads the declared harness and
 
 Some harnesses require preinstalled local runtimes or dependency installation during Docker preparation. Local directories do not automatically become container/remote paths. Check bundle and harness deployment requirements before choosing a [Playbook](../../playbook/README.md) environment.
 
-Specify existing installations with Solver settings such as `dshhome`, `dshprofile`, `hermeshome`, or `jiuwenswarmhome`. `jiuwenswarmTimeoutSeconds` applies only to that harness. Additional pi settings use `benchmark.solver.config.pi.settings`, unsupported by other harnesses.
+Specify existing installations with Solver settings such as `dshhome`, `dshprofile`, `hermeshome`, or `jiuwenswarmhome`. `jiuwenswarmTimeoutSeconds` applies only to that harness. Additional pi settings use `evaluation.solver.config.pi.settings`, unsupported by other harnesses.
 
 For local DSH, the CLI can run text tasks without a separate image SDK. To run image tasks, the selected CLI must resolve both `@deepseek-ai/dsh-sdk-client` and `@deepseek-ai/dsh-llm/assistant-stream` from matching releases. Use the validated CLI version 0.2.2-rc.1. Inspect reports missing or mismatched packages without importing them. The evaluator leaves the selected installation untouched. Explicit `runtime.source: local` records the CLI and installed dependencies separately, including the optional SDK. This mode remains limited to a single local experiment.
 
@@ -535,7 +545,7 @@ Local and Docker install the DSH npm `latest` release by default and enforce the
 
 For bundles that support an output cap, Solver `maxTokens` overrides the service field. This page covers Evaluator configuration and execution; use the linked AgentBundle documentation for bundle creation, formats and installation.
 
-For DSH, `services.<name>.contextWindow` sets the selected model's native context capacity for compaction. On the built-in DeepSeek API-key route, an explicit context size supplies a local catalog entry for the selected model. Leave room for the output cap and the profile's compaction headroom (65,536 tokens by default). DSH's ordinary task loop has no native `maxTurns` setting. Use `run.solveTimeoutSeconds` to set a task deadline.
+For DSH, `services.<name>.contextWindow` sets the selected model's native context capacity for compaction. On the built-in DeepSeek API-key route, an explicit context size supplies a local catalog entry for the selected model. Leave room for the output cap and the profile's compaction headroom (65,536 tokens by default). DSH's ordinary task loop has no native `maxTurns` setting. Use `evaluation.solveTimeoutSeconds` to set a solve deadline.
 
 ## Docker Preparation and Networking
 
@@ -555,19 +565,20 @@ services:
     api_key: ${MODEL_API_KEY}
 benchmark:
   name: gsm8k
+environment: local
+run:
+  maxUnits: 2
+  timeoutSeconds: 900
+output:
+  directory: ./results/gsm8k-dify
+evaluation:
   solver:
     name: agentbundle
     config:
       path: ${DIFY_BUNDLE_PATH}
       dify:
         baseUrl: ${DIFY_BASE_URL}
-        registryPath: ${DIFY_REGISTRY_PATH}  # optional
-environment: local
-run:
-  maxTasks: 2
-  timeoutSeconds: 900
-output:
-  directory: ./results/gsm8k-dify
+        registryPath: ${DIFY_REGISTRY_PATH} # optional
 ```
 
 `path` selects the Dify bundle. `dify.baseUrl` is the service address, such as `https://dify.example`, without `/v1`, `/workflows/run`, credentials, query parameters, or fragments. Installation and execution both use this address, overriding the SDK's `DIFY_BASE`. The Workflow accepts text input `task` and returns text `report` or `answer`; other output objects are saved as JSON text.
@@ -578,17 +589,14 @@ services retains required framework metadata. In this example `MODEL_API_KEY` on
 
 `dify.registryPath` selects the installation record file, relative to the YAML directory. By default it uses `dify/<service-address-digest>/installations.json` below the SDK's default registry directory. Concurrent attempts sharing a file on one machine use a file lock and create one application. Remote nodes have separate records; installation is not deduplicated across nodes. An explicit registry containing the same bundle for another service is rejected; choose another file. Registry files contain Service API keys and must not be committed. Run artifacts only contain credential-free installation evidence. Applications remain installed in persistent mode after evaluation.
 
-Provenance records the bundle digest, Runner digest/version, and declared platform version range. The actual remote Dify version and external changes to the installed Workflow are not verified. The old `solver.name: dify`, `bundlePath`, `apiKeyEnv`, and `appId` settings are removed. Migrate to this bundle configuration and start a new run; existing results remain usable for offline reporting.
+Provenance includes the bundle digest, runner digest and version and the platform range declared by the bundle. The remote Dify version and external workflow changes remain unverified. Use the bundle configuration above for a new run. Rebuild older result formats with the release that wrote them.
 
 **The Dify harness does not sync generated files back to task environments.** Office and repository-editing tasks need SimpleAgent or another AgentBundle harness that writes through EnvironmentSession. The [Office Dify YAML](../../playbook/workbuddy/workbuddy-office-dify.yaml) only demonstrates configuration.
 
 ## AgentX Service Performance
 
-No AgentBundle preparation is needed. `benchmark.name: agentx` selects a dedicated trace-request solver. The API must support streaming, `ignore_eos`, full context, and required output lengths.
+AgentX uses `infer-engine`. Selecting `benchmark: agentx` routes load through the `agentx-replay` driver. Set `evaluation.target` and `evaluation.workload`. The driver does not belong in `evaluation.solver`. For a finite replay, set `evaluation.workload.traces`. Check measurement conditions and request coverage before reporting a comparable result.
 
-- `replay`: explicitly set `traceCount` and complete a finite trace set, suitable for adaptation acceptance.
-- `standard`: fixed `standard` measurement windows and load rules.
-
-vLLM `/metrics` and Ascend sampling endpoints are optional; without them only model API performance is measured. `replay` is not a formally comparable score; standard must pass upstream and local validity checks. See [AgentX](benchmarks/agentx.md) for parameters, Python requirements, and NPU collection.
+[Quick start](quick-start/agentx.md) · [AgentX guide](benchmarks/agentx.md) · [AISBench](benchmarks/aisbench.md)
 
 [User guide](README.md) · [Daily operations](usage.md) · [Configuration reference](config.md)

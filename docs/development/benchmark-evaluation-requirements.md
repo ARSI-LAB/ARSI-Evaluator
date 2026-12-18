@@ -4,7 +4,9 @@
 
 本文面向负责接入数据集和验收实验的人员，回答“这个 Benchmark 要准备什么、怎么配置、怎样确认运行符合官方要求”。交付物是任务规格、实验 YAML 和真实运行的验收结果。
 
-内容包括来源固定、官方镜像、平台要求、单任务资源与超时、公开和私有材料、产物交付、评分及验收。字段与限制以当前实现为准；示例预算用于说明配置位置，正式评测应采用官方要求并记录实测结果。
+本页着重讲 `harness` 的数据集和 Harbor 任务。先固定来源与版本，确认平台、资源、公开材料和评分要求，再用一小组已知输出验证。示例里的时间和资源预算需要按实际任务调整。
+
+推理服务验收要固定服务、请求内容和各档并发，核对[测量证据](../users/benchmarks/inference-workloads.zh-CN.md)。算子验收要固定候选实现、输入和设备，分开核对[正确性和性能](../users/benchmarks/kernel-npu.zh-CN.md)。三类评测都应保留实际执行记录，说明没有验到的部分。
 
 安装与依赖版本见[安装指南](../users/installation.zh-CN.md)，组件配置见[配置指南](../users/config.zh-CN.md)。现有组件无法表达任务要求、需要编写代码时，转到[Benchmark 开发指南](benchmarks.md)，其中维护接口、注册、生命周期和插件回归测试。
 
@@ -172,8 +174,8 @@ Ray 当前每个执行任务申请 `1 CPU + 1 evaluator_slot`，不按每道题�
 | 时间项 | 字段 | 当前含义和缺省 |
 | --- | --- | --- |
 | 单次 attempt 总时限 | 实验 `run.timeoutSeconds` | 每次 attempt 的执行预算，框架默认 7200 秒，Profile 可覆盖；不是整个实验的总时长 |
-| 求解阶段 | `run.solveTimeoutSeconds`，其次 Harbor `[agent].timeout_sec` | 进入 solve 后计时；均未声明时没有额外阶段上限，仍受 attempt 总预算限制 |
-| 验证阶段 | `run.verifyTimeoutSeconds`，其次 Harbor `[verifier].timeout_sec` | 进入 verify 后计时；均未声明时没有额外阶段上限，仍受 attempt 总预算限制 |
+| 求解阶段 | `evaluation.solveTimeoutSeconds`，其次 Harbor `[agent].timeout_sec` | 进入 solve 后计时；均未声明时没有额外阶段上限，仍受 attempt 总预算限制 |
+| 验证阶段 | `evaluation.verifyTimeoutSeconds`，其次 Harbor `[verifier].timeout_sec` | 进入 verify 后计时；均未声明时没有额外阶段上限，仍受 attempt 总预算限制 |
 | 提前环境准备 | Harbor 各环境 `build_timeout_sec` 与 `run.preparation` | 按单环境基础时限乘 `min(本节点有效准备并发, 10)`；默认没有整轮上限 |
 | 收集命令 | Harbor `[[verifier.collect]].timeout_sec` | 每条命令单独限时，默认 60 秒；也受调用阶段的外层预算限制 |
 | 清理 | 无普通实验 YAML 配置项 | 框架另设受控清理预算，实际结束可能晚于 attempt 截止时间；必须检查清理状态 |
@@ -200,7 +202,7 @@ Shell verifier 的验证预算还覆盖验证方法内的测试上传、脚本�
 | 结果 | 当前处理 |
 | --- | --- |
 | 求解、验证正常结束，官方返回零分 | 合法评分、零分 |
-| 质量评测中框架识别的 Agent 求解超时 | 整题仍有时间时默认验证已有产物，保存实际 verdict 和求解超时记录。总时限已耗尽或显式关闭超时后验证时记 `agent_timeout`、有效零分 |
+| 质量评测中框架识别的 Agent 求解超时 | 整题仍有时间时默认验证已有产物，保存实际 verdict 和求解超时记录。总时限已耗尽或显式关闭超时后验证时记 `timed-out`、有效零分 |
 | 环境准备、环境启动或验证超时 | 失败，不能按普通答错记零分 |
 | 用户取消 | 取消，不能记为普通零分 |
 | 性能评测超时 | 按基础设施失败处理，不采用质量评测的 Agent 超时零分规则 |
@@ -243,7 +245,9 @@ Harbor 对普通缺失交付物保留归档清单和 `ARTIFACT_COLLECTION_INCOMP
 
 ## 9. 核对官方评分与结果口径
 
-验证要遵守官方入口和奖励定义。Shell verifier 优先读取 `/logs/verifier/reward.json`，其次读取 `reward.txt`；主奖励必须是有限数值。无奖励、格式错误、配置的错误哨兵均属于验证失败，不能返回普通零分掩盖。脚本非零退出但产生有效奖励时，当前实现记录退出码并采用奖励。
+按任务的官方入口和奖励定义验证。Shell 验证器优先读取 `/logs/verifier/reward.json`，其次读取 `reward.txt`。主奖励必须是有限数值。没有奖励、格式错误或命中配置的错误哨兵时，验证失败。
+
+**判零分后还要确认测试是否真正执行。** 脚本以非零状态退出但留下有效奖励时，当前实现保留退出码并采用该奖励。验收时同时看脚本日志和任务原生结果，例如实际执行的测试数量、失败用例或评分报告。若安装依赖就失败了，即使脚本写出了 0，也应记录为验收受阻，不能据此判断模型能力。参见[结果指南](../users/reference/results.zh-CN.md)。
 
 验收前明确以下口径，并用已知输出核对：
 
@@ -338,12 +342,7 @@ benchmark:
     scoring:
       primary: reward
       passThreshold: 1
-      errorValues: [-1]
-  solver:
-    name: simpleagent
-    service: default
-  verifier:
-    name: harbor-shell
+      errorValues: [ -1 ]
 
 environment:
   name: docker
@@ -357,11 +356,17 @@ scheduler:
 
 run:
   timeoutSeconds: 2400
-  verifyTimeoutSeconds: 300
   onError: continue
 
 output:
   directory: ./results/my-benchmark
+evaluation:
+  verifyTimeoutSeconds: 300
+  solver:
+    name: simpleagent
+    service: default
+  verifier:
+    name: harbor-shell
 ```
 
 相对路径按实验 YAML 所在目录解释。用于 Ray 时替换 local 来源，并检查每个节点能拉取固定镜像、访问来源和读取节点自身认证。需要新增插件时，代码夹具和受控测试用法见[开发指南中的实现示例](benchmarks.md#三种可运行的接入示例)。
@@ -393,7 +398,7 @@ arsi-evaluator report <run-dir>
 | 文件交付 | 验证环境获得全部所需产物；普通缺失与真实传输失败分开记录 |
 | 失败证据 | 奖励缺失/错误、镜像或平台不支持、资源不足有明确错误与日志 |
 | 并发 | 从 1 逐步增加，实测节点资源、模型限流、磁盘峰值及准备并发 |
-| 续跑 | 来源、配置、插件身份未变时恢复；来源变更被拒绝，失败项按策略重做 |
+| 恢复策略 | 查 `manifest.json` 的 `protocol.recovery`。`resume` 检查配置、来源、协议与插件身份一致时能否恢复。`single-run` 检查是否拒绝续跑和补测 |
 | 离线报告 | 不调用模型或裁判，能从保存结果重建指标和报告 |
 | Ray | 节点独立物化、镜像拉取、平台、插件版本、认证和 slot 容量均验收 |
 

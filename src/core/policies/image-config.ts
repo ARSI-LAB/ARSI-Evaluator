@@ -7,8 +7,10 @@ export function fingerprintImageConfig(config: JsonValue, lookup?: ConfigTranspo
   if (!config || typeof config !== "object" || Array.isArray(config)) throw new TypeError("Invalid image configuration");
   const selected: Record<string, JsonValue> = {};
   if (config.hardware !== undefined && config.hardware !== "npu") selected.hardware = config.hardware;
-  for (const role of ["benchmark", "environment", "solver", "verifier"]) {
-    const selection = config[role];
+  const components = config.components;
+  const entries = components && typeof components === "object" && !Array.isArray(components)
+    ? Object.entries(components).map(([slot, item]) => ["component/" + config.protocol + "/" + slot, item] as const) : [];
+  for (const [role, selection] of [["benchmark", config.benchmark], ["environment", config.environment], ...entries] as const) {
     if (!selection || typeof selection !== "object" || Array.isArray(selection) || typeof selection.name !== "string") continue;
     const value = structuredClone(selection);
     if (value.config && typeof value.config === "object" && !Array.isArray(value.config)) {
@@ -20,7 +22,7 @@ export function fingerprintImageConfig(config: JsonValue, lookup?: ConfigTranspo
   const run = config.run;
   if (run && typeof run === "object" && !Array.isArray(run)) {
     const selection: Record<string, JsonValue> = {};
-    for (const key of ["taskIds", "maxTasks", "sampling", "offset"]) if (run[key] !== undefined) selection[key] = run[key]!;
+    for (const key of ["unitIds", "maxUnits", "sampling", "offset"]) if (run[key] !== undefined) selection[key] = run[key]!;
     selected.selection = selection;
   }
   return fingerprintConfig(selected);

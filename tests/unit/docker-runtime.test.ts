@@ -58,7 +58,7 @@ test("runtime builds are shared across tasks and remain separate by phase", asyn
     if (ref.startsWith("arsi-evaluator/") && !images.has(ref)) throw new Error("No such image");
     return { stdout: "sha256:" + "a".repeat(64), stderr: "" };
   };
-  const scope = { taskId: "terminal-bench/atrx-vep-crispr", phase: "solve" as const };
+  const scope = { unitId: "terminal-bench/atrx-vep-crispr", phase: "solve" as const };
   const signal = new AbortController().signal;
   const runtime = new DockerRuntime(command);
   const first = await runtime.prepare("base", [], signal, undefined, scope);
@@ -66,7 +66,7 @@ test("runtime builds are shared across tasks and remain separate by phase", asyn
   expect((await new DockerRuntime(command).prepare("base", [], signal, undefined, scope)).image).toBe(first.image);
   expect(builds).toHaveLength(1);
   const verify = await runtime.prepare("base", [], signal, undefined, { ...scope, phase: "verify" });
-  const other = await runtime.prepare("base", [], signal, undefined, { ...scope, taskId: "terminal-bench/other" });
+  const other = await runtime.prepare("base", [], signal, undefined, { ...scope, unitId: "terminal-bench/other" });
   expect(verify.image).toMatch(/\/shared:verify-runtime-/u);
   expect(other.image).toBe(first.image);
   expect(builds).toHaveLength(2);

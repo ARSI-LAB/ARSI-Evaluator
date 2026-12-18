@@ -1,5 +1,5 @@
 import { normalizeAllowedHosts } from "../../core/policies/network-policy.js";
-import { pickSolverToolPolicy } from "../../core/validation/solver-tool-policy.js";
+import { pickSolverToolPolicy } from "../shared/solver-tool-policy.js";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, posix } from "node:path";
@@ -8,7 +8,8 @@ import type { ReasoningEffort } from "../../core/contracts/config.js";
 import { expectRecord } from "../../core/validation/input.js";
 
 import type { EnvironmentSession } from "../../core/contracts/environment.js";
-import type { AttemptContext, PreparedSolver } from "../../core/contracts/solver.js";
+import type { PreparedSolver } from "../../domains/harness/contracts/solver.js";
+import type { AttemptContext } from "../../core/contracts/component.js";
 
 import { canonicalJson } from "../../core/results/run-manifest.js";
 import { AgentBundleError, cliJson, cliOutput, parseInstalledBundle, parseVerifiedBundle, type VerifiedBundle } from "../agentbundle/cli.js";
@@ -147,7 +148,7 @@ function jiuwenswarmReasoning({ model }: BundlePreparation) {
   return model.reasoningEffort === undefined ? undefined : { modelName: model.name, level: model.reasoningEffort };
 }
 
-function configureJiuwenswarmTools(config: string, preparation: BundlePreparation, root: string, local: boolean, network: EnvironmentSession["solveNetwork"]) {
+function configureJiuwenswarmTools(config: string, preparation: BundlePreparation, root: string, local: boolean, network: EnvironmentSession["executionNetwork"]) {
   const doc = expectRecord(parseYaml(config), "JiuwenSwarm config");
   const mcp = expectRecord(doc.mcp ?? {}, "JiuwenSwarm MCP");
   const servers = mcp.servers ?? [];
@@ -264,9 +265,9 @@ export async function prepareJiuwenswarm(
     if (installed.home !== state)
       throw new AgentBundleError("SOLVER_PROTOCOL_INVALID", "CLI installed outside the requested home");
     context.signal.throwIfAborted();
-    await mkdir(context.paths.agent, { recursive: true });
+    await mkdir(context.paths.execution, { recursive: true });
     await writeFile(
-      join(context.paths.agent, "installation.json"),
+      join(context.paths.execution, "installation.json"),
       JSON.stringify({ ...installed, runtimeIdentity: runtime.identity, preparationIdentity: identity }),
       { mode: 0o600 },
     );
@@ -291,7 +292,7 @@ export async function prepareJiuwenswarm(
     });
     await mkdir(dirname(configPath), { recursive: true });
     const configured = mergeJiuwenswarmModelConfig(installedConfig, images, reasoning, limits);
-    await writeFile(configPath, configureJiuwenswarmTools(configured, preparation, runtime.root, true, session.solveNetwork), { mode: 0o600 });
+    await writeFile(configPath, configureJiuwenswarmTools(configured, preparation, runtime.root, true, session.executionNetwork), { mode: 0o600 });
     return preparedAttempt(
       release,
       async (input, signal) => {
@@ -442,9 +443,9 @@ export async function prepareJiuwenswarmDocker(
     ).trim(),
   );
   const mergedConfig = configureJiuwenswarmTools(
-    mergeJiuwenswarmModelConfig(installedConfig, images, reasoning, limits), preparation, root, false, session.solveNetwork);
-  const configYaml = join(context.paths.agent, "jiuwenswarm-config.yaml");
-  await mkdir(context.paths.agent, { recursive: true });
+    mergeJiuwenswarmModelConfig(installedConfig, images, reasoning, limits), preparation, root, false, session.executionNetwork);
+  const configYaml = join(context.paths.execution, "jiuwenswarm-config.yaml");
+  await mkdir(context.paths.execution, { recursive: true });
   await writeFile(configYaml, mergedConfig, { mode: 0o600 });
   await session.upload(configYaml, configTarget, context.signal);
   const probed = (
@@ -468,9 +469,9 @@ export async function prepareJiuwenswarmDocker(
     );
   }
   context.signal.throwIfAborted();
-  await mkdir(context.paths.agent, { recursive: true });
+  await mkdir(context.paths.execution, { recursive: true });
   await writeFile(
-    join(context.paths.agent, "installation.json"),
+    join(context.paths.execution, "installation.json"),
     JSON.stringify({
       ...installed,
       reused: true,

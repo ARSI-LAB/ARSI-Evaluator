@@ -1,11 +1,13 @@
 import { expect, test } from "vitest";
-import { AisbenchBenchmark, parseAisbenchConfig } from "../../benchmark.js";
+import { AisbenchBenchmark } from "../../native-benchmark.js";
+import { parseNativeConfig } from "../../native-config.js";
+import { parseAisbenchConfig } from "../../config.js";
 import { parseAisbenchSummary } from "../../evidence.js";
 
 const signal = new AbortController().signal;
 
 test("AISBench locks one measurement point and verifies observations against its workload and bundle", async () => {
-  const benchmark = new AisbenchBenchmark(parseAisbenchConfig({ workload: { concurrency: 4, dataCount: 12 } }));
+  const benchmark = new AisbenchBenchmark(parseNativeConfig({ backend: "vllm_api_general_chat", datasets: "gsm8k_gen", concurrency: [4], dataCount: 12 }), { services: {}, configDirectory: ".", resolvePath: path => path });
   const source = await benchmark.resolveSource(null, signal);
   const refs = [];
   for await (const ref of benchmark.enumerate(source, signal)) refs.push(ref);
@@ -13,12 +15,13 @@ test("AISBench locks one measurement point and verifies observations against its
   const ref = refs[0];
   if (!ref) throw new Error("Missing AISBench point");
   const task = await benchmark.prepare(ref, source, signal);
-  const payload = task.input.payload;
+  const payload = task.workload.payload;
   if (payload === null || typeof payload !== "object" || Array.isArray(payload)) throw new Error("Missing AISBench payload");
-  const summary = parseAisbenchSummary({ ...payload, aisbenchVersion: "1.0.0", rows: [{ total_req: "12", qps: "3.4", "P99 TTFT": "8.1" }] });
-  const solve = { finalText: "done", usage: { inputTokens: null, outputTokens: null, totalTokens: null }, observations: summary };
-  expect(await benchmark.verify(task, solve, null, signal)).toMatchObject({ passed: null });
-  await expect(benchmark.verify(task, { ...solve, observations: { ...summary, bundleDigest: "0".repeat(64) } }, null, signal)).rejects.toThrow(/locked|bundle/iu);
+  const summary = { kind: "aisbench", schemaVersion: 2, bundleDigest: payload.bundleDigest ?? null, unitId: ref.id,
+    planDigest: task.verification, groups: [{ status: "measured" }] };
+  const solve = { summary: "done", usage: { inputTokens: null, outputTokens: null, totalTokens: null }, observations: summary };
+  expect(await benchmark.verifyMeasurement(task, solve, signal)).toMatchObject({ passed: null });
+  await expect(benchmark.verifyMeasurement(task, { ...solve, observations: { ...summary, bundleDigest: "0".repeat(64) } }, signal)).rejects.toThrow(/locked|bundle|selected/iu);
   await expect(benchmark.resolveSource({ ...source, revision: "old" }, signal)).rejects.toThrow(/locked|source|bundle/iu);
   await expect(benchmark.prepare({ ...ref, id: "different" }, source, signal)).rejects.toThrow(/point|selection/iu);
 });

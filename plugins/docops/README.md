@@ -32,7 +32,9 @@ pnpm --dir plugins/docops build
 arsi-evaluator run plugins/docops/playbook/docops.yaml
 ```
 
-DocOps 注册 `benchmark/docops` 和 `environment/docops-docker`。示例配置默认使用 `icip-cas/DocOps` 的 `main` revision，执行一个 task，并将结果写入 `results/docops/`。可按需修改 [Playbook](./playbook/docops.yaml) 中的 repository、revision、task ID、Docker profile 和输出目录。
+DocOps 注册 `benchmark/docops` 和 `environment/docops-docker`。CLI 和 SDK 构建后可直接选用，无需再传 `--patch`。`docops` 按 `harness` 的方式评测，`evaluation.solver` 负责完成文档操作，私有验证在独立环境进行。
+
+示例配置默认使用 `icip-cas/DocOps` 的 `main` revision，执行一个 task，并按 YAML 所在目录解析 `../../results/docops`，即仓库中的 `plugins/results/docops/`。从运行目录打开 `report.md`，在 `tasks/` 下查看 `result.json` 中的 `assessment` 和 `result.payload.verdict`。详见[结果指南](../../docs/users/reference/results.zh-CN.md)。可按需修改 [Playbook](./playbook/docops.yaml) 中的 repository、revision、task ID、Docker profile 和输出目录。
 
 框架先准备选中题目的执行镜像和验证镜像，再创建 attempt。两个环境分别以题目 `environment.build_timeout_sec` 为基础时限（缺省 600 秒），乘 `min(本节点有效准备并发, 10)`；默认不设置整轮上限。缺少 DocOps 基础镜像时，在构建任务镜像之前从 GitHub/Git LFS 获取并校验归档；并发请求共享同一标签的下载和加载，取消一个任务不影响仍在等待的任务。已验证的归档保存在 `docops-docker.cacheDir`，任务镜像缓存命中时跳过归档下载和加载。`run.preparation.mode: pipeline` 可使用本地流水线准备。
 

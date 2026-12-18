@@ -1,5 +1,4 @@
-import type { InputModality, PreparedTask, SourceLock, TaskAttachment } from "../contracts/task.js";
-import { EvaluatorError } from "../errors/evaluator-error.js";
+import type { InputModality, TaskAttachment } from "../contracts/task.js";
 import { expectNonEmptyString, expectPositiveInteger, expectRecord, rejectUnknown } from "./input.js";
 
 export function parseInputModalities(value: unknown): InputModality[] {
@@ -49,16 +48,4 @@ export function parseTaskAttachments(value: unknown): TaskAttachment[] {
 
 export function attachmentModalities(attachments: readonly TaskAttachment[]): InputModality[] {
   return [...new Set(attachments.map(item => item.kind === "pdf" && item.mode === "native" ? "pdf" as const : "image" as const))];
-}
-
-export function assertLockedAttachments(task: PreparedTask, source: SourceLock): void {
-  const locked = new Set(source.files.map(file => file.sha256));
-  for (const current of [task, ...(task.steps?.map(step => step.task) ?? [])]) {
-    let attachments: TaskAttachment[];
-    try { attachments = parseTaskAttachments(current.input.attachments ?? []); }
-    catch (cause) { throw new EvaluatorError("TASK_DATA_INVALID", `Task ${current.input.id}: invalid attachments`, {}, { cause }); }
-    for (const attachment of attachments) {
-      if (!locked.has(attachment.sha256)) throw new EvaluatorError("TASK_DATA_INVALID", `Task ${current.input.id}: attachment ${attachment.path} is not part of SourceLock`);
-    }
-  }
 }

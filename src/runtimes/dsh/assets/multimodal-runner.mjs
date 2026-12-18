@@ -58,7 +58,7 @@ const safe = value => {
 };
 const key = input.key;
 const steps = [];
-const meta = { run_id: key.runId, task_id: key.taskId, attempt_id: key.attemptId, revision: 0, complete: false, status: "running" };
+const meta = { run_id: key.runId, task_id: key.unitId, attempt_id: key.attemptId, revision: 0, complete: false, status: "running" };
 const metrics = { total_steps: 0 };
 const trajectory = { schema_version: "ATIF-v1.7", session_id: key.attemptId, trajectory_id: key.attemptId,
   agent: { name: "dsh", version: "unknown", model_name: safe(input.model) }, steps, extra: meta, final_metrics: metrics };

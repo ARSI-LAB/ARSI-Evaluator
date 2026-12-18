@@ -8,7 +8,7 @@ export function createDistributedReceiver(directory: string, store: RunStore): D
   return new DirectoryReceiver(directory, async (manifest, root) => {
     const accepted = await store.importAttempt!(
       manifest.result,
-      { files: manifest.files, missing: manifest.missing },
+      { schemaVersion: 3, files: manifest.files, missing: manifest.missing },
       root,
     );
     await store.updateRemoteAttempt?.({

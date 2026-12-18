@@ -26,8 +26,7 @@ test.each([
   expect(failureDecision(failure).retryable).toBe(false);
   expect(validFailureMetadata(failure)).toBe(true);
   expect(normalizeFailure(JSON.parse(JSON.stringify(failure)))).toMatchObject({ code: "ENV_IMAGE_BUILD_FAILED", retryable: false });
-  expect(isManualRetryEligible({ ...storeRecord(), executionStatus: "failed", scoreStatus: "invalid",
-    solve: null, verdict: null, errors: [failure] })).toBe(false);
+  expect(isManualRetryEligible({ ...storeRecord(), executionStatus: "failed", assessment: { status: "unavailable" as const, reason: "failure" }, errors: [failure] })).toBe(false);
 });
 
 test("raw Docker build diagnostics and wrapped preparation errors retain the build code", () => {
@@ -42,15 +41,14 @@ test("persisted build evidence and remote retry flags cannot request another att
   const failure = classifyError(new EvaluatorError("ENV_IMAGE_BUILD_FAILED", "Docker build failed", {
     operation: "build", networkStage: "docker-build", networkReason: "http-transient", networkEvidence: "HTTP 503", httpStatus: 503,
   }), context);
-  const forged = { ...failure, retryable: true, action: "retry_attempt" as const };
+  const forged = { ...failure, retryable: true, action: "stop_dispatch" as const };
   expect(validFailureMetadata(forged)).toBe(false);
   expect(failureDecision(forged).retryable).toBe(false);
-  expect(isManualRetryEligible({ ...storeRecord(), executionStatus: "failed", scoreStatus: "invalid",
-    solve: null, verdict: null, errors: [forged] })).toBe(false);
+  expect(isManualRetryEligible({ ...storeRecord(), executionStatus: "failed", assessment: { status: "unavailable" as const, reason: "failure" }, errors: [forged] })).toBe(false);
 });
 
 test("model and pull network failures are terminal after operation retries", () => {
-  expect(classifyError(new Error("HTTP 503"), { phase: "solve" })).toMatchObject({ code: "NETWORK_FAILURE", retryable: false });
+  expect(classifyError(new Error("HTTP 503"), { phase: "execute", stage: "solve", service: "model" })).toMatchObject({ code: "NETWORK_FAILURE", retryable: false });
   expect(classifyError(new Error("HTTP 503"), { phase: "environment", operation: "pull" }))
     .toMatchObject({ code: "NETWORK_FAILURE", retryable: false });
 });

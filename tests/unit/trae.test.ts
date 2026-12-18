@@ -4,8 +4,8 @@ import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
 import type { CommandSpec, EnvironmentSession, ExitResult, ProcessHandle } from "../../src/core/contracts/environment.js";
 import type { ServiceBinding } from "../../src/core/contracts/plugin.js";
-import type { AttemptContext } from "../../src/core/contracts/solver.js";
-import { parseTraeConfig, TraeSolver } from "../../src/plugins/solvers/trae.js";
+import type { AttemptContext } from "../../src/core/contracts/component.js";
+import { parseTraeConfig, TraeSolver } from "../../src/domains/harness/solvers/trae.js";
 import { consumeTrae } from "../../src/runtimes/trae/protocol.js";
 
 const secret = "fixture-trae-auth-value";
@@ -15,7 +15,7 @@ afterEach(async () => { await Promise.all(roots.splice(0).map(root => rm(root, {
 async function attempt(signal = new AbortController().signal): Promise<AttemptContext> {
   const agent = await mkdtemp(join(tmpdir(), "trae-protocol-"));
   roots.push(agent);
-  return { key: { runId: "run", taskId: "task", attemptId: "attempt" }, paths: { root: agent, agent, verifier: agent, artifacts: agent }, signal };
+  return { key: { runId: "run", unitId: "task", attemptId: "attempt" }, paths: { root: agent, execution: agent, validation: agent, products: agent }, signal };
 }
 
 async function* chunks(...values: Uint8Array[]) { yield* values; }
@@ -33,7 +33,7 @@ test("TRAE selects the final message and records aggregate usage without exposin
   const result = await consumeTrae(processWith(chunks(jsonl(message("draft"), message(`答案 ${secret}`), complete))), context, secret);
   expect(result).toEqual({ finalText: "答案 [redacted]", usage: { inputTokens: 13, outputTokens: 7, totalTokens: 20 } });
   for (const filename of ["session.jsonl", "trajectory.json", "stderr.log"]) {
-    expect(await readFile(join(context.paths.agent, filename), "utf8")).not.toContain(secret);
+    expect(await readFile(join(context.paths.execution, filename), "utf8")).not.toContain(secret);
   }
 });
 
@@ -69,8 +69,8 @@ test.each([
   const handle = processWith(chunks(jsonl({ type: "turn.started" }), output), code);
   await expect(consumeTrae(handle, context, secret)).rejects.toMatchObject({ code: expected });
   expect(handle.stop).toHaveBeenCalledOnce();
-  expect(await readFile(join(context.paths.agent, "session.jsonl"), "utf8")).toContain('"type":"turn.started"');
-  expect(await readFile(join(context.paths.agent, "trajectory.json"), "utf8")).toContain('"type":"error"');
+  expect(await readFile(join(context.paths.execution, "session.jsonl"), "utf8")).toContain('"type":"turn.started"');
+  expect(await readFile(join(context.paths.execution, "trajectory.json"), "utf8")).toContain('"type":"error"');
 });
 
 test.each([new DOMException("cancelled", "AbortError"), new DOMException("timed out", "TimeoutError")])(
@@ -85,7 +85,7 @@ test.each([new DOMException("cancelled", "AbortError"), new DOMException("timed 
     controller.abort(reason);
     await expect(result).rejects.toBe(reason);
     expect(handle.stop).toHaveBeenCalledOnce();
-    expect(await readFile(join(context.paths.agent, "session.jsonl"), "utf8")).toContain('"type":"turn.started"');
+    expect(await readFile(join(context.paths.execution, "session.jsonl"), "utf8")).toContain('"type":"turn.started"');
   },
 );
 
@@ -120,7 +120,7 @@ test.each([
   const endpoint = "http://127.0.0.1:1234/v1";
   const start = vi.fn(async (_command: CommandSpec) => processWith(chunks(jsonl(message("answer"), complete))));
   const session: EnvironmentSession = {
-    id: "fixture", workdir: "/workspace", agentOutputDir: "/agent", verifierOutputDir: "/verifier", metadata: null,
+    id: "fixture", workdir: "/workspace", executionOutputDir: "/agent", validationOutputDir: "/verifier", metadata: null,
     runtime: { root: "/runtime", stateRoot: "/runtime-state", persistent: false, identity: "fixture-trae" },
     modelEndpoint: { originEndpoint: endpoint, baseUrl: "http://127.0.0.1:4321/v1" },
     start, upload: vi.fn(), download: vi.fn(), exportState: vi.fn(), restoreState: vi.fn(), dispose: vi.fn(),

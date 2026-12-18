@@ -2,7 +2,7 @@
 
 > English | [中文](local-datasets.zh-CN.md)
 
-Point Evaluator at downloaded data to avoid remote dataset requests. Missing files, invalid records and changed content fail without downloading a replacement. Omit the local setting to retain the benchmark's default remote source. CLI and SDK read the same experiment YAML.
+The setting depends on the evaluation. Agent tasks use a dataset source, AgentX uses a trace file and kernels use a candidate manifest. Change the relevant field and keep the rest of your experiment settings. Missing or corrupt local data raises an error. Start a new run when switching sources.
 
 ## Harbor Tasks: WorkBuddy, Terminal-Bench and Others
 
@@ -30,7 +30,7 @@ benchmark:
       path: ./data/terminalbench4/tasks
 ```
 
-Changing `source.kind` replaces archive-specific fields; omit `url`, `sha256` and archive `root`. Task rules, expected count, scoring and verification remain inherited from the Profile. If intentionally keeping a subset, adjust `tasks.expectedCount`; `run.maxTasks` does not change complete-dataset validation. See [Harbor configuration](benchmarks/harbor.md) for custom layouts.
+Changing `source.kind` replaces archive-specific fields; omit `url`, `sha256` and archive `root`. Task rules, expected count, scoring and verification remain inherited from the Profile. If intentionally keeping a subset, adjust `tasks.expectedCount`; `run.maxUnits` does not change complete-dataset validation. See [Harbor configuration](benchmarks/harbor.md) for custom layouts.
 
 ## Hugging Face Record Datasets
 
@@ -67,7 +67,7 @@ A benchmark with one file selection can also accept a single file in its expecte
 | DROP | `benchmark.config.localPath`: the published `.zip`, or the extracted parent containing `drop_dataset/drop_dataset_train.json` and `drop_dataset/drop_dataset_dev.json` |
 | Kernel | The `benchmark.config.manifest` file lists tasks, references and candidate files; see [Kernel](benchmarks/kernel-npu.md) |
 
-AgentX records a local dataset revision as `local:<content digest>` rather than a fabricated Hub commit. Tokenizer, harness and model configuration remain separate.
+AgentX records the local source as `local:<content digest>`. Configure `evaluation.target` and `evaluation.workload`, with the tokenizer under `evaluation.target.load.tokenizer`. AISBench reads its data on the load host. See [AISBench](benchmarks/aisbench.md) for paths and multimodal manifests.
 
 ## Paths, Validation and Limits
 

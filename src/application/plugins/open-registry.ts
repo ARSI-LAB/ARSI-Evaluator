@@ -51,7 +51,8 @@ async function loadExperimentPlugins(
     loaded.add(id);
     decorators.set(id, ctx.evaluator.storeDecoratorNames().filter(name => !before.has(name)));
     for (const selection of ctx.evaluator.entries()) {
-      if ((selection.role === "metrics" || selection.role === "reporter") && !previous.has(`${selection.role}:${selection.name}`)) {
+      if ((selection.role === "metrics" || selection.role === "reporter" || selection.role === "protocol" ||
+        selection.role === "benchmark" && ctx.evaluator.benchmarkReport(selection.name)) && !previous.has(`${selection.role}:${selection.name}`)) {
         reportingProviders[`${selection.role}:${selection.name}`] = id;
       }
     }
@@ -82,7 +83,7 @@ async function loadExperimentPlugins(
       if (!installed) throw new TypeError(`Plugin ${id} is not installed; rebuild the package or supply --patch`);
       await register(id, installed.version, await loadInstalledPlugin(installed));
     }
-    validateProfiles(ctx.evaluator.profiles());
+    validateProfiles(ctx.evaluator.configCatalog());
   }
 
   // Nodes import only preinstalled modules identified by the coordinator's locked versions.
@@ -118,7 +119,7 @@ export async function openPluginRegistry(patchPath?: string, options: PluginRunt
     await ctx.plugin(registryPlugin);
     await ctx.plugin(builtins);
     const metadata = await loadExperimentPlugins(ctx, patchPath, options);
-    validateProfiles(ctx.evaluator.profiles());
+    validateProfiles(ctx.evaluator.configCatalog());
     let disposed = false;
     return {
       ctx,

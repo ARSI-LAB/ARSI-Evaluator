@@ -40,3 +40,15 @@ test("inherited version differences are not collapsed into aliases", async () =>
     ]);
   } finally { await registry.dispose(); }
 });
+
+test("every bundled benchmark declares or inherits a registered protocol for CLI inspection", async () => {
+  const { openPluginRegistry } = await import("../../src/application/plugins/open-registry.js");
+  const { benchmarkInfo, benchmarkNames } = await import("../../src/application/benchmarks.js");
+  const registry = await openPluginRegistry();
+  try {
+    for (const name of benchmarkNames(registry)) {
+      const info = benchmarkInfo(registry, name);
+      expect(registry.ctx.evaluator.configCatalog().protocols?.has(info.protocol), name).toBe(true);
+    }
+  } finally { await registry.dispose(); }
+});

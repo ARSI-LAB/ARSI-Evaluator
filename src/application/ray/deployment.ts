@@ -1,3 +1,4 @@
+import { cancelGraceMs } from "../../config/ray.js";
 import { registerGatewayRun } from "../../infrastructure/filesystem/run-index.js";
 import { validateNetworkSnapshot } from "../../config/network-schema.js";
 import { LOCAL_MAGPIE_AUTH, MAGPIE_APP_ID } from "../../config/model-gateway.js";
@@ -45,6 +46,12 @@ export async function rebuildDownloadedReport(
 ): Promise<void> {
   await localizeRunPluginRuntime(destination, runtime.configDirectory, runtime.pluginPatchPath);
   await rebuildReport(destination);
+}
+
+function jobGrace(config: JsonValue) {
+  const run = expectRecord(config, "experiment").run;
+  const seconds = run && typeof run === "object" && "cleanupTimeoutSeconds" in run ? run.cleanupTimeoutSeconds : undefined;
+  return cancelGraceMs(typeof seconds === "number" ? seconds : undefined);
 }
 
 export class RayJobsDeployment {
@@ -113,7 +120,7 @@ export class RayJobsDeployment {
     jobId: string,
     outputRoot: string,
     runId: string | null,
-    options: JobsSubmitOptions,
+    options: JobsSubmitOptions, graceMs: number,
   ): Promise<JobsExperimentResult> {
     let code: number;
     try {
@@ -127,7 +134,7 @@ export class RayJobsDeployment {
     if (options.signal.aborted) {
       // Cancellation is asynchronous. Retain partial evidence before returning so
       // --resume can seed the cancelled run instead of losing its run identity.
-      collectionSignal = AbortSignal.timeout(210_000);
+      collectionSignal = AbortSignal.timeout(graceMs + 60_000);
       try {
         await client.call(`/jobs/${jobId}/cancel`, {}, collectionSignal);
         options.log("Cluster job cancellation requested; waiting for partial results to be saved.");
@@ -203,7 +210,7 @@ export class RayJobsDeployment {
       } catch (error) {
         // A run that never reached a terminal download can still be followed live.
         if (error instanceof ResumeError && error.code === "CONFIG_INVALID" && live.length === 1) {
-          return await this.follow(client, live[0]!.jobId, outputRoot, live[0]!.runId ?? null, options);
+          return await this.follow(client, live[0]!.jobId, outputRoot, live[0]!.runId ?? null, options, jobGrace(config));
         }
         throw error;
       }
@@ -211,7 +218,7 @@ export class RayJobsDeployment {
       const matching = live.filter(state => state.runId === runId);
       if (matching.length) {
         options.log(`Resuming run ${runId}...`);
-        return await this.follow(client, matching[0]!.jobId, outputRoot, runId, options);
+        return await this.follow(client, matching[0]!.jobId, outputRoot, runId, options, jobGrace(config));
       }
     }
     if (live.length)
@@ -233,12 +240,18 @@ export class RayJobsDeployment {
     });
     const { transport: _transport, concurrency: _concurrency, nodes: _nodes, ...connection } = this.config;
     const saved = structuredClone(expectRecord(config, "experiment"));
-    for (const role of ["benchmark", "environment", "solver", "verifier", "store", "reporter"] as const) {
+    for (const role of ["benchmark", "environment", "store", "reporter"] as const) {
       if (saved[role] === undefined) continue;
       const selection = expectRecord(saved[role], role);
       const name = expectNonEmptyString(selection.name, `${role}.name`);
       const settings = expectRecord(selection.config, `${role}.config`);
       for (const field of this.configTransport?.(role, name)?.secretFields ?? []) delete settings[field];
+    }
+    for (const [slot, item] of Object.entries(expectRecord(saved.components, "components"))) {
+      const component = expectRecord(item, "component");
+      const role = "component/" + saved.protocol + "/" + slot;
+      const fields = this.configTransport?.(role, expectNonEmptyString(component.name, role))?.secretFields ?? [];
+      for (const field of fields) delete expectRecord(component.config, role)[field];
     }
     saved.deployment = { kind: "ray-jobs", ...connection };
     const savedServices = expectRecord(saved.services, "services");
@@ -265,12 +278,13 @@ export class RayJobsDeployment {
       },
       options.signal,
     );
-    return await this.follow(client, id, outputRoot, requestedRunId, options);
+    return await this.follow(client, id, outputRoot, requestedRunId, options, jobGrace(config));
   }
 
   private async ensureCluster(config: JsonValue, options: Pick<JobsSubmitOptions, "signal" | "log">): Promise<void> {
     if (this.config.managedLocal !== true) return;
-    const solver = expectRecord(expectRecord(config, "experiment").solver, "solver");
+    const experiment = expectRecord(config, "experiment");
+    const solver = expectRecord(expectRecord(experiment.components, "components").solver ?? {}, "solver");
     const bundlePath = solver.name === "agentbundle"
       ? resolveManagedLocalBundlePath(this.runtime.configDirectory,
         expectNonEmptyString(expectRecord(solver.config, "solver config").path, "agentbundle.path")) : undefined;
@@ -280,10 +294,19 @@ export class RayJobsDeployment {
   private portableConfig(config: JsonValue): Record<string, unknown> {
     const portable = structuredClone(expectRecord(config, "experiment"));
     if (portable.network !== undefined) validateNetworkSnapshot(portable.network);
-    for (const role of ["benchmark", "environment", "solver", "verifier", "store", "reporter"] as const) {
-      if (role === "verifier" && portable[role] === undefined) continue;
+    for (const role of ["benchmark", "environment", "store", "reporter"] as const) {
       const selection = expectRecord(portable[role], role);
       portable[role] = projectPortableSelection({ ...selection,
+        ...parseSelection({ name: selection.name, config: selection.config }, role) }, role, this.configTransport);
+    }
+    if (portable.protocolOptions !== undefined)
+      portable.protocolOptions = projectPortableSelection({ name: expectNonEmptyString(portable.protocol, "protocol"),
+        config: expectRecord(portable.protocolOptions, "protocolOptions") }, "protocol", this.configTransport).config;
+    const components = expectRecord(portable.components, "components");
+    for (const [slot, item] of Object.entries(components)) {
+      const role = "component/" + portable.protocol + "/" + slot;
+      const selection = expectRecord(item, role);
+      components[slot] = projectPortableSelection({ ...selection,
         ...parseSelection({ name: selection.name, config: selection.config }, role) }, role, this.configTransport);
     }
     if (Array.isArray(portable.metrics)) portable.metrics = portable.metrics.map(item =>
@@ -297,15 +320,19 @@ export class RayJobsDeployment {
 
   private async stageJobRuntime(config: JsonValue, client: JobsClient, signal: AbortSignal, resumeDirectory?: string) {
     const experiment = expectRecord(structuredClone(config), "experiment");
-    const configured = expectRecord(experiment.solver, "solver");
+    if (!experiment.runtimeSlot) return { portable: this.portableConfig(config), solverRuntime: undefined };
+    const slot = expectNonEmptyString(experiment.runtimeSlot, "runtimeSlot");
+    const components = expectRecord(experiment.components, "components");
+    const configured = expectRecord(components[slot], slot);
+    const role = "component/" + experiment.protocol + "/" + slot;
     const solver = parseSelection({ name: configured.name, config: configured.config }, "solver");
     const environment = parseSelection(experiment.environment, "environment");
     let previous;
     if (resumeDirectory) {
       const saved = expectRecord(JSON.parse(await readFile(join(resumeDirectory, "config.yaml"), "utf8")), "saved experiment");
-      const original = expectRecord(saved.solver, "saved solver");
+      const original = expectRecord(expectRecord(saved.components, "components")[slot], "saved runtime");
       const manifest = expectRecord(JSON.parse(await readFile(join(resumeDirectory, "manifest.json"), "utf8")), "manifest");
-      previous = parseRuntimeReference(manifest.solverRuntime) ??
+      previous = parseRuntimeReference(manifest.executorRuntime) ??
         solverRuntimeReference(parseSelection({ name: original.name, config: original.config }, "solver"));
       const request = solver.config.runtime;
       if (!previous && request === undefined) return { portable: this.portableConfig(experiment as JsonValue), solverRuntime: undefined };
@@ -321,13 +348,13 @@ export class RayJobsDeployment {
         return { portable: this.portableConfig(experiment as JsonValue), solverRuntime: previous };
       }
     }
-    const payload = await stageSolverRuntime(solver, environment.name, this.runtime.configDirectory, this.configTransport, signal, this.runtime.network);
+    const payload = await stageSolverRuntime(solver, environment.name, this.runtime.configDirectory,
+      (_role, name) => this.configTransport?.(role, name), signal, this.runtime.network);
     try {
       if (resumeDirectory && (previous?.digest !== payload?.digest || previous?.entry !== payload?.entry))
         throw new ResumeError("SOURCE_CHANGED", "Ray Job solver source differs from the original run");
       if (payload) {
-        const original = expectRecord(experiment.solver, "solver");
-        experiment.solver = { ...original, ...projectSolverRuntime(solver, payload) };
+        components[slot] = { ...configured, ...projectSolverRuntime(solver, payload) };
         await client.uploadSolverRuntime(payload, signal);
       }
       return { portable: this.portableConfig(experiment as JsonValue),
@@ -358,7 +385,7 @@ export class RayJobsDeployment {
     } catch (error) {
       // The gateway admits by ID, so an interrupted acknowledgement cannot cause a second job.
       try {
-        const cleanupSignal = AbortSignal.timeout(90_000);
+        const cleanupSignal = AbortSignal.timeout(jobGrace(config));
         await client.call(`/jobs/${id}/cancel`, {}, cleanupSignal);
         await client.attach(id, text => { try { options.log(text); } catch { /* Cleanup must survive a presentation failure. */ } }, cleanupSignal);
       } catch (cleanupError) {
@@ -390,7 +417,7 @@ export class RayJobsDeployment {
       if (code !== 0 && !summary.nodes.some(node => node.error || node.items.some(item => item.status === "failed"))) throw new Error("Image cleanup job failed without failure diagnostics");
       return summary;
     } catch (error) {
-      const cleanupSignal = AbortSignal.timeout(90_000);
+      const cleanupSignal = AbortSignal.timeout(jobGrace(config));
       try {
         await client.call(`/jobs/${id}/cancel`, {}, cleanupSignal);
         await client.attach(id, () => {}, cleanupSignal);
@@ -405,12 +432,12 @@ export class RayJobsDeployment {
     }
   }
 
-  async retryExperiment(runId: string, jobId: string, options: { taskIds: string[]; requestId?: string; reason?: string; pluginVersions: Record<string, string>; signal: AbortSignal; log(text: string): void; onProgress?: ProgressListener }): Promise<number> {
+  async retryExperiment(runId: string, jobId: string, options: { unitIds: string[]; requestId?: string; reason?: string; pluginVersions: Record<string, string>; signal: AbortSignal; log(text: string): void; onProgress?: ProgressListener }): Promise<number> {
     const client = await JobsClient.create(this.config, this.runtime.resolvePath, Object.values(this.runtime.services).map(binding => binding.auth.value));
     const requestId = options.requestId ?? randomUUID();
     let receipt: unknown;
     try {
-      receipt = await client.call(`/jobs/${jobId}/retry`, { runId, taskIds: options.taskIds,
+      receipt = await client.call(`/jobs/${jobId}/retry`, { runId, unitIds: options.unitIds,
         requestId, reason: options.reason, pluginVersions: options.pluginVersions,
         serviceAuth: Object.fromEntries(Object.entries(this.runtime.services).map(([name, binding]) => [name, binding.auth.value])) }, options.signal);
     } catch (error) {

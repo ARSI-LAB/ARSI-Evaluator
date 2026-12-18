@@ -8,7 +8,8 @@ import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import type { ModelConfig } from "../../core/contracts/config.js";
 
 import type { EnvironmentSession } from "../../core/contracts/environment.js";
-import type { AttemptContext, PreparedSolver } from "../../core/contracts/solver.js";
+import type { PreparedSolver } from "../../domains/harness/contracts/solver.js";
+import type { AttemptContext } from "../../core/contracts/component.js";
 
 import { canonicalJson } from "../../core/results/run-manifest.js";
 import { AgentBundleError, cliJson, cliOutput, parseInstalledBundle, parseVerifiedBundle, type VerifiedBundle } from "../agentbundle/cli.js";
@@ -146,8 +147,8 @@ export async function prepareHermes(
     const merged = mergeHermesModelConfig(existing, preparation.model,
       path(runtime.root, "runtimes", "shared", "assets", "search-stdio.mjs"), node,
       preparation.options.tools !== "none" && preparation.options.webSearch !== "disabled" && preparation.options.mcp !== "disabled");
-    const configYaml = join(context.paths.agent, "hermes-config.yaml");
-    await mkdir(context.paths.agent, { recursive: true });
+    const configYaml = join(context.paths.execution, "hermes-config.yaml");
+    await mkdir(context.paths.execution, { recursive: true });
     await writeFile(configYaml, merged, { mode: 0o600 });
     if (customHome) {
       await writeHomeConfig(target, merged);
@@ -156,12 +157,12 @@ export async function prepareHermes(
     }
     context.signal.throwIfAborted();
     await writeFile(
-      join(context.paths.agent, "installation.json"),
+      join(context.paths.execution, "installation.json"),
       JSON.stringify({ ...installed, runtimeIdentity: runtime.identity, preparationIdentity: identity }),
       { mode: 0o600 },
     );
-    const usageFile = join(context.paths.agent, "usage.json");
-    const runtimeUsageFile = local ? usageFile : path(session.agentOutputDir, "usage.json");
+    const usageFile = join(context.paths.execution, "usage.json");
+    const runtimeUsageFile = local ? usageFile : path(session.executionOutputDir, "usage.json");
     const liveEventId = randomUUID();
     let taskConfigWritten = false;
     return preparedAttempt(
@@ -188,7 +189,7 @@ export async function prepareHermes(
           taskConfigWritten = true;
           if (local) await writeHomeConfig(target, taskConfig);
           else {
-            const file = join(context.paths.agent, "hermes-task.yaml");
+            const file = join(context.paths.execution, "hermes-task.yaml");
             await writeFile(file, taskConfig, { mode: 0o600 });
             await session.upload(file, target, signal);
           }

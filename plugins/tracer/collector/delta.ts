@@ -1,47 +1,13 @@
 /** Population deltas, attribution and confidence intervals between an epoch and its parent. */
+import { attribution } from "./attribution.js";
 import { type Lang, msg } from "./i18n.js";
 import { round } from "./num.js";
+import type { TaskComparison } from "./task-comparison.js";
 
 export const MIN_TASKS = 20;
 export const SUCCESS_EPS = 0.02;
 const LATENCY_REL = 0.1;
 const CI_Z = 1.959963984540054; // 95% two-sided
-
-const DOMAIN_KEYS: Array<[string, string]> = [
-  ["prompt_hash", "harness"],
-  ["tools", "harness"],
-  ["solver", "harness"],
-  ["model", "model"],
-  ["api", "model"],
-  ["infra", "infra"],
-  ["environment", "infra"],
-  ["scheduler", "infra"],
-  ["benchmark", "benchmark"],
-  ["run", "benchmark"],
-];
-
-const NOTES: Record<Lang, Record<string, string>> = {
-  en: {
-    infra: "Only infra config changed this round; metric changes are attributed to the Infra Agent",
-    harness: "Only harness (prompt/tools) changed this round; metric changes are attributed to the Harness Agent",
-    model: "Only the model changed this round; metric changes are attributed to the model side",
-    benchmark: "Only the benchmark/scope changed this round; metrics before and after are not comparable",
-    mixed: "Multiple domains changed this round; metric changes cannot be attributed individually",
-    none: "The fingerprint matches the parent; metric differences should be noise",
-    hash: "The whole config changed but only an aggregate hash was reported, so prompt/tools/model/infra cannot be separated",
-    unknown: "No fingerprint available, so attribution is unavailable",
-  },
-  zh: {
-    infra: "本轮仅 infra 配置变更，指标变化归因于 Infra Agent",
-    harness: "本轮仅 harness（prompt/tools）变更，指标变化归因于 Harness Agent",
-    model: "本轮仅模型变更，指标变化归因于模型侧",
-    benchmark: "本轮仅评测集/范围变更，前后指标不可直接比较",
-    mixed: "本轮多个域同时变更，指标变化无法单独归因",
-    none: "本轮 fingerprint 与父版本一致，指标差异应来自噪声",
-    hash: "本轮配置整体已变更，但只上报了整体哈希，无法细分到 prompt/tools/model/infra",
-    unknown: "缺少 fingerprint，无法归因",
-  },
-};
 
 type Obj = Record<string, unknown>;
 type Interval = [number, number];
@@ -58,54 +24,9 @@ function isNumber(value: unknown): value is number {
   return typeof value === "number";
 }
 
-// Prefer the structured config reported by the evaluator (manifest.configSummary),
-// which resolves down to individual domains; legacy rows only carry a whole-config
-// hash, where the only possible comparison is whether it changed.
-function fingerprint(run: Obj | null | undefined): Obj {
-  const record = asObject(run);
-  let config: unknown = record.config;
-  if (typeof config === "string") {
-    try {
-      config = JSON.parse(config) as unknown;
-    } catch {
-      config = null;
-    }
-  }
-  const configRecord = asObject(config);
-  if (Object.keys(configRecord).length > 0) return configRecord;
-
-  let fp: unknown = record.fingerprint;
-  if (typeof fp === "string") {
-    try {
-      fp = JSON.parse(fp) as unknown;
-    } catch {
-      // Keep the raw string below.
-    }
-  }
-  if (fp !== null && typeof fp === "object" && !Array.isArray(fp)) return fp as Obj;
-  // When the client only reports a whole-config hash, all we can compare is whether it changed.
-  if (typeof fp === "string" && fp) return { __config_hash__: fp };
-  return {};
-}
-
 function diff(current: unknown, previous: unknown): number | null {
   if (!isNumber(current) || !isNumber(previous)) return null;
   return round(current - previous, 4);
-}
-
-/** Config values nest objects and arrays (for example run.taskIds); reference equality would report them as changed. */
-function sameValue(current: unknown, previous: unknown): boolean {
-  if (current === previous) return true;
-  if (Array.isArray(current) || Array.isArray(previous)) {
-    return Array.isArray(current) && Array.isArray(previous) && current.length === previous.length
-      && current.every((item, index) => sameValue(item, previous[index]));
-  }
-  if (current === null || previous === null || typeof current !== "object" || typeof previous !== "object") return false;
-  const left = current as Obj;
-  const right = previous as Obj;
-  const keys = Object.keys(left);
-  return keys.length === Object.keys(right).length
-    && keys.every(key => Object.hasOwn(right, key) && sameValue(left[key], right[key]));
 }
 
 /** Adaptive millisecond units: values like 2270415ms are unreadable as raw milliseconds. */
@@ -124,111 +45,101 @@ function costPerTask(population: Obj): number | null {
   return round(cost / tasks, 6);
 }
 
-function attribution(currentRun: Obj | null, parentRun: Obj | null, lang: Lang): Obj {
-  const notes = NOTES[lang];
-  const current = fingerprint(currentRun);
-  const previous = fingerprint(parentRun);
-  if ("__config_hash__" in current && "__config_hash__" in previous) {
-    const same = current.__config_hash__ === previous.__config_hash__;
-    return {
-      changed: same ? "none" : "hash",
-      keys: same ? [] : ["config_hash"],
-      unchanged: same ? ["config_hash"] : [],
-      note: notes[same ? "none" : "hash"],
-    };
-  }
-  if ("__config_hash__" in current || "__config_hash__" in previous) {
-    return { changed: "hash", keys: [], unchanged: [], note: notes.hash };
-  }
-  const changed: string[] = [];
-  const unchanged: string[] = [];
-  for (const [key] of DOMAIN_KEYS) {
-    if (!(key in current) || !(key in previous)) continue;
-    if (sameValue(current[key], previous[key])) unchanged.push(key);
-    else changed.push(key);
-  }
-  const domains: string[] = [];
-  for (const key of changed) {
-    const domain = DOMAIN_KEYS.find(([name]) => name === key)?.[1];
-    if (domain !== undefined && !domains.includes(domain)) domains.push(domain);
-  }
-  let changedDomain: string;
-  if (Object.keys(current).length === 0 || Object.keys(previous).length === 0) changedDomain = "unknown";
-  else if (domains.length === 0) changedDomain = "none";
-  else if (domains.length === 1) changedDomain = domains[0]!;
-  else changedDomain = "mixed";
-  return { changed: changedDomain, keys: changed, unchanged, note: notes[changedDomain] };
+/** Wilson interval for the measured pass/fail results, before display rounding. */
+function wilson(p: number, n: number): Interval {
+  const z2 = CI_Z ** 2;
+  const center = (p * n + z2 / 2) / (n + z2);
+  const half = CI_Z * Math.sqrt(n * p * (1 - p) + z2 / 4) / (n + z2);
+  return [center - half, center + half];
 }
 
-/**
- * Wilson score interval: more stable than the normal approximation for small samples
- * or proportions near 0/1.
- */
-function wilson(k: number, n: number, z = CI_Z): Interval | null {
-  if (!n) return null;
-  const p = k / n;
-  const denominator = 1 + (z * z) / n;
-  const center = (p + (z * z) / (2 * n)) / denominator;
-  const half = (z / denominator) * Math.sqrt((p * (1 - p)) / n + (z * z) / (4 * n * n));
-  return [round(center - half, 4), round(center + half, 4)];
-}
-
-/**
- * 95% interval for the difference of two proportions (p1-p2), Newcombe hybrid score.
- *
- * An interval spanning 0 means the two groups are statistically indistinguishable.
- * It is more robust than a plain z-test when proportions approach 0/1.
- */
-function newcombe(k1: number, n1: number, k2: number, n2: number): Interval | null {
-  if (!n1 || !n2) return null;
+function compareSuccess(current: Obj, parent: Obj) {
+  const { successes: k1, success_samples: n1 } = current;
+  const { successes: k2, success_samples: n2 } = parent;
+  if (!isNumber(k1) || !isNumber(n1) || !isNumber(k2) || !isNumber(n2) || n1 <= 0 || n2 <= 0) return null;
   const p1 = k1 / n1;
   const p2 = k2 / n2;
-  const w1 = wilson(k1, n1);
-  const w2 = wilson(k2, n2);
-  if (w1 === null || w2 === null) return null;
-  const low = p1 - p2 - Math.sqrt((p1 - w1[0]) ** 2 + (w2[1] - p2) ** 2);
-  const high = p1 - p2 + Math.sqrt((w1[1] - p1) ** 2 + (p2 - w2[0]) ** 2);
-  return [round(low, 4), round(high, 4)];
-}
-
-/** success_rate is a rounded ratio; invert it back to success counts so proportion intervals apply. */
-function counts(population: Obj): [number | null, number] {
-  const rate = population.success_rate;
-  const n = Number(population.tasks ?? 0);
-  if (!isNumber(rate) || n <= 0) return [null, 0];
-  return [Math.round(rate * n), n];
-}
-
-function successRateCi(currentPopulation: Obj, parentPopulation: Obj): Obj | null {
-  const [k1, n1] = counts(currentPopulation);
-  const [k2, n2] = counts(parentPopulation);
-  const w1 = k1 === null ? null : wilson(k1, n1);
-  const w2 = k2 === null ? null : wilson(k2, n2);
-  if (w1 === null || w2 === null) return null;
-  const difference = newcombe(k1 as number, n1, k2 as number, n2);
+  const w1 = wilson(p1, n1);
+  const w2 = wilson(p2, n2);
+  // Newcombe's interval for p1 - p2 uses the unrounded Wilson bounds.
+  const change = (k1 * n2 - k2 * n1) / (n1 * n2);
+  const low = change - Math.hypot(p1 - w1[0], w2[1] - p2);
+  const high = change + Math.hypot(w1[1] - p1, p2 - w2[0]);
   return {
-    confidence: 0.95,
-    current: [...w1],
-    parent: [...w2],
-    diff: difference === null ? null : [...difference],
+    change: round(change, 4),
+    significant: n1 >= MIN_TASKS && n2 >= MIN_TASKS && Math.abs(change) >= SUCCESS_EPS && (low > 0 || high < 0),
+    interval: {
+      confidence: 0.95,
+      current: w1.map(value => round(value, 4)),
+      parent: w2.map(value => round(value, 4)),
+      diff: [round(low, 4), round(high, 4)],
+    },
   };
 }
 
-function significant(current: Obj, parent: Obj, delta: Obj, ci: Obj | null): boolean {
-  // Three gates: enough samples, enough effect size, and a confidence interval that
-  // excludes 0. Point estimates alone would call a 2pp move on 20 samples significant
-  // (standard error around +-11pp), and a false positive makes the verdict engine emit
-  // accept -- its only path to a wrong release.
-  if (Number(current.tasks ?? 0) < MIN_TASKS || Number(parent.tasks ?? 0) < MIN_TASKS) return false;
-  const successRate = delta.success_rate;
-  if (isNumber(successRate) && Math.abs(successRate) >= SUCCESS_EPS) {
-    const interval = asObject(ci).diff as unknown;
-    if (Array.isArray(interval) && (Number(interval[0]) > 0 || Number(interval[1]) < 0)) return true;
+function significantLatency(current: Obj, parent: Obj): boolean {
+  const before = parent.p95_latency_ms;
+  const after = current.p95_latency_ms;
+  return Number(current.latency_samples) >= MIN_TASKS && Number(parent.latency_samples) >= MIN_TASKS &&
+    isNumber(before) && isNumber(after) && before > 0 && Math.abs(after - before) / before >= LATENCY_REL;
+}
+
+function judgmentCoverage(current: Obj, parent: Obj) {
+  const rate = (pop: Obj) => isNumber(pop.success_samples) && isNumber(pop.tasks) && pop.tasks > 0
+    ? pop.success_samples / pop.tasks : null;
+  const after = rate(current);
+  const before = rate(parent);
+  return {
+    current: after === null ? null : round(after, 4),
+    parent: before === null ? null : round(before, 4),
+    change: diff(after, before),
+  };
+}
+
+function successRateNote(
+  current: Obj,
+  parent: Obj,
+  paired: TaskComparison["paired"] | null,
+  coverageChange: number | null,
+  significant: boolean,
+  lang: Lang,
+): string {
+  if (!current.success_samples && !parent.success_samples) {
+    return msg(lang, "Neither run has pass/fail results. Success rate is unavailable.", "两轮均无对错判定，无法比较成功率。");
   }
-  const p95 = delta.p95_latency_ms;
-  const base = parent.p95_latency_ms;
-  if (isNumber(p95) && isNumber(base) && base !== 0) return Math.abs(p95) / Math.abs(base) >= LATENCY_REL;
-  return false;
+  const before = `${parent.success_samples}/${parent.tasks}`;
+  const after = `${current.success_samples}/${current.tasks}`;
+  let note = msg(lang, `${before} tasks had pass/fail results in the parent run and ${after} in this run. `,
+    `上轮有 ${before} 道题能判定对错，本轮有 ${after} 道。`);
+  if (coverageChange !== null && coverageChange !== 0) {
+    const change = signedPp(coverageChange * 100);
+    note += msg(lang, `Judgment coverage changed by ${change}. `, `判分覆盖率变化 ${change}。`);
+  }
+  if (!paired) return note + msg(lang, "Task IDs are needed to compare results.", "缺少逐题记录，无法比较判分。");
+  if (paired.change !== null) {
+    const change = signedPp(paired.change * 100);
+    note += msg(lang,
+      `On the ${paired.samples} tasks judged in both runs, the pass rate changed by ${change}. ` +
+        `${paired.improved} improved, ${paired.regressed} regressed and ${paired.unchanged} were unchanged. `,
+      `共同判分 ${paired.samples} 道，成功率变化 ${change}。其中 ${paired.improved} 道由错变对，` +
+        `${paired.regressed} 道由对变错，${paired.unchanged} 道不变。`);
+  } else {
+    note += msg(lang, "No tasks were judged in both runs. ", "两轮没有共同判分的题目。");
+  }
+  if (paired.parent_only || paired.current_only) {
+    note += msg(lang,
+      `${paired.parent_only} tasks were judged only in the parent run and ${paired.current_only} only in this run. ` +
+        "The overall rates cover different tasks and cannot establish a change in performance. ",
+      `仅上轮判分 ${paired.parent_only} 道，仅本轮判分 ${paired.current_only} 道。两轮判分的题目不同，不能根据整体成功率判断能力变化。`);
+  }
+  if (paired.samples < MIN_TASKS) {
+    return note + msg(lang, `Comparing success rates requires at least ${MIN_TASKS} tasks judged in both runs.`,
+      `比较成功率至少需要 ${MIN_TASKS} 道共同判分的题目。`);
+  }
+  if (paired.parent_only || paired.current_only) return note.trimEnd();
+  return note + (significant
+    ? msg(lang, "The success-rate change is significant.", "成功率变化显著。")
+    : msg(lang, "The success-rate change is not significant.", "成功率变化未达到显著性要求。"));
 }
 
 function pct(value: number): string {
@@ -279,32 +190,10 @@ function explain(current: Obj, parent: Obj, delta: Obj, parentEpoch: string, lan
       ),
     );
   }
-  const separator = lang === "zh" ? "，" : "; ";
-  let text =
-    bits.length > 0
-      ? msg(
-          lang,
-          `vs parent ${parentEpoch}: ${bits.join(separator)}. `,
-          `对比父版本 ${parentEpoch}：${bits.join(separator)}。`,
-        )
-      : msg(lang, `vs parent ${parentEpoch}: core metrics unchanged. `, `对比父版本 ${parentEpoch}：核心指标无变化。`);
-  text += msg(lang, `${String(asObject(delta.attribution).note)}. `, `${String(asObject(delta.attribution).note)}。`);
-  if (!delta.significant) {
-    const bounds = asObject(delta.success_rate_ci).diff;
-    if (Array.isArray(bounds) && Number(bounds[0]) <= 0 && Number(bounds[1]) >= 0) {
-      text += msg(
-        lang,
-        `The 95% CI for the success-rate change [${signedPp(Number(bounds[0]) * 100)}, ${signedPp(Number(bounds[1]) * 100)}] crosses 0; `,
-        `成功率变化 95% 区间 [${signedPp(Number(bounds[0]) * 100)}, ${signedPp(Number(bounds[1]) * 100)}] 跨 0；`,
-      );
-    }
-    text += msg(
-      lang,
-      "the sample size or effect size is too small, so this conclusion is indicative only.",
-      "样本量或变化幅度不足，结论仅供参考。",
-    );
-  }
-  return text;
+  const summary = bits.length
+    ? msg(lang, `Compared with ${parentEpoch}, ${bits.join(", ")}.`, `与上轮 ${parentEpoch} 相比，${bits.join("，")}。`)
+    : msg(lang, `No comparable core metrics for ${parentEpoch}.`, `与上轮 ${parentEpoch} 没有可比的核心指标。`);
+  return [summary, delta.success_rate_note, asObject(delta.attribution).note].join(lang === "zh" ? "" : " ");
 }
 
 /** Resolve the parent epoch through runs.candidate_id. */
@@ -316,6 +205,19 @@ export function findParent(store: StoreLike | null, epoch: string, run: Obj | nu
   return [String(row.epoch), row];
 }
 
+function comparisonValues(population: Obj): Obj {
+  return {
+    successes: population.successes,
+    success_samples: population.success_samples,
+    success_rate: population.success_rate,
+    latency_samples: population.latency_samples,
+    p50_latency_ms: population.p50_latency_ms,
+    p95_latency_ms: population.p95_latency_ms,
+    cost_per_task: costPerTask(population),
+    steps_mean: population.steps_mean,
+  };
+}
+
 export function computeDelta(
   currentRun: Obj | null,
   currentPopulation: Obj,
@@ -323,39 +225,44 @@ export function computeDelta(
   parentPopulation: Obj,
   parentEpoch: string,
   lang: Lang = "en",
+  matches: TaskComparison | null = null,
 ): [Obj, string] {
-  const delta: Obj = {
+  const changes = attribution(currentRun, parentRun, lang);
+  const comparison = {
     parent_epoch: parentEpoch,
-    success_rate: diff(currentPopulation.success_rate, parentPopulation.success_rate),
+    samples: { current: currentPopulation.tasks, parent: parentPopulation.tasks },
+    values: { current: comparisonValues(currentPopulation), parent: comparisonValues(parentPopulation) },
+    attribution: changes,
+  };
+  if (changes.blocked_by) {
+    return [{
+      ...comparison, success_rate: null, success_rate_ci: null, success_rate_note: null,
+      paired_success_rate: null, judgment_coverage: null, p50_latency_ms: null,
+      p95_latency_ms: null, cost_per_task: null, steps_mean: null, significant_metrics: [], significant: false,
+    }, changes.note];
+  }
+  const success = compareSuccess(currentPopulation, parentPopulation);
+  const coverage = judgmentCoverage(currentPopulation, parentPopulation);
+  const paired = matches?.paired ?? null;
+  // The interval describes the two overall rates. It cannot establish a gain on a different set of tasks.
+  const comparable = paired !== null && paired.parent_only === 0 && paired.current_only === 0;
+  const significant = comparable && Boolean(success?.significant);
+  const metrics: string[] = [];
+  if (significant) metrics.push("success_rate");
+  if (significantLatency(currentPopulation, parentPopulation)) metrics.push("p95_latency_ms");
+  const delta = {
+    ...comparison,
+    success_rate: success?.change ?? null,
+    success_rate_ci: success?.interval ?? null,
+    paired_success_rate: paired,
+    judgment_coverage: coverage,
+    success_rate_note: successRateNote(currentPopulation, parentPopulation, paired, coverage.change, significant, lang),
     p50_latency_ms: diff(currentPopulation.p50_latency_ms, parentPopulation.p50_latency_ms),
     p95_latency_ms: diff(currentPopulation.p95_latency_ms, parentPopulation.p95_latency_ms),
     cost_per_task: diff(costPerTask(currentPopulation), costPerTask(parentPopulation)),
     steps_mean: diff(currentPopulation.steps_mean, parentPopulation.steps_mean),
-    samples: {
-      current: currentPopulation.tasks ?? 0,
-      parent: parentPopulation.tasks ?? 0,
-    },
-    // Absolute values ship alongside the delta so the verdict engine can write
-    // "before -> after" without querying the parent epoch again.
-    values: {
-      current: {
-        success_rate: currentPopulation.success_rate,
-        p50_latency_ms: currentPopulation.p50_latency_ms,
-        p95_latency_ms: currentPopulation.p95_latency_ms,
-        cost_per_task: costPerTask(currentPopulation),
-        steps_mean: currentPopulation.steps_mean,
-      },
-      parent: {
-        success_rate: parentPopulation.success_rate,
-        p50_latency_ms: parentPopulation.p50_latency_ms,
-        p95_latency_ms: parentPopulation.p95_latency_ms,
-        cost_per_task: costPerTask(parentPopulation),
-        steps_mean: parentPopulation.steps_mean,
-      },
-    },
-    attribution: attribution(currentRun, parentRun, lang),
+    significant_metrics: metrics,
+    significant: metrics.length > 0,
   };
-  delta.success_rate_ci = successRateCi(currentPopulation, parentPopulation);
-  delta.significant = significant(currentPopulation, parentPopulation, delta, asObject(delta.success_rate_ci));
   return [delta, explain(currentPopulation, parentPopulation, delta, parentEpoch, lang)];
 }

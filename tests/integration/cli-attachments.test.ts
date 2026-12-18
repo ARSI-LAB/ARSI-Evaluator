@@ -1,3 +1,4 @@
+import { executionAccess } from "../../src/core/validation/environment-access.js";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFile, mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -12,9 +13,9 @@ import { PINNED_NODE_IMAGE } from "../../src/infrastructure/containers/runtime-c
 import { NetworkRuntime } from "../../src/infrastructure/network/runtime.js";
 import { DockerEnvironment } from "../../src/plugins/environments/docker/environment.js";
 import { LocalEnvironment } from "../../src/plugins/environments/local/environment.js";
-import { ClaudeCodeSolver } from "../../src/plugins/solvers/claudecode.js";
-import { CodexSolver } from "../../src/plugins/solvers/codex.js";
-import { ZCodeSolver } from "../../src/plugins/solvers/zcode.js";
+import { ClaudeCodeSolver } from "../../src/domains/harness/solvers/claudecode.js";
+import { CodexSolver } from "../../src/domains/harness/solvers/codex.js";
+import { ZCodeSolver } from "../../src/domains/harness/solvers/zcode.js";
 import { fixturePNG } from "../fixtures/multimodal.js";
 
 const secret = "fixture-cli-attachments-key";
@@ -115,8 +116,8 @@ for (const kind of ["local", "docker"] as const) {
       const networkPath = process.env.EVALUATOR_CLI_ATTACHMENTS_NETWORK;
       const network = new NetworkRuntime(networkPath === undefined ? undefined : await loadNetworkConfig(networkPath));
       const signal = AbortSignal.timeout(1_800_000);
-      const paths = { root, agent: join(root, "agent"), verifier: join(root, "verifier"), artifacts: join(root, "artifacts") };
-      const key = { runId: "attachment-fixture", taskId: name, attemptId: "first" };
+      const paths = { root, execution: join(root, "agent"), validation: join(root, "verifier"), products: join(root, "artifacts") };
+      const key = { runId: "attachment-fixture", unitId: name, attemptId: "first" };
       const binding: ServiceBinding = {
         model: { name: model, api, endpoint: mock.endpoint, provider: null, inputModalities: nativePdf ? ["text", "image", "pdf"] : ["text", "image"] },
         auth: { value: secret, reference: null },
@@ -144,7 +145,7 @@ for (const kind of ["local", "docker"] as const) {
           image: docker ? PINNED_NODE_IMAGE : null, workdir: docker ? "/workspace" : ".", initialFiles,
           runtime: solver.requirements(), installation: await solver.runtimeInstallation(signal),
           ...(docker ? { network: "model-api" } : {}),
-        }, paths, "solve", signal);
+        }, paths, executionAccess, signal);
         try {
           const task = { id: name, prompt: "查看两份附件", attachments };
           const textOnly = new Solver({ ...binding, model: { ...binding.model, inputModalities: ["text"] } });
@@ -158,7 +159,7 @@ for (const kind of ["local", "docker"] as const) {
           expect(input).toContain("查看两份附件");
           expect(countImages(JSON.parse(input))).toBe(nativePdf ? 1 : 2);
           if (nativePdf) expect(input).toContain(pdf.toString("base64"));
-          const media = await readFile(join(paths.agent, "session.jsonl"), "utf8");
+          const media = await readFile(join(paths.execution, "session.jsonl"), "utf8");
           expect(media).not.toContain(secret);
           expect(media).not.toContain(pdf.toString("base64"));
         } finally {

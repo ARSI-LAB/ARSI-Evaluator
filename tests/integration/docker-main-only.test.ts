@@ -1,3 +1,4 @@
+import { executionAccess } from "../../src/core/validation/environment-access.js";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -32,13 +33,13 @@ test.skipIf(!enabled).each(policies)("main-only Compose preserves /opt and task 
       ? { kind: "allowlist", allowedHosts: ["host.docker.internal"] } : policy;
     const startup = "const f=require('node:fs');f.mkdirSync('/opt/synthetic',{recursive:true});f.appendFileSync('/opt/synthetic/startups','once\\n');require('node:http').createServer((q,r)=>r.end('synthetic-service')).listen(8811,'127.0.0.1');";
     const spec: EnvironmentSpec = { image: PINNED_NODE_IMAGE, workdir: "/opt", runtime: [], network,
-      executionUsers: { solve: "dev", verify: "root" },
+      executionUsers: { public: "dev", private: "root" },
       initialFiles: [{ source, target: "synthetic/input.txt" }],
       services: { main: { image: null, properties: { command: policy === "model-api" ? `node -e ${JSON.stringify(startup)}` : ["node", "-e", startup],
         healthcheck: { test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8811').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"],
           interval: "1s", timeout: "3s", retries: 20 } } } } };
     const attempt = join(root, "attempt");
-    session = await environment.prepare(spec, { root: attempt, agent: join(attempt, "agent"), verifier: join(attempt, "verifier"), artifacts: join(attempt, "artifacts") }, "solve", signal());
+    session = await environment.prepare(spec, { root: attempt, execution: join(attempt, "agent"), validation: join(attempt, "verifier"), products: join(attempt, "artifacts") }, executionAccess, signal());
     const execute = async (code: string) => {
       if (!session) throw new Error("Missing synthetic session");
       const result = await readProcess(await session.start({ executable: "node", args: ["-e", code], cwd: session.workdir, env: {}, input: null }, signal()), signal());
@@ -73,7 +74,7 @@ test.skipIf(!enabled).each(policies)("main-only Compose preserves /opt and task 
         expect(await execute(`fetch(${JSON.stringify(forbidden)}).then(r=>console.log(r.status))`)).toBe("403\n");
       }
     }
-    await session.transitionToVerification?.("none", signal());
+    await session.enterPrivateAccess?.("none", signal());
     expect(await execute("console.log(process.getuid()===0)")).toBe("true\n");
     expect(await execute("console.log(require('node:fs').readFileSync('/opt/synthetic/startups','utf8'))")).toBe("once\n\n");
     expect(await execute(direct)).toContain("isolated");

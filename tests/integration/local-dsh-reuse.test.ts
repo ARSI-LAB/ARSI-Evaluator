@@ -1,8 +1,9 @@
+import { executionAccess } from "../../src/core/validation/environment-access.js";
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
-import { AgentBundleSolver } from "../../src/plugins/solvers/agentbundle.js";
+import { AgentBundleSolver } from "../../src/domains/harness/solvers/agentbundle.js";
 import { LocalEnvironment } from "../../src/plugins/environments/local/environment.js";
 
 // The SDK boundary is controlled; environment, runtime resolution, subprocesses,
@@ -37,17 +38,17 @@ async function setup() {
   const environment = new LocalEnvironment(root, join(root, "runtime-cache"));
   const prepare = async (solver: AgentBundleSolver, name: string, execute = false) => {
     const output = join(root, name);
-    const paths = { root: output, agent: join(output, "agent"), verifier: join(output, "verifier"), artifacts: join(output, "artifacts") };
+    const paths = { root: output, execution: join(output, "agent"), validation: join(output, "verifier"), products: join(output, "artifacts") };
     const signal = AbortSignal.timeout(30_000);
     const installation = await solver.runtimeInstallation(signal);
     expect(installation.commands).toEqual([]);
-    const session = await environment.prepare({ image: null, workdir: ".", initialFiles: [], runtime: solver.requirements(), installation }, paths, "solve", signal);
+    const session = await environment.prepare({ image: null, workdir: ".", initialFiles: [], runtime: solver.requirements(), installation }, paths, executionAccess, signal);
     try {
-      const context = { key: { runId: "run", taskId: name, attemptId: "one" }, paths, signal };
+      const context = { key: { runId: "run", unitId: name, attemptId: "one" }, paths, signal };
       const handle = await solver.prepare(session, context);
       try {
         const result = execute ? await handle.solve({ id: name, prompt: "Verify the configured model route" }, context) : null;
-        return { record: JSON.parse(await readFile(join(paths.agent, "installation.json"), "utf8")), result };
+        return { record: JSON.parse(await readFile(join(paths.execution, "installation.json"), "utf8")), result };
       } finally { await handle.dispose?.(signal); }
     } finally { await session.dispose(new AbortController().signal); }
   };

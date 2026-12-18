@@ -6,7 +6,7 @@ export type ModelOutputTruncationReason = "recovery-exhausted" | "iteration-budg
 /** A solver exhausted its bounded recovery for an explicitly truncated empty response. */
 export class ModelOutputTruncatedError extends Error {
   readonly code: ErrorCode = SOLVER_OUTPUT_LIMIT_CODE;
-  readonly phase = "solve";
+  readonly phase = "execute";
 
   constructor(readonly reason: ModelOutputTruncationReason, message: string, options?: ErrorOptions) {
     super(message, options);

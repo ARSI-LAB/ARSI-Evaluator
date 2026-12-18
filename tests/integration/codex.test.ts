@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import { Evaluator } from "../../src/index.js";
-import { safeTaskKey } from "../../src/core/artifacts/artifacts.js";
+import { unitDigest } from "../../src/core/artifacts/artifacts.js";
 import { PINNED_NODE_IMAGE } from "../../src/infrastructure/containers/runtime-contract.js";
 import { CODEX_VERSION } from "../../src/runtimes/codex/runtime.js";
 import { writeFixture } from "../fixtures/dataset-tasks.js";
@@ -74,31 +74,25 @@ async function smoke(environment: "local" | "docker"): Promise<void> {
         default: { model: "unused", base_url: "http://127.0.0.1:1", api_key: "${CODEX_FIXTURE_KEY}" },
         codex: { model, base_url: fixture.endpoint, api: "openai-responses", api_key: "${CODEX_FIXTURE_KEY}" },
       },
-      benchmark: {
-        name: docker ? "harbor" : "gpqa",
-        config: docker ? { source: { kind: "local", path: "./dataset" } } : { localPath: "./gpqa.csv" },
-        solver: { name: "codex", service: "codex" },
-      },
+      benchmark: { name: docker ? "harbor" : "gpqa", config: docker ? { source: { kind: "local", path: "./dataset" } } : { localPath: "./gpqa.csv" } }, evaluation: { solver: { name: "codex", service: "codex" } },
       environment,
-      run: { maxTasks: 1, preparation: { environmentTimeoutSeconds: 900, roundTimeoutSeconds: 900 } },
+      run: { maxUnits: 1, preparation: { environmentTimeoutSeconds: 900, roundTimeoutSeconds: 900 } },
       output: { directory: "./results" },
     }));
     const result = await new Evaluator().run({ configPath, env: { CODEX_FIXTURE_KEY: secret }, signal: AbortSignal.timeout(900_000) });
     if (result.kind !== "local") throw new Error("Expected evaluation on the local scheduler");
     const [attempt] = result.snapshot.records;
     expect(attempt, JSON.stringify(attempt?.errors)).toMatchObject({
-      executionStatus: "completed", scoreStatus: "valid", verdict: { score: 1 },
-      collection: { trajectory: "complete" },
-      solve: { finalText: expect.stringContaining(docker ? "文件已写入" : "答案已算出"),
-        usage: docker ? { inputTokens: 30, outputTokens: 14, totalTokens: 44 } : { inputTokens: 15, outputTokens: 7, totalTokens: 22 } },
-    });
+      executionStatus: "completed", assessment: { status: "valid" }, result: { payload: { verdict: { score: 1 }, solve: { finalText: expect.stringContaining(docker ? "文件已写入" : "答案已算出"),
+        usage: docker ? { inputTokens: 30, outputTokens: 14, totalTokens: 44 } : { inputTokens: 15, outputTokens: 7, totalTokens: 22 } } } }, collection: { groups: { "execution-trace": { status: "complete" } } },
+      });
     if (!attempt) throw new Error("Missing attempt");
-    expect(result.snapshot.run.solverProvenance).toMatchObject({ codexVersion: CODEX_VERSION });
+    expect(result.snapshot.run.runtimeProvenance).toMatchObject({ codexVersion: CODEX_VERSION });
     expect(fixture.requests).toHaveLength(docker ? 2 : 1);
     for (const request of fixture.requests) expect(request).toMatchObject({ model, authenticated: true });
     if (docker) expect(fixture.requests[1]?.input).toContain("function_call_output");
     else expect(fixture.requests[0]?.input).toContain("计算");
-    const agent = join(result.runDirectory, "tasks", safeTaskKey(attempt.key.taskId), "attempts", attempt.key.attemptId, "agent");
+    const agent = join(result.runDirectory, "tasks", attempt.key.unitId, "attempts", attempt.key.attemptId, "agent");
     for (const filename of ["session.jsonl", "trajectory.json", "stderr.log"]) {
       expect(await readFile(join(agent, filename), "utf8")).not.toContain(secret);
     }

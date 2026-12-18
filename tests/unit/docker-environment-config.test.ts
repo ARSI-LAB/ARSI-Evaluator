@@ -1,3 +1,4 @@
+import { executionAccess, privateAccess } from "../../src/core/validation/environment-access.js";
 import type { EnvironmentSpec } from "../../src/core/contracts/environment.js";
 import { expect, test } from "vitest";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
@@ -63,8 +64,8 @@ test("rejects an ARM64 receipt on an amd64 Docker node before image or container
   try {
     await expect(new DockerEnvironment({ dockerExecutable: "must-not-run" }).prepare({
       workdir: "/app", image: "base", initialFiles: [], runtime: [], prepared: { kind: "docker", platform: "linux/arm64" },
-    }, { root, agent: join(root, "agent"), verifier: join(root, "verifier"), artifacts: join(root, "artifacts") },
-    "verify", new AbortController().signal)).rejects.toThrow("platform differs");
+    }, { root, execution: join(root, "agent"), validation: join(root, "verifier"), products: join(root, "artifacts") },
+    privateAccess, new AbortController().signal)).rejects.toThrow("platform differs");
   } finally { native.mockRestore(); await rm(root, { recursive: true, force: true }); }
 });
 
@@ -75,7 +76,7 @@ test.each(isolatedServicePolicies)("rejects isolated multi-container policy %j b
     services: { main: { image: "base", properties: {} }, api: { image: "base", properties: {} } } };
   const signal = new AbortController().signal;
   await expect(environment.materialize(spec, signal)).rejects.toThrow(/isolated egress policies cannot be weakened/);
-  await expect(environment.prepare(spec, { root: "unused", agent: "unused", verifier: "unused", artifacts: "unused" }, "solve", signal))
+  await expect(environment.prepare(spec, { root: "unused", execution: "unused", validation: "unused", products: "unused" }, executionAccess, signal))
     .rejects.toThrow(/isolated egress policies cannot be weakened/);
 });
 
@@ -95,12 +96,12 @@ test.each(["/opt", "/usr/local", "/root"])("keeps %s as a cwd without treating i
   const native = vi.spyOn(PlatformCapabilityDetector.prototype, "nativePlatform").mockRejectedValue(sentinel);
   try {
     await expect(new DockerEnvironment({ dockerExecutable: "must-not-run" }).prepare({ image: "base", workdir, runtime: [], initialFiles: [] },
-      { root: "unused", agent: "unused", verifier: "unused", artifacts: "unused" }, "solve", new AbortController().signal)).rejects.toBe(sentinel);
+      { root: "unused", execution: "unused", validation: "unused", products: "unused" }, executionAccess, new AbortController().signal)).rejects.toBe(sentinel);
   } finally { native.mockRestore(); }
 });
 
 test.each(["/", "/opt/evaluator", "/opt/evaluator-agent/state", "/proc", "/sys", "/dev", "/opt/\0"])("rejects protected cwd %j before Docker", async workdir => {
   await expect(new DockerEnvironment({ dockerExecutable: "must-not-run" }).prepare({ image: "base", workdir, runtime: [], initialFiles: [] },
-    { root: "unused", agent: "unused", verifier: "unused", artifacts: "unused" }, "solve", new AbortController().signal))
+    { root: "unused", execution: "unused", validation: "unused", products: "unused" }, executionAccess, new AbortController().signal))
     .rejects.toMatchObject({ code: "TRANSFER_UNSAFE" });
 });

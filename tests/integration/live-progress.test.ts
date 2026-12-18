@@ -105,7 +105,7 @@ test("Pi nonterminal messages are observed during execution and are absent from 
 test("Ray progress checks node ownership, deduplicates and cannot mutate the heartbeat/result channel", async () => {
   const events: ProgressEvent[] = []; let updates = 0;
   const control = new RayControl({ default: { model: { name: "model", endpoint: null, api: "openai-completions", provider: null }, auth: { value: "fixture-secret", reference: null } } }, async () => { updates++; }, event => events.push(event));
-  const key = { runId: "run", taskId: "task", attemptId: "attempt" };
+  const key = { runId: "run", unitId: "task", attemptId: "attempt" };
   control.register(key, "digest", {});
   try {
     await control.handle("runtime", { key, nodeId: "node", hostname: "host", packageDigest: "digest", pluginVersions: {} });
@@ -116,7 +116,7 @@ test("Ray progress checks node ownership, deduplicates and cannot mutate the hea
     const before = control.lastSeen(key); const count = updates;
     await control.handle("progress", { key, nodeId: "node", snapshot });
     await control.handle("progress", { key, nodeId: "node", snapshot });
-    expect(events).toHaveLength(1); expect(events[0]).toMatchObject({ taskId: "task", attemptId: "attempt", message: "[redacted]" });
+    expect(events).toHaveLength(1); expect(events[0]).toMatchObject({ unitId: "task", attemptId: "attempt", message: "[redacted]" });
     expect(control.lastSeen(key)).toBe(before); expect(updates).toBe(count);
     control.finishProgress(key, "failed");
     expect(events.at(-1)?.live?.status).toBe("failed");

@@ -1,0 +1,7 @@
+id: gsm8k
+role: benchmark
+protocol: harness
+plugin:
+  name: gsm8k
+  config:
+    cacheDir: ${EVALUATOR_CACHE_DIR}/huggingface

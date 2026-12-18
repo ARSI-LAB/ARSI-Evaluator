@@ -4,6 +4,8 @@
 
 [Network configuration](../network.md)
 
+Identify the process making the request. For Docker, distinguish the host, image build and task container. For Ray, check each execution node. For load tests, verify that the host selected by `evaluation.target.load` can reach `evaluation.target.service`. See [inference workloads](../benchmarks/inference-workloads.md).
+
 ## Docker builds and daemon proxies
 
 ### Image and dependency downloads during warmup

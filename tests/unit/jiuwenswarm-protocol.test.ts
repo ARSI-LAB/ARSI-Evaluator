@@ -12,9 +12,9 @@ const roots: string[] = [];
 async function context(name: string, signal = new AbortController().signal): Promise<AttemptContext> {
   const root = await mkdtemp(join(tmpdir(), `jiuwenswarm-protocol-${name}-`));
   roots.push(root);
-  const paths = { root, agent: join(root, "agent"), verifier: join(root, "verifier"), artifacts: join(root, "artifacts") };
+  const paths = { root, execution: join(root, "agent"), validation: join(root, "verifier"), products: join(root, "artifacts") };
   await Promise.all(Object.values(paths).map(path => mkdir(path, { recursive: true })));
-  return { key: { runId: "run", taskId: name, attemptId: "attempt" }, paths, signal };
+  return { key: { runId: "run", unitId: name, attemptId: "attempt" }, paths, signal };
 }
 
 async function* bytes(value: string): AsyncIterable<Uint8Array> {
@@ -69,15 +69,15 @@ test("assembles delta and final text and maps usage counters", async () => {
   const result = await consumeJiuwenswarm(process.handle, value, "");
 
   expect(result).toEqual({ finalText: "答案是 2", usage: { inputTokens: 12, outputTokens: 5, totalTokens: 17 } });
-  expect(await readFile(join(value.paths.agent, "stderr.log"), "utf8")).toBe("runtime started");
-  const records = (await readFile(join(value.paths.agent, "session.jsonl"), "utf8")).trimEnd().split("\n").map(line => JSON.parse(line));
+  expect(await readFile(join(value.paths.execution, "stderr.log"), "utf8")).toBe("runtime started");
+  const records = (await readFile(join(value.paths.execution, "session.jsonl"), "utf8")).trimEnd().split("\n").map(line => JSON.parse(line));
   expect(records[0]).toEqual(JSON.parse(stdout));
   expect(records[1]).toMatchObject({
     schemaVersion: 1,
     exitCode: 0,
     usage: { inputTokens: 12, outputTokens: 5, totalTokens: 17 },
   });
-  const trajectory = JSON.parse(await readFile(join(value.paths.agent, "trajectory.json"), "utf8")) as AtifTrajectory;
+  const trajectory = JSON.parse(await readFile(join(value.paths.execution, "trajectory.json"), "utf8")) as AtifTrajectory;
   expect(trajectory.extra.native_events).toEqual(records);
   expect(trajectory.steps.at(-1)).toMatchObject({ source: "agent", message: "答案是 2" });
   expect(trajectory.final_metrics).toMatchObject({ total_prompt_tokens: 12, total_completion_tokens: 5 });
@@ -100,7 +100,7 @@ test("preserves native tool diagnostics in order and coalesces streaming text", 
 
   await consumeJiuwenswarm(processHandle({ stdout }).handle, value, "");
 
-  const trajectory = JSON.parse(await readFile(join(value.paths.agent, "trajectory.json"), "utf8")) as AtifTrajectory;
+  const trajectory = JSON.parse(await readFile(join(value.paths.execution, "trajectory.json"), "utf8")) as AtifTrajectory;
   expect(trajectory.steps.filter(step => step.tool_calls)).toMatchObject([
     { tool_calls: [{ function_name: "read_file", tool_call_id: "c1", arguments: { file_path: "/workspace/input/demo.txt" } }],
       observation: { results: [{ source_call_id: "c1", content: "field missing", extra: { status: "error" } }] } },
@@ -127,7 +127,7 @@ test("maps original event times to ATIF steps and pairs tool starts and results 
 
   await consumeJiuwenswarm(processHandle({ stdout }).handle, value, "");
 
-  const trajectory = JSON.parse(await readFile(join(value.paths.agent, "trajectory.json"), "utf8")) as AtifTrajectory;
+  const trajectory = JSON.parse(await readFile(join(value.paths.execution, "trajectory.json"), "utf8")) as AtifTrajectory;
   expect(trajectory.steps.filter(step => step.source === "agent")).toMatchObject([
     {
       timestamp: "2026-12-09T09:35:01.000Z",
@@ -153,7 +153,7 @@ test.each(["start", "result", "neither"])("does not mark a tool interval as meas
     event("chat.final", { content: "Done" }),
   ]);
   await consumeJiuwenswarm(processHandle({ stdout }).handle, value, "");
-  const trajectory = JSON.parse(await readFile(join(value.paths.agent, "trajectory.json"), "utf8")) as AtifTrajectory;
+  const trajectory = JSON.parse(await readFile(join(value.paths.execution, "trajectory.json"), "utf8")) as AtifTrajectory;
   const observation = trajectory.steps.find(step => step.observation)?.observation?.results[0];
   expect(observation?.extra).toEqual(expect.objectContaining({ started_at: expect.any(String), ended_at: expect.any(String) }));
   expect(observation?.extra).not.toHaveProperty("timing_source");
@@ -175,7 +175,7 @@ test("records redacted thinking in order with tool calls and assistant text", as
   ]);
   const result = await consumeJiuwenswarm(processHandle({ stdout }).handle, value, "secret-key");
   expect(result.finalText).toBe("I will check. Done");
-  const trajectory = JSON.parse(await readFile(join(value.paths.agent, "trajectory.json"), "utf8")) as AtifTrajectory;
+  const trajectory = JSON.parse(await readFile(join(value.paths.execution, "trajectory.json"), "utf8")) as AtifTrajectory;
   expect(trajectory.steps.flatMap(step => step.reasoning_content ?? []))
     .toEqual(["Use [redacted]", "The tool succeeded."]);
   expect(trajectory.extra.complete).toBe(true);
@@ -193,7 +193,7 @@ test("redacts nested tool arguments, results and identifiers before writing diag
 
   await consumeJiuwenswarm(processHandle({ stdout }).handle, value, secret);
 
-  const text = await readFile(join(value.paths.agent, "trajectory.json"), "utf8");
+  const text = await readFile(join(value.paths.execution, "trajectory.json"), "utf8");
   expect(text).not.toContain(encoded);
   const doc = JSON.parse(text) as AtifTrajectory;
   expect(doc.steps[1]).toMatchObject({ tool_calls: [{ function_name: "tool-[redacted]", tool_call_id: "[redacted]",
@@ -222,14 +222,14 @@ test("maps only the process CLI's explicit deadline to a solve phase timeout and
   const process = processHandle({ stdout, stderr: "runtime cancelled", code: 124 });
 
   await expect(consumeJiuwenswarm(process.handle, value, "")).rejects.toMatchObject({
-    name: "PhaseTimeoutError", code: "SOLVER_AGENT_TIMEOUT", phase: "solve",
+    name: "PhaseTimeoutError", code: "SOLVER_AGENT_TIMEOUT", phase: "execute",
     message: "jiuwenswarm reported an error: process CLI execution timed out",
     cause: { code: "INTERNAL_ERROR" },
   });
-  const trajectory = JSON.parse(await readFile(join(value.paths.agent, "trajectory.json"), "utf8")) as AtifTrajectory;
+  const trajectory = JSON.parse(await readFile(join(value.paths.execution, "trajectory.json"), "utf8")) as AtifTrajectory;
   expect(trajectory.steps.map(step => step.source)).toEqual(["system", "agent", "system"]);
   expect(trajectory.steps.at(-1)?.extra?.details).toMatchObject({ code: "SOLVER_AGENT_TIMEOUT" });
-  expect(await readFile(join(value.paths.agent, "stderr.log"), "utf8")).toBe("runtime cancelled");
+  expect(await readFile(join(value.paths.execution, "stderr.log"), "utf8")).toBe("runtime cancelled");
   expect(process.stopped()).toBe(1);
 });
 
@@ -244,10 +244,10 @@ test.each(["recovery-exhausted", "iteration-budget-exhausted"])(
     const result = await consumeJiuwenswarm(process.handle, { ...value, warning: warning => warnings.push(warning) }, "");
     expect(result.finalText).toBe("partial");
     expect(warnings).toEqual([expect.objectContaining({ code: "SOLVER_OUTPUT_LIMIT", message: expect.stringContaining(message) })]);
-    const trajectory = JSON.parse(await readFile(join(value.paths.agent, "trajectory.json"), "utf8")) as AtifTrajectory;
+    const trajectory = JSON.parse(await readFile(join(value.paths.execution, "trajectory.json"), "utf8")) as AtifTrajectory;
     expect(trajectory.steps.some(step => step.extra?.type === "error")).toBe(false);
     expect(trajectory.extra).toMatchObject({ status: "completed", final_text: "partial" });
-    expect(await readFile(join(value.paths.agent, "stderr.log"), "utf8")).toBe("local guard fixture");
+    expect(await readFile(join(value.paths.execution, "stderr.log"), "utf8")).toBe("local guard fixture");
   },
 );
 
@@ -317,7 +317,7 @@ test("keeps usage unknown without a usage summary and redacts the credential", a
   const result = await consumeJiuwenswarm(process.handle, value, secret);
 
   expect(result).toEqual({ finalText: "final [redacted]", usage: { inputTokens: null, outputTokens: null, totalTokens: null } });
-  expect(await readFile(join(value.paths.agent, "stderr.log"), "utf8")).not.toContain(secret);
+  expect(await readFile(join(value.paths.execution, "stderr.log"), "utf8")).not.toContain(secret);
 });
 
 test("stops the process and keeps the error when cancelled", async () => {

@@ -10,14 +10,20 @@ async function withRegistry<T>(options: LoadOptions, read: (options: ConfigReadO
   const registry = options.registry ?? await openPluginRegistry(options.patchPath, { plugins: (plugins ?? []).map(plugin => plugin.id) });
   try {
     return await read({ ...options, registry: {
-      profiles: () => registry.ctx.evaluator.profiles(),
+      validateDomain: config => { registry.ctx.evaluator.prepareDomain(config); },
+      configCatalog: () => registry.ctx.evaluator.configCatalog(),
       validate: (role, selection) => { registry.ctx.evaluator.prepare(role, selection); },
     } });
   } finally { if (!options.registry) await registry.dispose(); }
 }
 
-export function loadConfig(path: string, overrides: CliOverrides, env: Record<string, string | undefined>, options: LoadOptions = {}): Promise<LoadedConfig> {
-  return withRegistry(options, readOptions => readConfig(path, overrides, env, readOptions), overrides.plugins);
+export async function loadConfig(path: string, overrides: CliOverrides, env: Record<string, string | undefined>, options: LoadOptions = {}): Promise<LoadedConfig> {
+  const registry = options.registry ?? await openPluginRegistry(options.patchPath, { plugins: (overrides.plugins ?? []).map(p => p.id) });
+  try {
+    const config = await withRegistry({ ...options, registry }, readOptions => readConfig(path, overrides, env, readOptions), overrides.plugins);
+    config.requirements = registry.ctx.evaluator.diagnosticRequirements(config.experiment);
+    return config;
+  } finally { if (!options.registry) await registry.dispose(); }
 }
 
 export function loadSavedConfig(path: string, env: Record<string, string | undefined>, options: LoadOptions = {}): Promise<LoadedConfig> {

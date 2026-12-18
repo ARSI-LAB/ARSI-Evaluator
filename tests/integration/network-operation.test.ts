@@ -57,7 +57,7 @@ test("a model quota rejection is permanent even when the service uses HTTP 429",
   let calls = 0;
   const origin = await server((_request, response) => { calls++; response.writeHead(429); response.end('{"error":{"code":"insufficient_quota"}}'); });
   await expect(fetchNetworkResponse(origin, { signal: AbortSignal.timeout(5000) }, {
-    context: { phase: "solve", component: "model" }, backoffMs: 0,
+    context: { phase: "execute", stage: "solve", service: "model", component: "model" }, backoffMs: 0,
   })).rejects.toMatchObject({ code: "MODEL_QUOTA_EXHAUSTED" });
   expect(calls).toBe(1);
 });

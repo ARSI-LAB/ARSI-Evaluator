@@ -1,3 +1,4 @@
+import { solverContract, verifierContract } from "../../src/domains/harness/contracts.js";
 import { dirname, resolve } from "node:path";
 import { expect, test } from "vitest";
 import { diagnose } from "../../src/application/diagnostics/doctor.js";
@@ -19,21 +20,20 @@ test.each([true, false])("doctor scopes service credentials to the selected role
     experiment: {
       services: { inference: model, judge: model },
       benchmark: { ...component, config: { hfToken: "private-dataset-token" } },
-      solver: { ...component, ...(bound ? { service: "inference" } : {}) },
-      verifier: { ...component, ...(bound ? { service: "judge" } : {}) },
+      protocol: "harness", runtimeSlot: "solver", components: { solver: { ...component, ...(bound ? { service: "inference" } : {}) }, verifier: { ...component, ...(bound ? { service: "judge" } : {}) } },
       metrics: [reporting], reporter: reporting, environment: component, store: component, scheduler: component,
-      run: { maxTasks: 1, taskIds: null, timeoutSeconds: 30 }, output: { directory: "./results" },
+      run: { maxUnits: 1, unitIds: null, timeoutSeconds: 30 }, output: { directory: "./results" },
     },
     auths: { inference: { value: solverKey, reference: null }, judge: { value: verifierKey, reference: null } },
     persisted: {},
   };
   const registry = await openPluginRegistry();
-  const observed = new Map<PluginRole, DoctorContext<PluginRole>>();
+  const observed = new Map<string, DoctorContext<PluginRole | "component">>();
   const roles = ["benchmark", "solver", "verifier", "metrics", "reporter", "environment", "scheduler", "store"] as const;
   try {
     for (const role of roles) {
-      registry.ctx.evaluator.register(role, component.name, value => expectRecord(value, "config"), () => { throw new Error("unused"); }, undefined, {
-        async doctor(settings, context) {
+      const commands = {
+        async doctor(settings: Record<string, unknown>, context: DoctorContext<PluginRole | "component">) {
           observed.set(role, context);
           if (role === "metrics" || role === "reporter") {
             await context.check(String(settings.format), async () => {});
@@ -43,7 +43,12 @@ test.each([true, false])("doctor scopes service credentials to the selected role
             throw new Error(key);
           }
         },
-      });
+      };
+      const validate = (value: unknown) => expectRecord(value, "config");
+      const factory = () => { throw new Error("unused"); };
+      if (role === "solver") registry.ctx.evaluator.registerComponent(solverContract, component.name, validate, factory, undefined, commands);
+      else if (role === "verifier") registry.ctx.evaluator.registerComponent(verifierContract, component.name, validate, factory, undefined, commands);
+      else registry.ctx.evaluator.register(role, component.name, validate, factory, undefined, commands);
     }
     const checks = await diagnose(config, file, signal, registry);
     expect(checks.filter(check => check.name === "summary" && check.status === "passed")).toHaveLength(2);

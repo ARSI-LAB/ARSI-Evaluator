@@ -11,15 +11,15 @@ benchmark:
   name: mmlu_pro
   config:
     solveNetwork: model-api
+environment:
+  name: docker
+  config:
+    image: node:24.22.1-bookworm-slim
+evaluation:
   solver:
     name: minimaxcode
     config:
       tools: none
       mcp: disabled
       maxTurns: 2000
-environment:
-  name: docker
-  config:
-    image: node:24.22.1-bookworm-slim
-run:
   solveTimeoutSeconds: 600

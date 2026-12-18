@@ -12,12 +12,12 @@ type DoctorChecks = {
   signal: AbortSignal;
   check: (name: string, probe: () => Promise<unknown>) => Promise<void>;
 };
-export type DoctorContext<R extends PluginRole = "benchmark"> = R extends "metrics" | "reporter"
+export type DoctorContext<R extends PluginRole | "component" = "benchmark"> = R extends "metrics" | "reporter"
   ? DoctorChecks
-  : DoctorChecks & ExperimentCommandContext & (R extends "benchmark" | "solver" | "verifier" ? { serviceKey?: string } : {});
+  : DoctorChecks & ExperimentCommandContext & (R extends "benchmark" | "component" ? { serviceKey?: string } : {});
 
 /** Optional callbacks owned by a registered component. Inspect must be offline and side-effect free. */
-export type ExperimentCommands<T, R extends PluginRole = "benchmark"> = {
+export type ExperimentCommands<T, R extends PluginRole | "component" = "benchmark"> = {
   doctor?: (config: T, context: DoctorContext<R>) => Promise<void>;
   inspect?: (config: T, context: ExperimentCommandContext) => CommandPreview | undefined;
   inspectRuntime?: (config: T, context: ExperimentCommandContext & {

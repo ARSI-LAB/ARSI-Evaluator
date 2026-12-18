@@ -2,7 +2,7 @@
 
 > [English](./usage.md) | 中文
 
-第一次使用先完成[两题快速上手](quick-start.zh-CN.md)。本文使用同一份 `first-run.yaml`；YAML 示例是修改片段，需要合并到已有同名字段中，不要重复写两个 `run:` 或 `benchmark:`。
+下文的选题和模型示例沿用[两题快速上手](quick-start.zh-CN.md)的 `first-run.yaml`，请合并到已有同名字段。推理服务请直接看[负载与并发档](benchmarks/inference-workloads.zh-CN.md)，已有算子请看[清单和操作](benchmarks/kernel-npu.zh-CN.md)。三种评测都可以[查看已保存结果](reference/results.zh-CN.md)。
 
 ## 选择题目与并发
 
@@ -10,11 +10,11 @@
 
 ```yaml
 run:
-  maxTasks: 2
+  maxUnits: 2
   timeoutSeconds: 300
 ```
 
-省略 `maxTasks` 会运行所有选中任务。不要直接把两题样例的限制删掉后就开始大规模运行，先确认题量和预算。
+省略 `maxUnits` 会运行所有选中任务。不要直接把两题样例的限制删掉后就开始大规模运行，先确认题量和预算。
 
 需要从中间某题开始运行时，增加 `run.offset`，用法见[指定起始题目与题数](config.zh-CN.md#指定起始题目与题数)。
 
@@ -22,7 +22,7 @@ run:
 
 ```yaml
 run:
-  maxTasks: 2
+  maxUnits: 2
   sampling:
     strategy: random
     seed: 42
@@ -33,22 +33,22 @@ run:
 ### 查看并保存实际任务 ID
 
 ```bash
-arsi-evaluator run first-run.yaml --dry-run > task-ids.json
+arsi-evaluator run first-run.yaml --dry-run > unit-ids.json
 ```
 
 `--dry-run` 会锁定来源、检查缓存、按需下载和枚举题目，不执行 Solver 解题。输出格式为下面的 JSON；GSM8K 的示例 ID 如下，其他 Benchmark 使用自己的 ID：
 
 ```json
-{"taskIds":["test:0","test:1"]}
+{"unitIds":["test:0","test:1"]}
 ```
 
 以后可明确指定这批 ID：
 
 ```bash
-arsi-evaluator run first-run.yaml --task-ids-file task-ids.json
+arsi-evaluator run first-run.yaml --unit-ids-file unit-ids.json
 ```
 
-CLI 文件会替换配置里的选题 ID，并清除原 `offset`、`maxTasks` 和随机抽样限制。也可在 YAML 写 `run.taskIds`；它仍受同一 YAML 中 `sampling`、`offset` 和 `maxTasks` 的后续处理，因此只想固定这些题时请省略这三个参数。
+CLI 文件会替换配置里的选题 ID，并清除原 `offset`、`maxUnits` 和随机抽样限制。也可在 YAML 写 `run.unitIds`；它仍受同一 YAML 中 `sampling`、`offset` 和 `maxUnits` 的后续处理，因此只想固定这些题时请省略这三个参数。
 
 ### 只预热镜像，不开始测评
 
@@ -60,18 +60,18 @@ arsi-evaluator warmup first-run.yaml
 arsi-evaluator warmup first-run.yaml --progress plain
 ```
 
-命令按 YAML 的 `taskIds`、`sampling`、`offset` 和 `maxTasks` 选择题目，准备解题镜像、独立验证镜像、侧车镜像，以及 Evaluator 运行时和 Solver 安装层。镜像下载、Dockerfile 构建、镜像层拼接和 网络 YAML 使用与正式运行相同的逻辑，准备并发和预算也沿用 YAML。构建需要的临时容器可以执行安装命令；预热不调用模型、不启动解题或评分会话，不创建评测结果目录、指标或报告。
+命令按 YAML 的 `unitIds`、`sampling`、`offset` 和 `maxUnits` 选择题目，准备解题镜像、独立验证镜像、侧车镜像，以及 Evaluator 运行时和 Solver 安装层。镜像下载、Dockerfile 构建、镜像层拼接和 网络 YAML 使用与正式运行相同的逻辑，准备并发和预算也沿用 YAML。构建需要的临时容器可以执行安装命令；预热不调用模型、不启动解题或评分会话，不创建评测结果目录、指标或报告。
 
 命令结束时只输出一行就绪/失败数量，以及各失败任务的 ID、错误码和原因，不再打印成功任务明细和完整 JSON。全部成功时只输出统计行；存在失败时退出码为 `1`。
 
 需要固定题目或加载外部插件时，可以使用：
 
 ```bash
-arsi-evaluator warmup first-run.yaml --task-ids-file task-ids.json --patch cordis.patch.yaml
-arsi-evaluator run first-run.yaml --task-ids-file task-ids.json --patch cordis.patch.yaml
+arsi-evaluator warmup first-run.yaml --unit-ids-file unit-ids.json --patch cordis.patch.yaml
+arsi-evaluator run first-run.yaml --unit-ids-file unit-ids.json --patch cordis.patch.yaml
 ```
 
-`--task-ids-file` 覆盖 YAML 选题的规则与 `run` 相同。预热完成后，使用相同配置、任务版本、平台和 Docker daemon 运行评测，即可复用本机缓存；再次预热会检查并复用已有缓存。预热不要求模型 API key；YAML 引用的模型名称、端点、Bundle 路径等配置仍需有效。它与只下载数据、枚举 ID 的 `run --dry-run` 是两个独立操作，不接受 `--dry-run` 或 `--resume`。
+`--unit-ids-file` 覆盖 YAML 选题的规则与 `run` 相同。预热完成后，使用相同配置、任务版本、平台和 Docker daemon 运行评测，即可复用本机缓存；再次预热会检查并复用已有缓存。预热不要求模型 API key；YAML 引用的模型名称、端点、Bundle 路径等配置仍需有效。它与只下载数据、枚举 ID 的 `run --dry-run` 是两个独立操作，不接受 `--dry-run` 或 `--resume`。
 
 本机 Docker、直接 Ray Client 和 Ray Jobs 均可使用同一命令。Ray 在拉取或构建任务镜像前，按执行节点槽位容量分配题目；每题只分配一个节点，该节点只准备自己的题目及其依赖镜像。没有分到题目的节点不会收到准备请求。预热不会在协调机准备任务镜像；Ray Jobs 的进度、取消和准备摘要通过现有网关返回，仍需集群认证和 TLS 配置。
 
@@ -79,7 +79,7 @@ arsi-evaluator run first-run.yaml --task-ids-file task-ids.json --patch cordis.p
 
 同一来源、选题顺序、节点集合和槽位配置下，预热与正式评测得到相同分配，可复用各节点镜像缓存。正式评测仍检查本次准备回执，并固定在准备节点执行。节点或容量改变时重新分配，新的执行节点按需准备；镜像缓存不会自动跨节点搬运。公共基础镜像及 Solver 安装层可在需要它们的多个节点分别缓存。详见 [Ray 节点准备与执行](concurrency.zh-CN.md#ray-节点准备与执行)。
 
-外部插件需要实现 `benchmark.planRun()`、`scheduler.prepareTasks()`；本机环境需要 `environment.materialize()`，远端 Scheduler 还需要 `setupPreparation()`。进度写入 stderr，stdout 输出 JSON 摘要：`taskIds` 为选中任务，`readyTaskIds` 为就绪任务，`failures` 为失败项，`preparationRounds` 为本次准备记录，`placements` 列出 Ray 任务所属节点（本机为空数组）。全部就绪返回 `0`，准备失败返回非零，用户取消返回 `130`。Ray Jobs 只保存预热作业的控制信息和摘要，不创建评测 Run、评分或报告。
+外部插件需要实现 `benchmark.planRun()`、`scheduler.prepareUnits()`；本机环境需要 `environment.materialize()`，远端 Scheduler 还需要 `setupPreparation()`。进度写入 stderr，stdout 输出 JSON 摘要：`unitIds` 为选中任务，`readyUnitIds` 为就绪任务，`failures` 为失败项，`preparationRounds` 为本次准备记录，`placements` 列出 Ray 任务所属节点（本机为空数组）。全部就绪返回 `0`，准备失败返回非零，用户取消返回 `130`。Ray Jobs 只保存预热作业的控制信息和摘要，不创建评测 Run、评分或报告。
 
 ### 删除评测镜像
 
@@ -126,7 +126,7 @@ scheduler:
 
 这表示最多同时执行两个任务，不改变总题数。并发越高，模型限流、内存、CPU、镜像准备压力也可能越高。先从 1 开始；批次准备、本地流水线及 Ray 槽位规则见[并发说明](concurrency.zh-CN.md)。
 
-在 `mode: infer-engine` 下，`benchmark.concurrency` 定义压测档位。AgentX 使用 `benchmark.workload.traces` 选择完整会话数，AISBench 使用 `benchmark.workload.requests` 限制每档输入条数。
+在 `protocol: infer-engine` 下，`evaluation.concurrency` 定义压测档位。AgentX 使用 `evaluation.workload.traces` 选择完整会话数，AISBench 使用 `evaluation.workload.requests` 限制每档输入条数。
 
 ## 调整预算与失败处理
 
@@ -138,7 +138,7 @@ run:
 
 - `timeoutSeconds`：每题总预算。Harbor 任务还可能声明自己的解题、验证或构建时限；不能只改这个字段就假定上游时限全部改变。
 - `onError: continue`：普通单题失败后继续其他题；设为 `abort` 则停止。认证、额度、资源不足、清理未确认等故障仍可能终止整个 run。
-- 网络请求只在对应操作内有限重试，不自动重跑整个任务。模型请求次数通过 `services.<名称>.retry.maxAttempts` 配置。`run.taskRetry` 已删除，旧 YAML 需要移除此字段。
+- 网络操作通常只重试当前请求。Harness 确认模型响应被截断且满足清理等条件时，最多自动重跑整题两次。支持的适配器可以读取 `services.<名称>.retry.maxAttempts` 控制单次请求重试。[重试与补测范围](network-retry.zh-CN.md)
 
 模型答错、正常解题超时、环境准备失败并不会都触发重试。不要为了提高分数重复运行失败题而覆盖历史 attempt，具体规则见[错误与恢复](reference/errors.zh-CN.md)。
 
@@ -164,13 +164,15 @@ arsi-evaluator run first-run.yaml --model your-other-model --api-key-env OTHER_M
 
 ## 续跑与重建报告
 
+只有 `schemaVersion: 4` 且 `protocol.recovery: resume` 的运行可以续跑。旧运行只能使用生成它的版本查看或重建报告。切换到当前格式需要新建运行。单次运行协议也支持离线报告。
+
 ```bash
 arsi-evaluator run first-run.yaml --resume
 arsi-evaluator run first-run.yaml --resume <RUN_ID>
 arsi-evaluator report results/first-run/<RUN_ID>
 ```
 
-不填写 ID 时由 Evaluator 查找可续跑的历史运行，明确填写可以避免选错。允许更新 Evaluator 代码并重新构建后续跑，无需增加参数；未完成或无效任务使用更新后的代码执行。来源、实验配置、外部插件、待评测 Bundle 和 Harness 版本仍需匹配；修改模型、选题、准备模式或并发后，应开始新 run。
+`--resume` 接受运行 ID，`report` 接受包含 `manifest.json` 的目录。只有输出目录中恰好有一份运行时才能省略 ID。配置、协议身份、来源和外部插件需要匹配。修改模型、选题、并发、准备方式等设置后，请新建运行。
 
 从源码运行时，修改 Evaluator 代码后，需先在仓库根目录执行 `pnpm build`，再执行续跑命令。CLI 使用 `dist/` 中的构建产物，未重新构建时仍会执行旧代码：
 
@@ -179,59 +181,34 @@ pnpm build
 arsi-evaluator run first-run.yaml --resume <RUN_ID>
 ```
 
-续跑不再比较历史运行与当前 Evaluator 发布包、内置运行时、Solver 安装内容和 AgentX 桥接代码的摘要。原 manifest 中的版本与 Solver 身份记录保留；当前续跑向调度器提供当前代码与运行时的身份。使用 Ray 时，客户端、协调端与执行节点仍需部署相同的当前版本；已有结果的格式校验和执行模式兼容检查仍然有效。
+续跑先处理未确认清理的资源。对于还没有有效结果的任务，框架会从该任务开头重新执行。已经判分的错题和计为有效零分的智能体超时会跳过。使用 Ray 时，客户端、协调端和执行节点必须部署匹配的包和插件。绑定推理服务的压测要重新启动整次实验。
 
-续跑先处理未完成的资源清理，再新建 attempt 执行未完成或无效任务。已有有效结果，包括按规则计为有效零分的 Agent 解题超时，不会再次解题。AgentX 失败的测量点整点重跑，不续接到某条请求。
+`report` 加载运行记录指定的协议编解码器、指标和报告插件。请保留匹配的提供者、版本和完整运行目录。离线重建不调用模型，也不会重新评分。
 
-`report` 不重新求解，也不要求模型认证。外部报告插件仍需可用且与保存版本匹配。保留完整结果目录，文件清单或内容被改动时会报错，不要手工修改 `result.json` 来“修好”分数。
-
-报告的“错误分类与处理”分别显示异常任务数和错误记录数，并区分主流程、证据收集和资源清理。同一题可能产生多条错误，各行的涉及任务数不能相加作为异常任务总数。解题超时后，若必需文件均已保存、只有轨迹未完整结束，则记录证据警告；文件缺失或导出失败仍记为收集错误。旧结果重建报告时保留原有错误记录和评分，只改变展示方式。
+报告的“错误分类与处理”分别显示异常任务数和错误记录数，并区分主流程、证据收集和资源清理。同一题可能产生多条错误，各行的涉及任务数不能相加作为异常任务总数。解题超时后，若必需文件均已保存、只有轨迹未完整结束，则记录证据警告；文件缺失或导出失败仍记为收集错误。
 
 Tasks 表中的解题用时取已保存的 solve 阶段实际耗时，验证用时取 verify 阶段实际耗时，均以秒显示并保留两位小数。解题用时包含超时前已执行的时间，不包含环境准备、验证和清理；性能评测对应显示测量用时。缺少计时记录或未执行对应阶段时显示 `—`。“错误”列只列错误码，同一题的重复错误码只显示一次；完整报错保留在结果 JSON 中。“证据”列提供各题结果、文件清单和已记录轨迹的链接。
 
-Markdown 报告面向阅读，展示运行概况、评分、耗时、模型用量、逐题结果和错误统计。只列各题当前结果，不展示费用指标、历史 attempt、准备轮次或指标字段说明。指标由已保存的运行数据计算，不调用模型生成分析；缺失的用量和计时显示为未知。完整数据（包括原始费用记录）保留在 `metrics.json`、`manifest.json` 和任务结果、轨迹等 JSON 文件中。
+![report 命令从已保存的结果重新计算指标并生成报告，无需再次调用模型](imgs/08-flowchart-results-reporting.png)
 
-新运行使用新的 Run ID，只生成该运行目录下的 `report.md` 和 `metrics.json`。显式执行 `--resume` 仍沿用 Run ID，但另建 `reports/resume-1/`、`reports/resume-2/` 等目录保存续跑报告；首次续跑前的报告保存在 `reports/initial/`。根目录的报告和指标始终更新为最新结果，`reports/current.json` 指向当前续跑报告目录。续跑中发生的自动重试、单独执行 `retry`、离线执行 `report` 均更新当前报告，不新增报告目录。已有的 `reports/revision-N/` 历史目录保留，之后不再新增这类目录。各目录中的证据链接均指向对应的原始任务文件。
+运行根目录包含 `results.jsonl`、`metrics/index.json` 和 `report.md`。首次显式续跑保存 `reports/initial/`，后续版本按 `reports/resume-N/` 编号。`reports/current.json` 指向当前版本。补测、自动重试和离线重建更新当前版本。
+
+服务压测采用单次运行策略。通过指标索引找到对应分类文件，再看 `data.points` 的逐点状态。
 
 ## 如何读结果
 
-![本地执行证据形成结果快照，经 Metrics 和 Reporter 生成离线报告，续跑保留历史 attempt](imgs/08-flowchart-results-reporting.png)
+先打开运行目录中的 `report.md`。若有一道题没有分数，先看 `manifest.json` 的选题和失败记录。找到对应的 `result.json`，读 `executionStatus`、`assessment` 和 `errors`。同一题补测了多次也只统计一个当前结果，历史记录仍会保留。目录和字段详见[怎样看懂一次评测](reference/results.zh-CN.md)。
 
-图中是结果处理路径。`Store` 保存文件，`ResultSnapshot` 选择各题的有效结果，Metrics 计算指标，Reporter 渲染报告；`saveReport` 再将指标和报告交给 Store 保存。离线 `report` 复用这条路径，不启动 Solver。
+| 想查的内容 | 在哪里看 |
+| --- | --- |
+| 作答过程和判分 | `tasks/` 下的 `result.payload.solve` 和 `result.payload.verdict`，以及实际生成的 `agent/`、`verifier/`、`artifacts/`。参见[评分口径](reference/scoring.zh-CN.md) |
+| 推理服务是否测全、有多快 | `measurements/` 下的 `result.payload.measurement`。对照[AgentX](benchmarks/agentx.zh-CN.md)或[AISBench](benchmarks/aisbench.zh-CN.md)检查请求覆盖、错误和计时 |
+| 算子是否正确、有没有性能数据 | `kernels/` 下的 `assessment` 和 `result.payload.details`，结合[操作类型](benchmarks/kernel-npu.zh-CN.md#选择操作)解读 |
+| 资源是否回收、文件是否齐全 | `cleanupStatus`、`collection` 和同目录的 `files.json` |
 
-每次 run 有独立目录；同一题的多次尝试分别保留：
+Harness 默认不把完整题面和答案写入结果摘要。若确有需要，在原 YAML 中设置 `evaluation.includeTaskAnswer: true`，再查看 `result.payload.task`。只有题库允许披露时才有 `answer`。多步任务记录最后一步。原始会话、轨迹和文件可能包含题目内容，分享前请检查。
 
-```text
-results/first-run/<RUN_ID>/
-├── report.md                 # 首先打开的报告
-├── metrics.json              # 统计结果
-├── manifest.json             # 状态、选题、来源和版本
-├── config.yaml               # 内部执行配置，认证值不写入
-└── tasks/<任务目录>/attempts/<ATTEMPT_ID>/
-    ├── result.json           # 单次执行、评分和清理结果
-    ├── files.json            # 证据文件清单
-    ├── agent/                # session、轨迹、进程输出
-    ├── verifier/             # 验证阶段证据
-    └── artifacts/            # 收集的原始产物，可能是归档
-```
-
-任务目录名可能是 ID 的哈希，请从报告链接或 `result.json` 的任务标识定位，不能假设目录名就是原题 ID。
-
-| 想知道什么 | 看哪里 | 含义 |
-| --- | --- | --- |
-| 整次运行是否结束 | 报告、manifest 的状态 | `completed` 表示流程完成，不表示全答对 |
-| 单题是否执行完成 | `result.json` 的执行状态和错误 | 超时、取消、无效结果分别记录 |
-| 得了多少分 | verdict 的 `score` | 没有评分不能自动补 0 |
-| 是否测了二元正确性 | verdict 的 `passed` | `null` 表示没有测，不是错误或 False |
-| 评分是否有效 | `scoreStatus` | 裁判失败或基础设施异常不能冒充模型答错 |
-| 环境是否释放 | `cleanupStatus` | `unconfirmed` 需要恢复清理；合法评分可能已经保存 |
-| 证据是否完整 | `collection`、文件清单 | 缺失或部分证据会在报告标记 |
-
-质量评测中正确率和连续分数按各自规则计算。AgentX 没有质量分数，重点看回放覆盖率、请求错误、实际测量窗口、可比性及各指标来源的采集状态。详细口径见[评分说明](reference/scoring.zh-CN.md)和 [AgentX](benchmarks/agentx.zh-CN.md)。
-
-默认不在任务摘要中保存完整题目和答案；需要时在运行前设置 `run.includeTaskAnswer: true`。原生 session、轨迹和产物可能仍包含任务内容，分享时应检查实际文件。
-
-SimpleAgent 的用量包含完整会话中的模型调用、上下文压缩和 SDK 已报告的辅助调用，包含缓存读取与写入，不只统计结束时仍保留的上下文。`usage` 指标汇总已返回的求解结果；`attempt-accounting` 还包含失败、超时和取消任务已保存的用量。轨迹中的 `usage` 是累计检查点，不能把多个检查点相加。未返回或未保存的用量保持未知，客户端价格为零也不代表服务商免费。升级不会自动改写旧结果；离线重建报告仍使用已保存的记录。
+SimpleAgent 会记录会话中模型、上下文压缩和 SDK 上报的辅助调用用量，包括缓存读写。`usage` 汇总各任务当前选中记录的 `accounting.observations`。有尝试历史时，`attempt-accounting` 汇总历次尝试，包含失败、超时和取消前已经保存的用量。`covered` 表示有数值的记录数，`partialAttempts` 表示用量记录不完整的尝试数。轨迹中的用量是累计值，多次相加会重复计算。未知用量不能算成零，客户端价格为零也不能证明服务免费。
 
 ### DSH 工具输出
 
@@ -247,7 +224,7 @@ DSH 大工具结果以“完整文件 + 短预览事件”保存，无需新增 
 
 完整文件和预览会脱敏当前模型认证密钥；摘要对应脱敏后的文件。这里的“完整”指 DSH 导出前已有的工具结果文本，不是绕过工具自身的输出上限。模型上下文不受此导出策略影响。
 
-`files.json` 会包含这些文件的路径、大小和摘要，Local 和 Ray 均沿用现有的证据保存及传输流程。评测中断时，已经写入的输出仍随其他证据保留；旧结果目录中已经丢失的输出无法通过升级恢复。
+`files.json` 会包含这些文件的路径、大小和摘要，Local 和 Ray 均沿用现有的证据保存及传输流程。评测中断时，已经写入的输出仍随其他证据保留；未写入结果目录的输出无法通过重建报告恢复。
 
 该导出适配针对固定的 DSH `0.1.6-alpha.2` headless JSON 导出器，在当前 DSH 进程加载时接入，不修改全局安装。外部 DSH 使用不同导出实现时，可能需要对应适配；不能依靠猜测 callId 或工具状态恢复残缺事件。
 
@@ -304,7 +281,7 @@ arsi-evaluator run experiment.yaml --patch experiments/plugins/cordis.patch.yaml
 | 一直显示 prepare | 查看正在拉镜像、构建还是安装运行时，确认磁盘、网络与准备预算 |
 | Docker 无法连接或架构不符 | Docker daemon、目标平台和已有 QEMU 条件 |
 | 模型输出截断 | 结果中的实际终止原因；显式设置上限时调整 `maxTokens`，未设置时检查服务端限制 |
-| 续跑报来源或版本不同 | 检查配置、来源、外部插件或 Solver 身份变化；仅更新 Evaluator 代码可续跑 |
+| 无法续跑 | 核对 `protocol.recovery`、运行 ID、配置、来源、协议身份与外部插件版本。旧格式或 `single-run` 请新建运行 |
 | `cleanupStatus: unconfirmed` | 先恢复本次资源，不要在有其他评测运行时做全局 Docker 清理 |
 
 需要更多诊断时，Bash 使用 `EVALUATOR_DEBUG=1 arsi-evaluator run first-run.yaml`；PowerShell 先设置 `$env:EVALUATOR_DEBUG="1"`，再执行原命令。进度和错误写入 stderr，最终结果路径写入 stdout。
@@ -353,3 +330,9 @@ arsi-evaluator benchmark list --patch ./patch.yaml
 ```
 
 `list --json` 保留全部版本名称及别名分组；`info` 输出 JSON，包含各版本的展开配置。外部插件通过显式 `--patch` 加载。单独输入 `benchmark` 显示该层帮助。
+
+[产物规范](reference/artifacts.zh-CN.md)
+
+## 中断后的清理
+
+`run.cleanupTimeoutSeconds` 控制每次尝试的清理总时限，默认 120 秒。清理未确认时停止派发。续跑前检查 `result.json` 并按[节点恢复说明](../development/resource-lifecycle.md)核对资源归属。

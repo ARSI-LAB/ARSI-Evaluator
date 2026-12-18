@@ -26,8 +26,8 @@ export function parseProgressSnapshot(input: unknown): ProgressSnapshot {
     const item = object(input);
     text(item.phase, 128); text(item.message);
     const event: ProgressEvent = { phase: item.phase, message: item.message, transient: true };
-    for (const field of ["taskId", "attemptId"] as const) if (item[field] !== undefined) { text(item[field]); event[field] = item[field]; }
-    for (const field of ["taskNumber", "taskTotal"] as const) if (item[field] !== undefined) { number(item[field]); event[field] = item[field]; }
+    for (const field of ["unitId", "attemptId"] as const) if (item[field] !== undefined) { text(item[field]); event[field] = item[field]; }
+    for (const field of ["unitNumber", "unitTotal"] as const) if (item[field] !== undefined) { number(item[field]); event[field] = item[field]; }
     if (item.live !== undefined) {
       const live = object(item.live);
       text(live.id); number(live.sequence); number(live.elapsedMs); number(live.idleMs);

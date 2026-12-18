@@ -1,11 +1,12 @@
 import type { ProcessHandle } from "../../core/contracts/environment.js";
-import type { SolveResult, Usage } from "../../core/contracts/result.js";
-import type { AttemptContext } from "../../core/contracts/solver.js";
+import type { SolveResult } from "../../domains/harness/contracts/result.js";
+import type { Usage } from "../../core/contracts/result.js";
+import type { AttemptContext } from "../../core/contracts/component.js";
 import type { JsonValue } from "../../core/contracts/task.js";
 import { classifyError } from "../../core/errors/classify.js";
 import { redactDiagnostic } from "../../core/errors/diagnostics.js";
 import { EvaluatorError } from "../../core/errors/evaluator-error.js";
-import { unsupportedToolPolicy } from "../../core/validation/solver-tool-policy.js";
+import { unsupportedToolPolicy } from "../shared/solver-tool-policy.js";
 import { consumeCliJsonl, record, tokenCount, type CliEvent } from "../shared/cli-jsonl.js";
 
 function usageFrom(value: JsonValue | undefined): Usage {
@@ -67,7 +68,7 @@ export function consumeClaudeCode(
         const diagnostic = redactDiagnostic(errors || resultText || stderr || `Claude Code exited with code ${exit.code} and signal ${exit.signal}`, secrets);
         const status = tokenCount(diagnosticResult?.api_error_status);
         const failure = classifyError(Object.assign(new Error(diagnostic), status === null ? {} : { status }), {
-          phase: "solve", component: "claudecode", fallbackCode: diagnosticResult?.is_error ? "SOLVER_RESULT_INCOMPLETE" : "SOLVER_PROCESS_CRASHED",
+          phase: "execute", stage: "solve", service: "model", component: "claudecode", fallbackCode: diagnosticResult?.is_error ? "SOLVER_RESULT_INCOMPLETE" : "SOLVER_PROCESS_CRASHED",
         });
         throw new EvaluatorError(failure.code, failure.message, failure.details);
       }

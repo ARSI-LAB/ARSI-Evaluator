@@ -1,8 +1,8 @@
 import { performance } from "node:perf_hooks";
-import type { BenchmarkRunPlan } from "../../../core/contracts/benchmark.js";
-import type { PreparationContext, PreparationPipeline, ReadyTask } from "../../../core/contracts/preparation.js";
-import type { Failure, TaskPreparationTiming } from "../../../core/contracts/result.js";
-import type { PreparedTask } from "../../../core/contracts/task.js";
+import type { UnitPlan } from "../../../core/contracts/benchmark.js";
+import type { PreparationContext, PreparationPipeline, ReadyUnit } from "../../../core/contracts/preparation.js";
+import type { Failure, UnitPreparationTiming } from "../../../core/contracts/result.js";
+import type { PreparedUnit } from "../../../core/contracts/protocol.js";
 import { formatError, redactDiagnostic } from "../../../core/errors/diagnostics.js";
 import { createPreparationRound } from "../../../core/preparation/preparation-round.js";
 import { classifyError } from "../../../core/errors/classify.js";
@@ -12,22 +12,21 @@ import { failureDecision } from "../../../core/policies/error-policy.js";
 
 /** Independent preparation workers publish complete task environments in readiness order. */
 export function preparePipeline(
-  plan: BenchmarkRunPlan,
+  plan: UnitPlan,
   context: PreparationContext,
   signal: AbortSignal,
   settings: { concurrency: number; lookahead?: number },
 ): PreparationPipeline {
   const options = { ...context, ...settings };
-  const { round, rounds } = createPreparationRound(plan, context.previous, true, context.settings?.roundTimeoutSeconds);
+  const { round, rounds, startTask } = createPreparationRound(plan, context.previous, true, context.settings?.roundTimeoutSeconds);
   const budget = round.budgetSeconds;
   if (!Number.isSafeInteger(options.concurrency) || options.concurrency < 1)
     throw new TypeError("Invalid preparation concurrency");
-  const concurrency = preparationConcurrency(options.concurrency, plan.tasks.length);
+  const concurrency = preparationConcurrency(options.concurrency, plan.units.length);
   const lookahead = options.lookahead ?? Math.max(10, options.concurrency);
   if (!Number.isSafeInteger(lookahead) || lookahead < options.concurrency)
     throw new TypeError("Preparation lookahead must be at least concurrency");
-  const now = Date.parse(round.startedAt);
-  const timings = round.tasks!;
+  const timings = round.units!;
   round.mode = "pipeline";
   round.deadlineAt = null;
   round.concurrency = concurrency;
@@ -52,7 +51,7 @@ export function preparePipeline(
     timer = undefined;
     round.deadlineAt = null;
   };
-  const ready: ReadyTask[] = [];
+  const ready: ReadyUnit[] = [];
   let changed = Promise.withResolvers<void>();
   const notify = () => { changed.resolve(); changed = Promise.withResolvers<void>(); };
   combined.addEventListener("abort", notify, { once: true });
@@ -81,8 +80,8 @@ export function preparePipeline(
     const structured = classifyError(failure, { phase: "prepare", component: "environment", fallbackCode: "ENV_PREPARATION_FAILED" });
     return new EvaluatorError(structured.code, structured.message, structured.details, { cause: failure });
   };
-  const progress = (timing: TaskPreparationTiming, message: string, error = false) =>
-      options.onProgress?.({ phase: "prepare", taskId: timing.taskId, message, ...(error ? { error: true } : {}),
+  const progress = (timing: UnitPreparationTiming, message: string, error = false) =>
+      options.onProgress?.({ phase: "prepare", unitId: timing.unitId, message, ...(error ? { error: true } : {}),
         ...(timing.failure ? { failure: timing.failure } : {}) });
   let next = 0;
   let preparing = 0;
@@ -93,26 +92,23 @@ export function preparePipeline(
       combined.throwIfAborted();
       pauseBudget();
       const worker = async () => {
-        while (!combined.aborted && next < plan.tasks.length) {
+        while (!combined.aborted && next < plan.units.length) {
           // Reservations include in-flight preparations so the ready buffer cannot
           // overflow. A worker releases its build slot before waiting for capacity.
           while (!combined.aborted && ready.length + preparing >= lookahead) await changed.promise;
-          if (combined.aborted || next >= plan.tasks.length) break;
+          if (combined.aborted || next >= plan.units.length) break;
           const index = next++;
-          const task = plan.tasks[index];
+          const task = plan.units[index];
           const timing = timings[index];
           if (!task || !timing) throw new Error("Invalid preparation plan index");
           if (preparing++ === 0) resumeBudget();
-          const started = performance.now();
-          timing.startedAt = new Date().toISOString();
-          timing.queueDurationMs = Math.max(0, Date.now() - now);
-          timing.status = "preparing";
+          const timer = startTask(timing);
           await persist();
-          progress(timing, `Starting environment preparation; queued for ${(timing.queueDurationMs / 1000).toFixed(1)}s`);
-          let prepared: PreparedTask | undefined;
+          progress(timing, `Starting environment preparation; queued for ${(timer.queueDurationMs / 1000).toFixed(1)}s`);
+          let prepared: PreparedUnit | undefined;
           let preparationFailure: Failure | undefined;
           try {
-            prepared = await context.prepareTask(task, combined, { roundId: round.id, timing, concurrency,
+            prepared = await context.prepareUnit(task, combined, { roundId: round.id, timing, concurrency,
               defaultTimeoutSeconds: plan.preparation.defaultTimeoutSeconds, roundSignal: combined,
               ...(context.settings?.environmentTimeoutSeconds === undefined ? {} : { environmentTimeoutSeconds: context.settings.environmentTimeoutSeconds }) });
             timing.status = "ready";
@@ -129,21 +125,20 @@ export function preparePipeline(
               prepared = task;
             }
           }
-          timing.finishedAt = new Date().toISOString();
-          timing.durationMs = performance.now() - started;
+          const durationMs = timer.finish();
           await persist();
           if (--preparing === 0) pauseBudget();
           if (prepared && !consumerClosed && !signal.aborted && !streamError) {
-            ready.push({ task: prepared, timing, ...(preparationFailure ? { failure: preparationFailure } : {}) });
-            progress(timing, preparationFailure ? `Environment preparation failed; task is invalid; ${timing.error}` : `Environment ready; preparation took ${(timing.durationMs / 1000).toFixed(1)}s`, !!preparationFailure);
+            ready.push({ unit: prepared, timing, ...(preparationFailure ? { failure: preparationFailure } : {}) });
+            progress(timing, preparationFailure ? `Environment preparation failed; task is invalid; ${timing.error}` : `Environment ready; preparation took ${(durationMs / 1000).toFixed(1)}s`, !!preparationFailure);
             notify();
           } else {
-            progress(timing, `Environment preparation ${timing.status}; elapsed ${(timing.durationMs / 1000).toFixed(1)}s; ${timing.error ?? "cancelled"}`, true);
+            progress(timing, `Environment preparation ${timing.status}; elapsed ${(durationMs / 1000).toFixed(1)}s; ${timing.error ?? "cancelled"}`, true);
           }
           notify();
         }
       };
-      const outcomes = await Promise.allSettled(Array.from({ length: Math.min(options.concurrency, plan.tasks.length) }, async () => {
+      const outcomes = await Promise.allSettled(Array.from({ length: Math.min(options.concurrency, plan.units.length) }, async () => {
         try { await worker(); } catch (error) {
           failed = true; failure = error; streamError = true; cancel(error); notify(); throw error;
         }
@@ -190,7 +185,7 @@ export function preparePipeline(
   // The scheduler sees the same failure through next(); keep the producer handled
   // even while the consumer is waiting for already-started attempts to settle.
   void completion.catch(() => {});
-  const iterator: AsyncIterator<ReadyTask> = {
+  const iterator: AsyncIterator<ReadyUnit> = {
     async next() {
       for (;;) {
         if (consumerClosed) return { done: true, value: undefined };
@@ -209,5 +204,5 @@ export function preparePipeline(
       return { done: true, value: undefined };
     },
   };
-  return { tasks: { [Symbol.asyncIterator]: () => iterator }, completion, roundId: round.id, cancel };
+  return { units: { [Symbol.asyncIterator]: () => iterator }, completion, roundId: round.id, cancel };
 }

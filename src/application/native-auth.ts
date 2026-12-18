@@ -44,7 +44,7 @@ async function findLogin(name: Harness, source: Source | undefined, docker: bool
 
 export async function resolveNativeSolver(experiment: EffectiveConfig, model: ModelConfig,
   allowDocker: boolean, signal: AbortSignal): Promise<NativeSolverBinding> {
-  const name = harness(experiment.solver.name);
+  const name = harness(experiment.components[experiment.runtimeSlot ?? ""]?.name ?? "");
   const docker = experiment.environment.name === "docker";
   if (!model.nativeAuth || experiment.scheduler.name !== "local" || (!docker && experiment.environment.name !== "local"))
     throw new Error("Native authentication requires local execution");

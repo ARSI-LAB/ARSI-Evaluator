@@ -1,4 +1,4 @@
-import { validateExperiment } from "./experiment-mode.js";
+import { validateExperiment, normalizeExperiment } from "./protocol-selection.js";
 import { gatewayUrl, LOCAL_MAGPIE_AUTH, MAGPIE_APP_ID } from "./model-gateway.js";
 import { loadNetworkConfig } from "./network.js";
 import { storedNetworkTemplate, restoreNetworkTemplate } from "./network-schema.js";
@@ -7,7 +7,7 @@ import { dirname, resolve, join } from "node:path";
 import { homedir } from "node:os";
 import { parse } from "yaml";
 import type { JsonValue } from "../core/contracts/task.js";
-import type { ResolvedProfiles } from "./profile-schema.js";
+import { validateProtocolOptions, type ConfigCatalog } from "./profile-schema.js";
 import type { PluginRole } from "../core/contracts/plugin.js";
 import type { Selection } from "../core/contracts/config.js";
 import { parseDeployment } from "./deployment.js";
@@ -15,7 +15,6 @@ import { parseJobsConfig } from "./jobs.js";
 import { redactConfig } from "./redact.js";
 import { parseEffectiveConfig, parseModel } from "./effective.js";
 import { parseUserConfig } from "./user-schema.js";
-import { bindInferenceTarget } from "./inference-target.js";
 import { resolveInput, type ConfigOrigins } from "./resolve.js";
 import { assertJsonValue, expectRecord, expectNonEmptyString } from "../core/validation/input.js";
 import { assertServiceBindings } from "../core/policies/service-bindings.js";
@@ -95,7 +94,7 @@ function persistedConfig(experiment: EffectiveConfig, references: Record<string,
   );
   const value = { ...experiment, services };
   assertJsonValue(value);
-  const redacted = expectRecord(redactConfig(value, experiment.mode === "infer-engine"), "persisted configuration");
+  const redacted = expectRecord(redactConfig(value), "persisted configuration");
   const redactedServices = expectRecord(redacted.services, "persisted configuration.services");
   for (const [name, model] of Object.entries(experiment.services)) {
     const redactedService = expectRecord(redactedServices[name], `persisted configuration.services.${name}`);
@@ -177,54 +176,36 @@ export async function readConfig(
   const network = options.network ?? await loadNetworkConfig(options.networkConfigPath, env);
   const source = expectRecord(parse(await readFile(absolutePath, "utf8"), { maxAliasCount: 100 }), "configuration");
   const registry = options.registry;
-  {
-    const profiles = registry.profiles();
-    const chain = validateExperiment(source, profiles);
-    if (source.mode === "infer-engine") {
-      const workload = expectRecord(expectRecord(source.benchmark, "benchmark").workload, "benchmark.workload");
-      if (typeof workload.action === "string") workload.action = expandString(workload.action, env, "benchmark.workload.action");
-    }
-    const target = await bindInferenceTarget(source, absolutePath, env, chain, profiles);
-    const user = parseUserConfig(target.source);
-    const benchmarkName = typeof user.benchmark === "string" ? user.benchmark : user.benchmark.name;
-    const { source: normalized, origins } = resolveInput(absolutePath, user, profiles, overrides);
-    if (typeof user.benchmark !== "string" && user.benchmark.workload) {
-      const b = user.benchmark;
-      origins["benchmark.workload.type"] = "user YAML";
-      origins["benchmark.collect"] = b.collect === undefined ? "workload default" : "user YAML";
-      origins["benchmark.concurrency"] = b.concurrency ? "user YAML" : b.workload?.type === "native" ? "native tool" : "workload default";
-      origins["benchmark.config.measurementMode"] = b.collect === undefined ? "workload default" : "benchmark.collect";
-      if (b.concurrency) origins["benchmark.config.concurrency"] = "benchmark.concurrency";
-      if (b.workload?.args) origins["benchmark.config.nativeArgs"] = "benchmark.workload.args";
-      if (b.workload?.file) origins["benchmark.config.configFile"] = "benchmark.workload.file";
-    }
-    origins.mode = source.mode === undefined ? "framework default" : "user YAML";
-    if (target.inline) origins.target = "inline target";
-    if (target.name) origins.target = `target ${target.name} in ${target.path}`;
-    const loaded = loadResolvedConfig(normalized, absolutePath, overrides, env, options, origins, registry);
-    if (user.gateways) {
-      loaded.serviceGateways = Object.fromEntries(Object.entries(user.services).flatMap(([name, service]) =>
-        service.gateway === undefined ? [] : [[name, service.gateway]]));
-    }
-    if (target.inline || source.mode === "operator") {
-      const document = { ...source, output: loaded.experiment.output, ...(target.inline ? { target: structuredClone(target.inline) } : {}) };
-      if (document.target && loaded.experiment.solver.service) {
-        const service = expectRecord(document.target.service, "target.service");
-        const bound = loaded.experiment.services[loaded.experiment.solver.service]!;
-        if (overrides.model !== undefined) service.model = bound.name;
-        if (overrides.endpoint !== undefined) service.base_url = bound.endpoint;
-        if (overrides.apiKeyEnv !== undefined || overrides.apiKey !== undefined)
-          service.api_key = overrides.apiKeyEnv ? `\${${overrides.apiKeyEnv}}` : "${EVALUATOR_API_KEY}";
-      }
-      assertJsonValue(document);
-      loaded.publicExperiment = restoreSecretReferences(redactConfig(document, source.mode === "infer-engine"), document);
-    }
-    return attachNetwork(loaded, network, benchmarkName);
+  const profiles = registry.configCatalog();
+  const selectedProtocol = source.protocol;
+  const selection = validateExperiment(source, profiles);
+  const { definition, input } = selection;
+  const references = await definition.resolveReferences?.(input, {
+    path: absolutePath, env, expand: (value, field) => expandString(value, env, field),
+  });
+  const resolved = normalizeExperiment(selection);
+  const user = parseUserConfig(resolved.source);
+  const benchmarkName = typeof user.benchmark === "string" ? user.benchmark : user.benchmark.name;
+  const { source: normalized, origins } = resolveInput(absolutePath, user, profiles, overrides);
+  Object.assign(origins, resolved.origins, references);
+  origins.protocol = selectedProtocol === undefined ? "benchmark profile" : "user YAML";
+  const loaded = loadResolvedConfig(normalized, absolutePath, overrides, env, options, origins, registry);
+  if (user.gateways) {
+    loaded.serviceGateways = Object.fromEntries(Object.entries(user.services).flatMap(([name, service]) =>
+      service.gateway === undefined ? [] : [[name, service.gateway]]));
   }
+  if (resolved.document) {
+    const document = { ...resolved.document, output: loaded.experiment.output };
+    definition.exportDocument?.(document, loaded.experiment, overrides);
+    assertJsonValue(document);
+    loaded.publicExperiment = restoreSecretReferences(redactConfig(document), document);
+  }
+  return attachNetwork(loaded, network, benchmarkName);
 }
 
 export interface ConfigRegistry {
-  profiles(): ResolvedProfiles;
+  configCatalog(): ConfigCatalog;
+  validateDomain(config: EffectiveConfig): void;
   validate(role: PluginRole, selection: Selection): void;
 }
 export type ConfigReadOptions = { networkConfigPath?: string; network?: import("../core/contracts/network.js").NetworkDocument; allowMissingAuth?: boolean; validatePlugins?: boolean; registry: ConfigRegistry; configDirectory?: string };
@@ -237,15 +218,15 @@ export async function readSavedConfig(
 ): Promise<LoadedConfig> {
   const absolutePath = resolve(path);
   const source = expectRecord(parse(await readFile(absolutePath, "utf8"), { maxAliasCount: 100 }), "saved configuration");
+  if (source.hardware === undefined || source.protocol === undefined || source.components === undefined)
+    throw new TypeError("Incomplete saved configuration: missing hardware, protocol or components");
   const savedNetwork = source.network === undefined ? undefined : expectRecord(source.network, "saved network");
   delete source.network;
   const network = options.network ?? (options.networkConfigPath || env.EVALUATOR_NETWORK_CONFIG || !savedNetwork
     ? await loadNetworkConfig(options.networkConfigPath, env) : restoreNetworkTemplate(savedNetwork.template, env));
   const benchmarkName = savedNetwork?.benchmarkName === undefined ? undefined : expectNonEmptyString(savedNetwork.benchmarkName, "saved benchmark name");
   const registry = options.registry;
-  {
-    return attachNetwork(loadResolvedConfig(source, absolutePath, {}, env, options, {}, registry), network, benchmarkName);
-  }
+  return attachNetwork(loadResolvedConfig(source, absolutePath, {}, env, options, {}, registry), network, benchmarkName);
 }
 
 function attachNetwork(loaded: LoadedConfig, network: import("../core/contracts/network.js").NetworkDocument, benchmarkName?: string): LoadedConfig {
@@ -266,14 +247,19 @@ function loadResolvedConfig(
 ): LoadedConfig {
   const deployment = normalized.deployment === undefined ? undefined : parseDeployment(normalized.deployment);
   const rawServices = expectRecord(normalized.services, "services");
-  const route = expectRecord(normalized.solver, "solver").service;
-  const solverService = route === undefined ? undefined : expectNonEmptyString(route, "solver.service");
+  const selections = expectRecord(normalized.components, "components");
+  const route = typeof normalized.runtimeSlot === "string" ? expectRecord(selections[normalized.runtimeSlot], "runtime").service : undefined;
+  const activeService = route === undefined ? undefined : expectNonEmptyString(route, "runtime service");
+  const routes = new Set(Object.values(selections).map(value => expectRecord(value, "component").service));
   for (const [key, field] of [["model", "name"], ["endpoint", "endpoint"], ["apiKey", "apiKey"], ["apiKeyEnv", "apiKey"]] as const)
-    if (overrides[key] !== undefined) origins[`services.${solverService}.${field}`] = "CLI override";
-  const verifierService = normalized.verifier === undefined ? undefined : expectRecord(normalized.verifier, "verifier").service;
+    if (overrides[key] !== undefined) origins[`services.${activeService}.${field}`] = "CLI override";
   const variables = { ...env, EVALUATOR_CACHE_DIR: env.EVALUATOR_CACHE_DIR ?? join(env.XDG_CACHE_HOME ?? (process.platform === "win32" ? env.LOCALAPPDATA ?? join(homedir(), "AppData", "Local") : join(homedir(), ".cache")), "arsi-evaluator") };
-  const judgeInput = expectRecord(expectRecord(normalized.benchmark, "benchmark").config, "benchmark.config").judgeService;
-  const judgeService = judgeInput === undefined ? undefined : expectNonEmptyString(expandVariables(judgeInput, variables), "benchmark.config.judgeService");
+  const settings = expectRecord(expectRecord(normalized.benchmark, "benchmark").config, "benchmark.config");
+  const definition = registry.configCatalog().protocols.get(expectNonEmptyString(normalized.protocol, "protocol"));
+  const fields = definition?.benchmarkServiceFields?.filter(key => Object.hasOwn(settings, key)) ?? [];
+  if (JSON.stringify(fields) !== JSON.stringify(normalized.benchmarkServiceFields ?? []))
+    throw new TypeError("Benchmark service references differ from the selected protocol");
+  for (const key of fields) routes.add(expectNonEmptyString(expandVariables(settings[key], variables), "benchmark.config." + key));
   const services: Record<string, ModelConfig> = {};
   const auths: Record<string, RuntimeAuth> = {};
   const references: Record<string, string> = {};
@@ -284,45 +270,45 @@ function loadResolvedConfig(
       continue;
     }
     const binding = resolveServiceAuth(raw, variables, `services.${name}`,
-      name === solverService || name === verifierService || name === judgeService, options.allowMissingAuth === true);
+      routes.has(name), options.allowMissingAuth === true);
     services[name] = binding.model;
     references[name] = binding.reference;
     if (binding.auth) auths[name] = binding.auth;
   }
-  if (solverService !== undefined && !services[solverService]?.nativeAuth && !auths[solverService]) throw new TypeError(`solver service ${solverService} has no credentials`);
   const { services: _services, ...publicConfig } = normalized;
   const expanded = expectRecord(expandVariables(publicConfig, variables), "configuration");
   const experiment = parseEffectiveConfig({ ...expanded, services });
+  validateProtocolOptions(experiment.protocol, definition, experiment.protocolOptions);
+  definition?.validateResolved?.(experiment, value =>
+    Object.values(auths).some(auth => auth.value.length >= 4 && value.includes(auth.value)));
   for (const [name, model] of Object.entries(services)) {
     if (!model.nativeAuth) continue;
-    const solver = experiment.solver.name;
-    if (name !== solverService || !["codex", "claudecode", "kimicode", "zcode"].includes(solver) ||
-        (experiment.mode ?? "harness") !== "harness" || deployment || experiment.scheduler.name !== "local" ||
+    const selected = experiment.components[experiment.runtimeSlot ?? ""];
+    const solver = selected?.name;
+    if (!selected || !solver || name !== activeService || !["codex", "claudecode", "kimicode", "zcode"].includes(solver) ||
+        experiment.protocol !== "harness" || deployment || experiment.scheduler.name !== "local" ||
         !["local", "docker"].includes(experiment.environment.name))
       throw new TypeError("Native authentication requires a supported Harness solver with local scheduling and Local or Docker execution");
-    const policy = experiment.solver.config;
-    if (policy.runtime !== undefined && !Object.hasOwn(expectRecord(policy.runtime, "benchmark.solver.config.runtime"), "version"))
-      throw new TypeError("Native authentication requires an official CLI release. Set benchmark.solver.config.runtime.version or omit runtime.");
+    const policy = selected.config;
+    if (policy.runtime !== undefined && !Object.hasOwn(expectRecord(policy.runtime, "evaluation.solver.config.runtime"), "version"))
+      throw new TypeError("Native authentication requires an official CLI release. Set evaluation.solver.config.runtime.version or omit runtime.");
     if (model.retry || (solver === "codex" && (model.maxTokens || policy.maxTokens || policy.tools === "none")) ||
         (["kimicode", "zcode"].includes(solver) && (model.maxTokens || policy.maxTokens || model.contextWindow || policy.contextWindow || policy.tools === "none")) ||
         (solver === "claudecode" && model.reasoningEffort === "minimal"))
       throw new TypeError(`${solver} native authentication cannot enforce the requested retry, token, effort or tool limits`);
   }
-  const nativeArgs = experiment.benchmark.config.nativeArgs;
-  if (Array.isArray(nativeArgs) && nativeArgs.some(arg => typeof arg === "string" && Object.values(auths).some(auth => auth.value.length >= 4 && arg.includes(auth.value))))
-    throw new TypeError("benchmark.workload.args contains service credentials; use the target service binding");
   if (deployment) {
     const { kind: _kind, ...connection } = deployment;
     parseJobsConfig({ ...connection, ...experiment.scheduler.config });
   }
   experiment.output.directory = resolve(options.configDirectory ?? dirname(absolutePath), experiment.output.directory);
   if (options.validatePlugins !== false) {
-    const selections = ["benchmark", "environment", "solver", "scheduler", "store", "reporter"] as const;
+    const selections = ["benchmark", "environment", "scheduler", "store", "reporter"] as const;
     for (const role of selections) {
       if (role === "scheduler" && deployment) continue;
       registry.validate(role, experiment[role]);
     }
-    if (experiment.verifier) registry.validate("verifier", experiment.verifier);
+    registry.validateDomain(experiment);
     for (const metric of experiment.metrics) registry.validate("metrics", metric);
   }
   const loaded = { ...(deployment === undefined ? {} : { deployment }), experiment, auths, persisted: persistedConfig(experiment, references, normalized), resolution: { origins } };

@@ -11,8 +11,9 @@ const allowed = {
   core: new Set(["core"]), config: new Set(["core", "config"]),
   infrastructure: new Set(["core", "config", "infrastructure"]),
   runtimes: new Set(["core", "config", "infrastructure", "runtimes"]),
-  plugins: new Set(["core", "config", "infrastructure", "runtimes", "plugins"]),
-  application: new Set(["core", "config", "infrastructure", "runtimes", "plugins", "application"]),
+  domains: new Set(["core", "config", "infrastructure", "runtimes", "plugins", "domains"]),
+  plugins: new Set(["core", "config", "infrastructure", "runtimes", "plugins", "domains"]),
+  application: new Set(["core", "config", "infrastructure", "runtimes", "plugins", "domains", "application"]),
   cli: new Set(["application", "core", "cli"]),
 };
 
@@ -49,7 +50,21 @@ export function inspectDependencies(directory = root) {
   const graph = new Map(files.map(file => [file, []]));
   const violations = new Set();
   try { for (const file of files) {
-    for (const edge of imports(program.getSourceFile(resolve(src, file)))) {
+    const source = program.getSourceFile(resolve(src, file));
+    const contracts = [
+      [/^core\/contracts\/(?:environment|protocol)\.ts$/u, /(?:purpose|phase):\s*["'](?:solve|verify)["']/u],
+      [/^core\/(?:errors\/classify|execution\/attempt)\.ts$/u, /RAY_HEARTBEAT_TIMEOUT/u],
+      [/^core\/contracts\/reporter\.ts$/u, /\blines\??:\s*(?:readonly )?string\[\]/u],
+      [/^domains\/[^/]+\/(?:reporting\.ts|reporters\/)/u, /plugins\/reporters\//u],
+      [/^core\/(execution|resources)\//u, /(?:benchmark|protocol)\.name\s*={2,3}\s*["']/u],
+      [/^application\/plugins\/registry\.ts$/u, /Object\.defineProperties\s*\(/u],
+      [/^plugins\/reporters\//u, /resultSchema|["'](?:agentx-performance|aisbench-performance|operator\.evaluation)["']/u],
+      [/^application\/diagnostics\/network-plan\.ts$/u, /(?:benchmark|solver)\.name|npmSolvers/u],
+      [/^core\/execution\/evidence\.ts$/u, /agent\/(?:trajectory|session)\./u],
+    ];
+    if (contracts.some(([where, disallowed]) => where.test(file) && disallowed.test(source.text)))
+      violations.add("domain coupling:" + file);
+    for (const edge of imports(source)) {
       const name = edge.specifier;
       if (name === "arsi-evaluator" || name.startsWith("arsi-evaluator/")) {
         violations.add(`boundary:${file} -> ${name}`); continue;
@@ -67,6 +82,16 @@ export function inspectDependencies(directory = root) {
       if (["index.ts", "cli.ts"].includes(file)) continue;
       const from = file.split("/")[0], to = target.split("/")[0];
       const set = allowed[from];
+      // Runtime bridges implement the public Harness types. They may never load a domain implementation.
+      if (from === "runtimes" && edge.typeOnly && /^domains\/harness\/contracts\/[^/]+\.ts$/u.test(target)) continue;
+      if (/^domains\/harness\/contracts\//u.test(file) && (!edge.typeOnly || (to !== "core" && !/^domains\/(?:harness\/contracts\/|shared\/verdict\.ts$)/u.test(target))))
+        violations.add("boundary:" + file + " -> " + target);
+      if (to === "domains") {
+        const domain = file.split("/")[1], dependency = target.split("/")[1];
+        const composition = ["application/report/compare-recommendation.ts", "plugins/index.ts", "plugins/benchmarks/index.ts", "plugins/metrics/index.ts"].includes(file);
+        if (from === "domains" ? dependency !== domain && dependency !== "shared" : !composition)
+          violations.add("boundary:" + file + " -> " + target);
+      }
       const impure = to === "config" && !["config", "application"].includes(from) && !pureConfig.has(target.slice(7, -extname(target).length));
       const orchestration = ["infrastructure", "runtimes", "config"].includes(from) && /^core\/execution\//.test(target);
       if (!set || !set.has(to) || impure || orchestration || target === "index.ts") violations.add(`boundary:${file} -> ${target}`);

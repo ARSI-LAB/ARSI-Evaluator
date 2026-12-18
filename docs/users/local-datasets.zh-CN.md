@@ -2,7 +2,7 @@
 
 > [English](local-datasets.md) | 中文
 
-提前下载数据后，可让 Evaluator 直接读取本地文件。指定本地来源后不请求远端题库；文件缺失、格式错误或内容变化会报错，不回退下载。未指定时继续使用题库默认下载地址。CLI 和 SDK 使用同一份实验 YAML。
+本地数据要填在哪个字段，取决于测什么。做题时指定题库来源，AgentX 指定回放文件，算子评测指定候选清单。只修改相应字段，保留原有实验的其他设置。缺失或损坏的本地数据会报错。改用本地来源后请新开运行。
 
 ## WorkBuddy、Terminal-Bench 和其他 Harbor 题库
 
@@ -32,7 +32,7 @@ benchmark:
       path: ./data/terminalbench4/tasks
 ```
 
-修改 `source.kind` 会替换原来的归档来源参数，不需要再填写 `url`、`sha256` 或归档 `root`。原 Profile 的 `tasks`、题数、评分和验证配置仍然生效。仅保留部分任务时，须明确调整 `tasks.expectedCount`；选题限制 `run.maxTasks` 不会修改完整数据集的题数校验。自定义 Harbor 结构见[Harbor 指南](benchmarks/harbor.zh-CN.md)。
+修改 `source.kind` 会替换原来的归档来源参数，不需要再填写 `url`、`sha256` 或归档 `root`。原 Profile 的 `tasks`、题数、评分和验证配置仍然生效。仅保留部分任务时，须明确调整 `tasks.expectedCount`；选题限制 `run.maxUnits` 不会修改完整数据集的题数校验。自定义 Harbor 结构见[Harbor 指南](benchmarks/harbor.zh-CN.md)。
 
 ## Hugging Face 记录型题库
 
@@ -69,7 +69,7 @@ benchmark:
 | DROP | `benchmark.config.localPath` 指向发布的 `.zip`，或解压后的父目录（含 `drop_dataset/drop_dataset_train.json`、`drop_dataset/drop_dataset_dev.json`） |
 | Kernel | `benchmark.config.manifest` 指向本地题目清单，清单中声明参考实现与候选文件；见 [Kernel 指南](benchmarks/kernel-npu.zh-CN.md) |
 
-AgentX 本地数据的 revision 记录为 `local:<内容摘要>`，不伪装成 Hugging Face commit。Tokenizer、Harness 和模型服务仍使用各自已有配置。
+AgentX 的本地来源标记为 `local:<内容摘要>`。仍需配置 `evaluation.target` 和 `evaluation.workload`，用 `evaluation.target.load.tokenizer` 指定分词器。AISBench 的数据文件在发压机上，路径和图文数据清单的写法见 [AISBench 指南](benchmarks/aisbench.zh-CN.md)。
 
 ## 路径、验证和限制
 

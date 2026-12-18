@@ -4,21 +4,23 @@
 
 这个例子新增一个叫 `fixed-answer` 的内置 Solver。它把 YAML 里写好的答案返回给评测框架，然后用一道本地选择题跑完整流程。
 
-需要改两处源码。新建 `src/plugins/solvers/fixed-answer.ts`，再在 `src/plugins/solvers/index.ts` 注册它。测试用的 CSV 和 YAML 都放在 `.scratch/solver-example/`。下文的命令在仓库根目录的 Bash 或 WSL 中运行，先按[安装指南](../users/installation.zh-CN.md)装好依赖。
+需要改两处源码。新建 `src/domains/harness/solvers/fixed-answer.ts`，再在 `src/domains/harness/solvers/index.ts` 注册它。测试用的 CSV 和 YAML 都放在 `.scratch/solver-example/`。下文的命令在仓库根目录的 Bash 或 WSL 中运行，先按[安装指南](../users/installation.zh-CN.md)装好依赖。
 
-![在现有 Solver 角色下新增并注册内置实现，通过 YAML 中的 benchmark.solver.name 选择它](imgs/03-flowchart-add-solver.png)
+这个组件属于 `harness`，用 `registerComponent(solverContract, …)` 注册，用 `evaluation.solver.name` 选择。若要接入发压工具或测试已有算子，请看[插件入口](add-built-in-plugin.md)。
+
+![实现 fixed-answer，通过 solverContract 注册，在 evaluation.solver.name 中选择它](imgs/03-flowchart-add-solver.png)
 
 ## 最小示例
 
 ### 1. 写一个直接返回答案的 Solver
 
-创建 `src/plugins/solvers/fixed-answer.ts`。`parseFixedAnswerConfig()` 只接收一个非空的 `answer` 字符串。`solve()` 返回这段文字，并保存两份文件，供评测框架记录本次执行。
+创建 `src/domains/harness/solvers/fixed-answer.ts`。`parseFixedAnswerConfig()` 只接收一个非空的 `answer` 字符串。`solve()` 返回这段文字，并保存两份文件，供评测框架记录本次执行。
 
 ```ts
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { TrajectoryWriter } from "../../core/artifacts/trajectory.js";
-import type { Solver } from "../../core/contracts/solver.js";
+import { TrajectoryWriter } from "../../../core/artifacts/trajectory.js";
+import type { Solver } from "../contracts/solver.js";
 
 export function parseFixedAnswerConfig(value: unknown): { answer: string } {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
@@ -38,9 +40,9 @@ export function createFixedAnswerSolver(config: { answer: string }): Solver {
       const { key, paths, signal } = context;
       signal.throwIfAborted();
       const usage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
-      await writeFile(join(paths.agent, "session.jsonl"), JSON.stringify({ taskId: input.id, answer: config.answer }) + "\n",
+      await writeFile(join(paths.execution, "session.jsonl"), JSON.stringify({ unitId: input.id, answer: config.answer }) + "\n",
         { encoding: "utf8", mode: 0o600, signal });
-      const writer = new TrajectoryWriter(join(paths.agent, "trajectory.json"), key);
+      const writer = new TrajectoryWriter(join(paths.execution, "trajectory.json"), key);
       try {
         await writer.append("start", { solver: "fixed-answer", prompt: input.prompt });
         await writer.append("usage", usage);
@@ -54,7 +56,7 @@ export function createFixedAnswerSolver(config: { answer: string }): Solver {
 
 ### 2. 让 Evaluator 识别 `fixed-answer`
 
-在 [`src/plugins/solvers/index.ts`](../../src/plugins/solvers/index.ts) 顶部加上这条导入。
+在 [`src/domains/harness/solvers/index.ts`](../../src/domains/harness/solvers/index.ts) 顶部加上这条导入。
 
 ```ts
 import { createFixedAnswerSolver, parseFixedAnswerConfig } from "./fixed-answer.js";
@@ -63,7 +65,7 @@ import { createFixedAnswerSolver, parseFixedAnswerConfig } from "./fixed-answer.
 在同一个文件已有的 `apply(ctx)` 函数里加上这一行。第二个参数 `fixed-answer` 就是下一步写进 YAML 的名字。
 
 ```ts
-ctx.evaluator.register("solver", "fixed-answer", parseFixedAnswerConfig, createFixedAnswerSolver);
+ctx.evaluator.registerComponent(solverContract, "fixed-answer", parseFixedAnswerConfig, createFixedAnswerSolver);
 ```
 
 ### 3. 准备一道本地题和实验配置
@@ -75,7 +77,7 @@ Question,Correct Answer,Incorrect Answer 1,Incorrect Answer 2,Incorrect Answer 3
 What is 6 times 7?,42,36,40,49
 ```
 
-在同一目录创建 `experiment.yaml`。`benchmark.config.localPath` 指向刚才的 CSV。`benchmark.solver.name` 选中第 2 步注册的 Solver，`benchmark.solver.config.answer` 是它会返回的文字。
+在同一目录创建 `experiment.yaml`。`benchmark.config.localPath` 指向刚才的 CSV。`evaluation.solver.name` 选中第 2 步注册的 Solver，`evaluation.solver.config.answer` 是它会返回的文字。
 
 ```yaml
 services:
@@ -87,16 +89,17 @@ benchmark:
   name: gpqa
   config:
     localPath: ./gpqa.csv
+environment: local
+run:
+  maxUnits: 1
+output:
+  directory: ./results
+evaluation:
   solver:
     name: fixed-answer
     service: default
     config:
       answer: "Answer: A"
-environment: local
-run:
-  maxTasks: 1
-output:
-  directory: ./results
 ```
 
 ### 4. 检查配置，再跑一道题
@@ -113,8 +116,8 @@ node dist/cli.js run .scratch/solver-example/experiment.yaml
 
 怎么知道跑通了？
 
-- `inspect` 输出里的 `experiment.benchmark.solver.name` 是 `fixed-answer`。
-- `run` 输出结果目录。在其中找到本次 attempt 的 `result.json`，确认 `solve.finalText` 是 `Answer: A`、`executionStatus` 是 `completed`、`scoreStatus` 是 `valid`。GPQA 会打乱选项，分数为 0 也可以通过这次检查。
+- `inspect` 输出里的 `experiment.evaluation.solver.name` 是 `fixed-answer`。
+- `run` 输出结果目录。在其中找到本次 attempt 的 `result.json`，确认 `result.payload.solve.finalText` 是 `Answer: A`、`executionStatus` 是 `completed`、`assessment.status` 是 `valid`。GPQA 会打乱选项，分数为 0 也可以通过这次检查。
 - 在同一个 attempt 目录确认有 `agent/trajectory.json` 和 `agent/session.jsonl`。
 
 想确认配置校验生效，可以把 `answer` 换成数字，再跑一次 `inspect`，预期会报错。

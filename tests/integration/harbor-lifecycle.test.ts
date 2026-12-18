@@ -1,3 +1,5 @@
+import { testUnits } from "../fixtures/results/units.js";
+import { harnessResult } from "../../src/domains/harness/result.js";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -19,14 +21,14 @@ async function setup(shared: boolean, hookCode = 0) {
   const environment = value.components.environment.prepare.bind(value.components.environment);
   value.components.environment.prepare = async (...args) => {
     const session = await environment(...args);
-    session.transitionToVerification = async () => { value.events.push("transition"); };
+    session.enterPrivateAccess = async () => { value.events.push("transition"); };
     session.quiesce = async () => { value.events.push("quiesce"); };
     session.start = async (): Promise<ProcessHandle> => { value.events.push("hook"); return { stdout: (async function* () {})(), stderr: (async function* () {})(), done: Promise.resolve({ code: hookCode, signal: null }), async stop() {} }; };
     return session;
   };
   value.components.benchmark.verify = async (_task, _solve, session) => { value.events.push("verify"); expect(session?.id).toBe(shared ? "solve-id" : "verify-id"); return { score: 1, passed: true, details: {} }; };
-  await value.components.store.create(value.config.experiment.output.directory, { ...storeRun, source, taskIds: ["a"] }, {});
-  const run = (options: RunTaskOptions = {}) => runTask(onDemand({ runId: storeRun.runId, taskId: "a", attemptId: "first", ref: { id: "a", recordKey: "a" }, configFingerprint: storeRun.configFingerprint }), value.components, source, new AbortController().signal, options);
+  await value.components.store.create(value.config.experiment.output.directory, { ...storeRun, source, units: testUnits(["a"]) }, {});
+  const run = (options: RunTaskOptions = {}) => runTask(onDemand({ runId: storeRun.runId, unitId: "a", attemptId: "first", ref: { id: "a", recordKey: "a" }, configFingerprint: storeRun.configFingerprint }), value.components, source, new AbortController().signal, options);
   return { ...value, run };
 }
 
@@ -49,7 +51,7 @@ test("separate verification without declared artifacts prepares grading without 
   const prepare = value.components.benchmark.prepare.bind(value.components.benchmark);
   value.components.benchmark.prepare = async (...args) => ({ ...await prepare(...args), transfer: null });
   const record = await value.run();
-  expect(record).toMatchObject({ executionStatus: "completed", scoreStatus: "valid", verdict: { score: 1 }, collection: { artifacts: "not-produced" } });
+  expect(record).toMatchObject({ executionStatus: "completed", assessment: { status: "valid" }, result: { payload: { verdict: { score: 1 } } }, collection: { groups: expect.not.objectContaining({ "work-products": expect.anything() }) } });
   expect(value.events.filter(event => ["hook", "solve.cleanup", "verify.environment", "verify"].includes(event)))
     .toEqual(["hook", "solve.cleanup", "verify.environment", "verify"]);
   expect(value.events).not.toContain("export"); expect(value.events).not.toContain("restore");
@@ -68,15 +70,18 @@ test("unconfigured collection keeps a shared-workspace submission readable and p
   value.components.benchmark.verify = async (_task, _result, session) => {
     if (!session) throw new Error("Missing shared grading environment");
     expect(await readFile(join(session.workdir, "result.md"), "utf8")).toBe("delivered answer");
-    verifierOutput = join(session.verifierOutputDir, "score.json");
+    verifierOutput = join(session.validationOutputDir, "score.json");
     await writeFile(verifierOutput, '{"reward":1}\n');
     return { score: 1, passed: true, details: {} };
   };
   const record = await value.run();
-  expect(record).toMatchObject({ executionStatus: "completed", scoreStatus: "valid", collection: { trajectory: "complete", artifacts: "not-produced" } });
+  expect(record).toMatchObject({ executionStatus: "completed", assessment: { status: "valid" }, collection: { groups: { "execution-trace": { status: "complete" } } } });
   expect(record.warnings ?? []).toEqual([]);
   expect(value.events).not.toContain("export");
-  expect(await readFile(verifierOutput, "utf8")).toContain('"reward":1');
+  await expect(readFile(verifierOutput)).rejects.toMatchObject({ code: "ENOENT" });
+  const published = join(value.config.experiment.output.directory, storeRun.runId, "tasks",
+    testUnits(["a"])[0]!.directory, "attempts", "first", "verifier", "score.json");
+  expect(await readFile(published, "utf8")).toContain('"reward":1');
 });
 
 test("solver failure still runs declared collect hooks when artifact collection is disabled", async () => {
@@ -92,7 +97,7 @@ test("solver failure still runs declared collect hooks when artifact collection 
 
 test("collect failure is an invalid attempt, preserves evidence and never verifies", async () => {
   const value = await setup(false, 4); const record = await value.run();
-  expect(record.executionStatus).toBe("failed"); expect(record.verdict).toBeNull();
+  expect(record.executionStatus).toBe("failed"); expect(harnessResult(record)?.verdict).toBeNull();
   expect(value.events.filter(event => event === "hook")).toHaveLength(1);
   expect(value.events).toContain("export"); expect(value.events).toContain("solve.cleanup");
 });
@@ -102,7 +107,7 @@ test("a solver failure still executes collect once and exports partial evidence"
   const solve = value.components.solver.solve.bind(value.components.solver);
   value.components.solver.solve = async (...args) => { await solve(...args); throw new Error("solver failed"); };
   const record = await value.run();
-  expect(record).toMatchObject({ executionStatus: "failed", verdict: null, collection: { artifacts: "complete" } });
+  expect(record).toMatchObject({ executionStatus: "failed", result: { payload: { verdict: null } }, collection: { groups: { "work-products": { status: "complete" } } } });
   expect(value.events.filter(event => ["hook", "export", "solve.cleanup", "commit"].includes(event)))
     .toEqual(["hook", "export", "solve.cleanup", "commit"]);
 });
@@ -112,7 +117,7 @@ test.each(["hook", "transition", "quiesce"] as const)("a timeout followed by %s 
   const prepare = value.components.environment.prepare.bind(value.components.environment);
   value.components.environment.prepare = async (...args) => {
     const session = await prepare(...args);
-    if (failure === "transition") session.transitionToVerification = async () => { value.events.push("transition"); throw new Error("transition failed"); };
+    if (failure === "transition") session.enterPrivateAccess = async () => { value.events.push("transition"); throw new Error("transition failed"); };
     if (failure === "quiesce") session.quiesce = async () => { value.events.push("quiesce"); throw new Error("quiesce failed"); };
     return session;
   };
@@ -120,8 +125,8 @@ test.each(["hook", "transition", "quiesce"] as const)("a timeout followed by %s 
     await new Promise<void>((_resolve, reject) => context.signal.addEventListener("abort", () => reject(context.signal.reason), { once: true }));
     throw new Error("unreachable");
   };
-  const record = await value.run({ solveTimeoutSeconds: 0.05 });
-  expect(record).toMatchObject({ executionStatus: "failed", scoreStatus: "invalid", verdict: null, cleanupStatus: "cleaned" });
+  const record = await value.run({ protocolOptions: { solveTimeoutSeconds: 0.05 } });
+  expect(record).toMatchObject({ executionStatus: "failed", assessment: { status: "unavailable" }, result: { payload: { verdict: null } }, cleanupStatus: "cleaned" });
   expect(attemptTimeoutKind(record)).toBeNull();
   expect(record.errors[0]?.code).toBe("SOLVER_AGENT_TIMEOUT");
   expect(record.errors.some(error => error.phase === "collect")).toBe(true);
@@ -129,11 +134,11 @@ test.each(["hook", "transition", "quiesce"] as const)("a timeout followed by %s 
   expect(value.events).toContain("solve.cleanup");
   if (failure === "quiesce") {
     expect(value.events).not.toContain("export");
-    expect(record.collection.artifacts).toBe("missing");
+    expect((record.collection.groups["work-products"]?.status ?? "not-produced")).toBe("missing");
   } else {
     expect(value.events.filter(event => ["transition", "hook", "quiesce", "export"].includes(event)))
       .toEqual(failure === "hook" ? ["transition", "hook", "quiesce", "export"] : ["transition", "transition", "quiesce", "export"]);
-    expect(record.collection.artifacts).toBe("complete");
+    expect((record.collection.groups["work-products"]?.status ?? "not-produced")).toBe("complete");
   }
 });
 
@@ -145,5 +150,5 @@ test("shared verification snapshots declared deliverables before grading without
   const record = await value.run();
   expect(record.executionStatus).toBe("completed");
   expect(value.events.filter(event => ["hook", "export", "verify"].includes(event))).toEqual(["hook", "export", "verify"]);
-  expect(value.events).not.toContain("restore"); expect(record.collection.artifacts).toBe("complete");
+  expect(value.events).not.toContain("restore"); expect((record.collection.groups["work-products"]?.status ?? "not-produced")).toBe("complete");
 });

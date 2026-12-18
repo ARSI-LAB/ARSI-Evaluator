@@ -1,8 +1,11 @@
+import { renderReportSection } from "../../src/plugins/reporters/blocks.js";
+import { diagnosticBlocks, type Content } from "../../src/domains/shared/report-blocks.js";
+const markdown = (items: Content[]) => renderReportSection({ id: "test", blocks: diagnosticBlocks(items) }).join("\n");
 import { expect, test } from "vitest";
-import { normalizeTelemetry, parseTelemetry, parseTelemetryConfig } from "../../src/plugins/benchmarks/inference-engine/agentx/evidence/telemetry.js";
-import { parseAgentXReplayConfig } from "../../src/plugins/solvers/agentx-replay.js";
-import { normalizeAgentXExport, parseAgentXSummary } from "../../src/plugins/benchmarks/inference-engine/agentx/evidence/summary.js";
-import { renderAgentXTables } from "../../src/plugins/reporters/agentx-tables.js";
+import { normalizeTelemetry, parseTelemetry, parseTelemetryConfig } from "../../src/domains/inference-engine/benchmarks/agentx/evidence/telemetry.js";
+import { parseAgentXReplayConfig } from "../../src/domains/inference-engine/drivers/agentx-replay.js";
+import { normalizeAgentXExport, parseAgentXSummary } from "../../src/domains/inference-engine/benchmarks/agentx/evidence/summary.js";
+import { renderAgentXTables } from "../../src/domains/inference-engine/reporters/agentx-tables.js";
 import { serverMetricsEvidence, telemetryConfig } from "../fixtures/agentx/server-metrics.js";
 import { profileExport, workload, lexicon } from "../fixtures/agentx/export.js";
 
@@ -25,7 +28,7 @@ test("keeps upstream counter deltas, phase statistics, labels and exact windows"
   expect(parseTelemetry(telemetry)).toEqual(telemetry);
   const summary = { ...normalizeAgentXExport(profileExport(), workload, lexicon), telemetry };
   expect(parseAgentXSummary(summary)).toEqual(summary);
-  const report = renderAgentXTables({ applicable: true, points: [{ taskId: "point", status: "completed", measurement: summary }] }).join("\n");
+  const report = markdown(renderAgentXTables({ applicable: true, points: [{ unitId: "point", status: "completed", measurement: summary }] }));
   expect(report).toContain("物理 NPU 4 / chip 0");
   expect(report).toContain("0.75");
   expect(report).toContain("指定设备与芯片的观察值");
@@ -40,7 +43,7 @@ test("unavailable exports and missing profiling samples preserve the session res
   expect(telemetry.collectionErrors).toBe(5);
   const summary = { ...normalizeAgentXExport(profileExport(), workload, lexicon), telemetry };
   expect(parseAgentXSummary(summary).profiling.ttft?.mean).toBe(12);
-  const report = renderAgentXTables({ applicable: true, points: [{ taskId: "point", status: "completed", measurement: summary }] }).join("\n");
+  const report = markdown(renderAgentXTables({ applicable: true, points: [{ unitId: "point", status: "completed", measurement: summary }] }));
   expect(report).toContain("No profiling samples");
   expect(report).not.toContain("联合验收");
 });
@@ -55,7 +58,7 @@ test("transient collector failures are reported once without invalidating availa
   expect(parseTelemetry(telemetry)).toEqual(telemetry);
   const summary = { ...normalizeAgentXExport(profileExport(), workload, lexicon), telemetry };
   expect(parseAgentXSummary(summary)).toMatchObject({ upstreamSubmissionValid: true, comparable: true });
-  const report = renderAgentXTables({ applicable: true, points: [{ taskId: "point", status: "completed", measurement: summary }] }).join("\n");
+  const report = markdown(renderAgentXTables({ applicable: true, points: [{ unitId: "point", status: "completed", measurement: summary }] }));
   expect(report).toContain("监控抓取失败次数：5");
   expect(report).not.toContain("联合验收");
   expect(report).not.toContain("5 collection errors");
@@ -97,7 +100,7 @@ test("counter reset handling remains upstream-owned and zero queries produce no 
   if (queries) queries.stats.total = 0;
   const telemetry = normalizeTelemetry(telemetryConfig, "fixture-model", evidence);
   const summary = { ...normalizeAgentXExport(profileExport(), workload, lexicon), telemetry };
-  const report = renderAgentXTables({ applicable: true, points: [{ taskId: "point", status: "completed", measurement: summary }] }).join("\n");
+  const report = markdown(renderAgentXTables({ applicable: true, points: [{ unitId: "point", status: "completed", measurement: summary }] }));
   expect(report).toMatch(/prefix cache 命中率.*\| ratio \| —/u);
   expect(report).not.toMatch(/NaN|Infinity/u);
 });
@@ -136,7 +139,7 @@ function localEvidence() {
 const localConfig = () => parseTelemetryConfig({ vllm: telemetryConfig.vllm, ascend: { mode: "local",
   devices: [{ deviceId: 4 }, { deviceId: 5, chipId: 1 }, { deviceId: 6 }] } });
 
-test("v2 preserves per-chip metrics and discovery failures and still reads historical v1", () => {
+test("v2 preserves per-chip metrics and discovery failures and rejects v1", () => {
   const telemetry = normalizeTelemetry(localConfig(), "fixture-model", localEvidence());
   expect(telemetry.schemaVersion).toBe(2);
   expect(telemetry.sources.map(source => source.status)).toEqual(["complete", "complete", "complete", "unavailable"]);
@@ -144,10 +147,10 @@ test("v2 preserves per-chip metrics and discovery failures and still reads histo
   expect(telemetry.sources[3]).toMatchObject({ deviceId: 6, endpoint: null, samples: 0, series: [] });
   expect(parseTelemetry(telemetry)).toEqual(telemetry);
   const legacy = { ...normalizeTelemetry(telemetryConfig, "fixture-model", serverMetricsEvidence()), schemaVersion: 1 };
-  expect(parseTelemetry(legacy)).toEqual({ ...legacy, schemaVersion: 2 });
+  expect(() => parseTelemetry(legacy)).toThrow(/telemetry/);
   expect(legacy.schemaVersion).toBe(1);
   const hardware = legacy.sources.find(source => source.kind === "ascend");
-  expect(() => parseTelemetry({ ...legacy, sources: [hardware, { ...hardware, deviceId: 5 }] })).toThrow(/historical/);
+  expect(() => parseTelemetry({ ...legacy, sources: [hardware, { ...hardware, deviceId: 5 }] })).toThrow(/telemetry/);
   expect(() => parseTelemetry({ ...telemetry, schemaVersion: 1 })).toThrow();
   const failed = normalizeTelemetry(localConfig(), "fixture-model", null);
   expect(failed.sources).toHaveLength(4);
@@ -186,14 +189,14 @@ test("local bridge identities reject unselected devices, endpoints, duplicates a
 test("report separates per-chip availability and does not impose joint acceptance on single-source measurements", () => {
   const summary = { ...normalizeAgentXExport(profileExport(), workload, lexicon),
     telemetry: normalizeTelemetry(localConfig(), "fixture-model", localEvidence()) };
-  const report = renderAgentXTables({ applicable: true, points: [{ taskId: "point", status: "completed", measurement: summary }] }).join("\n");
+  const report = markdown(renderAgentXTables({ applicable: true, points: [{ unitId: "point", status: "completed", measurement: summary }] }));
   expect(report).toContain("#### NPU 4 / chip 0");
   expect(report).toContain("#### NPU 5 / chip 1");
   expect(report).toContain("#### NPU 6 / chip 未发现");
   expect(report).toContain("未启动");
   expect(report).toContain("NPU partial");
   const vllmOnly = { ...summary, telemetry: normalizeTelemetry({ vllm: telemetryConfig.vllm }, "fixture-model", serverMetricsEvidence()) };
-  const single = renderAgentXTables({ applicable: true, points: [{ taskId: "point", status: "completed", measurement: vllmOnly }] }).join("\n");
+  const single = markdown(renderAgentXTables({ applicable: true, points: [{ unitId: "point", status: "completed", measurement: vllmOnly }] }));
   expect(single).toContain("硬件指标未启用");
   expect(single).not.toContain("NPU");
   expect(single).not.toContain("联合验收");

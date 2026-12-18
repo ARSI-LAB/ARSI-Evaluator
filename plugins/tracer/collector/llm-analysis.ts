@@ -463,7 +463,7 @@ function runFacts(traces: Obj[], outcomes: Obj[]): [Obj, Refs] {
     });
   }
   const failed = outcomes
-    .filter(outcome => !outcome.success)
+    .filter(outcome => outcome.success != null && !outcome.success)
     .slice(0, MAX_FAILED_TASKS)
     .map(outcome => ({
       task_id: outcome.task_id,

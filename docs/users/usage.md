@@ -2,7 +2,7 @@
 
 > English | [中文](./usage.zh-CN.md)
 
-Start with the [two-question quick start](quick-start.md). This guide uses first-run.yaml. Merge fragments into existing fields; do not duplicate run:/benchmark: blocks.
+Task and model examples use `first-run.yaml` from the [two-question quick start](quick-start.md). Merge fragments into existing fields. For services, see [workloads and concurrency](benchmarks/inference-workloads.md). For kernels, see [manifests and operations](benchmarks/kernel-npu.md). All three share the [result guide](reference/results.md).
 
 ## Task Selection and Concurrency
 
@@ -10,11 +10,11 @@ Start with the [two-question quick start](quick-start.md). This guide uses first
 
 ```yaml
 run:
-  maxTasks: 2
+  maxUnits: 2
   timeoutSeconds: 300
 ```
 
-Omitting `maxTasks` runs all selected tasks. Confirm counts/budgets before removing sample limits for large runs.
+Omitting `maxUnits` runs all selected tasks. Confirm counts/budgets before removing sample limits for large runs.
 
 Add `run.offset` to start partway through; see [offset/count](config.md#task-offset-and-count).
 
@@ -22,7 +22,7 @@ Add `run.offset` to start partway through; see [offset/count](config.md#task-off
 
 ```yaml
 run:
-  maxTasks: 2
+  maxUnits: 2
   sampling:
     strategy: random
     seed: 42
@@ -33,22 +33,22 @@ Identical source/seed repeats selection. After source changes, seed alone cannot
 ### Preview and Save Actual Task IDs
 
 ```bash
-arsi-evaluator run first-run.yaml --dry-run > task-ids.json
+arsi-evaluator run first-run.yaml --dry-run > unit-ids.json
 ```
 
 dry-run locks sources, checks caches, downloads as needed, and enumerates without Solver execution. Output uses this JSON format; example GSM8K IDs differ from other benchmarks:
 
 ```json
-{"taskIds":["test:0","test:1"]}
+{"unitIds":["test:0","test:1"]}
 ```
 
 Select those IDs explicitly later:
 
 ```bash
-arsi-evaluator run first-run.yaml --task-ids-file task-ids.json
+arsi-evaluator run first-run.yaml --unit-ids-file unit-ids.json
 ```
 
-CLI ID files replace YAML IDs and clear offset/maxTasks/sampling. YAML `run.taskIds` still undergoes those later filters; omit all three to fix only the listed tasks.
+CLI ID files replace YAML IDs and clear offset/maxUnits/sampling. YAML `run.unitIds` still undergoes those later filters; omit all three to fix only the listed tasks.
 
 ### Warm Images Without Evaluation
 
@@ -60,15 +60,15 @@ arsi-evaluator warmup first-run.yaml
 arsi-evaluator warmup first-run.yaml --progress plain
 ```
 
-Selection follows taskIds/sampling/offset/maxTasks. It prepares solve/separate-verification/sidecar images, Evaluator runtimes, and Solver layers, using production pulls/builds/layer composition/network YAML/concurrency/budgets. Temporary build containers may install dependencies. Warmup calls no models, starts no solve/scoring sessions, and creates no evaluation results/metrics/reports.
+Selection follows unitIds/sampling/offset/maxUnits. It prepares solve/separate-verification/sidecar images, Evaluator runtimes, and Solver layers, using production pulls/builds/layer composition/network YAML/concurrency/budgets. Temporary build containers may install dependencies. Warmup calls no models, starts no solve/scoring sessions, and creates no evaluation results/metrics/reports.
 
 Final output contains one ready/failed count line followed by each failed task's ID, error code, and reason. Successful task details and the full JSON are omitted. An entirely successful warmup prints only the count line; failures return exit code `1`.
 
 For fixed IDs/external plugins:
 
 ```bash
-arsi-evaluator warmup first-run.yaml --task-ids-file task-ids.json --patch cordis.patch.yaml
-arsi-evaluator run first-run.yaml --task-ids-file task-ids.json --patch cordis.patch.yaml
+arsi-evaluator warmup first-run.yaml --unit-ids-file unit-ids.json --patch cordis.patch.yaml
+arsi-evaluator run first-run.yaml --unit-ids-file unit-ids.json --patch cordis.patch.yaml
 ```
 
 task-ids-file overrides selection exactly as run. Matching configuration, task versions, platform, and daemon reuse ready image IDs during later evaluations. Each attempt still starts its own container. If cleanup removes a prepared image, resuming triggers a new preparation round. Model keys are unnecessary, but model names/endpoints/bundle paths must be valid. Unlike dry-run's data download/enumeration, warmup accepts neither dry-run nor resume.
@@ -79,7 +79,7 @@ Update gateway/coordinator/workers and plugins together. Old gateways lack warmu
 
 Identical sources/order/nodes/slots produce matching warmup/run placements and reusable node caches. Runs still check fresh receipts and bind prepared nodes. Changes recompute placements; new nodes prepare as needed without cross-node cache moves. Shared bases/install layers may cache independently on multiple nodes. See [Ray preparation](concurrency.md#ray-node-preparation-and-execution).
 
-External plugins require benchmark.planRun()/scheduler.prepareTasks(); local environments require materialize(), remote schedulers setupPreparation(). Progress uses stderr; stdout JSON lists `taskIds`, `readyTaskIds`, `failures`, `preparationRounds`, `placements` (empty locally). All ready exits0, `failures` nonzero, cancellation130. Jobs saves warmup control/summary only, without evaluation runs/scores/reports.
+External plugins require benchmark.planRun()/scheduler.prepareUnits(); local environments require materialize(), remote schedulers setupPreparation(). Progress uses stderr; stdout JSON lists `unitIds`, `readyUnitIds`, `failures`, `preparationRounds`, `placements` (empty locally). All ready exits0, `failures` nonzero, cancellation130. Jobs saves warmup control/summary only, without evaluation runs/scores/reports.
 
 ### Delete Evaluation Images
 
@@ -126,7 +126,7 @@ scheduler:
 
 This runs at most two tasks simultaneously without changing total count. Higher concurrency adds rate-limit/memory/CPU/preparation pressure. Start at1; see [concurrency](concurrency.md) for batch/pipelines/slots.
 
-In `infer-engine` mode, select load points with `benchmark.concurrency`. AgentX uses `benchmark.workload.traces` for complete sessions. AISBench uses `benchmark.workload.requests` to limit inputs per point.
+In `infer-engine` mode, select load points with `evaluation.concurrency`. AgentX uses `evaluation.workload.traces` for complete sessions. AISBench uses `evaluation.workload.requests` to limit inputs per point.
 
 ## Budgets and Failure Handling
 
@@ -138,7 +138,7 @@ run:
 
 - `timeoutSeconds` is total per task. Harbor may also declare solve/verify/build limits; changing this alone does not override all upstream deadlines.
 - `onError: continue` continues ordinary failures; `abort` stops. Authentication/quota/resource/unconfirmed-cleanup faults may still end runs.
-- Networking retries bounded operations, not whole tasks. Configure model attempts via `services.<name>.retry.maxAttempts.` Removed `run.taskRetry` must be deleted from old YAML.
+- Network retries usually repeat the request. For confirmed truncated model responses with successful cleanup and other checks, Harness can restart a whole task up to twice. Supported adapters use `services.<name>.retry.maxAttempts` for request retries. See [network retries](network-retry.md).
 
 Wrong answers, ordinary timeouts, and preparation failures are not all retried. Do not overwrite historical attempts to improve scores. See [errors/recovery](reference/errors.md).
 
@@ -164,13 +164,15 @@ Supports --model/--endpoint/--api-key-env or literal --api-key. Last two are mut
 
 ## Resume and Rebuild Reports
 
+Only runs using `schemaVersion: 4` and `protocol.recovery: resume` can resume. Use the release that created older runs to inspect or report them. Start a fresh run when switching to this format. A single-run protocol still supports offline reporting.
+
 ```bash
 arsi-evaluator run first-run.yaml --resume
 arsi-evaluator run first-run.yaml --resume <RUN_ID>
 arsi-evaluator report results/first-run/<RUN_ID>
 ```
 
-Without ID, Evaluator finds resumable history; explicit IDs avoid mistakes. Evaluator code may be updated and rebuilt before resuming, with no extra flag; unfinished or invalid tasks use the updated code. Sources, experiment configuration, external plugins, candidate bundles, and harness versions must still match. Model/selection/preparation/concurrency changes need new runs.
+`--resume` takes a run ID. `report` takes the directory containing `manifest.json`. Omit the ID only when there is exactly one run in the output directory. Configuration, protocol identity, data source and external plugins must match. Start a new run after changing the model, selection, concurrency or preparation mode.
 
 When running from a source checkout, run `pnpm build` from the repository root after changing Evaluator code, then run the resume command. The CLI uses the build output in `dist/`; without rebuilding, it still runs the old code:
 
@@ -179,59 +181,34 @@ pnpm build
 arsi-evaluator run first-run.yaml --resume <RUN_ID>
 ```
 
-Resume no longer compares historical and current digests for the Evaluator package, builtin runtime, solver installation assets, or AgentX bridge code. The original manifest retains its version and solver provenance records; the scheduler receives the current code/runtime identity for this session. With Ray, the client, coordinator, and execution nodes must still deploy the same current version. Saved-result format validation and execution-mode compatibility checks still apply.
+Resume handles unconfirmed cleanup first, then restarts units without a complete evaluation from the beginning. Graded wrong answers and valid zeros from agent timeouts are skipped. Ray clients, coordinators and workers must have matching packages and plugins. Start a fresh experiment to repeat a service-bound load test.
 
-Resume recovers cleanup first, then creates attempts for unfinished/invalid tasks. Valid results, including valid agent-timeout zeros, skip solving. Failed AgentX points rerun wholly rather than continuing requests.
+`report` loads the protocol codec, metrics and reporter recorded for this run. Keep providers and versions available, preserve the full directory, and leave all evidence intact. Offline reporting does not call a model or rerun grading.
 
-`report` performs no solving/model authentication. External `report` plugins must remain available/version-matched. Keep full directories; changed manifests/content fail. Do not edit `result.json` to repair scores.
-
-Error classification/handling separates abnormal task and error-record counts and main/collection/cleanup failures. Multiple records can involve one task; row counts are not additive task totals. After solve timeout, complete required files with unfinished trajectories yield evidence warnings; missing/export-failed files remain collection errors. Historical rebuilds preserve original errors/scores, changing presentation only.
+Error classification/handling separates abnormal task and error-record counts and main/collection/cleanup failures. Multiple records can involve one task; row counts are not additive task totals. After solve timeout, complete required files with unfinished trajectories yield evidence warnings; missing/export-failed files remain collection errors.
 
 Tasks shows saved solve/verify actual seconds with two decimals. Solve includes pre-timeout execution, excluding preparation/verification/cleanup; performance displays measurement time. Missing/unexecuted phases show —. Error cells deduplicate codes per task; full text remains JSON. Evidence links point to results/manifests/recorded trajectories.
 
-Markdown reports show overview, scores, durations, model usage, current task results, and errors. They omit costs, historical attempts, rounds, and metric-field reference text. Saved data computes metrics without model-generated analysis; missing usage/timing stays unknown. Full/raw cost data remains metrics.json/manifest/task/trajectory JSON.
+![The report command reads saved results and recomputes metrics without calling the model](imgs/08-flowchart-results-reporting.png)
 
-New runs create new IDs with root report.md/metrics.json. Explicit resume retains IDs but writes `reports/resume-1/`,resume-2/; initial reports go to reports/initial/. Root always reflects latest, with `reports/current.json` pointing to current resume reports. Automatic retries during resume, standalone `retry`, and offline `report` update current reports without new directories. Existing revision-N history remains but no new revisions are created. Evidence links reference original task files.
+The run root contains `results.jsonl`, `metrics/index.json` and `report.md`. The first explicit resume preserves `reports/initial/`. Resumed editions use `reports/resume-N/` with `reports/current.json` pointing to the current edition. Automatic retries, targeted retries and offline rebuilds update it.
+
+Service-bound tests use single-run recovery. Follow the metric index to category files and inspect `data.points` for per-point status.
 
 ## Read Results
 
-![Local evidence forms snapshots; Metrics and Reporter build offline reports while resume retains attempts](imgs/08-flowchart-results-reporting.png)
+Open `report.md` in the run directory. If a score is missing, check selection and failures in `manifest.json` first. Find the relevant `result.json` and read `executionStatus`, `assessment` and `errors`. Each unit contributes at most one current result. Earlier attempts remain available. See [reading an evaluation](reference/results.md) for paths and fields.
 
-`Store` saves files; `ResultSnapshot` selects effective task results; Metrics computes; Reporter renders; `saveReport` persists through Store. Offline `report` uses the same path without Solver.
+| Question | Where to look |
+| --- | --- |
+| What was the answer and how was it graded? | Under `tasks/`, check `result.payload.solve`, `result.payload.verdict` and any `agent/`, `verifier/` and `artifacts/` files. See [scoring](reference/scoring.md) |
+| Is the load test complete and how fast is the service? | Under `measurements/`, inspect `result.payload.measurement`. Check coverage, errors and timing with [AgentX](benchmarks/agentx.md) or [AISBench](benchmarks/aisbench.md) |
+| Is the kernel correct and was it timed? | Under `kernels/`, interpret `assessment` and `result.payload.details` for the [selected operation](benchmarks/kernel-npu.md#choosing-an-operation) |
+| Were resources released and files collected? | `cleanupStatus`, `collection` and the adjacent `files.json` |
 
-Each run has a directory; attempts remain separate:
+Harness omits full prompts and reference answers from the result summary by default. To retain them, set `evaluation.includeTaskAnswer: true` and inspect `result.payload.task`. The `answer` field is only present if the benchmark discloses it. Multi-step tasks retain the last step. Check sessions, trajectories and files for task content before sharing.
 
-```text
-results/first-run/<RUN_ID>/
-├── report.md                 # Report to open first
-├── metrics.json              # Computed metrics
-├── manifest.json             # Status, selection, sources, and versions
-├── config.yaml               # Internal execution configuration, without credential values
-└── tasks/<task-directory>/attempts/<ATTEMPT_ID>/
-    ├── result.json           # Attempt execution, scoring, and cleanup
-    ├── files.json            # Evidence file manifest
-    ├── agent/                # Sessions, trajectories, process output
-    ├── verifier/             # Verification evidence
-    └── artifacts/            # Collected raw artifacts, possibly archived
-```
-
-Task directories may be hashed. Locate through report links/result task IDs, not assumed original-ID directory names.
-
-| Question | Location | Meaning |
-| --- | --- | --- |
-| Did the run finish? | Report/manifest status | `completed` means process completion, not all correct |
-| Did a task execute? | Execution status/errors in `result.json` | Timeout/cancellation/invalid are distinct |
-| What `score`? | verdict.score | Missing is not automatically0 |
-| Was binary correctness measured? | verdict.passed | `null` means unmeasured, not error/False |
-| Is scoring valid? | `scoreStatus` | Judge/infrastructure failure is not wrong answer |
-| Were resources released? | `cleanupStatus` | `unconfirmed` needs recovery; valid scores may exist |
-| Is evidence complete? | collection/files | Reports mark missing/partial evidence |
-
-Quality correctness/continuous scores follow separate rules. AgentX has no quality scores; inspect replay coverage, request errors, actual windows, comparability, and source status. See [scoring](reference/scoring.md)/[AgentX](benchmarks/agentx.md).
-
-Task summaries omit full questions/answers by default; set `run.includeTaskAnswer: true` beforehand if needed. Native sessions/trajectories/artifacts may still contain task contents; inspect before sharing.
-
-SimpleAgent `usage` covers full-session calls, compaction, SDK-reported auxiliaries, cache reads/writes, not just retained final context. `usage` aggregates returned solve results; `attempt-accounting` also includes saved failed/timed-out/cancelled usage. Trajectory `usage` checkpoints are cumulative and must not be summed. Unreturned/unsaved `usage` stays unknown; client zero prices do not imply free provider service. Upgrades do not rewrite historical data; offline reports read saved records.
+SimpleAgent records reported model calls, compaction, auxiliary calls and cache reads and writes. `usage` aggregates `accounting.observations` for currently selected records. With attempt history, `attempt-accounting` includes all attempts, including usage saved before failure, timeout or cancellation. `covered` counts records with a known value. `partialAttempts` counts attempts with incomplete accounting. Trajectory checkpoints are cumulative. Adding them double-counts usage. Preserve unknowns and verify billing with the provider.
 
 ### DSH Tool Output
 
@@ -304,7 +281,7 @@ See [plugin loading](../development/plugins.en.md), [benchmark development](../d
 | Long prepare | Identify pulls/builds/runtime installs, disk/network/budgets |
 | Docker unavailable/architecture mismatch | Daemon/platform/emulation |
 | Truncated model output | Actual stop reason; adjust explicit `maxTokens` or server limits |
-| Resume source/version mismatch | Check configuration/source/external-plugin/solver identity changes; Evaluator code updates alone allow resume |
+| Resume is rejected | Check `protocol.recovery`, run ID, configuration, source, protocol identity and external plugin versions. Start a new run for older formats or `single-run` |
 | `cleanupStatus: unconfirmed` | Recover resources before global cleanup around other evaluations |
 
 Bash debug: EVALUATOR_DEBUG=1 arsi-evaluator run first-run.yaml. PowerShell sets `$env:EVALUATOR_DEBUG="1"` first. Progress/errors use stderr; final paths stdout.
@@ -353,3 +330,9 @@ arsi-evaluator benchmark list --patch ./patch.yaml
 ```
 
 `list --json` preserves all version names and alias groups. `info` prints JSON including resolved settings per version. External plugins require an explicit `--patch`. Running `benchmark` without a subcommand shows group help.
+
+[Artifact specification](reference/artifacts.md)
+
+## Cleanup after cancellation
+
+Set `run.cleanupTimeoutSeconds` to change the single cleanup budget per attempt (default 120 seconds). Unconfirmed cleanup stops dispatch. Inspect `result.json` and follow the [node recovery procedure](../development/resource-lifecycle.en.md) before resuming.

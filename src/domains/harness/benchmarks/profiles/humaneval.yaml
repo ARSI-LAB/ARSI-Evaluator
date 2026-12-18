@@ -1,0 +1,7 @@
+id: humaneval
+role: benchmark
+protocol: harness
+plugin:
+  name: humaneval
+  config:
+    cacheDir: ${EVALUATOR_CACHE_DIR}/huggingface

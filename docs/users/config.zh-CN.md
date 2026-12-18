@@ -4,7 +4,17 @@
 
 > [English](./config.md) | 中文
 
-字段路径、类型、默认值和插件参数入口见[实验 YAML 字段参考](reference/experiment-yaml.zh-CN.md)。
+先选 `benchmark`，再按评测协议填写实验参数。下表列出三个内置领域，都用 `arsi-evaluator run <实验文件>` 启动。
+
+| 想做什么 | 需要提供 | 怎样控制规模 |
+| --- | --- | --- |
+| 答题或操作工具（`harness`） | 题库和 `services`。要换作答工具可写 `evaluation.solver` | `run.maxUnits` 限题数，`scheduler.concurrency` 限同时执行的任务数 |
+| 测推理服务（`infer-engine`） | `evaluation.target` 和 `evaluation.workload` | 在负载中设请求量或会话数，用 `evaluation.concurrency` 选择并发档 |
+| 测已有算子（`operator`） | `benchmark.config.manifest` 指向候选清单 | 按清单和操作选择候选，本机串行执行 |
+
+[分场景示例](#按场景选择配置) · [字段、类型与默认值](reference/experiment-yaml.zh-CN.md) · [结果文件](reference/results.zh-CN.md)
+
+例如测 WorkBuddy Office 时，题库已预设验证方式和运行环境。只需填入模型服务和场景。
 
 Harness 实验可以在 `gateways` 声明共享网关，在 `services.<名称>.gateway` 引用。网关服务按 Solver 选择默认协议，支持与 API Key 直连混用，见 [Magpie 接入与单题示例](gateways.zh-CN.md)。
 
@@ -26,17 +36,17 @@ benchmark:
 
 正式 YAML 见 [Playbook 导航](../../playbook/README.md)，各任务的版本、评分和执行条件见 [Benchmark 指南](benchmarks/README.zh-CN.md)。
 
-Terminal-Bench 与 SWE-bench Verified 分别可用 `benchmark.name: terminalbench/swebench`，默认版本为 2.0/1.0；GSM8K、HumanEval、MMLU 也由 Profile 提供默认缓存配置。模型预算、选题、独立裁判和自定义 Solver 仍由实验 YAML 显式指定。Ray 示例只需设置 scheduler.name: ray 和并发数；未指定连接地址时，正式运行会准备并使用仓库配套本机 Ray 集群。
+Terminal-Bench 用 `benchmark.name: terminalbench`，默认版本为 `2.0`。SWE-bench Verified 用 `benchmark.name: swebench`，默认版本为 `1.0`。GSM8K、HumanEval 和 MMLU 也有默认缓存设置。模型预算、题目范围、独立裁判和自定义作答工具在实验里指定。使用 Ray 的示例通常只需填写 `scheduler.name: ray` 和并发数。未指定连接地址时，正式运行会准备本机 Ray 集群。
 
 Terminal-Bench 的版本、任务镜像与支持条件见 [Terminal-Bench 指南](benchmarks/terminalbench.zh-CN.md)。
 
-![YAML 经 Profile 展开和配置校验，由 bootstrap 调用 Cordis 注册的工厂创建组件](imgs/02-framework-config-plugins.png)
-
-`loadConfig` 使用已注册的 Profile 补齐配置，`bootstrap` 再按组件名称调用工厂。模型认证按 service 绑定，保存配置时只保留认证引用。组件注册和参数校验不会启动任务。
-
 ## 按场景选择配置
 
-省略顶层 `mode` 时，Evaluator 按 `harness` 解析。按题选题、任务并发和验证器属于这一模式。例如，只跑一道 GSM8K：
+省略顶层 `protocol` 时采用 Benchmark Profile 的默认协议。如果 Profile 及其父级都没声明默认协议，实验必须显式设置 `protocol`。声明了支持列表时，只能选择列表中的协议。`benchmark` 选择来源、版本、场景和题库参数，`evaluation` 配置协议专属选项，`run.preparation.mode` 控制准备方式。
+
+修改已有配置时，把作答工具和验证器写进 `evaluation.solver` 和 `evaluation.verifier`。推理压测的目标、负载、并发和采集方式放在 `evaluation` 下。`components` 和 `protocolOptions` 属于内部配置，不能直接填进实验 YAML。用 `arsi-evaluator inspect <实验文件>` 查看实际选择。旧格式的运行请用当时的版本读取。
+
+下面的 Harness 示例只跑一道 GSM8K。
 
 ```yaml
 services:
@@ -46,28 +56,29 @@ services:
     api_key: "${MODEL_API_KEY}"
 benchmark: gsm8k
 run:
-  maxTasks: 1
+  maxUnits: 1
 ```
 
-推理服务压测使用 `infer-engine`。下例在两个并发档分别压测 100 条 TextVQA 输入，每档先测性能，再采集诊断证据。机器信息可写在命名 target 中，也可直接内联相同结构。[推理压测与 target 配置](benchmarks/inference-workloads.zh-CN.md)
+这份 AISBench 配置每档压测 100 条 TextVQA 输入，先测性能，再收集诊断数据。把配置保存到包含 [targets.yaml](../../plugins/aisbench/playbook/targets.yaml) 的目录，并先按实际服务、发压机和安装路径修改 `vllm-tp2`。也可以[直接写入目标配置](benchmarks/inference-workloads.zh-CN.md)。
 
 ```yaml
-mode: infer-engine
-target: vllm-tp2
+protocol: infer-engine
 benchmark:
   name: aisbench
+evaluation:
+  target: vllm-tp2
   workload:
     type: dataset
     dataset: textvqa_gen_base64
     requests: 100
-  concurrency: [1, 8]
+  concurrency: [ 1, 8 ]
   collect: all
 ```
 
-本地算子测评使用 `operator`。Kernel 从清单读取候选和参考实现，默认执行 `evaluate`。运行其他操作时在 `benchmark.config.operation` 填 `precision`、`bench` 或 `profile`。模型服务和凭据均可省去。
+算子评测从清单读候选和参考实现，默认执行 `evaluate`。`benchmark.config.operation` 还可选 `precision`、`bench`、`profile` 或 `full-call`。省略 `services`、`benchmark.scenario` 和 `evaluation`。运行前按[算子指南](benchmarks/kernel-npu.zh-CN.md)准备清单和设备。
 
 ```yaml
-mode: operator
+protocol: operator
 benchmark:
   name: kernel
   config:
@@ -78,23 +89,24 @@ benchmark:
 
 | 名称 | 你要决定什么 | 例子 |
 | --- | --- | --- |
-| Benchmark | 测什么题或什么负载 | `gsm8k`、`workbuddy`、`agentx` |
-| Solver | 由谁执行任务 | `simpleagent`、`agentbundle`、`agentx-replay` |
-| services | 模型叫什么、请求发到哪里、用哪个认证变量 | `services.default`、`services.judge` |
-| environment | Agent 在哪里运行 | 当前机器的 `local`，或隔离的 `docker` |
-| scheduler | 同时跑多少任务、是否使用 Ray 节点 | `local`、`ray` |
+| `benchmark` | 选择题库、负载工具或候选来源 | `gsm8k`、`aisbench`、`kernel` |
+| `protocol` | 用哪种方法评测 | `harness`、`infer-engine`、`operator`，或由[插件注册](../development/add-domain.md)且该 Benchmark 支持的协议名 |
+| `evaluation` | 设置该方法的行为 | 作答工具、验证器，或压测目标和负载 |
+| `services` | Harness 要调用的模型和认证引用 | `services.default`、`services.judge` |
+| `environment` | 在哪执行 | 本机 `local`、容器 `docker` |
+| `scheduler` | 怎样分发任务 | `local`、`ray`，具体支持情况见各评测指南 |
 
 Benchmark 的 Profile 是一组默认配置。例如选 `workbuddy` 的 `office` 场景后，会自动带上对应数据来源、验证器和默认预算。先使用默认组合，有需要再改；用 `inspect` 查看最终用了什么。
 
-Environment 默认 Docker，Scheduler 默认 Local 并发 1，Store 默认 Local，Reporter 默认 Markdown。省略 `output` 或 `output.directory` 时，结果保存在仓库根目录的 `results/<Benchmark 名>/<YAML 文件名（不含扩展名）>/<runId>/`。例如 `playbook/gsm8k/gsm8k-agentbundle.yaml` 对应 `results/gsm8k/gsm8k-agentbundle/<runId>/`；Benchmark 名使用配置中的名称，WorkBuddy 的各场景均归入 `workbuddy`。默认路径不受 YAML 所在目录或命令启动目录影响；安装包运行时，以 Evaluator 包根目录代替源码仓库根目录。
+框架默认使用 Docker、单机调度（并发 1）、本地存储和 Markdown 报告，各评测可提供自己的默认值，例如 `kernel` 使用本机环境。未指定 `output.directory` 时，框架在安装目录的 `results/<Benchmark 名>/<YAML 文件名去掉扩展名>/` 下保存各次运行。用 `inspect` 确认实际位置。
 
 显式填写 `output.directory` 可以覆盖默认位置；此时相对路径仍相对实验 YAML。已有运行需要续跑时，应保留原来的输出目录配置；`inspect` 输出和运行保存的配置会记录实际输出目录。Harbor 缓存默认使用系统用户缓存目录，可通过 EVALUATOR_CACHE_DIR 或 benchmark.config.cacheDir 覆盖；Security 必须使用 Linux 原生目录，不能解压到 Windows 或 /mnt/c、/mnt/d。
 
-本地默认使用环境准备流水线，准备并发跟随 `scheduler.concurrency`；每题求解和验证依赖都就绪后，有空闲执行位置即可开始解题。需要等整批准备完再执行时，设置 `run.preparation.mode: batch`；需要单独限制准备并发时，设置 `run.preparation.concurrency`。Ray 保留整批模式，AgentX Profile 保留串行整批准备。规则及示例见[并发与环境准备](concurrency.zh-CN.md)。
+本地做题时，如果题库提供准备计划且没有另设准备方式，默认边准备边执行。有空位时，准备好的题就能开始。选 `run.preparation.mode: batch` 会等整批准备完成再执行。没有准备计划时按需准备。内置推理压测默认逐项准备。具体并发和默认值见[并发说明](concurrency.zh-CN.md)。
 
 组件支持字符串简写，例如 `reporter: markdown`、`metrics: [harbor-score, success-rate, duration, usage]`，以及 `{ name, config }` 完整写法。Environment 的 platform 与 Scheduler 的 concurrency、nodes 支持平铺；与 config 重复提供同一参数会报错。更换插件名称会清除上一实现的专属配置。
 
-默认运行全部任务，单题失败后继续其他题（`onError: continue`）。使用 `run experiment.yaml --resume [run-id]` 续跑；配置使用 `services` 与单个 `benchmark`，不接受旧 `benchmarks` 数组或顶层 `model`、`solver`。
+默认选择全部任务，单题失败后继续其他题（`run.onError: continue`）。能否续跑取决于保存的 `protocol.recovery`，见[结果指南](reference/results.zh-CN.md)。
 
 ## NPU 与 GPU 选择
 
@@ -115,7 +127,7 @@ hardware: npu # npu 或 gpu；省略时默认 npu
 
 普通模型 API 调用不要求 Evaluator 所在机器有 GPU/NPU。GPU 硬件采集和任务设备挂载当前不支持。硬件不匹配的题目记录为失败，后续处理遵循 `run.onError`，不会静默跳过或替换硬件。
 
-旧配置省略该字段仍按 NPU 读取；缺省与显式 `npu` 的续跑配置指纹相同，改为 `gpu` 后需要新建 run。源码、插件版本和数据来源变化仍受原有续跑检查约束。离线 `report` 不访问硬件。
+公开 YAML 省略 `hardware` 时选择 `npu`，保存配置始终记录展开后的值。修改硬件选择后须新建运行。离线 `report` 不访问设备。
 
 ## 按需增加参数
 
@@ -123,11 +135,6 @@ hardware: npu # npu 或 gpu；省略时默认 npu
 benchmark:
   name: deepswe
   version: "1.1"
-  solver:
-    name: agentbundle
-    # service: default
-    config:
-      path: ./bundles/dsh-deepswe
 
 environment:
   platform: linux/amd64
@@ -136,21 +143,28 @@ scheduler:
   concurrency: 8
 
 run:
-  taskIds:
+  unitIds:
     - fastapi-deprecation-response-headers
   timeoutSeconds: 18000
 
 output:
   directory: ./results/my-experiment
+evaluation:
+  solver:
+    name: agentbundle
+    # service: default
+    config:
+      path: ./bundles/dsh-deepswe
 ```
 
-上面的片段与 services 一起使用。Solver 缺省为 simpleagent。AgentBundle 是 Solver 插件，path 必须指向已准备好的 Bundle。服务优先选择 services.default，其次选择唯一服务。多个服务且没有 default 时必须明确指定 solver.service。直连服务协议缺省为 openai-completions，网关服务按 Solver 选择协议。模型预算由 Harness 和模型服务管理。
+上面的片段需要与 `services` 一起使用。Harness 默认用 `simpleagent` 作答。选择 `agentbundle` 时，`evaluation.solver.config.path` 指向已准备好的 Bundle。未指定 `evaluation.solver.service` 时，先找 `services.default`，其次选唯一的服务。存在多个服务且没有默认项时，需要显式指定。直连服务协议缺省为 openai-completions，网关服务按 Solver 选择协议。模型预算由 Harness 和模型服务管理。
 
 ### 整题与阶段超时
 
 ```yaml
 run:
   timeoutSeconds: 7200        # 整题上限，单位秒
+evaluation:
   solveTimeoutSeconds: 3600   # 可选：解题阶段上限
   verifyTimeoutSeconds: 600   # 可选：评分阶段上限
   # scoreAfterSolveTimeout: false   # 解题超时直接计有效 0 分
@@ -158,13 +172,13 @@ run:
 
 `run.timeoutSeconds` 保留为单个 attempt 的整题上限。框架默认值为 7200 秒（2 小时）；所选 Profile 或 YAML 显式提供的整题值仍优先于框架默认值，已有示例的显式值不会自动改写。
 
-解题和评分分别选择自己的时限：显式 `run.solveTimeoutSeconds` / `run.verifyTimeoutSeconds` 优先，其次采用任务 `agent.timeout_sec` / `verifier.timeout_sec`。对应两处均未设置时，不额外创建该阶段的时限，只遵循整题上限。两个新字段均为可选正整数；省略表示不覆盖任务声明，`0`、`null` 和负数不是关闭时限的方法。
+解题和评分分别选择自己的时限：显式 `evaluation.solveTimeoutSeconds` / `evaluation.verifyTimeoutSeconds` 优先，其次采用任务 `agent.timeout_sec` / `verifier.timeout_sec`。对应两处均未设置时，不额外创建该阶段的时限，只遵循整题上限。两个新字段均为可选正整数；省略表示不覆盖任务声明，`0`、`null` 和负数不是关闭时限的方法。
 
 阶段时限从进入对应阶段开始，到期时结束该阶段。整题时限一直生效，到期时结束当前评测。提前环境准备与清理使用各自时限。
 
-`run.scoreAfterSolveTimeout` 控制本次 run 的质量型评测如何处理解题超时。省略或设为 `true` 时，在整题剩余时间内用已有产物评分。设为 `false` 时跳过 verifier，整题计有效 0 分。解题耗尽整题时限时，超时步骤没有剩余时间启动 verifier。
+`evaluation.scoreAfterSolveTimeout` 控制本次 run 的质量型评测如何处理解题超时。省略或设为 `true` 时，在整题剩余时间内用已有产物评分。设为 `false` 时跳过 verifier，整题计有效 0 分。解题耗尽整题时限时，超时步骤没有剩余时间启动 verifier。
 
-旧字段 `benchmark.config.defaults.verifyTimeoutSeconds` 已删除，改用 `run.verifyTimeoutSeconds`。使用新 run 字段时，Ray coordinator、worker 和 Jobs 运行包需要一起更新。
+解题和验证时限、超时后判分、保存答案这四项都属于 Harness 的 `evaluation` 配置。整题时限仍由 `run` 控制。Ray 协调端、worker 和 Jobs 应使用同一版本的评测程序。
 
 下载源、代理及镜像获取方式使用独立的 [网络 YAML](network.zh-CN.md)，由 `--network` 指定。
 
@@ -212,21 +226,23 @@ run:
 
 准备超时记为 `ENV_PREPARATION_TIMEOUT`，不产生评分，也不自动重试；`onError: continue` 时允许其他正常任务继续，清理或存储故障仍可能要求停止。基础值 600 秒、有效并发 32 时，单环境最多等待 6000 秒；基础值 1800 秒则为 18000 秒。需要缩短等待时降低基础值，或显式设置整轮上限。
 
-旧 Harbor 字段 `benchmark.config.environmentBuildTimeoutMultiplier` 已删除，不能继续叠乘。旧配置需移除该字段；若需要整轮限制，改为显式 `roundTimeoutSeconds`，若需要调整单环境基础值，使用 `environmentTimeoutSeconds`。Profile 展开后的配置身份检查仍然生效；升级后配置无法匹配原 run 时新建 run，或使用原配置完成续跑，不修改旧 manifest。Evaluator 代码允许更新并重新构建后续跑。历史整批预算按原含义保留，离线报告不把它当成单环境时限。
+可用 `roundTimeoutSeconds` 限制整轮时间，用 `environmentTimeoutSeconds` 指定单环境准备时限的基础值。配置身份包含 Profile 展开后的设置。改变设置后新建运行，不要修改已有清单绕过检查。
 
 ## 指定起始题目与题数
 
-`run.offset` 表示跳过前多少道题，必须是非负安全整数；省略或设为 `0` 时从第一题开始。`run.maxTasks` 表示本次最多运行多少道题，必须是正整数；省略或设为 `null` 时运行剩余全部题目。例如，从第 11 题开始运行 5 道题（第 11～15 题）：
+以下按题选取的写法适用于 Harness。推理压测请改用[负载和并发设置](benchmarks/inference-workloads.zh-CN.md)。
+
+`run.offset` 表示跳过前多少道题，必须是非负安全整数；省略或设为 `0` 时从第一题开始。`run.maxUnits` 表示本次最多运行多少道题，必须是正整数；省略或设为 `null` 时运行剩余全部题目。例如，从第 11 题开始运行 5 道题（第 11～15 题）：
 
 ```yaml
 run:
   offset: 10
-  maxTasks: 5
+  maxUnits: 5
 ```
 
-默认按 Benchmark 枚举顺序选题。同时设置 `run.taskIds` 时先筛选候选题目，仍保留来源顺序。将 `run.sampling.strategy` 设为 `random`、`run.sampling.seed` 设为 `42` 后，再按固定种子打乱候选顺序。随后跳过 `offset` 道题，最后取最多 `maxTasks` 道题。要按原题库位置连续运行，请省略 `taskIds` 和 `sampling`。
+默认按 Benchmark 枚举顺序选题。同时设置 `run.unitIds` 时先筛选候选题目，仍保留来源顺序。将 `run.sampling.strategy` 设为 `random`、`run.sampling.seed` 设为 `42` 后，再按固定种子打乱候选顺序。随后跳过 `offset` 道题，最后取最多 `maxUnits` 道题。要按原题库位置连续运行，请省略 `unitIds` 和 `sampling`。
 
-剩余题目不足 `maxTasks` 时运行实际剩余题目；`offset` 大于或等于候选题数时会报选题为空。CLI 和 SDK 均支持 YAML 中的这两个参数，`--dry-run` 使用相同规则，可在正式运行前查看所选任务 ID。续跑需保持原来的 `offset` 和其他选题配置。CLI 的 `--task-ids-file` 会覆盖 YAML 选题，忽略 YAML 中的 `offset`、`maxTasks` 和 `sampling`。
+剩余题目不足 `maxUnits` 时运行实际剩余题目；`offset` 大于或等于候选题数时会报选题为空。CLI 和 SDK 均支持 YAML 中的这两个参数，`--dry-run` 使用相同规则，可在正式运行前查看所选任务 ID。续跑需保持原来的 `offset` 和其他选题配置。CLI 的 `--unit-ids-file` 会覆盖 YAML 选题，忽略 YAML 中的 `offset`、`maxUnits` 和 `sampling`。
 
 ## Hugging Face 受限数据认证
 
@@ -257,19 +273,25 @@ export HF_TOKEN
 
 ## 本机模型服务与 Docker
 
+如果本地服务无需鉴权，但客户端要求填写 `api_key`，建议按服务说明使用 `EMPTY` 等不易与答案混淆的占位值。框架会检查结果中的字符串和字段名。对于仅由 1 至 3 个英文字母或数字组成的值，框架检查它是否独立出现。例如，使用 `x` 时，`finalText`、`linux` 和 `x64` 都可以正常保留。回答中单独出现的 `x` 仍可能被遮盖或拦截。
+
 在原生 Linux Docker（包括 WSL 内独立启动的 daemon）中，宿主的 `127.0.0.1` 与容器的回环地址属于不同网络命名空间。框架将宿主回环模型地址映射到 `host.docker.internal`；该别名指向宿主网关，不会让只监听 `127.0.0.1` 的服务自动接受网桥连接。
 
 本机运行 LiteLLM 等模型服务时，应提供 Docker 私有网桥可访问的监听地址，或增加只绑定该网桥的转发入口。需要同时保留宿主回环访问时，可继续监听回环地址并单独转发网桥连接。容器与服务的实际网络路径必须经过预检：使用实际 Solver 镜像、映射后的 endpoint 和相同 Harness 发起一次请求；仅在 CLI 所在宿主请求成功不足以证明容器可访问模型。连接失败且用量为零时，先检查监听地址、网关映射与代理绕过配置。
 
 ## 验证器与裁判模型
 
-DeepSWE 和 Security 使用 shell 验证；Code 使用上游程序评分；Office 默认关闭可选模型评分。Office 如需开启，增加 `services.judge` 并将 `benchmark.verifier.service` 设为 `judge`。
+DeepSWE 和 Security 使用 shell 验证；Code 使用上游程序评分；Office 默认关闭可选模型评分。Office 如需开启，增加 `services.judge` 并将 `evaluation.verifier.service` 设为 `judge`。
 
-Web 必须使用裁判模型，最简配置默认绑定默认服务。增加 services.judge 并设置同样的 verifier.service 即可独立选择裁判。验证器会接收所绑定服务的模型、地址和认证。高级实现可通过 benchmark.verifier.name/config 替换。
+WorkBuddy Web 必须用模型判分，默认使用默认服务。若需单独的裁判，请声明 `services.judge` 并设置 `evaluation.verifier.service: judge`。验证器的名称和参数分别填在 `evaluation.verifier.name` 和 `evaluation.verifier.config`。
 
 默认指标为 harbor-score、success-rate、duration、usage；DeepSWE 包含 f2p/p2p/partial 维度。deepswe-score 和 workbuddy-score 是 Profile 提供的配置别名，保存时展开为通用 harbor-score。
 
 ## 查看实际配置
+
+用 `inspect` 查看最终生效的配置。想确认这次选中了哪些评测单元，可以用 `run --dry-run`。这一步在解析数据来源时可能会下载文件。
+
+![根据已注册的插件和实验 YAML 选择评测协议、补全默认值并校验配置，再创建组件](imgs/02-framework-config-plugins.png)
 
 ```bash
 arsi-evaluator inspect experiment.yaml
@@ -278,7 +300,7 @@ arsi-evaluator inspect experiment.yaml --patch ./patch.yaml
 
 `inspect` 输出包含实际实验配置与网络设置的 JSON，保留密钥环境变量引用。它校验配置，不启动组件工厂、下载、任务枚举、容器或模型调用。模型设置从 YAML 读取；模型覆盖参数仅由 run 支持。
 
-优先级为：框架默认、父 Profile、当前版本/场景 Profile、用户 YAML、CLI。对象递归合并，数组整体替换。来源信息不参与配置指纹；等价简写和完整配置可以得到同样的指纹。保存结果使用内部执行配置；离线报告与用户 YAML 有独立读取入口。续跑允许更新 Evaluator 代码，配置、来源、外部插件和 Solver 身份仍需匹配，详见[续跑说明](usage.zh-CN.md#续跑与重建报告)。
+先用框架默认值，再按父级、当前版本与场景的预设补齐，最后应用用户 YAML 和适用的命令行覆盖。对象逐项合并，数组整体替换。`inspect` 中的 `origins` 能帮助你找到每项设置来自哪里。运行目录保存的是内部配置。下次修改请用原始 YAML。重建程序后续跑仍须满足[续跑条件](usage.zh-CN.md#续跑与重建报告)。
 
 ## Ray 与执行节点
 
@@ -313,7 +335,7 @@ scheduler:
   nodes: 2
 ```
 
-run 在最外层根据 deployment 提交整实验；提交端不创建本地执行环境、Solver 或 Store。远端协调端读取内部执行配置并创建真正的 Ray TaskScheduler，不再次部署。CA、网关认证和 managedLocal 属于 deployment；nodes 和 concurrency 属于 scheduler。连接方式不根据 URL 协议隐式猜测。
+run 在最外层根据 deployment 提交整实验；提交端不创建本地执行环境、Solver 或 Store。远端协调端读取内部执行配置并创建真正的 Ray UnitScheduler，不再次部署。CA、网关认证和 managedLocal 属于 deployment；nodes 和 concurrency 属于 scheduler。连接方式不根据 URL 协议隐式猜测。
 
 显式填写 deployment 时，managedLocal 缺省 false，表示连接已有集群；设置 true 才会准备配套本机集群。省略 deployment 和 Ray Client endpoint 时，简写配置自动补齐 kind: ray-jobs、managedLocal: true。远端部署不会自动安装插件。nodes 选择已存在的节点，不负责部署或扩容。节点选择、准备、执行和清理沿用同一容量规则。
 
@@ -349,10 +371,18 @@ SimpleQA/HealthBench 通过 benchmark.config.judgeService 显式选择 services 
 
 ## 网络故障补测
 
-`arsi-evaluator retry --run <run-id>` 为原 Run 的当前网络失败任务创建新 Attempt。有效零分、普通阶段超时和非网络错误不补测。网络访问仅在对应操作内有限重试，不自动补测整题；每次显式手动请求可为符合条件的任务追加一个 Attempt。`run.taskRetry` 已删除，旧 YAML 需要移除此字段。Ray Jobs 使用本页的独立 `deployment` 连接原网关，未注册为 Scheduler 插件。详见[网络故障补测](network-retry.zh-CN.md)。
+先看运行目录 `manifest.json` 里的 `protocol.recovery`。`single-run` 需要重新开始。允许恢复时，`arsi-evaluator retry --run <run-id>` 可补测符合条件的网络失败。有效零分、取消、清理未确认或混有其他错误的任务不会被选中。
+
+Harness 有一条例外处理。若模型的流式回答中途截断、只有这类网络错误，且取消和清理检查通过，框架最多自动重跑整题两次，之前的工具操作也会重新执行。详见[网络补测](network-retry.zh-CN.md)。
 
 [返回用户手册](README.zh-CN.md) · [快速上手](quick-start.zh-CN.md)
 
 ## 多模态输入
 
 模型服务可设置 `inputModalities: [text, image, pdf]`，只声明目标端点实际接收的类型。附件准备、PDF 模式及 Harness 限制见[图片与 PDF 评测](multimodal.zh-CN.md)。
+
+[产物规范](reference/artifacts.zh-CN.md)
+
+## 中断后的清理
+
+`run.cleanupTimeoutSeconds` 控制每次尝试的清理总时限，默认 120 秒。清理未确认时停止派发。续跑前检查 `result.json` 并按[节点恢复说明](../development/resource-lifecycle.md)核对资源归属。

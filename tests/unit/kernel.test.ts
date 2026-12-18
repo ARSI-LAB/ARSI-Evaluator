@@ -1,12 +1,16 @@
+import { renderReportSection } from "../../src/plugins/reporters/blocks.js";
+import { diagnosticBlocks, type Content } from "../../src/domains/shared/report-blocks.js";
+const markdown = (items: Content[]) => renderReportSection({ id: "test", blocks: diagnosticBlocks(items) }).join("\n");
+import { kernelRecord, operatorIdentity } from "../fixtures/results/store-fixture.js";
 import { expect, test } from "vitest";
-import { prefixProfilingPaths } from "../../src/plugins/benchmarks/operator/kernel/runtime/npu.js";
-import { parseKernelProfiling, kernelVerdict } from "../../src/plugins/benchmarks/operator/kernel/result.js";
-import { parseKernelConfig, parseKernelManifest } from "../../src/plugins/benchmarks/operator/kernel/index.js";
-import { analyzeRoofline, DEFAULT_ROOFLINE_CONFIG } from "../../src/plugins/benchmarks/operator/kernel/roofline.js";
-import { analyzeTraceEvents, getNpuSpecs, DEFAULT_NPU_DEVICE } from "../../src/plugins/benchmarks/operator/kernel/msprof-analysis.js";
-import { KernelMetrics } from "../../src/plugins/metrics/kernel.js";
+import { prefixProfilingPaths } from "../../src/domains/operator/benchmarks/kernel/runtime/npu.js";
+import { parseKernelProfiling, kernelVerdict } from "../../src/domains/operator/benchmarks/kernel/result.js";
+import { parseKernelConfig, parseKernelManifest } from "../../src/domains/operator/benchmarks/kernel/index.js";
+import { analyzeRoofline, DEFAULT_ROOFLINE_CONFIG } from "../../src/domains/operator/benchmarks/kernel/roofline.js";
+import { analyzeTraceEvents, getNpuSpecs, DEFAULT_NPU_DEVICE } from "../../src/domains/operator/benchmarks/kernel/msprof-analysis.js";
+import { KernelMetrics } from "../../src/domains/operator/metrics/kernel.js";
 import { mixedSnapshot } from "../fixtures/results/mixed-run/fixture.js";
-import { renderKernelTables } from "../../src/plugins/reporters/kernel-tables.js";
+import { renderKernelTables } from "../../src/domains/operator/reporters/kernel-tables.js";
 
 const sha = "a".repeat(64);
 const outputPolicy = "kernel-original-f542-v1";
@@ -146,14 +150,15 @@ test("offline kernel reports use current profile metadata and link only declared
   const profiling = { ...validProfiling,
     kernels: [{ ...kernel, metadata: { outputPolicy, originalResultJson: "undeclared/unsafe.log" },
       artifacts: ["../outside.csv"] }] };
-  snapshot.records[0]!.verdict = { passed: true, score: 1, details: { protocol: "kernel-v1", profiling } };
+  snapshot.run.protocol = operatorIdentity;
+  snapshot.records = [kernelRecord(snapshot.records[0]!.key, { passed: true, score: 1, details: { protocol: "kernel-v1", profiling } })];
   const metrics = new KernelMetrics();
-  const summary = await metrics.compute(snapshot);
-  const report = renderKernelTables(summary).join("\n");
+  const summary = await metrics.calculate(snapshot);
+  const report = markdown(renderKernelTables(summary));
   expect(report).toContain("/profiling/original-result.json)");
   expect(report).not.toMatch(/undeclared|unsafe\.log|outside\.csv/u);
   profiling.kernels[0]!.metadata.outputPolicy = "kernel-last-block-v1";
-  await expect(metrics.compute(snapshot)).rejects.toThrow(/outputPolicy/);
+  await expect(metrics.calculate(snapshot)).rejects.toThrow(/outputPolicy/);
 });
 
 test("roofline picks the busiest pipe with underutilized priority", () => {
@@ -181,10 +186,10 @@ test("npu specs lookup falls back to the default device", () => {
 test("renderKernelTables renders rows and hides metrics summary", () => {
   expect(renderKernelTables(undefined)).toEqual([]);
   const metric = { selected: 1, passed: 1, valid: 1, measured: 1, faster: 1, geometricMeanSpeedup: 2,
-    rows: [{ taskId: "t1", valid: true, passed: true, referenceKind: "pytorch",
+    rows: [{ unitId: "t1", valid: true, passed: true, referenceKind: "pytorch",
       referenceMs: 0.1, candidateMs: 0.05, speedup: 2, profilingRequested: false, profiling: null,
       evidencePath: "tasks/t1/attempts/a1" }] };
-  const text = renderKernelTables(metric, "http://e/").join("\n");
+  const text = markdown(renderKernelTables(metric));
   expect(text).toContain("## \u7b97\u5b50\u6b63\u786e\u6027\u4e0e\u6027\u80fd");
   expect(text).toContain("| t1 | true / true | pytorch | 0.1 | 0.05 | 2 |");
   expect(text).toContain("result.json");

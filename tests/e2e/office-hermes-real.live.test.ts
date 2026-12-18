@@ -1,9 +1,10 @@
+import { executionAccess } from "../../src/core/validation/environment-access.js";
 import { execFileSync } from "node:child_process";
 import { cp, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { expect, test } from "vitest";
 import { LocalEnvironment } from "../../src/plugins/environments/local/environment.js";
-import { AgentBundleSolver } from "../../src/plugins/solvers/agentbundle.js";
+import { AgentBundleSolver } from "../../src/domains/harness/solvers/agentbundle.js";
 
 // ── 可配置项（均可被环境变量覆盖，便于复用其它任务/模型）────────────────
 const bundlePath = process.env.HERMES_BUNDLE_PATH ?? resolve("tests/fixtures/agentbundle/hermes");
@@ -88,9 +89,9 @@ test("AgentBundleSolver 用真实模型解真实 office 任务，官方 docker v
     const installation = await solver.runtimeInstallation(signal);
     const environment = new LocalEnvironment(workspaces, cache);
     const attempt = join(runDir, "attempt-1");
-    const paths = { root: attempt, agent: join(attempt, "agent"), verifier: join(attempt, "verifier"), artifacts: join(attempt, "artifacts") };
-    await mkdir(paths.agent, { recursive: true });
-    const context = { key: { runId: "office-hermes-real", taskId: "analyst-forecast-extract-L3-018", attemptId: "attempt-1" }, paths, signal };
+    const paths = { root: attempt, execution: join(attempt, "agent"), validation: join(attempt, "verifier"), products: join(attempt, "artifacts") };
+    await mkdir(paths.execution, { recursive: true });
+    const context = { key: { runId: "office-hermes-real", unitId: "analyst-forecast-extract-L3-018", attemptId: "attempt-1" }, paths, signal };
 
     const session = await environment.prepare({
       workdir: ".",
@@ -101,7 +102,7 @@ test("AgentBundleSolver 用真实模型解真实 office 任务，官方 docker v
       ],
       runtime: solver.requirements(),
       installation,
-    }, paths, "solve", signal);
+    }, paths, executionAccess, signal);
     const prepared = await solver.prepare(session, context);
     try {
       const instruction = await readFile(join(taskDir, "instruction.md"), "utf8");

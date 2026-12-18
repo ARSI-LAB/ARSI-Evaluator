@@ -8,7 +8,7 @@
     "commit": "740312add88f781978c0658806c59bc2815b9866",
     "file": "main/test-00000-of-00001.parquet",
     "sha256": "ee7b8da9e381df27b9e3f7758a159ab2bdaa4dbaa910546cbbc47e0cb44e4f59",
-    "taskIds": ["test:0", "test:1", "test:2", "test:3", "test:4", "test:5", "test:6", "test:7", "test:8", "test:9"]
+    "unitIds": ["test:0", "test:1", "test:2", "test:3", "test:4", "test:5", "test:6", "test:7", "test:8", "test:9"]
   },
   "harbor": {
     "dataset": "terminal-bench@2.0",

@@ -1,32 +1,36 @@
-import type { HardwareKind } from "../../core/contracts/hardware.js";
-import type { PhaseTimeoutOverrides } from "../../core/contracts/task.js";
+import { harnesses } from "../../runtimes/shared/native-credentials.js";
+import { configurationOf, type DomainDefinition } from "./domain.js";
 import { Service, type Context } from "@deepseek-ai/cordis";
 
 import type { EffectiveConfig, ModelConfig, RuntimeAuth, Selection } from "../../core/contracts/config.js";
-import type { Benchmark } from "../../core/contracts/benchmark.js";
-import type { Environment } from "../../core/contracts/environment.js";
-import type { Metrics } from "../../core/contracts/metrics.js";
-import type { Reporter } from "../../core/contracts/reporter.js";
-import type { RunStore } from "../../core/contracts/run-store.js";
-import type { TaskScheduler } from "../../core/contracts/scheduler.js";
-import type { Solver } from "../../core/contracts/solver.js";
-import type { Verifier } from "../../core/contracts/verifier.js";
-import { parseConfigProfile, type ConfigProfile, type ResolvedProfiles } from "../../config/profile-schema.js";
+import { parseConfigProfile, validateProtocolOptions, type ConfigProfile, type ConfigCatalog } from "../../config/profile-schema.js";
 import type { PluginConfigTransport } from "../../core/contracts/config-transport.js";
 
 import type { PluginRole, RoleImplementations, PluginConfigValidator, PluginFactory, FactoryContext, PreparedPlugin, PluginFactoryContext } from "../../core/contracts/plugin.js";
 import type { StoreDecoratorFactory } from "../../core/contracts/plugin-extension.js";
 import type { ExperimentCommands } from "../../core/contracts/experiment-commands.js";
-import type { InferenceTargetAdapter } from "../../core/contracts/inference-target.js";
 
-type Registration<R extends PluginRole = PluginRole> = {
+import { selectedRuntimeSlot, type BoundComponent, type ComponentContract } from "../../core/contracts/component.js";
+
+function validateContract(contract: ComponentContract<unknown>) {
+  if (!contract || !/^[a-z][a-z0-9.-]*@[1-9][0-9]*$/u.test(contract.id) || typeof contract.accepts !== "function")
+    throw new TypeError("Expected a versioned component contract");
+}
+
+type Contributions = {
+  reporting?: import("../../core/contracts/reporter.js").ReportContributor;
+  diagnostics?: import("../../core/contracts/diagnostics.js").DiagnosticContributor;
+};
+
+type Registration<R extends PluginRole = PluginRole> = Contributions & {
   role: R;
   name: string;
   validate: PluginConfigValidator<unknown>;
   factory: PluginFactory<R, unknown>;
   transport?: PluginConfigTransport;
   commands?: ExperimentCommands<unknown, PluginRole>;
-  target?: InferenceTargetAdapter;
+  deployment?: (options: Record<string, unknown>, deployment: unknown, cleanupSeconds?: number) => unknown;
+  executionLocation?: "remote";
 };
 
 declare module "@deepseek-ai/cordis" {
@@ -73,13 +77,119 @@ export class EvaluatorRegistry extends Service {
     }, `evaluator.registerProfile(${JSON.stringify(key)})`);
   }
 
-  profiles(): ConfigProfile[] & ResolvedProfiles {
-    const inferenceTargets = new Map<string, InferenceTargetAdapter | undefined>();
-    for (const entry of this.registrations.values()) {
-      if (entry.role === "solver") inferenceTargets.set(entry.name, entry.target);
+  private readonly domainComponents = new Map<string, {
+    contract: ComponentContract<unknown>; name: string; validate: PluginConfigValidator<unknown>;
+    factory: (config: unknown, runtime: PluginFactoryContext) => unknown;
+    transport?: PluginConfigTransport;
+    commands?: ExperimentCommands<unknown, "component">;
+    binding?: unknown;
+  }>();
+  private readonly protocols = new Map<string, DomainDefinition>();
+
+  registerDomain(registration: DomainDefinition): () => Promise<void> {
+    const { name } = registration;
+    if (!registration.version || !registration.configuration || !registration.components) throw new TypeError("Invalid domain definition");
+    if (!/^[a-z][a-z0-9-]*$/u.test(name) || typeof registration.execution.create !== "function" ||
+        !registration.results.codec || typeof registration.results.codec.parse !== "function" ||
+        !Number.isSafeInteger(registration.results.codec.version) || registration.results.codec.version < 1 ||
+        !/^[a-z][a-z0-9.-]+$/u.test(registration.results.codec.schema)) throw new TypeError("Invalid protocol registration " + name);
+    const fields = registration.configuration.benchmarkServiceFields ?? [];
+    if (!Array.isArray(fields) || fields.some(key => typeof key !== "string" || !/^[a-z][A-Za-z0-9_-]*$/u.test(key)) || new Set(fields).size !== fields.length)
+      throw new TypeError("Invalid or duplicate benchmark service field");
+    let runtimes = 0;
+    for (const [key, slot] of Object.entries(registration.components)) {
+      if (!/^[a-z][a-z0-9-]*$/u.test(key) || key === "constructor") throw new TypeError("Invalid component slot " + key);
+      validateContract(slot.contract);
+      if (slot.runtime) runtimes++;
     }
-    // Keep executable adapters out of cloned or serialized profile metadata.
-    return Object.defineProperty(structuredClone([...this.profileRegistrations.values()]), "inferenceTargets", { value: inferenceTargets });
+    if (runtimes > 1) throw new TypeError("Only one component may install the execution runtime");
+    return this.ctx.effect(() => {
+      if (this.protocols.has(name)) throw new TypeError("Duplicate protocol registration: " + name);
+      this.protocols.set(name, registration);
+      return () => { if (this.protocols.get(name) === registration) this.protocols.delete(name); };
+    }, "evaluator.registerDomain(" + name + ")");
+  }
+
+  protocol(name: string): DomainDefinition {
+    const provider = this.protocols.get(name);
+    if (!provider) throw new TypeError("Unknown evaluation protocol: " + name);
+    return provider;
+  }
+
+  registerComponent<C, T, Binding = unknown>(
+    contract: ComponentContract<C>, name: string, validate: PluginConfigValidator<T>,
+    factory: (config: T, runtime: PluginFactoryContext) => C | Promise<C>,
+    transport?: PluginConfigTransport,
+    extensions?: ExperimentCommands<T, "component"> & { binding?: Binding },
+  ): () => Promise<void> {
+    validateContract(contract);
+    if (!name.trim()) throw new TypeError("Component name must not be empty");
+    const key = contract.id + ":" + name;
+    return this.ctx.effect(() => {
+      if (this.domainComponents.has(key)) throw new TypeError("Duplicate component registration: " + key);
+      const entry = { name, contract, validate, factory: factory as (config: unknown, runtime: PluginFactoryContext) => unknown,
+        ...(transport && { transport }), ...(extensions && { commands: extensions as ExperimentCommands<unknown, "component"> }),
+        ...(extensions?.binding === undefined ? {} : { binding: extensions.binding }) };
+      this.domainComponents.set(key, entry);
+      return () => { if (this.domainComponents.get(key) === entry) this.domainComponents.delete(key); };
+    }, "evaluator.registerComponent(" + key + ")");
+  }
+
+  prepareDomain(config: EffectiveConfig, nativeSolver?: PluginFactoryContext["nativeSolver"]) {
+    const definition = configurationOf(this.protocol(config.protocol));
+    const { slots, benchmarkServiceFields } = definition;
+    validateProtocolOptions(config.protocol, definition, config.protocolOptions);
+    const fields = benchmarkServiceFields?.filter(key => Object.hasOwn(config.benchmark.config, key)) ?? [];
+    if (JSON.stringify(fields) !== JSON.stringify(config.benchmarkServiceFields ?? []))
+      throw new TypeError("Benchmark service references differ from the selected protocol");
+    for (const key of Object.keys(config.components))
+      if (!Object.hasOwn(slots, key)) throw new TypeError("Unknown component slot " + key + " in " + config.protocol);
+    const factories = new Map<string, (runtime: PluginFactoryContext) => Promise<BoundComponent>>();
+    for (const [key, slot] of Object.entries(slots)) {
+      const selection = config.components[key];
+      if (!selection) {
+        if (slot.required !== false) throw new TypeError("Missing component " + key);
+        continue;
+      }
+      if (slot.service === "required" && !selection.service) throw new TypeError(key + ".service is required");
+      const entry = this.domainComponents.get(slot.contract.id + ":" + selection.name);
+      if (!entry) throw new TypeError("Unknown " + key + " component " + selection.name + " for " + slot.contract.id);
+      const validated = entry.validate(selection.config);
+      factories.set(key, async runtime => {
+        const { serviceName: _primary, nativeSolver: offline, ...base } = runtime;
+        const binding = slot.runtime ? nativeSolver ?? offline : undefined;
+        const value = await entry.factory(validated, { ...base, componentName: selection.name,
+          ...(binding && { nativeSolver: binding }),
+          ...(selection.service && { serviceName: selection.service }) });
+        if (!slot.contract.accepts(value) || !entry.contract.accepts(value))
+          throw new TypeError("Invalid component " + selection.name + " for " + slot.contract.id);
+        return { contract: slot.contract.id, value };
+      });
+    }
+    const runtimeSlot = selectedRuntimeSlot(slots, config.components);
+    if (runtimeSlot !== config.runtimeSlot) throw new TypeError("Runtime slot differs from the selected protocol");
+    return async (runtime: PluginFactoryContext, includeExecutor = true) => {
+      const domain = new Map<string, BoundComponent>();
+      for (const [name, create] of factories)
+        if (includeExecutor || name !== runtimeSlot) domain.set(name, await create(runtime));
+      return domain;
+    };
+  }
+
+  configCatalog(): ConfigCatalog {
+    const bindings = new Map<string, Map<string, unknown>>();
+    for (const entry of this.domainComponents.values()) {
+      const members = bindings.get(entry.contract.id) ?? new Map<string, unknown>();
+      members.set(entry.name, entry.binding);
+      bindings.set(entry.contract.id, members);
+    }
+    return {
+      nativeAdapters: [...harnesses],
+      deployments: new Map([...this.registrations.values()].flatMap(r => r.deployment ? [[r.name, r.deployment] as const] : [])),
+      profiles: structuredClone([...this.profileRegistrations.values()]),
+      protocols: new Map([...this.protocols].map(([name, domain]) => [name, configurationOf(domain)])),
+      bindings,
+    };
   }
 
   register<R extends PluginRole, T>(
@@ -88,13 +198,9 @@ export class EvaluatorRegistry extends Service {
     validate: PluginConfigValidator<T>,
     factory: PluginFactory<R, T>,
     transport?: PluginConfigTransport,
-    extensions?: ExperimentCommands<T, R> & { inferenceTarget?: R extends "solver" ? InferenceTargetAdapter : never },
+    extensions?: ExperimentCommands<T, R> & Contributions & { deployment?: (options: Record<string, unknown>, deployment: unknown, cleanupSeconds?: number) => unknown; executionLocation?: R extends "scheduler" ? "remote" : never },
   ): () => Promise<void> {
     if (name.trim() === "") throw new TypeError("plugin registration name must not be empty");
-    const target = extensions?.inferenceTarget;
-    if (target && (role !== "solver" || !/^[a-zA-Z][\w-]*$/u.test(target.loadKey) ||
-        ["ssh", "tokenizer", "data", "constructor"].includes(target.loadKey)))
-      throw new TypeError("Invalid inference target loadKey for " + role + " " + name);
     const key = `${role}:${name}`;
 
     // Service tracing replaces this.ctx with the calling plugin context. The
@@ -112,7 +218,10 @@ export class EvaluatorRegistry extends Service {
           factory: factory as PluginFactory<R, unknown>,
           ...(transport === undefined ? {} : { transport }),
           ...(extensions === undefined ? {} : { commands: extensions as ExperimentCommands<unknown, PluginRole> }),
-          ...(target ? { target } : {}),
+          ...(role === "scheduler" && extensions?.deployment && { deployment: extensions.deployment }),
+          ...(extensions?.reporting && { reporting: extensions.reporting }),
+          ...(extensions?.diagnostics && { diagnostics: extensions.diagnostics }),
+          ...(extensions?.executionLocation ? { executionLocation: extensions.executionLocation } : {}),
         };
         this.registrations.set(key, registration);
         return () => {
@@ -125,8 +234,25 @@ export class EvaluatorRegistry extends Service {
     );
   }
 
-  entries(): { role: PluginRole; name: string }[] {
-    return [...this.registrations.values()].map(({ role, name }) => ({ role, name }));
+  benchmarkReport(name: string) {
+    return this.registrations.get("benchmark:" + name)?.reporting;
+  }
+
+  diagnosticRequirements(config: EffectiveConfig) {
+    const contributors = [this.protocol(config.protocol).diagnostics];
+    for (const item of this.registrations.values()) {
+      if (!item.diagnostics) continue;
+      const selection = config[item.role];
+      if ((Array.isArray(selection) ? selection : [selection]).some(s => s?.name === item.name))
+        contributors.push(item.diagnostics);
+    }
+    return contributors.flatMap(c => c ? [c.requirements(structuredClone(config))] : []);
+  }
+
+  entries(): { role: string; name: string }[] {
+    return [...[...this.registrations.values()].map(({ role, name }) => ({ role, name })),
+      ...[...this.protocols.keys()].map(name => ({ role: "protocol", name })),
+      ...[...this.domainComponents.values()].map(entry => ({ role: entry.contract.id, name: entry.name }))];
   }
 
   *experimentCommands(experiment: EffectiveConfig, command: keyof ExperimentCommands<unknown>) {
@@ -135,9 +261,19 @@ export class EvaluatorRegistry extends Service {
       const selected = experiment[entry.role];
       for (const selection of Array.isArray(selected) ? selected : [selected]) {
         if (selection?.name === entry.name)
-          yield { role: entry.role, name: entry.name, commands: entry.commands, config: entry.validate(selection.config) };
+          yield { reporting: entry.role === "metrics" || entry.role === "reporter", role: entry.role, name: entry.name, commands: entry.commands, config: entry.validate(selection.config) };
       }
     }
+    for (const [role, slot] of Object.entries(this.protocol(experiment.protocol).components)) {
+      const selected = experiment.components[role];
+      if (!selected) continue;
+      const entry = this.domainComponents.get(slot.contract.id + ":" + selected.name);
+      if (entry?.commands?.[command]) yield { reporting: false as const, role, name: entry.name, commands: entry.commands, config: entry.validate(selected.config) };
+    }
+  }
+
+  executionLocation(scheduler: string): "remote" | undefined {
+    return this.registrations.get("scheduler:" + scheduler)?.executionLocation;
   }
 
   has(role: PluginRole, name: string): boolean {
@@ -145,6 +281,16 @@ export class EvaluatorRegistry extends Service {
   }
 
   configTransport(role: string, name: string): PluginConfigTransport | undefined {
+    if (role === "protocol") {
+      const definition = configurationOf(this.protocol(name));
+      return { validate: options => validateProtocolOptions(name, definition, options) };
+    }
+    const [kind, protocol, slot] = role.split("/");
+    if (kind === "component" && protocol && slot) {
+      const contract = this.protocol(protocol).components[slot]?.contract;
+      if (!contract) throw new TypeError("Unknown transport slot " + role);
+      return this.domainComponents.get(contract.id + ":" + name)?.transport;
+    }
     return this.registrations.get(`${role}:${name}`)?.transport;
   }
 

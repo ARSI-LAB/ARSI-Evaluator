@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { TrajectoryWriter } from "../../../src/core/artifacts/trajectory.js";
 import type { AttemptKey } from "../../../src/core/contracts/result.js";
-import type { AgentXWorkload } from "../../../src/plugins/benchmarks/inference-engine/agentx/evidence/summary.js";
+import type { AgentXWorkload } from "../../../src/domains/inference-engine/benchmarks/agentx/evidence/summary.js";
 
 export const workload: AgentXWorkload = {
   schemaVersion: 1, kind: "agentx", mode: "standard", variant: "256k", concurrency: 1,

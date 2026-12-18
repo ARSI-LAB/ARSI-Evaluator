@@ -2,16 +2,16 @@ import { expect, test, vi } from "vitest";
 import { RayControl } from "../../src/infrastructure/ray/control.js";
 import { validateRemoteJob } from "../../src/infrastructure/ray/protocol.js";
 
-const key = { runId: "run", taskId: "task", attemptId: "preparation" };
+const key = { runId: "run", unitId: "task", attemptId: "preparation" };
 const versions = { fixture: "1" };
 const job = {
-  schemaVersion: 2,
-  job: { ...key, ref: { id: "task", recordKey: 1 }, configFingerprint: "config" },
+  schemaVersion: 6, protocolDigest: "a".repeat(64),
+  job: { ...key, unit: { id: "task", directory: "task", dimensions: null }, ref: { id: "task", recordKey: 1 }, configFingerprint: "config" },
   source: { source: "fixture", revision: "1", files: [], metadata: {} },
-  safeConfig: { benchmark: { name: "fixture", config: {} }, environment: { name: "local", config: {} },
-    solver: { name: "fixture", config: {}, service: "default" }, timeoutSeconds: 60 },
+  safeConfig: { hardware: "npu", benchmark: { name: "fixture", config: {} }, environment: { name: "local", config: {} },
+    protocol: "harness", runtimeSlot: "solver", components: { solver: { name: "fixture", config: {}, service: "default" } }, timeoutSeconds: 60, cleanupTimeoutSeconds: 120 },
   pluginVersions: versions, packageDigest: `sha256:${"a".repeat(64)}`,
-  uploadEndpoint: "https://collector.invalid", previousAttempts: [],
+  uploadEndpoint: "https://collector.invalid",
   preparation: { concurrency: 2, defaultTimeoutSeconds: 600, environmentTimeoutSeconds: null, roundId: "round", nodeId: "node", deadlineAt: "2026-10-01T00:00:00.000Z", mode: "prepare", digest: null },
 };
 
@@ -33,7 +33,7 @@ test("preparation control grants runtime without recording an executing attempt"
 
 test("batch execution requires a valid ready digest, frozen node, deadline and version", () => {
   expect(validateRemoteJob(job).preparation?.mode).toBe("prepare");
-  expect(() => validateRemoteJob({ ...job, schemaVersion: 1 })).toThrow(/requires preparation/);
+  for (const schemaVersion of [1, 2]) expect(() => validateRemoteJob({ ...job, schemaVersion })).toThrow(/protocol version/);
   expect(() => validateRemoteJob({ ...job, preparation: { ...job.preparation, mode: "execute" } })).toThrow(/receipt/);
   const ready = { ...job.preparation, mode: "execute", digest: "b".repeat(64) };
   expect(validateRemoteJob({ ...job, preparation: ready }).preparation?.digest).toBe(ready.digest);

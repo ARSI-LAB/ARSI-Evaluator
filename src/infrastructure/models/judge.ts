@@ -67,7 +67,7 @@ export async function completeJudge(prompt: string, config: ModelConfig, auth: R
       ...(message === "Connection error." ? { name: "APIConnectionError" } : {}),
       ...(message === "Request timed out." ? { name: "APITimeoutError" } : {}),
     });
-    const failure = classifyError(error, { phase: "verify", component: "model", secrets: [auth.value] });
+    const failure = classifyError(error, { phase: "execute", stage: "verify", service: "verifier", component: "model", secrets: [auth.value] });
     throw new EvaluatorError(failure.code, failure.message, failure.details);
   }
   if (result.stopReason !== "stop") throw new Error(`Judge model stopped with ${result.stopReason}`);

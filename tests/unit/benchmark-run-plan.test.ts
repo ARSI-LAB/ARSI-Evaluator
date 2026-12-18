@@ -1,16 +1,17 @@
 import { expect, test, vi } from "vitest";
-import { planBenchmarkRun } from "../../src/plugins/benchmarks/shared/plan-run.js";
-import { parseHarborConfig } from "../../src/plugins/benchmarks/agent-harness/protocols/harbor/index.js";
-import type { PreparedTask, TaskRef } from "../../src/core/contracts/task.js";
+import { planBenchmarkRun } from "../../src/domains/harness/benchmarks/plan-run.js";
+import { parseHarborConfig } from "../../src/domains/harness/benchmarks/protocols/harbor/index.js";
+import type { PreparedTask } from "../../src/domains/harness/contracts/task.js";
+import type { EvaluationUnit } from "../../src/core/contracts/task.js";
 import type { SourceLock } from "../../src/core/contracts/task.js";
-import { HarborTaskError } from "../../src/plugins/benchmarks/agent-harness/protocols/harbor/compatibility.js";
+import { HarborTaskError } from "../../src/domains/harness/benchmarks/protocols/harbor/compatibility.js";
 import { EvaluatorError } from "../../src/core/errors/evaluator-error.js";
 
 const source: SourceLock = { source: "test", revision: "1", files: [], metadata: null };
 const signal = new AbortController().signal;
 
 function task(id: string): PreparedTask {
-  return { input: { id, prompt: "public" }, verification: null,
+  return { id, input: { id, prompt: "public" }, verification: null,
     solveEnv: { workdir: ".", image: null, initialFiles: [], runtime: [] }, verifyEnv: null, transfer: null,
     preparationTimeoutSeconds: { solve: 80, verify: 120 } };
 }
@@ -19,16 +20,16 @@ const policy = { version: "test", source: "test" };
 
 test.each(["TASK_DATA_INVALID", "BENCHMARK_UNSUPPORTED"] as const)("explicit %s is saved while later tasks are still planned", async code => {
   const error = new EvaluatorError(code, "declared task failure");
-  const prepare = vi.fn(async (ref: TaskRef): Promise<PreparedTask> => {
+  const prepare = vi.fn(async (ref: EvaluationUnit): Promise<PreparedTask> => {
     if (ref.id === "bad") throw error;
     return task(ref.id);
   });
   const plan = await planBenchmarkRun({ prepare }, refs, source, signal, policy, 600);
   expect(prepare.mock.calls.map(call => call[0].id)).toEqual(["bad", "good"]);
-  expect(plan.tasks.map(task => task.input.id)).toEqual(["good"]);
-  expect(plan.preparationFailures).toMatchObject([{ taskId: "bad", failure: { code, scope: "attempt", action: "finalize", message: error.message } }]);
+  expect(plan.units.map(task => task.input.id)).toEqual(["good"]);
+  expect(plan.preparationFailures).toMatchObject([{ unitId: "bad", failure: { code, scope: "attempt", action: "finalize", message: error.message } }]);
   expect(plan.preparation.defaultTimeoutSeconds).toBe(600);
-  expect(plan.tasks[0]?.preparationTimeoutSeconds).toEqual({ solve: 80, verify: 120 });
+  expect(plan.units[0]?.preparationTimeoutSeconds).toEqual({ solve: 80, verify: 120 });
 });
 
 test.each(["TASK_DATA_INVALID", "BENCHMARK_UNSUPPORTED"] as const)("Harbor emits registered %s directly", async code => {
@@ -36,8 +37,8 @@ test.each(["TASK_DATA_INVALID", "BENCHMARK_UNSUPPORTED"] as const)("Harbor emits
     if (ref.id === "bad") throw new HarborTaskError(code, "task failure");
     return task(ref.id);
   } }, refs, source, signal, policy, 600);
-  expect(plan.tasks.map(task => task.input.id)).toEqual(["good"]);
-  expect(plan.preparationFailures).toMatchObject([{ taskId: "bad", failure: { code } }]);
+  expect(plan.units.map(task => task.input.id)).toEqual(["good"]);
+  expect(plan.preparationFailures).toMatchObject([{ unitId: "bad", failure: { code } }]);
   expect(plan.preparationFailures?.[0]?.failure.details).not.toHaveProperty("originalCode");
 });
 
@@ -72,8 +73,8 @@ test("confirmed task-source network failures still permit later planning", async
     if (ref.id === "bad") throw Object.assign(new Error("connection reset"), { code: "ECONNRESET" });
     return task(ref.id);
   } }, refs, source, signal, policy, 600);
-  expect(plan.tasks.map(task => task.input.id)).toEqual(["good"]);
-  expect(plan.preparationFailures).toMatchObject([{ taskId: "bad", failure: { code: "NETWORK_FAILURE", details: { networkStage: "dataset" } } }]);
+  expect(plan.units.map(task => task.input.id)).toEqual(["good"]);
+  expect(plan.preparationFailures).toMatchObject([{ unitId: "bad", failure: { code: "NETWORK_FAILURE", details: { networkStage: "dataset" } } }]);
 });
 
 test("cancellation takes precedence over an explicitly task-local error", async () => {
@@ -92,8 +93,8 @@ test("task-local planning errors are isolated, while source errors remain fatal"
   const plan = await planBenchmarkRun({ async prepare() {
     throw new HarborTaskError("BENCHMARK_UNSUPPORTED", "GPU required");
   } }, refs, source, signal, { version: "test", source: "test" }, 600);
-  expect(plan.tasks).toEqual([]);
-  expect(plan.preparationFailures).toMatchObject([{ taskId: "gpu", failure: { code: "BENCHMARK_UNSUPPORTED" } }]);
+  expect(plan.units).toEqual([]);
+  expect(plan.preparationFailures).toMatchObject([{ unitId: "gpu", failure: { code: "BENCHMARK_UNSUPPORTED" } }]);
   await expect(planBenchmarkRun({ async prepare() { throw new Error("Source changed"); } },
     refs, source, signal, { version: "test", source: "test" }, 600)).rejects.toThrow("Source changed");
 });
@@ -101,7 +102,7 @@ test("task-local planning errors are isolated, while source errors remain fatal"
 test("planning preserves per-environment declarations and a separate default, regardless of selection size", async () => {
   const plan = await planBenchmarkRun({ async prepare(ref) { return task(ref.id); } }, refs, source, signal, policy, 1800);
   expect(plan.preparation).toEqual({ defaultTimeoutSeconds: 1800 });
-  expect(plan.tasks.map(task => task.preparationTimeoutSeconds)).toEqual([
+  expect(plan.units.map(task => task.preparationTimeoutSeconds)).toEqual([
     { solve: 80, verify: 120 }, { solve: 80, verify: 120 },
   ]);
   expect(plan.policy).toEqual(policy);
