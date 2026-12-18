@@ -12,7 +12,7 @@ export function inferenceProtocol(config: EffectiveConfig, benchmark: UnitSource
   const service = config.components.driver?.service;
   return {
     ...(benchmark.resources && { resources: [...benchmark.resources] }),
-    version: "3", layoutVersion: 2, root: "measurements",
+    version: "3", layoutVersion: 2, root: "measurements", binaryAssessment: false,
     outputs: { execution: "driver", validation: "validation", products: "artifacts" }, codec: inferenceCodec,
     ...(service && {
       evidenceName: unit => measurementDirectory(unit.dimensions),

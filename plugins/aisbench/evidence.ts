@@ -62,7 +62,7 @@ export function parseAisbenchSummary(value: unknown): AisbenchSummary {
 }
 
 /** Normalize the final measured row; evidence pointers are relative to the metric point. */
-export function normalizedMetrics(summary: AisbenchSummary): Record<string, { value: number | null; unit: string; source: string }> {
+export function normalizedMetrics(rows: readonly Record<string, unknown>[], group: number): Record<string, { value: number | null; unit: string; source: string | null }> {
   const fields = [
     ["requestThroughput", "qps", "requests/sec"],
     ["inputThroughput", "input_token_throughput", "tokens/sec"],
@@ -72,12 +72,13 @@ export function normalizedMetrics(summary: AisbenchSummary): Record<string, { va
     ["tpotP90", "TPOT SLO_P90", "ms"],
     ["requestLatencyP90", "E2EL P90", "ms"],
   ] as const;
-  const index = summary.rows.length - 1;
-  const row = summary.rows[index];
+  const index = rows.length - 1;
+  const row = rows[index];
   return Object.fromEntries(fields.map(([id, column, unit]) => {
     const raw = row?.[column];
-    const value = raw?.trim() ? Number(raw) : NaN;
-    return [id, { value: Number.isFinite(value) && value >= 0 ? value : null, unit,
-      source: `/measurement/rows/${index}/${column.replaceAll("~", "~0").replaceAll("/", "~1")}` }];
+    const value = typeof raw === "string" && raw.trim() ? Number(raw) : NaN;
+    if (!Number.isFinite(value) || value < 0) return [id, { value: null, unit, source: null }];
+    const field = column.replaceAll("~", "~0").replaceAll("/", "~1");
+    return [id, { value, unit, source: `/performance/values/groups/${group}/statistics/${index}/${field}` }];
   }));
 }

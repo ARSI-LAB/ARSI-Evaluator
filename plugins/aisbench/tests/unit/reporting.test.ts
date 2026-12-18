@@ -3,7 +3,7 @@ import { inferenceResult } from "arsi-evaluator";
 import { expect, test } from "vitest";
 import type { ResultSnapshot } from "arsi-evaluator";
 import { AisbenchPerformanceMetrics, aisbenchReport } from "../../native-results.js";
-import { normalizedMetrics } from "../../evidence.js";
+import { aisbenchMeasurementFiles } from "../../measurement-files.js";
 import { aisbenchRecord, aisbenchSnapshot, aisbenchSummary } from "../fixtures/results.js";
 
 const compute = (snapshot: ResultSnapshot) => new AisbenchPerformanceMetrics().calculate(snapshot);
@@ -20,9 +20,26 @@ test("saved groups retain raw rows, prefix conditions and units without producin
   const text = await render(snapshot);
   for (const field of ["prefixRatio", "3.4", "8.1", "160"]) expect(text).toContain(field);
   expect(text).not.toMatch(/^# /mu);
-  expect(normalizedMetrics(aisbenchSummary())).toMatchObject({
-    requestThroughput: { value: 3.4, unit: "requests/sec", source: "/measurement/rows/0/qps" }, tpotP90: { value: null, unit: "ms" },
+  snapshot.run.requestedMetrics = ["service/requests"];
+  const point = result.points[0]!;
+  const rows = [{ qps: "3.1" }, { qps: "4.2", "TTFT P90": "3.80", E2E_throughput: "5" }];
+  const groups = [...point.groups, { workload: {}, statistics: rows, status: "measured" }];
+  const [file] = aisbenchMeasurementFiles(snapshot, { ...result, points: [{ ...point, groups }] });
+  const published = JSON.parse(JSON.stringify(file!.points[0]));
+  expect(published.performance.values.groups[0].metrics).toMatchObject({
+    requestThroughput: { value: 3.4, unit: "requests/sec" }, tpotP90: { value: null, unit: "ms" },
   });
+  const values = [];
+  for (const group of published.performance.values.groups) {
+    for (const metric of Object.values<{ source: string | null; value: number | null }>(group.metrics)) {
+      if (metric.source === null) { expect(metric.value).toBeNull(); continue; }
+      const original = metric.source.slice(1).split("/").reduce((row, key) =>
+        row[key.replaceAll("~1", "/").replaceAll("~0", "~")], published);
+      expect(Number(original)).toBe(metric.value);
+      values.push(original);
+    }
+  }
+  expect(values).toEqual(["3.4", "4.2", "5", "3.80"]);
 });
 
 test.each(["failed", "cancelled", "incomplete", "pending"] as const)("%s attempts cannot publish stale measurements", async state => {
@@ -90,4 +107,28 @@ test("rejects runtime provenance mismatches before emitting normalized metrics",
   const snapshot = aisbenchSnapshot();
   snapshot.run.runtimeProvenance = { bundleDigest: "b".repeat(64), aisbenchVersion: "1.0.0" };
   await expect(compute(snapshot)).rejects.toThrow(/runtime provenance/);
+});
+
+test("skipping profiling preserves partial requests and measured engine data on rebuild", async () => {
+  const snapshot = aisbenchSnapshot();
+  snapshot.run.requestedMetrics = ["service/requests", "engine/engine"];
+  const record = recordOf(snapshot);
+  const payload = inferenceResult(record)!;
+  const obs = payload.measurement!.observations;
+  if (!obs || typeof obs !== "object" || Array.isArray(obs) || !Array.isArray(obs.groups)) throw new Error("missing groups");
+  Object.assign(obs.groups[0]!, { status: "partial" });
+  obs.collections = [{ dataset: "gsm8k", engine: { status: "measured", series: [{ value: 123 }] } }];
+  payload.steps = [{ name: "performance", evidencePath: "performance", startedAt: record.startedAt,
+    finishedAt: record.finishedAt, measurement: payload.measurement, verdict: payload.verdict, errors: [] }];
+  payload.verdict = null;
+  record.executionStatus = "failed";
+  record.assessment = { status: "invalid", reason: "VERIFY_RESULT_INVALID" };
+  const result = await compute(snapshot);
+  expect(result.points[0]).toMatchObject({ status: "partial", groups: [{ status: "partial" }],
+    collections: [{ engine: { status: "measured" } }, { profiling: { status: "skipped" } }] });
+  const series = aisbenchMeasurementFiles(snapshot, result);
+  expect(series.flatMap(file => Object.values(file.status))).toEqual(["partial", "measured"]);
+  const rebuilt = JSON.parse(JSON.stringify(snapshot));
+  expect(aisbenchMeasurementFiles(rebuilt, await compute(rebuilt))).toEqual(series);
+  expect(await render(rebuilt)).toContain("3.4");
 });

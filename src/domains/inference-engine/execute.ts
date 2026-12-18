@@ -171,7 +171,8 @@ export async function executeWorkload(task: PreparedWorkload, context: ProtocolC
       }
       if (steps.length === task.steps.length) throw new Error("Benchmark requested a step beyond the measurement plan");
     } catch (error) {
-      step.errors.push(context.failure("execute", error, "VERIFY_RESULT_INVALID", undefined, undefined, undefined, { stage: "validate" }));
+      // The sealed measurement already passed validation. This failure belongs to the plan.
+      context.failure("execute", error, "VERIFY_RESULT_INVALID", undefined, undefined, undefined, { stage: "validate" });
       break;
     }
   }

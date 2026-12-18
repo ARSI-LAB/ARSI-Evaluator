@@ -321,9 +321,10 @@ async function executeManagedAttempt(
   let assessment: AttemptRecord["assessment"] | undefined;
   try {
     if (preparation.state === "failed") throw new Error(preparation.failure.message);
-    context.progress("Preparing evaluation unit", "prepare");
     const raw = preparation.state === "on-demand"
-      ? await bounded(() => benchmark.prepare(job.ref, source, signal), signal) : preparation.unit;
+      ? await context.activity("prepare", active => benchmark.prepare(job.ref, source, active),
+        { phase: "prepare", message: "Preparing evaluation unit" })
+      : preparation.unit;
     if (unitId(raw) !== job.unitId) throw new TypeError("Prepared task identity mismatch");
     await bounded(async () => benchmark.validatePrerequisites?.(job.ref, () => components.store.snapshot()), signal);
     const task = protocol.parseTask(raw);

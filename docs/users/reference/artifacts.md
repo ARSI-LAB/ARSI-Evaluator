@@ -90,3 +90,5 @@ Read `collection.status` and enumerate `collection.groups`. A group records expe
 ## Step results and preparation time
 
 Each started Harness step registers `steps/<name>/result.json`. Sealed steps remain available if final cleanup is unconfirmed. The attempt inventory lists missing step paths in `files.json.missing`.
+
+On-demand preparation is timed once. Compare `phaseDurationMs.prepare` in `result.json` with `data.phases.prepare` in `metrics/efficiency/duration.json`. Batch preparation stays in the preparation round.

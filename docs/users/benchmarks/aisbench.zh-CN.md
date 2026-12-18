@@ -176,3 +176,9 @@ arsi-evaluator run plugins/aisbench/playbook/04-service-profiling.yaml
 ~~~
 
 AISBench 和 AgentX 使用同一个服务 profiler。日常实验用 `evaluation.collect: all` 或 `profiling` 选轮次，用 `evaluation.target.service.engine` 选 `vllm` 或 `sglang`。用 `evaluation.profiling.requests` 覆盖每档诊断请求数。正式轮的时延与吞吐来自 AISBench。诊断轮先单独预热一个请求，再用同一模型服务采集有界负载，证据位于每档的 `profiling/trace/`。[统一配置与产物目录树](./inference-workloads.zh-CN.md#产物目录树)
+
+## 部分测量与指标来源
+
+正式轮已有请求失败时，评测可能跳过诊断并将整档标为无效。已通过校验和归档的正式轮请求分组与引擎数据仍按各自的覆盖情况发布。读取时先看分组状态。纯性能评测没有对错判分，即使有待执行档位，手动启用的正确率也显示为不适用。
+
+在 `metrics/service/requests.json` 中，定长和合成负载的归一化指标以当前 `data.points[i]` 为起点解析 `source`。例如 `/performance/values/groups/1/statistics/2/qps` 指向第二组第三行的原始吞吐值。原始列缺失或数值无效时，`value` 和 `source` 均为 `null`。

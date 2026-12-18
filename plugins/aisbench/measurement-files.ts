@@ -1,3 +1,4 @@
+import { normalizedMetrics } from "./evidence.js";
 import { findUnit } from "arsi-evaluator";
 import { resultDirectory, serviceDiagnosticSection } from "arsi-evaluator";
 import type { JsonValue, MeasurementSeries, ResultSnapshot } from "arsi-evaluator";
@@ -39,14 +40,13 @@ export function aisbenchMeasurementFiles(snapshot: ResultSnapshot, value: JsonVa
       let status = "unavailable";
       let values: Row = {};
       if (path === "service/requests") {
-        if (point.measurement) {
-          status = "measured";
-          values = { workload: point.workload ?? null, statistics: point.metrics ?? {}, rows: row(point.measurement).rows ?? [] };
-        } else {
-          const groups = rows(point.groups).map(g => ({ ...g, file: typeof g.file === "string" ? source + "/" + g.file : null }));
-          status = coverage(groups.map(g => row(g).status ?? "missing"));
-          values = { groups };
-        }
+        const groups = rows(point.groups).map((g, index) => ({
+          ...g, file: typeof g.file === "string" ? source + "/" + g.file : null,
+          ...(g.workload && Array.isArray(g.statistics) && g.statistics.length
+            ? { metrics: normalizedMetrics(rows(g.statistics), index) } : {}),
+        }));
+        status = coverage(groups.map(g => row(g).status ?? "missing"));
+        values = { groups };
       } else if (path === "engine/engine") {
         const datasets = collections.filter(c => c.engine).map(c => {
           const engine = row(c.engine);

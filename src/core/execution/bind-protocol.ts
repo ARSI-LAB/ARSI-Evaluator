@@ -10,6 +10,7 @@ export function assertProtocolIdentity(id: ProtocolIdentity): void {
     ![id.resultVersion, id.layoutVersion].every(n => Number.isSafeInteger(n) && n > 0) ||
     id.resourceDigest !== undefined && (typeof id.resourceDigest !== "string" || !/^[a-f0-9]{64}$/u.test(id.resourceDigest)) ||
     !["resume", "single-run"].includes(id.recovery) ||
+    id.binaryAssessment !== undefined && typeof id.binaryAssessment !== "boolean" ||
     id.liveTrajectory !== undefined && !/^[a-z0-9_-]+(?:\/[a-z0-9_-]+)*\.json$/iu.test(id.liveTrajectory) ||
     typeof id.root !== "string" || !/^[a-z][a-z0-9_-]{0,62}$/u.test(id.root) ||
     /^(?:con|prn|aux|nul|com[0-9]|lpt[0-9]|control|reports?|logs|points|metrics)$/u.test(id.root))
@@ -38,6 +39,7 @@ export function bindProtocol(protocol: Protocol, source: UnitSource, config: Eff
   const identity: ProtocolIdentity = {
     name: config.protocol, version: protocol.version, resultSchema: protocol.codec.schema,
     resultVersion: protocol.codec.version, layoutVersion: protocol.layoutVersion, root: protocol.root,
+    ...(protocol.binaryAssessment !== undefined && { binaryAssessment: protocol.binaryAssessment }),
     ...(protocol.liveTrajectory && { liveTrajectory: protocol.liveTrajectory }),
     ...(declarations.length && { resourceDigest: fingerprintConfig([...declarations]) }),
     subject: protocol.subject(input), recovery: stateful ? "single-run" : protocol.recovery(input),

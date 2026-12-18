@@ -9,7 +9,7 @@ import { AisbenchRemoteClient, aisbenchBaseUrl } from "./ssh/client.js";
 import { parseCsv } from "./ssh/csv.js";
 import { parseWorkload, sglangEngineMetrics, type AisbenchSshConfig } from "./config.js";
 import { bundleDigest } from "./ssh/bundle.js";
-import { normalizedMetrics, parseAisbenchSummary, parseGeneratorIdentity } from "./evidence.js";
+import { parseAisbenchSummary, parseGeneratorIdentity } from "./evidence.js";
 
 import { nativeFiles } from "./native-benchmark.js";
 import { diagnosticRequestCount, diagnosticWindow, nativeBatchSize, parseNativeConfig, type NativeConfig } from "./native-config.js";
@@ -25,7 +25,7 @@ export class AisbenchSshDriver implements WorkloadDriver {
       aisbenchVersion: this.config.remote.aisbenchVersion, workload, rows });
     const totals: Record<string, JsonValue> = Object.fromEntries(Object.entries(summary.rows.at(-1)!).map(([key, total]) => [key, { total }]));
     const datasets = { gsm8k: "gsm8k-completions", synthetic: "synthetic-text" };
-    return [{ model, dataset: datasets[workload.dataset ?? "gsm8k"], concurrency: workload.concurrency, status: "measured", file: "aisbench_result.csv", totals, statistics: summary.rows, workload, metrics: normalizedMetrics(summary) }];
+    return [{ model, dataset: datasets[workload.dataset ?? "gsm8k"], concurrency: workload.concurrency, status: "measured", file: "aisbench_result.csv", totals, statistics: summary.rows, workload }];
   }
   async recoverResource(record: RecoveryRecord, signal: AbortSignal) {
     if (record.provider !== "aisbench-job") return "unhandled" as const;

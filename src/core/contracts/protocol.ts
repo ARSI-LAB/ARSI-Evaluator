@@ -32,6 +32,7 @@ export type ProtocolIdentity = {
   layoutVersion: number;
   root: string;
   liveTrajectory?: string;
+  binaryAssessment?: boolean;
   recovery: "resume" | "single-run";
   subject: string;
 };
@@ -113,6 +114,8 @@ export interface EvaluationProtocol<T = unknown, R extends JsonValue = JsonValue
   readonly layoutVersion: number;
   readonly root: string;
   readonly liveTrajectory?: string;
+  /** False for measurement-only protocols, including runs with no completed units. */
+  readonly binaryAssessment?: boolean;
   /** Only explicitly public settings belong in comparisons. */
   comparisonSettings?(config: EffectiveConfig): Record<string, number | boolean | null>;
   readonly outputs?: { execution: string; validation: string; products: string };

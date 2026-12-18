@@ -8,7 +8,7 @@ export function computeSuccessRate(snapshot: ResultSnapshot) {
   const { records, selected, denominator: available, invalid } = scoringRecords(snapshot);
   const unmeasured = records.filter(record => evaluationPassed(record) === undefined).length;
   const denominator = available - unmeasured;
-  if (unmeasured > 0 && denominator === 0)
+  if (snapshot.run.protocol.binaryAssessment === false || (unmeasured > 0 && denominator === 0))
     return { applicable: false, selected, denominator: null, invalid, passed: null, rate: null, verified: 0, pending: snapshot.pendingUnitIds.length };
   const passed = records.filter(record => evaluationPassed(record) === true).length;
   return {

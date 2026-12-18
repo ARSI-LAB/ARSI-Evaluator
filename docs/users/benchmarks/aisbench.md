@@ -188,3 +188,9 @@ arsi-evaluator run plugins/aisbench/playbook/04-service-profiling.yaml
 ~~~
 
 AISBench and AgentX use the same service profiler. Set `evaluation.collect` to `all` or `profiling` and select `vllm` or `sglang` with `evaluation.target.service.engine`. Set `evaluation.profiling.requests` to override the diagnostic request count. AISBench provides formal latency and throughput. Each diagnostic pass warms up with one request and sends bounded load to the same model service. Find the evidence under the point’s `profiling/trace/` directory. [Unified configuration and result directory tree](./inference-workloads.md#result-directory-tree)
+
+## Partial measurements and metric sources
+
+A failed request in the formal window can skip profiling and invalidate the overall point. Validated and archived request groups and engine observations retain their own coverage. Check each group's status before using it. Performance runs have no binary pass rate, including when points remain pending.
+
+In `metrics/service/requests.json`, resolve the `source` of a normalized fixed-length or synthetic metric relative to its `data.points[i]`. For example, `/performance/values/groups/1/statistics/2/qps` points to the raw throughput in the third row of the second group. A missing column or invalid value yields `null` for both `value` and `source`.

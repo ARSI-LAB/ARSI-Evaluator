@@ -1,3 +1,5 @@
+import { computeDuration } from "../../src/plugins/metrics/duration.js";
+import { SuccessRateMetrics } from "../../src/plugins/metrics/success-rate.js";
 import { testUnits } from "../fixtures/results/units.js";
 import { createServer } from "node:http";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -51,7 +53,7 @@ async function serviceFixture(points = 1) {
 }
 
 async function runPaired(name: string,
-  mode?: "resume" | "performance" | "profiling" | "missing" | "archive" | "partial-trajectory" | "missing-session" | "early-stop" | "overrun") {
+  mode?: "decision" | "resume" | "performance" | "profiling" | "missing" | "archive" | "partial-trajectory" | "missing-session" | "early-stop" | "overrun") {
   const value = await serviceFixture();
   const { root, driver, components } = value;
   if (name === "docker") value.config.experiment.run.timeoutSeconds = 90;
@@ -68,6 +70,11 @@ async function runPaired(name: string,
   benchmark.evaluateSteps = mode === "early-stop" || mode === "overrun"
     ? () => ({ continue: mode === "overrun", verdict: { passed: null, details: { sufficient: true } } })
     : AgentXBenchmark.prototype.evaluateSteps;
+  if (mode === "decision") {
+    benchmark.enumerate = async function* () { yield { id: "agentx-c1", recordKey: 1, dimensions: 1 }; };
+    benchmark.resolveSource = async () => ({ ...source, revision: workload.revision,
+      files: [{ path: "traces.jsonl", origin: "https://fixture.invalid/traces", sha256: workload.sha256 }] });
+  }
   components.environment = name === "docker" ? new DockerEnvironment() : new LocalEnvironment(root);
   if (mode === "resume" || mode === "performance" || mode === "profiling" || mode === "missing") {
     const allocate = components.environment.prepare.bind(components.environment);
@@ -108,7 +115,8 @@ async function runPaired(name: string,
           await writeFile(join(paths.root, label, "driver"), "blocks trajectory archive");
         }
         return { summary: label, usage: { inputTokens: null, outputTokens: null, totalTokens: null },
-          observations: normalizeAgentXExport(profileExport(), { ...workload, collection: { type: "performance" } }, lexicon) };
+          observations: normalizeAgentXExport(mode === "decision"
+            ? { ...profileExport(), error_request_count: { unit: "requests", avg: 1 } } : profileExport(), { ...workload, collection: { type: "performance" } }, lexicon) };
       },
     };
   };
@@ -289,4 +297,29 @@ test("an unresponsive driver cannot hold the run forever or report a clean relea
     expect(record).toMatchObject({ executionStatus: "cancelled", cleanupStatus: "unconfirmed" });
     expect(record.errors).toContainEqual(expect.objectContaining({ phase: "cleanup", code: "CLEANUP_TIMEOUT" }));
   } finally { release.resolve(); }
+});
+
+test("profiling decision failure leaves the sealed performance step usable", async () => {
+  const { record, sessions, result } = await runPaired("local", "decision");
+  expect(sessions).toHaveLength(1);
+  expect(record.assessment.status).toBe("invalid");
+  expect(record.errors).toEqual(expect.arrayContaining([expect.objectContaining({ message: expect.stringContaining("Profiling skipped") })]));
+  expect(inferenceResult(record)?.steps).toMatchObject([{ errors: [], measurement: { summary: "performance" } }]);
+  const metrics = new AgentXPerformanceMetrics();
+  const first = await metrics.calculate(result);
+  expect(first).toMatchObject({ points: [{ status: "partial", measurement: expect.any(Object),
+    collections: [{ profiling: { status: "skipped" } }] }] });
+  expect(await metrics.calculate(JSON.parse(JSON.stringify(result)))).toEqual(first);
+});
+
+test("pending performance units do not have a pass rate and on-demand preparation is timed once", async () => {
+  const { record, result } = await runPaired("local");
+  const elapsed = record.phaseDurationMs?.prepare;
+  expect(elapsed).toEqual(expect.any(Number));
+  expect(computeDuration(result).phases.prepare).toMatchObject({ count: 1, meanMs: elapsed });
+  const pending = { ...result, run: { ...result.run, units: [...result.run.units,
+    { id: "pending", directory: "pending", dimensions: null }] }, pendingUnitIds: ["pending"] };
+  const metrics = await new SuccessRateMetrics().compute(pending);
+  expect(metrics.value).toMatchObject({ applicable: false, pending: 1, rate: null, denominator: null });
+  expect(metrics.files[0]?.status).toBe("not-applicable");
 });

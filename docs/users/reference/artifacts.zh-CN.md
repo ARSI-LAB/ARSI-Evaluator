@@ -90,3 +90,5 @@ python3 scripts/read-results.py <run-dir>
 ## 步骤和准备耗时
 
 多步骤 Harness 的每个已开始步骤都会登记 `steps/<name>/result.json`。即使最后的清理未确认，已封存的步骤结果也可在正式目录读取。未能保存的文件在 `files.json.missing` 中按具体步骤列出。
+
+按需准备只计时一次，可对照 `result.json` 的 `phaseDurationMs.prepare` 和 `metrics/efficiency/duration.json` 的 `data.phases.prepare`。批量准备仍按准备轮次记录。
