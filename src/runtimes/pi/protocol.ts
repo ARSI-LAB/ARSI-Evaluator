@@ -1,3 +1,4 @@
+import { isModelRequest } from "../../core/artifacts/request-observations.js";
 import { parseInputModalities, parseTaskAttachments } from "../../core/validation/multimodal.js";
 import { parseReasoningEffort } from "../../core/validation/reasoning-effort.js";
 import { parseEncodedAttachments, type EncodedAttachment } from "../multimodal/wire.js";
@@ -36,6 +37,7 @@ export type RunnerInput = {
 };
 
 export type RunnerOutput =
+  | { schemaVersion: 1; type: "observation"; request: import("../../core/contracts/observations.js").ModelRequest }
   | { schemaVersion: 1; type: "activity"; activity: ComponentActivity }
   | { schemaVersion: 1; type: "result"; result: SolveResult }
   | { schemaVersion: 1; type: "warning"; code: ErrorCode; message: string }
@@ -222,6 +224,11 @@ function extensionPaths(value: unknown): string[] {
 export function parseRunnerOutput(value: unknown): RunnerOutput {
   const root = record(value, "runner output");
   if (root.schemaVersion !== 1) throw new TypeError("runner output schemaVersion must be 1");
+  if (root.type === "observation") {
+    fields(root, ["schemaVersion", "type", "request"], "runner output");
+    if (!isModelRequest(root.request)) throw new TypeError("invalid runner request observation");
+    return { schemaVersion: 1, type: "observation", request: root.request };
+  }
   if (root.type === "activity") {
     fields(root, ["schemaVersion", "type", "activity"], "runner output");
     const activity = record(root.activity, "runner output.activity");

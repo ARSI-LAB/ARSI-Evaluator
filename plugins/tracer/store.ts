@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type {
@@ -6,12 +7,14 @@ import type {
   AttemptRecord,
   AttemptSummary,
   FileManifest,
+  ModelRequest,
   RemoteAttemptUpdate,
   ResultSnapshot,
   RunManifest,
   RunStore,
 } from "arsi-evaluator";
-import type { JsonValue } from "arsi-evaluator";
+import { checkedPath, inlineObservationText, OBSERVATION_KIND, parseObservations, type JsonValue } from "arsi-evaluator";
+import { LiveRequests } from "./live-requests.js";
 import type { TracerClient } from "./client.js";
 import { TrajectoryTailer } from "./tail.js";
 
@@ -19,13 +22,25 @@ const keyOf = (key: AttemptKey) => `${key.runId}/${key.unitId}/${key.attemptId}`
 
 /** Payload bytes the mirror may retain while the Collector is slow; beyond this, uploads are dropped with a warning. */
 const MIRROR_BUDGET_BYTES = 64 * 1024 * 1024;
+type EvidenceFile = FileManifest["files"][number];
+
+async function verifiedText(root: string, file: EvidenceFile): Promise<string> {
+  const data = await readFile(await checkedPath(root, file.path));
+  if (data.length !== file.size || createHash("sha256").update(data).digest("hex") !== file.sha256)
+    throw new Error("Committed evidence size or checksum mismatch");
+  return data.toString("utf8");
+}
 
 /** Keeps the local store authoritative and mirrors the same evidence into the Collector. */
 export class TracerStore implements RunStore {
+  get supportsInlineObservations(): boolean { return this.inner.supportsInlineObservations === true; }
+
   private readonly allocations = new Map<string, AttemptPaths>();
   private readonly tails = new Map<string, TrajectoryTailer>();
   private readonly mirror: MirrorQueue;
-  private run?: { id: string; liveTrajectory?: string };
+  private readonly live: LiveRequests;
+  private ready = Promise.resolve();
+  private run?: { id: string; liveTrajectory?: string; config: Record<string, JsonValue> };
   private runDirectory: string | null = null;
 
   constructor(
@@ -33,9 +48,17 @@ export class TracerStore implements RunStore {
     private readonly client: TracerClient,
     private readonly warn: (message: string, level?: "info" | "warning") => void,
   ) {
-    this.mirror = new MirrorQueue(MIRROR_BUDGET_BYTES, message => warn(message, "warning"));
+    this.live = new LiveRequests(async batches => {
+      await this.ready;
+      await client.observations(batches, true);
+    }, message => warn(message, "warning"));
+    this.mirror = new MirrorQueue(MIRROR_BUDGET_BYTES, message => {
+      this.client.markIncomplete();
+      warn(message, "warning");
+    });
     if ("controlDirectory" in inner) Object.defineProperty(this, "controlDirectory", { get: () => inner.controlDirectory });
     if (inner.currentUnitResult) this.currentUnitResult = inner.currentUnitResult.bind(inner);
+    if (inner.remoteUnitResult) this.remoteUnitResult = inner.remoteUnitResult.bind(inner);
     if (inner.updateRemoteAttempt) this.updateRemoteAttempt = inner.updateRemoteAttempt.bind(inner);
     const importAttempt = inner.importAttempt?.bind(inner);
     if (importAttempt) this.importAttempt = async (record, files, sourceRoot) => {
@@ -44,14 +67,15 @@ export class TracerStore implements RunStore {
       const key = keyOf(record.key);
       const tailer = this.tails.get(key);
       this.tails.delete(key);
-      const paths = this.allocations.get(key) ?? { root: sourceRoot };
+      const paths = this.allocations.get(key);
       this.allocations.delete(key);
-      await this.mirrorAttempt(record, paths, tailer, files);
+      await this.mirrorAttempt(record, paths ?? { root: sourceRoot }, tailer, files, !paths);
       return true;
     };
   }
 
   declare readonly controlDirectory?: string;
+  declare readonly remoteUnitResult?: NonNullable<RunStore["remoteUnitResult"]>;
   currentUnitResult?: (unitId: string) => Promise<AttemptRecord | null>;
   importAttempt?: (record: AttemptRecord, files: FileManifest, sourceRoot: string) => Promise<boolean>;
   updateRemoteAttempt?: (update: RemoteAttemptUpdate) => Promise<void>;
@@ -68,18 +92,29 @@ export class TracerStore implements RunStore {
   }
 
   private async begin(directory: string, manifest: RunManifest) {
-    this.run = { id: manifest.runId, ...(manifest.protocol.liveTrajectory && { liveTrajectory: manifest.protocol.liveTrajectory }) };
+    const config = manifest.configSummary;
+    this.run = { id: manifest.runId, ...(manifest.protocol.liveTrajectory && { liveTrajectory: manifest.protocol.liveTrajectory }),
+      config: { ...(config && typeof config === "object" && !Array.isArray(config) ? config : {}),
+        ...(manifest.units.length && { selectedUnits: manifest.units.length }) } };
     this.runDirectory = directory;
-    await this.client.begin(manifest.runId, manifest.configFingerprint, manifest.configSummary);
+    this.ready = this.client.begin(manifest.runId, manifest.configFingerprint, this.run.config)
+      .catch(() => this.warn("Tracer unavailable. The evaluation will continue locally.", "warning"));
   }
 
   async allocate(key: AttemptKey): Promise<AttemptPaths> {
     const paths = await this.inner.allocate(key);
     this.allocations.set(keyOf(key), paths);
+    this.live.put(key);
     return paths;
   }
 
+  observeModelRequest(key: AttemptKey, request: ModelRequest): void {
+    this.inner.observeModelRequest?.(key, request);
+    this.live.put(key, request);
+  }
+
   observeWorkspace(key: AttemptKey, paths: AttemptPaths): void {
+    this.inner.observeWorkspace?.(key, paths);
     if (this.run?.liveTrajectory) this.tail(key, paths, this.run.liveTrajectory);
   }
 
@@ -89,12 +124,20 @@ export class TracerStore implements RunStore {
 
   async updateRun(patch: Parameters<RunStore["updateRun"]>[0]): Promise<void> {
     await this.inner.updateRun(patch);
+    const run = this.run;
+    if (run && patch.units && run.config.selectedUnits !== patch.units.length) {
+      run.config.selectedUnits = patch.units.length;
+      this.ready = this.ready.then(() => this.client.begin(run.id, undefined, run.config))
+        .catch(() => this.warn("Cannot update Tracer unit count", "warning"));
+    }
     if (this.run && patch.status !== undefined && patch.status !== "running") {
-      await this.stopTails();
-      // Finish must observe every attempt: the export reads what the Collector has already stored.
-      await this.mirror.flush();
-      await this.client.finish(this.run.id);
-      await this.exportArtifacts();
+      const epoch = this.run.id;
+      await this.client.drain(async () => {
+        await this.stopTails();
+        await this.flush();
+        await this.client.finish(epoch);
+        await this.exportArtifacts();
+      });
     }
   }
 
@@ -157,14 +200,16 @@ export class TracerStore implements RunStore {
   }
 
   async dispose(): Promise<void> {
-    await this.stopTails();
-    await this.mirror.flush();
+    await this.client.drain(async () => {
+      await this.stopTails();
+      await this.flush();
+    });
     this.allocations.clear();
   }
 
   /** Waits for queued uploads; shutdown paths and tests use this instead of sleeping. */
-  flush(): Promise<void> {
-    return this.mirror.flush();
+  async flush(): Promise<void> {
+    await Promise.all([this.ready, this.mirror.flush(), this.live.flush()]);
   }
 
   private tail(key: AttemptKey, paths: AttemptPaths, path: string): void {
@@ -172,7 +217,10 @@ export class TracerStore implements RunStore {
     void this.tails.get(id)?.stop();
     const tailer = new TrajectoryTailer(
       join(paths.root, path),
-      lines => this.client.ingest(key.attemptId, lines),
+      async lines => {
+        await this.ready;
+        await this.client.ingest(key.attemptId, lines, key.runId);
+      },
       this.warn,
     );
     this.tails.set(id, tailer);
@@ -185,28 +233,64 @@ export class TracerStore implements RunStore {
     await Promise.all(tails.map(tailer => tailer.stop()));
   }
 
-  /**
-   * Reads the payloads locally and hands them to the mirror queue, so commit resolves without
-   * waiting for the Collector; run finish and dispose flush the queue before closing the epoch.
-   */
-  private async mirrorAttempt(record: AttemptRecord, paths: AttemptPaths | undefined, tailer: TrajectoryTailer | undefined, files: FileManifest): Promise<void> {
-    // A live writer can disappear before the first poll. Always finish from the committed inventory.
+  /** Local allocations survive commit. A borrowed remote directory must be read before its owner releases it. */
+  private async mirrorAttempt(record: AttemptRecord, paths: AttemptPaths | undefined, tailer: TrajectoryTailer | undefined,
+    files: FileManifest, borrowed = false): Promise<void> {
     const stopped = tailer?.stop();
-    const trajectories = files.files.filter(file => file.kind === "trajectory" && file.format === "atif");
-    const primary = trajectories.find(file => file.primary);
-    const sources = primary ? [primary] : trajectories;
-    const lines = (await Promise.all(sources
-      .map(file => this.readTrajectory(record, paths, file.path)))).flat();
-    const summaries = (await Promise.all(files.files.filter(file => file.kind === "agentx-summary")
-      .map(file => this.readSummary(record, paths, file.path, file.stage)))).filter(summary => summary !== null);
-    const state = JSON.stringify(record);
-    const bytes = lines.reduce((total, line) => total + line.length, 0) + summaries.reduce((total, entry) => total + entry.line.length, 0) + state.length;
+    let inline = files.inlineObservations;
+    const size = (sources: EvidenceFile[]) => sources.reduce((sum, file) => sum + file.size, 1024 + (inline?.data.length ?? 0));
+    const primary = files.files.some(file => file.kind === "trajectory" && file.format === "atif" && file.primary);
+    let sources = files.files.filter(file => (file.kind === "trajectory" && file.format === "atif" && (!primary || file.primary)) ||
+      file.kind === "agentx-summary" || file.kind === OBSERVATION_KIND);
+    // Preserve outcomes and tiny request summaries when the full trajectory cannot fit.
+    if (!this.mirror.fits(size(sources))) {
+      this.client.markIncomplete();
+      this.warn("Tracer queue is full. Import saved results to recover skipped evidence.", "warning");
+      sources = sources.filter(file => file.kind === OBSERVATION_KIND);
+      if (!this.mirror.fits(size(sources))) { sources = []; inline = undefined; }
+    }
+    const bytes = size(sources);
+    const read = () => this.payloads(record, paths, sources, inline);
+    const prepared = borrowed ? await read() : undefined;
     this.mirror.enqueue(keyOf(record.key), bytes, async () => {
-      await stopped;
-      if (lines.length) await this.client.ingest(record.key.attemptId, lines);
-      for (const summary of summaries) await this.client.ingest(summary.session, [summary.line]);
-      await this.client.ingest(record.key.attemptId, [state]);
+      await Promise.all([this.ready, stopped]);
+      if (this.client.stopped) return;
+      const { lines, summaries, observations, ordinal } = prepared ?? await read();
+      const { attemptId, runId } = record.key;
+      if (observations) await this.client.observations([{ ...observations, sealed: true }]);
+      await this.client.ingest(attemptId, [JSON.stringify(ordinal ? { resultRecord: record, ordinal } : record)], runId);
+      if (lines.length) await this.client.ingest(attemptId, lines, runId);
+      for (const summary of summaries) await this.client.ingest(summary.session, [summary.line], runId);
     });
+  }
+
+  private async payloads(record: AttemptRecord, paths: AttemptPaths | undefined, files: EvidenceFile[],
+    inline: FileManifest["inlineObservations"]) {
+    let ordinal: number | undefined;
+    let observations;
+    if (paths) {
+      try {
+        const allocation: unknown = JSON.parse(await readFile(await checkedPath(paths.root, "allocation.json"), "utf8"));
+        if (allocation && typeof allocation === "object" && "ordinal" in allocation && typeof allocation.ordinal === "number" &&
+            Number.isSafeInteger(allocation.ordinal) && allocation.ordinal > 0) ordinal = allocation.ordinal;
+      } catch (error) {
+        if (!isMissing(error)) this.warn("Cannot read the committed allocation ordinal", "warning");
+      }
+    }
+    const evidence = files.find(file => file.kind === OBSERVATION_KIND && file.format === "jsonl");
+    try {
+      if (inline && evidence) throw new Error("Duplicate observation evidence");
+      if (inline) observations = parseObservations(inlineObservationText(inline), record.key);
+      else if (paths && evidence) observations = parseObservations(await verifiedText(paths.root, evidence), record.key);
+    } catch {
+      this.client.markIncomplete();
+      this.warn("Cannot verify model observations for " + record.key.attemptId, "warning");
+    }
+    const lines = (await Promise.all(files.filter(file => file.kind === "trajectory")
+      .map(file => this.readTrajectory(record, paths, file)))).flat();
+    const summaries = (await Promise.all(files.filter(file => file.kind === "agentx-summary")
+      .map(file => this.readSummary(record, paths, file)))).filter(summary => summary !== null);
+    return { lines, summaries, ordinal, observations };
   }
 
   /**
@@ -215,13 +299,14 @@ export class TracerStore implements RunStore {
    * epoch and already carries kind="agentx", so wrap it with epoch/session/seq; a
    * fixed seq keeps re-reports from retries and resumes idempotent.
    */
-  private async readSummary(record: AttemptRecord, paths: AttemptPaths | undefined, path: string, phase?: string): Promise<{ session: string; line: string } | null> {
+  private async readSummary(record: AttemptRecord, paths: AttemptPaths | undefined, file: EvidenceFile): Promise<{ session: string; line: string } | null> {
     if (!paths) return null;
     try {
-      const text = await readFile(join(paths.root, path), "utf8");
-      const session = phase ? record.key.attemptId + "/" + phase : record.key.attemptId;
+      const text = await verifiedText(paths.root, file);
+      const session = file.stage ? record.key.attemptId + "/" + file.stage : record.key.attemptId;
       return { session, line: JSON.stringify({ session, epoch: record.key.runId, seq: 1, data: JSON.parse(text) as unknown }) };
     } catch (error) {
+      this.client.markIncomplete();
       if (!isMissing(error)) {
         this.warn(`cannot read agentx summary for attempt ${record.key.attemptId}: ${error instanceof Error ? error.message : String(error)}`, "warning");
       }
@@ -230,12 +315,13 @@ export class TracerStore implements RunStore {
   }
 
   /** Fallback for attempts without a tailer, e.g. a resumed run that never allocated. */
-  private async readTrajectory(record: AttemptRecord, paths: AttemptPaths | undefined, archivedPath: string): Promise<string[]> {
+  private async readTrajectory(record: AttemptRecord, paths: AttemptPaths | undefined, file: EvidenceFile): Promise<string[]> {
     if (!paths) return [];
     try {
-      const text = await readFile(join(paths.root, archivedPath), "utf8");
+      const text = await verifiedText(paths.root, file);
       return [JSON.stringify(JSON.parse(text))];
     } catch (error) {
+      this.client.markIncomplete();
       if (!isMissing(error)) this.clientWarn(record, error);
       return [];
     }
@@ -260,22 +346,42 @@ type MirrorJob = () => Promise<void>;
 class MirrorQueue {
   private readonly chains = new Map<string, Promise<void>>();
   private bytes = 0;
+  private pending = 0;
+  private active = 0;
+  private readonly waiters: Array<() => void> = [];
+
+  private async run(job: MirrorJob): Promise<void> {
+    if (this.active >= 4) await new Promise<void>(resolve => this.waiters.push(resolve));
+    else this.active++;
+    try { await job(); }
+    finally {
+      const next = this.waiters.shift();
+      if (next) next();
+      else this.active--;
+    }
+  }
 
   constructor(
     private readonly maxBytes: number,
     private readonly warn: (message: string) => void,
   ) {}
 
+  fits(bytes: number): boolean {
+    return this.pending < 1024 && this.bytes + bytes <= this.maxBytes;
+  }
+
   enqueue(key: string, bytes: number, job: MirrorJob): boolean {
-    if (this.bytes + bytes > this.maxBytes) {
+    if (!this.fits(bytes)) {
       this.warn(`tracer mirror queue is full; dropping the pending upload for ${key}`);
       return false;
     }
+    this.pending++;
     this.bytes += bytes;
     const previous = this.chains.get(key) ?? Promise.resolve();
-    const next = previous.then(job).catch(error => {
+    const next = previous.then(() => this.run(job)).catch(error => {
       this.warn(`tracer mirror upload failed for ${key}: ${error instanceof Error ? error.message : String(error)}`);
     }).finally(() => {
+      this.pending--;
       this.bytes -= bytes;
       if (this.chains.get(key) === next) this.chains.delete(key);
     });

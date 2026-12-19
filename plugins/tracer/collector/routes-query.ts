@@ -20,6 +20,8 @@ import {
 import { RUNNING_STATUSES } from "./ingest.js";
 import { type Lang, langOfHeaders, msg, scopeOf } from "./i18n.js";
 import { analyzeEpoch, analyzeTrajectory } from "./llm-analysis.js";
+import { runMetrics } from "./run-metrics.js";
+import type { TraceStore } from "./trace-store.js";
 import { RT, authorized } from "./runtime.js";
 import { replyJson, unauthorized, type Router } from "./server.js";
 import { analyzeDigest, buildSignals, signalsToFindings } from "./signals.js";
@@ -104,6 +106,29 @@ export function feedbackPayload(epoch: string | null, target: string | null, lan
 }
 
 export function registerQueryRoutes(router: Router): void {
+  // Share one short-lived snapshot when several dashboards react to the same
+  // invalidation. Never hold a growing cache of filtered requests or old runs.
+  let last: { key: string; store: TraceStore; value: ReturnType<typeof runMetrics>; at: number } | undefined;
+  router.get("/v1/observations", async ctx => {
+    if (!RT.store) return storeDisabled();
+    const epoch = ctx.query("epoch");
+    if (!epoch) return replyJson({ error: "epoch required" }, 400);
+    const numeric = (key: string) => ctx.intQuery(key, 0, 0, Number.MAX_SAFE_INTEGER);
+    const query = {
+      attempt: ctx.query("attempt") ?? "", task: ctx.query("task") ?? "", source: ctx.query("source") ?? "",
+      status: ctx.query("status") ?? "", order: ctx.query("order") ?? "", parent: ctx.query("parent") ?? "",
+      ...(ctx.query("minInput") && { minInput: numeric("minInput") }),
+      ...(ctx.query("maxInput") && { maxInput: numeric("maxInput") }),
+      ...(ctx.query("minConcurrency") && { minConcurrency: numeric("minConcurrency") }),
+      offset: numeric("offset"), attemptOffset: numeric("attemptOffset"), limit: ctx.intQuery("limit", 50, 1, 200),
+    };
+    const key = JSON.stringify([epoch, query, RT.db.changeToken()]);
+    if (!last || last.store !== RT.store || last.key !== key || performance.now() - last.at >= 500) {
+      const value = runMetrics(RT.db, epoch, query);
+      last = { key, store: RT.store, value, at: performance.now() };
+    }
+    return replyJson(last.value, 200, NO_STORE);
+  });
   router.get("/v1/outcomes", async ctx => {
     if (RT.store === null) return storeDisabled();
     const epoch = ctx.query("epoch");
@@ -111,7 +136,8 @@ export function registerQueryRoutes(router: Router): void {
     return replyJson(
       {
         epoch,
-        outcomes: RT.store.listOutcomes(epoch).map(outcome => ({
+        outcomes: (ctx.query("attempts") === "1" ? RT.store.listAttempts(epoch) : RT.store.listOutcomes(epoch)).map(outcome => ({
+          ...(ctx.query("attempts") === "1" && { attempt_id: outcome.attempt_id }),
           task_id: outcome.task_id,
           success: outcome.success,
           reward: outcome.reward,

@@ -224,7 +224,7 @@ export class SimpleAgentSolver implements Solver {
       context.signal,
     );
     try {
-      return await consumePiRunner(handle, this.auth.value, join(context.paths.execution, "stderr.log"), context.signal, context.warning, context.activity);
+      return await consumePiRunner(handle, this.auth.value, join(context.paths.execution, "stderr.log"), context.signal, context.warning, context.activity, context.observeModelRequest);
     } catch (error) {
       if (error instanceof PiRunnerError) throw new SimpleAgentError(error.code, error.message.replace(`${error.code}: `, ""), { cause: error });
       throw error;

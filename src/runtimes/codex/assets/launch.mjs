@@ -40,7 +40,7 @@ try {
   let cliToken = apiKey;
   if (!input.native && policy.tools === "none") {
     cliToken = randomUUID();
-    relay = await startModelRelay({ api: input.api, baseUrl: input.baseUrl, apiKey, token: cliToken,
+    relay = await startModelRelay({ reportObservations: true, api: input.api, baseUrl: input.baseUrl, apiKey, token: cliToken,
       disableBuiltinTools: true, disableMcp: policy.mcp === "disabled" });
     args.splice(-1, 0, "-c", `model_providers.arsi-evaluator.base_url=${JSON.stringify(relay.endpoint)}`);
   }

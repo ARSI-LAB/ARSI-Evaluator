@@ -41,6 +41,22 @@ Manifest and attempt records use `schemaVersion` 4. Built-in layouts use version
 - `files.json` uses version 3. Each file has an attempt-relative path, size and SHA-256. Find artifacts by `kind`, `format` and `stage`. Look for `trajectory` with format `atif` and follow `sessionPath` to the raw session. Prefer a merged `primary` trajectory. The `missing` list retains reasons and registered requirements even on timeout or cancellation.
 - `results.jsonl` uses version 2 per line. In selection order each row contains `unitId`, `dimensions`, `attemptId`, `attemptCount`, `executionStatus`, `assessment`, `durationMs`, `collection`, `errorCodes` and run-relative `path`. With no current record, status is `pending` and the attempt ID and path are null. Optional `remoteStatus` describes remote collection. The index is generated during finalization and offline rebuilds. Use progress events while a run is active.
 
+### Request observations
+
+Each attempt has at most one observation summary. Check `inlineObservations` in `files.json` first. If absent, look for a file with `kind=runtime-observations`, `format=jsonl`, `required=false`. These forms are mutually exclusive. The updated Collector imports both legacy files and inline summaries.
+
+The local Store considers inlining only when the raw JSONL and the complete serialized inventory each fit in 4 KiB and the encoded data fits in 2,048 characters. For `format=jsonl+deflate-raw+base64`, Base64-decode `data`, check `size` and `sha256` against the compressed bytes and inflate raw DEFLATE with a 4 KiB output limit. The SDK provides `parseObservations(inlineObservationText(entry), key)` for verified access. Larger summaries and stores without inline support use separate files.
+
+Both forms use the same JSONL. The first line contains `schemaVersion=1`, the run, unit and attempt `key`, omitted request count `dropped` and histogram removal count `reduced`. Each remaining line holds one request ID's final state. Timings, statuses, counters and available usage are saved without copying prompt or response text.
+
+`source` identifies the collection layer. The value `pi` maps to **SDK layer** and `relay` maps to **HTTP layer**. `startedAt` is Unix time in milliseconds. Durations use a monotonic clock in the producing process. Stream mode `events` supports full event statistics, `prefix` observes only the response prefix, `none` represents non-streaming calls and `unknown` indicates unconfirmed mode. Missing fields stay absent. Unfinished requests become `interrupted` at sealing. The 12 non-overlapping buckets in `gaps` have inclusive upper bounds of 1, 2, 4, 8, 16, 32, 64, 128, 256, 512 and 1024 milliseconds, followed by an overflow bucket.
+
+`piTurn` numbers SDK invocations starting at one, including retries. `agentOffsetMs` measures elapsed time from the first invocation on a monotonic clock. `answerCandidate` marks a normal or length-limited response without tool calls. After confirming the final turn from a complete sequence, the Collector adds its `agentOffsetMs` to its `firstTextMs` to compute attempt-level `finalTextMs`. This avoids comparing timestamps across processes.
+
+Each attempt retains up to 4,096 requests in a file of up to 2 MiB. To fit the file, the recorder removes gap histograms first, then omits requests if necessary. Check both `reduced` and `dropped` when interpreting percentiles.
+
+No file is created without observations. Insufficient free space, a staging timeout or a sealing failure adds a `RUNTIME_OBSERVATIONS_INCOMPLETE` warning to `result.json`. Grading and required evidence groups are unaffected. Registered files still undergo size and SHA-256 verification. See [Tracer](../tracer.md#inspect-live-and-saved-metrics).
+
 ### Follow an index row to the evidence
 
 This GSM8K example shortens the attempt ID and rounds the duration. Normalizing the colon in `test:0` adds a digest suffix to its directory. Use the supplied `path` directly.

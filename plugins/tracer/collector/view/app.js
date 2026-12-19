@@ -3,7 +3,8 @@ function setTab(t){TAB=t;document.querySelectorAll(".tab").forEach(b=>b.classLis
   const ab=$("#analyze");ab.disabled=(t!=="traj");ab.title=(t==="traj")?"":tr("AI analysis targets the selected trajectory; switch to the Trajectory tab first");
   // The tab goes into the hash so a refresh, or a server redirect to another epoch, keeps the same page.
   if(tabFromHash()!==t){try{history.replaceState(null,"",location.pathname+location.search+"#"+t);}catch(e){}}
-  updateMeta();if(t==="fb")loadFeedback();}
+  if(window.__traceSubscription)window.__traceSubscription(t);
+  updateMeta();if(t==="fb")loadFeedback();if(t==="met")observationView.schedule(true);}
 const TABS=["traj","met","fb"];
 function tabFromHash(){
   let t=String(location.hash||"").replace(/^#\/?/,"");
@@ -18,13 +19,13 @@ document.getElementById("trajList").onclick=e=>{const g=e.target.closest(".trajg
 document.getElementById("expandAll").onclick=()=>{COLLAPSED.clear();render();};
 document.getElementById("collapseAll").onclick=()=>{ROWS.forEach(r=>{if(r.hasChildren)COLLAPSED.add(r.id);});render();};
 document.getElementById("resetZoom").onclick=()=>{VS=DATA0;VE=DATA1;render();};
-function ingest(text,live){
+function ingest(text,live,session){
   let docs;try{docs=parseDocs(text);}catch(e){if(!live)toast(tr("JSON parse failed: {msg}",{msg:e.message}));return false;}
   let traj=null,sum=null;
   docs.forEach(o=>{const c=classifyDoc(o);if(c.kind==="trajectory")traj={o,c};else if(c.kind==="summary")sum={o,c};});
   if(!traj&&!sum){if(!live)toast(tr("Unrecognized document: an ATIF trajectory or AgentX summary is required."));return false;}
   if(traj){ATTEMPT.trajKey=traj.c.attemptKey||null;addTrace(traj.o);}
-  if(sum){const sk=sumKeyOf(sum.o);SUMMARIES.set(sk,sum.o);
+  if(sum){if(session)sum.o.tracerSession=session;const sk=sumKeyOf(sum.o);SUMMARIES.set(sk,sum.o);
     SUM_META.set(sk,{attempt:sum.c.attemptKey||null,conc:concOf(sum.o)});
     ATTEMPT.sumKey=sum.c.attemptKey||null;METRICS_RAW=sum.o;METRICS=buildFromSummaries([...SUMMARIES.values()]);renderMetrics();updateProfMode();
     // Summary-only pushes skip render(), so refresh the header here or it stays at "metrics not reported".
@@ -56,6 +57,53 @@ $("#openDir").onclick=async()=>{
     else toast(tr("Open failed: {msg}",{msg:e.message}));
   }
 };
+// Read only published purposes. A browser never needs to send the whole
+// workspace, config.yaml, native session, prompts outside ATIF, or logs.
+$("#uploadRun").onclick=()=>$("#runFiles").click();
+$("#runFiles").onchange=async event=>{
+  const files=new Map([...event.target.files].map(file=>[file.webkitRelativePath,file]));
+  event.target.value="";
+  const indexes=[...files.keys()].filter(name=>name.endsWith("/files.json")&&files.has(name.slice(0,-10)+"allocation.json"));
+  if(!indexes.length){toast(tr("No inventory found"));return;}
+  const btn=$("#uploadRun");
+  btn.disabled=true;
+  let result=null;
+  try{
+    let group=[],size=0;
+    const manifests=new Map();
+    const flush=async()=>{
+      if(!group.length)return;
+      const response=await fetch(apiUrl("/v1/load-files"),{method:"POST",headers:{"content-type":"application/json"},
+        body:JSON.stringify({files:[...manifests.values(),...group]})});
+      if(!response.ok)throw Error("HTTP "+response.status);
+      result=await response.json();group=[];size=0;
+    };
+    for(const index of indexes){
+      const prefix=index.slice(0,-"files.json".length);
+      if(!files.has(prefix+"result.json"))continue;
+      const manifest=[...files.keys()].find(path=>path.endsWith("/manifest.json")&&prefix.startsWith(path.slice(0,-"manifest.json".length)));
+      if(manifest&&!manifests.has(manifest)){
+        const {schemaVersion,runId,configFingerprint,configSummary,protocol,units}=JSON.parse(await files.get(manifest).text());
+        manifests.set(manifest,{path:manifest,text:JSON.stringify({schemaVersion,runId,configFingerprint,configSummary,protocol:{root:protocol.root},
+          units:units.map(({id,directory})=>({id,directory}))})});
+      }
+      const inventory=JSON.parse(await files.get(index).text());
+      const primary=inventory.files.some(f=>f.kind==="trajectory"&&f.format==="atif"&&f.primary);
+      const names=["files.json","allocation.json","result.json",...inventory.files.filter(f=>
+        (f.kind==="trajectory"&&f.format==="atif"&&(!primary||f.primary))||f.kind==="agentx-summary"||
+        (f.kind==="runtime-observations"&&f.format==="jsonl")).map(f=>f.path)];
+      const entries=names.map(name=>files.get(prefix+name));
+      if(entries.some(file=>!file))throw Error(tr("No inventory found"));
+      const bytes=entries.reduce((n,file)=>n+file.size,0);
+      if(size+bytes>16*1024*1024||group.length+entries.length>4000)await flush();
+      for(const file of entries)group.push({path:file.webkitRelativePath,text:await file.text()});
+      size+=bytes;
+    }
+    await flush();
+    if(result)openEpoch(result);else toast(tr("No inventory found"));
+  }catch(error){toast(tr("Upload failed")+" · "+error.message);}
+  finally{btn.disabled=false;}
+};
 async function importDir(body,label){
   toast(tr("Importing {label}…",{label}));
   try{
@@ -64,8 +112,8 @@ async function importDir(body,label){
     const j=await r.json();
     if(!r.ok)throw new Error(j.error||("HTTP "+r.status));
     // On a re-import summary/trajectory are both 0 but skipped>0, so the directory can still be opened directly.
-    if(!j.summary&&!j.trajectory&&!j.skipped){toast(tr("No recognizable files in the directory"));return;}
-    toast(j.summary||j.trajectory
+    if(!j.results&&!j.requests&&!j.summary&&!j.trajectory&&!j.skipped){toast(tr("No recognizable files in the directory"));return;}
+    toast(j.results?tr("Imported {n} attempt results",{n:j.results}):j.summary||j.trajectory
       ?tr("Imported {summary} summaries / {trajectory} trajectories, opening…",{summary:j.summary,trajectory:j.trajectory})
       :tr("Already present; skipped {n} files, refreshing…",{n:j.skipped}));
     openEpoch(j);
@@ -73,7 +121,7 @@ async function importDir(body,label){
 }
 // Manual export: write the epoch's deterministic results and analysis to <run>/analysis/ for downstream RSI.
 async function exportFiles(){
-  if(!CUR_EPOCH){toast(tr("Select an epoch first"));return;}
+  if(!CUR_EPOCH){toast(tr("Select a run first"));return;}
   toast(tr("Exporting {epoch}…",{epoch:CUR_EPOCH}));
   try{
     const r=await fetch(apiUrl("/v1/export-files?epoch="+encodeURIComponent(CUR_EPOCH)));
@@ -84,7 +132,7 @@ async function exportFiles(){
 }
 // Snapshot export: let the browser download a single HTML file; no data assembly on the frontend.
 $("#snapBtn").onclick=()=>{
-  if(!CUR_EPOCH){toast(tr("Select an epoch first"));return;}
+  if(!CUR_EPOCH){toast(tr("Select a run first"));return;}
   location.href=apiUrl("/v1/export?epoch="+encodeURIComponent(CUR_EPOCH));
 };
 function openEpoch(j){
@@ -173,7 +221,7 @@ function evChips(ev){
   if(ev.step_id!=null){
     out.push(traceOfStep(ev.step_id)>=0
       ?'<button class="copybtn" data-loc-step="'+esc(ev.step_id)+'">'+tr("Locate step {n}",{n:esc(stepNo(ev.step_id))})+'</button>'
-      :'<span class="kv">'+tr("evidence: step {n} (not in this epoch)",{n:esc(stepNo(ev.step_id))})+'</span>');
+      :'<span class="kv">'+tr("Step {n} (not in this run)",{n:esc(stepNo(ev.step_id))})+'</span>');
   }
   if(ev.session!=null){
     // profiling/agentx only have an attempt lifecycle and no replayable steps, so session cannot jump to a trajectory.
@@ -222,7 +270,7 @@ function traceOfStep(id){
 }
 function locateStep(id){
   const i=traceOfStep(id);
-  if(i<0){toast(tr("step {n} is not in this epoch's trajectories",{n:stepNo(id)}));return;}
+  if(i<0){toast(tr("Step {n} is not in this run's trajectories",{n:stepNo(id)}));return;}
   if(i!==ACTIVE)selectTrace(i);
   gotoStep(id);
 }
@@ -243,6 +291,7 @@ function locateMetric(metric){
   // Current-epoch metrics live on the Feedback page itself: stay here and scroll to the matching row.
   for(const n of names){const el=document.querySelector("#fbpane "+sel(n));if(el){flashEl(el);return;}}
   // Inference / hardware metrics live on the Metrics tab.
+  observationView.inference();
   for(const n of names){const el=document.querySelector("#metpane "+sel(n));if(el){setTab("met");flashEl(el);return;}}
   setTab("met");toast(tr("The Metrics tab has no row for {name}",{name:metric}));
 }
@@ -253,17 +302,17 @@ $("#aiback").onclick=()=>{$("#aipanel").classList.remove("on");$("#aiback").clas
 $("#aibody").onclick=e=>{const b=e.target.closest("button[data-step]");if(b)gotoStep(b.dataset.step);};
 // Empty SSE replay: the epoch has no trajectory at all (happens when evaluation fails and only outcome is stored),
 // so show an explicit hint; once a trajectory arrives, renderNav replaces this placeholder.
-window.__emptyEpoch=function(tag){if(!TRACES.length)$("#trajList").innerHTML=emptyHTML(tr("No trajectories in this range"),tr("epoch {id} may have produced no steps because evaluation failed (only an outcome was recorded)",{id:esc(tag||"")}));};
+window.__emptyEpoch=function(tag){if(!TRACES.length)$("#trajList").innerHTML=emptyHTML(tr("No trajectories in this range"),tr("Run {id} may have failed before recording any steps.",{id:esc(tag||"")}));};
 // Inline data injected by /v1/export: its presence means snapshot mode, with no network requests at all.
 const SNAP=window.__SNAPSHOT__||null;
 let SNAP_HEAD="";  // Fixed snapshot header text; updateMeta keeps it when switching tabs
 function syncLangBtn(){const b=document.getElementById("langBtn");if(b)b.textContent=getLang()==="zh"?"English":"中文";}
 // Snapshot header text is rebuilt on toggle so its labels follow the selected language too.
 function snapHead(){
-  const docs=(SNAP&&SNAP.docs)||[],bits=[tr("Offline snapshot")+" · epoch "+(SNAP.epoch||"")];
-  if(SNAP.exported_at)bits.push(tr("exported at {t}",{t:SNAP.exported_at}));
-  if(SNAP.rules_version!=null)bits.push("rules v"+SNAP.rules_version);
-  if(SNAP.schema_version)bits.push(SNAP.schema_version);
+  const docs=(SNAP&&SNAP.docs)||[],bits=[tr("Offline snapshot")];
+  if(SNAP.epoch)bits.push(tr("Run {id}",{id:esc(SNAP.epoch)}));
+  if(SNAP.exported_at)bits.push(tr("exported at {t}",{t:esc(SNAP.exported_at)}));
+  if(SNAP.rules_version!=null)bits.push(tr("Rules v{n}",{n:esc(SNAP.rules_version)}));
   bits.push(docs.length?tr("{n} trajectories inlined",{n:docs.length}):tr("feedback only (no trajectories inlined)"));
   return bits.join(" · ");
 }
@@ -274,7 +323,7 @@ function switchLang(){
   // buildFromSummaries resolves labels while building, so the cached metrics must be rebuilt or they keep the old language
   if(METRICS_RAW)METRICS=buildFromSummaries([...SUMMARIES.values()]);
   if(SNAP)SNAP_HEAD=snapHead();else loadEpochs();
-  updateMeta();renderMetrics();updateProfMode();renderNav();
+  updateMeta();renderMetrics();observationView.render();updateProfMode();renderNav();
   if(TRAJ)render();
   if(CUR_ROW)details(CUR_ROW);
   if(TAB==="fb")loadFeedback();
@@ -286,9 +335,10 @@ function bootstrap(){
     document.body.classList.add("snap");
     CUR_EPOCH=SNAP.epoch||"";
     // Raw trajectories go through the same ingest path as SSE replay, rebuilding waterfall/list/inference metrics offline.
+    const targetTab=tabFromHash();
     const docs=SNAP.docs||[];
-    docs.forEach(d=>{try{ingest(JSON.stringify(d),false);}catch(e){console.warn("snapshot doc skipped",e);}});
-    setTab(tabFromHash()||(docs.length?"traj":"fb"));
+    docs.forEach((d,i)=>{try{ingest(JSON.stringify(d),true,SNAP.sessions?.[i]);}catch(e){console.warn("snapshot doc skipped",e);}});
+    setTab(targetTab||(docs.length?"traj":SNAP.observations?"met":"fb"));
     const ab=document.getElementById("analyze");
     if(ab){ab.disabled=true;ab.title=tr("Snapshot data is offline; online analysis is unavailable");}
     // The header states snapshot identity (epoch, export time, rule version) so archived runs stay reconcilable.

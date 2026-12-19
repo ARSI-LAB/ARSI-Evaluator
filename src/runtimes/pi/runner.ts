@@ -25,6 +25,8 @@ import { join } from "node:path";
 
 import type { JsonValue } from "../../core/contracts/task.js";
 import type { SolveResult } from "../../domains/harness/contracts/result.js";
+import { startTiming } from "../shared/request-timing.mjs";
+import type { ModelObserver } from "../../core/contracts/observations.js";
 import { parseRunnerInput, type RunnerInput, type RunnerOutput } from "./protocol.js";
 import { TrajectoryWriter } from "../../core/artifacts/trajectory.js";
 import { findBash } from "../../infrastructure/shell/bash.js";
@@ -56,9 +58,10 @@ class RunnerFailure extends Error {
   }
 }
 
-type TrajectorySink = Pick<TrajectoryWriter, "append" | "flush" | "close">;
+type TrajectorySink = Pick<TrajectoryWriter, "append" | "flush" | "close"> & Partial<Pick<TrajectoryWriter, "appendAt">>;
 
 export type RunnerOptions = {
+  observeModelRequest?: ModelObserver;
   createTrajectoryWriter?: (path: string, key: RunnerInput["key"]) => TrajectorySink;
 };
 
@@ -501,6 +504,31 @@ export async function run(input: RunnerInput, options: RunnerOptions = {}): Prom
       return stream(model, context, options);
     };
   }
+  // Pi may emit message_start only after an upstream response. Measure from the
+  // stream invocation, and label this as SDK latency, not HTTP wire timing.
+  let timing: ReturnType<typeof startTiming> | undefined;
+  let previous: string | undefined;
+  let retryAt: number | undefined;
+  let compactions = 0;
+  let agentStart: number | undefined;
+  let piTurn = 0;
+  const observe = options.observeModelRequest;
+  if (observe) {
+    const stream = session.agent.streamFunction;
+    session.agent.streamFunction = (model, context, streamOptions) => {
+      timing?.finish("interrupted");
+      timing = startTiming("pi", observe, {
+        piTurn: ++piTurn,
+        ...(agentStart !== undefined && { agentStart }),
+        ...(retryAt !== undefined && previous && { retryOf: previous, retryWaitMs: Math.round(performance.now() - retryAt) }),
+        compactions,
+      });
+      agentStart ??= timing.start;
+      retryAt = undefined;
+      compactions = 0;
+      return stream(model, context, streamOptions);
+    };
+  }
   let nativeCaptured = false;
   const captureNativeSession = async () => {
     if (nativeCaptured) return;
@@ -512,7 +540,10 @@ export async function run(input: RunnerInput, options: RunnerOptions = {}): Prom
   let writeFailure: unknown;
   let modalityFailure: RunnerFailure | undefined;
   const write = (type: string, data: JsonValue, durable = false) => {
-    void trajectory.append(type, externalizeMedia(redact(data, input.auth.value), input.outputDir), durable).catch(error => {
+    const at = type === "tool_start" || type === "tool_result" ? new Date().toISOString() : undefined;
+    const safe = externalizeMedia(redact(data, input.auth.value), input.outputDir);
+    const pending = at && trajectory.appendAt ? trajectory.appendAt(type, safe, at, durable) : trajectory.append(type, safe, durable);
+    void pending.catch(error => {
       writeFailure ??= error;
       void session.abort().catch(() => {});
     });
@@ -531,6 +562,29 @@ export async function run(input: RunnerInput, options: RunnerOptions = {}): Prom
       lines: lines.slice(-LIVE_LINES).map(line => safeLiveText(line, [input.auth.value])) } });
   };
   const event = (value: AgentSessionEvent) => {
+    if (value.type === "message_update" && timing) {
+      const part = value.assistantMessageEvent;
+      timing.chunk(part.type === "thinking_delta" && part.delta.length > 0,
+        part.type === "text_delta" && part.delta.length > 0, part.type === "toolcall_delta" && part.delta.length > 0);
+    } else if (value.type === "message_end" && value.message.role === "assistant" && timing) {
+      const { usage, stopReason } = value.message;
+      previous = timing.id;
+      timing.finish(stopReason === "error" ? "error" : stopReason === "aborted" ? "cancelled" : "completed", {
+        truncated: stopReason === "length",
+        ...((stopReason === "stop" || stopReason === "length") &&
+          !value.message.content.some(block => block.type === "toolCall") && { answerCandidate: true }),
+        // Pi initializes missing usage and prices to zero. Leave unknown values absent.
+        ...(usage.totalTokens > 0 && {
+          inputTokens: usage.input + usage.cacheRead + usage.cacheWrite, outputTokens: usage.output,
+          cachedTokens: usage.cacheRead, cacheWriteTokens: usage.cacheWrite,
+          ...(usage.reasoning !== undefined && { reasoningTokens: usage.reasoning }),
+          ...(usage.cost.total > 0 && { costUsd: usage.cost.total }),
+        }),
+      });
+      timing = undefined;
+    } else if (value.type === "auto_retry_start") retryAt = performance.now();
+    else if (value.type === "compaction_end" && value.result !== undefined) compactions++;
+
     if (value.type === "tool_execution_end" && Array.isArray(value.result?.content) && value.result.content.some((block: unknown) =>
       typeof block === "object" && block !== null && "type" in block && block.type === "image") &&
         (!model.input.includes("image") || settingsManager.getSettings().images?.blockImages)) {
@@ -625,6 +679,7 @@ export async function run(input: RunnerInput, options: RunnerOptions = {}): Prom
   } finally {
     for (const signal of ["SIGINT", "SIGTERM", "SIGBREAK"] as NodeJS.Signals[]) process.off(signal, abort);
     unsubscribe();
+    timing?.finish("interrupted");
     await session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
     session.dispose();
     try {
@@ -647,7 +702,9 @@ export async function startPiRunner(): Promise<void> {
     // A runner process owns one attempt. Native Pi also propagates this policy to child processes.
     process.env.PI_BUNDLE_RUN_POLICY = JSON.stringify(pickSolverToolPolicy(input.toolAccess ?? {}));
     auth = input.auth.value;
-    const result = await run(input);
+    const result = await run(input, { observeModelRequest(request) {
+      if (!process.stdout.writableNeedDrain) output({ schemaVersion: 1, type: "observation", request });
+    } });
     output({ schemaVersion: 1, type: "result", result });
   } catch (error) {
     const failure =

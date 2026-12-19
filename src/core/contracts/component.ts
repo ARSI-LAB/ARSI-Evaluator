@@ -26,6 +26,7 @@ export function selectedRuntimeSlot(slots: ComponentSlots, selections: Record<st
 }
 
 export type AttemptContext = {
+  observeModelRequest?: import("./observations.js").ModelObserver;
   resources?: import("./resources.js").ResourceScopeManager;
   key: AttemptKey;
   paths: RuntimePaths;

@@ -393,3 +393,77 @@ kbd{background:#21262d;border:1px solid var(--line);border-bottom-width:2px;bord
    only online-service entries are hidden, so every button marked data-online is hidden in snapshots. */
 body.snap .epochpick{display:none}
 body.snap [data-online]{display:none}
+/* Request and execution metrics share one vertical scroll area with the native inference panels. */
+#metricsScroll{min-width:0;scrollbar-gutter:stable;padding:18px 24px 36px}
+#observationPanel,#metpane{max-width:1640px;margin:0 auto;font-variant-numeric:tabular-nums}
+#observationPanel{--accent:#83c8ff;--soft:#a2b0c3;font-size:14px;line-height:1.5}
+.ob-head,.ob-title,.ob-pages,.ob-axis{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.ob-head strong{font-size:20px;letter-spacing:-.02em;vertical-align:middle;margin:0 12px 0 4px}
+.ob-head span,.ob-muted,.ob-note,.ob-axis{color:var(--soft);font-size:13px}
+.ob-head span{overflow-wrap:anywhere}
+.ob-title{margin-bottom:12px}
+.ob-title h4{margin:0;color:#e7eef7;font-size:16px;line-height:1.4;text-transform:none}
+.ob-title>.ob-muted{margin-left:auto;text-align:right}
+.ob-nav,.ob-links,.ob-form{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.ob-nav{padding:14px 0;margin-bottom:4px}
+#observationPanel button{border:1px solid var(--line);color:#cfdae6;font-weight:500;padding:6px 11px;border-radius:6px;background:#1b2330;cursor:pointer;font-size:13px}
+#observationPanel button:hover{border-color:#6998bf;color:white}
+#observationPanel button:disabled{opacity:.45;cursor:default}
+#observationPanel .ob-link{background:none;border-color:transparent;padding:5px;color:var(--accent)}
+#observationPanel .ob-primary,#observationPanel button[aria-pressed=true]{background:#17385a;border-color:#336699;color:#a5d7ff}
+#observationPanel .ob-nav button{font-size:14px;font-weight:600;padding:7px 16px}
+#observationPanel button[aria-pressed=false]{background:none;border-color:transparent;color:var(--soft)}
+#observationPanel button[aria-pressed=false]:hover{background:#161f2b;color:white}
+#observationPanel small{display:block;color:var(--soft);font-size:12px;font-weight:400}
+.ob-tile,.ob-card{border-radius:10px;border:1px solid #2b3645;background:var(--panel);min-width:0}
+.ob-card{margin:0 0 16px;padding:17px;overflow:hidden}
+.ob-card>.ob-tiles .ob-tile{background:#101720;border-color:#222f40}
+.ob-card>*:last-child{margin-bottom:0}
+.ob-columns{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.ob-columns>div{min-width:0}
+.ob-card .ob-columns{margin:6px 0 12px}
+.ob-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(176px,1fr));gap:12px;margin-bottom:16px}
+.ob-tile{padding:13px 15px;color:#bfd0e4;overflow-wrap:anywhere}
+.ob-tile>b{display:block;font-size:24px;font-weight:600;color:#edf4ff;letter-spacing:-.02em;margin:4px 0}
+.ob-badge{font-size:12px;padding:3px 8px;border-radius:5px;background:#253144;color:#c3d4e8;display:inline-block}
+.ob-badge.ok,.ob-tile.ok b{color:#61dfbd;background-color:#103b354a}
+.ob-badge.wait,.ob-tile.wait b,[data-wait]{color:#f4bd66}
+.ob-badge.bad{background:#492634;color:#ffadb1}
+.ob-badge.focus,.ob-tile.focus b{color:var(--accent)}
+.ob-tile.ok b{background:none}
+.ob-note{margin:10px 0 14px;line-height:1.7}
+.ob-scroll{width:100%;overflow:auto;margin-bottom:12px}
+.ob-table{border-collapse:collapse;width:100%;white-space:nowrap;text-align:right;font-size:13px}
+.ob-table th{font-size:12px;color:var(--soft);background:#1d2632;font-weight:600}
+.ob-table :is(th,td){padding:9px 11px;vertical-align:top;border-bottom:1px solid #293441}
+.ob-table td{color:#e2ebf6}
+.ob-table td:first-child,.ob-table th:first-child{text-align:left;max-width:360px;overflow-wrap:anywhere;white-space:normal}
+.ob-table tbody tr:hover{background:#1c2633}
+.ob-table summary{color:var(--accent);cursor:pointer;min-width:126px;max-width:275px;overflow-wrap:anywhere}
+.ob-facts{white-space:normal;min-width:255px;font-size:12px;padding:10px 0}
+.ob-facts>div{display:flex;justify-content:space-between;gap:10px;margin-bottom:6px;align-items:baseline}
+.ob-facts b{font-weight:500;text-align:right;overflow-wrap:anywhere}
+.ob-track{display:flex;min-width:100px;background:#253244;border-radius:2px;height:6px;overflow:hidden;margin:6px 0}
+.ob-track i{min-width:1px}
+.ob-quant{display:flex;align-items:center;justify-content:flex-end;gap:14px}
+.ob-quant .ob-track{margin-right:auto;width:60%}
+.ob-bars{display:flex;align-items:flex-end;gap:3px;height:105px;border-bottom:1px solid var(--line);background:repeating-linear-gradient(to top,transparent,transparent 34px,#293543 35px)}
+.ob-bars>span{height:100%;flex:1;display:flex;align-items:flex-end;justify-content:center}
+.ob-bars i{max-width:52px;width:100%;border-radius:3px 3px 0 0}
+.ob-bars span:hover i{filter:brightness(1.3)}
+.ob-axis{padding:6px 0;font-size:11px}
+.ob-axis span{font-size:11px}
+.ob-axis b{color:#c1cddb}
+.ob-chart{min-width:0}
+:is(.ob-track,.ob-bars) .green{background:#37bda4}
+:is(.ob-track,.ob-bars) .blue{background:#559de9}
+:is(.ob-track,.ob-bars) .gold{background:#ebb060}
+.ob-pages{justify-content:flex-end}
+.ob-form{align-items:end;padding:13px;background:#141c27;border:1px solid var(--line);border-radius:8px;margin-bottom:14px;gap:10px}
+.ob-form label{display:flex;flex-direction:column;gap:3px;color:var(--soft);font-size:12px;max-width:100%}
+.ob-form input,.ob-form select{height:32px;max-width:100%;padding:4px 7px;font:inherit;border:1px solid var(--line);border-radius:5px;background:var(--bg);color:var(--txt)}
+.ob-form input[type=number]{width:96px}
+.ob-form input[type=text]{width:190px}
+.ob-form input:focus,.ob-form select:focus{outline:1px solid var(--accent)}
+@media(max-width:1020px){.ob-columns{grid-template-columns:1fr}.ob-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}#metricsScroll{padding:12px}.ob-card{padding:12px}}
+@media(max-width:560px){.ob-nav{gap:3px}#observationPanel .ob-nav button{padding:6px 8px;font-size:13px}.ob-tile{padding:10px}.ob-tile>b{font-size:20px}.ob-form label{flex:1;min-width:115px}.ob-axis{gap:4px}.ob-head strong{font-size:17px}}

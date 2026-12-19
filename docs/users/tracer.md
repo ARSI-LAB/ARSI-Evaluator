@@ -18,6 +18,34 @@ By default, Tracer starts the local Collector on demand or reuses a healthy inst
 
 Pass a URL after `--tracer` to override the Collector address for that run. To start the Collector independently, check its status, view logs, or stop it, see the [CLI reference](reference/cli.md#tracer).
 
+### Inspect live and saved metrics
+
+The execution node collects available request, tool and stage metrics by default. Without `--tracer`, evaluation starts no Collector and sends it no data. Use `--tracer` to follow the run in **Metrics**. Provisional rows are reconciled with committed evidence.
+
+To inspect a saved run, start `arsi-evaluator tracer serve`. Choose **Open Directory** for a run directory containing `manifest.json` on the Collector host. Choose **Upload results** for a directory on the browser host. Uploads include attempt results, inventory metadata and registered trajectories, request observations and AgentX summaries. Trajectories can contain task content. Only upload to a trusted Collector. Repeated imports of the same run and attempt preserve request counts. No model access is needed.
+
+**Open Directory** creates or updates signals, conclusions and `feedback.json` in the selected directory. English exports go to `analysis/` and Chinese exports to `analysis/zh/`. Open a copy if you need to keep the original directory unchanged.
+
+| Question | Where to look |
+| --- | --- |
+| Which units took the longest? | In **Overview**, inspect completions, grading coverage, failures and slow attempts. Expand a unit in **Execution & tools** to see queue, phase and stage durations. Phases and stages can overlap. |
+| Was the first output slow, or did text appear late? | In **Requests**, compare TTFT and first text P50, P95 and P99 with sample counts by collection layer. Filter by input size, status, estimated concurrency or unit. Expand a row for first reasoning, tool arguments, longest pause and usage. |
+| What did tools and retries cost? | Only measured tool intervals contribute to duration. Repeats and recovery are diagnostic clues. Pass rate uses selected units with a boolean verdict. Spend includes every committed attempt, including retries. |
+| What changed during an inference workload? | **Inference & devices** keeps AgentX workload groups and device and chip samples separate. Warmup and measured samples are distinct. AISBench retains P90. Non-streaming recommendation requests only contribute end-to-end latency. |
+| Are two runs comparable? | **Compare** shows model, benchmark, scheduler, timeout, retries and coverage. Changes are current minus reference on units graded in both runs. Each metric excludes pairs with missing values. |
+
+**Model request performance** shows the collection layer in the upper right. At the **SDK layer**, timing starts when the streaming interface is called. At the **HTTP layer**, timing starts when the HTTP request is sent. If both occur in one run, each has its own panel, percentiles and coverage.
+
+**TTFT measures the wait for the first output.** The first non-empty reasoning, text or tool argument delta ends the wait. Headers, empty role frames, heartbeats, usage and page refreshes never trigger TTFT. A later failure preserves a measured TTFT. TTFT shows a dash until the first effective delta. The “Waited” timer in the status column starts when the Collector first sees the request. It never enters the percentiles. A refresh delay can make the last visible wait longer than the measured TTFT.
+
+**Agent · first final text** measures how long it takes to see the final answer after any tool calls. See the distribution in the run overview and individual attempts under execution and tools. Timing starts at the first SDK invocation and continues to the first non-empty text delta in the final answer, including tool execution and retry waits. Request-level first text starts at that request and may include explanations preceding tool calls.
+
+Confirming the final turn requires a committed, completed attempt with a complete, sealed sequence of SDK calls. A truncated answer with text counts towards percentiles and carries a truncation flag. Confirmed answers without text are counted separately. Missing turns, omitted requests and legacy timing records leave the final turn unconfirmed. Coverage counts attempts with a measured first final text out of all committed attempts with requests recorded at the SDK layer.
+
+When forwarding a raw response stream, HTTP layer collection inspects at most the first 64 KiB and stops at the first effective delta. Later first-text timing and usage may be unavailable. Successful, fully observed streams with more than one output token support estimated TPOT, `(E2E − TTFT) / (output tokens − 1)`. Output rate divides output tokens by total request seconds. Fixed gap buckets give approximate percentile bounds for chunks. Individual token timing cannot be recovered.
+
+**A dash means unavailable.** Historical ATIF alone, missing usage, non-streaming calls or unconfigured device sampling leave some metrics unknown. Remote execution may only supply observations on final result transfer. After a disconnect, reimport [saved evidence](reference/artifacts.md#request-observations). Single-file snapshots include aggregates and up to 200 request and 200 attempt details. Use the Collector for filtering and paging through all records.
+
 ### Analyze trajectories
 
 A `unitId` can have multiple attempts within a run. Match `attemptId` to the saved `result.json`. Tracer reads valid outcomes from `assessment`. Missing pass/fail values and scores remain unset. For timing or throughput, see [measurements and files](reference/results.md).

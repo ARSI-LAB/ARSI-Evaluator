@@ -56,6 +56,7 @@ export interface StageContext {
 }
 
 export interface ProtocolContext {
+  observeModelRequest?: import("./observations.js").ModelObserver;
   openStage(definition: { id: string }): StageContext;
   runStage<T>(definition: { id: string }, execute: (stage: StageContext) => Promise<T>): Promise<T>;
   readonly cleanupSignal: AbortSignal;

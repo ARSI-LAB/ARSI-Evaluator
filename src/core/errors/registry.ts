@@ -57,6 +57,7 @@ export const ERROR_CODES = {
   VERIFY_TIMEOUT: definition("verifier", "attempt", "finalize", "Verification exceeded its budget. Preserve official verification deadlines; ordinary verification timeouts are not retried."),
   VERIFY_EXEC_FAILED: definition("verifier", "attempt", "finalize", "The verifier failed or produced no score. Check the original verification output."),
   VERIFY_RESULT_INVALID: definition("verifier", "attempt", "finalize", "The verifier score format is invalid. Preserve the original output and do not fabricate a zero score."),
+  RUNTIME_OBSERVATIONS_INCOMPLETE: definition("storage", "attempt", "finalize", "Optional request observations could not be saved. Check storage space and file permissions."),
   ARTIFACT_COLLECTION_INCOMPLETE: definition("storage", "attempt", "finalize", "Evidence is missing or incomplete. Preserve available files and score validity details."),
   RAY_WORKER_LOST: definition("scheduler", "node", "finalize", "Confirm that the original Node process exited and containers were removed; loss of contact alone does not prove a network failure."),
   RAY_HEARTBEAT_TIMEOUT: definition("scheduler", "node", "finalize", "Node heartbeats were lost. Confirm remote process termination first; stop dispatch until confirmed."),

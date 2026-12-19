@@ -1,4 +1,5 @@
 /** Process-wide runtime state shared by every collector module. */
+import { randomUUID } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import type { TraceStore } from "./trace-store.js";
 
@@ -146,7 +147,19 @@ export class State {
   readonly sessions = new Map<string, Session>();
   readonly seen = new Map<string, Set<string>>();
   readonly subscribers = new Set<Subscriber>();
+  readonly streamId = randomUUID();
+  cursor = 0;
+  readonly recent = new BoundedDeque<{ cursor: number; epoch?: string; session?: string; kind?: string }>(512);
   readonly queued = new Set<string>();
+  readonly accepted = new Map<string, { epoch: string | null; done: Promise<void>; complete: () => void }>();
+  spoolBytes: number | undefined;
+  readonly spoolSizes = new Map<string, number>();
+
+  /** Snapshot the accepted work. Other runs and future arrivals must not extend this barrier. */
+  async waitForRun(epoch: string): Promise<void> {
+    const pending = [...this.accepted.values()].filter(item => !item.epoch || item.epoch === epoch);
+    await Promise.all(pending.map(item => item.done));
+  }
   stopping = false;
   readonly metrics: Metrics = {
     received_lines: 0,

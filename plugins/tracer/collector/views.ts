@@ -2,6 +2,7 @@
 import { readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { feedbackPayload } from "./routes-query.js";
+import { runMetrics } from "./run-metrics.js";
 import { RT } from "./runtime.js";
 import { replyJson, type Reply } from "./server.js";
 
@@ -9,7 +10,7 @@ const CSS_SLOT = "<!-- VIEW_CSS -->";
 const JS_SLOT = "<!-- VIEW_JS -->";
 
 /** Loaded in order into one script block, so globals stay shared. */
-const JS_FILES = ["i18n.js", "core.js", "traj.js", "metrics.js", "feedback.js", "app.js"] as const;
+const JS_FILES = ["i18n.js", "core.js", "traj.js", "metrics.js", "feedback.js", "observations.js", "app.js"] as const;
 
 /** Live SSE bootstrap; the escapes are resolved by the browser, not by this module. */
 const LIVE_BOOTSTRAP = String.raw`
@@ -21,11 +22,12 @@ const LIVE_BOOTSTRAP = String.raw`
   var epoch=qs.get("epoch")||"";
   var n=0;
   var es=null;
+  var metricsOnly=false;
   var hideT=null;
   var pill=document.createElement("div");
   pill.style.cssText="position:fixed;right:12px;bottom:12px;z-index:99999;padding:4px 10px;border-radius:12px;font:13px/1.6 ui-monospace,Menlo,monospace;background:#21262d;color:#8b949e;border:1px solid #30363d;display:none;transition:opacity .5s";
   var tr=typeof window.T==="function"?window.T:function(s){return s;};
-  pill.title=tr("SSE live push: events from a running evaluation are appended without a refresh");
+  pill.title=tr("Evaluation events appear automatically as the run progresses.");
   document.body.appendChild(pill);
   // The badge only appears for live events; replay and history stay silent.
   function showPill(txt,color){pill.textContent=txt;pill.style.color=color;pill.style.display="block";pill.style.opacity="1";clearTimeout(hideT);hideT=setTimeout(function(){pill.style.opacity="0";},8000);}
@@ -33,7 +35,8 @@ const LIVE_BOOTSTRAP = String.raw`
   function handle(e){
     var m;try{m=JSON.parse(e.data);}catch(err){console.warn("[live] bad json",err);return;}
     if(epoch&&m.epoch!==epoch){console.log("[live] skip epoch",m.epoch,"current",epoch);return;}
-    if(m.text!=null&&typeof window.ingest==="function"){try{window.ingest(m.text,true);}catch(err){console.warn("[live] ingest failed",err);}}
+    if(m.text!=null&&typeof window.ingest==="function"){try{window.ingest(m.text,true,m.session);}catch(err){console.warn("[live] ingest failed",err);}}
+    if(!m.replay&&window.__observationsChanged)window.__observationsChanged(m.kind);
     if(m.replay)return;
     n++;
     var steps=typeof window.__stepCount==="function"?window.__stepCount():null;
@@ -47,15 +50,18 @@ const LIVE_BOOTSTRAP = String.raw`
     // otherwise a refresh would leave a single trajectory in the list.
     var p=[];
     if(epoch)p.push("epoch="+encodeURIComponent(epoch));
+    metricsOnly=typeof TAB!=="undefined"&&TAB==="met";
+    if(metricsOnly)p.push("metrics=1");
     var url="/v1/stream"+(p.length?"?"+p.join("&"):"");
     es=new EventSource(url);
-    es.addEventListener("open",function(){console.log("[live] connected",url);});
+    es.addEventListener("open",function(){if(window.__observationsChanged)window.__observationsChanged();console.log("[live] connected",url);});
     es.addEventListener("error",function(){showPill(tr("\u25cb live: reconnecting…"),"#d29922");console.log("[live] reconnecting");});
     es.addEventListener("ingest",handle);
     es.addEventListener("replay_empty",function(){if(typeof window.__emptyEpoch==="function")window.__emptyEpoch(tag());});
     es.onmessage=handle;
   }
   window.__liveConnect=function(ep){epoch=ep||"";connect();};
+  window.__traceSubscription=function(tab){if(es&&metricsOnly!==(tab==="met"))connect();};
   window.__clearSession=function(){session="";};
   // Follow the newest epoch unless the user picked one explicitly.
   function pollLatest(){
@@ -162,7 +168,13 @@ export function exportSnapshot(epoch: string, traces: boolean, lang: "en" | "zh"
     rules_version: asObject(conclusion.engine).rules_version,
     feedback,
   };
-  if (traces) snapshot.docs = RT.db.listTraces(String(snapshot.epoch)).map(row => row.payload);
+  snapshot.rewards = RT.db.listAttempts(String(snapshot.epoch)).map(({ task_id, attempt_id, success, reward }) => ({ task_id, attempt_id, success, reward }));
+  snapshot.observations = runMetrics(RT.db, String(snapshot.epoch), { limit: 200 });
+  if (traces) {
+    const rows = RT.db.listTraces(String(snapshot.epoch));
+    snapshot.docs = rows.map(row => row.payload);
+    snapshot.sessions = rows.map(row => row.session);
+  }
   const short = String(snapshot.epoch).slice(0, 8);
   return {
     text: renderSnapshot(snapshot),

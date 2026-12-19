@@ -178,7 +178,7 @@ export class TransferClient {
     signal: AbortSignal = new AbortController().signal,
   ): Promise<UploadReceipt> {
     const manifest = validateUploadManifest(input);
-    await verifyFileManifest(evidenceRoot, { schemaVersion: 3, files: manifest.files, missing: manifest.missing });
+    await verifyFileManifest(evidenceRoot, manifest, manifest.key);
     const begun = await this.beginUpload(manifest, signal);
     if (begun.receipt) return begun.receipt;
     for (const path of begun.missingPaths) {
@@ -211,6 +211,6 @@ export async function removeUploadedAttempt(
   };
   if (!allocation.key || Object.entries(manifest.key).some(([name, value]) => allocation.key![name] !== value))
     throw new TransferError("TRANSFER_PROTOCOL_INVALID", "Local attempt identity differs from receipt");
-  await verifyFileManifest(absolute, { schemaVersion: 3, files: manifest.files, missing: manifest.missing });
+  await verifyFileManifest(absolute, manifest, manifest.key);
   await rm(absolute, { recursive: true, force: false });
 }

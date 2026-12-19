@@ -2,6 +2,9 @@
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, lstatSync } from "node:fs";
 import { basename, dirname, join, relative, sep } from "node:path";
+import { assertAtif, assertAttemptRecord, evidencePath, inlineObservationText, OBSERVATION_BYTES, OBSERVATION_KIND, parseObservations } from "arsi-evaluator";
+import { attemptKey } from "../observations.js";
+import { outcomeFromResult } from "./outcome.js";
 
 import { TRAJECTORY_SEQ, broadcast, handleDoc, guessKind } from "./ingest.js";
 import { RT } from "./runtime.js";
@@ -9,7 +12,7 @@ import { RT } from "./runtime.js";
 const UUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 const MAX_FILES = 5000;
 
-type Entry = [string, string, string?, string?];
+type Entry = [string, string, string?, string?, { run: string; session: string }?];
 
 function kindOf(text: string, declared?: string): string {
   if (declared) return declared;
@@ -23,6 +26,8 @@ export interface ImportResult {
   epochs: string[];
   summary: number;
   trajectory: number;
+  results: number;
+  requests: number;
   skipped: number;
   errors: number;
 }
@@ -83,8 +88,8 @@ function entryIdentities(entries: Entry[]) {
 }
 
 /** Import (relative path, text) pairs, using registered purposes or standalone document content. */
-export async function importStatic(entries: Entry[], fixedEpoch: string, fallbackEpoch: string): Promise<ImportResult> {
-  const counts = { summary: 0, trajectory: 0, skipped: 0, errors: 0 };
+export async function importStatic(entries: Entry[], fixedEpoch: string, fallbackEpoch: string, finish = true): Promise<ImportResult> {
+  const counts = { summary: 0, trajectory: 0, results: 0, requests: 0, skipped: 0, errors: 0 };
   const epochs: string[] = [];
   // Uploaded files carry no epoch; a single shared runId becomes the default.
   const { ids: runIds, documents } = entryIdentities(entries);
@@ -96,10 +101,29 @@ export async function importStatic(entries: Entry[], fixedEpoch: string, fallbac
     return epoch;
   };
 
-  for (const [rel, text, kind, group] of [...entries].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0))) {
+  for (const [rel, text, kind, group, registered] of [...entries].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0))) {
     const name = kindOf(text, kind);
-    if (name === "summary") {
-      const identity = documents.get(group ?? dirname(rel));
+    if (name === "result" && RT.store) {
+      const result = outcomeFromResult(JSON.parse(text));
+      if (!result) throw Error("Invalid committed attempt");
+      const epoch = fixedEpoch || String(result.run_id);
+      if (!epochs.includes(epoch)) epochs.push(epoch);
+      RT.db.addOutcome(epoch, result, Number(group));
+      counts.results++;
+      broadcast({ epoch, kind: "outcome" });
+    } else if (name === OBSERVATION_KIND && RT.store) {
+      const batch = parseObservations(text);
+      const epoch = fixedEpoch || batch.key.runId;
+      if (!epochs.includes(epoch)) epochs.push(epoch);
+      RT.db.observe([{ ...batch, sealed: true, key: { ...batch.key, runId: epoch } }]);
+      counts.requests += batch.requests.length;
+      broadcast({ epoch, kind: "observations" });
+    } else if (name === "run" && RT.store) {
+      const manifest = asObject(JSON.parse(text));
+      const epoch = fixedEpoch || String(manifest.runId);
+      RT.db.upsertRun(epoch, null, null, manifest.configFingerprint, asObject(manifest.configSummary));
+    } else if (name === "summary") {
+      const identity = documents.get(group ?? dirname(rel)) ?? registered;
       const epoch = fixedEpoch || identity?.run || epochOf(rel);
       if (!epochs.includes(epoch)) epochs.push(epoch);
       let data: unknown;
@@ -145,7 +169,7 @@ export async function importStatic(entries: Entry[], fixedEpoch: string, fallbac
 
   // Imported snapshots never emit a finish event; mark them finished so
   // background analysis is not blocked forever.
-  if (RT.store !== null) {
+  if (finish && RT.store !== null) {
     const db = RT.store;
     for (const epoch of epochs) {
       const run = db.getRun(epoch) ?? {};
@@ -160,51 +184,166 @@ export async function importStatic(entries: Entry[], fixedEpoch: string, fallbac
   };
 }
 
-/** Read every recognized artifact under a directory. */
-export function collectDirEntries(root: string): Entry[] {
+type RunOwner = { root: string; id: string; directories: Map<string, string>; metadata: Entry };
+
+function runOwner(root: string, text: string): RunOwner | undefined {
+  const manifest = asObject(JSON.parse(text));
+  const protocol = asObject(manifest.protocol);
+  if (manifest.schemaVersion !== 4 || typeof manifest.runId !== "string" ||
+      typeof protocol.root !== "string" || !Array.isArray(manifest.units)) return;
+  const directories = new Map<string, string>();
+  for (const value of manifest.units) {
+    const unit = asObject(value);
+    if (typeof unit.id !== "string" || typeof unit.directory !== "string" || directories.has(unit.id))
+      throw Error("Invalid run unit");
+    directories.set(unit.id, root + evidencePath(protocol.root + "/" + unit.directory) + "/attempts/");
+  }
+  const metadata = { runId: manifest.runId, configFingerprint: manifest.configFingerprint,
+    configSummary: { ...asObject(manifest.configSummary), selectedUnits: directories.size } };
+  return { root, id: manifest.runId, directories, metadata: [root + "manifest.json", JSON.stringify(metadata), "run"] };
+}
+
+// A folder upload and a local directory must pass the same checks. Ignore
+// unregistered files, including secondary trajectories and solver workspaces.
+function registeredEntries(dir: string, read: (name: string) => Buffer, committed: boolean, owner?: RunOwner): Entry[] {
   const entries: Entry[] = [];
-  const walk = (dir: string): void => {
-    const children = readdirSync(dir, { withFileTypes: true });
-    if (!children.some(entry => entry.isFile() && entry.name === "files.json") ||
-        !children.some(entry => entry.isFile() && entry.name === "allocation.json")) {
-      for (const child of children) if (child.isDirectory()) walk(join(dir, child.name));
-      return;
+  const allocation = asObject(JSON.parse(read("allocation.json").toString("utf8")));
+  const inventory = asObject(JSON.parse(read("files.json").toString("utf8")));
+  if (inventory.schemaVersion !== 3 || !Array.isArray(inventory.files)) throw Error("Unsupported evidence inventory");
+  if (!committed && (owner || allocation.key)) return [];
+  const key = committed ? attemptKey(allocation.key) : undefined;
+  if (key) {
+    const ordinal = allocation.ordinal;
+    if (!Number.isSafeInteger(ordinal) || typeof ordinal !== "number" || ordinal < 1) throw Error("Invalid allocation ordinal");
+    if (owner && (key.runId !== owner.id || dir !== owner.directories.get(key.unitId) + key.attemptId + "/"))
+      throw Error("Attempt does not match run manifest");
+    if (dir.endsWith("/attempts/" + key.attemptId + "/") === false && dir.includes("/attempts/"))
+      throw Error("Attempt directory mismatch");
+    const text = read("result.json").toString("utf8");
+    const result: unknown = JSON.parse(text);
+    assertAttemptRecord(result);
+    if (result.key.runId !== key.runId || result.key.unitId !== key.unitId || result.key.attemptId !== key.attemptId)
+      throw Error("Result does not match allocation");
+    entries.push([dir + "result.json", text, "result", String(ordinal)]);
+  }
+
+  const files = inventory.files.map(asObject);
+  const merged = files.some(file => file.kind === "trajectory" && file.format === "atif" && file.primary);
+  const seen = new Set<string>();
+  let observations = false;
+  if (key && inventory.inlineObservations !== undefined) {
+    if (files.some(file => file.kind === OBSERVATION_KIND)) throw Error("Duplicate observation evidence");
+    const text = inlineObservationText(inventory.inlineObservations);
+    parseObservations(text, key);
+    entries.push([dir + "files.json", text, OBSERVATION_KIND, JSON.stringify([dir, null])]);
+    observations = true;
+  }
+  for (const file of files) {
+    const kind = file.kind === "agentx-summary" ? "summary" :
+      file.kind === "trajectory" && file.format === "atif" && (!merged || file.primary) ? "trajectory" :
+      file.kind === OBSERVATION_KIND && file.format === "jsonl" && key ? OBSERVATION_KIND : null;
+    if (!kind) continue;
+    if (typeof file.path !== "string" || seen.has(file.path) || /[\\:]/u.test(file.path)) throw Error("Unsafe evidence path");
+    const path = evidencePath(file.path);
+    seen.add(path);
+    if (kind === OBSERVATION_KIND && (observations || Number(file.size) > OBSERVATION_BYTES))
+      throw Error("Duplicate or oversized observation evidence");
+    const bytes = read(path);
+    if (file.size !== bytes.length || createHash("sha256").update(bytes).digest("hex") !== file.sha256)
+      throw Error("Evidence size or checksum mismatch");
+    const text = bytes.toString("utf8");
+    if (kind === OBSERVATION_KIND) {
+      observations = true;
+      parseObservations(text, key);
     }
-    const inventory = asObject(JSON.parse(readFileSync(join(dir, "files.json"), "utf8")));
-    if (inventory.schemaVersion !== 3 || !Array.isArray(inventory.files)) throw new Error("Unsupported evidence inventory");
-    const files = inventory.files.map(asObject);
-    const merged = files.some(file => file.kind === "trajectory" && file.format === "atif" && file.primary);
-    for (const file of files) {
-      const kind = file.kind === "agentx-summary" ? "summary" :
-        file.kind === "trajectory" && file.format === "atif" && (!merged || file.primary) ? "trajectory" : null;
-      if (!kind || typeof file.path !== "string") continue;
-      let path = dir;
-      for (const part of file.path.split("/")) {
-        if (!part || [".", ".."].includes(part) || /[\\:]/u.test(part)) throw new Error("Unsafe evidence path");
-        path = join(path, part);
-        if (lstatSync(path).isSymbolicLink()) throw new Error("Symlink in evidence path");
-      }
-      if (!lstatSync(path).isFile()) throw new Error("Invalid evidence file");
-      const bytes = readFileSync(path);
-      if (createHash("sha256").update(bytes).digest("hex") !== file.sha256) throw new Error("Evidence checksum mismatch");
-      entries.push([relative(root, path).split(sep).join("/"), bytes.toString("utf8"), kind,
-        JSON.stringify([dir, file.stage ?? null])]);
-    }
-  };
-  walk(root);
+    if (key && kind === "trajectory") assertAtif(JSON.parse(text), key);
+    const entry: Entry = [dir + path, text, kind, JSON.stringify([dir, file.stage ?? null])];
+    if (key && kind === "summary") entry.push({ run: key.runId,
+      session: file.stage ? key.attemptId + "/" + String(file.stage) : key.attemptId });
+    entries.push(entry);
+  }
   return entries;
 }
 
-/** Normalize the JSON upload payload into (relative path, text) entries. */
+function* directoryGroups(root: string, dir = root, parent?: RunOwner): Generator<Entry[]> {
+  if (lstatSync(dir).isSymbolicLink()) throw Error("Symlink in evidence path");
+  const children = readdirSync(dir, { withFileTypes: true });
+  const names = new Set(children.filter(child => child.isFile()).map(child => child.name));
+  const prefix = dir === root ? "" : relative(root, dir).split(sep).join("/") + "/";
+  const read = (path: string) => {
+    let location = dir;
+    for (const part of path.split("/")) {
+      location = join(location, part);
+      if (lstatSync(location).isSymbolicLink()) throw Error("Symlink in evidence path");
+    }
+    const stat = lstatSync(location);
+    if (!stat.isFile() || stat.size > 128 * 1024 * 1024) throw Error("Invalid or oversized evidence file");
+    return readFileSync(location);
+  };
+  if (names.has("files.json") && names.has("allocation.json")) {
+    yield registeredEntries(prefix, read, names.has("result.json"), parent);
+    return;
+  }
+  const owner = !parent && names.has("manifest.json") ? runOwner(prefix, read("manifest.json").toString("utf8")) : parent;
+  if (owner && !parent) yield [owner.metadata];
+  for (const child of children) if (child.isDirectory()) yield* directoryGroups(root, join(dir, child.name), owner);
+}
+
+export function collectDirEntries(root: string): Entry[] {
+  return [...directoryGroups(root)].flat();
+}
+
+/** Release each attempt's text before reading the next one. Let HTTP/SSE run in between. */
+export async function importDirectory(root: string, fixedEpoch = ""): Promise<ImportResult> {
+  const total: ImportResult = { epoch: fixedEpoch || basename(root), epochs: [], results: 0, requests: 0,
+    trajectory: 0, summary: 0, skipped: 0, errors: 0 };
+  const seen = new Set<string>();
+  for (const group of directoryGroups(root)) {
+    const batch = await importStatic(group, fixedEpoch, basename(root), false);
+    for (const epoch of batch.epochs) seen.add(epoch);
+    for (const key of ["summary", "trajectory", "results", "requests", "skipped", "errors"] as const) total[key] += batch[key];
+    await new Promise<void>(resolve => setImmediate(resolve));
+  }
+  total.epochs = [...seen];
+  total.epoch = total.epochs[0] ?? total.epoch;
+  for (const epoch of seen) {
+    RT.store?.finishRun(epoch);
+    broadcast({ epoch, kind: "finish" });
+  }
+  return total;
+}
+
 export function parseFilesPayload(files: unknown): Entry[] {
   if (!Array.isArray(files)) return [];
+  if (files.length > MAX_FILES) throw Error("Too many files in upload");
+  const byPath = new Map<string, string>();
+  for (const item of files) {
+    const { path, text } = asObject(item);
+    if (typeof path !== "string" || !path || typeof text !== "string") continue;
+    if (byPath.has(path) || /[\\:]/u.test(path)) throw Error("Unsafe or duplicate upload path");
+    byPath.set(evidencePath(path), text);
+  }
+  const owners: RunOwner[] = [];
+  for (const [path, text] of byPath) if (basename(path) === "manifest.json") {
+    const owner = runOwner(path.slice(0, -"manifest.json".length), text);
+    if (owner) owners.push(owner);
+  }
   const entries: Entry[] = [];
-  for (const item of files.slice(0, MAX_FILES)) {
-    if (item === null || typeof item !== "object" || Array.isArray(item)) continue;
-    const record = item as Obj;
-    const rel = String(record.path ?? "").trim();
-    const text = record.text;
-    if (rel && typeof text === "string" && ["summary", "trajectory"].includes(kindOf(text))) entries.push([rel, text]);
+  const inventories = [...byPath.keys()].filter(path => basename(path) === "files.json");
+  if (!inventories.length) {
+    for (const [path, text] of byPath) if (["summary", "trajectory"].includes(kindOf(text))) entries.push([path, text]);
+    return entries;
+  }
+  entries.push(...owners.map(owner => owner.metadata));
+  for (const path of inventories) {
+    const dir = path.slice(0, -"files.json".length);
+    const read = (name: string) => {
+      const value = byPath.get(dir + name);
+      if (value === undefined) throw Error("Missing registered file in upload");
+      return Buffer.from(value);
+    };
+    const owner = owners.filter(item => dir.startsWith(item.root)).sort((a, b) => b.root.length - a.root.length)[0];
+    entries.push(...registeredEntries(dir, read, byPath.has(dir + "result.json"), owner));
   }
   return entries;
 }

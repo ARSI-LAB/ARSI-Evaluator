@@ -35,6 +35,8 @@ export { resultDirectory, unitDirectory, findEvidence } from "./core/artifacts/a
 export { measurementDirectory } from "./domains/inference-engine/benchmarks/layout.js";
 export type * from "./core/contracts/reporter.js";
 export type * from "./core/contracts/run-store.js";
+export type * from "./core/contracts/observations.js";
+export { OBSERVATION_KIND, OBSERVATION_BYTES, inlineObservationText, isModelRequest, parseObservations } from "./core/artifacts/request-observations.js";
 export type * from "./core/contracts/plugin-extension.js";
 export type * from "./core/contracts/scheduler.js";
 export type * from "./core/contracts/preparation.js";
@@ -70,6 +72,7 @@ export type { ProgressEvent, ProgressListener, LiveProgress } from "./core/progr
 export type * from "./core/contracts/activity.js";
 export type * from "./core/contracts/components.js";
 // Reusable authoring helpers used by independently packaged protocol plugins.
+export { assertAtif } from "./core/artifacts/read-atif.js";
 export { buildFileManifest } from "./core/artifacts/artifacts.js";
 export { fingerprintConfig } from "./core/results/run-manifest.js";
 export { assertSourceLock } from "./core/results/source-lock.js";
@@ -129,7 +132,7 @@ export type { Deployment } from "./config/deployment.js";
 
 export { bindService, bindComponentService } from "./core/contracts/plugin.js";
 
-export { attemptStatus, attemptTimeoutKind } from "./core/results/evaluation-outcome.js";
+export { attemptStatus, attemptTimeoutKind, isEvaluationComplete } from "./core/results/evaluation-outcome.js";
 
 export { parseKernelContract, parseKernelAssessment, kernelContractDigest, KERNEL_CHECK_IDS, KERNEL_ENVIRONMENT_FIELDS, KERNEL_TENSOR_DTYPES } from "./domains/operator/benchmarks/kernel/strict.js";
 export type { KernelContract, KernelAssessment, KernelCheck, KernelEffectiveProtocol, KernelEnvironment, KernelTensorDtype } from "./domains/operator/benchmarks/kernel/strict.js";

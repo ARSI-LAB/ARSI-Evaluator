@@ -1,9 +1,10 @@
 /** Spool buffering and ingestion of traces and task outcomes. */
-import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { open, readdir, rename, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 
+import { toolStats } from "./tool-metrics.js";
 import { outcomeFromResult } from "./outcome.js";
 import { round } from "./num.js";
 import { BoundedDeque, RT } from "./runtime.js";
@@ -51,20 +52,52 @@ export function spoolDir(): string {
   return RT.cfg.spool;
 }
 
+// Include files left by an earlier process. Reserve bytes before asynchronous I/O.
+function reserveSpool(path: string, size: number): void {
+  if (RT.st.spoolBytes === undefined) {
+    RT.st.spoolBytes = 0;
+    const root = spoolDir();
+    for (const name of readdirSync(root)) {
+      if (!/\.ndjson(?:\.failed|\.tmp)?$/u.test(name) || name === "dead-letter.ndjson") continue;
+      const entry = join(root, name);
+      const bytes = statSync(entry, { throwIfNoEntry: false })?.size ?? 0;
+      RT.st.spoolSizes.set(entry, bytes);
+      RT.st.spoolBytes += bytes;
+    }
+  }
+  if (RT.st.spoolBytes + size > Math.max(RT.cfg.maxBody, 256 * 1024 * 1024))
+    throw new Error("Tracer spool full. Reimport the local evidence after recovery.");
+  RT.st.spoolBytes += size;
+  RT.st.spoolSizes.set(path, size);
+}
+
+export function releaseSpool(path: string): void {
+  if (RT.st.spoolBytes !== undefined) RT.st.spoolBytes -= RT.st.spoolSizes.get(path) ?? 0;
+  RT.st.spoolSizes.delete(path);
+}
+
 export async function spoolWrite(session: string | null, lines: string[]): Promise<string> {
   const name = `${Date.now()}-${randomUUID().replaceAll("-", "")}.ndjson`;
   const tmp = join(spoolDir(), `${name}.tmp`);
   const final = join(spoolDir(), name);
   const body = [`${JSON.stringify({ __spool_header__: true, session })}\n`];
   for (const line of lines) body.push(`${line.replace(/\n+$/, "")}\n`);
-  const handle = await open(tmp, "w");
+  const data = body.join("");
+  reserveSpool(final, Buffer.byteLength(data));
   try {
-    await handle.writeFile(body.join(""), "utf8");
-    await handle.sync();
-  } finally {
-    await handle.close();
+    const handle = await open(tmp, "wx", 0o600);
+    try {
+      await handle.writeFile(data, "utf8");
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+    await rename(tmp, final);
+  } catch (error) {
+    releaseSpool(final);
+    await unlink(tmp).catch(() => {});
+    throw error;
   }
-  await rename(tmp, final);
   return final;
 }
 
@@ -95,8 +128,10 @@ export function spoolRead(path: string): { session: string | null; docs: string[
 
 export function deadLetter(line: string, reason: string): void {
   try {
+    const path = join(spoolDir(), "dead-letter.ndjson");
+    if ((statSync(path, { throwIfNoEntry: false })?.size ?? 0) >= 8 * 1024 * 1024) return;
     appendFileSync(
-      join(spoolDir(), "dead-letter.ndjson"),
+      path,
       `${JSON.stringify({ at: Date.now() / 1000, reason, line })}\n`,
       "utf8",
     );
@@ -111,10 +146,12 @@ function formatOk(format: unknown): boolean {
   return KNOWN_FORMAT_PREFIXES.some(prefix => text.startsWith(prefix));
 }
 
-export function enqueue(path: string): boolean {
+export function enqueue(path: string, epoch: string | null = null): boolean {
   if (RT.st.queued.has(path)) return false;
   if (!RT.st.queue.push(path)) return false;
   RT.st.queued.add(path);
+  const { promise: done, resolve: complete } = Promise.withResolvers<void>();
+  RT.st.accepted.set(path, { epoch, done, complete });
   return true;
 }
 
@@ -179,6 +216,12 @@ function trajectoryStats(data: unknown): Obj | null {
     if (Number.isFinite(elapsed) && elapsed >= 0) durationMs = elapsed;
   }
   return {
+    task: extra.task_id, attempt: extra.attempt_id,
+    tools: toolStats(steps), usage: {
+      inputTokens: totals.total_prompt_tokens, outputTokens: totals.total_completion_tokens,
+      totalTokens: totalTokens ?? (typeof totals.total_prompt_tokens === "number" && typeof totals.total_completion_tokens === "number" ? tokens : undefined),
+      cachedTokens: totals.total_cached_tokens, costUsd: totals.total_cost_usd,
+    },
     steps: steps.length,
     errors,
     tokens,
@@ -215,7 +258,7 @@ function persist(sess: string, kind: string, seq: number | null, data: unknown, 
   const stats = kind === "trajectory" ? trajectoryStats(data) : null;
   const now = Date.now() / 1000;
   let session = RT.st.sessions.get(sess);
-  if (session === undefined) {
+  if (session === undefined || session.epoch !== epoch) {
     session = {
       id: sess,
       kind: kind || "unknown",
@@ -233,22 +276,28 @@ function persist(sess: string, kind: string, seq: number | null, data: unknown, 
   session.updatedAt = now;
   session.epoch = epoch;
   if (stats !== null) session.stats = stats;
-  session.batches.push({ seq, kind, data, at: now });
+  if (!storeRef) session.batches.push({ seq, kind, data, at: now });
   if (storeRef !== null && storeRef !== undefined) {
-    const inserted = storeRef.addTrace(epoch, sess, seq, kind, data, eventId);
-    if (inserted) storeRef.touchSession(epoch, sess, kind, stats);
+    storeRef.write(() => {
+      if (storeRef.addTrace(epoch, sess, seq, kind, data, eventId)) storeRef.touchSession(epoch, sess, kind, stats);
+    });
   }
 }
 
 export function broadcast(event: unknown): void {
+  const item = asObject(event);
+  const cursor = ++RT.st.cursor;
+  RT.st.recent.push({ cursor, ...(typeof item.epoch === "string" && { epoch: item.epoch }),
+    ...(typeof item.session === "string" && { session: item.session }), ...(typeof item.kind === "string" && { kind: item.kind }) });
+  const update = { ...item, cursor };
   for (const subscriber of [...RT.st.subscribers]) {
-    if (!subscriber.push(event)) RT.st.metrics.sse_dropped += 1;
+    if (!subscriber.push(update)) RT.st.metrics.sse_dropped += 1;
   }
   RT.st.metrics.broadcasts += 1;
 }
 
 /** Store result.json as an outcome keyed by runId. */
-function handleResult(obj: Obj): Obj | null {
+function handleResult(obj: Obj, ordinal = 0): Obj | null {
   if (RT.store === null) return null;
   const db = RT.store;
   const outcome = outcomeFromResult(obj);
@@ -258,9 +307,9 @@ function handleResult(obj: Obj): Obj | null {
     return null;
   }
   const epoch = String(outcome.run_id);
-  db.addOutcome(epoch, outcome);
+  db.addOutcome(epoch, outcome, ordinal);
   RT.st.metrics.outcomes_accepted += 1;
-  return null;
+  return { kind: "outcome", epoch, session: outcome.attempt_id, at: Date.now() / 1000 };
 }
 
 export async function handleDoc(sessionHint: string | null, doc: unknown): Promise<Obj | null> {
@@ -284,16 +333,24 @@ export async function handleDoc(sessionHint: string | null, doc: unknown): Promi
       Array.isArray(document.steps) && typeof extra.run_id === "string" && typeof document.trajectory_id === "string") {
     const epoch = String(obj.epoch ?? extra.run_id);
     const session = String(obj.session ?? document.trajectory_id);
-    const previous = RT.store?.trajectoryRevision(epoch, session) ?? null;
-    if (typeof extra.revision === "number" && previous !== null && extra.revision <= previous) return null;
-    if (RT.store) {
-      const created = RT.store.putTrace(epoch, session, TRAJECTORY_SEQ, "trajectory", document);
-      RT.store.touchSession(epoch, session, "trajectory", trajectoryStats(document), created);
+    const db = RT.store;
+    if (db) {
+      const stats = trajectoryStats(document);
+      const accepted = db.write(() => {
+        const previous = db.trajectoryRevision(epoch, session);
+        if (typeof extra.revision === "number" && previous !== null && extra.revision <= previous) return false;
+        const created = db.putTrace(epoch, session, TRAJECTORY_SEQ, "trajectory", document);
+        db.touchSession(epoch, session, "trajectory", stats, created);
+        return true;
+      });
+      if (!accepted) return null;
     } else store(session, "trajectory", TRAJECTORY_SEQ, document, { epoch });
     RT.st.metrics.accepted++;
     return { session, epoch, seq: TRAJECTORY_SEQ, kind: "trajectory", at: Date.now() / 1000, text: JSON.stringify(document) };
   }
   if ("key" in obj && "executionStatus" in obj) return handleResult(obj);
+  if ("resultRecord" in obj && typeof obj.ordinal === "number" && Number.isSafeInteger(obj.ordinal) && obj.ordinal > 0)
+    return handleResult(asObject(obj.resultRecord), obj.ordinal);
 
   let session: string;
   let seq: number | null;
@@ -331,8 +388,9 @@ export async function handleDoc(sessionHint: string | null, doc: unknown): Promi
     deadLetter(JSON.stringify(obj), "Unknown document kind");
     return null;
   }
-  const dedupe = eventId ? `e:${eventId}` : seq !== null ? `s:${seq}` : null;
-  if (dedupe !== null) {
+  const eventKey = eventId ? `e:${eventId}` : seq !== null ? `s:${seq}` : null;
+  if (eventKey !== null) {
+    const dedupe = JSON.stringify([ctx.epoch ?? null, eventKey]);
     let seen = RT.st.seen.get(session);
     if (seen === undefined) {
       seen = new Set<string>();
@@ -405,10 +463,13 @@ export async function consumer(): Promise<void> {
       if (done) {
         try {
           await unlink(path);
+          releaseSpool(path);
         } catch {
           // Already removed.
         }
       }
+      RT.st.accepted.get(path)?.complete();
+      RT.st.accepted.delete(path);
       RT.st.queue.complete();
     }
   }

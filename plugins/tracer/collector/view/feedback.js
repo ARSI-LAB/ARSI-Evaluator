@@ -9,9 +9,9 @@ function resetView(){
   $("#trajList").innerHTML="";$("#railCount").textContent="0";
   $("#namesBody").innerHTML="";$("#tracksBody").innerHTML="";$("#summary").innerHTML="";$("#fcount").textContent="";
   $("#details").innerHTML='<div class="emptyfull">'+emptyHTML(tr("No step selected"),tr("Click a bar on the left to inspect its metrics and tool calls"))+'</div>';
-  renderMetrics();updateProfMode();updateMeta();
+  observationView.reset();renderMetrics();updateProfMode();updateMeta();
 }
-function syncEpoch(ep){if(!ep)return;CUR_EPOCH=ep;const sel=$("#epochSel");if(sel)sel.value=ep;}
+function syncEpoch(ep){if(!ep)return;CUR_EPOCH=ep;observationView.schedule(true);const sel=$("#epochSel");if(sel)sel.value=ep;}
 window.__syncEpoch=syncEpoch;
 // auto=true means a background follow switch that keeps following; a manual switch pins this epoch.
 window.__setEpoch=setEpoch;
@@ -51,7 +51,7 @@ async function loadEpochs(){
       // candidate is often manual-<short epoch id>, so skip it when it repeats the id shown on the left.
       const cd=String(e.candidate_id||"").replace(/^manual-/,"");
       if(cd&&!id.startsWith(cd.slice(0,8)))bits.push(cd.slice(0,8));
-      if(e.status)bits.push(String(e.status));
+      if(e.status)bits.push(tr(e.status));
       const t=e.finished_at||e.updated_at||e.last_at||e.ended_at||null;
       if(t!=null){const ts=Number(t),dt=new Date(ts>1e12?ts:ts*1000);if(!isNaN(dt.getTime()))bits.push(relTime(dt));}
       return bits.join(" · ");
@@ -83,7 +83,7 @@ function epRow(e,d){
   return '<tr data-epoch="'+esc(e.epoch)+'"><td><b>'+esc(e.epoch)+'</b></td>'+
     '<td>'+verdictCell+'</td>'+
     '<td>'+esc(c.candidate_id||e.candidate_id||"—")+'</td>'+
-    '<td><span class="stchip '+scls+'">'+esc(stt)+'</span>'+(prof?' <span class="stchip">profiling</span>':'')+'</td>'+
+    '<td><span class="stchip '+scls+'">'+esc(tr(stt))+'</span>'+(prof?' <span class="stchip">profiling</span>':'')+'</td>'+
     '<td class="num">'+(prof?"—":nn(p.tasks))+'</td>'+
     '<td class="num"><span class="sv '+vcls+'">'+(prof?"—":(sr!=null?(sr*100).toFixed(1)+"%":"—"))+'</span></td>'+
     '<td class="num">'+(prof?"—":dur(p.p50_latency_ms))+'</td>'+
@@ -94,16 +94,17 @@ function epRow(e,d){
 }
 async function loadOverview(){
   const box=document.getElementById("fbpane");
-  box.innerHTML='<div class="empty"><span class="spin"></span>'+tr("Loading epoch list…")+'</div>';
+  box.innerHTML='<div class="empty"><span class="spin"></span>'+tr("Loading runs…")+'</div>';
   try{
     await loadEpochs();
-    if(!EPOCHS.length){box.innerHTML=emptyHTML(tr("No epochs yet"),tr("Wait for an evaluation run to finish, or confirm the Collector received an ingest"));return;}
+    if(!EPOCHS.length){box.innerHTML=emptyHTML(tr("No runs yet"),tr("Wait for the run to finish or check whether the collection service received any data."));return;}
     const fbs=await Promise.all(EPOCHS.map(e=>fetch(apiUrl("/v1/feedback?epoch="+encodeURIComponent(e.epoch)))
       .then(r=>r.ok?r.json():null).catch(()=>null)));
-    let h='<h3>'+tr("Optimization Feedback · all epochs")+'</h3><div class="mtitle">'+tr("{n} epochs (newest first) · click a row for that epoch",{n:EPOCHS.length})+'</div>';
-    h+='<table class="epov"><thead><tr><th>epoch</th><th>'+tr("Verdict")+'</th><th>candidate</th><th>status</th><th class="num">tasks</th><th class="num">success</th><th class="num">P50</th><th class="num">P95</th><th class="num">cost/task</th><th class="num">steps</th><th class="num">signals</th></tr></thead><tbody>'+
+    let h='<h3>'+tr("Optimization Feedback · all runs")+'</h3><div class="mtitle">'+tr("{n} runs (newest first) · select a row for details",{n:EPOCHS.length})+'</div>';
+    h+='<table class="epov"><thead><tr><th>'+tr("Run")+'</th><th>'+tr("Verdict")+'</th><th>'+tr("Candidate")+'</th><th>'+tr("Status")+'</th>'+
+      ["Tasks","Pass rate","P50","P95","Cost per task","Mean steps","Signals"].map(k=>'<th class="num">'+tr(k)+'</th>').join("")+'</tr></thead><tbody>'+
       EPOCHS.map((e,i)=>epRow(e,fbs[i])).join("")+'</tbody></table>';
-    h+='<div class="kv" style="margin-top:10px">'+tr("Delta needs a single parent; open a specific epoch to see it.")+'</div>';
+    h+='<div class="kv" style="margin-top:10px">'+tr("Select a run to compare it with its parent run.")+'</div>';
     box.innerHTML=h;
   }catch(e){box.innerHTML=emptyHTML(tr("Failed to load feedback"),esc(e.message),"error");}
 }
@@ -141,7 +142,7 @@ function fbHTML(d){
   // the manual- prefix is the readable part, so keep it and truncate only the uuid after it.
   const short=v=>{const s=String(v);return /^manual-/.test(s)?s.slice(0,15):s.slice(0,8);};
   const sid=(v,t)=>v?'<span title="'+esc(t||v)+'">'+esc(short(v))+'</span>':"—";
-  let h='<h3>'+tr("Optimization Feedback")+'</h3><div class="mtitle">epoch '+sid(d.epoch)+' · candidate '+sid(c.candidate_id)+' · parent '+sid(c.parent_id)+
+  let h='<h3>'+tr("Optimization Feedback")+'</h3><div class="mtitle">'+tr("Run")+' '+sid(d.epoch)+' · '+tr("Candidate")+' '+sid(c.candidate_id)+' · '+tr("Parent run")+' '+sid(c.parent_id)+
     ' <button class="copybtn" data-linkparent="1" data-online>'+(hasParent?tr("Change link"):tr("Link parent"))+'</button>'+
     ' <button class="copybtn" data-fileexport="1" data-online title="'+tr("Write this round's signals/conclusion/feedback into the run directory for downstream RSI consumers")+'">'+tr("Export")+'</button></div>';
   // Verdict first: the verdict banner and next actions go before every metric.
@@ -191,7 +192,7 @@ function fbHTML(d){
   // linked profiling runs compare per-tier performance metrics.
   const others=(EPOCHS||[]).filter(e=>e.epoch!==d.epoch);
   h+='<div class="linkrow" id="linkrow" hidden>'+
-    (others.length?'<select id="parentPick">'+others.map(e=>'<option value="'+esc(e.epoch)+'">'+esc(String(e.epoch).slice(0,8))+' · '+esc(e.status||"—")+'</option>').join('')+'</select>':'<span class="hint">'+tr("No other epoch to link")+'</span>')+
+    (others.length?'<select id="parentPick">'+others.map(e=>'<option value="'+esc(e.epoch)+'">'+esc(String(e.epoch).slice(0,8))+' · '+esc(tr(e.status||"—"))+'</option>').join('')+'</select>':'<span class="hint">'+tr("No other run to link")+'</span>')+
     '<button data-dolink="1"'+(others.length?"":" disabled")+'>'+tr("Confirm")+'</button><button data-cancellink="1">'+tr("Cancel")+'</button>'+
     (hasParent?'<button data-unlink="1">'+tr("Unlink")+'</button>':"")+
     '<span class="hint">'+tr("Once linked, Delta vs parent is computed from the parent lineage")+'</span></div>';
@@ -360,7 +361,7 @@ function fbHTML(d){
     (an.findings||[]).forEach(f=>{h+='<div class="fnd"><span class="sev '+esc(f.severity||"low")+'">'+esc(f.severity||"low")+'</span> <span class="kv" style="display:inline">'+esc(f.category||"")+'</span><div class="t">'+esc(f.title||"")+'</div>'+(f.detail?'<div class="kv">'+esc(f.detail)+'</div>':'')+(f.recommendation?'<div class="kv">→ '+esc(f.recommendation)+'</div>':'')+fbEvHTML(f.evidence)+'</div>';});
   }else{
     const err=an.llm_error||null;
-    h+='<div class="kv" style="'+(err?'color:#f85149':'opacity:.7')+'">'+(err?tr("LLM call failed: {msg}",{msg:esc(err)}):tr("No LLM analysis for this epoch yet (no provider configured, or analysis not triggered)"))+'</div>';
+    h+='<div class="kv" style="'+(err?'color:#f85149':'opacity:.7')+'">'+(err?tr("LLM call failed: {msg}",{msg:esc(err)}):tr("No model analysis for this run yet. Configure a model and start analysis."))+'</div>';
   }
   h+='</details>';
   // Artifact paths go after all collapsible sections so they stay visible when collapsed and don't break the rhythm of the three blocks above.
@@ -435,7 +436,7 @@ document.getElementById("fbpane").addEventListener("click",async e=>{
     const row=document.getElementById("linkrow");if(row)row.hidden=true;return;}
   if(e.target.closest("button[data-dolink]")){
     const sel=document.getElementById("parentPick"),pe=sel&&sel.value;
-    if(!pe){toast(tr("No epoch available to link"));return;}
+    if(!pe){toast(tr("No run available to link"));return;}
     await linkEpoch(pe);return;}
   if(e.target.closest("button[data-unlink]")){await linkEpoch(null);return;}
   const cp=e.target.closest("button[data-copysig]");
