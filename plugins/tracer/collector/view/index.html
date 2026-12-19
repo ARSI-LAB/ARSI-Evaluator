@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8"/>
+<link rel="icon" href="data:,"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
 <title data-i18n="Trajectory Dashboard">Trajectory Dashboard</title>
 <!-- VIEW_CSS -->
@@ -10,8 +11,10 @@
 <header>
   <h1 data-i18n="Trajectory Dashboard">Trajectory Dashboard</h1>
   <button id="openDir" data-online data-i18n="Open Directory" data-i18n-title="Open a directory dialog and import a run directory from anywhere">Open Directory</button>
-  <button id="snapBtn" data-online data-i18n="Export Snapshot" data-i18n-title="Download a single-file HTML snapshot: inline the current epoch's conclusion, metrics and all traces; opens offline, easy to archive and share">Export Snapshot</button>
-  <label class="epochpick">epoch
+  <button id="uploadRun" data-online data-i18n="Upload results">Upload results</button>
+  <input type="file" id="runFiles" webkitdirectory multiple hidden>
+  <button id="snapBtn" data-online data-i18n="Export Snapshot" data-i18n-title="Download the current run's conclusion, metrics and trajectories as a single offline HTML file">Export Snapshot</button>
+  <label class="epochpick"><span data-i18n="Run">Run</span>
     <select id="epochSel"><option value="" data-i18n="All">All</option></select>
   </label>
   <div id="meta"></div>
@@ -61,7 +64,7 @@
       </div>
       <div id="profview"></div>
     </section>
-    <section id="pane-met" class="pane"><div id="metpane" class="metrics"></div></section>
+    <section id="pane-met" class="pane"><div id="metricsScroll" class="metrics"><div id="observationPanel"></div><div id="metpane"></div></div></section>
     <section id="pane-fb" class="pane"><div id="fbpane" class="metrics"></div></section>
   </div>
 </main>

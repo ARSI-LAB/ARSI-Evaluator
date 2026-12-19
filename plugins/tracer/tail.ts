@@ -39,6 +39,9 @@ export class TrajectoryTailer {
         const { ino, mtimeNs, size } = await handle.stat({ bigint: true });
         const signature = [ino, mtimeNs, size].join("/");
         if (this.previous === signature) return;
+        // Large checkpoints go through the final inventory once. Do not repeatedly
+        // parse or upload them from the evaluator process while the agent runs.
+        if (size > 8n * 1024n * 1024n) { this.previous = signature; return; }
         const document: unknown = JSON.parse(await handle.readFile("utf8"));
         await this.send([JSON.stringify(document)]);
         this.previous = signature;

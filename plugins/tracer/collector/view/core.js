@@ -107,17 +107,17 @@ function renderProfView(){
     `<div class="note">${tr("This run's trajectory only records start / harness / end lifecycle events and no agent steps. Inference metrics, hardware metrics and measurement trust are on the Metrics tab.")}</div>`+
     `<div class="prof-kv">${kv}</div>`+
     `<h3>${tr("attempt lifeline")} <span class="cnt">${tr("{n} attempts",{n:attempts.length})}</span></h3>`+
-    `<table class="epov"><thead><tr><th>attempt</th><th>${tr("Status")}</th><th>${tr("Start")}</th><th>${tr("End")}</th><th class="num">${tr("Duration")}</th></tr></thead>`+
+    `<table class="epov"><thead><tr><th>${tr("Attempt")}</th><th>${tr("Status")}</th><th>${tr("Start")}</th><th>${tr("End")}</th><th class="num">${tr("Duration")}</th></tr></thead>`+
     `<tbody>${rows||'<tr><td colspan="5">'+tr("No attempt events")+'</td></tr>'}</tbody></table>`+
     `<div style="margin-top:18px"><button id="profGoInf">${tr("View Metrics")}</button></div></div>`;
-  const b=$("#profGoInf");if(b)b.onclick=()=>setTab("met");
+  const b=$("#profGoInf");if(b)b.onclick=()=>{setTab("met");observationView.inference();};
 }
 function updateProfMode(){
   const on=profilingOnly(),pane=$("#pane-traj");if(!pane)return;
   pane.classList.toggle("prof-on",on);
   if(on)renderProfView();
   // On first entry (no tab in the URL), a profiling run lands on the metrics tab
-  if(on&&AUTO_TAB){AUTO_TAB=false;syncSession(null);setTab("met");return;}
+  if(on&&AUTO_TAB){AUTO_TAB=false;syncSession(null);setTab("met");observationView.inference();return;}
   if(TAB==="traj")updateMeta();
 }
 // Attempts of one task stay together so retries are not scattered by arrival order;
@@ -182,7 +182,7 @@ let FBTIMER=null;
 function scheduleFbRefresh(){
   if(TAB!=="fb")return;
   const box=$("#fbpane");
-  if(box&&box.innerHTML.indexOf(tr("not in this epoch"))<0&&box.innerHTML.indexOf(tr("no execution trace"))<0)return;
+  if(box&&box.innerHTML.indexOf(tr("not in this run"))<0&&box.innerHTML.indexOf(tr("no execution trace"))<0)return;
   clearTimeout(FBTIMER);
   FBTIMER=setTimeout(()=>{if(TAB==="fb")loadFeedback();},700);
 }
@@ -192,7 +192,15 @@ function addTrace(o){
   if(i>=0){TRACES[i].traj=o;if(ACTIVE===i){build(o);render();}renderNav();updateProfMode();scheduleFbRefresh();return;}
   // Once the user picked a trace manually, newly arriving traces are only flagged NEW and no longer steal the view
   const mark=!PENDING_SESSION&&USER_PICKED;
-  TRACES.push({id:++TRACEID,traj:o,session,isNew:mark});if(TRACES.length>100)TRACES.shift();
+  TRACES.push({id:++TRACEID,traj:o,session,isNew:mark});
+  if(TRACES.length>100){
+    // A reconnect can replay more traces than the rail keeps. Preserve the
+    // attempt the user just selected in the metrics table.
+    const pinned=(mark&&ACTIVE===0)||(PENDING_SESSION&&TRACES[0].session===PENDING_SESSION);
+    const index=pinned?1:0;
+    TRACES.splice(index,1);
+    if(ACTIVE>=index)ACTIVE--;
+  }
   if(!PENDING_SESSION&&!mark){ACTIVE=TRACES.length-1;revealTask(ACTIVE);build(o);render();if(!profilingOnly())syncSession(TRACES[ACTIVE].session);}
   renderNav();updateProfMode();scheduleFbRefresh();}
 // Write the selected trace into the URL (?session=) so refresh or a shared link restores it; null clears it
@@ -402,22 +410,22 @@ function metaTraj(){
   if(!TRAJ)return '<span style="color:var(--dim)">'+tr("No trajectory loaded")+'</span>';
   if(profilingOnly())return `<b>agentx profiling</b> · <code>${TRACES.length}</code> ${tr("attempts")} · ${tr("no agent steps")}`;
   const m=TRAJ.agent||{},aid=activeAttempt(),sid=TRAJ.session_id||"";
-  const id=(sid&&sid!==aid)?" · session <code>"+esc(sid)+"</code>":"";
+  const id=(sid&&sid!==aid)?" · "+tr("Session")+" <code>"+esc(sid)+"</code>":"";
   // No longer duplicated: the bold agent name is dropped, only the model field remains.
   // The epoch dropdown now reads "short id · candidate · status", so it can no longer backfill the model.
   const eo=(EPOCHS||[]).find(x=>x.epoch===CUR_EPOCH)||{};
   const model=m.model_name||(m.name&&m.name.indexOf("/")>=0?m.name:"")||eo.model||eo.model_name||"—";
-  return `model <code>${esc(model)}</code>`+id;
+  return `${tr("Model")} <code>${esc(model)}</code>`+id;
 }
 function metaMetrics(){
   const s=METRICS_RAW;
   // Metric status belongs to the metrics tab; a "metrics not loaded" note above the feedback pane contradicts what is already rendered
-  if(!s)return '<span style="color:#6e7681">'+tr("metrics not reported")+'</span>';
+  if(!s)return '<b>'+tr("Metrics")+'</b>';
   const srcs=(s.telemetry&&s.telemetry.sources)||[],kinds=srcs.map(x=>x.kind).join(", ")||"—";
   // Multi-level runs (agentx standard c1/c4/c8) show the level count in the top bar so it is not mistaken for a single dataset
   const pts=SUMMARIES.size;
-  // Metrics are camelCase (schemaVersion / workload.mode) while old artifacts are snake_case; accept both to avoid a row of "—"
-  return `<b>${tr("Metrics")}</b> · schema <code>${esc(s.schemaVersion||s.schema_version||"—")}</code> · mode <code>${esc((s.workload&&s.workload.mode)||s.metrics_phase||"—")}</code>`+
+  // Older summaries store the workload mode in metrics_phase.
+  return `<b>${tr("Metrics")}</b> · ${tr("Mode")} <code>${esc((s.workload&&s.workload.mode)||s.metrics_phase||"—")}</code>`+
     (pts>1?` · ${tr("{n} tiers",{n:pts})}`:"")+` · ${tr("data sources")} <code>${esc(kinds)}</code>`;
 }
 function updateMeta(){const base=SNAP?SNAP_HEAD:(TAB==="traj"?metaTraj():TAB==="fb"?"":metaMetrics());const extra=[];
@@ -433,11 +441,11 @@ function updateMeta(){const base=SNAP?SNAP_HEAD:(TAB==="traj"?metaTraj():TAB==="
     if(ids.length>1){
       ak=null;
       const map=rows.map(v=>(v.conc!=null?"c"+v.conc:tr("single tier"))+" "+v.attempt).join("\n");
-      extra.push("attempt <code title='"+esc(map)+"'>"+ids.length+" "+tr("attempts")+"</code>");
+      extra.push('<code title="'+esc(map)+'">'+tr("{n} attempts",{n:ids.length})+"</code>");
     }
   }
   // Show only 8 chars of the uuid with the full value in title; a 36-char string must not stretch the top bar
-  if(ak)extra.push("attempt <code title='"+esc(ak)+"'>"+esc(String(ak).slice(0,8))+"</code>");
+  if(ak)extra.push(tr("Attempt")+' <code title="'+esc(ak)+'">'+esc(String(ak).slice(0,8))+"</code>");
   if(ATTEMPT.warn)extra.push('<span style="color:#f85149">⚠ '+esc(ATTEMPT.warn)+"</span>");
   $("#meta").innerHTML=(base+(extra.length?" · "+extra.join(" · "):"")).replace(/^ · /,"");}
 // Reward lives in outcomes (keyed by task_id), not in the trajectory payload, so load it per epoch
@@ -445,15 +453,17 @@ let REWARDS=null,REWARDS_EPOCH="",REWARDS_PENDING=false;
 function ensureRewards(){
   const ep=CUR_EPOCH;
   if(!ep||ep===REWARDS_EPOCH||REWARDS_PENDING)return;
+  if(SNAP){REWARDS=SNAP.rewards||[];REWARDS_EPOCH=ep;return;}
   REWARDS_PENDING=true;
-  fetch(apiUrl("/v1/outcomes?epoch="+encodeURIComponent(ep))).then(r=>r.json()).then(d=>{
+  fetch(apiUrl("/v1/outcomes?attempts=1&epoch="+encodeURIComponent(ep))).then(r=>r.json()).then(d=>{
     REWARDS=d.outcomes||[];REWARDS_EPOCH=ep;REWARDS_PENDING=false;render();
   }).catch(()=>{REWARDS_PENDING=false;});
 }
 function outcomeOf(t){
   const id=traceField(t,"task_id");
   if(id==null||!REWARDS||REWARDS_EPOCH!==CUR_EPOCH)return null;
-  return REWARDS.find(o=>String(o.task_id)===String(id))||null;
+  const attempt=traceField(t,"attempt_id");
+  return REWARDS.find(o=>String(o.task_id)===String(id)&&(!attempt||!o.attempt_id||o.attempt_id===attempt))||null;
 }
 function render(){
   // Collapse controls and shortcut hints only make sense for the waterfall view

@@ -40,6 +40,8 @@ core 的契约位于 `contracts/`；执行在 `execution/`，准备在 `preparat
 
 使用模型的运行时可以发布 ATIF 轨迹。内核校验产物身份并建立文件清单，Harness 负责汇总多步用量。Tracer 读取当前结果和 ATIF 文档。原始 `session.jsonl` 仅供诊断。
 
+请求观测沿 [ModelObserver](../../src/core/contracts/observations.ts) 回传。Pi 和 Model Relay 在源端计时，只发送状态变化。[RequestRecorder](../../src/core/artifacts/request-observations.ts) 按尝试保存有界摘要，在正式证据发布后、Store 提交前封存可选摘要。支持内联的 Store 可在文件清单中保存小摘要，较大摘要沿用独立 JSONL。采集不依赖 Tracer。启用 `--tracer` 时，[Store 装饰器](../../plugins/tracer/store.ts) 合并实时副本，异步上传已提交证据。Collector 按请求 ID 和修订号更新 SQLite，封存时在同一事务中删除多余预览并校正有差异的记录。Pi 最终轮首正文按完整的已封存请求序列和已提交的尝试计算。指标页通过 SSE 接收变化通知，通过 `GET /v1/observations` 获取聚合和分页明细。[离线导入](../../plugins/tracer/collector/importer.ts) 沿用相同判分与聚合逻辑。
+
 config 负责配置文件读取和解析，不加载插件模块。[plugin-patch.ts](../../src/config/plugin-patch.ts) 读取 patch、校验条目并计算 patch 摘要；[load-module.ts](../../src/application/plugins/load-module.ts) 按 patch 所在目录定位模块、读取版本或计算文件摘要并执行动态 import。配置文件读取仍有 I/O，不能把整个 config 当作纯函数集合。core 也包含文件读写，并通过契约触发组件 I/O；其约束是不依赖应用装配和具体组件实现。infrastructure 可以使用 Evaluator 契约，但不决定题目得分、补测资格或调度策略。
 
 ## 允许的源码依赖

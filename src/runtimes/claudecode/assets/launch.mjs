@@ -68,7 +68,7 @@ try {
   const relayKey = randomUUID();
   // SUBPROCESS_ENV_SCRUB forces the pinned CLI back to its default approval
   // mode. Keep the real credential in this relay on every operating system.
-  if (!input.native) relay = await startModelRelay({ disableHostedSearch: input.toolPolicy?.webSearch === "disabled",
+  if (!input.native) relay = await startModelRelay({ reportObservations: true, disableHostedSearch: input.toolPolicy?.webSearch === "disabled",
     disableWebFetch: policy.webFetch === "disabled", disableMcp: policy.mcp === "disabled", disableBuiltinTools: input.toolPolicy?.tools === "none", api: "anthropic-messages", baseUrl,
     apiKey, token: relayKey, maxTokens });
   if (needsShellPrefix) {

@@ -134,7 +134,7 @@ export async function preparePi(
         );
       },
       (handle, solveContext, signal) =>
-        consumePiRunner(handle, preparation.auth.value, join(solveContext.paths.execution, "stderr.log"), signal, solveContext.warning, solveContext.activity),
+        consumePiRunner(handle, preparation.auth.value, join(solveContext.paths.execution, "stderr.log"), signal, solveContext.warning, solveContext.activity, solveContext.observeModelRequest),
       ["text", "image"],
     );
   } catch (error) {

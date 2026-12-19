@@ -9,6 +9,9 @@ import { EvaluatorError } from "../errors/evaluator-error.js";
 import { executeAttempt } from "./attempt.js";
 
 export type RunTaskOptions = {
+  /** Remote dispatch can restrict evidence formats to those the coordinator accepts. */
+  receiverSupportsInlineObservations?: boolean;
+  requestBudget?: import("../artifacts/request-observations.js").RequestBudget;
   workspaceRoot?: string;
   pool?: import("./resource-pool.js").ResourcePool;
   timeoutSeconds?: number;

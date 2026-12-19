@@ -1,6 +1,7 @@
 import { withJournal, retireJournal } from "../resources/recovery.js";
 import { assertEnvironmentAccess } from "../validation/environment-access.js";
 import { join } from "node:path";
+import { RequestRecorder } from "../artifacts/request-observations.js";
 import { evidencePath } from "../artifacts/artifacts.js";
 import { performance } from "node:perf_hooks";
 import type { RunComponents } from "../contracts/components.js";
@@ -31,19 +32,27 @@ import { validateDomainRecord } from "../results/codec.js";
 import { unitId } from "../preparation/task-preparation.js";
 
 type Budget = RunTaskOptions & { started: number; startedAt: string; timeoutSeconds: number; cleanupTimeoutMs: number };
-type Components = Pick<RunComponents, "protocol" | "protocolIdentity" | "domain" | "benchmark" | "environment"> & { store: Pick<RunComponents["store"], "snapshot" | "observeWorkspace"> };
+type Components = Pick<RunComponents, "protocol" | "protocolIdentity" | "domain" | "benchmark" | "environment"> & {
+  store: Pick<RunComponents["store"], "snapshot" | "observeWorkspace" | "observeModelRequest" | "supportsInlineObservations">;
+};
 
 export async function executeAttempt(entry: DispatchEntry, components: Components, attempt: AttemptPaths,
   source: SourceLock, parent: AbortSignal, options: Budget) {
   const { runId, unitId, attemptId } = entry.job;
-  const key = { runId, unitId, attemptId };
-  try { return await withJournal(key, () => executeManagedAttempt(entry, components, attempt, source, parent, options)); }
-  finally { await retireJournal(key); }
+  const key = Object.freeze({ runId, unitId, attemptId });
+  const { requestBudget, ...budget } = options;
+  const requests = new RequestRecorder(key, components.store.observeModelRequest
+    ? request => components.store.observeModelRequest?.(key, request) : undefined, requestBudget);
+  try { return await withJournal(key, () => executeManagedAttempt(entry, components, attempt, source, parent, budget, requests)); }
+  finally {
+    requests.close();
+    await retireJournal(key);
+  }
 }
 
 async function executeManagedAttempt(
   { job, preparation }: DispatchEntry, components: Components, attempt: AttemptPaths, source: SourceLock,
-  parent: AbortSignal, options: Budget,
+  parent: AbortSignal, options: Budget, requests: RequestRecorder,
 ) {
   const { protocol, protocolIdentity, environment, benchmark } = components;
 
@@ -145,6 +154,7 @@ async function executeManagedAttempt(
     return expired ??= describeDeadline();
   }
   const context: ProtocolContext = {
+    observeModelRequest: requests.observe,
     identity: key, signal, paths: Object.freeze({ ...paths }), options: Object.freeze(limits),
     get cleanupSignal() { return signal.aborted ? cleanupBudget().collection : signal; },
     async awaitOperations() { await Promise.allSettled([...operations]); },
@@ -390,6 +400,7 @@ async function executeManagedAttempt(
     }
     if (facts.accounting && (facts.executionStatus === "timed-out" || facts.executionStatus === "cancelled"))
       facts.accounting.complete = false;
+    requests.stop();
     sealed = true;
   }
 
@@ -399,6 +410,14 @@ async function executeManagedAttempt(
   if (uncertain) summary.quarantine = await work.quarantine();
   const files = await collect(uncertain ? work.stable : root);
   await work.publish(files.files.map(file => file.path), uncertain);
+  // Optional diagnostics never participate in mandatory evidence selection or assessment.
+  const inline = components.store.supportsInlineObservations === true && options.receiverSupportsInlineObservations !== false;
+  if (!await requests.seal(attempt.root, files, inline)) {
+    const warning = { phase: "collect", code: "RUNTIME_OBSERVATIONS_INCOMPLETE",
+      message: "Optional model request observations could not be saved" } as const;
+    (facts.warnings ??= []).push(warning);
+    onProgress?.({ phase: warning.phase, warning: true, message: warning.message, unitId: key.unitId, attemptId: key.attemptId });
+  }
   facts.durationMs = performance.now() - started;
   facts.finishedAt = new Date().toISOString();
   const record: AttemptRecord = { schemaVersion: 4, ...facts,

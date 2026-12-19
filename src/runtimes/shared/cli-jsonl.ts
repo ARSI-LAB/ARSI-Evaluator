@@ -1,6 +1,8 @@
 import { open, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
+import { isModelRequest } from "../../core/artifacts/request-observations.js";
+import type { ModelObserver } from "../../core/contracts/observations.js";
 import { TrajectoryWriter } from "../../core/artifacts/trajectory.js";
 import type { ExitResult, ProcessHandle } from "../../core/contracts/environment.js";
 import type { SolveResult } from "../../domains/harness/contracts/result.js";
@@ -67,7 +69,45 @@ async function readEvents(
   }
 }
 
-async function saveStderr(source: ProcessHandle["stderr"], file: FileHandle, secrets: readonly string[], label: string): Promise<string> {
+// Strip the relay's ASCII frames before decoding diagnostic UTF-8 or counting
+// stderr bytes. Reads may split a frame, a secret or a multibyte character.
+export async function* diagnosticBytes(source: ProcessHandle["stderr"], observe?: ModelObserver): AsyncGenerator<Uint8Array> {
+  const marker = Buffer.from("\x1eARSI1");
+  let pending: Buffer | undefined;
+  for await (const chunk of source) {
+    if (!pending && !chunk.includes(0x1e)) { yield chunk; continue; }
+    let bytes = pending ? Buffer.concat([pending, chunk]) : Buffer.from(chunk);
+    pending = undefined;
+    while (bytes.length) {
+      const start = bytes.indexOf(0x1e);
+      if (start < 0) { yield bytes; break; }
+      if (start) yield bytes.subarray(0, start);
+      bytes = bytes.subarray(start);
+      const n = Math.min(bytes.length, marker.length);
+      if (!bytes.subarray(0, n).equals(marker.subarray(0, n))) {
+        yield bytes.subarray(0, 1);
+        bytes = bytes.subarray(1);
+        continue;
+      }
+      const end = bytes.indexOf(0x1f, marker.length);
+      if (end < 0 && bytes.length <= 2048) { pending = Buffer.from(bytes); break; }
+      if (end < 0 || end > 2048) {
+        yield bytes.subarray(0, 1);
+        bytes = bytes.subarray(1);
+        continue;
+      }
+      try {
+        const data: unknown = JSON.parse(bytes.toString("utf8", marker.length, end));
+        if (isModelRequest(data) && data.source === "relay") observe?.(data);
+      } catch { /* Optional diagnostic frame. Never interpret it as an agent failure. */ }
+      bytes = bytes.subarray(end + 1);
+    }
+  }
+  if (pending && pending.length < marker.length) yield pending;
+}
+
+async function saveStderr(source: ProcessHandle["stderr"], file: FileHandle, secrets: readonly string[], label: string,
+  observe?: ModelObserver): Promise<string> {
   const decoder = new StringDecoder("utf8");
   let pending = "";
   let bytes = 0;
@@ -77,7 +117,7 @@ async function saveStderr(source: ProcessHandle["stderr"], file: FileHandle, sec
     tail = (tail + safe).slice(-4096);
     await file.appendFile(safe, "utf8");
   };
-  for await (const chunk of source) {
+  for await (const chunk of diagnosticBytes(source, observe)) {
     bytes += chunk.byteLength;
     if (bytes > MAX_STDERR_BYTES) continue;
     pending += decoder.write(Buffer.from(chunk));
@@ -201,7 +241,7 @@ export async function consumeCliJsonl(
       await writeCliEvent(trajectory, `${protocol.solver}.${redactDiagnostic(event.type, secrets)}`, safe);
       protocol.accept(event);
     });
-    const stderrOutput = saveStderr(handle.stderr, stderr, secrets, protocol.label);
+    const stderrOutput = saveStderr(handle.stderr, stderr, secrets, protocol.label, context.observeModelRequest);
     pending = [handle.done, stdout, stderrOutput];
     const [exit, , stderrTail] = await Promise.all([handle.done, stdout, stderrOutput]);
     signal.throwIfAborted();

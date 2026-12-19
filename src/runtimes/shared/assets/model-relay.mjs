@@ -2,6 +2,7 @@ import { createServer } from "node:http";
 import { buffer, text } from "node:stream/consumers";
 import { pipeline } from "node:stream/promises";
 import { Transform } from "node:stream";
+import { startTiming } from "../request-timing.mjs";
 
 const routes = {
   "openai-completions": ["/chat/completions"],
@@ -76,7 +77,97 @@ function toolResponseGuard(allowed) {
   };
 }
 
-export async function startModelRelay({ api, baseUrl, apiKey, token, maxTokens, disableBuiltinTools = false, disableMcp = false, isMcpTool = name => name.startsWith("mcp__"), disableHostedSearch = false, disableWebFetch = false, completeWebTools, captureUsage = false, maxModelCalls }) {
+// CLI stdout belongs to the native agent. Short, framed diagnostics travel over
+// stderr, outside the CLI protocol. The parent strips frames before redaction.
+function reportRequest(snapshot) {
+  if (!process.stderr.writableNeedDrain) process.stderr.write("\x1eARSI1" + JSON.stringify(snapshot) + "\x1f");
+}
+
+const nonempty = value => typeof value === "string" && value.length > 0;
+
+function observeResponse(timing, anthropic) {
+  let failed = false, truncated = false;
+  let usage;
+  function inspect(event) {
+    if (!event || typeof event !== "object") return false;
+    const current = event.usage ?? event.message?.usage ?? event.response?.usage;
+    if (current && typeof current === "object") usage = { ...usage, ...current };
+    if (event.error || event.type === "error" || event.type === "response.failed") failed = true;
+    if (event.delta?.stop_reason === "max_tokens" || event.stop_reason === "max_tokens" ||
+        (event.response ?? event).incomplete_details?.reason === "max_output_tokens") truncated = true;
+    let reasoning = false, text = false, tool = false;
+    if (Array.isArray(event.choices)) for (const choice of event.choices) {
+      if (choice?.finish_reason === "length") truncated = true;
+      const delta = choice?.delta;
+      if (!delta) continue;
+      reasoning ||= nonempty(delta.reasoning_content) || nonempty(delta.reasoning);
+      text ||= nonempty(delta.content) || nonempty(delta.refusal);
+      tool ||= nonempty(delta.function_call?.arguments) || (Array.isArray(delta.tool_calls) &&
+        delta.tool_calls.some(call => nonempty(call?.function?.arguments)));
+    }
+    if (event.type === "content_block_delta") {
+      reasoning = nonempty(event.delta?.thinking);
+      text = nonempty(event.delta?.text);
+      tool = nonempty(event.delta?.partial_json);
+    } else if (nonempty(event.delta)) {
+      reasoning = event.type === "response.reasoning_text.delta" || event.type === "response.reasoning_summary_text.delta";
+      text = event.type === "response.output_text.delta" || event.type === "response.refusal.delta";
+      tool = event.type === "response.function_call_arguments.delta" || event.type === "response.custom_tool_call_input.delta";
+    }
+    timing.chunk(reasoning, text, tool);
+    return reasoning || text || tool;
+  }
+  return {
+    inspect,
+    finish(status) {
+      const input = usage?.prompt_tokens ?? usage?.input_tokens;
+      const read = usage?.prompt_tokens_details?.cached_tokens ?? usage?.input_tokens_details?.cached_tokens ?? usage?.cache_read_input_tokens;
+      const write = usage?.cache_creation_input_tokens;
+      timing.finish(failed && status === "completed" ? "error" : status, {
+        inputTokens: anthropic && Number.isSafeInteger(input) ? input + (read ?? 0) + (write ?? 0) : input,
+        outputTokens: usage?.completion_tokens ?? usage?.output_tokens,
+        cachedTokens: read, cacheWriteTokens: write, truncated,
+        reasoningTokens: usage?.completion_tokens_details?.reasoning_tokens ?? usage?.output_tokens_details?.reasoning_tokens,
+      });
+    },
+  };
+}
+
+// Raw proxy routes used to have no parser. Inspect a bounded prefix without
+// buffering the body or changing bytes, backpressure, frame order or errors.
+function firstOutput(inspect) {
+  let remaining = 64 * 1024;
+  const decoder = new TextDecoder();
+  let pending = "";
+  const delimiter = /\r?\n\r?\n/gu;
+  return new Transform({
+    transform(chunk, _encoding, done) {
+      if (remaining > 0) {
+        try {
+          // An opaque event may arrive one byte at a time. Only revisit a
+          // possible split CRLF boundary, never rescan the accumulated prefix.
+          delimiter.lastIndex = Math.max(0, pending.length - 3);
+          pending += decoder.decode(chunk.subarray(0, remaining), { stream: true });
+          remaining -= chunk.length;
+          let boundary;
+          while ((boundary = delimiter.exec(pending))) {
+            const frame = pending.slice(0, boundary.index);
+            pending = pending.slice(boundary.index + boundary[0].length);
+            delimiter.lastIndex = 0;
+            const data = frame.split(/\r?\n/u).filter(line => line.startsWith("data:")).map(line => line.slice(5)).join("\n").trim();
+            if (!data || data === "[DONE]") continue;
+            try { if (inspect(JSON.parse(data))) { remaining = 0; break; } }
+            catch { /* Unknown provider events remain opaque. */ }
+          }
+        } catch { remaining = 0; }
+        if (remaining <= 0) pending = "";
+      }
+      done(null, chunk);
+    },
+  });
+}
+
+export async function startModelRelay({ api, baseUrl, reportObservations = false, observeModelRequest = reportObservations ? reportRequest : undefined, apiKey, token, maxTokens, disableBuiltinTools = false, disableMcp = false, isMcpTool = name => name.startsWith("mcp__"), disableHostedSearch = false, disableWebFetch = false, completeWebTools, captureUsage = false, maxModelCalls }) {
   const anthropic = api === "anthropic-messages";
   const base = anthropic && !baseUrl.endsWith("/v1") ? baseUrl + "/v1" : baseUrl;
   const totals = { inputTokens: 0, outputTokens: 0, reported: false };
@@ -90,7 +181,8 @@ export async function startModelRelay({ api, baseUrl, apiKey, token, maxTokens, 
     const route = routes[api]?.find(path => url?.pathname === "/v1" + path);
     if (request.method !== "POST" || !route) return response.writeHead(404).end();
     const controller = new AbortController();
-    response.once("close", () => controller.abort());
+    response.once("close", () => { if (!response.writableFinished) controller.abort(); });
+    let timing, observation;
     try {
       const counted = route !== "/messages/count_tokens" && maxModelCalls !== undefined;
       if (counted && modelCalls >= maxModelCalls) {
@@ -148,14 +240,27 @@ export async function startModelRelay({ api, baseUrl, apiKey, token, maxTokens, 
       let upstream;
       try {
         let authHeader = anthropic ? messagesAuthHeader : "authorization";
-        const send = () => {
+        let retryStart;
+        const send = async () => {
           headers.set(authHeader, authHeader === "authorization" ? "Bearer " + apiKey : apiKey);
-          return fetch(base + route + url.search, {
+          if (route !== "/messages/count_tokens" && observeModelRequest) {
+            timing = startTiming("relay", observeModelRequest, timing ? {
+              retryOf: timing.id, retryWaitMs: Math.round((performance.now() - retryStart) * 1000) / 1000,
+            } : {});
+            observation = observeResponse(timing, anthropic);
+          }
+          const result = await fetch(base + route + url.search, {
             method: "POST", headers, body, duplex: "half", redirect: "error", signal: controller.signal,
           });
+          const sse = result.headers.get("content-type")?.includes("text/event-stream");
+          const parsed = guard || captureUsage || (result.ok && observeSearchResponse);
+          timing?.headers(result.status, sse ? parsed ? "events" : "prefix" : "none");
+          return result;
         };
         upstream = await send();
         if (anthropic && upstream.status === 401) {
+          observation?.finish("error");
+          retryStart = performance.now();
           await upstream.body?.cancel();
           headers.delete(authHeader);
           authHeader = authHeader === "x-api-key" ? "authorization" : "x-api-key";
@@ -195,6 +300,7 @@ export async function startModelRelay({ api, baseUrl, apiKey, token, maxTokens, 
           if (!data || data === "[DONE]") return;
           let event;
           try { event = JSON.parse(data); } catch (error) { if (guard) throw error; return; }
+          observation?.inspect(event);
           observeSearchResponse?.(event);
           if (guard?.inspect(event)) held ??= [];
           const current = event.usage ?? event.message?.usage ?? event.response?.usage;
@@ -228,14 +334,20 @@ export async function startModelRelay({ api, baseUrl, apiKey, token, maxTokens, 
       else if (upstream.body && (guard || observeSearchResponse) && upstream.headers.get("content-type")?.includes("application/json")) {
         const payload = await upstream.text();
         const event = JSON.parse(payload);
+        observation?.inspect(event);
         observeSearchResponse?.(event);
         guard?.inspect(event);
         guard?.finish();
         response.end(payload);
       }
+      else if (upstream.body && observation && upstream.headers.get("content-type")?.includes("text/event-stream")) {
+        await pipeline(upstream.body, firstOutput(observation.inspect), response, { signal: controller.signal });
+      }
       else if (upstream.body) await pipeline(upstream.body, response, { signal: controller.signal });
       else response.end();
+      observation?.finish(upstream.ok ? "completed" : "error");
     } catch {
+      observation?.finish(controller.signal.aborted ? "cancelled" : "error");
       if (response.destroyed) return;
       if (response.headersSent) response.destroy();
       else response.writeHead(502, { "content-type": "application/json" })

@@ -116,7 +116,7 @@ function usage(): string {
 }
 
 function buildRouter(): Router {
-  const router = new Router();
+  const router = new Router(RT.cfg.maxBody);
   registerIngestRoutes(router);
   registerRunRoutes(router);
   registerQueryRoutes(router);

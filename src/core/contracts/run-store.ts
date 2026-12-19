@@ -15,8 +15,12 @@ import type { ReportBundle } from "./reporter.js";
 
 export interface RunStore {
   readonly controlDirectory?: string;
+  /** The store persists inline request evidence with its file inventory. */
+  readonly supportsInlineObservations?: boolean;
   create(root: string, manifest: RunManifest, safeConfig: JsonValue): Promise<void>;
   open(runDir: string): Promise<RunManifest>;
+  /** Optional non-blocking live copy. The committed evidence is authoritative. */
+  observeModelRequest?(key: AttemptKey, request: import("./observations.js").ModelRequest): void;
   observeWorkspace?(key: AttemptKey, paths: AttemptPaths): void;
   allocate(key: AttemptKey): Promise<AttemptPaths>;
   listAttempts(): Promise<AttemptSummary[]>;

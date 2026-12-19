@@ -28,7 +28,7 @@ let relay;
 try {
   resources = await taskServers(input);
   if (toolPolicy.skills !== "disabled") await stageSkills(input.skillsDirectories, join(home, "skills"));
-  relay = await startModelRelay({
+  relay = await startModelRelay({ reportObservations: true,
     completeWebTools: resources.completeWebTools, api, baseUrl, apiKey, token,
     disableWebFetch: toolPolicy.webFetch === "disabled", disableHostedSearch: toolPolicy.webSearch === "disabled", disableMcp: toolPolicy.mcp === "disabled",
     disableBuiltinTools: toolPolicy.tools === "none",

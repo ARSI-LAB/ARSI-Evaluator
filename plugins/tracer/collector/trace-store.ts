@@ -2,6 +2,8 @@
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import type { ModelRequest } from "arsi-evaluator";
+import type { ObservationBatch } from "../observations.js";
 
 const DDL = `
 CREATE TABLE IF NOT EXISTS runs(
@@ -24,6 +26,22 @@ CREATE TABLE IF NOT EXISTS traces(
   ingested_at REAL,
   event_id TEXT,
   PRIMARY KEY(epoch, session, seq)
+);
+CREATE TABLE IF NOT EXISTS sync_status(
+  epoch TEXT PRIMARY KEY, incomplete INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS observation_attempts(
+  epoch TEXT, task_id TEXT, attempt_id TEXT, active_since INTEGER, sealed INTEGER,
+  dropped INTEGER, reduced INTEGER, updated_at INTEGER,
+  PRIMARY KEY(epoch, task_id, attempt_id)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS model_requests(
+  epoch TEXT, task_id TEXT, attempt_id TEXT, id TEXT, revision INTEGER, terminal INTEGER, payload TEXT, first_seen INTEGER,
+  PRIMARY KEY(epoch, task_id, attempt_id, id)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS attempt_history(
+  epoch TEXT, task_id TEXT, attempt_id TEXT, ordinal INTEGER, complete INTEGER, payload TEXT,
+  PRIMARY KEY(epoch, task_id, attempt_id)
 );
 CREATE TABLE IF NOT EXISTS outcomes(
   epoch TEXT,
@@ -104,7 +122,8 @@ export class TraceStore {
       const empty = !this.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' LIMIT 1").get();
       if (version !== 2 && !(version === 0 && empty))
         throw new Error("Unsupported Tracer database version. Select a new empty database.");
-      this.db.exec("PRAGMA journal_mode=WAL;");
+      // Recycle the WAL sooner without changing durability or forcing a checkpoint through active readers.
+      this.db.exec("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=128; PRAGMA journal_size_limit=524288;");
       this.db.exec("BEGIN IMMEDIATE;" + DDL + INDEXES + "PRAGMA user_version=2; COMMIT;");
     } catch (error) {
       this.db.close();
@@ -114,6 +133,26 @@ export class TraceStore {
 
   close(): void {
     this.db.close();
+  }
+
+  /** Keep related writes atomic. No asynchronous work can run inside the transaction. */
+  write<T extends boolean | void>(operation: () => T): T {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const result = operation();
+      this.db.exec("COMMIT");
+      return result;
+    } catch (error) {
+      if (this.db.isTransaction) this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  /** Includes writes on this connection and commits from other connections. */
+  changeToken(): string {
+    const writes = this.db.prepare("SELECT total_changes() AS n").get()?.n;
+    const version = this.db.prepare("PRAGMA data_version").get()?.data_version;
+    return String(writes) + "/" + String(version);
   }
 
   upsertRun(
@@ -138,6 +177,11 @@ export class TraceStore {
       .run(epoch, candidateId, parentId, fp, cfg, nowSeconds());
   }
 
+  /** A resumed evaluator, unlike a metadata edit or import, can reopen a finished run. */
+  resumeRun(epoch: string): void {
+    this.db.prepare("UPDATE runs SET status='running',finished_at=NULL WHERE epoch=? AND (status IS NOT 'running' OR finished_at IS NOT NULL)").run(epoch);
+  }
+
   /** Overwrite parent_id directly: COALESCE in upsertRun can only fill, never clear, so unlinking needs this. */
   setParent(epoch: string, parentId: string | null): void {
     this.db.prepare("UPDATE runs SET parent_id=? WHERE epoch=?").run(parentId, epoch);
@@ -148,15 +192,18 @@ export class TraceStore {
     this.db.prepare("UPDATE runs SET artifacts=? WHERE epoch=?").run(JSON.stringify(artifacts), epoch);
   }
 
-  finishRun(epoch: string): Row | null {
-    this.db
-      .prepare(
-        "INSERT INTO runs(epoch,finished_at,status) VALUES(?,?,'finished') " +
-          "ON CONFLICT(epoch) DO UPDATE SET " +
-          "status='finished', " +
-          "finished_at=COALESCE(runs.finished_at,excluded.finished_at)",
-      )
-      .run(epoch, nowSeconds());
+  syncIncomplete(epoch: string): boolean {
+    return !!this.db.prepare("SELECT incomplete FROM sync_status WHERE epoch=?").get(epoch)?.incomplete;
+  }
+
+  finishRun(epoch: string, incomplete = false): Row | null {
+    this.write(() => {
+      this.db.prepare("INSERT INTO sync_status VALUES(?,?) ON CONFLICT(epoch) DO UPDATE SET " +
+        "incomplete=excluded.incomplete WHERE incomplete<>excluded.incomplete").run(epoch, Number(incomplete));
+      this.db.prepare("INSERT INTO runs(epoch,finished_at,status) VALUES(?,?,'finished') " +
+        "ON CONFLICT(epoch) DO UPDATE SET status='finished',finished_at=COALESCE(runs.finished_at,excluded.finished_at) " +
+        "WHERE status IS NOT 'finished' OR finished_at IS NULL").run(epoch, nowSeconds());
+    });
     return this.getRun(epoch);
   }
 
@@ -277,12 +324,103 @@ export class TraceStore {
     }
   }
 
-  addOutcome(epoch: string, data: Record<string, unknown>): void {
+  /** Reconcile the exact sealed set without rewriting identical terminal previews. */
+  observe(batches: ObservationBatch[]): Set<string> {
+    const changed = new Set<string>();
+    const lookup = this.db.prepare("SELECT a.*,r.status FROM observation_attempts a LEFT JOIN runs r USING(epoch) " +
+      "WHERE a.epoch=? AND a.task_id=? AND a.attempt_id=?");
+    const save = this.db.prepare(
+      "INSERT INTO observation_attempts VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(epoch,task_id,attempt_id) DO UPDATE SET " +
+      "active_since=coalesce(active_since,excluded.active_since),sealed=excluded.sealed,dropped=excluded.dropped," +
+      "reduced=excluded.reduced,updated_at=excluded.updated_at");
+    const prune = this.db.prepare("DELETE FROM model_requests WHERE epoch=? AND task_id=? AND attempt_id=? " +
+      "AND id NOT IN (SELECT value FROM json_each(?))");
+    const put = this.db.prepare(
+      "INSERT INTO model_requests VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(epoch,task_id,attempt_id,id) DO UPDATE SET " +
+      "revision=excluded.revision,terminal=excluded.terminal,payload=excluded.payload " +
+      "WHERE CASE WHEN ? THEN payload IS NOT excluded.payload ELSE terminal=0 AND excluded.revision>revision END");
+    this.write(() => {
+      for (const batch of batches) {
+        const { runId, unitId, attemptId } = batch.key;
+        const args = [runId, unitId, attemptId];
+        const prior = lookup.get(...args);
+        if (!batch.sealed && prior?.sealed) continue;
+        const sealed = Number(batch.sealed);
+        const now = Date.now();
+        let updated = false;
+        if (batch.sealed && prior)
+          updated = !!prune.run(...args, JSON.stringify(batch.requests.map(request => request.id))).changes;
+        for (const request of batch.requests) {
+          const result = put.run(...args, request.id, request.revision, Number(request.status !== "running"),
+            JSON.stringify(request), now, sealed);
+          if (result.changes) updated = true;
+        }
+        // Running epochs are exempt from retention. Standalone and late batches still need a fresh activity time.
+        if (!prior || prior.sealed !== sealed || prior.dropped !== batch.dropped || prior.reduced !== batch.reduced ||
+            (prior.active_since === null && batch.activeSince !== undefined) || (updated && prior.status !== "running")) {
+          save.run(...args, batch.activeSince ?? null, sealed, batch.dropped, batch.reduced, now);
+          updated = true;
+        }
+        if (updated) changed.add(runId);
+      }
+    });
+    return changed;
+  }
+
+  observationAttempts(epoch: string): Row[] {
+    return this.db.prepare("SELECT * FROM observation_attempts WHERE epoch=?").all(epoch);
+  }
+
+  *requests(epoch: string, attemptId?: string): Iterable<{ task: string; attempt: string; request: ModelRequest; firstSeen: number }> {
+    const query = this.db.prepare("SELECT task_id,attempt_id,payload,first_seen FROM model_requests WHERE epoch=?" +
+      (attemptId ? " AND attempt_id=?" : ""));
+    for (const entry of query.iterate(epoch, ...(attemptId ? [attemptId] : []))) {
+      const request = parseJson<ModelRequest>(entry.payload);
+      if (request) yield { task: String(entry.task_id), attempt: String(entry.attempt_id), request, firstSeen: Number(entry.first_seen) };
+    }
+  }
+
+  listAttempts(epoch: string): Row[] {
+    const history = this.db.prepare("SELECT payload,ordinal FROM attempt_history WHERE epoch=? ORDER BY task_id,ordinal").all(epoch);
+    const attempts: Row[] = history.map(row => ({ ...parseJson<Row>(row.payload), ordinal: row.ordinal }));
+    const units = new Set(attempts.map(item => item.task_id));
+    for (const item of this.listOutcomes(epoch)) if (!units.has(item.task_id)) attempts.push(item);
+    return attempts;
+  }
+
+  addOutcome(epoch: string, data: Record<string, unknown>, ordinal = 0): void {
+    this.write(() => { this.saveOutcome(epoch, data, ordinal); });
+  }
+
+  private saveOutcome(epoch: string, data: Record<string, unknown>, ordinal: number): void {
     const unitId = String(data.task_id ?? data.unitId ?? "");
+    const payload = JSON.stringify(data);
+    if (data.attempt_id && ordinal > 0) {
+      const id = String(data.attempt_id);
+      const prior = this.db.prepare("SELECT attempt_id,ordinal,complete,json_extract(payload,'$.status') AS status FROM attempt_history " +
+        "WHERE epoch=? AND task_id=? AND (attempt_id=? OR ordinal=? OR complete=1 OR ?=1)").all(epoch, unitId, id, ordinal, Number(!!data.complete));
+      for (const row of prior) {
+        if (row.attempt_id === id) {
+          if (row.ordinal !== ordinal) throw new Error("Attempt allocation changed");
+        } else if (row.ordinal === ordinal || (row.complete && data.complete) ||
+            (row.complete && Number(row.ordinal) < ordinal && data.status !== "cancelled") ||
+            (data.complete && Number(row.ordinal) > ordinal && row.status !== "cancelled"))
+          throw new Error("Conflicting attempt allocation");
+      }
+      this.db.prepare("INSERT INTO attempt_history VALUES(?,?,?,?,?,?) ON CONFLICT(epoch,task_id,attempt_id) DO UPDATE SET " +
+        "complete=excluded.complete,payload=excluded.payload WHERE payload IS NOT excluded.payload")
+        .run(epoch, unitId, id, ordinal, Number(!!data.complete), payload);
+      const selected = this.db.prepare("SELECT attempt_id FROM attempt_history WHERE epoch=? AND task_id=? " +
+        "ORDER BY complete DESC,ordinal DESC LIMIT 1").get(epoch, unitId);
+      if (selected?.attempt_id !== id) return;
+    }
     this.db
       .prepare(
-        "INSERT OR REPLACE INTO outcomes(epoch,task_id,success,reward,latency_ms,cost_usd," +
-          "recorded_at,attempt_id,payload) VALUES(?,?,?,?,?,?,?,?,?)",
+        "INSERT INTO outcomes(epoch,task_id,success,reward,latency_ms,cost_usd," +
+          "recorded_at,attempt_id,payload) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(epoch,task_id) DO UPDATE SET " +
+          "success=excluded.success,reward=excluded.reward,latency_ms=excluded.latency_ms,cost_usd=excluded.cost_usd," +
+          "recorded_at=excluded.recorded_at,attempt_id=excluded.attempt_id,payload=excluded.payload " +
+          "WHERE payload IS NOT excluded.payload",
       )
       .run(
         epoch,
@@ -293,7 +431,7 @@ export class TraceStore {
         (data.cost_usd ?? data.costUsd ?? null) as SqlValue,
         nowSeconds(),
         String(data.attempt_id ?? ""),
-        JSON.stringify(data),
+        payload,
       );
   }
 
@@ -301,8 +439,9 @@ export class TraceStore {
   getOutcome(epoch: string, attemptId: string | null): Record<string, unknown> | null {
     if (!attemptId) return null;
     const row = this.db
-      .prepare("SELECT payload FROM outcomes WHERE epoch=? AND attempt_id=? LIMIT 1")
-      .get(epoch, String(attemptId)) as Row | undefined;
+      .prepare("SELECT payload FROM attempt_history WHERE epoch=? AND attempt_id=? UNION ALL " +
+        "SELECT payload FROM outcomes WHERE epoch=? AND attempt_id=? LIMIT 1")
+      .get(epoch, String(attemptId), epoch, String(attemptId)) as Row | undefined;
     return row === undefined ? null : (parseJson<Record<string, unknown>>(row.payload) ?? null);
   }
 
@@ -327,7 +466,7 @@ export class TraceStore {
     }));
   }
 
-  replayTraces(session?: string | null, epoch?: string | null, limit = 2000): Row[] {
+  replayTraces(session?: string | null, epoch?: string | null, limit = 2000, summaries = false, changed?: string[]): Row[] {
     let sql = "SELECT epoch,session,seq,kind,payload FROM traces";
     const where: string[] = [];
     const args: SqlValue[] = [];
@@ -339,11 +478,27 @@ export class TraceStore {
       where.push("session=?");
       args.push(session);
     }
+    if (summaries) where.push("kind='summary'");
+    if (changed) {
+      if (!changed.length) return [];
+      where.push("session IN (" + changed.map(() => "?").join(",") + ")");
+      args.push(...changed);
+    }
     if (where.length > 0) sql += " WHERE " + where.join(" AND ");
     sql += " ORDER BY ingested_at DESC, seq DESC LIMIT ?";
     args.push(Math.trunc(limit));
-    const rows = (this.db.prepare(sql).all(...args) as Row[]).reverse();
-    return rows.map(row => ({
+    // Bound replay by bytes as well as row count. Larger sessions stay
+    // addressable through the individual session query.
+    const rows: Row[] = [];
+    let bytes = 0;
+    for (const row of this.db.prepare(sql).iterate(...args)) {
+      const size = Buffer.byteLength(String(row.payload));
+      if (size > 16 * 1024 * 1024) continue;
+      if (bytes + size > 16 * 1024 * 1024) break;
+      bytes += size;
+      rows.push(row);
+    }
+    return rows.reverse().map(row => ({
       epoch: row.epoch,
       session: row.session,
       seq: row.seq,
@@ -428,6 +583,7 @@ export class TraceStore {
           "  SELECT epoch FROM runs" +
           "  UNION SELECT epoch FROM traces" +
           "  UNION SELECT epoch FROM outcomes" +
+          "  UNION SELECT epoch FROM observation_attempts" +
           ") " +
           "SELECT e.epoch,r.candidate_id,r.parent_id,r.started_at," +
           "COALESCE(r.status,'unknown') AS status,r.finished_at," +
@@ -435,7 +591,8 @@ export class TraceStore {
           "(SELECT COUNT(*) FROM outcomes o WHERE o.epoch=e.epoch) AS outcomes," +
           "COALESCE(r.started_at," +
           "  (SELECT MAX(ingested_at) FROM traces t WHERE t.epoch=e.epoch)," +
-          "  (SELECT MAX(recorded_at) FROM outcomes o WHERE o.epoch=e.epoch),0) AS last_at " +
+          "  (SELECT MAX(recorded_at) FROM outcomes o WHERE o.epoch=e.epoch)," +
+          "  (SELECT MAX(updated_at) FROM observation_attempts a WHERE a.epoch=e.epoch)/1000.0,0) AS last_at " +
           "FROM epochs e LEFT JOIN runs r ON r.epoch=e.epoch " +
           "ORDER BY last_at DESC",
       )
@@ -443,7 +600,7 @@ export class TraceStore {
   }
 
   deleteEpoch(epoch: string): boolean {
-    for (const table of ["traces", "outcomes", "sessions", "feedback", "analyses"]) {
+    for (const table of ["traces", "outcomes", "sessions", "feedback", "analyses", "sync_status", "model_requests", "observation_attempts", "attempt_history"]) {
       this.db.prepare(`DELETE FROM ${table} WHERE epoch=?`).run(epoch);
     }
     this.db.prepare("DELETE FROM runs WHERE epoch=?").run(epoch);
@@ -458,11 +615,13 @@ export class TraceStore {
           "  SELECT epoch FROM runs" +
           "  UNION SELECT epoch FROM traces" +
           "  UNION SELECT epoch FROM outcomes" +
+          "  UNION SELECT epoch FROM observation_attempts" +
           ") " +
           "SELECT e.epoch, COALESCE(r.status,'unknown') AS status, " +
           "MAX(COALESCE(r.finished_at,0)," +
           "  COALESCE((SELECT MAX(ingested_at) FROM traces t WHERE t.epoch=e.epoch),0)," +
           "  COALESCE((SELECT MAX(recorded_at) FROM outcomes o WHERE o.epoch=e.epoch),0)," +
+          "  COALESCE((SELECT MAX(updated_at) FROM observation_attempts a WHERE a.epoch=e.epoch)/1000.0,0)," +
           "  COALESCE(r.started_at,0)) AS last_at " +
           "FROM epochs e LEFT JOIN runs r ON r.epoch=e.epoch",
       )
@@ -479,7 +638,7 @@ export class TraceStore {
   }
 
   purge(vacuum = true): boolean {
-    for (const table of ["traces", "outcomes", "sessions", "feedback", "runs", "experience"]) {
+    for (const table of ["traces", "outcomes", "sessions", "feedback", "runs", "experience", "analyses", "sync_status", "model_requests", "observation_attempts", "attempt_history"]) {
       this.db.exec(`DELETE FROM ${table}`);
     }
     if (vacuum) this.db.exec("VACUUM");
