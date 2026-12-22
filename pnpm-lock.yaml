@@ -56,6 +56,9 @@ importers:
       hyparquet:
         specifier: 1.31.1
         version: 1.31.1
+      ignore:
+        specifier: 7.0.8
+        version: 7.0.8
       semver:
         specifier: 7.8.5
         version: 7.8.5
