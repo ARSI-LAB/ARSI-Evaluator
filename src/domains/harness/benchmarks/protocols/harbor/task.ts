@@ -286,6 +286,15 @@ async function prepareHarborStage(
     verifyEnv.network = phaseNetwork(declaredVerifier, table(declaredVerifier.environment ?? declaredEnvironment, "verifier.environment"));
     if (typeof users.verify === "string") verifyEnv.executionUsers = { private: users.verify };
   }
+  const patchGrading = config.grading === "git-patch-replay";
+  if (patchGrading) {
+    if (mode !== "shared" || stepDir || verifier.runtime || solveEnv.network !== "model-api" ||
+      !solveEnv.image || solveEnv.services || solveTimeoutSeconds !== 3000 || timeoutSeconds !== 3000)
+      unsupported("Patch grading requires a single locked Docker task with the original 3000-second budgets");
+    delete solveEnv.sharedLogs;
+    solveEnv.gitWorkdirFallback = "/testbed";
+    verifyEnv = { ...solveEnv, network: phaseNetwork(declaredVerifier, declaredEnvironment) };
+  }
   const hooks = document.verifier && declaredVerifier.collect !== undefined ? declaredVerifier.collect : [];
   const [namespace, ...taskPath] = id.split("/");
   const imageScope = { dataset: config.dataset, taskPath: taskPath.length ? taskPath.join("/") : namespace! };
@@ -346,7 +355,8 @@ async function prepareHarborStage(
   return { id, input: { id, prompt: await readPublicInstruction(stepDir ?? taskDir, () => new HarborTaskError("TASK_DATA_INVALID", "Empty instruction.md")),
     ...(typeof declaredEnvironment.skills_dir === "string" ? { skillsDirectories: [declaredEnvironment.skills_dir] } : {}),
     ...(publicMcp.length ? { mcpServers: publicMcp } : {}) },
-    solveEnv, verifyEnv, verification, verificationMode: mode,
+    solveEnv, verifyEnv, verification, verificationMode: patchGrading ? "separate" : mode,
+    ...(patchGrading ? { patchGrading: true } : {}),
     ...(mode === "shared" ? { verificationNetwork: phaseNetwork(declaredVerifier, declaredEnvironment) } : {}),
     transfer: mode === "shared" ? null : artifactSpec,
     ...(mode === "shared" && artifactSpec ? { artifactCollection: artifactSpec } : {}),

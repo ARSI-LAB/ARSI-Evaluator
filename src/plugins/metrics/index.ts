@@ -1,5 +1,6 @@
 import type { Context } from "@deepseek-ai/cordis";
 import { expectRecord, rejectUnknown } from "../../core/validation/input.js";
+import { PatchScoreMetrics } from "../../domains/harness/metrics/patch-score.js";
 import { SuccessRateMetrics } from "./success-rate.js";
 import { DurationMetrics } from "./duration.js";
 import { UsageMetrics } from "./usage.js";
@@ -18,6 +19,7 @@ export function apply(ctx: Context): void {
     rejectUnknown(config, [], "plugin config");
     return {};
   };
+  ctx.evaluator.register("metrics", "patch-score", empty, () => new PatchScoreMetrics());
   ctx.evaluator.register("metrics", "success-rate", empty, () => new SuccessRateMetrics());
   ctx.evaluator.register("metrics", "duration", empty, () => new DurationMetrics());
   ctx.evaluator.register("metrics", "usage", empty, () => new UsageMetrics());

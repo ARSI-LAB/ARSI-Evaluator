@@ -1,5 +1,6 @@
 # Progressive Experiment Configuration
 
+[SWE-bench Pro Public V2](benchmarks/swebench-pro.md) defaults to `harness`. To replay a saved run use `protocol: patch-replay` and `evaluation.sourceRun` without services or a solver.
 
 With `services.<name>.auth: native`, the solver uses the official login. Omit `base_url`, `api_key`, `api`, `provider` and `gateway`. See [Native subscription login](native-auth.md).
 

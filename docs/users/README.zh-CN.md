@@ -62,7 +62,7 @@
 | 代码生成 | `humaneval` | 用 Docker 运行 Python 测试；即使 Solver 用 local，验证仍需要 Docker |
 | 模型裁判问答 | `simpleqa` | 需要显式配置 Judge 服务，输出三类答案判定 |
 | 医疗对话质量 | `healthbench` | 需要 Judge 服务，逐项 rubric 评分，可只有连续分数而没有通过率 |
-| 软件工程 | `deepswe`、`swebench` | 默认版本分别为 1.1、Verified 1.0；需要 Docker 和题目所需镜像 |
+| 软件工程 | `deepswe`、`swebench`、[`swebench-pro`](benchmarks/swebench-pro.zh-CN.md) | DeepSWE 1.1、Verified 1.0 和 Public V2 均需 Docker 和任务镜像 |
 | 终端任务 | `terminalbench` | 默认版本 2.0，使用 Docker 和任务内验证器 |
 | 办公、代码、网页、安全任务 | `workbuddy` | `scenario` 选 `office`、`code`、`web`、`security`，默认 `code`；使用 Docker |
 | 自有 Harbor 任务包 | `harbor` | 配置本地目录、固定归档、GitHub 或 Harbor registry 来源；按任务协议执行 |

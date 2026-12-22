@@ -1,5 +1,6 @@
 # 怎样看懂一次评测
 
+[SWE-bench Pro Public V2](../benchmarks/swebench-pro.zh-CN.md) 以干净容器的复测成绩为准。`metrics/quality/patch-score.json` 同时列出初测、复测、无判分数量和待执行题数。
 
 > [English](./results.md) | 中文
 
@@ -44,6 +45,7 @@ flowchart TD
 ```
 
 - 按 `results.jsonl` 中的 `path` 打开框架选中的记录。查找全部尝试时，从 `manifest.units` 取得 `directory`，再用 `unitDirectory(manifest, unitId)`。
+- 已选尝试的发布索引行可包含 `evidenceSha256`。它取已校验的 `result.json` 和 `files.json` 组成 `{record, files}`，计算规范化 JSON 的 SHA-256。单个文件的摘要另见文件清单。旧索引可能没有该字段。如需续跑[补丁复测](../benchmarks/swebench-pro.zh-CN.md)，请保留原发布目录。
 - 通过 `metrics/index.json` 的 `files` 查状态和相对路径，读取分类文件中的 `data`。`path: null` 表示没有对应文件。
 - `files.json` 记录文件、校验值和缺失项。`config.yaml` 是本次运行保存的脱敏配置。要修改实验，请改启动时用的原始 YAML。
 

@@ -14,6 +14,8 @@ export type PublicTask = {
   payload?: JsonValue;
 };
 
+export type PatchHeads = { beforeSolve: string; atCapture: string };
+
 export type PreparedTask = {
   id: string;
   /** Ordered phases sharing one solve environment; private plans never reach the Solver. */
@@ -25,6 +27,9 @@ export type PreparedTask = {
   solveEnv: EnvironmentSpec;
   /** Independent grading may require an environment without transferring files. */
   verifyEnv: EnvironmentSpec | null;
+  /** Capture before diagnostic grading and replay only this diff in verifyEnv. */
+  patchGrading?: true;
+  replay?: { runId: string; attemptId: string; sha256: string; root: string; path: string; initial: number | null; heads?: PatchHeads };
   transfer: TransferSpec | null;
   /** Snapshot declared deliverables without restoring into another environment. */
   artifactCollection?: Extract<TransferSpec, { kind: "artifacts" }>;

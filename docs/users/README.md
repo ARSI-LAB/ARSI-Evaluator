@@ -62,7 +62,7 @@ These names are used by `benchmark info`, `init --benchmark`, and YAML. External
 | Code generation | `humaneval` | Python tests in Docker; verification requires Docker even with a local solver |
 | Model-judged QA | `simpleqa` | Explicit judge service required; three answer classes |
 | Medical conversation quality | `healthbench` | Judge service and item-level rubric scoring; continuous scores may have no pass rate |
-| Software engineering | `deepswe`, `swebench` | Defaults: 1.1 and Verified 1.0 respectively; Docker and task images required |
+| Software engineering | `deepswe`, `swebench`, [`swebench-pro`](benchmarks/swebench-pro.md) | DeepSWE 1.1, Verified 1.0 and Public V2 require Docker and task images |
 | Terminal tasks | `terminalbench` | Version 2.0 by default; Docker and task verifiers |
 | Office, `code`, `web`, and `security` | `workbuddy` | `scenario`: `office`, `code`, `web`, or `security`; defaults to `code`; Docker required |
 | Custom Harbor task packages | `harbor` | Local directories, pinned archives, GitHub, or Harbor registry sources; executes the task protocol |
