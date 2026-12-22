@@ -206,9 +206,15 @@ export async function installedPackageDigest(root: string, signal: AbortSignal):
   return inventory.identity;
 }
 
+// Keep checkout and lockfile digests for resume. Only explicitly declared
+// outputs may extend the Git inventory, and only these outputs are shipped.
+export function prebuiltFiles(root: string, files: readonly string[], signal: AbortSignal) {
+  return collectFiles(root, "runtime", signal, "checkout", [], files);
+}
+
 async function collectFiles(
   root: string, target: string, signal: AbortSignal, kind: "checkout" | "package" | "snapshot" | "host",
-  excludedPaths: readonly string[],
+  excludedPaths: readonly string[], selected?: readonly string[],
 ): Promise<RuntimeInstallation["files"]> {
   const files: RuntimeInstallation["files"] = [];
   const base = await realpath(root);
@@ -274,6 +280,26 @@ async function collectFiles(
     }
   }
   await visit(base, "", kind === "checkout");
+  if (selected) {
+    const included = new Set(files.map(file => file.target));
+    for (const name of selected) {
+      signal.throwIfAborted();
+      runtimeRelativePath(name);
+      let path = base;
+      const parts = name.split("/");
+      for (const [index, part] of parts.entries()) {
+        path = join(path, part);
+        const info = await fileInfo(path);
+        if (!info) throw new TypeError("Missing declared portable file: " + name);
+        if (index < parts.length - 1 ? !info.isDirectory() : !info.isFile() || info.nlink !== 1)
+          throw new TypeError("Expected ordinary portable files: " + name);
+      }
+      if (included.has(target + "/" + name)) continue;
+      const count = files.length;
+      await add(base, "", name);
+      if (files.length !== count + 1) throw new TypeError("Excluded portable file: " + name);
+    }
+  }
   if (!files.length) throw unavailable("Solver runtime", "snapshot contains no files");
   return files;
 }

@@ -1,6 +1,7 @@
 export * as solverResourceFormat from "./domains/harness/solvers/resource-format.js";
 export { solverArgumentKind } from "./runtimes/shared/runtime-source.js";
 export { resolveRuntimeProject } from "./domains/harness/solvers/git-project.js";
+export { resolveSolverRuntime, resolveSolverRuntimeFile } from "./application/solver-runtime.js";
 export {solverCapabilities,solverNames,normalizeCapabilities} from "./domains/harness/solvers/capabilities.js";
 export {resolveSolverResources} from "./domains/harness/solvers/resolve-resources.js";
 export { solverResourceRoles, readSkillSnapshot } from "./domains/harness/solvers/resources.js";
@@ -159,3 +160,4 @@ export { operatorResult } from "./domains/operator/benchmarks/protocol.js";
 export type { DomainDefinition } from "./application/plugins/domain.js";
 export type * from "./core/contracts/diagnostics.js";
 export {inspectResources as inspectHarnessResources} from './domains/harness/solvers/capabilities.js';
+export { exportPortableArtifact, type PortableArtifactReceipt } from "./application/export-portable-artifact.js";

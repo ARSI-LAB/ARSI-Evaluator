@@ -29,7 +29,7 @@ import { adapter as trae } from "../trae/adapter.js";
 import type { NativeAdapter as Recipe } from "./runtime-adapter.js";
 import {
   assertBinaryPlatform, binaryPlatform, exactNpmVersion, fileInfo, packageRoot, pathEntries, readPackage,
-  runtimeSourceFiles, unavailable, type RuntimeSource,
+  prebuiltFiles, runtimeSourceFiles, unavailable, type RuntimeSource,
 } from "./runtime-source.js";
 
 const recipes = { codex, claudecode, codebuddy, opencode, qwencode, kimicode, minimaxcode, zcode, trae };
@@ -135,7 +135,8 @@ export async function nativeRuntimeInput(name: NativeSolverName, source: Runtime
   if ("path" in source && source.portable) {
     const root = await realpath(resolve(directory, source.path));
     if (!(await fileInfo(root))?.isDirectory()) throw unavailable(name, "runtime.portable requires a project directory");
-    const files = await runtimeSourceFiles(root, "runtime", signal);
+    const files = source.build?.length ? await runtimeSourceFiles(root, "runtime", signal)
+      : await prebuiltFiles(root, source.portable.files, signal);
     return packagePortable({ ...source, build: source.build ?? [] }, { entry: "runtime", files }, environment, signal);
   }
   const stage = await mkdtemp(join(tmpdir(), "evaluator-npm-input-"));

@@ -1,5 +1,6 @@
 import {solverCapabilities} from "./capabilities.js";
 import { boundEnginePath, boundResourcePath, withNativeResources } from "./runtime-resources.js";
+import { registerCustom } from "./custom.js";
 import type { SolverSource } from "../../../runtimes/shared/solver-source.js";
 import {
   boundSkills, validateSnapshot,
@@ -215,6 +216,7 @@ function registerPrepared<T extends HarnessConfig>(
   );
 }
 export function apply(ctx: Context): void {
+  registerCustom(ctx);
   registerNativeSolver(
     ctx,
     "qwencode",

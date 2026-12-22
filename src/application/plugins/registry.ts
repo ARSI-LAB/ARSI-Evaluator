@@ -151,7 +151,7 @@ export class EvaluatorRegistry extends Service {
         if (slot.required !== false) throw new TypeError("Missing component " + key);
         continue;
       }
-      if (slot.service === "required" && !selection.service) throw new TypeError(key + ".service is required");
+      if (slot.service === "required" && !slot.serviceOptionalFor?.includes(selection.name) && !selection.service) throw new TypeError(key + ".service is required");
       const entry = this.domainComponents.get(slot.contract.id + ":" + selection.name);
       if (!entry) throw new TypeError("Unknown " + key + " component " + selection.name + " for " + slot.contract.id);
       const validated = entry.validate(selection.config);
