@@ -43,8 +43,13 @@ export function solverRuntimeReference(selection: unknown): { digest: string; en
 
 export function projectSolverRuntime<T extends Selection>(selection: T, input: Pick<RuntimePayload, "digest" | "entry">): T {
   const runtime = selection.config.runtime;
-  if (!runtime || typeof runtime !== "object" || !("path" in runtime)) return selection;
-  return { ...selection, config: { ...selection.config, runtime: { ...runtime, path: input.entry } } };
+  const config = { ...selection.config };
+  if (runtime && typeof runtime === "object" && "path" in runtime) config.runtime = { ...runtime, path: input.entry };
+  if ((input.entry === "runtime/resources" || input.entry.startsWith("runtime/engine/")) &&
+      config.resources && typeof config.resources === "object") {
+    config.resources = { ...config.resources, path: "runtime/resources" };
+  }
+  return { ...selection, config };
 }
 
 function runtimeSelection(input: Pick<RuntimePayload, "digest" | "entry">) {

@@ -1,4 +1,5 @@
-import { mkdir, readFile, writeFile, copyFile, access, symlink } from "node:fs/promises";
+import { mkdir, readFile, writeFile, copyFile, access, symlink, open } from "node:fs/promises";
+import { constants } from "node:fs";
 import { randomBytes, X509Certificate } from "node:crypto";
 import { spawn, execFileSync } from "node:child_process";
 
@@ -7,8 +8,22 @@ if (role === "init") {
   await mkdir("/security", { recursive: true });
   try { await access("/security/token"); }
   catch { await writeFile("/security/token", randomBytes(32).toString("hex"), { mode: 0o600 }); }
-  try { await access("/security/jobs-token"); }
-  catch { await writeFile("/security/jobs-token", randomBytes(32).toString("hex"), { mode: 0o600 }); }
+  const jobsToken = "/security/jobs-token";
+  try { await writeFile(jobsToken, randomBytes(32).toString("hex"), { flag: "wx", mode: 0o600 }); }
+  catch (error) { if (error.code !== "EEXIST") throw error; }
+  const uid = process.env.EVALUATOR_JOBS_UID;
+  if (uid) {
+    if (!/^[1-9][0-9]{0,9}$/u.test(uid) || Number(uid) >= 0xffff_ffff) throw new Error("Invalid local Ray submitter");
+    // Work on a single open descriptor. Never follow a link or touch the
+    // transfer token or TLS key when adopting a previously created cluster.
+    const token = await open(jobsToken, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+      const info = await token.stat();
+      if (!info.isFile() || info.nlink !== 1 || (info.mode & 0o777) !== 0o600)
+        throw new Error("Expected a private regular Ray Jobs token");
+      if (info.uid === 0) await token.chown(Number(uid), info.gid);
+    } finally { await token.close(); }
+  }
   try {
     await access("/security/key.pem");
     const cert = new X509Certificate(await readFile("/security/cert.pem"));
