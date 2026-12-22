@@ -144,6 +144,11 @@ const agentBundleAssets = new URL("../dist/runtimes/agentbundle/assets/", import
 await mkdir(agentBundleAssets, { recursive: true });
 await cp(new URL("../src/runtimes/agentbundle/assets/run.mjs", import.meta.url),
   new URL("run.mjs", agentBundleAssets));
+for (const file of ["resource-tree.d.mts", "resource-tree.mjs", "stage-files.mjs"]) {
+  const output = new URL("runtimes/shared/" + file, distribution);
+  await cp(new URL("../src/runtimes/shared/" + file, import.meta.url), output);
+  await normalizeRuntimeFile(output);
+}
 // Cluster Jobs runtime is shipped and hashed with the same package as the CLI.
 await mkdir(new URL("application/ray/entries/", distribution), { recursive: true });
 for (const name of ["jobs-entry", "jobs-gateway", "jobs-retry-entry"]) {

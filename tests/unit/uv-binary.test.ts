@@ -46,7 +46,19 @@ test("probes the supplied Linux ELF in a pinned offline container on Windows", a
     "run", "--rm", "--pull=never", "--network=none", "--platform=linux/amd64",
     "--mount", `type=bind,source=${path},target=/uv,readonly`,
     "--entrypoint", "/uv", PINNED_NODE_IMAGE, "--version",
-  ], expect.objectContaining({ signal }));
+  ], expect.objectContaining({ signal, timeout: 120_000 }));
+});
+
+test("a failed Docker probe preserves the cause instead of selecting a Windows binary", async () => {
+  vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+  const elf = Buffer.alloc(20);
+  elf.set([0x7f, 0x45, 0x4c, 0x46, 2, 1]);
+  elf[18] = 0x3e;
+  await binary(elf);
+  probe.mockRejectedValue(new Error("unavailable"));
+  await expect(resolveLinuxUvBinary(new AbortController().signal, message => new Error(message)))
+    .rejects.toThrow(/probe the supplied Linux uv binary/);
+  expect(probe).toHaveBeenCalledTimes(2);
 });
 
 test("rejects a non-Linux binary before starting a container", async () => {

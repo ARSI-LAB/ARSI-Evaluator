@@ -3,6 +3,10 @@ import type { ContainerPlatform, RuntimeLocation } from "../../core/contracts/en
 export const PINNED_NODE_IMAGE =
   "node:24.22.1-bookworm-slim@sha256:be8204d4bd327363357f532187b752ff62759c31bedf98e9e18fc08c9cbd605c";
 export const DOCKER_PLATFORM = "linux/amd64";
+export const PINNED_PYTHON_IMAGE =
+  "python:3.12.14-slim-bookworm@sha256:392307d22300de8b5986851a12d9176dfc0fc073e65bf6523ebd7dcbeb23564e";
+export const EVALUATOR_PYTHON_PREFIX = "/opt/evaluator-cpython";
+export const EVALUATOR_PYTHON_EXECUTABLE = EVALUATOR_PYTHON_PREFIX + "/bin/python3.12";
 export const EVALUATOR_NODE_EXECUTABLE = "/usr/local/bin/node";
 export const PROCESS_HELPER = "/opt/evaluator/docker-process.mjs";
 

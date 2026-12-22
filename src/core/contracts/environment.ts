@@ -22,12 +22,16 @@ export type RuntimeInstallation = {
   cacheName?: string;
   /** Reusable protocol bridge assets that do not install the pinned release. */
   launcherFiles?: { source: string; target: string }[];
+  /** Setup shared by the bundled release and user-selected native executables. */
+  launcherCommands?: RuntimeInstallCommand[];
   files: { source: string; target: string; executable?: boolean }[];
   commands: RuntimeInstallCommand[];
   probes: RuntimeInstallCommand[];
   localRoot?: string;
   /** Target restriction for an existing native artifact. */
   dockerPlatform?: ContainerPlatform;
+  /** Use the Evaluator's digest-pinned CPython, isolated from the task's PATH. */
+  dockerPython?: true;
   /** Build tools installed in the executor stage, excluded from the task image. */
   dockerPackages?: string[];
 };
@@ -154,6 +158,8 @@ export type CommandSpec = {
   args: string[];
   cwd: string;
   env: Record<string, string>;
+  /** Values in env that must not appear in host command arguments. */
+  privateEnv?: readonly string[];
   /** Inherit the environment process/container defaults; true when omitted for compatibility. */
   inheritEnv?: boolean;
   /** Pending output retained before consumption. A number keeps a diagnostic tail and null preserves all bytes.

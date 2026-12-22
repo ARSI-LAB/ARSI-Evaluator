@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import type { ContainerPlatform, RuntimeInstallation, RuntimeLocation } from "../../core/contracts/environment.js";
 import { EvaluatorError } from "../../core/errors/evaluator-error.js";
-import { EVALUATOR_NODE_EXECUTABLE } from "./runtime-contract.js";
+import { EVALUATOR_NODE_EXECUTABLE, EVALUATOR_PYTHON_PREFIX, PINNED_PYTHON_IMAGE } from "./runtime-contract.js";
 import { copyRuntimeInventory, runtimeInventory } from "../runtime-installation/install.js";
 
 const root = "/opt/evaluator-agent";
@@ -13,7 +13,7 @@ import { resolve, relative, isAbsolute } from "node:path";
 import { npmDependencyInstall, publicNpmMirror, withNpmRegistryFallback } from "./package-mirror.mjs";
 const root = process.argv[2] ?? "/opt/evaluator-agent";
 const manifest = JSON.parse(await readFile(process.argv[3] ?? "/opt/evaluator/installation.json", "utf8"));
-for (const command of [...manifest.commands, ...manifest.probes]) {
+for (const command of manifest) {
   const expand = value => value.replaceAll("{root}", root);
   const cwd = resolve(root, command.cwd ?? ".");
   const rel = relative(root, cwd);
@@ -40,7 +40,7 @@ for (const command of [...manifest.commands, ...manifest.probes]) {
   if (result.exitCode !== 0) throw new Error("runtime command failed: " + command.executable + " (" + result.exitCode + ")");
 }
 `;
-/** The install stage uses only the pinned Node image and the solver inventory. */
+/** Use only pinned evaluator interpreters and the solver inventory. */
 export async function prepareSolverLayer(installation: RuntimeInstallation, platform: ContainerPlatform, signal: AbortSignal) {
   if (installation.dockerPlatform && installation.dockerPlatform !== platform)
     throw new EvaluatorError("ENV_ARCH_UNSUPPORTED", `Solver artifact requires ${installation.dockerPlatform}; Docker target is ${platform}`);
@@ -48,6 +48,11 @@ export async function prepareSolverLayer(installation: RuntimeInstallation, plat
   if (!tools.every(tool => /^[a-z0-9][a-z0-9+.\-]*$/u.test(tool)))
     throw new TypeError("Invalid solver build package");
   const inventory = await runtimeInventory(installation, platform, signal);
+  const python = installation.dockerPython ? [
+    `COPY --from=evaluator_python /usr/local/bin/python3.12 ${EVALUATOR_PYTHON_PREFIX}/bin/python3.12`,
+    `COPY --from=evaluator_python /usr/local/lib/libpython3.12.so.1.0 ${EVALUATOR_PYTHON_PREFIX}/lib/libpython3.12.so.1.0`,
+    `COPY --from=evaluator_python /usr/local/lib/python3.12/ ${EVALUATOR_PYTHON_PREFIX}/lib/python3.12/`,
+  ] : [];
   const packageMirror = await readFile(new URL("../network/package-mirror.mjs", import.meta.url), { signal });
   const installerSource = installer + "// Package mirror: " + createHash("sha256").update(packageMirror).digest("hex") + "\n";
   return {
@@ -55,11 +60,14 @@ export async function prepareSolverLayer(installation: RuntimeInstallation, plat
     installer: installerSource,
     runtime: { root, stateRoot: `${root}/state`, persistent: false, identity: inventory.identity } satisfies RuntimeLocation,
     installStage: [
+      ...(installation.dockerPython ? [`FROM ${PINNED_PYTHON_IMAGE} AS evaluator_python`] : []),
       ...(tools.length ? [
         "FROM evaluator_node AS solver_builder",
         `RUN apt-get update && apt-get install -y --no-install-recommends ${tools.join(" ")} && rm -rf /var/lib/apt/lists/*`,
         "FROM solver_builder AS solver_runtime",
       ] : ["FROM evaluator_node AS solver_runtime"]),
+      // Native CLI builds and their version checks run before the final task image.
+      ...(installation.dockerPython && inventory.commands.length ? python : []),
       `COPY inputs/ ${root}/`,
       "COPY install-runtime.mjs /opt/evaluator/install-runtime.mjs",
       "COPY package-mirror.mjs /opt/evaluator/package-mirror.mjs",
@@ -69,6 +77,7 @@ export async function prepareSolverLayer(installation: RuntimeInstallation, plat
       `RUN ${EVALUATOR_NODE_EXECUTABLE} /opt/evaluator/install-runtime.mjs && chmod -R a+rX ${root} && mkdir -p ${root}/state && chmod 1777 ${root}/state`,
     ].join("\n"),
     copy: [
+      ...(installation.dockerPython ? [`RUN test ! -e ${EVALUATOR_PYTHON_PREFIX} && test ! -L ${EVALUATOR_PYTHON_PREFIX}`, ...python] : []),
       `COPY --from=solver_runtime ${root} ${root}`,
       "COPY --chmod=0444 install-runtime.mjs /opt/evaluator/install-runtime.mjs",
       "COPY --chmod=0444 package-mirror.mjs /opt/evaluator/package-mirror.mjs",
@@ -82,8 +91,10 @@ export async function prepareSolverLayer(installation: RuntimeInstallation, plat
       await Promise.all([
         writeFile(join(context, "install-runtime.mjs"), installerSource),
         writeFile(join(context, "package-mirror.mjs"), packageMirror),
-        writeFile(join(context, "installation.json"), JSON.stringify({ commands: inventory.commands, probes: inventory.probes })),
-        writeFile(join(context, "probes.json"), JSON.stringify({ commands: [], probes: inventory.probes })),
+        // The builder can lack shared libraries supplied by the task image.
+        // Run all probes there, after COPY and USER, and only install here.
+        writeFile(join(context, "installation.json"), JSON.stringify(inventory.commands)),
+        writeFile(join(context, "probes.json"), JSON.stringify(inventory.probes)),
       ]);
     },
   };

@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { runtimeProcessEnvironment } from "../../infrastructure/process/local.js";
+import { isCredentialFile, isPrivateDirectory } from "./resource-tree.mjs";
 import { runtimeInventory, runtimeRelativePath } from "../../infrastructure/runtime-installation/install.js";
 import { lstat, open, readFile, readdir, realpath } from "node:fs/promises";
 import { basename, delimiter, dirname, join, resolve, relative, isAbsolute, sep } from "node:path";
@@ -8,18 +9,30 @@ import { valid } from "semver";
 import { EvaluatorError } from "../../core/errors/evaluator-error.js";
 import { expectNonEmptyString, expectRecord, rejectUnknown } from "../../core/validation/input.js";
 import type { ContainerPlatform, RuntimeInstallation, RuntimeInstallCommand } from "../../core/contracts/environment.js";
+import { parsePortable, type PortableArtifact } from "./portable-spec.js";
 
 type Entry = { executable: string; args: string[] };
-export type RuntimeSource = { version: string; requested?: "latest" } | { path: string; build?: RuntimeInstallCommand[]; entry?: Entry } | { source: "local" };
+export type RuntimeSource = { version: string; requested?: "latest" } | { path: string; build?: RuntimeInstallCommand[]; entry?: Entry; portable?: PortableArtifact } | { source: "local" };
 
-function command(value: unknown, label: string, entry = false): RuntimeInstallCommand {
+/** Only an interpreter's entry script is a project path. The rest of argv is opaque. */
+export function solverArgumentKind(
+  command: "entry" | "build" | "invocation", executable: unknown, index: number,
+) {
+  return command === "entry" && index === 0 && (executable === "node" || executable === "python" || executable === "python3")
+    ? "project-script" : "literal";
+}
+
+export function runtimeCommand(value: unknown, label: string, entry = false): RuntimeInstallCommand {
   const record = expectRecord(value, label);
   rejectUnknown(record, entry ? ["executable", "args"] : ["executable", "args", "cwd"], label);
-  const executable = runtimeRelativePath(expectNonEmptyString(record.executable, label + ".executable").replace(/^\.\//u, ""));
+  const raw = expectNonEmptyString(record.executable, label + ".executable");
+  const path = runtimeRelativePath(raw.replace(/^\.\//u, ""));
+  // Preserve an explicit cwd-relative command through Local, Docker and Portable.
+  const executable = !entry && raw.startsWith("./") ? "./" + path : path;
   const args = Array.isArray(record.args) ? [...record.args] : record.args === undefined ? [] : record.args;
   if (!Array.isArray(args) || !args.every(v => typeof v === "string" && !/[\r\n\0]|\{root\}/u.test(v)))
     throw new TypeError(label + ".args must contain literal strings");
-  if (entry && executable === "node") {
+  if (entry && solverArgumentKind("entry", executable, 0) === "project-script") {
     if (!args[0] || args[0].startsWith("-")) throw new TypeError(label + " requires a script inside the snapshot");
     args[0] = runtimeRelativePath(args[0].replace(/^\.\//u, ""));
   }
@@ -27,19 +40,24 @@ function command(value: unknown, label: string, entry = false): RuntimeInstallCo
     { cwd: runtimeRelativePath(expectNonEmptyString(record.cwd, label + ".cwd"), true) }) };
 }
 
-export function parseRuntimeSource(value: unknown, native = false): RuntimeSource | undefined {
+export function parseRuntimeSource(value: unknown, native: boolean | "project" = false): RuntimeSource | undefined {
   if (value === undefined) return undefined;
   const label = "evaluation.solver.config.runtime";
   const config = expectRecord(value, label);
-  rejectUnknown(config, native ? ["version", "path", "source", "build", "entry"] : ["version", "path", "source"], label);
-  if (native && (config.build !== undefined || config.entry !== undefined)) {
-    if (config.path === undefined || config.version !== undefined || config.source !== undefined || config.entry === undefined)
-      throw new TypeError(label + " custom build requires path and entry only");
-    const entry = command(config.entry, label + ".entry", true);
-    const path = expectNonEmptyString(config.path, label + ".path");
-    if (config.build === undefined) return { path, entry };
-    if (!Array.isArray(config.build) || !config.build.length) throw new TypeError(label + ".build requires a non-empty command list");
-    return { path, entry, build: config.build.map(item => command(item, label + ".build")) };
+  rejectUnknown(config, native === true ? ["version", "path", "source", "build", "entry", "portable"]
+    : native === "project" ? ["version", "path", "source", "build"] : ["version", "path", "source"], label);
+  if (native && (config.build !== undefined || config.entry !== undefined || config.portable !== undefined)) {
+    if (config.path === undefined || config.version !== undefined || config.source !== undefined)
+      throw new TypeError(label + " custom build requires path");
+    const project = {
+      path: expectNonEmptyString(config.path, label + ".path"),
+      ...(config.entry === undefined ? {} : { entry: runtimeCommand(config.entry, label + ".entry", true) }),
+    };
+    if (config.build !== undefined && (!Array.isArray(config.build) || !config.build.length))
+      throw new TypeError(label + ".build requires a non-empty command list");
+    const build = config.build?.map(item => runtimeCommand(item, label + ".build"));
+    const portable = config.portable === undefined ? undefined : parsePortable(config.portable, project.entry, build ?? []);
+    return { ...project, ...(build ? { build } : {}), ...(portable ? { portable } : {}) };
   }
   if (Object.keys(config).length !== 1)
     throw new TypeError(label + " must select exactly one of version, path or source: local");
@@ -51,6 +69,14 @@ export function parseRuntimeSource(value: unknown, native = false): RuntimeSourc
   if (config.path !== undefined) return { path: expectNonEmptyString(config.path, label + ".path") };
   if (config.source === "local") return { source: "local" };
   throw new TypeError(label + ".source must be local");
+}
+
+/** Project steps run from the staged tree. Solver-owned installation and probes stay separate. */
+export function projectCommands(root: string, build: readonly RuntimeInstallCommand[]): RuntimeInstallCommand[] {
+  return build.map(step => ({
+    ...step,
+    cwd: !step.cwd || step.cwd === "." ? root : root + "/" + step.cwd,
+  }));
 }
 
 export function exactNpmVersion(version: string, name: string): string {
@@ -137,7 +163,9 @@ export function assertBinaryPlatform(name: string, observed: string, environment
 }
 
 const ignored = /^(?:\.git|\.hg|\.svn|node_modules|__pycache__|\.venv|\.cache|\.codex|\.claude|\.dsh|\.hermes|\.jiuwenswarm|\.local|\.pytest_cache|\.scratch|\.pnpm-store|\.evaluator-jiuwen-wheels)$/iu;
-const sensitive = /^(?:\.env(?:\..*)?|\.npmrc|\.pypirc|\.netrc|\.git-credentials|auth\.json|credentials(?:\.(?:json|ini|ya?ml|toml))?|id_(?:rsa|ed25519)(?:\..*)?)$|\.(?:pem|key|p12|pfx)$/iu;
+export function isSensitiveRuntimeFile(part: string): boolean {
+  return isCredentialFile(part) || isPrivateDirectory(part);
+}
 const exec = promisify(execFile);
 
 async function gitFiles(directory: string, signal: AbortSignal) {
@@ -194,6 +222,10 @@ async function collectFiles(
     const path = prefix + name;
     if (excludedPaths.some(p => path === p || path.startsWith(p + "/"))) return;
     const segments = name.split("/");
+    if (segments.some(isPrivateDirectory)) {
+      if (mode || kind === "snapshot") throw unavailable("Solver runtime", "private runtime directory " + path);
+      return;
+    }
     if (segments.some(part => /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)|[. ]$|[<>?"*|\x00-\x1f]/iu.test(part)))
       throw unavailable("Solver runtime", "non-portable file name " + path);
     const src = join(directory, name);
@@ -205,7 +237,7 @@ async function collectFiles(
       return;
     }
     if (!info) return; // A tracked deletion is absent in the working tree.
-    if (mode && sensitive.test(basename(name)) && segments.some(part => ignored.test(part)))
+    if (mode && isCredentialFile(src) && segments.some(part => ignored.test(part)))
       throw unavailable("Solver runtime", "sensitive tracked file " + path);
     if (segments.some(part => ignored.test(part))) return;
     if (kind !== "snapshot" && !mode && !prefix && /^(?:sessions?|logs)$/iu.test(segments[0] ?? "") && !name.includes("/")) return;
@@ -221,7 +253,8 @@ async function collectFiles(
     if (kind !== "host" && /^(?:package(?:-lock)?\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|uv\.lock|bun\.lock)$/iu.test(file) &&
       /https?:\/\/[^/\s"]+@|[?&](?:token|password|access_token)=/iu.test(await readFile(resolved, { encoding: "utf8", signal })))
       throw unavailable("Solver runtime", "credential-bearing dependency input " + path);
-    if (sensitive.test(file) || sensitive.test(basename(name))) {
+    if (isCredentialFile(resolved) || isCredentialFile(src) ||
+        relative(base, resolved).split(sep).some(isPrivateDirectory)) {
       if (!mode && kind !== "snapshot" && file !== ".npmrc") return;
       // Repositories commonly track npm build settings and empty example templates.
       const config = /^(?:\.npmrc|\.env\.(?:example|sample|template))$/iu.test(file);
