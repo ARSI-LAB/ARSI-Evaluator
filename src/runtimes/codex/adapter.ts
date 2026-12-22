@@ -10,10 +10,11 @@ export const adapter: NativeAdapter = {
   builder: new URL("./assets/build-checkout.mjs", import.meta.url),
   install: codexRuntimeInstallation,
   probe: { args: ["exec"], flags: ["--json", "--ephemeral"], mcp: true },
+  checkoutOutputs: ["codex-rs/target"],
   buildSystem: "cargo",
   version: CODEX_VERSION, executable: ["codex"], npm: "@openai/codex", entry: CODEX_ENTRY,
   checkout: ["codex-rs/Cargo.toml", "codex-rs/Cargo.lock", "codex-rs/cli/Cargo.toml"],
-  systemPackages: ["build-essential", "clang", "cmake", "curl", "git", "libssl-dev", "pkg-config", "python3"],
+  systemPackages: ["build-essential", "ca-certificates", "clang", "cmake", "curl", "git", "libcap-dev", "libssl-dev", "pkg-config", "python3"],
 };
 
 async function codexPlatformPackage(root: string, manifest: Record<string, unknown>, environment: string, target?: ContainerPlatform) {

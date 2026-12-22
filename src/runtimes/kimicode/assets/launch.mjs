@@ -5,7 +5,7 @@ import { launchCodeCli, acpRun } from "./runtimes/shared/assets/native-code-laun
 
 await launchCodeCli({
   entry: "node_modules/@moonshot-ai/kimi-code/dist/main.mjs",
-  async configure({ native, home, endpoint, env, api, model, token, maxTokens, contextWindow, reasoningEffort, maxTurns, supportsImages, toolPolicy }) {
+  async configure({ plugins, native, home, endpoint, env, api, model, token, maxTokens, contextWindow, reasoningEffort, maxTurns, supportsImages, toolPolicy }) {
     if (native) {
       const clean = officialEnvironment(env);
       for (const key of Object.keys(env)) if (!Object.hasOwn(clean, key)) delete env[key];
@@ -16,6 +16,15 @@ await launchCodeCli({
     // Kimi only reads project MCP configuration from a trusted workspace.
     env.KIMI_CODE_TRUST_WORKSPACE = "true";
     await stageAuthentication(home, native);
+    if (plugins.length) {
+      const dir=join(env.KIMI_CODE_HOME,"plugins");
+      await mkdir(dir,{recursive:true,mode:0o700});
+      const now=new Date().toISOString();
+      const records=plugins.map(({id,dir:root})=>({
+        id,root,enabled:true,source:"local-path",originalSource:root,origin:"custom",installedAt:now,updatedAt:now,
+      }));
+      await writeFile(join(dir,"installed.json"),JSON.stringify({version:1,plugins:records}),{mode:0o600,flag:"wx"});
+    }
     if (!native) env.EVALUATOR_MODEL_TOKEN = token;
     await mkdir(env.KIMI_CODE_HOME, { recursive: true });
     const type = { "openai-completions": "openai", "openai-responses": "openai_responses", "anthropic-messages": "anthropic" }[api];

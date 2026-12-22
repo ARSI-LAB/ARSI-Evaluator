@@ -1,0 +1,8 @@
+{
+  "name": "arsi-opencode-plugins",
+  "private": true,
+  "dependencies": {
+    "@opencode-ai/plugin": "1.19.6",
+    "@vscode/ripgrep": "1.18.0"
+  }
+}

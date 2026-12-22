@@ -2,6 +2,8 @@
 
 [中文](native-auth.zh-CN.md) · [Configuration](config.md) · [Third-party gateways](gateways.md)
 
+For subscription authentication, omit `evaluation.solver.config.runtime` or specify an official `runtime.version`. The Evaluator prepares that release. Matching the version of a local installation does not select its executable. To use `runtime.path` or `runtime.source: local`, configure an API service instead. Personal login files are withheld from user-selected programs.
+
 Pair a subscription with its official CLI. Check the provider's terms for the task, automation and execution environment. Login alone cannot establish model access or remaining quota. Magpie provides third-party forwarding. Check any reverse proxy and cross-harness restrictions separately.
 
 ## Choose a source

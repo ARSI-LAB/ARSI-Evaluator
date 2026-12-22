@@ -10,7 +10,7 @@ export function checkAgentLimits(harness: string, limits: AgentLimits): void {
   for (const field of fields) {
     if (limits[field] === undefined) continue;
     let reason: string | undefined;
-    if (harness === "deepagents") reason = "the Bundle factory owns its model, graph loop and summarization settings";
+    if (harness === "deepagents") reason = "the graph factory owns its model, graph loop and summarization settings";
     else if ((harness === "codex" || harness === "trae") && field === "maxTokens") reason = "the exec CLI has no per-response output limit setting";
     else if (field === "maxTurns" && ["codex", "trae", "zcode", "simpleagent", "pi", "dsh"].includes(harness)) {
       reason = "the native task loop does not expose a turn limit";

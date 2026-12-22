@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 type Tool = { type: string; name?: string; function?: { name: string; parameters?: { properties?: Record<string, unknown> } }; input_schema?: { properties?: Record<string, unknown> } };
 export type CapturedCodeRequest = { model: string; tools?: Tool[]; messages?: unknown[]; input?: unknown; max_tokens?: number; max_completion_tokens?: number; max_output_tokens?: number; reasoning_effort?: string; reasoning?: unknown; output_config?: unknown; thinking?: unknown; stream?: boolean };
 
-export async function nativeCodeModel(mode: "answer" | "read" | "loop" | "discover-fetch" | "fetch" = "answer", hostname = "127.0.0.1", filePath = "input.txt") {
+export async function nativeCodeModel(mode: "answer" | "read" | "loop" | "discover-fetch" | "fetch" | "extensions" = "answer", hostname = "127.0.0.1", filePath = "input.txt") {
   const requests: CapturedCodeRequest[] = [];
   const routes: { pathname: string; credential: string | undefined }[] = [];
   const server = createServer(async (request, response) => {
@@ -29,6 +29,12 @@ export async function nativeCodeModel(mode: "answer" | "read" | "loop" | "discov
     const path = ["file_path", "path", "filePath"].find(key => key in properties) ?? "path";
     let args = JSON.stringify({ [path]: filePath });
     let fetching = false;
+    if (mode === "extensions") {
+      const skill = !history.includes("SKILL_EXECUTED");
+      target = tools.find(tool => (tool.function?.name ?? tool.name) === (skill ? "skill" : "reviewprobe"));
+      args = skill ? '{"name":"check-units"}' : "{}";
+      call = target && !history.includes("PLUGIN_EXECUTED") && requests.length < 5;
+    }
     if (mode === "discover-fetch" || mode === "fetch") {
       const webFetch = tools.find(tool => /^(?:web_fetch|webfetch|FetchURL)$/u.test(tool.function?.name ?? tool.name ?? ""));
       const results = JSON.stringify((body.messages ?? []).filter(item => typeof item === "object" && item !== null && "role" in item && item.role === "tool"));

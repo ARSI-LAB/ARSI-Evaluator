@@ -1,3 +1,5 @@
+import { mergeServers } from "./capabilities.js";
+import { type SkillSnapshot, skillProvenance } from "./resources.js";
 import type { NativeRuntimeProvider } from "../../../runtimes/shared/native-solver-source.js";
 import { parseAgentOptions, type AgentLimits } from "./agent-limits.js";
 import { randomUUID } from "node:crypto";
@@ -39,7 +41,7 @@ export class ZCodeSolver implements Solver {
   private readonly endpoint: string;
 
   constructor(private readonly binding: HarnessBinding, private readonly policy: SolverToolPolicy = {},
-    private readonly provider?: NativeRuntimeProvider) {
+    private readonly provider?: NativeRuntimeProvider, private readonly resources?:SkillSnapshot) {
     const { model } = binding;
     if (!("native" in binding) && (model.api === null || !["openai-completions", "openai-responses", "anthropic-messages"].includes(model.api))) {
       throw new TypeError("zcode requires api: openai-completions, openai-responses or anthropic-messages");
@@ -58,9 +60,9 @@ export class ZCodeSolver implements Solver {
     this.provider?.runtimeInstallation(signal) ?? zcodeRuntimeInstallation(signal);
 
   async provenance(signal: AbortSignal): Promise<RuntimeProvenance> {
-    if (this.provider) return { ...authenticationEvidence(this.binding), ...toolPolicyProvenance(this.policy, "zcode-native"), ...await this.provider.provenance(signal) };
+    if (this.provider) return { ...skillProvenance(this.resources), ...authenticationEvidence(this.binding), ...toolPolicyProvenance(this.policy, "zcode-native"), ...await this.provider.provenance(signal) };
     const { cliVersion, commit } = await readZCodeSourceLock(signal);
-    return { ...authenticationEvidence(this.binding), ...toolPolicyProvenance(this.policy, "zcode-native"), zcodeVersion: cliVersion, zcodeCommit: commit };
+    return { ...skillProvenance(this.resources), ...authenticationEvidence(this.binding), ...toolPolicyProvenance(this.policy, "zcode-native"), zcodeVersion: cliVersion, zcodeCommit: commit };
   }
 
   async solve(input: PublicTask, session: EnvironmentSession, context: AttemptContext): Promise<SolveResult> {
@@ -91,7 +93,7 @@ export class ZCodeSolver implements Solver {
         env: { NODE_USE_ENV_PROXY: "1" },
         inheritEnv: false,
         input: Buffer.from(JSON.stringify({
-          outputDir: session.executionOutputDir, skillsDirectories: input.skillsDirectories, mcpServers: input.mcpServers,
+          outputDir: session.executionOutputDir, homeFiles: this.resources?.extra?.filter(f=>/^(instructions|subagents)\//u.test(f.path)), pluginFiles: this.resources?.extra?.filter(f=>f.path.startsWith("plugins/")), solverSkills:this.resources?.skills, skillsDirectories: input.skillsDirectories, mcpServers: mergeServers(input.mcpServers, this.resources?.servers),
           fetchNetwork: typeof session.executionNetwork === "object"
             ? { allowedHosts: normalizeAllowedHosts(session.executionNetwork.allowedHosts) } : session.executionNetwork ?? "bridge",
           native: login?.input, apiKey: auth?.value, api: model.api, baseUrl, model: model.name, inputModalities: model.inputModalities, maxTokens: model.maxTokens, contextWindow: model.contextWindow, reasoningEffort: model.reasoningEffort,

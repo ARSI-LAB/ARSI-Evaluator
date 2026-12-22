@@ -1,5 +1,5 @@
 import { configuredMcpNames, disabledSkillConfig } from "./codex-skill-config.mjs";
-import { stageSkills, taskServers } from "./runtimes/shared/assets/task-resources.mjs";
+import { stagePlugins, pluginCommand, stageHomeFiles, stageSolverSkills, stageSkills, taskServers } from "./runtimes/shared/assets/task-resources.mjs";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -19,6 +19,10 @@ await mkdir(home, { mode: 0o700 });
 let relay;
 let resources;
 try {
+  await stageHomeFiles(input.homeFiles, home, "toml");
+  const plugins=await stagePlugins(input.pluginFiles,home);
+  const install=pluginCommand(home,executable,prefix,{CODEX_HOME:home,TRAE_HOME:home});
+  for(const {dir} of plugins) await install("plugin","install",dir);
   const policy = input.toolPolicy ?? {};
   const env = { ...process.env, HOME: home, USERPROFILE: home, CODEX_HOME: home, TRAE_HOME: home };
   const project = args.find(arg => arg.startsWith("projects="));
@@ -32,6 +36,7 @@ try {
   }
   if (policy.skills !== "disabled") {
     await stageSkills(input.skillsDirectories, join(home, "skills"));
+    await stageSolverSkills(input.solverSkills, join(home, "skills"));
   }
   const images = await stageAttachments(home, media);
   if (images.length) args.splice(-1, 0, ...images.map(path => `--image=${path}`));

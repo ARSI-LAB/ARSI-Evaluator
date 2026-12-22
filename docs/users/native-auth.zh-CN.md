@@ -2,6 +2,8 @@
 
 [English](native-auth.md) · [配置指南](config.zh-CN.md) · [第三方网关](gateways.zh-CN.md)
 
+使用订阅登录时，省略 `evaluation.solver.config.runtime` 或指定官方 `runtime.version`，由 Evaluator 准备发行版。即使指定的版本号与本机相同，实际执行的也是 Evaluator 准备的程序。要运行 `runtime.path` 或 `runtime.source: local` 指向的程序，请配置 API 服务。Evaluator 不会把个人登录文件交给用户指定的程序。
+
 模型订阅与对应的官方 Harness 配对。请先确认订阅条款允许所选任务、自动化方式和运行环境。订阅登录成功不保证有权使用某个模型，也不代表额度充足。通过 Magpie 转发由第三方提供，请单独核实反向代理及跨 Harness 的授权范围。
 
 ## 选择登录来源
