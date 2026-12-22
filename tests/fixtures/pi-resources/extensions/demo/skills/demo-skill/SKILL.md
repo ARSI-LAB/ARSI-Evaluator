@@ -1,6 +1,6 @@
 ---
 name: demo-skill
-description: A bundled skill used by evaluator tests to verify that bundle skills reach the system prompt.
+description: A native skill used by evaluator tests to verify that extension skills reach the system prompt.
 ---
 
 # Demo skill

@@ -1,10 +1,11 @@
+import type { StagedPiBundle } from "./bundle.js";
 import { access, cp, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import type { RuntimeInstallation } from "../../core/contracts/environment.js";
 import { loadBuiltinRuntimeDigest } from "../../infrastructure/provenance/builtin-runtime.js";
-import type { StagedPiBundle } from "./bundle.js";
+import type { StagedPiResources } from "./resources.js";
 
 export type PiRuntimePackage = {
   root: string;
@@ -34,13 +35,13 @@ import { pathToFileURL } from "node:url";
 })().catch(error => { console.error(error); process.exitCode = 1; });`;
 
 /**
- * Compose the pi runtime installation. A staged bundle adds its files under
- * `bundle/` plus the Python dependencies the bundle's bridge needs; because
- * those files do not exist inside the repository, bundle mode cannot use the
+ * Compose the pi runtime installation. Staging adds its files under
+ * `resources/` plus the Python dependencies the selected bridge needs; because
+ * those files do not exist inside the repository, the runtime cannot use the
  * project itself as the local runtime root and always goes through the managed
  * cache (local) or the image layer (Docker).
  */
-export async function createPiRuntimeInstallation(signal: AbortSignal, bundle?: StagedPiBundle): Promise<RuntimeInstallation> {
+export async function createPiRuntimeInstallation(signal: AbortSignal, resources?: StagedPiResources | StagedPiBundle): Promise<RuntimeInstallation> {
   signal.throwIfAborted();
   const project = repositoryRoot();
   const compiled = join(project, "dist", "runtimes", "pi");
@@ -73,15 +74,16 @@ export async function createPiRuntimeInstallation(signal: AbortSignal, bundle?: 
     },
   ];
   const probes: RuntimeInstallation["probes"] = [{ executable: "node", args: ["--input-type=module", "--eval", probe] }];
-  if (bundle) {
-    files.push({ source: join(bundle.root, "bundle"), target: "bundle" });
-    if (bundle.pythonPackages.length > 0) {
+  if (resources) {
+    if ("bundlePath" in resources) files.push({ source: resources.bundlePath, target: "bundle" });
+    else files.push({ source: join(resources.root, "resources"), target: "resources" });
+    if (resources.pythonPackages.length > 0) {
       commands.push({
         executable: "python3",
-        args: ["-m", "pip", "install", "--no-cache-dir", "--disable-pip-version-check", ...bundle.pythonPackages],
+        args: ["-m", "pip", "install", "--no-cache-dir", "--disable-pip-version-check", ...resources.pythonPackages],
       });
-      probes.push(bundle.pythonRequiredModules.length > 0
-        ? { executable: "python3", args: ["-c", `import ${bundle.pythonRequiredModules.join(", ")}`] }
+      probes.push(resources.pythonRequiredModules.length > 0
+        ? { executable: "python3", args: ["-c", `import ${resources.pythonRequiredModules.join(", ")}`] }
         : { executable: "python3", args: ["--version"] });
     }
     return { id, cacheName, files, commands, probes };

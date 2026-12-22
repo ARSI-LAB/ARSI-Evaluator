@@ -3,6 +3,7 @@ import { AgentBundleSolver, parseAgentBundleConfig } from "./agentbundle.js";
 import { bundleRuntimeInput, inspectBundleHarness } from "../../../runtimes/agentbundle/harness-source.js";
 import {solverCapabilities} from "./capabilities.js";
 import { boundEnginePath, boundResourcePath, withNativeResources } from "./runtime-resources.js";
+import type { SolverSource } from "../../../runtimes/shared/solver-source.js";
 import {
   boundSkills, validateSnapshot,
   resourcePath,
@@ -19,6 +20,8 @@ import { pickSolverToolPolicy } from "../../../runtimes/shared/solver-tool-polic
 import type { Context } from "@deepseek-ai/cordis";
 import { SimpleAgentSolver, parseSimpleAgentConfig } from "./simpleagent.js";
 import { ChoiceLogprobsSolver, parseChoiceLogprobsConfig } from "./choice-logprobs.js";
+import type { HarnessConfig, HarnessOptions } from "./prepared-harness.js";
+import { PiSolver, parsePiConfig } from "./pi.js";
 
 import { bindComponentService, type PluginFactoryContext } from "../../../core/contracts/plugin.js";
 import { CodexSolver, parseCodexConfig } from "./codex.js";
@@ -123,6 +126,92 @@ function subscriptionArgs<T extends AgentLimits>(runtime: PluginFactoryContext, 
   return [{ ...bound, model: modelWithLimits(bound.model, config) }, options] as const;
 }
 
+function registerPrepared<T extends HarnessConfig>(
+  ctx: Context,
+  parse: (value: unknown) => T,
+  Constructor: {
+    readonly source: SolverSource;
+    new (
+      path: string | undefined,
+      model: import("../../../core/contracts/config.js").ModelConfig,
+      auth: import("../../../core/contracts/config.js").RuntimeAuth,
+      adapter: undefined,
+      options: HarnessOptions & Omit<T, "runtime" | "path" | "maxTokens" | "maxTurns" | "contextWindow">,
+      network: PluginFactoryContext["network"],
+    ): Solver & { dispose(): Promise<void> };
+  },
+  bind: (config: T, runtime: PluginFactoryContext) => T = (config) => config,
+  defaults?: (signal: AbortSignal) => Promise<string>,
+) {
+  const { source: adapter } = Constructor;
+  const { name: kind, inspectResources } = adapter;
+  ctx.evaluator.registerComponent(
+    solverContract,
+    kind,
+    parse,
+    async (config, runtime) => {
+      const { path, runtime: source, maxTokens, maxTurns, contextWindow, ...extra } = bind(config, runtime);
+      const engine = boundEnginePath(runtime.solverRuntimeBinding);
+      const selected = await frozenSource(source, engine, kind);
+      const bound = bindComponentService(runtime);
+      const solver = new Constructor(
+        path ? boundResourcePath(runtime.solverRuntimeBinding, path, runtime.configDirectory) : undefined,
+        bound.model,
+        bound.auth,
+        undefined,
+        {
+          ...extra,
+          ...pickSolverToolPolicy(config),
+          limits: {
+            ...(maxTokens ? { maxTokens } : {}),
+            ...(maxTurns ? { maxTurns } : {}),
+            ...(contextWindow ? { contextWindow } : {}),
+          },
+          environmentName: runtime.environmentName ?? "local",
+          ...(selected
+            ? {
+                runtime: selected,
+                configDirectory: runtime.configDirectory,
+                ...(engine ? { frozen: engine } : {}),
+              }
+            : {}),
+        },
+        runtime.network,
+      );
+      ctx.effect(() => () => solver.dispose(), kind + " runtime");
+      return solver;
+    },
+    {
+      solverRuntimeInput: async (config, directory, signal, network, environment) => {
+        const parsed = parse(config);
+        return withNativeResources(inspectResources, parsed.path, directory, signal, async (resources) =>
+          adapter.input({
+            resources: resources ?? await defaults?.(signal),
+            source: parsed.runtime,
+            directory, signal, network, environment,
+          }));
+      },
+    },
+    {
+      inspectRuntime: async (config, { experiment, directory, environment, signal }) => ({
+        capabilities:solverCapabilities(kind),
+        ...(await adapter.inspect({
+          resources: config.path ?? await defaults?.(signal),
+          source: config.runtime,
+          directory,
+          env: environment,
+          environment: experiment.environment.name,
+          signal,
+          policy: pickSolverToolPolicy(config),
+        })),
+        resourceRoles: solverResourceRoles(kind),
+      }),
+      async doctor({ path }, { directory, check }) {
+        if (path) await check("Solver resources", () => inspectResources(resolve(directory, path)));
+      },
+    },
+  );
+}
 export function apply(ctx: Context): void {
   registerNativeSolver(
     ctx,
@@ -238,33 +327,62 @@ export function apply(ctx: Context): void {
       if (experiment.scheduler.name !== "ray") await check("AgentBundle path", () => access(resolve(directory, config.path)));
     } },
   );
-  ctx.evaluator.registerComponent(solverContract,
+  registerPrepared(ctx, parsePiConfig, PiSolver);
+  ctx.evaluator.registerComponent(
+    solverContract,
     "simpleagent",
     parseSimpleAgentConfig,
     async (config, runtime) => {
-      const selected = await frozenSource(config.runtime, runtime.solverRuntimeBinding?.path, "pi");
+      const engine = boundEnginePath(runtime.solverRuntimeBinding);
+      const selected = await frozenSource(config.runtime, engine, "pi");
       const bound = bindComponentService(runtime);
       const solver = new SimpleAgentSolver(
         modelWithLimits(bound.model, config),
         bound.auth,
-        config.bundle === undefined
+        config.resources === undefined
           ? undefined
           : {
-              path: runtime.resolvePath(config.bundle.path),
-              ...(config.bundle.settings === undefined ? {} : { settings: config.bundle.settings }),
+              ...(config.resources.path === undefined ? {} : {
+                path: boundResourcePath(runtime.solverRuntimeBinding, config.resources.path, runtime.configDirectory),
+              }),
+              ...(config.resources.settings === undefined ? {} : { settings: config.resources.settings }),
             },
         config.toolPolicy,
         {
           ...pickSolverToolPolicy(config),
-          ...(config.bundle?.webSearchTools === undefined ? {} : { webSearchTools: config.bundle.webSearchTools }),
-          ...(config.bundle?.webFetchTools === undefined ? {} : { webFetchTools: config.bundle.webFetchTools }),
+          ...(config.resources?.webSearchTools === undefined
+            ? {}
+            : { webSearchTools: config.resources.webSearchTools }),
+          ...(config.resources?.webFetchTools === undefined
+            ? {}
+            : { webFetchTools: config.resources.webFetchTools }),
         },
-        selected === undefined ? undefined : new PiSdkSelection(selected, runtime.configDirectory, runtime.network, runtime.solverRuntimeBinding?.path),
+        selected === undefined
+          ? undefined
+          : new PiSdkSelection(
+              selected,
+              runtime.configDirectory,
+              runtime.network,
+              engine,
+            ),
       );
       ctx.effect(() => () => solver.dispose(), "simpleagent staging lifecycle");
       return solver;
     },
-    { solverRuntimeInput: (config, directory, signal, network) => piRuntimeInput(parseRuntimeSource(config.runtime), directory, signal, network) },
-    { inspectRuntime: (config, { directory, environment, experiment }) => inspectPiSdk(config.runtime, directory, environment, experiment.environment.name) },
+    {
+      solverRuntimeInput: (config, directory, signal, network) => {
+        const parsed = parseSimpleAgentConfig(config);
+        return withNativeResources(PiSolver.source.inspectResources, parsed.resources?.path, directory, signal, () =>
+          piRuntimeInput(parsed.runtime, directory, signal, network));
+      },
+    },
+    {
+      inspectRuntime: async (config, { directory, environment, experiment }) =>
+        ({...(await inspectPiSdk(config.runtime, directory, environment, experiment.environment.name)),capabilities:solverCapabilities("simpleagent")}),
+      async doctor({ resources }, { directory, check }) {
+        const path = resources?.path;
+        if (path) await check("Solver resources", () => PiSolver.source.inspectResources(resolve(directory, path)));
+      },
+    },
   );
 }

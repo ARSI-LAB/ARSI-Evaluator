@@ -29,9 +29,10 @@ export type RunnerInput = {
   supplementaryFetch?: { allowedHosts?: string[] };
   /** Extension entry files inside the target environment; absent means no extensions. */
   extensions?: string[];
-  /** Isolated AgentBundle installation selected instead of ambient Pi config. */
+  /** Isolated Pi configuration selected instead of ambient Pi config. */
+  piResourcesDir?: string;
   piConfigDir?: string;
-  /** Non-secret per-run Pi settings merged over the installed bundle settings. */
+  /** Non-secret per-run Pi settings merged over the installed resources settings. */
   piSettings?: Record<string, JsonValue>;
 };
 
@@ -66,6 +67,18 @@ function nullableText(value: unknown, path: string): string | null {
   return value === null ? null : text(value, path);
 }
 
+export function parsePiServer(raw: unknown): NonNullable<PublicTask["mcpServers"]>[number] {
+  const server = record(raw, "task.mcpServer"); fields(server, ["name", "transport", "url"], "task.mcpServer");
+  const name = text(server.name, "task.mcpServer.name");
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/u.test(name)) throw new TypeError("Invalid MCP server name");
+  const transport = server.transport;
+  if (transport !== "sse" && transport !== "http") throw new TypeError("Only SSE/HTTP MCP is supported");
+  const url = text(server.url, "task.mcpServer.url");
+  const parsed = new URL(url);
+  if (!["http:", "https:"].includes(parsed.protocol) || parsed.username || parsed.password || parsed.hash) throw new TypeError("Invalid MCP server URL");
+  return { name, transport, url };
+}
+
 function taskResources(value: Record<string, unknown>): Pick<PublicTask, "skillsDirectories" | "mcpServers"> {
   const resources: Pick<PublicTask, "skillsDirectories" | "mcpServers"> = {};
   if (value.skillsDirectories !== undefined) {
@@ -75,17 +88,8 @@ function taskResources(value: Record<string, unknown>): Pick<PublicTask, "skills
   }
   if (value.mcpServers !== undefined) {
     if (!Array.isArray(value.mcpServers)) throw new TypeError("Task MCP servers must be an array");
-    resources.mcpServers = value.mcpServers.map(raw => {
-      const server = record(raw, "task.mcpServer"); fields(server, ["name", "transport", "url"], "task.mcpServer");
-      const name = text(server.name, "task.mcpServer.name");
-      if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/u.test(name)) throw new TypeError("Invalid MCP server name");
-      const transport = server.transport;
-      if (transport !== "sse" && transport !== "http") throw new TypeError("Only SSE/HTTP MCP is supported");
-      const url = text(server.url, "task.mcpServer.url");
-      const parsed = new URL(url);
-      if (!["http:", "https:"].includes(parsed.protocol) || parsed.username || parsed.password || parsed.hash) throw new TypeError("Invalid MCP server URL");
-      return { name, transport, url };
-    });
+    resources.mcpServers = value.mcpServers.map(parsePiServer);
+
     if (new Set(resources.mcpServers.map(server => server.name)).size !== resources.mcpServers.length) throw new TypeError("Duplicate MCP server names");
   }
   return resources;
@@ -123,6 +127,7 @@ export function projectRunnerInput(source: RunnerInputSource): RunnerInput {
     ...(source.toolAccess === undefined ? {} : { toolAccess: source.toolAccess }),
     ...(source.supplementaryFetch === undefined ? {} : { supplementaryFetch: source.supplementaryFetch }),
     ...(source.extensions === undefined ? {} : { extensions: [...source.extensions] }),
+    ...(source.piResourcesDir === undefined ? {} : { piResourcesDir: source.piResourcesDir }),
     ...(source.piConfigDir === undefined ? {} : { piConfigDir: source.piConfigDir }),
     ...(source.piSettings === undefined ? {} : { piSettings: JSON.parse(JSON.stringify(source.piSettings)) as Record<string, JsonValue> }),
   };
@@ -130,7 +135,7 @@ export function projectRunnerInput(source: RunnerInputSource): RunnerInput {
 
 export function parseRunnerInput(value: unknown): RunnerInput {
   const root = record(value, "runner input");
-  fields(root, ["schemaVersion", "key", "input", "model", "auth", "workdir", "outputDir", "extensions", "piConfigDir", "piSettings", "toolPolicy", "toolAccess", "supplementaryFetch", "media"], "runner input");
+  fields(root, ["schemaVersion", "key", "input", "model", "auth", "workdir", "outputDir", "extensions", "piResourcesDir", "piConfigDir", "piSettings", "toolPolicy", "toolAccess", "supplementaryFetch", "media"], "runner input");
   if (root.schemaVersion !== 1) throw new TypeError("runner input schemaVersion must be 1");
   const toolPolicy =
     root.toolPolicy === undefined ? undefined : parseShellToolPolicy(root.toolPolicy, "runner input.toolPolicy");
@@ -198,6 +203,7 @@ export function parseRunnerInput(value: unknown): RunnerInput {
     ...(toolAccess === undefined ? {} : { toolAccess }),
     ...(fetch === undefined ? {} : { supplementaryFetch: fetch.allowedHosts === undefined ? {} : { allowedHosts: normalizeAllowedHosts(fetch.allowedHosts) } }),
     ...(root.extensions === undefined ? {} : { extensions: extensionPaths(root.extensions) }),
+    ...(root.piResourcesDir === undefined ? {} : { piResourcesDir: text(root.piResourcesDir, "runner input.piResourcesDir") }),
     ...(root.piConfigDir === undefined ? {} : { piConfigDir: text(root.piConfigDir, "runner input.piConfigDir") }),
     ...(root.piSettings === undefined ? {} : { piSettings: jsonRecord(root.piSettings, "runner input.piSettings") }),
   };

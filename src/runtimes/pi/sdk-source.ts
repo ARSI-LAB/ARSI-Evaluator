@@ -13,9 +13,11 @@ import { fingerprintConfig } from "../../core/results/run-manifest.js";
 import { copyRuntimeInventory, runtimeInventory, runtimeSourceIdentity, runRuntimeCommand } from "../../infrastructure/runtime-installation/install.js";
 import { exactNpmVersion, fileInfo, packageRoot, pathEntries, readPackage, runtimeSourceFiles, unavailable, type RuntimeSource } from "../shared/runtime-source.js";
 
-const sdk = "@earendil-works/pi-coding-agent";
+import { buildPiProject, identifyPiProject, piSdkPackage } from "./source-build.js";
+export { piSdkPackage };
+const sdk = piSdkPackage;
 
-async function identify(source: RuntimeSource | undefined, directory: string, env: NodeJS.ProcessEnv) {
+export async function identify(source: RuntimeSource | undefined, directory: string, env: NodeJS.ProcessEnv) {
   if (source === undefined) {
     const installation = dirname(dirname(fileURLToPath(import.meta.resolve(sdk))));
     return { version: exactNpmVersion(String((await readPackage(installation))?.version), "Pi") };
@@ -29,6 +31,17 @@ async function identify(source: RuntimeSource | undefined, directory: string, en
       if (root) break;
     }
   }
+  let selectedFile: string | undefined;
+  if ("path" in source && root) {
+    if ((await fileInfo(root))?.isFile()) {
+      if (source.build) throw unavailable("Pi", "runtime.build requires a project directory");
+      selectedFile = root;
+      root = await packageRoot(selectedFile, sdk);
+    } else {
+      const project = await identifyPiProject(root, !!source.build);
+      if (project) return project;
+    }
+  }
   const manifest = root === undefined ? undefined : await readPackage(root);
   if (!root || manifest?.name !== sdk)
     throw unavailable("Pi", `supply a built ${sdk} package or expose its pi entry on PATH`);
@@ -39,6 +52,13 @@ async function identify(source: RuntimeSource | undefined, directory: string, en
   if (typeof entry !== "string" || /^[\\/]|:/u.test(entry) || entry.split(/[\\/]/u).includes("..") ||
       !(await fileInfo(join(root, entry)))?.isFile())
     throw unavailable("Pi", "the selected SDK is missing its built JavaScript entry");
+  if (selectedFile) {
+    const bin = manifest.bin;
+    const cli = bin && typeof bin === "object" && "pi" in bin ? bin.pi : bin;
+    const match = [entry, cli].some(file => typeof file === "string" && !/^[\\/]|[\\:]/u.test(file) &&
+      !file.split("/").includes("..") && join(root, file) === selectedFile);
+    if (!match) throw unavailable("Pi", "select the installed pi command, SDK entry or package directory");
+  }
   return { root, version: exactNpmVersion(String(manifest.version), "Pi") };
 }
 
@@ -48,6 +68,11 @@ export async function inspectPiSdk(source: RuntimeSource | undefined, directory:
     if (wantsLatest(source)) return { harness: "pi", source: selection, kind: "managed", status: "recognized", version: "latest" };
     if (selection === "local" && environment !== "local") throw unavailable("Pi", "installed SDK is not portable; supply runtime.path or version");
     const detected = await identify(source, directory, env);
+    if ("monorepo" in detected) return {
+      harness: "pi", source: selection, version: detected.version, status: "recognized", kind: "checkout",
+      preparation: "build", reproducibility: "limited",
+      ...("build" in source && source.build ? { buildSystem: "custom" } : { buildSystem: "npm", dependencyLock: "package-lock.json" }),
+    };
     return { harness: "pi", source: selection, ...(selection === "local" ? { reproducibility: "limited", preparation: "reuse" } as const : {}), kind: "root" in detected ? "package" : "managed", status: "recognized", version: detected.version };
   } catch (error) {
     return { harness: "pi", source: selection, kind: "unknown", status: "unavailable",
@@ -75,16 +100,34 @@ export async function piRuntimeInput(source: RuntimeSource | undefined, director
 type LockedPackage = {
   version?: string;
   integrity?: string;
+  resolved?: string;
+  link?: boolean;
   dependencies?: Record<string, string>;
   optionalDependencies?: Record<string, string>;
   peerDependencies?: Record<string, string>;
 };
 
-async function lockedSdkIdentity(lockPath: string, version: string, signal: AbortSignal): Promise<string> {
+// Preserve the runner's known dependencies as a starting point. A registry
+// SDK with the same version can otherwise win over the user's local package.
+async function seedRunnerLock(base: RuntimeInstallation, stage: string, signal: AbortSignal) {
+  const current = base.files.find(file => file.target === "package-lock.json");
+  if (!current) return;
+  const lock = JSON.parse(await readFile(current.source, { encoding: "utf8", signal }));
+  if (lock.lockfileVersion !== 3 || !lock.packages) return;
+  const entry = "node_modules/" + sdk;
+  for (const key of Object.keys(lock.packages))
+    if (key === entry || key.startsWith(entry + "/")) delete lock.packages[key];
+  await writeFile(join(stage, "package-lock.json"), JSON.stringify(lock), { signal });
+}
+
+async function lockedSdkIdentity(lockPath: string, version: string, signal: AbortSignal, localPackage = false): Promise<string> {
   const lock = JSON.parse(await readFile(lockPath, { encoding: "utf8", signal }));
   const packages: Record<string, LockedPackage> = lock.packages;
   const entryPath = `node_modules/${sdk}`;
   if (!packages?.[entryPath]) throw unavailable("Pi", "the SDK is missing from the runtime package lock");
+  const selected = packages[entryPath];
+  if (localPackage && (selected.resolved !== "file:pi-sdk" || selected.link || selected.version !== version))
+    throw unavailable("Pi", "the runtime package lock does not select the supplied SDK");
   const pending = [entryPath];
   const reachable = new Set<string>();
   for (const path of pending) {
@@ -121,7 +164,7 @@ export class PiSdkSelection {
 
   private async prepare(base: RuntimeInstallation, signal: AbortSignal) {
     const selected = await identify(this.frozen && !("version" in this.source)
-      ? { path: join(this.frozen, "pi-sdk") } : this.source, this.configDirectory, process.env);
+      ? { ...("path" in this.source ? this.source : {}), path: join(this.frozen, "pi-sdk") } : this.source, this.configDirectory, process.env);
     const selection = "source" in this.source ? "local" : "path" in this.source ? "path" : this.source.requested ?? "version";
     const current = base.files.find(file => file.target === "package.json");
     if (!current) throw unavailable("Pi", "runtime package manifest is missing");
@@ -131,10 +174,12 @@ export class PiSdkSelection {
       if (!lock) throw unavailable("Pi", "runtime package lock is missing");
       const dependencyIdentity = await lockedSdkIdentity(lock.source, selected.version, signal);
       return { installation: base, version: selected.version, identity: base.id, selection, dependencyIdentity,
-        recipeIdentity: recipeIdentity(base, await runtimeInventory(base, "source", signal), [current, lock]),
+        recipeIdentity: recipeIdentity(base, await runtimeInventory(base, "source", signal), [current, lock], "resources"),
         sourceIdentity: dependencyIdentity };
     }
     const stage = this.directory = await mkdtemp(join(tmpdir(), "evaluator-pi-sdk-"));
+    if ("monorepo" in selected)
+      return buildPiProject(base, stage, selected, "build" in this.source ? this.source.build : undefined, signal);
     const selectedFiles: RuntimeInstallation["files"] = [];
     if (selected.root && selection === "local") {
       const files = await runtimeSourceFiles(selected.root, "pi-sdk", signal, "package");
@@ -154,7 +199,7 @@ export class PiSdkSelection {
         id: fingerprintConfig([base.id, inventory.identity, dependencyIdentity]) };
       return { installation, identity: installation.id, version: selected.version, selection, dependencyIdentity,
         recipeIdentity: recipeIdentity(installation, await runtimeInventory(installation, "source", signal),
-          installation.files.filter(file => ["package.json", "package-lock.json"].includes(file.target))),
+          installation.files.filter(file => ["package.json", "package-lock.json"].includes(file.target)), "resources"),
         sourceIdentity: inventory.identity };
     }
     if (selected.root !== undefined) {
@@ -170,7 +215,10 @@ export class PiSdkSelection {
     if (this.frozen) {
       for (const target of ["package.json", "package-lock.json"])
         await writeFile(join(stage, target), await readFile(join(this.frozen, target), { signal }));
-    } else await runRuntimeCommand({ executable: "npm", args: ["install", "--package-lock-only", ...flags] }, stage, signal, this.network, "host");
+    } else {
+      if (selected.root !== undefined) await seedRunnerLock(base, stage, signal);
+      await runRuntimeCommand({ executable: "npm", args: ["install", "--package-lock-only", ...flags] }, stage, signal, this.network, "host");
+    }
     const { localRoot: _localRoot, ...portable } = base;
     const installation: RuntimeInstallation = {
       ...portable,
@@ -179,12 +227,12 @@ export class PiSdkSelection {
       commands: [{ executable: "npm", args: ["ci", ...flags] }, ...base.commands.slice(1)],
     };
     const inventory = await runtimeInventory(installation, "source", signal);
-    const dependencyIdentity = await lockedSdkIdentity(join(stage, "package-lock.json"), selected.version, signal);
+    const dependencyIdentity = await lockedSdkIdentity(join(stage, "package-lock.json"), selected.version, signal, selected.root !== undefined);
     const sourceIdentity = selected.root === undefined ? dependencyIdentity
       : runtimeSourceIdentity(inventory, selectedFiles.map(file => file.target), selected.version);
     return { installation: { ...installation, id: `pi-sdk:${inventory.identity}` }, version: selected.version,
       recipeIdentity: recipeIdentity(installation, inventory, [...selectedFiles,
-        ...installation.files.filter(file => ["package.json", "package-lock.json"].includes(file.target))]),
+        ...installation.files.filter(file => ["package.json", "package-lock.json"].includes(file.target))], "resources"),
       identity: inventory.identity, sourceIdentity, dependencyIdentity, selection };
   }
 

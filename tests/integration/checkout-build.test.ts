@@ -37,6 +37,8 @@ async function fixture(): Promise<string> {
   await writeFile(join(root, "src/runtimes/shared/assets/reasoning_effort.py"), "# Shared effort fixture\n");
   await writeFile(join(root, "src/runtimes/shared/assets/stage-attachments.mjs"), "export {};\n");
   await writeFile(join(root, "src/runtimes/pi/model-defaults.json"), "{}\n");
+  await cp(new URL("../../src/runtimes/pi/assets/resources.mjs", import.meta.url),
+    join(root, "src/runtimes/pi/assets/resources.mjs"));
   await mkdir(join(root, "src/runtimes/agentx/assets"), { recursive: true });
   await writeFile(join(root, "src/runtimes/agentx/assets/runner.py"), "# AgentX bridge fixture\n");
   await mkdir(join(root, "src/runtimes/sglang-gr/assets"), { recursive: true });
