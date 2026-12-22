@@ -24,7 +24,7 @@ A `unitId` can have multiple attempts within a run. Match `attemptId` to the sav
 
 Tracer follows the live trajectory declared by the protocol. Directory imports use purposes and formats in `files.json` to locate ATIF-v1.7 traces and AgentX summaries. Merged trajectories take precedence over individual steps. Find tool calls in `steps[].tool_calls` and results in `observation.results`. A performance pass may store its trace under `performance/driver/trajectory.json`.
 
-During ordinary attempts, Hermes and DeepAgents Bundles that use Evaluator's middleware publish trajectory updates as they run. A tool call can appear in **Trajectory** before its result arrives. The waterfall uses captured tool times when both endpoints came from the runtime. Otherwise it uses the existing timing for the step. DeepAgents Bundles that omit the middleware publish their trajectory from the final graph messages.
+During ordinary attempts, Hermes and DeepAgents graphs that use Evaluator's middleware publish trajectory updates as they run. A tool call can appear in **Trajectory** before its result arrives. The waterfall uses captured tool times when both endpoints came from the runtime. Otherwise it uses the existing timing for the step. DeepAgents graphs that omit the middleware publish their trajectory from the final graph messages.
 
 **Feedback** shows rule-based diagnostics and suggested actions. When LLM analysis identifies a specific step, select **Locate step** to open it in the trajectory waterfall.
 

@@ -39,7 +39,7 @@ src/
 │   ├── stores/             # 保存运行、任务结果和产物
 │   ├── metrics/            # 根据已保存的结果计算指标
 │   └── reporters/          # 将结果和指标渲染为报告
-├── runtimes/               # Pi、DSH、AgentBundle、AgentX 等桥接、安装描述与资源
+├── runtimes/               # Pi、DSH、Hermes 等原生适配、安装描述与资源
 └── infrastructure/         # 进程、Shell、容器、网络、数据、文件、IPC、传输与摘要
     ├── datasets/          # 来源下载、缓存和记录读取；不解析 Harbor 任务语义
     ├── containers/        # Docker 命令、镜像、构建、进程和传输工具

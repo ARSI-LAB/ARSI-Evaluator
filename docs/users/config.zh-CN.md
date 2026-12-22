@@ -1,5 +1,6 @@
 # 渐进式实验配置
 
+
 选择 `services.<name>.auth: native` 时，Solver 使用官方登录，省略 `base_url`、`api_key`、`api`、`provider` 和 `gateway`。详见[原生订阅登录](native-auth.zh-CN.md)。
 
 > [English](./config.md) | 中文
@@ -151,13 +152,14 @@ output:
   directory: ./results/my-experiment
 evaluation:
   solver:
-    name: agentbundle
+    name: dsh
     # service: default
     config:
-      path: ./bundles/dsh-deepswe
+      resources:
+        path: ./resources/dsh-deepswe
 ```
 
-上面的片段需要与 `services` 一起使用。Harness 默认用 `simpleagent` 作答。选择 `agentbundle` 时，`evaluation.solver.config.path` 指向已准备好的 Bundle。未指定 `evaluation.solver.service` 时，先找 `services.default`，其次选唯一的服务。存在多个服务且没有默认项时，需要显式指定。直连服务协议缺省为 openai-completions，网关服务按 Solver 选择协议。模型预算由 Harness 和模型服务管理。
+上面的片段需要与 `services` 一起使用。Harness 默认用 `simpleagent` 作答。选择 `dsh` 时，`evaluation.solver.config.resources.path` 指向原生资源目录。未指定 `evaluation.solver.service` 时，先找 `services.default`，其次选唯一的服务。存在多个服务且没有默认项时，需要显式指定。直连服务协议缺省为 openai-completions，网关服务按 Solver 选择协议。模型预算由 Harness 和模型服务管理。
 
 ### 整题与阶段超时
 

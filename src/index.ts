@@ -1,3 +1,4 @@
+export { collectCredentialReferences, isCredentialName, checkCredentialUrl } from "./config/credentials.js";
 export * as solverResourceFormat from "./domains/harness/solvers/resource-format.js";
 export { solverArgumentKind } from "./runtimes/shared/runtime-source.js";
 export { resolveRuntimeProject } from "./domains/harness/solvers/git-project.js";

@@ -22,7 +22,7 @@ export async function cleanupImages(options: CleanupOptions): Promise<ImageClean
   try {
     const file = resolve(options.file);
     const config = options.execution?.config ?? await loadConfig(file, {}, options.env ?? process.env,
-      { registry, allowMissingAuth: true, ...(options.patchPath ? { patchPath: options.patchPath } : {}),
+      { registry, signal, allowMissingAuth: true, ...(options.patchPath ? { patchPath: options.patchPath } : {}),
         ...(options.networkConfigPath ? { networkConfigPath: options.networkConfigPath } : {}) });
     options.onLoaded?.(config);
     signal.throwIfAborted();

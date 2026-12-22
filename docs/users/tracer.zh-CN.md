@@ -24,7 +24,7 @@ Tracer 默认按需启动本地 Collector，或复用使用同一数据库的健
 
 运行中，Tracer 跟踪协议声明的实时轨迹。导入结果目录时，它按 `files.json` 中的用途和格式读取 ATIF-v1.7 轨迹、会话关联和 AgentX 摘要。多步任务优先使用合并轨迹。工具调用见 `steps[].tool_calls`，结果在同一步的 `observation.results`。推理阶段的轨迹可以位于 `performance/driver/trajectory.json`。
 
-Hermes 和接入 Evaluator 中间件的 DeepAgents Bundle 会在执行过程中更新普通 attempt 的轨迹。工具调用可先出现在 **Trajectory** 中，返回后补上结果。工具开始和返回时间均由运行时提供时，瀑布图使用实测区间。其余记录沿用原有的步骤时间展示。未接入中间件的 DeepAgents Bundle 在运行结束后从图的最终消息生成轨迹。
+Hermes 和接入 Evaluator 中间件的 DeepAgents 图会在执行过程中更新普通 attempt 的轨迹。工具调用可先出现在 **Trajectory** 中，返回后补上结果。工具开始和返回时间均由运行时提供时，瀑布图使用实测区间。其余记录沿用原有的步骤时间展示。未接入中间件的 DeepAgents 图在运行结束后从图的最终消息生成轨迹。
 
 **Feedback** 展示规则诊断和改进建议。LLM 分析指出具体步骤时，点击 **Locate step** 可跳到轨迹瀑布图中的对应位置。
 

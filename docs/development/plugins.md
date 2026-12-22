@@ -94,7 +94,7 @@ Benchmark 的 `resolveSource`、`enumerate` 第三参数及 `prepare`、`planRun
 | `benchmark` | [UnitSource](../../src/core/contracts/protocol.ts) 负责来源、单元枚举和准备 | GSM8K、Harbor、算子候选 |
 | `verifierContract` | 私有验证与原始奖励证据，见 [Verifier](../../src/domains/harness/contracts/verifier.ts) | harbor-shell、harbor-python |
 | `environment` | 进程执行、文件传输和环境生命周期；[Environment](../../src/core/contracts/environment.ts)    | `local`、`docker`                                                       |
-| `solverContract` | Harness 通过 [Solver](../../src/domains/harness/contracts/solver.ts) 执行模型或 Agent 请求 | simpleagent、agentbundle、choice-logprobs |
+| `solverContract` | Harness 通过 [Solver](../../src/domains/harness/contracts/solver.ts) 执行模型或 Agent 请求 | simpleagent、dsh、choice-logprobs |
 | `driverContract` | 推理协议通过 [WorkloadDriver](../../src/domains/inference-engine/workload.ts) 发压，产出测量 | agentx-replay、aisbench-ssh |
 | `metrics`     | 从结果快照计算指标；[Metrics](../../src/core/contracts/metrics.ts)                   | `success-rate`、`duration`、`usage`、`harbor-score`、`quality-score`、`agentx-performance`    |
 | `reporter`    | 将结果和指标渲染为报告；[Reporter](../../src/core/contracts/reporter.ts)               | `markdown`                                                             |

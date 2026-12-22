@@ -8,10 +8,6 @@
 
 ## 安装与配置
 
-### 为什么使用 SimpleAgent 也会安装 AgentBundle？
-
-Evaluator 导入内置插件时会用到 AgentBundle SDK，因此即使选择 SimpleAgent，pnpm 也会自动下载并构建这个依赖。`AGENT_BUNDLE_PATH` 指向要评测的 Bundle。 [安装指南](../installation.zh-CN.md#直接安装)
-
 ### 为什么换到另一个目录后找不到命令或配置？
 
 先[注册全局 CLI](../installation.zh-CN.md#安装全局命令)，并确认在同一个 Linux、WSL 或 Windows 环境中运行。跨目录时传入 YAML 的绝对路径；配置内部相对路径仍以 YAML 所在目录为基准，`--patch` 则以当前工作目录为基准，见[任意目录运行](../installation.zh-CN.md#在任意目录运行)。
@@ -60,7 +56,7 @@ Evaluator 导入内置插件时会用到 AgentBundle SDK，因此即使选择 Si
 
 ### Dify 能否用于 Office 或代码文件交付？
 
-当前 AgentBundle 的 Dify Harness 返回文本，不将工作流文件同步到任务环境。需要交付文件的任务应使用 SimpleAgent 或具备文件操作能力的 AgentBundle，见[Dify 条件](../solvers.zh-CN.md#使用-dify)。
+当前 DSH 的 Dify Harness 返回文本，不将工作流文件同步到任务环境。需要交付文件的任务应使用 SimpleAgent 或具备文件操作能力的 DSH，见[Dify 条件](../solvers.zh-CN.md#使用-dify)。
 
 ## Benchmark 与评分
 

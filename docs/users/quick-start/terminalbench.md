@@ -8,7 +8,7 @@ Run terminal tasks in Docker with the default SimpleAgent and inspect results fr
 
 ## 1. Install and Prepare Docker
 
-Install and build Evaluator from source. pnpm downloads and builds the AgentBundle SDK automatically. [Source installation](../installation.md#install-from-source)
+Install and build Evaluator from source. [Source installation](../installation.md#install-from-source)
 
 Register `arsi-evaluator` as described in the installation guide, then run these commands from the Evaluator root to use the repository Playbooks. The machine needs Docker Engine and access to the model API, task data, and images.
 

@@ -8,7 +8,7 @@
 
 ## Install in Your Application
 
-Follow [source installation](installation.md#install-from-source) to install and build Evaluator. pnpm downloads and builds the AgentBundle SDK automatically. Use ESM and pnpm in the application, then run these commands from its directory. Here, `pnpm` reads the application’s own `packageManager` configuration rather than Evaluator’s:
+Follow [source installation](installation.md#install-from-source) to install and build Evaluator. Use ESM and pnpm in the application, then run these commands from its directory. Here, `pnpm` reads the application’s own `packageManager` configuration rather than Evaluator’s:
 
 ```bash
 pnpm add 'arsi-evaluator@link:../arsi-evaluator'
@@ -101,7 +101,7 @@ function listOutcomes(result) {
 | `resume` | `true` selects the sole existing run in the output directory; a string selects a run ID; omitted or `false` starts a new run |
 | `onProgress` | Synchronous callback; task phases include task/attempt IDs; Ray Jobs logs use phase `deployment` |
 
-YAML bundle/output paths remain relative to the YAML directory; patch module paths are relative to the patch file. The SDK does not call `process.chdir()` or modify `process.env`. One instance supports concurrent calls, each with separate registry/resources. Choose appropriate output paths and avoid concurrent resume calls on the same run.
+Resource and output paths in YAML remain relative to the YAML directory; patch module paths are relative to the patch file. The SDK does not call `process.chdir()` or modify `process.env`. One instance supports concurrent calls, each with separate registry/resources. Choose appropriate output paths and avoid concurrent resume calls on the same run.
 
 `env` supplies variables for both experiment and network YAML without automatically merging process.env. Docker daemon and Ray gateway variables still come from the actual process or execution node. Ray Jobs tokens, for example, continue to use `tokenEnv` or secure files without changing process globals through `env`.
 
