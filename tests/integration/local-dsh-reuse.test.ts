@@ -3,20 +3,18 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promi
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
-import { AgentBundleSolver } from "../../src/domains/harness/solvers/agentbundle.js";
+import { DshSolver } from "../../src/domains/harness/solvers/dsh.js";
 import { LocalEnvironment } from "../../src/plugins/environments/local/environment.js";
 
 // The SDK boundary is controlled; environment, runtime resolution, subprocesses,
 // candidate installation and local runtime invocation are real.
 const fixture = vi.hoisted(() => ({ runner: "", version: "0.1.6-alpha.2" }));
-vi.mock("../../src/runtimes/agentbundle/sdk.js", () => ({
-  AGENT_BUNDLE_CORE_VERSION: "fixture", agentBundleCoreRoot: "unused",
-  assertHarnessVersionCompatible: (actual: string, range: string) => { if (actual !== range) throw Error("SOURCE_CHANGED"); },
-  verifyBundleCandidate: async (root: string) => ({ digest: root, harness: { name: "dsh", versionRange: fixture.version } }),
+vi.mock("../../src/runtimes/dsh/assets/resources.mjs", () => ({
+  inspect: async (root: string) => ({ digest: root, harness: { name: "dsh", versionRange: fixture.version } }),
 }));
-vi.mock("../../src/runtimes/agentbundle/runtime-files.js", () => ({
-  agentBundleRuntimeFiles: async () => [{ source: fixture.runner, target: "agentbundle/run.mjs" }],
-  agentBundleVersionProbe: () => ({ executable: "node", args: ["--eval", "process.exit(0)"] }),
+vi.mock("../../src/runtimes/shared/runtime-files.js", () => ({
+  stagingFiles: async () => [{ source: fixture.runner, target: "dsh/assets/install.mjs" }],
+  stagingProbe: () => ({ executable: "node", args: ["--eval", "process.exit(0)"] }),
   hashRuntimeSource: async (hash: { update(value: string): void }) => { hash.update("fixture-assets"); },
 }));
 const roots: string[] = [];
@@ -27,7 +25,12 @@ async function setup() {
   await writeFile(join(root, "package.json"), '{"name":"test-runtime","type":"module"}');
   await writeFile(bin, `import fs from 'node:fs';import path from 'node:path';if(process.argv.includes('--version')) console.log('0.1.6-alpha.2');else if(process.argv.includes('--dump-config'))process.stdout.write(fs.readFileSync(path.join(process.env.DSH_HOME,'settings.yaml'),'utf8'));else if(process.argv.includes('--help'))console.log('fixture help');else throw Error('Unexpected model call');`);
   fixture.runner = join(root, "runner.mjs");
-  await writeFile(fixture.runner, `import fs from 'node:fs/promises';import path from 'node:path';const a=process.argv.slice(2);const op=a[1],bundle=a[2];const result={digest:bundle,harness:{name:'dsh',versionRange:'0.1.6-alpha.2',actualVersion:'0.1.6-alpha.2'}};if(op==='install'){const home=a[a.indexOf('--home')+1];await fs.mkdir(home,{recursive:true});await fs.writeFile(path.join(home,'settings.yaml'),await fs.readFile(path.join(bundle,'settings.yaml')));Object.assign(result,{home,profile:a[a.indexOf('--profile')+1],reused:false,installationId:'fixture'});}console.log(JSON.stringify(result));`);
+  await writeFile(fixture.runner, `import fs from 'node:fs/promises';
+import path from 'node:path';
+const [root, home, digest] = process.argv.slice(2);
+await fs.mkdir(home, {recursive:true});
+await fs.copyFile(path.join(root,'settings.yaml'),path.join(home,'settings.yaml'));
+console.log(JSON.stringify({digest}));`);
   vi.stubEnv("DSH_BIN", bin);
   const makeBundle = async (name: string, prompt: string) => {
     const bundle = join(root, name); await mkdir(bundle);
@@ -36,7 +39,7 @@ async function setup() {
   };
   const model = { name: "test", endpoint: "http://example.invalid", provider: null, api: "openai-completions" };
   const environment = new LocalEnvironment(root, join(root, "runtime-cache"));
-  const prepare = async (solver: AgentBundleSolver, name: string, execute = false) => {
+  const prepare = async (solver: DshSolver, name: string, execute = false) => {
     const output = join(root, name);
     const paths = { root: output, execution: join(output, "agent"), validation: join(output, "verifier"), products: join(output, "artifacts") };
     const signal = AbortSignal.timeout(30_000);
@@ -48,23 +51,39 @@ async function setup() {
       const handle = await solver.prepare(session, context);
       try {
         const result = execute ? await handle.solve({ id: name, prompt: "Verify the configured model route" }, context) : null;
-        return { record: JSON.parse(await readFile(join(paths.execution, "installation.json"), "utf8")), result };
+        const record = JSON.parse(await readFile(join(paths.execution, "installation.json"), "utf8"));
+        const launcher = await readFile(join(record.home, "dsh-launcher.js"), "utf8");
+        const patch = await readFile(join(record.home, "model.patch.yaml"), "utf8");
+        return { record, launcher, patch, result };
       } finally { await handle.dispose?.(signal); }
     } finally { await session.dispose(new AbortController().signal); }
   };
   return { root, bin, makeBundle, model, prepare };
 }
 
-test("local DSH is reused with no install commands, preserving shared candidate homes", async () => {
+test("local DSH is reused with no install commands, isolating writable homes", async () => {
  const f=await setup(); const bundle=await f.makeBundle("a","candidate-a");
- const solver=new AgentBundleSolver(bundle,f.model,{value:"",reference:null},undefined,{environmentName:"local"});
+ const solver=new DshSolver(bundle,f.model,{value:"",reference:null},undefined,{environmentName:"local"});
  const first=await f.prepare(solver,"task-a");
  const repeated=await f.prepare(solver,"task-b");
- expect(first.record.home).toBe(repeated.record.home);
- const launcher=await readFile(join(first.record.home,"dsh-launcher.js"),"utf8");
- expect(launcher).toContain(JSON.stringify(f.bin));
+ expect(first.record.home).not.toBe(repeated.record.home);
+ await expect(readFile(join(first.record.home,"dsh-launcher.js"))).rejects.toMatchObject({code:"ENOENT"});
+ expect(first.launcher).toContain(JSON.stringify(f.bin));
  expect(first.record.harness.actualVersion).toBe("0.1.6-alpha.2");
 },60000);
+
+test("DSH retains user state only in an explicitly configured persistent home", async () => {
+  const f = await setup();
+  const home = join(f.root, "persistent");
+  const solver = new DshSolver(await f.makeBundle("a", "candidate-a"), f.model, { value: "", reference: null },
+    undefined, { environmentName: "local", dshhome: home });
+  const first = await f.prepare(solver, "first");
+  await writeFile(join(home, "user-state"), "retained");
+  const second = await f.prepare(solver, "second");
+  expect(first.record.home).toBe(await realpath(home));
+  expect(second.record.home).toBe(first.record.home);
+  expect(await readFile(join(home, "user-state"), "utf8")).toBe("retained");
+}, 60_000);
 
 test("DSH receives the model route through an explicit patch without replacing candidate settings", async () => {
   const f = await setup();
@@ -88,17 +107,17 @@ else {
 }
 `);
   const bundle = await f.makeBundle("model-route", "candidate-a");
-  const solver = new AgentBundleSolver(bundle, { ...f.model, contextWindow: 327680 }, { value: "route-secret", reference: null }, undefined, { environmentName: "local" });
+  const solver = new DshSolver(bundle, { ...f.model, contextWindow: 327680 }, { value: "route-secret", reference: null }, undefined, { environmentName: "local" });
   const result = await f.prepare(solver, "model-route", true);
   expect(result.result?.finalText).toBe("configured route applied");
-  expect(await readFile(join(result.record.home, "model.patch.yaml"), "utf8")).not.toContain("route-secret");
+  expect(result.patch).not.toContain("route-secret");
 }, 60000);
 
 test("Docker keeps its install recipe and ignores host DSH_BIN", async () => {
  const f=await setup(); const bundle=await f.makeBundle("a","a");
  fixture.version = "0.2.2-rc.1";
  vi.stubEnv("DSH_BIN",join(f.root,"missing.js"));
- const solver=new AgentBundleSolver(bundle,f.model,{value:"",reference:null},undefined,{environmentName:"docker"});
+ const solver=new DshSolver(bundle,f.model,{value:"",reference:null},undefined,{environmentName:"docker"});
  try {
   const recipe=await solver.runtimeInstallation(AbortSignal.timeout(15000));
   expect(recipe.commands.some(command=>command.executable==="npm"&&command.args[0]==="ci")).toBe(true);

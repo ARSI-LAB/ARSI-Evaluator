@@ -28,7 +28,8 @@ Start a run with `arsi-evaluator run <yaml>`. The `benchmark` selects the source
 | --- | --- |
 | YAML, profiles, defaults, and environment variables | [Configuration](config.md) |
 | Shared model gateways and direct services | [Magpie setup](gateways.md) |
-| Models, judges, SimpleAgent, AgentBundle, and Dify | [Solvers and model services](solvers.md) |
+| Models, judges, SimpleAgent, DSH, and Dify | [Solvers and model services](solvers.md) |
+| Run with optional resource inputs | [Codex evaluation](deployment/codex-home.md) |
 | Task selection, resume, reports, trajectories, and full DSH tool output | [Daily operations](usage.md) |
 | Inspect attempt trajectories, performance metrics, and feedback in the browser | [Tracer](tracer.md) |
 | Task concurrency, preparation, pipelines, and timeouts | [Concurrency](concurrency.md) |

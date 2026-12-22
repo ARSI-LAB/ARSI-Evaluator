@@ -91,9 +91,9 @@ test("default WorkBuddy selects code and rejects unsupported selectors", () => {
 
 test("nested solver, flat fields and score alias normalize equivalently to explicit configuration", () => {
   const a = resolveConfig("experiment.yaml", user({ name: "deepswe" },
-    { evaluation: { solver: { name: "agentbundle", config: { path: "./bundle" } } }, scheduler: { concurrency: 8 }, environment: { platform: "linux/amd64" }, metrics: ["deepswe-score", "usage"] }), profiles);
+    { evaluation: { solver: { name: "custom-test-solver", config: { path: "./bundle" } } }, scheduler: { concurrency: 8 }, environment: { platform: "linux/amd64" }, metrics: ["deepswe-score", "usage"] }), profiles);
   const b = resolveConfig("experiment.yaml", user({ name: "deepswe", version: "1.1" },
-    { evaluation: { solver: { name: "agentbundle", service: "default", config: { path: "./bundle" } } }, scheduler: { name: "local", config: { concurrency: 8 } }, environment: { name: "docker", config: { platform: "linux/amd64" } },
+    { evaluation: { solver: { name: "custom-test-solver", service: "default", config: { path: "./bundle" } } }, scheduler: { name: "local", config: { concurrency: 8 } }, environment: { name: "docker", config: { platform: "linux/amd64" } },
       metrics: [{ name: "harbor-score", config: { dimensions: ["f2p", "p2p", "partial"] } }, "usage"], run: { onError: "continue", timeoutSeconds: 18000 } }), profiles);
   expect(fingerprint(a)).toBe(fingerprint(b));
   expect(() => user("deepswe", { scheduler: { concurrency: 2, config: { concurrency: 3 } } })).toThrow(/duplicates/);
@@ -111,7 +111,7 @@ test("default service chooses default, then unique, and errors for ambiguity or 
 test("profile inheritance, implementation changes and CLI precedence are isolated across resolutions", () => {
   const extra: ConfigProfile = { id: "custom", role: "benchmark", extends: "deepswe", plugin: { name: "fixture", config: { flag: true } },
     defaults: { scheduler: { name: "local", config: { concurrency: 2 } } } };
-  const result = resolveConfig("experiment.yaml", user("custom", { evaluation: { solver: { name: "agentbundle", config: { path: "./bundle" } } }, scheduler: { concurrency: 4 } }), catalog(extra), { model: "override" });
+  const result = resolveConfig("experiment.yaml", user("custom", { evaluation: { solver: { name: "custom-test-solver", config: { path: "./bundle" } } }, scheduler: { concurrency: 4 } }), catalog(extra), { model: "override" });
   expect(result.benchmark).toEqual({ name: "fixture", config: { flag: true } });
   expect(result.scheduler.config.concurrency).toBe(4);
   expect(result.services.default?.name).toBe("override");
@@ -122,18 +122,18 @@ test("profile inheritance, implementation changes and CLI precedence are isolate
 });
 
 test("solver profiles resolve public aliases into registered implementations", () => {
-  const extra: ConfigProfile = { id: "my-agent", role: "solver", plugin: { name: "agentbundle", config: { path: "./default-bundle" } } };
+  const extra: ConfigProfile = { id: "my-agent", role: "solver", plugin: { name: "custom-test-solver", config: { path: "./default-bundle" } } };
   expect(resolveConfig("experiment.yaml", user("deepswe", { evaluation: { solver: { name: "my-agent", config: { path: "./override-bundle" } } } }), catalog(extra)).components.solver)
-    .toEqual({ name: "agentbundle", config: { path: "./override-bundle" }, service: "default" });
+    .toEqual({ name: "custom-test-solver", config: { path: "./override-bundle" }, service: "default" });
 });
 
 test("overriding only a service preserves Benchmark-owned solver defaults over the Solver profile", () => {
-  const solver: ConfigProfile = { id: "default-agent", role: "solver", plugin: { name: "agentbundle", config: { path: "./solver-default" } } };
+  const solver: ConfigProfile = { id: "default-agent", role: "solver", plugin: { name: "custom-test-solver", config: { path: "./solver-default" } } };
   const benchmark: ConfigProfile = { id: "with-agent", role: "benchmark", extends: "deepswe", defaults: {
     components: { solver: { name: "default-agent", config: { path: "./benchmark-default" } } },
   } };
   const config = parseUserConfig({ services: { ...services, other: services.default }, benchmark: "with-agent", evaluation: { solver: { service: "other" } } });
-  expect(resolveConfig("experiment.yaml", config, catalog(solver, benchmark)).components.solver).toEqual({ name: "agentbundle", config: { path: "./benchmark-default" }, service: "other" });
+  expect(resolveConfig("experiment.yaml", config, catalog(solver, benchmark)).components.solver).toEqual({ name: "custom-test-solver", config: { path: "./benchmark-default" }, service: "other" });
 });
 
 test("metric aliases expose their inherited dimensions with accurate profile provenance", async () => {

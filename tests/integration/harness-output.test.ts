@@ -1,5 +1,5 @@
 import { execFile, spawn } from "node:child_process";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
@@ -27,8 +27,10 @@ afterEach(async () => { for (const root of roots.splice(0)) await rm(root, { rec
 
 test.each(["length", "max_tokens", "empty", "stop"])("DeepAgents runner preserves %s terminal output", async reason => {
   const value = await context();
+  await mkdir(join(value.paths.root, "helpers"));
+  await writeFile(join(value.paths.root, "helpers", "__init__.py"), "from types import SimpleNamespace\n");
   await writeFile(join(value.paths.root, "agent.py"), `
-from types import SimpleNamespace
+from helpers import SimpleNamespace
 def build_agent_for_run(*, policy, mcp_servers, skills_directories, tools, middleware):
     message = SimpleNamespace(type="ai", content=${reason === "empty" ? '""' : '"partial"'}, tool_calls=[],
         usage_metadata={"input_tokens": 3, "output_tokens": 8},
@@ -37,8 +39,10 @@ def build_agent_for_run(*, policy, mcp_servers, skills_directories, tools, middl
 `);
   // The real runner owns stdin; use a small Python launcher to supply it.
   const { stdout } = await exec(python, ["-c", "import io,json,runpy,sys;sys.stdin=io.StringIO(json.dumps(dict(prompt='task',media=[])));sys.argv=sys.argv[1:];runpy.run_path(sys.argv[0],run_name='__main__')",
-    resolve("src/runtimes/deepagents/assets/runner.py"), "--bundle-dir", value.paths.root, "--factory-module", "agent.py"],
-  { cwd: value.paths.root, signal: value.signal, encoding: "utf8" });
+    resolve("src/runtimes/deepagents/assets/runner.py"), "--graph-dir", value.paths.root, "--factory-module", "agent.py"],
+  { cwd: value.paths.root, signal: value.signal, encoding: "utf8", env: { ...process.env, PYTHONDONTWRITEBYTECODE: "", PYTHONPYCACHEPREFIX: "" } });
+  expect(await readdir(value.paths.root)).not.toContain("__pycache__");
+  expect(await readdir(join(value.paths.root, "helpers"))).toEqual(["__init__.py"]);
   const warnings: unknown[] = [];
   const result = await consumeDsh(handle(stdout, 0), { ...value, warning: warning => warnings.push(warning) }, "", undefined, "DEEPAGENTS");
   expect(result.finalText).toBe(reason === "empty" ? "" : "partial");
@@ -69,7 +73,7 @@ def build_agent_for_run(*, policy, mcp_servers, skills_directories, tools, middl
     return SimpleNamespace(invoke=invoke)
 `);
   const child = spawn(python, [resolve("src/runtimes/deepagents/assets/runner.py"),
-    "--bundle-dir", value.paths.root, "--factory-module", "agent.py"], { cwd: value.paths.root, stdio: ["pipe", "pipe", "pipe"] });
+    "--graph-dir", value.paths.root, "--factory-module", "agent.py"], { cwd: value.paths.root, stdio: ["pipe", "pipe", "pipe"] });
   const processHandle: ProcessHandle = {
     stdout: child.stdout,
     stderr: child.stderr,

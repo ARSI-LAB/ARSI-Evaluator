@@ -1,3 +1,4 @@
+import { localJiuwenswarmProcess } from "../../src/runtimes/jiuwenswarm/build.js";
 import { expect, test } from "vitest";
 import { chmod, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -13,10 +14,10 @@ test("pins the semver form of the companion runtime within the declared range", 
   expect(JIUWENSWARM_VERSION).toBe("0.2.5");
 });
 
-test("materializes the AgentBundle SDK and image bridge without installing the host Harness", async () => {
+test("materializes the resource installer and image bridge without installing the host Harness", async () => {
   const installation = await jiuwenswarmRuntimeInstallation(new AbortController().signal);
   expect(installation.commands).toEqual([]);
-  expect(installation.files.map(file => file.target)).toContain("agentbundle/run.mjs");
+  expect(installation.files.map(file => file.target)).toContain("jiuwenswarm/assets/install.mjs");
   expect(installation.files.map(file => file.target)).toContain("jiuwenswarm/multimodal-runner.py");
   expect(installation.probes.length).toBeGreaterThanOrEqual(1);
   expect(installation.id).toMatch(/^jiuwenswarm:/);
@@ -30,6 +31,11 @@ test("resolves the host jiuwenswarm process without probing", async () => {
     await mkdir(dirname(bin), { recursive: true });
     await writeFile(bin, "#!/bin/sh\n");
     await chmod(bin, 0o755);
+    const snapshot = join(root, "no-venv");
+    expect(await localJiuwenswarmProcess(snapshot, "")).toBeUndefined();
+    expect(await localJiuwenswarmProcess(snapshot, bin)).toEqual({command:bin,source:"JIUWENSWARM_BIN"});
+    expect((await localJiuwenswarmProcess(root, "missing"))?.command).toBe(bin);
+    await expect(localJiuwenswarmProcess(snapshot,"relative")).rejects.toThrow(/absolute/);
     expect(await resolveJiuwenswarmCommand({ JIUWENSWARM_CHECKOUT: root })).toEqual({
       command: bin,
       source: "JIUWENSWARM_CHECKOUT",

@@ -33,7 +33,7 @@ pnpm add -g .
 arsi-evaluator --help
 ```
 
-看到帮助信息即安装成功。安装依赖时，pnpm 会从 GitHub 下载 [AgentBundle SDK](https://github.com/ARSI-LAB/agentbundle) 并自动构建 SDK 和 Evaluator，无需再执行 `pnpm build`。`pnpm add -g .` 将全局命令链接到本地仓库，请保留仓库目录及其依赖。
+看到帮助信息即安装成功。`pnpm add -g .` 将全局命令链接到本地仓库，请保留仓库目录及其依赖。
 
 顶层 `--help` 列出各命令用途。使用 `arsi-evaluator run --help` 查看运行参数，使用 `arsi-evaluator cleanup images --help` 查看嵌套命令；各命令的帮助会列出位置参数和选项含义。
 

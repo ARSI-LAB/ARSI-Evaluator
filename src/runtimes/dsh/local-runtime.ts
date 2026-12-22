@@ -7,7 +7,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { delimiter, isAbsolute, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { cliOutput, AgentBundleError } from "../agentbundle/cli.js";
+import { cliOutput, RuntimeError } from "../shared/runtime-process.js";
 import { startLocalProcess } from "../../infrastructure/process/local.js";
 
 // Match the module base and exports used by multimodal-runner.mjs without importing user code.
@@ -60,16 +60,16 @@ export async function selectLocalDsh(env: NodeJS.ProcessEnv): Promise<Omit<Local
   let args: string[] = [];
   let extraEnv: Record<string, string> = {};
   if (entry !== undefined) {
-    if (!isAbsolute(entry) || !await file(entry)) throw new AgentBundleError("ENV_RUNTIME_INSTALL_FAILED", "DSH_BIN must point to an existing absolute file");
+    if (!isAbsolute(entry) || !await file(entry)) throw new RuntimeError("ENV_RUNTIME_INSTALL_FAILED", "DSH_BIN must point to an existing absolute file");
   } else if (env.DSH_CHECKOUT !== undefined) {
     source = "DSH_CHECKOUT";
     const checkout = env.DSH_CHECKOUT;
-    if (!isAbsolute(checkout)) throw new AgentBundleError("ENV_RUNTIME_INSTALL_FAILED", "DSH_CHECKOUT must be absolute");
+    if (!isAbsolute(checkout)) throw new RuntimeError("ENV_RUNTIME_INSTALL_FAILED", "DSH_CHECKOUT must be absolute");
     entry = join(checkout, "apps", "cli", "lib", "bin.js");
     if (!await file(entry)) {
       entry = join(checkout, "apps", "cli", "src", "bin.ts");
       const loader = join(checkout, "node_modules", "tsx", "dist", "esm", "index.mjs");
-      if (!await file(entry) || !await file(loader)) throw new AgentBundleError("ENV_RUNTIME_INSTALL_FAILED", "DSH_CHECKOUT requires a built CLI or tsx and the CLI source");
+      if (!await file(entry) || !await file(loader)) throw new RuntimeError("ENV_RUNTIME_INSTALL_FAILED", "DSH_CHECKOUT requires a built CLI or tsx and the CLI source");
       args = ["--import", loader];
       extraEnv = { TSX_TSCONFIG_PATH: join(checkout, "tsconfig.json") };
     }
@@ -86,7 +86,7 @@ export async function selectLocalDsh(env: NodeJS.ProcessEnv): Promise<Omit<Local
         }
       }
     }
-    if (!entry) throw new AgentBundleError("ENV_RUNTIME_INSTALL_FAILED", "Cannot find dsh on PATH; install it yourself or set DSH_BIN or DSH_CHECKOUT. Evaluator does not install local DSH.");
+    if (!entry) throw new RuntimeError("ENV_RUNTIME_INSTALL_FAILED", "Cannot find dsh on PATH; install it yourself or set DSH_BIN or DSH_CHECKOUT. Evaluator does not install local DSH.");
   }
   entry = await realpath(entry);
   const javascript = /\.[cm]?[jt]s$/i.test(entry);
@@ -118,7 +118,7 @@ export async function inspectLocalDsh(env: NodeJS.ProcessEnv, signal: AbortSigna
       inheritEnv: false, input: null,
     }, AbortSignal.any([signal, AbortSignal.timeout(30_000)]));
     const version = output.trim().match(/(?:^|\s)(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)(?:\s|$)/)?.[1];
-    if (!version) throw new AgentBundleError("ENV_RUNTIME_INSTALL_FAILED", "Selected DSH --version did not return a semantic version");
+    if (!version) throw new RuntimeError("ENV_RUNTIME_INSTALL_FAILED", "Selected DSH --version did not return a semantic version");
     return { ...selected, version };
   } finally { await rm(directory, { recursive: true, force: true }); }
 }

@@ -7,49 +7,45 @@ import { createHash } from "node:crypto";
 import { lstat, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join, posix } from "node:path";
 import { pathToFileURL } from "node:url";
-import { parse as parseYaml } from "yaml";
+
 
 import type { EnvironmentSession } from "../../core/contracts/environment.js";
 import type { PreparedSolver } from "../../domains/harness/contracts/solver.js";
 import type { AttemptContext } from "../../core/contracts/component.js";
 
 import { canonicalJson } from "../../core/results/run-manifest.js";
-import { AgentBundleError, cliJson, cliOutput, parseInstalledBundle, parseVerifiedBundle, type VerifiedBundle } from "../agentbundle/cli.js";
+import { RuntimeError, cliJson, cliOutput } from "../shared/runtime-process.js";
+import type { ResourceIdentity } from "../shared/resource-tree.mjs";
 
 import { consumeDsh } from "../dsh/protocol.js";
 import { deepagentsModelBinding } from "./model.js";
-import { DEEPAGENTS_DOCKER_BUNDLE_TARGET, DEEPAGENTS_DOCKER_HOME_TARGET, DEEPAGENTS_VERSION } from "./runtime.js";
+import {
+  DEEPAGENTS_DOCKER_RESOURCES_TARGET,
+  DEEPAGENTS_DOCKER_HOME_TARGET,
+  DEEPAGENTS_VERSION,
+  resolveDeepagentsPythonRuntime,
+} from "./runtime.js";
 
 import { acquireRuntimeLock } from "../../infrastructure/runtime-installation/lock.js";
 import { runtimeProcessEnvironment } from "../../infrastructure/process/local.js";
 
-import { type BundlePreparation, sameCandidate, hasCode, claimPersistentState, preparedAttempt } from "../agentbundle/preparation-state.js";
-
-function assertOptions(options: BundlePreparation["options"]): void {
-  if (options.dshhome !== undefined || options.dshprofile !== undefined) {
-    throw new AgentBundleError(
-      "ENV_RUNTIME_INSTALL_FAILED",
-      "dshhome and dshprofile configure the DSH harness and are not accepted for deepagents bundles",
-    );
-  }
-}
+import { type HarnessPreparation, checkStagedDigest, hasCode, claimPersistentState, preparedAttempt } from "../shared/preparation-state.js";
 
 export async function prepareDeepagentsDocker(
-  preparation: BundlePreparation,
+  preparation: HarnessPreparation,
   session: EnvironmentSession,
   context: AttemptContext,
-  candidate: VerifiedBundle,
+  candidate: ResourceIdentity,
 ): Promise<PreparedSolver> {
   preparation = { ...preparation, model: await resolveModelInput(preparation.model) };
-  assertOptions(preparation.options);
-  const factoryModule = candidate.factoryModule;
-  if (!factoryModule) throw new AgentBundleError("CONFIG_INVALID", "DeepAgents bundle has no verified run factory");
+  const factoryModule = "factoryModule" in candidate ? candidate.factoryModule : undefined;
+  if (typeof factoryModule !== "string" || !factoryModule) throw new RuntimeError("CONFIG_INVALID", "DeepAgents graph has no verified run factory");
   const runtime = session.runtime!;
   const version = preparation.harnessVersion ?? DEEPAGENTS_VERSION;
   if (runtime.persistent)
-    throw new AgentBundleError("ENV_RUNTIME_INSTALL_FAILED", "deepagents docker preparation requires the docker environment");
+    throw new RuntimeError("ENV_RUNTIME_INSTALL_FAILED", "deepagents docker preparation requires the docker environment");
   const root = runtime.root;
-  const bundle = posix.join(root, DEEPAGENTS_DOCKER_BUNDLE_TARGET);
+  const resources = posix.join(root, DEEPAGENTS_DOCKER_RESOURCES_TARGET);
   const home = posix.join(root, DEEPAGENTS_DOCKER_HOME_TARGET);
   const python = posix.join(home, "bin", "python");
   const runner = posix.join(root, "deepagents", "runner.py");
@@ -57,16 +53,14 @@ export async function prepareDeepagentsDocker(
   const start = session.start.bind(session);
   const command = (args: string[]) => ({
     executable: "node",
-    args: [posix.join(root, "agentbundle", "run.mjs"), "--json", ...args, "--harness-version", version],
+    args: [posix.join(root, "deepagents", "assets", "install.mjs"), ...args],
     cwd: root,
     env: preparation.network?.environment("runtime", containerEnv, "container") ?? containerEnv,
     inheritEnv: false,
     input: null,
   });
-  const verified = parseVerifiedBundle(
-    await cliJson(start, command(["verify", bundle, "--expect-digest", candidate.digest]), context.signal),
-  );
-  sameCandidate(candidate, verified);
+  // The image already contains the environment. Verify only the graph and its inputs.
+  checkStagedDigest(candidate, await cliJson(start, command([resources, "", candidate.digest]), context.signal));
   const probed = (
     await cliOutput(
       start,
@@ -82,13 +76,13 @@ export async function prepareDeepagentsDocker(
     )
   ).trim();
   if (probed !== version) {
-    throw new AgentBundleError(
+    throw new RuntimeError(
       "SOURCE_CHANGED",
       `the installed deepagents version ${JSON.stringify(probed)} does not match ${version}`,
     );
   }
   // openai/truststore verifies against the system CA store, which slim task
-  // images often lack (no ca-certificates); the venv's certifi bundle is the
+  // images often lack (no ca-certificates); the venv's certifi CA file is the
   // same trust anchor the httpx stack uses, so export it when present.
   const certifi = (
     await cliOutput(
@@ -105,13 +99,6 @@ export async function prepareDeepagentsDocker(
     ).catch(() => undefined)
   )?.trim();
   context.signal.throwIfAborted();
-  // profile/installationId mirror the SDK registry record (manifest.name +
-  // short digest); the baked install never runs the CLI installer, so the
-  // identity comes from the verified candidate and the image runtime.
-  const manifest = parseYaml(await readFile(join(preparation.path, "bundle.yaml"), "utf8")) as { name?: unknown };
-  const profile = typeof manifest.name === "string" ? manifest.name : "";
-  if (profile === "")
-    throw new AgentBundleError("SOLVER_PROTOCOL_INVALID", "deepagents bundle.yaml must declare a string name");
   const identity = createHash("sha256")
     .update(canonicalJson({ kind: "deepagents-docker", candidate, runtime: runtime.identity }))
     .digest("hex");
@@ -120,11 +107,9 @@ export async function prepareDeepagentsDocker(
     join(context.paths.execution, "installation.json"),
     JSON.stringify({
       digest: candidate.digest,
-      harness: verified.harness,
-      home,
-      profile,
-      reused: true,
-      installationId: `${profile}-${candidate.digest.slice("sha256:".length, "sha256:".length + 8)}`,
+      harness: candidate.harness,
+      factoryModule,
+      imagePrepared: true,
       runtimeIdentity: runtime.identity,
       preparationIdentity: identity,
     }),
@@ -143,7 +128,7 @@ export async function prepareDeepagentsDocker(
       start(
         {
           executable: python,
-          args: [runner, "--bundle-dir", bundle, "--factory-module", factoryModule, "--json"],
+          args: [runner, "--graph-dir", resources, "--factory-module", factoryModule, "--json"],
           cwd: session.workdir,
           env: {
             PATH: "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
@@ -166,38 +151,40 @@ export async function prepareDeepagentsDocker(
 }
 
 export async function prepareDeepagentsLocal(
-  preparation: BundlePreparation & { deepagentsTarget?: string },
+  preparation: HarnessPreparation & { deepagentsTarget?: string },
   session: EnvironmentSession,
   context: AttemptContext,
-  candidate: VerifiedBundle,
+  candidate: ResourceIdentity,
 ): Promise<PreparedSolver> {
   preparation = { ...preparation, model: await resolveModelInput(preparation.model) };
-  assertOptions(preparation.options);
-  const factoryModule = candidate.factoryModule;
-  if (!factoryModule) throw new AgentBundleError("CONFIG_INVALID", "DeepAgents bundle has no verified run factory");
+  const factoryModule = "factoryModule" in candidate ? candidate.factoryModule : undefined;
+  if (typeof factoryModule !== "string" || !factoryModule) throw new RuntimeError("CONFIG_INVALID", "DeepAgents graph has no verified run factory");
   const runtime = session.runtime!;
   // venv creation, editable installs and the POSIX venv layout are only
   // provided for managed local runtimes in this release.
   if (!runtime.persistent)
-    throw new AgentBundleError(
+    throw new RuntimeError(
       "ENV_RUNTIME_INSTALL_FAILED",
-      "deepagents bundles require the local environment in this release",
+      "deepagents requires the local environment in this release",
     );
   const stateRoot = runtime.stateRoot;
   if (stateRoot === undefined)
-    throw new AgentBundleError(
+    throw new RuntimeError(
       "ENV_RUNTIME_INSTALL_FAILED",
-      "agentbundle requires an environment-prepared state directory",
+      "runtime requires an environment-prepared state directory",
     );
   const node = process.execPath;
   // Model binding is per-attempt environment, not home content: different
   // model configurations safely share one installation home.
   const binding = deepagentsModelBinding(preparation.model);
+  // The installer chooses pip by the presence of PYTHON_BIN. Forward only the
+  // selected tool, including Python discovered on PATH when uv is unavailable.
+  const installer = await resolveDeepagentsPythonRuntime(context.signal);
   const identity = createHash("sha256")
-    .update(canonicalJson({ kind: "deepagents", candidate, runtime: runtime.identity }))
+    .update(canonicalJson({ kind: "deepagents", candidate, runtime: runtime.identity, installer }))
     .digest("hex");
   let state = join(stateRoot, identity.slice(0, 24));
-  const cli = join(runtime.root, "agentbundle", "run.mjs");
+  const installerEntry = join(runtime.root, "deepagents", "assets", "install.mjs");
   const runner = join(runtime.root, "deepagents", "runner.py");
   const constraints = join(runtime.root, "deepagents", "constraints.txt");
   const version = preparation.harnessVersion ?? DEEPAGENTS_VERSION;
@@ -205,22 +192,20 @@ export async function prepareDeepagentsLocal(
     ...runtimeProcessEnvironment(),
     HOME: state,
     USERPROFILE: state,
-    AGENT_BUNDLE_REGISTRY: join(state, "registry.json"),
     // Deterministic installs: pip/uv must resolve the pinned harness version
     // recorded by the post-install probe, never a drifting range resolution.
     UV_CONSTRAINT: constraints,
     PIP_CONSTRAINT: constraints,
-    // Managed interpreters and package caches are shared across bundle homes
+    // Managed interpreters and package caches are shared across virtual environments
     // inside the managed state root instead of re-downloaded per identity.
     UV_PYTHON_INSTALL_DIR: join(stateRoot, ".uv-python"),
     UV_CACHE_DIR: join(stateRoot, ".uv-cache"),
-    ...(process.env.UV_BIN === undefined ? {} : { UV_BIN: process.env.UV_BIN }),
-    ...(process.env.PYTHON_BIN === undefined ? {} : { PYTHON_BIN: process.env.PYTHON_BIN }),
+    ...(installer.source === "uv" ? { UV_BIN: installer.command } : { PYTHON_BIN: installer.command }),
   };
   const start = session.start.bind(session);
   const command = (args: string[]) => ({
     executable: node,
-    args: [cli, "--json", ...args, "--harness-version", version],
+    args: [installerEntry, ...args],
     cwd: runtime.root,
     env: preparation.network?.environment("runtime", env, runtime.persistent ? "host" : "container") ?? env,
     inheritEnv: false,
@@ -263,22 +248,14 @@ export async function prepareDeepagentsLocal(
     }
     env.HOME = state;
     env.USERPROFILE = state;
-    env.AGENT_BUNDLE_REGISTRY = join(state, "registry.json");
-    const bundle = preparation.path;
-    const verified = parseVerifiedBundle(
-      await cliJson(start, command(["verify", bundle, "--expect-digest", candidate.digest]), context.signal),
-    );
-    sameCandidate(candidate, verified);
-    const installed = parseInstalledBundle(
-      await cliJson(start, command(["install", bundle, "--home", state]), context.signal),
-    );
-    sameCandidate(candidate, installed);
-    if (installed.home !== state)
-      throw new AgentBundleError("SOLVER_PROTOCOL_INVALID", "CLI installed outside the requested home");
+    const resources = preparation.path;
+    if (!resources) throw new RuntimeError("CONFIG_INVALID", "Missing DeepAgents graph directory");
+    const staged = await cliJson(start, command([resources, state, candidate.digest]), context.signal);
+    const { reused } = checkStagedDigest(candidate, staged);
+    const installed = { ...candidate, reused };
     state = await claimPersistentState(stateRoot, state, identity);
     env.HOME = state;
     env.USERPROFILE = state;
-    env.AGENT_BUNDLE_REGISTRY = join(state, "registry.json");
     const python = join(state, "bin", "python");
     const probed = (
       await cliOutput(
@@ -295,7 +272,7 @@ export async function prepareDeepagentsLocal(
       )
     ).trim();
     if (probed !== version) {
-      throw new AgentBundleError(
+      throw new RuntimeError(
         "SOURCE_CHANGED",
         `the installed deepagents version ${JSON.stringify(probed)} does not match ${version}`,
       );
@@ -313,7 +290,7 @@ export async function prepareDeepagentsLocal(
         start(
           {
             executable: python,
-            args: [runner, "--bundle-dir", bundle, "--factory-module", factoryModule, "--json"],
+            args: [runner, "--graph-dir", resources, "--factory-module", factoryModule, "--json"],
             cwd: session.workdir,
             env: {
               ...env,
@@ -336,7 +313,7 @@ export async function prepareDeepagentsLocal(
   }
 }
 
-async function deepagentsInput(preparation: BundlePreparation, input: PublicTask, session: EnvironmentSession, context: AttemptContext) {
+async function deepagentsInput(preparation: HarnessPreparation, input: PublicTask, session: EnvironmentSession, context: AttemptContext) {
   const { model, options } = preparation;
   requireInputModalities(input, model.inputModalities ?? ["text"]);
   const media = await loadAttachments(input, session, context);

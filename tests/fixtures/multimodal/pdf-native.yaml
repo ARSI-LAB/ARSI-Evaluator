@@ -14,6 +14,7 @@ output:
   directory: ../../../.scratch/multimodal-pdf-native
 evaluation:
   solver:
-    name: agentbundle
+    name: deepagents
     config:
-      path: ${DEEPAGENTS_BUNDLE_PATH}
+      resources:
+        path: ${DEEPAGENTS_RESOURCES_PATH}

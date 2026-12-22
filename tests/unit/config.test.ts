@@ -151,7 +151,7 @@ test.each(["solveTimeoutSeconds", "verifyTimeoutSeconds"])("phase ceiling %s rej
 });
 
 test.each([
-  ["gsm8k", "gsm8k-agentbundle.yaml", "gsm8k", "gsm8k-agentbundle"],
+  ["gsm8k", "gsm8k-dsh.yaml", "gsm8k", "gsm8k-dsh"],
   ["deepswe", "experiment.v2.yml", "deepswe", "experiment.v2"],
   [{ name: "workbuddy", scenario: "office" }, "Office 评测.YAML", "workbuddy", "Office 评测"],
 ] as const)("default output groups %j and %s beneath the repository results directory", async (benchmark, filename, name, stem) => {

@@ -58,7 +58,7 @@ def build_agent_for_run(*, policy, mcp_servers, skills_directories, tools, middl
     assert reasoning_effort == "max", reasoning_effort
     return Graph()
 """, encoding="utf-8")
-    command = [sys.executable, str(runner), "--bundle-dir", directory, "--factory-module", "agent.py"]
+    command = [sys.executable, str(runner), "--graph-dir", directory, "--factory-module", "agent.py"]
     result = subprocess.run(command, input=json.dumps({"prompt": "hello", "reasoningEffort": "max"}),
                             text=True, capture_output=True, check=True)
     assert json.loads(result.stdout.splitlines()[-1]) == {"type": "final", "text": "complete"}

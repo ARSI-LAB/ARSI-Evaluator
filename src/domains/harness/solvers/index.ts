@@ -1,6 +1,3 @@
-import { access } from "node:fs/promises";
-import { AgentBundleSolver, parseAgentBundleConfig } from "./agentbundle.js";
-import { bundleRuntimeInput, inspectBundleHarness } from "../../../runtimes/agentbundle/harness-source.js";
 import {solverCapabilities} from "./capabilities.js";
 import { boundEnginePath, boundResourcePath, withNativeResources } from "./runtime-resources.js";
 import type { SolverSource } from "../../../runtimes/shared/solver-source.js";
@@ -21,7 +18,12 @@ import type { Context } from "@deepseek-ai/cordis";
 import { SimpleAgentSolver, parseSimpleAgentConfig } from "./simpleagent.js";
 import { ChoiceLogprobsSolver, parseChoiceLogprobsConfig } from "./choice-logprobs.js";
 import type { HarnessConfig, HarnessOptions } from "./prepared-harness.js";
+import { DshSolver, parseDshConfig } from "./dsh.js";
 import { PiSolver, parsePiConfig } from "./pi.js";
+import { HermesSolver, parseHermesConfig } from "./hermes.js";
+import { JiuwenswarmSolver, parseJiuwenswarmConfig } from "./jiuwenswarm.js";
+import { DeepagentsSolver, parseDeepagentsConfig, defaultGraph } from "./deepagents.js";
+import { DifySolver, parseDifyConfig } from "./dify.js";
 
 import { bindComponentService, type PluginFactoryContext } from "../../../core/contracts/plugin.js";
 import { CodexSolver, parseCodexConfig } from "./codex.js";
@@ -287,47 +289,26 @@ export function apply(ctx: Context): void {
     { inspectRuntime: inspectBuiltin("builtin") },
   );
 
-  ctx.evaluator.registerComponent(solverContract,
-    "agentbundle",
-    parseAgentBundleConfig,
-    async (config, runtime) => {
-      const selected = await frozenSource(config.runtime, runtime.solverRuntimeBinding?.path);
-      const bound = bindComponentService(runtime);
-      const solver = new AgentBundleSolver(runtime.resolvePath(config.path), bound.model, bound.auth, undefined, {
-        limits: {
-          ...(config.maxTokens === undefined ? {} : { maxTokens: config.maxTokens }),
-          ...(config.maxTurns === undefined ? {} : { maxTurns: config.maxTurns }),
-          ...(config.contextWindow === undefined ? {} : { contextWindow: config.contextWindow }),
-        },
-        environmentName: runtime.environmentName ?? "local",
-        ...(selected === undefined ? {} : { runtime: selected, configDirectory: runtime.configDirectory,
-          ...(runtime.solverRuntimeBinding ? { frozen: runtime.solverRuntimeBinding.path } : {}) }),
-        ...pickSolverToolPolicy(config),
-        ...(config.dshhome === undefined ? {} : { dshhome: runtime.resolvePath(config.dshhome) }),
-        ...(config.dshprofile === undefined ? {} : { dshprofile: config.dshprofile }),
-        ...(config.hermeshome === undefined ? {} : { hermeshome: runtime.resolvePath(config.hermeshome) }),
-        ...(config.jiuwenswarmTimeoutSeconds === undefined ? {} : { jiuwenswarmTimeoutSeconds: config.jiuwenswarmTimeoutSeconds }),
-        ...(config.pi === undefined ? {} : { pi: config.pi }),
-        ...(config.dify === undefined ? {} : { dify: {
-          ...config.dify,
-          ...(config.dify.registryPath === undefined ? {} : { registryPath: runtime.resolvePath(config.dify.registryPath) }),
-        } }),
-      }, runtime.network);
-      ctx.effect(() => () => solver.dispose(), "AgentBundle staging lifecycle");
-      return solver;
-    },
-    { solverRuntimeInput: (config, directory, signal, network, environment) => {
-      const parsed = parseAgentBundleConfig(config);
-      return bundleRuntimeInput(parsed.path, parsed.runtime, directory, signal, network, environment);
-    } },
-    { inspectRuntime: (config, { experiment, directory, environment, signal }) =>
-      inspectBundleHarness(resolve(directory, config.path), config.runtime, directory, environment, experiment.environment.name, signal,
-        pickSolverToolPolicy(config)),
-    async doctor(config, { experiment, directory, check }) {
-      if (experiment.scheduler.name !== "ray") await check("AgentBundle path", () => access(resolve(directory, config.path)));
-    } },
-  );
+  registerPrepared(ctx, parseDshConfig, DshSolver, (c, r) => ({
+    ...c,
+    ...(c.dshhome ? { dshhome: r.resolvePath(c.dshhome) } : {}),
+  }));
   registerPrepared(ctx, parsePiConfig, PiSolver);
+  registerPrepared(ctx, parseHermesConfig, HermesSolver, (c, r) => ({
+    ...c,
+    ...(c.hermeshome ? { hermeshome: r.resolvePath(c.hermeshome) } : {}),
+  }));
+  registerPrepared(ctx, parseJiuwenswarmConfig, JiuwenswarmSolver, (c, r) => ({
+    ...c,
+    ...(c.jiuwenswarmhome ? { jiuwenswarmhome: r.resolvePath(c.jiuwenswarmhome) } : {}),
+  }));
+  registerPrepared(ctx, parseDeepagentsConfig, DeepagentsSolver, undefined, defaultGraph);
+  registerPrepared(ctx, parseDifyConfig, DifySolver, (c, r) => ({
+    ...c,
+    ...(c.dify?.registryPath
+      ? { dify: { ...c.dify, registryPath: r.resolvePath(c.dify.registryPath) } }
+      : {}),
+  }));
   ctx.evaluator.registerComponent(
     solverContract,
     "simpleagent",

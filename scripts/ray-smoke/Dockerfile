@@ -17,8 +17,6 @@ WORKDIR /opt/evaluator
 COPY dist/runtimes/pi/runtime-package.json ./package.json
 COPY dist/runtimes/pi/runtime-lock.json ./package-lock.json
 RUN npm ci --omit=dev --ignore-scripts --registry="${NPM_CONFIG_REGISTRY}"
-COPY node_modules/agent-bundle-core/package.json ./node_modules/agent-bundle-core/package.json
-COPY node_modules/agent-bundle-core/dist ./node_modules/agent-bundle-core/dist
 COPY dist/infrastructure/ray/python/requirements.txt ./ray-requirements.txt
 RUN pip install --no-cache-dir -r ray-requirements.txt "ray[default]==2.58.0"
 COPY dist ./dist

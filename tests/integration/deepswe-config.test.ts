@@ -1,3 +1,4 @@
+import {parsePiConfig} from "../../src/domains/harness/solvers/pi.js";
 import { dirname, resolve } from "node:path";
 import { expect, test } from "vitest";
 import { loadConfig } from "../../src/application/config.js";
@@ -5,12 +6,13 @@ import { bootstrap } from "../../src/application/plugins/bootstrap.js";
 import { runtimeBinding } from "../../src/core/policies/service-bindings.js";
 import { RayJobsDeployment } from "../../src/application/ray/deployment.js";
 import { RayScheduler } from "../../src/plugins/schedulers/ray/scheduler.js";
-import { resolveManagedLocalBundlePath } from "../../src/application/ray/managed-local.js";
-import { AgentBundleSolver, parseAgentBundleConfig } from "../../src/domains/harness/solvers/agentbundle.js";
+import { inspectResources } from "../../src/domains/harness/solvers/capabilities.js";
+import { DshSolver, parseDshConfig } from "../../src/domains/harness/solvers/dsh.js";
 
 const playbook = (file: string) => resolve("playbook", file.startsWith("deepswe") ? "deepswe" : "workbuddy", file);
 
 const environment = {
+  PI_RESOURCES: resolve(".scratch/my-pi"),
   JUDGE_MODEL_NAME: "judge",
   JUDGE_MODEL_ENDPOINT: "https://judge.invalid/v1",
   JUDGE_MODEL_API_KEY: "judge-secret",
@@ -23,7 +25,7 @@ const environment = {
 test.each([
   ["deepswe-simpleagent.yaml", "local", "simpleagent"],
   ["deepswe-ray.yaml", "ray", "simpleagent"],
-  ["deepswe-agentbundle-ray.yaml", "ray", "agentbundle"],
+  ["deepswe-dsh-ray.yaml", "ray", "dsh"],
 ] as const)("DeepSWE playbook %s selects Harbor with the %s scheduler and %s solver", async (file, scheduler, solver) => {
   const loaded = await loadConfig(playbook(file), {}, environment);
   expect(loaded.experiment).toMatchObject({
@@ -62,61 +64,50 @@ test("explicit Ray Client configuration still selects the Ray Client scheduler",
 });
 
 test("the DeepSWE DSH bundle verifies with pinned provenance", async () => {
-  const loaded = await loadConfig(resolve("playbook/deepswe/deepswe-agentbundle-ray.yaml"), {}, environment);
-  expect(parseAgentBundleConfig(loaded.experiment.components.solver?.config)).toEqual({ path: "./bundles/dsh-deepswe" });
+  const loaded = await loadConfig(resolve("playbook/deepswe/deepswe-dsh-ray.yaml"), {}, environment);
+  expect(parseDshConfig(loaded.experiment.components.solver?.config)).toEqual({ path: "../resources/dsh-deepswe" });
   const { model, auth } = runtimeBinding(loaded);
-  const bundle = resolve("tests/fixtures/agentbundle/dsh-deepswe");
-  const solver = new AgentBundleSolver(bundle, model, auth, { installation: async () => ({ id: "fixture-dsh", files: [], commands: [], probes: [] }) });
+  const bundle = resolve("playbook/resources/dsh-deepswe");
+  const solver = new DshSolver(bundle, model, auth, { installation: async () => ({ id: "fixture-dsh", files: [], commands: [], probes: [] }) });
   const provenance = await solver.provenance(AbortSignal.timeout(15_000));
   expect(provenance).toMatchObject({ harness: "dsh", harnessVersion: "0.2.2-rc.1" });
-  expect(provenance.bundle).toMatch(/^sha256:[a-f0-9]{64}$/u);
+  expect(provenance.solverResourceContent).toMatch(/^sha256:[a-f0-9]{64}$/u);
 });
 
 test.each([
-  ["deepswe-agentbundle-ray.yaml", "dsh-deepswe"],
-  ["workbuddy-code-agentbundle-ray.yaml", "dsh-workbuddy-code"],
-  ["workbuddy-office-agentbundle-ray.yaml", "dsh-workbuddy-office"],
-  ["workbuddy-sec-agentbundle-ray.yaml", "dsh-workbuddy-sec"],
-  ["workbuddy-web-agentbundle-ray.yaml", "dsh-workbuddy-web"],
+  ["deepswe-dsh-ray.yaml", "dsh-deepswe"],
+  ["workbuddy-code-dsh-ray.yaml", "dsh-workbuddy-code"],
+  ["workbuddy-office-dsh-ray.yaml", "dsh-workbuddy-office"],
+  ["workbuddy-sec-dsh-ray.yaml", "dsh-workbuddy-sec"],
+  ["workbuddy-web-dsh-ray.yaml", "dsh-workbuddy-web"],
 ] as const)("built-in %s declares its fixture bundle path explicitly", async (file, bundle) => {
   const loaded = await loadConfig(playbook(file), {}, environment);
-  const config = parseAgentBundleConfig(loaded.experiment.components.solver?.config);
-  expect(config.path).toBe(`./bundles/${bundle}`);
-  expect(resolveManagedLocalBundlePath(dirname(playbook(file)), config.path)).toBe(
-    resolve("tests/fixtures/agentbundle", bundle),
-  );
+  const config = parseDshConfig(loaded.experiment.components.solver?.config);
+  const selected = resolve(dirname(playbook(file)), config.path!);
+  expect(selected).toBe(resolve("playbook/resources", bundle));
+  await expect(inspectResources(selected, "dsh")).resolves.toMatchObject({ harness: { name: "dsh" } });
 });
 
-test("the built-in pi Ray playbook resolves the sibling product bundle", async () => {
+test("the built-in Pi Ray playbook uses the supplied native Pi directory", async () => {
   const loaded = await loadConfig(resolve("playbook/workbuddy/workbuddy-office-pi-ray.yaml"), {}, environment);
-  const config = parseAgentBundleConfig(loaded.experiment.components.solver?.config);
+  const config = parsePiConfig(loaded.experiment.components.solver?.config);
   expect(config).toMatchObject({
-    path: "./bundles/pi",
+    path: environment.PI_RESOURCES,
     pi: { settings: { version: 1, office: { enabled: true, readOnly: false } } },
   });
-  expect(resolveManagedLocalBundlePath(dirname(playbook("workbuddy-office-pi-ray.yaml")), config.path)).toBe(
-    resolve("../pi/bundles/pi"),
-  );
 });
 
-test("the local pi playbook uses the same AgentBundle Pi adapter", async () => {
+test("the local pi playbook uses the same native Pi adapter", async () => {
   const loaded = await loadConfig(resolve("playbook/workbuddy/workbuddy-office-pi.yaml"), {}, environment);
-  expect(loaded.experiment.components.solver?.name).toBe("agentbundle");
-  expect(parseAgentBundleConfig(loaded.experiment.components.solver?.config)).toMatchObject({
-    path: "../../../pi/bundles/pi",
+  expect(loaded.experiment.components.solver?.name).toBe("pi");
+  expect(parsePiConfig(loaded.experiment.components.solver?.config)).toMatchObject({
+    path: environment.PI_RESOURCES,
     pi: { settings: { version: 1, office: { enabled: true, readOnly: false } } },
   });
   expect(loaded.experiment.scheduler).toMatchObject({ name: "local", config: { concurrency: 1 } });
 });
 
-test("managed local bundle mapping includes classified playbooks and excludes sibling directories", () => {
-  expect(resolveManagedLocalBundlePath(resolve("playbook/deepswe"), "./bundles/dsh-deepswe"))
-    .toBe(resolve("tests/fixtures/agentbundle/dsh-deepswe"));
-  expect(resolveManagedLocalBundlePath(resolve("playbook-other/deepswe"), "./bundles/dsh-deepswe"))
-    .toBe(resolve("playbook-other/deepswe/bundles/dsh-deepswe"));
-});
-
-test.each(["workbuddy-web-simpleagent.yaml", "workbuddy-web-ray.yaml", "workbuddy-web-agentbundle-ray.yaml"])("%s binds an independent judge service and redacts both credentials", async file => {
+test.each(["workbuddy-web-simpleagent.yaml", "workbuddy-web-ray.yaml", "workbuddy-web-dsh-ray.yaml"])("%s binds an independent judge service and redacts both credentials", async file => {
   const loaded = await loadConfig(playbook(file), {}, environment);
   expect(loaded.experiment.benchmark.name).toBe("harbor");
   expect(loaded.experiment.components.verifier).toMatchObject({ name: "harbor-python", service: "judge" });
@@ -129,20 +120,28 @@ test.each(["workbuddy-web-simpleagent.yaml", "workbuddy-web-ray.yaml", "workbudd
 });
 
 test.each([
-  "workbuddy-office-ray.yaml", "workbuddy-office-agentbundle-ray.yaml",
+  "workbuddy-office-ray.yaml", "workbuddy-office-dsh-ray.yaml",
   "workbuddy-office-pi.yaml", "workbuddy-office-pi-ray.yaml",
   "workbuddy-office-dify.yaml", "workbuddy-code-simpleagent.yaml",
-  "workbuddy-code-ray.yaml", "workbuddy-code-agentbundle-ray.yaml",
-  "workbuddy-sec-simpleagent.yaml", "workbuddy-sec-ray.yaml", "workbuddy-sec-agentbundle-ray.yaml",
+  "workbuddy-code-ray.yaml", "workbuddy-code-dsh-ray.yaml",
+  "workbuddy-sec-simpleagent.yaml", "workbuddy-sec-ray.yaml", "workbuddy-sec-dsh-ray.yaml",
 ])("%s preserves upstream programmatic grading without judge credentials", async file => {
   const loaded = await loadConfig(playbook(file), {}, {
     ...environment, JUDGE_MODEL_NAME: undefined, JUDGE_MODEL_ENDPOINT: undefined, JUDGE_MODEL_API_KEY: undefined,
     DIFY_BASE_URL: "https://dify.invalid",
-    DIFY_BUNDLE_PATH: resolve(".scratch/dify-bundle"), DIFY_REGISTRY_PATH: resolve(".scratch/dify-registry.json"),
+    DIFY_RESOURCES: resolve(".scratch/dify-bundle"), DIFY_REGISTRY_PATH: resolve(".scratch/dify-registry.json"),
   });
   expect(loaded.experiment.components.verifier?.service).toBeUndefined();
   expect(loaded.experiment.services.judge).toBeUndefined();
   if (!file.includes("-sec-")) {
     expect(loaded.experiment.components.verifier).toMatchObject({ name: "harbor-python", config: { requireService: false } });
   }
+});
+
+test("GSM8K resolves the Pi Skill on the submitter for managed Ray", async () => {
+  const loaded = await loadConfig(resolve("playbook/gsm8k/gsm8k-pi-ray.yaml"), {}, environment);
+  expect(loaded.experiment.scheduler.name).toBe("ray");
+  expect(loaded.deployment?.managedLocal).toBe(true);
+  const { path } = parsePiConfig(loaded.experiment.components.solver!.config);
+  expect((await inspectResources(path!, "pi")).hasSkills).toBe(true);
 });

@@ -1,8 +1,0 @@
-kind: dsh-agent-bundle
-schemaVersion: 1
-name: dsh-workbuddy-web
-harness:
-  name: dsh
-  version: "0.2.2-rc.1"
-plugins:
-  - path: ./plugins/web-guidance

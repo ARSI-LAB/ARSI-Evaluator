@@ -13,6 +13,6 @@ export function taskResourceFiles(subscription = false) {
     "infrastructure/network/web-search.mjs", "infrastructure/network/web-fetch.mjs"]);
 }
 
-export function bundleSearchFiles() {
+export function searchToolFiles() {
   return files(["runtimes/shared/assets/search-stdio.mjs", "infrastructure/network/web-search.mjs", "infrastructure/network/web-fetch.mjs"]);
 }

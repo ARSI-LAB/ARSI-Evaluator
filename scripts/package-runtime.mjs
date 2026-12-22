@@ -106,7 +106,7 @@ try {
   await cp(python, new URL("../dist/infrastructure/ray/python/", import.meta.url), { recursive: true, filter: isRuntimeAsset });
 } catch (error) { if (error.code !== "ENOENT") throw error; }
 // Normalize copied text assets before hashing so Windows and Linux builds
-// reproduce the fixed hashes embedded in the AgentBundle CLI provenance.
+// reproduce the same runtime identities.
 await normalizeRuntimeText(new URL("../dist/infrastructure/ray/python/", import.meta.url));
 const distribution = new URL("../dist/", import.meta.url);
 await cp(new URL("../src/infrastructure/network/package-mirror.mjs", import.meta.url),
@@ -143,10 +143,6 @@ for (const directory of ["dsh", "deepagents", "dify", "pi", "jiuwenswarm", "herm
 }
 await cp(new URL("runtimes/shared/assets/reasoning_effort.py", distribution),
   new URL("runtimes/agentx/assets/reasoning_effort.py", distribution));
-const agentBundleAssets = new URL("../dist/runtimes/agentbundle/assets/", import.meta.url);
-await mkdir(agentBundleAssets, { recursive: true });
-await cp(new URL("../src/runtimes/agentbundle/assets/run.mjs", import.meta.url),
-  new URL("run.mjs", agentBundleAssets));
 for (const file of ["resource-tree.d.mts", "resource-tree.mjs", "stage-files.mjs"]) {
   const output = new URL("runtimes/shared/" + file, distribution);
   await cp(new URL("../src/runtimes/shared/" + file, import.meta.url), output);

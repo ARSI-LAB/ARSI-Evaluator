@@ -1,6 +1,6 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { expect, test, vi } from "vitest";
 import type { EnvironmentSession, ProcessHandle } from "../../src/core/contracts/environment.js";
 import type { AttemptContext } from "../../src/core/contracts/component.js";
@@ -15,19 +15,18 @@ function completed(stdout: string): ProcessHandle {
   };
 }
 
-test("Hermes Docker install and solve use the provisioned tools under isolated homes", async () => {
+test.each([false, true])("Hermes Docker installs and solves in isolated homes (locked=%s)", async locked => {
   const root = await mkdtemp(join(tmpdir(), "hermes-prepare-"));
   const runtimeRoot = "/opt/evaluator-agent";
   const candidate = { digest: "sha256:fixture", harness: { name: "hermes", versionRange: "*", actualVersion: "0.21.6" } };
   const start = vi.fn<EnvironmentSession["start"]>(async command => {
-    if (command.args.includes("verify")) return completed(JSON.stringify(candidate));
-    if (command.args.includes("install")) return completed(JSON.stringify({ ...candidate,
-      home: command.args[command.args.indexOf("--home") + 1], profile: "fixture", installationId: "fixture", reused: false }));
+    if (command.args[0]?.endsWith("hermes/assets/install.mjs")) return completed(JSON.stringify(candidate));
     return completed(command.executable === "cat" ? "{}\n" : "done\n");
   });
   const session: EnvironmentSession = {
     id: "container", workdir: "/app", executionOutputDir: "/logs/agent", validationOutputDir: "/logs/verifier", metadata: {},
     runtime: { root: runtimeRoot, stateRoot: `${runtimeRoot}/state`, persistent: false, identity: "pinned" },
+    ...(locked && { modelEndpoint: { originEndpoint: "https://example.test/v1", baseUrl: "http://127.0.0.1:4100/v1" } }),
     start, upload: async () => {}, download: async () => {}, exportState: async () => { throw new Error("unexpected export"); },
     restoreState: async () => {}, dispose: async () => {},
   };
@@ -35,16 +34,31 @@ test("Hermes Docker install and solve use the provisioned tools under isolated h
   const context: AttemptContext = { key: { runId: "run", unitId: "task", attemptId: "try" }, signal,
     paths: { root, execution: join(root, "agent"), products: join(root, "artifacts"), validation: join(root, "verifier") } };
   try {
-    const prepared = await prepareHermes({ path: "fixture", harnessVersion: "0.21.6", options: { tools: "none" },
+    const prepared = await prepareHermes({ path: resolve("playbook/resources/hermes"), harnessVersion: "0.21.6",
+      options: locked ? { webSearch: "disabled", webFetch: "disabled" } : { tools: "none" },
       model: { name: "fake", endpoint: "https://example.test/v1", api: "openai-completions", provider: null },
       auth: { value: "", reference: null } }, session, context, candidate);
     expect((await prepared.solve({ id: "task", prompt: "hello" }, context)).finalText).toBe("done\n");
-    const install = start.mock.calls.find(([command]) => command.args.includes("install"))?.[0];
+    const config = await readFile(join(context.paths.execution, "hermes-config.yaml"), "utf8");
+    expect(config).toContain(locked ? "base_url: http://127.0.0.1:4100/v1" : "base_url: https://example.test/v1");
+    const install = start.mock.calls.find(([command]) => command.args[0]?.endsWith("hermes/assets/install.mjs"))?.[0];
     const solve = start.mock.calls.find(([command]) => command.executable === "bash")?.[0];
     expect(solve?.args[0]).toBe(`${runtimeRoot}/hermes/run-provisioned.sh`);
-    expect(install?.env.HERMES_HOME).toBe(`${runtimeRoot}/.hermes`);
+    expect(install?.env.HERMES_HOME).toBe(solve?.env.HERMES_HOME);
+    expect(install?.env.HERMES_HOME).toBe(install?.args[2]);
+    expect(install?.env.HERMES_HOME).not.toBe(`${runtimeRoot}/.hermes`);
     expect(solve?.env.HERMES_HOME).toMatch(/^\/opt\/evaluator-agent\/state\//);
     expect(solve?.env.HOME).toBe(solve?.env.HERMES_HOME);
+    const seed = start.mock.calls.find(([command]) => command.args.includes(runtimeRoot + "/.hermes/cache/uv"))?.[0];
+    if (locked) {
+      expect(seed?.args.at(-1)).toBe(solve?.env.HOME + "/cache/uv");
+      expect(install?.env.UV_OFFLINE).toBe("1");
+      expect(solve?.env.UV_OFFLINE).toBe("1");
+      expect(solve?.args).toContain("terminal,file");
+    } else {
+      expect(seed).toBeUndefined();
+      expect(install?.env.UV_OFFLINE).toBeUndefined();
+    }
     for (const command of [install, solve]) {
       expect(command).toMatchObject({ inheritEnv: false, env: {
         HERMES_RUNTIME_DIR: `${runtimeRoot}/.hermes/tools`,

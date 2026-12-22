@@ -1,4 +1,3 @@
-import type { StagedPiBundle } from "./bundle.js";
 import { access, cp, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -41,7 +40,7 @@ import { pathToFileURL } from "node:url";
  * project itself as the local runtime root and always goes through the managed
  * cache (local) or the image layer (Docker).
  */
-export async function createPiRuntimeInstallation(signal: AbortSignal, resources?: StagedPiResources | StagedPiBundle): Promise<RuntimeInstallation> {
+export async function createPiRuntimeInstallation(signal: AbortSignal, resources?: StagedPiResources): Promise<RuntimeInstallation> {
   signal.throwIfAborted();
   const project = repositoryRoot();
   const compiled = join(project, "dist", "runtimes", "pi");
@@ -75,8 +74,7 @@ export async function createPiRuntimeInstallation(signal: AbortSignal, resources
   ];
   const probes: RuntimeInstallation["probes"] = [{ executable: "node", args: ["--input-type=module", "--eval", probe] }];
   if (resources) {
-    if ("bundlePath" in resources) files.push({ source: resources.bundlePath, target: "bundle" });
-    else files.push({ source: join(resources.root, "resources"), target: "resources" });
+    files.push({ source: join(resources.root, "resources"), target: "resources" });
     if (resources.pythonPackages.length > 0) {
       commands.push({
         executable: "python3",

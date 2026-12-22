@@ -12,15 +12,15 @@ import type { PreparedSolver } from "../../domains/harness/contracts/solver.js";
 import type { AttemptContext } from "../../core/contracts/component.js";
 
 import { canonicalJson } from "../../core/results/run-manifest.js";
-import { AgentBundleError, cliJson, cliOutput, parseInstalledBundle, parseVerifiedBundle, type VerifiedBundle } from "../agentbundle/cli.js";
+import { RuntimeError, cliJson, cliOutput } from "../shared/runtime-process.js";
+import type { ResourceIdentity } from "../shared/resource-tree.mjs";
 
-import { JIUWENSWARM_DOCKER_BUNDLE_TARGET, JIUWENSWARM_DOCKER_HOME_TARGET, JIUWENSWARM_LOCAL_SOURCE_TARGET, JIUWENSWARM_PROCESS_CLI_MARKER, JIUWENSWARM_PROCESS_CLI_NAME, JIUWENSWARM_TIMEOUT_SECONDS, JIUWENSWARM_VERSION, jiuwenswarmProcessCliProbe, resolveJiuwenswarmCommand, resolveJiuwenswarmPython } from "./runtime.js";
+import { JIUWENSWARM_DOCKER_RESOURCES_TARGET, JIUWENSWARM_DOCKER_HOME_TARGET, JIUWENSWARM_LOCAL_SOURCE_TARGET, JIUWENSWARM_PROCESS_CLI_MARKER, JIUWENSWARM_PROCESS_CLI_NAME, JIUWENSWARM_TIMEOUT_SECONDS, JIUWENSWARM_VERSION, jiuwenswarmProcessCliProbe, resolveJiuwenswarmCommand, resolveJiuwenswarmPython } from "./runtime.js";
 import { consumeJiuwenswarm } from "./protocol.js";
-import { acquireRuntimeLock } from "../../infrastructure/runtime-installation/lock.js";
 import { runtimeProcessEnvironment } from "../../infrastructure/process/local.js";
 import { loadAttachments, requireInputModalities } from "../multimodal/input.js";
 
-import { type BundlePreparation, sameCandidate, customHomeDirectory, claimPersistentState, preparedAttempt } from "../agentbundle/preparation-state.js";
+import { type HarnessPreparation, checkStagedDigest, attemptHome, preparedAttempt } from "../shared/preparation-state.js";
 /**
  * Bounded model client timeouts for the jiuwenswarm solver. The env fallback in
  * jiuwenswarm/common/config.py `get_default_models` hardcodes a 1800s transport
@@ -71,7 +71,7 @@ function setNativeReasoningLevel(config: Record<string, unknown>, level: Reasoni
 }
 
 /** Merge bounded model client timeouts into the install-written jiuwenswarm
- *  config.yaml without clobbering the bundle sections or bootstrap additions. */
+ *  config.yaml without clobbering the resources sections or bootstrap additions. */
 export function mergeJiuwenswarmModelConfig(existing: string, images = false,
   reasoning?: { modelName: string; level: ReasoningEffort },
   limits: { maxTokens?: number; maxTurns?: number; contextWindow?: number } = {}): string {
@@ -93,14 +93,14 @@ export function mergeJiuwenswarmModelConfig(existing: string, images = false,
   }
   if (limits.maxTurns !== undefined || limits.contextWindow !== undefined) doc.react = react;
   if (images && react.enable_read_image_multimodal === false)
-    throw new AgentBundleError("CONFIG_INVALID", "JiuwenSwarm react.enable_read_image_multimodal disables native image input");
+    throw new RuntimeError("CONFIG_INVALID", "JiuwenSwarm react.enable_read_image_multimodal disables native image input");
   const models = (doc.models ?? {}) as Record<string, unknown>;
   const additionsModels = (additions.models ?? {}) as Record<string, unknown>;
   const fallback = (additionsModels.defaults as Record<string, unknown>[])[0]!;
   const clientDefaults = fallback.model_client_config as Record<string, unknown>;
   const defaults = models.defaults;
   if (defaults !== undefined && !Array.isArray(defaults))
-    throw new AgentBundleError("CONFIG_INVALID", "jiuwenswarm models.defaults must be an array");
+    throw new RuntimeError("CONFIG_INVALID", "jiuwenswarm models.defaults must be an array");
   const entries = (Array.isArray(defaults) && defaults.length ? defaults : [models.default ?? fallback])
     .map(entry => expectRecord(entry, "jiuwenswarm model entry"));
   let primary: (typeof entries)[number] | undefined;
@@ -112,7 +112,7 @@ export function mergeJiuwenswarmModelConfig(existing: string, images = false,
     });
     primary = candidates.find(entry => entry.is_default === true) ?? candidates[0];
     if (primary === undefined)
-      throw new AgentBundleError("CONFIG_INVALID", `JiuwenSwarm has no model entry for the selected service model ${reasoning.modelName}`);
+      throw new RuntimeError("CONFIG_INVALID", `JiuwenSwarm has no model entry for the selected service model ${reasoning.modelName}`);
   }
   const merged = entries.map(model => {
     const requestConfig = expectRecord(model.model_config_obj ?? {}, "jiuwenswarm model_config_obj");
@@ -121,9 +121,9 @@ export function mergeJiuwenswarmModelConfig(existing: string, images = false,
     if (limits.maxTokens !== undefined) configured.max_tokens = limits.maxTokens;
     if (limits.contextWindow !== undefined) configured.context_window = limits.contextWindow;
     if (images && (model.model_client_config as Record<string, unknown> | undefined)?.supports_vision === false)
-      throw new AgentBundleError("CONFIG_INVALID", "JiuwenSwarm model supports_vision disables native image input");
+      throw new RuntimeError("CONFIG_INVALID", "JiuwenSwarm model supports_vision disables native image input");
     // Bound transport waits without replacing the installed model request
-    // configuration (output limits, reasoning effort and other bundle settings).
+    // configuration (output limits, reasoning effort and other resources settings).
     return { ...model, model_client_config: {
       ...clientDefaults,
       ...(model.model_client_config as Record<string, unknown> | undefined),
@@ -136,7 +136,7 @@ export function mergeJiuwenswarmModelConfig(existing: string, images = false,
   return stringifyYaml({ ...doc, ...(images ? { react: { ...react, enable_read_image_multimodal: true } } : {}), models: { ...models, defaults: merged } });
 }
 
-function jiuwenswarmLimits({ model, options }: BundlePreparation) {
+function jiuwenswarmLimits({ model, options }: HarnessPreparation) {
   return {
     ...(model.maxTokens === undefined ? {} : { maxTokens: model.maxTokens }),
     ...(model.contextWindow === undefined ? {} : { contextWindow: model.contextWindow }),
@@ -144,21 +144,21 @@ function jiuwenswarmLimits({ model, options }: BundlePreparation) {
   };
 }
 
-function jiuwenswarmReasoning({ model }: BundlePreparation) {
+function jiuwenswarmReasoning({ model }: HarnessPreparation) {
   return model.reasoningEffort === undefined ? undefined : { modelName: model.name, level: model.reasoningEffort };
 }
 
-function configureJiuwenswarmTools(config: string, preparation: BundlePreparation, root: string, local: boolean, network: EnvironmentSession["executionNetwork"]) {
+function configureJiuwenswarmTools(config: string, preparation: HarnessPreparation<{ jiuwenswarmhome?: string; jiuwenswarmTimeoutSeconds?: number }>, root: string, local: boolean, network: EnvironmentSession["executionNetwork"]) {
   const doc = expectRecord(parseYaml(config), "JiuwenSwarm config");
   const mcp = expectRecord(doc.mcp ?? {}, "JiuwenSwarm MCP");
   const servers = mcp.servers ?? [];
-  if (!Array.isArray(servers)) throw new AgentBundleError("CONFIG_INVALID", "JiuwenSwarm mcp.servers must be an array");
+  if (!Array.isArray(servers)) throw new RuntimeError("CONFIG_INVALID", "JiuwenSwarm mcp.servers must be an array");
   const options = preparation.options;
   if (options.webFetch === "enabled" && options.tools !== "none") {
     const modes = expectRecord(doc.modes ?? {}, "JiuwenSwarm modes");
     const code = expectRecord(modes.code ?? {}, "JiuwenSwarm code mode");
     const tools = code.tools ?? [];
-    if (!Array.isArray(tools)) throw new AgentBundleError("CONFIG_INVALID", "JiuwenSwarm modes.code.tools must be an array");
+    if (!Array.isArray(tools)) throw new RuntimeError("CONFIG_INVALID", "JiuwenSwarm modes.code.tools must be an array");
     if (!tools.includes("web_fetch_webpage")) {
       doc.modes = { ...modes, code: { ...code, tools: [...tools, "web_fetch_webpage"] } };
     }
@@ -180,37 +180,36 @@ function configureJiuwenswarmTools(config: string, preparation: BundlePreparatio
     command: local ? process.execPath : "node", args: [entry, "--serve", configArg] }] } });
 }
 
-function imageInputEnabled(preparation: BundlePreparation): boolean {
+function imageInputEnabled(preparation: HarnessPreparation<{ jiuwenswarmhome?: string; jiuwenswarmTimeoutSeconds?: number }>): boolean {
   if (preparation.model.reasoningEffort !== undefined && preparation.model.api !== "openai-completions")
-    throw new AgentBundleError("CONFIG_INVALID", "JiuwenSwarm reasoningEffort requires openai-completions");
+    throw new RuntimeError("CONFIG_INVALID", "JiuwenSwarm reasoningEffort requires openai-completions");
   const enabled = preparation.model.inputModalities?.includes("image") === true;
   if (enabled && preparation.model.api !== "openai-completions")
-    throw new AgentBundleError("BENCHMARK_UNSUPPORTED", "JiuwenSwarm images require openai-completions");
+    throw new RuntimeError("BENCHMARK_UNSUPPORTED", "JiuwenSwarm images require openai-completions");
   return enabled;
 }
 
 export async function prepareJiuwenswarm(
-  preparation: BundlePreparation & { jiuwenswarmPython?: string },
+  preparation: HarnessPreparation<{ jiuwenswarmhome?: string; jiuwenswarmTimeoutSeconds?: number }> & { jiuwenswarmPython?: string },
   session: EnvironmentSession,
   context: AttemptContext,
-  candidate: VerifiedBundle,
+  candidate: ResourceIdentity,
 ): Promise<PreparedSolver> {
   const runtime = session.runtime!;
   // jiuwenswarm-process is a host binary run against an isolated data
   // directory, so this release supports the managed local runtime only.
   if (!runtime.persistent)
-    throw new AgentBundleError(
+    throw new RuntimeError(
       "ENV_RUNTIME_INSTALL_FAILED",
-      "jiuwenswarm bundles require the local environment in this release",
+      "jiuwenswarm requires the local environment in this release",
     );
   const stateRoot = runtime.stateRoot;
   if (stateRoot === undefined)
-    throw new AgentBundleError(
+    throw new RuntimeError(
       "ENV_RUNTIME_INSTALL_FAILED",
-      "agentbundle requires an environment-prepared state directory",
+      "runtime requires an environment-prepared state directory",
     );
   const node = process.execPath;
-  const version = preparation.harnessVersion ?? JIUWENSWARM_VERSION;
   const images = imageInputEnabled(preparation);
   // Limits are persisted in config.yaml and participate in the home identity.
   const policy = pickSolverToolPolicy(preparation.options);
@@ -222,48 +221,30 @@ export async function prepareJiuwenswarm(
       ...(reasoning === undefined ? {} : { reasoning }) }))
     .digest("hex");
   const configuredHome = preparation.options.jiuwenswarmhome;
-  const customHome = configuredHome !== undefined;
-  let state =
-    configuredHome !== undefined ? await customHomeDirectory(configuredHome) : join(stateRoot, identity.slice(0, 24));
-  const cli = join(runtime.root, "agentbundle", "run.mjs");
+  const { state, release } = await attemptHome(stateRoot, true, identity, context.signal, configuredHome);
+  const installerEntry = join(runtime.root, "jiuwenswarm", "assets", "install.mjs");
   const env = {
     ...runtimeProcessEnvironment(),
     HOME: state,
     USERPROFILE: state,
-    AGENT_BUNDLE_REGISTRY: join(state, "registry.json"),
-    // The bundle's agent.yaml binds ${AGENT_MODEL_PROVIDER}/${AGENT_MODEL_NAME}
-    // into <home>/config/.env at install time; credentials stay caller-side.
     AGENT_MODEL_PROVIDER: "OpenAI",
     AGENT_MODEL_NAME: preparation.model.name,
   };
   const start = session.start.bind(session);
   const command = (args: string[]) => ({
     executable: node,
-    args: [cli, "--json", ...args, "--harness-version", version],
+    args: [installerEntry, ...args],
     cwd: runtime.root,
     env: preparation.network?.environment("runtime", env, runtime.persistent ? "host" : "container") ?? env,
     inheritEnv: false,
     input: null,
   });
-  const release = await acquireRuntimeLock(
-    customHome ? join(state, ".evaluator.lock") : join(stateRoot, `${identity}.lock`),
-    context.signal,
-  );
   try {
-    state = await claimPersistentState(customHome ? dirname(state) : stateRoot, state, identity);
     env.HOME = state;
     env.USERPROFILE = state;
-    env.AGENT_BUNDLE_REGISTRY = join(state, "registry.json");
-    const verified = parseVerifiedBundle(
-      await cliJson(start, command(["verify", preparation.path, "--expect-digest", candidate.digest]), context.signal),
-    );
-    sameCandidate(candidate, verified);
-    const installed = parseInstalledBundle(
-      await cliJson(start, command(["install", preparation.path, "--home", state]), context.signal),
-    );
-    sameCandidate(candidate, installed);
-    if (installed.home !== state)
-      throw new AgentBundleError("SOLVER_PROTOCOL_INVALID", "CLI installed outside the requested home");
+    const staged = await cliJson(start, command([preparation.path ?? "", state, candidate.digest]), context.signal);
+    const { skills } = checkStagedDigest(candidate, staged);
+    const installed = { ...candidate, home: state, skillsStaged: skills };
     context.signal.throwIfAborted();
     await mkdir(context.paths.execution, { recursive: true });
     await writeFile(
@@ -275,7 +256,7 @@ export async function prepareJiuwenswarm(
     if (python === undefined) {
       const jiuwenswarm = await resolveJiuwenswarmCommand(process.env);
       if (jiuwenswarm === undefined) {
-        throw new AgentBundleError(
+        throw new RuntimeError(
           "ENV_RUNTIME_INSTALL_FAILED",
           "cannot resolve jiuwenswarm-process; set JIUWENSWARM_BIN or JIUWENSWARM_CHECKOUT to the pinned runtime",
         );
@@ -284,7 +265,7 @@ export async function prepareJiuwenswarm(
     }
     const endpoint = preparation.model.endpoint;
     if (endpoint === null)
-      throw new AgentBundleError("SOLVER_PROTOCOL_INVALID", "jiuwenswarm solver requires a model endpoint");
+      throw new RuntimeError("SOLVER_PROTOCOL_INVALID", "jiuwenswarm solver requires a model endpoint");
     const configPath = join(state, "config", "config.yaml");
     const installedConfig = await readFile(configPath, "utf8").catch((error: NodeJS.ErrnoException) => {
       if (error.code !== "ENOENT") throw error;
@@ -347,39 +328,33 @@ export async function prepareJiuwenswarm(
   /**
    * Docker jiuwenswarm preparation: the harness venv was baked into the solver
    * image at build time, so prepare only cross-checks the baked content against
-   * the locked candidate, installs the bundle into the container's state root
+   * the locked candidate, installs the resources into the container's state root
    * and records the installation evidence. The image is immutable and the
    * container is single-attempt, so no runtime lock is needed.
    */
 
 export async function prepareJiuwenswarmDocker(
-  preparation: BundlePreparation,
+  preparation: HarnessPreparation<{ jiuwenswarmhome?: string; jiuwenswarmTimeoutSeconds?: number }>,
   session: EnvironmentSession,
   context: AttemptContext,
-  candidate: VerifiedBundle,
+  candidate: ResourceIdentity,
 ): Promise<PreparedSolver> {
-  if (preparation.options.dshhome !== undefined || preparation.options.dshprofile !== undefined) {
-    throw new AgentBundleError(
-      "ENV_RUNTIME_INSTALL_FAILED",
-      "dshhome and dshprofile configure the DSH harness and are not accepted for jiuwenswarm bundles",
-    );
-  }
   const runtime = session.runtime!;
   if (runtime.persistent)
-    throw new AgentBundleError("ENV_RUNTIME_INSTALL_FAILED", "jiuwenswarm docker preparation requires the docker environment");
+    throw new RuntimeError("ENV_RUNTIME_INSTALL_FAILED", "jiuwenswarm docker preparation requires the docker environment");
   const stateRoot = runtime.stateRoot;
   if (stateRoot === undefined)
-    throw new AgentBundleError(
+    throw new RuntimeError(
       "ENV_RUNTIME_INSTALL_FAILED",
-      "agentbundle requires an environment-prepared state directory",
+      "runtime requires an environment-prepared state directory",
     );
   const root = runtime.root;
-  const bundle = posix.join(root, JIUWENSWARM_DOCKER_BUNDLE_TARGET);
+  const resources = posix.join(root, JIUWENSWARM_DOCKER_RESOURCES_TARGET);
   const home = posix.join(root, JIUWENSWARM_DOCKER_HOME_TARGET);
-  const cli = posix.join(root, "agentbundle", "run.mjs");
+  const installerEntry = posix.join(root, "jiuwenswarm", "assets", "install.mjs");
   const version = preparation.harnessVersion ?? JIUWENSWARM_VERSION;
   const images = imageInputEnabled(preparation);
-  // The container is disposable, so the bundle home derives from the attempt
+  // The container is disposable, so the resources home derives from the attempt
   // identity instead of a shared host cache; model binding stays per-attempt
   // environment exactly as in local mode.
   const policy = pickSolverToolPolicy(preparation.options);
@@ -395,33 +370,23 @@ export async function prepareJiuwenswarmDocker(
     PATH: "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
     HOME: state,
     USERPROFILE: state,
-    AGENT_BUNDLE_REGISTRY: posix.join(state, "registry.json"),
-    // The bundle's agent.yaml binds ${AGENT_MODEL_PROVIDER}/${AGENT_MODEL_NAME}
-    // into <home>/config/.env at install time; credentials stay caller-side.
     AGENT_MODEL_PROVIDER: "OpenAI",
     AGENT_MODEL_NAME: preparation.model.name,
   };
   const start = session.start.bind(session);
   const command = (args: string[]) => ({
     executable: "node",
-    args: [cli, "--json", ...args, "--harness-version", version],
+    args: [installerEntry, ...args],
     cwd: root,
     env: preparation.network?.environment("runtime", env, runtime.persistent ? "host" : "container") ?? env,
     inheritEnv: false,
     input: null,
   });
-  const verified = parseVerifiedBundle(
-    await cliJson(start, command(["verify", bundle, "--expect-digest", candidate.digest]), context.signal),
-  );
-  sameCandidate(candidate, verified);
-  const installed = parseInstalledBundle(
-    await cliJson(start, command(["install", bundle, "--home", state]), context.signal),
-  );
-  sameCandidate(candidate, installed);
-  if (installed.home !== state)
-    throw new AgentBundleError("SOLVER_PROTOCOL_INVALID", "CLI installed outside the requested home");
-  // Pull back the install-written config.yaml (bundle sections plus the
-  // agent-bundle bootstrap additions), merge bounded model client timeouts
+  const staged = await cliJson(start, command([resources, state, candidate.digest]), context.signal);
+  const { skills } = checkStagedDigest(candidate, staged);
+  const installed = { ...candidate, home: state, skillsStaged: skills };
+  // Pull back the install-written config.yaml (resources sections plus the
+  // native bootstrap additions), merge bounded model client timeouts
   // under models.defaults, and re-upload: the env fallback in
   // get_default_models hardcodes a 1800s transport timeout, so a stalled
   // upstream holds the LLM call and its retry rail beyond the process budget.
@@ -463,7 +428,7 @@ export async function prepareJiuwenswarmDocker(
   ).trim();
   // SDK imports can emit initialization logs before our final success marker.
   if (probed.split(/\r?\n/u).at(-1) !== JIUWENSWARM_PROCESS_CLI_MARKER) {
-    throw new AgentBundleError(
+    throw new RuntimeError(
       "SOURCE_CHANGED",
       `the solver image does not carry the headless ${JIUWENSWARM_PROCESS_CLI_NAME} CLI (probe returned ${JSON.stringify(probed)})`,
     );
@@ -474,7 +439,6 @@ export async function prepareJiuwenswarmDocker(
     join(context.paths.execution, "installation.json"),
     JSON.stringify({
       ...installed,
-      reused: true,
       harnessVersion: version,
       runtimeIdentity: runtime.identity,
       preparationIdentity: identity,
@@ -483,7 +447,7 @@ export async function prepareJiuwenswarmDocker(
   );
   const endpoint = preparation.model.endpoint;
   if (endpoint === null)
-    throw new AgentBundleError("SOLVER_PROTOCOL_INVALID", "jiuwenswarm solver requires a model endpoint");
+    throw new RuntimeError("SOLVER_PROTOCOL_INVALID", "jiuwenswarm solver requires a model endpoint");
   // Isolated environments expose the model API at a mapped loopback endpoint;
   // the original configured endpoint stays authoritative in run records.
   const mapping = session.modelEndpoint;

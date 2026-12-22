@@ -99,8 +99,6 @@ export { runDockerCommand } from "./infrastructure/containers/command.js";
 export { runEngine, type EngineInput } from "./application/run-engine.js";
 export { rebuildReport, saveReport } from "./application/report/index.js";
 export { SimpleAgentSolver, SimpleAgentError } from "./domains/harness/solvers/simpleagent.js";
-export { AgentBundleSolver, parseAgentBundleConfig } from "./domains/harness/solvers/agentbundle.js";
-export { AgentBundleError } from "./runtimes/agentbundle/cli.js";
 export {
   HarborBenchmark,
   createHarborSource,
