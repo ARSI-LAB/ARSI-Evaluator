@@ -287,7 +287,7 @@ evaluation:
 
 DSH 和 Hermes 将独立技能安装到私有主目录的 `skills/`。JiuwenSwarm 插件须在 `manifest.json` 中用 `{"skills":[{"dir":"./skills/review"}]}` 声明技能。无界面运行时用技能本名调用。插件与独立技能的目录重名会报错。
 
-独立运行 `jiuwenswarm-process` 时，请检查[原生配置](../../playbook/resources/jiuwenswarm/config/config.yaml)。在 JiuwenSwarm 0.2.5b1 中，使用极简 Code 配置时，即使磁盘上已登记技能，模型请求中仍可能缺少 `skill_tool`。请在 `modes.code.rails` 数组中保留已有条目，缺少 `SkillUseRail` 时追加一次。原先没有该数组时可使用以下配置。
+独立运行 `jiuwenswarm-process` 时，请检查自己的 `config/config.yaml`。在 JiuwenSwarm 0.2.5b1 中，使用极简 Code 配置时，即使磁盘上已登记技能，模型请求中仍可能缺少 `skill_tool`。请在 `modes.code.rails` 数组中保留已有条目，缺少 `SkillUseRail` 时追加一次。原先没有该数组时可使用以下配置。
 
 ```yaml
 modes:
@@ -296,7 +296,7 @@ modes:
       - SkillUseRail
 ```
 
-安装示例插件后，可核对模型收到的工具列表中是否有 `skill_tool`，并检查 `skill_tool(skill_name="office-toolchain")` 是否返回[技能正文](../../playbook/resources/jiuwenswarm/packages/office-tools/skills/office-toolchain/SKILL.md)。Evaluator 在评测期间可以为缺少这项配置的会话补充读取器，独立运行时需要另行确认。
+安装插件后，检查模型收到的工具列表中是否有 `skill_tool`。例如，若插件的 `skills/review/SKILL.md` 声明了 `name: review`，调用 `skill_tool(skill_name="review")` 应返回该文件的技能正文。Evaluator 在评测期间可以为缺少这项配置的会话补充读取器，独立运行时需要另行确认。
 
 OpenCode 内置版本在准备运行时时安装插件 SDK 和 ripgrep。自选版本和本地构建需自行提供依赖。Codex 使用 Shell 读取技能文件，需要用到技能正文时请保留 Shell 权限。
 

@@ -287,7 +287,7 @@ Each source selects one trusted package. Use a distinct directory name matching 
 
 DSH and Hermes install selected skills under the private home’s `skills/` directory. For JiuwenSwarm plugins, list each skill in `manifest.json` as `{"skills":[{"dir":"./skills/review"}]}`. The headless agent registers the bare skill name. Duplicate skill directories across plugins and standalone skills are rejected.
 
-When running `jiuwenswarm-process` independently, check [the native configuration](../../playbook/resources/jiuwenswarm/config/config.yaml). In JiuwenSwarm 0.2.5b1, a minimal Code configuration can register a skill on disk while omitting `skill_tool` from model requests. Add `SkillUseRail` once to `modes.code.rails` and keep all existing entries. If the list is missing, add it as shown below.
+When running `jiuwenswarm-process` independently, check your `config/config.yaml`. In JiuwenSwarm 0.2.5b1, a minimal Code configuration can register a skill on disk while omitting `skill_tool` from model requests. Add `SkillUseRail` once to `modes.code.rails` and keep all existing entries. If the list is missing, add it as shown below.
 
 ```yaml
 modes:
@@ -296,7 +296,7 @@ modes:
       - SkillUseRail
 ```
 
-With the example plugin installed, check that the model sees `skill_tool` and that `skill_tool(skill_name="office-toolchain")` returns the [skill body](../../playbook/resources/jiuwenswarm/packages/office-tools/skills/office-toolchain/SKILL.md). Evaluator can supply the reader for a run even when this rail is missing from the user's configuration.
+After installing the plugin, check that the model sees `skill_tool`. For example, if the plugin's `skills/review/SKILL.md` declares `name: review`, calling `skill_tool(skill_name="review")` should return the skill body from that file. Evaluator can supply the reader for a run even when this rail is missing from the user's configuration.
 
 OpenCode’s bundled release prepares its plugin SDK and ripgrep with the runtime. A local or custom OpenCode build needs its own dependencies. Codex reads skill files using its shell, so keep shell access available when the task requires reading a skill.
 

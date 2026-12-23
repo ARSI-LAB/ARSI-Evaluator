@@ -80,7 +80,7 @@ test.each([
   ["workbuddy-office-dsh-ray.yaml", "dsh-workbuddy-office"],
   ["workbuddy-sec-dsh-ray.yaml", "dsh-workbuddy-sec"],
   ["workbuddy-web-dsh-ray.yaml", "dsh-workbuddy-web"],
-] as const)("built-in %s declares its fixture bundle path explicitly", async (file, bundle) => {
+] as const)("built-in %s selects its bundled DSH resources", async (file, bundle) => {
   const loaded = await loadConfig(playbook(file), {}, environment);
   const config = parseDshConfig(loaded.experiment.components.solver?.config);
   const selected = resolve(dirname(playbook(file)), config.path!);

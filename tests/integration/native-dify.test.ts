@@ -19,7 +19,7 @@ const API_KEY = "app-dify-service-key";
 const REPO_ROOT = resolve(import.meta.dirname ?? ".").includes("tests")
   ? resolve(join(import.meta.dirname ?? ".", "..", ".."))
   : process.cwd();
-const fixture = join(REPO_ROOT, "playbook/resources/dify");
+const fixture = join(REPO_ROOT, "tests/fixtures/harness-resources/dify");
 const signal = new AbortController().signal;
 const model = { name: "dify-internal-binding", endpoint: null, provider: null, api: null };
 let solverSequence = 0;
@@ -298,7 +298,7 @@ describe("native Harness Dify preparation", () => {
   test("requires Dify options for Dify bundles and rejects them on another harness", async () => {
     await expect(new DifySolver(fixture, model, { value: "", reference: null }).provenance(signal))
       .rejects.toThrow(/dify.baseUrl/);
-    await expect(makeSolver({ resourcePath: join(REPO_ROOT, "playbook/resources/hermes") }).provenance(signal))
+    await expect(makeSolver({ resourcePath: join(REPO_ROOT, "tests/fixtures/harness-resources/hermes") }).provenance(signal))
       .rejects.toThrow(/requires workflow.yaml/);
     expect(requests).toHaveLength(0);
   });

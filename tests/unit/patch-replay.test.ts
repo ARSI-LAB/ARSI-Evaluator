@@ -114,7 +114,7 @@ test("source patches are selected by evidence kind and bound to their attempt", 
 test("restricted Hermes requires local tools and rejects executable plugins", async () => {
   expect(supportsHermesPolicy({ webSearch: "disabled", webFetch: "disabled" })).toBe(true);
   expect(supportsHermesPolicy({ webSearch: "disabled", webFetch: "enabled" })).toBe(false);
-  await checkHermesLocalResources(resolve("playbook/resources/hermes"), signal);
+  await checkHermesLocalResources(resolve("tests/fixtures/harness-resources/hermes"), signal);
   const root = await mkdtemp(join(tmpdir(), "hermes-policy-"));
   try {
     await writeFixture(root, { "plugins/one/plugin.yaml": "name: hello", "plugins/one/__init__.py": "" });

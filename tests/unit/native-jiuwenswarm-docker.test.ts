@@ -9,7 +9,7 @@ import { inspectResources as verifyResources } from "../../src/domains/harness/s
 import { JIUWENSWARM_PROCESS_CLI_MARKER, JIUWENSWARM_VERSION } from "../../src/runtimes/jiuwenswarm/runtime.js";
 import { JiuwenswarmSolver, parseJiuwenswarmConfig } from "../../src/domains/harness/solvers/jiuwenswarm.js";
 
-const fixtureBundle = join(import.meta.dirname, "..","..","playbook","resources", "jiuwenswarm");
+const fixtureBundle = join(import.meta.dirname, "..", "fixtures", "harness-resources", "jiuwenswarm");
 const signal = new AbortController().signal;
 
 const model = {

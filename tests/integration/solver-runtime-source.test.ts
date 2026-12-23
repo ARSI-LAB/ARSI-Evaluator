@@ -365,7 +365,7 @@ test.each(["package", "checkout", "override"] as const)("DSH %s keeps plugin pnp
 test("JiuwenSwarm refuses an unverified release and uses a Python prerelease checkout across inspection, staging and preparation", async () => {
   const root = await fixture();
   const checkout = join(root, "candidate");
-  const resources = join(process.cwd(), "playbook/resources/jiuwenswarm");
+  const resources = join(process.cwd(), "tests/fixtures/harness-resources/jiuwenswarm");
   const cli = join(checkout, "jiuwenswarm/channels/process_cli");
   const bin = join(checkout, ".venv", process.platform === "win32" ? "Scripts" : "bin");
   for (const directory of [cli, bin, join(checkout, ".evaluator-jiuwen-wheels")]) await mkdir(directory, { recursive: true });

@@ -17,7 +17,7 @@ import { JiuwenswarmSolver } from "../../src/domains/harness/solvers/jiuwenswarm
 import type { CommandSpec, EnvironmentSession } from "../../src/core/contracts/environment.js";
 import type { JsonValue } from "../../src/core/contracts/task.js";
 
-const fixtureBundle = join(import.meta.dirname, "..","..","playbook","resources", "jiuwenswarm");
+const fixtureBundle = join(import.meta.dirname, "..", "fixtures", "harness-resources", "jiuwenswarm");
 
 const dockerEnabled = process.env.EVALUATOR_TEST_DOCKER === "1";
 const checkout = process.env.JIUWENSWARM_CHECKOUT ?? "";

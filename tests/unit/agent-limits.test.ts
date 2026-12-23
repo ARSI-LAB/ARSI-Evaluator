@@ -31,9 +31,9 @@ test.each([
 });
 
 test.each([
-  ["deepagents", "playbook/resources/deepagents", "maxTurns"],
-  ["deepagents", "playbook/resources/deepagents", "maxTokens"],
-  ["deepagents", "playbook/resources/deepagents", "contextWindow"],
+  ["deepagents", "tests/fixtures/harness-resources/deepagents", "maxTurns"],
+  ["deepagents", "tests/fixtures/harness-resources/deepagents", "maxTokens"],
+  ["deepagents", "tests/fixtures/harness-resources/deepagents", "contextWindow"],
   ["dsh", "playbook/resources/dsh-deepswe", "maxTurns"],
 ])("%s rejects %s's unsupported %s before runtime installation", async (name, path, field) => {
   const limits = { [field]: 100000 };

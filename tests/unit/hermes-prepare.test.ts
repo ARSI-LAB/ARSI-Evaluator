@@ -34,7 +34,7 @@ test.each([false, true])("Hermes Docker installs and solves in isolated homes (l
   const context: AttemptContext = { key: { runId: "run", unitId: "task", attemptId: "try" }, signal,
     paths: { root, execution: join(root, "agent"), products: join(root, "artifacts"), validation: join(root, "verifier") } };
   try {
-    const prepared = await prepareHermes({ path: resolve("playbook/resources/hermes"), harnessVersion: "0.21.6",
+    const prepared = await prepareHermes({ path: resolve("tests/fixtures/harness-resources/hermes"), harnessVersion: "0.21.6",
       options: locked ? { webSearch: "disabled", webFetch: "disabled" } : { tools: "none" },
       model: { name: "fake", endpoint: "https://example.test/v1", api: "openai-completions", provider: null },
       auth: { value: "", reference: null } }, session, context, candidate);

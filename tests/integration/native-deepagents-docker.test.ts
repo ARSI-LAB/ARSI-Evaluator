@@ -14,7 +14,7 @@ import { DeepagentsSolver } from "../../src/domains/harness/solvers/deepagents.j
 import type { JsonValue } from "../../src/core/contracts/task.js";
 
 const execFileAsync = promisify(execFile);
-const fixtureBundle = join(import.meta.dirname, "..","..","playbook","resources", "deepagents");
+const fixtureBundle = join(import.meta.dirname, "..", "fixtures", "harness-resources", "deepagents");
 
 const dockerEnabled = process.env.EVALUATOR_TEST_DOCKER === "1";
 const hostUv = await promisify(execFile)("uv", ["--version"])

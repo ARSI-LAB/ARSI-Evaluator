@@ -16,7 +16,7 @@
 
 内置题库通常已指定 `protocol`，示例可以省略这个字段。首次做题可用 [GSM8K 快速入门](gsm8k/gsm8k-quick-start.yaml) 跑两题。大多数正式做题示例默认跑全量。
 
-实验文件按题库放在 `playbook/<名称>/`，AISBench 的示例与插件一起维护。目录也包含配套网络和机器配置。自建测试数据放在 `tests/fixtures/`，临时输出放在 `.scratch/`。
+实验文件按题库放在 `playbook/<名称>/`，AISBench 的示例与插件一起维护。目录也包含配套网络和机器配置。[原生资源示例](resources/README.md)列出了 GSM8K、DeepSWE 和 WorkBuddy 直接使用的 Skill 和插件。测试夹具放在 `tests/fixtures/`，临时输出放在 `.scratch/`。
 
 第一次使用先完成[安装说明](../docs/users/installation.zh-CN.md)，再按[两题快速上手](../docs/users/quick-start.zh-CN.md)检查环境。示例可能需要专用资源、镜像、裁判或 Ray，运行前先阅读注释并执行 doctor。
 
@@ -91,4 +91,6 @@ Harbor Benchmark 共用“任务声明镜像优先，无镜像才构建”的[�
 
 ### Pi 原生资源
 
-本地和 Ray 示例都通过 `PI_RESOURCES` 指向用户的 Pi 资源目录。相对路径以 YAML 所在目录为准，也可以填写绝对路径。Ray 会随任务分发指定目录，请使用单独的可信资源目录，避免包含凭据和无关文件。目录可包含 `AGENTS.md`、`settings.json`、`skills/` 和 `extensions/<name>/`。每个扩展在自己的 `package.json` 中声明 `pi.extensions`。
+[GSM8K Ray 示例](gsm8k/gsm8k-pi-ray.yaml)通过 `resources.skills` 直接加载随附的 `check-units` 技能，无需设置 `PI_RESOURCES`。
+
+WorkBuddy Office 的[本地示例](workbuddy/workbuddy-office-pi.yaml)和 [Ray 示例](workbuddy/workbuddy-office-pi-ray.yaml)通过 `PI_RESOURCES` 指向用户的 Pi 资源目录。相对路径以 YAML 所在目录为准，也可以填写绝对路径。Ray 会随任务分发指定目录，请使用单独的可信资源目录，避免包含凭据和无关文件。目录可包含 `AGENTS.md`、`settings.json`、`skills/` 和 `extensions/<name>/`。每个扩展在自己的 `package.json` 中声明 `pi.extensions`。
