@@ -25,6 +25,12 @@ arsi-evaluator run playbook/deepswe/deepswe-simpleagent.yaml
 
 首次运行先在所选 YAML 中限制 `run.maxUnits`，确认镜像、模型和验证都可用后再新建全量实验。默认题目范围、来源和版本见[内置 Profile](../../../src/domains/harness/benchmarks/profiles/deepswe.yaml)；选题与续跑见[日常操作](../usage.zh-CN.md)。
 
+## 提交与评分
+
+v1.1 的[公开题面](https://github.com/datacurve-ai/deep-swe/blob/0b9fabbb63b9104d678fe965e1632f2dd9eaa2ea/tasks/abs-module-cache-flags/instruction.md#L39)要求 Agent 从 `main` 新建分支，完成修改后提交。Evaluator 将原始题面交给 Agent，不额外加载提交提示插件，也不会代为执行 `git commit`。
+
+[任务的收集命令](https://github.com/datacurve-ai/deep-swe/blob/0b9fabbb63b9104d678fe965e1632f2dd9eaa2ea/tasks/abs-module-cache-flags/task.toml#L30-L31)用 `git diff --binary <base> HEAD` 生成 `model.patch`，再交给独立环境验证。只有已提交的差异会进入补丁。遇到空补丁时，先检查轨迹中提交是否成功。
+
 ## 环境与验证
 
 求解阶段使用 `task.toml` 指定的预构建任务镜像，独立验证按任务声明构建 `tests/Dockerfile`。任务 TOML 未声明架构，而所用镜像只有 amd64 时，在实验 YAML 中设置 `environment.platform: linux/amd64`。ARM64 节点还需可用的 QEMU/binfmt；平台选择与检测见[Docker 平台](../deployment/docker-platform.zh-CN.md)。

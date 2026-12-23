@@ -17,7 +17,7 @@ const execFileAsync = promisify(execFile);
 // I/O budget so parallel Windows filesystem activity does not use the 5s unit-test default.
 describe("native resource installer runtime files", () => {
   it("resumes Docker DSH only against the recorded resource digest", async () => {
-    const solver = new DshSolver(resolve("playbook/resources/dsh-deepswe"),
+    const solver = new DshSolver(resolve("tests/fixtures/harness-resources/dsh"),
       { name: "fixture-model", endpoint: "http://localhost", provider: null, api: "openai-completions" },
       { value: "fixture-key", reference: null }, undefined, { environmentName: "docker" },
     );

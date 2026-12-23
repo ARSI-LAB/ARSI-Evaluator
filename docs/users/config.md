@@ -155,12 +155,9 @@ evaluation:
   solver:
     name: dsh
     # service: default
-    config:
-      resources:
-        path: ./resources/dsh-deepswe
 ```
 
-Combine the fragment above with `services`. Harness uses `simpleagent` by default. For `dsh`, set `evaluation.solver.config.resources.path` to a native resource directory. When `evaluation.solver.service` is omitted, Harness uses `services.default` or the only declared service. Choose explicitly when several services exist without a default. Direct services default to openai-completions. Gateway services use the solver’s default protocol. The harness and services manage budgets.
+Combine the fragment above with `services`. Harness uses `simpleagent` by default. DSH uses its native profile by default. Set `evaluation.solver.config.resources.path` only when adding your own resources. When `evaluation.solver.service` is omitted, Harness uses `services.default` or the only declared service. Choose explicitly when several services exist without a default. Direct services default to openai-completions. Gateway services use the solver’s default protocol. The harness and services manage budgets.
 
 ### Whole-Task and Phase Timeouts
 

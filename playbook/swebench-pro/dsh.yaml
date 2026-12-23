@@ -11,8 +11,5 @@ environment:
 evaluation:
   solver:
     name: dsh
-    config:
-      resources:
-        path: ${DSH_RESOURCES}
 run:
   maxUnits: 1

@@ -8,7 +8,7 @@ Select `swebench-pro` version `"2.0"` for the [642 public tasks](https://github.
 
 Use Docker with Linux containers, GHCR pull access and room for per-task images. Set `MODEL_NAME`, `MODEL_ENDPOINT` and `MODEL_API_KEY` in the environment. The model endpoint must be reachable from Docker.
 
-For the [DSH example](../../../playbook/swebench-pro/dsh.yaml), set `DSH_RESOURCES` to the absolute path of your resource directory containing `plugins/`. Choose a workflow that leaves changes uncommitted. The [DeepSWE example plugin](../../../playbook/resources/dsh-deepswe/README.md) asks the agent to commit, which can leave an empty patch here.
+The [DSH example](../../../playbook/swebench-pro/dsh.yaml) uses the native profile. SWE-bench Pro collects workspace changes relative to the current `HEAD`. Leave changes uncommitted to avoid an empty patch.
 
 ```bash
 arsi-evaluator run playbook/swebench-pro/simpleagent.yaml --dry-run

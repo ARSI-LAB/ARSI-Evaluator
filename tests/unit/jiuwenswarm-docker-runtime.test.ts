@@ -17,7 +17,7 @@ import {
 import { runtimeInventory } from "../../src/infrastructure/runtime-installation/install.js";
 
 const execFileAsync = promisify(execFile);
-const fixtureBundle = join(import.meta.dirname, "..","..","playbook","resources", "jiuwenswarm");
+const fixtureBundle = join(import.meta.dirname, "..", "fixtures", "harness-resources", "jiuwenswarm");
 const envSnapshot = { ...process.env };
 const temporary: string[] = [];
 const sdkWheelName = "openjiuwen-0.1.18-py3-none-any.whl";

@@ -24,7 +24,7 @@ test.each(["replay", "simpleagent", "dsh"])("SWE-bench Pro %s playbook survives 
   const root = await mkdtemp(join(tmpdir(), "inspect-swe-"));
   try {
     const env = { MODEL_NAME: "fixture", MODEL_ENDPOINT: "https://example.invalid", MODEL_API_KEY: "fixture",
-      SOURCE_RUN: root, DSH_RESOURCES: resolve("playbook/resources/dsh-deepswe") };
+      SOURCE_RUN: root };
     const input = await loadConfig(resolve("playbook/swebench-pro", name + ".yaml"), {}, env);
     const document = exportConfig(input);
     expect(document).toMatchObject({ benchmark: { name: "swebench-pro", version: "2.0" } });
@@ -114,7 +114,7 @@ test("source patches are selected by evidence kind and bound to their attempt", 
 test("restricted Hermes requires local tools and rejects executable plugins", async () => {
   expect(supportsHermesPolicy({ webSearch: "disabled", webFetch: "disabled" })).toBe(true);
   expect(supportsHermesPolicy({ webSearch: "disabled", webFetch: "enabled" })).toBe(false);
-  await checkHermesLocalResources(resolve("playbook/resources/hermes"), signal);
+  await checkHermesLocalResources(resolve("tests/fixtures/harness-resources/hermes"), signal);
   const root = await mkdtemp(join(tmpdir(), "hermes-policy-"));
   try {
     await writeFixture(root, { "plugins/one/plugin.yaml": "name: hello", "plugins/one/__init__.py": "" });

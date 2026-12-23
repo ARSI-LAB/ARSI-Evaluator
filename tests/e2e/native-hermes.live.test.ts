@@ -9,7 +9,7 @@ import { HermesSolver } from "../../src/domains/harness/solvers/hermes.js";
 import { assertAtif } from "../../src/core/artifacts/read-atif.js";
 import type { EnvironmentSession } from "../../src/core/contracts/environment.js";
 
-const resourcePath = process.env.HERMES_RESOURCES_PATH ?? resolve("playbook/resources/hermes");
+const resourcePath = process.env.HERMES_RESOURCES_PATH ?? resolve("tests/fixtures/harness-resources/hermes");
 
 test("live local hermes bundle installs once and answers through the mock model", async () => {
   const root = resolve(".scratch/native-hermes-live");

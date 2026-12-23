@@ -262,7 +262,7 @@ test("local DSH identifies the optional SDK separately and reports missing or in
   await mkdir(join(modules, "dsh/lib"), { recursive: true });
   await writeFile(entry, "throw Error('inspection must not execute the CLI')");
   await writeFile(join(modules, "dsh/package.json"), JSON.stringify({ name: "@deepseek-ai/dsh", version }));
-  const resources = join(process.cwd(), "playbook/resources/dsh-deepswe");
+  const resources = join(process.cwd(), "tests/fixtures/harness-resources/dsh");
   const inspect = () => dshSource.inspect({
     resources, source: { source: "local" }, directory: root, env: { DSH_BIN: entry }, environment: "local", signal, policy: {},
   });
@@ -287,7 +287,7 @@ test("local DSH identifies the optional SDK separately and reports missing or in
 test.each(["package", "checkout", "override"] as const)("DSH %s keeps plugin pnpm separate from the build and resolves the selected SDK", async kind => {
   const root = await fixture();
   const candidate = join(root, "candidate");
-  const resources = join(process.cwd(), "playbook/resources/dsh-deepswe");
+  const resources = join(process.cwd(), "tests/fixtures/harness-resources/dsh");
   const version = "0.2.2-rc.1";
   const workspace = kind !== "package";
   const cli = workspace ? join(candidate, "apps/cli") : candidate;
@@ -365,7 +365,7 @@ test.each(["package", "checkout", "override"] as const)("DSH %s keeps plugin pnp
 test("JiuwenSwarm refuses an unverified release and uses a Python prerelease checkout across inspection, staging and preparation", async () => {
   const root = await fixture();
   const checkout = join(root, "candidate");
-  const resources = join(process.cwd(), "playbook/resources/jiuwenswarm");
+  const resources = join(process.cwd(), "tests/fixtures/harness-resources/jiuwenswarm");
   const cli = join(checkout, "jiuwenswarm/channels/process_cli");
   const bin = join(checkout, ".venv", process.platform === "win32" ? "Scripts" : "bin");
   for (const directory of [cli, bin, join(checkout, ".evaluator-jiuwen-wheels")]) await mkdir(directory, { recursive: true });
@@ -960,7 +960,7 @@ test("TRAE rejects a stable release missing checksummed sidecars", async () => {
 });
 
 test("the latest DSH release must satisfy native plugin peer dependencies", async () => {
-  const resources = join(process.cwd(), "playbook/resources/dsh-deepswe");
+  const resources = join(process.cwd(), "tests/fixtures/harness-resources/dsh");
   const network = new NetworkRuntime();
   vi.spyOn(network, "fetch").mockResolvedValueOnce(Response.json({ name: "@deepseek-ai/dsh", version: "0.2.2-rc.5" }));
   try {

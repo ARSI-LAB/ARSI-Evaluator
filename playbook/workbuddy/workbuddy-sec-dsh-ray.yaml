@@ -12,6 +12,3 @@ scheduler:
 evaluation:
   solver:
     name: dsh
-    config:
-      resources:
-        path: ../resources/dsh-workbuddy-sec

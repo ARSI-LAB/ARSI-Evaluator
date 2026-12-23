@@ -11,6 +11,3 @@ run:
 evaluation:
   solver:
     name: dsh
-    config:
-      resources:
-        path: ${DSH_RESOURCES}

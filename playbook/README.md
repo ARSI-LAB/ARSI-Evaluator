@@ -16,7 +16,7 @@
 
 内置题库通常已指定 `protocol`，示例可以省略这个字段。首次做题可用 [GSM8K 快速入门](gsm8k/gsm8k-quick-start.yaml) 跑两题。大多数正式做题示例默认跑全量。
 
-实验文件按题库放在 `playbook/<名称>/`，AISBench 的示例与插件一起维护。目录也包含配套网络和机器配置。自建测试数据放在 `tests/fixtures/`，临时输出放在 `.scratch/`。
+实验文件按题库放在 `playbook/<名称>/`，AISBench 的示例与插件一起维护。目录也包含配套网络和机器配置。基线使用所选 Harness 的原生配置，不额外加载 Skill 或插件。[Pi 技能示例](resources/README.md)单独展示如何添加资源。测试夹具放在 `tests/fixtures/`，临时输出放在 `.scratch/`。
 
 第一次使用先完成[安装说明](../docs/users/installation.zh-CN.md)，再按[两题快速上手](../docs/users/quick-start.zh-CN.md)检查环境。示例可能需要专用资源、镜像、裁判或 Ray，运行前先阅读注释并执行 doctor。
 
@@ -30,7 +30,7 @@
 | WorkBuddy | [workbuddy](workbuddy) | [Office 最简配置](workbuddy/workbuddy-office.yaml)、[Code](workbuddy/workbuddy-code.yaml)、[Web](workbuddy/workbuddy-web.yaml)、[Security](workbuddy/workbuddy-security.yaml) |
 | Terminal-Bench | [terminalbench](terminalbench) | [4.0 全量](terminalbench/terminalbench-4.0.yaml)、[2.0 SimpleAgent](terminalbench/terminalbench-simpleagent.yaml)、[DSH](terminalbench/terminalbench-dsh.yaml) |
 | SWE-bench Verified | [swebench](swebench) | [DSH](swebench/swebench-dsh.yaml) |
-| GSM8K | [gsm8k](gsm8k) | [两题快速入门](gsm8k/gsm8k-quick-start.yaml)、[Magpie + Codex 单题](gsm8k/gsm8k-magpie-codex.yaml)、[SimpleAgent 全量](gsm8k/gsm8k-simpleagent.yaml)、[deepagents + Docker](gsm8k/gsm8k-deepagents-docker.yaml) |
+| GSM8K | [gsm8k](gsm8k) | [两题快速入门](gsm8k/gsm8k-quick-start.yaml)、[Magpie + Codex 单题](gsm8k/gsm8k-magpie-codex.yaml)、[SimpleAgent 全量](gsm8k/gsm8k-simpleagent.yaml)、[DeepAgents + Docker](gsm8k/gsm8k-deepagents-docker.yaml)、[Pi 基线](gsm8k/gsm8k-pi-ray.yaml)、[Pi + Skill](gsm8k/gsm8k-pi-with-skill-ray.yaml) |
 | HumanEval | [humaneval](humaneval) | [SimpleAgent](humaneval/humaneval-simpleagent.yaml) |
 | GPQA Diamond | [gpqa](gpqa) | [SimpleAgent 与 HF 认证](gpqa/gpqa-simpleagent.yaml)；需先接受题库访问条件 |
 | OfficeQA Pro V2 | [officeqa-pro-v2](officeqa-pro-v2) | [解析 JSON 全部 90 题](officeqa-pro-v2/officeqa-pro-v2-parsed-json-full.yaml)、[解析 JSON + SimpleAgent](officeqa-pro-v2/officeqa-pro-v2-parsed-json-simpleagent.yaml)、[原始 PDF](officeqa-pro-v2/officeqa-pro-v2-original-pdf.yaml)、[解析 JSON + Ray](officeqa-pro-v2/officeqa-pro-v2-parsed-json-ray.yaml)；均运行全部 90 题，[输入口径说明](../docs/users/benchmarks/officeqa-pro-v2.zh-CN.md#输入与测评口径) |
@@ -80,7 +80,7 @@ Playbook 省略 `output`，使用 Evaluator 安装目录下的 `results/<Benchma
 
 Ray 示例只写 scheduler.name: ray 和并发数；未指定连接地址时，框架在正式运行时准备并使用仓库配套本机集群，无需填写 deployment。查看配置不会启动集群。使用已部署的远端集群时，在 deployment 中指定 kind: ray-jobs、endpoint、caFile，并将 managedLocal 设为 false；nodes 可选择现有执行节点数量。
 
-用户提供的 DSH_RESOURCES、DIFY_RESOURCES 等路径建议使用绝对路径。实验相对路径以 YAML 所在目录为基准；已有示例的输出仍位于仓库 results 下。Ray 在提交端读取 Solver 的资源，把选中文件和可执行标记交给工作节点。工作节点无需挂载相同路径。可用 [GSM8K 与 Pi 示例](gsm8k/gsm8k-pi-ray.yaml) 验证。
+实验相对路径以 YAML 所在目录为基准。Ray 在提交端读取显式选择的资源，再将文件和可执行标记交给工作节点，工作节点无需挂载相同路径。
 
 数据来源、校验摘要、任务解析、验证器和默认超时在插件 Profile 中维护。WorkBuddy Office 默认规则评分；Web 最简配置共享默认模型服务，已有独立 judge 服务的示例保留该路由。Security 必须在 Linux/WSL 使用原生 Linux 缓存目录。
 
@@ -89,6 +89,8 @@ Harbor Benchmark 共用“任务声明镜像优先，无镜像才构建”的[�
 本地临时测试配置放在 .scratch，不纳入此目录或提交。
 
 
-### Pi 原生资源
+### 对比原生配置和额外资源
 
-本地和 Ray 示例都通过 `PI_RESOURCES` 指向用户的 Pi 资源目录。相对路径以 YAML 所在目录为准，也可以填写绝对路径。Ray 会随任务分发指定目录，请使用单独的可信资源目录，避免包含凭据和无关文件。目录可包含 `AGENTS.md`、`settings.json`、`skills/` 和 `extensions/<name>/`。每个扩展在自己的 `package.json` 中声明 `pi.extensions`。
+[GSM8K Pi 基线](gsm8k/gsm8k-pi-ray.yaml)和 [Pi + Skill](gsm8k/gsm8k-pi-with-skill-ray.yaml)使用相同的两题配置。后者通过 `resources.skills` 提供 [check-units](resources/arithmetic/skills/check-units/SKILL.md)。两者都不需要设置 `PI_RESOURCES`。
+
+DSH 示例使用原生 Profile，WorkBuddy Office 的 Pi 示例使用默认设置，GSM8K 的 DeepAgents 示例使用内置图。自定义实验可按 [Solver 指南](../docs/users/solvers.zh-CN.md)显式选择资源。[Dify 配置示例](workbuddy/workbuddy-office-dify.yaml)中的 `DIFY_RESOURCES` 提供工作流本身。

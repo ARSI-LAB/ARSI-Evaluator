@@ -181,7 +181,7 @@ asyncio.run(check())
 test("the JiuwenSwarm example installs its native skill reader and keeps configured rails", async () => {
   const home = await mkdtemp(join(tmpdir(), "jiuwenswarm-example-"));
   try {
-    const resources = join(import.meta.dirname, "../../playbook/resources/jiuwenswarm");
+    const resources = join(import.meta.dirname, "../fixtures/harness-resources/jiuwenswarm");
     const command = join(import.meta.dirname, "../../src/runtimes/jiuwenswarm/assets/install.mjs");
     const result = spawnSync(process.execPath, [command, resources, home], {
       encoding: "utf8", timeout: 5000, windowsHide: true, env: { ...process.env, AGENT_MODEL_NAME: "fixture" },

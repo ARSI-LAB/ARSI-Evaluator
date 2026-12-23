@@ -7,7 +7,7 @@ import type { AttemptContext } from "../../src/core/contracts/component.js";
 import { inspectResources as verifyResources } from "../../src/domains/harness/solvers/capabilities.js";
 import { DeepagentsSolver } from "../../src/domains/harness/solvers/deepagents.js";
 
-const fixtureBundle = join(import.meta.dirname, "..","..","playbook","resources", "deepagents");
+const fixtureBundle = join(import.meta.dirname, "..", "fixtures", "harness-resources", "deepagents");
 const signal = new AbortController().signal;
 
 const model = {

@@ -25,6 +25,12 @@ arsi-evaluator run playbook/deepswe/deepswe-simpleagent.yaml
 
 Limit `run.maxUnits` initially. After checking images, model access, and verification, start a new full experiment. See the [profile](../../../src/domains/harness/benchmarks/profiles/deepswe.yaml) for default tasks, source, and version, and [daily operations](../usage.md) for selection and resume.
 
+## Submission and grading
+
+The v1.1 [public instructions](https://github.com/datacurve-ai/deep-swe/blob/0b9fabbb63b9104d678fe965e1632f2dd9eaa2ea/tasks/abs-module-cache-flags/instruction.md#L39) ask the agent to create a branch from `main` and commit its changes when done. Evaluator passes through the original instructions without adding a prompt plugin or running `git commit` on the agent's behalf.
+
+The [task's collection command](https://github.com/datacurve-ai/deep-swe/blob/0b9fabbb63b9104d678fe965e1632f2dd9eaa2ea/tasks/abs-module-cache-flags/task.toml#L30-L31) runs `git diff --binary <base> HEAD` to produce `model.patch` for independent verification. Only committed changes appear in the patch. If the patch is empty, check the trajectory for a successful commit.
+
 ## Environment and Verification
 
 Solving uses the prebuilt task image from `task.toml`; independent verification builds `tests/Dockerfile` as declared by the task. If task TOML omits architecture and the image supports only amd64, set `environment.platform: linux/amd64` in experiment YAML. ARM64 nodes also require QEMU/binfmt; see [Docker platforms](../deployment/docker-platform.md).

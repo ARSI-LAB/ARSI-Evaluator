@@ -11,9 +11,6 @@ scheduler:
 evaluation:
   solver:
     name: pi
-    config:
-      resources:
-        skills: [../resources/arithmetic/skills/check-units]
 run:
   maxUnits: 2
   timeoutSeconds: 300

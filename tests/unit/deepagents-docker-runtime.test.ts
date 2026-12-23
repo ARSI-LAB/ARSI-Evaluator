@@ -14,7 +14,7 @@ import {
 import { runtimeInventory } from "../../src/infrastructure/runtime-installation/install.js";
 
 const execFileAsync = promisify(execFile);
-const fixtureBundle = join(import.meta.dirname, "..","..","playbook","resources", "deepagents");
+const fixtureBundle = join(import.meta.dirname, "..", "fixtures", "harness-resources", "deepagents");
 const envSnapshot = { ...process.env };
 
 afterEach(() => {

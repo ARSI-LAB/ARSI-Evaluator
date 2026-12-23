@@ -119,7 +119,7 @@ test("inspect preserves credential references without exposing their values", as
 
 test("resolved relative paths retain the experiment-directory convention", async () => {
   const { root, path, config, stdout, io } = await setup();
-  await cp("playbook/resources/deepagents", join(root, "agent"), { recursive: true });
+  await cp("tests/fixtures/harness-resources/deepagents", join(root, "agent"), { recursive: true });
   await writeFile(path, stringify({ ...config, benchmark: { name: "deepswe" }, evaluation: { solver: { name: "deepagents", config: { resources:{path: "./agent"} } } }, output: { directory: "./out" } }));
   expect(await runCli(["inspect", path], io)).toBe(0);
   const result = JSON.parse(stdout[0] ?? "").experiment;
@@ -138,7 +138,7 @@ test("the built CLI resolves filename-based output from an unrelated working dir
 
 test("resolve preserves public credential-variable names without model budgets", async () => {
   const { root, path, config, stdout, io } = await setup();
-  await cp("playbook/resources/dsh-deepswe", join(root, "bundle"), { recursive: true });
+  await cp("tests/fixtures/harness-resources/dsh", join(root, "bundle"), { recursive: true });
   await writeFile(path, stringify({ ...config,
     benchmark: { name: "deepswe" }, evaluation: { solver: { name: "dsh", config: { resources:{path: "./bundle"}, maxTokens: 12345 } } },
     scheduler: { name: "ray", nodes: 2 },

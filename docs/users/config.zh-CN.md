@@ -155,12 +155,9 @@ evaluation:
   solver:
     name: dsh
     # service: default
-    config:
-      resources:
-        path: ./resources/dsh-deepswe
 ```
 
-上面的片段需要与 `services` 一起使用。Harness 默认用 `simpleagent` 作答。选择 `dsh` 时，`evaluation.solver.config.resources.path` 指向原生资源目录。未指定 `evaluation.solver.service` 时，先找 `services.default`，其次选唯一的服务。存在多个服务且没有默认项时，需要显式指定。直连服务协议缺省为 openai-completions，网关服务按 Solver 选择协议。模型预算由 Harness 和模型服务管理。
+上面的片段需要与 `services` 一起使用。Harness 默认用 `simpleagent` 作答。选择 `dsh` 时默认使用原生 Profile。需要额外插件时才设置 `evaluation.solver.config.resources.path`。未指定 `evaluation.solver.service` 时，先找 `services.default`，其次选唯一的服务。存在多个服务且没有默认项时，需要显式指定。直连服务协议缺省为 openai-completions，网关服务按 Solver 选择协议。模型预算由 Harness 和模型服务管理。
 
 ### 整题与阶段超时
 

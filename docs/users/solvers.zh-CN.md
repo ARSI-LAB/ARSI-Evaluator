@@ -287,7 +287,7 @@ evaluation:
 
 DSH 和 Hermes 将独立技能安装到私有主目录的 `skills/`。JiuwenSwarm 插件须在 `manifest.json` 中用 `{"skills":[{"dir":"./skills/review"}]}` 声明技能。无界面运行时用技能本名调用。插件与独立技能的目录重名会报错。
 
-独立运行 `jiuwenswarm-process` 时，请检查[原生配置](../../playbook/resources/jiuwenswarm/config/config.yaml)。在 JiuwenSwarm 0.2.5b1 中，使用极简 Code 配置时，即使磁盘上已登记技能，模型请求中仍可能缺少 `skill_tool`。请在 `modes.code.rails` 数组中保留已有条目，缺少 `SkillUseRail` 时追加一次。原先没有该数组时可使用以下配置。
+独立运行 `jiuwenswarm-process` 时，请检查自己的 `config/config.yaml`。在 JiuwenSwarm 0.2.5b1 中，使用极简 Code 配置时，即使磁盘上已登记技能，模型请求中仍可能缺少 `skill_tool`。请在 `modes.code.rails` 数组中保留已有条目，缺少 `SkillUseRail` 时追加一次。原先没有该数组时可使用以下配置。
 
 ```yaml
 modes:
@@ -296,7 +296,7 @@ modes:
       - SkillUseRail
 ```
 
-安装示例插件后，可核对模型收到的工具列表中是否有 `skill_tool`，并检查 `skill_tool(skill_name="office-toolchain")` 是否返回[技能正文](../../playbook/resources/jiuwenswarm/packages/office-tools/skills/office-toolchain/SKILL.md)。Evaluator 在评测期间可以为缺少这项配置的会话补充读取器，独立运行时需要另行确认。
+安装插件后，检查模型收到的工具列表中是否有 `skill_tool`。例如，若插件的 `skills/review/SKILL.md` 声明了 `name: review`，调用 `skill_tool(skill_name="review")` 应返回该文件的技能正文。Evaluator 在评测期间可以为缺少这项配置的会话补充读取器，独立运行时需要另行确认。
 
 OpenCode 内置版本在准备运行时时安装插件 SDK 和 ripgrep。自选版本和本地构建需自行提供依赖。Codex 使用 Shell 读取技能文件，需要用到技能正文时请保留 Shell 权限。
 
@@ -761,7 +761,7 @@ JiuwenSwarm 关闭内层沙箱和审批。主 Agent 和三个默认子 Agent（`
 
 ### 在 Ray 上核实 Skill 调用
 
-[Pi 示例](../../playbook/gsm8k/gsm8k-pi-ray.yaml)使用[为示例新写的 Skill](../../playbook/resources/arithmetic/skills/check-units/SKILL.md)运行两道 GSM8K 题。设置 `MODEL_NAME`、`MODEL_ENDPOINT` 和 `MODEL_API_KEY`，按[操作指南](usage.zh-CN.md)准备 Ray 和 Docker，从仓库根目录执行 `arsi-evaluator run playbook/gsm8k/gsm8k-pi-ray.yaml`。配置中的相对路径以 YAML 所在目录为准。
+[Pi 基线](../../playbook/gsm8k/gsm8k-pi-ray.yaml)使用原生配置运行两道 GSM8K 题。[Pi + Skill](../../playbook/gsm8k/gsm8k-pi-with-skill-ray.yaml)只增加一个[检查单位的技能](../../playbook/resources/arithmetic/skills/check-units/SKILL.md)。设置 `MODEL_NAME`、`MODEL_ENDPOINT` 和 `MODEL_API_KEY`，按[操作指南](usage.zh-CN.md)准备 Ray 和 Docker，从仓库根目录执行 `arsi-evaluator run playbook/gsm8k/gsm8k-pi-with-skill-ray.yaml`。资源路径相对于 YAML 所在目录解析。
 
 省略 `resources` 可以验证默认运行方式。显式选择文件或目录可以验证修改后的资源。ARSI 导出的 YAML 使用同一套 Solver 配置，可以直接交给 Evaluator 复跑。先核对工作节点接收的文件摘要，再到轨迹中查找读取 `check-units/SKILL.md` 的 `read` 调用与返回的正文。模型也有可能没有打开 Skill 就答对题目。
 
