@@ -54,7 +54,16 @@ const cases = [
       }` },
   { name: "zcode", install: zcodeRuntimeInstallation, login: "login bigmodel",
     files: { ".zcode/v2/credentials.json": secret, ".zcode/v2/credential-secret": secret },
-    script: `check(".zcode/v2/credentials.json"); check(".zcode/v2/credential-secret");
+    script: `if (process.argv[2] === "plugins") {
+        assert.ok(["marketplace", "install"].includes(process.argv[3]));
+        if (process.argv[3] === "install") assert.equal(process.argv[4], "probe@evaluator");
+        process.exit(0);
+      }
+      const settings = JSON.parse(readFileSync(join(home, ".zcode/cli/config.json"), "utf8"));
+      assert.equal(settings.features.mcp, false);
+      assert.deepEqual(settings.plugins?.enabledPlugins, process.argv[1].endsWith("selected.mjs")
+        ? { "probe@evaluator": true } : undefined);
+      check(".zcode/v2/credentials.json"); check(".zcode/v2/credential-secret");
       const config = JSON.parse(readFileSync(env.ZCODE_PERSONAL_PROVIDER_CONFIG_FILE,"utf8")).config;
       assert.equal(config.defaultModelSelection.providerId, "account:bigmodel-individual-coding-plan");
       assert.equal(config.defaultModelSelection.modelId, "requested-model");
@@ -79,11 +88,14 @@ test.each(cases.flatMap(item => [false, true].map(selected => ({ ...item, select
   await writeFile(cli, common + item.script);
   const args = item.name === "claudecode" ? [process.execPath, "--", fallback] : [fallback];
   const native = { files: item.files, ...(item.name === "claudecode" ? { oauthToken: secret } : {}) };
+  const pluginFiles = item.name === "zcode" && item.selected
+    ? [{ path: "plugins/probe/.zcode-plugin/plugin.json", data: Buffer.from('{"name":"probe"}').toString("base64") }]
+    : undefined;
   const result = spawnSync(process.execPath, [join(root, "launch.mjs"), home, ...args], {
     cwd: root, encoding: "utf8", timeout: 12000, windowsHide: true,
     env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, OPENAI_API_KEY: "conflict", ANTHROPIC_BASE_URL: "conflict",
       EVALUATOR_MODEL_TOKEN: "conflict" },
-    input: JSON.stringify({ native, toolPolicy: { mcp: "disabled" }, model: "requested-model", prompt: "test", media: [] }),
+    input: JSON.stringify({ native, pluginFiles, toolPolicy: { mcp: "disabled" }, model: "requested-model", prompt: "test", media: [] }),
   });
   expect(result.stdout + result.stderr).not.toContain(secret);
   expect(result.status, result.stderr + result.stdout).toBe(0);

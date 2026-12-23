@@ -87,7 +87,7 @@ if (outputDir !== undefined) {
       const loaded = nextLoad(url, context);
       const pathname = new URL(url).pathname;
       const headless = /\/@deepseek-ai\/dsh-headless\/lib\/json-stream(?:-[^/]+)?\.js$/u.test(pathname) ||
-        /\/packages\/bundle\/headless\/(?:src|lib)\/json-stream\.[jt]s$/u.test(pathname);
+        /\/packages\/bundle\/headless\/(?:src|lib)\/json-stream(?:-[^/]+)?\.[jt]s$/u.test(pathname);
       if (!headless) return loaded;
       const source = typeof loaded.source === "string" ? loaded.source : Buffer.from(loaded.source).toString("utf8");
       const signature = /function boundJsonLine\(\s*event\b[^{}]*?\)\s*(?::\s*string\s*)?\{/u;

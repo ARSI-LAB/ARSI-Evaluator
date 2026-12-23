@@ -28,7 +28,17 @@ export function createDirectoryBenchmarkSource(config: HarborConfig, verifier: V
     if (!config.source) throw new Error("Missing directory source");
     return materializeDirectory(config.source, config.cacheDir, signal, transport, network);
   }
-  async function entries(directory: string, signal: AbortSignal) {
+  // Resolve the inventory once per locked snapshot. Preparing one unit still
+  // verifies its own files and common grading assets against the source lock.
+  const inventories = new WeakMap<DirectorySnapshot, Awaited<ReturnType<typeof scan>>>();
+  async function entries(current: DirectorySnapshot, signal: AbortSignal) {
+    const cached = inventories.get(current);
+    if (cached) return cached;
+    const result = await scan(current.directory, signal);
+    inventories.set(current, result);
+    return result;
+  }
+  async function scan(directory: string, signal: AbortSignal) {
     const root = config.tasks.root === "." ? directory : await checkedPath(directory, config.tasks.root);
     const directories = (await readdir(root, { withFileTypes: true })).filter(item => item.isDirectory()).sort((a, b) => compareText(a.name, b.name));
     const tasks: { id: string; path: string }[] = [];
@@ -61,7 +71,7 @@ export function createDirectoryBenchmarkSource(config: HarborConfig, verifier: V
   return observeDatasetSource({
     async resolveSource(previous, signal) {
       const current = await snapshot(signal);
-      const { tasks, excluded } = await entries(current.directory, signal);
+      const { tasks, excluded } = await entries(current, signal);
       datasetActivity(`Directory scan completed: ${tasks.length} available tasks, ${excluded.length} excluded entries`);
       const lock: SourceLock = { source: "harbor", revision: current.revision, files: current.files,
         metadata: { dataset: config.dataset, format: "directory-v1", tasks, excluded } };
@@ -73,17 +83,21 @@ export function createDirectoryBenchmarkSource(config: HarborConfig, verifier: V
     async *enumerate(source, signal) {
       const current = snapshots.get(source) ?? await snapshot(signal);
       if (current.revision !== source.revision) throw new Error("Harbor source changed");
-      for (const task of (await entries(current.directory, signal)).tasks) yield { id: task.id, recordKey: task.path };
+      for (const task of (await entries(current, signal)).tasks) yield { id: task.id, recordKey: task.path };
     },
     async prepare(ref, source, signal) {
       const current = snapshots.get(source) ?? await snapshot(signal);
       if (current.revision !== source.revision) throw new Error("Harbor source changed");
-      const task = (await entries(current.directory, signal)).tasks.find(task => task.id === ref.id && task.path === ref.recordKey);
+      const task = (await entries(current, signal)).tasks.find(task => task.id === ref.id && task.path === ref.recordKey);
       if (!task) throw new Error("Task reference differs from the locked Harbor source");
       // Recheck task and shared grading assets against the lock immediately
       // before handing their paths to the environment or verifier.
-      const taskPaths = (await entries(current.directory, signal)).tasks.map(item => item.path + "/");
-      const isRelevant = (path: string) => path.startsWith(task.path + "/") || !taskPaths.some(prefix => path.startsWith(prefix));
+      const taskPaths = new Set((await entries(current, signal)).tasks.map(item => item.path));
+      const offset = config.tasks.root === "." ? 0 : config.tasks.root.length + 1;
+      const isRelevant = (path: string) => {
+        const end = path.indexOf("/", offset);
+        return end < 0 || path.startsWith(task.path + "/") || !taskPaths.has(path.slice(0, end));
+      };
       const relevant = source.files.filter(file => isRelevant(file.path));
       const candidates = [...new Set([task.path, ...relevant.filter(file => !file.path.startsWith(task.path + "/")).map(file => file.path.split("/")[0]!)])];
       // Shared files or excluded tasks can live beside admitted tasks. Scan each

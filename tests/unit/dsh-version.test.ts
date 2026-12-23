@@ -3,6 +3,7 @@ import { DSH_VERSION, selectDshVersion } from "../../src/runtimes/dsh/runtime.js
 
 test("prefers the compatible default without querying npm", async () => {
   const published = vi.fn(async () => ["0.3.0"]);
+  expect(await selectDshVersion("*", published)).toBe(DSH_VERSION);
   expect(await selectDshVersion(">=0.2.2-rc.1 <0.4", published)).toBe(DSH_VERSION);
   expect(published).not.toHaveBeenCalled();
 });

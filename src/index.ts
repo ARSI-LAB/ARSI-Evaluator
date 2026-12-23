@@ -1,3 +1,11 @@
+export { collectCredentialReferences, isCredentialName, checkCredentialUrl } from "./config/credentials.js";
+export * as solverResourceFormat from "./domains/harness/solvers/resource-format.js";
+export { solverArgumentKind } from "./runtimes/shared/runtime-source.js";
+export { resolveRuntimeProject } from "./domains/harness/solvers/git-project.js";
+export { resolveSolverRuntime, resolveSolverRuntimeFile } from "./application/solver-runtime.js";
+export {solverCapabilities,solverNames,normalizeCapabilities} from "./domains/harness/solvers/capabilities.js";
+export {resolveSolverResources} from "./domains/harness/solvers/resolve-resources.js";
+export { solverResourceRoles, readSkillSnapshot } from "./domains/harness/solvers/resources.js";
 export { renderReportSection } from "./plugins/reporters/blocks.js";
 export { executionAccess, privateAccess, assertEnvironmentAccess } from "./core/validation/environment-access.js";
 export { assertAttemptRecord } from "./core/results/record-validation.js";
@@ -93,8 +101,6 @@ export { runDockerCommand } from "./infrastructure/containers/command.js";
 export { runEngine, type EngineInput } from "./application/run-engine.js";
 export { rebuildReport, saveReport } from "./application/report/index.js";
 export { SimpleAgentSolver, SimpleAgentError } from "./domains/harness/solvers/simpleagent.js";
-export { AgentBundleSolver, parseAgentBundleConfig } from "./domains/harness/solvers/agentbundle.js";
-export { AgentBundleError } from "./runtimes/agentbundle/cli.js";
 export {
   HarborBenchmark,
   createHarborSource,
@@ -154,3 +160,5 @@ export type { OperatorBenchmark, PreparedOperatorTask } from "./domains/operator
 export { operatorResult } from "./domains/operator/benchmarks/protocol.js";
 export type { DomainDefinition } from "./application/plugins/domain.js";
 export type * from "./core/contracts/diagnostics.js";
+export {inspectResources as inspectHarnessResources} from './domains/harness/solvers/capabilities.js';
+export { exportPortableArtifact, type PortableArtifactReceipt } from "./application/export-portable-artifact.js";

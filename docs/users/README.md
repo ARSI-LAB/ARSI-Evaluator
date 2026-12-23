@@ -28,7 +28,8 @@ Start a run with `arsi-evaluator run <yaml>`. The `benchmark` selects the source
 | --- | --- |
 | YAML, profiles, defaults, and environment variables | [Configuration](config.md) |
 | Shared model gateways and direct services | [Magpie setup](gateways.md) |
-| Models, judges, SimpleAgent, AgentBundle, and Dify | [Solvers and model services](solvers.md) |
+| Models, judges, SimpleAgent, DSH, and Dify | [Solvers and model services](solvers.md) |
+| Run with optional resource inputs | [Codex evaluation](deployment/codex-home.md) |
 | Task selection, resume, reports, trajectories, and full DSH tool output | [Daily operations](usage.md) |
 | Inspect attempt trajectories, performance metrics, and feedback in the browser | [Tracer](tracer.md) |
 | Task concurrency, preparation, pipelines, and timeouts | [Concurrency](concurrency.md) |
@@ -61,7 +62,7 @@ These names are used by `benchmark info`, `init --benchmark`, and YAML. External
 | Code generation | `humaneval` | Python tests in Docker; verification requires Docker even with a local solver |
 | Model-judged QA | `simpleqa` | Explicit judge service required; three answer classes |
 | Medical conversation quality | `healthbench` | Judge service and item-level rubric scoring; continuous scores may have no pass rate |
-| Software engineering | `deepswe`, `swebench` | Defaults: 1.1 and Verified 1.0 respectively; Docker and task images required |
+| Software engineering | `deepswe`, `swebench`, [`swebench-pro`](benchmarks/swebench-pro.md) | DeepSWE 1.1, Verified 1.0 and Public V2 require Docker and task images |
 | Terminal tasks | `terminalbench` | Version 2.0 by default; Docker and task verifiers |
 | Office, `code`, `web`, and `security` | `workbuddy` | `scenario`: `office`, `code`, `web`, or `security`; defaults to `code`; Docker required |
 | Custom Harbor task packages | `harbor` | Local directories, pinned archives, GitHub, or Harbor registry sources; executes the task protocol |

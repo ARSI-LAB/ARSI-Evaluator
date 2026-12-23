@@ -1,0 +1,17 @@
+services:
+  default:
+    model: ${MODEL_NAME}
+    base_url: ${MODEL_ENDPOINT}
+    api_key: ${MODEL_API_KEY}
+benchmark:
+  name: workbuddy
+  scenario: office
+scheduler:
+  name: ray
+  concurrency: 2
+evaluation:
+  solver:
+    name: dsh
+    config:
+      resources:
+        path: ../resources/dsh-workbuddy-office

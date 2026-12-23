@@ -7,6 +7,7 @@ export const adapter: NativeAdapter = {
   install: signal => nativeCodeInstallation("opencode", signal),
   probe: { args: ["acp"], flags: [], acp: ["acp"],
     env: { OPENCODE_DISABLE_MODELS_FETCH: "1", OPENCODE_DISABLE_AUTOUPDATE: "1" } },
+  checkoutOutputs: ["packages/opencode/dist"],
   buildSystem: "bun", nativeNpm: true, postinstall: "postinstall.mjs",
   version: nativeCodeVersions.opencode, executable: ["opencode"], npm: "opencode-ai", entry: "node_modules/opencode-ai/bin/opencode.exe",
   checkout: ["package.json", "bun.lock", "packages/opencode/script/build.ts", "packages/opencode/src/index.ts"],

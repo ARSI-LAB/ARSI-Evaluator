@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""arsi-evaluator deepagents runner: run one bundle task headlessly.
+"""arsi-evaluator deepagents runner: run one graph task headlessly.
 
-Launched by the evaluator as ``<venv>/bin/python runner.py --bundle-dir <bundle> --factory-module <module>``
+Launched by the evaluator as ``<venv>/bin/python runner.py --graph-dir <graph> --factory-module <module>``
 with the task prompt on stdin and cwd set to the task workspace. Emits the
 evaluator harness event stream (same wire shape as the DSH 0.1.6-alpha.2
 ``--json`` protocol) on stdout, so the evaluator consumes both harnesses with
@@ -12,7 +12,7 @@ one stream consumer:
                 -> status step_end [usage])* per model round
             -> status turn_end -> final
 
-Stdout fd 1 is redirected to stderr before the bundle import: anything the
+Stdout fd 1 is redirected to stderr before the graph import: anything the
 composition, plugins or tools print goes to stderr evidence, never into the
 protocol stream. The declared factory receives the run policy and resources before graph construction.
 """
@@ -103,10 +103,22 @@ def _message_role(msg) -> str:
     return str(getattr(msg, "type", type(msg).__name__.lower()))
 
 
-async def _run(bundle_dir: Path, factory_module: str, emitter: Emitter) -> int:
+async def _run(graph_dir: Path, factory_module: str, emitter: Emitter) -> int:
     request = json.loads(sys.stdin.read())
     task = request["prompt"]
     media = request.get("media", [])
+    policy = request.get("toolPolicy", {})
+
+    def check_tool(call):
+        # A custom graph owns model binding. Catch observable policy violations
+        # before dispatch via the recorder, or on replay if it omitted the hook.
+        name = call.get("name")
+        if name == "task" and policy.get("subagent") == "disabled":
+            raise ValueError("DeepAgents attempted task with subagent disabled")
+        if policy.get("tools") == "none":
+            servers = request.get("mcpServers", []) if policy.get("mcp") != "disabled" else []
+            if not any(str(name).startswith(server["name"] + "_") for server in servers):
+                raise ValueError("DeepAgents attempted a non-MCP tool with tools set to none")
     if task.strip() == "":
         raise RuntimeError("the task prompt on stdin is empty")
 
@@ -123,12 +135,15 @@ async def _run(bundle_dir: Path, factory_module: str, emitter: Emitter) -> int:
         "inputMediaTypes": [item["mediaType"] for item in media],
     })
 
-    if str(bundle_dir) not in sys.path:
-        sys.path.insert(0, str(bundle_dir))
-    module_path = (bundle_dir / factory_module).resolve()
-    if not module_path.is_relative_to(bundle_dir) or module_path.suffix != ".py":
-        raise ValueError("DeepAgents factory module must be a Python file inside the bundle")
-    module_name = ".".join(module_path.relative_to(bundle_dir).with_suffix("").parts)
+    # The factory and its imports may live in a shared, content-addressed
+    # resource snapshot. A .pyc there breaks the next validation and export.
+    sys.dont_write_bytecode = True
+    if str(graph_dir) not in sys.path:
+        sys.path.insert(0, str(graph_dir))
+    module_path = (graph_dir / factory_module).resolve()
+    if not module_path.is_relative_to(graph_dir) or module_path.suffix != ".py":
+        raise ValueError("DeepAgents factory module must be a Python file inside the graph")
+    module_name = ".".join(module_path.relative_to(graph_dir).with_suffix("").parts)
     spec = importlib.util.spec_from_file_location(module_name, module_path)
     if spec is None or spec.loader is None:
         raise ImportError(f"Could not load DeepAgents factory at {module_path}")
@@ -138,7 +153,7 @@ async def _run(bundle_dir: Path, factory_module: str, emitter: Emitter) -> int:
 
     try:
         from langchain.agents.middleware import AgentMiddleware
-    except ModuleNotFoundError:  # dependency-free fixture bundles
+    except ModuleNotFoundError:  # dependency-free fixture graphs
         class AgentMiddleware:  # type: no-redef
             pass
 
@@ -183,6 +198,7 @@ async def _run(bundle_dir: Path, factory_module: str, emitter: Emitter) -> int:
 
         def tool_start(self, request):
             call = request.tool_call
+            check_tool(call)
             call_id = call.get("id")
             if call_id:
                 self.active = True
@@ -292,9 +308,9 @@ async def _run(bundle_dir: Path, factory_module: str, emitter: Emitter) -> int:
         try:
             inspect.signature(factory).bind_partial(**effort_options)
         except TypeError as error:
-            raise ValueError("DeepAgents bundle must accept reasoning_effort in build_agent_for_run to use service reasoningEffort") from error
+            raise ValueError("DeepAgents graph must accept reasoning_effort in build_agent_for_run to use service reasoningEffort") from error
     graph = factory(
-        policy=request.get("toolPolicy", {}),
+        policy=policy,
         mcp_servers=request.get("mcpServers", []),
         skills_directories=request.get("skillsDirectories", []),
         tools=tools,
@@ -369,6 +385,7 @@ async def _run(bundle_dir: Path, factory_module: str, emitter: Emitter) -> int:
         if content.strip() and msg is not final_msg:
             emitter.emit({"type": "text", "text": content, "replayed": shown})
         for tool_call in tool_calls:
+            check_tool(tool_call)
             call_id = tool_call.get("id")
             if not call_id:
                 raise RuntimeError("model produced a tool call without an id")
@@ -400,14 +417,14 @@ async def _run(bundle_dir: Path, factory_module: str, emitter: Emitter) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--bundle-dir", required=True, help="installed bundle directory containing the composition entry")
+    parser.add_argument("--graph-dir", required=True, help="installed graph directory containing the composition entry")
     parser.add_argument("--factory-module", required=True)
     parser.add_argument("--json", action="store_true", help="accepted for CLI symmetry; output is always the event stream")
     args = parser.parse_args()
 
     emitter = Emitter()
     try:
-        return asyncio.run(_run(Path(args.bundle_dir).resolve(), args.factory_module, emitter))
+        return asyncio.run(_run(Path(args.graph_dir).resolve(), args.factory_module, emitter))
     except BaseException as error:  # noqa: BLE001 - the protocol owns failure reporting
         emitter.emit({"type": "error", "message": f"{type(error).__name__}: {error}"})
         emitter.flush()

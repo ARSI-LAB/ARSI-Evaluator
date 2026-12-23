@@ -1,6 +1,7 @@
+import { selectedCli } from "./runtimes/shared/assets/selected-cli.mjs";
 import { recordSelectedCli } from "./runtimes/shared/assets/selected-cli.mjs";
 import { stageAuthentication, officialEnvironment } from "./runtimes/shared/assets/native-auth.mjs";
-import { nativeMcpConfig, stageSkills, taskServers } from "./runtimes/shared/assets/task-resources.mjs";
+import { nativeMcpConfig, stagePlugins, pluginCommand, localMarketplace, stageHomeFiles, stageSolverSkills, stageSkills, taskServers } from "./runtimes/shared/assets/task-resources.mjs";
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { mkdir, rm, writeFile } from "node:fs/promises";
@@ -17,10 +18,21 @@ await mkdir(home, { mode: 0o700 });
 let relay;
 let resources;
 try {
+  await stageHomeFiles(input.homeFiles, join(home,".zcode"));
+  const plugins=await stagePlugins(input.pluginFiles,home);
+  if (plugins.length) {
+    const selected=selectedCli(import.meta.dirname,entry);
+    const install=pluginCommand(home,selected.executable,selected.prefix,{ZCODE_DATA_BASE_DIR:home});
+    await install("plugins","marketplace","add",await localMarketplace(plugins,home));
+    for(const {id} of plugins)await install("plugins","install",id+"@evaluator");
+  }
   await stageAuthentication(home, input.native);
   const none = toolPolicy.tools === "none";
   resources = await taskServers(input);
-  if (toolPolicy.skills !== "disabled") await stageSkills(input.skillsDirectories, join(home, ".agents", "skills"));
+  if (toolPolicy.skills !== "disabled") {
+    await stageSkills(input.skillsDirectories, join(home, ".agents", "skills"));
+    await stageSolverSkills(input.solverSkills, join(home, ".agents", "skills"));
+  }
   if (!input.native) relay = await startModelRelay({
     completeWebTools: resources.completeWebTools, api, baseUrl, apiKey, token,
     disableWebFetch: toolPolicy.webFetch === "disabled", disableHostedSearch: toolPolicy.webSearch === "disabled", disableMcp: toolPolicy.mcp === "disabled", disableBuiltinTools: none,
@@ -61,7 +73,10 @@ try {
         ...(reasoningEffort === undefined ? {} : { options: { reasoningLevel: reasoningEffort } }) },
     },
   }), { mode: 0o600 });
+  // The CLI installer saves this opt-in in config.json. Keep it when applying task policy.
+  const enabledPlugins = Object.fromEntries(plugins.map(({ id }) => [id + "@evaluator", true]));
   await writeFile(join(settings, "config.json"), JSON.stringify({
+    ...(plugins.length ? { plugins: { enabledPlugins } } : {}),
     ...(resources.servers.length ? { mcp: { servers: nativeMcpConfig(resources.servers).mcpServers } } : {}),
     features: {
       ...(toolPolicy.mcp === "disabled" ? { mcp: false } : {}),

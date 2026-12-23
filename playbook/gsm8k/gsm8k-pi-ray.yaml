@@ -1,0 +1,19 @@
+services:
+  default:
+    model: ${MODEL_NAME}
+    base_url: ${MODEL_ENDPOINT}
+    api_key: ${MODEL_API_KEY}
+benchmark: gsm8k
+environment: docker
+scheduler:
+  name: ray
+  concurrency: 2
+evaluation:
+  solver:
+    name: pi
+    config:
+      resources:
+        skills: [../resources/arithmetic/skills/check-units]
+run:
+  maxUnits: 2
+  timeoutSeconds: 300

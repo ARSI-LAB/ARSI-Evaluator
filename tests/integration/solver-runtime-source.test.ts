@@ -1,4 +1,5 @@
 import { bootstrap } from "../../src/application/plugins/bootstrap.js";
+import { resolveSolverRuntime } from "../../src/application/solver-runtime.js";
 import { loadConfig as loadExperiment } from "../../src/application/config.js";
 import { NetworkRuntime } from "../../src/infrastructure/network/runtime.js";
 import { frozenSource, latestNpm } from "../../src/runtimes/shared/latest.js";
@@ -21,7 +22,12 @@ import { copyRuntimeArchive, prepareRaySolverRuntime, readRunSolverRuntime, rece
 import { prepareLocalRuntime, runRuntimeCommand } from "../../src/infrastructure/runtime-installation/install.js";
 import { TransferClient } from "../../src/infrastructure/transfer/client.js";
 import { startTransferReceiver } from "../../src/infrastructure/transfer/https.js";
-import { BundleHarnessSelection, bundleRuntimeInput, discoverBundleHarness, inspectBundleHarness } from "../../src/runtimes/agentbundle/harness-source.js";
+import { dshSource } from "../../src/runtimes/dsh/source.js";
+import { PNPM_VERSION } from "../../src/runtimes/dsh/runtime.js";
+import { hermesSource } from "../../src/runtimes/hermes/source.js";
+import { HERMES_VERSION } from "../../src/runtimes/hermes/runtime.js";
+import { jiuwenswarmSource } from "../../src/runtimes/jiuwenswarm/source.js";
+import { ProjectSelection } from "../../src/runtimes/shared/project-build.js";
 import { codexRuntimeInstallation } from "../../src/runtimes/codex/runtime.js";
 import { localDshIdentity } from "../../src/runtimes/dsh/local-runtime.js";
 import { inspectPiSdk, PiSdkSelection } from "../../src/runtimes/pi/sdk-source.js";
@@ -135,6 +141,35 @@ test("Pi inspection requires the selected package's built export", async () => {
   expect(await inspect()).toMatchObject({ status: "recognized", version: "1.2.3", kind: "package" });
 });
 
+test("Pi and SimpleAgent select a supplied SDK even at the runner's registry version", async () => {
+  const root = await fixture();
+  const sdk = "@earendil-works/pi-coding-agent";
+  const version = "1.1.0";
+  const manifest = { name: "runner", version, dependencies: { [sdk]: version } };
+  const registry = { version, resolved: "https://example.invalid/pi.tgz" };
+  const lock = { lockfileVersion: 3, packages: { "": manifest, ["node_modules/" + sdk]: registry } };
+  const files = ["package.json", "package-lock.json"].map(target => ({ target, source: join(root, target) }));
+  await writeFile(join(root, "package.json"), JSON.stringify(manifest));
+  await writeFile(join(root, "package-lock.json"), JSON.stringify(lock));
+  await writeFile(join(root, "candidate/package.json"), JSON.stringify({ name: sdk, version, main: "index.js" }));
+  await writeFile(join(root, "candidate/index.js"), "module.exports = 'custom';");
+  const base = { id: "fixture", files, commands: [], probes: [] };
+  const source = { path: "candidate" };
+  const selected = new PiSdkSelection(source, root);
+  const frozen = new PiSdkSelection(source, root, undefined, root);
+  try {
+    const { installation } = await selected.get(base, signal);
+    const pin = installation.files.find(file => file.target === "package-lock.json")!;
+    const generated = JSON.parse(await readFile(pin.source, "utf8"));
+    expect(generated.packages["node_modules/" + sdk]).toMatchObject({ version, resolved: "file:pi-sdk" });
+    expect(JSON.parse(await readFile(join(root, "package-lock.json"), "utf8"))).toEqual(lock);
+    await rename(join(root, "candidate"), join(root, "pi-sdk"));
+    await expect(frozen.get(base, signal)).rejects.toThrow(/does not select the supplied SDK/);
+  } finally {
+    await Promise.all([selected.dispose(), frozen.dispose()]);
+  }
+}, 30_000);
+
 test("ZCode discovers a built CommonJS entry and requires its provider resources", async () => {
   const root = await fixture();
   const candidate = join(root, "candidate");
@@ -154,12 +189,44 @@ test("Hermes recognizes the release stamped onto a checkout with placeholder pro
   await mkdir(join(candidate, "scripts"));
   await mkdir(join(candidate, "pm"));
   for (const file of [".python-version", "pm/cli.py", "uv.lock"]) await writeFile(join(candidate, file), "");
-  const detect = () => discoverBundleHarness("hermes", { path: "candidate" }, root, {});
+  const detect = () => hermesSource.discover({ path: "candidate" }, root, {});
   await expect(detect()).rejects.toThrow(/_activation\.sh/u);
   await writeFile(join(candidate, "scripts/_activation.sh"), "");
   await expect(detect()).rejects.toThrow(/install-stamp\.json/u);
   await writeFile(join(candidate, "install-stamp.json"), JSON.stringify({ baseVersion: "0.21.6", displayVersion: "0.21.6" }));
   await expect(detect()).resolves.toMatchObject({ kind: "checkout", version: "0.21.6" });
+});
+
+test("Hermes freezes a moving release and its exact Git revision in a single worker input", async () => {
+  const network = new NetworkRuntime();
+  const lookup = vi.spyOn(network, "fetch").mockResolvedValueOnce(Response.json({ tag_name: "v" + HERMES_VERSION }));
+  try {
+    const input = await hermesSource.input({
+      resources: undefined, source: { version: "latest" }, directory: ".", network, signal, environment: "docker",
+    });
+    try {
+      expect(lookup).toHaveBeenCalledOnce();
+      expect(input?.files.map(file => file.target).sort()).toEqual([
+        "runtime/evaluator-release.json", "runtime/hermes-commit.json",
+      ]);
+      const release = input?.files.find(file => file.target.endsWith("evaluator-release.json"));
+      const commit = input?.files.find(file => file.target.endsWith("hermes-commit.json"));
+      if (!release || !commit) throw new Error("missing Hermes release metadata");
+      expect(JSON.parse(await readFile(release.source, "utf8"))).toEqual({ harness: "hermes", version: HERMES_VERSION });
+      expect(JSON.parse(await readFile(commit.source, "utf8"))).toMatch(/^[0-9a-f]{40}$/u);
+    } finally { await input?.dispose?.(); }
+  } finally { await network.dispose(); }
+});
+
+test("public source resolution preserves the complete DeepAgents workspace when locking a local selector", async () => {
+  const root = await fixture();
+  const project = join(root, "candidate");
+  const library = join(project, "libs/deepagents");
+  await mkdir(library, { recursive: true });
+  await writeFile(join(library, "pyproject.toml"), '[project]\nname = "deepagents"\nversion = "0.7.15"\n');
+  await writeFile(join(project, "build.py"), "raise Exception('must not execute during inspection')");
+  vi.stubEnv("DEEPAGENTS_CHECKOUT", project);
+  await expect(resolveSolverRuntime("deepagents", "local")).resolves.toEqual({ path: await realpath(project) });
 });
 
 test("a PATH binary in an npm platform package wins over a same-named launcher manifest", async () => {
@@ -179,6 +246,13 @@ test("a PATH binary in an npm platform package wins over a same-named launcher m
   await expect(resolve("linux/arm64")).rejects.toThrow(/linux\/amd64/u);
 });
 
+test.each(["local", "docker"])("default JiuwenSwarm on %s cannot freeze transitive dependencies", async environment => {
+  const info = await jiuwenswarmSource.inspect({
+    resources: undefined, source: undefined, directory: process.cwd(), env: {}, environment, signal, policy: {},
+  });
+  expect(info).toMatchObject({ source: "default", status: "recognized", reproducibility: "limited" });
+});
+
 test("local DSH identifies the optional SDK separately and reports missing or incompatible image support", async () => {
   const root = await mkdtemp(join(tmpdir(), "evaluator-local-dsh-"));
   roots.push(root);
@@ -188,8 +262,10 @@ test("local DSH identifies the optional SDK separately and reports missing or in
   await mkdir(join(modules, "dsh/lib"), { recursive: true });
   await writeFile(entry, "throw Error('inspection must not execute the CLI')");
   await writeFile(join(modules, "dsh/package.json"), JSON.stringify({ name: "@deepseek-ai/dsh", version }));
-  const bundle = join(process.cwd(), "tests/fixtures/agentbundle/dsh-deepswe");
-  const inspect = () => inspectBundleHarness(bundle, { source: "local" }, root, { DSH_BIN: entry }, "local", signal);
+  const resources = join(process.cwd(), "playbook/resources/dsh-deepswe");
+  const inspect = () => dshSource.inspect({
+    resources, source: { source: "local" }, directory: root, env: { DSH_BIN: entry }, environment: "local", signal, policy: {},
+  });
   expect(await inspect()).toMatchObject({ status: "recognized", diagnostic: expect.stringContaining("dsh-sdk-client") });
   const before = await localDshIdentity(entry, version, signal);
   for (const [name, specifier] of [["dsh-sdk-client", "."], ["dsh-llm", "./assistant-stream"]] as const) {
@@ -208,28 +284,68 @@ test("local DSH identifies the optional SDK separately and reports missing or in
   expect((await inspect()).diagnostic).toContain("0.1.0");
 });
 
-test.each(["package", "checkout"] as const)("DSH multimodal SDK probe resolves from the selected %s", async kind => {
+test.each(["package", "checkout", "override"] as const)("DSH %s keeps plugin pnpm separate from the build and resolves the selected SDK", async kind => {
   const root = await fixture();
   const candidate = join(root, "candidate");
-  const bundle = join(process.cwd(), "tests/fixtures/agentbundle/dsh-deepswe");
+  const resources = join(process.cwd(), "playbook/resources/dsh-deepswe");
   const version = "0.2.2-rc.1";
-  const workspace = kind === "checkout";
+  const workspace = kind !== "package";
   const cli = workspace ? join(candidate, "apps/cli") : candidate;
   const sdkRoot = workspace ? "dsh-candidate/packages/sdk-client" : "dsh-candidate/node_modules/@deepseek-ai/dsh-sdk-client";
   await mkdir(join(cli, "lib"), { recursive: true });
   await writeFile(join(cli, "package.json"), JSON.stringify({ name: "@deepseek-ai/dsh", version }));
   await writeFile(join(cli, "lib/bin.js"), `console.log(${JSON.stringify(version)});`);
   if (workspace) {
-    await writeFile(join(candidate, "package.json"), JSON.stringify({ packageManager: "pnpm@11.7.0" }));
+    await writeFile(join(candidate, "package.json"), JSON.stringify(kind === "override" ? {} : { packageManager: "pnpm@11.28.5" }));
     await writeFile(join(candidate, "pnpm-lock.yaml"), "");
     await mkdir(join(candidate, "packages/sdk-client"), { recursive: true });
     await writeFile(join(candidate, "packages/sdk-client/package.json"), '{"name":"@deepseek-ai/dsh-sdk-client"}');
   }
-  const selected = new BundleHarnessSelection({ path: "candidate" }, root, "local");
+  const custom = [{ executable: "node", args: ["compile.cjs"], cwd: "apps/cli" }];
+  const select = () => new ProjectSelection(dshSource, {
+    source: { path: "candidate", ...(kind === "override" ? { build: custom } : {}) },
+    directory: root, environment: "local", network: undefined, frozen: undefined,
+  });
+  const selected = select();
+  const baseline = select();
   try {
-    const { installation, dshSdkBase } = await selected.get({ name: "dsh", versionRange: version }, bundle, signal);
+    const { installation, dshSdkBase, locked, identity, recipeIdentity } = await selected.get(version, resources, signal);
+    // Introducing the first native plugin must not change the program under comparison.
+    await expect(baseline.get(version, undefined, signal)).resolves.toMatchObject({ identity, recipeIdentity });
     expect(dshSdkBase).toBe(workspace ? `${sdkRoot}/package.json` : "dsh-candidate/package.json");
-    if (!workspace) expect(installation.commands[0]?.args).toContain(`@deepseek-ai/dsh-sdk-client@${version}`);
+    const project = installation.commands.filter(command => command.cwd?.startsWith("dsh-candidate"));
+    if (kind === "override") {
+      expect(project).toEqual([{ ...custom[0], cwd: "dsh-candidate/apps/cli" }]);
+      expect(locked).toBe(false);
+    } else if (workspace) {
+      expect(project).toHaveLength(2);
+      expect(project[0]?.args).toContain("--frozen-lockfile");
+      expect(project[1]?.args).toContain("--package=pnpm@11.28.5");
+    }
+    if (!workspace) expect(project[0]?.args).toContain(`@deepseek-ai/dsh-sdk-client@${version}`);
+    const runtimeFile = async (target: string) => {
+      const file = installation.files.find(file => file.target === target);
+      expect(file, target).toBeDefined();
+      return JSON.parse(await readFile(file!.source, "utf8"));
+    };
+    expect((await runtimeFile("package.json")).dependencies).toEqual({ pnpm: PNPM_VERSION });
+    const lock = await runtimeFile("package-lock.json");
+    expect(Object.keys(lock.packages)).toEqual(["", "node_modules/pnpm"]);
+    expect(lock.packages["node_modules/pnpm"]).toMatchObject({ version: PNPM_VERSION, integrity: expect.stringMatching(/^sha512-/u) });
+    expect(installation.commands[project.length]).toMatchObject({
+      executable: "npm", args: expect.arrayContaining(["ci", "--ignore-scripts"]),
+    });
+    const pnpmProbe = installation.probes[0]!;
+    const bin = join(root, "node_modules/.bin", process.platform === "win32" ? "pnpm.cmd" : "pnpm");
+    const meta = join(root, "node_modules/pnpm/package.json");
+    await mkdir(join(root, "node_modules/.bin"), { recursive: true });
+    await mkdir(join(root, "node_modules/pnpm"), { recursive: true });
+    await writeFile(meta, JSON.stringify({ version: PNPM_VERSION }));
+    await expect(runRuntimeCommand(pnpmProbe, root, signal)).rejects.toThrow(/pnpm/u);
+    await writeFile(bin, "", { mode: 0o755 });
+    await expect(runRuntimeCommand(pnpmProbe, root, signal)).resolves.toBeUndefined();
+    await writeFile(meta, JSON.stringify({ version: "0.0.0" }));
+    await expect(runRuntimeCommand(pnpmProbe, root, signal)).rejects.toThrow(/version mismatch/u);
     const runner = installation.files.find(file => file.target === "dsh-multimodal-runner.mjs")!;
     const probe = installation.probes.find(probe => probe.args.includes("--probe"))!;
     await writeFile(join(root, runner.target), await readFile(runner.source));
@@ -243,13 +359,13 @@ test.each(["package", "checkout"] as const)("DSH multimodal SDK probe resolves f
       await writeFile(join(root, path, "index.mjs"), code);
     }
     await expect(runRuntimeCommand(probe, root, signal)).resolves.toBeUndefined();
-  } finally { await selected.dispose(); }
+  } finally { await Promise.all([selected.dispose(), baseline.dispose()]); }
 }, 30_000);
 
 test("JiuwenSwarm refuses an unverified release and uses a Python prerelease checkout across inspection, staging and preparation", async () => {
   const root = await fixture();
   const checkout = join(root, "candidate");
-  const bundle = join(process.cwd(), "tests/fixtures/agentbundle/jiuwenswarm");
+  const resources = join(process.cwd(), "playbook/resources/jiuwenswarm");
   const cli = join(checkout, "jiuwenswarm/channels/process_cli");
   const bin = join(checkout, ".venv", process.platform === "win32" ? "Scripts" : "bin");
   for (const directory of [cli, bin, join(checkout, ".evaluator-jiuwen-wheels")]) await mkdir(directory, { recursive: true });
@@ -267,32 +383,47 @@ test("JiuwenSwarm refuses an unverified release and uses a Python prerelease che
   for (const distribution of ["openjiuwen", "intelli_router"])
     await writeFile(join(checkout, `.evaluator-jiuwen-wheels/${distribution}-1.0.0-py3-none-any.whl`), "");
   vi.stubEnv("JIUWENSWARM_CHECKOUT", checkout);
-  const harness = { name: "jiuwenswarm", versionRange: ">=0.2,<0.3" };
+  const versionRange = ">=0.2,<0.3";
   for (const environment of ["local", "docker"]) {
     const source = { version: "0.2.5" };
-    const rejected = new BundleHarnessSelection(source, root, environment);
+    const rejected = new ProjectSelection(jiuwenswarmSource, {
+      source, directory: root, environment, network: undefined, frozen: undefined,
+    });
     try {
-      await expect(inspectBundleHarness(bundle, source, root, process.env, environment, signal)).resolves.toMatchObject({
+      await expect(jiuwenswarmSource.inspect({
+        resources, source, directory: root, env: process.env, environment, signal, policy: {},
+      })).resolves.toMatchObject({
         status: "unavailable", diagnostic: expect.stringContaining("no verified release"),
       });
-      await expect(rejected.get(harness, bundle, signal)).rejects.toThrow("no verified release");
+      await expect(rejected.get(versionRange, resources, signal)).rejects.toThrow("no verified release");
     } finally { await rejected.dispose(); }
   }
-  for (const source of [{ path: "candidate" }, { source: "local" as const }]) {
-    await expect(inspectBundleHarness(bundle, source, root, process.env, "local", signal)).resolves.toMatchObject({
+  const custom = { path: "candidate", build: [{ executable: "node", args: ["compile.cjs"] }] };
+  for (const source of [{ path: "candidate" }, { source: "local" as const }, custom]) {
+    await expect(jiuwenswarmSource.inspect({
+      resources, source, directory: root, env: process.env, environment: "local", signal, policy: {},
+    })).resolves.toMatchObject({
       status: "recognized", version: "0.2.5b1",
     });
-    const input = await bundleRuntimeInput(bundle, source, root, signal);
+    const input = await jiuwenswarmSource.input({
+      resources, source, directory: root, signal, network: undefined, environment: undefined,
+    });
     expect(input?.files.map(file => file.target)).toEqual(expect.arrayContaining([
       "runtime/jiuwenswarm/channels/process_cli/main.py", "runtime/.evaluator-jiuwen-wheels/openjiuwen-1.0.0-py3-none-any.whl",
       "runtime/jiuwenswarm/runtime/session/__init__.py", "runtime/jiuwenswarm/server/runtime/session/__init__.py",
     ]));
     expect(input?.files.some(file => /\/(?:\.venv|sessions)\//u.test(file.target))).toBe(false);
-    const selected = new BundleHarnessSelection(source, root, "local");
+    const selected = new ProjectSelection(jiuwenswarmSource, {
+      source, directory: root, environment: "local", network: undefined, frozen: undefined,
+    });
     try {
-      const prepared = await selected.get(harness, bundle, signal);
+      const prepared = await selected.get(versionRange, resources, signal);
       expect(prepared.version).toBe("0.2.5");
       expect(prepared.distributionVersion).toBe("0.2.5b1");
+      if (source === custom) {
+        expect(prepared.installation.commands[0]).toEqual({ ...custom.build[0], cwd: "jiuwenswarm-candidate" });
+        expect(prepared.locked).toBe(false);
+      }
       expect(prepared.installation.probes.some(probe => probe.args.at(-1) === "0.2.5b1")).toBe(true);
       expect(prepared.installation.probes.at(-1)?.env?.PYTHONPATH).toBe("{root}/jiuwenswarm-candidate");
       expect(prepared.installation.files.map(file => file.target)).toContain("jiuwenswarm-candidate/jiuwenswarm/runtime/session/__init__.py");
@@ -547,6 +678,15 @@ test("Git checkout keeps session code, new files and working-tree bytes", async 
   expect(await snapshot()).toContain("runtime/new.ts");
   expect(await snapshot()).not.toContain("runtime/ignored.ts");
   expect(await snapshot()).not.toContain("runtime/candidate/bin/codex.js");
+  const provider = createNativeRuntimeProvider("opencode", { path: root }, {
+    configDirectory: root, environmentName: "docker", services: {}, resolvePath: path => join(root, path),
+  }, {});
+  try {
+    const installation = await provider.runtimeInstallation(signal);
+    expect(installation.files.map(file => file.target)).toContain("plugin-sdk/package-lock.json");
+    expect(installation.commands.some(step => step.args.join(" ").includes("ci --prefix plugin-sdk"))).toBe(true);
+    expect(installation.commands.some(step => step.args.join(" ").includes("ripgrep-"))).toBe(true);
+  } finally { await provider.dispose(); }
   await writeFile(join(root, ".env"), "private");
   git("add", ".env");
   await expect(snapshot()).rejects.toThrow(/sensitive/i);
@@ -585,6 +725,56 @@ test("unlocked package dependencies are frozen before installation", async () =>
     await prepareLocalRuntime(installation, join(root, "cache"), signal);
   } finally { await selected.dispose(); }
 }, 30000);
+
+test("a custom Qwen build replaces default commands but retains the native entry and ACP probe", async () => {
+  const root = await fixture();
+  const project = join(root, "workspace");
+  await mkdir(join(project, "packages/cli"), { recursive: true });
+  await writeFile(join(project, "package.json"), JSON.stringify({ name: "@qwen-code/qwen-code", scripts: { build: "exit 9" } }));
+  await writeFile(join(project, "packages/cli/package.json"), JSON.stringify({ name: "@qwen-code/qwen-code", version: "1.0.0" }));
+  await writeFile(join(project, "package-lock.json"), "{}");
+  const code = [
+    'if (process.argv.includes("--version")) console.log("1.0.0");',
+    'else if (process.argv.includes("--help")) console.log("--acp");',
+    'else if (process.argv.includes("--acp")) process.stdin.once("data", () => console.log(JSON.stringify({id:1,result:{protocolVersion:1,agentCapabilities:{}}})));',
+    'else console.log("candidate");',
+  ].join("\n");
+  await writeFile(join(project, "candidate.js"), code);
+  await mkdir(join(project, "dist"));
+  await writeFile(join(project, "dist/cli.js"), "stale build");
+  await writeFile(join(project, "build.cjs"), 'const fs = require("node:fs");fs.mkdirSync("dist");fs.copyFileSync("candidate.js","dist/cli.js");');
+  const select = (args?: string[]) => createNativeRuntimeProvider("qwencode", parseRuntimeSource({
+    path: "workspace", ...(args ? { build: [{ executable: "node", args }] } : {}),
+  }, true)!, { environmentName: "local", configDirectory: root, services: {}, resolvePath: file => join(root, file) }, {});
+  const standard = select();
+  const override = select(["build.cjs"]);
+  const broken = select(["-e", 'const fs=require("node:fs");fs.mkdirSync("dist");fs.writeFileSync("dist/cli.js", "console.log(\\"1.0.0\\")");']);
+  try {
+    const info = await override.provenance!(signal);
+    const original = await standard.provenance!(signal);
+    expect(info).toMatchObject({ harness: "qwencode", runtimeKind: "checkout", runtimeReproducibility: "limited" });
+    expect(info.runtimeSourceContent).toBe(original.runtimeSourceContent);
+    expect(info.runtimeRecipeContent).not.toBe(original.runtimeRecipeContent);
+    const installation = await override.runtimeInstallation!(signal);
+    const prepared = await prepareLocalRuntime(installation, join(root, "cache"), signal);
+    expect(await readFile(join(prepared.root, "source/dist/cli.js"), "utf8")).toBe(code);
+    expect(await readFile(join(project, "dist/cli.js"), "utf8")).toBe("stale build");
+    await expect(prepareLocalRuntime(await broken.runtimeInstallation!(signal), join(root, "cache"), signal))
+      .rejects.toThrow(/acp|probe/i);
+  } finally {
+    await Promise.all([standard.dispose(), override.dispose(), broken.dispose()]);
+  }
+}, 30_000);
+
+test("a project build cannot silently fall back to a release or prebuilt artifact", async () => {
+  const root = await fixture();
+  const build = [{ executable: "node", args: ["build.js"] }];
+  for (const selector of [{ version: "latest" }, { version: "1.0.0" }, { source: "local" }])
+    expect(() => parseRuntimeSource({ ...selector, build }, true)).toThrow(/path/);
+  expect(() => parseRuntimeSource({ path: "candidate", build: [] }, true)).toThrow(/non-empty/);
+  await expect(discoverNativeSolver("codex", { path: "candidate", build }, root, {}, "local"))
+    .rejects.toThrow(/source checkout or an explicit runtime.entry/);
+});
 
 test("custom builds run only during installation, from the frozen working tree and with the declared arguments", async () => {
   const root = await fixture();
@@ -769,13 +959,14 @@ test("TRAE rejects a stable release missing checksummed sidecars", async () => {
   } finally { await network.dispose(); }
 });
 
-test("the latest DSH release cannot bypass the bundle version constraint", async () => {
-  const bundle = join(process.cwd(), "tests/fixtures/agentbundle/dsh-deepswe");
+test("the latest DSH release must satisfy native plugin peer dependencies", async () => {
+  const resources = join(process.cwd(), "playbook/resources/dsh-deepswe");
   const network = new NetworkRuntime();
   vi.spyOn(network, "fetch").mockResolvedValueOnce(Response.json({ name: "@deepseek-ai/dsh", version: "0.2.2-rc.5" }));
   try {
-    expect(await inspectBundleHarness(bundle, undefined, ".", {}, "docker", signal)).toMatchObject({ version: "latest" });
-    await expect(bundleRuntimeInput(bundle, undefined, ".", signal, network, "docker")).rejects.toThrow(/0\.2\.2-rc\.1/u);
+    const request = { resources, source: undefined, directory: ".", environment: "docker", signal };
+    expect(await dshSource.inspect({ ...request, env: {}, policy: {} })).toMatchObject({ version: "latest" });
+    await expect(dshSource.input({ ...request, network })).rejects.toThrow(/0\.2\.2-rc\.1/u);
   } finally { await network.dispose(); }
 });
 

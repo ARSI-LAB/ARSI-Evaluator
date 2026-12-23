@@ -11,9 +11,10 @@ scheduler:
   concurrency: 2
 evaluation:
   solver:
-    name: agentbundle
+    name: pi
     config:
-      path: ./bundles/pi
+      resources:
+        path: ${PI_RESOURCES}
       pi:
         settings:
           version: 1

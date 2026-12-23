@@ -7,6 +7,7 @@ export type NativeAdapter = {
   releasePlatform?: ContainerPlatform;
   project?: string;
   checkoutLocks?: readonly string[];
+  checkoutOutputs?: readonly string[];
   javascriptEntry?: string;
   artifact?: { entry: string; required: string };
   resources?: readonly string[];
@@ -21,6 +22,7 @@ export type NativeAdapter = {
   postinstall?: string;
   rebuild?: string;
   buildSystem?: string;
+  releaseBuildSystem?: string;
   version?: string;
   executable: readonly string[];
   npm?: string;

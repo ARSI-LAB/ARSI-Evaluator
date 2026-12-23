@@ -53,7 +53,10 @@ await writeFile(new URL("../dist/runtimes/pi/runtime-lock.json", import.meta.url
 
 const root = new URL("../dist/runtimes/pi/", import.meta.url);
 await cp(new URL("../src/runtimes/pi/model-defaults.json", import.meta.url), new URL("model-defaults.json", root));
-for (const asset of ["infrastructure/models/reasoning-effort.mjs", "infrastructure/network/web-search.mjs", "infrastructure/network/web-fetch.mjs"]) {
+for (const asset of [
+  "infrastructure/models/reasoning-effort.mjs", "infrastructure/network/web-search.mjs", "infrastructure/network/web-fetch.mjs",
+  "runtimes/pi/assets/resources.mjs", "runtimes/shared/resource-tree.mjs",
+]) {
   const output = new URL(`../dist/${asset}`, import.meta.url);
   await mkdir(dirname(fileURLToPath(output)), { recursive: true });
   await cp(new URL(`../src/${asset}`, import.meta.url), output);
@@ -103,7 +106,7 @@ try {
   await cp(python, new URL("../dist/infrastructure/ray/python/", import.meta.url), { recursive: true, filter: isRuntimeAsset });
 } catch (error) { if (error.code !== "ENOENT") throw error; }
 // Normalize copied text assets before hashing so Windows and Linux builds
-// reproduce the fixed hashes embedded in the AgentBundle CLI provenance.
+// reproduce the same runtime identities.
 await normalizeRuntimeText(new URL("../dist/infrastructure/ray/python/", import.meta.url));
 const distribution = new URL("../dist/", import.meta.url);
 await cp(new URL("../src/infrastructure/network/package-mirror.mjs", import.meta.url),
@@ -132,7 +135,7 @@ await writeFile(new URL("cli.js", distribution), await readFile(new URL("./cli-b
 await writeFile(new URL("source-provenance.json", distribution),
   JSON.stringify({ schemaVersion: 1, digest: await sourceFingerprint() }, null, 2) + "\n");
 // Fixed standalone upstream CLI and locked harness recipes travel with npm packs.
-for (const directory of ["dsh", "deepagents", "dify", "jiuwenswarm", "hermes", "sglang-gr", "agentx", "codex", "claudecode", "zcode", "trae", "codebuddy", "qwencode", "kimicode", "minimaxcode", "opencode", "shared"]) {
+for (const directory of ["dsh", "deepagents", "dify", "pi", "jiuwenswarm", "hermes", "sglang-gr", "agentx", "codex", "claudecode", "zcode", "trae", "codebuddy", "qwencode", "kimicode", "minimaxcode", "opencode", "shared"]) {
   const target = new URL(`../dist/runtimes/${directory}/assets/`, import.meta.url);
   await mkdir(target, { recursive: true });
   await cp(new URL(`../src/runtimes/${directory}/assets/`, import.meta.url), target, { recursive: true, filter: isRuntimeAsset });
@@ -140,10 +143,11 @@ for (const directory of ["dsh", "deepagents", "dify", "jiuwenswarm", "hermes", "
 }
 await cp(new URL("runtimes/shared/assets/reasoning_effort.py", distribution),
   new URL("runtimes/agentx/assets/reasoning_effort.py", distribution));
-const agentBundleAssets = new URL("../dist/runtimes/agentbundle/assets/", import.meta.url);
-await mkdir(agentBundleAssets, { recursive: true });
-await cp(new URL("../src/runtimes/agentbundle/assets/run.mjs", import.meta.url),
-  new URL("run.mjs", agentBundleAssets));
+for (const file of ["resource-tree.d.mts", "resource-tree.mjs", "stage-files.mjs"]) {
+  const output = new URL("runtimes/shared/" + file, distribution);
+  await cp(new URL("../src/runtimes/shared/" + file, import.meta.url), output);
+  await normalizeRuntimeFile(output);
+}
 // Cluster Jobs runtime is shipped and hashed with the same package as the CLI.
 await mkdir(new URL("application/ray/entries/", distribution), { recursive: true });
 for (const name of ["jobs-entry", "jobs-gateway", "jobs-retry-entry"]) {

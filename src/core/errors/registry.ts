@@ -57,6 +57,8 @@ export const ERROR_CODES = {
   VERIFY_TIMEOUT: definition("verifier", "attempt", "finalize", "Verification exceeded its budget. Preserve official verification deadlines; ordinary verification timeouts are not retried."),
   VERIFY_EXEC_FAILED: definition("verifier", "attempt", "finalize", "The verifier failed or produced no score. Check the original verification output."),
   VERIFY_RESULT_INVALID: definition("verifier", "attempt", "finalize", "The verifier score format is invalid. Preserve the original output and do not fabricate a zero score."),
+  PATCH_BINARY_DIFF: definition("verifier", "attempt", "finalize", "The text patch omits binary file contents. Clean replay cannot reproduce these changes."),
+  PATCH_HEAD_CHANGED: definition("verifier", "attempt", "finalize", "Git HEAD changed during solving. Clean replay includes only differences from the final HEAD. Leave intended changes uncommitted."),
   ARTIFACT_COLLECTION_INCOMPLETE: definition("storage", "attempt", "finalize", "Evidence is missing or incomplete. Preserve available files and score validity details."),
   RAY_WORKER_LOST: definition("scheduler", "node", "finalize", "Confirm that the original Node process exited and containers were removed; loss of contact alone does not prove a network failure."),
   RAY_HEARTBEAT_TIMEOUT: definition("scheduler", "node", "finalize", "Node heartbeats were lost. Confirm remote process termination first; stop dispatch until confirmed."),

@@ -1,4 +1,4 @@
-import { resolveDifyConsole } from "agent-bundle-core";
+import { resolveDifyConsole } from "./publish.js";
 import type { InputModality } from "../../core/contracts/task.js";
 import { EvaluatorError } from "../../core/errors/evaluator-error.js";
 import { expectRecord } from "../../core/validation/input.js";
@@ -8,7 +8,7 @@ import type { DifyFileModel } from "./multimodal.js";
 export async function assertDifyModelCapabilities(
   baseUrl: string, models: readonly DifyFileModel[], modalities: readonly InputModality[], signal: AbortSignal,
 ): Promise<{ models: readonly DifyFileModel[]; features: string[] }> {
-  const credentials = await resolveDifyConsole({ ...process.env, DIFY_BASE: baseUrl }, false);
+  const credentials = await resolveDifyConsole({ ...process.env, DIFY_BASE: baseUrl });
   const headers: Record<string, string> = {};
   if (credentials.adminApiKey) headers.Authorization = `Bearer ${credentials.adminApiKey}`;
   else {

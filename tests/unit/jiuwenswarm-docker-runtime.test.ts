@@ -7,7 +7,7 @@ import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as uvBinary from "../../src/infrastructure/runtime-installation/uv-binary.js";
 import {
-  JIUWENSWARM_DOCKER_BUNDLE_TARGET,
+  JIUWENSWARM_DOCKER_RESOURCES_TARGET,
   JIUWENSWARM_DOCKER_HOME_TARGET,
   JIUWENSWARM_DOCKER_SOURCE_TARGET,
   JIUWENSWARM_DOCKER_UV_TARGET,
@@ -17,7 +17,7 @@ import {
 import { runtimeInventory } from "../../src/infrastructure/runtime-installation/install.js";
 
 const execFileAsync = promisify(execFile);
-const fixtureBundle = join(import.meta.dirname, "..", "fixtures", "agentbundle", "jiuwenswarm");
+const fixtureBundle = join(import.meta.dirname, "..","..","playbook","resources", "jiuwenswarm");
 const envSnapshot = { ...process.env };
 const temporary: string[] = [];
 const sdkWheelName = "openjiuwen-0.1.18-py3-none-any.whl";
@@ -84,14 +84,14 @@ describe("jiuwenswarm docker runtime installation", () => {
     process.env.JIUWENSWARM_CHECKOUT = await fakeCheckout();
     const installation = await jiuwenswarmDockerRuntimeInstallation(fixtureBundle, new AbortController().signal);
     const targets = installation.files.map(file => file.target);
-    expect(targets).toContain("agentbundle/run.mjs");
+    expect(targets).toContain("jiuwenswarm/assets/install.mjs");
     expect(targets).toContain("jiuwenswarm/rewrite-requirements.mjs");
     expect(targets).toContain("jiuwenswarm/probe-rwlock.py");
     expect(targets).toContain(`${JIUWENSWARM_DOCKER_SOURCE_TARGET}/pyproject.toml`);
     expect(targets).toContain(`${JIUWENSWARM_DOCKER_SOURCE_TARGET}/jiuwenswarm`);
     expect(targets).toContain(`${JIUWENSWARM_DOCKER_SOURCE_TARGET}/jiuwenbox`);
     expect(targets).toContain(JIUWENSWARM_DOCKER_UV_TARGET);
-    expect(targets).toContain(JIUWENSWARM_DOCKER_BUNDLE_TARGET);
+    expect(targets).toContain(JIUWENSWARM_DOCKER_RESOURCES_TARGET);
     expect(targets).toContain(`jiuwenswarm/deps/${sdkWheelName}`);
     expect(targets).toContain(`jiuwenswarm/deps/${routerWheelName}`);
     // tests, docs and the checkout's own venv never reach the image

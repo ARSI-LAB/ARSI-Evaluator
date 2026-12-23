@@ -25,7 +25,7 @@ pnpm add --global .
 arsi-evaluator --help
 ```
 
-Toolbox shares the Evaluator repository and supplies Node/pnpm/Python/compilers. AgentBundle installs automatically with project dependencies in the dedicated dependency volume. First AgentX run creates a cached venv and installs the harness, reused across concurrency points. No manual venv/task container/SSH worker is needed. Host installation of these container dependencies is unnecessary.
+Toolbox shares the Evaluator repository and supplies Node/pnpm/Python/compilers. First AgentX run creates a cached venv and installs the harness, reused across concurrency points. No manual venv/task container/SSH worker is needed. Host installation of these container dependencies is unnecessary.
 
 ## 2. Configure YAML and Model Variables
 

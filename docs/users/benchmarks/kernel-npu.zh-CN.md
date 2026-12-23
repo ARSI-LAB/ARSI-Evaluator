@@ -12,7 +12,7 @@
 
 ## 环境与运行
 
-先按[安装指南](../installation.zh-CN.md)准备 Evaluator 依赖。AgentBundle SDK 由 pnpm 从 GitHub 自动下载并构建，不需要同级源码仓库；即使不使用 AgentBundle Solver，内置插件的静态导入仍需要该依赖。
+先按[安装指南](../installation.zh-CN.md)准备 Evaluator 依赖。
 
 需要 Linux、可用 NPU、CANN、torch、torch_npu、triton-ascend；详细采集模块还依赖 pandas、NumPy 和 Jinja2。Python 应使用已验证可运行算子的解释器；启动前加载其 CANN 环境。仅支持 `local` 环境与 `local` 调度器，并发固定为 1；确保指定设备没有其他计时任务。验证由本 Benchmark 内置 worker 执行，不能另配 `evaluation.verifier`。仅运行可信候选。Python 使用当前系统账户的权限，可以访问该账户的文件与进程。运行模型生成的代码时，使用独立评测账户或主机，并将模型凭据与私有文件保存在其权限范围之外。
 

@@ -110,7 +110,7 @@ def build_agent_for_run(*, policy, mcp_servers, skills_directories, tools, middl
 `);
   const pdf = { name: "document.pdf", mediaType: "application/pdf", data: fixturePDF().toString("base64") };
   const result = await program(process.env.PYTHON_BIN ?? (process.platform === "win32" ? "python" : "python3"),
-    [resolve("src/runtimes/deepagents/assets/runner.py"), "--bundle-dir", root, "--factory-module", "agent.py"], { prompt: "look", media: [image, pdf] }, root);
+    [resolve("src/runtimes/deepagents/assets/runner.py"), "--graph-dir", root, "--factory-module", "agent.py"], { prompt: "look", media: [image, pdf] }, root);
   expect(result.code, result.stdout + result.stderr).toBe(0);
   const content = JSON.parse(await readFile(join(root, "captured.json"), "utf8")).messages[0][1];
   expect(content).toEqual([{ type: "text", text: "look" }, { type: "image_url", image_url: { url: `data:image/png;base64,${image.data}` } },
@@ -171,7 +171,7 @@ from langchain_openai import ChatOpenAI
 def build_agent_for_run(*, policy, mcp_servers, skills_directories, tools, middleware):
     return create_deep_agent(model=ChatOpenAI(model='vision',api_key='fixture',base_url='http://127.0.0.1:${address.port}/v1'),tools=tools, middleware=list(middleware))
 `);
-    const result = await program(process.env.EVALUATOR_DEEPAGENTS_TEST_PYTHON!, [resolve("src/runtimes/deepagents/assets/runner.py"), "--bundle-dir", root, "--factory-module", "agent.py"],
+    const result = await program(process.env.EVALUATOR_DEEPAGENTS_TEST_PYTHON!, [resolve("src/runtimes/deepagents/assets/runner.py"), "--graph-dir", root, "--factory-module", "agent.py"],
       { prompt: "Look", imageTools: true, media: [image, { name: "document.pdf", mediaType: "application/pdf", data: fixturePDF().toString("base64") }] }, root);
     expect(result.code, result.stdout + result.stderr).toBe(0);
     expect(requests).toHaveLength(2);

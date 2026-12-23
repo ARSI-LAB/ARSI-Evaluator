@@ -1,0 +1,15 @@
+{
+  "id": "office-expert",
+  "name": "office-expert",
+  "description": "JiuwenSwarm agent template with an office expert persona and the office-report skill.",
+  "package_type": "agent_template",
+  "version": "0.1.0",
+  "persona": {
+    "dir": "./persona"
+  },
+  "skills": [
+    {
+      "dir": "./skills/office-report"
+    }
+  ]
+}

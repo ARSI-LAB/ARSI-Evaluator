@@ -1,3 +1,5 @@
+import {mergeServers, type Servers} from "../solvers/capabilities.js";
+import { gradeWorkspace, readWorkspaceHead } from "./patch-grading.js";
 import { lstat } from "node:fs/promises";
 import { join } from "node:path";
 import { checkedPath } from "../../../core/artifacts/artifacts.js";
@@ -36,7 +38,7 @@ export function createAttemptStep(task: PreparedTask) {
   return { task, solveStarted: false, exported: false, transitioned: false, collected: false };
 }
 
-type StepContext = {
+export type StepContext = {
   benchmark: HarnessBenchmark;
   resources: AttemptResources;
   record: import("./execute.js").HarnessDraft;
@@ -95,10 +97,10 @@ async function collectDirectory(step: AttemptStep, context: StepContext, spec: N
 async function finishSolve(step: AttemptStep, context: StepContext, signal: AbortSignal): Promise<void> {
   const { task } = step;
   const { resources, stage, paths, host } = context;
-  if (task.verificationMode !== "shared" && !task.collect?.length) return;
+  if (!task.patchGrading && task.verificationMode !== "shared" && !task.collect?.length) return;
   if (!step.transitioned) {
     await stage("transfer", active => resources.enterPrivateAccess(
-      task.verificationMode === "shared" ? task.verificationNetwork : undefined, active), signal);
+      task.patchGrading || task.verificationMode === "shared" ? task.verificationNetwork : undefined, active), signal);
     step.transitioned = true;
   }
   if (step.collected) return;
@@ -128,6 +130,8 @@ export async function runAttemptStep(
   const { task } = step;
   const { benchmark, resources, record, stage, failure, prepareEnvironment, paths, taskSignal, dependenciesReady, host } = context;
   const { key } = record;
+  const beforeSolve = task.patchGrading
+    ? await stage("collect", signal => readWorkspaceHead(resources.solveEnvironment, signal)) : undefined;
   step.solveStarted = true;
   host.evidence.trajectory("agent/trajectory.json", "agent/session.jsonl", { primary: true });
   const directory = task.artifactDirectory;
@@ -143,6 +147,8 @@ export async function runAttemptStep(
         ...(task.input.payload === undefined ? {} : { payload: structuredClone(task.input.payload) }),
         ...(task.input.skillsDirectories === undefined ? {} : { skillsDirectories: [...task.input.skillsDirectories] }),
         ...(task.input.mcpServers === undefined ? {} : { mcpServers: task.input.mcpServers.map(server => ({ name: server.name, transport: server.transport, url: server.url })) }) };
+      const servers=host.options?.protocolOptions?.agentMcpServers as Servers|undefined;
+      if(servers)input.mcpServers=mergeServers(input.mcpServers,servers);
       const solved = await resources.solve(input, { key, paths, signal, prompt: input.prompt, activity, warning: warning => {
         if (!resources.acceptingResources) return;
         if (!isErrorCode(warning.code)) throw new EvaluatorError("SOLVER_PROTOCOL_INVALID", "Solver warning uses an unregistered error code");
@@ -164,6 +170,7 @@ export async function runAttemptStep(
   }
 
   await finishSolve(step, context, taskSignal);
+  if (beforeSolve !== undefined) return gradeWorkspace(task, context, beforeSolve);
   const shared = task.verificationMode === "shared";
   if (!shared && (resources.canQuiesceSolve || dependenciesReady)) await stage("transfer", signal => resources.quiesceSolve(signal));
   let verifier = shared ? resources.shareSolveWithVerification() : null;

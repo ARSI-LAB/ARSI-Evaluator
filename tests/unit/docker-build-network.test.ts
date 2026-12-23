@@ -8,6 +8,21 @@ import { storeRecord } from "../fixtures/results/store-fixture.js";
 
 const context = { phase: "environment", component: "docker", operation: "build" } as const;
 
+test("long Docker output retains a redacted native loader error before the Dockerfile excerpt", () => {
+  const message = [
+    "installing\n".repeat(100),
+    "agent: error while loading shared libraries: libssl.so.3: cannot open shared object file: secret-fixture",
+    "Dockerfile\n".repeat(200),
+    "exit code: 127",
+  ].join("\n");
+  const failure = classifyError(new Error(message), { ...context, secrets: ["secret-fixture"] });
+  expect(failure.message).toContain("libssl.so.3");
+  expect(failure.message).not.toContain("secret-fixture");
+  expect(failure.message).toContain("exit code: 127");
+  expect(failure.message.length).toBeLessThanOrEqual(2048);
+  expect(validFailureMetadata(failure)).toBe(true);
+});
+
 test.each([
   "Err:1 https://mirror.example/ubuntu noble InRelease\n  503 Service Unavailable",
   "Could not connect to mirror.example:443 (192.0.2.1), connection timed out",

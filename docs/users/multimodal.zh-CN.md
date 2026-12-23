@@ -37,7 +37,7 @@ services:
 
 页图模式需要在**每个执行节点**安装 Poppler 的 `pdftoppm` 和 `pdfinfo`，版本必须匹配任务中的 `rendererVersion`。示例固定为 `22.02.0`、144 DPI、第 1 页。Docker 求解时也由执行节点渲染，再将图像内容交给容器中的 Harness；Ray worker 不读取协调端路径。
 
-原生 PDF 示例使用 DeepAgents Bundle，需要设置 `DEEPAGENTS_BUNDLE_PATH`，目标模型服务必须接收 Chat Completions 的 `file.file_data`。原生 PDF 不会自动改成页图，页图也不会自动退回文本提取。
+原生 PDF 示例使用 DeepAgents 图，需要设置 `DEEPAGENTS_RESOURCES_PATH`，目标模型服务必须接收 Chat Completions 的 `file.file_data`。原生 PDF 不会自动改成页图，页图也不会自动退回文本提取。
 
 单任务最多 32 个附件或渲染后输入，单文件及总输入上限为 50 MiB。页码必须为正整数、不能重复，DPI 最大 300，单页渲染最多 4000 万像素。超限、损坏、摘要不符、页码越界、渲染器版本不符都会失败，不截断附件或页码。
 
@@ -71,9 +71,9 @@ services:
 - Hermes 使用 `agent.image_input_mode: native` 和 `model.supports_vision: true`；候选显式要求文本图像路由时拒绝运行，不调用独立视觉模型。当前图片适配只接受 `openai-completions`。
 - JiuwenSwarm 图片使用 `openai-completions`，需显式声明 `inputModalities: [text, image]`。适配器启用 `react.enable_read_image_multimodal` 和 `model_client_config.supports_vision`；候选显式设置为 `false` 时失败。初始图片和 `read_file` 返回的图片一起保留，不调用独立视觉模型。固定版本每张初始图片最多 10 MiB，支持 PNG、JPEG、WebP；本地安装要求进程入口旁有对应环境的 Python。
 - Dify 设置 `evaluation.solver.config.dify.filesInput`，与开始节点的文件变量一致。该变量须直接绑定到 LLM 的文件选择器或普通提示模板中的文件引用，LLM 必须位于通往结束节点的路径上，模型名须匹配服务声明。原生 PDF 以 `document` 上传绑定，不经过文本提取节点，也不自动转页图。上传和执行使用同一个 `user`。
-- Dify 每次多模态执行都需要 Console 访问权限，使用 `DIFY_ADMIN_API_KEY` 或 `DIFY_EMAIL` / `DIFY_PASSWORD` 检查部署的 Provider：图片必须声明 `vision`，PDF 必须声明 `document`。不满足时提前失败，避免 Dify 静默删除文件。配置 Provider 后，修改 [Dify Bundle](../../tests/fixtures/multimodal/dify/workflow.yaml) 的 Provider 与模型名；模型凭证保存在 Dify 服务端。
+- Dify 每次多模态执行都需要 Console 访问权限，使用 `DIFY_ADMIN_API_KEY` 或 `DIFY_EMAIL` / `DIFY_PASSWORD` 检查部署的 Provider：图片必须声明 `vision`，PDF 必须声明 `document`。不满足时提前失败，避免 Dify 静默删除文件。配置 Provider 后，修改 [Dify 工作流](../../tests/fixtures/multimodal/dify/workflow.yaml) 的 Provider 与模型名；模型凭证保存在 Dify 服务端。
 
-Dify 原生 PDF 测试夹具使用同一 Bundle 的 `files` 变量，设置 `DIFY_BASE`、`MODEL_NAME` 与 Console 认证后，在源码仓库根目录运行：
+Dify 原生 PDF 测试夹具使用同一工作流 的 `files` 变量，设置 `DIFY_BASE`、`MODEL_NAME` 与 Console 认证后，在源码仓库根目录运行：
 
 ```bash
 node dist/cli.js run tests/fixtures/multimodal/pdf-native-dify.yaml --patch tests/fixtures/multimodal/cordis.patch.yaml

@@ -1,4 +1,4 @@
-import { bundleSearchFiles } from "../shared/task-resource-files.js";
+import { searchToolFiles } from "../shared/task-resource-files.js";
 import type { ErrorCode } from "../../core/errors/registry.js";
 import { createHash } from "node:crypto";
 import { access, constants, readFile, readdir, realpath } from "node:fs/promises";
@@ -6,11 +6,11 @@ import { basename, delimiter, dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { RuntimeInstallation } from "../../core/contracts/environment.js";
 import { canonicalJson } from "../../core/results/run-manifest.js";
-import { agentBundleRuntimeFiles, agentBundleVersionProbe, hashRuntimeSource } from "../agentbundle/runtime-files.js";
+import { stagingFiles, stagingProbe, hashRuntimeSource } from "../shared/runtime-files.js";
 import { resolveLinuxUvBinary } from "../../infrastructure/runtime-installation/uv-binary.js";
 import { exactNpmVersion, runtimeSourceFiles, unavailable } from "../shared/runtime-source.js";
 
-export async function jiuwenswarmBundleRuntimeInstallation(path: string, environment: string | undefined, signal: AbortSignal): Promise<RuntimeInstallation> {
+export async function jiuwenswarmEnvironmentInstallation(path: string, environment: string | undefined, signal: AbortSignal): Promise<RuntimeInstallation> {
   return environment === "docker" ? jiuwenswarmDockerRuntimeInstallation(path, signal) : jiuwenswarmRuntimeInstallation(signal);
 }
 
@@ -18,7 +18,7 @@ export async function jiuwenswarmBundleRuntimeInstallation(path: string, environ
  * Pinned jiuwenswarm runtime the companion repository locks. The upstream
  * distribution registers the PEP 440 version `0.2.5b1` at commit `9b3706f`;
  * this evaluator records the semver release form because semver cannot express
- * `0.2.5b1` and its prerelease form would not satisfy the AgentBundle declared
+ * `0.2.5b1` and its prerelease form would not satisfy the declared
  * compatibility range (`>=0.2,<0.3`).
  */
 export const JIUWENSWARM_VERSION = "0.2.5";
@@ -28,7 +28,7 @@ export function jiuwenswarmCheckoutFiles(checkout: string, target: string, signa
   return runtimeSourceFiles(checkout, target, signal, "checkout", ["sessions", "logs"]);
 }
 
-/** Use the release segment for Bundle compatibility and the normalized PEP 440 version for installed metadata. */
+/** Use the release segment for version compatibility and the normalized PEP 440 version for installed metadata. */
 export function jiuwenswarmCheckoutVersion(version: string) {
   const match = /^(\d+\.\d+\.\d+)(?:[._-]?(alpha|beta|preview|pre|rc|a|b|c)[._-]?(\d*))?$/iu.exec(version);
   if (!match?.[1]) throw unavailable("jiuwenswarm", `unsupported Python checkout version ${JSON.stringify(version)}`);
@@ -51,11 +51,11 @@ export async function resolveJiuwenswarmPython(command: string): Promise<string>
     throw new JiuwenswarmRuntimeError("ENV_RUNTIME_INSTALL_FAILED", "JiuwenSwarm requires the Python interpreter beside its process CLI entry point");
   return python;
 }
-/** Default headless task deadline; agentbundle.jiuwenswarmTimeoutSeconds can override it. */
+/** Default headless task deadline; solver.config.jiuwenswarmTimeoutSeconds can override it. */
 export const JIUWENSWARM_TIMEOUT_SECONDS = 600;
 
 /** In-image asset layout for the docker solver image. */
-export const JIUWENSWARM_DOCKER_BUNDLE_TARGET = "bundle";
+export const JIUWENSWARM_DOCKER_RESOURCES_TARGET = "resources";
 export const JIUWENSWARM_DOCKER_HOME_TARGET = "jiuwenswarm/home";
 export const JIUWENSWARM_DOCKER_SOURCE_TARGET = "jiuwenswarm-src";
 export const JIUWENSWARM_DOCKER_UV_TARGET = "uv-bin/uv";
@@ -203,12 +203,11 @@ export async function resolveJiuwenswarmCommand(
 /**
  * jiuwenswarm is a host-provided runtime (`JIUWENSWARM_BIN` /
  * `JIUWENSWARM_CHECKOUT` / PATH, materialized by the companion repo's `uv
- * sync`), so the evaluator only vendors the AgentBundle SDK assets it needs to
- * verify and install a bundle. No harness binary is downloaded here.
+ * sync`), so the runtime includes only the native setup and validation files.
  */
 export async function jiuwenswarmRuntimeInstallation(signal: AbortSignal): Promise<RuntimeInstallation> {
   signal.throwIfAborted();
-  const files = [...await agentBundleRuntimeFiles(), ...bundleSearchFiles(),
+  const files = [...await stagingFiles(new URL("./assets/install.mjs", import.meta.url), ["yaml"]), ...searchToolFiles(),
     { source: jiuwenswarmMultimodalRunner, target: "jiuwenswarm/multimodal-runner.py" }, jiuwenswarmToolPolicy];
   const hash = createHash("sha256").update("jiuwenswarm-runtime-sdk-1");
   for (const file of files) {
@@ -219,7 +218,7 @@ export async function jiuwenswarmRuntimeInstallation(signal: AbortSignal): Promi
   const recipe = {
     files,
     commands: [],
-    probes: [agentBundleVersionProbe()],
+    probes: [stagingProbe("jiuwenswarm/assets/install.mjs")],
   };
   hash.update(canonicalJson({ probes: recipe.probes }));
   return { ...recipe, id: `jiuwenswarm:${hash.digest("hex")}`, cacheName: `jiuwenswarm-${JIUWENSWARM_VERSION}` };
@@ -236,7 +235,7 @@ async function resolveJiuwenswarmCheckout(path?: string): Promise<string> {
   if (checkout === "")
     throw new JiuwenswarmRuntimeError(
       "ENV_RUNTIME_INSTALL_FAILED",
-      "docker jiuwenswarm bundles require JIUWENSWARM_CHECKOUT pointing at the pinned workswarm checkout",
+      "docker jiuwenswarm requires JIUWENSWARM_CHECKOUT pointing at the pinned workswarm checkout",
     );
   if (!isAbsolute(checkout))
     throw new JiuwenswarmRuntimeError(
@@ -278,18 +277,18 @@ export function jiuwenswarmDependencyWheels(checkout?: string) {
   ]);
 }
 
-/** Bake the checkout, pinned dependency wheels, Linux uv and bundle into the solver image. */
+/** Bake the checkout, pinned dependency wheels, Linux uv and resources into the solver image. */
 export async function jiuwenswarmDockerRuntimeInstallation(
-  bundleDir: string,
+  resourcesDir: string,
   signal: AbortSignal,
   selection?: { checkout: string; files: RuntimeInstallation["files"]; version: string },
 ): Promise<RuntimeInstallation> {
   signal.throwIfAborted();
   const checkout = await resolveJiuwenswarmCheckout(selection?.checkout);
   const [openjiuwenWheel, routerWheel] = await jiuwenswarmDependencyWheels(selection?.checkout);
-  const [uv, agentBundleFiles, rewriteRequirements] = await Promise.all([
+  const [uv, stagingAssets, rewriteRequirements] = await Promise.all([
     resolveLinuxUvBinary(signal, message => new JiuwenswarmRuntimeError("ENV_RUNTIME_INSTALL_FAILED", message)),
-    agentBundleRuntimeFiles(),
+    stagingFiles(new URL("./assets/install.mjs", import.meta.url), ["yaml"]),
     readFile(jiuwenswarmRewriteRequirements, { signal }),
   ]);
   const home = `{root}/${JIUWENSWARM_DOCKER_HOME_TARGET}`;
@@ -303,8 +302,8 @@ export async function jiuwenswarmDockerRuntimeInstallation(
     UV_HTTP_TIMEOUT: "300",
   };
   const files = [
-    ...agentBundleFiles,
-    ...bundleSearchFiles(),
+    ...stagingAssets,
+    ...searchToolFiles(),
     { source: jiuwenswarmMultimodalRunner, target: "jiuwenswarm/multimodal-runner.py" },
     jiuwenswarmToolPolicy,
     { source: jiuwenswarmRewriteRequirements, target: "jiuwenswarm/rewrite-requirements.mjs" },
@@ -314,7 +313,7 @@ export async function jiuwenswarmDockerRuntimeInstallation(
       target: `${JIUWENSWARM_DOCKER_SOURCE_TARGET}/${entry}`,
     }))),
     { source: uv.path, target: JIUWENSWARM_DOCKER_UV_TARGET },
-    { source: bundleDir, target: JIUWENSWARM_DOCKER_BUNDLE_TARGET },
+    { source: resourcesDir, target: JIUWENSWARM_DOCKER_RESOURCES_TARGET },
     openjiuwenWheel,
     routerWheel,
   ];
@@ -340,7 +339,7 @@ export async function jiuwenswarmDockerRuntimeInstallation(
     { executable: uvBin, args: ["cache", "clean"], cwd: ".", env: { UV_CACHE_DIR: uvEnv.UV_CACHE_DIR } },
   ];
   const probes: RuntimeInstallation["probes"] = [
-    agentBundleVersionProbe(),
+    stagingProbe("jiuwenswarm/assets/install.mjs"),
     {
       executable: `${home}/bin/python`,
       args: ["-c", "import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)"],

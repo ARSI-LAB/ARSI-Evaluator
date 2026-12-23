@@ -130,7 +130,7 @@ export async function executeExperiment(options: ExecutionOptions): Promise<Exec
     progress({ phase: "config", message: `Loading and validating ${file}` });
     registry = options.execution?.registry ?? await openPluginRegistry(patchPath,
       { plugins: pluginSelections.map(plugin => plugin.id) });
-    config = options.execution?.config ?? await loadConfig(file, overrides, env, { registry,
+    config = options.execution?.config ?? await loadConfig(file, overrides, env, { registry, signal,
       ...(options.networkConfigPath === undefined ? {} : { networkConfigPath: options.networkConfigPath }),
       ...(patchPath === undefined ? {} : { patchPath }) });
     secrets.push(...networkSecrets(config.network), ...Object.values(config.auths).map(auth => auth.value));

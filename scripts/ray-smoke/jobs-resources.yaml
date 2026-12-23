@@ -1,0 +1,25 @@
+services:
+  head:
+    environment:
+      EVALUATOR_RESOURCES_DIR: ${EVALUATOR_RESOURCES_DIR:?Set EVALUATOR_RESOURCES_DIR to the native resource directory}
+    volumes:
+      - type: bind
+        source: ${EVALUATOR_RESOURCES_DIR:?Set EVALUATOR_RESOURCES_DIR to the native resource directory}
+        target: /builtin-experiment/resources
+        read_only: true
+  worker-a:
+    environment:
+      EVALUATOR_RESOURCES_DIR: ${EVALUATOR_RESOURCES_DIR:?Set EVALUATOR_RESOURCES_DIR to the native resource directory}
+    volumes:
+      - type: bind
+        source: ${EVALUATOR_RESOURCES_DIR:?Set EVALUATOR_RESOURCES_DIR to the native resource directory}
+        target: /builtin-experiment/resources
+        read_only: true
+  worker-b:
+    environment:
+      EVALUATOR_RESOURCES_DIR: ${EVALUATOR_RESOURCES_DIR:?Set EVALUATOR_RESOURCES_DIR to the native resource directory}
+    volumes:
+      - type: bind
+        source: ${EVALUATOR_RESOURCES_DIR:?Set EVALUATOR_RESOURCES_DIR to the native resource directory}
+        target: /builtin-experiment/resources
+        read_only: true

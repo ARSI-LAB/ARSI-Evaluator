@@ -1,3 +1,4 @@
+import { inspect } from "../../../runtimes/pi/assets/resources.mjs";
 import { parseAgentOptions, type AgentLimits } from "./agent-limits.js";
 import { loadAttachments } from "../../../runtimes/multimodal/input.js";
 import type { ErrorCode } from "../../../core/errors/registry.js";
@@ -15,7 +16,7 @@ import type { PreparedSolver, Solver } from "../contracts/solver.js";
 import type { AttemptContext } from "../../../core/contracts/component.js";
 import type { PublicTask } from "../contracts/task.js";
 import { createPiRuntimeInstallation } from "../../../runtimes/pi/package-runtime.js";
-import { disposePiBundle, stagePiBundle, type PiBundleOptions, type StagedPiBundle } from "../../../runtimes/pi/bundle.js";
+import { disposePiResources, stagePiResources, type PiResourcesOptions, type StagedPiResources } from "../../../runtimes/pi/resources.js";
 import { piFetchOptions, projectRunnerInput } from "../../../runtimes/pi/protocol.js";
 import { consumePiRunner, PiRunnerError } from "../../../runtimes/pi/process.js";
 import { parseShellToolPolicy, type ShellToolPolicy } from "../../../runtimes/pi/tool-policy.js";
@@ -35,37 +36,38 @@ export class SimpleAgentError extends Error {
   }
 }
 
-export type SimpleAgentConfig = SolverToolPolicy & AgentLimits & { bundle?: PiBundleOptions & WebToolNames; toolPolicy?: ShellToolPolicy; runtime?: RuntimeSource };
+export type SimpleAgentConfig = SolverToolPolicy & AgentLimits & { resources?: PiResourcesOptions & WebToolNames; toolPolicy?: ShellToolPolicy; runtime?: RuntimeSource };
 
 /**
- * Parse the simpleagent solver config. `bundle` is optional; without it the
- * solver runs the plain Pi harness. `bundle.settings` must survive a JSON
+ * Parse the simpleagent solver config. `resources` is optional; without it the
+ * solver runs the plain Pi harness. `resources.settings` must survive a JSON
  * round-trip because it is written verbatim into the staged copy.
  */
 export function parseSimpleAgentConfig(value: unknown): SimpleAgentConfig {
   const config = expectRecord(value, "simpleagent");
-  const policy = parseAgentOptions(config, "simpleagent", ["bundle", "toolPolicy", "runtime"]);
-  const runtime = parseRuntimeSource(config.runtime);
+  const policy = parseAgentOptions(config, "simpleagent", ["resources", "toolPolicy", "runtime"]);
+  const runtime = parseRuntimeSource(config.runtime, "project");
   const options = {
     ...policy, ...(config.toolPolicy === undefined ? {} : { toolPolicy: parseShellToolPolicy(config.toolPolicy, "simpleagent.toolPolicy") }),
     ...(runtime === undefined ? {} : { runtime }),
   };
-  if (config.bundle === undefined) return options;
-  const bundle = expectRecord(config.bundle, "simpleagent.bundle");
-  rejectUnknown(bundle, ["path", "settings", "webSearchTools", "webFetchTools"], "simpleagent.bundle");
-  const parsed: PiBundleOptions & WebToolNames = {
-    path: expectNonEmptyString(bundle.path, "simpleagent.bundle.path"),
-    ...parseWebToolNames(bundle, "simpleagent.bundle", policy),
+  if (config.resources === undefined) return options;
+  const resources = expectRecord(config.resources, "simpleagent.resources");
+  rejectUnknown(resources, ["path", "settings", "webSearchTools", "webFetchTools"], "simpleagent.resources");
+  const parsed: PiResourcesOptions & WebToolNames = {
+    ...(resources.path === undefined ? {} : { path: expectNonEmptyString(resources.path, "simpleagent.resources.path") }),
+    ...parseWebToolNames(resources, "simpleagent.resources", policy),
   };
-  if (bundle.settings !== undefined) {
-    const settings = expectRecord(bundle.settings, "simpleagent.bundle.settings");
+  if (resources.settings !== undefined) {
+    const settings = expectRecord(resources.settings, "simpleagent.resources.settings");
     try {
       parsed.settings = JSON.parse(JSON.stringify(settings)) as Record<string, unknown>;
     } catch (error) {
-      throw new TypeError(`simpleagent.bundle.settings is not JSON-serializable: ${error instanceof Error ? error.message : String(error)}`);
+      throw new TypeError(`simpleagent.resources.settings is not JSON-serializable: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
-  return { bundle: parsed, ...options };
+  if (!Object.keys(parsed).length) throw new TypeError("Expected SimpleAgent resources or settings");
+  return { resources: parsed, ...options };
 }
 
 function local(session: EnvironmentSession): boolean {
@@ -89,30 +91,35 @@ function mappedModel(session: EnvironmentSession, model: ModelConfig): ModelConf
 
 export class SimpleAgentSolver implements Solver {
   readonly inputModalities = ["text", "image"] as const;
-  private staged: Promise<StagedPiBundle> | undefined;
+  private staged: Promise<StagedPiResources> | undefined;
 
   constructor(
     private readonly model: ModelConfig,
     private readonly auth: RuntimeAuth,
-    private readonly bundle?: PiBundleOptions,
+    private readonly resources?: PiResourcesOptions,
     private readonly toolPolicy?: ShellToolPolicy,
     private readonly policy: SolverToolPolicy & WebToolNames = {},
     private readonly selectedSdk?: PiSdkSelection,
   ) {
-    if (Object.keys(policy).length > 0 || selectedSdk !== undefined) {
+    if (resources || Object.keys(policy).length > 0 || selectedSdk !== undefined) {
       this.provenance = async signal => {
         signal.throwIfAborted();
+        const staged = await this.stage(signal);
+        const resources = staged
+          ? { solverResourceContent: (await inspect(staged.resourcePath)).digest }
+          : {};
         if (selectedSdk) {
           const selected = await selectedSdk.get(await this.baseInstallation(signal), signal);
-          return { piSdkVersion: selected.version, runtimeContent: selected.identity,
+          return { ...resources, piSdkVersion: selected.version, runtimeContent: selected.identity,
+            ...("artifactMode" in selected ? { runtimeArtifactMode: selected.artifactMode } : {}),
             runtimeRecipeContent: selected.recipeIdentity,
             harness: "pi", runtimeSelection: selected.selection, runtimeDependencyContent: selected.dependencyIdentity,
-            runtimeReproducibility: selected.selection === "local" ? "limited" : "locked",
+            runtimeReproducibility: selected.selection === "local" || ("locked" in selected && !selected.locked) ? "limited" : "locked",
             runtimeSourceContent: selected.sourceIdentity, ...toolPolicyProvenance(policy, "pi-sdk") };
         }
         const entry = import.meta.resolve("@earendil-works/pi-coding-agent");
         const { version } = JSON.parse(await readFile(new URL("../package.json", entry), { encoding: "utf8", signal }));
-        return { piSdkVersion: expectNonEmptyString(version, "Pi SDK version"), ...toolPolicyProvenance(policy, "pi-sdk") };
+        return { ...resources, piSdkVersion: expectNonEmptyString(version, "Pi SDK version"), ...toolPolicyProvenance(policy, "pi-sdk") };
       };
     }
   }
@@ -120,7 +127,7 @@ export class SimpleAgentSolver implements Solver {
   readonly provenance?: NonNullable<Solver["provenance"]>;
 
   async dispose(): Promise<void> {
-    try { await disposePiBundle(this.staged); }
+    try { await disposePiResources(this.staged); }
     finally { await this.selectedSdk?.dispose(); }
   }
 
@@ -141,9 +148,9 @@ export class SimpleAgentSolver implements Solver {
   }
 
   /** Stage once per command; the Registry releases the copy after all attempts. */
-  private stage(signal: AbortSignal): Promise<StagedPiBundle | undefined> {
-    if (this.bundle === undefined) return Promise.resolve(undefined);
-    return this.staged ??= stagePiBundle(this.bundle, signal);
+  private stage(signal: AbortSignal): Promise<StagedPiResources | undefined> {
+    if (this.resources === undefined) return Promise.resolve(undefined);
+    return this.staged ??= stagePiResources(this.resources, signal);
   }
 
   async prepare(session: EnvironmentSession, context: AttemptContext): Promise<PreparedSolver> {
@@ -174,7 +181,7 @@ export class SimpleAgentSolver implements Solver {
       : posix.join(runtime.root, "dist", "runtimes", "pi", "runner.js");
   }
 
-  /** Extension entry paths inside the target environment, or undefined without a bundle. */
+  /** Extension entry paths inside the target environment, or undefined without resources. */
   private async extensions(session: EnvironmentSession, signal: AbortSignal): Promise<string[] | undefined> {
     const staged = await this.stage(signal);
     if (staged === undefined) return undefined;
@@ -183,7 +190,7 @@ export class SimpleAgentSolver implements Solver {
       throw new SimpleAgentError("ENV_RUNTIME_INSTALL_FAILED", "simpleagent requires an environment-prepared runtime");
     }
     const joinTarget = local(session) ? join : posix.join;
-    return staged.entries.map(entry => joinTarget(runtime.root, "bundle", entry));
+    return staged.entries.map(entry => joinTarget(runtime.root, "resources", entry));
   }
 
   private async execute(
@@ -192,10 +199,10 @@ export class SimpleAgentSolver implements Solver {
     runner: string,
     context: AttemptContext,
   ): Promise<SolveResult> {
-    if (this.bundle === undefined && this.policy.subagent === "disabled") {
+    if (this.resources === undefined && this.policy.subagent === "disabled") {
       context.warning?.({
         code: "CONFIG_INVALID",
-        message: "simpleagent (Pi without Bundle): subagent: disabled has no built-in capability to turn off. The policy still applies to workspace extensions.",
+        message: "simpleagent: subagent: disabled has no built-in capability to turn off. The policy still applies to workspace extensions.",
       });
     }
     const extensions = await this.extensions(session, context.signal);
@@ -211,7 +218,8 @@ export class SimpleAgentSolver implements Solver {
       ...(this.toolPolicy === undefined ? {} : { toolPolicy: this.toolPolicy }),
       toolAccess,
       ...piFetchOptions(toolAccess, session.executionNetwork),
-      ...(extensions === undefined ? {} : { extensions }),
+      ...(extensions?.length ? { extensions } : {}),
+      ...(extensions && session.runtime?.root ? {piResourcesDir:(local(session)?join:posix.join)(session.runtime.root,"resources")} : {}),
     });
     const handle = await session.start(
       {

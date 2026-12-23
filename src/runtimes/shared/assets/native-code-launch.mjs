@@ -1,4 +1,4 @@
-import { stageSkills, taskServers } from "./task-resources.mjs";
+import { stageHomeFiles, stagePlugins, pluginCommand, stageSolverSkills, stageSkills, taskServers } from "./task-resources.mjs";
 import { spawn, spawnSync } from "node:child_process";
 import { readFileSync, writeSync } from "node:fs";
 import { mkdir, rm, writeFile } from "node:fs/promises";
@@ -71,9 +71,14 @@ export async function launchCodeCli({ entry, native = false, enforceMaxTurns = f
       await writeFile(target, Buffer.from(media.data, "base64"), { mode: 0o600 });
       files.push(target);
     }
-    options = await configure({ ...input, executable, servers: resources.servers, home, endpoint: relay?.endpoint, env, files });
+    options = await configure({ ...input, plugins:await stagePlugins(input.pluginFiles,home), installer:extra=>pluginCommand(home,executable,prefix,extra), executable, prefix, servers: resources.servers, home, endpoint: relay?.endpoint, env, files });
+    if (input.homeFiles?.length) {
+      const dir = env.KIMI_CODE_HOME ?? env.MINIMAX_DATA_DIR ?? env.QWEN_HOME ?? join(env.XDG_CONFIG_HOME, "opencode");
+      await stageHomeFiles(input.homeFiles, dir, env.MINIMAX_DATA_DIR ? "nested" : "md");
+    }
     if (input.toolPolicy.skills !== "disabled") {
       await stageSkills(input.skillsDirectories, options.skillsDir ?? join(home, ".agents", "skills"));
+    await stageSolverSkills(input.solverSkills, options.skillsDir ?? join(home, ".agents", "skills"));
     }
     if (run === acpRun) {
       options.mcpServers = resources.servers;

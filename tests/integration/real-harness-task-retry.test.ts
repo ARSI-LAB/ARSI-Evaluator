@@ -81,7 +81,7 @@ async function exercise(solver: Solver, fault: Fault) {
     if (solver === "deepagents") {
       const bundle = join(home, "bundle"); await mkdir(bundle);
       await writeFile(join(bundle, "agent.py"), `import os\nfrom deepagents import create_deep_agent\nfrom langchain_openai import ChatOpenAI\ndef build_agent_for_run(*, policy, mcp_servers, skills_directories, tools, middleware):\n    model = ChatOpenAI(model='gpt-4.1', base_url=os.environ['AGENT_MODEL_BASE_URL'], api_key=os.environ['AGENT_MODEL_API_KEY'], streaming=True, timeout=10)\n    return create_deep_agent(model=model, tools=tools, middleware=list(middleware))\n`);
-      handle = launch(join(runtime!, "deep-env/bin/python"), [resolve("src/runtimes/deepagents/assets/runner.py"), "--bundle-dir", bundle,
+      handle = launch(join(runtime!, "deep-env/bin/python"), [resolve("src/runtimes/deepagents/assets/runner.py"), "--graph-dir", bundle,
         "--factory-module", "agent.py"], session.workdir,
         { ...env, AGENT_MODEL_NAME: "gpt-4.1", AGENT_MODEL_BASE_URL: endpoint, AGENT_MODEL_API_KEY: "fixture-key" },
         JSON.stringify({ prompt: "Respond FIXTURE_OK without tools." }), capture);

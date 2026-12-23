@@ -1,5 +1,5 @@
 import type { ModelConfig } from "../../core/contracts/config.js";
-import { AgentBundleError } from "../agentbundle/cli.js";
+import { RuntimeError } from "../shared/runtime-process.js";
 
 /**
  * Environment binding for one solve attempt. `selection` holds non-secret
@@ -20,28 +20,28 @@ export type DeepagentsModelBinding = {
  */
 export function deepagentsModelBinding(model: ModelConfig): DeepagentsModelBinding {
   if (model.maxTokens !== undefined) {
-    throw new AgentBundleError(
+    throw new RuntimeError(
       "CONFIG_INVALID",
-      "deepagents bundles cannot bind model.maxTokens in this release; remove the field or choose the simpleagent solver",
+      "deepagents cannot bind model.maxTokens in this release; remove the field or choose the simpleagent solver",
     );
   }
   if (model.provider === "fake") {
     if (model.reasoningEffort !== undefined)
-      throw new AgentBundleError("CONFIG_INVALID", "The fake DeepAgents model does not support reasoningEffort");
+      throw new RuntimeError("CONFIG_INVALID", "The fake DeepAgents model does not support reasoningEffort");
     if (model.endpoint !== null)
-      throw new AgentBundleError("CONFIG_INVALID", "the fake provider does not accept an endpoint");
+      throw new RuntimeError("CONFIG_INVALID", "the fake provider does not accept an endpoint");
     return { selection: { AGENT_MODEL_PROVIDER: "fake" }, secretEnvName: null };
   }
   if (model.endpoint === null) {
-    throw new AgentBundleError(
+    throw new RuntimeError(
       "CONFIG_INVALID",
-      "deepagents bundles require an OpenAI-compatible endpoint in this release; provider catalog models are not validated yet",
+      "deepagents requires an OpenAI-compatible endpoint in this release; provider catalog models are not validated yet",
     );
   }
   if (model.api !== "openai-completions") {
-    throw new AgentBundleError(
+    throw new RuntimeError(
       "CONFIG_INVALID",
-      `deepagents bundles support the openai-completions API in this release, got ${JSON.stringify(model.api ?? "none")}`,
+      `deepagents supports the openai-completions API in this release, got ${JSON.stringify(model.api ?? "none")}`,
     );
   }
   const url = new URL(model.endpoint);
@@ -50,7 +50,7 @@ export function deepagentsModelBinding(model: ModelConfig): DeepagentsModelBindi
     url.password ||
     [...url.searchParams.keys()].some(key => /key|token|secret|password|auth/i.test(key))
   ) {
-    throw new AgentBundleError("CONFIG_INVALID", "model endpoint cannot contain credentials");
+    throw new RuntimeError("CONFIG_INVALID", "model endpoint cannot contain credentials");
   }
   return {
     selection: { AGENT_MODEL_PROVIDER: "openai", AGENT_MODEL_NAME: model.name, OPENAI_BASE_URL: model.endpoint },

@@ -1,4 +1,6 @@
 import { validateExperiment, normalizeExperiment } from "./protocol-selection.js";
+import { exportConfig } from "./export.js";
+import { checkCredentialUrl, isCredentialReference } from "./credentials.js";
 import { gatewayUrl, LOCAL_MAGPIE_AUTH, MAGPIE_APP_ID } from "./model-gateway.js";
 import { loadNetworkConfig } from "./network.js";
 import { storedNetworkTemplate, restoreNetworkTemplate } from "./network-schema.js";
@@ -173,23 +175,44 @@ export async function readConfig(
   options: ConfigReadOptions,
 ): Promise<LoadedConfig> {
   const absolutePath = resolve(path);
+  options.signal?.throwIfAborted();
   const network = options.network ?? await loadNetworkConfig(options.networkConfigPath, env);
   const source = expectRecord(parse(await readFile(absolutePath, "utf8"), { maxAliasCount: 100 }), "configuration");
+  // Reject credentials before reference resolution can stage resources or fetch a repository.
+  // SDK runtime overrides are handled separately and never serialized as YAML values.
+  for (const section of ["services", "gateways"]) {
+    if (source[section] === undefined) continue;
+    for (const [name, entry] of Object.entries(expectRecord(source[section], section))) {
+      if (!entry || typeof entry !== "object") continue;
+      const service = expectRecord(entry, section);
+      const field = section === "services" ? "base_url" : "url";
+      const url = service[field];
+      if (typeof url === "string") checkCredentialUrl(url, section + "." + name + "." + field);
+      if (!Object.hasOwn(entry, "api_key")) continue;
+      if (service.auth !== undefined) throw new TypeError(section + "." + name + ".api_key conflicts with auth");
+      const key = service.api_key;
+      if (!isCredentialReference(key))
+        throw new TypeError(section + "." + name + ".api_key must reference an environment variable as \${NAME}");
+    }
+  }
   const registry = options.registry;
   const profiles = registry.configCatalog();
   const selectedProtocol = source.protocol;
   const selection = validateExperiment(source, profiles);
   const { definition, input } = selection;
   const references = await definition.resolveReferences?.(input, {
+    ...(options.signal ? { signal: options.signal } : {}), network: network.settings,
     path: absolutePath, env, expand: (value, field) => expandString(value, env, field),
   });
+  options.signal?.throwIfAborted();
   const resolved = normalizeExperiment(selection);
   const user = parseUserConfig(resolved.source);
   const benchmarkName = typeof user.benchmark === "string" ? user.benchmark : user.benchmark.name;
-  const { source: normalized, origins } = resolveInput(absolutePath, user, profiles, overrides);
+  const { source: normalized, origins, publicBenchmark } = resolveInput(absolutePath, user, profiles, overrides);
   Object.assign(origins, resolved.origins, references);
   origins.protocol = selectedProtocol === undefined ? "benchmark profile" : "user YAML";
   const loaded = loadResolvedConfig(normalized, absolutePath, overrides, env, options, origins, registry);
+  if (publicBenchmark) loaded.publicBenchmark = publicBenchmark;
   if (user.gateways) {
     loaded.serviceGateways = Object.fromEntries(Object.entries(user.services).flatMap(([name, service]) =>
       service.gateway === undefined ? [] : [[name, service.gateway]]));
@@ -199,6 +222,13 @@ export async function readConfig(
     definition.exportDocument?.(document, loaded.experiment, overrides);
     assertJsonValue(document);
     loaded.publicExperiment = restoreSecretReferences(redactConfig(document), document);
+  } else if (definition.exportDocument) {
+    // Give protocols using the generic public schema the same opportunity to
+    // undo internal normalization. exportConfig starts from redacted values.
+    const document = expectRecord(exportConfig(loaded), "public experiment");
+    definition.exportDocument(document, loaded.experiment, overrides);
+    assertJsonValue(document);
+    loaded.publicExperiment = document;
   }
   return attachNetwork(loaded, network, benchmarkName);
 }
@@ -208,7 +238,7 @@ export interface ConfigRegistry {
   validateDomain(config: EffectiveConfig): void;
   validate(role: PluginRole, selection: Selection): void;
 }
-export type ConfigReadOptions = { networkConfigPath?: string; network?: import("../core/contracts/network.js").NetworkDocument; allowMissingAuth?: boolean; validatePlugins?: boolean; registry: ConfigRegistry; configDirectory?: string };
+export type ConfigReadOptions = { signal?: AbortSignal; networkConfigPath?: string; network?: import("../core/contracts/network.js").NetworkDocument; allowMissingAuth?: boolean; validatePlugins?: boolean; registry: ConfigRegistry; configDirectory?: string };
 
 /** Internal, persisted execution configuration; never accepts public YAML shortcuts. */
 export async function readSavedConfig(

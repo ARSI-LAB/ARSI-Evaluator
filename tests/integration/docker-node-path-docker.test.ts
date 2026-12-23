@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -39,6 +40,28 @@ test.skipIf(process.env.EVALUATOR_COMPOSE_DOCKER_TESTS !== "1")("a shadowing tas
     const trusted = await execute("node", ["--version"]);
     expect(trusted.code).toBe(0);
     expect(trusted.stdout.trim()).toMatch(/^v24\./u);
+    if (process.platform !== "win32") {
+      const docker = join(context, "record-argv");
+      await writeFile(docker, '#!/bin/sh\nprintf "%s\\n" "$@" > "$0.log"\nexec docker "$@"\n', { mode: 0o700 });
+      const secret = randomUUID() + "\n\"test";
+      for (const input of [null, Buffer.from("task\n"), Buffer.alloc(300_001, 0xff)]) {
+        const result = await readProcess(await startDockerProcess({
+          dockerExecutable: docker, containerId: container, command,
+        }, {
+          executable: "node", args: ["-e", [
+            "const hash = require('node:crypto').createHash('sha256').update(process.env.MODEL_API_KEY);",
+            "process.stdin.on('data', c => hash.update(c)).on('end', () => console.log(hash.digest('hex')));",
+          ].join("\n")],
+          cwd: "/", env: { MODEL_API_KEY: secret }, privateEnv: ["MODEL_API_KEY"], input,
+        }, signal), signal);
+        expect(result.code).toBe(0);
+        expect(result.stdout.trim()).toBe(createHash("sha256").update(secret).update(input ?? "").digest("hex"));
+        const argv = await readFile(docker + ".log", "utf8");
+        expect(argv).toContain("run-private");
+        expect(argv).not.toContain(secret.slice(0, 36));
+        expect(argv).not.toContain("MODEL_API_KEY=");
+      }
+    }
     const taskNode = await execute("/bin/sh", ["-c", "node --version"]);
     expect(taskNode.code).toBe(73);
 

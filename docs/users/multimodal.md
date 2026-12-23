@@ -37,7 +37,7 @@ Explicit declarations take priority. Without them, Pi, DSH, DeepAgents, and Herm
 
 Page rendering requires Poppler `pdftoppm` and `pdfinfo` on every execution node. `rendererVersion` must match exactly. The example uses `22.02.0`, 144 DPI, page 1. For Docker, rendering occurs on the execution node and media bytes reach the container Runner. Ray workers use their own prepared files.
 
-The native example requires `DEEPAGENTS_BUNDLE_PATH` and a target service accepting Chat Completions `file.file_data`. Modes never switch automatically. Limits are 32 attachments/rendered inputs and 50 MiB per file and per request, with positive unique page numbers, DPI up to 300, and at most 40 megapixels per rendered page. Oversized, damaged, mismatched, or out-of-range inputs fail instead of being truncated.
+The native example requires `DEEPAGENTS_RESOURCES_PATH` and a target service accepting Chat Completions `file.file_data`. Modes never switch automatically. Limits are 32 attachments/rendered inputs and 50 MiB per file and per request, with positive unique page numbers, DPI up to 300, and at most 40 megapixels per rendered page. Oversized, damaged, mismatched, or out-of-range inputs fail instead of being truncated.
 
 ## Harness matrix
 
@@ -69,7 +69,7 @@ External Solvers default to text and must implement and declare their modalities
 - Hermes uses native image routing and rejects an explicit text route. Images currently require `openai-completions`; the adapter does not substitute a separate vision model.
 - JiuwenSwarm images require `openai-completions` and an explicit `inputModalities: [text, image]`. The adapter enables `react.enable_read_image_multimodal` and `model_client_config.supports_vision`, rejecting an explicit `false`. Initial attachments and native `read_file` images are preserved together, without a separate vision model. The pinned runtime accepts PNG, JPEG and WebP initial images up to 10 MiB each. Local installations need the matching Python interpreter beside the process entry point.
 - Dify requires `evaluation.solver.config.dify.filesInput` and an accepting start-node file variable bound directly to an LLM file selector or a file reference in its ordinary prompt template. The LLM must lead to an end node and use the declared target model name. Native PDFs are uploaded and bound as `document`, without text extraction or automatic page rendering. Upload and workflow calls use the same user.
-- Every Dify multimodal execution needs Console access through `DIFY_ADMIN_API_KEY` or `DIFY_EMAIL` / `DIFY_PASSWORD`. The deployed Provider must advertise `vision` for images and `document` for PDFs; otherwise execution fails before Dify can silently drop files. Configure the Provider and model in the [example Bundle](../../tests/fixtures/multimodal/dify/workflow.yaml). Model credentials remain on the Dify server.
+- Every Dify multimodal execution needs Console access through `DIFY_ADMIN_API_KEY` or `DIFY_EMAIL` / `DIFY_PASSWORD`. The deployed Provider must advertise `vision` for images and `document` for PDFs; otherwise execution fails before Dify can silently drop files. Configure the Provider and model in the [example workflow](../../tests/fixtures/multimodal/dify/workflow.yaml). Model credentials remain on the Dify server.
 
 For the native PDF test fixture, set `DIFY_BASE`, `MODEL_NAME` and Console credentials, then run from the source repository root:
 
@@ -77,7 +77,7 @@ For the native PDF test fixture, set `DIFY_BASE`, `MODEL_NAME` and Console crede
 node dist/cli.js run tests/fixtures/multimodal/pdf-native-dify.yaml --patch tests/fixtures/multimodal/cordis.patch.yaml
 ```
 
-The example uses the Bundle's `files` variable.
+The example uses the workflow's `files` variable.
 
 ## OfficeQA and evidence
 

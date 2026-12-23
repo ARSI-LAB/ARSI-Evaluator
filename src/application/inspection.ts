@@ -44,7 +44,7 @@ export async function inspectExperiment(options: InspectionOptions & { env?: Nod
   const secrets = [options.overrides.apiKey ?? ""];
   try {
     const config = await loadConfig(resolve(options.file), options.overrides, env, {
-      registry, allowMissingAuth: true, validatePlugins: true,
+      registry, allowMissingAuth: true, validatePlugins: true, ...(options.signal ? { signal: options.signal } : {}),
       ...(options.networkConfigPath === undefined ? {} : { networkConfigPath: options.networkConfigPath }),
     });
     options.onLoaded?.(config);
@@ -108,7 +108,7 @@ export async function inspectExperiment(options: InspectionOptions & { env?: Nod
 export async function diagnoseExperiment(options: InspectionOptions & { env?: NodeJS.ProcessEnv }, signal: AbortSignal, log: (text: string) => void) {
   const registry = await openPluginRegistry(options.patchPath, { plugins: (options.overrides.plugins ?? []).map(plugin => plugin.id) });
   try {
-    const config = await loadConfig(resolve(options.file), options.overrides, options.env ?? process.env, { registry,
+    const config = await loadConfig(resolve(options.file), options.overrides, options.env ?? process.env, { registry, signal,
       ...(options.networkConfigPath === undefined ? {} : { networkConfigPath: options.networkConfigPath }) });
     options.onLoaded?.(config);
     signal.throwIfAborted();
@@ -134,7 +134,7 @@ export async function previewExperiment(options: InspectionOptions & {
     progress({ phase, message: `Loading and validating ${resolve(options.file)}` });
     registry = await openPluginRegistry(options.patchPath, { plugins: (options.overrides.plugins ?? []).map(plugin => plugin.id) });
     const config = await loadConfig(resolve(options.file), options.overrides, process.env, {
-      registry, allowMissingAuth: true,
+      registry, signal, allowMissingAuth: true,
       ...(options.networkConfigPath === undefined ? {} : { networkConfigPath: options.networkConfigPath }),
     });
     if (options.unitIds !== undefined) {

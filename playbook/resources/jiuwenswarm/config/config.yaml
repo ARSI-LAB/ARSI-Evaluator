@@ -1,0 +1,9 @@
+preferred_language: zh
+rsi:
+  enabled: false
+symphony:
+  enabled: false
+modes:
+  code:
+    rails:
+      - SkillUseRail

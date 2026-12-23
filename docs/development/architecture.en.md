@@ -22,6 +22,12 @@ A wrong answer can be a valid zero. A successful service measurement can have la
 
 Solvers can register offline runtime inspection and an inventory of files to transfer with Ray. Runtime adapters identify the selected source and produce a `RuntimeInstallation`. Environments install it and run probes for the task platform. Ray distributes source files by content digest and resolves the input on each worker before creating the Solver.
 
+### Native Solvers and optimization
+
+The [Solver registry](../../src/domains/harness/solvers/index.ts) obtains the source adapter from the selected Solver. [Extension declarations](../../src/domains/harness/solvers/extensions) define its resource types, validation and tool policies. Adapters that install native resources own their inspection and setup entry points under `src/runtimes/<name>/assets/`. Workers receive only the files needed by that run. Shared modules handle safe traversal, digests, file copying and processes. Implement a new resource layout in its adapter to keep other Solvers independent.
+
+Evaluator can run directly from YAML. For ARSI experiments, the Application owns candidates, edit permissions, delivery, write-back and rollback. The Evaluator Binding renders public configuration, schedules evaluations and reads results. The selected Solver resolves the program, builds it when needed, loads native resources and records evidence. A digest verifies the transferred content and a receipt documents setup. To confirm actual use, check the tool call and its result in the trace.
+
 ## Directory Responsibilities
 
 | Location | Behavior and entry points |
@@ -33,7 +39,7 @@ Solvers can register offline runtime inspection and an inventory of files to tra
 | [core/](../../src/core) | Component contracts, source locking, task selection, preparation, scheduling, attempts, recovery, results, and artifacts |
 | [domains/](../../src/domains) | Protocols, benchmarks, executors and domain reporting. Shared staged execution lives under shared/. |
 | [plugins/](../../src/plugins) | Composition, generic environment, scheduling, storage, metrics and reporting |
-| [runtimes/](../../src/runtimes) | Installation recipes, bridges, protocols, and assets for specific programs such as Pi, DSH, AgentBundle, and AgentX |
+| [runtimes/](../../src/runtimes) | Installation recipes, bridges, protocols, and assets for specific programs such as Pi, DSH, Hermes, and AgentX |
 | [infrastructure/](../../src/infrastructure) | Process, shell, container, network, download, installation lock, IPC, transfer, and provenance I/O |
 
 Within core, `contracts/` defines interfaces, `execution/` runs evaluations, `preparation/` prepares tasks, `recovery/` handles resume and retry eligibility, `selection/` selects tasks, `results/` owns result/source rules, and `artifacts/` handles file manifests and trajectories. See the [repository directory tree](../../AGENTS.md#仓库目录结构).
@@ -211,7 +217,7 @@ Public [bootstrap](../../src/application/plugins/bootstrap.ts) opens its own reg
 
 ### Solver runtime inputs
 
-Cordis Solver factories inject runtime providers. Each CLI declares its source, entry and probes in `adapter.ts` and owns its builder under `assets`. Shared code collects Git or directory inputs and prepares locks. Installation and provenance share a single resolution. The plugin lifecycle releases staging resources. SimpleAgent and AgentBundle share Pi SDK selection while Bundle identity stays separate.
+Cordis Solver factories inject runtime providers. Each CLI declares its source, entry and probes in `adapter.ts` and owns its builder under `assets`. Shared code collects Git or directory inputs and prepares locks. Installation and provenance share a single resolution. The plugin lifecycle releases staging resources. SimpleAgent and the Pi solver share Pi SDK selection while Resource identity stays separate.
 
 The submitter stages inputs through `solverRuntimeInput`. For managed releases, omitted selections and `latest` resolve once and archive the exact version alongside installation locks or source commits. Inspection reports the selector offline. Workers, resume and retry reuse the archived choice. Portable configuration preserves the selection. The `solverRuntime` field carries the archive digest and relative entry. Coordinators and workers receive an explicit `solverRuntimeBinding`. Generic `resolvePath` handles experiment paths only. Run storage keeps private archives for retries and Jobs excludes them from report downloads. Workers compare complete provenance. Resume allows launcher updates when source and dependencies match.
 

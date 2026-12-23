@@ -1,3 +1,5 @@
+import { mergeServers } from "./capabilities.js";
+import type { SkillSnapshot } from "./resources.js";
 import type { NativeRuntimeProvider } from "../../../runtimes/shared/native-solver-source.js";
 import { parseAgentOptions, type AgentLimits } from "./agent-limits.js";
 import { randomUUID } from "node:crypto";
@@ -18,13 +20,13 @@ import { CODEX_ENTRY, CODEX_VERSION, codexRuntimeInstallation } from "../../../r
 import { loadAttachments, requireInputModalities } from "../../../runtimes/multimodal/input.js";
 import { authenticationEvidence, subscription, type HarnessBinding } from "../../../runtimes/shared/subscription.js";
 
-type CodexConfig = SolverToolPolicy & AgentLimits & { shellTool?: "disabled" };
+type CodexConfig = SolverToolPolicy & AgentLimits & { shellTool?: "disabled" | "enabled" };
 
 export function parseCodexConfig(value: unknown): CodexConfig {
   const { shellTool, ...config } = expectRecord(value, "codex config");
   const policy = parseAgentOptions(config, "codex");
-  if (shellTool !== undefined && shellTool !== "default" && shellTool !== "disabled") {
-    throw new TypeError("codex config.shellTool must be default or disabled");
+  if (shellTool !== undefined && shellTool !== "default" && shellTool !== "disabled" && shellTool !== "enabled") {
+    throw new TypeError("codex config.shellTool must be default or disabled or enabled");
   }
   if (policy.mcp === "disabled" && policy.webFetch === "enabled" && policy.webSearch !== "enabled") {
     unsupportedToolPolicy("codex", "webFetch: enabled with mcp: disabled requires webSearch: enabled for the native combined tool. Independent fetching requires the evaluator MCP.");
@@ -32,7 +34,8 @@ export function parseCodexConfig(value: unknown): CodexConfig {
   if (policy.mcp === "disabled" && policy.webFetch === "disabled" && policy.webSearch === "enabled") {
     unsupportedToolPolicy("codex", "webSearch: enabled, webFetch: disabled and mcp: disabled cannot be combined because disabling fetch removes the native combined search/open tool and search-only mode requires the evaluator MCP.");
   }
-  return { ...policy, ...(shellTool === "disabled" ? { shellTool: "disabled" } : {}) };
+  if(shellTool==="enabled" && policy.tools==="none")unsupportedToolPolicy("codex","shellTool: enabled conflicts with tools: none");
+  return { ...policy, ...(shellTool && shellTool!=="default" ? {shellTool} : {}) };
 }
 
 function responsesEndpoint(endpoint: string | null): string {
@@ -48,9 +51,18 @@ export class CodexSolver implements Solver {
   private readonly endpoint: string;
 
   constructor(private readonly binding: HarnessBinding, private readonly policy: CodexConfig = {},
-    private readonly provider?: NativeRuntimeProvider) {
+    private readonly provider?: NativeRuntimeProvider, private readonly resources?: SkillSnapshot) {
     if (!("native" in binding) && binding.model.api !== "openai-responses") {
       throw new TypeError("codex requires api: openai-responses on its selected service");
+    }
+    const settings = resources?.native;
+    for (const [key, value] of [
+      ["model_reasoning_effort", binding.model.reasoningEffort],
+      ["model_context_window", binding.model.contextWindow],
+      ["model_auto_compact_token_limit", binding.model.contextWindow],
+    ] as const) {
+      if (value !== undefined && settings?.[key] !== undefined && settings[key] !== value)
+        throw new TypeError("Conflicting Codex " + key + ". Remove the service override or the native setting.");
     }
     this.endpoint = "native" in binding ? "" : responsesEndpoint(binding.model.endpoint);
     if (binding.model.maxTokens !== undefined || binding.model.retry !== undefined) {
@@ -67,7 +79,8 @@ export class CodexSolver implements Solver {
 
   async provenance(signal: AbortSignal): Promise<RuntimeProvenance> {
     signal.throwIfAborted();
-    return { ...authenticationEvidence(this.binding), ...toolPolicyProvenance(this.policy, "codex-native"),
+    return { ...authenticationEvidence(this.binding),
+      ...(this.resources ? { solverResourceContent: this.resources.digest, solverSkillCount: String(this.resources.skills.length) } : {}), ...toolPolicyProvenance(this.policy, "codex-native"),
       ...(this.policy.shellTool === undefined ? {} : { shellTool: this.policy.shellTool }),
       ...(this.provider ? await this.provider.provenance(signal) : { codexVersion: CODEX_VERSION }) };
   }
@@ -119,16 +132,20 @@ export class CodexSolver implements Solver {
       const handle = await session.start({
         executable: local ? process.execPath : "node",
         args: [path(runtime.root, "launch.mjs"), home, path(runtime.root, CODEX_ENTRY),
-          "exec", "--json", "--ephemeral", ...(model.nativeAuth || policy.mcp === "disabled" ? ["--ignore-user-config"] : []), "--skip-git-repo-check",
+          // The launcher creates a fresh CODEX_HOME. Its config enables only
+          // staged plugins and excludes out-of-scope skills, including for native auth.
+          "exec", "--json", "--ephemeral", "--skip-git-repo-check",
           "--color", "never", "--sandbox", "danger-full-access", "--model", model.name,
-          ...(policy.tools === "none" || policy.shellTool === "disabled" ? ["--disable", "shell_tool"] : []),
+          ...(policy.tools === "none" || policy.shellTool === "disabled" ? ["--disable", "shell_tool"] : policy.shellTool==="enabled"?["--enable","shell_tool"]:[]),
           ...settings.flatMap(setting => ["-c", setting]), "-"],
         cwd: session.workdir,
         env: {},
         inheritEnv: false,
         input: Buffer.from(JSON.stringify({ toolPolicy: policy, fetchNetwork: typeof session.executionNetwork === "object"
           ? { allowedHosts: normalizeAllowedHosts(session.executionNetwork.allowedHosts) } : session.executionNetwork ?? "bridge",
-          outputDir: session.executionOutputDir, skillsDirectories: input.skillsDirectories, mcpServers: input.mcpServers,
+          outputDir: session.executionOutputDir, nativeConfig: this.resources?.native, isolateSkills: local,
+          agentFiles: this.resources?.extra?.filter(f=>f.path.startsWith("subagents/")),
+          pluginFiles: this.resources?.extra?.filter(f=>f.path.startsWith("plugins/")), solverSkills: this.resources?.skills, skillsDirectories: input.skillsDirectories, mcpServers: mergeServers(input.mcpServers, this.resources?.servers),
           native: login?.input, apiKey: auth?.value, prompt: input.prompt, media, api: model.api, baseUrl: endpoint, model: model.name }), "utf8"),
       }, signal);
       return await consumeCodex(handle, { ...context, modelName: model.name, prompt: input.prompt }, login?.secrets ?? [auth?.value ?? ""]);

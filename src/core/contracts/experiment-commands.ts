@@ -26,6 +26,14 @@ export type ExperimentCommands<T, R extends PluginRole | "component" = "benchmar
   }) => Promise<SolverRuntimeInspection>;
 };
 export type SolverRuntimeInspection = {
+  capabilities?: Record<string, JsonValue>;
+  resourceRoles?: {
+    role: string;
+    pattern: string;
+    format: string;
+    /** This role can be supplied on its own without a project or other native resources. */
+    standalone?: boolean;
+  }[];
   harness?: string;
   source: "default" | "version" | "path" | "local" | "plugin";
   kind: "managed" | "checkout" | "package" | "binary" | "builtin" | "remote" | "plugin" | "unknown";

@@ -8,10 +8,6 @@ Choose the entry matching your issue. Dedicated guides define full configuration
 
 ## Installation and Configuration
 
-### Why does installing SimpleAgent also install AgentBundle?
-
-Evaluator imports the AgentBundle SDK with its built-in plugins, so pnpm fetches and builds it even when you select SimpleAgent. `AGENT_BUNDLE_PATH` points to the bundle you want to evaluate. [Installation guide](../installation.md#install-from-source)
-
 ### Why is the command or configuration missing after changing directories?
 
 [Register the global CLI](../installation.md#register-the-global-cli) and run in the same Linux, WSL, or Windows environment. Use an absolute YAML path. Internal relative paths use the YAML directory; `--patch` uses the current directory. See [running elsewhere](../installation.md#run-from-any-directory).
@@ -60,7 +56,7 @@ Not necessarily. DSH saves large tool output in full files while events contain 
 
 ### Can Dify deliver Office or code files?
 
-The AgentBundle Dify harness returns text without syncing workflow files to the environment. File tasks need SimpleAgent or a file-capable AgentBundle. See [Dify requirements](../solvers.md#dify).
+The Dify harness returns text without syncing workflow files to the environment. File tasks need SimpleAgent or a file-capable DSH. See [Dify requirements](../solvers.md#dify).
 
 ## Benchmarks and Scoring
 

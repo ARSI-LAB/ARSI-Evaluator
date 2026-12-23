@@ -5,6 +5,7 @@ import { afterEach, expect, test } from "vitest";
 import { stringify } from "yaml";
 import { loadConfig, loadSavedConfig } from "../../src/application/config.js";
 import { exportConfig } from "../../src/config/export.js";
+import { collectCredentialReferences } from "../../src/config/credentials.js";
 import { fingerprintResumeConfig } from "../../src/core/results/run-manifest.js";
 
 const roots: string[] = [];
@@ -15,6 +16,35 @@ async function file(value: unknown, filename = "experiment.yaml") {
   const path = join(root, filename); await writeFile(path, stringify(value)); return path;
 }
 const load = (path: string) => loadConfig(path, {}, { KEY: "secret" });
+
+const withEndpoint = (base_url: string) => ({ services: { default: { ...services.default, base_url } }, benchmark: "gsm8k" });
+test.each([
+  "https://test.invalid/v1?api_key=marker", "https://user:marker@test.invalid",
+  "https://test.invalid/v1?api-version=1&%61ccess_token=marker", "https://test.invalid/v1?KEY=marker",
+])("reject literal and expanded service URL credentials without echoing values, case %#", async address => {
+  const path = await file(withEndpoint("${ENDPOINT}"));
+  const literal = await file(withEndpoint(address));
+  for (const run of [() => load(literal), () => loadConfig(path, {}, { KEY: "marker", ENDPOINT: address })]) {
+    const attempt = run();
+    await expect(attempt).rejects.toThrow(/credential-free URL/);
+    await expect(attempt).rejects.not.toThrow(/marker/);
+  }
+});
+
+test("non-credential query parameters survive inspection", async () => {
+  const path = await file(withEndpoint("${ENDPOINT}"));
+  const allowed = "https://test.invalid/v1?api-version=2026";
+  const valid = await loadConfig(path, {}, { KEY: "marker", ENDPOINT: allowed });
+  expect(valid.experiment.services.default?.endpoint).toBe(allowed);
+  expect(JSON.stringify(valid.persisted)).not.toContain("marker");
+});
+
+test("credential discovery reads names without resolving their values", () => {
+  expect([...collectCredentialReferences({ services, benchmark: { config: { hfToken: "${DATA}" } } })])
+    .toEqual(["KEY", "DATA"]);
+  expect(() => collectCredentialReferences({ hfToken: "marker" })).toThrow(/environment reference/);
+  expect(() => collectCredentialReferences({ base_url: "${URL}?token=marker" })).toThrow(/credential-free URL/);
+});
 
 test("saved GSM8K config preserves its protocol and resume identity", async () => {
   const current = await load(await file({ services, benchmark: "gsm8k" }));
@@ -151,7 +181,7 @@ test.each(["solveTimeoutSeconds", "verifyTimeoutSeconds"])("phase ceiling %s rej
 });
 
 test.each([
-  ["gsm8k", "gsm8k-agentbundle.yaml", "gsm8k", "gsm8k-agentbundle"],
+  ["gsm8k", "gsm8k-dsh.yaml", "gsm8k", "gsm8k-dsh"],
   ["deepswe", "experiment.v2.yml", "deepswe", "experiment.v2"],
   [{ name: "workbuddy", scenario: "office" }, "Office 评测.YAML", "workbuddy", "Office 评测"],
 ] as const)("default output groups %j and %s beneath the repository results directory", async (benchmark, filename, name, stem) => {
@@ -271,6 +301,11 @@ test("expands judgeService before selecting its required credential", async () =
 });
 
 test("rejects inline YAML credentials and CLI authentication conflicts", async () => {
+  for (const api_key of [123456, false, null, "fixture-secret"]) {
+    const input = await file({ services: { default: { ...services.default, api_key } }, benchmark: "gsm8k",
+      evaluation: { solver: {name:"pi",config:{resources:{path:"./does-not-exist"}}} } });
+    await expect(load(input)).rejects.toThrow(/api_key must reference/);
+  }
   await expect(load(await file({ services: { default: { ...services.default, api_key: "plaintext" } }, benchmark: "gsm8k" })))
     .rejects.toThrow(/api_key must reference/);
   const path = await file({ services, benchmark: "gsm8k" });

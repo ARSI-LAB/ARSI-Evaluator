@@ -136,6 +136,11 @@ test("Codex validates service settings and supports preparation without credenti
   expect(() => parseCodexConfig({ shellTool: false })).toThrow(/shellTool must be default or disabled/u);
   expect(() => parseCodexConfig({ executable: "codex" })).toThrow(/unknown field executable/u);
   expect(() => new CodexSolver({ ...binding, model: { ...binding.model, api: "openai-completions" } })).toThrow(/openai-responses/u);
+  const model = { ...binding.model, contextWindow: 100000 };
+  expect(() => new CodexSolver({ ...binding, model }, {}, undefined,
+    { digest: "test", skills: [], native: { model_context_window: 200000 } })).toThrow(/Conflicting Codex/);
+  expect(() => new CodexSolver({ ...binding, model }, {}, undefined,
+    { digest: "test", skills: [], native: { model_context_window: 100000 } })).not.toThrow();
   expect(() => new CodexSolver({ ...binding, model: { ...binding.model, maxTokens: 50 } })).toThrow(/maxTokens/u);
   expect(() => new CodexSolver({ ...binding, auth: { value: "", reference: null } }).requirements()).not.toThrow();
 });

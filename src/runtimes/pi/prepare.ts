@@ -10,30 +10,26 @@ import type { AttemptContext } from "../../core/contracts/component.js";
 
 import type { JsonValue } from "../../core/contracts/task.js";
 import { canonicalJson } from "../../core/results/run-manifest.js";
-import { AgentBundleError, cliJson, parseInstalledBundle, parseVerifiedBundle, type VerifiedBundle } from "../agentbundle/cli.js";
+import { RuntimeError, cliJson } from "../shared/runtime-process.js";
+import type { ResourceIdentity } from "../shared/resource-tree.mjs";
 
-import { acquireRuntimeLock } from "../../infrastructure/runtime-installation/lock.js";
 import { runtimeProcessEnvironment } from "../../infrastructure/process/local.js";
 
-import { PI_VERSION } from "./agentbundle-runtime.js";
 
 import { piFetchOptions, projectRunnerInput } from "./protocol.js";
 import { consumePiRunner } from "./process.js";
 
-import { type BundlePreparation, sameCandidate, claimPersistentState, preparedAttempt } from "../agentbundle/preparation-state.js";
+import { type HarnessPreparation, checkStagedDigest, attemptHome, preparedAttempt } from "../shared/preparation-state.js";
 export async function preparePi(
-  preparation: BundlePreparation & { piArtifactDigest: string | undefined },
+  preparation: HarnessPreparation<{ pi?: { settings?: Record<string, JsonValue> } & import("../shared/solver-tool-policy.js").WebToolNames }> & { piArtifactDigest: string | undefined },
   session: EnvironmentSession,
   context: AttemptContext,
-  candidate: VerifiedBundle,
+  candidate: ResourceIdentity,
 ): Promise<PreparedSolver> {
-  if (preparation.options.dshhome !== undefined || preparation.options.dshprofile !== undefined || preparation.options.hermeshome !== undefined) {
-    throw new AgentBundleError("ENV_RUNTIME_INSTALL_FAILED", "DSH and Hermes home/profile options are not accepted for Pi bundles");
-  }
   const runtime = session.runtime!;
   const stateRoot = runtime.stateRoot;
   if (stateRoot === undefined)
-    throw new AgentBundleError("ENV_RUNTIME_INSTALL_FAILED", "Pi AgentBundle requires an environment-prepared state directory");
+    throw new RuntimeError("ENV_RUNTIME_INSTALL_FAILED", "Pi requires an environment-prepared state directory");
   const local = runtime.persistent;
   const path = local ? join : posix.join;
   const node = local ? process.execPath : "node";
@@ -49,46 +45,31 @@ export async function preparePi(
     .update(canonicalJson({ kind: "pi", candidate, runtime: runtime.identity, settings, ...toolConfig,
       ...(preparation.model.reasoningEffort === undefined ? {} : { reasoningEffort: preparation.model.reasoningEffort }) } as JsonValue))
     .digest("hex");
-  let state = path(stateRoot, identity.slice(0, 24));
-  let home = path(state, "home");
-  const cli = path(runtime.root, "agentbundle", "run.mjs");
+  const { state, release } = await attemptHome(stateRoot, local, identity, context.signal);
+  const home = path(state, "home");
+  const installerEntry = path(runtime.root, "pi", "assets", "install.mjs");
   const runner = path(runtime.root, "dist", "runtimes", "pi", "runner.js");
-  const bundle = path(runtime.root, "bundle");
-  const profile = "pi";
+  const resources = path(runtime.root, "resources");
   const env = {
     ...(local ? runtimeProcessEnvironment() : { PATH: "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" }),
     HOME: state,
     USERPROFILE: state,
-    AGENT_BUNDLE_REGISTRY: path(state, "registry.json"),
   };
   const start = session.start.bind(session);
   const command = (args: string[]) => ({
     executable: node,
-    args: [cli, "--json", ...args, "--harness-version", PI_VERSION],
+    args: [installerEntry, ...args],
     cwd: runtime.root,
     env: preparation.network?.environment("runtime", env, runtime.persistent ? "host" : "container") ?? env,
     inheritEnv: false,
     input: null,
   });
-  const release = local
-    ? await acquireRuntimeLock(join(stateRoot, `${identity}.lock`), context.signal)
-    : async () => {};
   try {
-    if (local) state = await claimPersistentState(stateRoot, state, identity);
-    home = path(state, "home");
     env.HOME = home;
     env.USERPROFILE = home;
-    env.AGENT_BUNDLE_REGISTRY = path(state, "registry.json");
-    const verified = parseVerifiedBundle(
-      await cliJson(start, command(["verify", bundle, "--expect-digest", candidate.digest]), context.signal),
-    );
-    sameCandidate(candidate, verified);
-    const installed = parseInstalledBundle(
-      await cliJson(start, command(["install", bundle, "--home", home, "--profile", profile]), context.signal),
-    );
-    sameCandidate(candidate, installed);
-    if (installed.home !== home || installed.profile !== profile || installed.codingAgentDir === undefined)
-      throw new AgentBundleError("SOLVER_PROTOCOL_INVALID", "CLI did not return the requested Pi home/profile/config directory");
+    const staged = await cliJson(start, command([resources, home, candidate.digest]), context.signal);
+    const { extensions } = checkStagedDigest(candidate, staged);
+    const installed = { ...candidate, home, extensionsStaged: extensions };
     await mkdir(context.paths.execution, { recursive: true });
     await writeFile(
       join(context.paths.execution, "installation.json"),
@@ -100,7 +81,7 @@ export async function preparePi(
       }),
       { mode: 0o600 },
     );
-    const codingAgentDir = installed.codingAgentDir;
+    const codingAgentDir = path(home, "agent");
     return preparedAttempt(
       release,
       async (input, signal) => {

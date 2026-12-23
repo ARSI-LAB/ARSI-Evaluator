@@ -142,6 +142,8 @@ async function observe(body, apiKey) {
       }
       if (kind === "workflow_started" && data !== null && typeof data.id === "string") {
         observation.runId = data.id;
+        if (typeof data.workflow_id === "string" && /^[\w-]{1,128}$/u.test(data.workflow_id))
+          observation.workflowId = redact(data.workflow_id, apiKey);
         observation.events.push({ type: "dify-workflow-started", at, data: { difyRunId: data.id } });
       } else if (kind === "node_finished" && data !== null) {
         const metadata = asRecord(data.execution_metadata);
@@ -189,7 +191,14 @@ async function writeEvidence(input, observation, startedAt, finalTextValue) {
   const finishedAt = new Date().toISOString();
   const tokens = totalTokens(observation);
   const key = input.attempt;
-  const session = { schemaVersion: 1, kind: "dify", difyRunId: observation.runId, appId: input.appId ?? null, baseUrl: input.baseUrl, startedAt, finishedAt };
+  const identity = {
+    ...(input.resourceDigest === undefined
+      ? { declaredAppId: input.appId ?? null, appIdentity: "unverified" }
+      : { appId: input.appId, appIdentity: "installation-receipt" }),
+    workflowRevision: "unverified",
+    ...(observation.workflowId ? { workflowId: observation.workflowId } : {}),
+  };
+  const session = { schemaVersion: 1, kind: "dify", difyRunId: observation.runId, ...identity, baseUrl: input.baseUrl, startedAt, finishedAt };
   const steps = [{ step_id: 1, source: "user", timestamp: startedAt, message: redact(input.task, input.apiKey) },
     ...observation.events.map((event, i) => ({ step_id: i + 2, source: "system", timestamp: event.at,
       message: event.type, extra: { type: event.type, details: JSON.parse(redact(JSON.stringify(event.data), input.apiKey)) } }))];
@@ -207,8 +216,8 @@ async function writeEvidence(input, observation, startedAt, finalTextValue) {
   const files = [
     ["session.jsonl", JSON.stringify(session) + "\n"],
     ["dify-run-trace.jsonl",
-      JSON.stringify({ schemaVersion: 1, kind: "dify-run-header", attempt: input.attempt, difyRunId: observation.runId, appId: input.appId ?? null, baseUrl: input.baseUrl,
-        ...(input.bundleDigest === undefined ? {} : { bundleDigest: input.bundleDigest, installationId: input.installationId, reused: input.reused === true }) }) + "\n" +
+      JSON.stringify({ schemaVersion: 1, kind: "dify-run-header", attempt: input.attempt, difyRunId: observation.runId, ...identity, baseUrl: input.baseUrl,
+        ...(input.resourceDigest === undefined ? {} : { resourceDigest: input.resourceDigest, installationId: input.installationId, reused: input.reused === true }) }) + "\n" +
       observation.nodes.map(node => JSON.stringify({ kind: "dify-node", ...node })).join("\n") + "\n" +
       JSON.stringify({ kind: "dify-run-summary", difyRunId: observation.runId, status: observation.status, finalTextLength: finalTextValue.length, totalTokens: tokens, error: observation.error }) + "\n"],
   ];

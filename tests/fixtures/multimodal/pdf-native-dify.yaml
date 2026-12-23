@@ -13,9 +13,10 @@ output:
   directory: ../../../.scratch/multimodal-dify-pdf-native
 evaluation:
   solver:
-    name: agentbundle
+    name: dify
     config:
-      path: ./dify
+      resources:
+        path: ./dify
       dify:
         baseUrl: ${DIFY_BASE}
         filesInput: files

@@ -71,7 +71,7 @@ arsi-evaluator warmup first-run.yaml --unit-ids-file unit-ids.json --patch cordi
 arsi-evaluator run first-run.yaml --unit-ids-file unit-ids.json --patch cordis.patch.yaml
 ```
 
-`--unit-ids-file` 覆盖 YAML 选题的规则与 `run` 相同。预热完成后，使用相同配置、任务版本、平台和 Docker daemon 运行评测，即可复用本机缓存；再次预热会检查并复用已有缓存。预热不要求模型 API key；YAML 引用的模型名称、端点、Bundle 路径等配置仍需有效。它与只下载数据、枚举 ID 的 `run --dry-run` 是两个独立操作，不接受 `--dry-run` 或 `--resume`。
+`--unit-ids-file` 覆盖 YAML 选题的规则与 `run` 相同。预热完成后，使用相同配置、任务版本、平台和 Docker daemon 运行评测，即可复用本机缓存；再次预热会检查并复用已有缓存。预热不要求模型 API key；YAML 引用的模型名称、端点、资源路径等配置仍需有效。它与只下载数据、枚举 ID 的 `run --dry-run` 是两个独立操作，不接受 `--dry-run` 或 `--resume`。
 
 本机 Docker、直接 Ray Client 和 Ray Jobs 均可使用同一命令。Ray 在拉取或构建任务镜像前，按执行节点槽位容量分配题目；每题只分配一个节点，该节点只准备自己的题目及其依赖镜像。没有分到题目的节点不会收到准备请求。预热不会在协调机准备任务镜像；Ray Jobs 的进度、取消和准备摘要通过现有网关返回，仍需集群认证和 TLS 配置。
 
@@ -240,7 +240,9 @@ DSH 大工具结果以“完整文件 + 短预览事件”保存，无需新增 
 
 通用默认环境是 Docker；Profile 可覆盖，例如 AgentX 默认 local。环境选择与 scheduler 是两件事：`scheduler: local` 仍可以调度 Docker 任务。
 
-仅选择 Ray 时，无需填写 deployment；查看配置不会启动集群。连接已部署远端 Ray Jobs 集群时，使用如下高级配置：
+仅选择 Ray 时，无需填写 `deployment`。查看配置不会启动集群。本机托管集群自动生成 Jobs 令牌，默认从 `.scratch/ray-smoke/security/jobs-token` 读取。Linux 普通用户首次运行时，令牌由提交用户持有，权限为 `0600`。再次运行会复用令牌。请勿公开该文件或放宽读取权限。
+
+连接已部署远端 Ray Jobs 集群时，可使用以下高级配置。
 
 ```yaml
 deployment:

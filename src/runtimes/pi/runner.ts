@@ -19,13 +19,15 @@ import {
   type ResourceLoader,
 } from "@earendil-works/pi-coding-agent";
 import { InMemoryCredentialStore, type Api, type AssistantMessage } from "@earendil-works/pi-ai";
-import { mkdir, mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import type { JsonValue } from "../../core/contracts/task.js";
 import type { SolveResult } from "../../domains/harness/contracts/result.js";
+import { parsePiDocument, parsePiResourceServer } from "./assets/resources.mjs";
 import { parseRunnerInput, type RunnerInput, type RunnerOutput } from "./protocol.js";
+import { parseReasoningEffort, validateReasoningEffortApi } from "../../core/validation/reasoning-effort.js";
 import { TrajectoryWriter } from "../../core/artifacts/trajectory.js";
 import { findBash } from "../../infrastructure/shell/bash.js";
 import { findPowerShell, shellToolName } from "../../infrastructure/shell/shell.js";
@@ -103,6 +105,23 @@ function redact(value: JsonValue, secret: string): JsonValue {
 async function resourceLoaderFor(input: RunnerInput, settingsManager: SettingsManager, systemPrompt: string): Promise<ResourceLoader> {
   const noSkills = input.toolAccess?.skills === "disabled";
   const skillPaths = new Set(noSkills ? [] : input.input.skillsDirectories);
+  const resources=input.piResourcesDir??input.piConfigDir;
+  if (!noSkills && resources) {
+    const skills=join(resources,"skills");
+    if ((await stat(skills).catch(()=>undefined))?.isDirectory()) skillPaths.add(skills);
+    const extensions=join(resources,"extensions");
+    for (const id of await readdir(extensions).catch((err:NodeJS.ErrnoException)=>{if(err.code==="ENOENT")return [];throw err;})) {
+      const root=join(extensions,id);
+      const manifest = parsePiDocument(await readFile(join(root,"package.json")), "package.json");
+      const paths = (manifest.pi as { skills?: unknown } | undefined)?.skills;
+      if (paths!==undefined)for(const path of stringPaths(paths,"pi.skills")){
+        if (/[:\\]/.test(path)||path.startsWith("/")||path.split("/").includes(".."))throw new RunnerFailure("CONFIG_INVALID","Invalid pi.skills path");
+        const dir=join(root,path);
+        await stat(dir);
+        skillPaths.add(dir);
+      }
+    }
+  }
   if (!noSkills) {
     for (const folder of [".pi", ".agents"]) {
       const path = join(input.workdir, folder, "skills");
@@ -112,7 +131,26 @@ async function resourceLoaderFor(input: RunnerInput, settingsManager: SettingsMa
       if (directory?.isDirectory()) skillPaths.add(path);
     }
   }
-  const factories = [...(input.toolAccess?.mcp !== "disabled" && input.input.mcpServers?.length ? [taskMcpExtension(input.input.mcpServers, join(input.outputDir, "mcp.log"))] : [])];
+  const servers = [...(input.input.mcpServers ?? [])];
+  if (resources) {
+    const mcp = join(resources, "mcp");
+    for (const file of await readdir(mcp).catch((error:NodeJS.ErrnoException)=>{
+      if (error.code==="ENOENT")return [];
+      throw error;
+    })) {
+      let server;
+      try {
+        server = parsePiResourceServer(file, await readFile(join(mcp, file)));
+      } catch (cause) {
+        throw new RunnerFailure("CONFIG_INVALID", "Invalid Pi MCP resource", { cause });
+      }
+      if (input.toolAccess?.mcp === "disabled" ||
+          servers.some(s => s.name.toLowerCase() === server.name.toLowerCase()))
+        throw new RunnerFailure("CONFIG_INVALID", "Invalid or conflicting Pi MCP resource");
+      servers.push(server);
+    }
+  }
+  const factories = [...(input.toolAccess?.mcp !== "disabled" && servers.length ? [taskMcpExtension(servers, join(input.outputDir, "mcp.log"))] : [])];
   if (input.piConfigDir !== undefined) {
     const settings = await installedPiSettings(input.piConfigDir);
     const extensions = stringPaths(settings.extensions, "installed Pi settings.extensions");
@@ -138,7 +176,7 @@ async function resourceLoaderFor(input: RunnerInput, settingsManager: SettingsMa
       throw new RunnerFailure("ENV_RUNTIME_INSTALL_FAILED",
         `extension load failed: ${loaded.errors.map(error => `${error.path}: ${error.error}`).join("; ")}`);
     }
-    if (loaded.extensions.length === 0) throw new RunnerFailure("ENV_RUNTIME_INSTALL_FAILED", "no extension was loaded");
+    if (extensions.length && loaded.extensions.length === 0) throw new RunnerFailure("ENV_RUNTIME_INSTALL_FAILED", "no extension was loaded");
     if (noSkills) loader.getSkills = () => ({ skills: [], diagnostics: [] });
     return loader;
   }
@@ -146,6 +184,9 @@ async function resourceLoaderFor(input: RunnerInput, settingsManager: SettingsMa
   // An empty temporary agent directory keeps the host's personal pi
   // configuration out of the evaluation.
   const agentDir = await mkdtemp(join(tmpdir(), "evaluator-pi-agent-"));
+  const instructions = resources && join(resources,"AGENTS.md");
+  if(instructions && await stat(instructions).catch(()=>undefined))
+    await writeFile(join(agentDir,"AGENTS.md"),await readFile(instructions));
   const loader = new DefaultResourceLoader({
     cwd: input.workdir,
     agentDir,
@@ -172,7 +213,7 @@ async function resourceLoaderFor(input: RunnerInput, settingsManager: SettingsMa
 async function installedPiSettings(agentDir: string): Promise<Record<string, unknown>> {
   let value: unknown;
   try {
-    value = JSON.parse(await readFile(join(agentDir, "settings.json"), "utf8")) as unknown;
+    value = parsePiDocument(await readFile(join(agentDir, "settings.json")), "settings.json");
   } catch (error) {
     throw new RunnerFailure("CONFIG_INVALID", "installed Pi settings.json is missing or invalid", { cause: error });
   }
@@ -182,8 +223,8 @@ async function installedPiSettings(agentDir: string): Promise<Record<string, unk
 }
 
 function stringPaths(value: unknown, label: string): string[] {
-  if (!Array.isArray(value) || value.length === 0 || value.some(item => typeof item !== "string" || item === ""))
-    throw new RunnerFailure("CONFIG_INVALID", `${label} must be a non-empty string array`);
+  if (!Array.isArray(value) || value.some(item => typeof item !== "string" || item === ""))
+    throw new RunnerFailure("CONFIG_INVALID", `${label} must be a string array`);
   return value as string[];
 }
 
@@ -339,13 +380,36 @@ export async function run(input: RunnerInput, options: RunnerOptions = {}): Prom
   const shell = shellToolName();
   const access = input.toolAccess ?? {};
   const noTools = access.tools === "none";
-  const shellPath = noTools ? undefined : shell === "bash" ? await findBash() : await findPowerShell();
-  const tools = noTools ? [] : [shell, "read", "write", "edit"];
-  const useSearch = !noTools && access.webSearch !== "disabled" && !access.webSearchTools?.length;
-  if (useSearch) tools.push("web_search");
+  let settingsManager: SettingsManager;
+  if (input.piConfigDir === undefined) {
+    const settings=input.piResourcesDir && await stat(join(input.piResourcesDir,"settings.json")).catch(()=>undefined)
+      ? await installedPiSettings(input.piResourcesDir) : {};
+    settingsManager = SettingsManager.inMemory(settings, { projectTrusted: true });
+  } else {
+    const installedSettings = await installedPiSettings(input.piConfigDir);
+    const protectedResources = {
+      extensions: installedSettings.extensions,
+      skills: installedSettings.skills,
+      ...(installedSettings.packages === undefined ? {} : { packages: installedSettings.packages }),
+    };
+    await writeFile(
+      join(input.piConfigDir, "settings.json"),
+      `${JSON.stringify({ ...installedSettings, ...(input.piSettings ?? {}), ...protectedResources }, null, 2)}\n`,
+      { encoding: "utf8", mode: 0o600 },
+    );
+    settingsManager = SettingsManager.create(input.workdir, input.piConfigDir, { projectTrusted: true });
+  }
+  // Let the SDK resolve inherited settings and +/- modifiers before replacing
+  // the shell. Custom tools otherwise become active even if absent from defaults.
+  const defaults = settingsManager.getDefaultTools()?.map(name => name === "bash" ? shell : name);
+  const tools = noTools ? [] : [...new Set(defaults ?? [shell, "read", "write", "edit"])];
+  const shellPath = !tools.includes(shell) ? undefined : shell === "bash" ? await findBash() : await findPowerShell();
+  const useSearch = !noTools && access.webSearch !== "disabled" && !access.webSearchTools?.length &&
+    (access.webSearch === "enabled" || !defaults || tools.includes("web_search"));
+  if (useSearch && !tools.includes("web_search")) tools.push("web_search");
   const fetchNames = [...new Set([...PI_WEB_FETCH_TOOL_NAMES, ...(access.webFetchTools ?? [])])];
   const useFetch = !noTools && access.webFetch === "enabled" && input.supplementaryFetch !== undefined;
-  if (useFetch) tools.push(WEB_FETCH);
+  if (useFetch && !tools.includes(WEB_FETCH)) tools.push(WEB_FETCH);
   // The SDK gives customTools priority over extension tools with the same name.
   const searchNames = access.webSearchTools ?? ["web_search"];
   const excluded = useFetch
@@ -361,7 +425,7 @@ export async function run(input: RunnerInput, options: RunnerOptions = {}): Prom
     } else if (access[key] === "disabled") excluded.push(...names);
   }
   const requiredSearch = access.webSearch === "enabled" && !useSearch ? access.webSearchTools ?? ["web_search"] : [];
-  const systemPrompt = noTools ? SYSTEM_PROMPT : `${SYSTEM_PROMPT} The command tool is ${shell}; use ${shell === "powershell" ? "PowerShell" : "Bash"} syntax for commands.`;
+  const systemPrompt = !shellPath ? SYSTEM_PROMPT : `${SYSTEM_PROMPT} The command tool is ${shell}; use ${shell === "powershell" ? "PowerShell" : "Bash"} syntax for commands.`;
   await mkdir(input.outputDir, { recursive: true });
   const trajectory = (options.createTrajectoryWriter ?? ((path, key) => new TrajectoryWriter(path, key, 256, "simpleagent")))(
     join(input.outputDir, "trajectory.json"),
@@ -399,33 +463,22 @@ export async function run(input: RunnerInput, options: RunnerOptions = {}): Prom
       defaultTools: tools,
       ...(shell === "bash" && shellPath !== undefined ? { shellPath } : {}),
   };
-  let settingsManager: SettingsManager;
-  if (input.piConfigDir === undefined) {
-    settingsManager = SettingsManager.inMemory(runtimeSettings, { projectTrusted: true });
-  } else {
-    const installedSettings = await installedPiSettings(input.piConfigDir);
-    const protectedResources = {
-      extensions: installedSettings.extensions,
-      skills: installedSettings.skills,
-      ...(installedSettings.packages === undefined ? {} : { packages: installedSettings.packages }),
-    };
-    await writeFile(
-      join(input.piConfigDir, "settings.json"),
-      `${JSON.stringify({ ...installedSettings, ...(input.piSettings ?? {}), ...protectedResources }, null, 2)}\n`,
-      { encoding: "utf8", mode: 0o600 },
-    );
-    settingsManager = SettingsManager.create(input.workdir, input.piConfigDir, { projectTrusted: true });
-    const defaults = settingsManager.getDefaultTools();
-    const bundleTools = defaults?.map(name => name === "bash" ? shell : name);
-    settingsManager.applyOverrides({ ...runtimeSettings,
-      ...(bundleTools && !noTools ? { defaultTools: [...new Set([...bundleTools, ...(useSearch ? ["web_search"] : []), ...(useFetch ? [WEB_FETCH] : [])])] } : {}) });
-  }
+  settingsManager.applyOverrides(runtimeSettings);
   const runtime = await ModelRuntime.create({
     credentials: new InMemoryCredentialStore(),
     modelsPath: null,
     allowModelNetwork: false,
     refreshOnCreate: false,
   });
+  // Explicit services override the captured Pi default. For custom endpoints
+  // the SDK also needs the reasoning capability at provider registration time.
+  const nativeLevel = settingsManager.getSettings().defaultThinkingLevel;
+  if (input.model.endpoint !== null && input.model.reasoningEffort === undefined &&
+      nativeLevel !== undefined && nativeLevel !== "off") {
+    const effort = parseReasoningEffort(nativeLevel, "settings.defaultThinkingLevel");
+    validateReasoningEffortApi(effort, input.model.api, "settings.defaultThinkingLevel");
+    input = { ...input, model: { ...input.model, reasoningEffort: effort } };
+  }
   const model = await modelFor(input, runtime);
   requireInputModalities(input.input, model.input);
   if (input.media?.some(item => item.mediaType === "application/pdf")) throw new RunnerFailure("BENCHMARK_UNSUPPORTED", "Pi does not support native PDF input");
@@ -438,7 +491,7 @@ export async function run(input: RunnerInput, options: RunnerOptions = {}): Prom
   }
   const resourceLoader = await resourceLoaderFor(input, settingsManager, systemPrompt);
   // `tools` deliberately stays out of createAgentSession: the SDK treats that
-  // option as an allow-list, which would filter bundle extension tools out of
+  // option as an allow-list, which would filter extension tools out of
   // the registry entirely. The settings' defaultTools carry the same baseline
   // set, and the constructor activates every extension-registered tool on top.
   const { session } = await createAgentSession({
@@ -448,9 +501,9 @@ export async function run(input: RunnerInput, options: RunnerOptions = {}): Prom
     ...(input.model.reasoningEffort === undefined ? {} : { thinkingLevel: input.model.reasoningEffort }),
     ...(noTools ? { noTools: "builtin" } : {}),
     ...(excluded.length ? { excludeTools: excluded } : {}),
-    ...(shellPath === undefined ? {} : {
+    ...(noTools ? {} : {
       customTools: [
-        shellToolDefinition(shell, input.workdir, shellPath, input.toolPolicy ?? DEFAULT_SHELL_TOOL_POLICY),
+        ...(shellPath ? [shellToolDefinition(shell, input.workdir, shellPath, input.toolPolicy ?? DEFAULT_SHELL_TOOL_POLICY)] : []),
         ...(useSearch ? [defineTool({
           name: "web_search", label: "Web search", description: "Search public web sources for a query.",
           parameters: { type: "object" as const, properties: { query: { type: "string" as const } }, required: ["query"], additionalProperties: false },
@@ -475,7 +528,7 @@ export async function run(input: RunnerInput, options: RunnerOptions = {}): Prom
     settingsManager,
   });
   // Headless modes call bindExtensions after creating a session; without it the
-  // SDK never emits session_start or resources_discover, so bundle extensions
+  // SDK never emits session_start or resources_discover, so Pi extensions
   // could not observe the session or contribute skills.
   await session.bindExtensions({
     mode: "print",
@@ -494,7 +547,7 @@ export async function run(input: RunnerInput, options: RunnerOptions = {}): Prom
         missing.push(`webFetch: enabled requires an active tool from ${fetchNames.join(", ")}`);
       }
       if (missing.length) {
-        const harness = input.extensions || input.piConfigDir ? "Pi Bundle" : "simpleagent (Pi without Bundle)";
+        const harness = input.extensions || input.piConfigDir ? "Pi" : "simpleagent";
         webToolFailure = new RunnerFailure("CONFIG_INVALID", `${harness}: ${missing.join("; ")}.${access.mcp === "disabled" ? " With mcp: disabled, MCP-provided tools are unavailable." : ""}`);
         throw webToolFailure;
       }
@@ -645,7 +698,7 @@ export async function startPiRunner(): Promise<void> {
   try {
     const input = await inputFromStdin();
     // A runner process owns one attempt. Native Pi also propagates this policy to child processes.
-    process.env.PI_BUNDLE_RUN_POLICY = JSON.stringify(pickSolverToolPolicy(input.toolAccess ?? {}));
+    process.env.PI_SOLVER_TOOL_POLICY = JSON.stringify(pickSolverToolPolicy(input.toolAccess ?? {}));
     auth = input.auth.value;
     const result = await run(input);
     output({ schemaVersion: 1, type: "result", result });

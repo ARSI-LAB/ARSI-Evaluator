@@ -44,9 +44,6 @@ importers:
       '@modelcontextprotocol/sdk':
         specifier: 1.32.1
         version: 1.32.1(zod@4.6.7)
-      agent-bundle-core:
-        specifier: git+https://github.com/ARSI-LAB/agentbundle.git#0.0.2&path:/packages/core
-        version: https://codeload.github.com/ARSI-LAB/agentbundle/tar.gz/2072b7c58e59a70dcba8f7355bcdf222e23d847b#path:/packages/core
       commander:
         specifier: 15.0.0
         version: 15.0.0
@@ -56,6 +53,9 @@ importers:
       hyparquet:
         specifier: 1.31.1
         version: 1.31.1
+      ignore:
+        specifier: 7.0.8
+        version: 7.0.8
       semver:
         specifier: 7.8.5
         version: 7.8.5
@@ -755,11 +755,6 @@ packages:
   agent-base@9.0.0:
     resolution: {integrity: sha512-TQf59BsZnytt8GdJKLPfUZ54g/iaUL2OWDSFCCvMOhsHduDQxO8xC4PNeyIkVcA5KwL2phPSv0douC0fgWzmnA==}
     engines: {node: '>= 20'}
-
-  agent-bundle-core@https://codeload.github.com/ARSI-LAB/agentbundle/tar.gz/2072b7c58e59a70dcba8f7355bcdf222e23d847b#path:/packages/core:
-    resolution: {gitHosted: true, integrity: sha512-lO2q5awsXLXDX3jd6O75TqWpe488YyX3Xns8F/SedaIVzR5+RTgF1yyY5uMFegMgQbNhLmHkBi6XdiarU0fqmA==, path: /packages/core, tarball: https://codeload.github.com/ARSI-LAB/agentbundle/tar.gz/2072b7c58e59a70dcba8f7355bcdf222e23d847b}
-    version: 0.5.0
-    engines: {node: '>=22'}
 
   ajv-formats@3.0.1:
     resolution: {integrity: sha512-8iUql50EUR+uUcdRQ3HDqa6EVyo3docL8g5WJ3FNcWmu62IbkGUue/pEyLBW8VGKKucTPgqeks4fIU1DA4yowQ==}
@@ -2301,10 +2296,6 @@ snapshots:
   agent-base@7.1.4: {}
 
   agent-base@9.0.0: {}
-
-  agent-bundle-core@https://codeload.github.com/ARSI-LAB/agentbundle/tar.gz/2072b7c58e59a70dcba8f7355bcdf222e23d847b#path:/packages/core:
-    dependencies:
-      yaml: 2.9.1
 
   ajv-formats@3.0.1(ajv@8.20.0):
     optionalDependencies:

@@ -69,28 +69,32 @@ export async function diagnose(config: LoadedConfig, file: string, signal: Abort
       });
       else checks.push({ name: "Ray cluster", status: "not-checked", detail: "auto/local clusters are not started during diagnostics" });
     }
-    const { experiment } = config;
-    const serviceBindings: Record<string, string | undefined> = {
-      benchmark: runtimeSelection(experiment)?.service,
-      ...Object.fromEntries(Object.entries(experiment.components).map(([slot, item]) => [slot, item.service])),
-    };
-    for (const entry of registry.ctx.evaluator.experimentCommands(experiment, "doctor")) {
-      signal.throwIfAborted();
-      try {
-        const context = { directory, signal, check };
-        if (entry.reporting) {
-          await entry.commands.doctor?.(entry.config, context);
-        } else {
-          const service = serviceBindings[entry.role];
-          const serviceKey = service === undefined ? undefined : config.auths[service]?.value;
-          await entry.commands.doctor?.(entry.config, { ...context, experiment, origins: config.resolution?.origins ?? {},
-            ...(serviceKey === undefined ? {} : { serviceKey }) });
-        }
-      } catch (error) {
-        signal.throwIfAborted();
-        checks.push({ name: redactDiagnostic(entry.name, secrets), status: "failed", detail: redactDiagnostic(error instanceof Error ? error.message : String(error), secrets) });
+  }
+  const { experiment } = config;
+  const serviceBindings: Record<string, string | undefined> = {
+    benchmark: runtimeSelection(experiment)?.service,
+    ...Object.fromEntries(Object.entries(experiment.components).map(([slot, item]) => [slot, item.service])),
+  };
+  for (const entry of registry.ctx.evaluator.experimentCommands(experiment, "doctor")) {
+    // Jobs prepares solver inputs on the submitting host. Other checks belong to the cluster.
+    if (config.deployment && entry.role !== experiment.runtimeSlot) continue;
+    signal.throwIfAborted();
+    try {
+      const context = { directory, signal, check };
+      if (entry.reporting) {
+        await entry.commands.doctor?.(entry.config, context);
+      } else {
+        const service = serviceBindings[entry.role];
+        const serviceKey = service === undefined ? undefined : config.auths[service]?.value;
+        await entry.commands.doctor?.(entry.config, { ...context, experiment, origins: config.resolution?.origins ?? {},
+          ...(serviceKey === undefined ? {} : { serviceKey }) });
       }
+    } catch (error) {
+      signal.throwIfAborted();
+      checks.push({ name: redactDiagnostic(entry.name, secrets), status: "failed", detail: redactDiagnostic(error instanceof Error ? error.message : String(error), secrets) });
     }
+  }
+  if (!config.deployment) {
     const source = config.experiment.benchmark.config.source;
     const localPath = config.experiment.benchmark.config.localPath;
     if (typeof localPath === "string") await check("local dataset", async () => {

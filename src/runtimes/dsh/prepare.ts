@@ -4,7 +4,7 @@ import { loadAttachments, requireInputModalities } from "../multimodal/input.js"
 import { consumePiRunner } from "../pi/process.js";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { delimiter, dirname, join, posix } from "node:path";
+import { delimiter, join, posix } from "node:path";
 import { parse, stringify } from "yaml";
 import { pickSolverToolPolicy } from "../shared/solver-tool-policy.js";
 import { expectRecord } from "../../core/validation/input.js";
@@ -14,30 +14,31 @@ import type { PreparedSolver } from "../../domains/harness/contracts/solver.js";
 import type { AttemptContext } from "../../core/contracts/component.js";
 
 import { canonicalJson } from "../../core/results/run-manifest.js";
-import { AgentBundleError, cliJson, cliOutput, parseInstalledBundle, parseVerifiedBundle, type VerifiedBundle } from "../agentbundle/cli.js";
+import { RuntimeError, cliJson, cliOutput } from "../shared/runtime-process.js";
+import type { ResourceIdentity } from "../shared/resource-tree.mjs";
 import { DSH_VERSION } from "./runtime.js";
 
 import { DSH_AUTH_ENV, DSH_ENDPOINT_PROVIDER, dshModelPatch, dshPermissionPatch, dshSdkPatch } from "./model.js";
 import { consumeDsh } from "./protocol.js";
+import { parseDshFields } from "./profile-fields.js";
 
-import { acquireRuntimeLock } from "../../infrastructure/runtime-installation/lock.js";
 import { runtimeProcessEnvironment } from "../../infrastructure/process/local.js";
 import { localDshMedia, localDshLauncher, type LocalDsh } from "./local-runtime.js";
 
-import { type BundlePreparation, sameCandidate, customHomeDirectory, writeHomeConfig, claimPersistentState, preparedAttempt } from "../agentbundle/preparation-state.js";
+import { type HarnessPreparation, checkStagedDigest, attemptHome, writeHomeConfig, preparedAttempt } from "../shared/preparation-state.js";
 export async function prepareDsh(
-  preparation: BundlePreparation & { localDsh?: LocalDsh; dshEntry?: string; dshSdkBase?: string },
+  preparation: HarnessPreparation<{ dshhome?: string; dshprofile?: string }> & { localDsh?: LocalDsh; dshEntry?: string; dshSdkBase?: string },
   session: EnvironmentSession,
   context: AttemptContext,
-  candidate: VerifiedBundle,
+  candidate: ResourceIdentity,
 ): Promise<PreparedSolver> {
   preparation = { ...preparation, model: await resolveModelInput(preparation.model) };
   const runtime = session.runtime!;
   const stateRoot = runtime.stateRoot;
   if (stateRoot === undefined)
-    throw new AgentBundleError(
+    throw new RuntimeError(
       "ENV_RUNTIME_INSTALL_FAILED",
-      "agentbundle requires an environment-prepared state directory",
+      "runtime requires an environment-prepared state directory",
     );
   const local = runtime.persistent;
   const path = local ? join : posix.join;
@@ -67,17 +68,13 @@ export async function prepareDsh(
       }),
     )
     .digest("hex");
-  // DSH creates deeply nested operation logs. A 96-bit directory keeps the
-  // Windows path below legacy mkdir limits; local reuse verifies the full
-  // identity marker before the shortened directory is admitted.
   const configuredHome = local ? preparation.options.dshhome : undefined;
   const customHome = configuredHome !== undefined;
-  let state =
-    configuredHome !== undefined ? await customHomeDirectory(configuredHome) : path(stateRoot, identity.slice(0, 24));
-  let home = state;
+  const { state, release } = await attemptHome(stateRoot, local, identity, context.signal, configuredHome);
+  const home = state;
   let dsh = preparation.dshEntry ? path(runtime.root, preparation.dshEntry)
     : path(runtime.root, "node_modules", "@deepseek-ai", "dsh", "lib", "bin.js");
-  const cli = path(runtime.root, "agentbundle", "run.mjs");
+  const installerEntry = path(runtime.root, "dsh", "assets", "install.mjs");
   const systemEnv = local
     ? runtimeProcessEnvironment()
     : { PATH: "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" };
@@ -91,48 +88,33 @@ export async function prepareDsh(
     DSH_HOME: home,
     DSH_PERMISSION_MODE: "danger-full-access",
     DSH_TELEMETRY_DISABLED: "1",
-    AGENT_BUNDLE_REGISTRY: path(state, "registry.json"),
   };
   const start = session.start.bind(session);
   const command = (args: string[]) => ({
     executable: node,
-    args: [cli, "--json", ...args, "--harness-version", candidate.harness.actualVersion ?? DSH_VERSION],
+    args: [installerEntry, ...args],
     cwd: runtime.root,
     env: preparation.network?.environment("runtime", env, runtime.persistent ? "host" : "container") ?? env,
     inheritEnv: false,
     input: null,
   });
-  // Explicit homes need a location-based lock: different identities must not
-  // concurrently write the same home or its shared model settings.
-  const release = local
-    ? await acquireRuntimeLock(
-        customHome ? path(state, ".evaluator.lock") : path(stateRoot, `${identity}.lock`),
-        context.signal,
-      )
-    : async () => {};
   try {
-    if (local) state = await claimPersistentState(customHome ? dirname(state) : stateRoot, state, identity);
     const outputHook = path(runtime.root, "dsh-output-hook.mjs");
     if (local && preparation.localDsh) dsh = await localDshLauncher(preparation.localDsh, state, outputHook);
-    home = state;
     env.HOME = home;
     env.DSH_BIN = dsh;
     env.USERPROFILE = home;
     env.DSH_HOME = home;
-    env.AGENT_BUNDLE_REGISTRY = path(state, "registry.json");
-    const bundle = local ? preparation.path : path(state, "bundle");
-    if (!local) await session.upload(preparation.path, bundle, context.signal);
-    const verified = parseVerifiedBundle(
-      await cliJson(start, command(["verify", bundle, "--expect-digest", candidate.digest]), context.signal),
-    );
-    sameCandidate(candidate, verified);
-    // run.mjs asks the SDK to force the install, so a matching stamp is not reused.
-    const installed = parseInstalledBundle(
-      await cliJson(start, command(["install", bundle, "--home", home, "--profile", profile]), context.signal),
-    );
-    sameCandidate(candidate, installed);
-    if (installed.home !== home || installed.profile !== profile)
-      throw new AgentBundleError("SOLVER_PROTOCOL_INVALID", "CLI installed outside the requested home or profile");
+    const resources = local || !preparation.path ? preparation.path ?? "" : path(state, "resources");
+    const profileText = !preparation.path ? undefined : await readFile(join(preparation.path, "cordis.patch.yml"), "utf8").catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOENT") throw error;
+      return undefined;
+    });
+    const profileFields = profileText === undefined ? [] : parseDshFields(profileText, true);
+    if (!local && preparation.path) await session.upload(preparation.path, resources, context.signal);
+    const staged = await cliJson(start, command([resources, home, candidate.digest, profile]), context.signal);
+    const { plugins } = checkStagedDigest(candidate, staged);
+    const installed = { ...candidate, home, profile, pluginsStaged: plugins };
     await mkdir(context.paths.execution, { recursive: true });
     const modelFile = join(context.paths.execution, "model.patch.yaml");
     const permissions = join(context.paths.execution, "permissions.patch.yaml");
@@ -150,6 +132,19 @@ export async function prepareDsh(
       await session.upload(permissions, patch, context.signal);
     }
     const overlays = [modelOverlay, patch];
+    const enabled = profileFields.filter(({ id }) =>
+      id.startsWith("mcpServers/") ? policy.mcp !== "disabled" : policy.subagent !== "disabled");
+    if (enabled.length) {
+      const nativePatch = path(state, "native.patch.yaml");
+      const content = stringify(enabled.map(entry => entry.patch), { lineWidth: 0 });
+      if (customHome) await writeHomeConfig(nativePatch, content);
+      else {
+        const file = join(context.paths.execution, "native.patch.yaml");
+        await writeFile(file, content, { mode: 0o600 });
+        await session.upload(file, nativePatch, context.signal);
+      }
+      overlays.push(nativePatch);
+    }
     const fallbackFetch = webFetch !== "disabled" && policy.mcp !== "disabled";
     const fallback = candidate.harness.actualVersion === DSH_VERSION && tools !== "none" &&
       (webSearch !== "disabled" || fallbackFetch);
@@ -171,7 +166,7 @@ export async function prepareDsh(
           env, inheritEnv: false, input: null,
         }, context.signal);
         const tree: unknown = parse(dump);
-        if (!Array.isArray(tree)) throw new AgentBundleError("SOLVER_PROTOCOL_INVALID", "DSH composed Profile is not a patch list");
+        if (!Array.isArray(tree)) throw new RuntimeError("SOLVER_PROTOCOL_INVALID", "DSH composed Profile is not a patch list");
         for (const item of tree) {
           if (typeof item?.name !== "string" || typeof item.id !== "string") continue;
           const module = item.name.replace(/^@deepseek-ai\/dsh-/u, "");
@@ -212,7 +207,9 @@ export async function prepareDsh(
         const resources: Record<string, unknown>[] = [];
         if (policy.mcp !== "disabled") {
           for (const [index, server] of (input.mcpServers ?? []).entries()) {
-            if (server.transport !== "http") throw new AgentBundleError("CONFIG_INVALID", "DSH task MCP requires streamable HTTP");
+            if (enabled.some(entry => entry.id.toLowerCase() === "mcpservers/" + server.name.toLowerCase()))
+              throw new RuntimeError("CONFIG_INVALID", "Duplicate DSH MCP server");
+            if (server.transport !== "http") throw new RuntimeError("CONFIG_INVALID", "DSH task MCP requires streamable HTTP");
             resources.push({ id: "evaluator-task-mcp-" + index, name: "@deepseek-ai/dsh-mcp-client",
               config: { transport: "streamable-http", serverName: server.name, url: server.url, failOnStartupError: true } });
           }
@@ -232,13 +229,13 @@ export async function prepareDsh(
         }
         if (input.attachments?.length) {
           if (candidate.harness.actualVersion !== undefined && candidate.harness.actualVersion !== DSH_VERSION) {
-            throw new AgentBundleError("BENCHMARK_UNSUPPORTED", `DSH multimodal input requires validated version ${DSH_VERSION}`);
+            throw new RuntimeError("BENCHMARK_UNSUPPORTED", `DSH multimodal input requires validated version ${DSH_VERSION}`);
           }
           requireInputModalities(input, (preparation.model.inputModalities ?? ["text"]).filter(kind => kind !== "pdf"));
           if (local && preparation.localDsh) {
             const { entry, version } = preparation.localDsh;
             const { diagnostic } = await localDshMedia(entry, version);
-            if (diagnostic) throw new AgentBundleError("BENCHMARK_UNSUPPORTED", diagnostic);
+            if (diagnostic) throw new RuntimeError("BENCHMARK_UNSUPPORTED", diagnostic);
           }
           const media = await loadAttachments(input, session, { ...context, signal });
           const sdkPatch = join(context.paths.execution, "sdk.patch.yaml");
@@ -279,12 +276,3 @@ export async function prepareDsh(
     throw error;
   }
 }
-
-  /**
-   * Docker deepagents preparation: the venv and bundle were baked into the
-   * solver image at build time (design/20260929-01 §2.1), so prepare only
-   * cross-checks the image content against the locked candidate, records the
-   * installation evidence and returns the in-container solve handle. The image
-   * is immutable and the container is single-attempt, so no runtime lock is
-   * needed.
-   */

@@ -36,22 +36,22 @@ test("unregistering a component also removes its doctor and inspect callbacks", 
   } finally { await registry.dispose(); }
 });
 
-test("Registry disposal releases a simpleagent's staged bundle", async () => {
+test("Registry disposal releases a simpleagent's staged resources", async () => {
   const root = await mkdtemp(join(tmpdir(), "staging-lifecycle-"));
   const file = join(root, "experiment.yaml");
   await writeFile(file, stringify({ services: { default: { model: "fixture", base_url: "https://fixture.invalid", api_key: "${KEY}" } },
-    benchmark: { name: "gsm8k" }, evaluation: { solver: { name: "simpleagent", config: { runtime: { version: "1.1.0" }, bundle: { path: join(import.meta.dirname, "../fixtures/pi-bundle") } } } } }));
+    benchmark: { name: "gsm8k" }, evaluation: { solver: { name: "simpleagent", config: { runtime: { version: "1.1.0" }, resources: { path: join(import.meta.dirname, "../fixtures/pi-resources") } } } } }));
   const config = await loadConfig(file, {}, { KEY: "fixture-key" });
   const components = await bootstrap(config, root);
   try {
     if (!components.executor?.runtimeInstallation) throw new Error("Missing Pi runtime installation");
     const installation = await components.executor.runtimeInstallation(AbortSignal.timeout(5000));
-    const bundle = installation.files.find(file => file.target === "bundle")?.source;
-    if (!bundle) throw new Error("Missing staged bundle");
-    await access(bundle);
+    const resources = installation.files.find(file => file.target === "resources")?.source;
+    if (!resources) throw new Error("Missing staged resources");
+    await access(resources);
     await components.dispose();
     await components.dispose();
-    await expect(access(bundle)).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(access(resources)).rejects.toMatchObject({ code: "ENOENT" });
   } finally { await components.dispose(); await rm(root, { recursive: true, force: true }); }
 });
 

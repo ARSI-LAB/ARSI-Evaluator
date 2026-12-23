@@ -14,7 +14,7 @@ DeepSWE 用代码仓库任务评测 Agent 修改代码和通过测试的能力�
 | --- | --- |
 | 最简配置 | [deepswe.yaml](../../../playbook/deepswe/deepswe.yaml) |
 | 单机 SimpleAgent | [deepswe-simpleagent.yaml](../../../playbook/deepswe/deepswe-simpleagent.yaml) |
-| Ray + AgentBundle | [deepswe-agentbundle-ray.yaml](../../../playbook/deepswe/deepswe-agentbundle-ray.yaml) |
+| Ray + DSH | [deepswe-dsh-ray.yaml](../../../playbook/deepswe/deepswe-dsh-ray.yaml) |
 
 在 Evaluator 仓库根目录检查并运行：
 

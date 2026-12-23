@@ -14,7 +14,7 @@ Complete [installation](../installation.md) and prepare model variables, Docker,
 | --- | --- |
 | Minimal | [deepswe.yaml](../../../playbook/deepswe/deepswe.yaml) |
 | Single-machine SimpleAgent | [deepswe-simpleagent.yaml](../../../playbook/deepswe/deepswe-simpleagent.yaml) |
-| Ray + AgentBundle | [deepswe-agentbundle-ray.yaml](../../../playbook/deepswe/deepswe-agentbundle-ray.yaml) |
+| Ray + DSH | [deepswe-dsh-ray.yaml](../../../playbook/deepswe/deepswe-dsh-ray.yaml) |
 
 Check and run from the Evaluator root:
 

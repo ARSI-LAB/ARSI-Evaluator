@@ -1,5 +1,8 @@
 # Use with compose.yaml. Ray Client and Dashboard are never published to the host.
 services:
+  init:
+    environment:
+      EVALUATOR_JOBS_UID: ${EVALUATOR_JOBS_UID:-}
   head:
     environment:
       EVALUATOR_WORKER_PROFILE: builtin

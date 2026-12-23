@@ -9,7 +9,7 @@ const { prompt, attachmentPaths } = JSON.parse(readFileSync(0, "utf8"));
 const task = prompt.trimStart().startsWith("/") ? "Task:\n\n" + prompt : prompt;
 const command = selectedCli(import.meta.dirname, entry);
 const cliArgs = [...args, ...attachmentPaths.map(path => "--attach=" + path), "--prompt=" + task];
-if (!command.native) {
+if (!command.native && command.executable === process.execPath) {
   process.argv = [process.execPath, ...command.prefix, ...cliArgs];
   await import(pathToFileURL(command.entry).href);
 } else {

@@ -10,6 +10,7 @@ run:
   timeoutSeconds: 1800
 evaluation:
   solver:
-    name: agentbundle
+    name: deepagents
     config:
-      path: ${AGENT_BUNDLE_PATH}
+      resources:
+        path: ${DEEPAGENTS_RESOURCES}

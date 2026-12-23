@@ -8,9 +8,10 @@ benchmark:
   scenario: office
 evaluation:
   solver:
-    name: agentbundle
+    name: pi
     config:
-      path: ../../../pi/bundles/pi
+      resources:
+        path: ${PI_RESOURCES}
       pi:
         settings:
           version: 1

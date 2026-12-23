@@ -115,7 +115,7 @@ arsi-evaluator run first-run.yaml --resume
 ## 下一步
 
 - [日常操作](usage.zh-CN.md)：抽题、并发、超时、结果文件、错误和 CLI 命令。
-- [选择 Solver 和模型服务](solvers.zh-CN.md)：AgentBundle、独立 Judge、Dify 和 AgentX。
+- [选择 Solver 和模型服务](solvers.zh-CN.md)：DSH、独立 Judge、Dify 和 AgentX。
 - [Terminal-Bench 4.0 入门](quick-start/terminalbench.zh-CN.md)：用现有 YAML 运行 Docker 终端任务；更多 Office、Code、Web、Security、DeepSWE 场景见 [Harbor 指南](benchmarks/harbor.zh-CN.md)。
 - [AgentX 性能入门](quick-start/agentx.zh-CN.md)：配置长上下文模型服务、tokenizer 和指标采集，执行配置检查后开始正式测评。
 - [返回用户手册](README.zh-CN.md)：查看所有功能和专项指南。

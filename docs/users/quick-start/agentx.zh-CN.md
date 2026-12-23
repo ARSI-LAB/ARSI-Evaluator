@@ -25,7 +25,7 @@ pnpm add --global .
 arsi-evaluator --help
 ```
 
-工具箱共享 Evaluator 仓库，Node/pnpm、Python 和编译器由管理镜像提供。AgentBundle 随项目依赖自动安装到容器的专用依赖卷中。AgentX 首次执行时自动创建独立缓存 venv 并安装 Harness，后续各并发档复用；无需手动创建 venv、任务容器或 SSH Worker。裸机无需安装这些容器内依赖。
+工具箱共享 Evaluator 仓库，Node/pnpm、Python 和编译器由管理镜像提供。AgentX 首次执行时自动创建独立缓存 venv 并安装 Harness，后续各并发档复用；无需手动创建 venv、任务容器或 SSH Worker。裸机无需安装这些容器内依赖。
 
 ## 2. 填写 YAML 和模型变量
 

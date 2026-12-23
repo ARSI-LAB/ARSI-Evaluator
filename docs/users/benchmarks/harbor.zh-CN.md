@@ -147,7 +147,7 @@ Shell verifier 执行数据集原有 `tests/test.sh`，优先读取 `reward.json
 
 遇到零分，先打开[这次尝试的结果](../reference/results.zh-CN.md)，看 `assessment.status` 和 `result.payload.verdict`。再检查 `verifier/` 里的日志和奖励文件。有些脚本在依赖安装失败时也会写出 0，复核时要确认测试真的执行过。
 
-远程 Solver 也必须能向任务环境交付文件。当前 AgentBundle 的 Dify Harness 只返回文本，没有将工作流文件同步到 EnvironmentSession；Dify Office YAML 仅展示配置组合，完整 Office 文件评测应使用 simpleagent 或具备文件操作能力的 AgentBundle。
+远程 Solver 也必须能向任务环境交付文件。当前 DSH 的 Dify Harness 只返回文本，没有将工作流文件同步到 EnvironmentSession；Dify Office YAML 仅展示配置组合，完整 Office 文件评测应使用 simpleagent 或具备文件操作能力的 DSH。
 
 ## Ray、指标与扩展
 

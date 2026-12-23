@@ -22,6 +22,9 @@ test("dependency checks cover types, exports, dynamic imports, require, package-
       "infrastructure/loader.ts": 'import "../config/load.js";',
       "infrastructure/pure.ts": 'import "../config/jobs.js";',
       "config/load.ts": 'export {};',
+      "runtimes/a/assets/resources.mjs": 'export const inspect = () => {};',
+      "runtimes/b/assets/install.mjs": 'import "../../a/assets/resources.mjs";',
+      "runtimes/shared/project-source.ts": 'export { inspect } from "../a/assets/resources.mjs";',
       "config/jobs.ts": 'export {};',
     };
     for (const [file, contents] of Object.entries(sources)) {
@@ -37,6 +40,8 @@ test("dependency checks cover types, exports, dynamic imports, require, package-
       "boundary:domains/harness/task.ts -> domains/operator/value.ts",
       "boundary:infrastructure/loader.ts -> config/load.ts",
       "boundary:plugins/stores/leak.ts -> domains/operator/value.ts",
+      "boundary:runtimes/b/assets/install.mjs -> runtimes/a/assets/resources.mjs",
+      "boundary:runtimes/shared/project-source.ts -> runtimes/a/assets/resources.mjs",
       "cycle:core/first.ts -> core/second.ts",
       "cycle:core/second.ts -> core/first.ts",
     ]);

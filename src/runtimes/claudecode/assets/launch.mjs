@@ -1,5 +1,5 @@
 import { stageAuthentication, officialEnvironment } from "./runtimes/shared/assets/native-auth.mjs";
-import { nativeMcpConfig, stageSkills } from "./runtimes/shared/assets/task-resources.mjs";
+import { nativeMcpConfig, stagePlugins, stageHomeFiles, stageSolverSkills, stageSkills } from "./runtimes/shared/assets/task-resources.mjs";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -21,6 +21,9 @@ args.push("--model", cliModel);
 await mkdir(home, { mode: 0o700 });
 let relay;
 try {
+  await stageHomeFiles(input.homeFiles, join(home, ".claude"));
+  const plugins=await stagePlugins(input.pluginFiles,home);
+  for (const {dir} of plugins) args.push("--plugin-dir",dir);
   await stageAuthentication(home, input.native);
   const policy = input.toolPolicy ?? {};
   if (policy.mcp !== "disabled" && input.mcpServers?.length) {
@@ -32,7 +35,7 @@ try {
   args.push("--permission-mode", permissionMode);
   const fileTools = ["Read", "Write", "Edit", "MultiEdit", "NotebookEdit", "Glob", "Grep", "LS"];
   // The CLI requires named rules to allow Bash and edits in dontAsk mode.
-  const settings = { sandbox: { enabled: false },
+  const settings = { ...input.nativeConfig, sandbox: { enabled: false },
     ...(permissionMode === "dontAsk" ? { permissions: { allow: ["Bash", ...fileTools] } } : {}) };
   const hooks = {};
   if (!input.docker && policy.tools !== "none") {
@@ -62,6 +65,7 @@ try {
   args.push("--settings", JSON.stringify(settings));
   if (input.toolPolicy?.skills !== "disabled") {
     await stageSkills(input.skillsDirectories, join(home, ".claude", "skills"));
+    await stageSolverSkills(input.solverSkills, join(home, ".claude", "skills"));
   }
   const shellPrefix = join(home, "shell");
   const needsShellPrefix = process.platform === "linux" || (input.native && process.platform === "darwin");

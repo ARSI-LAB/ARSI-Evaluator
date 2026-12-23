@@ -1,6 +1,25 @@
-import { appendFile, cp, mkdir, readdir, stat } from "node:fs/promises";
+import { dirname } from "node:path";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { writeFile, appendFile, cp, mkdir, readdir, stat } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { fetchWeb, startSearchMcp } from "../../../infrastructure/network/web-search.mjs";
+
+// The package snapshot has a stable layout. Each CLI reads its own user file names.
+export async function stageHomeFiles(files, root, format = "md") {
+  for (const file of files ?? []) {
+    const match = /^subagents\/([a-zA-Z0-9][\w-]{0,63})\/agent\.(toml|md)$/u.exec(file.path);
+    const instruction = /^instructions\/([A-Z]+\.md)$/u.exec(file.path);
+    let path;
+    if (instruction) path = join(root, instruction[1]);
+    else if (match && match[2] === (format === "toml" ? "toml" : "md")) {
+      path = format === "nested" ? join(root, "agents", match[1], "agent.md")
+        : join(root, "agents", match[1] + "." + format);
+    } else throw Error("Invalid native home file");
+    await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+    await writeFile(path, Buffer.from(file.data, "base64"), { flag: "wx", mode: 0o600 });
+  }
+}
 
 async function hasSkill(directory) {
   try { return (await stat(join(directory, "SKILL.md"))).isFile(); }
@@ -18,6 +37,29 @@ export async function stageSkills(directories, destination) {
       await mkdir(destination, { recursive: true });
       await cp(candidate, join(destination, basename(candidate)), { recursive: true, force: false, errorOnExist: true });
     }
+  }
+}
+
+export async function stageSolverSkills(skills, destination) {
+  if (!skills?.length) return;
+  await mkdir(destination, { recursive: true });
+  const occupied = new Set((await readdir(destination)).map(name => name.toLowerCase()));
+  for (const { name, text, files } of skills) {
+    if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(name) || occupied.has(name)) {
+      throw new Error("Conflicting or invalid solver skill: " + name);
+    }
+    const root = join(destination, name);
+    await mkdir(root, { mode: 0o700 });
+    await writeFile(join(root, "SKILL.md"), text, { flag: "wx", mode: 0o600 });
+    for(const file of files??[]){
+      const parts=file.path.split("/");
+      if (file.path !== "agents/openai.yaml" && !["scripts", "references", "assets"].includes(parts[0])
+        || parts.some(p => !p || p === "." || p === ".." || /[:\\]/u.test(p))) throw new Error("Invalid skill asset");
+      const base=join(root,...parts.slice(0,-1));
+      await mkdir(base,{recursive:true});
+      await writeFile(join(base,parts.at(-1)),Buffer.from(file.data,"base64"),{flag:"wx",mode:file.executable?0o700:0o600});
+    }
+    occupied.add(name);
   }
 }
 
@@ -171,5 +213,51 @@ export function nativeWebFallback(url, serverName, record, nativeBackend = "nati
 }
 
 export function nativeMcpConfig(servers) {
-  return { mcpServers: Object.fromEntries(servers.map(({ name, transport, url }) => [name, { type: transport, url }])) };
+  return { mcpServers: Object.fromEntries(servers.map(({ name, transport, url, command, args }) => [name, transport==="stdio"?{type:transport,command,args}:{ type: transport, url }])) };
+}
+
+// Only use the selected CLI and an attempt-local home. Do not forward model credentials to installers.
+export async function stagePlugins(files, home) {
+  if (!files?.length) return [];
+  const paths = new Map();
+  const root=join(home,"solver-plugins");
+  await mkdir(root,{mode:0o700});
+  for (const {path,data,executable} of files) {
+    const [group,id,...parts]=path.split("/");
+    if(group!=="plugins" || !/^[a-zA-Z0-9][\w.-]*$/u.test(id) || !parts.length ||
+       parts.some(part=>!part || part===".." || part==="." || /[:\\\0]/u.test(part)))
+      throw new TypeError("Invalid plugin path");
+    const dir=join(root,id);
+    const dest=join(dir,...parts);
+    await mkdir(dirname(dest),{recursive:true,mode:0o700});
+    await writeFile(dest,Buffer.from(data,"base64"),{flag:"wx",mode:executable?0o700:0o600});
+    paths.set(id,{id,dir});
+  }
+  return Array.from(paths.values());
+}
+
+export function pluginCommand(home,executable,prefix,extra={}) {
+  const env={HOME:home,USERPROFILE:home,PATH:process.env.PATH,SystemRoot:process.env.SystemRoot,
+    XDG_CONFIG_HOME:join(home,"config"),XDG_DATA_HOME:join(home,"data"),XDG_CACHE_HOME:join(home,"cache"),
+    CI:"1",NO_COLOR:"1",...extra};
+  return async (...args)=>{
+    try {
+      return (await promisify(execFile)(executable,[...prefix,...args],{cwd:home,env,windowsHide:true,timeout:60000,maxBuffer:1024*1024})).stdout;
+    } catch(error) {
+      const reason=error.stderr?.includes("not available in this build")?"plugin marketplaces are disabled in this build":"check the plugin manifest and CLI version";
+      throw new Error("Native plugin installation failed ("+args.slice(0,2).join(" ")+"): "+reason);
+    }
+  };
+}
+
+export async function localMarketplace(plugins,home,codex=false){
+  const root=join(home,"solver-plugins");
+  const file=codex?".agents/plugins":".claude-plugin";
+  await mkdir(join(root,file),{recursive:true,mode:0o700});
+  const entries=plugins.map(({id})=>({
+    name:id,source:codex?{source:"local",path:"./"+id}:"./"+id,
+    ...(codex?{policy:{installation:"AVAILABLE",authentication:"ON_INSTALL"},category:"Productivity"}:{})
+  }));
+  await writeFile(join(root,file,"marketplace.json"),JSON.stringify({name:"evaluator",...(!codex?{owner:{name:"Evaluator"}}:{}),plugins:entries}),{flag:"wx",mode:0o600});
+  return root;
 }

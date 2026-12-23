@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { DockerRuntime } from "../../src/infrastructure/containers/runtime.js";
 import { PINNED_NODE_IMAGE, type DockerCommand } from "../../src/infrastructure/containers/runtime-contract.js";
 
-type Build = { image: string; args: string[]; dockerfile: string; installation: { commands: unknown[]; probes: unknown[] }; probes: { commands: unknown[]; probes: unknown[] } };
+type Build = { image: string; args: string[]; dockerfile: string; installation: unknown[]; probes: unknown[] };
 const roots: string[] = [];
 afterEach(async () => {
   vi.unstubAllEnvs();
@@ -79,14 +79,29 @@ test("exports one final image per base and solver and preserves the install and 
     expect(build.image).toContain(":solve-agent-");
     expect(build.dockerfile).toContain("FROM evaluator_node AS solver_runtime");
     expect(build.dockerfile).toContain("COPY --from=solver_runtime /opt/evaluator-agent /opt/evaluator-agent");
+    expect(build.dockerfile).toContain("COPY --chmod=0444 probes.json /opt/evaluator/installation.json");
     expect(build.dockerfile).toMatch(/USER 1001:1002[\s\S]*RUN \["\/usr\/local\/bin\/node", "\/opt\/evaluator\/install-runtime\.mjs"/u);
     expect(build.dockerfile).toContain("chmod 1777 /opt/evaluator-agent/state");
-    expect(build.installation).toEqual({ commands: spec.commands, probes: spec.probes });
-    expect(build.probes).toEqual({ commands: [], probes: spec.probes });
+    expect(build.installation).toEqual(spec.commands);
+    expect(build.probes).toEqual(spec.probes);
   }
   expect(first.installation).toMatchObject({ root: "/opt/evaluator-agent", stateRoot: "/opt/evaluator-agent/state", persistent: false });
   await fake.runtime().prepare("task-a", [], signal, undefined, scope, spec);
   expect(fake.builds).toHaveLength(2);
+});
+
+test("the image cache cannot reuse a different final runtime probe", async () => {
+  const fake = docker(new Map([["task", id("task")]]));
+  const spec = await installation();
+  const signal = AbortSignal.timeout(10000);
+  const first = await fake.runtime().prepare("task", [], signal, undefined, undefined, spec);
+  const altered = { ...spec, probes: [{ executable: "node", args: ["--help"] }] };
+  const second = await fake.runtime().prepare("task", [], signal, undefined, undefined, altered);
+  const cached = await fake.runtime().prepare("task", [], signal, undefined, undefined, altered);
+  expect(second.image).not.toBe(first.image);
+  expect(cached.image).toBe(second.image);
+  expect(fake.builds).toHaveLength(2);
+  expect(fake.builds[1]!.probes).toEqual(altered.probes);
 });
 
 test("changing solver files or the platform creates a different final image", async () => {

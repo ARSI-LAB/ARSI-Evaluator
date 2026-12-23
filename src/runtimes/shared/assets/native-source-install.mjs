@@ -5,7 +5,7 @@ import { chmod, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node
 import { existsSync } from "node:fs";
 import { dirname, join, resolve, relative, isAbsolute, sep } from "node:path";
 import { tmpdir } from "node:os";
-import { selectedCli } from "./selected-cli.mjs";
+import { cliCommand, selectedCli } from "./selected-cli.mjs";
 
 const root = resolve(import.meta.dirname, "../../..");
 const plan = JSON.parse(await readFile(join(root, "selection.json"), "utf8"));
@@ -27,6 +27,13 @@ async function metadata(directory) {
   return JSON.parse(await readFile(join(directory, "package.json"), "utf8"));
 }
 
+async function prepareCheckout() {
+  if (plan.kind !== "checkout") return;
+  const builder = await import("./build-checkout.mjs");
+  const docker = process.platform === "linux" && existsSync("/opt/evaluator/install-runtime.mjs");
+  await builder.prepareCheckout?.({ root, run, childEnv, build: plan.build, docker });
+}
+
 async function buildSelectedCheckout() {
   const { buildCheckout } = await import("./build-checkout.mjs");
   function pnpm(args) {
@@ -36,7 +43,7 @@ async function buildSelectedCheckout() {
       run("npm", ["exec", "--yes", "--package=pnpm@" + version, "--", "pnpm", ...args], checkout);
     });
   }
-  return buildCheckout({ root, checkout, win, run, metadata, pnpm, childEnv });
+  return buildCheckout({ root, checkout, win, run, metadata, pnpm, childEnv, custom: !!plan.build, checkedPath });
 }
 
 async function checkedPath(base, path) {
@@ -60,15 +67,19 @@ async function buildCustom() {
         continue;
       }
     }
-    run(executable, command.args, cwd);
+    const python = executable === "python" || executable === "python3";
+    run(python && plan.python ? plan.python : executable, command.args, cwd);
   }
 }
 
 async function verifyAcp(executable, args, env, cwd) {
   const child = spawn(executable, args, { cwd, env, windowsHide: true, stdio: ["pipe", "pipe", "ignore"] });
-  const timeout = setTimeout(() => child.kill("SIGKILL"), 45_000);
+  // A successful initialize response can arrive while the CLI still holds its cwd.
+  const closed = new Promise(resolve => child.once("close", resolve));
+  let timeout;
   try {
     await new Promise((resolve, reject) => {
+      timeout = setTimeout(() => reject(Error(plan.name + ": ACP initialization timed out")), 45_000);
       child.once("error", reject);
       child.once("exit", () => reject(Error(plan.name + ": ACP initialization failed")));
       child.stdin.once("error", reject);
@@ -93,7 +104,13 @@ async function verifyAcp(executable, args, env, cwd) {
   } finally {
     clearTimeout(timeout);
     child.stdin.destroy();
-    child.kill("SIGKILL");
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+    let grace;
+    try {
+      await Promise.race([closed, new Promise((_, reject) => {
+        grace = setTimeout(() => reject(Error(plan.name + ": ACP process failed to close")), 5000);
+      })]);
+    } finally { clearTimeout(grace); }
   }
 }
 
@@ -115,26 +132,51 @@ async function prepareOfficial() {
   throw Error(`${plan.name}: published version has no supported CLI entry; provide a compatible artifact`);
 }
 
+async function withProbeHome(fn) {
+  const home = await mkdtemp(join(tmpdir(), "evaluator-cli-probe-"));
+  try {
+    const env = { ...childEnv, ...plan.probe.env, HOME: home, USERPROFILE: home, CODEX_HOME: home, TRAE_HOME: home,
+      XDG_CONFIG_HOME: home, XDG_CACHE_HOME: home, QWEN_HOME: home };
+    return await fn(home, { stdio: ["ignore", "pipe", "inherit"], encoding: "utf8", timeout: 60_000, env });
+  } finally { await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
+}
+
+// Never persist arbitrary CLI output. Only retain a single version token from the first line.
+function reportedVersion({ executable, prefix }, home, options) {
+  const output = run(executable, [...prefix, "--version"], home, options).trim();
+  const tokens = output.split(/\r?\n/u, 1)[0].split(/\s+/u)
+    .filter(token => /^v?\d+\.\d+\.\d+(?:-[\da-z.-]+)?(?:\+[\da-z.-]+)?$/iu.test(token));
+  const version = tokens.length === 1 ? tokens[0].replace(/^v/u, "") : undefined;
+  if (!output || (plan.version && !output.split(/\s+/u).some(token => token === plan.version || token === "v" + plan.version)))
+    throw Error(plan.name + ": CLI version does not match the selected runtime");
+  return version;
+}
+
 if (process.argv[2] === "prepare") {
   let launch;
-  if (plan.kind === "checkout") launch = await buildSelectedCheckout();
+  if (plan.build?.length) {
+    const home = await mkdtemp(join(tmpdir(), "evaluator-build-"));
+    const original = { ...childEnv };
+    try {
+      Object.assign(childEnv, { HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: home, XDG_CACHE_HOME: home });
+      await prepareCheckout();
+      await buildCustom();
+    } finally {
+      for (const key of Object.keys(childEnv)) if (!(key in original)) delete childEnv[key];
+      Object.assign(childEnv, original);
+      await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    }
+  }
+  if (plan.kind === "checkout") {
+    if (!plan.build?.length) await prepareCheckout();
+    launch = await buildSelectedCheckout();
+  }
   else if (plan.kind === "official") launch = await prepareOfficial();
   else {
-    if (plan.kind === "custom") {
-      const home = await mkdtemp(join(tmpdir(), "evaluator-build-"));
-      const original = { ...childEnv };
-      try {
-        Object.assign(childEnv, { HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: home, XDG_CACHE_HOME: home });
-        await buildCustom();
-      } finally {
-        for (const key of Object.keys(childEnv)) if (!(key in original)) delete childEnv[key];
-        Object.assign(childEnv, original);
-        await rm(home, { recursive: true, force: true });
-      }
-    }
     if (plan.rebuild && existsSync(join(root, "candidate/node_modules", plan.rebuild)))
       run("npm", ["rebuild", plan.rebuild, "--no-audit", "--no-fund"], join(root, "candidate"));
-    launch = { entry: plan.entry, native: plan.native === true, args: plan.args, local: plan.kind === "local" };
+    launch = { entry: plan.entry, native: plan.native === true, args: plan.args, local: plan.kind === "local",
+      ...(plan.interpreter ? { interpreter: plan.interpreter, isolatedPython: plan.isolatedPython } : {}) };
     if (plan.bundledPlatform && !win) {
       for (const dependency of await readdir(join(root, "candidate/node_modules/@openai"))) {
         const vendor = join(root, "candidate/node_modules/@openai", dependency, "vendor");
@@ -146,7 +188,7 @@ if (process.argv[2] === "prepare") {
     }
   }
   const entry = launch.local ? launch.entry : join(root, launch.entry);
-  if (!launch.local) await checkedPath(plan.kind === "custom" ? checkout : root, entry);
+  if (!launch.local) await checkedPath(launch.entry.startsWith("source/") ? checkout : root, entry);
   if (!existsSync(entry)) throw Error(`${plan.name}: prepared runtime entry is missing`);
   if (launch.native && !launch.local) await chmod(entry, 0o755);
   if (!launch.local && plan.executableResources && !win) {
@@ -161,19 +203,20 @@ if (process.argv[2] === "prepare") {
   if (plan.entryDigest && plan.entryDigest !== launch.sha256)
     throw Error("SOURCE_CHANGED: installed CLI changed before preparation");
   launch.version = plan.version;
+  if (!launch.version) {
+    // A supplied binary may depend on libraries only present in the final task
+    // image. The mandatory probe below runs there as the actual task user.
+    try { launch.version = await withProbeHome((home, options) => reportedVersion(cliCommand(entry, launch), home, options)); }
+    catch { /* defer validation to the target */ }
+  }
   launch.platform = process.platform + "/" + process.arch;
   await writeFile(join(root, "selected-cli.json"), JSON.stringify(launch));
 } else {
   const { executable, prefix } = selectedCli(root, "");
-  const home = await mkdtemp(join(tmpdir(), "evaluator-cli-probe-"));
   const probe = plan.probe;
-  try {
-    const env = { ...childEnv, ...probe.env, HOME: home, USERPROFILE: home, CODEX_HOME: home, TRAE_HOME: home,
-      XDG_CONFIG_HOME: home, XDG_CACHE_HOME: home, QWEN_HOME: home };
-    const options = { stdio: ["ignore", "pipe", "inherit"], encoding: "utf8", timeout: 60_000, env };
-    const version = run(executable, [...prefix, "--version"], home, options);
-    if (!version.trim() || (plan.version && !version.trim().split(/\s+/u).includes(plan.version)))
-      throw Error(plan.name + ": CLI version does not match the selected runtime");
+  await withProbeHome(async (home, options) => {
+    const { env } = options;
+    reportedVersion({ executable, prefix }, home, options);
     const help = run(executable, [...prefix, ...probe.args, "--help"], home, options);
     if (probe.flags.some(flag => !help.includes(flag))) throw Error(plan.name + ": CLI is missing required headless options");
     if (probe.acp) await verifyAcp(executable, [...prefix, ...probe.acp], env, home);
@@ -186,5 +229,5 @@ if (process.argv[2] === "prepare") {
         throw Error(plan.name + ": CLI does not support MCP discovery through mcp list --json", { cause: error });
       }
     }
-  } finally { await rm(home, { recursive: true, force: true }); }
+  });
 }
