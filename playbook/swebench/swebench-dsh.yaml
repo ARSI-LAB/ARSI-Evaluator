@@ -1,6 +1,5 @@
 # 全量运行 SWE-bench Verified + Harness。
 # MODEL_ENDPOINT 必须可从 Docker 容器访问；宿主本地网关使用 host.docker.internal。
-# DSH_RESOURCES 指向已有的 Harness 目录。
 services:
   default:
     model: ${MODEL_NAME}
@@ -12,6 +11,3 @@ benchmark:
 evaluation:
   solver:
     name: dsh
-    config:
-      resources:
-        path: ${DSH_RESOURCES}

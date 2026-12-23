@@ -8,7 +8,7 @@
 
 准备可运行 Linux 容器的 Docker、GHCR 拉取权限及充足的镜像存储。每题使用对应的任务镜像。先通过环境变量设置 `MODEL_NAME`、`MODEL_ENDPOINT` 和 `MODEL_API_KEY`。模型端点须能从容器访问。
 
-使用 [DSH 示例](../../../playbook/swebench-pro/dsh.yaml) 时，将 `DSH_RESOURCES` 设为自己包含 `plugins/` 的资源目录的绝对路径。请选择会将改动保留在工作区的插件。请勿直接复用 [DeepSWE 示例插件](../../../playbook/resources/dsh-deepswe/README.md)，它会要求 Agent 提交代码，在这里可能产生空补丁。
+[DSH 示例](../../../playbook/swebench-pro/dsh.yaml)默认使用原生 Profile。SWE-bench Pro 收集相对当前 `HEAD` 的工作区改动。请将修改留在工作区，提交全部改动可能导致补丁为空。
 
 ```bash
 arsi-evaluator run playbook/swebench-pro/simpleagent.yaml --dry-run

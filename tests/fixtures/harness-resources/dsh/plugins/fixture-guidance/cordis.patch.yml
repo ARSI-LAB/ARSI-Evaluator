@@ -1,0 +1,3 @@
+- id: system-prompt
+  config:
+    personaSuffix: This is a test plugin.

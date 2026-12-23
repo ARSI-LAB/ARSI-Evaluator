@@ -761,7 +761,7 @@ JiuwenSwarm 关闭内层沙箱和审批。主 Agent 和三个默认子 Agent（`
 
 ### 在 Ray 上核实 Skill 调用
 
-[Pi 示例](../../playbook/gsm8k/gsm8k-pi-ray.yaml)使用[为示例新写的 Skill](../../playbook/resources/arithmetic/skills/check-units/SKILL.md)运行两道 GSM8K 题。设置 `MODEL_NAME`、`MODEL_ENDPOINT` 和 `MODEL_API_KEY`，按[操作指南](usage.zh-CN.md)准备 Ray 和 Docker，从仓库根目录执行 `arsi-evaluator run playbook/gsm8k/gsm8k-pi-ray.yaml`。配置中的相对路径以 YAML 所在目录为准。
+[Pi 基线](../../playbook/gsm8k/gsm8k-pi-ray.yaml)使用原生配置运行两道 GSM8K 题。[Pi + Skill](../../playbook/gsm8k/gsm8k-pi-with-skill-ray.yaml)只增加一个[检查单位的技能](../../playbook/resources/arithmetic/skills/check-units/SKILL.md)。设置 `MODEL_NAME`、`MODEL_ENDPOINT` 和 `MODEL_API_KEY`，按[操作指南](usage.zh-CN.md)准备 Ray 和 Docker，从仓库根目录执行 `arsi-evaluator run playbook/gsm8k/gsm8k-pi-with-skill-ray.yaml`。资源路径相对于 YAML 所在目录解析。
 
 省略 `resources` 可以验证默认运行方式。显式选择文件或目录可以验证修改后的资源。ARSI 导出的 YAML 使用同一套 Solver 配置，可以直接交给 Evaluator 复跑。先核对工作节点接收的文件摘要，再到轨迹中查找读取 `check-units/SKILL.md` 的 `read` 调用与返回的正文。模型也有可能没有打开 Skill 就答对题目。
 

@@ -90,7 +90,9 @@ docs/                       # 用户指南、设计、任务与经验记录，�
 5. **按影响范围验证。** 功能和 bug 修复应验证可观察行为，必要时补回归测试；纯文字和格式修改检查内容、链接和示例即可。不要仅为复述实现而增加测试。
 6. **交付说明实际结果。** 说明改动、验证命令与结果、剩余限制。未执行的测试和用户负责的手工验收明确标注待验收，不记为通过。影响用户操作的变化同步更新相关指南或 Playbook。
 
-`playbook/` 随包分发。`playbook/resources/` 只收录真实评测 YAML 直接引用的原生资源，新增时在[资源说明](playbook/resources/README.md)中写明对应实验、加载方式和用途。测试可以复用这些示例。仅用于模拟行为、返回固定结果或验证加载流程的资源放入 `tests/fixtures/harness-resources/`，正式实验不能依赖 `tests/fixtures/`。
+基线 Playbook 使用所选 Harness 的原生配置，不额外加载 Skill、插件或场景提示，也不要求用户提供扩展目录。遵循题库公开指令和原生提交、收集规则，不代替 Agent 完成提交。资源对照实验单独命名，在 YAML 和说明中标明与基线的差异。
+
+`playbook/` 随包分发。`playbook/resources/` 只收录资源示例 YAML 直接引用的文件，在[资源说明](playbook/resources/README.md)中列出对应基线和加载方式。仅用于模拟行为、返回固定结果或验证加载流程的资源放入 `tests/fixtures/harness-resources/`，正式实验不能依赖 `tests/fixtures/`。
 
 使用 `package.json` 指定的 Node.js 和 pnpm 版本，通过 `pnpm install --frozen-lockfile` 安装本地依赖。Docker 内的 npm 和 `npm ci` 流程保持不变。常用验证命令：
 

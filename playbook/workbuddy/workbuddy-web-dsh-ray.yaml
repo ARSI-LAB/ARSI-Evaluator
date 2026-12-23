@@ -16,8 +16,5 @@ scheduler:
 evaluation:
   solver:
     name: dsh
-    config:
-      resources:
-        path: ../resources/dsh-workbuddy-web
   verifier:
     service: judge

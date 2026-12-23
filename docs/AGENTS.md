@@ -31,7 +31,7 @@
 
 ## 命名与写作
 
-- 用户文档分工：根 README 介绍项目、能力、场景入口和成果；`users/README.md` 提供导航；`users/` 根目录保留安装、配置、Solver、日常操作、并发和补测等通用指南；`users/quick-start/` 提供场景入门，`users/benchmarks/` 说明题库与负载，`users/deployment/` 说明部署，`users/reference/` 保存命令、配置字段、结果格式、评分与错误码，`users/faq/` 按问题给出处理方法。`development/` 保存插件、Benchmark 开发和测试用法。`playbook/` 保存真实实验 YAML、配套配置和[实验直接引用的原生资源](../playbook/resources/README.md)。用户指南中的运行示例不得依赖测试夹具。
+- 用户文档分工：根 README 介绍项目、能力、场景入口和成果；`users/README.md` 提供导航；`users/` 根目录保留安装、配置、Solver、日常操作、并发和补测等通用指南；`users/quick-start/` 提供场景入门，`users/benchmarks/` 说明题库与负载，`users/deployment/` 说明部署，`users/reference/` 保存命令、配置字段、结果格式、评分与错误码，`users/faq/` 按问题给出处理方法。`development/` 保存插件、Benchmark 开发和测试用法。`playbook/` 保存真实实验 YAML、配套配置和[实验直接引用的原生资源](../playbook/resources/README.md)。用户指南区分原生基线与显式加载资源的实验，说明额外资源及对应基线。运行示例不得依赖测试夹具。
 - 用户指南描述当前操作、结果和限制，不追加“本轮修复”“首版新增”、测试夹具执行过程或未来实现清单。同一 Benchmark 的场景、裁判和来源要求放在其指南；跨 Benchmark 的下载、平台和资源故障放在 FAQ。安装命令与配置事实各维护一处，其他入口引用。
 - 当前模块职责、依赖规则、调用顺序与资源所有权在 [development/architecture.md](development/architecture.md) 及其英文版维护。根 README 和开发索引提供入口，插件及 Benchmark 指南维护各自实现细节；根 AGENTS.md 保留代码放置与开发约束。架构变化时同步修改相关长期文档，不只更新会按保留期清理的 design/task，也不把历史验收数字复制到架构指南。
 

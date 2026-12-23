@@ -12,13 +12,4 @@ scheduler:
 evaluation:
   solver:
     name: pi
-    config:
-      resources:
-        path: ${PI_RESOURCES}
-      pi:
-        settings:
-          version: 1
-          office:
-            enabled: true
-            readOnly: false
   includeTaskAnswer: true

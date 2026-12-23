@@ -1,18 +1,18 @@
-import {parsePiConfig} from "../../src/domains/harness/solvers/pi.js";
-import { dirname, resolve } from "node:path";
+import { readFile } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
 import { expect, test } from "vitest";
 import { loadConfig } from "../../src/application/config.js";
 import { bootstrap } from "../../src/application/plugins/bootstrap.js";
 import { runtimeBinding } from "../../src/core/policies/service-bindings.js";
-import { RayJobsDeployment } from "../../src/application/ray/deployment.js";
 import { RayScheduler } from "../../src/plugins/schedulers/ray/scheduler.js";
 import { inspectResources } from "../../src/domains/harness/solvers/capabilities.js";
+import { parseDeepagentsConfig } from "../../src/domains/harness/solvers/deepagents.js";
 import { DshSolver, parseDshConfig } from "../../src/domains/harness/solvers/dsh.js";
+import { parsePiConfig } from "../../src/domains/harness/solvers/pi.js";
 
 const playbook = (file: string) => resolve("playbook", file.startsWith("deepswe") ? "deepswe" : "workbuddy", file);
 
 const environment = {
-  PI_RESOURCES: resolve(".scratch/my-pi"),
   JUDGE_MODEL_NAME: "judge",
   JUDGE_MODEL_ENDPOINT: "https://judge.invalid/v1",
   JUDGE_MODEL_API_KEY: "judge-secret",
@@ -63,48 +63,42 @@ test("explicit Ray Client configuration still selects the Ray Client scheduler",
   }
 });
 
-test("the DeepSWE DSH bundle verifies with pinned provenance", async () => {
-  const loaded = await loadConfig(resolve("playbook/deepswe/deepswe-dsh-ray.yaml"), {}, environment);
-  expect(parseDshConfig(loaded.experiment.components.solver?.config)).toEqual({ path: "../resources/dsh-deepswe" });
+test("DeepSWE runs the pinned DSH without an additional resource digest", async () => {
+  const loaded = await loadConfig(playbook("deepswe-dsh-ray.yaml"), {}, environment);
+  const { path } = parseDshConfig(loaded.experiment.components.solver?.config);
   const { model, auth } = runtimeBinding(loaded);
-  const bundle = resolve("playbook/resources/dsh-deepswe");
-  const solver = new DshSolver(bundle, model, auth, { installation: async () => ({ id: "fixture-dsh", files: [], commands: [], probes: [] }) });
+  const solver = new DshSolver(path, model, auth, {
+    installation: async () => ({ id: "fixture-dsh", files: [], commands: [], probes: [] }),
+  });
   const provenance = await solver.provenance(AbortSignal.timeout(15_000));
   expect(provenance).toMatchObject({ harness: "dsh", harnessVersion: "0.2.2-rc.1" });
-  expect(provenance.solverResourceContent).toMatch(/^sha256:[a-f0-9]{64}$/u);
+  expect(provenance.solverResourceContent).toBeUndefined();
 });
 
 test.each([
-  ["deepswe-dsh-ray.yaml", "dsh-deepswe"],
-  ["workbuddy-code-dsh-ray.yaml", "dsh-workbuddy-code"],
-  ["workbuddy-office-dsh-ray.yaml", "dsh-workbuddy-office"],
-  ["workbuddy-sec-dsh-ray.yaml", "dsh-workbuddy-sec"],
-  ["workbuddy-web-dsh-ray.yaml", "dsh-workbuddy-web"],
-] as const)("built-in %s selects its bundled DSH resources", async (file, bundle) => {
-  const loaded = await loadConfig(playbook(file), {}, environment);
-  const config = parseDshConfig(loaded.experiment.components.solver?.config);
-  const selected = resolve(dirname(playbook(file)), config.path!);
-  expect(selected).toBe(resolve("playbook/resources", bundle));
-  await expect(inspectResources(selected, "dsh")).resolves.toMatchObject({ harness: { name: "dsh" } });
-});
-
-test("the built-in Pi Ray playbook uses the supplied native Pi directory", async () => {
-  const loaded = await loadConfig(resolve("playbook/workbuddy/workbuddy-office-pi-ray.yaml"), {}, environment);
-  const config = parsePiConfig(loaded.experiment.components.solver?.config);
-  expect(config).toMatchObject({
-    path: environment.PI_RESOURCES,
-    pi: { settings: { version: 1, office: { enabled: true, readOnly: false } } },
-  });
-});
-
-test("the local pi playbook uses the same native Pi adapter", async () => {
-  const loaded = await loadConfig(resolve("playbook/workbuddy/workbuddy-office-pi.yaml"), {}, environment);
-  expect(loaded.experiment.components.solver?.name).toBe("pi");
-  expect(parsePiConfig(loaded.experiment.components.solver?.config)).toMatchObject({
-    path: environment.PI_RESOURCES,
-    pi: { settings: { version: 1, office: { enabled: true, readOnly: false } } },
-  });
-  expect(loaded.experiment.scheduler).toMatchObject({ name: "local", config: { concurrency: 1 } });
+  ["deepswe/deepswe-dsh-ray.yaml", "dsh"],
+  ["workbuddy/workbuddy-code-dsh-ray.yaml", "dsh"],
+  ["workbuddy/workbuddy-office-dsh-ray.yaml", "dsh"],
+  ["workbuddy/workbuddy-sec-dsh-ray.yaml", "dsh"],
+  ["workbuddy/workbuddy-web-dsh-ray.yaml", "dsh"],
+  ["gsm8k/gsm8k-dsh.yaml", "dsh"],
+  ["swebench/swebench-dsh.yaml", "dsh"],
+  ["swebench-pro/dsh.yaml", "dsh"],
+  ["terminalbench/terminalbench-dsh.yaml", "dsh"],
+  ["gsm8k/gsm8k-deepagents.yaml", "deepagents"],
+  ["gsm8k/gsm8k-deepagents-docker.yaml", "deepagents"],
+  ["gsm8k/gsm8k-pi-ray.yaml", "pi"],
+  ["workbuddy/workbuddy-office-pi-ray.yaml", "pi"],
+  ["workbuddy/workbuddy-office-pi.yaml", "pi"],
+] as const)("%s uses %s without additional resources", async (file, name) => {
+  const loaded = await loadConfig(resolve("playbook", file), {}, environment);
+  const solver = loaded.experiment.components.solver;
+  expect(solver?.name).toBe(name);
+  const parse = { pi: parsePiConfig, dsh: parseDshConfig, deepagents: parseDeepagentsConfig }[name];
+  expect(parse(solver?.config)).toEqual({});
+  if (name === "pi") {
+    expect(loaded.experiment.scheduler.name).toBe(file.endsWith("-ray.yaml") ? "ray" : "local");
+  }
 });
 
 test.each(["workbuddy-web-simpleagent.yaml", "workbuddy-web-ray.yaml", "workbuddy-web-dsh-ray.yaml"])("%s binds an independent judge service and redacts both credentials", async file => {
@@ -138,10 +132,14 @@ test.each([
   }
 });
 
-test("GSM8K resolves the Pi Skill on the submitter for managed Ray", async () => {
-  const loaded = await loadConfig(resolve("playbook/gsm8k/gsm8k-pi-ray.yaml"), {}, environment);
+test("only the explicit Pi Skill example resolves check-units on the Ray submitter", async () => {
+  const loaded = await loadConfig(resolve("playbook/gsm8k/gsm8k-pi-with-skill-ray.yaml"), {}, environment);
   expect(loaded.experiment.scheduler.name).toBe("ray");
   expect(loaded.deployment?.managedLocal).toBe(true);
-  const { path } = parsePiConfig(loaded.experiment.components.solver!.config);
-  expect((await inspectResources(path!, "pi")).hasSkills).toBe(true);
+  const { path } = parsePiConfig(loaded.experiment.components.solver?.config);
+  if (!path) throw new Error("Missing Pi skill directory");
+  expect((await inspectResources(path, "pi")).hasSkills).toBe(true);
+  await expect(readFile(join(path, "skills/check-units/SKILL.md"), "utf8")).resolves.toBe(
+    await readFile("playbook/resources/arithmetic/skills/check-units/SKILL.md", "utf8"),
+  );
 });

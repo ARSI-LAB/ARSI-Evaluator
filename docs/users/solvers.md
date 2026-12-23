@@ -759,7 +759,7 @@ JiuwenSwarm disables its inner sandbox and approval prompts. The main agent and 
 
 ### Verify a Skill on Ray
 
-The [Pi example](../../playbook/gsm8k/gsm8k-pi-ray.yaml) runs two GSM8K questions with a [Skill written for this example](../../playbook/resources/arithmetic/skills/check-units/SKILL.md). Set `MODEL_NAME`, `MODEL_ENDPOINT` and `MODEL_API_KEY`, prepare [Ray and Docker](usage.md), then run `arsi-evaluator run playbook/gsm8k/gsm8k-pi-ray.yaml` from the checkout. Paths in the YAML resolve relative to that file.
+The [Pi baseline](../../playbook/gsm8k/gsm8k-pi-ray.yaml) runs two GSM8K questions with native settings. [Pi with a Skill](../../playbook/gsm8k/gsm8k-pi-with-skill-ray.yaml) adds only the [check-units Skill](../../playbook/resources/arithmetic/skills/check-units/SKILL.md). Set `MODEL_NAME`, `MODEL_ENDPOINT` and `MODEL_API_KEY`, prepare [Ray and Docker](usage.md), then run `arsi-evaluator run playbook/gsm8k/gsm8k-pi-with-skill-ray.yaml` from the checkout. Resource paths resolve relative to the YAML file.
 
 Omit `resources` to exercise the default program. Select individual files or directories to evaluate a change. An ARSI export uses the same Solver configuration and can be run directly with Evaluator. Check the worker's input digest and look for a `read` of `check-units/SKILL.md` and its returned text in the trajectory. The model may answer correctly without opening the Skill.
 

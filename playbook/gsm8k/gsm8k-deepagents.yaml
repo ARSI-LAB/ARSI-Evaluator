@@ -11,6 +11,3 @@ run:
 evaluation:
   solver:
     name: deepagents
-    config:
-      resources:
-        path: ${DEEPAGENTS_RESOURCES}
