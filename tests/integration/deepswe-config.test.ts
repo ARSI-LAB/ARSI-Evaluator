@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { expect, test } from "vitest";
 import { loadConfig } from "../../src/application/config.js";
+import { inspectExperiment } from "../../src/application/inspection.js";
 import { bootstrap } from "../../src/application/plugins/bootstrap.js";
 import { runtimeBinding } from "../../src/core/policies/service-bindings.js";
 import { RayScheduler } from "../../src/plugins/schedulers/ray/scheduler.js";
@@ -63,7 +64,16 @@ test("explicit Ray Client configuration still selects the Ray Client scheduler",
   }
 });
 
-test("DeepSWE runs the pinned DSH without an additional resource digest", async () => {
+test("DeepSWE Ray playbook selects the default managed DSH release", async () => {
+  const { document } = await inspectExperiment({
+    file: playbook("deepswe-dsh-ray.yaml"), overrides: {}, env: environment,
+  });
+  expect(document.solverRuntime).toMatchObject({
+    solver: "dsh", source: "default", kind: "managed", version: "latest", status: "recognized",
+  });
+});
+
+test("DeepSWE uses default DSH without an additional resource digest", async () => {
   const loaded = await loadConfig(playbook("deepswe-dsh-ray.yaml"), {}, environment);
   const { path } = parseDshConfig(loaded.experiment.components.solver?.config);
   const { model, auth } = runtimeBinding(loaded);
@@ -71,7 +81,7 @@ test("DeepSWE runs the pinned DSH without an additional resource digest", async 
     installation: async () => ({ id: "fixture-dsh", files: [], commands: [], probes: [] }),
   });
   const provenance = await solver.provenance(AbortSignal.timeout(15_000));
-  expect(provenance).toMatchObject({ harness: "dsh", harnessVersion: "0.2.2-rc.1" });
+  expect(provenance.harness).toBe("dsh");
   expect(provenance.solverResourceContent).toBeUndefined();
 });
 
