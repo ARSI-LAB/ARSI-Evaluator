@@ -95,6 +95,21 @@ Harness 在作答时耗尽整题时限 `run.timeoutSeconds`，整题计有效零
 
 超时或取消后，Harness 会从 `agent/model-usage.json` 或已保存的轨迹中恢复一份已知用量，即使继续对工作区评分也会恢复。例如，已记录 12 个输入 Token、20 个输出 Token 和 0.01 美元时，报告保留这些数值并将 `accounting.complete` 设为 `false`。评测进程退出后才由服务端生成的用量可能无法恢复，实际费用请核对服务商记录。评分结果另见 `assessment`。
 
+#### 查看单次模型调用的用量
+
+在 `agent/trajectory.json` 中查看 `source: "agent"` 的步骤。`steps[].metrics.prompt_tokens` 是包含缓存的输入量，`completion_tokens` 是输出量，`cached_tokens` 是可确认的缓存读取量，已包含在输入中。步骤还可记录 `cache_write_tokens` 和 `reasoning_tokens`。缺少字段表示无法确认该值或归属。同一响应的多次快照按字段保留最新有效值。并行工具调用和历史回放不会重复记账。
+
+`final_metrics.total_cached_tokens` 优先使用整次求解的缓存读取量，包含未展开的子调用。缺少整次求解的缓存计数时，回退到逐步去重后的已知部分。缓存读取量不再加到输入或总量中。
+
+| 用量证据 | 逐步记录方式 |
+| --- | --- |
+| Pi、SimpleAgent、Claude Code、CodeBuddy、Hermes 的单条助手消息 | 使用消息自带的用量。同一消息 ID 的多次快照只保留一份计数。Claude Code 使用评测代理时，按消息 ID 匹配供应商最终用量。CodeBuddy 未上报缓存写入时，忽略其占位零值。 |
+| DSH、DeepAgents、Qwen Code、JiuwenSwarm | 使用能唯一对应一个步骤的模型调用或实时消息。交错调用无法区分时省略用量。DSH 多模态轨迹仅在末条助手消息与最终回答一致时关联该消息用量。 |
+| Choice Logprobs | 将单次请求的用量记在对应的答案步骤。 |
+| Codex、Trae、MiniMax Code、OpenCode、Kimi Code、Z Code、Custom、Dify | 仅有轮次、会话、工作流或程序合计时，不给最终回答分配用量。单独提供的消息用量可随对应消息记录。 |
+
+整次求解仍以 `final_metrics` 和尝试的 `accounting` 为准。未单独展开的子调用、重试和上下文压缩可能只出现在汇总中。例如主轨迹两步各用 110 和 330 Token，子调用另用 220 Token，则步骤合计为 440，求解合计为 660。不要把两种合计相加。
+
 例如，下面是一次作答记录的节选。
 
 ```json

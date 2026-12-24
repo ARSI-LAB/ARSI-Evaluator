@@ -251,6 +251,13 @@ export async function consumeHermes(
       }
       const remaining = transcriptMessage(native, liveCalls);
       if (remaining !== undefined) await trajectory.append("message", remaining);
+      else if (native.usage && Array.isArray(native.tool_calls) && native.tool_calls.length === 1) {
+        // A tool-only message was already rendered by the execution hook.
+        const callId = asRecord(native.tool_calls[0] ?? null)?.id;
+        if (typeof callId === "string") await trajectory.append("tool_call_usage", {
+          callId, id: native.id ?? null, usage: native.usage,
+        });
+      }
     }
     await session.appendFile(`${JSON.stringify(record)}\n`, "utf8");
     await trajectory.append("native_event", record);

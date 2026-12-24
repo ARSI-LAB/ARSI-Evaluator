@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { expect, test } from "vitest";
 import { archiveStep, clearStepOutputs, combineStepTrajectories, sumStepSolves } from "../../src/domains/harness/execution/step-evidence.js";
+import { AtifRecorder } from "../../src/core/artifacts/atif.js";
 import { collectAttemptAccounting } from "../../src/domains/harness/execution/attempt-accounting.js";
 import { readAtif } from "../../src/core/artifacts/read-atif.js";
 import { TrajectoryWriter } from "../../src/core/artifacts/trajectory.js";
@@ -37,6 +38,9 @@ test("multi-step attempts keep independent documents and combine numbered steps 
     expect(doc?.final_metrics.total_cost_usd).toBeUndefined();
     expect((await collectAttemptAccounting(root, record)).cost).toBeNull();
     expect(doc?.extra).toMatchObject({ final_text: "second", native_events: [{ name: "first" }, { name: "second" }] });
+    expect(doc?.steps.filter(s => s.source === "agent").map(s => s.metrics)).toEqual([
+      { prompt_tokens: 2, completion_tokens: 1 }, { prompt_tokens: 2, completion_tokens: 1 },
+    ]);
     expect(doc?.steps.map(step => step.step_id)).toEqual([1, 2, 3, 4, 5, 6]);
     expect(doc?.final_metrics).toMatchObject({ total_prompt_tokens: 6, total_completion_tokens: 2, extra: { total_tokens: 8 } });
     expect(JSON.parse(await readFile(join(root, "agent/session.jsonl"), "utf8")).sessions)
@@ -45,4 +49,20 @@ test("multi-step attempts keep independent documents and combine numbered steps 
     expect(await combineStepTrajectories(root, record)).toBe(false);
     expect((await readAtif(root, record.key, "agent/trajectory.json"))?.extra.complete).toBe(false);
   } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("Pi response IDs deduplicate SDK messages and only confirmed reasoning zero is recorded", () => {
+  const recorder = new AtifRecorder(storeRecord().key);
+  const at = new Date().toISOString();
+  recorder.append("start", {}, at);
+  const data = { role: "assistant", responseId: "response", content: "ok",
+    usage: { input: 60, cacheRead: 40, output: 10, reasoning: 0 } };
+  recorder.append("message", data, at);
+  recorder.append("message", data, at);
+  expect(recorder.document.steps.flatMap(s => s.metrics ? [s.metrics] : [])).toEqual([
+    { prompt_tokens: 100, completion_tokens: 10, cached_tokens: 40 },
+  ]);
+  expect(recorder.document.final_metrics.total_cached_tokens).toBe(40);
+  recorder.append("message", { ...data, responseId: "confirmed", usage: { reasoningTokens: 0, outputTokens: 1 } }, at);
+  expect(recorder.document.steps.at(-1)?.metrics?.reasoning_tokens).toBe(0);
 });

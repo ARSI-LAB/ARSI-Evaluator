@@ -84,7 +84,9 @@ const record = (type, data) => {
     if (data.totalTokens != null) metrics.extra = { total_tokens: data.totalTokens };
   } else if (type === "end") {
     Object.assign(meta, { complete: true, status: data.status, ended_at: at });
-    steps.push({ step_id: steps.length + 1, source: "agent", timestamp: at, message: safe(data.finalText ?? "") });
+    if (data.metrics?.cached_tokens != null) metrics.total_cached_tokens ??= data.metrics.cached_tokens;
+    steps.push({ step_id: steps.length + 1, source: "agent", timestamp: at, message: safe(data.finalText ?? ""),
+      ...(data.metrics && { metrics: data.metrics }) });
   } else {
     if (type === "error") Object.assign(meta, { status: "failed", ended_at: at });
     steps.push({ step_id: steps.length + 1, source: "system", timestamp: at, message: type, extra: { details: safe(data) } });
@@ -149,7 +151,24 @@ try {
   const tokenAccounting = { source: measured ? (relay ? "model-relay" : "dsh-streams") : "native", complete,
     requests: snapshot?.requests ?? 0, reported: snapshot?.reported ?? 0, ...(snapshot?.provisional && { provisional: snapshot.provisional }) };
   record("usage", usage);
-  record("end", { status: "completed", finalText: result.finalResponse });
+  // The SDK projects the last assistant/message as finalResponse. Other
+  // messages and attempts have no corresponding agent step in this view.
+  const last = result.events.findLast(event => event.type === "assistant/message")?.data;
+  const text = last?.message?.content?.filter(block => block.type === "text").map(block => block.text).join("");
+  let stepMetrics;
+  if (text && text === result.finalResponse) {
+    const sample = last.usage ?? lastAssistantStreamChunk(last.stream, "usage")?.usage;
+    const output = sample?.outputTokens;
+    const cached = sample?.cacheReadTokens;
+    const prompt = sample?.totalTokens !== undefined ? sample.totalTokens - output :
+      sample?.inputTokens + (cached ?? 0) + (sample?.cacheWriteTokens ?? 0);
+    if (Number.isSafeInteger(prompt) && prompt >= 0 && Number.isSafeInteger(output) && output >= 0 && prompt + output > 0)
+      stepMetrics = { prompt_tokens: prompt, completion_tokens: output,
+        ...(Number.isSafeInteger(sample.cacheWriteTokens) && sample.cacheWriteTokens >= 0 && { cache_write_tokens: sample.cacheWriteTokens }),
+        ...(Number.isSafeInteger(sample.reasoningTokens) && sample.reasoningTokens >= 0 && { reasoning_tokens: sample.reasoningTokens }),
+        ...(Number.isSafeInteger(cached) && cached >= 0 && { cached_tokens: cached }) };
+  }
+  record("end", { status: "completed", finalText: result.finalResponse, metrics: stepMetrics });
   if (result.finishReason === "max-tokens") emit({ type: "warning", code: "SOLVER_OUTPUT_LIMIT", message: "DSH model output was truncated" });
   emit({ type: "result", result: { finalText: result.finalResponse, usage, observations: { tokenAccounting } } });
 } catch (error) {

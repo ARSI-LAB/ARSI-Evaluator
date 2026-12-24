@@ -1,6 +1,8 @@
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { createHash, randomUUID } from "node:crypto";
+import { readAtif } from "../../src/core/artifacts/read-atif.js";
+import { resultDirectory } from "../../src/core/artifacts/artifacts.js";
 import { PINNED_NODE_IMAGE } from "../../src/infrastructure/containers/runtime-contract.js";
 import { join } from "node:path";
 import { expect, test, vi } from "vitest";
@@ -144,6 +146,13 @@ test("custom project builds in the installation, receives JSON and skills and em
         collection: { groups: { "execution-trace": { status: "complete" } } },
       },
     ]);
+    const record = result.snapshot.records[0];
+    if (!record?.trajectory) throw new Error("Missing Custom trajectory");
+    const { key } = record;
+    const attempt = join(result.runDirectory, resultDirectory(result.snapshot.run, key));
+    const doc = await readAtif(attempt, key, record.trajectory);
+    expect(doc?.final_metrics.extra?.total_tokens).toBe(150);
+    expect(doc?.steps.every(step => !step.metrics)).toBe(true);
     await expect(readFile(join(project, "agent.mjs"))).rejects.toMatchObject({ code: "ENOENT" });
   } finally {
     await rm(root, { recursive: true, force: true });

@@ -357,6 +357,14 @@ export async function consumeJiuwenswarm(
       await flushText();
       await flushThinking();
     };
+    // One model response can include reasoning, text and multiple tool calls.
+    // Only a single usage record in the same execution can describe that step.
+    let round: { id: string; ambiguous: boolean; usage?: JsonValue } | undefined;
+    const endRound = async () => {
+      if (!round) return;
+      await trajectory.append("model_step", { phase: "step_end", usage: round.ambiguous ? null : round.usage ?? null });
+      round = undefined;
+    };
     for (const raw of envelope.events) {
       const event = record(raw, "event");
       // A terminal event may carry no payload (`payload: null`); treat it as
@@ -366,6 +374,18 @@ export async function consumeJiuwenswarm(
       if (typeof payload.event_type !== "string") continue;
       const eventType = payload.event_type;
       const at = eventTimestamp(payload.timestamp);
+      if (["chat.reasoning", "chat.delta", "chat.final", "chat.tool_call", "tool.use", "chat.usage_metadata"].includes(eventType)) {
+        const id = typeof payload.execution_id === "string" ? payload.execution_id : "";
+        if (!round) {
+          round = { id, ambiguous: !id };
+          await trajectory.append("model_step", { phase: "step_start" });
+        }
+        if (round.id !== id) round.ambiguous = true;
+        if (eventType === "chat.usage_metadata") {
+          if (round.usage !== undefined) round.ambiguous = true;
+          round.usage = usageMetadataOf(payload);
+        }
+      }
       if (eventType === "chat.reasoning") {
         const value = text(payload);
         if (value !== "") {
@@ -397,6 +417,7 @@ export async function consumeJiuwenswarm(
         await trajectory.appendAt("tool_call", toolCallData(payload, secret), at);
       } else if (eventType === "chat.tool_result" || eventType === "tool.result") {
         await flushOutput();
+        await endRound();
         await trajectory.appendAt("tool_result", externalizeMedia(toolResultData(payload, secret), context.paths.execution), at);
       }
       if (eventType === "chat.usage_summary") {
@@ -424,6 +445,7 @@ export async function consumeJiuwenswarm(
     }
     // RSI's trajectory reader consumes data.text rather than end.finalText.
     await flushOutput();
+    await endRound();
     if (!envelope.ok && error === undefined && !outputTruncated)
       error = new JiuwenswarmProtocolError("INTERNAL_ERROR", "jiuwenswarm reported an error: Runtime reported an unsuccessful completion");
     if (error !== undefined) throw error;

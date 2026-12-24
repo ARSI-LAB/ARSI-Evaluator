@@ -96,6 +96,7 @@ test("DSH structured SDK entry retains image content, usage, evidence and close"
   expect(await readFile(join(root, "closed"), "utf8")).toBe("yes");
   const trajectory = await readFile(join(root, "trajectory.json"), "utf8");
   expect(trajectory).not.toContain(image.data); expect(trajectory).toContain('"artifact":"media/');
+  expect(JSON.parse(trajectory).steps.at(-1).metrics).toEqual({ prompt_tokens: 7, completion_tokens: 3, cached_tokens: 2 });
 });
 
 test("DeepAgents constructs image and native PDF message blocks without putting media in traces", async () => {
@@ -224,6 +225,7 @@ test.skipIf(!process.env.EVALUATOR_DSH_TEST_RUNTIME)("pinned DSH preserves image
     expect(result.stdout).toContain('"totalTokens":26');
     const trajectory = await readFile(join(root, "logs/trajectory.json"), "utf8");
     expect(trajectory).toContain('"artifact":"media/');
+    expect(JSON.parse(trajectory).steps.at(-1).metrics).toEqual({ prompt_tokens: 10, completion_tokens: 3 });
     expect(trajectory).not.toContain(image.data);
   } finally { server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); }
 }, 60_000);

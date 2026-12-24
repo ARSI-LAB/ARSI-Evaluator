@@ -197,8 +197,17 @@ async def _run(graph_dir: Path, factory_module: str, emitter: Emitter, stack: Ex
                 if _message_role(message) != "ai":
                     continue
                 content = _serialize_content(message.content)
-                if content.strip():
-                    emitter.trace("message", {"role": "assistant", "content": content})
+                calls = getattr(message, "tool_calls", None) or []
+                if content.strip() or calls:
+                    # The graph later replays this message in step_end. Attach
+                    # its own inclusive usage here, including tool-only turns.
+                    data = {"role": "assistant", "content": content, "tool_calls": calls}
+                    usage = _usage_record(getattr(message, "usage_metadata", None))
+                    if usage is not None:
+                        data["usage"] = usage
+                    if getattr(message, "id", None):
+                        data["id"] = message.id
+                    emitter.trace("message", data)
                     self.messages.add(self.message_key(message))
             return response
 

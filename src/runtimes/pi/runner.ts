@@ -65,6 +65,7 @@ type TrajectorySink = Pick<TrajectoryWriter, "append" | "flush" | "close">;
 
 export type RunnerOptions = {
   modelUsage?: () => Promise<UsageSnapshot>;
+  responseUsage?: ReadonlyMap<string, JsonValue>;
   createTrajectoryWriter?: (path: string, key: RunnerInput["key"]) => TrajectorySink;
 };
 
@@ -611,7 +612,9 @@ export async function run(input: RunnerInput, options: RunnerOptions = {}): Prom
     if (value.type === "message_start") write("message_start", { role: value.message.role });
     else if (value.type === "message_end") {
       if (value.message.role === "assistant") finalMessage = value.message;
-      write("message", json(value.message), true);
+      const responseId = value.message.role === "assistant" ? value.message.responseId : undefined;
+      const confirmed = responseId && options.responseUsage?.get(responseId);
+      write("message", json(confirmed ? { ...value.message, usage: confirmed } : value.message), true);
       if (value.message.role === "assistant" && value.message.stopReason === "length") {
         const maxTokens = input.model.endpoint !== null && input.model.api === "openai-completions" && input.model.maxTokens === undefined
           ? undefined : model.maxTokens;
@@ -712,15 +715,17 @@ export async function startPiRunner(): Promise<void> {
     auth = input.auth.value;
     const { endpoint, api } = input.model;
     const token = randomUUID();
+    const responseUsage = new Map<string, JsonValue>();
     const relay = endpoint && api && ["openai-completions", "openai-responses", "anthropic-messages"].includes(api)
-      ? await startModelRelay({ api, baseUrl: endpoint.replace(/\/$/u, ""), apiKey: auth, token, captureUsage: true, outputDir: input.outputDir })
+      ? await startModelRelay({ api, baseUrl: endpoint.replace(/\/$/u, ""), apiKey: auth, token, captureUsage: true,
+          onMessageUsage: (id: string, usage: JsonValue) => responseUsage.set(id, usage), outputDir: input.outputDir })
       : undefined;
     try {
       // Extensions using the registered model share this per-attempt endpoint.
       const result = relay ? await run({
         ...input, auth: { ...input.auth, value: token },
         model: { ...input.model, endpoint: api === "anthropic-messages" ? new URL(relay.endpoint).origin : relay.endpoint },
-      }, { modelUsage: relay.finish }) : await run(input);
+      }, { modelUsage: relay.finish, responseUsage }) : await run(input);
       output({ schemaVersion: 1, type: "result", result });
     } finally {
       relay?.close();

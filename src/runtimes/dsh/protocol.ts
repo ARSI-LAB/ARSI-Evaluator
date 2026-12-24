@@ -339,6 +339,7 @@ class DshStreamState {
 
   private async status(value: JsonRecord, replayed: boolean): Promise<void> {
     const phase = string(value.phase, "status.phase", true);
+    const data = eventData(value, this.secret);
     const turn = integer(value.turn, "status.turn", 1);
     if (phase === "turn_start") {
       if (this.activeTurn !== null || this.activeStep !== null) {
@@ -367,7 +368,19 @@ class DshStreamState {
       this.completedSteps += 1;
       const usage = parseUsage(value.usage);
       if (usage === undefined) this.incompleteUsage = true;
-      else this.usages.push(usage);
+      else {
+        this.usages.push(usage);
+        if (this.label === "DSH") {
+          // DSH splits uncached input from cache reads and writes. Prefer the
+          // reported total when the adapter omits zero-valued cache fields.
+          const inputTokens = usage.totalTokens === undefined
+            ? usage.inputTokens + (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0)
+            : usage.totalTokens - usage.outputTokens;
+          if (inputTokens >= 0 && (inputTokens || usage.outputTokens))
+            data.usage = { ...usage, inputTokens };
+          else delete data.usage;
+        }
+      }
       this.activeStep = null;
       this.nextStep += 1;
     } else if (phase === "turn_end") {
@@ -381,7 +394,7 @@ class DshStreamState {
     } else {
       throw malformed(this.label, `unrecognized status phase ${phase}`);
     }
-    if (!replayed) await this.trajectory.append("status", eventData(value, this.secret));
+    if (!replayed) await this.trajectory.append("status", data);
   }
 
   private requireTurn(turn: number, phase: string): void {

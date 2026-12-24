@@ -95,6 +95,21 @@ The relay registers requests at dispatch and waits up to five seconds on normal 
 
 After timeout or cancellation, Harness recovers one set of counters from `agent/model-usage.json` or saved trajectory metrics, even when grading continues. For example, if 12 input tokens, 20 output tokens and USD 0.01 were recorded, the report retains these values and sets `accounting.complete` to `false`. Usage that arrives after process exit may be unavailable. Check provider records for charges and `assessment` for scoring.
 
+#### Inspecting usage for a model call
+
+In `agent/trajectory.json`, inspect steps with `source: "agent"`. Under `steps[].metrics`, `prompt_tokens` includes cached input, `completion_tokens` counts output and `cached_tokens` identifies cache reads already included in the input. Steps can also include `cache_write_tokens` and `reasoning_tokens`. An absent field means the value or its owner is unknown. For repeated snapshots of one response, each field keeps its latest valid value. Parallel tool calls and transcript replay do not add another copy of the same usage.
+
+`final_metrics.total_cached_tokens` uses the solve's cache reads, including those of unexpanded children. When that counter is unavailable, the deduplicated step cache reads provide a partial sum. Do not add it to input or total tokens.
+
+| Evidence | Step attribution |
+| --- | --- |
+| Assistant messages from Pi, SimpleAgent, Claude Code, CodeBuddy and Hermes | Use message-level usage when supplied. Snapshots with the same message ID contribute once. For Claude Code with a relay, only the final provider usage matched by message ID counts. CodeBuddy's zero placeholder for unreported cache writes is omitted. |
+| DSH, DeepAgents, Qwen Code and JiuwenSwarm | Use a live message or a model call with a unique step owner. Omit ambiguous interleaved calls. DSH multimodal traces attach the last assistant message's usage only when its text matches the final answer. |
+| Choice Logprobs | Attribute the single request to its answer step. |
+| Codex, Trae, MiniMax Code, OpenCode, Kimi Code, Z Code, Custom and Dify | Keep turn, session, workflow and program totals off the final answer step. A message may carry its own usage when available. |
+
+Use `final_metrics` and attempt `accounting` for the whole solve. Delegates, retries and compaction may only appear in the total. For example, two parent steps using 110 and 330 tokens and an unexpanded delegate using 220 yield a step sum of 440 and a solve total of 660. Never add the two totals together.
+
 Here is an excerpt from a graded response.
 
 ```json

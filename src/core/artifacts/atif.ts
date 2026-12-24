@@ -30,6 +30,40 @@ function string(value: JsonValue | undefined): string | undefined {
 function count(value: JsonValue | undefined): number | undefined {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 }
+// OpenAI and normalized camelCase inputs already include cached tokens.
+// Pi and Anthropic report uncached input and cache reads/writes separately.
+function messageMetrics(raw: Fields): Record<string, number> {
+  // Pi initializes an all-zero usage object even when a provider omits usage.
+  if (raw.totalTokens === 0 && raw.input === 0 && raw.output === 0 && !raw.cacheRead && !raw.cacheWrite) return {};
+  const metrics: Record<string, number> = {};
+  const cached = count(raw.cacheRead ?? raw.cache_read_input_tokens ?? raw.cacheReadTokens ??
+    raw.cachedReadTokens ?? raw.prompt_cache_hit_tokens ?? fields(raw.prompt_tokens_details ?? raw.input_tokens_details).cached_tokens ?? raw.cached_input_tokens ?? raw.cached_tokens);
+  const inclusive = count(raw.inputTokens ?? raw.prompt_tokens ??
+    (raw.input_tokens_details !== undefined || raw.cached_input_tokens !== undefined ? raw.input_tokens : undefined));
+  const uncached = count(raw.input ?? raw.input_tokens);
+  const written = count(raw.cacheWrite ?? raw.cache_creation_input_tokens);
+  const input = inclusive ?? (uncached === undefined ? undefined : count(uncached + (cached ?? 0) + (written ?? 0)));
+  const output = count(raw.output ?? raw.output_tokens ?? raw.outputTokens ?? raw.completion_tokens);
+  if (input !== undefined) metrics.prompt_tokens = input;
+  if (output !== undefined) metrics.completion_tokens = output;
+  // Pi defaults both cache fields to zero when the upstream omits them.
+  // Only the raw provider response can confirm an explicit zero in that case.
+  if (cached !== undefined && raw.cacheRead !== 0) metrics.cached_tokens = cached;
+  const details = fields(raw.completion_tokens_details ?? raw.output_tokens_details);
+  // The Pi SDK supplies reasoning=0 even when the provider omitted the field.
+  const reasoning = count(raw.reasoningTokens ?? (raw.reasoning === 0 ? undefined : raw.reasoning) ??
+    raw.reasoning_tokens ?? raw.reasoning_output_tokens ??
+    details.reasoning_tokens ?? details.thinking_tokens);
+  if (reasoning !== undefined && (output === undefined || reasoning <= output)) metrics.reasoning_tokens = reasoning;
+  const creation = written ?? count(raw.cacheWriteTokens ?? fields(raw.prompt_tokens_details ?? raw.input_tokens_details).cache_write_tokens);
+  if (creation !== undefined && raw.cacheWrite !== 0) metrics.cache_write_tokens = creation;
+  const cost = raw.costUsd ?? raw.cost_usd ?? fields(raw.cost).total;
+  // Pi initializes cost to zero even when its model has no price table.
+  if (typeof cost === "number" && Number.isFinite(cost) && (cost > 0 || raw.costUsd === 0 || raw.cost_usd === 0))
+    metrics.cost_usd = cost;
+  return metrics;
+}
+
 function message(value: JsonValue | undefined): Message {
   if (typeof value === "string") return value;
   if (!Array.isArray(value)) return value == null ? "" : JSON.stringify(value);
@@ -70,6 +104,11 @@ export class AtifRecorder {
   readonly document: AtifTrajectory;
   private readonly calls = new Map<string, AtifStep>();
   private readonly completedCalls = new Map<string, Observation>();
+  private readonly meteredMessages = new Map<string, AtifStep>();
+  private stepCacheReads: number | undefined;
+  private solveCacheReads: number | undefined;
+  private roundStart: number | undefined;
+  private finalUsage: Fields | undefined;
   private assistantStarted: string | undefined;
   private streamingStep: AtifStep | undefined;
   private readonly toolStarted = new Map<string, { at: string; measured: boolean }>();
@@ -107,6 +146,7 @@ export class AtifRecorder {
     }
     this.completedCalls.delete(id);
     const step = owner ?? this.streamingStep ?? this.step("agent", "", at);
+    if (!owner && this.roundStart !== undefined) this.streamingStep = step;
     (step.tool_calls ??= []).push({ tool_call_id: id, function_name: string(data.name ?? data.tool) ?? "unknown",
       arguments: args(data.arguments ?? data.input ?? data.args) });
     this.calls.set(id, step);
@@ -160,21 +200,47 @@ export class AtifRecorder {
         status: data.stopReason === "error" || data.stopReason === "aborted" ? "error" : "ok" },
       ...(data.observations !== undefined && { observations: data.observations }) };
     if (typeof data.model === "string") this.document.agent.model_name ??= data.model;
-    const raw = fields(data.usage);
-    const input = [raw.input ?? raw.input_tokens, raw.cacheRead ?? raw.cache_read_input_tokens, raw.cacheWrite ?? raw.cache_creation_input_tokens].map(count);
-    const output = count(raw.output ?? raw.output_tokens);
-    const cost = fields(raw.cost).total;
-    const metrics: Record<string, number> = {};
-    if (input.some(n => n !== undefined)) metrics.prompt_tokens = input.reduce<number>((sum, n) => sum + (n ?? 0), 0);
-    if (output !== undefined) metrics.completion_tokens = output;
-    const cached = count(raw.cacheRead ?? raw.cache_read_input_tokens);
-    if (cached !== undefined) {
-      metrics.cached_tokens = cached;
-      const totals = this.document.final_metrics;
-      totals.total_cached_tokens = (totals.total_cached_tokens ?? 0) + cached;
+    const id = string(data.responseId) ?? string(data.id);
+    if (data.deferUsage && id) this.meteredMessages.set(id, step);
+    else this.measure(step, fields(data.usage), id);
+  }
+
+  private measure(step: AtifStep, usage: Fields, id?: string): void {
+    const metrics = messageMetrics(usage);
+    if (!Object.keys(metrics).length) return;
+    const totals = this.document.final_metrics;
+    // Several native messages can describe blocks of the same response.
+    // Retain their content but put the latest usage on only one step.
+    if (id) {
+      const previous = this.meteredMessages.get(id);
+      if (previous?.metrics) {
+        // A final delta may update only the output count. Keep the other
+        // known fields for this same response without summing snapshots.
+        for (const [key, value] of Object.entries(previous.metrics)) metrics[key] ??= value;
+        const cached = previous.metrics.cached_tokens;
+        if (cached !== undefined && this.stepCacheReads !== undefined) this.stepCacheReads -= cached;
+        delete previous.metrics;
+      }
+      this.meteredMessages.set(id, step);
     }
-    if (typeof cost === "number" && cost >= 0) metrics.cost_usd = cost;
-    if (Object.keys(metrics).length) step.metrics = metrics;
+    step.metrics = metrics;
+    if (metrics.cached_tokens !== undefined) {
+      this.stepCacheReads = (this.stepCacheReads ?? 0) + metrics.cached_tokens;
+      totals.total_cached_tokens = this.solveCacheReads ?? this.stepCacheReads;
+    }
+  }
+
+  private endRound(usage: Fields, deferFinal: boolean): void {
+    const start = this.roundStart;
+    this.roundStart = undefined;
+    this.streamingStep = undefined;
+    this.assistantStarted = undefined;
+    if (start === undefined) return;
+    const owners = this.document.steps.slice(start).filter(step => step.source === "agent");
+    const owner = owners[0];
+    if (owners.length === 1 && owner && !owner.metrics) this.measure(owner, usage);
+    // Some runners send the last response text only in their final event.
+    if (!owners.length && deferFinal) this.finalUsage = usage;
   }
   append(type: string, value: JsonValue, at: string, measured = false): void {
     const doc = this.document;
@@ -204,16 +270,39 @@ export class AtifRecorder {
       if (data.role === "assistant") this.assistantStarted = at;
       return;
     }
+    if (type === "message_usage") {
+      const id = string(data.id);
+      const step = id && this.meteredMessages.get(id);
+      if (step) this.measure(step, fields(data.usage), id);
+      return;
+    }
     if (type === "message") {
       this.chat(data, at);
       return;
     }
-    if (type === "status" && typeof data.phase === "string") {
-      if (data.phase === "step_start") { this.streamingStep = undefined; this.assistantStarted = at; }
-      if (data.phase === "step_end") { this.streamingStep = undefined; this.assistantStarted = undefined; }
+    if (type === "status" || type === "model_step") {
+      if (data.phase === "step_start") {
+        this.roundStart = doc.steps.length;
+        this.finalUsage = undefined;
+        this.streamingStep = undefined;
+        // Synthetic model boundaries must not replace native event timestamps.
+        this.assistantStarted = type === "status" ? at : undefined;
+      }
+      if (data.phase === "step_end") this.endRound(fields(data.usage), type === "status");
+      if (type === "model_step") return;
     }
     if (type === "tool_start" || type === "tool_call") { this.call(data, at, undefined, measured); return; }
     if (type === "tool_result") { this.result(data, at, measured); return; }
+    if (type === "tool_call_usage") {
+      // A live tool may already have been closed before its assistant
+      // transcript arrives. Never match by position or by tool name.
+      const id = string(data.callId);
+      if (!id) return;
+      const owners = doc.steps.filter(step => step.tool_calls?.some(call => call.tool_call_id === id));
+      const owner = owners[0];
+      if (owners.length === 1 && owner && !owner.metrics) this.measure(owner, fields(data.usage), string(data.id));
+      return;
+    }
     if (type === "tool_result_content") {
       const id = string(data.callId);
       const observation = id === undefined ? undefined : this.completedCalls.get(id);
@@ -232,6 +321,11 @@ export class AtifRecorder {
         delete m.total_completion_tokens;
         delete m.extra;
       }
+      // The solve can include cache hits from unexpanded child agents.
+      this.solveCacheReads = count(data.cacheReadTokens);
+      const cached = this.solveCacheReads ?? this.stepCacheReads;
+      if (cached === undefined) delete m.total_cached_tokens;
+      else m.total_cached_tokens = cached;
       if (input !== undefined) m.total_prompt_tokens = Math.max(input, m.total_prompt_tokens ?? 0);
       if (output !== undefined) m.total_completion_tokens = Math.max(output, m.total_completion_tokens ?? 0);
       if (total !== undefined) m.extra = { total_tokens: Math.max(total, m.extra?.total_tokens ?? 0),
@@ -245,7 +339,10 @@ export class AtifRecorder {
       if (typeof data.finalText === "string") {
         doc.extra.final_text = data.finalText;
         const messages = doc.steps.flatMap(step => step.source === "agent" && typeof step.message === "string" && step.message ? [step.message] : []);
-        if (data.finalText && !messages.includes(data.finalText) && messages.join("") !== data.finalText) this.step("agent", data.finalText, at);
+        if (data.finalText && !messages.includes(data.finalText) && messages.join("") !== data.finalText) {
+          const step = this.step("agent", data.finalText, at);
+          if (this.finalUsage) this.measure(step, this.finalUsage);
+        }
       }
       const { finalText, status, ...rest } = data;
       if (Object.keys(rest).length) this.step("system", "Session ended", at, { type, ...rest });

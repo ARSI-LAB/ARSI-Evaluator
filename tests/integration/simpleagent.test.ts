@@ -315,6 +315,8 @@ describe("simpleagent runner", () => {
         expect(trajectoryText.endsWith("\n")).toBe(true);
         const events = JSON.parse(trajectoryText) as AtifTrajectory;
         expect(events.extra.complete).toBe(true);
+        expect(events.steps.flatMap(step => step.metrics ? [step.metrics.prompt_tokens, step.metrics.completion_tokens] : []))
+          .toEqual([11, 7, 13, 5]);
         expect(events.steps.some(step => JSON.stringify(step.tool_calls ?? []).includes("marker.txt"))).toBe(true);
         const nativeSession = await readFile(join(item.attemptPaths.execution, "session.jsonl"), "utf8");
         expect(nativeSession).toMatch(/"type":"session"/u);
@@ -566,6 +568,8 @@ describe("simpleagent runner", () => {
     try {
       const result = await prepared.solve({ id: "no-usage", prompt: "complete no-usage" }, context);
       expect(result.usage).toEqual({ inputTokens: null, outputTokens: null, totalTokens: null });
+      const trajectory = JSON.parse(await readFile(join(attemptPaths.execution, "trajectory.json"), "utf8")) as AtifTrajectory;
+      expect(trajectory.steps.every(step => !step.metrics)).toBe(true);
     } finally {
       await session.dispose(new AbortController().signal);
     }

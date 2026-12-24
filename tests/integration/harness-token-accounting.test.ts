@@ -76,6 +76,7 @@ test.each(["codex", "trae", "claudecode", "codebuddy", "zcode", "opencode", "qwe
     })();
     expect(solve.usage).toEqual(expected);
     const doc = await readAtif(context.paths.root, context.key, "agent/trajectory.json");
+    expect(doc?.steps.every(step => !step.metrics)).toBe(true);
     expect(doc?.final_metrics.extra?.total_tokens).toBe(660);
     const record = { key: context.key, solve };
     expect(await collectAttemptAccounting(context.paths.root, record)).toMatchObject({ usage: expected, complete: true });
@@ -105,6 +106,7 @@ test.each(["DSH", "DEEPAGENTS"])("%s keeps request totals separate from the repl
   ]), context, "", undefined, label);
   expect(solve.usage).toEqual(expected);
   const doc = await readAtif(context.paths.root, context.key, "agent/trajectory.json");
+  expect(doc?.steps.findLast(step => step.source === "agent")?.metrics).toEqual({ prompt_tokens: 400, completion_tokens: 40 });
   expect(doc?.final_metrics.extra?.total_tokens).toBe(660);
 });
 
@@ -290,6 +292,9 @@ test("Pi extension creates a separate agent with no tool usage in the parent ses
     const { stdout } = await child;
     expect(requests).toEqual(["child request", "parent request"]);
     const doc = await readAtif(context.paths.root, context.key, "agent/trajectory.json");
+    expect(doc?.steps.flatMap(s => s.metrics ? [s.metrics] : [])).toEqual([
+      expect.objectContaining({ prompt_tokens: 200, completion_tokens: 20 }),
+    ]);
     expect(doc?.final_metrics.extra?.total_tokens).toBe(330);
     const response = parseRunnerOutput(JSON.parse(stdout.trimEnd().split("\n").at(-1) ?? ""));
     if (response.type !== "result") throw Error("Missing runner result");
@@ -519,6 +524,187 @@ test.each([false, true])("Messages preserves 401 and accounts for an explicit cl
     relay.close();
     server.closeAllConnections();
     server.close();
+  }
+});
+
+async function attributed(context: AttemptContext) {
+  const doc = await readAtif(context.paths.root, context.key, "agent/trajectory.json");
+  expect(doc?.final_metrics.extra?.total_tokens).toBe(660);
+  return doc?.steps.flatMap(step => step.metrics ? [step.metrics] : []);
+}
+
+test.each(["claudecode", "codebuddy"])("%s meters a repeated message once using its own cache semantics", async name => {
+  const context = await attempt();
+  const message = (output: number) => ({ type: "assistant", message: {
+    id: "response", content: "ok", usage: { input_tokens: 70, output_tokens: output,
+      cache_read_input_tokens: 20, cache_creation_input_tokens: 10 },
+  } });
+  const handle = processOutput([message(1), message(5), success, snapshot]);
+  if (name === "claudecode") await consumeClaudeCode(handle, context, "");
+  else await consumeCodeBuddy(handle, context, []);
+  expect(await attributed(context)).toEqual([{
+    prompt_tokens: name === "claudecode" ? 100 : 70, completion_tokens: 5, cached_tokens: 20, cache_write_tokens: 10,
+  }]);
+  expect((await readAtif(context.paths.root, context.key, "agent/trajectory.json"))?.final_metrics.total_cached_tokens).toBe(20);
+});
+
+test("Claude Code waits for terminal usage by message ID and skips unmatched blocks and child-only calls", async () => {
+  const context = await attempt();
+  const block = (id: string) => ({ type: "assistant", message: {
+    id, content: "ok", usage: { input_tokens: 10, output_tokens: 1, cache_creation_input_tokens: 0 },
+  } });
+  const terminal = (id: string) => ({ type: "evaluator.message_usage", id,
+    usage: { inputTokens: 100, outputTokens: 80, cacheReadTokens: 90 } });
+  await consumeClaudeCode(processOutput([{ type: "evaluator.defer_message_usage" },
+    block("response"), block("response"), block("unmatched"), success,
+    terminal("child"), terminal("response"), snapshot,
+  ]), context, "");
+  expect(await attributed(context)).toEqual([{ prompt_tokens: 100, completion_tokens: 80, cached_tokens: 90 }]);
+});
+
+test("CodeBuddy does not invent cache writes from zero-filled OpenAI wrappers", async () => {
+  const context = await attempt();
+  const usage = { input_tokens: 100, output_tokens: 5, cache_creation_input_tokens: 0, cache_read_input_tokens: 10 };
+  const result = await consumeCodeBuddy(processOutput([
+    { type: "assistant", message: { id: "response", content: "ok", usage } }, { ...success, usage },
+  ]), context, []);
+  expect(result.usage.cacheWriteTokens).toBeUndefined();
+  const doc = await readAtif(context.paths.root, context.key, "agent/trajectory.json");
+  expect(doc?.steps.flatMap(step => step.metrics ? [step.metrics] : [])).toEqual([
+    { prompt_tokens: 100, completion_tokens: 5, cached_tokens: 10 },
+  ]);
+});
+
+test.each(["codex", "trae"])("%s uses item counters only when attached to the message and keeps partial updates distinct from turn usage", async name => {
+  const context = await attempt();
+  const item = { type: "agent_message", id: "item-1", text: "ok" };
+  const handle = processOutput([
+    { type: "turn.started" },
+    { type: "item.completed", item: { ...item, usage: { input_tokens: 100, cached_input_tokens: 20, output_tokens: 1 } } },
+    { type: "item.completed", item: { ...item, usage: { output_tokens: 10, reasoning_output_tokens: 3 } } },
+    { type: "turn.completed", usage: nativeUsage }, snapshot,
+  ]);
+  if (name === "codex") await consumeCodex(handle, context, "");
+  else await consumeTrae(handle, context, "");
+  expect(await attributed(context)).toEqual([{ prompt_tokens: 100, completion_tokens: 10, cached_tokens: 20, reasoning_tokens: 3 }]);
+  expect((await readAtif(context.paths.root, context.key, "agent/trajectory.json"))?.final_metrics.total_cached_tokens).toBe(20);
+});
+
+test("DSH relay retains nested model details after the final event without adding native usage", async () => {
+  const context = await attempt();
+  const counts = { ...expected, reasoningTokens: 15, cacheReadTokens: 310 };
+  const usage = { ...counts, modelUsage: { "test-model": counts } };
+  const solve = await consumeDsh(processOutput([
+    { type: "session", sessionId: "parent", cwd: "/work" },
+    { type: "status", phase: "turn_start", turn: 1 },
+    { type: "status", phase: "step_start", turn: 1, step: 1 },
+    { type: "text", text: "ok" },
+    { type: "status", phase: "step_end", turn: 1, step: 1, usage: parent },
+    { type: "status", phase: "turn_end", turn: 1, reason: { kind: "completed" } },
+    { type: "final", text: "ok" }, { ...snapshot, usage, source: "model-relay" },
+  ]), context, "");
+  expect(solve.usage).toEqual(usage);
+  expect(solve.observations).toMatchObject({ tokenAccounting: { source: "model-relay", complete: true } });
+  expect(await attributed(context)).toHaveLength(1);
+  const doc = await readAtif(context.paths.root, context.key, "agent/trajectory.json");
+  expect(doc?.final_metrics.total_cached_tokens).toBe(310);
+});
+
+test.each(["DSH", "DEEPAGENTS"])("%s attaches a single model sample to parallel tool calls and leaves missing usage absent", async label => {
+  const context = await attempt();
+  const calls = ["one", "two"];
+  const usage = { inputTokens: label === "DSH" ? 70 : 100, outputTokens: 10,
+    cacheReadTokens: 20, cacheWriteTokens: 10, totalTokens: 110 };
+  await consumeDsh(processOutput([
+    { type: "session", sessionId: "parent", cwd: "/work" },
+    { type: "status", phase: "turn_start", turn: 1 },
+    { type: "status", phase: "step_start", turn: 1, step: 1 },
+    ...calls.map(callId => ({ type: "tool_call", callId, tool: "read", input: {} })),
+    ...calls.map(callId => ({ type: "tool_result", callId, status: "completed", result: "test" })),
+    { type: "status", phase: "step_end", turn: 1, step: 1, usage },
+    { type: "status", phase: "step_start", turn: 1, step: 2 },
+    { type: "text", text: "ok" },
+    { type: "status", phase: "step_end", turn: 1, step: 2 },
+    { type: "status", phase: "turn_end", turn: 1, reason: { kind: "completed" } },
+    { type: "final", text: "ok" }, snapshot,
+  ]), context, "", undefined, label);
+  expect(await attributed(context)).toEqual([{ prompt_tokens: 100, completion_tokens: 10, cached_tokens: 20, cache_write_tokens: 10 }]);
+  const doc = await readAtif(context.paths.root, context.key, "agent/trajectory.json");
+  expect(doc?.steps.find(step => step.metrics)?.observation?.results).toHaveLength(2);
+});
+
+test("DeepAgents live messages retain their own usage once across graph replay", async () => {
+  const context = await attempt();
+  await consumeDsh(processOutput([
+    { type: "session", sessionId: "parent", cwd: "/work" },
+    { type: "trajectory_event", event: "message", at: new Date().toISOString(),
+      data: { role: "assistant", id: "one", content: "ok", usage: { ...parent, cacheReadTokens: 50 } } },
+    snapshot,
+    { type: "status", phase: "turn_start", turn: 1, replayed: true },
+    { type: "status", phase: "step_start", turn: 1, step: 1, replayed: true },
+    { type: "status", phase: "step_end", turn: 1, step: 1, usage: parent, replayed: true },
+    { type: "status", phase: "turn_end", turn: 1, reason: { kind: "completed" }, replayed: true },
+    { type: "final", text: "ok" },
+  ]), context, "", undefined, "DEEPAGENTS");
+  expect(await attributed(context)).toEqual([{ prompt_tokens: 400, completion_tokens: 40, cached_tokens: 50 }]);
+});
+
+test("Qwen ACP uses only isolated request boundaries, never a session summary or interleaved counters", async () => {
+  const context = await attempt();
+  const chunk = (text: string, meta = {}) => ({ type: "acp.message", message: { params: { sessionId: "s",
+    update: { sessionUpdate: "agent_message_chunk", content: { text }, _meta: meta } } } });
+  const event = (executionId: string, phase: string) => chunk("", { executionLifecycle: {
+    sessionId: "s", kind: "request", executionId, phase, outcome: "success",
+  } });
+  const sample = chunk("", { usage: { ...parent, cachedReadTokens: 20, thoughtTokens: 5 } });
+  await consumeNativeCode("qwencode", processOutput([
+    event("a", "started"), chunk("first"), event("a", "ended"), sample, sample,
+    event("b", "started"), event("c", "started"), chunk("mixed"),
+    event("b", "ended"), sample, event("c", "ended"), sample,
+    { type: "evaluator.result", finalText: "mixed", usage: expected }, snapshot,
+  ]), context, []);
+  expect(await attributed(context)).toEqual([{ prompt_tokens: 400, completion_tokens: 40, cached_tokens: 20 }]);
+});
+
+test("Hermes links tool-only usage by call ID after live tool completion", async () => {
+  const context = await attempt();
+  const file = join(context.paths.execution, "usage.json");
+  await writeFile(file, JSON.stringify({ evaluator_messages: [
+    { role: "assistant", content: "", tool_calls: [{ id: "one" }], usage: nativeUsage },
+    { role: "tool", tool_call_id: "one", content: "done" },
+  ] }));
+  const handle = processOutput([], "EVALUATOR_MODEL_USAGE " + JSON.stringify(snapshot) + "\n");
+  const frames = ["tool_call", "tool_result"].map(event => "\x1elive " + JSON.stringify({
+    event, at: new Date().toISOString(), data: { callId: "one", tool: "read", result: "done" },
+  }));
+  handle.stdout = bytes([...frames, "ok"].join("\n"));
+  await consumeHermes(handle, context, "", file, undefined, undefined, undefined, "live");
+  expect(await attributed(context)).toEqual([{ prompt_tokens: 400, completion_tokens: 40 }]);
+  const doc = await readAtif(context.paths.root, context.key, "agent/trajectory.json");
+  expect(doc?.steps.find(step => step.metrics)?.tool_calls?.[0]?.tool_call_id).toBe("one");
+});
+
+test("Hermes reads message usage and JiuwenSwarm scopes usage_metadata to a single execution", async () => {
+  const marker = "EVALUATOR_MODEL_USAGE " + JSON.stringify(snapshot) + "\n";
+  const hermes = await attempt();
+  const file = join(hermes.paths.execution, "usage.json");
+  await writeFile(file, JSON.stringify({ ...nativeUsage, evaluator_messages: [
+    { role: "assistant", content: "ok", usage: { prompt_tokens: 100, completion_tokens: 9,
+      prompt_tokens_details: { cached_tokens: 30 } } },
+  ] }));
+  await consumeHermes(processOutput(["ok"], marker), hermes, "", file);
+  expect(await attributed(hermes)).toEqual([{ prompt_tokens: 100, completion_tokens: 9, cached_tokens: 30 }]);
+  for (const execution of ["one", "other"]) {
+    const context = await attempt();
+    await consumeJiuwenswarm(processOutput([{ ok: true, events: [
+      { payload: { event_type: "chat.delta", execution_id: "one", content: "ok" }, ok: true },
+      { payload: { event_type: "chat.usage_metadata", execution_id: execution,
+        metadata: { usage_metadata: { ...nativeUsage, cache_authoritative: true, cache_read_tokens: 80 } } }, ok: true },
+      { payload: { event_type: "chat.final", execution_id: "one", answer: "ok" }, ok: true },
+      { payload: { event_type: "chat.usage_summary", usage: nativeUsage }, ok: true },
+    ] }], marker), context, "");
+    expect(await attributed(context)).toEqual(execution === "one"
+      ? [{ prompt_tokens: 400, completion_tokens: 40, cached_tokens: 80 }] : []);
   }
 });
 

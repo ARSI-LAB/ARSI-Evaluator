@@ -52,6 +52,7 @@ test("choice-logprobs sends one direct request and retains probability evidence 
     const doc = JSON.parse(trace);
     expect(doc).toMatchObject({ schema_version: "ATIF-v1.7", extra: { complete: true },
       final_metrics: { total_prompt_tokens: 30, total_completion_tokens: 1 } });
+    expect(doc.steps.at(-1)).toMatchObject({ source: "agent", message: "B", metrics: { prompt_tokens: 30, completion_tokens: 1 } });
     const sessionEvents = (await readFile(join(paths.execution, "session.jsonl"), "utf8")).trim().split("\n").map(line => JSON.parse(line));
     for (const [index, event] of sessionEvents.entries()) {
       expect(event).toMatchObject({ schemaVersion: 1, seq: index + 1, key: { runId: "run", unitId: "task", attemptId: "attempt" } });
@@ -68,6 +69,7 @@ test("choice-logprobs sends one direct request and retains probability evidence 
     expect(afterRetry.usage).toEqual({ ...total, modelUsage: { "requested-model": total } });
     expect(afterRetry.observations).toMatchObject({ tokenAccounting: { complete: true, requests: 2, reported: 2 } });
     const retryDoc = JSON.parse(await readFile(join(retried.execution, "trajectory.json"), "utf8"));
+    expect(retryDoc.steps.at(-1).metrics).toEqual({ prompt_tokens: 30, completion_tokens: 1 });
     expect(retryDoc.final_metrics.extra.total_tokens).toBe(133);
     rejected = true;
     const failedPaths = { ...paths, execution: join(root, "failed-agent") };
