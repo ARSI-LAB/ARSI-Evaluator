@@ -73,6 +73,18 @@ Harness 在作答时耗尽整题时限 `run.timeoutSeconds`，整题计有效零
 
 开启 `evaluation.includeTaskAnswer` 后，`result.payload.task` 保存当前步骤的题面，以及题库允许公开的参考答案。输入附件信息单独保存在 `result.payload.inputAttachments`，不受这个开关影响。
 
+### Harness 的 Token 统计
+
+| `result.payload.solve.usage` 字段 | 含义 |
+| --- | --- |
+| `inputTokens`、`outputTokens`、`totalTokens` | 包含缓存的输入、包含推理的输出、输入与输出之和。仅有总数时，输入与输出保留未知。 |
+| `cacheReadTokens`、`cacheWriteTokens` | 输入中从缓存读取和写入缓存的部分。写入已包含在未命中缓存的输入中。 |
+| `reasoningTokens` | 输出中用于推理的部分。以上细分项均不再累加到总量。 |
+| `costUsd` | 有明确美元费用依据时记录。不根据模型名猜测价格。 |
+| `modelUsage` | 以已知模型标识为键保存用量。未提供模型的请求仍计入整体，模型明细合计可能偏低。 |
+
+原始记录中缺失或为 `null` 的细分项表示未知，明确上报的零会保留。同次求解的部分请求缺少某项明细时，不能将其余请求的该项小计当作求解合计。跨题汇总保留已知值，括号标记有明细的记录数和对应的基础记录数。报告用 `—` 表示未知。
+
 Harness 在整题超时或取消后会读取已保存的轨迹。例如，轨迹里已经记录 12 个输入 token、20 个输出 token 和 0.01 美元，结果就保留这些数值，并将 `accounting.complete` 设为 `false`。这些值可以用来核对已发生的消耗，最终账单仍要以服务方的记录为准。此时能否计分要另看 `assessment`。
 
 例如，下面是一次作答记录的节选。

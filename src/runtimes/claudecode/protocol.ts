@@ -74,7 +74,7 @@ export function consumeClaudeCode(
       }
       if (!result) throw new EvaluatorError("SOLVER_RESULT_INCOMPLETE", "Claude Code exited without a result event");
       if (typeof result.result !== "string") throw new EvaluatorError("SOLVER_PROTOCOL_INVALID", "Claude Code result is missing its final text");
-      const sum = (field: keyof Usage): number | null => {
+      const sum = (field: "inputTokens" | "outputTokens" | "totalTokens"): number | null => {
         let value = 0;
         for (const usage of turnUsages) {
           const tokens = usage[field];

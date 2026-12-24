@@ -207,7 +207,9 @@ async function executeManagedAttempt(
         rejectCredentials(value);
         const readings = new Map(facts.accounting?.observations.map(m => [meterKey(m), m]));
         for (const m of value.observations) readings.set(meterKey(m), structuredClone(m));
-        facts.accounting = { observations: [...readings.values()], complete: value.complete };
+        const modelUsage = value.modelUsage ?? facts.accounting?.modelUsage;
+        facts.accounting = { observations: [...readings.values()], complete: value.complete,
+          ...(modelUsage && { modelUsage: structuredClone(modelUsage) }) };
       },
     },
     resources: { plan: actions => scope.plan(actions), acquire: spec => track(scope.acquire(spec)) },

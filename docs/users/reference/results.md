@@ -73,6 +73,18 @@ If `run.timeoutSeconds` expires during solving, Harness assigns a valid zero to 
 
 With `evaluation.includeTaskAnswer` enabled, `result.payload.task` contains the current prompt and any reference answer the benchmark permits it to disclose. Input attachment metadata is recorded separately in `result.payload.inputAttachments` regardless of that setting.
 
+### Harness token usage
+
+| Field in `result.payload.solve.usage` | Meaning |
+| --- | --- |
+| `inputTokens`, `outputTokens`, `totalTokens` | Input including cache, output including reasoning, and their sum. Input and output stay unknown when only a total is available. |
+| `cacheReadTokens`, `cacheWriteTokens` | Cached reads and writes within input. Uncached input includes new cache writes. |
+| `reasoningTokens` | Reasoning within output. Never add these subsets to the total again. |
+| `costUsd` | A reported USD charge with a reliable basis. No prices are inferred from model names. |
+| `modelUsage` | Counts by known model identifier. Calls without a model name still contribute to overall usage, so the breakdown may cover fewer calls. |
+
+An absent or null detail is unknown. Explicit zero counts are retained. When some requests lack a detail, the known subset cannot establish a solve-wide total for it. Across attempts, the report sums known values and shows partial coverage in parentheses. A dash means unknown.
+
 After a unit timeout or cancellation, Harness reads any saved trajectory. For example, if it already reports 12 input tokens, 20 output tokens and USD 0.01, the record keeps these values and sets `accounting.complete` to `false`. Use the figures to reconcile observed usage. The provider’s records determine final charges. Check `assessment` separately for scoring.
 
 Here is an excerpt from a graded response.
