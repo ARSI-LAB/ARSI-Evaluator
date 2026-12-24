@@ -153,6 +153,13 @@ test("custom project builds in the installation, receives JSON and skills and em
     const doc = await readAtif(attempt, key, record.trajectory);
     expect(doc?.final_metrics.extra?.total_tokens).toBe(150);
     expect(doc?.steps.every(step => !step.metrics)).toBe(true);
+    const tokens = JSON.parse(await readFile(join(result.runDirectory, "metrics/efficiency/tokens.json"), "utf8")).data;
+    expect(tokens).toMatchObject({ cacheReadTokens: { total: 90 }, cacheWriteTokens: { total: 0 },
+      reasoningTokens: { total: 20 }, uncachedInputTokens: 30, cacheHitRate: 0.75, costUsd: { total: 0.012 },
+      modelUsage: { custom: { totalTokens: 150 } }, tokenAccountingCompleteness: 1 });
+    const report = await readFile(join(result.runDirectory, "report.md"), "utf8");
+    expect(report).toContain("| Cache Hit Rate | 75.00% | 75.00% |");
+    expect(report).toContain("| custom | 150 | 150 |");
     await expect(readFile(join(project, "agent.mjs"))).rejects.toMatchObject({ code: "ENOENT" });
   } finally {
     await rm(root, { recursive: true, force: true });

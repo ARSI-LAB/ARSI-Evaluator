@@ -1,3 +1,4 @@
+import { summarizeUsage } from "./usage.js";
 import { meterKey } from "../../core/results/meters.js";
 import { metricFile, definition } from "./files.js";
 import type { Metrics, MetricResults, PublishedMetric } from "../../core/contracts/metrics.js";
@@ -47,6 +48,8 @@ export async function aggregateMetrics(snapshot: ResultSnapshot, plugins: Metric
     }
     metrics["attempt-accounting"] = {
       meters: [...totals.values()],
+      ...((names.has("usage") || [...totals.values()].some(m => m.source === "executor" && m.unit === "token" && !m.stage)) &&
+        { usage: summarizeUsage(records, attempts.length) }),
       attempts: attempts.length,
       preparationDurationMs,
       durationMs: records.reduce((sum, record) => sum + record.durationMs, 0),

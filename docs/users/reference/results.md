@@ -77,6 +77,19 @@ With `evaluation.includeTaskAnswer` enabled, `result.payload.task` contains the 
 
 A solve includes the main agent, parallel and nested subagents, and model calls for retries or compaction that report usage. Verifier and LLM judge calls are separate. Count each request once, even when streamed frames, tool results and session summaries repeat its usage. OpenAI input includes cached tokens and output includes reasoning tokens. Anthropic input also counts cache reads and writes.
 
+| Question | Evidence |
+| --- | --- |
+| How much did the selected results use? | The final results row and `metrics/efficiency/tokens.json` |
+| How much did all attempts use, including retries? | The cumulative row and the `attempt-accounting` metric |
+| Which source supplied a solve's usage? | `result.payload.solve.observations.tokenAccounting`, when present |
+| Is an attempt complete? | `accounting.complete` and each `accounting.observations[].complete` |
+
+`covered` counts records with numeric values. `partialAttempts` counts those with incomplete accounting. For example, ten numeric totals with missing request usage in two attempts give ten covered and two partial records. Known values remain visible. Unknown fields stay `null`. Rebuilding old reports cannot recover missing calls.
+
+#### Selected results and all attempts
+
+The report compares one selected result per unit with all attempts, including earlier retries. SDK retries within one solve already contribute to that attempt. Inspect `data` in `metrics/efficiency/tokens.json` and `data.usage` in `metrics/execution/accounting.json` for the two columns.
+
 | Field in `result.payload.solve.usage` | Meaning |
 | --- | --- |
 | `inputTokens`, `outputTokens`, `totalTokens` | Input including cache, output including reasoning, and their sum. Input and output stay unknown when only a total is available. |
@@ -87,7 +100,12 @@ A solve includes the main agent, parallel and nested subagents, and model calls 
 
 An absent or null detail is unknown. Explicit zero counts are retained. When some requests lack a detail, the known subset cannot establish a solve-wide total for it. Across attempts, the report sums known values and shows partial coverage in parentheses. A dash means unknown.
 
+- `uncachedInputTokens` subtracts cache reads from input. `cacheHitRate` divides summed reads by summed input. Both require matching record coverage. The rate is unknown for zero input.
+- `tokenAccountingCompleteness` counts records with complete input, output and total counts, divided by selected units or by all attempts including uncollected ones. Optional details do not affect this ratio. For example, 49 complete attempts out of 50 yield 98%.
+
 **Which source wins?** The local relay takes precedence when every observed request has final counts. If a request lacks usage, the evaluator compares the known relay total with the native total, keeps the larger available total with its own breakdown and marks coverage incomplete. For example, 120 tokens at the relay and 150 in the native session yield 150, never 270. A solver with no relay coverage can supply native evidence. Optional details missing from the selected source stay unknown.
+
+Choice Logprobs counts each HTTP attempt with usage. Only the successful answer response contributes to its ATIF step. Pi ignores repeated response IDs and unconfirmed placeholder zeros for reasoning. A partial sum of step prices cannot establish the cost of the whole solve. `incompleteRecords` includes missing results. With selected units and no counts, completeness is 0% and token totals remain unknown.
 
 With a configured model service, built-in CLIs and Pi can meter requests routed through the evaluator relay. Hermes custom Chat Completions models and the JiuwenSwarm OpenAI route also use this relay. The default DeepAgents graph uses the relay for the main agent and delegates. It counts SDK retries that report usage, even when LangChain exposes a single model call. Relay totals and LangChain callback totals overlap, so only one is used. Custom graphs that bind their own models rely on callback coverage. DSH uses the relay for explicit Chat Completions, Responses and Messages endpoints without query strings or fragments. Its native provider routes use DSH model stream events. These events can omit reasoning tokens, zero cache counts or model names. Claude Code can fall back to cumulative `modelUsage` across models. Extensions, separate credentials and subscription clients that bypass the endpoint fall outside relay coverage. Reconcile incomplete runs with native usage and provider records. Dify and custom solvers depend on evidence supplied by the external runtime.
 

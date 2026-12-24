@@ -77,6 +77,19 @@ Harness 在作答时耗尽整题时限 `run.timeoutSeconds`，整题计有效零
 
 一次求解的统计范围包括主 Agent、并行或嵌套的子 Agent，以及运行时发起并返回用量的重试、上下文压缩等模型请求。Verifier 和 LLM Judge 的消耗不并入求解。一次模型请求只统计一次。流式响应中的反复上报、父会话的工具结果和原生累计快照不会再次累加。OpenAI 的缓存输入和推理输出已包含在对应字段中。Anthropic 的输入另含缓存读取和写入。
 
+| 要核对的内容 | 查看位置 |
+| --- | --- |
+| 当前选中结果的 Token | 报告的「最终结果」和 `metrics/efficiency/tokens.json` |
+| 包含历史重试的消耗 | 报告的「运行累计」和指标 `attempt-accounting` |
+| 单次求解的数据来源 | `result.payload.solve.observations.tokenAccounting`（可用时） |
+| 单次尝试是否完整 | `accounting.complete` 和各项 `accounting.observations[].complete` |
+
+`covered` 是有数值的记录数。`partialAttempts` 表示其中核算不完整的记录数。例如 10 题都返回总量，其中 2 题有请求未上报用量，覆盖数为 10，不完整数为 2。报告保留已知数值。未知数值为 `null`，不能当作零。旧结果不会凭空补齐缺失的子会话。
+
+#### 最终结果和运行累计
+
+报告将选中题目的最终结果和全部尝试并列展示。前者每题最多取一条记录，后者还包括历史尝试。一次尝试内部的 SDK 重试已计入该次求解。查看 `metrics/efficiency/tokens.json` 的 `data` 和 `metrics/execution/accounting.json` 的 `data.usage` 可获得两列数字。
+
 | `result.payload.solve.usage` 字段 | 含义 |
 | --- | --- |
 | `inputTokens`、`outputTokens`、`totalTokens` | 包含缓存的输入、包含推理的输出、输入与输出之和。仅有总数时，输入与输出保留未知。 |
@@ -87,7 +100,12 @@ Harness 在作答时耗尽整题时限 `run.timeoutSeconds`，整题计有效零
 
 原始记录中缺失或为 `null` 的细分项表示未知，明确上报的零会保留。同次求解的部分请求缺少某项明细时，不能将其余请求的该项小计当作求解合计。跨题汇总保留已知值，括号标记有明细的记录数和对应的基础记录数。报告用 `—` 表示未知。
 
+- `uncachedInputTokens` 为输入减去缓存读取量。`cacheHitRate` 为缓存读取量之和除以输入量之和。只有两者覆盖相同记录时才计算，输入合计为零时命中率未知。
+- `tokenAccountingCompleteness` 的分子为输入、输出和总量全部完整的记录数。最终结果的分母是选中题数，运行累计的分母是全部尝试数，包括未收集到结果的尝试。可选字段缺失不影响该比例。例如 50 次尝试有 49 次基础计数完整，运行累计完整率为 98%。
+
 **优先使用哪份统计？** 本地网关观察到的每次请求都有最终计数时，以网关合计为准。有请求缺少用量时，比较网关已知总量和原生总量，保留较大的一份及其明细，标记统计不完整。例如，网关只观察到 120 个 Token，原生会话记录 150 个，最终保留 150 个，两份用量不相加。没有经过网关的 Solver 可提供原生证据。所选来源未提供的明细保持未知。
+
+Choice Logprobs 分别统计每次返回用量的 HTTP 请求，只有成功回答对应的请求计入 ATIF 回答步骤。Pi 按响应 ID 去重，忽略无法确认的推理用量占位零值。仅部分步骤有价格时，不据此推算整次求解费用。`incompleteRecords` 包含未收集的结果。已选题但没有任何计数时，完整率为 0%，Token 总量未知。
 
 配置模型服务时，内置 CLI 和 Pi 可按经过评测代理的请求核算。Hermes 的自定义 Chat Completions 模型和 JiuwenSwarm 的 OpenAI 路径也使用该代理。DeepAgents 默认 Graph 的主 Agent 和子 Agent 共用评测代理。即使 LangChain 只记录一次模型调用，代理也会分别统计 SDK 重试中每次返回用量的请求。代理与 LangChain 回调的统计只取一份。自行绑定模型的自定义 Graph 依赖回调覆盖范围。DSH 对显式配置且不带查询参数和片段的 Chat Completions、Responses 和 Messages 端点使用评测代理。原生服务商路径沿用 DSH 模型流事件，这类事件可能缺少推理用量、值为零的缓存计数或模型名称。Claude Code 可回退到按模型累计的 `modelUsage`。代理无法观察绕过配置端点的扩展、独立凭据或订阅客户端的请求。无完整计数时应核对原生用量和服务方记录。Dify 和自定义 Solver 的统计取决于外部运行时提供的证据。
 

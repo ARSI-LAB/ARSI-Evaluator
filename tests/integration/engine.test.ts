@@ -377,7 +377,7 @@ test.each(["timeout", "cancel"])("a %s preserves observed ATIF totals as partial
     { id: "inputTokens", value: 12 }, { id: "outputTokens", value: 20 }, { id: "totalTokens", value: 32 },
     { id: "cost", value: 0.01, unit: "USD" }] });
   const snapshot = await components.store.snapshot();
-  expect(computeUsage(snapshot).totalTokens).toEqual({ total: 32, covered: 1 });
+  expect(computeUsage(snapshot).totalTokens).toEqual({ total: 32, covered: 1, partialAttempts: 1 });
   expect(snapshot.records).toEqual([result]);
 });
 
