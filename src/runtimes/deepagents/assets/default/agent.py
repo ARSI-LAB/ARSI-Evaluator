@@ -12,6 +12,8 @@ from deepagents import create_deep_agent
 from langchain_openai import ChatOpenAI
 
 ROOT = Path(__file__).resolve().parent
+# The default graph shares one OpenAI-compatible endpoint with its delegates.
+USE_MODEL_RELAY = True
 
 
 def components(role):

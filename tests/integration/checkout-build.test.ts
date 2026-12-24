@@ -34,6 +34,8 @@ async function fixture(): Promise<string> {
     await writeFile(join(assets, "launch.mjs"), "export {};\n");
   }
   await mkdir(join(root, "src/runtimes/shared/assets"), { recursive: true });
+  await cp(new URL("../../src/runtimes/shared/assets/model-relay.mjs", import.meta.url),
+    join(root, "src/runtimes/shared/assets/model-relay.mjs"));
   await writeFile(join(root, "src/runtimes/shared/assets/reasoning_effort.py"), "# Shared effort fixture\n");
   await writeFile(join(root, "src/runtimes/shared/assets/stage-attachments.mjs"), "export {};\n");
   await writeFile(join(root, "src/runtimes/pi/model-defaults.json"), "{}\n");

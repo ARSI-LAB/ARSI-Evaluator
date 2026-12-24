@@ -4,7 +4,7 @@ import { readFileSync, writeSync } from "node:fs";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { startModelRelay } from "./model-relay.mjs";
+import { startPolicyRelay } from "./model-policy.mjs";
 import { selectedCli, recordSelectedCli } from "./selected-cli.mjs";
 
 export const emit = event => writeSync(1, JSON.stringify(event) + "\n");
@@ -50,7 +50,7 @@ export async function launchCodeCli({ entry, native = false, enforceMaxTurns = f
   let options;
   try {
     resources = await taskServers(input, entry.includes("opencode-ai"));
-    if (!input.native) relay = await startModelRelay({
+    if (!input.native) relay = await startPolicyRelay({ outputDir: input.outputDir,
       api: input.api, baseUrl: input.baseUrl, apiKey: input.apiKey, token: input.token, maxTokens: input.maxTokens,
       completeWebTools: resources.completeWebTools, disableBuiltinTools: input.toolPolicy.tools === "none", disableMcp: input.toolPolicy.mcp === "disabled",
       isMcpTool: name => options?.isMcpTool ? options.isMcpTool(name) : name.startsWith("mcp__"),
@@ -94,8 +94,9 @@ export async function launchCodeCli({ entry, native = false, enforceMaxTurns = f
       child.stdin.on("error", error => { if (error.code !== "EPIPE") reject(error); });
     });
     try {
-      const result = await run({ child, exited, options, input, home });
-      emit({ type: "evaluator.result", ...result, usage: result.usage?.inputTokens === undefined ? (relay?.usage() ?? {}) : result.usage });
+      const result = await run({ child, exited, options, input, home, waitForActive: relay?.waitForActive });
+      emit({ type: "evaluator.result", ...result });
+      emit({ type: "evaluator.model_usage", ...await relay?.finish() });
     } finally {
       child.stdin.destroy();
       if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
@@ -126,7 +127,7 @@ export async function jsonlRun({ child, exited, options }, accept, finish) {
 }
 
 /** Native ACP transports initial images as content, independently of model tools. */
-export async function acpRun({ child, exited, input, options }) {
+export async function acpRun({ child, exited, input, options, waitForActive }) {
   let sequence = 0;
   let finalText = "";
   const pending = new Map();
@@ -202,6 +203,9 @@ export async function acpRun({ child, exited, input, options }) {
     ] });
     if (result.stopReason !== "end_turn") throw Error(`Native ACP stopped: ${result.stopReason}`);
     if (!finalText.trim()) throw Error("Native ACP completed without a final answer");
+    // ACP can return the answer while auxiliary requests are still active.
+    // Let the CLI finish those calls before the evaluator closes its session.
+    await waitForActive?.();
     if (initialized.agentCapabilities?.sessionCapabilities?.close) await send("session/close", { sessionId });
     child.stdin.end();
     await reader;

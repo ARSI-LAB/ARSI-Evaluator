@@ -5,10 +5,12 @@ type Accounting = NonNullable<ExecutionFacts["accounting"]>;
 export function tokenMeters({ usage, cost, currency, complete }: {
   usage: Usage; cost: number | null; currency: string | null; complete: boolean;
 }): Accounting {
-  const observations: MeterObservation[] = Object.entries(usage).map(([id, value]) =>
+  const { modelUsage, costUsd, ...tokens } = usage;
+  if (costUsd != null) { cost = costUsd; currency = "USD"; }
+  const observations: MeterObservation[] = Object.entries(tokens).map(([id, value]) =>
     ({ id, value, unit: "token", source: "executor", complete: complete && value !== null }));
   if (currency) observations.push({ id: "cost", value: cost, unit: currency, source: "executor", complete: complete && cost !== null });
-  return { observations, complete };
+  return { observations, complete, ...(modelUsage && { modelUsage }) };
 }
 
 export function meterValue(accounting: Accounting | undefined, id: string, unit = "token") {

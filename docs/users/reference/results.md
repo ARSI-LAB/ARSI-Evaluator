@@ -73,7 +73,60 @@ If `run.timeoutSeconds` expires during solving, Harness assigns a valid zero to 
 
 With `evaluation.includeTaskAnswer` enabled, `result.payload.task` contains the current prompt and any reference answer the benchmark permits it to disclose. Input attachment metadata is recorded separately in `result.payload.inputAttachments` regardless of that setting.
 
-After a unit timeout or cancellation, Harness reads any saved trajectory. For example, if it already reports 12 input tokens, 20 output tokens and USD 0.01, the record keeps these values and sets `accounting.complete` to `false`. Use the figures to reconcile observed usage. The provider’s records determine final charges. Check `assessment` separately for scoring.
+### Harness token usage
+
+A solve includes the main agent, parallel and nested subagents, and model calls for retries or compaction that report usage. Verifier and LLM judge calls are separate. Count each request once, even when streamed frames, tool results and session summaries repeat its usage. OpenAI input includes cached tokens and output includes reasoning tokens. Anthropic input also counts cache reads and writes.
+
+| Question | Evidence |
+| --- | --- |
+| How much did the selected results use? | The final results row and `metrics/efficiency/tokens.json` |
+| How much did all attempts use, including retries? | The cumulative row and the `attempt-accounting` metric |
+| Which source supplied a solve's usage? | `result.payload.solve.observations.tokenAccounting`, when present |
+| Is an attempt complete? | `accounting.complete` and each `accounting.observations[].complete` |
+
+`covered` counts records with numeric values. `partialAttempts` counts those with incomplete accounting. For example, ten numeric totals with missing request usage in two attempts give ten covered and two partial records. Known values remain visible. Unknown fields stay `null`. Rebuilding old reports cannot recover missing calls.
+
+#### Selected results and all attempts
+
+The report compares one selected result per unit with all attempts, including earlier retries. SDK retries within one solve already contribute to that attempt. Inspect `data` in `metrics/efficiency/tokens.json` and `data.usage` in `metrics/execution/accounting.json` for the two columns.
+
+| Field in `result.payload.solve.usage` | Meaning |
+| --- | --- |
+| `inputTokens`, `outputTokens`, `totalTokens` | Input including cache, output including reasoning, and their sum. Input and output stay unknown when only a total is available. |
+| `cacheReadTokens`, `cacheWriteTokens` | Cached reads and writes within input. Uncached input includes new cache writes. |
+| `reasoningTokens` | Reasoning within output. Never add these subsets to the total again. |
+| `costUsd` | A reported USD charge with a reliable basis. No prices are inferred from model names. |
+| `modelUsage` | Counts by known model identifier. Calls without a model name still contribute to overall usage, so the breakdown may cover fewer calls. |
+
+An absent or null detail is unknown. Explicit zero counts are retained. When some requests lack a detail, the known subset cannot establish a solve-wide total for it. Across attempts, the report sums known values and shows partial coverage in parentheses. A dash means unknown.
+
+- `uncachedInputTokens` subtracts cache reads from input. `cacheHitRate` divides summed reads by summed input. Both require matching record coverage. The rate is unknown for zero input.
+- `tokenAccountingCompleteness` counts records with complete input, output and total counts, divided by selected units or by all attempts including uncollected ones. Optional details do not affect this ratio. For example, 49 complete attempts out of 50 yield 98%.
+
+**Which source wins?** The local relay takes precedence when every observed request has final counts. If a request lacks usage, the evaluator compares the known relay total with the native total, keeps the larger available total with its own breakdown and marks coverage incomplete. For example, 120 tokens at the relay and 150 in the native session yield 150, never 270. A solver with no relay coverage can supply native evidence. Optional details missing from the selected source stay unknown.
+
+Choice Logprobs counts each HTTP attempt with usage. Only the successful answer response contributes to its ATIF step. Pi ignores repeated response IDs and unconfirmed placeholder zeros for reasoning. A partial sum of step prices cannot establish the cost of the whole solve. `incompleteRecords` includes missing results. With selected units and no counts, completeness is 0% and token totals remain unknown.
+
+With a configured model service, built-in CLIs and Pi can meter requests routed through the evaluator relay. Hermes custom Chat Completions models and the JiuwenSwarm OpenAI route also use this relay. The default DeepAgents graph uses the relay for the main agent and delegates. It counts SDK retries that report usage, even when LangChain exposes a single model call. Relay totals and LangChain callback totals overlap, so only one is used. Custom graphs that bind their own models rely on callback coverage. DSH uses the relay for explicit Chat Completions, Responses and Messages endpoints without query strings or fragments. Its native provider routes use DSH model stream events. These events can omit reasoning tokens, zero cache counts or model names. Claude Code can fall back to cumulative `modelUsage` across models. Extensions, separate credentials and subscription clients that bypass the endpoint fall outside relay coverage. Reconcile incomplete runs with native usage and provider records. Dify and custom solvers depend on evidence supplied by the external runtime.
+
+The relay registers requests at dispatch and waits up to five seconds on normal exit. It includes usage from failed responses and counts subsequent retries separately. Explicit rejections without usage can be excluded. Uncertain outcomes such as gateway timeouts leave coverage partial. If Chat Completions or Messages ends with only intermediate counts, the report retains those values and `provisional` counts the affected requests. A step with missing usage makes the combined accounting partial. Custom JSON programs can [report an inclusive total](../solvers.md).
+
+After timeout or cancellation, Harness recovers one set of counters from `agent/model-usage.json` or saved trajectory metrics, even when grading continues. For example, if 12 input tokens, 20 output tokens and USD 0.01 were recorded, the report retains these values and sets `accounting.complete` to `false`. Usage that arrives after process exit may be unavailable. Check provider records for charges and `assessment` for scoring.
+
+#### Inspecting usage for a model call
+
+In `agent/trajectory.json`, inspect steps with `source: "agent"`. Under `steps[].metrics`, `prompt_tokens` includes cached input, `completion_tokens` counts output and `cached_tokens` identifies cache reads already included in the input. Steps can also include `cache_write_tokens` and `reasoning_tokens`. An absent field means the value or its owner is unknown. For repeated snapshots of one response, each field keeps its latest valid value. Parallel tool calls and transcript replay do not add another copy of the same usage.
+
+`final_metrics.total_cached_tokens` uses the solve's cache reads, including those of unexpanded children. When that counter is unavailable, the deduplicated step cache reads provide a partial sum. Do not add it to input or total tokens.
+
+| Evidence | Step attribution |
+| --- | --- |
+| Assistant messages from Pi, SimpleAgent, Claude Code, CodeBuddy and Hermes | Use message-level usage when supplied. Snapshots with the same message ID contribute once. For Claude Code with a relay, only the final provider usage matched by message ID counts. CodeBuddy's zero placeholder for unreported cache writes is omitted. |
+| DSH, DeepAgents, Qwen Code and JiuwenSwarm | Use a live message or a model call with a unique step owner. Omit ambiguous interleaved calls. DSH multimodal traces attach the last assistant message's usage only when its text matches the final answer. |
+| Choice Logprobs | Attribute the single request to its answer step. |
+| Codex, Trae, MiniMax Code, OpenCode, Kimi Code, Z Code, Custom and Dify | Keep turn, session, workflow and program totals off the final answer step. A message may carry its own usage when available. |
+
+Use `final_metrics` and attempt `accounting` for the whole solve. Delegates, retries and compaction may only appear in the total. For example, two parent steps using 110 and 330 tokens and an unexpanded delegate using 220 yield a step sum of 440 and a solve total of 660. Never add the two totals together.
 
 Here is an excerpt from a graded response.
 

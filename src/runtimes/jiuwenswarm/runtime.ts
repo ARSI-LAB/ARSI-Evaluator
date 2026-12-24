@@ -1,4 +1,4 @@
-import { searchToolFiles } from "../shared/task-resource-files.js";
+import { pythonRelayFiles, searchToolFiles } from "../shared/task-resource-files.js";
 import type { ErrorCode } from "../../core/errors/registry.js";
 import { createHash } from "node:crypto";
 import { access, constants, readFile, readdir, realpath } from "node:fs/promises";
@@ -208,7 +208,7 @@ export async function resolveJiuwenswarmCommand(
 export async function jiuwenswarmRuntimeInstallation(signal: AbortSignal): Promise<RuntimeInstallation> {
   signal.throwIfAborted();
   const files = [...await stagingFiles(new URL("./assets/install.mjs", import.meta.url), ["yaml"]), ...searchToolFiles(),
-    { source: jiuwenswarmMultimodalRunner, target: "jiuwenswarm/multimodal-runner.py" }, jiuwenswarmToolPolicy];
+    { source: jiuwenswarmMultimodalRunner, target: "jiuwenswarm/multimodal-runner.py" }, jiuwenswarmToolPolicy, ...pythonRelayFiles("jiuwenswarm")];
   const hash = createHash("sha256").update("jiuwenswarm-runtime-sdk-1");
   for (const file of files) {
     hash.update(file.target);
@@ -305,7 +305,7 @@ export async function jiuwenswarmDockerRuntimeInstallation(
     ...stagingAssets,
     ...searchToolFiles(),
     { source: jiuwenswarmMultimodalRunner, target: "jiuwenswarm/multimodal-runner.py" },
-    jiuwenswarmToolPolicy,
+    jiuwenswarmToolPolicy, ...pythonRelayFiles("jiuwenswarm"),
     { source: jiuwenswarmRewriteRequirements, target: "jiuwenswarm/rewrite-requirements.mjs" },
     { source: jiuwenswarmRwLockProbe, target: "jiuwenswarm/probe-rwlock.py" },
     ...(selection?.files ?? JIUWENSWARM_DOCKER_SOURCE_ENTRIES.map(entry => ({

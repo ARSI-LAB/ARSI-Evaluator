@@ -11,11 +11,17 @@ export type RunPluginEntry = {
   bundledVersion?: string;
 };
 
-export type Usage = {
+export type TokenCounts = {
   inputTokens: number | null;
   outputTokens: number | null;
   totalTokens: number | null;
+  cacheReadTokens?: number | null;
+  cacheWriteTokens?: number | null;
+  reasoningTokens?: number | null;
+  costUsd?: number | null;
 };
+
+export type Usage = TokenCounts & { modelUsage?: Record<string, TokenCounts> };
 
 export type AttemptKey = {
   runId: string;
@@ -78,7 +84,7 @@ export type ExecutionFacts = {
   cleanup?: { budgetMs: number; completed: number; issues: import("./resources.js").CleanupEvent[]; quarantine?: string };
   cleanupStatus: "cleaned" | "unconfirmed";
   stages?: { name: string; sequence?: number; durationMs: number }[];
-  accounting?: { observations: MeterObservation[]; complete: boolean };
+  accounting?: { observations: MeterObservation[]; complete: boolean; modelUsage?: Record<string, TokenCounts> };
   errors: Failure[];
   warnings?: Warning[];
   collection: Collection;

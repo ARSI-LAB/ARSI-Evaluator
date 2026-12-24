@@ -105,6 +105,7 @@ export class CustomSolver implements Solver {
       await writer.append("start", { solver: "custom", prompt: task.prompt });
       await writeFile(events, JSON.stringify({ event: "start", unitId: task.id }) + "\n", { mode: 0o600, signal });
       const result = await this.execute(task, session, signal);
+      if (result.usage.totalTokens !== null) await writer.append("usage", { ...result.usage, authoritative: true }, true);
       await writer.append("end", { status: "completed", finalText: result.finalText });
       await writeFile(events, JSON.stringify({ event: "end", finalText: result.finalText }) + "\n", {
         flag: "a",

@@ -1,3 +1,5 @@
+import { validUsage } from "../../core/results/usage.js";
+import type { Usage } from "../../core/contracts/result.js";
 import { EvaluatorError } from "../../core/errors/evaluator-error.js";
 import { expectRecord, rejectUnknown } from "../../core/validation/input.js";
 import type { ProcessHandle } from "../../core/contracts/environment.js";
@@ -31,6 +33,19 @@ async function collect(stream: AsyncIterable<Uint8Array>, keep: boolean) {
   return Buffer.concat(chunks).toString("utf8").trim();
 }
 
+function customUsage(value: unknown): Usage {
+  if (value && typeof value === "object" && "inputTokens" in value && "outputTokens" in value) {
+    const { inputTokens, outputTokens } = value;
+    if (typeof inputTokens === "number" && typeof outputTokens === "number"
+      && [inputTokens, outputTokens, inputTokens + outputTokens].every(n => Number.isSafeInteger(n) && n >= 0)) {
+      const totalTokens = inputTokens + outputTokens;
+      const usage = { ...value, totalTokens };
+      if ((!("totalTokens" in value) || value.totalTokens === totalTokens) && validUsage(usage)) return usage;
+    }
+  }
+  throw new EvaluatorError("SOLVER_PROTOCOL_INVALID", "Expected nonnegative custom usage counters with a consistent total");
+}
+
 export async function consume(handle: ProcessHandle, format: string, signal: AbortSignal, secret?: string) {
   try {
     const [out, , exit] = await Promise.all([collect(handle.stdout, true), collect(handle.stderr, false), handle.done]);
@@ -38,16 +53,23 @@ export async function consume(handle: ProcessHandle, format: string, signal: Abo
     if (exit.code !== 0)
       throw new EvaluatorError("SOLVER_PROCESS_CRASHED", "Custom program exited with " + (exit.code ?? exit.signal));
     let answer: unknown = out;
+    let usage: Usage = { inputTokens: null, outputTokens: null, totalTokens: null };
     if (format === "json") {
+      let result: unknown;
       try {
-        answer = JSON.parse(out)?.finalText;
+        result = JSON.parse(out);
       } catch {
         throw new EvaluatorError("SOLVER_PROTOCOL_INVALID", "Expected JSON with finalText");
       }
+      answer = result && typeof result === "object" && "finalText" in result ? result.finalText : undefined;
+      if (result && typeof result === "object" && "usage" in result) usage = customUsage(result.usage);
     }
-    if (typeof answer !== "string" || !answer.trim() || (secret && answer.includes(secret)))
+    if (typeof answer !== "string" || !answer.trim() ||
+        (secret && (answer.includes(secret) || Object.keys(usage.modelUsage ?? {}).some(name => name.includes(secret)))))
       throw new EvaluatorError("SOLVER_PROTOCOL_INVALID", "Expected a nonempty credential-free custom answer");
-    return { finalText: answer.trim(), usage: { inputTokens: null, outputTokens: null, totalTokens: null } };
+    const reported = usage.totalTokens !== null;
+    return { finalText: answer.trim(), usage,
+      ...(reported && { observations: { tokenAccounting: { source: "custom", complete: true } } }) };
   } catch (error) {
     await handle.stop(1000);
     signal.throwIfAborted();

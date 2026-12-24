@@ -205,6 +205,8 @@ environment: local
 ```
 
 - 默认把完整提示和一个换行符写入标准输入，读取最多 4 MiB 的 UTF-8 标准输出。使用 `invocation.args: ["--task", "{task}"]` 可把题目作为单个参数传入，避免 shell 展开。`input: json` 改为发送包含 `id`、`prompt` 和可选 `payload` 的一行 JSON。`output: json` 要求输出对象的 `finalText` 为非空字符串。调试信息写入标准错误。非零退出、空答案、无效 JSON 和超限输出均判为执行失败。
+- 自定义程序可用 `output: json` 返回整次求解的用量，例如 `{"finalText":"ok","usage":{"inputTokens":120,"outputTokens":30,"totalTokens":150}}`。程序负责合并主调用和子调用，每次请求只算一次。输入和输出必须是非负安全整数，合计也须在安全整数范围内。`totalTokens` 可省略，填写时须等于两者之和。无效的 `usage` 会导致协议错误。纯文本或省略 `usage` 时用量未知。
+- `usage` 可选填 `cacheReadTokens`、`cacheWriteTokens`、`reasoningTokens`、`costUsd` 和 `modelUsage`。按模型拆分时，每个模型的值包含输入、输出和总量三项，可带相同的数值明细。每个模型的总量须等于输入加输出，按模型汇总的各项 Token 数不能超过整次求解中对应的已知计数。缺失明细留空，详见[用量统计](reference/results.zh-CN.md)。
 - `runtime.entry.executable` 可以是 `python`、`python3`、`node` 或工程内相对路径。脚本入口的第一个参数是工程内脚本路径。编译工程可增加 `runtime.build: [{ executable: cargo, args: [build, --release] }]`，入口设为 `{ executable: target/release/my-agent }`。构建命令按顺序在安装副本中执行，可指定相对 `cwd`。自备工具链和依赖。未指定 `runtime.portable` 时，运行 Python 脚本需要任务镜像提供解释器。[可分发的 Python 工程](deployment/custom-artifacts.zh-CN.md)使用固定版本的专用解释器。仅使用可信程序和构建命令。
 - 程序可以从 `ARSI_PROJECT_DIR` 定位工程。可选的 `resources.path` 提供 `skills/<name>/SKILL.md`，程序自行读取 `ARSI_SKILLS_DIR` 下的技能。没有额外技能时不设置该变量。运行记录包括调用起止和最终答案，程序内部的工具事件与 token 用量不会自动推断。
 - 无需模型的程序可以省略 `services`。若程序要使用评测服务，请配置 `services` 和 `invocation.modelEnv: true`，仅求解进程获得 `MODEL_NAME`、`MODEL_API_KEY` 和已配置的 `MODEL_ENDPOINT`。密钥用环境引用，禁止在输出或参数中打印。自研程序没有官方版本通道。复杂交互可用[外部 Solver 插件](../development/external-plugins.md)。
@@ -426,6 +428,10 @@ Harness 默认用 `simpleagent`。MMLU 预设 `choice-logprobs`，需要模型�
 即使用 Docker 执行任务，作答插件仍可能在宿主进程中运行，通过执行环境调用工具。作答组件只能读取公开输入。题库或私有验证器负责判分。查看答案和判定时读[结果文件](reference/results.zh-CN.md)。
 
 ## 模型服务与独立裁判
+
+对支持的端点，评测器会在求解时启动本地网关，无需另行部署。网关替换本地认证凭据，转发原生请求体和响应流，从响应副本读取用量。它保留客户端的 `stream_options.include_usage` 设置，服务端报错时交由客户端决定是否重试。服务端未返回用量时，[统计结果](reference/results.zh-CN.md)可能不完整。
+
+生成限额、工具限制和搜索补充由独立的评测策略负责。策略生效时可能调整请求或检查工具事件。运行原生基线时，请核对题库的工具限制，并留空可选的覆盖参数。
 
 这是同时声明被测模型和 Judge 的完整两题示例：
 

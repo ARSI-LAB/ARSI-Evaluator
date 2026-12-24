@@ -1,3 +1,4 @@
+import { validUsage } from "../../core/results/usage.js";
 import { parseInputModalities, parseTaskAttachments } from "../../core/validation/multimodal.js";
 import { parseReasoningEffort } from "../../core/validation/reasoning-effort.js";
 import { parseEncodedAttachments, type EncodedAttachment } from "../multimodal/wire.js";
@@ -259,25 +260,29 @@ export function parseRunnerOutput(value: unknown): RunnerOutput {
   if (root.type !== "result") throw new TypeError("runner output type is not recognized");
   fields(root, ["schemaVersion", "type", "result"], "runner output");
   const result = record(root.result, "runner output.result");
-  fields(result, ["finalText", "usage"], "runner output.result");
+  fields(result, ["finalText", "usage", "observations"], "runner output.result");
   const usage = record(result.usage, "runner output.result.usage");
-  fields(usage, ["inputTokens", "outputTokens", "totalTokens"], "runner output.result.usage");
+  fields(usage, ["inputTokens", "outputTokens", "totalTokens", "cacheReadTokens", "cacheWriteTokens", "reasoningTokens", "costUsd", "modelUsage"], "runner output.result.usage");
   const token = (item: unknown, path: string): number | null => {
     if (item === null) return null;
     if (!Number.isSafeInteger(item) || (item as number) < 0)
       throw new TypeError(`${path} must be a non-negative integer or null`);
     return item as number;
   };
+  const measured = {
+    ...usage,
+    inputTokens: token(usage.inputTokens, "runner output.result.usage.inputTokens"),
+    outputTokens: token(usage.outputTokens, "runner output.result.usage.outputTokens"),
+    totalTokens: token(usage.totalTokens, "runner output.result.usage.totalTokens"),
+  };
+  if (!validUsage(measured)) throw new TypeError("Invalid runner output.result.usage details");
   return {
     schemaVersion: 1,
     type: "result",
     result: {
+      ...(result.observations !== undefined && { observations: jsonRecord(result.observations, "runner output.result.observations") }),
       finalText: typeof result.finalText === "string" ? result.finalText : text(result.finalText, "runner output.result.finalText"),
-      usage: {
-        inputTokens: token(usage.inputTokens, "runner output.result.usage.inputTokens"),
-        outputTokens: token(usage.outputTokens, "runner output.result.usage.outputTokens"),
-        totalTokens: token(usage.totalTokens, "runner output.result.usage.totalTokens"),
-      },
+      usage: measured,
     },
   };
 }

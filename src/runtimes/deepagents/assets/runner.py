@@ -29,6 +29,7 @@ import subprocess
 import sys
 import threading
 import uuid
+from contextlib import ExitStack
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -76,6 +77,9 @@ def _usage_record(usage_metadata) -> dict | None:
         cache_write = details.get("cache_write")
         if isinstance(cache_write, int):
             record["cacheWriteTokens"] = cache_write
+    output_details = usage_metadata.get("output_token_details")
+    if isinstance(output_details, dict) and isinstance(output_details.get("reasoning"), int):
+        record["reasoningTokens"] = output_details["reasoning"]
     return record
 
 
@@ -103,7 +107,7 @@ def _message_role(msg) -> str:
     return str(getattr(msg, "type", type(msg).__name__.lower()))
 
 
-async def _run(graph_dir: Path, factory_module: str, emitter: Emitter) -> int:
+async def _run(graph_dir: Path, factory_module: str, emitter: Emitter, stack: ExitStack) -> int:
     request = json.loads(sys.stdin.read())
     task = request["prompt"]
     media = request.get("media", [])
@@ -151,6 +155,16 @@ async def _run(graph_dir: Path, factory_module: str, emitter: Emitter) -> int:
     sys.modules[spec.name] = composition
     spec.loader.exec_module(composition)
 
+    # Bind before constructing ChatOpenAI. One LangChain run can issue several
+    # billable HTTP requests when the SDK retries, including inside a delegate.
+    if getattr(composition, "USE_MODEL_RELAY", False) and "EVALUATOR_RELAY_NODE" in os.environ and "OPENAI_BASE_URL" in os.environ:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from model_usage import model_relay
+
+        service = stack.enter_context(model_relay(os.environ["OPENAI_BASE_URL"], os.environ.pop("OPENAI_API_KEY")))
+        os.environ["OPENAI_BASE_URL"] = service["endpoint"]
+        os.environ["OPENAI_API_KEY"] = service["token"]
+
     try:
         from langchain.agents.middleware import AgentMiddleware
     except ModuleNotFoundError:  # dependency-free fixture graphs
@@ -183,8 +197,17 @@ async def _run(graph_dir: Path, factory_module: str, emitter: Emitter) -> int:
                 if _message_role(message) != "ai":
                     continue
                 content = _serialize_content(message.content)
-                if content.strip():
-                    emitter.trace("message", {"role": "assistant", "content": content})
+                calls = getattr(message, "tool_calls", None) or []
+                if content.strip() or calls:
+                    # The graph later replays this message in step_end. Attach
+                    # its own inclusive usage here, including tool-only turns.
+                    data = {"role": "assistant", "content": content, "tool_calls": calls}
+                    usage = _usage_record(getattr(message, "usage_metadata", None))
+                    if usage is not None:
+                        data["usage"] = usage
+                    if getattr(message, "id", None):
+                        data["id"] = message.id
+                    emitter.trace("message", data)
                     self.messages.add(self.message_key(message))
             return response
 
@@ -327,7 +350,40 @@ async def _run(graph_dir: Path, factory_module: str, emitter: Emitter) -> int:
         else:
             content.append({"type": "image_url", "image_url": {"url": uri}})
     state = {"messages": [("user", content if media else task)]}
+    # LangGraph inherits callbacks into parallel/nested tasks. Only terminal
+    # model runs count, not outer chains, streamed deltas or tool replies.
+    calls = {}
+
+    def publish_usage():
+        known = [usage for usage in calls.values() if usage is not None]
+        emitter.emit({
+            "type": "evaluator.model_usage", "requests": len(calls), "reported": len(known),
+            "usage": {key: sum(item[key] for item in known)
+                      for key in ("inputTokens", "outputTokens", "cacheReadTokens", "cacheWriteTokens", "reasoningTokens")
+                      if known and all(key in item for item in known)},
+        })
+        emitter.flush()
+
+    if hasattr(graph, "with_config"):
+        from langchain_core.callbacks import BaseCallbackHandler
+
+        class RequestUsage(BaseCallbackHandler):
+            run_inline = True
+
+            def on_chat_model_start(self, serialized, messages, *, run_id, **kwargs):
+                calls.setdefault(run_id, None)
+
+            def on_llm_start(self, serialized, prompts, *, run_id, **kwargs):
+                calls.setdefault(run_id, None)
+
+            def on_llm_end(self, response, *, run_id, **kwargs):
+                message = response.generations[0][0].message
+                calls[run_id] = _usage_record(getattr(message, "usage_metadata", None))
+                publish_usage()
+
+        graph = graph.with_config(callbacks=[RequestUsage()])
     result = await graph.ainvoke(state) if hasattr(graph, "ainvoke") else graph.invoke(state)
+    publish_usage()
 
     messages = list(result.get("messages", []))
     final_msg = None
@@ -424,7 +480,8 @@ def main() -> int:
 
     emitter = Emitter()
     try:
-        return asyncio.run(_run(Path(args.graph_dir).resolve(), args.factory_module, emitter))
+        with ExitStack() as stack:
+            return asyncio.run(_run(Path(args.graph_dir).resolve(), args.factory_module, emitter, stack))
     except BaseException as error:  # noqa: BLE001 - the protocol owns failure reporting
         emitter.emit({"type": "error", "message": f"{type(error).__name__}: {error}"})
         emitter.flush()

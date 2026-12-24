@@ -221,6 +221,16 @@ Cordis Solver 工厂注入运行时提供者。各 CLI 的 `adapter.ts` 描述�
 
 提交端通过 `solverRuntimeInput` 准备运行时输入。支持版本选择的适配器在省略配置或指定 `latest` 时查询发布源，把具体版本、安装锁或源码提交一起归档。静态检查只展示选择策略，Worker、续跑和补测不再查询最新版本。可移植配置保留选择语义，归档摘要和相对入口通过 `solverRuntime` 传输。协调端和节点显式注入 `solverRuntimeBinding`。通用 `resolvePath` 只解析实验路径。运行目录保留私有归档供补测，Jobs 网关不将其作为普通报告文件下载。Worker 严格核对完整来源记录，续跑在来源与依赖相同时允许更新启动器。
 
+### Harness 模型用量
+
+运行时以求解为边界采集原生模型流、回调或模型代理响应，覆盖同一路径的子 Agent。`SolveResult.usage` 返回一组一致的数值，`observations.tokenAccounting` 记录来源和完整性。模型代理的 `requests` 统计需要核算的请求，`reported` 统计已收到最终用量的请求，可选的 `provisional` 统计仅有中间用量的请求。后续累计帧只替换同一请求的贡献。确认终态时将该请求从临时计数转入最终计数。
+
+模型代理在发送时登记请求，排除计数接口。先解析失败响应中的用量，再排除未上报用量的明确拒绝。正常结束用 `finish()` 停止接收新请求并最多等待 5 秒，强制关闭用 `close()` 中止在途请求。代理和 DSH 通过原子替换写入 `agent/model-usage.json`。DSH 在交出用量帧前保存快照，DeepAgents 按模型运行 ID 更新累计用量。Hermes 和 JiuwenSwarm 从完整 stderr 流中提取控制记录，诊断日志单独限长。
+
+超时后继续评分会生成占位结果，和未返回结果一样需要恢复计数。Claude Code 失败时优先保存 `modelUsage`，缺失时按消息 ID 合并重复快照。ATIF v1.7 的 `final_metrics.extra.authoritative` 标记已核对的 Token 合计，恢复时直接采用它，避免重复的助手步骤放大用量。多步任务先逐步恢复并核对各字段，再汇总，不能用最后一步的检查点覆盖合计。
+
+`collectAttemptAccounting` 保留已核定的用量，避免重复的 ATIF 明细放大总数。多步任务按步骤汇总。未完成或缺少完整证据的尝试保留已知值并标记不完整。统计与重试口径见[结果指南](../users/reference/results.zh-CN.md)。
+
 ## 补测、Ray 与 Docker
 
 Engine 在 `admitRetryRequests` 中读取结果、检查资格、预留队列并填写请求绑定。`prepareRetryTask` 为新的 attempt 重新规划并准备依赖。内部队列把任务和准备结果一起传递，区分按需准备、已生成描述、依赖就绪和准备失败。执行器通过 `attemptId` 取回本次准备结果。流水线的就绪时间只属于对应的 attempt。 [准备状态定义](../../src/core/preparation/task-preparation.ts)

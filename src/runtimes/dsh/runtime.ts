@@ -62,11 +62,11 @@ export async function describeDshRuntime(
   const toolPolicy = dshToolPolicyRuntimeFile();
   await hashRuntimeSource(hash, toolPolicy.source, signal);
   const staging = await stagingFiles(new URL("./assets/install.mjs", import.meta.url));
-  for (const file of [...staging, ...searchFiles()]) await hashRuntimeSource(hash, file.source, signal);
+  for (const file of [...staging, ...supportFiles()]) await hashRuntimeSource(hash, file.source, signal);
   return { localDsh, version: localDsh.version, installation: {
     id: `external-dsh:${JSON.stringify(localDsh)}:${hash.digest("hex")}`,
     cacheName: "dsh-external",
-    files: [...staging, outputHook, mediaRunner, toolPolicy, ...searchFiles()], commands: [], probes: [stagingProbe("dsh/assets/install.mjs")],
+    files: [...staging, outputHook, mediaRunner, toolPolicy, ...supportFiles()], commands: [], probes: [stagingProbe("dsh/assets/install.mjs")],
   } };
 }
 
@@ -115,8 +115,9 @@ export function dshOutputRuntimeFile(): { source: string; target: string } {
   return { source: fileURLToPath(new URL("./assets/output-hook.mjs", import.meta.url)), target: "dsh-output-hook.mjs" };
 }
 
-function searchFiles() {
-  return ["runtimes/dsh/assets/search.mjs", "infrastructure/network/web-search.mjs", "infrastructure/network/web-fetch.mjs"].map(target => ({
+function supportFiles() {
+  return ["runtimes/dsh/assets/relay.mjs", "runtimes/shared/assets/model-relay.mjs",
+    "runtimes/dsh/assets/usage.mjs", "runtimes/dsh/assets/search.mjs", "infrastructure/network/web-search.mjs", "infrastructure/network/web-fetch.mjs"].map(target => ({
     source: fileURLToPath(new URL("../../" + target, import.meta.url)), target,
   }));
 }
@@ -132,7 +133,7 @@ export async function dshRuntimeInstallation(signal: AbortSignal, version = DSH_
     { source: directory ? join(directory, "package-lock.json") : fileURLToPath(new URL("./assets/runtime-lock.json", import.meta.url)), target: "package-lock.json" },
     dshOutputRuntimeFile(),
     dshToolPolicyRuntimeFile(),
-    ...searchFiles(),
+    ...supportFiles(),
     { source: fileURLToPath(new URL("./assets/multimodal-runner.mjs", import.meta.url)), target: "dsh-multimodal-runner.mjs" },
     ...await stagingFiles(new URL("./assets/install.mjs", import.meta.url)),
   ];

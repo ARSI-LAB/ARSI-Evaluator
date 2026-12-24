@@ -206,6 +206,7 @@ describe("native Harness Dify workflow", () => {
       extra: { run_id: "eval-run-1", task_id: "task-1", attempt_id: "attempt-1", complete: true, status: "succeeded" },
       final_metrics: { extra: { total_tokens: 123 } } });
     expect(doc.steps.at(-1)).toMatchObject({ source: "agent", message: "report body" });
+    expect(doc.steps.at(-1)).not.toHaveProperty("metrics");
     const session = JSON.parse(await readFile(join(context.paths.execution, "session.jsonl"), "utf8")) as Record<string, unknown>;
     expect(session).toMatchObject({ kind: "dify", difyRunId: "dify-run-1", appId: "app-installed-1" });
   });

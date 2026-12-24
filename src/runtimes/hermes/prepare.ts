@@ -206,6 +206,9 @@ export async function prepareHermes(
               ...env,
               HERMES_HOME: state,
               HERMES_YOLO_MODE: "1",
+              ...(model.api === "openai-completions" && model.endpoint && {
+                EVALUATOR_RELAY_OUTPUT_DIR: session.executionOutputDir, EVALUATOR_RELAY_NODE: node, EVALUATOR_HERMES_ENDPOINT: model.endpoint,
+              }),
               OFFICE_AGENT_WORKDIR: path(state, "work", "office-agent"),
               EVALUATOR_HERMES_LIVE_EVENT_ID: liveEventId,
               [HERMES_AUTH_ENV]: preparation.auth.value,

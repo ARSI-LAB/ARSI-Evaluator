@@ -41,7 +41,7 @@ export function inspectDependencies(directory = root) {
   const src = resolve(directory, "src");
   const files = readdirSync(src, { recursive: true }).map(portable).filter(file =>
     /\.(?:ts|mjs|js)$/.test(file) &&
-    (!file.includes("/assets/") || /\/assets\/(?:resources|install)\.mjs$/u.test(file)));
+    (!file.includes("/assets/") || ["runtimes/shared/assets/model-relay.mjs", "runtimes/shared/assets/model-policy.mjs"].includes(file) || /\/assets\/(?:resources|install)\.mjs$/u.test(file)));
   const config = portable(resolve(directory, "tsconfig.dependencies.json"));
   const api = new API({ cwd: directory, fs: {
     fileExists: file => portable(file) === config ? true : undefined,

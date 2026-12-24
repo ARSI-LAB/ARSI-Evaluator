@@ -86,8 +86,8 @@ test.skipIf(!dockerEnabled || !hostUv)(
         });
         expect(result.finalText).toContain(`Answer: ${marker}`);
         // Fixture script: step 1 (in 5/out 4/total 9, no cache details) and
-        // step 2 (in 11/out 7/total 18, cache 3/2) — input stays unknown.
-        expect(result.usage).toEqual({ inputTokens: null, outputTokens: 11, totalTokens: 27 });
+        // step 2 (in 11/out 7/total 18, cache 3/2). Both inputs already include cache.
+        expect(result.usage).toEqual({ inputTokens: 16, outputTokens: 11, totalTokens: 27 });
 
         // The fixture graph's write_file round-trip must have landed in the
         // container task workspace (LocalShellBackend, cwd = workdir).

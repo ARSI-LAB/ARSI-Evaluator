@@ -96,17 +96,48 @@ export function renderMetrics(metrics: MetricResults, rendered: readonly string[
   const cumulative = object(metrics["attempt-accounting"]);
   const tokens = Array.isArray(cumulative?.meters) ? cumulative.meters.map(object).filter(m =>
     m?.source === "executor" && m.unit === "token" && !m.stage && typeof m.id === "string") : [];
-  const cumulativeTokens = tokens.length ? Object.fromEntries(tokens.map(m => [String(m?.id),
-    { ...m, partialAttempts: cumulative?.partialAttempts ?? null }])) : undefined;
+  const cumulativeTokens = object(cumulative?.usage) ?? (tokens.length ? Object.fromEntries(tokens.map(m => [String(m?.id),
+    { ...m, partialAttempts: cumulative?.partialAttempts ?? null }])) : undefined);
   if (usage || cumulativeTokens) {
-    lines.push("### 模型用量", "", "| 范围 | 输入 token | 输出 token | 总 token | 覆盖记录 | 不完整记录 |",
-      "| --- | --- | --- | --- | --- | --- |");
-    for (const [label, value, selected] of [["最终结果", usage, usage?.selected], ["运行累计", cumulativeTokens, cumulative?.attempts]] as const) {
-      if (!value) continue;
-      const input = object(value.inputTokens), output = object(value.outputTokens), total = object(value.totalTokens);
-      lines.push(`| ${label} | ${number(input?.total)} | ${number(output?.total)} | ${number(total?.total)} | ${number(total?.covered)} / ${number(selected)} | ${number(total?.partialAttempts)} |`);
-    }
+    const scopes = [usage, cumulativeTokens];
+    const row = (label: string, format: (scope: typeof usage) => string) =>
+      lines.push(`| ${label} | ${scopes.map(format).join(" | ")} |`);
+    const count = (label: string, key: string, base?: string) => row(label, scope => {
+      const field = object(scope?.[key]);
+      const covered = field?.covered, known = base && object(scope?.[base])?.covered;
+      const partial = typeof known === "number" && typeof covered === "number" && covered > 0 && covered < known;
+      return number(field?.total) + (partial ? `（${covered}/${known}）` : "");
+    });
+    lines.push("### 模型用量", "", "| 指标 | 最终结果 | 运行累计（含重试） |", "| --- | ---: | ---: |");
+    count("Input Tokens", "inputTokens");
+    count("├ Cached Input Tokens", "cacheReadTokens", "inputTokens");
+    row("└ Uncached Input Tokens", scope => number(scope?.uncachedInputTokens));
+    count("Output Tokens", "outputTokens");
+    count("└ Reasoning Tokens", "reasoningTokens", "outputTokens");
+    count("**Total Tokens**", "totalTokens");
+    row("Cache Hit Rate", scope => percent(scope?.cacheHitRate));
+    row("Token Accounting Completeness", scope => percent(scope?.tokenAccountingCompleteness));
+    if (scopes.some(scope => object(scope?.cacheWriteTokens)?.total != null))
+      count("Cache Write Tokens", "cacheWriteTokens", "inputTokens");
+    if (scopes.some(scope => object(scope?.costUsd)?.total != null))
+      row("Cost (USD)", scope => {
+        const cost = object(scope?.costUsd);
+        const value = cost?.total, covered = cost?.covered, known = scope?.selected;
+        if (typeof value !== "number") return "—";
+        return value.toLocaleString("en-US", { maximumFractionDigits: 10 }) +
+          (typeof covered === "number" && typeof known === "number" && covered < known ? `（${covered}/${known}）` : "");
+      });
+    row("覆盖记录", scope => `${number(object(scope?.totalTokens)?.covered)} / ${number(scope?.selected ?? (scope === cumulativeTokens ? cumulative?.attempts : null))}`);
+    row("不完整记录", scope => number(scope?.incompleteRecords ?? object(scope?.totalTokens)?.partialAttempts));
     lines.push("");
+    const models = scopes.map(scope => object(scope?.modelUsage));
+    const names = new Set(models.flatMap(group => Object.keys(group ?? {})));
+    if (names.size) {
+      lines.push("#### 按模型统计", "", "| 模型 | 最终结果 Token | 运行累计 Token |", "| --- | ---: | ---: |");
+      for (const name of [...names].sort())
+        lines.push(`| ${escaped(name)} | ${models.map(group => number(object(group?.[name])?.totalTokens)).join(" | ")} |`);
+      lines.push("");
+    }
   }
 
   const builtins = new Set(["success-rate", "harbor-score", "quality-score", "duration", "usage", "attempt-accounting", ...rendered]);

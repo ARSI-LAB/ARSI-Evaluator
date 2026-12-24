@@ -24,6 +24,7 @@ export async function zcodeRuntimeInstallation(signal: AbortSignal, release?: { 
       ...["launch.mjs", "cli.mjs"]
         .map(target => ({ source: fileURLToPath(new URL(`./assets/${target}`, import.meta.url)), target })),
       { source: fileURLToPath(new URL("../shared/assets/model-relay.mjs", import.meta.url)), target: "runtimes/shared/assets/model-relay.mjs" },
+      { source: fileURLToPath(new URL("../shared/assets/model-policy.mjs", import.meta.url)), target: "runtimes/shared/assets/model-policy.mjs" },
       { source: fileURLToPath(new URL("../shared/assets/stage-attachments.mjs", import.meta.url)), target: "stage-attachments.mjs" },
     ];
   return {

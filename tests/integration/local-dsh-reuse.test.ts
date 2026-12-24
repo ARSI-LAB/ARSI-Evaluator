@@ -1,5 +1,6 @@
 import { executionAccess } from "../../src/core/validation/environment-access.js";
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
@@ -94,9 +95,14 @@ else {
   const patches=process.argv.flatMap((arg,i)=>arg==='--patch'?parse(fs.readFileSync(process.argv[i+1],'utf8')):[]);
   const model=patches.find(entry=>entry.id==='agent-default-model')?.config;
   const provider=patches.find(entry=>entry.id==='llm-pi-ai')?.config.providers[model?.provider];
-  if(model?.provider!=='arsi-evaluator'||model.model!=='test'||provider?.baseURL!=='http://example.invalid'||process.env[provider?.apiKeyEnv]!=='route-secret')throw Error('Configured model route was not applied');
+  if(model?.provider!=='arsi-evaluator'||model.model!=='test'||!provider?.baseURL?.startsWith('http://127.0.0.1:')||!process.env[provider?.apiKeyEnv]||process.env[provider.apiKeyEnv]==='route-secret')throw Error('Configured model route was not applied');
   if(provider?.models?.find(entry=>entry.id===model.model)?.contextWindow!==327680)throw Error('Configured model context window was not applied');
   if(!fs.readFileSync(path.join(process.env.DSH_HOME,'settings.yaml'),'utf8').includes('candidate-a'))throw Error('Candidate settings were replaced');
+  const response=await fetch(provider.baseURL+'/chat/completions',{
+    method:'POST',headers:{authorization:'Bearer '+process.env[provider.apiKeyEnv]},body:JSON.stringify({model:model.model}),
+  });
+  if(!response.ok)throw Error('Model request failed');
+  await response.json();
   const emit=event=>console.log(JSON.stringify(event));
   emit({type:'session',sessionId:'route',cwd:process.cwd()});
   emit({type:'status',phase:'turn_start',turn:1});
@@ -107,10 +113,30 @@ else {
 }
 `);
   const bundle = await f.makeBundle("model-route", "candidate-a");
-  const solver = new DshSolver(bundle, { ...f.model, contextWindow: 327680 }, { value: "route-secret", reference: null }, undefined, { environmentName: "local" });
-  const result = await f.prepare(solver, "model-route", true);
-  expect(result.result?.finalText).toBe("configured route applied");
-  expect(result.patch).not.toContain("route-secret");
+  const server = createServer((request, response) => {
+    if (request.url !== "/v1/chat/completions" || request.headers.authorization !== "Bearer route-secret")
+      return response.writeHead(403).end();
+    response.setHeader("content-type", "application/json");
+    response.end(JSON.stringify({ usage: { prompt_tokens: 100, completion_tokens: 10,
+      prompt_tokens_details: { cached_tokens: 0 }, completion_tokens_details: { reasoning_tokens: 8 } } }));
+  });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const address = server.address();
+    if (!address || typeof address === "string") throw Error("No fixture port");
+    const endpoint = `http://127.0.0.1:${address.port}/v1`;
+    const solver = new DshSolver(bundle, { ...f.model, endpoint, contextWindow: 327680 },
+      { value: "route-secret", reference: null }, undefined, { environmentName: "local" });
+    const result = await f.prepare(solver, "model-route", true);
+    expect(result.result?.finalText).toBe("configured route applied");
+    const counts = { inputTokens: 100, outputTokens: 10, totalTokens: 110, cacheReadTokens: 0, reasoningTokens: 8 };
+    expect(result.result?.usage).toEqual({ ...counts, modelUsage: { test: counts } });
+    expect(result.patch).not.toContain("route-secret");
+    expect(result.patch).toContain(endpoint);
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  }
 }, 60000);
 
 test("Docker keeps its install recipe and ignores host DSH_BIN", async () => {

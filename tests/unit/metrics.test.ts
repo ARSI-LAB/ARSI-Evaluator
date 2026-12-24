@@ -1,10 +1,12 @@
+import { tokenMeters } from "../../src/core/results/meters.js";
+import { assertUsage } from "../../src/core/results/record-validation.js";
 import { reporting as contribution } from "../../src/domains/harness/reporting.js";
 import { testUnits } from "../fixtures/results/units.js";
 import { fixtureFailure } from "../fixtures/results/store-fixture.js";
 import { expect, test } from "vitest";
 import { computeSuccessRate } from "../../src/plugins/metrics/success-rate.js";
 import { computeDuration } from "../../src/plugins/metrics/duration.js";
-import { computeUsage } from "../../src/plugins/metrics/usage.js";
+import { computeUsage, UsageMetrics } from "../../src/plugins/metrics/usage.js";
 import { HarborScoreMetrics } from "../../src/domains/harness/metrics/harbor-score.js";
 const harborScore = new HarborScoreMetrics({ dimensions: [] });
 import { aggregateMetrics } from "../../src/plugins/metrics/aggregate.js";
@@ -121,7 +123,7 @@ test("empty statistics are unknown rather than manufactured zeros", () => {
   const empty = structuredClone(mixedSnapshot); empty.run.units = testUnits([]); empty.records = []; empty.pendingUnitIds = [];
   expect(computeSuccessRate(empty)).toEqual({ selected: 0, denominator: 0, invalid: 0, passed: 0, rate: null, verified: 0, pending: 0 });
   expect(computeDuration(empty).units).toEqual({ count: 0, minMs: null, maxMs: null, meanMs: null });
-  expect(computeUsage(empty).inputTokens).toEqual({ total: null, covered: 0 });
+  expect(computeUsage(empty).inputTokens).toEqual({ total: null, covered: 0, partialAttempts: 0 });
   expect(renderMarkdown(empty, {})).toContain("有效评分覆盖率：0/0（未知）");
 });
 
@@ -197,13 +199,28 @@ test("preparation reports actual capped environment budgets when timings are pre
   expect(report).toContain("| current | 未设置 | 600 | 32 | 10 | 6000 |");
 });
 
+test("usage distinguishes a known lower bound from complete request coverage", async () => {
+  const snapshot = structuredClone(mixedSnapshot);
+  const record = snapshot.records.find(item => item.accounting?.observations.some(meter => meter.id === "totalTokens" && meter.value !== null));
+  if (!record?.accounting) throw new Error("Missing token fixture");
+  record.accounting.complete = false;
+  snapshot.records = [record];
+  snapshot.run.units = snapshot.run.units.filter(unit => unit.id === record.key.unitId);
+  snapshot.pendingUnitIds = [];
+  const report = await new UsageMetrics().compute(snapshot);
+  expect(report.value.totalTokens).toEqual({ total: 7, covered: 1, partialAttempts: 1 });
+  expect(report.files[0]?.status).toBe("partial");
+});
+
 test("usage preserves field-specific coverage and does not infer missing totals", () => {
-  expect(computeUsage(mixedSnapshot)).toEqual({
+  expect(computeUsage(mixedSnapshot)).toMatchObject({
+    cacheHitRate: null, uncachedInputTokens: null, cacheReadTokens: { total: null, covered: 0 },
     selected: 4, recorded: 3,
-    inputTokens: { total: 5, covered: 1 }, outputTokens: { total: 5, covered: 2 }, totalTokens: { total: 7, covered: 1 },
+    inputTokens: { total: 5, covered: 1, partialAttempts: 0 }, outputTokens: { total: 5, covered: 2, partialAttempts: 0 },
+    totalTokens: { total: 7, covered: 1, partialAttempts: 0 },
   });
   const unknown = structuredClone(mixedSnapshot); for (const record of unknown.records) delete record.accounting;
-  expect(computeUsage(unknown).totalTokens).toEqual({ total: null, covered: 0 });
+  expect(computeUsage(unknown).totalTokens).toEqual({ total: null, covered: 0, partialAttempts: 0 });
 });
 
 test("duplicate or foreign records cannot inflate aggregate scores", () => {
@@ -278,4 +295,68 @@ test("overview excludes a retained verdict from an invalid result", () => {
   snapshot.records[0]!.executionStatus = "cancelled";
   const report = renderMarkdown(snapshot, { "success-rate": computeSuccessRate(snapshot) });
   expect(report).toContain("| 答对 / 答错 / 解题超时 | 0 / 1 / 0 |");
+});
+
+test("the report separates selected results from retry costs and uses weighted cache hits", async () => {
+  const snapshot = structuredClone(mixedSnapshot);
+  const selected = snapshot.records[0]!;
+  const previous = structuredClone(snapshot.records[2]!);
+  previous.key = { ...selected.key, attemptId: "previous" };
+  const final = { inputTokens: 1_000_000, outputTokens: 100_000, totalTokens: 1_100_000,
+    cacheReadTokens: 700_000, cacheWriteTokens: 0, reasoningTokens: 80_000, costUsd: 0.25 };
+  const retry = { inputTokens: 300_000, outputTokens: 50_000, totalTokens: 350_000,
+    cacheReadTokens: 200_000, cacheWriteTokens: 1_000, reasoningTokens: 40_000, costUsd: 0.125 };
+  selected.accounting = tokenMeters({ usage: { ...final, modelUsage: { main: final } }, complete: true, cost: null, currency: null });
+  previous.accounting = tokenMeters({ usage: { ...retry, modelUsage: { fallback: retry } }, complete: false, cost: null, currency: null });
+  snapshot.records = [selected];
+  snapshot.run.units = snapshot.run.units.slice(0, 1);
+  snapshot.pendingUnitIds = [];
+  snapshot.attemptHistory = [previous, selected].map((record, i) => ({
+    key: record.key, ordinal: i + 1, record, allocatedAt: record.startedAt,
+  }));
+  const metrics = await aggregateMetrics(snapshot, [new UsageMetrics()]);
+  expect(metrics.usage).toMatchObject({ tokenAccountingCompleteness: 1, cacheHitRate: 0.7,
+    modelUsage: { main: final }, costUsd: { total: 0.25 } });
+  expect(metrics["attempt-accounting"]).toMatchObject({ usage: { cacheHitRate: 9 / 13,
+    tokenAccountingCompleteness: 0.5, costUsd: { total: 0.375 }, modelUsage: { main: final, fallback: retry } } });
+  const report = renderMarkdown(snapshot, metrics);
+  for (const row of ["Input Tokens | 1,000,000 | 1,300,000", "Cached Input Tokens | 700,000 | 900,000",
+    "Uncached Input Tokens | 300,000 | 400,000", "Output Tokens | 100,000 | 150,000",
+    "Reasoning Tokens | 80,000 | 120,000", "**Total Tokens** | 1,100,000 | 1,450,000",
+    "Cache Hit Rate | 70.00% | 69.23%", "Token Accounting Completeness | 100.00% | 50.00%",
+    "Cache Write Tokens | 0 | 1,000", "Cost (USD) | 0.25 | 0.375", "fallback | — | 350,000"]) expect(report).toContain(row);
+  snapshot.attemptHistory.unshift({ key: { ...previous.key, attemptId: "lost" },
+    ordinal: 3, record: null, allocatedAt: previous.startedAt });
+  const cumulative = await aggregateMetrics(snapshot, []);
+  expect(cumulative["attempt-accounting"]).toMatchObject({ usage: { tokenAccountingCompleteness: 1 / 3, incompleteRecords: 2 } });
+  const lost = { ...snapshot, records: [], attemptHistory: snapshot.attemptHistory.slice(0, 1) };
+  const empty = await aggregateMetrics(lost, [new UsageMetrics()]);
+  expect(empty["attempt-accounting"]).toMatchObject({ usage: { tokenAccountingCompleteness: 0, incompleteRecords: 1 } });
+  expect(renderMarkdown(lost, empty)).toContain("Token Accounting Completeness | 0.00% | 0.00%");
+  expect(renderMarkdown(lost, empty)).toContain("覆盖记录 | 0 / 1 | 0 / 1");
+  const onlyTotal = { ...selected, accounting: tokenMeters({ usage: {
+    inputTokens: null, outputTokens: null, totalTokens: 110 }, complete: true, cost: null, currency: null }) };
+  const partial = { ...snapshot, records: [onlyTotal], attemptHistory: [{ key: onlyTotal.key, ordinal: 1,
+    record: onlyTotal, allocatedAt: onlyTotal.startedAt }] };
+  const reportPartial = renderMarkdown(partial, await aggregateMetrics(partial, [new UsageMetrics()]));
+  expect(reportPartial).toContain("不完整记录 | 1 | 1");
+});
+
+test("absent optional counters stay unknown and reported zero is a valid cache miss", () => {
+  const snapshot = structuredClone(mixedSnapshot);
+  const counts = { inputTokens: 10, outputTokens: 2, totalTokens: 12 };
+  assertUsage(counts);
+  assertUsage({ ...counts, cacheWriteTokens: null, cacheReadTokens: 0, reasoningTokens: 2, costUsd: 0 });
+  for (const invalid of [{ reasoningTokens: 3 }, { cacheReadTokens: -1 }, { costUsd: Infinity },
+    { modelUsage: { test: { ...counts, outputTokens: 0.5 } } }]) expect(() => assertUsage({ ...counts, ...invalid })).toThrow();
+  snapshot.run.units = snapshot.run.units.slice(0, 2);
+  snapshot.records = snapshot.records.slice(0, 2);
+  snapshot.pendingUnitIds = [];
+  for (const record of snapshot.records)
+    record.accounting = tokenMeters({ usage: { ...counts, cacheReadTokens: 0 }, complete: true, cost: null, currency: null });
+  expect(computeUsage(snapshot)).toMatchObject({ uncachedInputTokens: 20, cacheHitRate: 0, tokenAccountingCompleteness: 1,
+    reasoningTokens: { total: null }, costUsd: { total: null } });
+  snapshot.records[1]!.accounting = tokenMeters({ usage: counts, complete: true, cost: null, currency: null });
+  expect(computeUsage(snapshot)).toMatchObject({ uncachedInputTokens: null, cacheHitRate: null, tokenAccountingCompleteness: 1,
+    cacheReadTokens: { total: 0, covered: 1 } });
 });

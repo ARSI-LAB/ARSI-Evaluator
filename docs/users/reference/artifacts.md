@@ -26,7 +26,7 @@ Each run has a `runId` and a redacted `config.yaml`. The manifest lists `units[]
 
 | Domain | Example | Common files inside each attempt |
 | --- | --- | --- |
-| Harness | `tasks/build-pov-ray/` | `agent/trajectory.json`, `agent/session.jsonl`, `verifier/`, `steps/` and requested `artifacts/artifacts.tar` |
+| Harness | `tasks/build-pov-ray/` | `agent/trajectory.json`, `agent/session.jsonl`, `agent/model-usage.json`, `verifier/`, `steps/` and requested `artifacts/artifacts.tar` |
 | Inference | `measurements/c8/` | `performance/` and `profiling/` hold separate passes. Each can include `driver/` for trajectories and `outputs/` for native data |
 | Operator | `kernels/add-relu/` | `candidate/identity.json`, `correctness/result.json`, `performance/result.json` and `profiling/{summary.json,raw.json,raw/}` |
 

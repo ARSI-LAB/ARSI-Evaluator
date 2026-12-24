@@ -1,6 +1,8 @@
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { createHash, randomUUID } from "node:crypto";
+import { readAtif } from "../../src/core/artifacts/read-atif.js";
+import { resultDirectory } from "../../src/core/artifacts/artifacts.js";
 import { PINNED_NODE_IMAGE } from "../../src/infrastructure/containers/runtime-contract.js";
 import { join } from "node:path";
 import { expect, test, vi } from "vitest";
@@ -92,7 +94,10 @@ test("custom project builds in the installation, receives JSON and skills and em
       if (process.env.MODEL_API_KEY || task.id !== "test:0") process.exit(2);
       if (!fs.readFileSync(process.env.ARSI_SKILLS_DIR+"/count/SKILL.md","utf8").includes("product")) process.exit(3);
       const option = /([ABCD])\)\s*42\b/.exec(task.prompt)[1];
-      console.log(JSON.stringify({ finalText: "Answer: "+option }));
+      const counts = { inputTokens: 120, outputTokens: 30, cacheReadTokens: 90, cacheWriteTokens: 0,
+        reasoningTokens: 20, costUsd: 0.012 };
+      console.log(JSON.stringify({ finalText: "Answer: "+option,
+        usage: { ...counts, modelUsage: { custom: { ...counts, totalTokens: 150 } } } }));
     `,
     );
     const configPath = join(root, "experiment.yaml");
@@ -135,9 +140,26 @@ test("custom project builds in the installation, receives JSON and skills and em
       {
         executionStatus: "completed",
         assessment: { score: 1 },
+        accounting: { complete: true, observations: expect.arrayContaining([
+          expect.objectContaining({ id: "totalTokens", value: 150 }),
+        ]) },
         collection: { groups: { "execution-trace": { status: "complete" } } },
       },
     ]);
+    const record = result.snapshot.records[0];
+    if (!record?.trajectory) throw new Error("Missing Custom trajectory");
+    const { key } = record;
+    const attempt = join(result.runDirectory, resultDirectory(result.snapshot.run, key));
+    const doc = await readAtif(attempt, key, record.trajectory);
+    expect(doc?.final_metrics.extra?.total_tokens).toBe(150);
+    expect(doc?.steps.every(step => !step.metrics)).toBe(true);
+    const tokens = JSON.parse(await readFile(join(result.runDirectory, "metrics/efficiency/tokens.json"), "utf8")).data;
+    expect(tokens).toMatchObject({ cacheReadTokens: { total: 90 }, cacheWriteTokens: { total: 0 },
+      reasoningTokens: { total: 20 }, uncachedInputTokens: 30, cacheHitRate: 0.75, costUsd: { total: 0.012 },
+      modelUsage: { custom: { totalTokens: 150 } }, tokenAccountingCompleteness: 1 });
+    const report = await readFile(join(result.runDirectory, "report.md"), "utf8");
+    expect(report).toContain("| Cache Hit Rate | 75.00% | 75.00% |");
+    expect(report).toContain("| custom | 150 | 150 |");
     await expect(readFile(join(project, "agent.mjs"))).rejects.toMatchObject({ code: "ENOENT" });
   } finally {
     await rm(root, { recursive: true, force: true });

@@ -11,6 +11,7 @@ export async function codexRuntimeInstallation(signal: AbortSignal): Promise<Run
     ...taskResourceFiles(true),
     { source: fileURLToPath(new URL("../shared/assets/codex-skill-config.mjs", import.meta.url)), target: "codex-skill-config.mjs" },
     { source: fileURLToPath(new URL("../shared/assets/model-relay.mjs", import.meta.url)), target: "runtimes/shared/assets/model-relay.mjs" },
+    { source: fileURLToPath(new URL("../shared/assets/model-policy.mjs", import.meta.url)), target: "runtimes/shared/assets/model-policy.mjs" },
     ...["launch.mjs"].map(target => ({
       source: fileURLToPath(new URL(`./assets/${target}`, import.meta.url)), target,
     })),

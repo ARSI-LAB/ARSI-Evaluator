@@ -34,7 +34,8 @@ test("CodeBuddy uses aggregate tokens and redacts the upstream key and relay tok
   const result = await consumeCodeBuddy(processWith(chunks(jsonl(started, {
     ...success, usage: { input_tokens: 11, output_tokens: 4, cache_read_input_tokens: 3, cache_creation_input_tokens: 2 },
   }))), context, secrets);
-  expect(result).toEqual({ finalText: "答案 [redacted] [redacted]", usage: { inputTokens: 11, outputTokens: 4, totalTokens: 15 } });
+  expect(result).toEqual({ finalText: "答案 [redacted] [redacted]", usage: { inputTokens: 11, outputTokens: 4, totalTokens: 15,
+      cacheReadTokens: 3, cacheWriteTokens: 2 } });
   for (const filename of ["session.jsonl", "trajectory.json", "stderr.log"]) {
     const evidence = await readFile(join(context.paths.execution, filename), "utf8");
     for (const secret of secrets) expect(evidence).not.toContain(secret);

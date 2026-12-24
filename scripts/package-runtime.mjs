@@ -55,7 +55,7 @@ const root = new URL("../dist/runtimes/pi/", import.meta.url);
 await cp(new URL("../src/runtimes/pi/model-defaults.json", import.meta.url), new URL("model-defaults.json", root));
 for (const asset of [
   "infrastructure/models/reasoning-effort.mjs", "infrastructure/network/web-search.mjs", "infrastructure/network/web-fetch.mjs",
-  "runtimes/pi/assets/resources.mjs", "runtimes/shared/resource-tree.mjs",
+  "runtimes/pi/assets/resources.mjs", "runtimes/shared/resource-tree.mjs", "runtimes/shared/assets/model-relay.mjs",
 ]) {
   const output = new URL(`../dist/${asset}`, import.meta.url);
   await mkdir(dirname(fileURLToPath(output)), { recursive: true });

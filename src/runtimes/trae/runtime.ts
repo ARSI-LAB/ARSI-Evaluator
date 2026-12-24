@@ -16,6 +16,7 @@ export async function traeRuntimeInstallation(signal: AbortSignal, release?: { r
     })),
     { source: fileURLToPath(new URL("../shared/assets/stage-attachments.mjs", import.meta.url)), target: "stage-attachments.mjs" },
     { source: fileURLToPath(new URL("../shared/assets/model-relay.mjs", import.meta.url)), target: "runtimes/shared/assets/model-relay.mjs" },
+    { source: fileURLToPath(new URL("../shared/assets/model-policy.mjs", import.meta.url)), target: "runtimes/shared/assets/model-policy.mjs" },
   ];
   return {
     id: `trae:${version}`,

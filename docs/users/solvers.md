@@ -205,6 +205,8 @@ environment: local
 ```
 
 - By default the program receives the prompt followed by a newline on stdin. Its final answer is up to 4 MiB of UTF-8 stdout. Use `invocation.args: ["--task", "{task}"]` to pass the prompt as one literal argument without shell expansion. Use `input: json` for one JSON line with `id`, `prompt` and optional `payload`. With `output: json` return an object with a nonempty string `finalText`. Send diagnostics to stderr. Nonzero exit, empty output, invalid JSON and excessive output fail the attempt.
+- With `output: json`, a custom program can return `{"finalText":"ok","usage":{"inputTokens":120,"outputTokens":30,"totalTokens":150}}`. The program must count each parent and child request once across the solve. Input, output and their sum must be nonnegative safe integers. The optional total must equal the sum. Invalid usage fails the protocol check. Plain text and JSON without `usage` leave token counts unknown.
+- Optional fields in `usage` include `cacheReadTokens`, `cacheWriteTokens`, `reasoningTokens`, `costUsd` and `modelUsage`. Each model entry contains input, output and total counts with optional numeric details. Each group must balance, and grouped token counts cannot exceed the corresponding known solve totals. Omit unknown details. See [usage reporting](reference/results.md).
 - Set `runtime.entry.executable` to `python`, `python3`, `node` or a project-relative executable. For interpreters the first argument is the relative script path. For compiled projects use e.g. `runtime.build: [{ executable: cargo, args: [build, --release] }]` with `entry: { executable: target/release/my-agent }`. Build steps run in order in an installed copy with an optional relative `cwd`. Provide the toolchain and dependencies. For a Python script without `runtime.portable`, the task image must provide Python. [Portable Python projects](deployment/custom-artifacts.md) use a private pinned interpreter. Use only trusted programs and builds.
 - `ARSI_PROJECT_DIR` points to the installed project. If `resources.path` supplies `skills/<name>/SKILL.md`, the program reads skills from `ARSI_SKILLS_DIR`. The variable is absent without skills. The trace captures invocation boundaries and the answer. Internal tool events and token counts are not inferred.
 - Programs that need no model can omit `services`. Configure a model service and opt into `invocation.modelEnv: true` to pass `MODEL_NAME`, `MODEL_API_KEY` and a configured `MODEL_ENDPOINT` to the solving process only. Use environment references for keys. Keep credentials out of output and arguments. Custom programs have no official release channel. For richer interaction use an [external Solver plugin](../development/external-plugins.en.md).
@@ -426,6 +428,10 @@ Harness defaults to `simpleagent`. MMLU selects `choice-logprobs` and requires c
 With Docker, plugin code can still run on the host and invoke tools through the task environment. A solver receives public input only. The benchmark or a private verifier grades the response. See [result files](reference/results.md).
 
 ## Model Services and Independent Judges
+
+For supported endpoints, the evaluator starts a local relay for the solve. No separate deployment is needed. It replaces the local credential, forwards the native request body and streams the provider response while reading a copy for usage. It leaves `stream_options.include_usage` unchanged and passes errors back to the client, which controls retries. A service that omits usage may leave [accounting](reference/results.md) incomplete.
+
+Generation limits, tool restrictions and supplemental search are separate evaluation policies. They can change requests or validate tool events when applicable. For a native baseline, check the benchmark's tool policy and leave optional overrides unset.
 
 This complete two-task example declares both the evaluated model and a judge:
 
