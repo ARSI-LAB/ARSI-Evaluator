@@ -1,4 +1,5 @@
 import { fetchNetworkResponse } from "../network/retry.js";
+import { usageDetails, validModels } from "../../core/results/usage.js";
 import { createHash } from "node:crypto";
 import type { ModelConfig, RuntimeAuth } from "../../core/contracts/config.js";
 import { expectRecord } from "../../core/validation/input.js";
@@ -37,7 +38,7 @@ export function tokenLogprob(value: unknown): TokenLogprob {
 
 /** Single output position, retaining probabilities that generation-only SDKs discard. */
 export async function requestChatLogprobs(model: ModelConfig, auth: RuntimeAuth, prompt: string,
-  parameters: ChatLogprobsParameters, signal: AbortSignal): Promise<{ text: string; usage: Usage; evidence: ChatLogprobsEvidence }> {
+  parameters: ChatLogprobsParameters, signal: AbortSignal, secrets: readonly string[] = []): Promise<{ text: string; usage: Usage; evidence: ChatLogprobsEvidence }> {
   signal.throwIfAborted();
   if (model.endpoint === null || model.api !== "openai-completions")
     throw new TypeError("choice-logprobs requires an explicit OpenAI Chat Completions endpoint");
@@ -51,7 +52,7 @@ export async function requestChatLogprobs(model: ModelConfig, auth: RuntimeAuth,
         : { reasoning_effort: model.reasoningEffort }) }),
   }, { context: { phase: "execute", stage: "solve", service: "model", component: "model" }, maxAttempts: model.retry?.maxAttempts ?? 4 });
   if (!response.ok) {
-    const text = redactDiagnostic(await response.text(), [auth.value]).slice(0, 2000);
+    const text = redactDiagnostic(await response.text(), [auth.value, ...secrets]).slice(0, 2000);
     const code = response.status === 401 || response.status === 403 ? "MODEL_AUTH_FAILED"
       : response.status === 429 ? "MODEL_RATE_LIMIT" : response.status >= 500 ? "MODEL_UNAVAILABLE" : "MODEL_REQUEST_INVALID";
     throw new EvaluatorError(code, `choice-logprobs HTTP ${response.status}: ${text}`);
@@ -83,8 +84,12 @@ export async function requestChatLogprobs(model: ModelConfig, auth: RuntimeAuth,
     if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) throw new TypeError(`Invalid Chat usage ${key}`);
     return value;
   };
+  const inputTokens = count("prompt_tokens"), outputTokens = count("completion_tokens");
+  const counts = { ...usageDetails(usage), inputTokens, outputTokens,
+    totalTokens: inputTokens != null && outputTokens != null ? inputTokens + outputTokens : count("total_tokens") };
+  const modelUsage = { [model.name]: counts };
   return { text: message.content,
-    usage: { inputTokens: count("prompt_tokens"), outputTokens: count("completion_tokens"), totalTokens: count("total_tokens") },
+    usage: { ...counts, ...(counts.totalTokens != null && validModels(modelUsage) && { modelUsage }) },
     evidence: { schemaVersion: 1, protocol: "chat-logprobs-v1", model: typeof data.model === "string" ? data.model : model.name,
       promptSha256: createHash("sha256").update(prompt).digest("hex"), finishReason: String(choice.finish_reason),
       token: tokenLogprob(first), topLogprobs: first.top_logprobs.map(tokenLogprob),

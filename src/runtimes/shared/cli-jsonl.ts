@@ -1,6 +1,9 @@
+import { usageSnapshot, withModelUsage } from "./model-usage.js";
 import { open, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
+import { usageDetails } from "../../core/results/usage.js";
+import type { Usage } from "../../core/contracts/result.js";
 import { TrajectoryWriter } from "../../core/artifacts/trajectory.js";
 import type { ExitResult, ProcessHandle } from "../../core/contracts/environment.js";
 import type { SolveResult } from "../../domains/harness/contracts/result.js";
@@ -16,6 +19,17 @@ const MAX_STDERR_BYTES = 1024 * 1024;
 export function record(value: JsonValue | undefined): { [key: string]: JsonValue } | undefined {
   if (value !== null && typeof value === "object" && !Array.isArray(value)) return value;
   return undefined;
+}
+
+/** Native fallback for CLIs whose input and output already include cache and reasoning. */
+export function cliUsage(value: JsonValue | undefined): Usage {
+  const usage = record(value);
+  const inputTokens = tokenCount(usage?.inputTokens ?? usage?.input_tokens);
+  const outputTokens = tokenCount(usage?.outputTokens ?? usage?.output_tokens);
+  const totalTokens = inputTokens === null || outputTokens === null
+    ? tokenCount(usage?.totalTokens ?? usage?.total_tokens)
+    : tokenCount(inputTokens + outputTokens);
+  return { ...usageDetails(usage), inputTokens, outputTokens, totalTokens };
 }
 
 export function tokenCount(value: JsonValue | undefined): number | null {
@@ -95,6 +109,7 @@ type CliProtocol = {
   solver: string;
   label: string;
   accept(event: CliEvent): void;
+  interruptedUsage?(): SolveResult["usage"] | undefined;
   finish(exit: ExitResult, stderr: string): SolveResult;
 };
 
@@ -182,6 +197,7 @@ export async function consumeCliJsonl(
   const trajectory = new TrajectoryWriter(join(paths.execution, "trajectory.json"), key);
   let session: FileHandle | undefined;
   let stderr: FileHandle | undefined;
+  let snapshot: ReturnType<typeof usageSnapshot>;
   let pending: Promise<unknown>[] = [handle.done];
   // Observe rejection even if opening the attempt's evidence fails or takes time.
   void handle.done.catch(() => {});
@@ -195,9 +211,18 @@ export async function consumeCliJsonl(
     stderr = await open(join(paths.execution, "stderr.log"), "a", 0o600);
     await trajectory.append("start", redactEvidence({ solver: protocol.solver, ...(context.modelName && { model: context.modelName }), ...(context.prompt !== undefined && { prompt: context.prompt }) }, secrets));
     const sessionLog = session;
+    let hasSnapshot = false;
     const stdout = readEvents(handle.stdout, protocol.label, async event => {
       const safe = redactEvidence(event, secrets);
       await sessionLog.appendFile(`${JSON.stringify(safe)}\n`, "utf8");
+      if (event.type === "evaluator.model_usage") {
+        hasSnapshot = true;
+        snapshot = usageSnapshot(event);
+        // Retain completed calls even when the CLI exits without a final answer.
+        if (snapshot?.reported || snapshot?.provisional)
+          await trajectory.append("usage", { ...snapshot.usage, authoritative: true }, true);
+        return;
+      }
       await writeCliEvent(trajectory, `${protocol.solver}.${redactDiagnostic(event.type, secrets)}`, safe);
       protocol.accept(event);
     });
@@ -205,14 +230,20 @@ export async function consumeCliJsonl(
     pending = [handle.done, stdout, stderrOutput];
     const [exit, , stderrTail] = await Promise.all([handle.done, stdout, stderrOutput]);
     signal.throwIfAborted();
-    const result = protocol.finish(exit, stderrTail);
+    const native = protocol.finish(exit, stderrTail);
+    const result = hasSnapshot ? withModelUsage(native, snapshot) : native;
     const finalText = redactCredentials(result.finalText, secrets);
-    await trajectory.append("usage", result.usage);
+    await trajectory.append("usage", { ...result.usage, authoritative: !!result.observations });
     await trajectory.append("end", { status: "completed", finalText }, true);
     return { ...result, finalText };
   } catch (error) {
     await stop();
     await Promise.allSettled(pending);
+    const recovered = protocol.interruptedUsage?.();
+    if (recovered && (!snapshot?.requests || (snapshot.reported < snapshot.requests &&
+        (recovered.totalTokens ?? 0) > (snapshot.usage.totalTokens ?? 0)))) {
+      await trajectory.append("usage", { ...recovered, authoritative: true }, true).catch(() => {});
+    }
     const failure = signal.aborted ? signal.reason : error;
     const message = redactDiagnostic(failure instanceof Error ? failure.message : String(failure), secrets);
     await trajectory.append("error", { message }, true).catch(() => {});

@@ -25,6 +25,7 @@ for await (const chunk of process.stdin) { inputBytes += chunk.length; if (input
 const input = JSON.parse(Buffer.concat(chunks).toString("utf8"));
 const emit = value => process.stdout.write(JSON.stringify({ schemaVersion: 1, ...value }) + "\n");
 let harness;
+let relay;
 
 const secret = process.env.ARSI_EVALUATOR_API_KEY ?? "";
 const exportedImages = new Set();
@@ -78,6 +79,7 @@ const record = (type, data) => {
       })], extra: safe(data) });
   } else if (type === "usage") {
     if (data.inputTokens != null) metrics.total_prompt_tokens = data.inputTokens;
+    if (data.cacheReadTokens != null) metrics.total_cached_tokens = data.cacheReadTokens;
     if (data.outputTokens != null) metrics.total_completion_tokens = data.outputTokens;
     if (data.totalTokens != null) metrics.extra = { total_tokens: data.totalTokens };
   } else if (type === "end") {
@@ -98,13 +100,20 @@ const record = (type, data) => {
     renameSync(temporary, path);
   } finally { rmSync(temporary, { force: true }); }
 };
-record("start", { harness: "dsh", inputModalities: ["text", "image"], tools: "installed profile" });
+await mkdir(input.outputDir, { recursive: true });
+const usagePath = join(input.outputDir, "model-usage.json");
 try {
+  record("start", { harness: "dsh", inputModalities: ["text", "image"], tools: "installed profile" });
   const { DeepSeekHarness, lastAssistantStreamChunk } = await loadSdk(input.moduleBase);
+  if (input.relay) {
+    const { relayModel } = await import(pathToFileURL(input.relay).href);
+    relay = await relayModel(input.patches[0], input.outputDir);
+    input.patches[0] = relay.path;
+  }
   harness = new DeepSeekHarness({ dshBin: input.dsh, dshHome: input.home, profile: input.profile,
     patches: input.patches, cwd: input.workdir, processCwd: input.workdir,
     provider: input.provider, model: input.model,
-    ...(input.reasoningEffort === undefined ? {} : { reasoningEffort: input.reasoningEffort }), env: process.env });
+    ...(input.reasoningEffort === undefined ? {} : { reasoningEffort: input.reasoningEffort }), env: { ...process.env, ...relay?.env, EVALUATOR_DSH_SDK_USAGE: usagePath } });
   const stop = () => { void harness.close(); };
   process.once("SIGTERM", stop);
   process.once("SIGINT", stop);
@@ -124,11 +133,25 @@ try {
     .map(event => event.data.usage ?? lastAssistantStreamChunk(event.data.stream, "usage")?.usage);
   const sum = key => samples.length && samples.every(sample => typeof sample?.[key] === "number")
     ? samples.reduce((total, sample) => total + sample[key], 0) : null;
-  const usage = { inputTokens: sum("inputTokens"), outputTokens: sum("outputTokens"), totalTokens: sum("totalTokens") };
+  let snapshot = await relay?.finish();
+  if (!relay) {
+    try { snapshot = JSON.parse(readFileSync(usagePath, "utf8")); }
+    catch (error) { if (error.code !== "ENOENT") throw error; }
+  }
+  const complete = snapshot?.requests > 0 && snapshot.requests === snapshot.reported;
+  const native = { inputTokens: sum("inputTokens"), outputTokens: sum("outputTokens"), totalTokens: sum("totalTokens") };
+  for (const key of ["cacheReadTokens", "cacheWriteTokens", "reasoningTokens"]) {
+    const value = sum(key);
+    if (Number.isSafeInteger(value) && value >= 0) native[key] = value;
+  }
+  const measured = complete || ((snapshot?.reported || snapshot?.provisional) && snapshot.usage.totalTokens > (native.totalTokens ?? -1));
+  const usage = measured ? snapshot.usage : native;
+  const tokenAccounting = { source: measured ? (relay ? "model-relay" : "dsh-streams") : "native", complete,
+    requests: snapshot?.requests ?? 0, reported: snapshot?.reported ?? 0, ...(snapshot?.provisional && { provisional: snapshot.provisional }) };
   record("usage", usage);
   record("end", { status: "completed", finalText: result.finalResponse });
   if (result.finishReason === "max-tokens") emit({ type: "warning", code: "SOLVER_OUTPUT_LIMIT", message: "DSH model output was truncated" });
-  emit({ type: "result", result: { finalText: result.finalResponse, usage } });
+  emit({ type: "result", result: { finalText: result.finalResponse, usage, observations: { tokenAccounting } } });
 } catch (error) {
   const secret = process.env.ARSI_EVALUATOR_API_KEY ?? "";
   const message = String(error.message);
@@ -137,5 +160,5 @@ try {
     message: secret ? message.replaceAll(secret, "[redacted]") : message });
   process.exitCode = 1;
 } finally {
-  await harness?.close();
+  try { await harness?.close(); } finally { await relay?.close(); }
 }

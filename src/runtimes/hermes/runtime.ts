@@ -2,7 +2,7 @@ import type { NetworkAccess } from "../../core/contracts/network.js";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { runtimeProcessEnvironment } from "../../infrastructure/process/local.js";
-import { searchToolFiles } from "../shared/task-resource-files.js";
+import { pythonRelayFiles, searchToolFiles } from "../shared/task-resource-files.js";
 import type { ErrorCode } from "../../core/errors/registry.js";
 import { createHash } from "node:crypto";
 import { posix } from "node:path";
@@ -78,6 +78,7 @@ export async function hermesRuntimeInstallation(
   const pinnedRelease = sourceFiles === undefined && version === HERMES_VERSION;
   const repository = network?.sourceUrl("https://github.com/NousResearch/hermes-agent.git") ?? "https://github.com/NousResearch/hermes-agent.git";
   const files = [...await stagingFiles(new URL("./assets/install.mjs", import.meta.url)), ...searchToolFiles(), ...(sourceFiles ?? []),
+    ...pythonRelayFiles("hermes"),
     { source: fileURLToPath(new URL("./assets/runner.py", import.meta.url)), target: "hermes/runner.py" },
     ...["run-provisioned.sh", "prepare-runtime-state.py"].map(name =>
       ({ source: fileURLToPath(new URL(`./assets/${name}`, import.meta.url)), target: `hermes/${name}` }))];

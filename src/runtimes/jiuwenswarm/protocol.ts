@@ -1,3 +1,5 @@
+import { usageDetails } from "../../core/results/usage.js";
+import { observePythonUsage, withModelUsage, type UsageSnapshot } from "../shared/model-usage.js";
 import type { ErrorCode } from "../../core/errors/registry.js";
 import { open, writeFile, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
@@ -174,7 +176,9 @@ function usageOf(payload: Record<string, unknown>): Usage | null {
   const output = counter(usage.output_tokens);
   const total = counter(usage.total_tokens);
   if (input === null && output === null && total === null) return null;
-  return { inputTokens: input, outputTokens: output, totalTokens: total };
+  return { ...usageDetails(usage), inputTokens: input, outputTokens: output, totalTokens: total,
+    ...(usage.cache_authoritative === true && counter(usage.cache_read_tokens) != null &&
+      { cacheReadTokens: counter(usage.cache_read_tokens) }) };
 }
 
 /** `chat.usage_metadata` carries counters nested under `metadata.usage_metadata`. */
@@ -187,7 +191,9 @@ function usageMetadataOf(payload: Record<string, unknown>): Usage | null {
   const output = counter(usage.output_tokens);
   const total = counter(usage.total_tokens);
   if (input === null && output === null && total === null) return null;
-  return { inputTokens: input, outputTokens: output, totalTokens: total };
+  return { ...usageDetails(usage), inputTokens: input, outputTokens: output, totalTokens: total,
+    ...(usage.cache_authoritative === true && counter(usage.cache_read_tokens) != null &&
+      { cacheReadTokens: counter(usage.cache_read_tokens) }) };
 }
 
 /** Assemble assistant text the same way the runtime's own one-shot summary does. */
@@ -283,7 +289,8 @@ export async function consumeJiuwenswarm(
     throw error;
   }
   const stdout = collectText(handle.stdout, limits.maxEnvelopeBytes);
-  const stderr = collectText(handle.stderr, limits.maxStderrBytes);
+  let snapshot: UsageSnapshot | undefined;
+  const stderr = collectText(observePythonUsage(handle.stderr, value => { snapshot = value; }), limits.maxStderrBytes);
   let stopRequested = false;
   const requestStop = async (): Promise<void> => {
     if (stopRequested) return;
@@ -427,7 +434,8 @@ export async function consumeJiuwenswarm(
       );
     }
     const finalText = redactText(assembleText(deltas, final), secret);
-    const resolvedUsage = usage ?? { inputTokens: null, outputTokens: null, totalTokens: null };
+    const result = withModelUsage({ finalText, usage: usage ?? { inputTokens: null, outputTokens: null, totalTokens: null } }, snapshot);
+    const resolvedUsage = result.usage;
     const sessionRecord = {
       schemaVersion: 1,
       at: new Date().toISOString(),
@@ -437,9 +445,9 @@ export async function consumeJiuwenswarm(
     };
     await session.appendFile(`${JSON.stringify(sessionRecord)}\n`, "utf8");
     await trajectory.append("native_event", sessionRecord);
-    await trajectory.append("usage", resolvedUsage);
+    await trajectory.append("usage", { ...resolvedUsage, authoritative: !!snapshot });
     await trajectory.appendAt("end", { status: "completed", finalText }, finishedAt, true);
-    return { finalText, usage: resolvedUsage };
+    return snapshot || stderrText.truncated ? result : { finalText, usage: resolvedUsage };
   } catch (error) {
     await requestStop();
     const settled = await Promise.allSettled([stdout, stderr, handle.done]);

@@ -12,11 +12,17 @@ test("choice-logprobs sends one direct request and retains probability evidence 
   let captured: Record<string, unknown> | undefined;
   let auth: string | undefined;
   let rejected = false;
+  let billableRetry = false;
   const server = createServer(async (request, response) => {
     let text = "";
     for await (const chunk of request) text += String(chunk);
     captured = JSON.parse(text); auth = request.headers.authorization;
     response.setHeader("Content-Type", "application/json");
+    if (billableRetry) {
+      billableRetry = false;
+      response.writeHead(500).end(JSON.stringify({ error: { usage: { prompt_tokens: 100, completion_tokens: 2 } } }));
+      return;
+    }
     if (rejected) { response.writeHead(400); response.end(JSON.stringify({ error: "logprobs unsupported fixture-secret" })); return; }
     response.end(JSON.stringify({ model: "served-model", choices: [{ message: { content: "B" }, finish_reason: "length",
       logprobs: { content: [{ token: "B", logprob: -0.2, top_logprobs: [{ token: "B", logprob: -0.2 }, { token: " A", logprob: -4 }] }] } }],
@@ -46,7 +52,6 @@ test("choice-logprobs sends one direct request and retains probability evidence 
     const doc = JSON.parse(trace);
     expect(doc).toMatchObject({ schema_version: "ATIF-v1.7", extra: { complete: true },
       final_metrics: { total_prompt_tokens: 30, total_completion_tokens: 1 } });
-    expect(doc.steps.at(-1)).toMatchObject({ source: "agent", message: "B" });
     const sessionEvents = (await readFile(join(paths.execution, "session.jsonl"), "utf8")).trim().split("\n").map(line => JSON.parse(line));
     for (const [index, event] of sessionEvents.entries()) {
       expect(event).toMatchObject({ schemaVersion: 1, seq: index + 1, key: { runId: "run", unitId: "task", attemptId: "attempt" } });
@@ -55,10 +60,21 @@ test("choice-logprobs sends one direct request and retains probability evidence 
     expect(sessionEvents.map(event => event.type))
       .toEqual(["start", "message", "usage", "end"]);
     expect(() => new ChoiceLogprobsSolver({ topLogprobs: 20, thinking: "omit" }, model, binding, "docker")).toThrow(/local/);
+    billableRetry = true;
+    const retried = { ...paths, execution: join(root, "retry-agent") };
+    const afterRetry = await solver.solve({ id: "task", prompt: "question" }, session, { signal, paths: retried,
+      key: { runId: "run", unitId: "task", attemptId: "retry" } });
+    const total = { inputTokens: 130, outputTokens: 3, totalTokens: 133 };
+    expect(afterRetry.usage).toEqual({ ...total, modelUsage: { "requested-model": total } });
+    expect(afterRetry.observations).toMatchObject({ tokenAccounting: { complete: true, requests: 2, reported: 2 } });
+    const retryDoc = JSON.parse(await readFile(join(retried.execution, "trajectory.json"), "utf8"));
+    expect(retryDoc.final_metrics.extra.total_tokens).toBe(133);
     rejected = true;
     const failedPaths = { ...paths, execution: join(root, "failed-agent") };
-    await expect(solver.solve({ id: "task", prompt: "question" }, session, { signal, paths: failedPaths,
-      key: { runId: "run", unitId: "task", attemptId: "failed" } })).rejects.toThrow(/HTTP 400/);
+    const failure = solver.solve({ id: "task", prompt: "question" }, session, { signal, paths: failedPaths,
+      key: { runId: "run", unitId: "task", attemptId: "failed" } });
+    await expect(failure).rejects.toThrow(/HTTP 400/);
+    await expect(failure).rejects.not.toThrow(/fixture-secret/);
     const failedTrace = await readFile(join(failedPaths.execution, "trajectory.json"), "utf8");
     expect(failedTrace).not.toContain("fixture-secret");
     expect(JSON.parse(failedTrace)).toMatchObject({ extra: { complete: true, status: "failed" } });

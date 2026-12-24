@@ -64,7 +64,8 @@ test("ZCode requires the parent session to complete after delegation", async () 
 test("ZCode reads the final response and redacts both credentials without adding cache counts twice", async () => {
   const attempt = await context();
   await expect(consumeZCode(processWith(jsonl(complete, result)), attempt, secrets)).resolves.toEqual({
-    finalText: "答案 [redacted] [redacted]", usage: { inputTokens: 15, outputTokens: 8, totalTokens: 23 },
+    finalText: "答案 [redacted] [redacted]", usage: { inputTokens: 15, outputTokens: 8, totalTokens: 23,
+      cacheReadTokens: 5, cacheWriteTokens: 2 },
   });
   for (const name of ["session.jsonl", "trajectory.json", "stderr.log"]) {
     const evidence = await readFile(join(attempt.paths.execution, name), "utf8");

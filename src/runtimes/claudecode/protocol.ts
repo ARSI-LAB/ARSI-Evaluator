@@ -1,3 +1,4 @@
+import { sumDetails, usageDetails, validModels } from "../../core/results/usage.js";
 import type { ProcessHandle } from "../../core/contracts/environment.js";
 import type { SolveResult } from "../../domains/harness/contracts/result.js";
 import type { Usage } from "../../core/contracts/result.js";
@@ -17,7 +18,32 @@ function usageFrom(value: JsonValue | undefined): Usage {
   const inputTokens = input === null || cached === null || written === null ? null : tokenCount(input + cached + written);
   const outputTokens = tokenCount(usage?.output_tokens);
   const totalTokens = inputTokens === null || outputTokens === null ? null : tokenCount(inputTokens + outputTokens);
-  return { inputTokens, outputTokens, totalTokens };
+  return { ...usageDetails(usage), inputTokens, outputTokens, totalTokens };
+}
+
+// Each indexed result has turn-local usage but modelUsage is a cumulative
+// snapshot across models and tasks. Consume the last snapshot exactly once.
+function modelTotals(value: JsonValue | undefined, secrets: readonly string[]): Usage | undefined {
+  const models = Object.entries(record(value) ?? {});
+  const entries = new Map<string, Usage>();
+  if (!models.length) return;
+  let inputTokens = 0, outputTokens = 0;
+  for (const [name, entry] of models) {
+    const model = record(entry);
+    const usage = usageFrom({
+      input_tokens: model?.inputTokens ?? null, output_tokens: model?.outputTokens ?? null,
+      cache_read_input_tokens: model?.cacheReadInputTokens ?? null,
+      cache_creation_input_tokens: model?.cacheCreationInputTokens ?? null,
+    });
+    if (usage.inputTokens === null || usage.outputTokens === null) return;
+    if (typeof model?.costUSD === "number" && Number.isFinite(model.costUSD) && model.costUSD > 0) usage.costUsd = model.costUSD;
+    entries.set(name, usage);
+    inputTokens += usage.inputTokens;
+    outputTokens += usage.outputTokens;
+  }
+  const modelUsage = Object.fromEntries(entries);
+  if (Number.isSafeInteger(inputTokens + outputTokens)) return { inputTokens, outputTokens, totalTokens: inputTokens + outputTokens,
+    ...sumDetails([...entries.values()]), ...(validModels(modelUsage) && !models.some(([name]) => secrets.some(secret => secret && name.includes(secret))) && { modelUsage }) };
 }
 
 export function consumeClaudeCode(
@@ -26,6 +52,7 @@ export function consumeClaudeCode(
   let result: CliEvent | undefined;
   let firstFailedResult: CliEvent | undefined;
   const turnUsages: Usage[] = [];
+  const messages = new Map<string, Usage>();
   const secrets = typeof secret === "string" ? [secret] : secret;
   return consumeCliJsonl(handle, context, secrets, {
     solver: "claudecode",
@@ -43,6 +70,11 @@ export function consumeClaudeCode(
           unsupportedToolPolicy("claudecode", `${settings.join(", ")} requires ${missing.join(", ")}, but the CLI did not expose the requested tool for the selected model service`);
         }
       }
+      if (event.type === "assistant") {
+        const message = record(event.message);
+        const usage = usageFrom(message?.usage);
+        if (typeof message?.id === "string" && message.id && usage.totalTokens !== null) messages.set(message.id, usage);
+      }
       if (event.type !== "result") return;
       if (result) {
         const previousIndex = tokenCount(result.result_index);
@@ -56,6 +88,18 @@ export function consumeClaudeCode(
       result = event;
       if (event.is_error !== false || event.subtype !== "success") firstFailedResult ??= event;
       turnUsages.push(usageFrom(event.usage));
+    },
+    interruptedUsage() {
+      const models = modelTotals(result?.modelUsage, secrets);
+      if (models) return models;
+      if (!messages.size) return;
+      let inputTokens = 0, outputTokens = 0;
+      for (const usage of messages.values()) {
+        inputTokens += usage.inputTokens ?? 0;
+        outputTokens += usage.outputTokens ?? 0;
+      }
+      const totalTokens = tokenCount(inputTokens + outputTokens);
+      if (totalTokens !== null) return { inputTokens, outputTokens, totalTokens };
     },
     finish(exit, stderr) {
       if (firstFailedResult?.subtype === "error_max_turns") {
@@ -74,6 +118,9 @@ export function consumeClaudeCode(
       }
       if (!result) throw new EvaluatorError("SOLVER_RESULT_INCOMPLETE", "Claude Code exited without a result event");
       if (typeof result.result !== "string") throw new EvaluatorError("SOLVER_PROTOCOL_INVALID", "Claude Code result is missing its final text");
+      const modelUsage = modelTotals(result.modelUsage, secrets);
+      if (modelUsage) return { finalText: result.result, usage: modelUsage,
+        observations: { tokenAccounting: { source: "modelUsage", complete: true } } };
       const sum = (field: "inputTokens" | "outputTokens" | "totalTokens"): number | null => {
         let value = 0;
         for (const usage of turnUsages) {
@@ -84,7 +131,7 @@ export function consumeClaudeCode(
         return tokenCount(value);
       };
       return { finalText: result.result,
-        usage: { inputTokens: sum("inputTokens"), outputTokens: sum("outputTokens"), totalTokens: sum("totalTokens") } };
+        usage: { ...sumDetails(turnUsages), inputTokens: sum("inputTokens"), outputTokens: sum("outputTokens"), totalTokens: sum("totalTokens") } };
     },
   });
 }

@@ -203,6 +203,9 @@ test.each(["partial", "missing-session", "missing-trajectory", "export-failure"]
     const prepare = value.components.benchmark.prepare.bind(value.components.benchmark);
     value.components.benchmark.prepare = async (...args) => ({ ...await prepare(...args), phaseTimeoutSeconds: { solve: 0.15 } });
     value.components.solver.solve = async (_input, _session, context) => {
+      await writeFile(join(context.paths.execution, "model-usage.json"), JSON.stringify({
+        requests: 3, reported: 2, usage: { inputTokens: 600, outputTokens: 60 },
+      }));
       if (evidence !== "missing-trajectory")
         await writeFile(join(context.paths.execution, "trajectory.json"), fixtureTrajectory([1], context.key));
       if (evidence !== "missing-session")
@@ -212,6 +215,9 @@ test.each(["partial", "missing-session", "missing-trajectory", "export-failure"]
     };
     const result = await runEngine({ ...value, signal: new AbortController().signal });
     const record = result.records[0]!;
+    expect(record.accounting).toMatchObject({ complete: false, observations: expect.arrayContaining([
+      expect.objectContaining({ id: "totalTokens", value: 660, complete: false }),
+    ]) });
     if (evidence === "export-failure") {
       expect(record).toMatchObject({ executionStatus: "failed", assessment: { status: "unavailable" }, result: { payload: { verdict: null } }, cleanupStatus: "cleaned" });
       expect(value.events).not.toContain("verify");

@@ -33,6 +33,9 @@ describe("deepagents docker runtime installation", () => {
     const targets = installation.files.map(file => file.target);
     expect(targets).toContain("deepagents/assets/install.mjs");
     expect(targets).toContain("deepagents/runner.py");
+    expect(targets).toEqual(expect.arrayContaining([
+      "deepagents/model_usage.py", "deepagents/python-relay.mjs", "deepagents/model-relay.mjs",
+    ]));
     expect(targets).toContain("deepagents/constraints.txt");
     expect(targets).toContain(DEEPAGENTS_DOCKER_UV_TARGET);
     expect(targets).toContain(DEEPAGENTS_DOCKER_RESOURCES_TARGET);

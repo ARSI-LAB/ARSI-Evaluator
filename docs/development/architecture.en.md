@@ -221,6 +221,16 @@ Cordis Solver factories inject runtime providers. Each CLI declares its source, 
 
 The submitter stages inputs through `solverRuntimeInput`. For managed releases, omitted selections and `latest` resolve once and archive the exact version alongside installation locks or source commits. Inspection reports the selector offline. Workers, resume and retry reuse the archived choice. Portable configuration preserves the selection. The `solverRuntime` field carries the archive digest and relative entry. Coordinators and workers receive an explicit `solverRuntimeBinding`. Generic `resolvePath` handles experiment paths only. Run storage keeps private archives for retries and Jobs excludes them from report downloads. Workers compare complete provenance. Resume allows launcher updates when source and dependencies match.
 
+### Harness model usage
+
+A runtime observes model streams, callbacks or relayed responses for one solve, including subagents on the same route. `SolveResult.usage` holds a consistent set of counters. `observations.tokenAccounting` records their source and coverage. The relay counts eligible calls in `requests`, confirmed usage in `reported` and calls with only intermediate usage in the optional `provisional` field. Each cumulative frame replaces one request’s contribution. Final usage moves the call from provisional to reported.
+
+The relay registers calls at dispatch, skips token-count endpoints and checks error responses for usage before excluding explicit rejections. Normal shutdown calls `finish()` and waits up to five seconds. Forced shutdown calls `close()` to abort pending requests. Both the relay and DSH atomically replace `agent/model-usage.json`. DSH saves usage before yielding each usage event. DeepAgents updates cumulative usage by model run ID. Hermes and JiuwenSwarm parse control lines from the full stderr stream independently of the diagnostic log limit.
+
+Recovery covers missing results and the placeholder used when scoring a timed-out workspace. On failure, Claude Code prefers cumulative `modelUsage` and falls back to one snapshot per message ID. ATIF v1.7 marks reconciled totals with `final_metrics.extra.authoritative`. Recovery uses these totals directly so repeated assistant steps cannot inflate them. Multi-step tasks reconcile and check coverage in each step before summing. A final step’s checkpoint cannot replace the combined total.
+
+`collectAttemptAccounting` preserves these totals even if ATIF steps repeat a message. Multi-step tasks aggregate distinct steps. Keep known counts when evidence is incomplete. See the [results guide](../users/reference/results.md) for selected results and retries.
+
 ## Retry, Ray, and Docker
 
 Within Engine, `admitRetryRequests` reads results, checks eligibility, reserves queue slots, and fills request bindings. `prepareRetryTask` replans and prepares dependencies for a new attempt. The internal queue carries the job and its preparation result together. The executor uses the attempt ID to retrieve that result and distinguish on-demand preparation, a task description, ready dependencies, or failed preparation. Pipeline readiness times belong to the corresponding attempt. [Preparation state types](../../src/core/preparation/task-preparation.ts)

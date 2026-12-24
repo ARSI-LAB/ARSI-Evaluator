@@ -4,7 +4,7 @@ import type { AttemptContext } from "../../core/contracts/component.js";
 import { classifyError } from "../../core/errors/classify.js";
 import { redactDiagnostic } from "../../core/errors/diagnostics.js";
 import { EvaluatorError } from "../../core/errors/evaluator-error.js";
-import { consumeCliJsonl, record, tokenCount, type CliEvent } from "../shared/cli-jsonl.js";
+import { cliUsage, consumeCliJsonl, record, tokenCount, type CliEvent } from "../shared/cli-jsonl.js";
 
 export function consumeCodeBuddy(handle: ProcessHandle, context: AttemptContext, secrets: readonly string[]): Promise<SolveResult> {
   let result: CliEvent | undefined;
@@ -35,11 +35,8 @@ export function consumeCodeBuddy(handle: ProcessHandle, context: AttemptContext,
       if (!result) throw new EvaluatorError("SOLVER_RESULT_INCOMPLETE", "CodeBuddy exited without a result event");
       if (typeof result.result !== "string") throw new EvaluatorError("SOLVER_PROTOCOL_INVALID", "CodeBuddy result is missing its final text");
       const usage = record(result.usage);
-      const inputTokens = tokenCount(usage?.input_tokens);
-      const outputTokens = tokenCount(usage?.output_tokens);
-      // Both OpenAI protocols report cached input as a subset of the aggregate count.
-      const totalTokens = inputTokens === null || outputTokens === null ? null : tokenCount(inputTokens + outputTokens);
-      return { finalText: result.result, usage: { inputTokens, outputTokens, totalTokens } };
+      if (usage?.cache_creation_input_tokens === 0) delete usage.cache_creation_input_tokens;
+      return { finalText: result.result, usage: cliUsage(usage) };
     },
   });
 }

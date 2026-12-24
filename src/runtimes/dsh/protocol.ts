@@ -1,3 +1,5 @@
+import { sumDetails } from "../../core/results/usage.js";
+import { observePythonUsage, usageSnapshot, withModelUsage, type UsageSnapshot } from "../shared/model-usage.js";
 import type { ErrorCode } from "../../core/errors/registry.js";
 import { mkdtemp, open, rm, writeFile, type FileHandle } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -42,6 +44,7 @@ type StepUsage = {
   totalTokens?: number;
   cacheReadTokens?: number;
   cacheWriteTokens?: number;
+  reasoningTokens?: number;
 };
 
 export type DshProtocolLimits = {
@@ -132,12 +135,14 @@ function parseUsage(value: JsonValue | undefined): StepUsage | undefined {
   const usage = record(value, "status.usage");
   const totalTokens = optionalToken(usage.totalTokens, "status.usage.totalTokens");
   const cacheReadTokens = optionalToken(usage.cacheReadTokens, "status.usage.cacheReadTokens");
+  const reasoningTokens = optionalToken(usage.reasoningTokens, "status.usage.reasoningTokens");
   const cacheWriteTokens = optionalToken(usage.cacheWriteTokens, "status.usage.cacheWriteTokens");
   return {
     inputTokens: integer(usage.inputTokens, "status.usage.inputTokens", 0),
     outputTokens: integer(usage.outputTokens, "status.usage.outputTokens", 0),
     ...(totalTokens === undefined ? {} : { totalTokens }),
     ...(cacheReadTokens === undefined ? {} : { cacheReadTokens }),
+    ...(reasoningTokens === undefined ? {} : { reasoningTokens }),
     ...(cacheWriteTokens === undefined ? {} : { cacheWriteTokens }),
   };
 }
@@ -179,6 +184,8 @@ class DshStreamState {
   private activeStep: number | null = null;
   private lastReason: JsonRecord | null = null;
   private finalText: string | null = null;
+  private snapshot: UsageSnapshot | undefined;
+  private relayed = false;
   private completedSteps = 0;
   private incompleteUsage = false;
   private nextTurn = 1;
@@ -207,10 +214,19 @@ class DshStreamState {
     }
     await this.trajectory.append("native_event", redact(value, this.secret));
     if (type === "session") throw malformed(this.label, "stream contains more than one session record");
-    if (this.finalText !== null) throw malformed(this.label, "stream contains a record after final");
+    if (this.finalText !== null && type !== "evaluator.model_usage") throw malformed(this.label, "stream contains a record after final");
     const replayed = this.label === "DEEPAGENTS" && value.replayed === true;
 
     switch (type) {
+      case "evaluator.model_usage": {
+        this.relayed = value.source === "model-relay";
+        // jsonValue uses null-prototype records. Normalize nested model counts
+        // before the shared usage validator checks for plain JSON objects.
+        this.snapshot = usageSnapshot(structuredClone(value));
+        if (!this.snapshot) throw malformed(this.label, "invalid model usage snapshot");
+        await this.trajectory.append("usage", { ...this.snapshot.usage, authoritative: true }, true);
+        return;
+      }
       case "trajectory_event": {
         if (this.label !== "DEEPAGENTS") {
           await this.trajectory.append("event", redact(value, this.secret));
@@ -413,7 +429,8 @@ class DshStreamState {
         `${this.label} exited with code ${String(exit.code)} and signal ${String(exit.signal)}`,
       );
     }
-    return { finalText: redactText(this.finalText, this.secret), usage: this.usage() };
+    const result = { finalText: redactText(this.finalText, this.secret), usage: this.usage() };
+    return this.snapshot ? withModelUsage(result, this.snapshot, this.relayed ? "model-relay" : this.label === "DSH" ? "dsh-streams" : "langchain") : result;
   }
 
   reason(): JsonValue {
@@ -424,14 +441,15 @@ class DshStreamState {
     if (this.completedSteps === 0 || this.incompleteUsage || this.usages.length !== this.completedSteps) {
       return { inputTokens: null, outputTokens: null, totalTokens: null };
     }
+    // LangChain input_tokens already includes cache reads/writes. DSH exposes
+    // uncached input separately and needs both cache counters for this fallback.
+    const inclusive = this.label === "DEEPAGENTS";
     const allCacheKnown = this.usages.every(
       usage => usage.cacheReadTokens !== undefined && usage.cacheWriteTokens !== undefined,
     );
-    const inputTokens = allCacheKnown
-      ? this.usages.reduce(
-          (sum, usage) => sum + usage.inputTokens + (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0),
-          0,
-        )
+    const inputTokens = inclusive || allCacheKnown
+      ? this.usages.reduce((sum, usage) => sum + usage.inputTokens +
+          (inclusive ? 0 : (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0)), 0)
       : null;
     const outputTokens = this.usages.reduce((sum, usage) => sum + usage.outputTokens, 0);
     const allTotalsKnown = this.usages.every(usage => usage.totalTokens !== undefined);
@@ -440,7 +458,7 @@ class DshStreamState {
       : inputTokens === null
         ? null
         : inputTokens + outputTokens;
-    return { inputTokens, outputTokens, totalTokens };
+    return { inputTokens, outputTokens, totalTokens, ...sumDetails(this.usages.map(row => ({ ...row, totalTokens: row.totalTokens ?? null }))) };
   }
 }
 
@@ -580,7 +598,10 @@ export async function consumeDsh(
   if (context.signal.aborted) void requestStop();
 
   const stdout = consumeLines(handle.stdout, session, state, secret, limits, label);
-  const stderr = collectText(handle.stderr, limits.maxStderrBytes);
+  let relay: UsageSnapshot | undefined;
+  const stderr = collectText(label === "DEEPAGENTS"
+    ? observePythonUsage(handle.stderr, value => { relay = value; })
+    : handle.stderr, limits.maxStderrBytes);
   try {
     const [exit, stderrText] = await Promise.all([handle.done, stderr, stdout]);
     await writeFile(stderrPath, stderrEvidence(stderrText, secret, limits.maxStderrBytes), {
@@ -588,7 +609,8 @@ export async function consumeDsh(
       mode: 0o600,
     });
     if (context.signal.aborted) throw context.signal.reason ?? new DOMException("cancelled", "AbortError");
-    const result = state.finish(exit);
+    const native = state.finish(exit);
+    const result = relay ? withModelUsage(native, relay) : native;
     const reason = state.reason();
     if (reason !== null && isRecord(reason) && reason.kind === "max-tokens") {
       const warning = { code: "SOLVER_OUTPUT_LIMIT" as const,
@@ -596,7 +618,7 @@ export async function consumeDsh(
       context.warning?.(warning);
       await trajectory.append("warning", warning);
     }
-    await trajectory.append("usage", result.usage);
+    await trajectory.append("usage", { ...result.usage, authoritative: !!result.observations });
     await trajectory.append("end", { status: "completed", finalText: result.finalText, reason: state.reason() }, true);
     return result;
   } catch (error) {

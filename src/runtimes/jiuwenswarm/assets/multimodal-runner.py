@@ -122,4 +122,11 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    if "EVALUATOR_RELAY_NODE" in os.environ:
+        from model_usage import model_relay
+
+        with model_relay(os.environ["API_BASE"], os.environ["API_KEY"]) as service:
+            os.environ.update(API_BASE=service["endpoint"], API_KEY=service["token"])
+            main()
+    else:
+        main()

@@ -11,7 +11,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 
-def install_output_capture() -> None:
+def install_output_capture(relay=None) -> None:
     # These hooks belong to the pinned Hermes runtime. Keep its recovery,
     # cleanup and exit-code decisions; only enrich the existing usage report.
     from agent import turn_response_check, turn_truncation
@@ -50,6 +50,9 @@ def install_output_capture() -> None:
         return verdict
 
     def report(path, result, failure=None):
+        # Hermes one-shot mode may call os._exit, bypassing the context manager.
+        if relay:
+            relay["finish"]()
         write_usage(path, result, failure)
         if path and isinstance(result.get("messages"), list):
             target = Path(path).expanduser()
@@ -97,7 +100,7 @@ def install_output_capture() -> None:
     oneshot._write_usage_file = report
 
 
-def install_event_capture(event_id: str) -> None:
+def install_event_capture(event_id: str, relay=None) -> None:
     import model_tools
     import run_agent
 
@@ -133,6 +136,13 @@ def install_event_capture(event_id: str) -> None:
         return post(**event)
 
     class TracedAgent(base):
+        def __init__(self, *args, **kwargs):
+            # The pinned oneshot CLI resolves the selected alias before creating
+            # AIAgent. Delegates inherit the parent's resolved endpoint.
+            if relay and str(kwargs.get("base_url", "")).rstrip("/") == relay["origin"].rstrip("/"):
+                kwargs.update(base_url=relay["endpoint"], api_key=relay["token"])
+            super().__init__(*args, **kwargs)
+
         def run_conversation(self, *args, **kwargs):
             start = self.tool_start_callback
             complete = self.tool_complete_callback
@@ -169,10 +179,10 @@ def install_event_capture(event_id: str) -> None:
     model_tools._emit_post_tool_call_hook = tool_return
 
 
-def main() -> None:
+def main(relay=None) -> None:
     root = Path(sys.argv.pop(1)).resolve()
     sys.path.insert(0, str(root))
-    install_output_capture()
+    install_output_capture(relay)
     if os.environ.get("EVALUATOR_HERMES_MEDIA") == "1":
         import run_agent
         media = json.loads(sys.stdin.read())
@@ -199,11 +209,18 @@ def main() -> None:
         run_agent.AIAgent = MultimodalAgent
     event_id = os.environ.pop("EVALUATOR_HERMES_LIVE_EVENT_ID", "")
     if event_id:
-        install_event_capture(event_id)
+        install_event_capture(event_id, relay)
     from hermes_cli.main import main as hermes_main
 
     hermes_main()
 
 
 if __name__ == "__main__":
-    main()
+    if "EVALUATOR_RELAY_NODE" in os.environ:
+        from model_usage import model_relay
+
+        endpoint = os.environ.pop("EVALUATOR_HERMES_ENDPOINT")
+        with model_relay(endpoint, os.environ["ARSI_EVALUATOR_API_KEY"]) as service:
+            main({**service, "origin": endpoint})
+    else:
+        main()

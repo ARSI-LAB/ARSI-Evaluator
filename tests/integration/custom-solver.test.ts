@@ -92,7 +92,10 @@ test("custom project builds in the installation, receives JSON and skills and em
       if (process.env.MODEL_API_KEY || task.id !== "test:0") process.exit(2);
       if (!fs.readFileSync(process.env.ARSI_SKILLS_DIR+"/count/SKILL.md","utf8").includes("product")) process.exit(3);
       const option = /([ABCD])\)\s*42\b/.exec(task.prompt)[1];
-      console.log(JSON.stringify({ finalText: "Answer: "+option }));
+      const counts = { inputTokens: 120, outputTokens: 30, cacheReadTokens: 90, cacheWriteTokens: 0,
+        reasoningTokens: 20, costUsd: 0.012 };
+      console.log(JSON.stringify({ finalText: "Answer: "+option,
+        usage: { ...counts, modelUsage: { custom: { ...counts, totalTokens: 150 } } } }));
     `,
     );
     const configPath = join(root, "experiment.yaml");
@@ -135,6 +138,9 @@ test("custom project builds in the installation, receives JSON and skills and em
       {
         executionStatus: "completed",
         assessment: { score: 1 },
+        accounting: { complete: true, observations: expect.arrayContaining([
+          expect.objectContaining({ id: "totalTokens", value: 150 }),
+        ]) },
         collection: { groups: { "execution-trace": { status: "complete" } } },
       },
     ]);

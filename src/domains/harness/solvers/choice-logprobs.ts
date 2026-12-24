@@ -1,3 +1,6 @@
+import { randomUUID } from "node:crypto";
+import { startModelRelay } from "../../../runtimes/shared/assets/model-relay.mjs";
+import { usageSnapshot, withModelUsage } from "../../../runtimes/shared/model-usage.js";
 import { TrajectoryWriter } from "../../../core/artifacts/trajectory.js";
 import type { Solver } from "../contracts/solver.js";
 import type { AttemptContext } from "../../../core/contracts/component.js";
@@ -42,16 +45,24 @@ export class ChoiceLogprobsSolver implements Solver {
       await writer.append(type, safe, true, event);
       await appendFile(join(context.paths.execution, "session.jsonl"), JSON.stringify(event) + "\n", { encoding: "utf8", mode: 0o600, flush: type === "end" });
     };
+    // Observe each HTTP attempt below the client's retry boundary. The
+    // answer step itself belongs only to the final successful response.
+    const token = randomUUID();
+    const baseUrl = chatLogprobsEndpoint(this.model.endpoint ?? "").slice(0, -"/chat/completions".length);
+    const relay = await startModelRelay({ api: "openai-completions", baseUrl, token, apiKey: this.auth.value,
+      captureUsage: true, outputDir: context.paths.execution });
     try {
       await append("start", { unitId: input.id, prompt: input.prompt, model: this.model.name, parameters: this.config });
       context.activity?.({ message: "Requesting answer token log probabilities", lines: [] });
-      const result = await requestChatLogprobs(this.model, this.auth, input.prompt, this.config, context.signal);
+      const result = await requestChatLogprobs({ ...this.model, endpoint: relay.endpoint }, { ...this.auth, value: token },
+        input.prompt, this.config, context.signal, [this.auth.value]);
       const finalText = this.auth.value ? result.text.replaceAll(this.auth.value, "[redacted]") : result.text;
       const observations = redactEvidence(result.evidence, [this.auth.value]);
-      await append("message", { role: "assistant", content: result.text, observations });
-      await append("usage", { ...result.usage });
+      await append("message", { role: "assistant", content: result.text, usage: { ...result.usage }, observations });
+      const solve = withModelUsage({ finalText, usage: result.usage, observations }, usageSnapshot(await relay.finish()));
+      await append("usage", { ...solve.usage, authoritative: true });
       await append("end", { status: "completed", finalText });
-      return { finalText, usage: result.usage, observations };
+      return solve;
     } catch (error) {
       try {
         await append("error", { message: formatError(error, [this.auth.value]) });
@@ -60,6 +71,6 @@ export class ChoiceLogprobsSolver implements Solver {
         throw new AggregateError([error, recordingError], "Probability request failed and its trajectory could not be recorded");
       }
       throw error;
-    } finally { await writer.close(); }
+    } finally { relay.close(); await writer.close(); }
   }
 }

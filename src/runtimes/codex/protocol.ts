@@ -1,26 +1,15 @@
 import type { ProcessHandle } from "../../core/contracts/environment.js";
 import type { SolveResult } from "../../domains/harness/contracts/result.js";
-import type { Usage } from "../../core/contracts/result.js";
 import type { AttemptContext } from "../../core/contracts/component.js";
-import type { JsonValue } from "../../core/contracts/task.js";
 import { classifyError } from "../../core/errors/classify.js";
 import { redactDiagnostic } from "../../core/errors/diagnostics.js";
 import { EvaluatorError } from "../../core/errors/evaluator-error.js";
-import { consumeCliJsonl, record, tokenCount } from "../shared/cli-jsonl.js";
-
-function usageFrom(value: JsonValue | undefined): Usage {
-  const usage = record(value);
-  // Codex reports cached inputs and reasoning outputs as subsets of these counts.
-  const inputTokens = tokenCount(usage?.input_tokens);
-  const outputTokens = tokenCount(usage?.output_tokens);
-  const total = inputTokens === null || outputTokens === null ? null : inputTokens + outputTokens;
-  return { inputTokens, outputTokens, totalTokens: tokenCount(total) };
-}
+import { cliUsage, consumeCliJsonl, record } from "../shared/cli-jsonl.js";
 
 export function consumeCodex(handle: ProcessHandle, context: AttemptContext, secret: string | readonly string[]): Promise<SolveResult> {
   let finalText = "";
   let terminal: "turn.completed" | "turn.failed" | undefined;
-  let usage = usageFrom(undefined);
+  let usage = cliUsage(undefined);
   let diagnostic = "";
   const secrets = typeof secret === "string" ? [secret] : secret;
   return consumeCliJsonl(handle, context, secrets, {
@@ -40,7 +29,7 @@ export function consumeCodex(handle: ProcessHandle, context: AttemptContext, sec
       if (type === "turn.completed" || type === "turn.failed") {
         if (terminal !== undefined) throw new EvaluatorError("SOLVER_PROTOCOL_INVALID", "Codex emitted multiple terminal turn events");
         terminal = type;
-        if (type === "turn.completed") usage = usageFrom(event.usage);
+        if (type === "turn.completed") usage = cliUsage(event.usage);
       }
     },
     finish(exit, stderr) {

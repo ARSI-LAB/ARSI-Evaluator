@@ -66,10 +66,10 @@ try {
   const images = await stageAttachments(home, media);
   if (images.length) args.splice(-1, 0, ...images.map(path => "--image=" + path));
   let cliToken = apiKey;
-  if (!input.native && policy.tools === "none") {
+  if (!input.native) {
     cliToken = randomUUID();
-    relay = await startPolicyRelay({ api: input.api, baseUrl: input.baseUrl, apiKey, token: cliToken,
-      disableBuiltinTools: true, disableMcp: policy.mcp === "disabled" });
+    relay = await startPolicyRelay({ outputDir: input.outputDir, captureUsage: true, api: input.api, baseUrl: input.baseUrl, apiKey, token: cliToken,
+      disableBuiltinTools: policy.tools === "none", disableMcp: policy.mcp === "disabled" });
     args.splice(-1, 0, "-c", `model_providers.arsi-evaluator.base_url=${JSON.stringify(relay.endpoint)}`);
   }
   // Docker's process adapter places CommandSpec.env in docker exec arguments.
@@ -100,6 +100,7 @@ try {
   try {
     cli.stdin.end(prompt, "utf8");
     process.exitCode = await exited;
+    process.stdout.write(JSON.stringify({ type: "evaluator.model_usage", ...await relay?.finish() }) + "\n");
   } finally {
     process.removeListener("SIGTERM", terminate);
   }

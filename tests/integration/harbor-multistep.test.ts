@@ -106,8 +106,12 @@ test.each([
   const solve = value.components.solver.solve.bind(value.components.solver);
   value.components.solver.solve = async (...args) => {
     const result = await solve(...args);
-    if ((failure === "solve-timeout" && value.inputs.length === 1) || (forceZero && value.inputs.length === 2))
+    if ((failure === "solve-timeout" && value.inputs.length === 1) || (forceZero && value.inputs.length === 2)) {
+      await writeFile(join(args[2].paths.execution, "model-usage.json"), JSON.stringify({
+        requests: 2, reported: 1, usage: { inputTokens: 200, outputTokens: 20 },
+      }));
       throw new PhaseTimeoutError("execute", "solve deadline", { code: "SOLVER_AGENT_TIMEOUT" });
+    }
     return result;
   };
   value.components.benchmark.verify = async () => {
@@ -126,7 +130,7 @@ test.each([
       expect(harnessResult(record)?.steps?.[1]?.errors.map(error => error.code)).toEqual(["SOLVER_AGENT_TIMEOUT"]);
     }
     expect(record).toMatchObject({ executionStatus: forceZero ? "timed-out" : "completed",
-      assessment: { status: "valid" }, result: { payload: { verdict: score === null ? null : { score }, solve: { usage: { totalTokens: (failure === "solve-timeout" || forceZero ? count - 1 : count) * 5 } } } },
+      assessment: { status: "valid" }, result: { payload: { verdict: score === null ? null : { score }, solve: { usage: { totalTokens: failure === "solve-timeout" || forceZero ? 225 : count * 5 } } } },
        });
     expect(verified).toBe(forceZero ? count - 1 : count);
     expect(harnessResult(record)?.steps).toHaveLength(count);

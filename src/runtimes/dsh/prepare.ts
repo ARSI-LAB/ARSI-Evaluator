@@ -51,6 +51,10 @@ export async function prepareDsh(
   // Isolated environments expose the model API at a mapped loopback endpoint;
   // the original configured endpoint stays authoritative in run records.
   const mapping = session.modelEndpoint;
+  const { api, endpoint } = preparation.model;
+  const relay = endpoint && !/[?#]/u.test(endpoint) && api &&
+    ["openai-completions", "openai-responses", "anthropic-messages"].includes(api)
+    ? path(runtime.root, "runtimes", "dsh", "assets", "relay.mjs") : undefined;
   const modelPatch =
     mapping && preparation.model.endpoint === mapping.originEndpoint
       ? dshModelPatch({ ...preparation.model, endpoint: mapping.baseUrl })
@@ -118,14 +122,15 @@ export async function prepareDsh(
     await mkdir(context.paths.execution, { recursive: true });
     const modelFile = join(context.paths.execution, "model.patch.yaml");
     const permissions = join(context.paths.execution, "permissions.patch.yaml");
-    await writeFile(modelFile, modelPatch, { mode: 0o600 });
+    const modelContent = relay ? JSON.stringify(parse(modelPatch)) : modelPatch;
+    await writeFile(modelFile, modelContent, { mode: 0o600 });
     await writeFile(permissions, permissionPatch, { mode: 0o600 });
     const patch = path(state, "permissions.patch.yaml");
     const modelOverlay = path(state, "model.patch.yaml");
     if (customHome) {
       // This user-selected host directory is outside the environment's
       // managed upload roots; only the local solver writes these two files.
-      await writeHomeConfig(modelOverlay, modelPatch);
+      await writeHomeConfig(modelOverlay, modelContent);
       await writeHomeConfig(patch, permissionPatch);
     } else {
       await session.upload(modelFile, modelOverlay, context.signal);
@@ -149,11 +154,14 @@ export async function prepareDsh(
     const fallback = candidate.harness.actualVersion === DSH_VERSION && tools !== "none" &&
       (webSearch !== "disabled" || fallbackFetch);
     const network = session.executionNetwork;
-    if (restricted || fallback) {
+    {
       const policyPatch = path(state, "tools.patch.yaml");
-      const rows: Record<string, unknown>[] = restricted ? [
-        { insert: [{ id: "evaluator-tool-policy", name: path(runtime.root, "dsh-tool-policy.mjs"), config: policy }] },
-      ] : [];
+      const rows: Record<string, unknown>[] = relay ? [] : [
+        { insert: [{ id: "evaluator-usage", name: path(runtime.root, "runtimes", "dsh", "assets", "usage.mjs") }] },
+      ];
+      if (restricted) {
+        rows.push({ insert: [{ id: "evaluator-tool-policy", name: path(runtime.root, "dsh-tool-policy.mjs"), config: policy }] });
+      }
       if (fallback) {
         rows.push({ insert: [{ id: "evaluator-search", name: path(runtime.root, "runtimes", "dsh", "assets", "search.mjs"),
           config: { search: webSearch !== "disabled", fetch: fallbackFetch,
@@ -246,7 +254,7 @@ export async function prepareDsh(
           signal.throwIfAborted();
           return start({ executable: node, args: [path(runtime.root, "dsh-multimodal-runner.mjs")], cwd: session.workdir,
             env: { ...env, [DSH_AUTH_ENV]: preparation.auth.value }, inheritEnv: false,
-            input: Buffer.from(JSON.stringify({ dsh, home, profile, key: context.key, patches: [...attemptOverlays, sdkOverlay],
+            input: Buffer.from(JSON.stringify({ dsh, home, profile, relay, key: context.key, patches: [...attemptOverlays, sdkOverlay],
               moduleBase: local && preparation.localDsh ? preparation.localDsh.entry
                 : path(runtime.root, preparation.dshSdkBase ?? "package.json"),
               workdir: session.workdir, outputDir: session.executionOutputDir, prompt: input.prompt, media,
@@ -256,7 +264,7 @@ export async function prepareDsh(
         return start(
           {
             executable: node,
-            args: [...(local && preparation.localDsh ? [] : ["--import", outputHook]), dsh, "--profile", profile,
+            args: [...(relay ? [relay] : []), ...(local && preparation.localDsh ? [] : ["--import", outputHook]), dsh, "--profile", profile,
               ...attemptOverlays.flatMap(overlay => ["--patch", overlay]), "--json"],
             cwd: session.workdir,
             env: { ...env, [DSH_AUTH_ENV]: preparation.auth.value, EVALUATOR_DSH_OUTPUT_DIR: session.executionOutputDir },

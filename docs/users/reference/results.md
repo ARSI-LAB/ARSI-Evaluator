@@ -75,6 +75,8 @@ With `evaluation.includeTaskAnswer` enabled, `result.payload.task` contains the 
 
 ### Harness token usage
 
+A solve includes the main agent, parallel and nested subagents, and model calls for retries or compaction that report usage. Verifier and LLM judge calls are separate. Count each request once, even when streamed frames, tool results and session summaries repeat its usage. OpenAI input includes cached tokens and output includes reasoning tokens. Anthropic input also counts cache reads and writes.
+
 | Field in `result.payload.solve.usage` | Meaning |
 | --- | --- |
 | `inputTokens`, `outputTokens`, `totalTokens` | Input including cache, output including reasoning, and their sum. Input and output stay unknown when only a total is available. |
@@ -85,7 +87,13 @@ With `evaluation.includeTaskAnswer` enabled, `result.payload.task` contains the 
 
 An absent or null detail is unknown. Explicit zero counts are retained. When some requests lack a detail, the known subset cannot establish a solve-wide total for it. Across attempts, the report sums known values and shows partial coverage in parentheses. A dash means unknown.
 
-After a unit timeout or cancellation, Harness reads any saved trajectory. For example, if it already reports 12 input tokens, 20 output tokens and USD 0.01, the record keeps these values and sets `accounting.complete` to `false`. Use the figures to reconcile observed usage. The provider’s records determine final charges. Check `assessment` separately for scoring.
+**Which source wins?** The local relay takes precedence when every observed request has final counts. If a request lacks usage, the evaluator compares the known relay total with the native total, keeps the larger available total with its own breakdown and marks coverage incomplete. For example, 120 tokens at the relay and 150 in the native session yield 150, never 270. A solver with no relay coverage can supply native evidence. Optional details missing from the selected source stay unknown.
+
+With a configured model service, built-in CLIs and Pi can meter requests routed through the evaluator relay. Hermes custom Chat Completions models and the JiuwenSwarm OpenAI route also use this relay. The default DeepAgents graph uses the relay for the main agent and delegates. It counts SDK retries that report usage, even when LangChain exposes a single model call. Relay totals and LangChain callback totals overlap, so only one is used. Custom graphs that bind their own models rely on callback coverage. DSH uses the relay for explicit Chat Completions, Responses and Messages endpoints without query strings or fragments. Its native provider routes use DSH model stream events. These events can omit reasoning tokens, zero cache counts or model names. Claude Code can fall back to cumulative `modelUsage` across models. Extensions, separate credentials and subscription clients that bypass the endpoint fall outside relay coverage. Reconcile incomplete runs with native usage and provider records. Dify and custom solvers depend on evidence supplied by the external runtime.
+
+The relay registers requests at dispatch and waits up to five seconds on normal exit. It includes usage from failed responses and counts subsequent retries separately. Explicit rejections without usage can be excluded. Uncertain outcomes such as gateway timeouts leave coverage partial. If Chat Completions or Messages ends with only intermediate counts, the report retains those values and `provisional` counts the affected requests. A step with missing usage makes the combined accounting partial. Custom JSON programs can [report an inclusive total](../solvers.md).
+
+After timeout or cancellation, Harness recovers one set of counters from `agent/model-usage.json` or saved trajectory metrics, even when grading continues. For example, if 12 input tokens, 20 output tokens and USD 0.01 were recorded, the report retains these values and sets `accounting.complete` to `false`. Usage that arrives after process exit may be unavailable. Check provider records for charges and `assessment` for scoring.
 
 Here is an excerpt from a graded response.
 

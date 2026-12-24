@@ -16,7 +16,7 @@ export type AtifTrajectory = {
   agent: { name: string; version: string; model_name?: string };
   steps: AtifStep[];
   final_metrics: { total_steps: number; total_prompt_tokens?: number; total_completion_tokens?: number;
-    total_cached_tokens?: number; total_cost_usd?: number; extra?: { total_tokens: number } };
+    total_cached_tokens?: number; total_cost_usd?: number; extra?: { total_tokens: number; authoritative?: boolean } };
   extra: { run_id: string; task_id: string; attempt_id: string; complete: boolean; status: string;
     revision: number; native_events?: JsonValue[]; step_path?: string; started_at?: string; ended_at?: string; final_text?: string };
 };
@@ -227,10 +227,17 @@ export class AtifRecorder {
     if (type === "usage") {
       const m = doc.final_metrics;
       const input = count(data.inputTokens), output = count(data.outputTokens), total = count(data.totalTokens);
+      if (data.authoritative === true) {
+        delete m.total_prompt_tokens;
+        delete m.total_completion_tokens;
+        delete m.extra;
+      }
       if (input !== undefined) m.total_prompt_tokens = Math.max(input, m.total_prompt_tokens ?? 0);
       if (output !== undefined) m.total_completion_tokens = Math.max(output, m.total_completion_tokens ?? 0);
-      if (total !== undefined) m.extra = { total_tokens: Math.max(total, m.extra?.total_tokens ?? 0) };
-      if (typeof data.cost === "number" && data.cost >= 0) m.total_cost_usd = Math.max(data.cost, m.total_cost_usd ?? 0);
+      if (total !== undefined) m.extra = { total_tokens: Math.max(total, m.extra?.total_tokens ?? 0),
+        ...(data.authoritative === true && { authoritative: true }) };
+      if (typeof data.costUsd === "number" && data.costUsd >= 0) m.total_cost_usd = data.costUsd;
+      else if (typeof data.cost === "number" && data.cost >= 0) m.total_cost_usd = Math.max(data.cost, m.total_cost_usd ?? 0);
       return;
     }
     if (type === "end") {

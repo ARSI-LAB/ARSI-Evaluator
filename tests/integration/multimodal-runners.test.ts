@@ -15,7 +15,7 @@ afterEach(async () => { await Promise.all(roots.splice(0).map(root => rm(root, {
 const image = { name: "figure.png", mediaType: "image/png", data: fixturePNG().toString("base64") };
 const key = { runId: "r", unitId: "t", attemptId: "a" };
 async function program(executable: string, args: string[], input: unknown, cwd: string) {
-  const child = spawn(executable, args, { cwd, env: { ...process.env, EVALUATOR_MEDIA_OUTPUT: cwd }, windowsHide: true });
+  const child = spawn(executable, args, { cwd, env: { ...process.env, ARSI_EVALUATOR_API_KEY: "fixture", EVALUATOR_MEDIA_OUTPUT: cwd }, windowsHide: true });
   const output: Buffer[] = []; const errors: Buffer[] = [];
   child.stdout.on("data", chunk => output.push(Buffer.from(chunk))); child.stderr.on("data", chunk => errors.push(Buffer.from(chunk)));
   child.stdin.on("error", () => {}); child.stdin.end(JSON.stringify(input));
@@ -82,7 +82,7 @@ test("DSH structured SDK entry retains image content, usage, evidence and close"
       async run(content, hooks) {
         writeFileSync('captured.json', JSON.stringify({options:this.options,content}));
         hooks.onNotification({method:'session.event',params:{event:{type:'image',data:content[1].data,mimeType:content[1].mimeType}}});
-        return {sessionId:'session',finishReason:'completed',finalResponse:'ok',events:[{type:'assistant/message',data:{usage:{inputTokens:7,outputTokens:3,totalTokens:10}}}]};
+        return {sessionId:'session',finishReason:'completed',finalResponse:'ok',events:[{type:'assistant/message',data:{message:{content:[{type:'text',text:'ok'}]},usage:{inputTokens:5,cacheReadTokens:2,outputTokens:3,totalTokens:10}}}]};
       }
       async close() {writeFileSync('closed','yes');}
     }`);
@@ -137,7 +137,7 @@ def main():
 spec=importlib.util.spec_from_file_location('runner',sys.argv.pop(1))
 runner=importlib.util.module_from_spec(spec)
 spec.loader.exec_module(runner)
-runner.install_output_capture=lambda: None
+runner.install_output_capture=lambda relay=None: None
 runner.main()
 `);
   const result = await program(process.env.PYTHON_BIN ?? (process.platform === "win32" ? "python" : "python3"),

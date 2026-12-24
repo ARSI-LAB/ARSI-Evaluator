@@ -1,3 +1,6 @@
+import { randomUUID } from "node:crypto";
+import { startModelRelay } from "../shared/assets/model-relay.mjs";
+import { withModelUsage, type UsageSnapshot } from "../shared/model-usage.js";
 import { pickSolverToolPolicy, PI_WEB_FETCH_TOOL_NAMES } from "../shared/solver-tool-policy.js";
 import { searchWeb } from "../../infrastructure/network/web-search.mjs";
 import { fetchWebPage } from "../../infrastructure/network/web-fetch.mjs";
@@ -61,6 +64,7 @@ class RunnerFailure extends Error {
 type TrajectorySink = Pick<TrajectoryWriter, "append" | "flush" | "close">;
 
 export type RunnerOptions = {
+  modelUsage?: () => Promise<UsageSnapshot>;
   createTrajectoryWriter?: (path: string, key: RunnerInput["key"]) => TrajectorySink;
 };
 
@@ -314,7 +318,9 @@ function assistantMessages(messages: unknown[]): AssistantMessage[] {
 function sessionUsage(stats: SessionStats): SolveResult["usage"] {
   const { input, output, cacheRead, cacheWrite, total } = stats.tokens;
   return total > 0
-    ? { inputTokens: input + cacheRead + cacheWrite, outputTokens: output, totalTokens: total }
+    ? { inputTokens: input + cacheRead + cacheWrite, outputTokens: output, totalTokens: total,
+        ...(cacheRead > 0 && { cacheReadTokens: cacheRead }), ...(cacheWrite > 0 && { cacheWriteTokens: cacheWrite }),
+        ...(stats.cost > 0 && { costUsd: stats.cost }) }
     : { inputTokens: null, outputTokens: null, totalTokens: null };
 }
 
@@ -415,6 +421,9 @@ export async function run(input: RunnerInput, options: RunnerOptions = {}): Prom
   const excluded = useFetch
     ? fetchNames.filter(name => name !== WEB_FETCH && (access.webSearch === "disabled" || !searchNames.includes(name)))
     : [];
+  // On Windows the SDK can reactivate its default Bash tool when adding
+  // custom tools. Keep the runner's PowerShell replacement exclusive.
+  if (shell === "powershell") excluded.push("bash");
   for (const [key, names, builtin] of [
     ["webSearch", searchNames, "web_search"],
     ["webFetch", fetchNames, WEB_FETCH],
@@ -572,7 +581,7 @@ export async function run(input: RunnerInput, options: RunnerOptions = {}): Prom
   };
   const usageSnapshot = () => {
     const stats = session.getSessionStats();
-    return { ...sessionUsage(stats), cost: stats.tokens.total > 0 ? stats.cost : null };
+    return { ...sessionUsage(stats), cost: stats.cost > 0 ? stats.cost : null };
   };
   let finalMessage: AssistantMessage | undefined;
   let lastActivityEmission = -Infinity;
@@ -649,11 +658,12 @@ export async function run(input: RunnerInput, options: RunnerOptions = {}): Prom
     await persistTrajectory("failed to flush trajectory", () => trajectory.flush());
     if (writeFailure !== undefined)
       throw new RunnerFailure("STORE_WRITE_FAILED", "failed to write trajectory", { cause: writeFailure });
-    const result = solveResult(session.messages, finalMessage, session.getSessionStats());
+    const native = solveResult(session.messages, finalMessage, session.getSessionStats());
+    const result = options.modelUsage ? withModelUsage(native, await options.modelUsage()) : native;
     if (input.auth.value) result.finalText = result.finalText.replaceAll(input.auth.value, "[redacted]");
     await persistTrajectory("failed to capture native session", captureNativeSession);
     await persistTrajectory("failed to write trajectory usage", () =>
-      trajectory.append("usage", json(usageSnapshot()), true),
+      trajectory.append("usage", json({ ...usageSnapshot(), ...result.usage, authoritative: !!options.modelUsage }), true),
     );
     await persistTrajectory("failed to complete trajectory", () =>
       trajectory.append(
@@ -700,8 +710,21 @@ export async function startPiRunner(): Promise<void> {
     // A runner process owns one attempt. Native Pi also propagates this policy to child processes.
     process.env.PI_SOLVER_TOOL_POLICY = JSON.stringify(pickSolverToolPolicy(input.toolAccess ?? {}));
     auth = input.auth.value;
-    const result = await run(input);
-    output({ schemaVersion: 1, type: "result", result });
+    const { endpoint, api } = input.model;
+    const token = randomUUID();
+    const relay = endpoint && api && ["openai-completions", "openai-responses", "anthropic-messages"].includes(api)
+      ? await startModelRelay({ api, baseUrl: endpoint.replace(/\/$/u, ""), apiKey: auth, token, captureUsage: true, outputDir: input.outputDir })
+      : undefined;
+    try {
+      // Extensions using the registered model share this per-attempt endpoint.
+      const result = relay ? await run({
+        ...input, auth: { ...input.auth, value: token },
+        model: { ...input.model, endpoint: api === "anthropic-messages" ? new URL(relay.endpoint).origin : relay.endpoint },
+      }, { modelUsage: relay.finish }) : await run(input);
+      output({ schemaVersion: 1, type: "result", result });
+    } finally {
+      relay?.close();
+    }
   } catch (error) {
     const failure =
       error instanceof RunnerFailure

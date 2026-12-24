@@ -1,3 +1,4 @@
+import { sumDetails, sumModels } from "../../../core/results/usage.js";
 import { tokenMeters, meterValue } from "../../../core/results/meters.js";
 import { cp, mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -37,11 +38,42 @@ export function sumStepSolves(steps: AttemptStepResult[]): SolveResult | null {
   if (!solved.length) return null;
   const usage: Usage = { inputTokens: null, outputTokens: null, totalTokens: null };
   for (const key of ["inputTokens", "outputTokens", "totalTokens"] as const) {
-    const known = solved.flatMap(solve => solve.usage[key] === null ? [] : [solve.usage[key]]);
+    const known = steps.flatMap(step => {
+      const value = meterValue(step.accounting, key) ?? step.solve?.usage[key];
+      return value == null ? [] : [value];
+    });
     usage[key] = known.length ? known.reduce((sum, value) => sum + value, 0) : null;
   }
-  const incomplete = steps.some(step => !step.solve || step.accounting?.complete === false);
-  return { finalText: solved.at(-1)!.finalText, usage, ...(incomplete ? { observations: { incomplete: true } } : {}) };
+  const rows = steps.flatMap(step => {
+    if (!step.accounting) return step.solve?.usage ?? [];
+    return [{
+      inputTokens: meterValue(step.accounting, "inputTokens"),
+      outputTokens: meterValue(step.accounting, "outputTokens"),
+      totalTokens: meterValue(step.accounting, "totalTokens"),
+      cacheReadTokens: meterValue(step.accounting, "cacheReadTokens"),
+      cacheWriteTokens: meterValue(step.accounting, "cacheWriteTokens"),
+      reasoningTokens: meterValue(step.accounting, "reasoningTokens"),
+      costUsd: meterValue(step.accounting, "cost", "USD"),
+      ...(step.accounting.modelUsage && { modelUsage: step.accounting.modelUsage }),
+    }];
+  });
+  if (rows.length === steps.length) Object.assign(usage, sumDetails(rows));
+  const models = sumModels(rows);
+  if (models) usage.modelUsage = models;
+  const incomplete = steps.some(step => {
+    if (!step.solve || step.accounting?.complete === false) return true;
+    return (["inputTokens", "outputTokens", "totalTokens"] as const).some(key => {
+      if (!step.accounting) return step.solve?.usage[key] == null;
+      const meter = step.accounting.observations.find(m =>
+        m.id === key && m.source === "executor" && m.unit === "token" && !m.stage);
+      return !meter?.complete || meter.value === null;
+    });
+  });
+  const measured = steps.some(step => step.accounting !== undefined) || solved.some(({ observations }) =>
+    observations && typeof observations === "object" && !Array.isArray(observations) && observations.tokenAccounting);
+  const observations = { ...(incomplete && { incomplete: true }),
+    ...(measured && { tokenAccounting: { source: "steps", complete: !incomplete } }) };
+  return { finalText: solved.at(-1)!.finalText, usage, ...((incomplete || measured) && { observations }) };
 }
 
 /** Preserve raw per-step evidence and expose one valid trajectory to offline consumers. */
@@ -52,7 +84,7 @@ export async function combineStepTrajectories(root: string, record: Pick<Attempt
   doc.extra.started_at = record.startedAt;
   let complete = steps.length > 0;
   const usage: Usage = { inputTokens: null, outputTokens: null, totalTokens: null };
-  let cost: number | null = null;
+  const cost = record.solve?.usage.costUsd;
   for (const step of steps) {
     const stepRoot = join(root, step.evidencePath);
     let child;
@@ -79,13 +111,11 @@ export async function combineStepTrajectories(root: string, record: Pick<Attempt
       const value = meterValue(step.accounting, key);
       if (value != null) usage[key] = (usage[key] ?? 0) + value;
     }
-    const price = meterValue(step.accounting, "cost", "USD");
-    if (price != null) cost = (cost ?? 0) + price;
   }
   if (!doc.steps.length) doc.steps.push({ step_id: 1, source: "system", timestamp: record.startedAt, message: "No step evidence collected" });
   doc.final_metrics = { ...doc.final_metrics, total_steps: doc.steps.length, ...(usage.inputTokens !== null && { total_prompt_tokens: usage.inputTokens }),
-    ...(usage.outputTokens !== null && { total_completion_tokens: usage.outputTokens }), ...(cost !== null && { total_cost_usd: cost }),
-    ...(usage.totalTokens !== null && { extra: { total_tokens: usage.totalTokens } }) };
+    ...(usage.outputTokens !== null && { total_completion_tokens: usage.outputTokens }), ...(cost != null && { total_cost_usd: cost }),
+    ...(usage.totalTokens !== null && { extra: { total_tokens: usage.totalTokens, authoritative: true } }) };
   if (record.solve) doc.extra.final_text = record.solve.finalText;
   doc.extra.complete = complete;
   doc.extra.status = complete ? "completed" : "partial";

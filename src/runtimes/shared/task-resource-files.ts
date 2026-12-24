@@ -16,3 +16,9 @@ export function taskResourceFiles(subscription = false) {
 export function searchToolFiles() {
   return files(["runtimes/shared/assets/search-stdio.mjs", "infrastructure/network/web-search.mjs", "infrastructure/network/web-fetch.mjs"]);
 }
+
+export function pythonRelayFiles(target: string) {
+  return ["model-relay.mjs", "python-relay.mjs", "model_usage.py"].map(name => ({
+    source: fileURLToPath(new URL("./assets/" + name, import.meta.url)), target: target + "/" + name,
+  }));
+}

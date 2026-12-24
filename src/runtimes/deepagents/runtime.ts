@@ -1,4 +1,4 @@
-import { searchToolFiles } from "../shared/task-resource-files.js";
+import { pythonRelayFiles, searchToolFiles } from "../shared/task-resource-files.js";
 import type { ErrorCode } from "../../core/errors/registry.js";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -104,6 +104,7 @@ export async function deepagentsRuntimeInstallation(signal: AbortSignal, selecti
   const files = [
     ...stagingAssets,
     ...searchToolFiles(),
+    ...pythonRelayFiles("deepagents"),
     { source: deepagentsRunner, target: "deepagents/runner.py" },
     { source: constraintFile, target: "deepagents/constraints.txt" },
     ...(selection?.files ?? []),
@@ -174,6 +175,7 @@ export async function deepagentsDockerRuntimeInstallation(
   const files = [
     ...stagingAssets,
     ...searchToolFiles(),
+    ...pythonRelayFiles("deepagents"),
     { source: deepagentsRunner, target: "deepagents/runner.py" },
     { source: constraintFile, target: "deepagents/constraints.txt" },
     ...(selection?.files ?? []),

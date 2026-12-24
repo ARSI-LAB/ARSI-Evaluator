@@ -67,7 +67,9 @@ test("the CLI launcher filters disabled plugin files, stages the selected role a
     }),
   );
   const { stdout } = await run;
-  const actual = JSON.parse(stdout);
+  const [config, accounting] = stdout.trimEnd().split("\n");
+  const actual = JSON.parse(config ?? "");
+  expect(JSON.parse(accounting ?? "")).toEqual({ type: "evaluator.model_usage", requests: 0, reported: 0, usage: {} });
   expect(actual).toMatchObject({ plugins: false, role, ui });
   expect(actual.args).toContain("agents.max_threads=4");
   expect(actual.args).toContain('mcp_servers.calc.enabled_tools=["sum"]');
@@ -120,7 +122,9 @@ test.for(["external", "ignored", "task", "unknown"])("local Codex checks the eff
   } else if (scenario === "ignored") {
     await expect(run).rejects.toMatchObject({ stdout: "", stderr: expect.stringContaining("did not apply skill isolation") });
   } else {
-    expect((await run).stdout.trim()).toBe("executed");
+    const [status, accounting] = (await run).stdout.trimEnd().split("\n");
+    expect(status).toBe("executed");
+    expect(JSON.parse(accounting ?? "")).toMatchObject({ type: "evaluator.model_usage", requests: 0 });
     const result = await readFile(join(root, "solver-skills.json"), "utf8");
     expect(JSON.parse(result)).toMatchObject({ excluded: 1, workspace: 1, invalidExternal: 1 });
     expect(result).not.toMatch(/personal|unrelated/u);

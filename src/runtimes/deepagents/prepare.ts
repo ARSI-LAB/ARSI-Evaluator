@@ -136,6 +136,8 @@ export async function prepareDeepagentsDocker(
             HOME: "/tmp",
             ...(certifi === undefined || certifi === "" ? {} : { SSL_CERT_FILE: certifi }),
             ...selection,
+            EVALUATOR_RELAY_NODE: "node",
+            EVALUATOR_RELAY_OUTPUT_DIR: session.executionOutputDir,
             EVALUATOR_MEDIA_OUTPUT: session.executionOutputDir,
             ...(binding.secretEnvName === null ? {} : { [binding.secretEnvName]: preparation.auth.value }),
           },
@@ -295,6 +297,8 @@ export async function prepareDeepagentsLocal(
             env: {
               ...env,
               ...binding.selection,
+              EVALUATOR_RELAY_NODE: node,
+              EVALUATOR_RELAY_OUTPUT_DIR: session.executionOutputDir,
               EVALUATOR_MEDIA_OUTPUT: session.executionOutputDir,
               ...(binding.secretEnvName === null ? {} : { [binding.secretEnvName]: preparation.auth.value }),
             },

@@ -72,7 +72,7 @@ try {
   const relayKey = randomUUID();
   // SUBPROCESS_ENV_SCRUB forces the pinned CLI back to its default approval
   // mode. Keep the real credential in this relay on every operating system.
-  if (!input.native) relay = await startPolicyRelay({ disableHostedSearch: input.toolPolicy?.webSearch === "disabled",
+  if (!input.native) relay = await startPolicyRelay({ outputDir: input.outputDir, captureUsage: true, disableHostedSearch: input.toolPolicy?.webSearch === "disabled",
     disableWebFetch: policy.webFetch === "disabled", disableMcp: policy.mcp === "disabled", disableBuiltinTools: input.toolPolicy?.tools === "none", api: "anthropic-messages", baseUrl,
     apiKey, token: relayKey, maxTokens });
   if (needsShellPrefix) {
@@ -129,6 +129,7 @@ try {
       type: "user", message: { role: "user", content }, parent_tool_use_id: null, session_id: "",
     }) + "\n" : prompt, "utf8");
     process.exitCode = await exited;
+    process.stdout.write(JSON.stringify({ type: "evaluator.model_usage", ...await relay?.finish() }) + "\n");
   } finally {
     process.removeListener("SIGTERM", terminate);
   }

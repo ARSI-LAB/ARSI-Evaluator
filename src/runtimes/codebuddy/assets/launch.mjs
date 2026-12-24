@@ -33,7 +33,7 @@ try {
     await stageSkills(input.skillsDirectories, join(home, "skills"));
     await stageSolverSkills(input.solverSkills, join(home, "skills"));
   }
-  relay = await startPolicyRelay({
+  relay = await startPolicyRelay({ outputDir: input.outputDir, captureUsage: true,
     completeWebTools: resources.completeWebTools, api, baseUrl, apiKey, token,
     disableWebFetch: toolPolicy.webFetch === "disabled", disableHostedSearch: toolPolicy.webSearch === "disabled", disableMcp: toolPolicy.mcp === "disabled",
     disableBuiltinTools: toolPolicy.tools === "none",
@@ -99,6 +99,7 @@ try {
     }))];
     child.stdin.end(JSON.stringify({ type: "user", message: { role: "user", content } }) + "\n", "utf8");
     process.exitCode = await exited;
+    process.stdout.write(JSON.stringify({ type: "evaluator.model_usage", ...await relay?.finish() }) + "\n");
   } finally {
     process.removeListener("SIGTERM", terminate);
   }
