@@ -1,12 +1,12 @@
 import { stageAuthentication, officialEnvironment } from "./runtimes/shared/assets/native-auth.mjs";
-import { nativeMcpConfig, stageSkills } from "./runtimes/shared/assets/task-resources.mjs";
+import { nativeMcpConfig, stagePlugins, stageHomeFiles, stageSolverSkills, stageSkills } from "./runtimes/shared/assets/task-resources.mjs";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { mkdir, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { startModelRelay } from "./runtimes/shared/assets/model-relay.mjs";
+import { startPolicyRelay } from "./runtimes/shared/assets/model-policy.mjs";
 import { selectedCli, recordSelectedCli } from "./runtimes/shared/assets/selected-cli.mjs";
 
 const [home, entry, ...args] = process.argv.slice(2);
@@ -21,6 +21,9 @@ args.push("--model", cliModel);
 await mkdir(home, { mode: 0o700 });
 let relay;
 try {
+  await stageHomeFiles(input.homeFiles, join(home, ".claude"));
+  const plugins=await stagePlugins(input.pluginFiles,home);
+  for (const {dir} of plugins) args.push("--plugin-dir",dir);
   await stageAuthentication(home, input.native);
   const policy = input.toolPolicy ?? {};
   if (policy.mcp !== "disabled" && input.mcpServers?.length) {
@@ -32,7 +35,7 @@ try {
   args.push("--permission-mode", permissionMode);
   const fileTools = ["Read", "Write", "Edit", "MultiEdit", "NotebookEdit", "Glob", "Grep", "LS"];
   // The CLI requires named rules to allow Bash and edits in dontAsk mode.
-  const settings = { sandbox: { enabled: false },
+  const settings = { ...input.nativeConfig, sandbox: { enabled: false },
     ...(permissionMode === "dontAsk" ? { permissions: { allow: ["Bash", ...fileTools] } } : {}) };
   const hooks = {};
   if (!input.docker && policy.tools !== "none") {
@@ -62,13 +65,16 @@ try {
   args.push("--settings", JSON.stringify(settings));
   if (input.toolPolicy?.skills !== "disabled") {
     await stageSkills(input.skillsDirectories, join(home, ".claude", "skills"));
+    await stageSolverSkills(input.solverSkills, join(home, ".claude", "skills"));
   }
   const shellPrefix = join(home, "shell");
   const needsShellPrefix = process.platform === "linux" || (input.native && process.platform === "darwin");
   const relayKey = randomUUID();
   // SUBPROCESS_ENV_SCRUB forces the pinned CLI back to its default approval
   // mode. Keep the real credential in this relay on every operating system.
-  if (!input.native) relay = await startModelRelay({ reportObservations: true, disableHostedSearch: input.toolPolicy?.webSearch === "disabled",
+  const messages = new Map();
+  if (!input.native) relay = await startPolicyRelay({ reportObservations: true,
+    onMessageUsage: (id, usage) => messages.set(id, usage), outputDir: input.outputDir, captureUsage: true, disableHostedSearch: input.toolPolicy?.webSearch === "disabled",
     disableWebFetch: policy.webFetch === "disabled", disableMcp: policy.mcp === "disabled", disableBuiltinTools: input.toolPolicy?.tools === "none", api: "anthropic-messages", baseUrl,
     apiKey, token: relayKey, maxTokens });
   if (needsShellPrefix) {
@@ -81,6 +87,8 @@ try {
   const noProxy = [env.NO_PROXY ?? env.no_proxy, "127.0.0.1"].filter(Boolean).join(",");
   if (media.length) args.push("--input-format", "stream-json");
   if (reasoningEffort !== undefined) args.push("--effort", reasoningEffort);
+  // Assistant blocks may contain only the message_start counters.
+  if (relay) process.stdout.write(JSON.stringify({ type: "evaluator.defer_message_usage" }) + "\n");
   const cli = spawn(executable, [...prefix, ...args], {
     env: {
       ...env, HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: join(home, ".claude"),
@@ -125,6 +133,10 @@ try {
       type: "user", message: { role: "user", content }, parent_tool_use_id: null, session_id: "",
     }) + "\n" : prompt, "utf8");
     process.exitCode = await exited;
+    const snapshot = await relay?.finish();
+    for (const [id, usage] of messages)
+      process.stdout.write(JSON.stringify({ type: "evaluator.message_usage", id, usage }) + "\n");
+    process.stdout.write(JSON.stringify({ type: "evaluator.model_usage", ...snapshot }) + "\n");
   } finally {
     process.removeListener("SIGTERM", terminate);
   }

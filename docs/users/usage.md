@@ -71,7 +71,7 @@ arsi-evaluator warmup first-run.yaml --unit-ids-file unit-ids.json --patch cordi
 arsi-evaluator run first-run.yaml --unit-ids-file unit-ids.json --patch cordis.patch.yaml
 ```
 
-task-ids-file overrides selection exactly as run. Matching configuration, task versions, platform, and daemon reuse ready image IDs during later evaluations. Each attempt still starts its own container. If cleanup removes a prepared image, resuming triggers a new preparation round. Model keys are unnecessary, but model names/endpoints/bundle paths must be valid. Unlike dry-run's data download/enumeration, warmup accepts neither dry-run nor resume.
+task-ids-file overrides selection exactly as run. Matching configuration, task versions, platform, and daemon reuse ready image IDs during later evaluations. Each attempt still starts its own container. If cleanup removes a prepared image, resuming triggers a new preparation round. Model keys are unnecessary, but model names/endpoints/resource paths must be valid. Unlike dry-run's data download/enumeration, warmup accepts neither dry-run nor resume.
 
 Local Docker, Ray Client, and Ray Jobs use the same command. Ray allocates by node slots before image work; each task/node prepares only assigned tasks/dependencies. Unassigned nodes get no request. Coordinator prepares no task images. Jobs returns progress/cancellation/summaries through authenticated TLS gateways.
 
@@ -240,7 +240,9 @@ This adapts pinned DSH 0.1.6-alpha.2 headless JSON exporters at process load wit
 
 General default is Docker; profiles may override, e.g. AgentX local. Environment and scheduler are independent; local schedulers also dispatch Docker tasks.
 
-Ray alone needs no deployment; configuration inspection starts no cluster. Existing remote Ray Jobs uses advanced configuration:
+Selecting Ray alone requires no `deployment` block. Configuration inspection leaves the cluster stopped. Managed local runs generate a Jobs token automatically and read it from `.scratch/ray-smoke/security/jobs-token` by default. On Linux, a non-root submitter owns this file with mode `0600`. Subsequent runs reuse the token. Keep the file private and retain its permissions.
+
+Use the following advanced configuration to connect to an existing remote Ray Jobs cluster.
 
 ```yaml
 deployment:

@@ -1,3 +1,5 @@
+import { mergeServers } from "./capabilities.js";
+import { type SkillSnapshot, skillProvenance } from "./resources.js";
 import type { NativeRuntimeProvider } from "../../../runtimes/shared/native-solver-source.js";
 import { parseAgentOptions, type AgentLimits } from "./agent-limits.js";
 import { lockedCliPatch } from "../../../runtimes/shared/locked-cli-patch.js";
@@ -37,7 +39,7 @@ export class CodeBuddySolver implements Solver {
   private readonly endpoint: string;
 
   constructor(private readonly binding: ServiceBinding, private readonly config: CodeBuddyConfig = {},
-    private readonly provider?: NativeRuntimeProvider) {
+    private readonly provider?: NativeRuntimeProvider, private readonly resources?:SkillSnapshot) {
     const { model } = binding;
     if (model.api !== "openai-completions" && model.api !== "openai-responses") {
       throw new TypeError("codebuddy requires api: openai-completions or openai-responses on its selected service");
@@ -58,7 +60,7 @@ export class CodeBuddySolver implements Solver {
   async provenance(signal: AbortSignal): Promise<RuntimeProvenance> {
     signal.throwIfAborted();
     const { maxTurns, ...policy } = this.config;
-    return { ...toolPolicyProvenance(policy, "codebuddy-native"),
+    return { ...skillProvenance(this.resources), ...toolPolicyProvenance(policy, "codebuddy-native"),
       ...(this.provider ? await this.provider.provenance(signal) : { codebuddyVersion: CODEBUDDY_VERSION,
         capabilityPatchSha256: (await lockedCliPatch("codebuddy")).digest }),
       ...(maxTurns === undefined ? {} : { maxTurns: String(maxTurns) }) };
@@ -92,7 +94,7 @@ export class CodeBuddySolver implements Solver {
         env: { NODE_USE_ENV_PROXY: "1" },
         inheritEnv: false,
         input: Buffer.from(JSON.stringify({
-          container: !local, outputDir: session.executionOutputDir, skillsDirectories: input.skillsDirectories, mcpServers: input.mcpServers,
+          container: !local, outputDir: session.executionOutputDir, homeFiles: this.resources?.extra?.filter(f=>/^(instructions|subagents)\//u.test(f.path)), pluginFiles: this.resources?.extra?.filter(f=>f.path.startsWith("plugins/")), solverSkills:this.resources?.skills, skillsDirectories: input.skillsDirectories, mcpServers: mergeServers(input.mcpServers, this.resources?.servers),
           fetchNetwork: typeof session.executionNetwork === "object"
             ? { allowedHosts: normalizeAllowedHosts(session.executionNetwork.allowedHosts) } : session.executionNetwork ?? "bridge",
           apiKey: auth.value, api: model.api, baseUrl, model: model.name,

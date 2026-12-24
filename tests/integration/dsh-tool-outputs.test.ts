@@ -13,20 +13,21 @@ import { buildFileManifest, verifyFileManifest } from "../../src/core/artifacts/
 const roots: string[] = [];
 afterEach(async () => { await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
 
-async function fixture(checkout = false) {
+const releaseExporter = "node_modules/@deepseek-ai/dsh-headless/lib/json-stream-fixture.js";
+
+async function fixture(exporter = releaseExporter) {
   const root = await realpath(await mkdtemp(join(tmpdir(), "DSH output evidence ")));
   roots.push(root);
   const paths = { root: join(root, "attempt"), execution: join(root, "attempt", "agent"),
     validation: join(root, "attempt", "verifier"), products: join(root, "attempt", "artifacts") };
   await Promise.all(Object.values(paths).map(path => mkdir(path, { recursive: true })));
-  const module = checkout ? join(root, "packages", "bundle", "headless", "src", "json-stream.ts")
-    : join(root, "node_modules", "@deepseek-ai", "dsh-headless", "lib", "json-stream-fixture.js");
+  const module = join(root, exporter);
   await mkdir(join(root, "node_modules", "@deepseek-ai", "dsh-headless", "lib"), { recursive: true });
   await writeFile(join(root, "node_modules", "@deepseek-ai", "dsh-headless", "package.json"), '{"type":"module"}');
   await writeFile(join(root, "package.json"), '{"type":"module"}');
   await mkdir(dirname(module), { recursive: true });
   await copyFile(fileURLToPath(new URL("../fixtures/dsh-json-exporter.mjs", import.meta.url)), module);
-  if (checkout) {
+  if (module.endsWith(".ts")) {
     const source = await readFile(module, "utf8");
     await writeFile(module, source.replace("function boundJsonLine(event,", "function boundJsonLine(event: Record<string, unknown>,"));
   }
@@ -46,11 +47,18 @@ write({type:'final',text:'answer'});
   return { root, paths, entry };
 }
 
-test.each(["direct", "local-launcher", "path-shim", "checkout-ts"])("%s retains large/escaped output, tool identity and failure state without changing model data", async mode => {
-  const { root, paths, entry } = await fixture(mode === "checkout-ts");
+test.each([
+  ["direct", releaseExporter],
+  ["local-launcher", releaseExporter],
+  ["path-shim", releaseExporter],
+  ["checkout-ts", "packages/bundle/headless/src/json-stream.ts"],
+  ["checkout-js", "packages/bundle/headless/lib/json-stream.js"],
+  ["checkout-bundle", "packages/bundle/headless/lib/json-stream-Dc3g2Bl1.js"],
+])("%s retains large/escaped output, tool identity and failure state without changing model data", async (mode, exporter) => {
+  const { root, paths, entry } = await fixture(exporter);
   const hook = dshOutputRuntimeFile().source;
   let args = ["--import", pathToFileURL(hook).href, entry];
-  if (mode !== "direct" && mode !== "checkout-ts") {
+  if (mode === "local-launcher" || mode === "path-shim") {
     let executable = process.execPath;
     let selectedArgs = [entry];
     if (mode === "path-shim") {

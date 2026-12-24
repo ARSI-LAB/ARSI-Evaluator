@@ -148,7 +148,9 @@ test.skipIf(!enabled("local"))("ZCode binds three model protocols and uses Bash 
           if (runtimeRoot !== undefined) expect(session.runtime?.root).toBe(runtimeRoot);
           runtimeRoot = session.runtime?.root;
           const result = await solver.solve({ id: api, prompt: "中文文本测试" }, session, { key, paths, signal });
-          expect(result).toEqual({ finalText: answer, usage: bash
+          expect(result).toEqual({ finalText: answer,
+            observations: { tokenAccounting: { source: "model-relay", complete: true, requests: bash ? 2 : 1, reported: bash ? 2 : 1 } },
+            usage: bash
             ? { inputTokens: 30, outputTokens: 14, totalTokens: 44 }
             : api === "anthropic-messages" ? { inputTokens: 20, outputTokens: 7, totalTokens: 27 }
               : { inputTokens: 15, outputTokens: 7, totalTokens: 22 } });

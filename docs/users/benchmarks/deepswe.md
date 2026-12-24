@@ -14,7 +14,7 @@ Complete [installation](../installation.md) and prepare model variables, Docker,
 | --- | --- |
 | Minimal | [deepswe.yaml](../../../playbook/deepswe/deepswe.yaml) |
 | Single-machine SimpleAgent | [deepswe-simpleagent.yaml](../../../playbook/deepswe/deepswe-simpleagent.yaml) |
-| Ray + AgentBundle | [deepswe-agentbundle-ray.yaml](../../../playbook/deepswe/deepswe-agentbundle-ray.yaml) |
+| Ray + DSH | [deepswe-dsh-ray.yaml](../../../playbook/deepswe/deepswe-dsh-ray.yaml) |
 
 Check and run from the Evaluator root:
 
@@ -24,6 +24,12 @@ arsi-evaluator run playbook/deepswe/deepswe-simpleagent.yaml
 ```
 
 Limit `run.maxUnits` initially. After checking images, model access, and verification, start a new full experiment. See the [profile](../../../src/domains/harness/benchmarks/profiles/deepswe.yaml) for default tasks, source, and version, and [daily operations](../usage.md) for selection and resume.
+
+## Submission and grading
+
+The v1.1 [public instructions](https://github.com/datacurve-ai/deep-swe/blob/0b9fabbb63b9104d678fe965e1632f2dd9eaa2ea/tasks/abs-module-cache-flags/instruction.md#L39) ask the agent to create a branch from `main` and commit its changes when done. Evaluator passes through the original instructions without adding a prompt plugin or running `git commit` on the agent's behalf.
+
+The [task's collection command](https://github.com/datacurve-ai/deep-swe/blob/0b9fabbb63b9104d678fe965e1632f2dd9eaa2ea/tasks/abs-module-cache-flags/task.toml#L30-L31) runs `git diff --binary <base> HEAD` to produce `model.patch` for independent verification. Only committed changes appear in the patch. If the patch is empty, check the trajectory for a successful commit.
 
 ## Environment and Verification
 

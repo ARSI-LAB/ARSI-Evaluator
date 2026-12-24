@@ -309,7 +309,9 @@ test("the DeepSWE fixture uses official collect and an independent private verif
   const root = join(process.cwd(), "tests/fixtures/deepswe");
   const task = await loadGenericHarborTask(join(root, "valid"), root, "fixture", parseHarborConfig({ defaults: { workdir: "/app" } }), new HarborShellVerifier(), signal());
   expect(task).toMatchObject({ verificationMode: "separate", solveEnv: { image: "fixture/deepswe-task:locked", network: "model-api" }, verifyEnv: { network: "none", build: { visibility: "verifier" } }, transfer: { kind: "artifacts", paths: ["/logs/artifacts/model.patch"] } });
-  expect(task.collect?.[0]?.args[1]).toContain("git diff --binary"); expect(JSON.stringify(task.input)).not.toContain("base_commit_hash");
+  expect(task.input.prompt).toBe(await readFile(join(root, "valid", "instruction.md"), "utf8"));
+  expect(task.collect?.[0]?.args[1]).toMatch(/git diff --binary [a-f0-9]+ HEAD > \/logs\/artifacts\/model\.patch/u);
+  expect(JSON.stringify(task.input)).not.toContain("base_commit_hash");
 });
 
 

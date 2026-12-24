@@ -1,5 +1,7 @@
 # Progressive Experiment Configuration
 
+[SWE-bench Pro Public V2](benchmarks/swebench-pro.md) defaults to `harness`. To replay a saved run use `protocol: patch-replay` and `evaluation.sourceRun` without services or a solver.
+
 With `services.<name>.auth: native`, the solver uses the official login. Omit `base_url`, `api_key`, `api`, `provider` and `gateway`. See [Native subscription login](native-auth.md).
 
 > English | [中文](./config.zh-CN.md)
@@ -151,13 +153,11 @@ output:
   directory: ./results/my-experiment
 evaluation:
   solver:
-    name: agentbundle
+    name: dsh
     # service: default
-    config:
-      path: ./bundles/dsh-deepswe
 ```
 
-Combine the fragment above with `services`. Harness uses `simpleagent` by default. For `agentbundle`, set `evaluation.solver.config.path` to a prepared bundle. When `evaluation.solver.service` is omitted, Harness uses `services.default` or the only declared service. Choose explicitly when several services exist without a default. Direct services default to openai-completions. Gateway services use the solver’s default protocol. The harness and services manage budgets.
+Combine the fragment above with `services`. Harness uses `simpleagent` by default. DSH uses its native profile by default. Set `evaluation.solver.config.resources.path` only when adding your own resources. When `evaluation.solver.service` is omitted, Harness uses `services.default` or the only declared service. Choose explicitly when several services exist without a default. Direct services default to openai-completions. Gateway services use the solver’s default protocol. The harness and services manage budgets.
 
 ### Whole-Task and Phase Timeouts
 

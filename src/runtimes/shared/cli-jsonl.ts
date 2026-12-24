@@ -1,8 +1,11 @@
+import { usageSnapshot, withModelUsage } from "./model-usage.js";
 import { open, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { isModelRequest } from "../../core/artifacts/request-observations.js";
 import type { ModelObserver } from "../../core/contracts/observations.js";
+import { usageDetails } from "../../core/results/usage.js";
+import type { Usage } from "../../core/contracts/result.js";
 import { TrajectoryWriter } from "../../core/artifacts/trajectory.js";
 import type { ExitResult, ProcessHandle } from "../../core/contracts/environment.js";
 import type { SolveResult } from "../../domains/harness/contracts/result.js";
@@ -18,6 +21,17 @@ const MAX_STDERR_BYTES = 1024 * 1024;
 export function record(value: JsonValue | undefined): { [key: string]: JsonValue } | undefined {
   if (value !== null && typeof value === "object" && !Array.isArray(value)) return value;
   return undefined;
+}
+
+/** Native fallback for CLIs whose input and output already include cache and reasoning. */
+export function cliUsage(value: JsonValue | undefined): Usage {
+  const usage = record(value);
+  const inputTokens = tokenCount(usage?.inputTokens ?? usage?.input_tokens);
+  const outputTokens = tokenCount(usage?.outputTokens ?? usage?.output_tokens);
+  const totalTokens = inputTokens === null || outputTokens === null
+    ? tokenCount(usage?.totalTokens ?? usage?.total_tokens)
+    : tokenCount(inputTokens + outputTokens);
+  return { ...usageDetails(usage), inputTokens, outputTokens, totalTokens };
 }
 
 export function tokenCount(value: JsonValue | undefined): number | null {
@@ -135,11 +149,57 @@ type CliProtocol = {
   solver: string;
   label: string;
   accept(event: CliEvent): void;
+  interruptedUsage?(): SolveResult["usage"] | undefined;
   finish(exit: ExitResult, stderr: string): SolveResult;
 };
 
+// Qwen ACP brackets each request and sends its counters in the immediately
+// following empty chunk. Interleaved requests have no unique step owner.
+function qwenSteps(writer: TrajectoryWriter) {
+  const active = new Set<string>();
+  const seen = new Set<string>();
+  let owner: { id: string; session: string; child: boolean; ended: boolean } | undefined;
+  return async (params: ReturnType<typeof record>, update: ReturnType<typeof record>) => {
+    const meta = record(update?._meta);
+    const lifecycle = record(meta?.executionLifecycle);
+    const session = params?.sessionId;
+    const id = lifecycle?.executionId;
+    const marker = update?.sessionUpdate === "agent_message_chunk" && record(update.content)?.text === "";
+    if (owner?.ended || (owner && session !== owner.session)) {
+      const match = owner.ended && marker && session === owner.session &&
+        owner.child === (typeof meta?.parentToolCallId === "string");
+      await writer.append("model_step", { phase: "step_end", usage: match ? meta?.usage ?? null : null });
+      owner = undefined;
+    }
+    if (marker && lifecycle?.kind === "request" && typeof id === "string" && id) {
+      if (lifecycle.phase === "started") {
+        if (owner) {
+          await writer.append("model_step", { phase: "step_end" });
+          owner = undefined;
+        }
+        if (!active.size && !seen.has(id) && typeof session === "string" && lifecycle.sessionId === session) {
+          owner = { id, session, child: typeof lifecycle.subagentId === "string", ended: false };
+          await writer.append("model_step", { phase: "step_start" });
+        }
+        active.add(id);
+        seen.add(id);
+      } else if (lifecycle.phase === "ended") {
+        active.delete(id);
+        if (owner?.id === id) {
+          if (lifecycle.outcome === "success") owner.ended = true;
+          else {
+            await writer.append("model_step", { phase: "step_end" });
+            owner = undefined;
+          }
+        }
+      }
+    }
+    return marker && !!(lifecycle || meta?.usage);
+  };
+}
+
 /** Keep the full native record in session.jsonl and publish its conversation semantics in ATIF. */
-async function writeCliEvent(writer: TrajectoryWriter, type: string, safe: JsonValue): Promise<void> {
+async function writeCliEvent(writer: TrajectoryWriter, type: string, safe: JsonValue, qwen: ReturnType<typeof qwenSteps> | undefined, deferUsage: boolean): Promise<void> {
   // Keep ordered, redacted protocol records, including provider extensions and partial updates.
   await writer.append("native_event", safe);
   const event = record(safe);
@@ -161,10 +221,19 @@ async function writeCliEvent(writer: TrajectoryWriter, type: string, safe: JsonV
   }
   const message = record(event?.message);
   if (message && (event?.type === "assistant" || event?.type === "user")) {
-    await writer.append("message", { ...message, role: event.type });
+    const usage = record(message.usage);
+    // CodeBuddy wraps OpenAI's inclusive prompt count in an Anthropic-shaped message.
+    const inclusive = type === "codebuddy.assistant" && usage && usage.input_tokens !== undefined;
+    // CodeBuddy fills absent OpenAI cache writes with a synthetic zero.
+    if (inclusive && usage.cache_creation_input_tokens === 0) delete usage.cache_creation_input_tokens;
+    await writer.append("message", { ...message, role: event.type,
+      ...(deferUsage && { usage: null, deferUsage: true }),
+      ...(inclusive && { usage: { ...usage, inputTokens: usage.input_tokens ?? null } }) });
     return;
   }
-  const update = record(record(message?.params)?.update);
+  const params = record(message?.params);
+  const update = record(params?.update);
+  if (qwen && await qwen(params, update)) return;
   if (update?.sessionUpdate === "agent_message_chunk" || update?.sessionUpdate === "agent_thought_chunk") {
     await writer.append(update.sessionUpdate === "agent_message_chunk" ? "text" : "thinking", { text: record(update.content)?.text ?? "" });
     return;
@@ -199,7 +268,9 @@ async function writeCliEvent(writer: TrajectoryWriter, type: string, safe: JsonV
   if (item && (event?.type === "item.started" || event?.type === "item.completed")) {
     if (item.type === "agent_message" || item.type === "reasoning") {
       if (event.type === "item.completed") {
-        if (item.type === "agent_message") await writer.append("message", { role: "assistant", content: item.text ?? item.content ?? "" });
+        if (item.type === "agent_message") await writer.append("message", {
+          role: "assistant", content: item.text ?? item.content ?? "", id: item.id ?? null, usage: item.usage ?? null,
+        });
         else await writer.append("thinking", { text: item.text ?? "" });
       }
       return;
@@ -222,6 +293,7 @@ export async function consumeCliJsonl(
   const trajectory = new TrajectoryWriter(join(paths.execution, "trajectory.json"), key);
   let session: FileHandle | undefined;
   let stderr: FileHandle | undefined;
+  let snapshot: ReturnType<typeof usageSnapshot>;
   let pending: Promise<unknown>[] = [handle.done];
   // Observe rejection even if opening the attempt's evidence fails or takes time.
   void handle.done.catch(() => {});
@@ -235,24 +307,49 @@ export async function consumeCliJsonl(
     stderr = await open(join(paths.execution, "stderr.log"), "a", 0o600);
     await trajectory.append("start", redactEvidence({ solver: protocol.solver, ...(context.modelName && { model: context.modelName }), ...(context.prompt !== undefined && { prompt: context.prompt }) }, secrets));
     const sessionLog = session;
+    const qwen = protocol.solver === "qwencode" ? qwenSteps(trajectory) : undefined;
+    let hasSnapshot = false;
+    let deferUsage = false;
     const stdout = readEvents(handle.stdout, protocol.label, async event => {
       const safe = redactEvidence(event, secrets);
       await sessionLog.appendFile(`${JSON.stringify(safe)}\n`, "utf8");
-      await writeCliEvent(trajectory, `${protocol.solver}.${redactDiagnostic(event.type, secrets)}`, safe);
+      if (event.type === "evaluator.defer_message_usage") {
+        deferUsage = true;
+        return;
+      }
+      if (deferUsage && event.type === "evaluator.message_usage") {
+        await trajectory.append("message_usage", safe);
+        return;
+      }
+      if (event.type === "evaluator.model_usage") {
+        hasSnapshot = true;
+        snapshot = usageSnapshot(event);
+        // Retain completed calls even when the CLI exits without a final answer.
+        if (snapshot?.reported || snapshot?.provisional)
+          await trajectory.append("usage", { ...snapshot.usage, authoritative: true }, true);
+        return;
+      }
+      await writeCliEvent(trajectory, `${protocol.solver}.${redactDiagnostic(event.type, secrets)}`, safe, qwen, deferUsage);
       protocol.accept(event);
     });
     const stderrOutput = saveStderr(handle.stderr, stderr, secrets, protocol.label, context.observeModelRequest);
     pending = [handle.done, stdout, stderrOutput];
     const [exit, , stderrTail] = await Promise.all([handle.done, stdout, stderrOutput]);
     signal.throwIfAborted();
-    const result = protocol.finish(exit, stderrTail);
+    const native = protocol.finish(exit, stderrTail);
+    const result = hasSnapshot ? withModelUsage(native, snapshot) : native;
     const finalText = redactCredentials(result.finalText, secrets);
-    await trajectory.append("usage", result.usage);
+    await trajectory.append("usage", { ...result.usage, authoritative: !!result.observations });
     await trajectory.append("end", { status: "completed", finalText }, true);
     return { ...result, finalText };
   } catch (error) {
     await stop();
     await Promise.allSettled(pending);
+    const recovered = protocol.interruptedUsage?.();
+    if (recovered && (!snapshot?.requests || (snapshot.reported < snapshot.requests &&
+        (recovered.totalTokens ?? 0) > (snapshot.usage.totalTokens ?? 0)))) {
+      await trajectory.append("usage", { ...recovered, authoritative: true }, true).catch(() => {});
+    }
     const failure = signal.aborted ? signal.reason : error;
     const message = redactDiagnostic(failure instanceof Error ? failure.message : String(failure), secrets);
     await trajectory.append("error", { message }, true).catch(() => {});

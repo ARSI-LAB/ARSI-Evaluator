@@ -122,7 +122,9 @@ test.skipIf(!enabled("local"))("Claude Code uses Bash locally and limits native 
           description: "Write the answer",
         } });
       const result = await solver.solve({ id: key.unitId, prompt: "检查文件并给出结果" }, session, { key, paths, signal });
-      expect(result).toEqual({ finalText, usage: { inputTokens: 198, outputTokens: 63, totalTokens: 261 } });
+      expect(result).toEqual({ finalText,
+        observations: { tokenAccounting: { source: "model-relay", complete: true, requests: 9, reported: 9 } },
+        usage: { inputTokens: 198, outputTokens: 63, totalTokens: 261 } });
       expect(await readFile(file, "utf8")).toBe("after");
       expect(fixture.requests[5]?.input.slice(-600)).not.toContain('"is_error":true');
       expect(await readFile(created, "utf8")).toBe("written");

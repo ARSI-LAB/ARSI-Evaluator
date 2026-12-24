@@ -1,3 +1,6 @@
+import {expectRecord,rejectUnknown} from "../../../core/validation/input.js";
+import { mergeServers } from "./capabilities.js";
+import type { SkillSnapshot } from "./resources.js";
 import type { NativeRuntimeProvider } from "../../../runtimes/shared/native-solver-source.js";
 import { parseAgentOptions, type AgentLimits } from "./agent-limits.js";
 import { randomUUID } from "node:crypto";
@@ -18,8 +21,23 @@ import { loadAttachments, requireInputModalities } from "../../../runtimes/multi
 import { record } from "../../../runtimes/shared/cli-jsonl.js";
 import { authenticationEvidence, subscription, type HarnessBinding } from "../../../runtimes/shared/subscription.js";
 
-export function parseClaudeCodeConfig(value: unknown): SolverToolPolicy & AgentLimits {
-  return parseAgentOptions(value, "claudecode");
+type ToolRules = {allow?:string[];deny?:string[]};
+export function parseClaudeCodeConfig(value: unknown): SolverToolPolicy & AgentLimits & {toolRules?:ToolRules} {
+  const policy=parseAgentOptions(value,"claudecode",["toolRules"]);
+  const raw=expectRecord(value,"claudecode").toolRules;
+  if(raw===undefined)return policy;
+  const rules=expectRecord(raw,"toolRules");
+  rejectUnknown(rules,["allow","deny"],"toolRules");
+  if(policy.tools==="none"||!Object.keys(rules).length)throw new TypeError("Conflicting Claude tool selection");
+  for(const names of Object.values(rules)){
+    if(!Array.isArray(names)||!names.length||names.some(t=>typeof t!=="string"||!/^([A-Za-z][A-Za-z0-9_]*)$/u.test(t))||new Set(names).size!==names.length) throw new TypeError("Expected distinct Claude tool names");
+  }
+  const {allow,deny}=rules as ToolRules;
+  for(const [tool,state] of [["WebSearch",policy.webSearch],["WebFetch",policy.webFetch],["Agent",policy.subagent],["Task",policy.subagent],["Workflow",policy.subagent],["Skill",policy.skills]] as const){
+    if(state==="disabled"&&allow?.includes(tool)||state==="enabled"&&(deny?.includes(tool)||allow&&!allow.includes(tool)))throw new TypeError("Conflicting Claude tool policy for "+tool);
+  }
+  if(allow?.some(t=>deny?.includes(t)))throw new TypeError("Conflicting Claude tool lists");
+  return {...policy,toolRules:rules};
 }
 
 function messagesEndpoint(endpoint: string | null): string {
@@ -36,8 +54,8 @@ export class ClaudeCodeSolver implements Solver {
   readonly inputModalities = ["text", "image", "pdf"] as const;
   private readonly endpoint: string;
 
-  constructor(private readonly binding: HarnessBinding, private readonly policy: SolverToolPolicy & Pick<AgentLimits, "maxTurns"> = {},
-    private readonly provider?: NativeRuntimeProvider) {
+  constructor(private readonly binding: HarnessBinding, private readonly policy: SolverToolPolicy & Pick<AgentLimits, "maxTurns"> & {toolRules?:ToolRules} = {},
+    private readonly provider?: NativeRuntimeProvider, private readonly resources?: SkillSnapshot) {
     const { model } = binding;
     if (!("native" in binding) && (model.api !== "anthropic-messages")) throw new TypeError("claudecode requires api: anthropic-messages on its selected service");
     this.endpoint = "native" in binding ? "" : messagesEndpoint(model.endpoint);
@@ -57,7 +75,9 @@ export class ClaudeCodeSolver implements Solver {
   async provenance(signal: AbortSignal): Promise<RuntimeProvenance> {
     signal.throwIfAborted();
     const { maxTurns, ...tools } = this.policy;
-    return { ...authenticationEvidence(this.binding), ...toolPolicyProvenance(tools, "claudecode-native"),
+    return { ...authenticationEvidence(this.binding),
+      ...(this.resources ? { solverResourceContent: this.resources.digest, solverSkillCount: String(this.resources.skills.length) } : {}), ...toolPolicyProvenance(tools, "claudecode-native"),
+      ...(this.policy.toolRules?{toolRules:JSON.stringify(this.policy.toolRules)}:{}),
       ...(this.provider ? await this.provider.provenance(signal) : { claudeCodeVersion: CLAUDE_CODE_VERSION }),
       ...(maxTurns === undefined ? {} : { maxTurns: String(maxTurns) }) };
   }
@@ -86,6 +106,7 @@ export class ClaudeCodeSolver implements Solver {
     ];
     const none = policy.tools === "none";
     const denied = [
+      ...(this.policy.toolRules?.deny??[]),
       ...(policy.subagent === "disabled" ? ["Agent", "Task", "Workflow"] : []),
       ...(policy.webSearch === "disabled" ? ["WebSearch"] : []),
       ...(policy.webFetch === "disabled" ? ["WebFetch"] : []),
@@ -99,14 +120,14 @@ export class ClaudeCodeSolver implements Solver {
         args: [path(runtime.root, "launch.mjs"), home, path(runtime.root, CLAUDE_CODE_ENTRY),
           "--print", "--verbose", "--output-format", "stream-json", "--no-session-persistence",
           ...(maxTurns === undefined ? [] : ["--max-turns", String(maxTurns)]),
-          ...(none ? ["--tools", ""] : []),
+          ...(none ? ["--tools", ""] : this.policy.toolRules?.allow ? ["--tools",this.policy.toolRules.allow.join(",")] : []),
           ...(policy.skills === "disabled" ? ["--disable-slash-commands"] : []),
           ...(policy.mcp === "disabled" ? ["--strict-mcp-config"] : []),
           ...(denied.length ? ["--disallowedTools", ...denied] : [])],
         cwd: session.workdir,
         env: gitBash === undefined ? {} : { CLAUDE_CODE_GIT_BASH_PATH: gitBash },
         inheritEnv: false,
-        input: Buffer.from(JSON.stringify({ toolPolicy: policy, outputDir: session.executionOutputDir, skillsDirectories: input.skillsDirectories, mcpServers: input.mcpServers,
+        input: Buffer.from(JSON.stringify({ toolPolicy: policy, outputDir: session.executionOutputDir, nativeConfig: this.resources?.native, homeFiles: this.resources?.extra?.filter(f=>/^(instructions|subagents)\//u.test(f.path)), pluginFiles: this.resources?.extra?.filter(f=>f.path.startsWith("plugins/")), solverSkills: this.resources?.skills, skillsDirectories: input.skillsDirectories, mcpServers: mergeServers(input.mcpServers, this.resources?.servers),
           fetchNetwork: typeof session.executionNetwork === "object"
             ? { allowedHosts: normalizeAllowedHosts(session.executionNetwork.allowedHosts) } : session.executionNetwork ?? "bridge",
           docker: record(session.metadata)?.kind === "docker",

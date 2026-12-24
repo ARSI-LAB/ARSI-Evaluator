@@ -24,6 +24,8 @@ Solver 的 `runtimeInstallation()` 返回 `RuntimeInstallation` 时，可以设�
 
 `runtimeInstallation()` 返回安装所需文件、命令和探针。需要落在目标环境内的安装交给 Environment，避免在组件注册或配置校验时启动安装。
 
+Docker 构建阶段只执行 `commands`。复制安装目录到题目镜像并恢复题目用户后，再运行 `probes`。例如动态链接的 CLI 可以依赖题目镜像已有的共享库。在探针中调用实际入口检查版本和运行依赖。探针失败会阻止发布镜像，改变探针会使旧镜像缓存失效。Ray 的 Docker 工作节点也使用此流程。
+
 ## 验证
 
 - 用 `inspect` 检查注册名、配置类型、未知字段和服务绑定。

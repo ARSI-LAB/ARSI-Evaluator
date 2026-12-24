@@ -956,6 +956,13 @@ export class DockerEnvironment implements Environment {
         : await constrainDockerCpus(this.command, containerId, spec.resources.cpus, signal);
       const runtimes = await preflightRuntimes(this.command, containerId, spec.runtime, signal, platform);
       const executionOwner = await prepareDockerExecutionUser(this.command, containerId, spec.executionUsers?.[materials], signal);
+      if (spec.gitWorkdirFallback) {
+        const fallback = containerWorkdir(spec.gitWorkdirFallback);
+        const repository = await this.command(["exec", containerId, "sh", "-c",
+          'if test -e "$1/.git"; then echo primary; elif test -e "$2/.git"; then echo fallback; else exit 1; fi',
+          "checkout", workdir, fallback], { signal });
+        if (repository.stdout.trim() === "fallback") workdir = fallback;
+      }
       const resolvedWorkdir = await this.stageContainerFiles(containerId, spec, workdir, executionOwner, signal);
       if (gateway) {
         // The loopback forwarder bridges container-local HTTP to the shared

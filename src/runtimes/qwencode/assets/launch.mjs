@@ -6,7 +6,7 @@ import { launchCodeCli, acpRun } from "./runtimes/shared/assets/native-code-laun
 await launchCodeCli({
   entry: "node_modules/@qwen-code/qwen-code/cli-entry.js",
   enforceMaxTurns: true,
-  async configure({ home, endpoint, env, api, model, token, supportsImages, supportsPdf, maxTokens, contextWindow, reasoningEffort, maxTurns, toolPolicy, servers }) {
+  async configure({ plugins, installer, home, endpoint, env, api, model, token, supportsImages, supportsPdf, maxTokens, contextWindow, reasoningEffort, maxTurns, toolPolicy, servers }) {
     const protocol = api === "anthropic-messages" ? "anthropic" : "openai";
     const generationConfig = { modalities: { image: supportsImages, ...(supportsPdf ? { pdf: true } : {}) },
       ...(contextWindow === undefined ? {} : { contextWindowSize: contextWindow }),
@@ -36,6 +36,8 @@ await launchCodeCli({
     env.QWEN_CODE_MODELS_DEV_REFRESH = "off";
     await mkdir(env.QWEN_HOME, { recursive: true });
     await writeFile(join(env.QWEN_HOME, "settings.json"), JSON.stringify(config), { mode: 0o600 });
+    const install=installer({QWEN_HOME:env.QWEN_HOME,QWEN_CODE_MODELS_DEV_REFRESH:"off"});
+    for(const {dir} of plugins) await install("extensions","install",dir,"--consent");
     const deny = [];
     if (toolPolicy.tools === "none") deny.push(
       "exec", "edit", "write_file", "read_file", "zoom_image", "grep_search", "glob", "run_shell_command", "todo_write",

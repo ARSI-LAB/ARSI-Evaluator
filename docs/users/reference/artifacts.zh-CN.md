@@ -26,7 +26,7 @@ flowchart TD
 
 | 领域 | 示例目录 | 尝试内常用文件 |
 | --- | --- | --- |
-| Harness | `tasks/build-pov-ray/` | `agent/trajectory.json`、`agent/session.jsonl`、`verifier/`、`steps/` 和按需导出的 `artifacts/artifacts.tar` |
+| Harness | `tasks/build-pov-ray/` | `agent/trajectory.json`、`agent/session.jsonl`、`agent/model-usage.json`、`verifier/`、`steps/` 和按需导出的 `artifacts/artifacts.tar` |
 | 推理引擎 | `measurements/c8/` | 正式测试放在 `performance/`，诊断放在 `profiling/`，阶段内的 `driver/` 保存轨迹，`outputs/` 保留工具数据 |
 | 算子 | `kernels/add-relu/` | `candidate/identity.json`、`correctness/result.json`、`performance/result.json` 和 `profiling/{summary.json,raw.json,raw/}` |
 

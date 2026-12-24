@@ -1,0 +1,8 @@
+benchmark:
+  name: swebench-pro
+  version: "2.0"
+protocol: patch-replay
+evaluation:
+  sourceRun: ${SOURCE_RUN}
+environment:
+  name: docker

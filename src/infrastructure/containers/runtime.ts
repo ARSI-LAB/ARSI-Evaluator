@@ -66,11 +66,33 @@ async function copyOpen(handle, target) {
     try { await copyOpen(child, posix.join(target, name)); } finally { await child.close(); }
   }
 }
+// Consume only the private header. The program receives the original binary
+// stdin, including a possible first chunk coalesced with the header.
+async function privateEnvironment() {
+  const chunks = [];
+  let length = 0;
+  for await (const chunk of process.stdin.iterator({ destroyOnReturn: false })) {
+    const end = chunk.indexOf(10);
+    const bytes = end < 0 ? chunk : chunk.subarray(0, end);
+    length += bytes.length;
+    if (length > 1024 * 1024) break;
+    chunks.push(bytes);
+    if (end < 0) continue;
+    try {
+      return { env: JSON.parse(Buffer.concat(chunks).toString("utf8")), rest: chunk.subarray(end + 1) };
+    } catch { break; }
+  }
+  throw new Error("invalid private environment header");
+}
 if (mode === "idle") { setInterval(() => {}, 3600000); }
-else if (mode === "run") {
+else if (mode === "run" || mode === "run-private") {
   safeToken(token); const [executable, ...commandArgs] = args; if (!executable) throw new Error("missing executable");
   await mkdir(root, { recursive: true });
-  const child = spawn(executable, commandArgs, { detached: true, stdio: ["inherit", "inherit", "inherit"] });
+  const secrets = mode === "run-private" ? await privateEnvironment() : undefined;
+  const child = spawn(executable, commandArgs, {
+    detached: true, stdio: [secrets ? "pipe" : "inherit", "inherit", "inherit"],
+    ...(secrets ? { env: { ...process.env, ...secrets.env } } : {}),
+  });
   if (child.pid === undefined) throw new Error("command did not start");
   // Listeners must attach synchronously, before any await. A fast-exiting
   // child (spawn failure, a /bin/true-like wrapper, cat of a small file) can
@@ -80,6 +102,11 @@ else if (mode === "run") {
   // instead of the child's outcome. The promise is awaited after writeFile,
   // so the listeners are live for the whole marker window.
   const outcome = new Promise((done, fail) => { child.once("error", fail); child.once("close", (code, signal) => done({ code, signal })); });
+  if (secrets) {
+    child.stdin.on("error", error => { if (error.code !== "EPIPE") child.emit("error", error); });
+    if (secrets.rest.length) child.stdin.write(secrets.rest);
+    process.stdin.pipe(child.stdin);
+  }
   await writeFile(marker, String(child.pid), { flag: "wx" });
   let forwarding = false;
   const forward = signal => { if (forwarding) return; forwarding = true; try { process.kill(-child.pid, signal); } catch (error) { if (error.code !== "ESRCH") throw error; } };

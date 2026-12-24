@@ -9,9 +9,9 @@ const execFileAsync = promisify(execFile);
 /** Harness-specific error factory so each adapter keeps its own error type. */
 export type UvBinaryFailure = (message: string) => Error;
 
-export async function probeVersion(executable: string, args: string[], signal: AbortSignal): Promise<string | null> {
+export async function probeVersion(executable: string, args: string[], signal: AbortSignal, timeout = 15_000): Promise<string | null> {
   try {
-    const { stdout } = await execFileAsync(executable, args, { timeout: 15_000, maxBuffer: 64 * 1024, signal });
+    const { stdout } = await execFileAsync(executable, args, { timeout, maxBuffer: 64 * 1024, signal });
     const version = stdout.trim();
     return version === "" ? null : version;
   } catch (error) {
@@ -66,11 +66,13 @@ export async function resolveLinuxUvBinary(
     // Probe an explicitly supplied ELF in the same pinned Linux runtime instead.
     if (version === null && process.platform === "win32" && isAbsolute(candidate)) {
       await assertLinuxX86_64Binary(candidate, signal, fail);
+      // Cold Docker startup can outlast a native --version probe during image preparation.
       version = await probeVersion("docker", [
         "run", "--rm", "--pull=never", "--network=none", "--platform=linux/amd64",
         "--mount", `type=bind,source=${resolve(candidate)},target=/uv,readonly`,
         "--entrypoint", "/uv", PINNED_NODE_IMAGE, "--version",
-      ], signal);
+      ], signal, 120_000);
+      if (version === null) throw fail("Failed to probe the supplied Linux uv binary in the pinned Docker image");
     }
     if (version === null) continue;
     let path: string | undefined;

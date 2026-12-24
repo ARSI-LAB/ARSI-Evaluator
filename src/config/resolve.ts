@@ -1,3 +1,4 @@
+import { isCredentialReference } from "./credentials.js";
 import { parseDeployment } from "./deployment.js";
 import { selectBenchmarkProtocol } from "./protocol-selection.js";
 import { gatewayService } from "./model-gateway.js";
@@ -10,10 +11,14 @@ import { benchmarkLayers, profileChain, validateProfiles, validateProtocolOption
 import { DEFAULT_LOCAL_CONCURRENCY } from "./defaults.js";
 import { expectNonEmptyString, expectRecord } from "../core/validation/input.js";
 import { type CliOverrides, type EffectiveConfig, type Selection } from "../core/contracts/config.js";
-import { normalizeComponentSelection, normalizeSelection, parseUserConfig, type UserConfig } from "./user-schema.js";
+import { normalizeComponentSelection, normalizeSelection, parseUserConfig, type BenchmarkSelection, type UserConfig } from "./user-schema.js";
 
 export type ConfigOrigins = Record<string, string>;
-export type ConfigResolution = { source: Record<string, unknown>; origins: ConfigOrigins };
+export type ConfigResolution = {
+  source: Record<string, unknown>;
+  origins: ConfigOrigins;
+  publicBenchmark?: Omit<BenchmarkSelection, "config">;
+};
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -84,7 +89,7 @@ export function applyOverrides(services: Record<string, unknown>, serviceName: s
 
 function servicesInput(user: UserConfig, selected: string | undefined, solver: string | undefined, adapters: readonly string[], origins: ConfigOrigins): Record<string, unknown> {
   return Object.fromEntries(Object.entries(user.services).map(([name, model]) => {
-    if (model.api_key !== undefined && (typeof model.api_key !== "string" || !/^\$\{[A-Za-z_][A-Za-z0-9_]*\}$/u.test(model.api_key)))
+    if (model.api_key !== undefined && !isCredentialReference(model.api_key))
       throw new TypeError(`services.${name}.api_key must reference an environment variable as \${NAME}`);
     const path = `services.${name}`;
     let binding;
@@ -174,7 +179,8 @@ export function resolveInput(configPath: string, input: UserConfig, profiles: Co
     const slot = slots[key];
     if (!slot || !Object.hasOwn(slots, key)) throw new TypeError("Unknown evaluation component " + key);
     const selection = normalizeSelection(value, "evaluation." + key, [], true);
-    const auto = slot.service === "required" || (slot.service === "auto" && Object.keys(available).length > 0);
+    const optional = slot.serviceOptionalFor?.includes(selection.name ?? "");
+    const auto = (slot.service === "required" && !optional) || ((slot.service === "auto" || optional) && Object.keys(available).length > 0);
     if (selection.service === "$default" || (!selection.service && auto)) {
       if (!Object.keys(available).length) throw new TypeError("services must declare at least one service for " + key);
       selection.service = defaultService(available);
@@ -239,7 +245,10 @@ export function resolveInput(configPath: string, input: UserConfig, profiles: Co
     source.deployment = parseDeployment(resolved);
     trace(resolved, "deployment", "framework default", origins);
   }
-  return { source, origins };
+  const publicBenchmark = chain.some(profile => profile.protocols) && {
+    name: benchmark.name, ...(version && { version }), ...(scenario && { scenario }),
+  };
+  return { source, origins, ...(publicBenchmark && { publicBenchmark }) };
 }
 
 /** Resolve public defaults without I/O. Authentication and environment expansion belong to loadConfig. */

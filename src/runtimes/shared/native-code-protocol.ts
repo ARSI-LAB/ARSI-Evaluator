@@ -4,7 +4,7 @@ import type { AttemptContext } from "../../core/contracts/component.js";
 import { classifyError } from "../../core/errors/classify.js";
 import { redactDiagnostic } from "../../core/errors/diagnostics.js";
 import { EvaluatorError } from "../../core/errors/evaluator-error.js";
-import { consumeCliJsonl, record, tokenCount, type CliEvent } from "./cli-jsonl.js";
+import { cliUsage, consumeCliJsonl, record, type CliEvent } from "./cli-jsonl.js";
 
 export function consumeNativeCode(name: string, handle: ProcessHandle, context: AttemptContext, secrets: readonly string[]): Promise<SolveResult> {
   let result: CliEvent | undefined;
@@ -31,11 +31,7 @@ export function consumeNativeCode(name: string, handle: ProcessHandle, context: 
         throw new EvaluatorError(failure.code, failure.message, failure.details);
       }
       if (!result || typeof result.finalText !== "string" || !result.finalText.trim()) throw new EvaluatorError("SOLVER_RESULT_INCOMPLETE", `${name} exited without a final answer`);
-      const usage = record(result.usage);
-      const inputTokens = tokenCount(usage?.inputTokens);
-      const outputTokens = tokenCount(usage?.outputTokens);
-      return { finalText: result.finalText, usage: { inputTokens, outputTokens,
-        totalTokens: tokenCount(usage?.totalTokens) ?? (inputTokens === null || outputTokens === null ? null : inputTokens + outputTokens) } };
+      return { finalText: result.finalText, usage: cliUsage(result.usage) };
     },
   });
 }

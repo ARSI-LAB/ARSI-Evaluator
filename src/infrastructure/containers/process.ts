@@ -119,11 +119,20 @@ export async function startDockerProcess(
     throw new TypeError("outputBufferBytes must be a positive integer or null");
   }
   const token = randomUUID();
+  const privateKeys = new Set(spec.privateEnv);
+  const privateValues = new Map<string, string>();
   const environment = Object.entries(spec.env).flatMap(([key, value]) => {
     if (!key || key.includes("=") || key.includes("\0") || value.includes("\0"))
       throw new TypeError("invalid environment entry");
+    if (privateKeys.has(key)) {
+      privateValues.set(key, value);
+      return [];
+    }
     return ["--env", `${key}=${value}`];
   });
+  if (privateValues.size !== privateKeys.size) throw new TypeError("missing private environment entry");
+  const header = privateValues.size ? Buffer.from(JSON.stringify(Object.fromEntries(privateValues)) + "\n") : undefined;
+  if (header && header.length > 1024 * 1024) throw new TypeError("private environment is too large");
   const child = spawn(
     options.dockerExecutable,
     [
@@ -136,7 +145,7 @@ export async function startDockerProcess(
       options.containerId,
       EVALUATOR_NODE_EXECUTABLE,
       PROCESS_HELPER,
-      "run",
+      header ? "run-private" : "run",
       token,
       spec.executable === "node" ? EVALUATOR_NODE_EXECUTABLE : spec.executable,
       ...spec.args,
@@ -227,6 +236,7 @@ export async function startDockerProcess(
   child.stdin.on("error", error => {
     if ((error as NodeJS.ErrnoException).code !== "EPIPE") child.emit("error", error);
   });
+  if (header) child.stdin.write(header);
   child.stdin.end(spec.input ?? undefined);
   if (signal.aborted) abort();
   return handle;

@@ -377,7 +377,7 @@ test.each(["timeout", "cancel"])("a %s preserves observed ATIF totals as partial
     { id: "inputTokens", value: 12 }, { id: "outputTokens", value: 20 }, { id: "totalTokens", value: 32 },
     { id: "cost", value: 0.01, unit: "USD" }] });
   const snapshot = await components.store.snapshot();
-  expect(computeUsage(snapshot).totalTokens).toEqual({ total: 32, covered: 1 });
+  expect(computeUsage(snapshot).totalTokens).toEqual({ total: 32, covered: 1, partialAttempts: 1 });
   expect(snapshot.records).toEqual([result]);
 });
 
@@ -520,8 +520,14 @@ test("store commit failure propagates as a global failure after cleanup", async 
 
 test("a solver that ignores abort cannot prevent disposal or exceed the cleanup wait budget", async () => {
   const { components, events } = await taskFixture();
-  components.solver.solve = async () => new Promise(() => {});
-  const result = await runTask(onDemand(job), components, source, new AbortController().signal, { timeoutSeconds: 0.03, cleanupTimeoutMs: 40 });
+  // Allow the environment to start on busy runners. Keep the disposal deadline independent.
+  let entered = false;
+  components.solver.solve = async () => {
+    entered = true;
+    return new Promise(() => {});
+  };
+  const result = await runTask(onDemand(job), components, source, new AbortController().signal, { timeoutSeconds: 0.5, cleanupTimeoutMs: 40 });
+  expect(entered).toBe(true);
   expect(result.executionStatus).toBe("timed-out");
   expect(events).toContain("solve.cleanup");
   expect(result.errors).toContainEqual(expect.objectContaining({ code: "CLEANUP_TIMEOUT" }));

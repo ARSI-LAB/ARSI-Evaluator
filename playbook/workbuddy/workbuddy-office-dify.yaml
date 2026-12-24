@@ -1,5 +1,5 @@
 # 配置组合示例：当前 Dify Harness 仅返回文本，尚未将工作流文件同步到任务环境。
-# Office 的真实文件交付评测请使用 simpleagent 或能够写入 EnvironmentSession 的 AgentBundle。
+# Office 的真实文件交付评测请使用 simpleagent 或能够写入 EnvironmentSession 的 Harness。
 services:
   dify-app:
     model: dify-internal-binding
@@ -12,9 +12,10 @@ run:
   timeoutSeconds: 900
 evaluation:
   solver:
-    name: agentbundle
+    name: dify
     config:
-      path: ${DIFY_BUNDLE_PATH}
+      resources:
+        path: ${DIFY_RESOURCES}
       dify:
         baseUrl: ${DIFY_BASE_URL}
         registryPath: ${DIFY_REGISTRY_PATH}

@@ -38,7 +38,7 @@ The framework uses YAML configuration and composable components to define evalua
 ## ⚙️ Features
 
 - **Evaluation scenarios**: Evaluate agent harnesses, inference engines, and kernels using supported benchmarks or custom tasks. [Benchmark list](docs/users/README.md#supported-benchmarks)
-- **Agent integrations**: Use the built-in SimpleAgent or connect agent harnesses such as DSH, Dify, Pi, and DeepAgents through AgentBundle. [Agent integrations](docs/users/solvers.md)
+- **Agent integrations**: Use the built-in SimpleAgent or connect agent harnesses such as DSH, Dify, Pi, and DeepAgents. [Agent integrations](docs/users/solvers.md)
 - **Execution modes**: Run locally, in Docker, or across Ray nodes, with configurable concurrency, environment warmup, and network settings. [Execution modes](docs/users/usage.md#local-docker-and-ray)
 - **Reliable evaluation runs**: Save execution evidence, diagnose failures, resume interrupted runs, and retry tasks that failed due to network errors. [Resume and recovery](docs/users/usage.md#resume-and-rebuild-reports) · [Network retries](docs/users/network-retry.md)
 - **Metrics and trajectory analysis**: Calculate evaluation metrics, generate reports offline, and inspect execution trajectories and feedback with Tracer. [Results and reports](docs/users/usage.md#read-results)
@@ -209,7 +209,6 @@ Tracer starts the local Collector on demand. On the machine running the Collecto
 ## 🔗 Related Projects
 
 - [RSI](https://github.com/ARSI-LAB/ARSI) is a plugin-based recursive self-improvement (RSI) framework for agents and AI infrastructure. It uses feedback from ARSI-Evaluator to generate and refine candidate solutions across iterations.
-- [AgentBundle](https://github.com/ARSI-LAB/agentbundle) packages and manages configurations, skills, and plugins across agent harnesses, making it easier to integrate and evaluate different agents in ARSI-Evaluator.
 
 ## 🙏 Acknowledgments
 

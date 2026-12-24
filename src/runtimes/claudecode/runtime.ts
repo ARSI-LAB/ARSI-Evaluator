@@ -13,6 +13,7 @@ export async function claudeCodeRuntimeInstallation(signal: AbortSignal): Promis
       source: fileURLToPath(new URL(`./assets/${target}`, import.meta.url)), target,
     })),
     { source: fileURLToPath(new URL("../shared/assets/model-relay.mjs", import.meta.url)), target: "runtimes/shared/assets/model-relay.mjs" },
+    { source: fileURLToPath(new URL("../shared/assets/model-policy.mjs", import.meta.url)), target: "runtimes/shared/assets/model-policy.mjs" },
   ];
   return {
     id: `claudecode:${CLAUDE_CODE_VERSION}`,

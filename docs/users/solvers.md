@@ -1,16 +1,36 @@
 # Choosing Solvers and Model Services
 
+Use only an environment reference such as `${MODEL_API_KEY}` for `api_key`. Select `auth: native` for the official CLI to authenticate during solving. Keep login directories and credentials outside source trees, build arguments and resources. Directory and list inputs reject known credential filenames. Renamed files and secrets embedded in code cannot be identified reliably.
+
+Keep user information and credential query parameters out of `base_url`, including when it comes from an environment variable. A query such as `?api-version=2026` is allowed. The SDK's `collectCredentialReferences` checks replayable inputs and returns variable names without reading their values. Managed Claude `oauth.dpapi` and Kimi login directories' `device_id` are excluded from source snapshots or rejected in resources.
+
+Pi and SimpleAgent accept files and directories in `pi.skills`. For example, `["./tools"]` discovers both `tools/direct.md` and `tools/audit/SKILL.md`. A directory with its own `SKILL.md` is one Skill. Its references are not separate Skills. Discovery observes `.gitignore`, `.ignore` and `.fdignore`. The SDK inventory callback receives the relative paths before publication, including disabled plugins. Manifest, settings and `dependencies.lock` JSON accept a UTF-8 BOM. Give file and inline MCP servers distinct names even when disabled.
+
+Keep credentials outside project and resource trees. Source snapshots exclude local SSH and AWS state and reject sensitive tracked inputs. Resource lists and directories reject private attachments such as `id_ecdsa` and `_netrc`. For Pi and SimpleAgent, use a credential-free MCP URL without a query or fragment. Build package entry files before selecting an extension. The inventory check also covers disabled resources.
+
+Built-in Solvers interpret their own runtime and resource fields. External Cordis Solvers own their entire config, including keys like `resources`. In a project build use `executable: ./build.sh` for a script relative to the command's working directory. A bare name uses PATH.
+
+SDK clients can use `solverArgumentKind` to distinguish an interpreter entry script from literal arguments, and `solverResourceFormat.resourceLocation` to map resource IDs to snapshot paths. The optional final callback to `resolveSolverResources` validates the complete inventory including inactive resources before publication to the resource cache. Throw to reject it.
+
 With `services.<name>.auth: native`, the solver uses the official login. Omit `base_url`, `api_key`, `api`, `provider` and `gateway`. See [Native subscription login](native-auth.md).
 
 > English | [中文](./solvers.zh-CN.md)
 
 This page covers models and agents for `harness`. The benchmark supplies the task and grading rules. `evaluation.solver` selects who answers. Start with SimpleAgent. For load tests see [inference workloads](benchmarks/inference-workloads.md). For kernels see the [kernel guide](benchmarks/kernel-npu.md).
 
+To select individual Skills, plugins, MCP servers or subagents, see [resource activation](resource-activation.md).
+
+### Avoid conflicting native settings
+
+Codex rejects conflicting service and native values for reasoning effort or context limits. The service's `contextWindow` controls both `model_context_window` and `model_auto_compact_token_limit`. To tune compaction independently, omit the service override and set both fields in the native file.
+
+For SimpleAgent, the SDK's `resolveSolverResources` materializes inline `resources.settings` as `settings.json` in the snapshot. This replaces the captured settings file and leaves the original directory intact. Use the resolved tree for subsequent evaluations and omit the inline settings.
+
 ## Choose a runtime source
 
 Omit `evaluation.solver.config.runtime` or set `runtime: { version: latest }` to resolve the latest release during preparation. npm uses the configured registry's `latest` tag, which may point to an RC. TRAE uses the public stable channel. ZCode reads the CLI version from the latest GitHub release's source. Hermes uses the latest GitHub release. DeepAgents selects the latest stable, non-yanked wheel on the configured Python index. JiuwenSwarm retains its companion headless checkout and Dify uses the remote service.
 
-`inspect` reports `latest` offline. Each `warmup` and new `run` resolves independently, so versions may differ. Check `runtimeProvenance.harnessVersion` or `runtimeProvenance.piSdkVersion` in `manifest.json` for the actual release. Workers, resume and retry reuse the archived inputs subject to the reproducibility limits below. Preparation fails if the registry is unavailable, the Bundle range excludes the release, or the release lacks a required patch. Configure access with `--network` or pin an exact version as shown below.
+`inspect` reports `latest` offline. Each `warmup` and new `run` resolves independently, so versions may differ. Check `runtimeProvenance.harnessVersion` or `runtimeProvenance.piSdkVersion` in `manifest.json` for the actual release. Workers, resume and retry reuse the archived inputs subject to the reproducibility limits below. Preparation fails if the registry is unavailable, the plugin version range excludes the release, or the release lacks a required patch. Configure access with `--network` or pin an exact version as shown below.
 
 ```yaml
 benchmark:
@@ -30,13 +50,44 @@ You can also use `runtime: { path: ./my-codex }` or `runtime: { source: local }`
 | Codex, OpenCode, Qwen Code, ZCode | Recognized source checkouts built with Cargo, Bun, the Qwen build and bundle scripts, or pnpm, respectively. |
 | Claude Code, CodeBuddy, Kimi Code, MiniMax Code | Exact npm releases, recognized installation directories, or npm packages. Options that require a pinned Evaluator patch are checked during configuration and preparation. |
 | TRAE, ZCode | Releases with a verifiable release mapping, or supplied build artifacts with their resources. |
-| SimpleAgent and AgentBundle Pi | The selected runtime supplies the Pi SDK. AgentBundle also checks its adapter version against the Bundle. |
-| AgentBundle DSH, Hermes, DeepAgents, JiuwenSwarm | `config.path` selects the Bundle and `config.runtime.path` selects the harness. DSH accepts npm packages or recognized workspaces, Hermes supports compatible checkouts or release tags, DeepAgents supports Python projects and pure Python wheels, and a JiuwenSwarm checkout must provide `jiuwenswarm-process` plus the companion wheels needed by its Docker install. |
+| SimpleAgent and Pi | Use the Pi SDK from the selected runtime. |
+| DSH, Hermes, DeepAgents, JiuwenSwarm | `config.resources.path` selects resources and `config.runtime.path` selects runtime source. |
 | Dify, other built-in or remote solvers | Configure the corresponding service or register a custom Solver through a [Cordis patch](../development/external-plugins.en.md). |
 
-For JiuwenSwarm, use `runtime.path` or `runtime.source: local` to select a checkout with the headless entry point. The Local environment uses the checkout's Python environment prepared with `uv sync`. JiuwenSwarm has no verified headless release for `runtime.version`. The `inspect` command shows the Python distribution version, such as `0.2.5b1`. Bundle compatibility uses the corresponding release version, `0.2.5`.
+For JiuwenSwarm, use `runtime.path` or `runtime.source: local` to select a checkout with the headless entry point. The Local environment uses the checkout's Python environment prepared with `uv sync`. JiuwenSwarm has no verified headless release for `runtime.version`. The `inspect` command shows the Python distribution version, such as `0.2.5b1`. Project compatibility uses the corresponding release version, `0.2.5`.
 
 Run `arsi-evaluator inspect experiment.yaml` to see the source, detected layout, available version, and target platform in `solverRuntime`. Then run `arsi-evaluator warmup experiment.yaml` to prepare and verify the runtime in the task environment. In Docker-backed Ray or Ray Jobs experiments, Evaluator distributes the resolved runtime inputs.
+
+### Match the input to the installation
+
+- An installed CodeBuddy, Kimi Code, MiniMax Code or Qwen Code can be selected by its npm package directory or its declared command file. The package retains its sibling assets and dependency lock. Use the installed binary for standalone Claude Code, OpenCode and TRAE. Keep any companion files beside it. A supplied ZCode checkout uses the version in `apps/zcode-cli/package.json`.
+- For DSH, use the pnpm workspace root, the installed `@deepseek-ai/dsh` package or its `lib/bin.js`. The Solver also needs the DSH SDK. Pi and SimpleAgent accept the Pi SDK package, its public entry or its installed `pi` command file. An arbitrary CLI cannot replace an SDK.
+- For Hermes, provide the project with its PM activation scripts, lock and release stamp when its package version is `0.0.0`. For DeepAgents, choose a wheel, the Python project, or the monorepo root containing `libs/deepagents/pyproject.toml`. In a monorepo, `build` starts in the selected root and the installer uses the nested Python package. For JiuwenSwarm, keep the headless checkout and its prepared Local interpreter.
+
+### Choose a source build
+
+Keep the original Solver when a fork still speaks its native protocol. Evaluator prepares and runs the selected project. ARSI Application can optimize and deliver the source separately. A new Agent with its own execution protocol uses `name: custom`.
+
+1. For an installed CLI or an official binary, keep the original installation method. Evaluator does not fetch a source checkout to replace a binary. Source-distributed releases retain the installation methods listed above.
+2. For a standard project, provide only `runtime.path`. The Solver detects the layout and selects its build. For example, `runtime: { path: ../codex }` selects the Cargo workspace under `codex-rs`. For Pi or SimpleAgent, select the workspace root containing `package-lock.json` and `packages/coding-agent/src/index.ts`. A prebuilt SDK package remains a separate [supported input](deployment/runtime-verification.md).
+3. For a project with a custom build that keeps the usual output, supply a nonempty `runtime.build` list with `path`. These steps replace the default source build for Codex, OpenCode, Qwen Code, ZCode, DSH and the Pi SDK. Hermes, DeepAgents and JiuwenSwarm execute them before installing or loading the Python project. The Solver still prepares its runner and checks the native interface. Builds execute with the permissions of the target environment, may require network access and have limited reproducibility. For a standard Codex checkout, Docker prepares rustup before an explicit `cargo` step. Run it in `codex-rs` and produce `target/release/codex`.
+4. If the native CLI uses a different layout or output path, also supply `runtime.entry` as shown below. SDK and Python adapters expect their native project structure and reject `entry`. A build cannot be combined with a release version or `source: local`.
+
+For a DSH checkout, the default build uses the pnpm version in the project's `packageManager`. An explicit `runtime.build` replaces those build steps. In both cases the Solver prepares a separate, pinned pnpm in the Evaluator runtime for native plugin installation. The same applies to a DSH package selected by path. Provision access to the npm registry or a configured mirror during environment preparation, even for a build that uses only local files. The plugin manager does not require a global pnpm installation. Switching plugins leaves the build recipe unchanged.
+
+For example, a custom Qwen Code project can include its own `scripts/build-for-ci.mjs` to install dependencies and emit `dist/cli.js`. The Solver verifies the CLI and ACP protocol after the build.
+
+```yaml
+evaluation:
+  solver:
+    name: qwencode
+    config:
+      runtime:
+        path: ../qwen-code
+        build:
+          - executable: node
+            args: ["scripts/build-for-ci.mjs"]
+```
 
 ### Build a compatible CLI
 
@@ -61,15 +112,214 @@ evaluation:
           args: ["dist/cli.js"]
 ```
 
-Each command takes an executable, literal arguments and an optional working directory relative to the snapshot. Use `entry.executable: node` with the script as its first argument, or give a relative executable path. Keep paths inside the project. The commands execute during preparation with the permissions of the target build environment. Use trusted projects only. Local builds run on the host. Docker builds need a compatible toolchain. The CLI must pass its Solver's protocol checks.
+Each command takes an executable, literal arguments and an optional working directory relative to the snapshot. For JavaScript or Python, use `node`, `python` or `python3` with a project-relative script as the first argument. For binaries, give a relative executable path. Keep paths inside the project. The commands execute during preparation with the permissions of the target build environment. Use trusted projects only. Local builds run on the host. Docker builds need a compatible toolchain. The CLI must pass its Solver's protocol checks.
+
+For a compatible CLI written from scratch, a self-contained `.js`, `.cjs`, `.mjs` or `.py` outside the selected npm package can be passed directly as `runtime.path`. Only that file is copied. If the CLI needs more files, choose the project root and set `entry`. For a nonstandard npm fork using `build`, the Solver can infer an output from a single matching command in the `package.json` bin map. Specify `entry` if the map is ambiguous. An explicit entry takes priority.
+
+For example, a Python fork supporting the Claude Code headless protocol can use this configuration. Docker uses the Evaluator's pinned Python. Local uses the requested interpreter on PATH. This example distributes only the two self-contained Python files.
+
+```yaml
+evaluation:
+  solver:
+    name: claudecode
+    config:
+      runtime:
+        path: ./my-claude-cli
+        entry: { executable: python3, args: [cli.py] }
+        portable:
+          files: [cli.py, tools.py]
+environment: docker
+```
 
 Git checkouts use current tracked files and unignored additions, including changes under `src/session`. Include the lockfile, initialize submodules and remove credentials before staging. Keep results outside the source tree. Installed native CLIs selected with `source: local` use their actual installation on Local. When a dependency tree cannot be moved to Docker, provide an explicit checkout or a compatible build instead.
 
-Check `manifest.json` for `runtimeProvenance`. Compare `runtimeSourceContent` and `runtimeDependencyContent` separately. `runtimeRecipeContent` identifies installation steps, launchers and probes. `runtimeContent` identifies the combined installation inputs. Native CLIs installed through the selected entry launcher also record the platform and entry checksum in `agent/solver-runtime.json`. Default installations may omit this file.
+Check `manifest.json` for `runtimeProvenance`. Compare `runtimeSourceContent` and `runtimeDependencyContent` separately. `runtimeRecipeContent` identifies installation steps, launchers and probes. `runtimeContent` identifies the combined installation inputs. Native CLIs installed through the selected entry launcher also record the platform and entry checksum in `agent/solver-runtime.json`. The receipt includes a declared version or, when available, one unambiguous semantic version from the first line of `--version`. Offline inspection does not invoke the supplied program. Default installations may omit this file.
 
-`runtimeReproducibility: limited` allows one run on a single host. Ray, resume and retry are unavailable for custom `build` commands, interpreter-based custom entries and direct reuse of host installations. For distributed runs and retries, supply a portable binary or a recognized locked release package. Keep the original private `.solver-runtime` directory for retries. It can contain source code and should stay out of public reports.
+`runtimeReproducibility: limited` allows one run on a single host. Except for the explicit Docker portable output contract, Ray, resume and retry are unavailable for custom `build` commands, interpreter-based custom entries and direct reuse of host installations. For distributed runs and retries, supply a portable binary or a recognized locked release package. Keep the original private `.solver-runtime` directory for retries. It can contain source code and should stay out of public reports.
 
-Pi, DSH and JiuwenSwarm support `source: local` only on Local. For DeepAgents and Hermes, supply a `path` or a supported exact version. Hermes, JiuwenSwarm and Local DeepAgents selections are currently `limited`. Docker DeepAgents uses `uv pip compile` on the submitting host to generate a hashed wheel lock for Linux/amd64 and Python 3.12. Install uv there and ensure the required wheels are accessible.
+`locked` indicates eligibility for distribution and recovery. Check `runtimeProvenance.runtimeArtifactMode` for the delivery boundary. A built-in source build (`built-on-target`) pins inputs and allows each target to build or reuse its cache. A staged checkout (`source-on-target`) can use target interpreters and libraries. Toolchains, system libraries and output bytes can differ. See `runtimeDependencyContent` when available. For identical artifacts, declare `runtime.portable` in a supported Docker project and check the `portable` mode, `runtimeArtifactContent` and platform. If the field is absent, check the installation method.
+
+Managed ZCode uses a release tag to pin a source commit and archive digest and builds its CLI with pnpm on the target. Check for `preparation: build` in `inspect`. Select an existing executable with its companion resources through `runtime.path`.
+
+Pi, DSH and JiuwenSwarm support `source: local` only on Local. For DeepAgents and Hermes, supply a `path` or a supported exact version. The following dependencies determine whether an experiment can be resumed.
+
+- Hermes pins a checkout or release commit but provisions the plugin environment at install time. Its transitive dependency graph remains `limited`.
+- JiuwenSwarm uses a host virtual environment or resolves additional Docker dependencies alongside the two supplied wheels. The default companion checkout and explicit checkouts are both `limited`. A published package lacking the headless `jiuwenswarm-process` entry cannot replace that checkout.
+- Local DeepAgents requires POSIX. It prefers `UV_BIN` or `uv` on PATH. When uv is unavailable, it uses `PYTHON_BIN` or discovers Python 3.11 or later on PATH. The Python route requires venv and pip. Only the selected tool is passed to the installer. Dependency resolution at graph preparation time keeps reproducibility `limited`. Docker DeepAgents uses `uv pip compile` on the submitting host to generate a hashed wheel lock for Linux/amd64 and Python 3.12. Install uv there and ensure the required wheels are accessible.
+
+## Source input and independent delivery
+
+In [Codex evaluations](deployment/codex-home.md), choose the program and optional resources independently. For a [Docker project using CustomSolver or a compatible native CLI](deployment/custom-artifacts.md), specify `runtime.entry` and `runtime.portable.files` to distribute verified outputs to Ray workers. The SDK can export the evaluated files from a completed run with a retained archive.
+
+A Solver accepting a source directory can use the following runtime input instead of a local path. Replace the example repository, ref and subdirectory with a trusted project.
+
+```yaml
+runtime:
+  repository:
+    git: https://github.com/your-org/agent.git
+    ref: v1.2.0
+    path: packages/agent
+    submodules: false
+  entry: { executable: node, args: [main.mjs] }
+```
+
+Omit `path` for the repository root. Use `entry` only for a Solver with a custom entrypoint. The submitting host needs Git and public HTTPS access. Branches and tags resolve to a concrete commit at capture time. Pin the commit to reproduce that choice. Git metadata is removed before snapshotting. Links and implicit submodules are rejected. Opting in to recursive submodules contacts the project's public remotes. Only absolute HTTPS URLs and up to eight nested levels are accepted. Review the parent and all nested dependencies first. A checkout must still meet the Solver's own version, build, lock and runtime constraints.
+
+### Load instructions and roles explicitly
+
+Paths are relative to the experiment YAML. The role directory in this example contains one `agent.md`. If its YAML header specifies a name, use the directory name. Each attempt uses a separate directory.
+
+```yaml
+evaluation:
+  solver:
+    name: qwencode
+    config:
+      runtime: { version: '0.28.0' }
+      resources:
+        instructions: [./QWEN.md]
+        plugins: [./extensions/arithmetic]
+        subagents: [./agents/inspector]
+        mcpServers:
+          - { name: proof, transport: http, url: 'http://127.0.0.1:37429/mcp/reinspect' }
+```
+
+Use `solverCapabilities(name)` to inspect `resources`, `instructions` and `agentFormat` and `resolveSolverResources` to resolve explicit inputs. Codex and TRAE use `agent.toml`. Pi and SimpleAgent accept instructions and extensions. DSH configures subagent depth through Cordis. A prepared tree may be supplied through `resources.path`. Do not specify the same input twice. Execute code, plugins and MCP commands in a trusted isolated environment.
+
+Program selection is independent of resource selection. The SDK does not discover, modify or roll back existing installations. Callers own selection, backup and delivery.
+
+## Run your own program with YAML
+
+`custom` launches a process in the task workspace. Paths resolve from the experiment YAML. For a standalone executable use only `runtime: { path: ./bin/agent }`. Siblings are excluded. A directory requires an entry. This example feeds a local GPQA prompt to Python. Print a final answer such as `Answer: B`.
+
+```yaml
+benchmark: { name: gpqa, config: { localPath: ./questions.csv } }
+evaluation:
+  solver:
+    name: custom
+    config:
+      runtime:
+        path: ./agent
+        entry: { executable: python3, args: [main.py] }
+      invocation: { input: stdin, output: stdout }
+environment: local
+```
+
+- By default the program receives the prompt followed by a newline on stdin. Its final answer is up to 4 MiB of UTF-8 stdout. Use `invocation.args: ["--task", "{task}"]` to pass the prompt as one literal argument without shell expansion. Use `input: json` for one JSON line with `id`, `prompt` and optional `payload`. With `output: json` return an object with a nonempty string `finalText`. Send diagnostics to stderr. Nonzero exit, empty output, invalid JSON and excessive output fail the attempt.
+- With `output: json`, a custom program can return `{"finalText":"ok","usage":{"inputTokens":120,"outputTokens":30,"totalTokens":150}}`. The program must count each parent and child request once across the solve. Input, output and their sum must be nonnegative safe integers. The optional total must equal the sum. Invalid usage fails the protocol check. Plain text and JSON without `usage` leave token counts unknown.
+- Optional fields in `usage` include `cacheReadTokens`, `cacheWriteTokens`, `reasoningTokens`, `costUsd` and `modelUsage`. Each model entry contains input, output and total counts with optional numeric details. Each group must balance, and grouped token counts cannot exceed the corresponding known solve totals. Omit unknown details. See [usage reporting](reference/results.md).
+- Set `runtime.entry.executable` to `python`, `python3`, `node` or a project-relative executable. For interpreters the first argument is the relative script path. For compiled projects use e.g. `runtime.build: [{ executable: cargo, args: [build, --release] }]` with `entry: { executable: target/release/my-agent }`. Build steps run in order in an installed copy with an optional relative `cwd`. Provide the toolchain and dependencies. For a Python script without `runtime.portable`, the task image must provide Python. [Portable Python projects](deployment/custom-artifacts.md) use a private pinned interpreter. Use only trusted programs and builds.
+- `ARSI_PROJECT_DIR` points to the installed project. If `resources.path` supplies `skills/<name>/SKILL.md`, the program reads skills from `ARSI_SKILLS_DIR`. The variable is absent without skills. The trace captures invocation boundaries and the answer. Internal tool events and token counts are not inferred.
+- Programs that need no model can omit `services`. Configure a model service and opt into `invocation.modelEnv: true` to pass `MODEL_NAME`, `MODEL_API_KEY` and a configured `MODEL_ENDPOINT` to the solving process only. Use environment references for keys. Keep credentials out of output and arguments. Custom programs have no official release channel. For richer interaction use an [external Solver plugin](../development/external-plugins.en.md).
+
+## Select capabilities and resources
+
+Use `evaluation.solver.config.capabilities` for explicit controls. Omit a field to keep its default. Duplicate declarations in flat and nested form are rejected. The existing tool table below describes the values. Codex accepts `shell: enabled` or `shell: disabled`. Claude Code also accepts `tools: { allow: [Read, Grep], deny: [Bash] }` and passes names to the native CLI. Tool filters do not isolate the filesystem or network. Use an appropriate execution environment. Unsupported capabilities and resource kinds are errors.
+
+```yaml
+evaluation:
+  solver:
+    name: codex
+    config:
+      capabilities:
+        shell: disabled
+        webSearch: disabled
+        webFetch: disabled
+        subagent: disabled
+      resources:
+        skills: [./instructions/product, ./instructions/format]
+        nativeConfig: ./config.toml
+        mcpServers:
+          - { name: arithmetic, transport: http, url: "http://127.0.0.1:28964/mcp" }
+```
+
+Each resource list accepts individual local directories. A skill source may also be a parent directory. A Git entry such as `{ git: "https://github.com/your-org/project.git", ref: v1.0, path: skills/product }` selects one subdirectory. Use an explicit commit for reproducibility. The host needs Git and HTTPS access. Resolution records the commit and caches validated content under `~/.cache/arsi-evaluator/resources`. Skill folders for CLI solvers and CustomSolver accept `SKILL.md`, `references/`, `scripts/` and `assets/`. Supply trusted code only. Each selected file is limited to 8 MiB, the assembled tree to 32 MiB. Exclude credentials, links, dependency directories and private state. Names must be unique. Use either lists or an existing `resources.path` root. MCP servers may accompany either form.
+
+With explicit Git sources, `inspect`, `doctor`, `warmup` and `run` resolve commits, fetch content and populate a local cache when loading YAML. HTTPS Git and nested submodules honor the submitting host’s `proxy.host` and `sources.github.repository` settings and support cancellation. Use local paths for offline checks.
+
+CLI and CustomSolver skill snapshots also accept string-valued `metadata` and `agents/openai.yaml` containing `interface` and `policy.allow_implicit_invocation`. Declare MCP dependencies explicitly in the resource configuration. Disabling skills leaves independent plugins and settings available where supported. Explicit active skills conflict with that policy.
+
+Use the SDK's `solverNames` and `solverCapabilities(name)` or inspect `solverRuntime.capabilities` before running. Adapters can impose additional version and transport checks. An HTTP endpoint must be reachable from the solve environment. Omit authentication, query strings and fragments from URLs. A stdio server uses `{ name: calc, transport: stdio, command: node, args: [server.mjs] }`. Provide the executable, dependencies and script in the target environment. Keep secrets out of arguments. Task servers and solver servers are combined with duplicate names rejected.
+
+Capabilities describe the adapter contract. Check the model request, tool event and returned value for actual use. Exported configuration containing cache paths requires access to those snapshots. For transfer, include the active resources and update relative paths.
+
+| Solver | List fields and native configuration | MCP transports |
+| --- | --- | --- |
+| Codex | plugins, skills, subagents, nativeConfig (TOML) | http, stdio |
+| Claude Code | plugins, skills, nativeConfig (JSON) | http, sse, stdio |
+| CodeBuddy, Qwen Code, Kimi Code, MiniMax Code, OpenCode, TRAE, ZCode | plugins, skills | http, subject to runtime negotiation |
+| DSH, Hermes | skills, plugins with native manifests | http |
+| Pi | plugins, skills, extensions, nativeConfig (settings.json) | http, sse |
+| JiuwenSwarm | plugins, skills, packages, nativeConfig (config/config.yaml) | http |
+| DeepAgents | skills, tools, middleware, subagents, path | http via graph |
+| Dify | plugins, nativeConfig (workflow.yaml) or published app | none |
+| SimpleAgent | plugins, extensions, packages, skills, nativeConfig (settings.json) | http, sse |
+| CustomSolver | skills, plugins, nativeConfig (JSON) | http, sse, stdio declarations |
+| choice-logprobs | no agent tools or resource lists | none |
+
+Codex allows reasoning effort and summary, verbosity, context and compaction limits, personality, developer instructions, project documentation limits and fallback filenames, and compact prompt. Claude Code allows language, output style, thinking, effort, spinner tips and co-author attribution settings. Model routing and permission settings are reserved. Native resources can execute code. For CustomSolver, the program must read the supplied directories or declarations itself. The environment variables are `ARSI_RESOURCES_DIR`, `ARSI_SKILLS_DIR`, `ARSI_PLUGINS_DIR`, `ARSI_NATIVE_CONFIG` and `ARSI_MCP_SERVERS` (JSON). Only applicable variables are set. The evaluator does not start a custom program's MCP clients or control its internal tools.
+
+### Native plugins and packages
+
+```yaml
+evaluation:
+  solver:
+    name: codex
+    config:
+      runtime: { version: '0.167.0' }
+      resources:
+        plugins:
+          - ./arithmetic
+          - { git: https://github.com/your-org/tools.git, ref: v1.0, path: plugins/review }
+```
+
+Each source selects one trusted package. Use a distinct directory name matching the manifest name. The directory is the selection key. Include the native manifest, code and assets. Provide dependencies in the runtime. The snapshot excludes installed dependencies and private state. Executable plugins can run arbitrary code with the solver’s access. Review hooks, tools and network use, and use isolation appropriate for that code. The loader rejects conflicting skill, agent and MCP declarations it can identify. It cannot infer the behavior of arbitrary code. For CLI plugins use a compatible CLI release. The supported resource kinds are available from `solverCapabilities(name)`, along with aliases, manifest names, the loader and runtime requirements.
+
+| Harness | How the selected resource reaches the runtime |
+| --- | --- |
+| Codex | `.codex-plugin/plugin.json` or root `plugin.json` in a temporary marketplace under a private Codex home |
+| Claude Code, CodeBuddy | Each directory goes to `--plugin-dir`. Include `.claude-plugin/plugin.json` or the CodeBuddy manifest for CodeBuddy. |
+| Qwen Code | `qwen-extension.json` installed with the CLI in the private home. `extensions` aliases `plugins`. |
+| Kimi Code | `kimi.plugin.json` or `.kimi-plugin/plugin.json`, using a private installed-plugin index compatible with Kimi 2.7 |
+| MiniMax Code | Local plugin discovery under the private MiniMax data directory. The CLI must confirm the plugin is enabled. No third-party marketplace needed. |
+| OpenCode | A self-contained module (`index.js`, `index.ts`, `index.mjs`) or package directory passed to native plugin configuration |
+| TRAE, ZCode | Native local installation for TRAE and a temporary local marketplace for ZCode |
+| Pi, SimpleAgent | `plugins` and `packages` select local Pi extension packages under `extensions/`. Declare `pi.extensions` and/or `pi.skills` in package.json. |
+| JiuwenSwarm | `plugins`, `agentTemplates` and `agentGroups` select typed `packages/` directories with a matching `manifest.json` package_type. |
+| DSH, Hermes, CustomSolver | Native DSH profile and Hermes installation, or a directory handed to a custom program. |
+
+DSH and Hermes install selected skills under the private home’s `skills/` directory. For JiuwenSwarm plugins, list each skill in `manifest.json` as `{"skills":[{"dir":"./skills/review"}]}`. The headless agent registers the bare skill name. Duplicate skill directories across plugins and standalone skills are rejected.
+
+When running `jiuwenswarm-process` independently, check your `config/config.yaml`. In JiuwenSwarm 0.2.5b1, a minimal Code configuration can register a skill on disk while omitting `skill_tool` from model requests. Add `SkillUseRail` once to `modes.code.rails` and keep all existing entries. If the list is missing, add it as shown below.
+
+```yaml
+modes:
+  code:
+    rails:
+      - SkillUseRail
+```
+
+After installing the plugin, check that the model sees `skill_tool`. For example, if the plugin's `skills/review/SKILL.md` declares `name: review`, calling `skill_tool(skill_name="review")` should return the skill body from that file. Evaluator can supply the reader for a run even when this rail is missing from the user's configuration.
+
+OpenCode’s bundled release prepares its plugin SDK and ripgrep with the runtime. A local or custom OpenCode build needs its own dependencies. Codex reads skill files using its shell, so keep shell access available when the task requires reading a skill.
+
+Managed local and remote Ray Jobs resolve Solver resources on the submitting host. Use an absolute `resources.path`, a path relative to the YAML file, or a resource list supported by the Solver. `doctor` checks the resource directory on that host. At run time, Evaluator archives the selected files with their executable flags and sends them to Docker workers. Select a trusted directory containing only the resources you intend to share. Keep credentials elsewhere. Workers need no matching host mount. Remote MCP services must still be reachable from the task environment.
+
+When running `pnpm ray:ensure` manually, operators can set `EVALUATOR_RESOURCES_DIR` to mount a directory read-only at `/builtin-experiment/resources` for a custom cluster setup. Managed local jobs ignore that environment variable and distribute the resources selected in the YAML file.
+
+`solverCapabilities(name)` describes accepted configuration (`scope: declaration`). Check `patchRequired`, `patchVersion`, `policyRuntime` and `requires`. The runtime also checks the selected version, environment and network. CustomSolver hands resource locations to the program, which must load them. Single executables report `limited` because the interpreter or system libraries may change. With model environment variables enabled, Docker passes the key to its container helper over stdin. The program reads `MODEL_API_KEY`.
+
+OpenCode prepares a locked plugin SDK and ripgrep for bundled releases, supplied executables and source builds. The SDK matches the bundled release. Other versions need a compatible plugin API. Even a local executable requires an npm cache or registry access on first preparation, since tasks can supply skills at run time. Warm the cache before offline runs.
+
+To distribute a self-contained CustomSolver script through Ray Jobs, use a project directory, `runtime.entry` and `runtime.portable.files`. Prebuilt scripts need no `build` step. A standalone script path has limited reproducibility. To verify two Docker workers in the controlled Ray Jobs cluster, run `node scripts/ray-smoke/accept-extensions.mjs` in the coordinator. The check validates distinct worker receipts against random plugin and skill values. With BuildKit available on the coordinator, add `--python-project` to test a Python project and client reconnection. Add `--retry-project` to exercise a failed download and retry.
+
+For DeepAgents, selecting named resources copies the default graph. The default graph loads HTTP MCP tools with a server name prefix. A custom graph must consume `mcp_servers` explicitly. Each directory under `tools`, `middleware` or `subagents` provides an `__init__.py` with a zero-argument `build()` returning one native object. Skills are mounted at `/skills/` in a temporary copy. Supply `resources.path` for your own graph instead.
+
+The default graph mounts both selected skills and task skills. A task may supply a directory containing `SKILL.md` or a parent directory with multiple skills. Duplicate directory names and symlinks in skills cause startup to fail. Set `skills: disabled` to skip both sources. The graph passes the service's `reasoningEffort` to ChatOpenAI as `reasoning_effort`. The model determines the supported levels.
+
+On the default graph, `subagent: disabled` removes both the SDK's general-purpose delegate and selected delegates. `tools: none` also removes filesystem and supplementary tools. The `mcp` switch separately controls declared MCP servers. A custom graph must implement `policy`, `skills_directories` and `reasoning_effort` in `build_agent_for_run`. The runner blocks forbidden calls observed by its recording middleware. Calls detected only on replay fail the evaluation after execution and cannot be undone. If a custom graph bypasses the middleware and omits calls from its results, Evaluator cannot verify which tools reached the model.
+
+Dify plugins are workspace dependencies. Pair a workflow YAML via `nativeConfig` with `plugins: [./provider]`. Each plugin directory contains only `dependency.json` with an `identifier` equal to a marketplace dependency in the DSL (`publisher/plugin:version@sha256hex`). Console read access is required even when reusing a publication. The evaluator checks the exact installed identifier before importing or reusing the workflow. It never installs, upgrades or removes workspace plugins. For a published app the service manages all dependencies.
+
 
 ## Configure tools and web access
 
@@ -77,13 +327,13 @@ Set the following fields under `evaluation.solver.config`. Omitted fields and `d
 
 | Field | Values | Effect |
 | --- | --- | --- |
-| `tools` | `default`, `none` | `none` disables built-in tools, including WebSearch, WebFetch and Evaluator’s automatic search fallback. MCP servers declared by the task, project or bundle remain available. Add `mcp: disabled` to disable MCP as well. Use `shellTool: disabled` to disable just the Codex shell. |
+| `tools` | `default`, `none` | `none` disables built-in tools, including WebSearch, WebFetch and Evaluator’s automatic search fallback. MCP servers declared by the task, project or selected resources remain available. Add `mcp: disabled` to disable MCP as well. Use `shellTool: disabled` to disable just the Codex shell. |
 | `webSearch`, `webFetch` | `default`, `enabled`, `disabled` | Control search and page fetching separately. With `tools: none`, both are disabled. |
 | `subagent`, `mcp`, `skills` | `default`, `disabled` | Disable delegation, MCP connections or skill discovery. Codex and TRAE query their native skill list and disable each path. |
 
 ### Switches by Solver
 
-All rows accept the six fields and values listed above. “Yes” means the harness can control that capability. The web columns also identify the tool source. “No built-in” refers to the default toolset. A project or Bundle extension can supply its own implementation.
+All rows accept the six fields and values listed above. “Yes” means the harness can control that capability. The web columns also identify the tool source. “No built-in” refers to the default toolset. A project or project extension can supply its own implementation.
 
 | Solver | `tools` | `webSearch` | `webFetch` | `subagent` | `mcp` | `skills` |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -96,11 +346,11 @@ All rows accept the six fields and values listed above. “Yes” means the harn
 | MiniMax Code | Yes | Native or fallback MCP | Yes | Yes | Yes | Yes |
 | ZCode | Yes | Fallback MCP | Yes | Yes | Yes | Yes |
 | OpenCode | Yes | Native Exa | Yes | Yes | Yes | Yes |
-| SimpleAgent (no Bundle) | Yes | Pi / supplementary | Direct HTTP when explicitly enabled | No built-in | Yes | Yes |
-| DSH (Bundle) | Yes | Native / supplementary | Yes | Yes | Yes | Yes |
-| Pi (Bundle) | Yes | Pi / supplementary | Direct HTTP when explicitly enabled | Bundle-provided | Yes | Yes |
-| JiuwenSwarm (Bundle) | Yes | Native or fallback MCP | Bundle default | Yes | Yes | Yes |
-| DeepAgents (Bundle) | Yes | Evaluator supplementary | Bundle or supplementary fetch when enabled | Yes | Yes | Yes |
+| SimpleAgent | Yes | Pi / supplementary | Direct HTTP when explicitly enabled | No built-in | Yes | Yes |
+| DSH  | Yes | Native / supplementary | Yes | Yes | Yes | Yes |
+| Pi  | Yes | Pi / supplementary | Direct HTTP when explicitly enabled | Extension-provided | Yes | Yes |
+| JiuwenSwarm  | Yes | Native or fallback MCP | Native default | Yes | Yes | Yes |
+| DeepAgents  | Yes | Evaluator supplementary | project or supplementary fetch when enabled | Yes | Yes | Yes |
 
 `tools: none` is compatible with `mcp: disabled` and either web field set to `disabled`. It conflicts with `webSearch: enabled` and `webFetch: enabled` because disabling built-ins disables both web tools. Omit `tools` to enable a web tool. Omit both web fields to keep only explicitly declared MCP tools.
 
@@ -120,7 +370,7 @@ The environment controls whether shell commands can access the network. For MMLU
 
 Set positive integers under `evaluation.solver.config`. `maxTokens` caps the output tokens in one model response. `maxTurns` caps iterations of the main agent during one solve, as counted by the harness. `contextWindow` configures the context capacity used for automatic compaction. Harnesses can compact earlier to reserve space for a response or a summary.
 
-Solver values for `maxTokens` and `contextWindow` take precedence over the same service fields. Omitting both levels preserves harness and model defaults. An unsupported setting reports the harness and field name. AgentBundle checks limits after reading the Bundle to identify its harness.
+Solver values for `maxTokens` and `contextWindow` take precedence over the same service fields. Omitting both levels preserves harness and model defaults. An unsupported setting reports the harness and field name.
 
 ```yaml
 evaluation:
@@ -132,7 +382,7 @@ evaluation:
       contextWindow: 200000
 ```
 
-The table reports Docker behavior for the pinned versions. A pass requires an observed output cap or attachment bytes at the model endpoint, a stop at the requested main-agent turn count, or an actual compaction with the smaller window. Unsupported means the current harness or Bundle entry rejects the setting. Every cell was exercised.
+The table reports Docker behavior for the pinned versions. A pass requires an observed output cap or attachment bytes at the model endpoint, a stop at the requested main-agent turn count, or an actual compaction with the smaller window. Unsupported means the current harness or project entry rejects the setting.
 
 | Solver / harness | `maxTokens` | `maxTurns` | `contextWindow` compaction | Image | PDF pages | Original PDF |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -146,14 +396,14 @@ The table reports Docker behavior for the pinned versions. A pass requires an ob
 | ZCode | Pass | Unsupported | Pass | Pass | Pass | Pass |
 | OpenCode | Pass | Pass | Pass | Pass | Pass | Pass |
 | SimpleAgent | Pass | Unsupported | Pass | Pass | Pass | Unsupported |
-| DSH (AgentBundle) | Pass | Unsupported | Pass | Pass | Pass | Unsupported |
-| Pi (AgentBundle) | Pass | Unsupported | Pass | Pass | Pass | Unsupported |
-| JiuwenSwarm (AgentBundle) | Pass | Pass | Pass | Pass | Pass | Unsupported |
-| DeepAgents (AgentBundle) | Unsupported | Unsupported | Unsupported | Pass | Pass | Pass |
+| DSH | Pass | Unsupported | Pass | Pass | Pass | Unsupported |
+| Pi | Pass | Unsupported | Pass | Pass | Pass | Unsupported |
+| JiuwenSwarm | Pass | Pass | Pass | Pass | Pass | Unsupported |
+| DeepAgents | Unsupported | Unsupported | Unsupported | Pass | Pass | Pass |
 
 The Evaluator patch for MiniMax Code 0.7.8 checks `maxTurns` before dispatching a main-agent model request. Docker runs with 200,000- and 36,000-token windows stopped at the requested 1 or 2 turns. Automatic checkpoints use a separate request path, and the last allowed turn can still produce a final answer.
 
-Claude Code accepts windows from 100,000 to 1,000,000 tokens. Codex and TRAE configure the context window and automatic compaction threshold in `exec`. ZCode uses the model rules `properties.contextWindow` and `optionSpecs.maxOutputTokens.max`. JiuwenSwarm uses `react.max_iterations`, the model request's `max_tokens` and its native context engine. The DeepAgents Bundle's Python factory owns model construction, the loop and summarization. Its current interface cannot override these limits for arbitrary graphs.
+Claude Code accepts windows from 100,000 to 1,000,000 tokens. Codex and TRAE configure the context window and automatic compaction threshold in `exec`. ZCode uses the model rules `properties.contextWindow` and `optionSpecs.maxOutputTokens.max`. JiuwenSwarm uses `react.max_iterations`, the model request's `max_tokens` and its native context engine. The DeepAgents project's Python factory owns model construction, the loop and summarization. Its current interface cannot override these limits for arbitrary graphs.
 
 Images and rendered PDF pages require an image-capable model. Original PDFs require a PDF-capable model endpoint that accepts the harness's file format. The image column covers still images only. [Attachment modes and examples](multimodal.md)
 
@@ -163,8 +413,8 @@ Images and rendered PDF pages require an image-capable model. Original PDFs requ
 
 | Solver | Purpose | Prerequisites |
 | --- | --- | --- |
-| `simpleagent` | Built-in Pi Agent for quality tasks and tool/file operations | Model API with tool calling; optional Pi Bundle |
-| `agentbundle` | Packaged DSH, deepagents, Hermes, Jiuwenswarm, pi, or Dify agents | Readable, valid bundle and harness requirements |
+| `simpleagent` | Built-in Pi Agent for quality tasks and tool/file operations | Model API with tool calling; optional Pi resources |
+| `dsh`, `pi`, `hermes`, `jiuwenswarm`, `deepagents`, `dify` | Run the selected Agent | Set `config.resources.path` to the native resources directory |
 | `codex` | Codex CLI for text, images, PDF pages, commands, and workspace files | Model service with streaming Responses API and tool calling |
 | `claudecode` | Claude Code for text, images, PDFs, and Bash in local and Docker runs | Model service with streaming Anthropic Messages API and tool calling |
 | `zcode` | ZCode CLI for text, images, PDFs, and Bash in local and Docker runs | Model service with streaming Chat Completions, Responses, or Messages and tool calling |
@@ -178,6 +428,10 @@ Harness defaults to `simpleagent`. MMLU selects `choice-logprobs` and requires c
 With Docker, plugin code can still run on the host and invoke tools through the task environment. A solver receives public input only. The benchmark or a private verifier grades the response. See [result files](reference/results.md).
 
 ## Model Services and Independent Judges
+
+For supported endpoints, the evaluator starts a local relay for the solve. No separate deployment is needed. It replaces the local credential, forwards the native request body and streams the provider response while reading a copy for usage. It leaves `stream_options.include_usage` unchanged and passes errors back to the client, which controls retries. A service that omits usage may leave [accounting](reference/results.md) incomplete.
+
+Generation limits, tool restrictions and supplemental search are separate evaluation policies. They can change requests or validate tool events when applicable. For a native baseline, check the benchmark's tool policy and leave optional overrides unset.
 
 This complete two-task example declares both the evaluated model and a judge:
 
@@ -214,13 +468,15 @@ Use `maxTokens: 8192` on a service to cap replies. Supported adapters read `serv
 
 ## SimpleAgent (Based on Pi)
 
-SimpleAgent without a Bundle provides supplementary search. Set `webFetch: enabled` to read known URLs through the Evaluator's direct HTTP tool. The tool needs no Exa account or MCP and respects the task network policy. Keep `webSearch: disabled` to expose fetch without search. Disabling subagents reports that no delegation tool is built in.
+SimpleAgent without a project provides supplementary search. Set `webFetch: enabled` to read known URLs through the Evaluator's direct HTTP tool. The tool needs no Exa account or MCP and respects the task network policy. Keep `webSearch: disabled` to expose fetch without search. Disabling subagents reports that no delegation tool is built in.
 
-`simpleagent` is Evaluator's built-in solver, using the Pi SDK for the agent loop, model requests and tool calls. Without a bundle, it runs with Evaluator's default instructions and tools. For example, `benchmark: gsm8k` selects default SimpleAgent and requires no Pi Bundle preparation.
+`simpleagent` is Evaluator's built-in solver, using the Pi SDK for the agent loop, model requests and tool calls. Without explicit resources, it runs with Evaluator's default instructions and tools. For example, `benchmark: gsm8k` selects default SimpleAgent and requires no Pi resources preparation.
 
-### Optional: Load a Pi Bundle
+Pi and SimpleAgent honor native `defaultTools`. Use `[read]` for read only, `[]` for no default tools or `["-bash"]` to remove the shell from the default set. Extensions, MCP and explicitly enabled supplementary capabilities are controlled separately. SimpleAgent can retain just `resources.settings` after its last skill is deactivated. Pi accepts HTTP and SSE servers in both `mcpServers` and `mcp/*.json`.
 
-Supply a Pi Bundle to customize instructions, skills, extensions or settings. Apply this fragment while keeping services, environment and other fields:
+### Optional: Load Pi resources
+
+Supply Pi resources to customize instructions, skills, extensions or settings. Apply this fragment while keeping services, environment and other fields:
 
 ```yaml
 benchmark:
@@ -229,13 +485,13 @@ evaluation:
   solver:
     name: simpleagent
     config:
-      bundle:
-        path: ${PI_BUNDLE_PATH}
+      resources:
+        path: ${PI_RESOURCES_PATH}
 ```
 
-Point to a prepared Pi Bundle, rather than an arbitrary source directory. `bundle.settings` supplies serializable Pi settings applied to a staged copy, leaving the original bundle intact.
+Set `resources.path` to a directory containing Pi extensions. `resources.settings` overrides the staged copy only.
 
-A Pi Bundle must declare `extensionPolicy: run-v1` in `bundle.yaml`. Each attempt uses a separate Pi process. Before loading extensions, Evaluator writes the six capability settings to `PI_BUNDLE_RUN_POLICY`. Read that policy during activation before registering tools, connecting MCP, loading skills, or starting a child. Pass the same policy to children.
+Each attempt uses a separate Pi process. Before loading extensions, Evaluator writes the six capability settings to `PI_SOLVER_TOOL_POLICY`. Read that policy during activation before registering tools, connecting MCP, loading skills, or starting a child. Pass the same policy to children.
 
 ### Tool Command Timeouts
 
@@ -257,6 +513,12 @@ Provide both fields; the maximum must be at least the default. This fragment ret
 ## Codex
 
 The service’s `reasoningEffort` maps to Codex’s native `model_reasoning_effort`.
+
+Each attempt gets a fresh `CODEX_HOME`. Codex reads the staged plugin configuration even with native authentication or MCP disabled. Local execution requires the selected CLI's `app-server` to support `skills/list`. The launcher retains built-in, plugin, selected, task and in-workspace project skills. It excludes discovered personal skills by path in the temporary configuration and stops if a second scan cannot confirm the exclusions. Set `skills: disabled` to exclude all discovered skills. The local execution directory's `solver-skills.json` reports counts by source and the total excluded. Verify actual skill use separately.
+
+When Codex reports a malformed skill in a personal or ancestor skills directory verified outside the workspace and attempt home, only the `invalidExternal` count is recorded. In-scope errors, unknown or unverifiable paths and failed verification still stop execution.
+
+To check the requests locally, set `EVALUATOR_CODEX_TEST_CLI` to a native Codex executable or `EVALUATOR_DEEPAGENTS_TEST_PYTHON` to a Python interpreter with DeepAgents and langchain-openai installed. Run `npx --no-install vitest run tests/integration/native-solver-boundaries.test.ts`. The tests use a loopback model service and synthetic credentials. Each real runtime test is skipped unless its variable is set.
 
 Codex still runs through `exec`. The evaluator provides a separate `web_fetch` tool through its local MCP server, so a solver can fetch a page with search disabled. Disabling fetch also removes Codex's combined native search and page-opening tool. The supplementary search tool then returns source URLs. Set `webSearch: enabled`, `webFetch: enabled`, and `mcp: disabled` together to expose the native combined tool only. The model endpoint determines whether that tool can return page bodies. With MCP disabled, enabling fetch requires explicitly enabling search as well. Enabling search while explicitly disabling fetch also fails before startup. With `tools: none`, the evaluator removes both supplementary web tools and leaves independently declared MCP servers subject to the `mcp` setting.
 
@@ -488,20 +750,39 @@ MiniMax installation verifies its native SQLite module; if its prebuilt binary c
 
 Artifacts retain native JSONL/ACP events, final text and usage. ACP `usage_update` is context occupancy, not cumulative usage. Evaluator uses native final usage when available and otherwise complete model-response usage; unreported usage remains missing.
 
-## AgentBundle
+## Native Harness resources
 
-Use the `harness.name` in the Bundle manifest to find its additional conditions.
+Choose a Harness by `evaluation.solver.name`. Use `skills/` or `plugins/` for DSH and Hermes, `extensions/` for Pi, `config/` for JiuwenSwarm, `langgraph.json` for DeepAgents and `workflow.yaml` for Dify.
 
 | Harness | Conditions |
 | --- | --- |
 | DSH | The six switches target the pinned 0.2.2-rc.1 runtime. Explicit search or fetch requires the selected profile and model service to expose `web_search` or `web_fetch`. The search plugin can fall back to supplementary search. |
-| Pi | With `webFetch: enabled`, Pi prefers the Evaluator’s direct HTTP `web_fetch` tool, which works with `mcp: disabled`. It replaces common fetch-only tool names and tools named in `pi.webFetchTools`. Leaving `webFetch` at `default` keeps the Bundle's tools. `pi.webSearchTools` names search tools, and assigning a tool to opposing policies is a configuration error. The same rules apply to aliases in `simpleagent.bundle`. |
-| JiuwenSwarm | Fetch defaults to the Bundle configuration. Explicit fetch can activate the native fetch tool. With `mcp: disabled`, supplementary search is removed. Explicit search then requires a native search tool visible to the main session. A tool name in the config alone is insufficient. |
+| Pi | With `webFetch: enabled`, Pi prefers the Evaluator’s direct HTTP `web_fetch` tool, which works with `mcp: disabled`. It replaces common fetch-only tool names and tools named in `pi.webFetchTools`. Leaving `webFetch` at `default` keeps the project's tools. `pi.webSearchTools` names search tools, and assigning a tool to opposing policies is a configuration error. The same rules apply to aliases in `simpleagent.resources`. |
+| JiuwenSwarm | Fetch defaults to the project configuration. Explicit fetch can activate the native fetch tool. With `mcp: disabled`, supplementary search is removed. Explicit search then requires a native search tool visible to the main session. A tool name in the config alone is insufficient. |
 | DeepAgents | The graph returned by `build_agent_for_run` controls built-ins, fetch, delegation, MCP and skills. The maintained example provides fetch. When explicitly enabled, Evaluator also provides a supplementary fetch tool to the graph. The evaluator's search and fetch tools can still run with MCP disabled. |
 
-JiuwenSwarm disables its inner sandbox and approval prompts. The main agent and the three default children (`statusline-setup`, `explore_agent`, and `plan_agent`) can load task and Bundle skills through their own native `skill_tool`. The optional `code_agent` and `browser_agent` also get their own readers when enabled. Setting `skills: disabled` removes skill discovery and the reader from these sessions. File tools retain their configured access. By default, the Bundle selects the available web tools. Set `webFetch: enabled` to enable the native `fetch_webpage` tool or `webFetch: disabled` to remove it from the model's tool list while keeping other tools available. Hermes uses a local terminal with approvals off. DeepAgents graphs and remote Dify workflows control their own execution backends. Adapters reject restrictions they cannot enforce.
+JiuwenSwarm disables its inner sandbox and approval prompts. The main agent and the three default children (`statusline-setup`, `explore_agent`, and `plan_agent`) can load task and project skills through their own native `skill_tool`. The optional `code_agent` and `browser_agent` also get their own readers when enabled. Setting `skills: disabled` removes skill discovery and the reader from these sessions. File tools retain their configured access. By default, the project selects the available web tools. Set `webFetch: enabled` to enable the native `fetch_webpage` tool or `webFetch: disabled` to remove it from the model's tool list while keeping other tools available. Hermes uses a local terminal with approvals off. DeepAgents graphs and remote Dify workflows control their own execution backends. Adapters reject restrictions they cannot enforce.
 
-Follow [source installation](installation.md#install-from-source) to prepare Evaluator. pnpm installs the AgentBundle SDK automatically, without a sibling source repository. `AGENT_BUNDLE_PATH` below points to a prepared **agent bundle directory**, supplied separately rather than the SDK installation path. See the [AgentBundle project](https://github.com/ARSI-LAB/agentbundle) for concepts, CLI usage and examples, and its [bundle authoring guide](https://github.com/ARSI-LAB/agentbundle/blob/master/docs/bundle-formats.md) for harness-specific layouts, manifests and validation.
+### Verify a Skill on Ray
+
+The [Pi baseline](../../playbook/gsm8k/gsm8k-pi-ray.yaml) runs two GSM8K questions with native settings. [Pi with a Skill](../../playbook/gsm8k/gsm8k-pi-with-skill-ray.yaml) adds only the [check-units Skill](../../playbook/resources/arithmetic/skills/check-units/SKILL.md). Set `MODEL_NAME`, `MODEL_ENDPOINT` and `MODEL_API_KEY`, prepare [Ray and Docker](usage.md), then run `arsi-evaluator run playbook/gsm8k/gsm8k-pi-with-skill-ray.yaml` from the checkout. Resource paths resolve relative to the YAML file.
+
+Omit `resources` to exercise the default program. Select individual files or directories to evaluate a change. An ARSI export uses the same Solver configuration and can be run directly with Evaluator. Check the worker's input digest and look for a `read` of `check-units/SKILL.md` and its returned text in the trajectory. The model may answer correctly without opening the Skill.
+
+### Choose a runtime and optional resources
+
+Choose `evaluation.solver.name` first. Omit `resources` to run DSH with its native profile, Hermes without additional plugins, Pi with default settings or JiuwenSwarm with its native configuration. JiuwenSwarm needs a working headless checkout. DeepAgents defaults to `create_deep_agent` with an OpenAI-compatible model. For source customization, select a supported checkout or package with `runtime.path` and supply `resources.path` independently.
+
+| Solver | Native files under `resources.path` |
+| --- | --- |
+| Codex, Claude Code, Qwen Code, Kimi Code, MiniMax Code, OpenCode, ZCode, TRAE, CodeBuddy | `skills/<name>/SKILL.md` in an isolated home. Duplicate names fail staging. |
+| DSH, Hermes | `skills/<name>/` for standalone skills, `plugins/<name>/` with the native `package.json` or `plugin.yaml` respectively |
+| Pi | `skills/`, `extensions/`, `settings.json` or `AGENTS.md`. Skills alone are sufficient. |
+| JiuwenSwarm | `skills/`, `config/`, `templates/` and `packages/`. Installation updates skill and package catalogs. |
+| DeepAgents | `langgraph.json`, `pyproject.toml` and the Python module defining `build_agent_for_run` |
+| Dify | `workflow.yaml`. For an existing text workflow, omit resources and set `config.dify.baseUrl`, `config.dify.appId` and `DIFY_APP_API_KEY` on the execution node. This mode calls the published workflow without Console writes. |
+
+The following example adds plugins to DSH.
 
 ```yaml
 services:
@@ -516,15 +797,16 @@ run:
   maxUnits: 2
   timeoutSeconds: 900
 output:
-  directory: ./results/gsm8k-agentbundle
+  directory: ./results/gsm8k-dsh
 evaluation:
   solver:
-    name: agentbundle
+    name: dsh
     config:
-      path: ${AGENT_BUNDLE_PATH}
+      resources:
+        path: ${DSH_RESOURCES}
 ```
 
-Prefer an absolute `AGENT_BUNDLE_PATH`. Evaluator reads the declared harness and checks content identity before selecting an adapter; directory names are not used to guess. Local harnesses also check their resolved versions against the declared ranges; see below for remote Dify version limits. Start a new run after bundle changes.
+Point `DSH_RESOURCES` at the directory containing `plugins/`. Start a new run after modifying resources.
 
 | Harness declaration | Behavior |
 | --- | --- |
@@ -535,27 +817,29 @@ Prefer an absolute `AGENT_BUNDLE_PATH`. Evaluator reads the declared harness and
 | `pi` **Beta** | pi with release artifact and settings digest validation |
 | `dify` **Beta** | Install a remote application with the SDK, then execute its Workflow; see below |
 
-Some harnesses require preinstalled local runtimes or dependency installation during Docker preparation. Local directories do not automatically become container/remote paths. Check bundle and harness deployment requirements before choosing a [Playbook](../../playbook/README.md) environment.
+Some harnesses require preinstalled local runtimes or dependency installation during Docker preparation. Local directories do not automatically become container/remote paths. Check resource and harness deployment requirements before choosing a [Playbook](../../playbook/README.md) environment.
 
 Specify existing installations with Solver settings such as `dshhome`, `dshprofile`, `hermeshome`, or `jiuwenswarmhome`. `jiuwenswarmTimeoutSeconds` applies only to that harness. Additional pi settings use `evaluation.solver.config.pi.settings`, unsupported by other harnesses.
 
+Local Pi, DSH, Hermes and JiuwenSwarm create a separate writable directory per attempt and clean it up afterwards. Installations remain cached. Explicit `dshhome`, `hermeshome` and `jiuwenswarmhome` directories persist. Their existing skills, plugins, settings and history can affect later attempts. Use a dedicated persistent home only when cross-task state is intentional.
+
 For local DSH, the CLI can run text tasks without a separate image SDK. To run image tasks, the selected CLI must resolve both `@deepseek-ai/dsh-sdk-client` and `@deepseek-ai/dsh-llm/assistant-stream` from matching releases. Use the validated CLI version 0.2.2-rc.1. Inspect reports missing or mismatched packages without importing them. The evaluator leaves the selected installation untouched. Explicit `runtime.source: local` records the CLI and installed dependencies separately, including the optional SDK. This mode remains limited to a single local experiment.
 
-Local and Docker install the DSH npm `latest` release by default and enforce the Bundle’s `harness.version` range. The range must explicitly include prereleases to match an RC. Select `runtime: { source: local }` on Local to reuse an installed CLI.
+DSH resolves npm `latest` by default and checks the plugin’s `peerDependencies["@deepseek-ai/dsh"]` range when present. Select `runtime: { source: local }` to reuse a local CLI.
 
-For bundles that support an output cap, Solver `maxTokens` overrides the service field. This page covers Evaluator configuration and execution; use the linked AgentBundle documentation for bundle creation, formats and installation.
+Runtime identity and resource digest are recorded separately.
 
 For DSH, `services.<name>.contextWindow` sets the selected model's native context capacity for compaction. On the built-in DeepSeek API-key route, an explicit context size supplies a local catalog entry for the selected model. Leave room for the output cap and the profile's compaction headroom (65,536 tokens by default). DSH's ordinary task loop has no native `maxTurns` setting. Use `evaluation.solveTimeoutSeconds` to set a solve deadline.
 
 ## Docker Preparation and Networking
 
-The solver selects agent behavior; the task environment selects an existing image or a Dockerfile build. Choosing `simpleagent` or `agentbundle` does not directly select an image download method. `warmup` makes no model calls, but prepares task images, Evaluator's shared Node runtime and installation dependencies required by the selected harness. Available caches are reused.
+The solver selects agent behavior; the task environment selects an existing image or a Dockerfile build. Choosing `simpleagent` or `dsh` does not directly select an image download method. `warmup` makes no model calls, but prepares task images, Evaluator's shared Node runtime and installation dependencies required by the selected harness. Available caches are reused.
 
 A single warmup may include both Dockerfile `FROM` pulls and explicit acquisition of existing images such as Node. The former uses Docker daemon/BuildKit networking; the latter uses the network file's `docker.mirrors` and `docker.pull`. Even with `docker.pull.method: docker`, Evaluator rewrites the image reference before asking Docker to download it. See [warmup downloads](deployment/network.md#image-and-dependency-downloads-during-warmup) for configuration boundaries across image acquisition, build-time dependency installation and runtime installation.
 
 ## Dify
 
-Dify is an AgentBundle harness. Prepare a bundle declaring `harness.name: dify` and use this text-task configuration:
+For Dify, point the resource directory at the folder containing `workflow.yaml`.
 
 ```yaml
 services:
@@ -573,25 +857,28 @@ output:
   directory: ./results/gsm8k-dify
 evaluation:
   solver:
-    name: agentbundle
+    name: dify
     config:
-      path: ${DIFY_BUNDLE_PATH}
+      resources:
+        path: ${DIFY_RESOURCES}
       dify:
         baseUrl: ${DIFY_BASE_URL}
         registryPath: ${DIFY_REGISTRY_PATH} # optional
 ```
 
-`path` selects the Dify bundle. `dify.baseUrl` is the service address, such as `https://dify.example`, without `/v1`, `/workflows/run`, credentials, query parameters, or fragments. Installation and execution both use this address, overriding the SDK's `DIFY_BASE`. The Workflow accepts text input `task` and returns text `report` or `answer`; other output objects are saved as JSON text.
+`resources.path` selects the Dify workflow. `dify.baseUrl` is the service address, such as `https://dify.example`, without `/v1`, `/workflows/run`, credentials, query parameters, or fragments. Installation and execution both use this address, overriding the SDK's `DIFY_BASE`. The Workflow accepts text input `task` and returns text `report` or `answer`; other output objects are saved as JSON text.
 
-Configure Console credentials on the machine running the Evaluator process: `DIFY_ADMIN_API_KEY`, `DIFY_EMAIL` plus `DIFY_PASSWORD`, or previously saved SDK credentials. Missing credentials fail without an interactive login. The SDK installs and publishes the application and returns its app ID and Service API key. For Ray, preconfigure Console credentials on installation nodes; local environment variables are not automatically distributed.
+Set `DIFY_ADMIN_API_KEY` or both `DIFY_EMAIL` and `DIFY_PASSWORD` on each installation node. The installer reads Console credentials from environment variables and fails immediately if they are missing. It creates a Service API key after publishing the workflow. Configure installation credentials separately on each Ray node.
+
+For an existing app, `DIFY_APP_API_KEY` selects the service route. The supplied `dify.appId` appears as `declaredAppId` with identity status `unverified`. For imported workflows, `appId` comes from the installation receipt. When available, `workflowId` identifies the workflow in a service event. Remote workflows can change. Both modes report `workflowRevision: unverified` and `runtimeReproducibility: limited`.
 
 services retains required framework metadata. In this example `MODEL_API_KEY` only satisfies service binding and no request goes to the placeholder address; model binding belongs to the Dify application. Service or Solver `maxTokens` does not change Workflow model parameters.
 
-`dify.registryPath` selects the installation record file, relative to the YAML directory. By default it uses `dify/<service-address-digest>/installations.json` below the SDK's default registry directory. Concurrent attempts sharing a file on one machine use a file lock and create one application. Remote nodes have separate records; installation is not deduplicated across nodes. An explicit registry containing the same bundle for another service is rejected; choose another file. Registry files contain Service API keys and must not be committed. Run artifacts only contain credential-free installation evidence. Applications remain installed in persistent mode after evaluation.
+`dify.registryPath` selects the installation record file, relative to the YAML directory. By default it uses `dify/<service-address-digest>/installations.json` below the SDK's default registry directory. Concurrent attempts sharing a file on one machine use a file lock and create one application. Remote nodes have separate records; installation is not deduplicated across nodes. An explicit registry containing the same workflow for another service is rejected; choose another file. Registry files contain Service API keys and must not be committed. Run artifacts only contain credential-free installation evidence. Applications remain installed in persistent mode after evaluation.
 
-Provenance includes the bundle digest, runner digest and version and the platform range declared by the bundle. The remote Dify version and external workflow changes remain unverified. Use the bundle configuration above for a new run. Rebuild older result formats with the release that wrote them.
+Import mode records workflow content and runner version. The evaluator cannot verify the remote platform version or detect external changes to a published workflow.
 
-**The Dify harness does not sync generated files back to task environments.** Office and repository-editing tasks need SimpleAgent or another AgentBundle harness that writes through EnvironmentSession. The [Office Dify YAML](../../playbook/workbuddy/workbuddy-office-dify.yaml) only demonstrates configuration.
+**The Dify harness does not sync generated files back to task environments.** Office and repository-editing tasks need SimpleAgent or another Harness that writes through EnvironmentSession. The [Office Dify YAML](../../playbook/workbuddy/workbuddy-office-dify.yaml) only demonstrates configuration.
 
 ## AgentX Service Performance
 

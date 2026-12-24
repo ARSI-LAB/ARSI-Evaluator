@@ -1,0 +1,13 @@
+# 全量运行 SWE-bench Verified + Harness。
+# MODEL_ENDPOINT 必须可从 Docker 容器访问；宿主本地网关使用 host.docker.internal。
+services:
+  default:
+    model: ${MODEL_NAME}
+    base_url: ${MODEL_ENDPOINT}
+    api_key: ${MODEL_API_KEY}
+benchmark:
+  name: swebench
+  version: "1.0"
+evaluation:
+  solver:
+    name: dsh

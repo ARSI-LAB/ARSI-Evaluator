@@ -8,8 +8,7 @@ export type DifyFileModel = { nodeId: string; provider: string; name: string };
 
 /** Bind original files directly to an LLM, not a document extractor's text. */
 export async function assertDifyFileWorkflow(bundle: string, variable: string, modelName: string): Promise<DifyFileModel[]> {
-  const manifest = expectRecord(parse(await readFile(await checkedPath(bundle, "bundle.yaml"), "utf8")), "Dify bundle");
-  const entry = expectNonEmptyString(manifest.entry, "Dify entry").replace(/^\.\//, "");
+  const entry = "workflow.yaml";
   const doc = expectRecord(parse(await readFile(await checkedPath(bundle, entry), "utf8")), "Dify workflow");
   const workflow = expectRecord(doc.workflow, "Dify workflow");
   const graph = expectRecord(workflow.graph, "Dify graph");

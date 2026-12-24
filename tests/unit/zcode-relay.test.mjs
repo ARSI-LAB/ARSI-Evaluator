@@ -1,6 +1,6 @@
 import { createServer } from "node:http";
 import { expect, test } from "vitest";
-import { startModelRelay } from "../../src/runtimes/shared/assets/model-relay.mjs";
+import { startPolicyRelay } from "../../src/runtimes/shared/assets/model-policy.mjs";
 import { applyReasoningEffort } from "../../src/infrastructure/models/reasoning-effort.mjs";
 
 test("reasoning overrides preserve other fields and leave the original payload untouched", () => {
@@ -26,7 +26,7 @@ test.each([
     res.end("data: fixture\n\n");
   });
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
-  const relay = await startModelRelay({
+  const relay = await startPolicyRelay({
     api, baseUrl: "http://127.0.0.1:" + server.address().port + "/gateway" + base, apiKey: "private-upstream-key", token: "local-key",
   });
   try {

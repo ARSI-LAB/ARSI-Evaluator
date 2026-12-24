@@ -1,16 +1,28 @@
 import { nativeMcpConfig } from "./runtimes/shared/assets/task-resources.mjs";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { launchCodeCli, jsonlRun } from "./runtimes/shared/assets/native-code-launch.mjs";
 
 await launchCodeCli({
   entry: "node_modules/@minimax-ai/code/cli.js",
   stageImages: true,
-  async configure({ home, endpoint, env, api, model, token, maxTokens, contextWindow, reasoningEffort, maxTurns, supportsImages, prompt, files, toolPolicy, servers }) {
+  async configure({ plugins, installer, home, endpoint, env, api, model, token, maxTokens, contextWindow, reasoningEffort, maxTurns, supportsImages, prompt, files, toolPolicy, servers }) {
     env.EVALUATOR_DISABLE_MCP = toolPolicy.mcp === "disabled" ? "1" : "0";
     if (maxTurns !== undefined) env.MINIMAX_EVALUATOR_MAX_TURNS = String(maxTurns);
     env.MINIMAX_DATA_DIR = join(home, "minimax");
     await mkdir(env.MINIMAX_DATA_DIR, { recursive: true });
+    if (plugins.length) {
+      const target=join(env.MINIMAX_DATA_DIR,"plugins");
+      await mkdir(target,{recursive:true,mode:0o700});
+      for (const {dir,id} of plugins) await rename(dir,join(target,id));
+      // Release builds disable third-party marketplace registration, but discover local packages.
+      const list=installer({MINIMAX_DATA_DIR:env.MINIMAX_DATA_DIR});
+      const inventory=JSON.parse(await list("plugin","list","--json"));
+      for (const {id} of plugins) {
+        if(!inventory.installed?.some(p=>p.pluginId===id+"@local" && p.enabled))
+          throw new Error("MiniMax Code did not enable local plugin "+id);
+      }
+    }
     if (servers.length) await writeFile(join(env.MINIMAX_DATA_DIR, "mcp.json"), JSON.stringify(nativeMcpConfig(servers)), { mode: 0o600 });
     const none = toolPolicy.tools === "none";
     if (none) {

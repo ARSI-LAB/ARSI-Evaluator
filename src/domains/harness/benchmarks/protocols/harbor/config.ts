@@ -6,6 +6,7 @@ import { posix } from "node:path";
 
 export type HarborConfig = {
   dataset: string;
+  grading?: "git-patch-replay";
   cacheDir: string;
   source?: DirectorySource;
   tasks: { root: string; id: "directory" | "task.name" | "metadata.task_id"; expectedCount?: number; requireTestScript: boolean; metadataFields: string[] };
@@ -24,7 +25,8 @@ export function parseHarborConfig(value: unknown): HarborConfig {
   const config = expectRecord(value, "harbor");
   if (Object.hasOwn(config, "environmentBuildTimeoutMultiplier"))
     throw new TypeError("harbor.environmentBuildTimeoutMultiplier was removed; use run.preparation.environmentTimeoutSeconds for a per-environment base or run.preparation.roundTimeoutSeconds for a round limit");
-  rejectUnknown(config, ["dataset", "cacheDir", "source", "tasks", "defaults", "scoring", "taskProfiles"], "harbor");
+  rejectUnknown(config, ["dataset", "grading", "cacheDir", "source", "tasks", "defaults", "scoring", "taskProfiles"], "harbor");
+  if (config.grading !== undefined && config.grading !== "git-patch-replay") throw new TypeError("Invalid harbor.grading");
   let source: DirectorySource | undefined;
   if (config.source !== undefined) {
     const original = expectRecord(config.source, "harbor.source");
@@ -80,6 +82,9 @@ export function parseHarborConfig(value: unknown): HarborConfig {
   const errors = scoring.errorValues ?? [];
   if (typeof threshold !== "number" || !Number.isFinite(threshold) || !Array.isArray(errors) ||
       errors.some(item => typeof item !== "number" || !Number.isFinite(item))) throw new TypeError("Invalid Harbor scoring policy");
+  if (config.grading && (!source || defaults.timeoutMultiplier !== undefined || threshold !== 1 ||
+    errors.length || (scoring.primary ?? "reward") !== "reward"))
+    throw new TypeError("Locked patch grading requires a directory source, original timeouts and binary reward");
   const taskProfiles = Object.fromEntries(Object.entries(expectRecord(config.taskProfiles ?? {}, "taskProfiles")).map(([id, value]) => {
     const profile = expectRecord(value, `taskProfiles.${id}`);
     rejectUnknown(profile, ["workdir", "extraPaths"], "state profile");
@@ -90,6 +95,7 @@ export function parseHarborConfig(value: unknown): HarborConfig {
     return [id, result];
   }));
   return {
+    ...(config.grading === "git-patch-replay" ? { grading: config.grading } : {}),
     dataset: expectNonEmptyString(config.dataset ?? "terminal-bench@2.0", "harbor.dataset"),
     cacheDir: expectNonEmptyString(config.cacheDir ?? ".cache/harbor", "harbor.cacheDir"),
     ...(source ? { source } : {}),

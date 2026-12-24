@@ -2,14 +2,14 @@ import type { NetworkAccess } from "../../core/contracts/network.js";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { runtimeProcessEnvironment } from "../../infrastructure/process/local.js";
-import { bundleSearchFiles } from "../shared/task-resource-files.js";
+import { pythonRelayFiles, searchToolFiles } from "../shared/task-resource-files.js";
 import type { ErrorCode } from "../../core/errors/registry.js";
 import { createHash } from "node:crypto";
 import { posix } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { RuntimeInstallation } from "../../core/contracts/environment.js";
 import { canonicalJson } from "../../core/results/run-manifest.js";
-import { agentBundleRuntimeFiles, agentBundleVersionProbe, hashRuntimeSource } from "../agentbundle/runtime-files.js";
+import { stagingFiles, stagingProbe, hashRuntimeSource } from "../shared/runtime-files.js";
 
 /** Pinned Hermes Agent version reported by the provisioned runtime. */
 export const HERMES_VERSION = "0.21.6";
@@ -55,7 +55,7 @@ export class HermesRuntimeError extends Error {
  * Materialize Hermes as a provisioned runtime (aligning the DSH/Pi npm-ci model):
  * clone the pinned commit into <root>/hermes-agent and install the core
  * package into a venv there, so environment: docker no longer depends on a
- * host binary. The vendored agent-bundle SDK (run.mjs + agent-bundle-core) is
+ * host binary. The native installer (run.mjs + native resource installer) is
  * copied alongside so prepare() can drive the CLI inside the runtime root.
  */
 export async function hermesRuntimeInstallation(
@@ -68,7 +68,7 @@ export async function hermesRuntimeInstallation(
   if (process.platform === "win32" && (!docker || selection === undefined)) {
     throw new HermesRuntimeError(
       "ENV_RUNTIME_INSTALL_FAILED",
-      "hermes bundles require a POSIX venv layout; Windows hosts are not supported in this release",
+      "hermes requires a POSIX venv layout; Windows hosts are not supported in this release",
     );
   }
   const version = selection?.version ?? HERMES_VERSION;
@@ -77,7 +77,8 @@ export async function hermesRuntimeInstallation(
   if (commit && !/^[a-f0-9]{40}$/u.test(commit)) throw new Error("Invalid Hermes commit");
   const pinnedRelease = sourceFiles === undefined && version === HERMES_VERSION;
   const repository = network?.sourceUrl("https://github.com/NousResearch/hermes-agent.git") ?? "https://github.com/NousResearch/hermes-agent.git";
-  const files = [...await agentBundleRuntimeFiles(), ...bundleSearchFiles(), ...(sourceFiles ?? []),
+  const files = [...await stagingFiles(new URL("./assets/install.mjs", import.meta.url)), ...searchToolFiles(), ...(sourceFiles ?? []),
+    ...pythonRelayFiles("hermes"),
     { source: fileURLToPath(new URL("./assets/runner.py", import.meta.url)), target: "hermes/runner.py" },
     ...["run-provisioned.sh", "prepare-runtime-state.py"].map(name =>
       ({ source: fileURLToPath(new URL(`./assets/${name}`, import.meta.url)), target: `hermes/${name}` }))];
@@ -203,7 +204,7 @@ export async function hermesRuntimeInstallation(
         cwd: "hermes-agent",
         env: provisionEnv,
       },
-      agentBundleVersionProbe(),
+      stagingProbe("hermes/assets/install.mjs"),
     ],
   };
   hash.update(version);

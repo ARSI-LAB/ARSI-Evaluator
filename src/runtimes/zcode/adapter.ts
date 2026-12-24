@@ -25,10 +25,12 @@ export const adapter: NativeAdapter = {
   },
   builder: new URL("./assets/build-checkout.mjs", import.meta.url),
   pinnedVersion: async signal => (await readZCodeSourceLock(signal)).cliVersion,
-  project: "apps/zcode-cli/packages/cli",
+  // The CLI application owns --version. Its nested CLI package is versioned independently.
+  project: "apps/zcode-cli",
   artifact: { entry: "zcode.cjs", required: "provider/zcode-builtin.json" },
   install: zcodeRuntimeInstallation,
   probe: { args: [], flags: ["--prompt", "--json", "--mode"] },
-  buildSystem: "pnpm",
+  checkoutOutputs: ["apps/zcode-cli/packages/cli/dist"],
+  buildSystem: "pnpm", releaseBuildSystem: "pnpm",
   executable: ["zcode"], entry: ZCODE_ENTRY, checkout: ["pnpm-workspace.yaml", "pnpm-lock.yaml", "apps/zcode-cli/packages/cli/package.json"],
 };

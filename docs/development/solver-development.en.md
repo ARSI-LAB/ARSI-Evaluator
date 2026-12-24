@@ -24,6 +24,8 @@ When Solver `runtimeInstallation()` returns `RuntimeInstallation`, it may set `c
 
 Use `runtimeInstallation()` to describe files, commands, and probes. Let the Environment perform installation on the target. Keep installation out of registration and configuration validation.
 
+The Docker builder runs only `commands`. After copying the installation to the task image and restoring the task user, Docker runs `probes`. This lets a dynamically linked CLI use libraries supplied by the task image. Probe the real entry point to check its version and dependencies. A failed probe prevents image publication. Changing the probes invalidates the cached image. Ray workers running Docker follow the same process.
+
 ## Verify the implementation
 
 - Use `inspect` to check the registered name, configuration types, unknown fields, and service binding.

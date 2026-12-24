@@ -1,3 +1,4 @@
+import { isCredentialReference } from "./credentials.js";
 import { expectNonEmptyString, expectRecord, rejectUnknown } from "../core/validation/input.js";
 
 export type GatewayInput = {
@@ -30,7 +31,7 @@ export function parseGateways(value: unknown): Record<string, GatewayInput> {
     rejectUnknown(entry, ["type", "url", "api_key"], path);
     if (entry.type !== "magpie") throw new TypeError(`${path}.type must be magpie`);
     const key = entry.api_key;
-    if (key !== undefined && (typeof key !== "string" || !/^\$\{[A-Za-z_][A-Za-z0-9_]*\}$/u.test(key))) {
+    if (key !== undefined && !isCredentialReference(key)) {
       throw new TypeError(`${path}.api_key must reference an environment variable as \${NAME}`);
     }
     const url = entry.url === undefined ? DEFAULT_URL

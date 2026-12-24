@@ -16,6 +16,7 @@ export type ComponentSlot = {
   runtime?: boolean;
   default?: string;
   service?: "required" | "auto";
+  serviceOptionalFor?: readonly string[];
 };
 
 export type ComponentSlots = Record<string, ComponentSlot>;

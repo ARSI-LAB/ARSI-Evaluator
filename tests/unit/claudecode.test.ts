@@ -38,7 +38,8 @@ test("Claude Code handles split UTF-8, includes cached input and redacts evidenc
   const output = jsonl({ type: "assistant" }, resultEvent);
   const split = output.indexOf(Buffer.from("答")) + 1;
   expect(await consumeClaudeCode(processWith(chunks(output.subarray(0, split), output.subarray(split))), context, secret))
-    .toEqual({ finalText: "答案\n[redacted]", usage: { inputTokens: 17, outputTokens: 7, totalTokens: 24 } });
+    .toEqual({ finalText: "答案\n[redacted]", usage: { inputTokens: 17, outputTokens: 7, totalTokens: 24,
+      cacheReadTokens: 5, cacheWriteTokens: 2, reasoningTokens: 2 } });
   for (const filename of ["session.jsonl", "trajectory.json", "stderr.log"]) {
     expect(await readFile(join(context.paths.execution, filename), "utf8")).not.toContain(secret);
   }
@@ -80,7 +81,7 @@ test("Claude Code returns the last completed turn and sums each result's usage",
       usage: { input_tokens: 30, cache_read_input_tokens: 4, output_tokens: 11 } },
   )));
   expect(await consumeClaudeCode(handle, context, secret)).toEqual({
-    finalText: "Final answer", usage: { inputTokens: 51, outputTokens: 18, totalTokens: 69 },
+    finalText: "Final answer", usage: { inputTokens: 51, outputTokens: 18, totalTokens: 69, cacheReadTokens: 9 },
   });
   expect(handle.stop).not.toHaveBeenCalled();
   const events = (await readFile(join(context.paths.execution, "session.jsonl"), "utf8")).trim().split("\n")

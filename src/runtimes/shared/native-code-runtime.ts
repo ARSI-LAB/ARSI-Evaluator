@@ -14,14 +14,29 @@ export async function nativeCodeInstallation(name: NativeCodeName, signal: Abort
     ...["launch.mjs"].map(target => ({
       source: fileURLToPath(new URL(`../${name}/assets/${target}`, import.meta.url)), target,
     })),
-    ...["native-code-launch.mjs", "model-relay.mjs", "search-stdio.mjs"].map(target => ({
+    ...["native-code-launch.mjs", "model-relay.mjs", "model-policy.mjs", "search-stdio.mjs"].map(target => ({
       source: fileURLToPath(new URL(`./assets/${target}`, import.meta.url)), target: `runtimes/shared/assets/${target}`,
     })),
     ...taskResourceFiles(name === "kimicode"),
+    ...(name === "opencode" ? ["package.json", "package-lock.json"].map(file => ({
+      source: fileURLToPath(new URL("../opencode/assets/plugin-sdk/" + file, import.meta.url)),
+      target: "plugin-sdk/" + file,
+    })) : []),
   ];
+  const launcherCommands = name === "opencode" ? [
+    { executable: "npm", args: ["ci", "--prefix", "plugin-sdk", "--ignore-scripts", "--no-audit", "--no-fund"] },
+    { executable: "node", args: ["-e", [
+      "const fs = require('node:fs');",
+      "const root = './plugin-sdk/node_modules/';",
+      "fs.accessSync(root + '@opencode-ai/plugin/package.json');",
+      "const rg = root + '@vscode/ripgrep-' + process.platform + '-' + process.arch + '/bin/rg';",
+      "require('node:child_process').execFileSync(process.platform === 'win32' ? rg + '.exe' : rg, ['--version']);",
+    ].join("\n")] },
+  ] : [];
   return {
     id: [name, version, ...(patch ? [patch.digest] : [])].join(":"), cacheName: `${name}-${version}`,
     launcherFiles,
+    launcherCommands,
     files: [
       ...launcherFiles,
       ...["package.json", "package-lock.json"].map(target => ({
@@ -36,7 +51,10 @@ export async function nativeCodeInstallation(name: NativeCodeName, signal: Abort
         { executable: "npm", args: ["rebuild", "better-sqlite3", "--no-audit", "--no-fund"] },
         { executable: "node", args: ["node_modules/@minimax-ai/code/verify-native-install.mjs"] },
       ] : []),
-      ...(name === "opencode" ? [{ executable: "node", args: ["node_modules/opencode-ai/postinstall.mjs"] }] : []),
+      ...(name === "opencode" ? [
+        { executable: "node", args: ["node_modules/opencode-ai/postinstall.mjs"] },
+        ...launcherCommands,
+      ] : []),
     ],
     probes: [{ executable: "node", args: ["launch.mjs", "--version", version] }],
   };

@@ -1,7 +1,7 @@
 import { createServer } from "node:http";
 import { text } from "node:stream/consumers";
 import { expect, test } from "vitest";
-import { startModelRelay } from "../../src/runtimes/shared/assets/model-relay.mjs";
+import { startPolicyRelay } from "../../src/runtimes/shared/assets/model-policy.mjs";
 
 test("Claude Code relay scopes temporary credentials to Anthropic Messages requests", async () => {
   const received = [];
@@ -19,7 +19,7 @@ test("Claude Code relay scopes temporary credentials to Anthropic Messages reque
   });
   await new Promise(resolve => upstream.listen(0, "127.0.0.1", resolve));
   const key = "temporary-fixture-key";
-  const relay = await startModelRelay({ api: "anthropic-messages",
+  const relay = await startPolicyRelay({ api: "anthropic-messages",
     baseUrl: `http://127.0.0.1:${upstream.address().port}/anthropic/v1`, apiKey: "real-fixture-key", token: key, maxTokens: 8192 });
   try {
     const send = (route, key) => fetch(new URL(relay.endpoint).origin + route, { method: "POST",
@@ -46,7 +46,7 @@ test("Claude Code relay scopes temporary credentials to Anthropic Messages reque
   }
 });
 
-test("Messages relay negotiates Bearer on 401 and preserves the streaming protocol", async () => {
+test("Messages relay forwards 401 without retry and respects client-selected Bearer", async () => {
   const received = [];
   const upstream = createServer(async (request, response) => {
     const { authorization, "x-api-key": key, "anthropic-beta": beta } = request.headers;
@@ -66,13 +66,15 @@ test("Messages relay negotiates Bearer on 401 and preserves the streaming protoc
     + 'event: message_stop\ndata: {"type":"message_stop"}\n\n';
   await new Promise(resolve => upstream.listen(0, "127.0.0.1", resolve));
   const token = "relay-fixture-token";
-  const relay = await startModelRelay({ api: "anthropic-messages", token, maxModelCalls: 2,
+  const relay = await startPolicyRelay({ api: "anthropic-messages", token, maxModelCalls: 2,
     baseUrl: `http://127.0.0.1:${upstream.address().port}/compatible`, apiKey: "upstream-fixture-key" });
-  const send = (path, body) => fetch(relay.endpoint + path, { method: "POST",
-    headers: { "x-api-key": token, "anthropic-beta": "test", "content-type": "application/json" }, body });
+  const send = (path, body, auth = { authorization: "Bearer " + token }) => fetch(relay.endpoint + path, { method: "POST",
+    headers: { ...auth, "anthropic-beta": "test", "content-type": "application/json" }, body });
   const firstBody = '{ "model":"fixture", "stream":true, "tools":[{"name":"lookup"}] }';
   const secondBody = '{"model":"fixture","stream":true,"messages":[{"role":"user","content":[{"type":"tool_result","content":"结果"}]}]}';
   try {
+    expect((await send("/messages?beta=true", firstBody, { "x-api-key": token })).status).toBe(401);
+    expect(received).toHaveLength(1);
     for (const body of [firstBody, secondBody]) {
       const response = await send("/messages?beta=true", body);
       expect(response.status).toBe(200);

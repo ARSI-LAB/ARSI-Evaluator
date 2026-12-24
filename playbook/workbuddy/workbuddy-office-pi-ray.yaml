@@ -11,13 +11,5 @@ scheduler:
   concurrency: 2
 evaluation:
   solver:
-    name: agentbundle
-    config:
-      path: ./bundles/pi
-      pi:
-        settings:
-          version: 1
-          office:
-            enabled: true
-            readOnly: false
+    name: pi
   includeTaskAnswer: true

@@ -159,16 +159,16 @@ test("prefix-only forwarding stops after the first effective tool delta, retains
   expect(final.lastOutputMs).toBeUndefined();
 });
 
-test("auth replay preserves both attempts and a non-streamed response never supplies TTFT", async () => {
+test("observing a 401 never retries authentication or assigns TTFT to a non-streamed response", async () => {
   let sent = 0;
   const { updates, final } = await exercise((_request, response) => {
     response.writeHead(++sent === 1 ? 401 : 200, { "content-type": "application/json" });
     response.end('{"content":"private-data"}');
   }, "anthropic-messages");
-  expect(updates).toHaveLength(4);
-  expect(updates[1]).toMatchObject({ status: "error", httpStatus: 401 });
-  expect(final).toMatchObject({ retryOf: updates[1]?.id, status: "completed", stream: "none" });
-  expect(final.retryWaitMs).toBeGreaterThanOrEqual(0);
+  expect(sent).toBe(1);
+  expect(updates).toHaveLength(2);
+  expect(final).toMatchObject({ status: "error", httpStatus: 401, stream: "none" });
+  expect(final.retryOf).toBeUndefined();
   expect(final.ttftMs).toBeUndefined();
 });
 

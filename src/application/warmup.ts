@@ -136,7 +136,7 @@ export async function executeWarmup(options: { configPath: string; networkConfig
     progress({ phase: "config", message: `Loading warmup configuration ${file}` });
     registry = options.execution?.registry ?? await openPluginRegistry(options.patchPath,
       { plugins: pluginSelections.map(plugin => plugin.id) });
-    const config = options.execution?.config ?? await loadConfig(file, options.overrides ?? {}, process.env, { registry, allowMissingAuth: true,
+    const config = options.execution?.config ?? await loadConfig(file, options.overrides ?? {}, process.env, { registry, signal, allowMissingAuth: true,
       ...(options.networkConfigPath === undefined ? {} : { networkConfigPath: options.networkConfigPath }),
       ...(options.patchPath ? { patchPath: options.patchPath } : {}) });
     options.onLoaded?.(config);

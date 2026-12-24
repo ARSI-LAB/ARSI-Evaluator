@@ -8,13 +8,5 @@ benchmark:
   scenario: office
 evaluation:
   solver:
-    name: agentbundle
-    config:
-      path: ../../../pi/bundles/pi
-      pi:
-        settings:
-          version: 1
-          office:
-            enabled: true
-            readOnly: false
+    name: pi
   includeTaskAnswer: true

@@ -1,0 +1,15 @@
+services:
+  default:
+    model: ${MODEL_NAME}
+    base_url: ${MODEL_ENDPOINT}
+    api_key: ${MODEL_API_KEY}
+benchmark:
+  name: swebench-pro
+  version: "2.0"
+environment:
+  name: docker
+evaluation:
+  solver:
+    name: dsh
+run:
+  maxUnits: 1

@@ -135,11 +135,14 @@ export function classifyError(error: unknown, context: ErrorContext): Failure {
   const policy = ERROR_CODES[code];
   const safe = (value: string) => {
     const redacted = redactDiagnostic(value, context.secrets);
-    // Package installation output can be very long; the failing build step is
-    // usually at the end. Preserve it without increasing persisted field limits.
-    return context.operation === "build" && redacted.length > 2048
-      ? `${redacted.slice(0, 512)}\n[... build output truncated ...]\n${redacted.slice(-1500)}`
-      : redacted.slice(0, 2048);
+    if (context.operation !== "build" || redacted.length <= 2048) return redacted.slice(0, 2048);
+    // BuildKit's final Dockerfile excerpt can push a native loader error out
+    // of the tail. Reserve space for that line within the existing head budget.
+    const tail = redacted.slice(-1500);
+    const loader = redacted.match(/error while loading shared libraries:[^\r\n]{1,256}/iu)?.[0];
+    const detail = loader && !tail.includes(loader) && !redacted.slice(0, 512).includes(loader)
+      ? `\n${loader}` : "";
+    return `${redacted.slice(0, 512 - detail.length)}${detail}\n[... build output truncated ...]\n${tail}`;
   };
   const originalCode = values.map(value => own(value instanceof EvaluatorError ? value.details : value, "originalCode"))
     .find((value): value is string => typeof value === "string") ?? strings(values, "code")[0] ?? context.fallbackCode;

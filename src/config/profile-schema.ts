@@ -161,6 +161,7 @@ export type ProtocolConfiguration = {
   normalize?(input: ProtocolInput): NormalizedEvaluation;
   /** Resolve references in the user's document only. Never allocate execution resources. */
   resolveReferences?(input: ProtocolInput, context: { path: string; env: Record<string, string | undefined>;
+    signal?: AbortSignal; network?: import("../core/contracts/network.js").NetworkSettings;
     expand(value: string, path: string): string }): Promise<Record<string, string>>;
   exportDocument?(document: Record<string, unknown>, config: import("../core/contracts/config.js").EffectiveConfig,
     overrides: import("../core/contracts/config.js").CliOverrides): void;

@@ -11,8 +11,11 @@ test("human metrics show scores and usage without field paths or explanations", 
   const original = structuredClone(metrics);
   const markdown = renderMetrics(metrics).join("\n");
   expect(markdown).toContain("| 正确率 | 56.67% |");
-  expect(markdown).toContain("| 最终结果 | 168,034,992 | 1,931,853 | 169,966,845 | 85 / 90 | — |");
-  expect(markdown).toContain("| 运行累计 | — | — | 264,392,856 | 90 / 90 | 5 |");
+  expect(markdown).toContain("| 指标 | 最终结果 | 运行累计（含重试） |");
+  expect(markdown).toContain("| Input Tokens | 168,034,992 | — |");
+  expect(markdown).toContain("| **Total Tokens** | 169,966,845 | 264,392,856 |");
+  expect(markdown).toContain("| 覆盖记录 | 85 / 90 | 90 / 90 |");
+  expect(markdown).toContain("| 不完整记录 | — | 5 |");
   expect(markdown).not.toContain("/success-rate");
   expect(markdown).not.toContain("attempt");
   expect(markdown).not.toContain("原始字段");

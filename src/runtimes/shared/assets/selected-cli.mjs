@@ -2,9 +2,14 @@ import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { join, isAbsolute } from "node:path";
 
+export function cliCommand(entry, { native, args = [], interpreter, isolatedPython }) {
+  const flags = isolatedPython ? ["-E", "-s", "-S", "-B"] : [];
+  return { executable: native ? entry : interpreter ?? process.execPath,
+    prefix: native ? args : [...flags, entry, ...args], entry, native };
+}
+
 export function selectedCli(root, defaultEntry, native = false) {
   let entry = defaultEntry;
-  let args = [];
   let candidate;
   try { candidate = JSON.parse(readFileSync(join(root, "selected-cli.json"), "utf8")); }
   catch (error) { if (error.code !== "ENOENT") throw error; }
@@ -15,10 +20,9 @@ export function selectedCli(root, defaultEntry, native = false) {
     entry = candidate.local ? candidate.entry : join(root, candidate.entry);
     if (candidate.sha256 && createHash("sha256").update(readFileSync(entry)).digest("hex") !== candidate.sha256)
       throw Error("SOURCE_CHANGED: CLI changed since preparation");
-    args = candidate.args ?? [];
     native = candidate.native === true;
   }
-  return { executable: native ? entry : process.execPath, prefix: native ? args : [entry, ...args], entry, native };
+  return cliCommand(entry, { ...candidate, native });
 }
 
 // Publish only the measured entry identity, never host paths or launcher arguments.

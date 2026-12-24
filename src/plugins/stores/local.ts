@@ -384,7 +384,7 @@ export class LocalRunStore implements RunStore {
     });
   }
 
-  private async readAttempts(unitIds?: readonly string[]): Promise<AttemptSummary[]> {
+  private async readAttempts(unitIds?: readonly string[], evidence?: Map<string, string>): Promise<AttemptSummary[]> {
     const { directory, run } = this.active();
     const summaries: AttemptSummary[] = [];
     for (const unitId of unitIds ?? run.units.map(unit => unit.id)) {
@@ -417,6 +417,8 @@ export class LocalRunStore implements RunStore {
           }
           const files = await json<FileManifest>(await checkedPath(root, "files.json"));
           await verifyFileManifest(root, files, record.key);
+          // Bind the exact validated pair without reopening files during publication.
+          evidence?.set(`${parent}/${attemptId}`, fingerprintConfig({ record, files }));
         }
         attempts.push({ ...allocation, record });
       }
@@ -614,9 +616,9 @@ export class LocalRunStore implements RunStore {
     });
   }
 
-  private async readSnapshot(): Promise<ResultSnapshot> {
+  private async readSnapshot(evidence?: Map<string, string>): Promise<ResultSnapshot> {
     const { run } = this.active();
-    const attempts = await this.readAttempts();
+    const attempts = await this.readAttempts(undefined, evidence);
     const records = selectAttemptRecords(run, attempts);
     const finished = new Set(records.filter(record => record.executionStatus !== "cancelled").map(record => record.key.unitId));
     const value = { run: structuredClone(run), records, attemptHistory: attempts, pendingUnitIds: run.units.map(unit => unit.id).filter(id => !finished.has(id)) };
@@ -630,10 +632,11 @@ export class LocalRunStore implements RunStore {
   async saveReportBundle(bundle: ReportBundle): Promise<void> {
     return this.write(async () => {
       const { directory } = this.active();
-      const snapshot = await this.readSnapshot();
+      const evidence = new Map<string, string>();
+      const snapshot = await this.readSnapshot(evidence);
       if (snapshot.digest !== bundle.snapshotDigest)
         throw new StoreError("STORE_SNAPSHOT_CHANGED", "Cannot publish a stale snapshot");
-      try { await publishReport(directory, snapshot, bundle, atomicWrite); }
+      try { await publishReport(directory, snapshot, bundle, atomicWrite, evidence); }
       catch (error) {
         throw new StoreError("REPORT_FAILED", error instanceof Error ? error.message : "Report publication failed", error);
       }

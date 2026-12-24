@@ -53,7 +53,8 @@ test("Codex reads split UTF-8 events, selects the last answer and removes the ke
   const output = jsonl({ type: "turn.started" }, message("working"), message(`答案\n${secret}`), complete);
   const split = output.indexOf(Buffer.from("答")) + 1;
   const result = await consumeCodex(processWith(chunks(output.subarray(0, split), output.subarray(split))), context, secret);
-  expect(result).toEqual({ finalText: "答案\n[redacted]", usage: { inputTokens: 13, outputTokens: 7, totalTokens: 20 } });
+  expect(result).toEqual({ finalText: "答案\n[redacted]", usage: { inputTokens: 13, outputTokens: 7, totalTokens: 20,
+    cacheReadTokens: 5, reasoningTokens: 2 } });
   for (const filename of ["session.jsonl", "trajectory.json", "stderr.log"]) {
     expect(await readFile(join(context.paths.execution, filename), "utf8")).not.toContain(secret);
   }
@@ -136,6 +137,11 @@ test("Codex validates service settings and supports preparation without credenti
   expect(() => parseCodexConfig({ shellTool: false })).toThrow(/shellTool must be default or disabled/u);
   expect(() => parseCodexConfig({ executable: "codex" })).toThrow(/unknown field executable/u);
   expect(() => new CodexSolver({ ...binding, model: { ...binding.model, api: "openai-completions" } })).toThrow(/openai-responses/u);
+  const model = { ...binding.model, contextWindow: 100000 };
+  expect(() => new CodexSolver({ ...binding, model }, {}, undefined,
+    { digest: "test", skills: [], native: { model_context_window: 200000 } })).toThrow(/Conflicting Codex/);
+  expect(() => new CodexSolver({ ...binding, model }, {}, undefined,
+    { digest: "test", skills: [], native: { model_context_window: 100000 } })).not.toThrow();
   expect(() => new CodexSolver({ ...binding, model: { ...binding.model, maxTokens: 50 } })).toThrow(/maxTokens/u);
   expect(() => new CodexSolver({ ...binding, auth: { value: "", reference: null } }).requirements()).not.toThrow();
 });

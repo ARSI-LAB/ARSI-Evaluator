@@ -1,3 +1,5 @@
+import { mergeServers } from "./capabilities.js";
+import { type SkillSnapshot, skillProvenance } from "./resources.js";
 import type { NativeRuntimeProvider } from "../../../runtimes/shared/native-solver-source.js";
 import { parseAgentOptions, type AgentLimits } from "./agent-limits.js";
 import { randomUUID } from "node:crypto";
@@ -47,7 +49,7 @@ export class TraeSolver implements Solver {
   private readonly wireApi: string;
 
   constructor(private readonly binding: ServiceBinding, private readonly policy: SolverToolPolicy = {},
-    private readonly provider?: NativeRuntimeProvider) {
+    private readonly provider?: NativeRuntimeProvider, private readonly resources?:SkillSnapshot) {
     const { model } = binding;
     const api = model.api;
     const wireApi = api === null ? undefined : TRAE_WIRE_APIS.get(api);
@@ -73,7 +75,7 @@ export class TraeSolver implements Solver {
 
   async provenance(signal: AbortSignal): Promise<RuntimeProvenance> {
     signal.throwIfAborted();
-    return { ...toolPolicyProvenance(this.policy, "trae-native"),
+    return { ...skillProvenance(this.resources), ...toolPolicyProvenance(this.policy, "trae-native"),
       ...(this.provider ? await this.provider.provenance(signal) : { traeVersion: TRAE_VERSION }) };
   }
 
@@ -136,7 +138,7 @@ export class TraeSolver implements Solver {
         cwd: session.workdir,
         env: {},
         inheritEnv: false,
-        input: Buffer.from(JSON.stringify({ toolPolicy: policy, outputDir: session.executionOutputDir, skillsDirectories: input.skillsDirectories, mcpServers: input.mcpServers,
+        input: Buffer.from(JSON.stringify({ toolPolicy: policy, outputDir: session.executionOutputDir, homeFiles: this.resources?.extra?.filter(f=>/^(instructions|subagents)\//u.test(f.path)), pluginFiles: this.resources?.extra?.filter(f=>f.path.startsWith("plugins/")), solverSkills:this.resources?.skills, skillsDirectories: input.skillsDirectories, mcpServers: mergeServers(input.mcpServers, this.resources?.servers),
           fetchNetwork: typeof session.executionNetwork === "object"
             ? { allowedHosts: normalizeAllowedHosts(session.executionNetwork.allowedHosts) } : session.executionNetwork ?? "bridge",
           apiKey: auth.value, prompt: input.prompt, media, relay, api: model.api, baseUrl: endpoint, model: model.name }), "utf8"),

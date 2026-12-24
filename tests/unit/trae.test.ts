@@ -31,7 +31,8 @@ const complete = { type: "turn.completed", usage: { input_tokens: 13, cached_inp
 test("TRAE selects the final message and records aggregate usage without exposing the key", async () => {
   const context = await attempt();
   const result = await consumeTrae(processWith(chunks(jsonl(message("draft"), message(`答案 ${secret}`), complete))), context, secret);
-  expect(result).toEqual({ finalText: "答案 [redacted]", usage: { inputTokens: 13, outputTokens: 7, totalTokens: 20 } });
+  expect(result).toEqual({ finalText: "答案 [redacted]", usage: { inputTokens: 13, outputTokens: 7, totalTokens: 20,
+      cacheReadTokens: 5, cacheWriteTokens: 1, reasoningTokens: 2 } });
   for (const filename of ["session.jsonl", "trajectory.json", "stderr.log"]) {
     expect(await readFile(join(context.paths.execution, filename), "utf8")).not.toContain(secret);
   }

@@ -1,5 +1,6 @@
 import { parseProtocol, parseProtocolOptions } from "../core/validation/input.js";
 import { parseNativeAuth } from "./user-schema.js";
+import { checkCredentialUrl } from "./credentials.js";
 import { parseInputModalities } from "../core/validation/multimodal.js";
 import { parseReasoningEffort, validateReasoningEffortApi } from "../core/validation/reasoning-effort.js";
 import { DEFAULT_LOCAL_CONCURRENCY, DEFAULT_METRICS, KNOWN_APIS, KNOWN_PROVIDERS } from "./defaults.js";
@@ -23,6 +24,7 @@ export function parseModel(model: Record<string, unknown>): ModelConfig {
     model.endpoint === undefined || model.endpoint === null
       ? null
       : expectNonEmptyString(model.endpoint, "model.endpoint");
+  if (endpoint) checkCredentialUrl(endpoint, "model.endpoint");
   const provider =
     model.provider === undefined || model.provider === null
       ? null

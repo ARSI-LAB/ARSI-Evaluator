@@ -1,3 +1,5 @@
+import { usageDetails } from "../../core/results/usage.js";
+import { observePythonUsage, withModelUsage, type UsageSnapshot } from "../shared/model-usage.js";
 import type { ErrorCode } from "../../core/errors/registry.js";
 import { open, readFile, writeFile, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
@@ -148,7 +150,7 @@ async function readUsageFile(path: string, secret: string): Promise<{ usage: Usa
     && record.interrupted !== true && record.failure == null
     ? output.finalText : null;
   return {
-    usage: { inputTokens: token(record["input_tokens"]),
+    usage: { ...usageDetails(record), inputTokens: token(record["input_tokens"]),
       outputTokens: token(record["output_tokens"]),
       totalTokens: token(record["total_tokens"]) },
     truncatedFinalText, messages: messages.map(message => redactEvidence(message, [secret])), nativeUsage: redactEvidence(record, [secret]),
@@ -218,13 +220,16 @@ export async function consumeHermes(
     }
   };
   const stdout = collectText(liveEventId === undefined ? handle.stdout : readLiveOutput(handle.stdout, liveEventId, limits.maxStdoutBytes, accept), limits.maxStdoutBytes);
-  const stderr = collectText(handle.stderr, limits.maxStderrBytes);
+  let snapshot: UsageSnapshot | undefined;
+  const stderr = collectText(observePythonUsage(handle.stderr, value => { snapshot = value; }), limits.maxStderrBytes);
   try {
     const [exit, stderrText, stdoutText] = await Promise.all([handle.done, stderr, stdout]);
     await writeFile(stderrPath, stderrEvidence(stderrText, secret, limits.maxStderrBytes), { encoding: "utf8", mode: 0o600 });
     if (context.signal.aborted) throw context.signal.reason ?? new DOMException("cancelled", "AbortError");
     if (collectUsage && (exit.code === 0 || exit.code === 2)) await collectUsage();
-    const { usage, truncatedFinalText, messages, nativeUsage } = await readUsageFile(usageFilePath, secret);
+    const { usage: native, truncatedFinalText, messages, nativeUsage } = await readUsageFile(usageFilePath, secret);
+    const result = withModelUsage({ finalText: "", usage: native }, snapshot);
+    const usage = result.usage;
     const record = {
       schemaVersion: 1,
       at: new Date().toISOString(),
@@ -246,10 +251,17 @@ export async function consumeHermes(
       }
       const remaining = transcriptMessage(native, liveCalls);
       if (remaining !== undefined) await trajectory.append("message", remaining);
+      else if (native.usage && Array.isArray(native.tool_calls) && native.tool_calls.length === 1) {
+        // A tool-only message was already rendered by the execution hook.
+        const callId = asRecord(native.tool_calls[0] ?? null)?.id;
+        if (typeof callId === "string") await trajectory.append("tool_call_usage", {
+          callId, id: native.id ?? null, usage: native.usage,
+        });
+      }
     }
     await session.appendFile(`${JSON.stringify(record)}\n`, "utf8");
     await trajectory.append("native_event", record);
-    await trajectory.append("usage", usage);
+    await trajectory.append("usage", { ...usage, authoritative: !!snapshot });
     // Pinned Hermes uses exit 2 for typed partial turns. Only the Evaluator
     // runner's confirmed provider-length result permits that exit to be scored.
     const truncated = truncatedFinalText !== null;
@@ -268,7 +280,7 @@ export async function consumeHermes(
       await trajectory.append("warning", warning);
     }
     await trajectory.append("end", { status: "completed", finalText }, true);
-    return { finalText, usage };
+    return snapshot || stderrText.truncated ? { ...result, finalText } : { finalText, usage };
   } catch (error) {
     await requestStop();
     const settled = await Promise.allSettled([stdout, stderr, handle.done]);

@@ -1,0 +1,33 @@
+id: swebench-pro
+role: benchmark
+extends: harbor
+protocol: harness
+protocols: [harness, patch-replay]
+defaultVersion: "2.0"
+versions:
+  "2.0":
+    plugin:
+      name: harbor
+      config:
+        dataset: swebench-pro@2.0
+        grading: git-patch-replay
+        source:
+          kind: archive
+          url: https://codeload.github.com/scaleapi/SWE-bench_Pro-os/tar.gz/66f92766bba642462d4bbe5479e83f91f9211862
+          sha256: a459a929729c95d15cb7b4c5c599d36ea4e9a067bedc9d018cee6032b577e6cc
+          root: SWE-bench_Pro-os-66f92766bba642462d4bbe5479e83f91f9211862/v2/tasks
+        tasks:
+          root: .
+          id: directory
+          expectedCount: 642
+          requireTestScript: true
+        defaults:
+          workdir: /app
+          buildTimeoutSeconds: 1800
+    defaults:
+      run:
+        timeoutSeconds: 14400
+      metrics:
+        - patch-score
+        - success-rate
+        - duration

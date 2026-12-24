@@ -1,16 +1,36 @@
 # 选择 Solver 和模型服务
 
+服务的 `api_key` 只写环境变量引用，如 `${MODEL_API_KEY}`。订阅登录使用 `auth: native`，由官方程序在求解时使用。不要复制整个登录目录，也不要把认证内容写入构建参数、资源文件或源码。目录和列表会拦截已知登录文件名，但无法识别任意改名或嵌入代码的密钥。
+
+即使通过环境变量传入，`base_url` 也不能包含用户名、密码或认证查询参数。允许 `?api-version=2026` 等普通参数。SDK 的 `collectCredentialReferences` 检查可回放配置并返回变量名，不读取变量值。源码快照和资源检查覆盖 Claude 的 `oauth.dpapi` 及 Kimi 登录目录中的 `device_id`。
+
+Pi 和 SimpleAgent 的 `pi.skills` 可以声明文件或目录。例如 `["./tools"]` 会发现 `tools/direct.md` 和 `tools/audit/SKILL.md`。含 `SKILL.md` 的目录只作为一个 Skill，其下参考文档不会被单独加载。发现过程遵循 `.gitignore`、`.ignore` 和 `.fdignore`。SDK 会在发布缓存前向校验回调提供相对路径，包括禁用插件中的 Skill。清单、设置和 `dependencies.lock` 支持带 UTF-8 BOM 的 JSON。文件与 YAML 内联 MCP 名称不可重复，即使当前已禁用。
+
+请将凭据放在工程目录和资源目录之外。源码快照排除本地 SSH 和 AWS 状态，拒绝受版本控制的敏感输入。资源列表和目录都会拒绝 `id_ecdsa`、`_netrc` 等私有附件。Pi 和 SimpleAgent 的 MCP 地址不能含凭据、查询参数或片段。请先生成插件清单声明的入口文件再选用插件。禁用的资源也会接受检查。
+
+内置 Solver 解析自身的运行时和资源字段。外部 Cordis Solver 自行解释整个配置，包括 `resources` 等同名字段。构建源码工程时用 `executable: ./build.sh` 调用命令工作目录中的脚本，裸命令名按 PATH 查找。
+
+SDK 调用方可通过 `solverArgumentKind` 区分解释器入口脚本和字面参数，用 `solverResourceFormat.resourceLocation` 将资源标识映射到快照路径。`resolveSolverResources` 的最后一个可选回调在发布资源缓存前检查包含禁用项的完整清单，抛出异常即可拒绝发布。
+
 选择 `services.<name>.auth: native` 时，Solver 使用官方登录，省略 `base_url`、`api_key`、`api`、`provider` 和 `gateway`。详见[原生订阅登录](native-auth.zh-CN.md)。
 
 > [English](./solvers.md) | 中文
 
 本页讲 `harness` 如何选择模型和作答工具。题库决定任务和判分规则，`evaluation.solver` 决定谁来作答。第一次可用默认的 SimpleAgent。要压测服务，请看[推理负载配置](benchmarks/inference-workloads.zh-CN.md)。要测已有算子，请看[算子指南](benchmarks/kernel-npu.zh-CN.md)。
 
+按名称选择 Skill、插件、MCP 服务或子 Agent 的方法，见[资源启停](resource-activation.zh-CN.md)。
+
+### 避免重复覆盖原生设置
+
+Codex 的推理强度和上下文设置可以来自服务，也可以来自原生配置。对同一字段给出不同值时，Solver 会拒绝启动。服务的 `contextWindow` 同时控制 `model_context_window` 和 `model_auto_compact_token_limit`。需要单独调整压缩阈值时，移除服务的上下文覆盖，在原生文件中明确设置这两项。
+
+用 SDK 捕获 SimpleAgent 资源时，`resolveSolverResources` 将内联 `resources.settings` 写入快照中的 `settings.json`，优先于同名文件。输入目录保持原样。后续评测直接使用解析后的资源树，避免重复传递内联设置。
+
 ## 选择运行时来源
 
 省略 `evaluation.solver.config.runtime` 或写 `runtime: { version: latest }`，新实验会在准备时查询最新发布版本。npm 包使用配置源的 `latest` 标签，可能指向 RC。TRAE 使用公开稳定版，ZCode 使用最新 GitHub Release 对应源码中的 CLI 版本，Hermes 使用最新 GitHub Release，DeepAgents 选择配置的 Python 索引中未撤回的最新稳定版 wheel。JiuwenSwarm 沿用配套的 Headless 工作区，Dify 使用远端服务。
 
-`inspect` 离线显示 `latest`。`warmup` 和每次新 `run` 分别解析一次，可能选到不同版本。实验在 `manifest.json` 的 `runtimeProvenance` 中记录实际的 `harnessVersion` 或 `piSdkVersion`。Worker、续跑和补测复用原实验的归档，仍受下文的可复现性限制。发布源不可达、Bundle 版本范围不匹配或所需补丁不可用时，准备会失败。可通过 `--network` 配置网络，或像下面这样显式固定版本。
+`inspect` 离线显示 `latest`。`warmup` 和每次新 `run` 分别解析一次，可能选到不同版本。实验在 `manifest.json` 的 `runtimeProvenance` 中记录实际的 `harnessVersion` 或 `piSdkVersion`。Worker、续跑和补测复用原实验的归档，仍受下文的可复现性限制。发布源不可达、原生资源版本范围不匹配或所需补丁不可用时，准备会失败。可通过 `--network` 配置网络，或像下面这样显式固定版本。
 
 ```yaml
 benchmark:
@@ -30,13 +50,44 @@ evaluation:
 | Codex、OpenCode、Qwen Code、ZCode | 支持各自识别的源码布局。Codex 用 Cargo，OpenCode 用 Bun，Qwen Code 用仓库的构建和 bundle 脚本，ZCode 用 pnpm 构建 CLI。 |
 | Claude Code、CodeBuddy、Kimi Code、MiniMax Code | 可以指定 npm 精确版本、可识别的安装目录或 npm 包。依赖特定版本补丁的工具开关受校验约束。 |
 | TRAE、ZCode | 正式版本必须有 Evaluator 能验证的发布记录。也可以提供带配套资源的产物。 |
-| SimpleAgent、AgentBundle Pi | `runtime` 选择 Pi SDK。AgentBundle 继续按 Bundle 声明校验适配器版本。 |
-| AgentBundle DSH、Hermes、DeepAgents、JiuwenSwarm | `config.path` 指向 Bundle，`config.runtime.path` 指向 Harness。DSH 支持 npm 包和工作区，Hermes 支持 release tag 和兼容 checkout，DeepAgents 支持 Python 项目和纯 Python wheel，JiuwenSwarm checkout 须提供 `jiuwenswarm-process` 及 Docker 安装所需配套 wheel。 |
+| SimpleAgent、Pi | 使用所选运行时的 Pi SDK。 |
+| DSH、Hermes、DeepAgents、JiuwenSwarm | `config.resources.path` 指向原生资源，`config.runtime.path` 指向运行时源码。 |
 | Dify、其他内置和远程 Solver | 使用对应服务或插件配置。自定义 Solver 通过 [Cordis patch](../development/external-plugins.md) 注册。 |
 
-JiuwenSwarm 请用 `runtime.path` 或 `runtime.source: local` 选择带 headless 入口的 checkout。Local 环境使用该 checkout 通过 `uv sync` 准备的 Python 环境。当前没有可验证的 headless 发布物，因此 `runtime.version` 不适用于 JiuwenSwarm。`inspect` 显示 Python 发行版版本，例如 `0.2.5b1`，Bundle 按对应的兼容版本 `0.2.5` 校验。
+JiuwenSwarm 请用 `runtime.path` 或 `runtime.source: local` 选择带 headless 入口的 checkout。Local 环境使用该 checkout 通过 `uv sync` 准备的 Python 环境。当前没有可验证的 headless 发布物，因此 `runtime.version` 不适用于 JiuwenSwarm。`inspect` 显示 Python 发行版版本，例如 `0.2.5b1`，原生资源按对应的兼容版本 `0.2.5` 校验。
 
 运行 `arsi-evaluator inspect experiment.yaml`，查看 `solverRuntime` 的来源、布局、可读版本和目标平台。识别成功后运行 `arsi-evaluator warmup experiment.yaml`，在任务环境中准备并验证实际 CLI。在使用 Docker 的 Ray 或 Ray Jobs 实验中，Evaluator 会分发已解析的版本、依赖锁或宿主来源快照。
+
+### 按安装方式选择输入
+
+- CodeBuddy、Kimi Code、MiniMax Code 和 Qwen Code 的 npm 安装可指定包目录或包声明的命令文件，保留同包资源和依赖锁。独立安装的 Claude Code、OpenCode 和 TRAE 可直接指定二进制文件，配套文件保留在原位置。ZCode 源码工程的 CLI 版本取自 `apps/zcode-cli/package.json`。
+- DSH 可指定 pnpm 工作区根目录、已安装的 `@deepseek-ai/dsh` 包或包内的 `lib/bin.js`。Solver 还需使用 DSH SDK。Pi 和 SimpleAgent 可指定 Pi SDK 包、该包公开的入口或已安装的 `pi` 命令文件。普通 CLI 无法替代这些 SDK。
+- Hermes 工程需包含 PM 激活脚本和依赖锁，包版本为 `0.0.0` 时还需发行版本标记。DeepAgents 可指定 wheel、Python 工程或含 `libs/deepagents/pyproject.toml` 的仓库根目录。选择仓库根目录时，`build` 在根目录执行，安装时选择嵌套的 Python 包。JiuwenSwarm 使用带无界面入口的源码工程，Local 环境需保留已准备好的解释器。
+
+### 选择源码构建方式
+
+定制工程保留原生运行协议时，继续选择原生 Solver。Evaluator 负责构建和运行，ARSI Application 负责优化和交付源码。开发了采用独立协议的新 Agent 时，选择 `name: custom`。
+
+1. 使用已安装的 CLI 或官方二进制时，保留原有安装方式。Evaluator 不会主动取源码替换二进制。通过源码发布的 Harness 沿用上表所述的安装方式。
+2. 标准源码工程只需指定 `runtime.path`。Solver 识别工程结构并选择内置构建流程。例如 `runtime: { path: ../codex }` 会选择 `codex-rs` 下的 Cargo 工作区。Pi 和 SimpleAgent 可指向包含 `package-lock.json` 和 `packages/coding-agent/src/index.ts` 的工作区根目录，也可继续使用[已构建的 SDK 包](deployment/runtime-verification.zh-CN.md)。
+3. 使用自己的构建命令并保留标准产物路径时，在 `path` 下方并列填写非空的 `runtime.build` 列表。它会替换 Codex、OpenCode、Qwen Code、ZCode、DSH 或 Pi SDK 的默认源码构建步骤。Hermes、DeepAgents 和 JiuwenSwarm 会先执行这些命令，再安装或加载 Python 工程。Solver 继续准备运行环境并检查原生接口。构建命令拥有目标环境的执行权限，可能需要联网，复现性有限。 对标准 Codex 工程，Docker 会先为显式的 `cargo` 命令准备 rustup。请在 `codex-rs` 下运行，并生成 `target/release/codex`。
+4. 原生 CLI 的工程结构或产物路径变化时，按下节示例同时指定 `runtime.entry`。SDK 和 Python 适配器要求原生工程结构，不接受 `entry`。构建命令不能与发行版本或 `source: local` 一起使用。
+
+DSH 源码工程默认使用项目 `packageManager` 指定的 pnpm 版本构建。显式指定 `runtime.build` 会替换默认构建步骤。两种方式下，Solver 都会在 Evaluator 运行目录内单独准备锁定版本的 pnpm，供 DSH 原生插件管理器使用。通过路径指定 DSH 程序包时也采用这一机制。即使工程本身可离线构建，准备环境时也要能访问 npm 仓库或配置的镜像。安装插件无需全局安装 pnpm，切换插件不会改变构建配方。
+
+例如，定制的 Qwen Code 工程可自带 `scripts/build-for-ci.mjs`，由它完成依赖安装并生成 `dist/cli.js`。构建后 Solver 仍会检查 CLI 和 ACP 协议。
+
+```yaml
+evaluation:
+  solver:
+    name: qwencode
+    config:
+      runtime:
+        path: ../qwen-code
+        build:
+          - executable: node
+            args: ["scripts/build-for-ci.mjs"]
+```
 
 ### 构建兼容的自定义 CLI
 
@@ -61,15 +112,214 @@ evaluation:
           args: ["dist/cli.js"]
 ```
 
-每条构建命令指定程序、参数列表和可选的相对工作目录 `cwd`。JavaScript 入口使用 `node`，第一个参数是脚本相对路径。原生程序直接填写可执行文件的相对路径。目录和入口应位于快照内。构建使用目标环境中的执行权限，Local 在本机执行，Docker 需要可用的构建工具链。只对可信项目使用此功能。入口仍须通过所选 Solver 的协议检查。
+每条构建命令指定程序、参数列表和可选的相对工作目录 `cwd`。JavaScript 或 Python 入口使用 `node`、`python` 或 `python3`，第一个参数填写脚本在工程内的相对路径。原生程序直接填写可执行文件的相对路径。目录和入口应位于快照内。构建使用目标环境中的执行权限，Local 在本机执行，Docker 需要可用的构建工具链。只对可信项目使用此功能。入口仍须通过所选 Solver 的协议检查。
+
+兼容原生协议的独立脚本可直接用 `runtime.path` 指向所选 npm 包以外的 `.js`、`.cjs`、`.mjs` 或 `.py` 文件。此时仅复制该文件。需要同目录依赖时，请指定工程根目录和 `entry`。带 `build` 的非标准 npm 定制工程可通过 `package.json` 的 `bin` 映射推断产物。匹配多个不同入口时需要显式填写 `entry`，显式配置优先。
+
+例如，兼容 Claude Code 无界面协议的 Python 工程可使用以下配置。Docker 使用 Evaluator 固定的 Python 解释器。Local 通过 PATH 查找用户指定的解释器。此示例只分发两个自包含的 Python 文件。
+
+```yaml
+evaluation:
+  solver:
+    name: claudecode
+    config:
+      runtime:
+        path: ./my-claude-cli
+        entry: { executable: python3, args: [cli.py] }
+        portable:
+          files: [cli.py, tools.py]
+environment: docker
+```
 
 Git 工作区按磁盘内容收集已跟踪文件和未被忽略的新增文件，包括 `src/session` 下的修改。请包含依赖锁、初始化子模块、移除认证文件，并把实验输出放在源码树外。原生 CLI 在 Local 下使用 `source: local` 直接调用本机安装。无法迁移依赖时，Docker 需要显式指定源码或目标平台的产物。
 
-在 `manifest.json` 的 `runtimeProvenance` 中分别比较源码摘要 `runtimeSourceContent` 和依赖摘要 `runtimeDependencyContent`。`runtimeRecipeContent` 标识安装步骤、启动脚本和探针，`runtimeContent` 标识完整安装输入。使用自选入口安装的原生 CLI 还会在 `agent/solver-runtime.json` 记录目标平台和入口文件摘要。默认安装路径不保证有该文件。
+在 `manifest.json` 的 `runtimeProvenance` 中分别比较源码摘要 `runtimeSourceContent` 和依赖摘要 `runtimeDependencyContent`。`runtimeRecipeContent` 标识安装步骤、启动脚本和探针，`runtimeContent` 标识完整安装输入。使用自选入口安装的原生 CLI 还会在 `agent/solver-runtime.json` 记录目标平台和入口文件摘要。该记录优先使用声明版本。若没有声明，准备阶段会尝试从 `--version` 第一行提取唯一的语义版本号。离线检查不会执行用户程序。默认安装路径不保证有该文件。
 
-`runtimeReproducibility: limited` 只支持本次单机实验，不能用于 Ray、续跑或补测。自定义 `build`、以解释器启动的自定义 `entry` 和直接使用本机安装都属于这一类。需要跨节点或补测时，请提供可迁移的原生二进制或适配器能识别的带锁发布包。补测应保留原运行的私有目录 `.solver-runtime`，其中可能包含源码。请勿将该目录作为公开报告分享。
+`runtimeReproducibility: limited` 只支持本次单机实验，不能用于 Ray、续跑或补测。除明确声明 portable 产物的受支持 Docker 工程外，自定义 `build`、以解释器启动的自定义 `entry` 和直接使用本机安装都属于这一类。需要跨节点或补测时，请提供可迁移的原生二进制或适配器能识别的带锁发布包。补测应保留原运行的私有目录 `.solver-runtime`，其中可能包含源码。请勿将该目录作为公开报告分享。
 
-Pi、DSH 和 JiuwenSwarm 只在 Local 支持 `source: local`。DeepAgents 和 Hermes 请使用 `path` 或支持的精确版本。Hermes、JiuwenSwarm 和 Local DeepAgents 暂按 `limited` 处理。Docker DeepAgents 在提交端使用 `uv pip compile` 为 Linux/amd64 和 Python 3.12 生成带哈希的依赖锁，提交端需安装 uv 并能访问相关 wheel。
+`locked` 表示满足当前的分发与恢复准入条件。查看 `runtimeProvenance.runtimeArtifactMode` 判断交付边界。内置源码构建（`built-on-target`）固定输入，各目标环境可独立构建并复用本地缓存。直接准备源码（`source-on-target`）可能依赖目标环境的解释器和库。工具链、系统库及最终文件可能不同。有依赖摘要时另见 `runtimeDependencyContent`。要求每个节点使用相同产物时，请在受支持的 Docker 工程中声明 `runtime.portable`，核对 `portable` 模式、`runtimeArtifactContent` 和目标平台。没有该字段时请按实际安装方式判断。
+
+ZCode 的托管发布版通过发布标签固定源码提交和归档摘要，在目标环境用 pnpm 构建 CLI。可用 `inspect` 查看 `preparation: build`。已有可执行程序及配套资源时可直接指定 `runtime.path`。
+
+Pi、DSH 和 JiuwenSwarm 只在 Local 支持 `source: local`。DeepAgents 和 Hermes 请使用 `path` 或支持的精确版本。下面几种依赖会影响续跑。
+
+- Hermes 能固定源码副本或发布版本的提交号，但安装时还会准备插件环境，传递依赖仍为 `limited`。
+- JiuwenSwarm 依赖主机虚拟环境，或在 Docker 安装两个指定 wheel 后继续解析依赖。默认配套工程及显式指定的工程均为 `limited`。缺少无界面入口 `jiuwenswarm-process` 的发布包不能替代该工程。
+- Local DeepAgents 需要 POSIX 环境，优先使用 `UV_BIN` 或 PATH 中的 `uv`。没有可用的 uv 时，使用 `PYTHON_BIN` 或从 PATH 探测带 venv 和 pip 的 Python 3.11 及以上版本。安装时只传递选中的工具。依赖在准备工作流时解析，可复现性仍为 `limited`。Docker DeepAgents 在提交端使用 `uv pip compile` 为 Linux/amd64 和 Python 3.12 生成带哈希的依赖锁，提交端需安装 uv 并能访问相关 wheel。
+
+## 源码来源与独立交付
+
+[Codex 评测](deployment/codex-home.zh-CN.md)分别指定程序与可选资源。使用 [CustomSolver 或兼容原生 CLI 的 Docker 工程](deployment/custom-artifacts.zh-CN.md)时，显式指定 `runtime.entry` 和 `runtime.portable.files` 后，提交端可以将经校验的产物分发至 Ray 节点。保留归档的已完成实验可通过 SDK 导出实际评测的文件。
+
+支持工程目录的 Solver 可以使用以下来源。请将仓库、版本和子目录换成已审查的项目。
+
+```yaml
+runtime:
+  repository:
+    git: https://github.com/your-org/agent.git
+    ref: v1.2.0
+    path: packages/agent
+    submodules: false
+  entry: { executable: node, args: [main.mjs] }
+```
+
+选择仓库根目录时省略 `path`。仅支持自定义入口的 Solver 使用 `entry`。提交端需要 Git 和公共 HTTPS 访问。捕获时解析分支或标签并记录实际提交，复现时建议直接固定提交。快照不含 Git 元数据，拒绝链接和未明确授权的子模块。允许递归子模块会连接工程声明的公共仓库，仅接受绝对 HTTPS 地址，最多嵌套八层。请预先审查嵌套依赖。工程仍需满足各 Solver 的版本、构建、依赖锁和运行条件。
+
+### 用显式输入加载指令和角色
+
+资源路径相对于实验 YAML。示例中的角色目录只包含一个 `agent.md`，可选的 YAML 头中 `name` 应与目录同名。每次评测使用独立目录。
+
+```yaml
+evaluation:
+  solver:
+    name: qwencode
+    config:
+      runtime: { version: '0.28.0' }
+      resources:
+        instructions: [./QWEN.md]
+        plugins: [./extensions/arithmetic]
+        subagents: [./agents/inspector]
+        mcpServers:
+          - { name: proof, transport: http, url: 'http://127.0.0.1:37429/mcp/reinspect' }
+```
+
+可用 `solverCapabilities(name)` 查询 `resources`、`instructions` 和 `agentFormat`，用 `resolveSolverResources` 解析显式输入。Codex 和 TRAE 使用 `agent.toml`。Pi 与 SimpleAgent 支持指令文件和扩展。DSH 的子 Agent 深度属于 Cordis 配置。若使用整理好的资源树，可改用 `resources.path`。同一个资源不可重复声明。请在可信的隔离环境中执行代码、插件与 MCP 命令。
+
+程序来源与资源来源独立。这里的 SDK 不发现、修改或回滚已有安装。安装目录的筛选、备份与交付由调用方负责。
+
+## 通过 YAML 运行自研程序
+
+`custom` 使用任务工作目录启动一次进程。路径相对实验 YAML 解析。单文件可执行程序只需 `runtime: { path: ./bin/agent }`，不会打包同级文件。工程目录需要声明入口。以下示例用 Python 读取一道本地 GPQA 题，程序应打印类似 `Answer: B` 的最终答案。
+
+```yaml
+benchmark: { name: gpqa, config: { localPath: ./questions.csv } }
+evaluation:
+  solver:
+    name: custom
+    config:
+      runtime:
+        path: ./agent
+        entry: { executable: python3, args: [main.py] }
+      invocation: { input: stdin, output: stdout }
+environment: local
+```
+
+- 默认把完整提示和一个换行符写入标准输入，读取最多 4 MiB 的 UTF-8 标准输出。使用 `invocation.args: ["--task", "{task}"]` 可把题目作为单个参数传入，避免 shell 展开。`input: json` 改为发送包含 `id`、`prompt` 和可选 `payload` 的一行 JSON。`output: json` 要求输出对象的 `finalText` 为非空字符串。调试信息写入标准错误。非零退出、空答案、无效 JSON 和超限输出均判为执行失败。
+- 自定义程序可用 `output: json` 返回整次求解的用量，例如 `{"finalText":"ok","usage":{"inputTokens":120,"outputTokens":30,"totalTokens":150}}`。程序负责合并主调用和子调用，每次请求只算一次。输入和输出必须是非负安全整数，合计也须在安全整数范围内。`totalTokens` 可省略，填写时须等于两者之和。无效的 `usage` 会导致协议错误。纯文本或省略 `usage` 时用量未知。
+- `usage` 可选填 `cacheReadTokens`、`cacheWriteTokens`、`reasoningTokens`、`costUsd` 和 `modelUsage`。按模型拆分时，每个模型的值包含输入、输出和总量三项，可带相同的数值明细。每个模型的总量须等于输入加输出，按模型汇总的各项 Token 数不能超过整次求解中对应的已知计数。缺失明细留空，详见[用量统计](reference/results.zh-CN.md)。
+- `runtime.entry.executable` 可以是 `python`、`python3`、`node` 或工程内相对路径。脚本入口的第一个参数是工程内脚本路径。编译工程可增加 `runtime.build: [{ executable: cargo, args: [build, --release] }]`，入口设为 `{ executable: target/release/my-agent }`。构建命令按顺序在安装副本中执行，可指定相对 `cwd`。自备工具链和依赖。未指定 `runtime.portable` 时，运行 Python 脚本需要任务镜像提供解释器。[可分发的 Python 工程](deployment/custom-artifacts.zh-CN.md)使用固定版本的专用解释器。仅使用可信程序和构建命令。
+- 程序可以从 `ARSI_PROJECT_DIR` 定位工程。可选的 `resources.path` 提供 `skills/<name>/SKILL.md`，程序自行读取 `ARSI_SKILLS_DIR` 下的技能。没有额外技能时不设置该变量。运行记录包括调用起止和最终答案，程序内部的工具事件与 token 用量不会自动推断。
+- 无需模型的程序可以省略 `services`。若程序要使用评测服务，请配置 `services` 和 `invocation.modelEnv: true`，仅求解进程获得 `MODEL_NAME`、`MODEL_API_KEY` 和已配置的 `MODEL_ENDPOINT`。密钥用环境引用，禁止在输出或参数中打印。自研程序没有官方版本通道。复杂交互可用[外部 Solver 插件](../development/external-plugins.md)。
+
+## 按能力和资源选择 Solver
+
+在 `evaluation.solver.config.capabilities` 声明能力。省略时沿用默认值。下方工具表给出各字段取值，同一开关不可同时写在顶层和子项中。Codex 可用 `shell: enabled` 或 `shell: disabled`。Claude Code 还支持 `tools: { allow: [Read, Grep], deny: [Bash] }`，工具名称交由原生 CLI 解释。工具开关不能替代文件系统或网络隔离。无法支持的能力和资源类型会报错。
+
+```yaml
+evaluation:
+  solver:
+    name: codex
+    config:
+      capabilities:
+        shell: disabled
+        webSearch: disabled
+        webFetch: disabled
+        subagent: disabled
+      resources:
+        skills: [./instructions/product, ./instructions/format]
+        nativeConfig: ./config.toml
+        mcpServers:
+          - { name: arithmetic, transport: http, url: "http://127.0.0.1:28964/mcp" }
+```
+
+列表项可以指向单个本地目录，技能还可以指向多个技能的父目录。Git 条目如 `{ git: "https://github.com/your-org/project.git", ref: v1.0, path: skills/product }`。建议指定提交号。提交端需要 Git 和 HTTPS 访问能力。解析时记录实际提交并将校验后的内容缓存到 `~/.cache/arsi-evaluator/resources`。原生 CLI 和 CustomSolver 的技能目录支持 `SKILL.md`、`references/`、`scripts/` 和 `assets/`。仅加载可信代码，单文件不超过 8 MiB，组合后总量不超过 32 MiB。排除密钥、链接、依赖目录和私有状态。同名资源报错。列表与原生目录 `resources.path` 二选一，两种方式均可附加 MCP。
+
+显式选择 Git 来源时，`inspect`、`doctor`、`warmup` 和 `run` 在加载 YAML 时会解析提交、获取内容并写入本机缓存。HTTPS Git 与嵌套子模块使用提交端的 `proxy.host` 和 `sources.github.repository`，支持取消。离线检查请使用本地路径。
+
+CLI 和 CustomSolver 的 Skill 可带字符串键值的 `metadata` 与 `agents/openai.yaml`，后者仅允许 `interface` 和 `policy.allow_implicit_invocation`。MCP 依赖需通过资源配置显式声明。禁用 Skill 时，仍可加载该 Solver 允许的独立插件和配置。生效目录下若有显式 Skill，校验会报冲突。
+
+运行前可通过 SDK 的 `solverNames`、`solverCapabilities(name)` 或检查结果中的 `solverRuntime.capabilities` 查询能力。具体版本和协议仍由适配器校验。HTTP 地址必须从求解环境可达，不能包含认证、查询串或片段。stdio 示例为 `{ name: calc, transport: stdio, command: node, args: [server.mjs] }`，执行环境需提前提供程序、脚本和依赖。不要将密钥放入参数。任务 MCP 和 Solver MCP 会合并，发生重名时报错。
+
+能力表描述适配器声明。要确认一次执行中工具实际可见、被调用并返回结果，请检查模型请求、工具事件和返回值。导出配置若含本地缓存路径，仅能在可访问相同快照的环境复用。跨机交付请一并复制生效资源并更新相对路径。
+
+| Solver | 列表字段与原生配置 | MCP 传输方式 |
+| --- | --- | --- |
+| Codex | plugins、skills、subagents、nativeConfig（TOML） | http、stdio |
+| Claude Code | plugins, skills、nativeConfig（JSON） | http、sse、stdio |
+| CodeBuddy、Qwen Code、Kimi Code、MiniMax Code、OpenCode、TRAE、ZCode | plugins, skills | http，取决于运行时协议协商 |
+| DSH、Hermes | skills、plugins，插件需原生清单 | http |
+| Pi | plugins, skills、extensions、nativeConfig（settings.json） | http、sse |
+| JiuwenSwarm | plugins, skills、packages、nativeConfig（config/config.yaml） | http |
+| DeepAgents | skills, tools, middleware, subagents, path | http，由图接收 |
+| Dify | plugins, nativeConfig（workflow.yaml）或已发布应用 | 无 |
+| SimpleAgent | plugins, extensions, packages, skills, nativeConfig (settings.json) | http、sse |
+| CustomSolver | skills、plugins、nativeConfig（JSON） | http、sse、stdio 声明 |
+| choice-logprobs | 无 Agent 工具或资源列表 | 无 |
+
+Codex 原生配置允许设置推理强度与摘要、详细程度、上下文和压缩限制、个性、开发者指令、项目文档字节限制和候选文件名、压缩提示。Claude Code 允许语言、输出风格、思考、强度、加载提示和共同作者设置。模型路由和权限设置由评测器管理。CustomSolver 按需传入 `ARSI_RESOURCES_DIR`、`ARSI_SKILLS_DIR`、`ARSI_PLUGINS_DIR`、`ARSI_NATIVE_CONFIG` 和 JSON 字符串 `ARSI_MCP_SERVERS`。自研程序负责读取和执行资源、连接 MCP 及控制内部工具。
+
+### 原生插件与扩展包
+
+```yaml
+evaluation:
+  solver:
+    name: codex
+    config:
+      runtime: { version: '0.167.0' }
+      resources:
+        plugins:
+          - ./arithmetic
+          - { git: https://github.com/your-org/tools.git, ref: v1.0, path: plugins/review }
+```
+
+每一项选择一个可信包，使用与清单名称一致且唯一的目录名。目录名也是优化时的选择键。保留原生清单、代码和附属资源，运行依赖由目标环境提供。不要将已安装依赖和私有状态放入快照。插件代码拥有求解程序的访问能力，应先核查 Hooks、工具和网络行为，并按需隔离运行。加载器会拒绝能识别的技能、子 Agent 和 MCP 声明冲突，无法从任意代码推断其行为。请使用支持相应接口的 CLI 版本。SDK 的 `solverCapabilities(name)` 会返回别名、清单路径、加载方式和运行要求。
+
+| Harness | 加载方式 |
+| --- | --- |
+| Codex | 通过临时市场将带有 `.codex-plugin/plugin.json` 或根目录 `plugin.json` 的包安装到独立 Codex 主目录 |
+| Claude Code、CodeBuddy | 逐个目录传入 `--plugin-dir`，提供 `.claude-plugin/plugin.json` 或 CodeBuddy 原生清单 |
+| Qwen Code | 在私有目录安装带 `qwen-extension.json` 的包，`extensions` 是 `plugins` 的别名 |
+| Kimi Code | 使用 `kimi.plugin.json` 或 `.kimi-plugin/plugin.json`，写入兼容 2.7 的临时插件索引 |
+| MiniMax Code | 使用私有数据目录的本地插件发现机制，启动前核对启用状态，不要求开启第三方市场 |
+| OpenCode | 将自包含的 `index.js`、`index.ts`、`index.mjs` 或包目录传入原生插件配置 |
+| TRAE、ZCode | TRAE 使用本地安装命令，ZCode 使用临时本地市场 |
+| Pi、SimpleAgent | `plugins` 和 `packages` 映射到 `extensions/`。本地包在 package.json 中声明 `pi.extensions` 或 `pi.skills`，也可以同时提供两者 |
+| JiuwenSwarm | `plugins`、`agentTemplates`、`agentGroups` 对应 `packages/` 下具有相应 package_type 的原生包 |
+| DSH、Hermes、CustomSolver | 使用 DSH 的独立 Profile、Hermes 的原生安装流程，或将目录交给自研程序 |
+
+DSH 和 Hermes 将独立技能安装到私有主目录的 `skills/`。JiuwenSwarm 插件须在 `manifest.json` 中用 `{"skills":[{"dir":"./skills/review"}]}` 声明技能。无界面运行时用技能本名调用。插件与独立技能的目录重名会报错。
+
+独立运行 `jiuwenswarm-process` 时，请检查自己的 `config/config.yaml`。在 JiuwenSwarm 0.2.5b1 中，使用极简 Code 配置时，即使磁盘上已登记技能，模型请求中仍可能缺少 `skill_tool`。请在 `modes.code.rails` 数组中保留已有条目，缺少 `SkillUseRail` 时追加一次。原先没有该数组时可使用以下配置。
+
+```yaml
+modes:
+  code:
+    rails:
+      - SkillUseRail
+```
+
+安装插件后，检查模型收到的工具列表中是否有 `skill_tool`。例如，若插件的 `skills/review/SKILL.md` 声明了 `name: review`，调用 `skill_tool(skill_name="review")` 应返回该文件的技能正文。Evaluator 在评测期间可以为缺少这项配置的会话补充读取器，独立运行时需要另行确认。
+
+OpenCode 内置版本在准备运行时时安装插件 SDK 和 ripgrep。自选版本和本地构建需自行提供依赖。Codex 使用 Shell 读取技能文件，需要用到技能正文时请保留 Shell 权限。
+
+本机托管和远端 Ray Jobs 都在提交端解析 Solver 资源。`resources.path` 可填绝对路径或相对 YAML 文件的路径，也可以改用 Solver 支持的资源列表。`doctor` 在提交端检查资源目录。运行时，Evaluator 将选中的文件连同可执行标记打包交给 Docker 工作节点。只指定不含凭据的可信资源目录，避免提交无关文件。工作节点无需挂载相同的宿主目录。远端 MCP 服务仍须能从任务环境访问。
+
+手工运行 `pnpm ray:ensure` 时，运维人员可通过 `EVALUATOR_RESOURCES_DIR` 将目录只读挂载到 `/builtin-experiment/resources`，供自行配置的集群使用。本机托管任务忽略此环境变量，按 YAML 分发资源。
+
+`solverCapabilities(name)` 返回静态声明（`scope: declaration`）。请同时检查 `patchRequired`、`patchVersion`、`policyRuntime` 与 `requires`。实际运行还会检查版本、运行环境和网络模式。CustomSolver 将资源位置交给程序，程序负责加载资源。即使已冻结单个可执行文件，解释器和系统库仍可能变化，因此仅标为 `limited`。启用模型环境变量时，Docker 通过标准输入向容器内的辅助进程传递密钥，用户程序从 `MODEL_API_KEY` 读取。
+
+OpenCode 的发行版、用户程序和源码模式都在准备阶段安装锁定的插件 SDK 和 ripgrep。SDK 版本与内置发行版对齐，其他版本需保持插件 API 兼容。由于任务可在执行阶段携带 Skill，即使用本机已有程序，首次准备也需要 npm 缓存或可访问的注册表。离线运行前请预热依赖。
+
+Ray Jobs 分发自包含的 CustomSolver 脚本时，请使用工程目录、`runtime.entry` 和 `runtime.portable.files`。预构建脚本无需 `build`，直接指定单个脚本路径的运行时属于 `limited`。在受控 Ray Jobs 集群的协调容器内运行 `node scripts/ray-smoke/accept-extensions.mjs`，可用插件与技能的随机值核验两个 Docker 工作节点各自的 MCP 回执。若协调容器可使用 BuildKit，加上 `--python-project` 可检查 Python 工程及客户端断线恢复，再加 `--retry-project` 可检查网络下载失败后的补测。
+
+DeepAgents 按名称选择资源时使用内置图。内置图会加载 HTTP MCP 工具，并为工具名加上服务名作为前缀。自定义图需要显式处理 `mcp_servers`。每个 `tools`、`middleware` 或 `subagents` 目录提供一个带有无参 `build()` 工厂的 `__init__.py`，返回相应的原生对象。技能通过临时副本挂载在 `/skills/`。自定义图工程可使用 `resources.path`。
+
+内置图将任务提供的 Skill 和显式选择的 Skill 一起挂载。任务可提供单个含 `SKILL.md` 的目录或多个技能的父目录。重名或带符号链接的技能会导致启动失败。`skills: disabled` 会跳过两类技能。服务的 `reasoningEffort` 传给 ChatOpenAI 的 `reasoning_effort`，实际支持的档位取决于模型。
+
+使用内置图时，`subagent: disabled` 会关闭 SDK 的通用子 Agent 和选中的子 Agent。`tools: none` 还会移除文件系统及补充工具，显式 MCP 由 `mcp` 单独控制。自定义图需要在 `build_agent_for_run` 中落实 `policy`、`skills_directories` 和 `reasoning_effort`。运行器会拒绝通过记录中间件发现的越权调用。仅在结果回放中发现的调用会让本次评测失败，已经执行的操作无法撤销。自定义图若绕过中间件并隐藏调用，Evaluator 无法确认该图实际向模型提供了哪些工具。
+
+Dify 插件由服务端工作空间管理。使用 `nativeConfig` 指定工作流 YAML，搭配 `plugins: [./provider]`。每个目录仅含一份 `dependency.json`，其中的 `identifier` 必须与工作流市场依赖完全一致，格式为 `发布方/插件名:版本@64位十六进制摘要`。即使复用发布结果也需要 Console 读取权限。Evaluator 在导入或复用前检查已安装版本，不会安装、升级或卸载共享插件。已发布应用的依赖由服务端管理。
+
 
 ## 控制工具和网页访问
 
@@ -77,13 +327,13 @@ Pi、DSH 和 JiuwenSwarm 只在 Local 支持 `source: local`。DeepAgents 和 He
 
 | 字段 | 可用值 | 实际行为 |
 | --- | --- | --- |
-| `tools` | `default`、`none` | `none` 关闭 Solver 内置工具，包括 WebSearch、WebFetch 和评测器自动补充的搜索。任务、项目或 Bundle 自行声明的 MCP 保留。再设 `mcp: disabled` 可同时关闭 MCP。只关闭 Codex Shell 可用 `shellTool: disabled`。 |
+| `tools` | `default`、`none` | `none` 关闭 Solver 内置工具，包括 WebSearch、WebFetch 和评测器自动补充的搜索。任务、项目或原生资源自行声明的 MCP 保留。再设 `mcp: disabled` 可同时关闭 MCP。只关闭 Codex Shell 可用 `shellTool: disabled`。 |
 | `webSearch`、`webFetch` | `default`、`enabled`、`disabled` | 分别控制搜索和网页抓取。设置 `tools: none` 时两者均关闭。 |
 | `subagent`、`mcp`、`skills` | `default`、`disabled` | 分别关闭委派、MCP 连接或技能加载。Codex 和 TRAE 向原生应用服务查询技能路径并逐项禁用。 |
 
 ### 各 Solver 支持的开关
 
-所有行都接受六个字段，取值见上表。`支持` 表示该 Harness 可以控制此能力。网页列同时说明工具来自哪里；`原生无` 表示缺省没有对应工具，项目或 Bundle 扩展可以另外提供。
+所有行都接受六个字段，取值见上表。`支持` 表示该 Harness 可以控制此能力。网页列同时说明工具来自哪里；`原生无` 表示缺省没有对应工具，项目或原生资源扩展可以另外提供。
 
 | Solver | `tools` | `webSearch` | `webFetch` | `subagent` | `mcp` | `skills` |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -96,11 +346,11 @@ Pi、DSH 和 JiuwenSwarm 只在 Local 支持 `source: local`。DeepAgents 和 He
 | MiniMax Code | 支持 | 原生或补充 MCP | 支持 | 支持 | 支持 | 支持 |
 | ZCode | 支持 | 补充 MCP | 支持 | 支持 | 支持 | 支持 |
 | OpenCode | 支持 | 原生 Exa | 支持 | 支持 | 支持 | 支持 |
-| SimpleAgent（无 Bundle） | 支持 | Pi / 补充工具 | 显式开启时提供直连抓取 | 原生无 | 支持 | 支持 |
-| DSH (Bundle) | 支持 | 原生 / 补充工具 | 支持 | 支持 | 支持 | 支持 |
-| Pi (Bundle) | 支持 | Pi / 补充工具 | 显式开启使用直连抓取 | Bundle 提供 | 支持 | 支持 |
-| JiuwenSwarm (Bundle) | 支持 | 原生或补充 MCP | 按 Bundle 缺省 | 支持 | 支持 | 支持 |
-| DeepAgents (Bundle) | 支持 | 评测器补充工具 | Bundle 或显式开启的补充抓取 | 支持 | 支持 | 支持 |
+| SimpleAgent（无原生资源） | 支持 | Pi / 补充工具 | 显式开启时提供直连抓取 | 原生无 | 支持 | 支持 |
+| DSH  | 支持 | 原生 / 补充工具 | 支持 | 支持 | 支持 | 支持 |
+| Pi  | 支持 | Pi / 补充工具 | 显式开启使用直连抓取 | 原生资源提供 | 支持 | 支持 |
+| JiuwenSwarm  | 支持 | 原生或补充 MCP | 沿用原生配置 | 支持 | 支持 | 支持 |
+| DeepAgents  | 支持 | 评测器补充工具 | 原生资源或显式开启的补充抓取 | 支持 | 支持 | 支持 |
 
 `tools: none` 可以和 `mcp: disabled` 或任一网页字段的 `disabled` 同用。它与 `webSearch: enabled`、`webFetch: enabled` 分别冲突，因为关闭内置工具也会关闭搜索和抓取。若要使用网页工具，省略 `tools`；若要只保留自行声明的 MCP，省略两个网页字段。
 
@@ -120,7 +370,7 @@ local 中的文件和 Shell 操作使用当前操作系统用户的权限，可�
 
 在 `evaluation.solver.config` 中填写正整数。`maxTokens` 限制一次模型回复的输出 token 数。`maxTurns` 限制主 Agent 在一次求解中的执行轮数，各 Harness 按自己的循环计数。`contextWindow` 设置 Harness 用于自动压缩的上下文容量。Harness 可以提前压缩，为下一次回复和摘要预留空间。
 
-Solver 的 `maxTokens` 和 `contextWindow` 优先于当前服务的同名字段，省略则沿用服务配置。两处都省略时使用当前 Harness 和模型的默认配置。填写不支持的字段会报告 Harness 和字段名。AgentBundle 先读取 Bundle 确定实际 Harness，再检查限额。
+Solver 的 `maxTokens` 和 `contextWindow` 优先于当前服务的同名字段，省略则沿用服务配置。两处都省略时使用当前 Harness 和模型的默认配置。填写不支持的字段会报告 Harness 和字段名。
 
 ```yaml
 evaluation:
@@ -132,7 +382,7 @@ evaluation:
       contextWindow: 200000
 ```
 
-下表记录锁定版本的 Docker 行为验收。通过表示模型端点收到指定输出上限或附件字节、主 Agent 在指定轮数停下，或小窗口实际压缩了历史。原生不支持表示当前 Harness 或 Bundle 入口拒绝该配置。本轮覆盖全部表格项。
+下表记录锁定版本的 Docker 行为验收。通过表示模型端点收到指定输出上限或附件字节、主 Agent 在指定轮数停下，或小窗口实际压缩了历史。原生不支持表示当前 Harness 或原生资源入口拒绝该配置。
 
 | Solver / Harness | `maxTokens` | `maxTurns` | `contextWindow` 自动压缩 | 图片 | PDF 页图 | 原始 PDF |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -146,14 +396,14 @@ evaluation:
 | ZCode | 通过 | 原生不支持 | 通过 | 通过 | 通过 | 通过 |
 | OpenCode | 通过 | 通过 | 通过 | 通过 | 通过 | 通过 |
 | SimpleAgent | 通过 | 原生不支持 | 通过 | 通过 | 通过 | 原生不支持 |
-| DSH (AgentBundle) | 通过 | 原生不支持 | 通过 | 通过 | 通过 | 原生不支持 |
-| Pi (AgentBundle) | 通过 | 原生不支持 | 通过 | 通过 | 通过 | 原生不支持 |
-| JiuwenSwarm (AgentBundle) | 通过 | 通过 | 通过 | 通过 | 通过 | 原生不支持 |
-| DeepAgents (AgentBundle) | 原生不支持 | 原生不支持 | 原生不支持 | 通过 | 通过 | 通过 |
+| DSH | 通过 | 原生不支持 | 通过 | 通过 | 通过 | 原生不支持 |
+| Pi | 通过 | 原生不支持 | 通过 | 通过 | 通过 | 原生不支持 |
+| JiuwenSwarm | 通过 | 通过 | 通过 | 通过 | 通过 | 原生不支持 |
+| DeepAgents | 原生不支持 | 原生不支持 | 原生不支持 | 通过 | 通过 | 通过 |
 
 MiniMax Code 0.7.8 的安装补丁在主 Agent 发起模型请求前检查 `maxTurns`。Docker 中分别设置 1 和 2 轮，200,000 和 36,000 token 窗口都严格执行该上限。小窗口下的自动摘要单独执行，最后一个允许轮次仍可正常给出答案。
 
-Claude Code 的窗口范围是 100,000–1,000,000 token。Codex 和 TRAE 的 `exec` 支持设置上下文窗口和自动压缩阈值。ZCode 使用模型配置中的 `properties.contextWindow` 和 `optionSpecs.maxOutputTokens.max`。JiuwenSwarm 使用 `react.max_iterations`、模型请求的 `max_tokens` 和原生上下文引擎。DeepAgents 的模型、循环和摘要策略由 Bundle 的 Python 工厂决定，当前接口无法为任意图覆盖三项限额。
+Claude Code 的窗口范围是 100,000–1,000,000 token。Codex 和 TRAE 的 `exec` 支持设置上下文窗口和自动压缩阈值。ZCode 使用模型配置中的 `properties.contextWindow` 和 `optionSpecs.maxOutputTokens.max`。JiuwenSwarm 使用 `react.max_iterations`、模型请求的 `max_tokens` 和原生上下文引擎。DeepAgents 的模型、循环和摘要策略由 原生工程中的 Python 工厂决定，当前接口无法为任意图覆盖三项限额。
 
 图片和 PDF 页图要求模型支持 `image`。页图模式会先把 PDF 渲染为图片；原始 PDF 要求模型支持 `pdf`，并接受该 Harness 使用的文件格式。上表的图片能力不包含音频和视频。[附件模式与示例](multimodal.zh-CN.md)
 
@@ -163,8 +413,8 @@ Claude Code 的窗口范围是 100,000–1,000,000 token。Codex 和 TRAE 的 `e
 
 | Solver | 用途 | 额外准备 |
 | --- | --- | --- |
-| `simpleagent` | 内置 Pi Agent，普通质量题与需要工具/文件操作的任务 | 支持工具调用的模型 API；可选 Pi Bundle |
-| `agentbundle` | 运行已打包的 DSH、deepagents、Hermes、Jiuwenswarm、pi 或 Dify Agent | 可读取且格式正确的 Bundle，满足对应 Harness 运行条件 |
+| `simpleagent` | 内置 Pi Agent，普通质量题与需要工具/文件操作的任务 | 支持工具调用的模型 API；可选 Pi 原生资源 |
+| `dsh`、`pi`、`hermes`、`jiuwenswarm`、`deepagents`、`dify` | 运行对应的 Agent | 用 `config.resources.path` 指定原生资源目录 |
 | `codex` | 用 Codex CLI 处理文本、图片和 PDF 页图，执行命令和生成任务文件 | 支持流式 Responses API 和工具调用的模型服务 |
 | `claudecode` | 用 Claude Code 处理文本、图片和 PDF，在本机和 Docker 中执行 Bash | 支持流式 Anthropic Messages API 和工具调用的模型服务 |
 | `zcode` | 用 ZCode CLI 处理文本、图片和 PDF，在本机和 Docker 中执行 Bash | 支持流式 Chat Completions、Responses 或 Messages 和工具调用的模型服务 |
@@ -178,6 +428,10 @@ Harness 默认用 `simpleagent`。MMLU 预设 `choice-logprobs`，需要模型�
 即使用 Docker 执行任务，作答插件仍可能在宿主进程中运行，通过执行环境调用工具。作答组件只能读取公开输入。题库或私有验证器负责判分。查看答案和判定时读[结果文件](reference/results.zh-CN.md)。
 
 ## 模型服务与独立裁判
+
+对支持的端点，评测器会在求解时启动本地网关，无需另行部署。网关替换本地认证凭据，转发原生请求体和响应流，从响应副本读取用量。它保留客户端的 `stream_options.include_usage` 设置，服务端报错时交由客户端决定是否重试。服务端未返回用量时，[统计结果](reference/results.zh-CN.md)可能不完整。
+
+生成限额、工具限制和搜索补充由独立的评测策略负责。策略生效时可能调整请求或检查工具事件。运行原生基线时，请核对题库的工具限制，并留空可选的覆盖参数。
 
 这是同时声明被测模型和 Judge 的完整两题示例：
 
@@ -214,13 +468,15 @@ output:
 
 ## SimpleAgent（基于 Pi）
 
-无 Bundle 的 SimpleAgent 提供补充搜索。显式设置 `webFetch: enabled` 后，Evaluator 提供按 URL 直接读取网页的工具，无需 Exa 或 MCP，并遵守任务网络策略。设置 `webSearch: disabled` 可以只开启抓取。单独关闭子 Agent 时，求解进度会说明默认没有委派工具。
+未加载原生资源的 SimpleAgent 提供补充搜索。显式设置 `webFetch: enabled` 后，Evaluator 提供按 URL 直接读取网页的工具，无需 Exa 或 MCP，并遵守任务网络策略。设置 `webSearch: disabled` 可以只开启抓取。单独关闭子 Agent 时，求解进度会说明默认没有委派工具。
 
-`simpleagent` 是 Evaluator 内置的 Solver，使用 Pi SDK 执行 Agent 循环、模型请求与工具调用。不配置 Bundle 时，使用 Evaluator 默认的指令和工具即可运行；例如 `benchmark: gsm8k` 会选择默认 SimpleAgent，无需额外准备 Pi Bundle。
+`simpleagent` 是 Evaluator 内置的 Solver，使用 Pi SDK 执行 Agent 循环、模型请求与工具调用。不配置原生资源时，使用 Evaluator 默认的指令和工具即可运行；例如 `benchmark: gsm8k` 会选择默认 SimpleAgent，无需额外准备 Pi 原生资源。
 
-### 可选：加载 Pi Bundle
+Pi 和 SimpleAgent 遵循原生 `defaultTools`。例如 `[read]` 只选读取，`[]` 清空默认工具，`["-bash"]` 从默认集合移除命令工具。扩展工具、MCP 和显式开启的补充能力另行控制。SimpleAgent 停用最后一个 Skill 后可只保留 `resources.settings`。Pi 的 `mcpServers` 与资源目录 `mcp/*.json` 均可声明 HTTP 或 SSE 服务。
 
-需要定制指令、技能、扩展或设置时，可以提供 Pi Bundle。修改为以下片段，保留原 services、environment 等字段：
+### 可选：加载 Pi 原生资源
+
+需要定制指令、技能、扩展或设置时，可以提供 Pi 原生资源。修改为以下片段，保留原 services、environment 等字段：
 
 ```yaml
 benchmark:
@@ -229,13 +485,13 @@ evaluation:
   solver:
     name: simpleagent
     config:
-      bundle:
-        path: ${PI_BUNDLE_PATH}
+      resources:
+        path: ${PI_RESOURCES_PATH}
 ```
 
-路径指向已准备好的 Pi Bundle，不是任意源码目录。可用 `bundle.settings` 提供可序列化的 Pi 设置，框架在暂存副本中使用，不直接改原 Bundle。
+`resources.path` 指向包含 Pi 扩展的目录。`resources.settings` 只覆盖暂存副本的设置。
 
-Pi Bundle 的 `bundle.yaml` 必须声明 `extensionPolicy: run-v1`。每次求解在独立 Pi 进程内运行。加载扩展前，Evaluator 会把本次六项开关写入 `PI_BUNDLE_RUN_POLICY`。在激活函数内读取策略，再注册工具、连接 MCP、加载技能或创建子 Agent。子 Agent 应继承同一策略。
+每次求解在独立 Pi 进程内运行。加载扩展前，Evaluator 会把本次六项开关写入 `PI_SOLVER_TOOL_POLICY`。在激活函数内读取策略，再注册工具、连接 MCP、加载技能或创建子 Agent。子 Agent 应继承同一策略。
 
 ### 工具命令超时
 
@@ -257,6 +513,12 @@ evaluation:
 ## 使用 Codex
 
 服务的 `reasoningEffort` 映射到 Codex 原生的 `model_reasoning_effort`。
+
+每次运行使用新的 `CODEX_HOME`。使用原生认证或关闭 MCP 时，Codex 仍读取本次安装的插件配置。本地执行要求所选 CLI 支持 `app-server` 的 `skills/list`。启动器保留内置技能、本次安装的插件技能、显式选择的技能、任务技能和工作目录内的项目技能，按路径排除额外发现的个人技能。排除仅写入临时配置，复查失败时停止执行。设置 `skills: disabled` 会排除全部发现的技能。执行输出目录中的 `solver-skills.json` 仅保存各类数量和排除数量，不能作为模型调用技能的证明。
+
+若 Codex 报告的无效 Skill 可确认位于工作区和本次 Home 之外的个人或上级技能目录，启动器仅在 `invalidExternal` 中记录数量。工作区、本次 Home 内的错误，以及路径不明、无法验证或复查失败的情况仍会终止执行。
+
+要在本地复查这些行为，可把 `EVALUATOR_CODEX_TEST_CLI` 指向原生 Codex 可执行文件，或把 `EVALUATOR_DEEPAGENTS_TEST_PYTHON` 指向已安装 DeepAgents 和 langchain-openai 的 Python，然后运行 `npx --no-install vitest run tests/integration/native-solver-boundaries.test.ts`。对应的测试使用本地回环服务和合成凭据，检查实际发出的模型请求。没有设置变量时会跳过相应的真实运行时测试。
 
 Codex 保留 `exec` 入口。评测器通过进程内的本地 MCP 提供独立的 `web_fetch`，可在关闭搜索时读取网页正文。关闭抓取会同时撤下 Codex 自带的搜索和打开网页组合工具，此时由补充工具提供搜索并返回来源 URL。同时设置 `webSearch: enabled`、`webFetch: enabled` 和 `mcp: disabled` 时，只开放原生组合工具。模型服务决定该工具是否能打开网页正文。关闭 MCP 后，显式开启抓取也必须显式开启搜索。显式开启搜索且关闭抓取同样会在启动前报错。`tools: none` 同时移除补充搜索和抓取，自行声明的 MCP 仍按 `mcp` 开关执行。
 
@@ -490,20 +752,39 @@ MiniMax 安装时会验证 SQLite 原生模块；如果预编译模块下载失�
 
 运行产物保存原生 JSONL/ACP 事件、最终答案和用量。ACP 的 `usage_update` 通常表示上下文占用，不能当作累计 Token；优先采用原生最终用量，缺失时采用完整模型响应上报的用量，未上报的值保留为空。
 
-## 使用 AgentBundle
+## 原生 Harness 资源
 
-下表按 Bundle 清单的 `harness.name` 说明开关的额外条件。
+用 `evaluation.solver.name` 选择 Harness。DSH 和 Hermes 使用 `skills/` 或 `plugins/`，Pi 使用 `extensions/`，JiuwenSwarm 使用 `config/`，DeepAgents 使用 `langgraph.json`，Dify 使用 `workflow.yaml`。
 
 | Harness | 配置时需要注意的条件 |
 | --- | --- |
 | DSH | 六项开关针对锁定版 0.2.2-rc.1。显式开启搜索或抓取时，所选 profile 和模型服务须注册对应的 `web_search` 或 `web_fetch`。搜索插件可回退到补充搜索。 |
-| Pi | 显式开启抓取时，优先使用 Evaluator 直连的 `web_fetch`，关闭 MCP 也可使用。由 `pi.webFetchTools` 声明的仅抓取工具和常见抓取工具名在此模式下由 Evaluator 的工具取代。省略 `webFetch` 时沿用 Bundle 的工具集。同一工具归入搜索和抓取时，两项开关不能相反。`simpleagent.bundle` 的别名遵循相同规则。 |
-| JiuwenSwarm | 抓取缺省沿用 Bundle 设置，显式启用可装入原生抓取工具。`mcp: disabled` 会关闭补充搜索；同时显式开启搜索时，主会话必须实际暴露原生搜索工具。配置文件中写有工具名本身不足以证明它可用。 |
+| Pi | 显式开启抓取时，优先使用 Evaluator 直连的 `web_fetch`，关闭 MCP 也可使用。由 `pi.webFetchTools` 声明的仅抓取工具和常见抓取工具名在此模式下由 Evaluator 的工具取代。省略 `webFetch` 时沿用原生资源的工具集。同一工具归入搜索和抓取时，两项开关不能相反。`simpleagent.resources` 的别名遵循相同规则。 |
+| JiuwenSwarm | 抓取缺省沿用原生资源设置，显式启用可装入原生抓取工具。`mcp: disabled` 会关闭补充搜索；同时显式开启搜索时，主会话必须实际暴露原生搜索工具。配置文件中写有工具名本身不足以证明它可用。 |
 | DeepAgents | 内置工具、抓取、委派、MCP 和技能由 `build_agent_for_run` 构建的图控制。仓库维护的示例提供抓取。显式开启抓取时，评测器也会向图提供补充抓取工具。关闭 MCP 后仍可使用评测器注入的搜索和抓取工具。 |
 
-JiuwenSwarm 关闭内层沙箱和审批。主 Agent 和三个默认子 Agent（`statusline-setup`、`explore_agent`、`plan_agent`）各自通过原生 `skill_tool` 读取任务或 Bundle 提供的技能。启用的 `code_agent` 和 `browser_agent` 也使用各自的读取器。`skills: disabled` 会关闭这些会话的技能发现和读取器，普通文件工具仍按各自的权限执行。网页抓取缺省沿用 Bundle 的工具配置。`webFetch: enabled` 启用原生 `fetch_webpage`，`webFetch: disabled` 会从模型的工具列表移除它，其他工具仍可用。Hermes 使用本地终端并关闭交互审批。DeepAgents 的工具执行由 Bundle 图配置，Dify 由部署的工作流执行。对于能够自行加载工具的图或远端工作流，适配器会拒绝无法落实的限制。
+JiuwenSwarm 关闭内层沙箱和审批。主 Agent 和三个默认子 Agent（`statusline-setup`、`explore_agent`、`plan_agent`）各自通过原生 `skill_tool` 读取任务或原生资源提供的技能。启用的 `code_agent` 和 `browser_agent` 也使用各自的读取器。`skills: disabled` 会关闭这些会话的技能发现和读取器，普通文件工具仍按各自的权限执行。网页抓取缺省沿用原生资源的工具配置。`webFetch: enabled` 启用原生 `fetch_webpage`，`webFetch: disabled` 会从模型的工具列表移除它，其他工具仍可用。Hermes 使用本地终端并关闭交互审批。DeepAgents 的工具执行由原生图配置，Dify 由部署的工作流执行。对于能够自行加载工具的图或远端工作流，适配器会拒绝无法落实的限制。
 
-先按[源码安装](installation.zh-CN.md#直接安装)准备 Evaluator；pnpm 会自动安装 AgentBundle SDK，无需同级源码仓库。下面的 `AGENT_BUNDLE_PATH` 指向已制作好的 **Agent Bundle 目录**，需要另行准备，不是 SDK 安装路径。Bundle 的概念、CLI 和示例见 [AgentBundle 项目](https://github.com/ARSI-LAB/agentbundle)，各 Harness 的目录结构、清单及校验方法见 [Bundle 编写指南](https://github.com/ARSI-LAB/agentbundle/blob/master/docs/bundle-formats.zh-CN.md)。
+### 在 Ray 上核实 Skill 调用
+
+[Pi 基线](../../playbook/gsm8k/gsm8k-pi-ray.yaml)使用原生配置运行两道 GSM8K 题。[Pi + Skill](../../playbook/gsm8k/gsm8k-pi-with-skill-ray.yaml)只增加一个[检查单位的技能](../../playbook/resources/arithmetic/skills/check-units/SKILL.md)。设置 `MODEL_NAME`、`MODEL_ENDPOINT` 和 `MODEL_API_KEY`，按[操作指南](usage.zh-CN.md)准备 Ray 和 Docker，从仓库根目录执行 `arsi-evaluator run playbook/gsm8k/gsm8k-pi-with-skill-ray.yaml`。资源路径相对于 YAML 所在目录解析。
+
+省略 `resources` 可以验证默认运行方式。显式选择文件或目录可以验证修改后的资源。ARSI 导出的 YAML 使用同一套 Solver 配置，可以直接交给 Evaluator 复跑。先核对工作节点接收的文件摘要，再到轨迹中查找读取 `check-units/SKILL.md` 的 `read` 调用与返回的正文。模型也有可能没有打开 Skill 就答对题目。
+
+### 选择运行方式
+
+先选 `evaluation.solver.name`，再按需配置 `runtime` 和 `resources`。省略 `resources` 时，DSH 使用原生 profile，Hermes 不安装额外插件，Pi 使用默认设置，JiuwenSwarm 使用原生配置，DeepAgents 通过内置的 `create_deep_agent` 工厂运行。该工厂使用 OpenAI 兼容接口。JiuwenSwarm 需要可运行的 headless 工程。对源码做定制时，`runtime.path` 指向对应 Harness 支持的项目或包，`resources.path` 可以独立指定。
+
+| Solver | `resources.path` 下的原生文件 |
+| --- | --- |
+| Codex、Claude Code、Qwen Code、Kimi Code、MiniMax Code、OpenCode、ZCode、TRAE、CodeBuddy | `skills/<name>/SKILL.md`，每次运行隔离，重名时报错 |
+| DSH、Hermes | 独立技能放在 `skills/<name>/`，插件放在 `plugins/<name>/`，分别使用 DSH 的 `package.json` 和 Hermes 的 `plugin.yaml` |
+| Pi | `skills/`、`extensions/`、`settings.json`、`AGENTS.md`，可只提供技能 |
+| JiuwenSwarm | `skills/`、`config/`、`templates/`、`packages/`。安装时更新技能登记和插件目录 |
+| DeepAgents | `langgraph.json`、`pyproject.toml` 和定义 `build_agent_for_run` 的 Python 文件 |
+| Dify | `workflow.yaml`。若已有发布的应用，省略资源目录，设置 `config.dify.baseUrl`、`config.dify.appId` 和执行节点环境变量 `DIFY_APP_API_KEY`。该模式仅调用文本工作流，不导入、发布或更改应用 |
+
+以下示例为 DSH 添加插件。
 
 ```yaml
 services:
@@ -518,46 +799,49 @@ run:
   maxUnits: 2
   timeoutSeconds: 900
 output:
-  directory: ./results/gsm8k-agentbundle
+  directory: ./results/gsm8k-dsh
 evaluation:
   solver:
-    name: agentbundle
+    name: dsh
     config:
-      path: ${AGENT_BUNDLE_PATH}
+      resources:
+        path: ${DSH_RESOURCES}
 ```
 
-`AGENT_BUNDLE_PATH` 建议使用绝对路径。Evaluator 会读取 Bundle 声明的 Harness，检查内容身份，再选择适配器，不通过目录名猜测。本地 Harness 还会检查解析出的版本是否满足声明范围；远程 Dify 的版本限制见下文。Bundle 修改后应开始新 run。
+`DSH_RESOURCES` 指向包含 `plugins/` 的目录。资源变化后请新建运行。
 
 | Harness 声明 | 对应使用方式 |
 | --- | --- |
 | `dsh` | 按 DSH 协议准备与运行，工具输出格式见[DSH 说明](usage.zh-CN.md#dsh-工具输出) |
-| `deepagents` **Beta** | 在 `langgraph.json` 的 `graphs.agent` 声明 `./agent.py:build_agent_for_run`。Evaluator 将本次策略、任务 MCP、技能目录和中间件传入构图函数，由 Bundle 在创建主图和子图前应用。旧的 `:agent` 声明在准备阶段报错。 |
+| `deepagents` **Beta** | 在 `langgraph.json` 的 `graphs.agent` 声明 `./agent.py:build_agent_for_run`。Evaluator 将本次策略、任务 MCP、技能目录和中间件传入构图函数，由原生工程在创建主图和子图前应用。旧的 `:agent` 声明在准备阶段报错。 |
 | `hermes` **Beta** | 使用 Hermes 适配器 |
 | `jiuwenswarm` **Beta** | 使用 Jiuwenswarm 适配器 |
 | `pi` **Beta** | 使用 pi，检查发布产物与设置摘要 |
 | `dify` **Beta** | 通过 SDK 安装远程应用，再运行 Workflow，见下文 |
 
-某些 Harness 需要本机预装运行时，或在 Docker 准备阶段安装依赖；本机目录不会自动变成容器/远端可用路径。先确认 Bundle 和 Harness 的部署条件，再按 [Playbook](../../playbook/README.md) 选对应环境。
+某些 Harness 需要本机预装运行时，或在 Docker 准备阶段安装依赖；本机目录不会自动变成容器/远端可用路径。先确认原生资源和 Harness 的部署条件，再按 [Playbook](../../playbook/README.md) 选对应环境。
 
 已有安装位置可用 `dshhome`、`dshprofile`、`hermeshome`、`jiuwenswarmhome` 等 Solver 配置指定；`jiuwenswarmTimeoutSeconds` 只针对对应 Harness。pi 的额外设置放在 `evaluation.solver.config.pi.settings`，其他 Harness 不接受这个字段。
 
+本机 Pi、DSH、Hermes 和 JiuwenSwarm 为每次尝试创建独立可写目录，结束时清理，安装缓存仍可复用。显式指定 `dshhome`、`hermeshome` 或 `jiuwenswarmhome` 会保留目录。持久 Home 中已有的技能、插件、配置和历史可能影响后续评测。仅在需要跨任务状态时使用专用目录。
+
 本机 DSH 只做文本题时可以不安装图片 SDK。图片题要求使用已验证的 CLI 版本 0.2.2-rc.1，且从该入口能加载同版本的 `@deepseek-ai/dsh-sdk-client` 和 `@deepseek-ai/dsh-llm/assistant-stream`。`inspect` 静态检查这两个模块，提示缺包或版本不匹配。Evaluator 不改写本机安装。显式指定 `runtime.source: local` 时，分别记录 CLI 和实际依赖的摘要，依赖摘要包含选用的图片 SDK。该模式仍只适合单次本机实验。
 
-Local 和 Docker 默认安装 npm 的 DSH `latest` 版本，同时检查 Bundle 的 `harness.version`。范围必须显式包含预发布版才能匹配 RC。若要使用本机 DSH，在 Local 中选择 `runtime: { source: local }`。
+DSH 默认从 npm 解析 `latest`。如插件声明 `peerDependencies["@deepseek-ai/dsh"]`，版本必须满足该约束。Local 可指定 `runtime: { source: local }`。
 
-支持输出限额的 Bundle 使用 Solver 的 `maxTokens` 覆盖服务同名字段。Evaluator 的配置与执行方式见本页；Bundle 的制作、格式与安装见上述 AgentBundle 项目文档。
+运行时版本和资源摘要分别记录。
 
 使用 DSH 时，`services.<名称>.contextWindow` 设置当前模型用于压缩计算的上下文容量。使用原生 DeepSeek API Key 路由时，显式填写会为所选模型配置本地目录条目。上下文容量需要给单次回复上限和 Profile 的压缩预留量留出空间，默认预留 65,536 Token。DSH 的普通任务循环没有原生 `maxTurns` 配置，可以用 `evaluation.solveTimeoutSeconds` 设置解题时限。
 
 ## Docker 环境准备与网络
 
-Solver 决定 Agent 怎样执行；任务环境决定使用现成镜像还是构建 Dockerfile。选择 `simpleagent` 或 `agentbundle` 不会直接决定镜像下载方式。`warmup` 不调用模型，但会准备任务镜像、Evaluator 共享的 Node 运行环境，以及所选 Harness 需要的安装依赖；可用缓存会被复用。
+Solver 决定 Agent 怎样执行；任务环境决定使用现成镜像还是构建 Dockerfile。选择 `simpleagent` 或 `dsh` 不会直接决定镜像下载方式。`warmup` 不调用模型，但会准备任务镜像、Evaluator 共享的 Node 运行环境，以及所选 Harness 需要的安装依赖；可用缓存会被复用。
 
 同一次预热可能既有 Dockerfile 的 `FROM` 拉取，也有 Evaluator 主动获取 Node 等现成镜像。前者使用 Docker daemon/BuildKit 的网络；后者才使用网络文件中的 `docker.mirrors` 和 `docker.pull`。即使 `docker.pull.method: docker`，Evaluator 仍会先替换镜像地址，再交给 Docker 下载。镜像获取、构建中安装依赖和运行时安装使用的配置边界见[预热期间的镜像与依赖下载](deployment/network.zh-CN.md#预热期间的镜像与依赖下载)。
 
 ## 使用 Dify
 
-Dify 是 AgentBundle 的 Harness。准备声明 `harness.name: dify` 的 Bundle，使用下面的文本题示例：
+Dify 使用包含 `workflow.yaml` 的资源目录。
 
 ```yaml
 services:
@@ -575,25 +859,28 @@ output:
   directory: ./results/gsm8k-dify
 evaluation:
   solver:
-    name: agentbundle
+    name: dify
     config:
-      path: ${DIFY_BUNDLE_PATH}
+      resources:
+        path: ${DIFY_RESOURCES}
       dify:
         baseUrl: ${DIFY_BASE_URL}
         registryPath: ${DIFY_REGISTRY_PATH} # 可选
 ```
 
-`path` 指向 Dify Bundle；`dify.baseUrl` 填服务地址，例如 `https://dify.example`，不要带 `/v1`、`/workflows/run`、认证信息、查询参数或片段。安装与执行都使用这个地址，不受 SDK 环境变量 `DIFY_BASE` 覆盖。Workflow 接收名为 `task` 的文本输入，返回文本字段 `report` 或 `answer`；其他输出对象保存为 JSON 文本。
+`resources.path` 指向 Dify 工作流；`dify.baseUrl` 填服务地址，例如 `https://dify.example`，不要带 `/v1`、`/workflows/run`、认证信息、查询参数或片段。安装与执行都使用这个地址，不受 SDK 环境变量 `DIFY_BASE` 覆盖。Workflow 接收名为 `task` 的文本输入，返回文本字段 `report` 或 `answer`；其他输出对象保存为 JSON 文本。
 
-在运行 Evaluator 的进程所在机器上配置 Console 凭证：`DIFY_ADMIN_API_KEY`，或 `DIFY_EMAIL` 与 `DIFY_PASSWORD`，也可使用 SDK 已保存的登录凭证。未配置时直接报错，不等待交互登录。SDK 安装并发布应用后返回 `appId` 和 Service API key，不需要额外配置应用 key。Ray 部署中这些 Console 凭证需在执行安装的节点预先配置，本机环境变量不会自动分发。
+在执行安装的节点设置 `DIFY_ADMIN_API_KEY`，或者同时设置 `DIFY_EMAIL` 和 `DIFY_PASSWORD`。安装器从环境变量读取 Console 凭证，缺少凭证时直接报错。导入和发布成功后，安装器为应用创建 Service API key。Ray 节点需分别配置安装凭证。
+
+调用已发布的应用时，`DIFY_APP_API_KEY` 决定请求路由。`dify.appId` 作为 `declaredAppId` 保存，身份状态为 `unverified`。导入模式的 `appId` 来自安装回执。服务事件中的 `workflowId` 仅标识工作流。远端可能重新发布，两种模式的 `workflowRevision` 均标为 `unverified`，复现级别均为 `limited`。
 
 services 保留框架要求的服务元数据，上例中的 `MODEL_API_KEY` 仅用于满足服务绑定要求，不会发往占位地址；实际模型由 Dify 应用内部绑定。`services.<名称>.maxTokens` 和 Solver 的 `maxTokens` 不会修改 Dify 工作流里的模型参数。
 
-`dify.registryPath` 是安装记录文件，相对路径按 YAML 所在目录解析。省略时放在 SDK 默认记录目录下的 `dify/<服务地址摘要>/installations.json`。同一台机器上共享记录文件的并发 attempt 使用文件锁，只创建一个应用；远端节点使用各自的记录文件，不保证跨节点只安装一次。显式记录文件包含其他服务的同一 Bundle 时会报错，需换用另一文件。记录文件含 Service API key，不要提交；评测结果中的 `installation.json` 只保存不含密钥的安装证据。应用按 persistent 模式保留，评测结束不删除远程应用。
+`dify.registryPath` 是安装记录文件，相对路径按 YAML 所在目录解析。省略时放在 SDK 默认记录目录下的 `dify/<服务地址摘要>/installations.json`。同一台机器上共享记录文件的并发 attempt 使用文件锁，只创建一个应用；远端节点使用各自的记录文件，不保证跨节点只安装一次。显式记录文件包含其他服务的同一工作流时会报错，需换用另一文件。记录文件含 Service API key，不要提交；评测结果中的 `installation.json` 只保存不含密钥的安装证据。应用按 persistent 模式保留，评测结束不删除远程应用。
 
-来源记录保存 Bundle 摘要、Runner 摘要及版本、Bundle 声明的平台版本范围。运行时无法确认远程 Dify 的实际版本或工作流是否被外部修改。使用上面的 Bundle 配置新建运行。旧格式结果请使用当时的版本生成报告。
+导入模式记录工作流摘要和运行器版本。远端 Dify 的版本和已发布工作流的外部修改无法在本地确认。
 
-**Dify Harness 当前不把工作流生成的文件同步回任务环境。** Office、代码仓库修改等文件交付任务应使用能写入 EnvironmentSession 的 SimpleAgent 或其他 AgentBundle Harness。[Office Dify YAML](../../playbook/workbuddy/workbuddy-office-dify.yaml) 仅展示配置组合。
+**Dify Harness 当前不把工作流生成的文件同步回任务环境。** Office、代码仓库修改等文件交付任务应使用能写入 EnvironmentSession 的 SimpleAgent 或其他 Harness。[Office Dify YAML](../../playbook/workbuddy/workbuddy-office-dify.yaml) 仅展示配置组合。
 
 ## 用 AgentX 测服务性能
 

@@ -11,7 +11,7 @@ import * as api from "arsi-evaluator";
 import { openPluginRegistry } from "./dist/application/plugins/open-registry.js";
 import { verifyPackageDirectory } from "./dist/infrastructure/provenance/package.js";
 import { createPiRuntimeInstallation } from "./dist/runtimes/pi/package-runtime.js";
-import { piAgentBundleRuntimeInstallation } from "./dist/runtimes/pi/agentbundle-runtime.js";
+import { piRuntimeWithResources } from "./dist/runtimes/pi/runtime.js";
 
 const root = process.cwd(), checks = [], skipped = [];
 function record(message) { checks.push(message); console.log(message); }
@@ -57,12 +57,12 @@ const piInstallation = await createPiRuntimeInstallation(new AbortController().s
 for (const file of piInstallation.files) await access(file.source);
 // Preparation must keep its coordinator resource paths, independently of the
 // runner dependency copies used in standalone installations.
-const bundleInstallation = await piAgentBundleRuntimeInstallation(new AbortController().signal,
+const piWithResources = await piRuntimeWithResources(new AbortController().signal,
   { root: dir, pythonPackages: [], pythonRequiredModules: [] }, "fixture-artifact", "fixture-configuration");
-const agentBundleEntry = bundleInstallation.files.find(file => file.target === "agentbundle/run.mjs");
-assert.ok(agentBundleEntry);
-await access(agentBundleEntry.source);
-record("installed Pi and AgentBundle preparation resolve coordinator resources");
+const installerEntry = piWithResources.files.find(file => file.target === "pi/assets/install.mjs");
+assert.ok(installerEntry);
+await access(installerEntry.source);
+record("installed Pi and native Harness preparation resolve coordinator resources");
 
 function launch(file, args = [], env = {}, executable = process.execPath) {
   const child = spawn(executable, [file, ...args], { cwd: root, env: { ...process.env, ...env }, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
@@ -204,8 +204,11 @@ if (spawnSync(openssl, ["version"], { windowsHide: true }).status !== 0) {
     assert.match(preparationDigest, /^[a-f0-9]{64}$/u);
     assert.equal(accepted.length, 1);
     const execute = { ...batch, preparation: { ...batch.preparation, mode: "execute", digest: preparationDigest } };
+    // Execution claims its attempt ID before validating the receipt. A rejected
+    // dispatch must not consume the ID reserved for the successful execution.
     const invalidReceipt = await run("dist/application/ray/node-worker.js", [],
-      workerInput({ ...execute, preparation: { ...execute.preparation, digest: "0".repeat(64) } }), workerEnv);
+      workerInput({ ...execute, job: { ...execute.job, attemptId: randomUUID() },
+        preparation: { ...execute.preparation, digest: "0".repeat(64) } }), workerEnv);
     assert.equal(invalidReceipt.code, 1);
     assert.equal(JSON.parse(invalidReceipt.stdout).errorCode, "ENV_PREPARATION_FAILED");
     assert.equal(accepted.length, 1);

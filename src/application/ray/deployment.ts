@@ -9,7 +9,7 @@ import type { JsonValue } from "../../core/contracts/task.js";
 import type { PluginFactoryContext } from "../../core/contracts/plugin.js";
 import { JobsClient } from "../../infrastructure/ray/jobs-client.js";
 import { type JobsConfig } from "../../config/jobs.js";
-import { ensureManagedLocalCluster, resolveManagedLocalBundlePath } from "./managed-local.js";
+import { ensureManagedLocalCluster } from "./managed-local.js";
 import { buildResumeSeed, downloadRunResults, localizeRunPluginRuntime } from "./jobs-results.js";
 import { expectRecord, expectNonEmptyString, parseSelection } from "../../core/validation/input.js";
 import { projectPortableSelection, validatePortablePluginActivations } from "../../infrastructure/ray/protocol.js";
@@ -196,7 +196,7 @@ export class RayJobsDeployment {
     pluginVersions: Record<string, string>,
     options: JobsSubmitOptions,
   ): Promise<JobsExperimentResult> {
-    await this.ensureCluster(config, options);
+    await this.ensureCluster(options);
     const client = await JobsClient.create(this.config, this.runtime.resolvePath, Object.values(this.runtime.services).map(binding => binding.auth.value));
     const outputRoot = expectNonEmptyString(
       expectRecord(expectRecord(config, "experiment").output, "output").directory,
@@ -281,14 +281,9 @@ export class RayJobsDeployment {
     return await this.follow(client, id, outputRoot, requestedRunId, options, jobGrace(config));
   }
 
-  private async ensureCluster(config: JsonValue, options: Pick<JobsSubmitOptions, "signal" | "log">): Promise<void> {
+  private async ensureCluster(options: Pick<JobsSubmitOptions, "signal" | "log">): Promise<void> {
     if (this.config.managedLocal !== true) return;
-    const experiment = expectRecord(config, "experiment");
-    const solver = expectRecord(expectRecord(experiment.components, "components").solver ?? {}, "solver");
-    const bundlePath = solver.name === "agentbundle"
-      ? resolveManagedLocalBundlePath(this.runtime.configDirectory,
-        expectNonEmptyString(expectRecord(solver.config, "solver config").path, "agentbundle.path")) : undefined;
-    await ensureManagedLocalCluster(options.signal, options.log, bundlePath);
+    await ensureManagedLocalCluster(options.signal, options.log);
   }
 
   private portableConfig(config: JsonValue): Record<string, unknown> {
@@ -344,6 +339,7 @@ export class RayJobsDeployment {
           prior !== undefined && expectRecord(prior, "runtime").version === request.version;
         if (!matches || original.name !== solver.name)
           throw new ResumeError("SOURCE_CHANGED", "Selected solver version differs from the original run");
+        components[slot] = { ...configured, ...projectSolverRuntime(solver, previous) };
         // Gateway admission verifies that the previous archive is still available.
         return { portable: this.portableConfig(experiment as JsonValue), solverRuntime: previous };
       }
@@ -364,7 +360,7 @@ export class RayJobsDeployment {
 
   async warmupExperiment(config: JsonValue, pluginVersions: Record<string, string>,
     options: Omit<JobsSubmitOptions, "resume">): Promise<WarmupSummary> {
-    await this.ensureCluster(config, options);
+    await this.ensureCluster(options);
     const client = await JobsClient.create(this.config, this.runtime.resolvePath);
     const { portable, solverRuntime } = await this.stageJobRuntime(config, client, options.signal);
     const services = expectRecord(portable.services, "services");

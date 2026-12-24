@@ -140,7 +140,8 @@ async function archive(root: string, source: string, name: string, state: Public
 }
 
 /** The writer lock covers staging, the digest check and publication. Readers verify the last marker. */
-export async function publishReport(root: string, snapshot: ResultSnapshot, bundle: ReportBundle, write: Writer) {
+export async function publishReport(root: string, snapshot: ResultSnapshot, bundle: ReportBundle, write: Writer,
+  evidence: ReadonlyMap<string, string>) {
   const { previous, reason } = await inspect(root);
   const recovery = reason ? { schemaVersion: 1, status: "detected", reason, targetDigest: snapshot.digest,
     detectedAt: new Date().toISOString() } : null;
@@ -153,7 +154,7 @@ export async function publishReport(root: string, snapshot: ResultSnapshot, bund
       rows: snapshot.run.units.length, complete: false, files: {} };
     const index = join(stage, "results.jsonl");
     function* lines() {
-      for (const row of resultIndex(snapshot)) yield JSON.stringify(row) + "\n";
+      for (const row of resultIndex(snapshot, evidence)) yield JSON.stringify(row) + "\n";
     }
     await pipeline(lines(), createWriteStream(index, { flags: "wx", mode: 0o600 }));
     state.files["results.jsonl"] = await hash(index);

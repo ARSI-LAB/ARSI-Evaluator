@@ -33,7 +33,7 @@ pnpm add -g .
 arsi-evaluator --help
 ```
 
-The help output confirms installation. During installation, pnpm fetches the [AgentBundle SDK](https://github.com/ARSI-LAB/agentbundle) from GitHub and builds both the SDK and Evaluator automatically. You can skip `pnpm build`. The global command registered by `pnpm add -g .` links to the local repository, so keep the directory and its dependencies in place.
+The help output confirms installation. You can skip `pnpm build`. The global command registered by `pnpm add -g .` links to the local repository, so keep the directory and its dependencies in place.
 
 Top-level `--help` lists command purposes. Use `arsi-evaluator run --help` for run parameters, or `arsi-evaluator cleanup images --help` for nested commands. Each command describes its arguments and options.
 

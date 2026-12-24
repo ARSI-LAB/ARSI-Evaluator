@@ -39,7 +39,9 @@ export function imports(ast) {
 
 export function inspectDependencies(directory = root) {
   const src = resolve(directory, "src");
-  const files = readdirSync(src, { recursive: true }).map(portable).filter(file => /\.(?:ts|mjs|js)$/.test(file) && !file.includes("/assets/"));
+  const files = readdirSync(src, { recursive: true }).map(portable).filter(file =>
+    /\.(?:ts|mjs|js)$/.test(file) &&
+    (!file.includes("/assets/") || ["runtimes/shared/assets/model-relay.mjs", "runtimes/shared/assets/model-policy.mjs"].includes(file) || /\/assets\/(?:resources|install)\.mjs$/u.test(file)));
   const config = portable(resolve(directory, "tsconfig.dependencies.json"));
   const api = new API({ cwd: directory, fs: {
     fileExists: file => portable(file) === config ? true : undefined,
@@ -78,6 +80,13 @@ export function inspectDependencies(directory = root) {
       const candidates = [base.replace(/\.js$/, ".ts"), base, resolve(base, "index.ts")];
       const target = candidates.map(item => portable(relative(src, item))).find(item => graph.has(item));
       if (!target) { violations.add(`missing:${file} -> ${name}`); continue; }
+      // Staged entries can only rely on their own Solver and shared file helpers.
+      const owner = /^runtimes\/([^/]+)\/assets\/(?:resources|install)\.mjs$/u.exec(file)?.[1];
+      if (owner && !target.startsWith("runtimes/shared/") && !target.startsWith("runtimes/" + owner + "/"))
+        violations.add("boundary:" + file + " -> " + target);
+      if (/^runtimes\/shared\/(?:project-source|solver-source|resource-tree|stage-files|runtime-files)\./u.test(file)
+        && target.startsWith("runtimes/") && !target.startsWith("runtimes/shared/"))
+        violations.add("boundary:" + file + " -> " + target);
       if (!edge.typeOnly) graph.get(file).push(target);
       if (["index.ts", "cli.ts"].includes(file)) continue;
       const from = file.split("/")[0], to = target.split("/")[0];

@@ -12,7 +12,19 @@ export function apply(ctx) {
       for (const ref of refs) { signal.throwIfAborted(); tasks.push(await this.prepare(ref)); }
       return { units: tasks, preparation: { defaultTimeoutSeconds: config.preparationTimeoutSeconds ?? 120 }, policy: { version: 'batch-v1', source: 'ray-fixture' } };
     },
-    async resolveSource() { return source; },
+    async resolveSource(locked) {
+      if (config.failDownloadOnce && !locked && !process.env.EVALUATOR_NODE_CONFIG) {
+        if (!/^[a-f0-9]{24}$/.test(config.failDownloadOnce)) throw new Error('Invalid fixture marker');
+        const marker = runtime.resolvePath('download-' + config.failDownloadOnce + '.marker');
+        try {
+          await writeFile(marker, 'failed', { flag: 'wx' });
+          throw Object.assign(new Error('fixture dataset connection reset'), { code: 'ECONNRESET' });
+        } catch (error) {
+          if (error.code !== 'EEXIST') throw error;
+        }
+      }
+      return source;
+    },
     async *enumerate() { for (let i = 0; i < 6; i++) yield { id: `task-${i}`, recordKey: i }; },
     async prepare(ref) {
       if (config.failNodePreparation && process.env.EVALUATOR_NODE_CONFIG && ref.id === 'task-1') throw new Error('Injected node preparation failure');

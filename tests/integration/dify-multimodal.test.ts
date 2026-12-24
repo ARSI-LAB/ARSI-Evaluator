@@ -16,7 +16,6 @@ afterEach(async () => { vi.unstubAllEnvs(); await Promise.all(roots.splice(0).ma
 
 test("PDF files must reach the target LLM directly, not through extracted text or an orphan node", async () => {
   const root = await directory();
-  await writeFile(join(root, "bundle.yaml"), "entry: workflow.yaml\n");
   const workflow = parse(await readFile(resolve("tests/fixtures/multimodal/dify/workflow.yaml"), "utf8"));
   const llm = workflow.workflow.graph.nodes[1].data;
   llm.vision.enabled = false;

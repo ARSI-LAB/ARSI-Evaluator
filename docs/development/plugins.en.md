@@ -94,7 +94,7 @@ Record definitions live in `src/domains/harness/benchmarks/definitions/`: task f
 | `benchmark` | [UnitSource](../../src/core/contracts/protocol.ts) resolves sources, enumerates units and prepares tasks | GSM8K, Harbor, kernel candidates |
 | `verifierContract` | Private checks and raw reward evidence via [Verifier](../../src/domains/harness/contracts/verifier.ts) | harbor-shell, harbor-python |
 | `environment` | Processes/transfers/lifetimes; [Environment](../../src/core/contracts/environment.ts) | `local`,`docker` |
-| `solverContract` | [Solver](../../src/domains/harness/contracts/solver.ts) executes Harness model or agent requests | simpleagent, agentbundle, choice-logprobs |
+| `solverContract` | [Solver](../../src/domains/harness/contracts/solver.ts) executes Harness model or agent requests | simpleagent, dsh, choice-logprobs |
 | `driverContract` | [WorkloadDriver](../../src/domains/inference-engine/workload.ts) issues load and produces measurements | agentx-replay, aisbench-ssh |
 | `metrics` | Snapshot `metrics`; [Metrics](../../src/core/contracts/metrics.ts) | `success-rate`,`duration`,`usage`,`harbor-score`,`quality-score`,`agentx-performance` |
 | `reporter` | Report rendering; [Reporter](../../src/core/contracts/reporter.ts) | `markdown` |

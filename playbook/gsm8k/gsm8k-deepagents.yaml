@@ -10,6 +10,4 @@ run:
   timeoutSeconds: 1800
 evaluation:
   solver:
-    name: agentbundle
-    config:
-      path: ${AGENT_BUNDLE_PATH}
+    name: deepagents

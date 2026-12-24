@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""arsi-evaluator deepagents runner: run one bundle task headlessly.
+"""arsi-evaluator deepagents runner: run one graph task headlessly.
 
-Launched by the evaluator as ``<venv>/bin/python runner.py --bundle-dir <bundle> --factory-module <module>``
+Launched by the evaluator as ``<venv>/bin/python runner.py --graph-dir <graph> --factory-module <module>``
 with the task prompt on stdin and cwd set to the task workspace. Emits the
 evaluator harness event stream (same wire shape as the DSH 0.1.6-alpha.2
 ``--json`` protocol) on stdout, so the evaluator consumes both harnesses with
@@ -12,7 +12,7 @@ one stream consumer:
                 -> status step_end [usage])* per model round
             -> status turn_end -> final
 
-Stdout fd 1 is redirected to stderr before the bundle import: anything the
+Stdout fd 1 is redirected to stderr before the graph import: anything the
 composition, plugins or tools print goes to stderr evidence, never into the
 protocol stream. The declared factory receives the run policy and resources before graph construction.
 """
@@ -29,6 +29,7 @@ import subprocess
 import sys
 import threading
 import uuid
+from contextlib import ExitStack
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -76,6 +77,9 @@ def _usage_record(usage_metadata) -> dict | None:
         cache_write = details.get("cache_write")
         if isinstance(cache_write, int):
             record["cacheWriteTokens"] = cache_write
+    output_details = usage_metadata.get("output_token_details")
+    if isinstance(output_details, dict) and isinstance(output_details.get("reasoning"), int):
+        record["reasoningTokens"] = output_details["reasoning"]
     return record
 
 
@@ -103,10 +107,22 @@ def _message_role(msg) -> str:
     return str(getattr(msg, "type", type(msg).__name__.lower()))
 
 
-async def _run(bundle_dir: Path, factory_module: str, emitter: Emitter) -> int:
+async def _run(graph_dir: Path, factory_module: str, emitter: Emitter, stack: ExitStack) -> int:
     request = json.loads(sys.stdin.read())
     task = request["prompt"]
     media = request.get("media", [])
+    policy = request.get("toolPolicy", {})
+
+    def check_tool(call):
+        # A custom graph owns model binding. Catch observable policy violations
+        # before dispatch via the recorder, or on replay if it omitted the hook.
+        name = call.get("name")
+        if name == "task" and policy.get("subagent") == "disabled":
+            raise ValueError("DeepAgents attempted task with subagent disabled")
+        if policy.get("tools") == "none":
+            servers = request.get("mcpServers", []) if policy.get("mcp") != "disabled" else []
+            if not any(str(name).startswith(server["name"] + "_") for server in servers):
+                raise ValueError("DeepAgents attempted a non-MCP tool with tools set to none")
     if task.strip() == "":
         raise RuntimeError("the task prompt on stdin is empty")
 
@@ -123,12 +139,15 @@ async def _run(bundle_dir: Path, factory_module: str, emitter: Emitter) -> int:
         "inputMediaTypes": [item["mediaType"] for item in media],
     })
 
-    if str(bundle_dir) not in sys.path:
-        sys.path.insert(0, str(bundle_dir))
-    module_path = (bundle_dir / factory_module).resolve()
-    if not module_path.is_relative_to(bundle_dir) or module_path.suffix != ".py":
-        raise ValueError("DeepAgents factory module must be a Python file inside the bundle")
-    module_name = ".".join(module_path.relative_to(bundle_dir).with_suffix("").parts)
+    # The factory and its imports may live in a shared, content-addressed
+    # resource snapshot. A .pyc there breaks the next validation and export.
+    sys.dont_write_bytecode = True
+    if str(graph_dir) not in sys.path:
+        sys.path.insert(0, str(graph_dir))
+    module_path = (graph_dir / factory_module).resolve()
+    if not module_path.is_relative_to(graph_dir) or module_path.suffix != ".py":
+        raise ValueError("DeepAgents factory module must be a Python file inside the graph")
+    module_name = ".".join(module_path.relative_to(graph_dir).with_suffix("").parts)
     spec = importlib.util.spec_from_file_location(module_name, module_path)
     if spec is None or spec.loader is None:
         raise ImportError(f"Could not load DeepAgents factory at {module_path}")
@@ -136,9 +155,19 @@ async def _run(bundle_dir: Path, factory_module: str, emitter: Emitter) -> int:
     sys.modules[spec.name] = composition
     spec.loader.exec_module(composition)
 
+    # Bind before constructing ChatOpenAI. One LangChain run can issue several
+    # billable HTTP requests when the SDK retries, including inside a delegate.
+    if getattr(composition, "USE_MODEL_RELAY", False) and "EVALUATOR_RELAY_NODE" in os.environ and "OPENAI_BASE_URL" in os.environ:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from model_usage import model_relay
+
+        service = stack.enter_context(model_relay(os.environ["OPENAI_BASE_URL"], os.environ.pop("OPENAI_API_KEY")))
+        os.environ["OPENAI_BASE_URL"] = service["endpoint"]
+        os.environ["OPENAI_API_KEY"] = service["token"]
+
     try:
         from langchain.agents.middleware import AgentMiddleware
-    except ModuleNotFoundError:  # dependency-free fixture bundles
+    except ModuleNotFoundError:  # dependency-free fixture graphs
         class AgentMiddleware:  # type: no-redef
             pass
 
@@ -168,8 +197,17 @@ async def _run(bundle_dir: Path, factory_module: str, emitter: Emitter) -> int:
                 if _message_role(message) != "ai":
                     continue
                 content = _serialize_content(message.content)
-                if content.strip():
-                    emitter.trace("message", {"role": "assistant", "content": content})
+                calls = getattr(message, "tool_calls", None) or []
+                if content.strip() or calls:
+                    # The graph later replays this message in step_end. Attach
+                    # its own inclusive usage here, including tool-only turns.
+                    data = {"role": "assistant", "content": content, "tool_calls": calls}
+                    usage = _usage_record(getattr(message, "usage_metadata", None))
+                    if usage is not None:
+                        data["usage"] = usage
+                    if getattr(message, "id", None):
+                        data["id"] = message.id
+                    emitter.trace("message", data)
                     self.messages.add(self.message_key(message))
             return response
 
@@ -183,6 +221,7 @@ async def _run(bundle_dir: Path, factory_module: str, emitter: Emitter) -> int:
 
         def tool_start(self, request):
             call = request.tool_call
+            check_tool(call)
             call_id = call.get("id")
             if call_id:
                 self.active = True
@@ -292,9 +331,9 @@ async def _run(bundle_dir: Path, factory_module: str, emitter: Emitter) -> int:
         try:
             inspect.signature(factory).bind_partial(**effort_options)
         except TypeError as error:
-            raise ValueError("DeepAgents bundle must accept reasoning_effort in build_agent_for_run to use service reasoningEffort") from error
+            raise ValueError("DeepAgents graph must accept reasoning_effort in build_agent_for_run to use service reasoningEffort") from error
     graph = factory(
-        policy=request.get("toolPolicy", {}),
+        policy=policy,
         mcp_servers=request.get("mcpServers", []),
         skills_directories=request.get("skillsDirectories", []),
         tools=tools,
@@ -311,7 +350,40 @@ async def _run(bundle_dir: Path, factory_module: str, emitter: Emitter) -> int:
         else:
             content.append({"type": "image_url", "image_url": {"url": uri}})
     state = {"messages": [("user", content if media else task)]}
+    # LangGraph inherits callbacks into parallel/nested tasks. Only terminal
+    # model runs count, not outer chains, streamed deltas or tool replies.
+    calls = {}
+
+    def publish_usage():
+        known = [usage for usage in calls.values() if usage is not None]
+        emitter.emit({
+            "type": "evaluator.model_usage", "requests": len(calls), "reported": len(known),
+            "usage": {key: sum(item[key] for item in known)
+                      for key in ("inputTokens", "outputTokens", "cacheReadTokens", "cacheWriteTokens", "reasoningTokens")
+                      if known and all(key in item for item in known)},
+        })
+        emitter.flush()
+
+    if hasattr(graph, "with_config"):
+        from langchain_core.callbacks import BaseCallbackHandler
+
+        class RequestUsage(BaseCallbackHandler):
+            run_inline = True
+
+            def on_chat_model_start(self, serialized, messages, *, run_id, **kwargs):
+                calls.setdefault(run_id, None)
+
+            def on_llm_start(self, serialized, prompts, *, run_id, **kwargs):
+                calls.setdefault(run_id, None)
+
+            def on_llm_end(self, response, *, run_id, **kwargs):
+                message = response.generations[0][0].message
+                calls[run_id] = _usage_record(getattr(message, "usage_metadata", None))
+                publish_usage()
+
+        graph = graph.with_config(callbacks=[RequestUsage()])
     result = await graph.ainvoke(state) if hasattr(graph, "ainvoke") else graph.invoke(state)
+    publish_usage()
 
     messages = list(result.get("messages", []))
     final_msg = None
@@ -369,6 +441,7 @@ async def _run(bundle_dir: Path, factory_module: str, emitter: Emitter) -> int:
         if content.strip() and msg is not final_msg:
             emitter.emit({"type": "text", "text": content, "replayed": shown})
         for tool_call in tool_calls:
+            check_tool(tool_call)
             call_id = tool_call.get("id")
             if not call_id:
                 raise RuntimeError("model produced a tool call without an id")
@@ -400,14 +473,15 @@ async def _run(bundle_dir: Path, factory_module: str, emitter: Emitter) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--bundle-dir", required=True, help="installed bundle directory containing the composition entry")
+    parser.add_argument("--graph-dir", required=True, help="installed graph directory containing the composition entry")
     parser.add_argument("--factory-module", required=True)
     parser.add_argument("--json", action="store_true", help="accepted for CLI symmetry; output is always the event stream")
     args = parser.parse_args()
 
     emitter = Emitter()
     try:
-        return asyncio.run(_run(Path(args.bundle_dir).resolve(), args.factory_module, emitter))
+        with ExitStack() as stack:
+            return asyncio.run(_run(Path(args.graph_dir).resolve(), args.factory_module, emitter, stack))
     except BaseException as error:  # noqa: BLE001 - the protocol owns failure reporting
         emitter.emit({"type": "error", "message": f"{type(error).__name__}: {error}"})
         emitter.flush()

@@ -30,7 +30,16 @@ test.each(names)("%s ships a locked CLI and its launch dependencies", async name
   if (!manifest || !lock) throw Error("Missing runtime manifests");
   const pkg = JSON.parse(await readFile(manifest.source, "utf8"));
   const locked = JSON.parse(await readFile(lock.source, "utf8"));
-  expect(Object.values(pkg.dependencies)).toEqual([nativeCodeVersions[name]]);
+  if (name === "opencode") {
+    expect(pkg.dependencies).toEqual({ "opencode-ai": nativeCodeVersions[name] });
+    const sdk = installation.files.find(file => file.target === "plugin-sdk/package.json")!;
+    const sdkLock = installation.files.find(file => file.target === "plugin-sdk/package-lock.json")!;
+    const sdkDependencies = JSON.parse(await readFile(sdk.source, "utf8")).dependencies;
+    expect(sdkDependencies).toEqual({ "@opencode-ai/plugin": nativeCodeVersions[name], "@vscode/ripgrep": "1.18.0" });
+    expect(JSON.parse(await readFile(sdkLock.source, "utf8")).packages[""].dependencies).toEqual(sdkDependencies);
+  } else {
+    expect(Object.values(pkg.dependencies)).toEqual([nativeCodeVersions[name]]);
+  }
   expect(locked.packages[""].dependencies).toEqual(pkg.dependencies);
   for (const file of installation.files) expect((await readFile(file.source)).length).toBeGreaterThan(0);
 });

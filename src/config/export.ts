@@ -37,11 +37,12 @@ export function exportConfig(config: LoadedConfig): JsonValue {
       ...(model.retry === undefined ? {} : { retry: model.retry }),
     }];
   }));
-  const { components, protocolOptions, benchmarkServiceFields: _fields, runtimeSlot: _runtimeSlot, network: _network, ...savedPublic } = saved;
+  const { components, protocolOptions, services: _services, benchmarkServiceFields: _fields, runtimeSlot: _runtimeSlot,
+    network: _network, ...savedPublic } = saved;
   const output = {
-    ...savedPublic, services, ...(Object.keys(gateways).length ? { gateways } : {}),
+    ...savedPublic, ...(Object.keys(services).length ? { services } : {}), ...(Object.keys(gateways).length ? { gateways } : {}),
     ...(config.deployment === undefined ? {} : { deployment: config.deployment }),
-    benchmark: { name: effective.benchmark.name,
+    benchmark: { ...(config.publicBenchmark ?? { name: effective.benchmark.name }),
       config: expectRecord(saved.benchmark, "saved benchmark").config,
     },
     evaluation: { ...expectRecord(components, "components"), ...expectRecord(protocolOptions ?? {}, "protocolOptions") },

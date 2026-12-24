@@ -1,6 +1,6 @@
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { execFile, spawn } from "node:child_process";
-import { readFile, readdir, lstat, mkdir, mkdtemp, cp, realpath, rm } from "node:fs/promises";
+import { readFile, readdir, lstat, mkdir, mkdtemp, cp, realpath, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -8,11 +8,11 @@ import { setTimeout as delay } from "node:timers/promises";
 
 const execFileAsync = promisify(execFile);
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
-const bundleDirectory = process.env.EVALUATOR_BUNDLE_DIR?.trim() || null;
+const resourceDirectory = process.env.EVALUATOR_RESOURCES_DIR?.trim() || null;
 const composeFiles = [
   "scripts/ray-smoke/compose.yaml",
   "scripts/ray-smoke/jobs.yaml",
-  ...(bundleDirectory === null ? [] : ["scripts/ray-smoke/jobs-agentbundle.yaml"]),
+  ...(resourceDirectory === null ? [] : ["scripts/ray-smoke/jobs-resources.yaml"]),
 ];
 const composeArgs = composeFiles.flatMap(file => ["-f", file]);
 const imageName = "evaluator-ray-smoke:local";
@@ -38,10 +38,6 @@ export async function stageDeploymentBuildContext(workspace = root) {
       await mkdir(dirname(destination), { recursive: true });
       await cp(join(workspace, path), destination, { recursive: true });
     }
-    const sdk = await realpath(join(workspace, "node_modules/agent-bundle-core"));
-    const destination = join(directory, "node_modules/agent-bundle-core");
-    await mkdir(destination, { recursive: true });
-    for (const path of ["package.json", "dist"]) await cp(join(sdk, path), join(destination, path), { recursive: true });
     return { directory, dispose };
   } catch (error) { await dispose(); throw error; }
 }
@@ -65,8 +61,6 @@ export async function deploymentFingerprint(packageDigest, workspace = root) {
     "scripts",
     "playbook/network",
     "tests/fixtures/ray/plugin.mjs",
-    "node_modules/agent-bundle-core/package.json",
-    "node_modules/agent-bundle-core/dist",
   ]) await collectFiles(join(workspace, path), files);
   files.sort((a, b) => a.localeCompare(b, "en"));
   const hash = createHash("sha256");
@@ -125,7 +119,7 @@ async function serviceStates(env) {
       imageId: container.Image,
       running: container.State?.Running === true,
       health: container.State?.Health?.Status ?? null,
-      bundleDirectory: container.Config?.Env?.find(value => value.startsWith("EVALUATOR_BUNDLE_DIR="))?.slice("EVALUATOR_BUNDLE_DIR=".length) ?? null,
+      resourceDirectory: container.Config?.Env?.find(value => value.startsWith("EVALUATOR_RESOURCES_DIR="))?.slice("EVALUATOR_RESOURCES_DIR=".length) ?? null,
     };
   }
   return states;
@@ -135,14 +129,41 @@ function healthy(state) {
   return state?.running === true && (state.health === null || state.health === "healthy");
 }
 
-export function deploymentPlan(fingerprint, image, states, expectedBundleDirectory = null) {
+export function deploymentPlan(fingerprint, image, states, expectedResourceDirectory = null) {
   const build = image?.fingerprint !== fingerprint;
-  const bundleMatches = ["head", "worker-a", "worker-b"].every(name =>
-    (states[name]?.bundleDirectory ?? null) === expectedBundleDirectory);
-  const ready = !build && bundleMatches && requiredServices.every(name =>
+  const resourcesMatch = ["head", "worker-a", "worker-b"].every(name =>
+    (states[name]?.resourceDirectory ?? null) === expectedResourceDirectory);
+  const ready = !build && resourcesMatch && requiredServices.every(name =>
     healthy(states[name]) && (!appServices.includes(name) || states[name].imageId === image.id));
   const forceRecreate = !build && !ready && requiredServices.some(name => states[name] && !healthy(states[name]));
   return { build, ready, forceRecreate };
+}
+
+// Create the client credential as the submitter, including on rootless Docker.
+// Only the previous root-owned init layout needs a one-time ownership handoff.
+export async function prepareJobsToken(directory) {
+  const uid = process.getuid?.();
+  if (process.platform !== "linux" || !uid) return "";
+  const security = join(directory, "security");
+  for (const path of [directory, security]) {
+    await mkdir(path, { recursive: true, mode: 0o700 });
+    const info = await lstat(path);
+    if (!info.isDirectory() || info.isSymbolicLink() || (info.mode & 0o022) ||
+        (info.uid !== uid && !(path === security && info.uid === 0))) {
+      throw new Error("Managed Ray requires private directories owned by the submitting user");
+    }
+  }
+  const token = join(security, "jobs-token");
+  try {
+    await writeFile(token, randomBytes(32).toString("hex"), { flag: "wx", mode: 0o600 });
+    return "";
+  } catch (error) {
+    if (error.code !== "EEXIST" && error.code !== "EACCES") throw error;
+  }
+  const info = await lstat(token);
+  if (!info.isFile() || info.nlink !== 1 || (info.mode & 0o777) !== 0o600 || ![0, uid].includes(info.uid))
+    throw new Error("Expected a private regular Ray Jobs token");
+  return info.uid === 0 ? String(uid) : "";
 }
 
 async function activeJobs(states, env) {
@@ -190,10 +211,10 @@ async function waitForRay(headId, env, timeoutMs) {
 
 async function main() {
   if (process.argv.length !== 2) throw new Error("Usage: pnpm ray:ensure");
-  if (bundleDirectory !== null) {
-    const info = await lstat(bundleDirectory);
+  if (resourceDirectory !== null) {
+    const info = await lstat(resourceDirectory);
     if (!info.isDirectory() || info.isSymbolicLink()) {
-      throw new Error(`AgentBundle directory must be a regular directory: ${bundleDirectory}`);
+      throw new Error(`Harness resource directory must be a regular directory: ${resourceDirectory}`);
     }
   }
   const manifest = JSON.parse(await readFile(join(root, "dist/package-provenance.json"), "utf8"));
@@ -201,9 +222,12 @@ async function main() {
   const access = await deploymentNetwork();
   try {
   const fingerprint = createHash("sha256").update(await deploymentFingerprint(manifest.digest)).update(access.network.document.digest).digest("hex");
-  const override = await access.composeOverride(join(root, ".scratch/ray-smoke"), ["init", ...appServices], AbortSignal.timeout(300_000));
+  const directory = join(root, ".scratch/ray-smoke");
+  const jobsUid = await prepareJobsToken(directory);
+  const override = await access.composeOverride(directory, ["init", ...appServices], AbortSignal.timeout(300_000));
   composeArgs.push("-f", override.path);
-  const env = { ...access.build.environment, ...override.env, EVALUATOR_SOURCE_FINGERPRINT: fingerprint };
+  const env = { ...access.build.environment, ...override.env, EVALUATOR_SOURCE_FINGERPRINT: fingerprint,
+    EVALUATOR_JOBS_UID: jobsUid };
   await capture(["info", "--format", "{{.ServerVersion}}"], env);
   const image = await imageState();
   const states = await serviceStates(env);
@@ -211,7 +235,7 @@ async function main() {
     if (states[name] && states[name].networkDigest !== access.network.document.digest)
       throw new Error(`Network settings changed for ${name}; an administrator must explicitly recreate the Docker-in-Docker services before rerunning ensure. Existing daemons were not restarted.`);
   }
-  let plan = deploymentPlan(fingerprint, image, states, bundleDirectory);
+  let plan = deploymentPlan(fingerprint, image, states, resourceDirectory);
   if (plan.ready) {
     try {
       await waitForRay(states.head.id, env, 10_000);
@@ -241,7 +265,7 @@ async function main() {
   ], env);
   const updatedImage = await imageState();
   const updatedStates = await serviceStates(env);
-  if (!deploymentPlan(fingerprint, updatedImage, updatedStates, bundleDirectory).ready) {
+  if (!deploymentPlan(fingerprint, updatedImage, updatedStates, resourceDirectory).ready) {
     throw new Error("Compose finished, but the cluster containers do not match the built image");
   }
   await waitForRay(updatedStates.head.id, env, 60_000);

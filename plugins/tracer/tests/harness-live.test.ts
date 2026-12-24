@@ -63,7 +63,7 @@ test.each(["hermes", "deepagents"])("%s reaches the Collector before the runner 
   if (!isHermes) await writeFile(join(root, "agent.py"), composition);
   const args = isHermes
     ? [resolve("tests/fixtures/hermes-live-runner.py"), resolve("src/runtimes/hermes/assets/runner.py"), usage, release, finish]
-    : [resolve("src/runtimes/deepagents/assets/runner.py"), "--bundle-dir", root, "--factory-module", "agent.py"];
+    : [resolve("src/runtimes/deepagents/assets/runner.py"), "--graph-dir", root, "--factory-module", "agent.py"];
   const child = spawn(python, args, { cwd: root, env: { ...process.env, EVALUATOR_HERMES_LIVE_EVENT_ID: id }, stdio: ["pipe", "pipe", "pipe"] });
   child.stdin.end(JSON.stringify({ prompt: "task" }));
   const handle: ProcessHandle = {

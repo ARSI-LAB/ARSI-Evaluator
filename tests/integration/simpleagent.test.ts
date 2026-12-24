@@ -1,6 +1,7 @@
 import { executionAccess } from "../../src/core/validation/environment-access.js";
 import type { AtifTrajectory } from "../../src/core/artifacts/atif.js";
-import { spawn, type ChildProcess } from "node:child_process";
+import type { ModelRequest } from "../../src/core/contracts/observations.js";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { readFile, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -13,6 +14,8 @@ import { packageManagerCli } from "../../src/infrastructure/network/package-mana
 import { LocalEnvironment } from "../../src/plugins/environments/local/environment.js";
 import { parseRunnerInput, projectRunnerInput } from "../../src/runtimes/pi/protocol.js";
 import { run } from "../../src/runtimes/pi/runner.js";
+import { preparePi } from "../../src/runtimes/pi/prepare.js";
+import { inspect as inspectPi } from "../../src/runtimes/pi/assets/resources.mjs";
 import { TrajectoryWriter } from "../../src/core/artifacts/trajectory.js";
 import { SimpleAgentSolver } from "../../src/domains/harness/solvers/simpleagent.js";
 import { loadConfig } from "../../src/application/config.js";
@@ -282,7 +285,9 @@ describe("simpleagent runner", () => {
       const attemptKey: AttemptKey = { runId: "run", unitId: name, attemptId: "attempt-1" };
       const solver = new SimpleAgentSolver(model, { value: key, reference: null });
       const activities: ComponentActivity[] = [];
+      const requests: ModelRequest[] = [];
       const context = { key: attemptKey, paths: attemptPaths, signal: new AbortController().signal,
+        observeModelRequest: (request: ModelRequest) => { requests.push(request); },
         activity: (event: ComponentActivity) => { activities.push(event); } };
       const { session, prepared } = await prepareSimpleAgent(environment, solver, attemptPaths, context, [
           { source: join(fixtureRoot, "pi-isolation", "AGENTS.md"), target: "AGENTS.md" },
@@ -290,18 +295,27 @@ describe("simpleagent runner", () => {
       ]);
       const input: PublicTask = { id: name, prompt: `complete ${name}` };
       const promise = prepared.solve(input, context);
-      return { name, key, attemptKey, attemptPaths, session, promise, activities };
+      return { name, key, attemptKey, attemptPaths, session, promise, activities, requests };
     }));
 
     await Promise.all(running.map(item => waitForFile(join(item.attemptPaths.execution, "trajectory.json"))));
     const results = await Promise.all(running.map(item => item.promise));
 
+    const observations = { tokenAccounting: { source: "model-relay", complete: true, requests: 2, reported: 2 } };
+    const counts = { inputTokens: 24, outputTokens: 12, totalTokens: 36 };
+    const usage = { ...counts, modelUsage: { "fixture-model": counts } };
     expect(results).toEqual([
-      { finalText: "Answer: alpha", usage: { inputTokens: 24, outputTokens: 12, totalTokens: 36 } },
-      { finalText: "Answer: beta", usage: { inputTokens: 24, outputTokens: 12, totalTokens: 36 } },
+      { observations, finalText: "Answer: alpha", usage },
+      { observations, finalText: "Answer: beta", usage },
     ]);
     try {
       for (const item of running) {
+        // The relay accounts for tokens, but SDK requests must only appear once in Tracer.
+        expect(new Set(item.requests.map(request => request.id)).size).toBe(2);
+        expect(item.requests.filter(request => request.status !== "running")).toMatchObject([
+          { source: "pi", piTurn: 1, status: "completed" },
+          { source: "pi", piTurn: 2, status: "completed", ttftMs: expect.any(Number), answerCandidate: true },
+        ]);
         expect(item.activities.some(event => event.message?.includes("tool"))).toBe(true);
         expect(item.activities.some(event => event.message?.includes("model"))).toBe(true);
         expect(JSON.stringify(item.activities)).not.toContain(item.key);
@@ -310,6 +324,8 @@ describe("simpleagent runner", () => {
         expect(trajectoryText.endsWith("\n")).toBe(true);
         const events = JSON.parse(trajectoryText) as AtifTrajectory;
         expect(events.extra.complete).toBe(true);
+        expect(events.steps.flatMap(step => step.metrics ? [step.metrics.prompt_tokens, step.metrics.completion_tokens] : []))
+          .toEqual([11, 7, 13, 5]);
         expect(events.steps.some(step => JSON.stringify(step.tool_calls ?? []).includes("marker.txt"))).toBe(true);
         const nativeSession = await readFile(join(item.attemptPaths.execution, "session.jsonl"), "utf8");
         expect(nativeSession).toMatch(/"type":"session"/u);
@@ -409,7 +425,8 @@ describe("simpleagent runner", () => {
         expect(native).toContain('"stopReason":"length"');
       } else {
         expect(native).toContain('"type":"compaction"');
-        expect(result.usage).toEqual({ inputTokens: 124, outputTokens: 32, totalTokens: 156 });
+        const counts = { inputTokens: 124, outputTokens: 32, totalTokens: 156 };
+        expect(result.usage).toEqual({ ...counts, modelUsage: { "fixture-model": counts } });
         const trajectory = JSON.parse(await readFile(join(attemptPaths.execution, "trajectory.json"), "utf8")) as AtifTrajectory;
         expect(trajectory.final_metrics).toMatchObject({ total_prompt_tokens: 124, total_completion_tokens: 32, extra: { total_tokens: 156 } });
         expect(warnings).toHaveLength(0);
@@ -560,6 +577,8 @@ describe("simpleagent runner", () => {
     try {
       const result = await prepared.solve({ id: "no-usage", prompt: "complete no-usage" }, context);
       expect(result.usage).toEqual({ inputTokens: null, outputTokens: null, totalTokens: null });
+      const trajectory = JSON.parse(await readFile(join(attemptPaths.execution, "trajectory.json"), "utf8")) as AtifTrajectory;
+      expect(trajectory.steps.every(step => !step.metrics)).toBe(true);
     } finally {
       await session.dispose(new AbortController().signal);
     }
@@ -646,9 +665,9 @@ describe("simpleagent runner", () => {
   }, 30_000);
 });
 
-describe("simpleagent bundle", () => {
+describe("simpleagent native resources", () => {
   // The model-server endpoint only exists after beforeAll; build models lazily.
-  const bundleModel = () => ({ name: "fixture-model", endpoint, provider: null, api: "openai-completions" });
+  const piModel = () => ({ name: "fixture-model", endpoint, provider: null, api: "openai-completions" });
 
   async function stubWindowsShell(): Promise<void> {
     if (process.platform !== "win32") return;
@@ -659,11 +678,11 @@ describe("simpleagent bundle", () => {
     vi.stubEnv("ARSI_EVALUATOR_BASH_PATH", join(root, "no-git-bash"));
   }
 
-  test("declares bundle assets, pip installation and import probes", async () => {
-    const solver = new SimpleAgentSolver(bundleModel(), { value: "key-bundle-install", reference: null },
-      { path: join(fixtureRoot, "pi-bundle") });
+  test("declares resources assets, pip installation and import probes", async () => {
+    const solver = new SimpleAgentSolver(piModel(), { value: "key-resources-install", reference: null },
+      { path: join(fixtureRoot, "pi-resources") });
     const installation = await solver.runtimeInstallation!(new AbortController().signal);
-    expect(installation.files.at(-1)).toMatchObject({ target: "bundle" });
+    expect(installation.files.at(-1)).toMatchObject({ target: "resources" });
     expect(installation.commands).toEqual([
       expect.objectContaining({ executable: "npm" }),
       {
@@ -677,39 +696,39 @@ describe("simpleagent bundle", () => {
       { executable: "python3", args: ["-c", "import demo_required"] },
     ]);
     expect(installation.localRoot).toBeUndefined();
-    expect(JSON.stringify(installation)).not.toContain("key-bundle-install");
+    expect(JSON.stringify(installation)).not.toContain("key-resources-install");
   });
 
   test("keeps extension tools, skills and instructions when MCP and delegation are disabled", async () => {
     await stubWindowsShell();
     // The fixture lock names packages that do not exist on PyPI; a copy
     // without it keeps the managed runtime install off pip entirely.
-    const bundleRoot = join(root, "bundle-clean");
-    await cp(join(fixtureRoot, "pi-bundle"), bundleRoot, { recursive: true });
-    await rm(join(bundleRoot, "dependencies.lock"));
-    const attemptPaths = await paths("bundle-run");
-    const workspaceRoot = join(root, "bundle-workspaces");
+    const resourceRoot = join(root, "resources-clean");
+    await cp(join(fixtureRoot, "pi-resources"), resourceRoot, { recursive: true });
+    await rm(join(resourceRoot, "dependencies.lock"));
+    const attemptPaths = await paths("resources-run");
+    const workspaceRoot = join(root, "resources-workspaces");
     await mkdir(workspaceRoot, { recursive: true });
     const environment = new LocalEnvironment(workspaceRoot);
-    const solver = new SimpleAgentSolver(bundleModel(), { value: "key-bundle", reference: null }, { path: bundleRoot },
+    const solver = new SimpleAgentSolver(piModel(), { value: "key-resources", reference: null }, { path: resourceRoot },
       undefined, { mcp: "disabled", subagent: "disabled" });
     const signal = new AbortController().signal;
-    const context = { key: { runId: "run", unitId: "bundle", attemptId: "attempt" }, paths: attemptPaths, signal };
+    const context = { key: { runId: "run", unitId: "resources", attemptId: "attempt" }, paths: attemptPaths, signal };
     const { session, prepared } = await prepareSimpleAgent(environment, solver, attemptPaths, context);
     try {
-      const result = await prepared.solve({ id: "bundle", prompt: "complete alpha" }, context);
+      const result = await prepared.solve({ id: "resources", prompt: "complete alpha" }, context);
       expect(result.finalText).toBe("Answer: alpha");
       const requests = (await readFile(statePath, "utf8")).trimEnd().split("\n").map(line => JSON.parse(line))
-        .filter(request => request.authorization === "Bearer key-bundle");
+        .filter(request => request.authorization === "Bearer key-resources");
       expect(requests.length).toBeGreaterThan(0);
       for (const request of requests) {
         const tools = request.body.tools.map((tool: { function: { name: string } }) => tool.function.name);
-        expect(tools).toContain("demo_bundle_echo");
+        expect(tools).toContain("demo_extension_echo");
         const system = request.body.messages
           .filter((message: { role: string }) => message.role === "system")
           .map((message: { content: unknown }) => typeof message.content === "string" ? message.content : JSON.stringify(message.content))
           .join("\n");
-        expect(system).toContain("DEMO_BUNDLE_INSTRUCTIONS");
+        expect(system).toContain("DEMO_EXTENSION_INSTRUCTIONS");
         expect(system).toContain("demo-skill");
       }
       const marker = await readFile(join(session.workdir, "marker.txt"), "utf8");
@@ -719,36 +738,128 @@ describe("simpleagent bundle", () => {
     }
   }, 240_000);
 
+  test("SimpleAgent prepares and runs with only settings after resource deactivation", async () => {
+    const id = "settings-only";
+    const attempt = await paths(id);
+    const workspace = join(root, id);
+    await mkdir(workspace, { recursive: true });
+    const solver = new SimpleAgentSolver(piModel(), { value: id, reference: null }, { settings: { defaultTools: ["read"] } });
+    const signal = new AbortController().signal;
+    const context = { key: { runId: "run", unitId: id, attemptId: "attempt" }, paths: attempt, signal };
+    const { session, prepared } = await prepareSimpleAgent(new LocalEnvironment(workspace), solver, attempt, context);
+    try {
+      await prepared.solve({ id, prompt: "complete alpha" }, context);
+      const requests = (await readFile(statePath, "utf8")).trim().split("\n").map(line => JSON.parse(line))
+        .filter(request => request.authorization === "Bearer " + id);
+      expect(requests.length).toBeGreaterThan(0);
+      for (const request of requests)
+        expect(request.body.tools.map((tool: { function: { name: string } }) => tool.function.name)).toEqual(["read"]);
+    } finally {
+      await session.dispose(signal);
+      await solver.dispose();
+    }
+  }, 240_000);
+
   test("computes target POSIX extension paths for a non-local session", async () => {
     const commands: Parameters<EnvironmentSession["start"]>[0][] = [];
     const uploads: string[] = [];
-    const solver = new SimpleAgentSolver(bundleModel(), { value: "key-bundle-remote", reference: null },
-      { path: join(fixtureRoot, "pi-bundle") }, { shellTimeoutSeconds: 120, shellMaxTimeoutSeconds: 300 });
+    const solver = new SimpleAgentSolver(piModel(), { value: "key-resources-remote", reference: null },
+      { path: join(fixtureRoot, "pi-resources") }, { shellTimeoutSeconds: 120, shellMaxTimeoutSeconds: 300 });
     await expect(solver.solve({ id: "task", prompt: "task" }, remoteSession(commands, uploads), {
-      key: { runId: "run", unitId: "remote-bundle", attemptId: "attempt" },
-      paths: await paths("remote-bundle"),
+      key: { runId: "run", unitId: "remote-resources", attemptId: "attempt" },
+      paths: await paths("remote-resources"),
       signal: new AbortController().signal,
     })).resolves.toMatchObject({ finalText: "done" });
     expect(commands).toHaveLength(1);
     const stdin = parseRunnerInput(JSON.parse((commands[0]?.input ?? Buffer.alloc(0)).toString("utf8")));
-    expect(stdin.extensions).toEqual(["/opt/evaluator-agent/bundle/extensions/demo/extension.js"]);
+    expect(stdin.extensions).toEqual(["/opt/evaluator-agent/resources/extensions/demo/extension.js"]);
     expect(stdin.toolPolicy).toEqual({ shellTimeoutSeconds: 120, shellMaxTimeoutSeconds: 300 });
   });
 
-  test("loads an isolated AgentBundle Pi config directory without ambient discovery", async () => {
+  test("a second Pi attempt cannot discover the first attempt's generated Skill", async () => {
     await stubWindowsShell();
-    const attemptPaths = await paths("agentbundle-pi-config");
-    const agentDir = join(root, "agentbundle-pi-home");
+    const installation = await mkdtemp(join(root, "pi-reuse-"));
+    const resources = join(installation, "resources");
+    await mkdir(resources);
+    await writeFile(join(resources, "settings.json"), '{"defaultTools":["read"]}');
+    const candidate = await inspectPi(resources);
+    const session = fakeSession(installation, "");
+    session.runtime = { ...session.runtime!, stateRoot: join(installation, "state") };
+    session.start = async command => {
+      const stdout = execFileSync(process.execPath,
+        [resolve("src/runtimes/pi/assets/install.mjs"), ...command.args.slice(1)], { encoding: "utf8" });
+      return fakeSession(installation, stdout).start(command, signal);
+    };
+    const signal = AbortSignal.timeout(25_000);
+    const prepare = async (id: string) => {
+      const attempt = await paths(id);
+      const key = { runId: "run", unitId: id, attemptId: "one" };
+      const handle = await preparePi({ path: resources, harnessVersion: undefined, piArtifactDigest: undefined,
+        options: {}, model: piModel(), auth: { value: id, reference: null } }, session, { key, paths: attempt, signal }, candidate);
+      const { home } = JSON.parse(await readFile(join(attempt.execution, "installation.json"), "utf8"));
+      return { handle, attempt, key, home };
+    };
+    const first = await prepare("first-pi");
+    try {
+      const stale = join(first.home, "agent/skills/stale");
+      await mkdir(stale, { recursive: true });
+      await writeFile(join(stale, "SKILL.md"), "---\nname: stale\ndescription: UNDECLARED_MARKER\n---\nRead me.");
+      const next = await prepare("second-pi");
+      try {
+        expect(next.home).not.toBe(first.home);
+        await run(projectRunnerInput({ key: next.key, input: { id: "second-pi", prompt: "complete alpha" },
+          model: piModel(), auth: { value: "second-pi", reference: null }, workdir: root,
+          outputDir: next.attempt.execution, piConfigDir: join(next.home, "agent") }));
+        const requests = (await readFile(statePath, "utf8")).split("\n").filter(line => line.includes("Bearer second-pi"));
+        expect(requests.length).toBeGreaterThan(0);
+        expect(requests.join("")).not.toContain("UNDECLARED_MARKER");
+      } finally { await next.handle.dispose?.(signal); }
+    } finally { await first.handle.dispose?.(signal); }
+    await expect(stat(first.home)).rejects.toMatchObject({ code: "ENOENT" });
+  }, 30_000);
+
+  for (const kind of ["pi", "simpleagent"]) {
+    test.each([
+      { names: ["read"], expected: ["read"] },
+      { names: [], expected: [] },
+      { names: ["-bash"], expected: ["edit", "read", "write"] },
+      { names: ["read", "bash"], expected: [], disabled: true },
+    ])(kind + " honors native defaultTools $names in the model request", async ({ names, expected, disabled }) => {
+      const id = kind + "-tools-" + (names.join("-") || "empty");
+      const dir = await mkdtemp(join(root, id));
+      await writeFile(join(dir, "AGENTS.md"), "");
+      await writeFile(join(dir, "settings.json"), JSON.stringify({ extensions: [], defaultTools: names }));
+      const attempt = await paths(id);
+      const result = await run(projectRunnerInput({
+        key: { runId: "run", unitId: id, attemptId: "attempt" },
+        input: { id, prompt: "complete alpha" }, model: piModel(), auth: { value: id, reference: null },
+        workdir: root, outputDir: attempt.execution,
+        ...(kind === "pi" ? { piConfigDir: dir } : { piResourcesDir: dir }),
+        ...(disabled ? { toolAccess: { tools: "none" as const } } : {}),
+      }));
+      expect(result.finalText).toBe("Answer: alpha");
+      const requests = (await readFile(statePath, "utf8")).trim().split("\n").map(line => JSON.parse(line))
+        .filter(request => request.authorization === "Bearer " + id);
+      expect(requests.length).toBeGreaterThan(0);
+      for (const request of requests)
+        expect((request.body.tools ?? []).map((t: { function: { name: string } }) => t.function.name).sort()).toEqual(expected);
+    }, 30_000);
+  }
+
+  test("loads an isolated native Harness Pi config directory without ambient discovery", async () => {
+    await stubWindowsShell();
+    const attemptPaths = await paths("native-pi-config");
+    const agentDir = join(root, "native-pi-home");
     const extension = join(agentDir, "extensions", "demo");
     await mkdir(join(agentDir, "skills"), { recursive: true });
-    await cp(join(fixtureRoot, "pi-bundle", "extensions", "demo"), extension, { recursive: true });
-    await writeFile(join(agentDir, "AGENTS.md"), "AGENTBUNDLE_PI_INSTRUCTIONS\n", "utf8");
+    await cp(join(fixtureRoot, "pi-resources", "extensions", "demo"), extension, { recursive: true });
+    await writeFile(join(agentDir, "AGENTS.md"), "NATIVE_PI_INSTRUCTIONS\n", "utf8");
     await writeFile(join(agentDir, "settings.json"), JSON.stringify({ extensions: [extension], skills: ["skills"] }), "utf8");
     const input = projectRunnerInput({
-      key: { runId: "run", unitId: "agentbundle-pi", attemptId: "attempt" },
-      input: { id: "agentbundle-pi", prompt: "complete alpha" },
+      key: { runId: "run", unitId: "native-pi", attemptId: "attempt" },
+      input: { id: "native-pi", prompt: "complete alpha" },
       model: { name: "fixture-model", endpoint, provider: null, api: "openai-completions" },
-      auth: { value: "key-agentbundle-pi", reference: null },
+      auth: { value: "key-native-pi", reference: null },
       workdir: root,
       outputDir: attemptPaths.execution,
       piConfigDir: agentDir,
@@ -760,23 +871,52 @@ describe("simpleagent bundle", () => {
     expect(persisted).toMatchObject({ version: 1, office: { enabled: true, readOnly: false } });
     expect(persisted.extensions).toEqual([extension]);
     const requests = (await readFile(statePath, "utf8")).trimEnd().split("\n").map(line => JSON.parse(line))
-      .filter(request => request.authorization === "Bearer key-agentbundle-pi");
+      .filter(request => request.authorization === "Bearer key-native-pi");
     expect(requests.length).toBeGreaterThan(0);
-    expect(JSON.stringify(requests)).toContain("AGENTBUNDLE_PI_INSTRUCTIONS");
-    expect(JSON.stringify(requests)).toContain("demo_bundle_echo");
+    expect(JSON.stringify(requests)).toContain("NATIVE_PI_INSTRUCTIONS");
+    expect(JSON.stringify(requests)).toContain("demo_extension_echo");
+  }, 30_000);
+
+  test.each([
+    { mode: "pi", configured: undefined, expected: "high" },
+    { mode: "simpleagent", configured: undefined, expected: "high" },
+    { mode: "pi", configured: "low", expected: "low" },
+    { mode: "simpleagent", configured: "low", expected: "low" },
+  ] as const)("uses $mode native thinking level unless service sets $configured", async ({ mode, configured, expected }) => {
+    await stubWindowsShell();
+    const id = `settings-${mode}-${expected}`;
+    const agentDir = await mkdtemp(join(root, "settings-"));
+    await writeFile(join(agentDir, "settings.json"), JSON.stringify({ extensions: [], defaultThinkingLevel: "high" }));
+    await writeFile(join(agentDir, "AGENTS.md"), "DISPATCH_INSTRUCTIONS");
+    const input = projectRunnerInput({
+      key: { runId: "run", unitId: id, attemptId: "attempt" },
+      input: { id, prompt: "complete alpha" },
+      model: { name: "fixture-model", endpoint, provider: null, api: "openai-completions",
+        ...(configured === undefined ? {} : { reasoningEffort: configured }) },
+      auth: { value: id, reference: null },
+      workdir: root,
+      outputDir: (await paths(id)).execution,
+      ...(mode === "pi" ? { piConfigDir: agentDir } : { piResourcesDir: agentDir }),
+    });
+    await run(input);
+    const requests = (await readFile(statePath, "utf8")).trimEnd().split("\n").map(line => JSON.parse(line))
+      .filter(request => request.authorization === "Bearer " + id);
+    expect(requests[0]?.body.reasoning_effort).toBe(expected);
+    expect(JSON.stringify(requests[0]?.body.messages)).toContain("DISPATCH_INSTRUCTIONS");
+    expect(input.model.reasoningEffort).toBe(configured);
   }, 30_000);
 
   test.each([
     { name: "webfetch", policy: "enabled", expected: "web_fetch" },
-    { name: "bundle_fetch", policy: "enabled", expected: "web_fetch" },
+    { name: "extension_fetch", policy: "enabled", expected: "web_fetch" },
     { name: "web_fetch", policy: undefined, expected: "web_fetch" },
     { name: "web_fetch", policy: "enabled", expected: "web_fetch" },
     { name: undefined, policy: "enabled", expected: "web_fetch" },
     { name: "webfetch", policy: "disabled", expected: undefined },
     { name: undefined, policy: undefined, expected: undefined },
-  ] as const)("Pi Bundle web fetch selects $expected when $name is registered and policy is $policy", async ({ name, policy, expected }) => {
+  ] as const)("Pi web fetch selects $expected when $name is registered and policy is $policy", async ({ name, policy, expected }) => {
     await stubWindowsShell();
-    const label = `bundle-fetch-${name}-${policy}`;
+    const label = `resources-fetch-${name}-${policy}`;
     const attemptPaths = await paths(label);
     const agentDir = await mkdtemp(join(root, "pi-web-"));
     const extension = join(agentDir, "web-test.mjs");
@@ -786,17 +926,17 @@ describe("simpleagent bundle", () => {
       export default pi => pi.on("before_agent_start", () => {
         pi.registerTool({
           name: ${JSON.stringify(name)},
-          label: "Bundle fetch",
-          description: "Bundle-provided fetch tool.",
+          label: "Extension fetch",
+          description: "Extension-provided fetch tool.",
           parameters: { type: "object" },
-          execute: async () => ({ content: [{ type: "text", text: "Bundle result" }] }),
+          execute: async () => ({ content: [{ type: "text", text: "Extension result" }] }),
         });
       });
     `);
     const input = projectRunnerInput({ key: { runId: "run", unitId: label, attemptId: "one" },
       input: { id: label, prompt: "complete alpha" },
       toolAccess: { webSearch: "disabled", mcp: "disabled", ...(policy === undefined ? {} : { webFetch: policy }),
-        ...(name === "bundle_fetch" ? { webFetchTools: [name] } : {}) },
+        ...(name === "extension_fetch" ? { webFetchTools: [name] } : {}) },
       ...(policy === "enabled" ? { supplementaryFetch: {} } : {}),
       model: { name: "fixture-model", endpoint, provider: null, api: "openai-completions" },
       auth: { value: `key-${label}`, reference: null }, workdir: root, outputDir: attemptPaths.execution, piConfigDir: agentDir });
@@ -807,26 +947,34 @@ describe("simpleagent bundle", () => {
     for (const request of requests) {
       const tools = request.body.tools.map((tool: { function: { name: string; description: string } }) => tool.function);
       expect(tools.find((tool: { name: string }) => tool.name === "web_search")).toBeUndefined();
-      const fetchTools = tools.filter((tool: { name: string }) => ["webfetch", "bundle_fetch", "web_fetch"].includes(tool.name));
+      const fetchTools = tools.filter((tool: { name: string }) => ["webfetch", "extension_fetch", "web_fetch"].includes(tool.name));
       expect(fetchTools.map((tool: { name: string }) => tool.name)).toEqual(expected === undefined ? [] : [expected]);
       if (expected === "web_fetch") expect(fetchTools[0]?.description).toBe(policy === "enabled"
         ? "Read the body of a public web page by URL."
-        : "Bundle-provided fetch tool.");
+        : "Extension-provided fetch tool.");
     }
   }, 30_000);
 
-  test("tools: none keeps a task MCP web alias callable and closes the connection", async () => {
+  test.each(["task", "directory"])("tools: none keeps an SSE MCP alias callable from %s and closes the connection", async origin => {
     await stubWindowsShell();
     const mcp = await taskMcpServer();
-    const attemptPaths = await paths("task-mcp");
+    const attemptPaths = await paths(origin + "-mcp");
+    const resource = { name: "task", transport: "sse" as const, url: mcp.url };
+    const key = "key-" + origin + "-mcp";
     try {
+      const dir = await mkdtemp(join(root, "pi-mcp-"));
+      if (origin === "directory") {
+        await mkdir(join(dir, "mcp"));
+        await writeFile(join(dir, "mcp/task.json"), JSON.stringify(resource));
+      }
       const input = projectRunnerInput({ key: { runId: "run", unitId: "mcp", attemptId: "one" },
-        input: { id: "mcp", prompt: "call the task MCP", mcpServers: [{ name: "task", transport: "sse", url: mcp.url }] },
+        ...(origin === "directory" ? { piResourcesDir: dir } : {}),
+        input: { id: "mcp", prompt: "call the task MCP", ...(origin === "task" ? { mcpServers: [resource] } : {}) },
         toolAccess: { tools: "none", webSearchTools: ["mcp__task__echo"] },
         model: { name: "fixture-model", endpoint, provider: null, api: "openai-completions" },
-        auth: { value: "key-task-mcp", reference: null }, workdir: root, outputDir: attemptPaths.execution });
+        auth: { value: key, reference: null }, workdir: root, outputDir: attemptPaths.execution });
       expect((await run(input)).finalText).toBe("Answer: alpha");
-      const requests = (await readFile(statePath, "utf8")).trim().split("\n").map(line => JSON.parse(line)).filter(request => request.authorization === "Bearer key-task-mcp");
+      const requests = (await readFile(statePath, "utf8")).trim().split("\n").map(line => JSON.parse(line)).filter(request => request.authorization === "Bearer " + key);
       expect(requests[0].body.tools.map((tool: { function: { name: string } }) => tool.function.name)).toContain("mcp__task__echo");
       expect(requests[1].body.messages).toContainEqual(expect.objectContaining({ role: "tool", content: expect.stringContaining("task-mcp-called") }));
       expect(mcp.activeConnections()).toBe(0);
@@ -849,12 +997,12 @@ describe("simpleagent bundle", () => {
 
   test("fails loudly when an extension entry cannot be loaded", async () => {
     await stubWindowsShell();
-    const attemptPaths = await paths("bundle-load-failed");
+    const attemptPaths = await paths("resources-load-failed");
     const input = projectRunnerInput({
-      key: { runId: "run", unitId: "bundle-load", attemptId: "attempt" },
-      input: { id: "bundle-load", prompt: "complete alpha" },
+      key: { runId: "run", unitId: "resources-load", attemptId: "attempt" },
+      input: { id: "resources-load", prompt: "complete alpha" },
       model: { name: "fixture-model", endpoint, provider: null, api: "openai-completions" },
-      auth: { value: "key-bundle-load", reference: null },
+      auth: { value: "key-resources-load", reference: null },
       workdir: root,
       outputDir: attemptPaths.execution,
       extensions: [join(root, "missing-extension.js")],

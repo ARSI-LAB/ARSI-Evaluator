@@ -12,7 +12,7 @@ Use top-level `hardware: npu` in experiment YAML; omission also means NPU. `hard
 
 ## Environment and Execution
 
-Prepare dependencies through [installation](../installation.md). pnpm downloads and builds the AgentBundle SDK from GitHub automatically; no sibling source repository is required. Built-in plugin imports need this dependency even when that Solver is not selected.
+Prepare dependencies through [installation](../installation.md). Built-in plugin imports need this dependency even when that Solver is not selected.
 
 Requires Linux, NPU, CANN, torch, torch_npu, triton-ascend; detailed collection also pandas/NumPy/Jinja2. Use a verified operator-capable Python and load CANN first. Only `local` environment/scheduler, concurrency 1; no competing timing workloads on the device. Built-in workers verify, so no evaluation.verifier. Run only trusted candidates. Python executes as the local OS user and can access that user's files and processes. For model-generated code, use a dedicated evaluation account or host with no model credentials or private files available to it.
 

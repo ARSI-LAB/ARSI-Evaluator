@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { parseSolverToolPolicy, sessionToolPolicy } from "../../src/runtimes/shared/solver-tool-policy.js";
-import { parseAgentBundleConfig } from "../../src/domains/harness/solvers/agentbundle.js";
+import { parsePiConfig } from "../../src/domains/harness/solvers/pi.js";
 import { parseClaudeCodeConfig } from "../../src/domains/harness/solvers/claudecode.js";
 import { parseCodeBuddyConfig } from "../../src/domains/harness/solvers/codebuddy.js";
 import { parseCodexConfig } from "../../src/domains/harness/solvers/codex.js";
@@ -24,7 +24,7 @@ test.each([
   ["codex", parseCodexConfig], ["trae", parseTraeConfig], ["claudecode", parseClaudeCodeConfig],
   ["codebuddy", parseCodeBuddyConfig], ["zcode", parseZCodeConfig], ["simpleagent", parseSimpleAgentConfig],
   ...(["qwencode", "kimicode", "minimaxcode", "opencode"] as const).map(name => [name, (v: unknown) => parseNativeCodeConfig(name, v)] as const),
-  ["agentbundle", (v: Record<string, unknown>) => parseAgentBundleConfig({ path: "bundle", ...v })],
+  ["pi", (v: Record<string, unknown>) => parsePiConfig({ resources:{path: "bundle"}, ...v })],
 ] as const)("%s reports conflicting built-in and web requests without blocking independent MCP settings", (name, parse) => {
   for (const field of ["webSearch", "webFetch"]) {
     expect(() => parse({ tools: "none", [field]: "enabled" })).toThrow(new RegExp(name + ".*tools: none.*" + field + ": enabled.*because"));
@@ -49,16 +49,16 @@ test("native launchers reject modes unavailable on their locked headless paths",
   expect(parseSimpleAgentConfig({ webFetch: "enabled" })).toEqual({ webFetch: "enabled" });
 });
 
-test("AgentBundle and Pi runner preserve policy and exact external tool names", () => {
-  const config = parseAgentBundleConfig({
-    path: "bundle", webSearch: "disabled", pi: { webSearchTools: ["mcp__search__query"] },
+test("native Harness and Pi runner preserve policy and exact external tool names", () => {
+  const config = parsePiConfig({
+    resources:{path: "bundle"}, webSearch: "disabled", pi: { webSearchTools: ["mcp__search__query"] },
   });
   expect(config).toEqual({ path: "bundle", webSearch: "disabled", pi: { webSearchTools: ["mcp__search__query"] } });
-  expect(() => parseAgentBundleConfig({ path: "bundle", pi: { webSearchTools: ["*"] } })).toThrow(/exact tool names/u);
+  expect(() => parsePiConfig({ resources:{path: "bundle"}, pi: { webSearchTools: ["*"] } })).toThrow(/exact tool names/u);
 
-  expect(() => parseSimpleAgentConfig({ bundle: { path: "bundle", webSearchTools: ["lookup"], webFetchTools: ["lookup"] },
+  expect(() => parseSimpleAgentConfig({ resources: { path: "bundle", webSearchTools: ["lookup"], webFetchTools: ["lookup"] },
     webSearch: "disabled", webFetch: "enabled" })).toThrow(/webSearch: disabled.*webFetch: enabled.*lookup/u);
-  expect(() => parseAgentBundleConfig({ path: "bundle", pi: { webSearchTools: ["web_fetch"] },
+  expect(() => parsePiConfig({ resources:{path: "bundle"}, pi: { webSearchTools: ["web_fetch"] },
     webSearch: "enabled", webFetch: "disabled" })).toThrow(/webSearch: enabled.*webFetch: disabled.*web_fetch/u);
 
   const toolAccess = { webSearch: "disabled", webSearchTools: ["mcp__search__query"] } as const;

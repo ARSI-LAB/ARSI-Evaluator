@@ -1,9 +1,9 @@
-import { nativeMcpConfig, stageSkills, taskServers } from "./runtimes/shared/assets/task-resources.mjs";
+import { nativeMcpConfig, stagePlugins, stageHomeFiles, stageSolverSkills, stageSkills, taskServers } from "./runtimes/shared/assets/task-resources.mjs";
 import { spawn } from "node:child_process";
 import { readFileSync, writeSync } from "node:fs";
 import { lstat, mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { startModelRelay } from "./runtimes/shared/assets/model-relay.mjs";
+import { startPolicyRelay } from "./runtimes/shared/assets/model-policy.mjs";
 import { selectedCli, recordSelectedCli } from "./runtimes/shared/assets/selected-cli.mjs";
 
 const [home, entry] = process.argv.slice(2);
@@ -26,9 +26,14 @@ await mkdir(home, { mode: 0o700 });
 let resources;
 let relay;
 try {
+  await stageHomeFiles(input.homeFiles, home);
+  const plugins=await stagePlugins(input.pluginFiles,home);
   resources = await taskServers(input);
-  if (toolPolicy.skills !== "disabled") await stageSkills(input.skillsDirectories, join(home, "skills"));
-  relay = await startModelRelay({ reportObservations: true,
+  if (toolPolicy.skills !== "disabled") {
+    await stageSkills(input.skillsDirectories, join(home, "skills"));
+    await stageSolverSkills(input.solverSkills, join(home, "skills"));
+  }
+  relay = await startPolicyRelay({ reportObservations: true, outputDir: input.outputDir, captureUsage: true,
     completeWebTools: resources.completeWebTools, api, baseUrl, apiKey, token,
     disableWebFetch: toolPolicy.webFetch === "disabled", disableHostedSearch: toolPolicy.webSearch === "disabled", disableMcp: toolPolicy.mcp === "disabled",
     disableBuiltinTools: toolPolicy.tools === "none",
@@ -56,7 +61,7 @@ try {
   if (toolPolicy.webFetch === "disabled") denied.push("WebFetch");
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(?:CODEBUDDY_|WORKBUDDY_|CLAUDE_|ANTHROPIC_|OTEL_)/iu.test(name)));
   const noProxy = [env.NO_PROXY ?? env.no_proxy, "127.0.0.1"].filter(Boolean).join(",");
-  const child = spawn(executable, [...prefix,
+  const child = spawn(executable, [...prefix, ...plugins.flatMap(({dir})=>["--plugin-dir",dir]),
     "--print", "--verbose", "--output-format", "stream-json", "--input-format", "stream-json", "--model", model,
     "--setting-sources", "user,project,local",
     ...(toolPolicy.mcp === "disabled" ? ["--strict-mcp-config"] : []),
@@ -94,6 +99,7 @@ try {
     }))];
     child.stdin.end(JSON.stringify({ type: "user", message: { role: "user", content } }) + "\n", "utf8");
     process.exitCode = await exited;
+    process.stdout.write(JSON.stringify({ type: "evaluator.model_usage", ...await relay?.finish() }) + "\n");
   } finally {
     process.removeListener("SIGTERM", terminate);
   }

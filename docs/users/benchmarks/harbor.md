@@ -147,7 +147,7 @@ Shell verifiers execute dataset `tests/test.sh`, preferring `reward.json` over `
 
 For a zero score, inspect `assessment.status` and `result.payload.verdict` in the [attempt record](../reference/results.md). Then check the logs and reward files under `verifier/`. Some scripts write zero even when dependency installation fails. Verify that the tests actually ran.
 
-Remote solvers must deliver files into the environment. AgentBundle Dify Harness currently returns text without syncing workflow files to EnvironmentSession. Dify Office YAML demonstrates configuration only; full Office file evaluation requires simpleagent or file-capable AgentBundle.
+Remote solvers must deliver files into the environment. Dify Harness currently returns text without syncing workflow files to EnvironmentSession. Dify Office YAML demonstrates configuration only; full Office file evaluation requires simpleagent or file-capable DSH.
 
 ## Ray, Metrics, and Extensions
 

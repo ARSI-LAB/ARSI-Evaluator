@@ -1,3 +1,5 @@
+import { mergeServers } from "./capabilities.js";
+import { type SkillSnapshot, skillProvenance } from "./resources.js";
 import type { NativeRuntimeProvider } from "../../../runtimes/shared/native-solver-source.js";
 import { parseAgentOptions, type AgentLimits } from "./agent-limits.js";
 import { randomUUID } from "node:crypto";
@@ -43,7 +45,7 @@ export class NativeCodeSolver implements Solver {
   private readonly endpoint: string;
 
   constructor(private readonly name: NativeCodeName, private readonly binding: HarnessBinding, private readonly config: NativeCodeConfig = {},
-    private readonly provider?: NativeRuntimeProvider) {
+    private readonly provider?: NativeRuntimeProvider, private readonly resources?:SkillSnapshot) {
     const { model } = binding;
     if (!("native" in binding) && (!["openai-completions", "openai-responses", "anthropic-messages"].includes(model.api ?? ""))) {
       throw new TypeError(`${name} requires api: openai-completions, openai-responses or anthropic-messages`);
@@ -66,7 +68,7 @@ export class NativeCodeSolver implements Solver {
     signal.throwIfAborted();
     const { maxTurns, ...policy } = this.config;
     const patch = !this.provider && (this.name === "kimicode" || this.name === "minimaxcode") ? await lockedCliPatch(this.name) : undefined;
-    return { ...authenticationEvidence(this.binding), ...toolPolicyProvenance(policy, this.binding.model.nativeAuth ? "kimicode-native" : `${this.name}-native-model-relay`),
+    return { ...skillProvenance(this.resources), ...authenticationEvidence(this.binding), ...toolPolicyProvenance(policy, this.binding.model.nativeAuth ? "kimicode-native" : `${this.name}-native-model-relay`),
       ...(this.provider ? await this.provider.provenance(signal) : { harnessVersion: nativeCodeVersions[this.name] }),
       ...(patch ? { capabilityPatchSha256: patch.digest } : {}),
       harnessEntry: this.name === "minimaxcode" ? "exec" : "acp",
@@ -97,7 +99,7 @@ export class NativeCodeSolver implements Solver {
         env: { NODE_USE_ENV_PROXY: "1" },
         input: Buffer.from(JSON.stringify({ native: login?.input, apiKey: auth?.value, api: model.api, baseUrl, model: model.name,
           maxTokens: model.maxTokens, contextWindow: model.contextWindow, reasoningEffort: model.reasoningEffort,
-          toolPolicy: sessionToolPolicy(this.name, this.config, session), outputDir: session.executionOutputDir, skillsDirectories: input.skillsDirectories, mcpServers: input.mcpServers,
+          toolPolicy: sessionToolPolicy(this.name, this.config, session), outputDir: session.executionOutputDir, homeFiles: this.resources?.extra?.filter(f=>/^(instructions|subagents)\//u.test(f.path)), pluginFiles: this.resources?.extra?.filter(f=>f.path.startsWith("plugins/")), solverSkills:this.resources?.skills, skillsDirectories: input.skillsDirectories, mcpServers: mergeServers(input.mcpServers, this.resources?.servers),
           fetchNetwork: typeof session.executionNetwork === "object"
             ? { allowedHosts: normalizeAllowedHosts(session.executionNetwork.allowedHosts) } : session.executionNetwork ?? "bridge", maxTurns: this.config.maxTurns, prompt: input.prompt,
           supportsImages: model.inputModalities?.includes("image") ?? false,

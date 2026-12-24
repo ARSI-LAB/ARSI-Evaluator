@@ -10,6 +10,8 @@ export interface HarnessBenchmark extends UnitSource<PreparedTask> {
   /** Benchmark-owned reward selection and stop rules after each ordered step. */
   evaluateSteps?(task: PreparedTask, results: AttemptStepResult[]): { verdict: VerifyResult | null; continue: boolean };
   readonly verificationRuntime?: VerificationRuntime;
+  /** Grade a workspace without constructing a synthetic solver response. */
+  verifyPatch?(task: PreparedTask, session: EnvironmentSession, signal: AbortSignal): Promise<VerifyResult>;
   /** Validate a response. Throw VerificationError to retain incomplete evidence without a score. */
   verify(
     task: PreparedTask,

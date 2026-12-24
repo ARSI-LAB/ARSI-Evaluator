@@ -4,10 +4,10 @@ import { cp, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promi
 import { join, resolve } from "node:path";
 import { expect, test } from "vitest";
 import { LocalEnvironment } from "../../src/plugins/environments/local/environment.js";
-import { AgentBundleSolver } from "../../src/domains/harness/solvers/agentbundle.js";
+import { HermesSolver } from "../../src/domains/harness/solvers/hermes.js";
 
 // ── 可配置项（均可被环境变量覆盖，便于复用其它任务/模型）────────────────
-const bundlePath = process.env.HERMES_BUNDLE_PATH ?? resolve("tests/fixtures/agentbundle/hermes");
+const resourcePath = process.env.HERMES_RESOURCES_PATH ?? resolve("tests/fixtures/harness-resources/hermes");
 const taskDir = process.env.WORKBUDDY_TASK_DIR ?? resolve(".cache/workbuddy/datasets",
   "89d4480b483ca2e0555ba96cc7d73c16c78802b17cd822044d5f7f27ab0558bf", "wb-bench-office-v1.0/tasks/analyst-forecast-extract-L3-018");
 const modelName = process.env.MODEL_NAME ?? "qwen3.8-flash";
@@ -61,7 +61,7 @@ async function dockerScore(workdir: string): Promise<number> {
   }
 }
 
-test("AgentBundleSolver 用真实模型解真实 office 任务，官方 docker verifier 打出真实分", async () => {
+test("HermesSolver 用真实模型解真实 office 任务，官方 docker verifier 打出真实分", async () => {
   const apiKey = process.env.OPENAI_API_KEY;
   if (!apiKey) throw new Error("缺少 OPENAI_API_KEY（真实模型调用需要）");
 
@@ -76,7 +76,7 @@ test("AgentBundleSolver 用真实模型解真实 office 任务，官方 docker v
   await mkdir(extracted, { recursive: true });
   run("tar", ["xzf", join(taskDir, "environment", "workspace.tar.gz"), "-C", extracted]);
 
-  const solver = new AgentBundleSolver(bundlePath, {
+  const solver = new HermesSolver(resourcePath, {
     name: modelName,
     endpoint: modelEndpoint,
     provider: null,

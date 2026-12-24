@@ -22,6 +22,12 @@
 
 Solver 可提供离线运行时检查和 Ray 文件清单。运行时适配器识别来源并生成 `RuntimeInstallation`，环境负责在目标平台安装和运行探针。Ray 按内容摘要分发文件，工作节点在创建 Solver 前解析运行时来源。
 
+### 原生 Solver 与优化器的边界
+
+[Solver 注册表](../../src/domains/harness/solvers/index.ts)从所选 Solver 获取来源适配器。[扩展声明](../../src/domains/harness/solvers/extensions)定义可用资源、校验方式和工具开关。需要安装原生资源的适配器在各自的 `src/runtimes/<name>/assets/` 中维护检查与安装入口。工作节点只接收本次执行需要的文件。共享模块负责目录安全、摘要、文件复制和进程管理。新增一种布局时，在对应适配器中实现，保持其他 Solver 的安装路径独立。
+
+Evaluator 可以单独从 YAML 运行。与 ARSI 配合时，Application 管理候选、可编辑范围、独立交付、写回与回滚。Evaluator Binding 将候选映射到公开配置，组织评测并读取结果。所选 Solver 负责解析程序来源、构建、加载原生资源和记录执行证据。文件摘要可验证传输内容，安装回执可验证准备步骤。核实某项能力是否被使用还需要检查运行轨迹中的调用和返回值。
+
 ## 目录职责
 
 | 位置 | 负责的行为与主要入口 |
@@ -33,7 +39,7 @@ Solver 可提供离线运行时检查和 Ray 文件清单。运行时适配器�
 | [core/](../../src/core) | 定义组件契约；执行来源锁定、选题、准备、调度、attempt、恢复、结果和产物处理 |
 | [domains/](../../src/domains) | 各领域的 Protocol、Benchmark、执行组件、专用指标及报告表格。shared 保存多个领域复用的分步执行逻辑。 |
 | [plugins/](../../src/plugins) | 组合注册入口及通用环境、调度、存储、指标和报告 |
-| [runtimes/](../../src/runtimes) | 保存特定外部程序的安装描述、调用桥接、输入输出协议和资源，如 Pi、DSH、AgentBundle、AgentX |
+| [runtimes/](../../src/runtimes) | 保存特定外部程序的安装描述、调用桥接、输入输出协议和资源，如 Pi、DSH、Hermes、AgentX |
 | [infrastructure/](../../src/infrastructure) | 实现进程、Shell、容器、网络、数据下载、安装锁、IPC、传输和摘要读取等 I/O 能力 |
 
 core 的契约位于 `contracts/`；执行在 `execution/`，准备在 `preparation/`，恢复和补测资格在 `recovery/`，选题在 `selection/`，结果和来源规则在 `results/`，文件清单与轨迹在 `artifacts/`。完整目录树见[仓库目录结构](../../AGENTS.md#仓库目录结构)。
@@ -213,9 +219,19 @@ Tracer 通过协议声明的位置跟踪运行中的轨迹，归档后从 `files
 
 ### Solver 运行时输入
 
-Cordis Solver 工厂注入运行时提供者。各 CLI 的 `adapter.ts` 描述来源、入口和探针，构建脚本放在自身 `assets`。共享解析逻辑按 Git 清单或目录收集文件，按需生成依赖锁。安装描述与来源记录共享一次解析，临时目录由插件生命周期释放。Pi SDK 由 SimpleAgent 和 AgentBundle 共用，Bundle 身份与 Harness 身份分别校验。
+Cordis Solver 工厂注入运行时提供者。各 CLI 的 `adapter.ts` 描述来源、入口和探针，构建脚本放在自身 `assets`。共享解析逻辑按 Git 清单或目录收集文件，按需生成依赖锁。安装描述与来源记录共享一次解析，临时目录由插件生命周期释放。SimpleAgent 和 Pi Solver 共用 Pi SDK。各个 Solver 分别校验原生资源、运行时来源和依赖身份。
 
 提交端通过 `solverRuntimeInput` 准备运行时输入。支持版本选择的适配器在省略配置或指定 `latest` 时查询发布源，把具体版本、安装锁或源码提交一起归档。静态检查只展示选择策略，Worker、续跑和补测不再查询最新版本。可移植配置保留选择语义，归档摘要和相对入口通过 `solverRuntime` 传输。协调端和节点显式注入 `solverRuntimeBinding`。通用 `resolvePath` 只解析实验路径。运行目录保留私有归档供补测，Jobs 网关不将其作为普通报告文件下载。Worker 严格核对完整来源记录，续跑在来源与依赖相同时允许更新启动器。
+
+### Harness 模型用量
+
+运行时以求解为边界采集原生模型流、回调或模型代理响应，覆盖同一路径的子 Agent。`SolveResult.usage` 返回一组一致的数值，`observations.tokenAccounting` 记录来源和完整性。模型代理的 `requests` 统计需要核算的请求，`reported` 统计已收到最终用量的请求，可选的 `provisional` 统计仅有中间用量的请求。后续累计帧只替换同一请求的贡献。确认终态时将该请求从临时计数转入最终计数。
+
+模型代理在发送时登记请求，排除计数接口。先解析失败响应中的用量，再排除未上报用量的明确拒绝。正常结束用 `finish()` 停止接收新请求并最多等待 5 秒，强制关闭用 `close()` 中止在途请求。代理和 DSH 通过原子替换写入 `agent/model-usage.json`。DSH 在交出用量帧前保存快照，DeepAgents 按模型运行 ID 更新累计用量。Hermes 和 JiuwenSwarm 从完整 stderr 流中提取控制记录，诊断日志单独限长。
+
+超时后继续评分会生成占位结果，和未返回结果一样需要恢复计数。Claude Code 失败时优先保存 `modelUsage`，缺失时按消息 ID 合并重复快照。ATIF v1.7 的 `final_metrics.extra.authoritative` 标记已核对的 Token 合计，恢复时直接采用它，避免重复的助手步骤放大用量。多步任务先逐步恢复并核对各字段，再汇总，不能用最后一步的检查点覆盖合计。
+
+`collectAttemptAccounting` 保留已核定的用量，避免重复的 ATIF 明细放大总数。多步任务按步骤汇总。未完成或缺少完整证据的尝试保留已知值并标记不完整。统计与重试口径见[结果指南](../users/reference/results.zh-CN.md)。
 
 ## 补测、Ray 与 Docker
 

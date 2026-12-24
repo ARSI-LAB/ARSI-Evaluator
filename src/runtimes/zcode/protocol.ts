@@ -4,7 +4,7 @@ import type { AttemptContext } from "../../core/contracts/component.js";
 import { classifyError } from "../../core/errors/classify.js";
 import { redactDiagnostic } from "../../core/errors/diagnostics.js";
 import { EvaluatorError } from "../../core/errors/evaluator-error.js";
-import { consumeCliJsonl, record, tokenCount, type CliEvent } from "../shared/cli-jsonl.js";
+import { cliUsage, consumeCliJsonl, record, type CliEvent } from "../shared/cli-jsonl.js";
 
 export function consumeZCode(handle: ProcessHandle, context: AttemptContext, secrets: readonly string[]): Promise<SolveResult> {
   let rootSession: string | undefined;
@@ -48,11 +48,7 @@ export function consumeZCode(handle: ProcessHandle, context: AttemptContext, sec
       if (typeof result.response !== "string") {
         throw new EvaluatorError("SOLVER_PROTOCOL_INVALID", "ZCode result is missing its response");
       }
-      const usage = record(result.usage);
-      return { finalText: result.response, usage: {
-        inputTokens: tokenCount(usage?.inputTokens), outputTokens: tokenCount(usage?.outputTokens),
-        totalTokens: tokenCount(usage?.totalTokens),
-      } };
+      return { finalText: result.response, usage: cliUsage(result.usage) };
     },
   });
 }

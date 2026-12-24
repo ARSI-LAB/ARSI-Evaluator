@@ -9,7 +9,7 @@ afterEach(async () => { await Promise.all(roots.splice(0).map(root => rm(root, {
 
 async function fixture(): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), "evaluator-checkout-build-")); roots.push(root);
-  for (const dir of ["src", "scripts", "dist", "bin", "src/infrastructure/ray/python", "src/application/ray/entries", "src/domains/harness/verifiers/python/runtime", "src/runtimes/pi", "src/runtimes/dsh/assets", "src/runtimes/deepagents/assets", "src/runtimes/dify/assets", "src/runtimes/jiuwenswarm/assets", "src/runtimes/agentbundle/assets", "src/domains/harness/benchmarks/profiles", "src/domains/inference-engine/benchmarks/profiles", "src/domains/operator/benchmarks/profiles"]) await mkdir(join(root, dir), { recursive: true });
+  for (const dir of ["src", "scripts", "dist", "bin", "src/infrastructure/ray/python", "src/application/ray/entries", "src/domains/harness/verifiers/python/runtime", "src/runtimes/pi/assets", "src/runtimes/dsh/assets", "src/runtimes/deepagents/assets", "src/runtimes/dify/assets", "src/runtimes/jiuwenswarm/assets", "src/runtimes/shared/assets", "src/domains/harness/benchmarks/profiles", "src/domains/inference-engine/benchmarks/profiles", "src/domains/operator/benchmarks/profiles"]) await mkdir(join(root, dir), { recursive: true });
   await writeFile(join(root, "package.json"), JSON.stringify({ type: "module" }));
   await writeFile(join(root, "package-lock.json"), JSON.stringify({ packages: { "": {} } }));
   await mkdir(join(root, "src/infrastructure/network"), { recursive: true });
@@ -36,9 +36,13 @@ async function fixture(): Promise<string> {
   await mkdir(join(root, "src/runtimes/shared/assets"), { recursive: true });
   await cp(new URL("../../src/runtimes/shared/request-timing.mjs", import.meta.url),
     join(root, "src/runtimes/shared/request-timing.mjs"));
+  await cp(new URL("../../src/runtimes/shared/assets/model-relay.mjs", import.meta.url),
+    join(root, "src/runtimes/shared/assets/model-relay.mjs"));
   await writeFile(join(root, "src/runtimes/shared/assets/reasoning_effort.py"), "# Shared effort fixture\n");
   await writeFile(join(root, "src/runtimes/shared/assets/stage-attachments.mjs"), "export {};\n");
   await writeFile(join(root, "src/runtimes/pi/model-defaults.json"), "{}\n");
+  await cp(new URL("../../src/runtimes/pi/assets/resources.mjs", import.meta.url),
+    join(root, "src/runtimes/pi/assets/resources.mjs"));
   await mkdir(join(root, "src/runtimes/agentx/assets"), { recursive: true });
   await writeFile(join(root, "src/runtimes/agentx/assets/runner.py"), "# AgentX bridge fixture\n");
   await mkdir(join(root, "src/runtimes/sglang-gr/assets"), { recursive: true });
@@ -46,7 +50,10 @@ async function fixture(): Promise<string> {
   await mkdir(join(root, "src/runtimes/hermes/assets"), { recursive: true });
   await writeFile(join(root, "src/runtimes/hermes/assets/runner.py"), "# Hermes output capture fixture\n");
   for (const name of ["worker.py", "workbuddy.py", "Dockerfile", "build-runtime.py"]) await writeFile(join(root, "src/domains/harness/verifiers/python/runtime", name), "fixture\n");
-  await writeFile(join(root, "src/runtimes/agentbundle/assets/run.mjs"), "export {};\n");
+  for (const file of ["resource-tree.mjs", "resource-tree.d.mts", "stage-files.mjs"]) {
+    await cp(new URL("../../src/runtimes/shared/" + file, import.meta.url),
+      join(root, "src/runtimes/shared", file));
+  }
   for (const name of ["jobs-entry", "jobs-gateway", "jobs-retry-entry"]) await writeFile(join(root, `src/application/ray/entries/${name}.mjs`), "export {};\n");
   for (const name of ["cli-bootstrap.mjs", "package-runtime.mjs"]) await cp(new URL(`../../scripts/${name}`, import.meta.url), join(root, `scripts/${name}`));
   await cp(new URL("../../scripts/checkout-build.mjs", import.meta.url), join(root, "scripts/checkout-build.mjs")).catch((error: NodeJS.ErrnoException) => { if (error.code !== "ENOENT") throw error; });

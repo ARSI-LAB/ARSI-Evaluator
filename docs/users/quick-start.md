@@ -115,7 +115,7 @@ The command above assumes exactly one run in the output directory. With multiple
 ## Next Steps
 
 - [Daily operations](usage.md): task selection, concurrency, timeouts, result files, errors, and CLI commands.
-- [Solvers and model services](solvers.md): AgentBundle, independent judges, Dify, and AgentX.
+- [Solvers and model services](solvers.md): DSH, independent judges, Dify, and AgentX.
 - [Terminal-Bench 4.0](quick-start/terminalbench.md): run Docker terminal tasks with existing YAML. See [Harbor](benchmarks/harbor.md) for Office, Code, Web, Security, and DeepSWE.
 - [AgentX performance](quick-start/agentx.md): configure long-context services, tokenizer, and collection, then check configuration and run a formal measurement.
 - [User guide](README.md): all capabilities and dedicated guides.

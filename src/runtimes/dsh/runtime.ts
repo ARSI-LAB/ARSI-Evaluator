@@ -9,30 +9,30 @@ import { maxSatisfying, satisfies, validRange } from "semver";
 import type { RuntimeInstallation } from "../../core/contracts/environment.js";
 import type { NetworkAccess } from "../../core/contracts/network.js";
 import { canonicalJson } from "../../core/results/run-manifest.js";
-import { agentBundleRuntimeFiles, agentBundleVersionProbe, hashRuntimeSource } from "../agentbundle/runtime-files.js";
-import { AgentBundleError } from "../agentbundle/cli.js";
-import { assertHarnessVersionCompatible } from "../agentbundle/sdk.js";
+import { stagingFiles, stagingProbe, hashRuntimeSource } from "../shared/runtime-files.js";
+import { RuntimeError } from "../shared/runtime-process.js";
+import { assertHarnessVersionCompatible } from "../shared/version-range.js";
 import { packageManagerCli } from "../../infrastructure/network/package-manager.js";
 import { withNpmRegistryFallback } from "../../infrastructure/network/package-mirror.mjs";
 import { redactDiagnostic } from "../../core/errors/diagnostics.js";
 import { inspectLocalDsh, type LocalDsh } from "./local-runtime.js";
 
-export type DshBundleRuntime = { installation: RuntimeInstallation; version: string; localDsh?: LocalDsh; directory?: string };
+export type DshRuntime = { installation: RuntimeInstallation; version: string; localDsh?: LocalDsh; directory?: string };
 
-export async function describeDshBundleRuntime(
+export async function describeDshRuntime(
   environment: string | undefined,
   signal: AbortSignal,
   versionRange: string,
-  previous?: DshBundleRuntime,
+  previous?: DshRuntime,
   network?: NetworkAccess,
   lockedVersion?: string,
-): Promise<DshBundleRuntime> {
+): Promise<DshRuntime> {
   if (environment === "docker") {
     const version = lockedVersion ?? previous?.version ?? await selectDshVersion(versionRange, async () => {
       const stdout = await npm(["view", "@deepseek-ai/dsh", "versions", "--json"], signal, network);
       const versions: unknown = JSON.parse(stdout);
       if (!Array.isArray(versions) || !versions.every((version): version is string => typeof version === "string"))
-        throw new AgentBundleError("ENV_RUNTIME_INSTALL_FAILED", "npm returned an invalid DSH version list");
+        throw new RuntimeError("ENV_RUNTIME_INSTALL_FAILED", "npm returned an invalid DSH version list");
       return versions;
     });
     assertHarnessVersionCompatible(version, versionRange);
@@ -52,7 +52,7 @@ export async function describeDshBundleRuntime(
     }
   }
   if (environment && environment !== "local")
-    throw new AgentBundleError("ENV_RUNTIME_INSTALL_FAILED", "DSH reuse supports local or docker environments");
+    throw new RuntimeError("ENV_RUNTIME_INSTALL_FAILED", "DSH reuse supports local or docker environments");
   const localDsh = previous?.localDsh ?? await inspectLocalDsh(process.env, signal);
   const outputHook = dshOutputRuntimeFile();
   const mediaRunner = { source: fileURLToPath(new URL("./assets/multimodal-runner.mjs", import.meta.url)), target: "dsh-multimodal-runner.mjs" };
@@ -61,11 +61,12 @@ export async function describeDshBundleRuntime(
   await hashRuntimeSource(hash, mediaRunner.source, signal);
   const toolPolicy = dshToolPolicyRuntimeFile();
   await hashRuntimeSource(hash, toolPolicy.source, signal);
-  for (const file of searchFiles()) await hashRuntimeSource(hash, file.source, signal);
+  const staging = await stagingFiles(new URL("./assets/install.mjs", import.meta.url));
+  for (const file of [...staging, ...supportFiles()]) await hashRuntimeSource(hash, file.source, signal);
   return { localDsh, version: localDsh.version, installation: {
     id: `external-dsh:${JSON.stringify(localDsh)}:${hash.digest("hex")}`,
     cacheName: "dsh-external",
-    files: [...await agentBundleRuntimeFiles(), outputHook, mediaRunner, toolPolicy, ...searchFiles()], commands: [], probes: [agentBundleVersionProbe()],
+    files: [...staging, outputHook, mediaRunner, toolPolicy, ...supportFiles()], commands: [], probes: [stagingProbe("dsh/assets/install.mjs")],
   } };
 }
 
@@ -77,11 +78,11 @@ const execFileAsync = promisify(execFile);
 export async function selectDshVersion(versionRange: string, published: () => Promise<string[]>): Promise<string> {
   const range = validRange(versionRange.replaceAll(",", " "));
   if (range === null)
-    throw new AgentBundleError("ENV_RUNTIME_INSTALL_FAILED", `invalid DSH harness version range: ${JSON.stringify(versionRange)}`);
-  if (satisfies(DSH_VERSION, range)) return DSH_VERSION;
+    throw new RuntimeError("ENV_RUNTIME_INSTALL_FAILED", `invalid DSH harness version range: ${JSON.stringify(versionRange)}`);
+  if (versionRange === "*" || satisfies(DSH_VERSION, range)) return DSH_VERSION;
   const version = maxSatisfying(await published(), range);
   if (version === null)
-    throw new AgentBundleError("ENV_RUNTIME_INSTALL_FAILED", `no published DSH version satisfies ${JSON.stringify(versionRange)}`);
+    throw new RuntimeError("ENV_RUNTIME_INSTALL_FAILED", `no published DSH version satisfies ${JSON.stringify(versionRange)}`);
   return version;
 }
 
@@ -107,15 +108,16 @@ async function npm(args: string[], signal: AbortSignal, network?: NetworkAccess,
     return result.stdout;
   } catch (cause) {
     signal.throwIfAborted();
-    throw new AgentBundleError("ENV_RUNTIME_INSTALL_FAILED", `npm ${args[0]} failed while preparing DSH`, { cause });
+    throw new RuntimeError("ENV_RUNTIME_INSTALL_FAILED", `npm ${args[0]} failed while preparing DSH`, { cause });
   }
 }
 export function dshOutputRuntimeFile(): { source: string; target: string } {
   return { source: fileURLToPath(new URL("./assets/output-hook.mjs", import.meta.url)), target: "dsh-output-hook.mjs" };
 }
 
-function searchFiles() {
-  return ["runtimes/dsh/assets/search.mjs", "infrastructure/network/web-search.mjs", "infrastructure/network/web-fetch.mjs"].map(target => ({
+function supportFiles() {
+  return ["runtimes/dsh/assets/relay.mjs", "runtimes/shared/assets/model-relay.mjs",
+    "runtimes/dsh/assets/usage.mjs", "runtimes/dsh/assets/search.mjs", "infrastructure/network/web-search.mjs", "infrastructure/network/web-fetch.mjs"].map(target => ({
     source: fileURLToPath(new URL("../../" + target, import.meta.url)), target,
   }));
 }
@@ -131,9 +133,9 @@ export async function dshRuntimeInstallation(signal: AbortSignal, version = DSH_
     { source: directory ? join(directory, "package-lock.json") : fileURLToPath(new URL("./assets/runtime-lock.json", import.meta.url)), target: "package-lock.json" },
     dshOutputRuntimeFile(),
     dshToolPolicyRuntimeFile(),
-    ...searchFiles(),
+    ...supportFiles(),
     { source: fileURLToPath(new URL("./assets/multimodal-runner.mjs", import.meta.url)), target: "dsh-multimodal-runner.mjs" },
-    ...await agentBundleRuntimeFiles(),
+    ...await stagingFiles(new URL("./assets/install.mjs", import.meta.url)),
   ];
   const hash = createHash("sha256").update("dsh-runtime-sdk-1");
   for (const file of files) {
@@ -162,7 +164,7 @@ export async function dshRuntimeInstallation(signal: AbortSignal, version = DSH_
           `const fs=require('node:fs');for(const [p,v] of ${JSON.stringify([["@deepseek-ai/dsh", version], ["@deepseek-ai/dsh-headless", version], ["pnpm", PNPM_VERSION]])}){if(JSON.parse(fs.readFileSync('node_modules/'+p+'/package.json','utf8')).version!==v)throw Error('runtime version mismatch: '+p)}`,
         ],
       },
-      agentBundleVersionProbe(),
+      stagingProbe("dsh/assets/install.mjs"),
     ],
   };
   hash.update(canonicalJson({ commands: recipe.commands, probes: recipe.probes }));

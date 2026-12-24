@@ -42,7 +42,9 @@ To inspect a saved run, start `arsi-evaluator tracer serve`. Choose **Open Direc
 
 Confirming the final turn requires a committed, completed attempt with a complete, sealed sequence of SDK calls. A truncated answer with text counts towards percentiles and carries a truncation flag. Confirmed answers without text are counted separately. Missing turns, omitted requests and legacy timing records leave the final turn unconfirmed. Coverage counts attempts with a measured first final text out of all committed attempts with requests recorded at the SDK layer.
 
-When forwarding a raw response stream, HTTP layer collection inspects at most the first 64 KiB and stops at the first effective delta. Later first-text timing and usage may be unavailable. Successful, fully observed streams with more than one output token support estimated TPOT, `(E2E − TTFT) / (output tokens − 1)`. Output rate divides output tokens by total request seconds. Fixed gap buckets give approximate percentile bounds for chunks. Individual token timing cannot be recovered.
+HTTP timing reuses the gateway's decoded events and usage counters. Prefix-only observation stops at the first effective delta or 64 KiB, whichever comes first. Later first-text timing and usage may be unavailable. The gateway does not report a second timing record for requests timed by the SDK. Request details cover observed calls only. Use the evaluation result for total token usage across the solve.
+
+Successful, fully observed streams with more than one output token support estimated TPOT, `(E2E − TTFT) / (output tokens − 1)`. Output rate divides output tokens by total request seconds. Fixed gap buckets give approximate percentile bounds for chunks. Individual token timing cannot be recovered.
 
 **A dash means unavailable.** Historical ATIF alone, missing usage, non-streaming calls or unconfigured device sampling leave some metrics unknown. Remote execution may only supply observations on final result transfer. After a disconnect, reimport [saved evidence](reference/artifacts.md#request-observations). Single-file snapshots include aggregates and up to 200 request and 200 attempt details. Use the Collector for filtering and paging through all records.
 
@@ -52,7 +54,7 @@ A `unitId` can have multiple attempts within a run. Match `attemptId` to the sav
 
 Tracer follows the live trajectory declared by the protocol. Directory imports use purposes and formats in `files.json` to locate ATIF-v1.7 traces and AgentX summaries. Merged trajectories take precedence over individual steps. Find tool calls in `steps[].tool_calls` and results in `observation.results`. A performance pass may store its trace under `performance/driver/trajectory.json`.
 
-During ordinary attempts, Hermes and DeepAgents Bundles that use Evaluator's middleware publish trajectory updates as they run. A tool call can appear in **Trajectory** before its result arrives. The waterfall uses captured tool times when both endpoints came from the runtime. Otherwise it uses the existing timing for the step. DeepAgents Bundles that omit the middleware publish their trajectory from the final graph messages.
+During ordinary attempts, Hermes and DeepAgents graphs that use Evaluator's middleware publish trajectory updates as they run. A tool call can appear in **Trajectory** before its result arrives. The waterfall uses captured tool times when both endpoints came from the runtime. Otherwise it uses the existing timing for the step. DeepAgents graphs that omit the middleware publish their trajectory from the final graph messages.
 
 **Feedback** shows rule-based diagnostics and suggested actions. When LLM analysis identifies a specific step, select **Locate step** to open it in the trajectory waterfall.
 

@@ -1,3 +1,5 @@
+import { patchReplay, replayOptions } from "./patch-replay.js";
+import { patchSource } from "./patch-source.js";
 import { requirements } from "../diagnostics.js";
 import { reporting } from "../reporting.js";
 import { harnessConfiguration, harnessOptions } from "../configuration.js";
@@ -34,9 +36,24 @@ export async function apply(ctx: Context): Promise<void> {
         }
       }
     },
-    components: { solver: { contract: solverContract, runtime: true, default: "simpleagent", service: "required" },
+    components: { solver: { contract: solverContract, runtime: true, default: "simpleagent", service: "required", serviceOptionalFor: ["custom"] },
       verifier: { contract: verifierContract, required: false } },
     results: { codec: harnessProtocol.codec }, execution: { create: () => harnessProtocol },
+  });
+  ctx.evaluator.registerDomain({ name: "patch-replay", version: "1", components: {},
+    results: { codec: patchReplay.codec }, execution: { create: () => patchReplay },
+    configuration: {
+      normalize({ source, evaluation }) {
+        if (source.services !== undefined || source.gateways !== undefined)
+          throw new TypeError("patch-replay does not use model services");
+        return { protocolOptions: replayOptions(evaluation) };
+      },
+      validateOptions: replayOptions,
+      validateResolved(config) {
+        if (config.scheduler.name !== "local")
+          throw new TypeError("patch-replay requires the local scheduler to read the source run");
+      },
+    },
   });
   for (const profile of await readProfileDirectory(new URL("./profiles/", import.meta.url))) ctx.evaluator.registerProfile(profile);
   ctx.evaluator.register("benchmark", "officeqa-pro-v2", parseOfficeQAProV2Config, (config, runtime) =>
@@ -58,8 +75,20 @@ export async function apply(ctx: Context): Promise<void> {
     "benchmark",
     "harbor",
     parseHarborConfig,
-    (config, runtime) => new HarborBenchmark({ ...config, cacheDir: runtime.resolvePath(config.cacheDir),
-      ...(config.source?.kind === "local" ? { source: { ...config.source, path: runtime.resolvePath(config.source.path) } } : {}) }, undefined, runtime.components?.has("verifier") ? componentValue(runtime.components, "verifier", verifierContract) : undefined, harnessOptions(runtime.protocolOptions), runtime.hardware, runtime.network),
+    (config, runtime) => {
+      const replay = runtime.protocolOptions?.sourceRun === undefined ? null : replayOptions(runtime.protocolOptions);
+      const options = replay ? {} : harnessOptions(runtime.protocolOptions);
+      if (config.grading && (runtime.environmentName !== "docker" || options.scoreAfterSolveTimeout === false ||
+        runtime.components?.has("verifier") || options.includeTaskAnswer ||
+        (options.solveTimeoutSeconds ?? 3000) !== 3000 || (options.verifyTimeoutSeconds ?? 3000) !== 3000))
+        throw new TypeError("Locked patch grading requires Docker, the task verifier and scoring after timeout");
+      if (replay && !config.grading) throw new TypeError("Benchmark does not support patch replay");
+      const benchmark = new HarborBenchmark({ ...config, cacheDir: runtime.resolvePath(config.cacheDir),
+        ...(config.source?.kind === "local" ? { source: { ...config.source, path: runtime.resolvePath(config.source.path) } } : {}) },
+        undefined, runtime.components?.has("verifier") ? componentValue(runtime.components, "verifier", verifierContract) : undefined,
+        options, runtime.hardware, runtime.network);
+      return replay ? patchSource(benchmark, runtime.resolvePath(replay.sourceRun)) : benchmark;
+    },
     harborConfigTransport,
   );
   for (const { definition, source } of DEFINED_BENCHMARKS) {

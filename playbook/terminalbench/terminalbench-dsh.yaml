@@ -1,0 +1,13 @@
+services:
+  default:
+    model: ${MODEL_NAME}
+    base_url: ${MODEL_ENDPOINT}
+    api_key: ${MODEL_API_KEY}
+benchmark:
+  name: terminalbench
+  version: "2.0"
+run:
+  timeoutSeconds: 3600
+evaluation:
+  solver:
+    name: dsh

@@ -7,8 +7,13 @@ import { fileInfo, installedPackageDigest, readPackage } from "./runtime-source.
 
 // Hash only Evaluator-owned files and build instructions, without temporary paths or payload bytes.
 export function recipeIdentity(installation: RuntimeInstallation, inventory: RuntimeInventory,
-  payload: RuntimeInstallation["files"]): string {
+  payload: RuntimeInstallation["files"], resourceRoot?: string): string {
   const targets = new Set(payload.map(file => file.target));
+  // Staged resources already have an independent content identity. Keep the
+  // installer, commands, probes and all other files in the recipe digest.
+  if (resourceRoot) for (const file of inventory.files) {
+    if (file.target.startsWith(resourceRoot + "/")) targets.add(file.target);
+  }
   return fingerprintConfig({
     commands: inventory.commands,
     probes: inventory.probes,

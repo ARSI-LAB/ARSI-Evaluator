@@ -1,37 +1,67 @@
-import { meterValue } from "../../core/results/meters.js";
-import { coverage, definition, metricFile } from "./files.js";
+import { baseTokens, sumModels, tokenDetails } from "../../core/results/usage.js";
+import { definition, metricFile } from "./files.js";
 import type { Metrics } from "../../core/contracts/metrics.js";
-import type { ResultSnapshot, Usage } from "../../core/contracts/result.js";
+import type { AttemptRecord, ResultSnapshot } from "../../core/contracts/result.js";
 import { selectedRecords } from "./records.js";
 
-export function computeUsage(snapshot: ResultSnapshot) {
-  const records = selectedRecords(snapshot);
-  const sum = (field: keyof Usage) => {
-    const known = records
-      .map(record => meterValue(record.accounting, field))
-      .filter((value): value is number => value !== null && value !== undefined);
-    const total = known.reduce((sum, value) => sum + value, 0);
-    if (!Number.isSafeInteger(total) || total < 0) throw new Error(`Invalid ${field} sum`);
-    return { total: known.length ? total : null, covered: known.length };
+export function summarizeUsage(records: readonly AttemptRecord[], selected: number) {
+  const meter = (record: AttemptRecord, id: string, unit = "token") =>
+    record.accounting?.observations.find(m => m.id === id && m.source === "executor" && m.unit === unit && !m.stage);
+  const sum = (field: string, unit = "token") => {
+    let total = 0, covered = 0, partialAttempts = 0;
+    for (const record of records) {
+      const m = meter(record, field, unit);
+      if (m?.value == null) continue;
+      total += m.value;
+      covered++;
+      if (!m.complete || !record.accounting?.complete) partialAttempts++;
+    }
+    if (!Number.isFinite(total) || (unit === "token" && !Number.isSafeInteger(total)) || total < 0)
+      throw new Error(`Invalid ${field} sum`);
+    return { total: covered ? total : null, covered, partialAttempts };
   };
+  const complete = records.filter(record => record.accounting?.complete && baseTokens.every(key => {
+    const m = meter(record, key);
+    return m?.complete && m.value != null;
+  })).length;
+  const inputTokens = sum("inputTokens");
+  const cacheReadTokens = sum("cacheReadTokens");
+  // Never subtract unmatched populations, even if the coverage counts coincide.
+  const paired = records.every(record => {
+    const input = meter(record, "inputTokens")?.value;
+    const cached = meter(record, "cacheReadTokens")?.value;
+    return input == null ? cached == null : cached != null && cached <= input;
+  });
+  const input = inputTokens.total, cached = cacheReadTokens.total;
+  const modelUsage = sumModels(records.flatMap(record => record.accounting ?? []));
   return {
-    selected: snapshot.run.units.length,
-    recorded: records.length,
-    inputTokens: sum("inputTokens"),
-    outputTokens: sum("outputTokens"),
-    totalTokens: sum("totalTokens"),
+    selected, recorded: records.length, incompleteRecords: selected - complete, inputTokens, outputTokens: sum("outputTokens"), totalTokens: sum("totalTokens"),
+    cacheReadTokens, cacheWriteTokens: sum("cacheWriteTokens"), reasoningTokens: sum("reasoningTokens"),
+    costUsd: sum("cost", "USD"), ...(modelUsage && { modelUsage }),
+    uncachedInputTokens: paired && input != null && cached != null ? input - cached : null,
+    cacheHitRate: paired && input && cached != null ? cached / input : null,
+    tokenAccountingCompleteness: selected ? complete / selected : null,
   };
+}
+
+export function computeUsage(snapshot: ResultSnapshot) {
+  return summarizeUsage(selectedRecords(snapshot), snapshot.run.units.length);
 }
 
 export class UsageMetrics implements Metrics {
   readonly name = "usage";
   async compute(snapshot: ResultSnapshot) {
     const value = await this.calculate(snapshot);
-    const keys = ["inputTokens", "outputTokens", "totalTokens"] as const;
-    return { value, files: [metricFile("efficiency", "tokens", value, coverage(value.totalTokens.covered, value.selected),
-      ...keys.map(key => definition(key, "token", "sum", "selected-results", value[key].covered)))] };
+    const keys = [...baseTokens, ...tokenDetails] as const;
+    const status = !baseTokens.some(key => value[key].covered) ? "unavailable" :
+      value.tokenAccountingCompleteness === 1 ? "complete" : "partial";
+    return { value, files: [metricFile("efficiency", "tokens", value, status,
+      ...keys.map(key => definition(key, "token", "sum", "selected-results", value[key].covered)),
+      definition("costUsd", "USD", "sum", "selected-results", value.costUsd.covered),
+      definition("uncachedInputTokens", "token", "difference", "selected-results", value.uncachedInputTokens == null ? 0 : value.inputTokens.covered),
+      definition("cacheHitRate", "ratio", "ratio", "selected-results", value.cacheHitRate == null ? 0 : value.inputTokens.covered),
+      definition("tokenAccountingCompleteness", "ratio", "ratio", "selected-results", value.selected))] };
   }
-
   async calculate(snapshot: ResultSnapshot) {
     return computeUsage(snapshot);
   }

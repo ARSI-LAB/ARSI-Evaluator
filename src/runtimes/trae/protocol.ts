@@ -1,27 +1,17 @@
 import type { ProcessHandle } from "../../core/contracts/environment.js";
 import type { SolveResult } from "../../domains/harness/contracts/result.js";
-import type { Usage } from "../../core/contracts/result.js";
 import type { AttemptContext } from "../../core/contracts/component.js";
-import type { JsonValue } from "../../core/contracts/task.js";
 import { classifyError } from "../../core/errors/classify.js";
 import { redactDiagnostic } from "../../core/errors/diagnostics.js";
 import { EvaluatorError } from "../../core/errors/evaluator-error.js";
-import { consumeCliJsonl, record, tokenCount } from "../shared/cli-jsonl.js";
-
-function usageFrom(value: JsonValue | undefined): Usage {
-  const usage = record(value);
-  const inputTokens = tokenCount(usage?.input_tokens);
-  const outputTokens = tokenCount(usage?.output_tokens);
-  const totalTokens = inputTokens === null || outputTokens === null ? null : tokenCount(inputTokens + outputTokens);
-  return { inputTokens, outputTokens, totalTokens };
-}
+import { cliUsage, consumeCliJsonl, record } from "../shared/cli-jsonl.js";
 
 export function consumeTrae(handle: ProcessHandle, context: AttemptContext, secret: string): Promise<SolveResult> {
   let finalText: string | undefined;
   let turnText: string | undefined;
   let turnStarted = false;
   let terminal: "turn.completed" | "turn.failed" | undefined;
-  let usage = usageFrom(undefined);
+  let usage = cliUsage(undefined);
   let diagnostic = "";
   return consumeCliJsonl(handle, context, [secret], {
     solver: "trae",
@@ -51,7 +41,7 @@ export function consumeTrae(handle: ProcessHandle, context: AttemptContext, secr
         if (type === "turn.completed") {
           if (turnText !== undefined) finalText = turnText;
           // TRAE reports session totals, including previous turns.
-          usage = usageFrom(event.usage);
+          usage = cliUsage(event.usage);
         }
       }
     },

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
 import {
-  DEEPAGENTS_DOCKER_BUNDLE_TARGET,
+  DEEPAGENTS_DOCKER_RESOURCES_TARGET,
   DEEPAGENTS_DOCKER_HOME_TARGET,
   DEEPAGENTS_DOCKER_UV_TARGET,
   DEEPAGENTS_VERSION,
@@ -14,7 +14,7 @@ import {
 import { runtimeInventory } from "../../src/infrastructure/runtime-installation/install.js";
 
 const execFileAsync = promisify(execFile);
-const fixtureBundle = join(import.meta.dirname, "..", "fixtures", "agentbundle", "deepagents");
+const fixtureBundle = join(import.meta.dirname, "..", "fixtures", "harness-resources", "deepagents");
 const envSnapshot = { ...process.env };
 
 afterEach(() => {
@@ -31,11 +31,14 @@ describe("deepagents docker runtime installation", () => {
     process.env.UV_BIN = "uv";
     const installation = await deepagentsDockerRuntimeInstallation(fixtureBundle, new AbortController().signal);
     const targets = installation.files.map(file => file.target);
-    expect(targets).toContain("agentbundle/run.mjs");
+    expect(targets).toContain("deepagents/assets/install.mjs");
     expect(targets).toContain("deepagents/runner.py");
+    expect(targets).toEqual(expect.arrayContaining([
+      "deepagents/model_usage.py", "deepagents/python-relay.mjs", "deepagents/model-relay.mjs",
+    ]));
     expect(targets).toContain("deepagents/constraints.txt");
     expect(targets).toContain(DEEPAGENTS_DOCKER_UV_TARGET);
-    expect(targets).toContain(DEEPAGENTS_DOCKER_BUNDLE_TARGET);
+    expect(targets).toContain(DEEPAGENTS_DOCKER_RESOURCES_TARGET);
     expect(installation.id.startsWith("deepagents-docker:")).toBe(true);
     expect(installation.commands).toHaveLength(3);
     const [venv, install, cacheClean] = installation.commands;
@@ -51,7 +54,7 @@ describe("deepagents docker runtime installation", () => {
       "--python",
       `{root}/${DEEPAGENTS_DOCKER_HOME_TARGET}/bin/python`,
       "-e",
-      `{root}/${DEEPAGENTS_DOCKER_BUNDLE_TARGET}`,
+      `{root}/${DEEPAGENTS_DOCKER_RESOURCES_TARGET}`,
     ]);
     expect(install?.env).toMatchObject({ UV_CONSTRAINT: "{root}/deepagents/constraints.txt" });
     expect(cacheClean?.args).toEqual(["cache", "clean"]);
@@ -72,7 +75,7 @@ describe("deepagents docker runtime installation", () => {
     const staging = await mkdtemp(join(tmpdir(), "deepagents-docker-runtime-"));
     try {
       await mkdir(join(staging, "plugins", "fixture_composition"), { recursive: true });
-      for (const name of ["bundle.yaml", "agent.yaml", "pyproject.toml", "langgraph.json", "dependencies.lock", "agent.py"]) {
+      for (const name of ["pyproject.toml", "langgraph.json", "agent.py"]) {
         await copyFile(join(fixtureBundle, name), join(staging, name));
       }
       await copyFile(

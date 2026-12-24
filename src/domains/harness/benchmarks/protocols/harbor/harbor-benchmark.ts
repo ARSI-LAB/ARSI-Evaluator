@@ -44,8 +44,10 @@ export class HarborBenchmark implements HarnessBenchmark {
       },
     };
   }
+  readonly verifyPatch: NonNullable<HarnessBenchmark["verifyPatch"]> = async (task, session, signal) =>
+    scoreHarborEvidence(await this.verifier.verify(task.verification, session, signal), this.config.scoring);
   readonly verify: HarnessBenchmark["verify"] = async (task, _result, session, signal) => {
     if (!session) throw new Error("Harbor verification requires an execution environment");
-    return scoreHarborEvidence(await this.verifier.verify(task.verification, session, signal), this.config.scoring);
+    return this.verifyPatch(task, session, signal);
   };
 }

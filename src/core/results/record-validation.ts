@@ -1,3 +1,4 @@
+import { validUsage, validModels } from "./usage.js";
 import { isPhase } from "../contracts/result.js";
 import { isJsonValue as jsonValue, plainObject as object } from "../validation/json.js";
 import { evidencePath } from "../artifacts/artifacts.js";
@@ -12,9 +13,6 @@ function text(value: unknown): value is string {
 function elapsed(value: unknown): boolean {
   return typeof value === "number" && Number.isFinite(value) && value >= 0;
 }
-function tokenCount(value: unknown): boolean {
-  return value === null || (elapsed(value) && Number.isSafeInteger(value));
-}
 function timestamp(value: unknown): boolean {
   return text(value) && Number.isFinite(Date.parse(value));
 }
@@ -22,11 +20,12 @@ function invalid(field: string): never {
   throw new TypeError(`STORE_RECORD_INVALID: malformed ${field}`);
 }
 export function assertUsage(usage: unknown): asserts usage is import("../contracts/result.js").Usage {
-  if (!object(usage) || Object.keys(usage).length !== 3 || !["inputTokens", "outputTokens", "totalTokens"].every(name => tokenCount(usage[name]))) invalid("usage");
+  if (!validUsage(usage)) invalid("usage");
 }
 
 export function assertAccounting(value: unknown): asserts value is NonNullable<AttemptRecord["accounting"]> {
-  if (!object(value) || Object.keys(value).length !== 2 || typeof value.complete !== "boolean" ||
+  if (!object(value) || Object.keys(value).some(k => !["complete", "observations", "modelUsage"].includes(k)) ||
+      (value.modelUsage !== undefined && !validModels(value.modelUsage)) || typeof value.complete !== "boolean" ||
       !Array.isArray(value.observations)) invalid("accounting");
   const keys = new Set<string>();
   for (const m of value.observations) {

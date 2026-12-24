@@ -22,6 +22,12 @@ A wrong answer can be a valid zero. A successful service measurement can have la
 
 Solvers can register offline runtime inspection and an inventory of files to transfer with Ray. Runtime adapters identify the selected source and produce a `RuntimeInstallation`. Environments install it and run probes for the task platform. Ray distributes source files by content digest and resolves the input on each worker before creating the Solver.
 
+### Native Solvers and optimization
+
+The [Solver registry](../../src/domains/harness/solvers/index.ts) obtains the source adapter from the selected Solver. [Extension declarations](../../src/domains/harness/solvers/extensions) define its resource types, validation and tool policies. Adapters that install native resources own their inspection and setup entry points under `src/runtimes/<name>/assets/`. Workers receive only the files needed by that run. Shared modules handle safe traversal, digests, file copying and processes. Implement a new resource layout in its adapter to keep other Solvers independent.
+
+Evaluator can run directly from YAML. For ARSI experiments, the Application owns candidates, edit permissions, delivery, write-back and rollback. The Evaluator Binding renders public configuration, schedules evaluations and reads results. The selected Solver resolves the program, builds it when needed, loads native resources and records evidence. A digest verifies the transferred content and a receipt documents setup. To confirm actual use, check the tool call and its result in the trace.
+
 ## Directory Responsibilities
 
 | Location | Behavior and entry points |
@@ -33,7 +39,7 @@ Solvers can register offline runtime inspection and an inventory of files to tra
 | [core/](../../src/core) | Component contracts, source locking, task selection, preparation, scheduling, attempts, recovery, results, and artifacts |
 | [domains/](../../src/domains) | Protocols, benchmarks, executors and domain reporting. Shared staged execution lives under shared/. |
 | [plugins/](../../src/plugins) | Composition, generic environment, scheduling, storage, metrics and reporting |
-| [runtimes/](../../src/runtimes) | Installation recipes, bridges, protocols, and assets for specific programs such as Pi, DSH, AgentBundle, and AgentX |
+| [runtimes/](../../src/runtimes) | Installation recipes, bridges, protocols, and assets for specific programs such as Pi, DSH, Hermes, and AgentX |
 | [infrastructure/](../../src/infrastructure) | Process, shell, container, network, download, installation lock, IPC, transfer, and provenance I/O |
 
 Within core, `contracts/` defines interfaces, `execution/` runs evaluations, `preparation/` prepares tasks, `recovery/` handles resume and retry eligibility, `selection/` selects tasks, `results/` owns result/source rules, and `artifacts/` handles file manifests and trajectories. See the [repository directory tree](../../AGENTS.md#仓库目录结构).
@@ -213,9 +219,19 @@ Public [bootstrap](../../src/application/plugins/bootstrap.ts) opens its own reg
 
 ### Solver runtime inputs
 
-Cordis Solver factories inject runtime providers. Each CLI declares its source, entry and probes in `adapter.ts` and owns its builder under `assets`. Shared code collects Git or directory inputs and prepares locks. Installation and provenance share a single resolution. The plugin lifecycle releases staging resources. SimpleAgent and AgentBundle share Pi SDK selection while Bundle identity stays separate.
+Cordis Solver factories inject runtime providers. Each CLI declares its source, entry and probes in `adapter.ts` and owns its builder under `assets`. Shared code collects Git or directory inputs and prepares locks. Installation and provenance share a single resolution. The plugin lifecycle releases staging resources. SimpleAgent and the Pi solver share Pi SDK selection while Resource identity stays separate.
 
 The submitter stages inputs through `solverRuntimeInput`. For managed releases, omitted selections and `latest` resolve once and archive the exact version alongside installation locks or source commits. Inspection reports the selector offline. Workers, resume and retry reuse the archived choice. Portable configuration preserves the selection. The `solverRuntime` field carries the archive digest and relative entry. Coordinators and workers receive an explicit `solverRuntimeBinding`. Generic `resolvePath` handles experiment paths only. Run storage keeps private archives for retries and Jobs excludes them from report downloads. Workers compare complete provenance. Resume allows launcher updates when source and dependencies match.
+
+### Harness model usage
+
+A runtime observes model streams, callbacks or relayed responses for one solve, including subagents on the same route. `SolveResult.usage` holds a consistent set of counters. `observations.tokenAccounting` records their source and coverage. The relay counts eligible calls in `requests`, confirmed usage in `reported` and calls with only intermediate usage in the optional `provisional` field. Each cumulative frame replaces one request’s contribution. Final usage moves the call from provisional to reported.
+
+The relay registers calls at dispatch, skips token-count endpoints and checks error responses for usage before excluding explicit rejections. Normal shutdown calls `finish()` and waits up to five seconds. Forced shutdown calls `close()` to abort pending requests. Both the relay and DSH atomically replace `agent/model-usage.json`. DSH saves usage before yielding each usage event. DeepAgents updates cumulative usage by model run ID. Hermes and JiuwenSwarm parse control lines from the full stderr stream independently of the diagnostic log limit.
+
+Recovery covers missing results and the placeholder used when scoring a timed-out workspace. On failure, Claude Code prefers cumulative `modelUsage` and falls back to one snapshot per message ID. ATIF v1.7 marks reconciled totals with `final_metrics.extra.authoritative`. Recovery uses these totals directly so repeated assistant steps cannot inflate them. Multi-step tasks reconcile and check coverage in each step before summing. A final step’s checkpoint cannot replace the combined total.
+
+`collectAttemptAccounting` preserves these totals even if ATIF steps repeat a message. Multi-step tasks aggregate distinct steps. Keep known counts when evidence is incomplete. See the [results guide](../users/reference/results.md) for selected results and retries.
 
 ## Retry, Ray, and Docker
 
