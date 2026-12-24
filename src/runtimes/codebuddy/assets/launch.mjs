@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { readFileSync, writeSync } from "node:fs";
 import { lstat, mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { startModelRelay } from "./runtimes/shared/assets/model-relay.mjs";
+import { startPolicyRelay } from "./runtimes/shared/assets/model-policy.mjs";
 import { selectedCli, recordSelectedCli } from "./runtimes/shared/assets/selected-cli.mjs";
 
 const [home, entry] = process.argv.slice(2);
@@ -33,7 +33,7 @@ try {
     await stageSkills(input.skillsDirectories, join(home, "skills"));
     await stageSolverSkills(input.solverSkills, join(home, "skills"));
   }
-  relay = await startModelRelay({
+  relay = await startPolicyRelay({
     completeWebTools: resources.completeWebTools, api, baseUrl, apiKey, token,
     disableWebFetch: toolPolicy.webFetch === "disabled", disableHostedSearch: toolPolicy.webSearch === "disabled", disableMcp: toolPolicy.mcp === "disabled",
     disableBuiltinTools: toolPolicy.tools === "none",

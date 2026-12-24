@@ -4,7 +4,7 @@ import { readFileSync, writeSync } from "node:fs";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { startModelRelay } from "./model-relay.mjs";
+import { startPolicyRelay } from "./model-policy.mjs";
 import { selectedCli, recordSelectedCli } from "./selected-cli.mjs";
 
 export const emit = event => writeSync(1, JSON.stringify(event) + "\n");
@@ -50,7 +50,7 @@ export async function launchCodeCli({ entry, native = false, enforceMaxTurns = f
   let options;
   try {
     resources = await taskServers(input, entry.includes("opencode-ai"));
-    if (!input.native) relay = await startModelRelay({
+    if (!input.native) relay = await startPolicyRelay({
       api: input.api, baseUrl: input.baseUrl, apiKey: input.apiKey, token: input.token, maxTokens: input.maxTokens,
       completeWebTools: resources.completeWebTools, disableBuiltinTools: input.toolPolicy.tools === "none", disableMcp: input.toolPolicy.mcp === "disabled",
       isMcpTool: name => options?.isMcpTool ? options.isMcpTool(name) : name.startsWith("mcp__"),

@@ -6,7 +6,7 @@ import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { startModelRelay } from "./runtimes/shared/assets/model-relay.mjs";
+import { startPolicyRelay } from "./runtimes/shared/assets/model-policy.mjs";
 import { stageAttachments } from "./stage-attachments.mjs";
 
 const [home, entry] = process.argv.slice(2);
@@ -33,7 +33,7 @@ try {
     await stageSkills(input.skillsDirectories, join(home, ".agents", "skills"));
     await stageSolverSkills(input.solverSkills, join(home, ".agents", "skills"));
   }
-  if (!input.native) relay = await startModelRelay({
+  if (!input.native) relay = await startPolicyRelay({
     completeWebTools: resources.completeWebTools, api, baseUrl, apiKey, token,
     disableWebFetch: toolPolicy.webFetch === "disabled", disableHostedSearch: toolPolicy.webSearch === "disabled", disableMcp: toolPolicy.mcp === "disabled", disableBuiltinTools: none,
   });

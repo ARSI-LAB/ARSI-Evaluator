@@ -1,7 +1,7 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { createServer } from "node:http";
 import { text } from "node:stream/consumers";
-import { startModelRelay } from "../../src/runtimes/shared/assets/model-relay.mjs";
+import { startPolicyRelay } from "../../src/runtimes/shared/assets/model-policy.mjs";
 import { fetchWeb, searchWeb } from "../../src/infrastructure/network/web-search.mjs";
 import { nativeWebFallback, taskServers } from "../../src/runtimes/shared/assets/task-resources.mjs";
 import { fetchWebPage } from "../../src/infrastructure/network/web-fetch.mjs";
@@ -158,7 +158,7 @@ test.each([false, true])("Responses continuation falls back using the model-emit
   });
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
   const base = "http://127.0.0.1:" + server.address().port;
-  const relay = await startModelRelay({ api: "openai-responses", baseUrl: base, apiKey: "fixture", token: "test",
+  const relay = await startPolicyRelay({ api: "openai-responses", baseUrl: base, apiKey: "fixture", token: "test",
     completeWebTools: nativeWebFallback(base + "/search", "evaluator-search") });
   try {
     const post = async payload => {

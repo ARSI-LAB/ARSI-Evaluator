@@ -15,6 +15,7 @@ export async function codeBuddyRuntimeInstallation(signal: AbortSignal): Promise
       source: fileURLToPath(new URL(`./assets/${target}`, import.meta.url)), target,
     })),
     { source: fileURLToPath(new URL("../shared/assets/model-relay.mjs", import.meta.url)), target: "runtimes/shared/assets/model-relay.mjs" },
+    { source: fileURLToPath(new URL("../shared/assets/model-policy.mjs", import.meta.url)), target: "runtimes/shared/assets/model-policy.mjs" },
   ];
   return {
     id: `codebuddy:${CODEBUDDY_VERSION}:${patch.digest}`,

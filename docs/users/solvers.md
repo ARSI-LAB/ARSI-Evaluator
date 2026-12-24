@@ -427,6 +427,10 @@ With Docker, plugin code can still run on the host and invoke tools through the 
 
 ## Model Services and Independent Judges
 
+For supported endpoints, the evaluator starts a local relay for the solve. No separate deployment is needed. It replaces the local credential, forwards the native request body and streams the provider response while reading a copy for usage. It leaves `stream_options.include_usage` unchanged and passes errors back to the client, which controls retries. A service that omits usage may leave [accounting](reference/results.md) incomplete.
+
+Generation limits, tool restrictions and supplemental search are separate evaluation policies. They can change requests or validate tool events when applicable. For a native baseline, check the benchmark's tool policy and leave optional overrides unset.
+
 This complete two-task example declares both the evaluated model and a judge:
 
 ```yaml

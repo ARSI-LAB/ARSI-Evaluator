@@ -14,7 +14,7 @@ export async function nativeCodeInstallation(name: NativeCodeName, signal: Abort
     ...["launch.mjs"].map(target => ({
       source: fileURLToPath(new URL(`../${name}/assets/${target}`, import.meta.url)), target,
     })),
-    ...["native-code-launch.mjs", "model-relay.mjs", "search-stdio.mjs"].map(target => ({
+    ...["native-code-launch.mjs", "model-relay.mjs", "model-policy.mjs", "search-stdio.mjs"].map(target => ({
       source: fileURLToPath(new URL(`./assets/${target}`, import.meta.url)), target: `runtimes/shared/assets/${target}`,
     })),
     ...taskResourceFiles(name === "kimicode"),

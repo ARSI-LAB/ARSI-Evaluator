@@ -1,87 +1,201 @@
-import { createServer } from "node:http";
-import { buffer, text } from "node:stream/consumers";
-import { pipeline } from "node:stream/promises";
-import { Transform } from "node:stream";
+import { createServer, request as httpRequest } from "node:http";
+import { request as httpsRequest } from "node:https";
+import { once } from "node:events";
+import { createBrotliDecompress, createUnzip } from "node:zlib";
+import { buffer } from "node:stream/consumers";
+import { finished } from "node:stream/promises";
+import { randomInt, randomUUID } from "node:crypto";
+import { renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 
 const routes = {
   "openai-completions": ["/chat/completions"],
   "openai-responses": ["/responses"],
   "anthropic-messages": ["/messages", "/messages/count_tokens"],
 };
-const requestHeaders = ["accept", "anthropic-beta", "anthropic-version", "content-type", "user-agent"];
-const responseHeaders = ["content-type", "retry-after", "request-id"];
-function restrictBuiltinTools(payload, isMcpTool) {
-  const allowed = new Set();
-  const tools = (payload.tools ?? []).filter(tool => {
-    const name = tool.function?.name ?? tool.name;
-    if (typeof name !== "string" || !isMcpTool(name)) return false;
-    if (tool.type === "namespace") {
-      tool.tools = (tool.tools ?? []).filter(member => member.type === "function" && typeof member.name === "string");
-      if (!tool.tools.length) return false;
-      for (const member of tool.tools) allowed.add(name + "." + member.name);
-    } else {
-      if (tool.type !== undefined && tool.type !== "function" && tool.type !== "custom") return false;
-      allowed.add(name);
-      // MCP tools must be directly callable even when the CLI normally defers
-      // them behind a built-in tool discovery function.
-      delete tool.defer_loading;
-    }
-    return true;
-  });
-  if (tools.length) payload.tools = tools;
-  else {
-    delete payload.tools;
-    delete payload.parallel_tool_calls;
-  }
-  delete payload.tool_choice;
-  delete payload.functions;
-  delete payload.function_call;
-  return allowed;
+
+// Never forward transport headers or a client's local credentials.
+function forwarded(headers) {
+  const skip = new Set(["connection", "proxy-connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
+    "te", "trailer", "transfer-encoding", "upgrade", "host", "authorization", "cookie", "x-api-key", "api-key",
+    ...(headers.connection ?? "").toLowerCase().split(",").map(name => name.trim())]);
+  return Object.fromEntries(Object.entries(headers).filter(([name]) => !skip.has(name)));
 }
 
-// Chat Completions can split function names across SSE chunks. Hold tool events
-// until the entire name has been checked against this request's declarations.
-function toolResponseGuard(allowed) {
-  const fragments = new Map();
-  let seen = false;
-  function check(name) {
-    seen = true;
-    if (!allowed.has(name)) throw Error("Model returned a tool that was not offered");
-  }
-  function inspectItem(item) {
-    if (!item) return;
-    if (item.type === "function_call" || item.type === "tool_use") {
-      check(item.namespace ? item.namespace + "." + item.name : item.name);
-    } else if (item.type === "server_tool_use" || item.type?.endsWith("_call")) {
-      check(undefined);
+// Decoding is confined to a copy. Unsupported frames, parse errors and failed
+// checkpoints must never change the stream delivered to the model client.
+function observeResponse(upstream, inspect) {
+  const type = upstream.headers["content-type"] ?? "";
+  const streaming = type.includes("text/event-stream");
+  if (!streaming && !type.includes("json")) return;
+  const decoder = new TextDecoder();
+  let pending = "";
+  let disabled = false;
+  const parse = data => {
+    if (!data || data === "[DONE]") return;
+    try { inspect(JSON.parse(data)); } catch { /* No usable counters in this event. */ }
+  };
+  function read(chunk) {
+    if (disabled) return;
+    pending += decoder.decode(chunk, { stream: !!chunk });
+    if (streaming) {
+      if (!chunk) pending += "\n\n";
+      let boundary;
+      while ((boundary = /\r?\n\r?\n/u.exec(pending))) {
+        parse(pending.slice(0, boundary.index).split(/\r?\n/u).filter(line => line.startsWith("data:"))
+          .map(line => line.slice(5)).join("\n").trim());
+        pending = pending.slice(boundary.index + boundary[0].length);
+      }
+    } else if (!chunk) parse(pending);
+    if (pending.length > 16 * 1024 * 1024) {
+      pending = "";
+      disabled = true;
     }
   }
+  const encoding = upstream.headers["content-encoding"];
+  const unzip = encoding === "br" ? createBrotliDecompress() :
+    encoding === "gzip" || encoding === "deflate" ? createUnzip() : undefined;
+  if (!unzip && encoding && encoding !== "identity") return;
+  if (unzip) unzip.on("data", read).on("error", () => { disabled = true; });
   return {
-    inspect(event) {
-      for (const choice of event.choices ?? []) {
-        if (choice.delta?.function_call || choice.message?.function_call) check(undefined);
-        for (const call of choice.message?.tool_calls ?? []) check(call.function?.name);
-        for (const call of choice.delta?.tool_calls ?? []) {
-          seen = true;
-          const key = (choice.index ?? 0) + ":" + (call.index ?? 0);
-          fragments.set(key, (fragments.get(key) ?? "") + (call.function?.name ?? ""));
-        }
+    write(chunk) {
+      if (!unzip) read(chunk);
+      else if (!disabled && !unzip.write(chunk) && unzip.writableLength > 4 * 1024 * 1024) {
+        disabled = true;
+        unzip.destroy();
       }
-      inspectItem(event.content_block);
-      inspectItem(event.item);
-      for (const item of event.output ?? event.response?.output ?? event.content ?? []) inspectItem(item);
-      return seen;
     },
-    finish() { for (const name of fragments.values()) check(name); },
+    async finish() {
+      if (unzip && !unzip.destroyed) {
+        unzip.end();
+        await finished(unzip).catch(() => { disabled = true; });
+      }
+      read();
+    },
   };
 }
 
-export async function startModelRelay({ api, baseUrl, apiKey, token, maxTokens, disableBuiltinTools = false, disableMcp = false, isMcpTool = name => name.startsWith("mcp__"), disableHostedSearch = false, disableWebFetch = false, completeWebTools, captureUsage = false, maxModelCalls }) {
+export async function startModelRelay({ api, baseUrl, apiKey, token, captureUsage = false, onMessageUsage, outputDir, prepare }) {
   const anthropic = api === "anthropic-messages";
   const base = anthropic && !baseUrl.endsWith("/v1") ? baseUrl + "/v1" : baseUrl;
-  const totals = { inputTokens: 0, outputTokens: 0, reported: false };
-  let messagesAuthHeader = "x-api-key";
-  let modelCalls = 0;
+  const group = () => ({ inputTokens: 0, outputTokens: 0, count: 0, details: new Map() });
+  const totals = group();
+  const models = new Map();
+  function modelName(value) {
+    if (typeof value === "string" && /^[a-zA-Z0-9][a-zA-Z0-9._:/@+-]{0,199}$/u.test(value) &&
+        ![apiKey, token].some(secret => secret && value.includes(secret))) return value;
+  }
+  function update(group, call, input, output, details) {
+    if (call.input === undefined) group.count++;
+    group.inputTokens += input - (call.input ?? 0);
+    group.outputTokens += output - (call.output ?? 0);
+    for (const [key, value] of Object.entries(details)) {
+      const field = group.details.get(key) ?? { count: 0, sum: 0 };
+      const previous = call.details?.[key];
+      if (previous === undefined) field.count++;
+      field.sum += value - (previous ?? 0);
+      group.details.set(key, field);
+    }
+  }
+  function counts(group) {
+    const { inputTokens, outputTokens } = group;
+    const result = { inputTokens, outputTokens, totalTokens: inputTokens + outputTokens };
+    for (const [key, field] of group.details) {
+      if (group.count === field.count && Number.isFinite(field.sum)) result[key] = field.sum;
+    }
+    return result;
+  }
+  let requests = 0;
+  let reported = 0;
+  let provisional = 0;
+  const active = new Map();
+  let finishing = false;
+  let closed = false;
+  function snapshot() {
+    const result = { requests, reported, ...(provisional && { provisional }), usage: usage() };
+    if (models.size) result.usage.modelUsage = Object.fromEntries([...models].map(([name, model]) => [name, counts(model)]));
+    return result;
+  }
+  // The runner can be killed before it emits its final result. Persist only
+  // counters, atomically, so a reader never sees a half-written snapshot.
+  function checkpoint() {
+    try { saveCheckpoint(); } catch { /* Best effort only. The in-memory ledger remains available. */ }
+  }
+  function saveCheckpoint() {
+    if (!outputDir) return;
+    const file = join(outputDir, "model-usage.json");
+    const temp = file + "." + randomUUID();
+    writeFileSync(temp, JSON.stringify({ requests, reported, ...(provisional && { provisional }), usage: usage() }), { mode: 0o600, flag: "wx" });
+    renameSync(temp, file);
+  }
+  function providerUsage(event) {
+    return event?.usage ?? event?.message?.usage ?? event?.response?.usage ?? event?.error?.usage;
+  }
+  function commit(call, usage, terminal = true) {
+    if (closed || (call.terminal && !terminal)) return;
+    const input = usage?.prompt_tokens ?? usage?.input_tokens;
+    const output = usage?.completion_tokens ?? usage?.output_tokens;
+    const read = anthropic ? usage?.cache_read_input_tokens ?? 0 : 0;
+    const writeCount = anthropic ? usage?.cache_creation_input_tokens :
+      usage?.prompt_tokens_details?.cache_write_tokens ?? usage?.input_tokens_details?.cache_write_tokens;
+    const written = anthropic ? writeCount ?? 0 : 0;
+    if (![input, output, read, written].every(n => Number.isSafeInteger(n) && n >= 0)) return;
+    const nextInput = totals.inputTokens - (call.input ?? 0) + input + read + written;
+    const nextOutput = totals.outputTokens - (call.output ?? 0) + output;
+    if (!Number.isSafeInteger(nextInput + nextOutput)) return;
+    const details = { ...call.details };
+    const cached = anthropic ? usage.cache_read_input_tokens :
+      usage.prompt_tokens_details?.cached_tokens ?? usage.input_tokens_details?.cached_tokens ??
+      usage.prompt_cache_hit_tokens ?? usage.cached_input_tokens ?? usage.cached_tokens;
+    const reasoning = usage.completion_tokens_details?.reasoning_tokens ?? usage.output_tokens_details?.reasoning_tokens ??
+      usage.output_tokens_details?.thinking_tokens ?? usage.reasoning_output_tokens ?? usage.reasoning_tokens;
+    const prompt = input + read + written;
+    if (Number.isSafeInteger(cached) && cached >= 0 && cached <= prompt) details.cacheReadTokens = cached;
+    if (Number.isSafeInteger(writeCount) && writeCount >= 0 && writeCount <= prompt) details.cacheWriteTokens = writeCount;
+    if (Number.isSafeInteger(reasoning) && reasoning >= 0 && reasoning <= output) details.reasoningTokens = reasoning;
+    if (Number.isFinite(usage.cost_usd) && usage.cost_usd >= 0) details.costUsd = usage.cost_usd;
+    update(totals, call, prompt, output, details);
+    if (call.model) {
+      const model = models.get(call.model) ?? group();
+      update(model, call, prompt, output, details);
+      models.set(call.model, model);
+    }
+    call.details = details;
+    if (call.input === undefined && !terminal) provisional++;
+    if (terminal && !call.terminal) {
+      if (call.input !== undefined) provisional--;
+      reported++;
+    }
+    call.terminal = terminal;
+    call.input = input + read + written;
+    call.output = output;
+    checkpoint();
+    if (terminal && onMessageUsage && modelName(call.messageId))
+      onMessageUsage(call.messageId, { inputTokens: prompt, outputTokens: output, ...details });
+  }
+  function usage() {
+    return reported + provisional ? counts(totals) : {};
+  }
+  function observeCall(call) {
+    let usage;
+    return event => {
+      if (call.input === undefined) call.model ??= modelName(event?.model ?? event?.response?.model ?? event?.message?.model);
+      call.messageId ??= event?.message?.id ?? event?.response?.id ?? event?.id;
+      const current = providerUsage(event);
+      if (!current) return;
+      usage = anthropic ? { ...usage, ...current } : current;
+      if (api === "openai-completions") {
+        const terminal = !event.choices?.length || event.choices.every(choice => choice.finish_reason != null);
+        commit(call, usage, terminal);
+      } else if (anthropic) {
+        const terminal = !event.type || event.type === "message" ||
+          (event.type === "message_delta" && current.output_tokens !== undefined);
+        commit(call, usage, terminal);
+      } else if (!event.type || ["response.completed", "response.incomplete", "response.failed"].includes(event.type)) {
+        commit(call, usage);
+      }
+    };
+  }
   const server = createServer(async (request, response) => {
     const authorized = request.headers.authorization === "Bearer " + token
       || (anthropic && request.headers["x-api-key"] === token);
@@ -90,168 +204,129 @@ export async function startModelRelay({ api, baseUrl, apiKey, token, maxTokens, 
     const route = routes[api]?.find(path => url?.pathname === "/v1" + path);
     if (request.method !== "POST" || !route) return response.writeHead(404).end();
     const controller = new AbortController();
-    response.once("close", () => controller.abort());
+    if (finishing) return response.writeHead(503).end();
+    const done = Promise.withResolvers();
+    active.set(controller, done.promise);
+    const capture = captureUsage && route !== "/messages/count_tokens";
+    const call = {};
+    const cancel = () => { if (!response.writableFinished) controller.abort(); };
+    response.once("close", cancel);
+    let policy;
     try {
-      const counted = route !== "/messages/count_tokens" && maxModelCalls !== undefined;
-      if (counted && modelCalls >= maxModelCalls) {
-        response.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({ error: {
-          type: "invalid_request_error", code: "MAX_TURNS_EXCEEDED", message: `The configured maxTurns limit (${maxModelCalls}) was reached` } }));
+      const body = await buffer(request);
+      policy = await prepare?.(body, route, controller.signal);
+      if (policy?.reject) {
+        response.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({ error: policy.reject }));
         return;
       }
-      const headers = new Headers();
-      for (const name of requestHeaders) {
-        const value = request.headers[name];
-        if (typeof value === "string") headers.set(name, value);
+      const outgoing = policy?.body ?? body;
+      if (capture) {
+        try { call.model = modelName(JSON.parse(outgoing.toString("utf8"))?.model); }
+        catch { /* The provider decides how to handle non-JSON requests. */ }
       }
-      let body = request;
-      let guard;
-      let observeSearchResponse;
-      if (disableBuiltinTools || disableHostedSearch || disableWebFetch || completeWebTools ||
-          (maxTokens !== undefined && route !== "/messages/count_tokens")) {
-        const payload = JSON.parse(await text(request));
-        if (maxTokens !== undefined && route !== "/messages/count_tokens") {
-          const key = api === "openai-responses" ? "max_output_tokens" : api === "openai-completions" && payload.max_completion_tokens !== undefined ? "max_completion_tokens" : "max_tokens";
-          delete payload.max_tokens;
-          delete payload.max_completion_tokens;
-          delete payload.max_output_tokens;
-          payload[key] = maxTokens;
+      const headers = forwarded(request.headers);
+      headers["content-length"] = outgoing.length;
+      if (policy?.filter) headers["accept-encoding"] = "identity";
+      if (anthropic && request.headers["x-api-key"] === token) headers["x-api-key"] = apiKey;
+      else headers.authorization = "Bearer " + apiKey;
+      if (controller.signal.aborted || closed) return;
+      if (capture) {
+        requests++;
+        checkpoint();
+      }
+      const target = new URL(base + route + url.search);
+      const upstream = await new Promise((resolve, reject) => {
+        const send = target.protocol === "https:" ? httpsRequest : httpRequest;
+        const req = send(target, { method: "POST", headers, signal: controller.signal }, resolve);
+        req.on("error", reject);
+        req.end(outgoing);
+      });
+      const status = upstream.statusCode;
+      const ok = status >= 200 && status < 300;
+      if (!ok) { policy?.release(); policy = undefined; }
+      const observer = capture && observeResponse(upstream, observeCall(call));
+      const filter = ok && policy?.filter;
+      if (filter && upstream.headers["content-encoding"] && upstream.headers["content-encoding"] !== "identity") {
+        upstream.destroy();
+        throw Error("Cannot validate encoded tool output");
+      }
+      response.statusCode = status;
+      for (const [name, value] of Object.entries(forwarded(upstream.headers))) response.setHeader(name, value);
+      if (!filter) response.flushHeaders();
+      async function* passthrough() {
+        for await (const chunk of upstream) {
+          if (observer) observer.write(chunk);
+          yield chunk;
         }
-        if (disableBuiltinTools || disableHostedSearch) {
-          // Suppress standard hosted search when the task disallows it. Deployment routes
-          // must honor the request tool declarations rather than injecting automatic web access.
-          delete payload.web_search_options;
-          if (payload.extra_body) delete payload.extra_body.web_search_options;
-        }
-        if (disableBuiltinTools) {
-          guard = toolResponseGuard(restrictBuiltinTools(payload, name => !disableMcp && isMcpTool(name)));
-        } else if (disableHostedSearch || disableWebFetch) {
-          const blocked = tool => {
-            const name = tool?.function?.name ?? tool?.name;
-            return (disableHostedSearch && (/^web_search(?:$|_)/u.test(tool?.type) || /^(?:web_?search|search_web)$/iu.test(name)))
-              || (disableWebFetch && (/^web_fetch(?:$|_)/u.test(tool?.type) || /^(?:web_?fetch|fetchurl)$/iu.test(name)));
-          };
-          if (Array.isArray(payload.tools)) payload.tools = payload.tools.filter(tool => !blocked(tool));
-          if (Array.isArray(payload.functions)) payload.functions = payload.functions.filter(tool => !blocked(tool));
-          if (blocked(payload.tool_choice)) delete payload.tool_choice;
-          if (blocked(payload.function_call)) delete payload.function_call;
-        }
-        if (completeWebTools && !disableBuiltinTools && route !== "/messages/count_tokens") {
-          const observe = await completeWebTools(payload, controller.signal);
-          if (api === "openai-responses") observeSearchResponse = observe;
-        }
-        body = JSON.stringify(payload);
-      } else if (anthropic) {
-        // A rejected Messages request can be replayed with the other auth header.
-        body = await buffer(request);
+        if (observer) await observer.finish();
       }
-      if (counted) modelCalls++;
-      let upstream;
-      try {
-        let authHeader = anthropic ? messagesAuthHeader : "authorization";
-        const send = () => {
-          headers.set(authHeader, authHeader === "authorization" ? "Bearer " + apiKey : apiKey);
-          return fetch(base + route + url.search, {
-            method: "POST", headers, body, duplex: "half", redirect: "error", signal: controller.signal,
-          });
-        };
-        upstream = await send();
-        if (anthropic && upstream.status === 401) {
-          await upstream.body?.cancel();
-          headers.delete(authHeader);
-          authHeader = authHeader === "x-api-key" ? "authorization" : "x-api-key";
-          upstream = await send();
-        }
-        if (anthropic && upstream.ok) messagesAuthHeader = authHeader;
-      } catch (error) {
-        if (counted) modelCalls--;
-        throw error;
+      const output = filter ? filter(passthrough(), upstream.headers["content-type"] ?? "") : passthrough();
+      for await (const chunk of output) {
+        if (!response.write(chunk)) await once(response, "drain", { signal: controller.signal });
       }
-      if (!upstream.ok) {
-        if (counted) modelCalls--;
-        observeSearchResponse = undefined;
+      if (capture && !closed && call.input === undefined &&
+          [400, 401, 403, 404, 405, 413, 415, 422, 429].includes(status)) {
+        requests--;
+        checkpoint();
       }
-      for (const name of responseHeaders) {
-        const value = upstream.headers.get(name);
-        if (value !== null) response.setHeader(name, value);
-      }
-      response.writeHead(upstream.status);
-      if (upstream.body && (guard || captureUsage || observeSearchResponse) && upstream.headers.get("content-type")?.includes("text/event-stream")) {
-        let pending = "";
-        const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
-        let usage;
-        let held;
-        const commitUsage = () => {
-          if (!captureUsage || !usage) return;
-          const input = usage.prompt_tokens ?? usage.input_tokens;
-          const output = usage.completion_tokens ?? usage.output_tokens;
-          if (Number.isSafeInteger(input) && Number.isSafeInteger(output)) {
-            totals.reported = true;
-            totals.inputTokens += input + (anthropic ? (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0) : 0);
-            totals.outputTokens += output;
-          }
-        };
-        const inspect = frame => {
-          const data = frame.split(/\r?\n/u).filter(line => line.startsWith("data:")).map(line => line.slice(5)).join("\n").trim();
-          if (!data || data === "[DONE]") return;
-          let event;
-          try { event = JSON.parse(data); } catch (error) { if (guard) throw error; return; }
-          observeSearchResponse?.(event);
-          if (guard?.inspect(event)) held ??= [];
-          const current = event.usage ?? event.message?.usage ?? event.response?.usage;
-          if (current) usage = { ...usage, ...current };
-        };
-        const inspector = new Transform({
-          transform(chunk, _encoding, callback) {
-            try {
-              pending += decoder.decode(chunk, { stream: true });
-              let boundary;
-              while ((boundary = /\r?\n\r?\n/u.exec(pending))) {
-                const end = boundary.index + boundary[0].length;
-                const frame = pending.slice(0, end);
-                pending = pending.slice(end);
-                inspect(frame);
-                if (held) held.push(frame);
-                else this.push(frame);
-              }
-              callback();
-            } catch (error) { callback(error); }
-          },
-          flush(callback) {
-            try { pending += decoder.decode(); inspect(pending); guard?.finish();
-              if (held) for (const line of held) this.push(line);
-              this.push(pending); commitUsage(); callback(); }
-            catch (error) { callback(error); }
-          },
-        });
-        await pipeline(upstream.body, inspector, response, { signal: controller.signal });
-      }
-      else if (upstream.body && (guard || observeSearchResponse) && upstream.headers.get("content-type")?.includes("application/json")) {
-        const payload = await upstream.text();
-        const event = JSON.parse(payload);
-        observeSearchResponse?.(event);
-        guard?.inspect(event);
-        guard?.finish();
-        response.end(payload);
-      }
-      else if (upstream.body) await pipeline(upstream.body, response, { signal: controller.signal });
-      else response.end();
+      response.end();
     } catch {
+      if (!response.headersSent) policy?.release();
       if (response.destroyed) return;
       if (response.headersSent) response.destroy();
-      else response.writeHead(502, { "content-type": "application/json" })
-        .end(JSON.stringify({ error: { message: "Model relay could not reach its upstream" } }));
+      else {
+        response.removeHeader("content-length");
+        response.writeHead(502, { "content-type": "application/json" })
+          .end(JSON.stringify({ error: { message: "Model relay could not reach its upstream" } }));
+      }
+    } finally {
+      response.off("close", cancel);
+      active.delete(controller);
+      done.resolve();
     }
   });
-  await new Promise((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", resolve);
-  });
+  // Some Windows hosts assign ephemeral ports on the Fetch blocked-port
+  // list. A client using fetch cannot connect to these loopback listeners.
+  for (let attempt = 0; ; attempt++) {
+    const port = attempt ? randomInt(49152, 65536) : 0;
+    try {
+      server.listen(port, "127.0.0.1");
+      await once(server, "listening");
+    } catch (error) {
+      if (!attempt || attempt >= 10 || error.code !== "EADDRINUSE") throw error;
+      continue;
+    }
+    if (server.address().port > 10080) break;
+    await new Promise(resolve => server.close(resolve));
+  }
+  async function waitForActive(timeoutMs = 5000) {
+    if (!active.size) return;
+    let timer;
+    try {
+      await Promise.race([
+        Promise.all(active.values()),
+        new Promise(resolve => { timer = setTimeout(resolve, timeoutMs); }),
+      ]);
+    } finally { clearTimeout(timer); }
+  }
   return {
     endpoint: "http://127.0.0.1:" + server.address().port + "/v1",
-    usage() { return totals.reported ? { inputTokens: totals.inputTokens, outputTokens: totals.outputTokens, totalTokens: totals.inputTokens + totals.outputTokens } : {}; },
-    close() {
+    usage,
+    snapshot,
+    waitForActive,
+    async finish(timeoutMs = 5000) {
+      finishing = true;
       server.close();
-      server.closeAllConnections();
+      try { await waitForActive(timeoutMs); } finally { close(); }
+      return snapshot();
     },
+    close,
   };
+  function close() {
+    if (closed) return;
+    closed = finishing = true;
+    for (const controller of active.keys()) controller.abort();
+    server.close();
+    server.closeAllConnections();
+  }
 }

@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { mkdir, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { startModelRelay } from "./runtimes/shared/assets/model-relay.mjs";
+import { startPolicyRelay } from "./runtimes/shared/assets/model-policy.mjs";
 import { selectedCli, recordSelectedCli } from "./runtimes/shared/assets/selected-cli.mjs";
 
 const [home, entry, ...args] = process.argv.slice(2);
@@ -72,7 +72,7 @@ try {
   const relayKey = randomUUID();
   // SUBPROCESS_ENV_SCRUB forces the pinned CLI back to its default approval
   // mode. Keep the real credential in this relay on every operating system.
-  if (!input.native) relay = await startModelRelay({ disableHostedSearch: input.toolPolicy?.webSearch === "disabled",
+  if (!input.native) relay = await startPolicyRelay({ disableHostedSearch: input.toolPolicy?.webSearch === "disabled",
     disableWebFetch: policy.webFetch === "disabled", disableMcp: policy.mcp === "disabled", disableBuiltinTools: input.toolPolicy?.tools === "none", api: "anthropic-messages", baseUrl,
     apiKey, token: relayKey, maxTokens });
   if (needsShellPrefix) {

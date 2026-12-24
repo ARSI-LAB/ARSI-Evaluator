@@ -1,7 +1,7 @@
 import { stageAuthentication, officialEnvironment } from "./runtimes/shared/assets/native-auth.mjs";
 import { configuredMcpNames, disabledSkillConfig, isolateCodexSkills } from "./codex-skill-config.mjs";
 import { stagePlugins, pluginCommand, localMarketplace, stageSolverSkills, stageSkills, taskServers } from "./runtimes/shared/assets/task-resources.mjs";
-import { startModelRelay } from "./runtimes/shared/assets/model-relay.mjs";
+import { startPolicyRelay } from "./runtimes/shared/assets/model-policy.mjs";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
@@ -68,7 +68,7 @@ try {
   let cliToken = apiKey;
   if (!input.native && policy.tools === "none") {
     cliToken = randomUUID();
-    relay = await startModelRelay({ api: input.api, baseUrl: input.baseUrl, apiKey, token: cliToken,
+    relay = await startPolicyRelay({ api: input.api, baseUrl: input.baseUrl, apiKey, token: cliToken,
       disableBuiltinTools: true, disableMcp: policy.mcp === "disabled" });
     args.splice(-1, 0, "-c", `model_providers.arsi-evaluator.base_url=${JSON.stringify(relay.endpoint)}`);
   }

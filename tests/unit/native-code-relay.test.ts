@@ -1,8 +1,8 @@
 import { createServer } from "node:http";
 import { expect, test } from "vitest";
 
-const moduleUrl = new URL("../../src/runtimes/shared/assets/model-relay.mjs", import.meta.url);
-const { startModelRelay } = await import(moduleUrl.href);
+const moduleUrl = new URL("../../src/runtimes/shared/assets/model-policy.mjs", import.meta.url);
+const { startPolicyRelay } = await import(moduleUrl.href);
 const { nativeMessages } = await import(new URL("../../src/runtimes/shared/assets/native-code-launch.mjs", import.meta.url).href);
 
 test("native output preserves split UTF-8 and rejects corrupt or truncated records", async () => {
@@ -15,6 +15,35 @@ test("native output preserves split UTF-8 and rejects corrupt or truncated recor
   await expect(read(Buffer.from('{"type":"text"}'))).rejects.toThrow(/incomplete/u);
   await expect(read(Buffer.from('{not json}\n'))).rejects.toThrow(/invalid JSONL/u);
   await expect(read(Buffer.from([0xff, 0x0a]))).rejects.toThrow();
+});
+
+test("Messages relay joins the start counters and terminal output by response ID", async () => {
+  const server = createServer((_request, response) => {
+    response.writeHead(200, { "content-type": "text/event-stream" });
+    for (const event of [
+      { type: "message_start", message: { id: "msg-1", usage: { input_tokens: 20, cache_read_input_tokens: 10, output_tokens: 1 } } },
+      { type: "message_delta", usage: { output_tokens: 42 } },
+    ]) response.write(`data: ${JSON.stringify(event)}\n\n`);
+    response.end();
+  });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  if (!address || typeof address === "string") throw Error("No fixture port");
+  const updates: unknown[] = [];
+  const relay = await startPolicyRelay({ api: "anthropic-messages", baseUrl: `http://127.0.0.1:${address.port}`,
+    apiKey: "upstream", token: "local", captureUsage: true,
+    onMessageUsage: (id: string, usage: unknown) => updates.push({ id, usage }) });
+  try {
+    const response = await fetch(relay.endpoint + "/messages", {
+      method: "POST", headers: { "x-api-key": "local" }, body: "{}",
+    });
+    await response.text();
+    expect(updates).toEqual([{ id: "msg-1", usage: { inputTokens: 30, outputTokens: 42, cacheReadTokens: 10 } }]);
+  } finally {
+    relay.close();
+    server.closeAllConnections();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  }
 });
 
 test.each(["openai-completions", "openai-responses", "anthropic-messages"])("native CLI relay applies %s limits while preserving native reasoning and protecting its key", async api => {
@@ -32,7 +61,7 @@ test.each(["openai-completions", "openai-responses", "anthropic-messages"])("nat
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   const address = server.address();
   if (!address || typeof address === "string") throw Error("No fixture port");
-  const relay = await startModelRelay({ api, baseUrl: `http://127.0.0.1:${address.port}/v1`, apiKey: "upstream-secret", token: "relay-token", maxTokens: 70000, disableBuiltinTools: true, captureUsage: true });
+  const relay = await startPolicyRelay({ api, baseUrl: `http://127.0.0.1:${address.port}/v1`, apiKey: "upstream-secret", token: "relay-token", maxTokens: 70000, disableBuiltinTools: true, captureUsage: true });
   try {
     const route = api === "openai-completions" ? "/chat/completions" : api === "openai-responses" ? "/responses" : "/messages";
     const nativeReasoning = api === "openai-responses"
@@ -48,7 +77,8 @@ test.each(["openai-completions", "openai-responses", "anthropic-messages"])("nat
     }
     const limit = api === "openai-responses" ? { max_output_tokens: 70000 } : { max_tokens: 70000 };
     expect(requests).toEqual(nativeReasoning.map(reasoning => ({ model: "fixture", extra_body: {}, ...limit, ...reasoning })));
-    expect(relay.usage()).toEqual({ inputTokens: 26, outputTokens: 4, totalTokens: 30 });
+    expect(relay.usage()).toEqual({ inputTokens: 26, outputTokens: 4, totalTokens: 30,
+      ...(api === "anthropic-messages" && { cacheReadTokens: 6 }) });
     expect((await fetch(relay.endpoint + route, { method: "POST", body: "{}" })).status).toBe(401);
   } finally { relay.close(); server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); }
 });
@@ -82,7 +112,7 @@ test.each(["openai-completions", "openai-responses", "anthropic-messages"])("MCP
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   const address = server.address();
   if (!address || typeof address === "string") throw Error("No fixture port");
-  const relay = await startModelRelay({ api, baseUrl: `http://127.0.0.1:${address.port}/v1`, apiKey: "secret", token: "token", disableBuiltinTools: true });
+  const relay = await startPolicyRelay({ api, baseUrl: `http://127.0.0.1:${address.port}/v1`, apiKey: "secret", token: "token", disableBuiltinTools: true });
   try {
     const route = chat ? "/chat/completions" : responses ? "/responses" : "/messages";
     const call = () => fetch(relay.endpoint + route, { method: "POST", headers: { authorization: "Bearer token" },
@@ -106,7 +136,7 @@ test.each([false, true])("no-tools relay blocks unexpected tool output before na
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   const address = server.address();
   if (!address || typeof address === "string") throw Error("No fixture port");
-  const relay = await startModelRelay({ api: "openai-completions", baseUrl: `http://127.0.0.1:${address.port}/v1`, apiKey: "secret", token: "token", disableBuiltinTools: true });
+  const relay = await startPolicyRelay({ api: "openai-completions", baseUrl: `http://127.0.0.1:${address.port}/v1`, apiKey: "secret", token: "token", disableBuiltinTools: true });
   try {
     // The tool-bearing record must never reach the CLI, even if the provider
     // violates the empty tool declaration. A broken stream is an invalid attempt.
@@ -127,7 +157,7 @@ test("the ACP request ceiling excludes HTTP failures and rejects requests before
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   const address = server.address();
   if (!address || typeof address === "string") throw Error("No fixture port");
-  const relay = await startModelRelay({ api: "openai-completions", baseUrl: `http://127.0.0.1:${address.port}/v1`, apiKey: "secret", token: "token", maxModelCalls: 1 });
+  const relay = await startPolicyRelay({ api: "openai-completions", baseUrl: `http://127.0.0.1:${address.port}/v1`, apiKey: "secret", token: "token", maxModelCalls: 1 });
   const request = () => fetch(relay.endpoint + "/chat/completions", { method: "POST", headers: { authorization: "Bearer token" }, body: "{}" });
   try {
     const failed = await request(); expect(failed.status).toBe(503); await failed.text();
