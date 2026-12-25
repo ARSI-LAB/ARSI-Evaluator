@@ -3,6 +3,9 @@ set -eu
 
 scripts="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(cd "$scripts/../hermes-agent" && pwd)"
+if [ -f "$scripts/lib/libatomic.so.1" ]; then
+  export LD_LIBRARY_PATH="$scripts/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+fi
 . "$repo/scripts/_activation.sh"
 export PYTHONDONTWRITEBYTECODE=1
 

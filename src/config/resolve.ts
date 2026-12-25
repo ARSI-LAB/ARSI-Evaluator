@@ -113,7 +113,7 @@ function servicesInput(user: UserConfig, selected: string | undefined, solver: s
   }));
 }
 
-export function resolveInput(configPath: string, input: UserConfig, profiles: ConfigCatalog, overrides: CliOverrides = {}): ConfigResolution {
+function applyProfileDefaults(input: UserConfig, profiles: ConfigCatalog) {
   validateProfiles(profiles);
   const user = parseUserConfig(input);
   const inputBenchmark = typeof user.benchmark === "string" ? { name: user.benchmark } : user.benchmark;
@@ -171,6 +171,26 @@ export function resolveInput(configPath: string, input: UserConfig, profiles: Co
   }
   apply({ ...user, components: { ...user.components, ...overridesBySlot }, benchmark: { name: canonicalName, ...benchmarkOptions } }, "user YAML");
   if (canonicalName !== benchmark.name && benchmarkNameOrigin) origins["benchmark.name"] = benchmarkNameOrigin;
+  return { source, user, benchmark, chain, version, scenario, protocol, definition, slots, origins, aliases, aliasOrigins };
+}
+
+/** Resolve the execution target without requiring model bindings or credentials during inspection. */
+export function runtimeEnvironment(benchmark: BenchmarkSelection, solver: string, profiles: ConfigCatalog) {
+  const { source } = applyProfileDefaults({
+    protocol: "harness", benchmark, components: { solver }, services: {},
+  }, profiles);
+  const selection = normalizeComponentSelection(source.environment, "environment");
+  const platform = selection.config?.platform;
+  return {
+    environment: expectNonEmptyString(selection.name, "environment.name"),
+    ...(typeof platform === "string" && { platform }),
+  };
+}
+
+export function resolveInput(configPath: string, input: UserConfig, profiles: ConfigCatalog, overrides: CliOverrides = {}): ConfigResolution {
+  const { source: merged, user, benchmark, chain, version, scenario, protocol, definition, slots, origins, aliases, aliasOrigins } =
+    applyProfileDefaults(input, profiles);
+  let source = merged;
   const available = user.services;
   const raw = expectRecord(source.components, "components");
   const runtimeSlot = selectedRuntimeSlot(slots, raw);

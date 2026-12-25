@@ -18,6 +18,10 @@
 
 Solver 在 `context.paths.execution` 下写入 ATIF-v1.7 文档 `trajectory.json` 和后端会话 `session.jsonl`。外部插件可从包根导入 `TrajectoryWriter`；按顺序传入已脱敏的输入、消息、工具调用与结果，成功结束后关闭写入器。文档的 `steps[].step_id` 从 1 连续编号，`extra.complete` 标记是否已收到结束事件。参见[最小示例](add-solver.md#最小示例)。
 
+接入 CLI 时，用测试服务独立记录请求，再按主进程、委派进程和辅助调用逐一核对。运行时可能在新进程中重新读取配置。应在创建进程前绑定本次尝试的网关，并在正常结束时为已发送的请求留出有界的收尾时间。若网关和原生会话都记录了同一批调用，只选一份可信的合计。详见[用量与回退规则](../users/reference/results.zh-CN.md#harness-的-token-统计)。
+
+原生进度事件适合保存在会话日志里。写 ATIF 时按消息归并分片，用调用 ID 关联工具结果，包括工具报错。只有能唯一对应到某个助手步骤的请求才填写 `steps[].metrics`。CLI 失败时，先停止写入并读取已知用量，再记录错误并封存未完成轨迹。测试应分别核对原始事件、轨迹和最终结果，避免仅比较由同一计数器生成的文件。
+
 ## 声明安装步骤
 
 Solver 的 `runtimeInstallation()` 返回 `RuntimeInstallation` 时，可以设置 `cacheName`，例如 `example-agent-1.0.0`。本机托管目录为 `<缓存根目录>/<cacheName>/<12 位内容哈希>`；未设置时名称为 `runtime`。名称为 1～48 个小写 ASCII 字母、数字、点或连字符，首尾必须是字母或数字，不接受 Windows 设备保留名称。名称仅用于本机缓存目录，不参与内容摘要；完整摘要仍根据 `id`、平台、文件及命令计算，Docker 镜像身份不受名称影响。安装直接在最终目录执行，因此命令可以保存 `{root}` 的绝对路径。缓存位置及清理方法见[安装指南](../users/installation.zh-CN.md#本机运行时缓存与-windows-路径长度)。

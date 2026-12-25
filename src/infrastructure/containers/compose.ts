@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { mkdir, writeFile, mkdtemp, rm, lstat } from "node:fs/promises";
-import { join, posix } from "node:path";
+import { mkdir, writeFile, mkdtemp, rm, lstat, stat } from "node:fs/promises";
+import { delimiter, isAbsolute, join, posix } from "node:path";
 import { tmpdir } from "node:os";
 import type { EnvironmentSpec, CommandSpec, ProcessHandle, TransferSpec } from "../../core/contracts/environment.js";
 import type { AttemptKey, RuntimePaths } from "../../core/contracts/result.js";
@@ -11,6 +11,7 @@ import { buildFileManifest } from "../../core/artifacts/artifacts.js";
 import { startLocalProcess, runtimeProcessEnvironment } from "../process/local.js";
 import { ComposeEntrypoint } from "./compose-entrypoint.js";
 import { dockerAttemptLabels } from "./attempt-labels.js";
+import { DockerEnvironmentError } from "./error.js";
 
 export function composeEnvironment(value: JsonValue | undefined): Record<string, string> {
   if (value === undefined) return {};
@@ -60,6 +61,23 @@ export function relocateSharedNetworkHosts(services: Record<string, Record<strin
     if (Object.keys(merged).length) owner.extra_hosts = merged;
     delete service.extra_hosts;
   }
+}
+
+// The Windows job runner passes the application name to CreateProcess directly,
+// so a bare Docker CLI name needs PATH resolution before launching a collect hook.
+async function collectExecutable(executable: string, signal: AbortSignal): Promise<string> {
+  if (process.platform !== "win32" || !/^docker(?:\.exe)?$/iu.test(executable)) return executable;
+  for (const entry of (process.env.PATH ?? "").split(delimiter)) {
+    signal.throwIfAborted();
+    const directory = entry.replace(/^"|"$/gu, "");
+    if (!isAbsolute(directory)) continue;
+    const candidate = join(directory, "docker.exe");
+    try { if ((await stat(candidate)).isFile()) return candidate; }
+    catch (error) {
+      if (!(error instanceof Error && "code" in error && (error.code === "ENOENT" || error.code === "ENOTDIR"))) throw error;
+    }
+  }
+  throw new Error("Cannot locate docker.exe on PATH for the Compose collect hook");
 }
 
 /** Owns only one attempt's services and network. No global compose project or prune. */
@@ -148,18 +166,31 @@ export class DockerComposeProject {
   async start(service: string, command: CommandSpec, signal: AbortSignal): Promise<ProcessHandle> {
     const id = this.containers.get(service);
     if (!id || service === "main") throw new Error(`Unknown sidecar service: ${service}`);
-    return startLocalProcess({ executable: this.executable,
+    return startLocalProcess({ executable: await collectExecutable(this.executable, signal),
       args: ["exec", "--interactive", ...Object.entries(command.env).flatMap(([key, value]) => ["--env", `${key}=${value}`]),
         id, command.executable, ...command.args], cwd: this.paths.root, env: runtimeProcessEnvironment(), inheritEnv: false, input: command.input }, signal);
   }
-  async snapshotArtifacts(mainId: string, spec: Extract<TransferSpec, { kind: "artifacts" }>, signal: AbortSignal): Promise<void> {
+  async snapshotArtifacts(mainId: string, spec: Extract<TransferSpec, { kind: "artifacts" }>, signal: AbortSignal): Promise<string[]> {
+    const missing: string[] = [];
     for (const [source, service] of Object.entries(spec.services ?? {})) {
       const id = this.containers.get(service);
       if (!id || service === "main") throw new Error(`Unknown artifact service: ${service}`);
       const stage = await mkdtemp(join(tmpdir(), "arsi-evaluator-service-artifact-"));
       const payload = join(stage, "payload");
       try {
-        await this.command(["cp", `${id}:${source}`, payload], { signal });
+        try {
+          await this.command(["cp", `${id}:${source}`, payload], { signal });
+        } catch (error) {
+          signal.throwIfAborted();
+          // Docker CLI has no distinct exit code for a missing source. Only accept
+          // the daemon's exact diagnostic for this path and container.
+          const absent = `Error response from daemon: Could not find the file ${source} in container ${id}`;
+          if (!(error instanceof DockerEnvironmentError) || error.message !== `ENV_PREPARATION_FAILED: ${absent}`) throw error;
+          if (!spec.optionalPaths?.includes(source))
+            throw new DockerEnvironmentError("TRANSFER_FAILED", `Required artifact is absent on service ${service}: ${source}`, error);
+          missing.push(source);
+          continue;
+        }
         const stat = await lstat(payload);
         if (stat.isSymbolicLink() || (!stat.isFile() && !stat.isDirectory())) throw new Error("Unsafe sidecar artifact");
         if (stat.isDirectory() && (await buildFileManifest(payload, [])).missing.length) throw new Error("Unsafe sidecar artifact tree");
@@ -168,6 +199,7 @@ export class DockerComposeProject {
         await this.command(["cp", payload, `${mainId}:${posix.normalize(source)}`], { signal });
       } finally { await rm(stage, { recursive: true, force: true }); }
     }
+    return missing;
   }
   dispose(signal: AbortSignal): Promise<void> {
     this.disposal ??= this.cleanup(signal);

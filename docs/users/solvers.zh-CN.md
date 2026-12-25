@@ -28,9 +28,11 @@ Codex 的推理强度和上下文设置可以来自服务，也可以来自原�
 
 ## 选择运行时来源
 
-省略 `evaluation.solver.config.runtime` 或写 `runtime: { version: latest }`，新实验会在准备时查询最新发布版本。npm 包使用配置源的 `latest` 标签，可能指向 RC。TRAE 使用公开稳定版，ZCode 使用最新 GitHub Release 对应源码中的 CLI 版本，Hermes 使用最新 GitHub Release，DeepAgents 选择配置的 Python 索引中未撤回的最新稳定版 wheel。JiuwenSwarm 沿用配套的 Headless 工作区，Dify 使用远端服务。
+大多数 Solver 在省略 `evaluation.solver.config.runtime` 或指定 `runtime: { version: latest }` 时，会在新实验准备阶段查询最新发布版本。npm 包使用配置源的 `latest` 标签，可能指向 RC。TRAE 使用公开稳定版，ZCode 使用最新 GitHub Release 对应源码中的 CLI 版本，Hermes 使用最新 GitHub Release，DeepAgents 和 JiuwenSwarm 选择配置的 Python 索引中未撤回的最新稳定版 wheel。Dify 使用远端服务。
 
 `inspect` 离线显示 `latest`。`warmup` 和每次新 `run` 分别解析一次，可能选到不同版本。实验在 `manifest.json` 的 `runtimeProvenance` 中记录实际的 `harnessVersion` 或 `piSdkVersion`。Worker、续跑和补测复用原实验的归档，仍受下文的可复现性限制。发布源不可达、原生资源版本范围不匹配或所需补丁不可用时，准备会失败。可通过 `--network` 配置网络，或像下面这样显式固定版本。
+
+TRAE 和 ZCode 的导出配置可能带有自动生成的 `runtime.releaseLock`。它记录与该版本匹配的发布文件校验信息或源码提交。原样保留这个字段，后续准备和回放就能在上游发布新版本后继续定位原来的文件。手写配置只需选择版本，切换版本时重新锁定。对未内置映射的版本，首次锁定需联网读取 TRAE 对应版本的清单，或 ZCode 的发布列表和 CLI 源码。ZCode 匹配最近 100 个发布，较早的版本请保留并使用已导出的锁。
 
 ```yaml
 benchmark:
@@ -54,7 +56,20 @@ evaluation:
 | DSH、Hermes、DeepAgents、JiuwenSwarm | `config.resources.path` 指向原生资源，`config.runtime.path` 指向运行时源码。 |
 | Dify、其他内置和远程 Solver | 使用对应服务或插件配置。自定义 Solver 通过 [Cordis patch](../development/external-plugins.md) 注册。 |
 
-JiuwenSwarm 请用 `runtime.path` 或 `runtime.source: local` 选择带 headless 入口的 checkout。Local 环境使用该 checkout 通过 `uv sync` 准备的 Python 环境。当前没有可验证的 headless 发布物，因此 `runtime.version` 不适用于 JiuwenSwarm。`inspect` 显示 Python 发行版版本，例如 `0.2.5b1`，原生资源按对应的兼容版本 `0.2.5` 校验。
+Local 和 Docker 使用 uv 安装解析出的 `workswarm` 精确版本及其声明的 OpenJiuwen SDK。发布包最低支持 0.2.11。只需设置 `evaluation.solver.name: jiuwenswarm`，可以省略 `config.runtime` 和 `config.resources`。在主机 PATH 提供 uv 或设置 `UV_BIN`，Docker 构建需要 Linux x86_64 版 uv。首次安装需要获取 Python 3.12 和依赖。发布包自带无界面入口，无需额外下载源码或提供 wheel。
+
+| `config.runtime` | JiuwenSwarm 的来源 |
+| --- | --- |
+| 省略或 `{ version: latest }` | 每次新实验查询最新正式版。并发任务和续跑复用归档的精确版本，查询失败时直接报错 |
+| `{ version: "0.2.11" }` | 固定版本，跳过最新版本查询。指定更新版本时会检查发行版本和入口，原生接口仍可能变化 |
+| `{ source: local }` | 仅 Local。通过 `JIUWENSWARM_CHECKOUT`、`JIUWENSWARM_BIN` 或 PATH 查找已有环境。二进制变量填写虚拟环境中 `jiuwenswarm-process` 的绝对路径 |
+| `{ path: ./jiuwenswarm }` | 使用源码。Local 先在工程内执行 `uv sync`，也可以用 `JIUWENSWARM_BIN` 指定匹配的入口。Docker 源码构建沿用 `JIUWENSWARM_OPENJIUWEN_WHEEL` 和 `JIUWENSWARM_INTELLI_ROUTER_WHEEL` |
+
+多轮实验锁定本机源码时，快照不包含 `.venv`。请将 `JIUWENSWARM_CHECKOUT` 指向已执行 `uv sync` 的原工程，或将 `JIUWENSWARM_BIN` 设为匹配的 `jiuwenswarm-process` 绝对路径。保留该环境供续跑校验启动器和 Python 解释器。迁移回放时在目标机准备对应版本并重新设置 `JIUWENSWARM_BIN`。
+
+新版通过标准输入执行 `--run-json -`，从 JSONL 的终态读取答案。事件允许 `payload: null`。成功终帧的 `output` 为 `null` 时使用已收到的正文，没有正文时返回空字符串。缺少终帧时保留已验证的事件，求解不会被判为成功。日志、记忆数据库和配置保存在尝试的私有目录，工具仍在题目工作区运行。旧版源码保留单个 JSON 输出兼容。
+
+Local 和 Docker 都按当前求解预算设置 JiuwenSwarm 的 `timeout_seconds`。优先使用 `evaluation.solveTimeoutSeconds`，省略时采用题目给出的求解时限。两者均未设置时使用整题剩余时间。所有情况都受整题剩余时间限制。需要提前停止时，可设置 `evaluation.solver.config.jiuwenswarmTimeoutSeconds`。例如题目允许 8 小时且整题预算充足时，默认不会在第 600 秒停止。显式设置原生上限为 600 秒后，若整题仍有时间，默认会继续验证已有工作区。
 
 运行 `arsi-evaluator inspect experiment.yaml`，查看 `solverRuntime` 的来源、布局、可读版本和目标平台。识别成功后运行 `arsi-evaluator warmup experiment.yaml`，在任务环境中准备并验证实际 CLI。在使用 Docker 的 Ray 或 Ray Jobs 实验中，Evaluator 会分发已解析的版本、依赖锁或宿主来源快照。
 
@@ -62,7 +77,7 @@ JiuwenSwarm 请用 `runtime.path` 或 `runtime.source: local` 选择带 headless
 
 - CodeBuddy、Kimi Code、MiniMax Code 和 Qwen Code 的 npm 安装可指定包目录或包声明的命令文件，保留同包资源和依赖锁。独立安装的 Claude Code、OpenCode 和 TRAE 可直接指定二进制文件，配套文件保留在原位置。ZCode 源码工程的 CLI 版本取自 `apps/zcode-cli/package.json`。
 - DSH 可指定 pnpm 工作区根目录、已安装的 `@deepseek-ai/dsh` 包或包内的 `lib/bin.js`。Solver 还需使用 DSH SDK。Pi 和 SimpleAgent 可指定 Pi SDK 包、该包公开的入口或已安装的 `pi` 命令文件。普通 CLI 无法替代这些 SDK。
-- Hermes 工程需包含 PM 激活脚本和依赖锁，包版本为 `0.0.0` 时还需发行版本标记。DeepAgents 可指定 wheel、Python 工程或含 `libs/deepagents/pyproject.toml` 的仓库根目录。选择仓库根目录时，`build` 在根目录执行，安装时选择嵌套的 Python 包。JiuwenSwarm 使用带无界面入口的源码工程，Local 环境需保留已准备好的解释器。
+- Hermes 工程需包含 PM 激活脚本和依赖锁，包版本为 `0.0.0` 时还需发行版本标记。DeepAgents 可指定 wheel、Python 工程或含 `libs/deepagents/pyproject.toml` 的仓库根目录。选择仓库根目录时，`build` 在根目录执行，安装时选择嵌套的 Python 包。选择 JiuwenSwarm 源码时，Local 环境需保留已准备好的解释器。
 
 ### 选择源码构建方式
 
@@ -139,13 +154,15 @@ Git 工作区按磁盘内容收集已跟踪文件和未被忽略的新增文件�
 
 `locked` 表示满足当前的分发与恢复准入条件。查看 `runtimeProvenance.runtimeArtifactMode` 判断交付边界。内置源码构建（`built-on-target`）固定输入，各目标环境可独立构建并复用本地缓存。直接准备源码（`source-on-target`）可能依赖目标环境的解释器和库。工具链、系统库及最终文件可能不同。有依赖摘要时另见 `runtimeDependencyContent`。要求每个节点使用相同产物时，请在受支持的 Docker 工程中声明 `runtime.portable`，核对 `portable` 模式、`runtimeArtifactContent` 和目标平台。没有该字段时请按实际安装方式判断。
 
-ZCode 的托管发布版通过发布标签固定源码提交和归档摘要，在目标环境用 pnpm 构建 CLI。可用 `inspect` 查看 `preparation: build`。已有可执行程序及配套资源时可直接指定 `runtime.path`。
+ZCode 的托管发布版通过发布标签固定源码提交和归档摘要，在目标环境用 pnpm 构建 CLI。CLI 版本取自该提交的清单。GitHub 原始文件服务返回 HTTP 5xx 时，适配器会在原有时限内通过配置的 GitHub API 读取同一提交的同一文件，最多回退一次。可用 `inspect` 查看 `preparation: build`。已有可执行程序及配套资源时可直接指定 `runtime.path`。
 
-Pi、DSH 和 JiuwenSwarm 只在 Local 支持 `source: local`。DeepAgents 和 Hermes 请使用 `path` 或支持的精确版本。下面几种依赖会影响续跑。
+Pi、DSH 和 JiuwenSwarm 只在 Local 支持 `source: local`。DeepAgents 和 Hermes 可省略 `runtime` 以选择默认发布版，也可指定 `path` 或精确版本。下面几种依赖会影响续跑。
 
-- Hermes 能固定源码副本或发布版本的提交号，但安装时还会准备插件环境，传递依赖仍为 `limited`。
-- JiuwenSwarm 依赖主机虚拟环境，或在 Docker 安装两个指定 wheel 后继续解析依赖。默认配套工程及显式指定的工程均为 `limited`。缺少无界面入口 `jiuwenswarm-process` 的发布包不能替代该工程。
+- Hermes 能固定源码副本或发布版本的提交号，但安装时还会准备插件环境，传递依赖仍为 `limited`。在 Linux 上，Hermes 1.1.1 会在干净的环境中检查自带的 Node.js。请在主机或镜像中安装 `libatomic.so.1`（Debian 和 Ubuntu 的软件包名为 `libatomic1`）。只设置 `LD_LIBRARY_PATH` 无法通过该检查。适配器同时支持原有的进程内调用和经原生 Gateway 执行的单次调用。后一种方式会为当前尝试启动仅处理会话的 Hermes 进程。Evaluator 收集工具事件和本次会话记录后回收自己启动的进程。无需预先部署 Hermes 服务或额外配置凭据。
+- JiuwenSwarm 发布包固定顶层版本，传递依赖在安装时解析。发布包、源码和本地环境的可复现性均为 `limited`。
 - Local DeepAgents 需要 POSIX 环境，优先使用 `UV_BIN` 或 PATH 中的 `uv`。没有可用的 uv 时，使用 `PYTHON_BIN` 或从 PATH 探测带 venv 和 pip 的 Python 3.11 及以上版本。安装时只传递选中的工具。依赖在准备工作流时解析，可复现性仍为 `limited`。Docker DeepAgents 在提交端使用 `uv pip compile` 为 Linux/amd64 和 Python 3.12 生成带哈希的依赖锁，提交端需安装 uv 并能访问相关 wheel。
+
+Hermes 的 Docker 运行时随附 `libatomic.so.1`，适用于缺少该库的精简任务镜像。自定义 Chat Completions 服务由运行器在 Hermes 启动前配置，主进程和继承配置的委派进程共用本次尝试的本地网关。
 
 ## 源码来源与独立交付
 
@@ -203,6 +220,8 @@ evaluation:
       invocation: { input: stdin, output: stdout }
 environment: local
 ```
+
+使用默认标准输入输出协议时可省略 `invocation`。Node.js 项目可写 `entry: { executable: node, args: [main.mjs] }`。运行 `arsi-evaluator inspect experiment.yaml` 预先检查入口、本机工具和目标平台。由构建生成的入口在构建时检查。Docker 构建使用镜像中的工具，portable 构建需要 Linux amd64 Docker。多轮实验可以用 [SDK 运行时接口](sdk.zh-CN.md#多轮实验锁定同一个-harness) 固定程序。依赖配套文件时使用工程目录，凭据应放在工程外。
 
 - 默认把完整提示和一个换行符写入标准输入，读取最多 4 MiB 的 UTF-8 标准输出。使用 `invocation.args: ["--task", "{task}"]` 可把题目作为单个参数传入，避免 shell 展开。`input: json` 改为发送包含 `id`、`prompt` 和可选 `payload` 的一行 JSON。`output: json` 要求输出对象的 `finalText` 为非空字符串。调试信息写入标准错误。非零退出、空答案、无效 JSON 和超限输出均判为执行失败。
 - 自定义程序可用 `output: json` 返回整次求解的用量，例如 `{"finalText":"ok","usage":{"inputTokens":120,"outputTokens":30,"totalTokens":150}}`。程序负责合并主调用和子调用，每次请求只算一次。输入和输出必须是非负安全整数，合计也须在安全整数范围内。`totalTokens` 可省略，填写时须等于两者之和。无效的 `usage` 会导致协议错误。纯文本或省略 `usage` 时用量未知。
@@ -311,6 +330,8 @@ OpenCode 内置版本在准备运行时时安装插件 SDK 和 ripgrep。自选�
 OpenCode 的发行版、用户程序和源码模式都在准备阶段安装锁定的插件 SDK 和 ripgrep。SDK 版本与内置发行版对齐，其他版本需保持插件 API 兼容。由于任务可在执行阶段携带 Skill，即使用本机已有程序，首次准备也需要 npm 缓存或可访问的注册表。离线运行前请预热依赖。
 
 Ray Jobs 分发自包含的 CustomSolver 脚本时，请使用工程目录、`runtime.entry` 和 `runtime.portable.files`。预构建脚本无需 `build`，直接指定单个脚本路径的运行时属于 `limited`。在受控 Ray Jobs 集群的协调容器内运行 `node scripts/ray-smoke/accept-extensions.mjs`，可用插件与技能的随机值核验两个 Docker 工作节点各自的 MCP 回执。若协调容器可使用 BuildKit，加上 `--python-project` 可检查 Python 工程及客户端断线恢复，再加 `--retry-project` 可检查网络下载失败后的补测。
+
+DeepAgents 内置图使用本次尝试的工作目录。Docker 在项目副本中安装依赖，保留原始资源摘要。文件工具和 `execute` 在任务容器中操作同一份文件，验证器可以直接检查生成结果。Local 的文件工具以工作目录为虚拟根目录，内置图不启用宿主 Shell。`tools: none` 关闭工具。自定义图自行选择后端。
 
 DeepAgents 按名称选择资源时使用内置图。内置图会加载 HTTP MCP 工具，并为工具名加上服务名作为前缀。自定义图需要显式处理 `mcp_servers`。每个 `tools`、`middleware` 或 `subagents` 目录提供一个带有无参 `build()` 工厂的 `__init__.py`，返回相应的原生对象。技能通过临时副本挂载在 `/skills/`。自定义图工程可使用 `resources.path`。
 
@@ -430,6 +451,8 @@ Harness 默认用 `simpleagent`。MMLU 预设 `choice-logprobs`，需要模型�
 ## 模型服务与独立裁判
 
 对支持的端点，评测器会在求解时启动本地网关，无需另行部署。网关替换本地认证凭据，转发原生请求体和响应流，从响应副本读取用量。它保留客户端的 `stream_options.include_usage` 设置，服务端报错时交由客户端决定是否重试。服务端未返回用量时，[统计结果](reference/results.zh-CN.md)可能不完整。
+
+若 Claude Code 或 Kimi Code 在 Messages 路径返回 401，请核对服务支持的认证头。客户端使用 `x-api-key` 时，网关也通过 `x-api-key` 发送上游凭据。仅接受 `Authorization: Bearer` 的服务可能拒绝这种请求。协议和认证方式均须与客户端匹配。鉴权中止时先查看有效判分数，未返回用量的请求无法确认实际费用。
 
 生成限额、工具限制和搜索补充由独立的评测策略负责。策略生效时可能调整请求或检查工具事件。运行原生基线时，请核对题库的工具限制，并留空可选的覆盖参数。
 
@@ -627,7 +650,7 @@ evaluation:
 
 TRAE 的原生 WebFetch 可独立于 MCP 使用。原生搜索需要可用的认证；`mcp: disabled` 会移除评测器补充的搜索服务。
 
-Evaluator 在 x64 Windows、WSL 和 Linux Docker 中下载并缓存所选版本的官方 `traecli`。首次运行或预热需要访问 TRAE 发布 CDN，预热无需模型密钥。下载代理使用现有的[网络配置](network.zh-CN.md)。
+Evaluator 在 x64 Windows、WSL 和 Linux Docker 中下载并缓存所选版本的官方 `traecli`。安装前按正式发布清单校验平台、文件大小和 SHA-256。兼容旧版单文件和新版 Linux `.tar.gz`、Windows `.zip` 包。解包需要 Linux 的 `tar` 或 Windows 系统自带的 `tar.exe`，运行时保留主程序和配套工具。首次运行或预热需要访问 TRAE 发布 CDN，预热无需模型密钥。下载代理使用现有的[网络配置](network.zh-CN.md)。
 
 设置 `TRAE_MODEL`、`TRAE_ENDPOINT` 和 `TRAE_API_KEY` 后运行以下实验。
 
@@ -773,7 +796,7 @@ JiuwenSwarm 关闭内层沙箱和审批。主 Agent 和三个默认子 Agent（`
 
 ### 选择运行方式
 
-先选 `evaluation.solver.name`，再按需配置 `runtime` 和 `resources`。省略 `resources` 时，DSH 使用原生 profile，Hermes 不安装额外插件，Pi 使用默认设置，JiuwenSwarm 使用原生配置，DeepAgents 通过内置的 `create_deep_agent` 工厂运行。该工厂使用 OpenAI 兼容接口。JiuwenSwarm 需要可运行的 headless 工程。对源码做定制时，`runtime.path` 指向对应 Harness 支持的项目或包，`resources.path` 可以独立指定。
+先选 `evaluation.solver.name`，再按需配置 `runtime` 和 `resources`。省略 `resources` 时，DSH 使用原生 profile，Hermes 不安装额外插件，Pi 使用默认设置，JiuwenSwarm 使用原生配置，DeepAgents 通过内置的 `create_deep_agent` 工厂运行。该工厂使用 OpenAI 兼容接口。对源码做定制时，`runtime.path` 指向对应 Harness 支持的项目或包，`resources.path` 可以独立指定。
 
 | Solver | `resources.path` 下的原生文件 |
 | --- | --- |

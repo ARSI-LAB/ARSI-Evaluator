@@ -66,3 +66,43 @@ test("Pi response IDs deduplicate SDK messages and only confirmed reasoning zero
   recorder.append("message", { ...data, responseId: "confirmed", usage: { reasoningTokens: 0, outputTokens: 1 } }, at);
   expect(recorder.document.steps.at(-1)?.metrics?.reasoning_tokens).toBe(0);
 });
+
+test.each(["\n", "\r\n", " \n", "\n\n", " changed\n"])(
+  "only a single printed line ending duplicates a recorded answer (%j)", suffix => {
+    const recorder = new AtifRecorder(storeRecord().key);
+    const at = new Date().toISOString();
+    recorder.append("start", {}, at);
+    recorder.append("message", { role: "assistant", content: "done", usage: { inputTokens: 2, outputTokens: 1 } }, at);
+    const finalText = `done${suffix}`;
+    recorder.append("end", { status: "completed", finalText }, at);
+    const answers = recorder.document.steps.filter(step => step.source === "agent");
+    expect(answers.map(step => step.message)).toEqual(suffix === "\n" || suffix === "\r\n" ? ["done"] : ["done", finalText]);
+    expect(answers.flatMap(step => step.metrics ? [step.metrics] : [])).toEqual([{ prompt_tokens: 2, completion_tokens: 1 }]);
+    expect(recorder.document.extra.final_text).toBe(finalText);
+  },
+);
+
+test("backward step timestamps raise a warning while preserving step order and accounting", async () => {
+  await mkdir(resolve(".scratch"), { recursive: true });
+  const root = await mkdtemp(resolve(".scratch/atif-timing-"));
+  const { key } = storeRecord();
+  try {
+    await mkdir(join(root, "agent"));
+    const writer = new TrajectoryWriter(join(root, "agent", "trajectory.json"), key);
+    const early = "2026-12-25T00:00:01.000Z", late = "2026-12-25T00:00:01.450Z";
+    await writer.appendAt("start", {}, early);
+    await writer.appendAt("message", { role: "assistant", content: "first" }, late);
+    await writer.appendAt("message", { role: "assistant", content: "second" }, early);
+    const usage = { inputTokens: 15, outputTokens: 10, totalTokens: 25 };
+    await writer.append("usage", { ...usage, authoritative: true });
+    await writer.append("end", { status: "completed", finalText: "second" });
+    await writer.close();
+    const warnings: string[] = [];
+    const accounting = await collectAttemptAccounting(root, { key, solve: { usage } }, warning => warnings.push(warning.code));
+    expect(warnings).toEqual(["TRAJECTORY_TIMESTAMP_REGRESSION"]);
+    expect(accounting).toMatchObject({ usage, complete: true });
+    const trajectory = await readAtif(root, key, "agent/trajectory.json");
+    expect(trajectory?.steps.slice(1).map(s => [s.step_id, s.timestamp, s.message]))
+      .toEqual([[2, late, "first"], [3, early, "second"]]);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});

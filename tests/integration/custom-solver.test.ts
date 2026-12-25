@@ -258,19 +258,26 @@ test("the runtime selector uses the configured npm registry and resolves a concr
 });
 
 test("a resolved binary release can be submitted again without silently upgrading", async () => {
-  const latest = vi.spyOn(nativeAdapter("trae")!, "latest").mockResolvedValue({
+  const release = nativeAdapter("trae")?.release;
+  if (!release) throw new Error("Missing TRAE release channel");
+  const artifact = { size: 1, sha256: "a".repeat(64) };
+  const resolve = vi.spyOn(release, "resolve").mockResolvedValue({
     version: "9.0.0",
-    assets: { "release-lock.json": { version: "9.0.0" } },
+    releaseLock: {
+      version: "9.0.0",
+      checksums: { "traex-linux-x86_64.tar.gz": artifact, "traex-windows-x86_64.zip": artifact },
+    },
   });
   try {
     const input = await nativeRuntimeInput("trae", { version: "9.0.0" }, ".", signal);
     try {
+      expect(resolve).toHaveBeenCalledWith(signal, undefined, "9.0.0");
       expect(input?.files.map((file) => file.target)).toContain("runtime/release-lock.json");
     } finally {
       await input?.dispose?.();
     }
     await expect(nativeRuntimeInput("trae", { version: "8.0.0" }, ".", signal)).rejects.toThrow(/no verified release/);
   } finally {
-    latest.mockRestore();
+    resolve.mockRestore();
   }
 });

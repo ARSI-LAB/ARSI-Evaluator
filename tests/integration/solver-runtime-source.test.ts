@@ -250,8 +250,66 @@ test.each(["local", "docker"])("default JiuwenSwarm on %s cannot freeze transiti
   const info = await jiuwenswarmSource.inspect({
     resources: undefined, source: undefined, directory: process.cwd(), env: {}, environment, signal, policy: {},
   });
-  expect(info).toMatchObject({ source: "default", status: "recognized", reproducibility: "limited" });
+  expect(info).toMatchObject({ source: "default", status: "recognized", version: "latest", reproducibility: "limited" });
+  const request = { resources: undefined, directory: process.cwd(), env: {}, environment, signal, policy: {} };
+  await expect(jiuwenswarmSource.inspect({ ...request, source: { version: "0.2.11" } }))
+    .resolves.toMatchObject({ source: "version", version: "0.2.11", status: "recognized" });
+  await expect(jiuwenswarmSource.input({ ...request, source: { version: "0.2.11" }, network: undefined })).resolves.toBeUndefined();
+  await expect(jiuwenswarmSource.input({ ...request, source: { version: "0.2.10" }, network: undefined }))
+    .rejects.toThrow("no verified release");
 });
+
+function workswarmIndex(version: string) {
+  return new Response([
+    '<a href="a">workswarm-0.2.9-py3-none-any.whl</a>',
+    '<a href="b" data-yanked="">workswarm-0.4.0-py3-none-any.whl</a>',
+    '<a href="c">workswarm-0.5.0rc1-py3-none-any.whl</a>',
+    '<a href="d">workswarm-' + version + '-py3-none-any.whl</a>',
+  ].join("\n"));
+}
+
+test.each([undefined, { version: "latest" }])("JiuwenSwarm resolves once per new run and resumes offline (%j)", async runtime => {
+  const root = await fixture();
+  const yaml = join(root, "experiment.yaml");
+  const run = join(root, "run");
+  await writeFile(yaml, stringify({
+    services: { default: { model: "fixture", base_url: "https://model.invalid/v1", api_key: "${KEY}" } },
+    benchmark: { name: "gsm8k" }, environment: { name: "local" },
+    evaluation: { solver: { name: "jiuwenswarm", config: runtime ? { runtime } : {} } },
+  }));
+  const fetch = vi.spyOn(NetworkRuntime.prototype, "fetch")
+    .mockResolvedValueOnce(workswarmIndex("0.2.12"))
+    .mockResolvedValueOnce(workswarmIndex("0.2.13"))
+    .mockResolvedValueOnce(workswarmIndex("0.2.10"))
+    .mockResolvedValue(new Response(null, { status: 503 }));
+  try {
+    const config = await loadExperiment(yaml, {}, { KEY: "fixture-secret" });
+    const check = async (version: string, mode: "retain" | "resume" | "new") => {
+      const components = await bootstrap(config, root, undefined, undefined, undefined, mode === "resume" ? { resumeDirectory: run } : {});
+      try {
+        const solver = components.executor!;
+        const [info, ...installs] = await Promise.all([solver.provenance!(signal),
+          ...Array.from({ length: 5 }, () => solver.runtimeInstallation!(signal))]);
+        expect(info).toMatchObject({ harnessVersion: version, runtimeSelection: "latest", runtimeReproducibility: "limited" });
+        for (const installation of installs) {
+          expect(installation?.commands[1]?.args).toContain("workswarm==" + version);
+          expect(installation?.id).toEqual(info?.installation);
+        }
+        if (mode === "retain") await components.retainRuntime!(run, signal);
+        return components.runtimeReference?.digest;
+      } finally { await components.dispose(); }
+    };
+    const digest = await check("0.2.12", "retain");
+    expect(digest).toBeTruthy();
+    expect(fetch.mock.calls[0]?.[0]).toMatch(/\/workswarm\/$/u);
+    expect(await check("0.2.12", "resume")).toEqual(digest);
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(await check("0.2.13", "new")).not.toEqual(digest);
+    await expect(bootstrap(config, root)).rejects.toThrow("no verified release");
+    await expect(bootstrap(config, root)).rejects.toThrow("HTTP 503");
+    expect(fetch).toHaveBeenCalledTimes(4);
+  } finally { fetch.mockRestore(); }
+}, 30_000);
 
 test("local DSH identifies the optional SDK separately and reports missing or incompatible image support", async () => {
   const root = await mkdtemp(join(tmpdir(), "evaluator-local-dsh-"));
@@ -978,4 +1036,25 @@ test("a missing latest archive cannot trigger fresh resolution on resume", async
       throw Error("Unexpected registry query");
     }, signal, root)).rejects.toMatchObject({ code: "SOURCE_CHANGED" });
   }
+});
+
+test("JiuwenSwarm discovers an installed CLI without a source checkout and keeps it host-only", async () => {
+  const root = await mkdtemp(join(tmpdir(), "jiuwenswarm-installed-"));
+  roots.push(root);
+  const windows = process.platform === "win32";
+  const bin = join(root, windows ? "Scripts" : "bin");
+  const library = join(root, windows ? "Lib" : "lib/python3.12", "site-packages");
+  await mkdir(join(library, "workswarm-0.2.11.dist-info"), { recursive: true });
+  await mkdir(bin);
+  const command = join(bin, windows ? "jiuwenswarm-process.exe" : "jiuwenswarm-process");
+  await writeFile(command, "");
+  await chmod(command, 0o755);
+  const request = {
+    resources: undefined, source: { source: "local" as const }, directory: root,
+    env: { JIUWENSWARM_BIN: command }, signal, policy: {},
+  };
+  await expect(jiuwenswarmSource.inspect({ ...request, environment: "local" }))
+    .resolves.toMatchObject({ source: "local", kind: "package", version: "0.2.11", status: "recognized" });
+  await expect(jiuwenswarmSource.inspect({ ...request, environment: "docker" }))
+    .resolves.toMatchObject({ status: "unavailable" });
 });

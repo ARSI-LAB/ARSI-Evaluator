@@ -17,9 +17,10 @@ import { expectRecord, rejectUnknown } from "../../../core/validation/input.js";
 import { fingerprintConfig } from "../../../core/results/run-manifest.js";
 import { runtimeInventory } from "../../../infrastructure/runtime-installation/install.js";
 import { runtimeProcessEnvironment } from "../../../infrastructure/process/local.js";
-import { customInput, installationFor, launch, parseCustomRuntime } from "../../../runtimes/custom/runtime.js";
+import { runtimeOperations } from "./runtime-operations.js";
+import { customInput, inspectCustomRuntime, installationFor, launch, parseCustomRuntime } from "../../../runtimes/custom/runtime.js";
 import { packagePortable, verifiedArtifact } from "../../../runtimes/shared/portable-project.js";
-import { pathEntries } from "../../../runtimes/shared/runtime-source.js";
+import { pathEntries, snapshotFiles as runtimeSnapshotFiles } from "../../../runtimes/shared/runtime-source.js";
 import { consume, parseInvocation } from "../../../runtimes/custom/protocol.js";
 import {
   resourcePath,
@@ -208,26 +209,45 @@ export function registerCustom(ctx: Context) {
       },
     },
     {
+      runtime: runtimeOperations({
+        async resolve({ directory, environment, signal, platform, solver, candidateSource }, config) {
+          // Full Recipes can supply their source as an Application artifact. Validate commands
+          // here and inspect the files when the caller binds the materialized candidate.
+          const pending = candidateSource && config.path === undefined;
+          const runtime = parseCustomRuntime(pending ? { ...config, path: "." } : config);
+          parseInvocation(solver.config?.invocation);
+          if (pending) {
+            if (!runtime.entry) throw new TypeError("A custom source candidate requires runtime.entry");
+            return { inspection: describeCustom(runtime) };
+          }
+          await inspectCustomRuntime(runtime, directory, environment, signal, platform);
+          return { inspection: describeCustom(runtime), path: runtime.path,
+            inventory: () => runtimeSnapshotFiles(runtime.path, signal, false, runtime.build.length ? undefined : runtime.portable?.files) };
+        },
+      }),
       async inspectRuntime({ runtime }, context) {
-        const input = await customInput(runtime, context.directory, context.signal);
-        const environment = context.experiment.environment.name;
-        if (runtime.portable && environment !== "docker") throw new TypeError("runtime.portable requires Docker");
-        if (!runtime.portable || !runtime.build.length) await installationFor(runtime, input, environment);
-        return {
-          harness: "custom",
-          capabilities:solverCapabilities("custom"),
-          source: "path",
-          kind: runtime.entry ? "checkout" : "binary",
-          status: "recognized",
-          reproducibility: runtime.portable ? "pending" : "limited",
-          preparation: runtime.build.length ? "build" : "copy",
-          resourceRoles: solverResourceRoles("custom"),
-        };
+        const { name, config } = context.experiment.environment;
+        await inspectCustomRuntime(runtime, context.directory, name, context.signal,
+          typeof config.platform === "string" ? config.platform : undefined, context.environment);
+        return describeCustom(runtime);
       },
-      async doctor({ resources, runtime }, { directory, signal, check }) {
-        await check("Custom runtime", () => customInput(runtime, directory, signal));
+      async doctor({ resources, runtime }, { directory, signal, check, experiment }) {
+        await check("Custom runtime", () => inspectCustomRuntime(runtime, directory, experiment.environment.name, signal));
         if (resources) await check("Custom skills", () => boundSkills(undefined, resources, directory, signal));
       },
     },
   );
+}
+
+function describeCustom(runtime: Config["runtime"]): import("../../../core/contracts/experiment-commands.js").SolverRuntimeInspection {
+  return {
+    harness: "custom",
+    capabilities:solverCapabilities("custom"),
+    source: "path",
+    kind: runtime.entry ? "checkout" : "binary",
+    status: "recognized",
+    reproducibility: runtime.portable ? "pending" : "limited",
+    preparation: runtime.build.length ? "build" : "copy",
+    resourceRoles: solverResourceRoles("custom"),
+  };
 }

@@ -75,7 +75,8 @@ export async function prepareHermes(
   const version = preparation.harnessVersion ?? HERMES_VERSION;
   const identity = createHash("sha256")
     .update(
-      canonicalJson({ kind: "hermes", candidate, runtime: runtime.identity, settings: hermesModelSettings(preparation.model), inputModalities: preparation.model.inputModalities ?? ["text"] }),
+      canonicalJson({ kind: "hermes", candidate, runtime: runtime.identity, settings: hermesModelSettings(preparation.model),
+        endpoint: preparation.model.endpoint, inputModalities: preparation.model.inputModalities ?? ["text"] }),
     )
     .digest("hex");
   const configuredHome = local ? preparation.options.hermeshome : undefined;
@@ -192,6 +193,7 @@ export async function prepareHermes(
           }
         }
         const media = await loadAttachments(input, session, { ...context, signal });
+        const relay = model.api === "openai-completions" && model.endpoint;
         signal.throwIfAborted();
         return start(
           {
@@ -206,16 +208,15 @@ export async function prepareHermes(
               ...env,
               HERMES_HOME: state,
               HERMES_YOLO_MODE: "1",
-              ...(model.api === "openai-completions" && model.endpoint && {
-                EVALUATOR_RELAY_OUTPUT_DIR: session.executionOutputDir, EVALUATOR_RELAY_NODE: node, EVALUATOR_HERMES_ENDPOINT: model.endpoint,
-              }),
+              ...(model.endpoint && { EVALUATOR_HERMES_ENDPOINT: model.endpoint }),
+              ...(relay ? {
+                EVALUATOR_RELAY_OUTPUT_DIR: session.executionOutputDir, EVALUATOR_RELAY_NODE: node,
+              } : { [HERMES_AUTH_ENV]: preparation.auth.value }),
               OFFICE_AGENT_WORKDIR: path(state, "work", "office-agent"),
               EVALUATOR_HERMES_LIVE_EVENT_ID: liveEventId,
-              [HERMES_AUTH_ENV]: preparation.auth.value,
-              ...(media.length ? { EVALUATOR_HERMES_MEDIA: "1" } : {}),
             },
             inheritEnv: false,
-            input: media.length ? Buffer.from(JSON.stringify(media)) : null,
+            input: relay ? Buffer.from(JSON.stringify({ apiKey: preparation.auth.value, media })) : null,
           },
           signal,
         );

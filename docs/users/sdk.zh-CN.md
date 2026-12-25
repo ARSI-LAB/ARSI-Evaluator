@@ -131,6 +131,54 @@ const preview = await evaluator.cleanup({ configPath });
 
 `inspect()` 返回展开后的实验设置和来源信息，不做下载探测。`doctor()` 会实际检查依赖和网络。`cleanup()` 默认只预览本次配置拥有的镜像。明确传入 `{ configPath, execute: true }` 才执行清理，处理结果见 `nodes`。
 
+## 多轮实验锁定同一个 Harness
+
+通过已注册的 Solver 检查、锁定程序并导出回放。示例假设当前目录有 `agent/main.py`，锁和回放使用工程外的新目录。以下调用不会执行用户程序。
+
+```ts
+import {
+  inspectHarnessRuntime, lockHarnessRuntime, exportHarnessRuntime,
+  type HarnessRuntimeRequest,
+} from "arsi-evaluator";
+import { resolve } from "node:path";
+
+const request: HarnessRuntimeRequest = {
+  solver: { name: "custom", config: {
+    runtime: { path: "./agent", entry: { executable: "python3", args: ["main.py"] } },
+  } },
+  directory: process.cwd(),
+  environment: "local",
+  signal: new AbortController().signal,
+};
+const preview = await inspectHarnessRuntime(request);
+const destination = resolve("experiment");
+const lock = await lockHarnessRuntime({ ...request, destination });
+const restored = await lockHarnessRuntime({ ...request, previous: lock, destination });
+const replay = await exportHarnessRuntime({
+  ...request, previous: restored, destination: resolve("replay"),
+  solver: { ...request.solver, config: { ...request.solver.config, runtime: restored.config } },
+});
+```
+
+传入评测使用的 `environment` 和 `platform`。如果 YAML 省略了环境，传入 `benchmark`，包括 `name` 以及可选的 `version` 和 `scenario`，SDK 会复用评测 Profile 的默认值。例如 GPQA 默认使用 Docker，MMLU 默认在本机执行。独立调用两个选择都省略时按本机处理。
+
+1. `inspectHarnessRuntime` 离线检查程序和目标环境，不查询最新版本、不安装依赖、不执行构建。显式 Git 工程先调用 `resolveRuntimeProject`。`preview.requested` 保留原选择并将路径转为绝对路径，`preview.config` 给出解析结果。只有明确提供的工程才会返回 `preview.source`，编辑范围仍由调用方授权。
+2. 将完整的锁作为实验私有数据保存。仅用 `lock.config` 替换 `solver.config.runtime`。Dify、choice-logprobs 等返回空配置时省略这个字段。浮动版本首次锁定时解析一次。续跑用原选择和 `previous` 重新校验，文件丢失、摘要或选择变化都会报错。兼容旧记录时，原程序记录传入 `previous`，仅保存了精确版本的实验传入 `previousConfig`。
+3. 导出时把返回的 `replay.runtime` 写入回放 YAML。未返回该字段时省略。`files` 使用导出目录下的相对路径，`requirements` 说明回放机需准备的依赖。JiuwenSwarm 本地安装导出 `source: local` 和所需发行版本，原机续跑仍须保留启动器及配套解释器。
+4. 如果调用方另外保存了授权的候选源码，锁定时传入 `candidateSource: true`。用 `bindHarnessSource` 绑定每个候选目录，导出时传入 `sourceDirectory`。保留 `entry` 和 `build`。比较候选时用 `fixedHarnessRuntimeIdentity` 保留平台、依赖和构建差异。
+
+应用单独提供源码时，Custom 和原生 CLI Solver 可以先声明 `entry` 和可选的 `build`，此时不必提供路径。SDK 先检查命令格式，绑定工程后再检查入口。构建命令可生成声明的产物。
+
+首次锁定 Git 工程时，按 Solver 的排除规则收集已跟踪和未忽略的工作文件。显式声明的预构建 `portable.files` 可包含被忽略的产物。原生二进制目录只收集可执行文件及配套文件。锁目录应放在源码树外。复制失败只清理本次创建的未完成快照，可用原目录重试。已有锁时传入 `previous`。Windows 输入短路径时，锁中保存的路径可能为长路径。
+
+TRAE 和 ZCode 的非内置版本需先调用 `lockHarnessRuntime`。只给版本号无法导出，导出过程不会联网补查。
+
+TRAE 和 ZCode 的导出配置可能带有自动生成的 `runtime.releaseLock`。它记录与该版本匹配的发布文件校验信息或源码提交。原样保留这个字段，后续准备和回放就能在上游发布新版本后继续定位原来的文件。手写配置只需选择版本，切换版本时重新锁定。对未内置映射的版本，首次锁定需联网读取 TRAE 对应版本的清单，或 ZCode 的发布列表和 CLI 源码。ZCode 匹配最近 100 个发布，较早的版本请保留并使用已导出的锁。
+
+旧版 ARSI 在省略 JiuwenSwarm 运行时的情况下曾默认选择本机程序。传入原程序记录后按旧选择校验，恢复时不会改用发布版。新实验仍默认选择最新正式版。
+
+这份锁用于多轮实验。单次评测仍沿用原有 manifest、分发机制和[续跑限制](solvers.zh-CN.md)。标记为 `limited` 的程序可能无法直接续跑同一次评测。仍可使用 `resolveSolverRuntime`、`resolveSolverRuntimeFile` 查询版本和路径。
+
 ## 取消、续跑与报告
 
 调用 `controller.abort()` 取消当前调用。SDK 不注册 SIGINT/SIGTERM 监听器；服务端应把 HTTP 断开、任务取消或自己的进程信号转换为 AbortSignal。取消后的环境回收和部分证据保存需要时间，等待 `run()` 结束后再退出进程。不要用 `Promise.race` 超时后直接丢弃仍在运行的评测。

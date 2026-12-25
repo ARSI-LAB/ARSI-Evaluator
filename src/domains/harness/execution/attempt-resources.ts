@@ -20,7 +20,7 @@ import { EvaluatorError } from "../../../core/errors/evaluator-error.js";
 
 export type RunAttemptStage = <T>(
   phase: Phase,
-  work: (signal: AbortSignal, activity: ActivityListener) => Promise<T>,
+  work: (signal: AbortSignal, activity: ActivityListener, remainingMs: () => number) => Promise<T>,
   parentSignal?: AbortSignal,
 ) => Promise<T>;
 

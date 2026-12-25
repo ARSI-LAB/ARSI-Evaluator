@@ -102,6 +102,63 @@ test("an unreadable response is still forwarded unchanged, without a retry", asy
   });
 });
 
+test("ACP shutdown collects an already dispatched suggestion request exactly once after its client exits", async () => {
+  const received = Promise.withResolvers();
+  let calls = 0;
+  await fixture(async (req, res) => {
+    calls++;
+    await buffer(req);
+    received.resolve(res);
+  }, async relay => {
+    // ACP end_turn can arrive before the suggestion request reaches the relay.
+    await relay.settle();
+    const req = request(relay.endpoint + "/chat/completions", { method: "POST", headers });
+    req.on("error", () => {});
+    req.end(body);
+    const res = await received.promise;
+    req.destroy();
+    await once(req, "close").catch(() => {});
+    const final = relay.finish();
+    const event = "data: " + JSON.stringify({ usage }) + "\n\n";
+    res.writeHead(200, { "content-type": "text/event-stream" }).end(event + event + "data: [DONE]\n\n");
+    expect(await final).toMatchObject({ requests: 1, reported: 1, usage: { totalTokens: 120 } });
+    expect(calls).toBe(1);
+  });
+});
+
+test.each(["deadline", "stop"])("an abandoned ACP stream is bounded by %s", async end => {
+  const closed = Promise.withResolvers();
+  await fixture((_req, res) => {
+    res.on("close", () => closed.resolve());
+    res.writeHead(200, { "content-type": "text/event-stream" });
+    res.write("data: {}\n\n");
+  }, async relay => {
+    const response = await fetch(relay.endpoint + "/chat/completions", { method: "POST", headers, body });
+    const settled = relay.settle();
+    await response.body.cancel();
+    if (end === "stop") relay.close();
+    const final = await relay.finish(25);
+    await Promise.all([closed.promise, settled]);
+    expect(final).toEqual({ requests: 1, reported: 0, usage: {} });
+  });
+});
+
+test("waiting for the ACP session and the CLI process shares one shutdown deadline", async () => {
+  const closed = Promise.withResolvers();
+  await fixture((_req, res) => {
+    res.once("close", () => closed.resolve());
+    res.writeHead(200, { "content-type": "text/event-stream" });
+    res.write("data: {}\n\n");
+  }, async relay => {
+    const response = await fetch(relay.endpoint + "/chat/completions", { method: "POST", headers, body });
+    await relay.settle(0);
+    const final = await relay.finish(60_000);
+    await response.body.cancel().catch(() => {});
+    await closed.promise;
+    expect(final).toEqual({ requests: 1, reported: 0, usage: {} });
+  });
+});
+
 test("the provider sees client cancellation before a usage frame", async () => {
   const cancelled = Promise.withResolvers();
   const updates = [];
@@ -116,4 +173,29 @@ test("the provider sees client cancellation before a usage frame", async () => {
     expect(await relay.finish()).toEqual({ requests: 1, reported: 0, usage: {} });
     expect(updates.at(-1)?.status).toBe("cancelled");
   }, { observeModelRequest: request => updates.push(request) });
+});
+
+test("an opted-in detached non-stream response is drained once during shutdown", async () => {
+  const sent = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  let requests = 0;
+  await fixture(async (req, res) => {
+    requests++;
+    expect(JSON.parse((await buffer(req)).toString())).toEqual({ model: "fixture", stream: false });
+    sent.resolve();
+    await release.promise;
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ usage: { prompt_tokens: 10, completion_tokens: 3 } }));
+  }, async relay => {
+    const client = request(relay.endpoint + "/chat/completions", { method: "POST", headers });
+    client.on("error", () => {});
+    client.end(JSON.stringify({ model: "fixture", stream: false }));
+    await sent.promise;
+    client.destroy();
+    await new Promise(resolve => setTimeout(resolve, 30));
+    const result = relay.finish();
+    release.resolve();
+    expect(await result).toMatchObject({ requests: 1, reported: 1, usage: { totalTokens: 13 } });
+    expect(requests).toBe(1);
+  }, { drainNonstream: true });
 });

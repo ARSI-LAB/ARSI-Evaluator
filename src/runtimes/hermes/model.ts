@@ -29,7 +29,9 @@ export function hermesModelSettings(model: ModelConfig): string {
       [model.name]: {
         model: model.name,
         provider: "custom",
-        base_url: model.endpoint,
+        // A gateway worker may resolve this alias in a fresh process. The
+        // runner sets OPENAI_BASE_URL before starting any Hermes code.
+        base_url: model.api === "openai-completions" ? "${OPENAI_BASE_URL}" : model.endpoint,
         key_env: HERMES_AUTH_ENV,
       },
     },

@@ -32,6 +32,8 @@ export type AttemptContext = {
   key: AttemptKey;
   paths: RuntimePaths;
   signal: AbortSignal;
+  /** Time left in the active operation, capped by the unit deadline. */
+  remainingMs?: () => number;
   /** Public prompt for runtime adapters whose output stream omits the input. */
   prompt?: string;
   /** Selected model for runtime protocols that omit it from their native events. */

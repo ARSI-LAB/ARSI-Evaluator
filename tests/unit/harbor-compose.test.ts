@@ -8,6 +8,7 @@ import { loadGenericHarborTask } from "../../src/domains/harness/benchmarks/prot
 import { parseHarborConfig } from "../../src/domains/harness/benchmarks/protocols/harbor/config.js";
 import { HarborShellVerifier } from "../../src/domains/harness/verifiers/shell.js";
 import { DockerComposeProject, composeEnvironment } from "../../src/infrastructure/containers/compose.js";
+import { DockerEnvironmentError } from "../../src/infrastructure/containers/error.js";
 import { validateTransferSpec } from "../../src/infrastructure/filesystem/workspace-transfer.js";
 import type { DockerCommand } from "../../src/infrastructure/containers/runtime-contract.js";
 
@@ -41,7 +42,7 @@ test("Harbor resolves main Dockerfile, sidecar health dependencies, collect and 
   expect(task.solveEnv.services?.api?.build?.context).toBe(join(root, "environment/api"));
   expect(task.collect?.[0]?.service).toBe("api");
   expect(task.collect?.[0]?.executable).toBe("sh");
-  expect(task.transfer).toMatchObject({ services: { "/shared/result.json": "api" } });
+  expect(task.transfer).toMatchObject({ services: { "/shared/result.json": "api" }, optionalPaths: ["/shared/result.json"] });
   expect(task.verifyEnv?.services).toEqual(task.solveEnv.services);
 });
 test("published Compose images precede source builds while preserving service dependencies", async () => {
@@ -105,6 +106,36 @@ test("isolates attempts and preserves shared networks, conditions and labels", a
   await first.dispose(new AbortController().signal);
   expect(calls.at(-1)).toContain("down");
   expect(calls.at(-1)).toContain("--volumes");
+});
+test("only the exact missing optional source is skipped during a sidecar copy", async () => {
+  const root = await fixture(compose);
+  const id = "b".repeat(64);
+  const source = "/shared/result.json";
+  const missing = (path: string, container: string) => `Error response from daemon: Could not find the file ${path} in container ${container}`;
+  const failure = (message: string) => new DockerEnvironmentError("ENV_PREPARATION_FAILED", message);
+  let error = failure(missing(source, id));
+  const command: DockerCommand = async args => {
+    if (args[0] === "cp") throw error;
+    return { stdout: args.includes("ps") ? id : args[0] === "image" ? "null" : "", stderr: "" };
+  };
+  const signal = new AbortController().signal;
+  const project = new DockerComposeProject(command, "docker", {
+    image: "main", workdir: "/app", initialFiles: [], runtime: [], services: { api: { image: "api", properties: {} } },
+  }, { root, execution: root, validation: root, products: root }, { runId: "run", unitId: "task", attemptId: "missing" }, "solve");
+  const main = await project.create({ image: "main", command: ["node", "idle.mjs"] }, { api: "api" }, {}, signal);
+  const spec = { kind: "artifacts" as const, workdir: "/app", paths: [source], optionalPaths: [source], services: { [source]: "api" } };
+  try {
+    await expect(project.snapshotArtifacts(main, spec, signal)).resolves.toEqual([source]);
+    await expect(project.snapshotArtifacts(main, { ...spec, optionalPaths: [] }, signal)).rejects.toMatchObject({ code: "TRANSFER_FAILED", cause: error });
+    await expect(project.snapshotArtifacts(main, spec, AbortSignal.abort(new Error("cancelled")))).rejects.toThrow("cancelled");
+    for (const diagnostic of [
+      missing(source, "c".repeat(64)), missing("/other", id), "permission denied",
+      "Cannot connect to the Docker daemon", "Error response from daemon: No such container: " + id,
+    ]) {
+      error = failure(diagnostic);
+      await expect(project.snapshotArtifacts(main, spec, signal)).rejects.toBe(error);
+    }
+  } finally { await project.dispose(signal); }
 });
 test("failed project startup cleans its own resources", async () => {
   const root = await fixture(compose);

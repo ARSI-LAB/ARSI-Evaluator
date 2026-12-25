@@ -33,11 +33,11 @@ export function renderMetrics(metrics: MetricResults, rendered: readonly string[
     for (const [key, label] of [["selected", "选定题数"], ["denominator", "计分题数"], ["verified", "正常评分题数"],
       ["passed", "答对题数"], ["invalid", "无效评测"], ["pending", "待运行"]] as const)
       scoreRows.push(`| ${label} | ${number(success[key])} |`);
-    scoreRows.push(`| 正确率 | ${percent(success.rate)} |`);
+    scoreRows.push(`| 正确率 | ${success.verified === 0 ? "—" : percent(success.rate)} |`);
   }
   const harbor = object(metrics["harbor-score"]);
   if (harbor && harbor.applicable !== false) {
-    scoreRows.push(`| 平均奖励 | ${number(harbor.meanReward)} |`);
+    scoreRows.push(`| 平均奖励 | ${harbor.verified === 0 ? "—" : number(harbor.meanReward)} |`);
     for (const [name, value] of Object.entries(object(harbor.dimensions) ?? {}))
       scoreRows.push(`| 奖励 ${escaped(name)} | ${number(value)} |`);
   }
@@ -132,10 +132,13 @@ export function renderMetrics(metrics: MetricResults, rendered: readonly string[
     lines.push("");
     const models = scopes.map(scope => object(scope?.modelUsage));
     const names = new Set(models.flatMap(group => Object.keys(group ?? {})));
-    if (names.size) {
+    const missing = scopes.map(scope => scope?.unattributedTokens);
+    const showMissing = missing.some(value => typeof value === "number" && value > 0);
+    if (names.size || showMissing) {
       lines.push("#### 按模型统计", "", "| 模型 | 最终结果 Token | 运行累计 Token |", "| --- | ---: | ---: |");
       for (const name of [...names].sort())
         lines.push(`| ${escaped(name)} | ${models.map(group => number(object(group?.[name])?.totalTokens)).join(" | ")} |`);
+      if (showMissing) lines.push("| **未归属** | " + missing.map(value => number(value)).join(" | ") + " |");
       lines.push("");
     }
   }

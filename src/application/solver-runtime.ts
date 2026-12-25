@@ -1,92 +1,76 @@
+import { lstat } from "node:fs/promises";
+import { runtimeEnvironment } from "../config/resolve.js";
 import { loadNetworkConfig } from "../config/network.js";
 import { NetworkRuntime } from "../infrastructure/network/runtime.js";
-import { join } from "node:path";
-import type { NetworkAccess } from "../core/contracts/network.js";
-import { latestNpm } from "../runtimes/shared/latest.js";
-import { discoverNativeSolver, isNativeSolver, nativeAdapter } from "../runtimes/shared/native-solver-source.js";
-import { deepagentsSource } from "../runtimes/deepagents/source.js";
-import { dshSource } from "../runtimes/dsh/source.js";
-import { hermesSource } from "../runtimes/hermes/source.js";
-import { jiuwenswarmSource } from "../runtimes/jiuwenswarm/source.js";
-import { identify, piSdkPackage } from "../runtimes/pi/sdk-source.js";
+import type {
+  HarnessRuntimeExportRequest, HarnessRuntimeLockRequest, HarnessRuntimeOperations, HarnessRuntimeRequest, RuntimeTarget,
+} from "../core/contracts/solver-runtime.js";
+import { openBuiltinRegistry } from "./plugins/open-registry.js";
 
-const projects = [deepagentsSource, dshSource, hermesSource, jiuwenswarmSource];
-
-/** Resolve a moving selection for a multi-run caller before it locks its experiment. */
-export async function resolveSolverRuntime(
-  name: string,
-  selection: "latest" | "local",
-  options: { signal?: AbortSignal; environment?: string; networkConfigPath?: string } = {},
-): Promise<{ version: string } | { path: string }> {
-  const signal = options.signal ?? new AbortController().signal;
-  signal.throwIfAborted();
-  const network =
-    selection === "latest" ? new NetworkRuntime(await loadNetworkConfig(options.networkConfigPath)) : undefined;
+async function withRuntime<R extends HarnessRuntimeRequest, T>(
+  request: R, action: (runtime: HarnessRuntimeOperations, target: RuntimeTarget<R>) => Promise<T>,
+) {
+  request.signal.throwIfAborted();
+  const registry = await openBuiltinRegistry();
   try {
-    return await resolveRuntimeSelection(name, selection, options.environment ?? "local", signal, network);
+    const runtime = registry.ctx.evaluator.componentRuntime("harness", request.solver.name);
+    const defaults = request.environment === undefined && request.benchmark
+      ? runtimeEnvironment(request.benchmark, request.solver.name, registry.ctx.evaluator.configCatalog())
+      : { environment: "local" };
+    const result = await action(runtime, { ...defaults, ...request });
+    request.signal.throwIfAborted();
+    return result;
+  } finally {
+    await registry.dispose();
+  }
+}
+
+/** Offline. Use resolveRuntimeProject for an explicit Git checkout before inspection. */
+export function inspectHarnessRuntime(request: HarnessRuntimeRequest) {
+  return withRuntime(request, (runtime, target) => runtime.inspect(target));
+}
+
+/** A first lock may resolve a moving release or its exact distribution metadata. */
+export async function lockHarnessRuntime(request: HarnessRuntimeLockRequest) {
+  let network: NetworkRuntime | undefined;
+  try {
+    return await withRuntime(request, (runtime, target) => runtime.lock(target, async () =>
+      network ??= new NetworkRuntime(await loadNetworkConfig(request.networkConfigPath))));
   } finally {
     await network?.dispose();
   }
 }
 
-async function resolveRuntimeSelection(
-  name: string,
-  selection: "latest" | "local",
-  environment: string,
-  signal: AbortSignal,
-  network?: NetworkAccess,
-) {
-  if (name === "custom") throw new TypeError("custom requires runtime.path");
-  const project = projects.find(adapter => adapter.name === name);
-  if (project) {
-    if (selection === "latest") return { version: await project.latest(signal, network) };
-    const runtime = await project.discover({ source: "local" }, process.cwd(), process.env);
-    return { path: runtime.workspace ?? runtime.path };
-  }
-  if (selection === "local") {
-    const local = { source: "local" } as const;
-    if (isNativeSolver(name)) {
-      const found = await discoverNativeSolver(name, local, process.cwd(), process.env, environment);
-      if (found.kind === "package-archive") return { path: found.file };
-      if (found.kind === "custom" && found.singleFile) return { path: join(found.root, found.entry) };
-      if (found.kind === "binary") {
-        if (found.resources?.length)
-          throw new TypeError("Use runtime.path with the full CLI directory including companion files");
-        return { path: join(found.root, found.entry) };
-      }
-      return { path: found.root };
-    }
-    if (name === "pi" || name === "simpleagent") {
-      const sdk = await identify(local, process.cwd(), process.env);
-      if (!sdk.root) throw new TypeError("Unable to resolve local Pi SDK");
-      return { path: sdk.root };
-    }
-    throw new TypeError(name + " does not provide a local runtime");
-  }
-  const adapter = nativeAdapter(name);
-  if (adapter?.latest) return { version: (await adapter.latest(signal, network)).version };
-  const npm = name === "pi" || name === "simpleagent" ? piSdkPackage : adapter?.npm;
-  if (!npm) throw new TypeError(name + " has no managed latest release available");
-  return { version: await latestNpm(npm, signal, network) };
+export function exportHarnessRuntime(request: HarnessRuntimeExportRequest) {
+  return withRuntime(request, (runtime, target) => runtime.export(target));
 }
 
-/** Resolve a file selected by the user before capturing it outside the installation.
- * A package entry needs its siblings. A standalone program never owns its parent. */
+/** Compatibility for SDK clients which only need a version or local path. */
+export async function resolveSolverRuntime(
+  name: string,
+  selection: "latest" | "local",
+  options: { signal?: AbortSignal; environment?: string; networkConfigPath?: string } = {},
+): Promise<{ version: string } | { path: string }> {
+  const directory = process.cwd();
+  const request = {
+    ...options, directory, signal: options.signal ?? new AbortController().signal, environment: options.environment ?? "local",
+    solver: { name, config: { runtime: selection === "local" ? { source: "local" } : { version: "latest" } } },
+  };
+  if (selection === "local") {
+    const { config } = await inspectHarnessRuntime(request);
+    if (typeof config.path === "string") return { path: config.path };
+    throw new TypeError(name + " does not provide a local runtime");
+  }
+  const { config } = await lockHarnessRuntime({ ...request, destination: directory });
+  if (typeof config.version !== "string") throw new TypeError(name + " has no managed latest release available");
+  return { version: config.version };
+}
+
 export async function resolveSolverRuntimeFile(name: string, path: string, environment = "local") {
-  if (name === "pi" || name === "simpleagent") {
-    const sdk = await identify({ path }, process.cwd(), process.env);
-    if (!sdk.root) throw new TypeError("Missing Pi SDK package");
-    return { kind: "package" as const, path: sdk.root };
-  }
-  if (name === "dsh") {
-    const project = await dshSource.discover({ path }, process.cwd(), process.env);
-    return { kind: project.kind, path: project.workspace ?? project.path };
-  }
-  if (isNativeSolver(name)) {
-    const found = await discoverNativeSolver(name, { path }, process.cwd(), process.env, environment);
-    if (found.kind === "package") return { kind: found.kind, path: found.root };
-    if (found.kind === "binary" && found.resources?.length)
-      throw new TypeError("Use runtime.path with the full CLI directory including companion files");
-  }
+  const { config, inspection } = await inspectHarnessRuntime({
+    solver: { name, config: { runtime: { path } } }, directory: process.cwd(), environment, signal: new AbortController().signal,
+  });
+  if (typeof config.path === "string" && (await lstat(config.path)).isDirectory())
+    return { kind: inspection.kind === "checkout" ? "checkout" as const : "package" as const, path: config.path };
   return { kind: "file" as const, path };
 }

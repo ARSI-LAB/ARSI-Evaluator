@@ -115,7 +115,7 @@ export type HarnessPreparation<Options extends object = object> = {
 };
 export function preparedAttempt(
   release: () => Promise<void>,
-  start: (input: PublicTask, signal: AbortSignal) => Promise<ProcessHandle>,
+  start: (input: PublicTask, signal: AbortSignal, context: AttemptContext) => Promise<ProcessHandle>,
   consume: (handle: ProcessHandle, context: AttemptContext, signal: AbortSignal, input: PublicTask) => Promise<SolveResult>,
   inputModalities: readonly import("../../core/contracts/task.js").InputModality[] = ["text"],
 ): PreparedSolver {
@@ -133,7 +133,7 @@ export function preparedAttempt(
       const signal = AbortSignal.any([controller.signal, solveContext.signal]);
       flight = (async () => {
         signal.throwIfAborted();
-        const handle = await start(input, signal);
+        const handle = await start(input, signal, solveContext);
         return consume(handle, solveContext, signal, input);
       })();
       return flight;

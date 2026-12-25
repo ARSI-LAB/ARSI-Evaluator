@@ -127,10 +127,11 @@ async function executeManagedAttempt(
   };
   if (signal.aborted) bridge();
   else signal.addEventListener("abort", bridge, { once: true });
+  const remainingMs = () => Math.max(0, started + limits.timeoutSeconds * 1000 - performance.now());
   function cleanupContext(at: CleanupPhase) {
     if (budget || signal.aborted) return cleanupBudget().context(facts.executionStatus, at);
     return { signal: at === "collect" ? collectionHandoff.signal : handoff.signal, reason: "completed" as const,
-      remainingMs: () => budget?.remainingMs() ?? Math.max(0, started + limits.timeoutSeconds * 1000 - performance.now()) };
+      remainingMs: () => budget?.remainingMs() ?? remainingMs() };
   }
   function observe(event: CleanupEvent, error?: unknown) {
     if (sealed) return;
@@ -186,6 +187,7 @@ async function executeManagedAttempt(
       try { return await execute(stage); }
       finally { await stage.close(); }
     },
+    remainingMs,
     get deadlineFailure() { return structuredClone(unitDeadline()?.failure); },
     prepared: preparation.state === "ready", benchmark, environment, source: structuredClone(source), unit: structuredClone(job.ref),
     component: (slot, contract) => componentValue(components.domain, slot, contract),

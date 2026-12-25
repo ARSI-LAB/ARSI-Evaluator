@@ -4,15 +4,10 @@ import { chmod, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
-  JIUWENSWARM_VERSION,
   jiuwenswarmRuntimeInstallation,
   resolveJiuwenswarmCommand,
   resolveJiuwenswarmPython,
 } from "../../src/runtimes/jiuwenswarm/runtime.js";
-
-test("pins the semver form of the companion runtime within the declared range", () => {
-  expect(JIUWENSWARM_VERSION).toBe("0.2.5");
-});
 
 test("materializes the resource installer and image bridge without installing the host Harness", async () => {
   const installation = await jiuwenswarmRuntimeInstallation(new AbortController().signal);

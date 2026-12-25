@@ -1,37 +1,29 @@
-import { readFile, stat } from "node:fs/promises";
-import { checkedPath } from "../../../core/artifacts/artifacts.js";
-import { usageSnapshot } from "../../../runtimes/shared/model-usage.js";
-import { readAtif } from "../../../core/artifacts/read-atif.js";
-import type { AttemptRecord, Usage } from "../../../core/contracts/result.js";
+import { readUsageCheckpoint } from "../../../runtimes/shared/model-usage.js";
+import { readAtif, recoveredUsage } from "../../../core/artifacts/read-atif.js";
+import type { AttemptRecord, Usage, Warning } from "../../../core/contracts/result.js";
 import type { AttemptStepResult, SolveResult } from "../contracts/result.js";
-
-async function interruptedUsage(root: string): Promise<{ usage: Usage; complete: boolean } | undefined> {
-  try {
-    const path = await checkedPath(root, "agent/model-usage.json");
-    const info = await stat(path);
-    if (!info.isFile() || info.size > 4096) return;
-    const snapshot = usageSnapshot(JSON.parse(await readFile(path, "utf8")));
-    if (snapshot?.reported || snapshot?.provisional) {
-      const { inputTokens, outputTokens, totalTokens } = snapshot.usage;
-      if (inputTokens !== undefined && outputTokens !== undefined && totalTokens !== undefined)
-        return { usage: { ...snapshot.usage, inputTokens, outputTokens, totalTokens }, complete: snapshot.requests === snapshot.reported };
-    }
-  } catch { /* Optional checkpoint may be absent or invalid. Keep ATIF evidence. */ }
-}
 
 /** Sum only persisted provider usage, never infer server consumption from request duration. */
 export async function collectAttemptAccounting(
   root: string, record: Pick<AttemptRecord, "key"> & { steps?: AttemptStepResult[]; solve: Pick<SolveResult, "usage" | "observations"> | null },
+  warn?: (warning: Warning) => void,
 ): Promise<{ usage: Usage; cost: number | null; currency: string | null; complete: boolean }> {
   const usage: Usage = { inputTokens: null, outputTokens: null, totalTokens: null };
   let cost: number | null = null;
   let authoritative = false;
+  let recovered: Usage | undefined;
+  let regressions = 0;
   try {
     const trajectory = await readAtif(root, record.key, "agent/trajectory.json");
     if (trajectory) {
       const totals = trajectory.final_metrics;
+      recovered = recoveredUsage(totals);
       const sums: Record<string, number> = {};
+      let previous = -Infinity;
       for (const step of trajectory.steps) {
+        const timestamp = Date.parse(step.timestamp);
+        if (timestamp < previous) regressions++;
+        previous = timestamp;
         const metrics = step.metrics;
         if (!metrics || !(metrics.prompt_tokens || metrics.completion_tokens)) continue;
         for (const [name, value] of Object.entries(metrics)) sums[name] = (sums[name] ?? 0) + value;
@@ -48,6 +40,8 @@ export async function collectAttemptAccounting(
       cost = knownMax(authoritative || record.steps?.length ? undefined : sums.cost_usd, totals.total_cost_usd);
     }
   } catch { /* Unusable ATIF evidence leaves the solver totals as the only source. */ }
+  if (regressions) warn?.({ phase: "collect", code: "TRAJECTORY_TIMESTAMP_REGRESSION",
+    message: `ATIF 中有 ${regressions} 处相邻步骤的时间戳回退。请按 step_id 顺序回放，耗时以记录的阶段计时为准。` });
   if (record.solve?.usage.costUsd != null) cost = record.solve.usage.costUsd;
   // A request ledger includes calls also represented by ATIF messages. Some
   // runtimes repeat assistant snapshots, so even max(step sum, ledger) overcounts.
@@ -59,11 +53,15 @@ export async function collectAttemptAccounting(
     && typeof accounting.complete === "boolean") {
     return { usage: record.solve.usage, cost, currency: cost === null ? null : "USD", complete: accounting.complete && !incomplete };
   }
-  // Scoring a timed-out workspace supplies an empty, incomplete solve.
+  // Recover counters when the runtime did not deliver a final ledger.
   // A combined trajectory already includes its step-local checkpoints.
   if (!record.steps?.length && (!record.solve || incomplete)) {
-    const checkpoint = await interruptedUsage(root);
-    if (checkpoint && (checkpoint.complete || !authoritative ||
+    // The CLI already reconciled the final control record, checkpoint and
+    // native evidence after the process stopped. Use that same ledger here.
+    if (recovered) return { usage: recovered, cost: recovered.costUsd ?? null,
+      currency: recovered.costUsd == null ? null : "USD", complete: false };
+    const checkpoint = await readUsageCheckpoint(root);
+    if (checkpoint && (checkpoint.requests === checkpoint.reported || !authoritative ||
         (checkpoint.usage.totalTokens ?? 0) >= (usage.totalTokens ?? 0))) {
       return { usage: checkpoint.usage, cost, currency: cost === null ? null : "USD", complete: false };
     }

@@ -40,9 +40,11 @@ describe("deepagents docker runtime installation", () => {
     expect(targets).toContain(DEEPAGENTS_DOCKER_UV_TARGET);
     expect(targets).toContain(DEEPAGENTS_DOCKER_RESOURCES_TARGET);
     expect(installation.id.startsWith("deepagents-docker:")).toBe(true);
-    expect(installation.commands).toHaveLength(3);
-    const [venv, install, cacheClean] = installation.commands;
-    if (!venv || !install || !cacheClean) throw new Error("expected three install commands");
+    const [venv, stage, install, cacheClean] = installation.commands;
+    if (!venv || !stage || !install || !cacheClean) throw new Error("expected a staged editable install");
+    expect(stage).toMatchObject({
+      executable: "cp", args: ["-R", "--", `{root}/${DEEPAGENTS_DOCKER_RESOURCES_TARGET}`, "{root}/deepagents/project"],
+    });
     expect(venv).toMatchObject({
       executable: `{root}/${DEEPAGENTS_DOCKER_UV_TARGET}`,
       args: ["venv", "--python", "3.12", `{root}/${DEEPAGENTS_DOCKER_HOME_TARGET}`],
@@ -54,7 +56,7 @@ describe("deepagents docker runtime installation", () => {
       "--python",
       `{root}/${DEEPAGENTS_DOCKER_HOME_TARGET}/bin/python`,
       "-e",
-      `{root}/${DEEPAGENTS_DOCKER_RESOURCES_TARGET}`,
+      "{root}/deepagents/project",
     ]);
     expect(install?.env).toMatchObject({ UV_CONSTRAINT: "{root}/deepagents/constraints.txt" });
     expect(cacheClean?.args).toEqual(["cache", "clean"]);

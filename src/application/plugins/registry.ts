@@ -8,6 +8,7 @@ import type { PluginConfigTransport } from "../../core/contracts/config-transpor
 
 import type { PluginRole, RoleImplementations, PluginConfigValidator, PluginFactory, FactoryContext, PreparedPlugin, PluginFactoryContext } from "../../core/contracts/plugin.js";
 import type { StoreDecoratorFactory } from "../../core/contracts/plugin-extension.js";
+import type { HarnessRuntimeOperations } from "../../core/contracts/solver-runtime.js";
 import type { ExperimentCommands } from "../../core/contracts/experiment-commands.js";
 
 import { selectedRuntimeSlot, type BoundComponent, type ComponentContract } from "../../core/contracts/component.js";
@@ -83,6 +84,7 @@ export class EvaluatorRegistry extends Service {
     transport?: PluginConfigTransport;
     commands?: ExperimentCommands<unknown, "component">;
     binding?: unknown;
+    runtime?: HarnessRuntimeOperations;
   }>();
   private readonly protocols = new Map<string, DomainDefinition>();
 
@@ -120,19 +122,28 @@ export class EvaluatorRegistry extends Service {
     contract: ComponentContract<C>, name: string, validate: PluginConfigValidator<T>,
     factory: (config: T, runtime: PluginFactoryContext) => C | Promise<C>,
     transport?: PluginConfigTransport,
-    extensions?: ExperimentCommands<T, "component"> & { binding?: Binding },
+    extensions?: ExperimentCommands<T, "component"> & { binding?: Binding; runtime?: HarnessRuntimeOperations },
   ): () => Promise<void> {
     validateContract(contract);
     if (!name.trim()) throw new TypeError("Component name must not be empty");
     const key = contract.id + ":" + name;
     return this.ctx.effect(() => {
       if (this.domainComponents.has(key)) throw new TypeError("Duplicate component registration: " + key);
-      const entry = { name, contract, validate, factory: factory as (config: unknown, runtime: PluginFactoryContext) => unknown,
+      const entry = { name, contract, ...(extensions?.runtime && { runtime: extensions.runtime }), validate, factory: factory as (config: unknown, runtime: PluginFactoryContext) => unknown,
         ...(transport && { transport }), ...(extensions && { commands: extensions as ExperimentCommands<unknown, "component"> }),
         ...(extensions?.binding === undefined ? {} : { binding: extensions.binding }) };
       this.domainComponents.set(key, entry);
       return () => { if (this.domainComponents.get(key) === entry) this.domainComponents.delete(key); };
     }, "evaluator.registerComponent(" + key + ")");
+  }
+
+  componentRuntime(protocol: string, name: string) {
+    const contract = Object.values(this.protocol(protocol).components).find(slot => slot.runtime)?.contract;
+    if (!contract) throw new TypeError("No runtime component in " + protocol);
+    const entry = this.domainComponents.get(contract.id + ":" + name);
+    if (!entry) throw new TypeError("Unknown component " + name + " for " + contract.id);
+    if (!entry.runtime) throw new TypeError(name + " does not provide runtime operations");
+    return entry.runtime;
   }
 
   prepareDomain(config: EffectiveConfig, nativeSolver?: PluginFactoryContext["nativeSolver"]) {

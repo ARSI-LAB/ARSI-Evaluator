@@ -6,6 +6,7 @@ import {
   JIUWENSWARM_LOCAL_SOURCE_TARGET,
   jiuwenswarmCheckoutFiles,
   jiuwenswarmDistributionProbe,
+  jiuwenswarmEnvironmentInstallation,
   jiuwenswarmDockerRuntimeInstallation,
   jiuwenswarmProcessCliProbe,
   jiuwenswarmRuntimeInstallation,
@@ -17,7 +18,7 @@ import { projectCommands, unavailable } from "../shared/runtime-source.js";
 
 import type { BuildContext } from "../shared/project-build.js";
 
-export type JiuwenswarmBuild = { jiuwenswarmPython?: string };
+export type JiuwenswarmBuild = { jiuwenswarmPython?: string; checkout?: boolean };
 
 export async function buildJiuwenswarm({
   name,
@@ -32,9 +33,16 @@ export async function buildJiuwenswarm({
   const extra: JiuwenswarmBuild = {};
   let sourceFiles: RuntimeInstallation["files"] = [];
   let installation: RuntimeInstallation;
-  if (!candidate || distributionVersion === undefined)
-    throw unavailable(name, "a headless checkout is required");
-  if (docker) {
+  if (!candidate) {
+    installation = await jiuwenswarmEnvironmentInstallation(resources, docker ? "docker" : "local", signal, version);
+  } else if (distributionVersion === undefined) {
+    throw unavailable(name, "missing Python distribution version");
+  } else if (candidate.kind === "package") {
+    if (docker) throw unavailable(name, "installed Python environments are local only");
+    const python = (extra.jiuwenswarmPython = await resolveJiuwenswarmPython(candidate.path));
+    installation = await jiuwenswarmRuntimeInstallation(signal);
+    installation.probes.push(jiuwenswarmDistributionProbe(python, distributionVersion), jiuwenswarmProcessCliProbe(python));
+  } else if (docker) {
     if (!resources) throw unavailable(name, "Docker requires the resolved JiuwenSwarm configuration");
     sourceFiles = (
       await jiuwenswarmCheckoutFiles(candidate.path, JIUWENSWARM_DOCKER_SOURCE_TARGET, signal)
@@ -56,6 +64,7 @@ export async function buildJiuwenswarm({
     // Immutable source snapshots deliberately exclude .venv. A user-supplied
     // process installation can provide the interpreter and its dependencies.
     // The probes check the distribution and load the staged candidate first.
+    extra.checkout = true;
     const command = await localJiuwenswarmProcess(candidate.path);
     if (!command)
       throw unavailable(
@@ -89,5 +98,13 @@ export async function buildJiuwenswarm({
 // A prepared checkout is authoritative. Never fall back to an arbitrary PATH entry.
 export async function localJiuwenswarmProcess(checkout: string, explicit = process.env["JIUWENSWARM_BIN"]) {
   const installed = await resolveJiuwenswarmCommand({ JIUWENSWARM_CHECKOUT: checkout });
-  return installed ?? (explicit ? resolveJiuwenswarmCommand({ JIUWENSWARM_BIN: explicit }) : undefined);
+  if (installed) return installed;
+  return externalJiuwenswarmProcess(explicit);
+}
+
+// The captured checkout intentionally has no .venv. Only use an explicitly configured environment.
+export async function externalJiuwenswarmProcess(explicit = process.env["JIUWENSWARM_BIN"]) {
+  if (explicit) return resolveJiuwenswarmCommand({ JIUWENSWARM_BIN: explicit });
+  const checkout = process.env["JIUWENSWARM_CHECKOUT"];
+  return checkout ? resolveJiuwenswarmCommand({ JIUWENSWARM_CHECKOUT: checkout }) : undefined;
 }

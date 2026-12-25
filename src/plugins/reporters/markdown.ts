@@ -8,6 +8,17 @@ import { selectedRecords } from "../metrics/records.js";
 import { attemptStatus, attemptTimeoutKind, evaluationScore, evaluationPassed, isEvaluationComplete, isInvalidEvaluation, hasUnconfirmedCleanup } from "../../core/results/evaluation-outcome.js";
 import { escaped, readableDuration, renderMetrics } from "./fields.js";
 
+// UTC timestamps and measured durations can cover different intervals,
+// particularly across a resume. Do not change either source of evidence.
+function timingNotes(run: ResultSnapshot["run"]): string[] {
+  if (!run.finishedAt || run.durationMs == null) return [];
+  const span = Date.parse(run.finishedAt) - Date.parse(run.startedAt);
+  const difference = Math.abs(span - run.durationMs);
+  if (!Number.isFinite(span) || (span >= 0 && difference < Math.max(1000, run.durationMs * 0.01))) return [];
+  return [`> UTC 起止时间相差 ${(span / 1000).toFixed(2)} 秒，记录耗时为 ${(run.durationMs / 1000).toFixed(2)} 秒。` +
+    "系统校时、计时范围或续跑可能影响两者的差值。耗时指标采用记录值。", ""];
+}
+
 export function renderMarkdown(snapshot: ResultSnapshot, metrics: MetricResults, evidenceRoot = "", sections: ReportSection[] = [], labels?: ReportContributor["labels"], rendered: readonly string[] = []): string {
   const records = selectedRecords(snapshot);
   const duration = (value?: number) => value === undefined ? "—" : (value / 1000).toFixed(2);
@@ -33,8 +44,15 @@ export function renderMarkdown(snapshot: ResultSnapshot, metrics: MetricResults,
   };
   const success = metrics["success-rate"];
   const score = success && typeof success === "object" && !Array.isArray(success) ? success : undefined;
+  const noGrades = score?.applicable !== false && score?.verified === 0;
+  const headline = noGrades ? "**暂无有效判分，无法据此判断正确率。**"
+    : typeof score?.rate === "number" ? `**正确率 ${(score.rate * 100).toFixed(2)}%（${score.passed}/${score.denominator}）**` : undefined;
   const lines = ["# Evaluator report", "", summary, "",
-    ...(typeof score?.rate === "number" ? [`**正确率 ${(score.rate * 100).toFixed(2)}%（${score.passed}/${score.denominator}）**`, ""] : []),
+    ...(headline ? [headline, ""] : []),
+    ...(typeof score?.pending === "number" && score.pending > 0 && typeof score.denominator === "number" &&
+      typeof score.verified === "number" && score.denominator > score.verified
+      ? ["待运行题目仍计入分母，补测后结果可能变化。", ""] : []),
+    ...timingNotes(snapshot.run),
     `Run: ${escaped(snapshot.run.runId)} · Status: ${escaped(snapshot.run.status)}`, "",
     "## 运行概况", "", "| 项目 | 结果 |", "| --- | --- |",
     `| Benchmark | ${configField("benchmark")} |`, `| 模型 | ${configField("model")} |`,
@@ -47,7 +65,7 @@ export function renderMarkdown(snapshot: ResultSnapshot, metrics: MetricResults,
       records.filter(record => ["partial", "missing"].includes(record.collection.groups[key]?.status ?? "")).length).join(" / ")} |`] : []), "",
     snapshot.run.source ? `已选择 ${snapshot.run.units.length} ${labels?.unit ?? "个评测单元"}；已保存 ${records.length} 条记录；待运行 ${snapshot.pendingUnitIds.length} 项。` : "来源准备尚未完成，任务集合未确定。",
     snapshot.run.source ? `有效${labels?.assessment ?? "评分"}覆盖率：${valid}/${snapshot.run.units.length}（${coverage}）。` : "覆盖率未知。",
-    `执行失败 ${records.filter(record => record.executionStatus === "failed").length}；超时 ${records.filter(record => attemptStatus(record) === "timeout").length}；取消 ${records.filter(record => record.executionStatus === "cancelled").length}；不支持 ${records.filter(record => attemptStatus(record) === "unsupported").length}。`,
+    `执行失败 ${records.filter(record => record.executionStatus === "failed").length}；因超时终止 ${records.filter(record => attemptStatus(record) === "timeout").length}；取消 ${records.filter(record => record.executionStatus === "cancelled").length}；不支持 ${records.filter(record => attemptStatus(record) === "unsupported").length}。`,
     ...(snapshot.run.failure ? [`运行错误：${escaped(snapshot.run.failure.code)} ${escaped(snapshot.run.failure.message)}`, ""] : []),
     ...renderMetrics(metrics, rendered, new Map(labels?.durations?.map(d => [d.phase, d.label]))),
     ...sections.slice().sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || a.id.localeCompare(b.id)).flatMap(section => renderReportSection(section, evidenceRoot)),

@@ -1,5 +1,6 @@
 import { resolve } from "node:path";
 import type { SolverRuntimeInput } from "../../core/contracts/config-transport.js";
+import type { RuntimeSupport } from "../../domains/harness/contracts/runtime.js";
 import type { SolverRuntimeInspection } from "../../core/contracts/experiment-commands.js";
 import type { NetworkAccess } from "../../core/contracts/network.js";
 import type { InspectResources, ResourceIdentity } from "./resource-tree.mjs";
@@ -17,6 +18,7 @@ type SourceRequest = {
 export type SourceInput = SourceRequest & { network: NetworkAccess | undefined };
 export type SourceInspection = SourceRequest & { env: NodeJS.ProcessEnv; policy: SolverToolPolicy };
 export type SolverSource<R extends ResourceIdentity = ResourceIdentity> = {
+  support?: RuntimeSupport;
   name: string;
   inspectResources: InspectResources<R>;
   inspect(request: SourceInspection): Promise<SolverRuntimeInspection>;

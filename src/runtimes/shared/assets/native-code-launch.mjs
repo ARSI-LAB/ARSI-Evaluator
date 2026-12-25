@@ -86,7 +86,10 @@ export async function launchCodeCli({ entry, native = false, enforceMaxTurns = f
     const child = spawn(executable, [...prefix, ...options.args], {
       cwd: process.cwd(), env, stdio: ["pipe", "pipe", "inherit"], windowsHide: true,
     });
-    const terminate = () => child.kill("SIGTERM");
+    const terminate = () => {
+      relay?.close();
+      child.kill("SIGTERM");
+    };
     process.once("SIGTERM", terminate);
     const exited = new Promise((resolveExit, reject) => {
       child.once("error", reject);
@@ -94,7 +97,7 @@ export async function launchCodeCli({ entry, native = false, enforceMaxTurns = f
       child.stdin.on("error", error => { if (error.code !== "EPIPE") reject(error); });
     });
     try {
-      const result = await run({ child, exited, options, input, home, waitForActive: relay?.waitForActive });
+      const result = await run({ child, exited, options, input, home, settle: relay?.settle });
       emit({ type: "evaluator.result", ...result });
       emit({ type: "evaluator.model_usage", ...await relay?.finish() });
     } finally {
@@ -104,6 +107,12 @@ export async function launchCodeCli({ entry, native = false, enforceMaxTurns = f
       process.removeListener("SIGTERM", terminate);
     }
   } catch (error) {
+    // Failure can still have billable requests. Publish a single final ledger
+    // before the error event, without waiting on any unfinished generation.
+    if (relay) {
+      relay.close();
+      emit({ type: "evaluator.model_usage", ...relay.snapshot() });
+    }
     // Do not print arbitrary native request/config objects, which can contain credentials.
     emit({ type: "evaluator.error", message: String(error.message ?? error) });
     process.exitCode = 1;
@@ -127,7 +136,7 @@ export async function jsonlRun({ child, exited, options }, accept, finish) {
 }
 
 /** Native ACP transports initial images as content, independently of model tools. */
-export async function acpRun({ child, exited, input, options, waitForActive }) {
+export async function acpRun({ child, exited, input, options, settle }) {
   let sequence = 0;
   let finalText = "";
   const pending = new Map();
@@ -205,7 +214,7 @@ export async function acpRun({ child, exited, input, options, waitForActive }) {
     if (!finalText.trim()) throw Error("Native ACP completed without a final answer");
     // ACP can return the answer while auxiliary requests are still active.
     // Let the CLI finish those calls before the evaluator closes its session.
-    await waitForActive?.();
+    await settle?.();
     if (initialized.agentCapabilities?.sessionCapabilities?.close) await send("session/close", { sessionId });
     child.stdin.end();
     await reader;

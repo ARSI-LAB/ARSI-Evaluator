@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import io
 import json
 import os
 import sys
@@ -37,6 +38,30 @@ def main() -> None:
     with contextlib.redirect_stdout(sys.stderr):
         from jiuwenswarm.channels.process_cli import app
         from jiuwenswarm.channels.process_cli.main import main as cli_main
+    run = resources.get("run")
+    machine = None
+    if run:
+        # Initialize SDK file handlers in the private state directory before
+        # the native CLI changes to the requested task workspace.
+        with contextlib.redirect_stdout(sys.stderr):
+            from jiuwenswarm.channels import process_cli
+            if Path(process_cli.__file__).with_name("machine_entry.py").is_file():
+                from openjiuwen.core.common.logging.log_config import configure_log_config, get_log_config_snapshot
+                from jiuwenswarm.channels.process_cli import machine
+
+                # Lazy per-module loggers resolve relative paths after chdir.
+                config = get_log_config_snapshot()
+                config["log_path"] = str(Path(os.environ["JIUWENSWARM_DATA_DIR"]) / "logs" / "core")
+                configure_log_config(config)
+        if machine:
+            sys.argv[1:] = ["--run-json", "-"]
+            sys.stdin = io.StringIO(json.dumps(run))
+        else:
+            sys.argv[1:] = [run["input"], "--output", "json", "--cwd", run["workspace"]["cwd"],
+                            "--timeout", str(run["timeout_seconds"])]
+            if "model" in run:
+                sys.argv.append("--_model-selection=" + run["model"])
+
     def run_cli():
         try:
             cli_main()
@@ -57,7 +82,7 @@ def main() -> None:
         from jiuwenswarm.agents.harness.common.prompt import user_prompt_builder
         from jiuwenswarm.agents.harness.common.prompt.user_prompt_builder import ensure_multimodal_image_window_mutator
 
-    original_build = app._build_request
+    original_build = machine._workspace_params if machine else app._build_request
     original_status = JiuWenSwarmDeepAdapter._native_image_input_status
 
     def require_native(config, model):
@@ -80,22 +105,35 @@ def main() -> None:
         return updated, count
 
     user_prompt_builder._append_image_files_to_content = append_images
-    # The pinned Code adapter omits the image rail that its Work adapter uses.
-    # Add that upstream rail to the existing list; keep every permission/tool rail.
-    original_rails = JiuwenSwarmCodeAdapter._build_agent_rails
+    if machine:
+        # In 0.2.11 the XML projection skips list-valued read_file messages,
+        # consuming the attachment slot without rendering the original image.
+        project = user_prompt_builder._project_user_messages_as_xml
 
-    class AttachedImageRail(MultimodalImageRail):
-        async def before_model_call(self, ctx):
-            if images and (ctx.context is None or not ensure_multimodal_image_window_mutator(ctx.context, images)):
-                raise RuntimeError("JiuwenSwarm cannot attach images to the native model context")
+        def project_with_images(messages, image_files):
+            projected, count = project(messages, image_files)
+            if image_files and not count:
+                return user_prompt_builder.prepare_multimodal_image_messages(projected, image_files)
+            return projected, count
 
-    def build_rails(adapter, *args, **kwargs):
-        rails = original_rails(adapter, *args, **kwargs)
-        if not any(isinstance(rail, MultimodalImageRail) for rail in rails):
-            rails.append(AttachedImageRail(enable_image_multimodal=True))
-        return rails
+        user_prompt_builder._project_user_messages_as_xml = project_with_images
+    else:
+        # The pinned Code adapter omits the image rail that its Work adapter uses.
+        # Add that upstream rail to the existing list; keep every permission/tool rail.
+        original_rails = JiuwenSwarmCodeAdapter._build_agent_rails
 
-    JiuwenSwarmCodeAdapter._build_agent_rails = build_rails
+        class AttachedImageRail(MultimodalImageRail):
+            async def before_model_call(self, ctx):
+                if images and (ctx.context is None or not ensure_multimodal_image_window_mutator(ctx.context, images)):
+                    raise RuntimeError("JiuwenSwarm cannot attach images to the native model context")
+
+        def build_rails(adapter, *args, **kwargs):
+            rails = original_rails(adapter, *args, **kwargs)
+            if not any(isinstance(rail, MultimodalImageRail) for rail in rails):
+                rails.append(AttachedImageRail(enable_image_multimodal=True))
+            return rails
+
+        JiuwenSwarmCodeAdapter._build_agent_rails = build_rails
     with tempfile.TemporaryDirectory(prefix=".evaluator-images-", dir=Path.cwd()) as directory:
         images = []
         extensions = {"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp"}
@@ -114,10 +152,14 @@ def main() -> None:
 
         def build_request(*args, **kwargs):
             request = original_build(*args, **kwargs)
-            request.params["files"] = {"uploaded_images": images}
+            params = request if machine else request.params
+            params["files"] = {"uploaded_images": images}
             return request
 
-        app._build_request = build_request
+        if machine:
+            machine._workspace_params = build_request
+        else:
+            app._build_request = build_request
         run_cli()
 
 
@@ -125,7 +167,7 @@ if __name__ == "__main__":
     if "EVALUATOR_RELAY_NODE" in os.environ:
         from model_usage import model_relay
 
-        with model_relay(os.environ["API_BASE"], os.environ["API_KEY"]) as service:
+        with model_relay(os.environ["API_BASE"], os.environ["API_KEY"], drain_nonstream=True) as service:
             os.environ.update(API_BASE=service["endpoint"], API_KEY=service["token"])
             main()
     else:

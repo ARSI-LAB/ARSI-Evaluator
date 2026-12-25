@@ -1,3 +1,4 @@
+import { gte } from "semver";
 import { pythonRelayFiles, searchToolFiles } from "../shared/task-resource-files.js";
 import type { ErrorCode } from "../../core/errors/registry.js";
 import { createHash } from "node:crypto";
@@ -10,18 +11,12 @@ import { stagingFiles, stagingProbe, hashRuntimeSource } from "../shared/runtime
 import { resolveLinuxUvBinary } from "../../infrastructure/runtime-installation/uv-binary.js";
 import { exactNpmVersion, runtimeSourceFiles, unavailable } from "../shared/runtime-source.js";
 
-export async function jiuwenswarmEnvironmentInstallation(path: string, environment: string | undefined, signal: AbortSignal): Promise<RuntimeInstallation> {
-  return environment === "docker" ? jiuwenswarmDockerRuntimeInstallation(path, signal) : jiuwenswarmRuntimeInstallation(signal);
+export const JIUWENSWARM_MIN_VERSION = "0.2.11";
+export function validateJiuwenswarmRelease(version: string) {
+  if (!gte(version, JIUWENSWARM_MIN_VERSION))
+    throw unavailable("jiuwenswarm", "no verified release before workswarm " + JIUWENSWARM_MIN_VERSION + "; use runtime.path for older checkouts");
 }
 
-/**
- * Pinned jiuwenswarm runtime the companion repository locks. The upstream
- * distribution registers the PEP 440 version `0.2.5b1` at commit `9b3706f`;
- * this evaluator records the semver release form because semver cannot express
- * `0.2.5b1` and its prerelease form would not satisfy the declared
- * compatibility range (`>=0.2,<0.3`).
- */
-export const JIUWENSWARM_VERSION = "0.2.5";
 export const JIUWENSWARM_LOCAL_SOURCE_TARGET = "jiuwenswarm-candidate";
 
 export function jiuwenswarmCheckoutFiles(checkout: string, target: string, signal: AbortSignal) {
@@ -51,8 +46,6 @@ export async function resolveJiuwenswarmPython(command: string): Promise<string>
     throw new JiuwenswarmRuntimeError("ENV_RUNTIME_INSTALL_FAILED", "JiuwenSwarm requires the Python interpreter beside its process CLI entry point");
   return python;
 }
-/** Default headless task deadline; solver.config.jiuwenswarmTimeoutSeconds can override it. */
-export const JIUWENSWARM_TIMEOUT_SECONDS = 600;
 
 /** In-image asset layout for the docker solver image. */
 export const JIUWENSWARM_DOCKER_RESOURCES_TARGET = "resources";
@@ -195,16 +188,12 @@ export async function resolveJiuwenswarmCommand(
       if (await isExecutable(candidate)) return { command: candidate, source: "JIUWENSWARM_CHECKOUT" };
     }
   }
-  const found = await scanPath(PROCESS_CLI_NAME, env);
+  const found = await scanPath(process.platform === "win32" ? PROCESS_CLI_NAME + ".exe" : PROCESS_CLI_NAME, env);
   if (found !== undefined) return { command: found, source: `PATH:${PROCESS_CLI_NAME}` };
   return undefined;
 }
 
-/**
- * jiuwenswarm is a host-provided runtime (`JIUWENSWARM_BIN` /
- * `JIUWENSWARM_CHECKOUT` / PATH, materialized by the companion repo's `uv
- * sync`), so the runtime includes only the native setup and validation files.
- */
+/** Assets shared by externally prepared Python environments and managed releases. */
 export async function jiuwenswarmRuntimeInstallation(signal: AbortSignal): Promise<RuntimeInstallation> {
   signal.throwIfAborted();
   const files = [...await stagingFiles(new URL("./assets/install.mjs", import.meta.url), ["yaml"]), ...searchToolFiles(),
@@ -214,22 +203,17 @@ export async function jiuwenswarmRuntimeInstallation(signal: AbortSignal): Promi
     hash.update(file.target);
     await hashRuntimeSource(hash, file.source, signal);
   }
-  hash.update(JIUWENSWARM_VERSION);
+  hash.update(JIUWENSWARM_MIN_VERSION);
   const recipe = {
     files,
     commands: [],
     probes: [stagingProbe("jiuwenswarm/assets/install.mjs")],
   };
   hash.update(canonicalJson({ probes: recipe.probes }));
-  return { ...recipe, id: `jiuwenswarm:${hash.digest("hex")}`, cacheName: `jiuwenswarm-${JIUWENSWARM_VERSION}` };
+  return { ...recipe, id: `jiuwenswarm:${hash.digest("hex")}`, cacheName: `jiuwenswarm-${JIUWENSWARM_MIN_VERSION}` };
 }
 
-/**
- * Resolve the companion checkout the docker install bakes into the solver
- * image. The checkout — not the PyPI release — is the runtime source of truth:
- * only the pinned revision registers the headless `jiuwenswarm-process` entry
- * point, and the released `workswarm` distributions do not carry it at all.
- */
+/** Validate the headless entry point when Docker builds a source checkout. */
 async function resolveJiuwenswarmCheckout(path?: string): Promise<string> {
   const checkout = path ?? process.env["JIUWENSWARM_CHECKOUT"] ?? "";
   if (checkout === "")
@@ -354,6 +338,44 @@ export async function jiuwenswarmDockerRuntimeInstallation(
     await hashRuntimeSource(hash, file.source, signal);
   }
   hash.update(canonicalJson({ commands, probes }));
-  return { id: `jiuwenswarm-docker:${hash.digest("hex")}`, cacheName: `jiuwenswarm-${JIUWENSWARM_VERSION}`, files, commands, probes,
+  return { id: `jiuwenswarm-docker:${hash.digest("hex")}`, cacheName: `jiuwenswarm-${selection?.version ?? "checkout"}`, files, commands, probes,
     ...(selection ? { dockerPlatform: "linux/amd64" } : {}) };
+}
+
+export function jiuwenswarmPythonPath(docker: boolean) {
+  return JIUWENSWARM_DOCKER_HOME_TARGET + (!docker && process.platform === "win32" ? "/Scripts/python.exe" : "/bin/python");
+}
+
+/** Install the published distribution without the checkout's Git dependency overrides. */
+export async function jiuwenswarmEnvironmentInstallation(
+  resources: string | undefined, environment: string | undefined, signal: AbortSignal, version: string,
+): Promise<RuntimeInstallation> {
+  validateJiuwenswarmRelease(version);
+  const docker = environment === "docker";
+  const base = await jiuwenswarmRuntimeInstallation(signal);
+  const files = [...base.files];
+  const env: Record<string, string> = { UV_HTTP_TIMEOUT: "300" };
+  let executable = process.env.UV_BIN || "uv";
+  if (docker) {
+    if (!resources) throw unavailable("jiuwenswarm", "Docker requires resolved JiuwenSwarm resources");
+    const uv = await resolveLinuxUvBinary(signal, message => new JiuwenswarmRuntimeError("ENV_RUNTIME_INSTALL_FAILED", message));
+    files.push({ source: uv.path, target: JIUWENSWARM_DOCKER_UV_TARGET },
+      { source: resources, target: JIUWENSWARM_DOCKER_RESOURCES_TARGET });
+    executable = "{root}/" + JIUWENSWARM_DOCKER_UV_TARGET;
+    env.UV_PYTHON_INSTALL_DIR = "{root}/uv-python";
+    env.UV_CACHE_DIR = "{root}/.uv-cache";
+  }
+  const python = "{root}/" + jiuwenswarmPythonPath(docker);
+  const commands: RuntimeInstallation["commands"] = [
+    { executable, args: ["venv", "--python", "3.12", "{root}/" + JIUWENSWARM_DOCKER_HOME_TARGET], cwd: ".", env },
+    { executable, args: ["pip", "install", "--python", python, "workswarm==" + version], cwd: ".", env },
+  ];
+  if (docker) commands.push({ executable, args: ["cache", "clean"], cwd: ".", env });
+  const probes = [...base.probes, jiuwenswarmDistributionProbe(python, version), jiuwenswarmProcessCliProbe(python)];
+  const hash = createHash("sha256").update(base.id).update(canonicalJson({ commands, probes }));
+  for (const file of files.slice(base.files.length)) await hashRuntimeSource(hash, file.source, signal);
+  return {
+    id: "jiuwenswarm-pypi:" + hash.digest("hex"), cacheName: "jiuwenswarm-" + version, files, commands, probes,
+    ...(docker ? { dockerPlatform: "linux/amd64" } : {}),
+  };
 }

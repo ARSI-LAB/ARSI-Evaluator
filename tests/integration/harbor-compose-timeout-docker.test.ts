@@ -43,7 +43,8 @@ test.skipIf(!enabled).each(["timeout", "cancel"] as const)("multi-container %s p
   value.components.benchmark.prepare = async () => ({
     id: "a", input: { id: "a", prompt: "Write a deliverable" }, verification: {}, verificationMode: "separate",
     solveEnv: spec, verifyEnv: { image, workdir: "/app", runtime: [], initialFiles: [], network: "none" },
-    transfer: { kind: "artifacts", workdir: "/app", paths: ["/app", "/tmp/snapshot"], services: { "/tmp/snapshot": "evidence" } },
+    transfer: { kind: "artifacts", workdir: "/app", paths: ["/app", "/tmp/snapshot", "/tmp/unfinished"],
+      optionalPaths: ["/tmp/unfinished"], services: { "/tmp/unfinished": "evidence", "/tmp/snapshot": "evidence" } },
     collect: [{ service: "evidence", executable: "node", args: ["-e", "fetch('http://localhost:8080').then(r=>r.text()).then(id=>require('fs').writeFileSync('/tmp/snapshot',id))"], cwd: "/", env: {}, timeoutSeconds: 15 }],
   });
   value.components.solver.requirements = () => [];
@@ -90,6 +91,10 @@ test.skipIf(!enabled).each(["timeout", "cancel"] as const)("multi-container %s p
     expect(await readFile(join(extracted, "payload/0/deliverable"), "utf8")).toBe("partial answer");
     expect(await readFile(join(extracted, "payload/0/startups"), "utf8")).toBe("first\n");
     expect(await readFile(join(extracted, "payload/1"), "utf8")).toBe(await readFile(join(extracted, "payload/0/expected-boot"), "utf8"));
+    expect(JSON.parse(await readFile(join(extracted, "manifest.json"), "utf8")).present).toEqual([true, true, false]);
+    expect(record.warnings).toContainEqual(expect.objectContaining({
+      code: "ARTIFACT_COLLECTION_INCOMPLETE", message: expect.stringContaining("/tmp/unfinished (service=evidence)"),
+    }));
     if (mode === "timeout") expect(computeSuccessRate(await value.components.store.snapshot())).toMatchObject({ denominator: 1, invalid: 0, passed: 1, rate: 1 });
     const signal = AbortSignal.timeout(15_000);
     for (const resource of ["ps", "network", "volume"]) {

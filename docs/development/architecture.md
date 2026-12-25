@@ -26,6 +26,8 @@ Solver 可提供离线运行时检查和 Ray 文件清单。运行时适配器�
 
 [Solver 注册表](../../src/domains/harness/solvers/index.ts)从所选 Solver 获取来源适配器。[扩展声明](../../src/domains/harness/solvers/extensions)定义可用资源、校验方式和工具开关。需要安装原生资源的适配器在各自的 `src/runtimes/<name>/assets/` 中维护检查与安装入口。工作节点只接收本次执行需要的文件。共享模块负责目录安全、摘要、文件复制和进程管理。新增一种布局时，在对应适配器中实现，保持其他 Solver 的安装路径独立。
 
+跨轮实验通过 [SDK 的运行时入口](../../src/application/solver-runtime.ts) 从同一注册表取得 Solver 的检查、锁定和导出操作。[公共实现](../../src/domains/harness/solvers/runtime-operations.ts) 校验原选择、快照和版本。适配器决定如何发现程序及如何保留外部依赖，例如 JiuwenSwarm 的安装入口和解释器必须留在同一个 Python 环境。检查阶段只装配内置组件，执行阶段继续验证包、插件和运行时摘要。多轮锁独立于单次运行的 `SolverRuntimeBinding` 和 Ray 分发，不会放宽 `limited` 来源的续跑校验。
+
 Evaluator 可以单独从 YAML 运行。与 ARSI 配合时，Application 管理候选、可编辑范围、独立交付、写回与回滚。Evaluator Binding 将候选映射到公开配置，组织评测并读取结果。所选 Solver 负责解析程序来源、构建、加载原生资源和记录执行证据。文件摘要可验证传输内容，安装回执可验证准备步骤。核实某项能力是否被使用还需要检查运行轨迹中的调用和返回值。
 
 ## 目录职责
@@ -228,6 +230,8 @@ Cordis Solver 工厂注入运行时提供者。各 CLI 的 `adapter.ts` 描述�
 运行时以求解为边界采集原生模型流、回调或模型代理响应，覆盖同一路径的子 Agent。`SolveResult.usage` 返回一组一致的数值，`observations.tokenAccounting` 记录来源和完整性。模型代理的 `requests` 统计需要核算的请求，`reported` 统计已收到最终用量的请求，可选的 `provisional` 统计仅有中间用量的请求。后续累计帧只替换同一请求的贡献。确认终态时将该请求从临时计数转入最终计数。
 
 模型代理在发送时登记请求，排除计数接口。先解析失败响应中的用量，再排除未上报用量的明确拒绝。正常结束用 `finish()` 停止接收新请求并最多等待 5 秒，强制关闭用 `close()` 中止在途请求。代理和 DSH 通过原子替换写入 `agent/model-usage.json`。DSH 在交出用量帧前保存快照，DeepAgents 按模型运行 ID 更新累计用量。Hermes 和 JiuwenSwarm 从完整 stderr 流中提取控制记录，诊断日志单独限长。
+
+JiuwenSwarm 0.2.11 通过标准输入提交 0.1 请求，按请求、会话和序号校验 JSONL 事件，使用唯一终态的输出。SDK 在进入题目工作区前绑定私有日志目录。仅 JiuwenSwarm 启用非流式响应回收。客户端提前断开后，代理最多继续读取已发出请求的响应 5 秒，仍受整体关闭时限约束。流式请求保持断开即取消。
 
 超时后继续评分会生成占位结果，和未返回结果一样需要恢复计数。Claude Code 失败时优先保存 `modelUsage`，缺失时按消息 ID 合并重复快照。ATIF v1.7 的 `final_metrics.extra.authoritative` 标记已核对的 Token 合计，恢复时直接采用它，避免重复的助手步骤放大用量。多步任务先逐步恢复并核对各字段，再汇总，不能用最后一步的检查点覆盖合计。
 
