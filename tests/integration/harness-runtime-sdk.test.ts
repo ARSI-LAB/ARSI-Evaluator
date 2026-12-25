@@ -303,6 +303,48 @@ test.each([
   } finally { await network.dispose(); }
 }, 30_000);
 
+test("ZCode reads the same commit from the contents API during a raw CDN outage", async () => {
+  const commit = "c".repeat(40);
+  const fetch = vi.spyOn(NetworkRuntime.prototype, "fetch").mockRejectedValue(new Error("unexpected lookup"))
+    .mockResolvedValueOnce(Response.json({ tag_name: "v5.0.0" }))
+    .mockResolvedValueOnce(Response.json({ sha: commit }))
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(Response.json({ name: "zcode-cli", version: "0.18.0" }))
+    .mockResolvedValueOnce(new Response("source archive"));
+  const target = { ...request("zcode"), destination: root };
+  const lock = await lockHarnessRuntime(target);
+  expect(fetch.mock.calls[2]?.[0]).toContain("/" + commit + "/apps/zcode-cli/package.json");
+  expect(fetch.mock.calls[3]?.[0]).toContain("/contents/apps/zcode-cli/package.json?ref=" + commit);
+  expect(fetch.mock.calls[3]?.[1]?.headers).toMatchObject({ accept: "application/vnd.github.raw+json" });
+  expect(fetch.mock.calls[3]?.[1]?.signal).toBe(fetch.mock.calls[2]?.[1]?.signal);
+  expect(lock.config).toMatchObject({ version: "0.18.0", releaseLock: { commit, cliVersion: "0.18.0" } });
+  expect(await lockHarnessRuntime({ ...target, previous: lock })).toEqual(lock);
+  expect(fetch).toHaveBeenCalledTimes(5);
+});
+
+test.each([403, 404, 429])("ZCode preserves a raw manifest HTTP %i without another request", async status => {
+  const fetch = vi.spyOn(NetworkRuntime.prototype, "fetch").mockRejectedValue(new Error("unexpected lookup"))
+    .mockResolvedValueOnce(Response.json([{ tag_name: "v5.0.0", target_commitish: "d".repeat(40) }]))
+    .mockResolvedValueOnce(new Response(null, { status }));
+  await expect(lockHarnessRuntime({ ...request("zcode", { version: "0.18.0" }), destination: root }))
+    .rejects.toThrow("HTTP " + status);
+  expect(fetch).toHaveBeenCalledTimes(2);
+});
+
+test("ZCode stops an aborted metadata lookup before contacting the fallback endpoint", async () => {
+  const controller = new AbortController();
+  const fetch = vi.spyOn(NetworkRuntime.prototype, "fetch").mockRejectedValue(new Error("unexpected lookup"))
+    .mockResolvedValueOnce(Response.json([{ tag_name: "v5.0.0", target_commitish: "d".repeat(40) }]))
+    .mockImplementationOnce(async () => {
+      controller.abort(new Error("cancelled during lookup"));
+      return new Response(null, { status: 503 });
+    });
+  await expect(lockHarnessRuntime({
+    ...request("zcode", { version: "0.18.0" }), signal: controller.signal, destination: root,
+  })).rejects.toThrow("cancelled during lookup");
+  expect(fetch).toHaveBeenCalledTimes(2);
+});
+
 test("TRAE preserves legacy sidecars and the separately pinned sandbox executable", async () => {
   const network = new NetworkRuntime();
   const version = "0.221.0";

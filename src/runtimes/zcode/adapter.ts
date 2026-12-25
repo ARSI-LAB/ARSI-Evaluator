@@ -10,6 +10,30 @@ const repo = "zai-org/ZCode";
 const api = "https://api.github.com/repos/" + repo;
 const commitId = /^[a-f0-9]{40}$/u;
 
+async function cliVersion(commit: string, signal: AbortSignal, network?: NetworkAccess) {
+  const file = "apps/zcode-cli/package.json";
+  const url = (path: string) => network?.sourceUrl(path) ?? path;
+  const fetch = network?.fetch ?? globalThis.fetch;
+  const deadline = AbortSignal.any([signal, AbortSignal.timeout(30_000)]);
+  const headers = { "cache-control": "no-cache" };
+  let response = await fetch(url("https://raw.githubusercontent.com/" + repo + "/" + commit + "/" + file),
+    { signal: deadline, headers });
+  // A raw CDN outage must not change the selected commit or restart the lookup budget.
+  if (response.status >= 500 && response.status < 600) {
+    await response.body?.cancel();
+    deadline.throwIfAborted();
+    response = await fetch(url(api + "/contents/" + file + "?ref=" + commit), {
+      signal: deadline, headers: { ...headers, accept: "application/vnd.github.raw+json" },
+    });
+  }
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw unavailable("zcode", "cannot read the CLI manifest at " + commit + " (HTTP " + response.status + ")");
+  }
+  const cli = expectRecord(await response.json(), "zcode CLI manifest");
+  return exactNpmVersion(String(cli.version), "zcode");
+}
+
 // Desktop tags and CLI versions are independent. Use the CLI manifest at the immutable
 // release commit. A request for a specific CLI must not follow the /latest endpoint.
 async function resolveCommit(signal: AbortSignal, network?: NetworkAccess, requested?: string) {
@@ -21,8 +45,7 @@ async function resolveCommit(signal: AbortSignal, network?: NetworkAccess, reque
     const commit = typeof target === "string" && commitId.test(target)
       ? target : (await metadata(api + "/commits/" + tag)).sha;
     if (typeof commit !== "string" || !commitId.test(commit)) throw unavailable("zcode", "invalid GitHub release commit");
-    const cli = await metadata("https://raw.githubusercontent.com/" + repo + "/" + commit + "/apps/zcode-cli/package.json");
-    const version = exactNpmVersion(String(cli.version), "zcode");
+    const version = await cliVersion(commit, signal, network);
     if (!requested || requested === version) return { version, commit };
   }
   throw unavailable("zcode", "no published CLI mapping for " + requested + ". Use a previously exported runtime lock.");

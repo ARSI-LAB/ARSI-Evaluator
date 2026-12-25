@@ -152,11 +152,11 @@ Git 工作区按磁盘内容收集已跟踪文件和未被忽略的新增文件�
 
 `locked` 表示满足当前的分发与恢复准入条件。查看 `runtimeProvenance.runtimeArtifactMode` 判断交付边界。内置源码构建（`built-on-target`）固定输入，各目标环境可独立构建并复用本地缓存。直接准备源码（`source-on-target`）可能依赖目标环境的解释器和库。工具链、系统库及最终文件可能不同。有依赖摘要时另见 `runtimeDependencyContent`。要求每个节点使用相同产物时，请在受支持的 Docker 工程中声明 `runtime.portable`，核对 `portable` 模式、`runtimeArtifactContent` 和目标平台。没有该字段时请按实际安装方式判断。
 
-ZCode 的托管发布版通过发布标签固定源码提交和归档摘要，在目标环境用 pnpm 构建 CLI。可用 `inspect` 查看 `preparation: build`。已有可执行程序及配套资源时可直接指定 `runtime.path`。
+ZCode 的托管发布版通过发布标签固定源码提交和归档摘要，在目标环境用 pnpm 构建 CLI。CLI 版本取自该提交的清单。GitHub 原始文件服务返回 HTTP 5xx 时，适配器会在原有时限内通过配置的 GitHub API 读取同一提交的同一文件，最多回退一次。可用 `inspect` 查看 `preparation: build`。已有可执行程序及配套资源时可直接指定 `runtime.path`。
 
-Pi、DSH 和 JiuwenSwarm 只在 Local 支持 `source: local`。DeepAgents 和 Hermes 请使用 `path` 或支持的精确版本。下面几种依赖会影响续跑。
+Pi、DSH 和 JiuwenSwarm 只在 Local 支持 `source: local`。DeepAgents 和 Hermes 可省略 `runtime` 以选择默认发布版，也可指定 `path` 或精确版本。下面几种依赖会影响续跑。
 
-- Hermes 能固定源码副本或发布版本的提交号，但安装时还会准备插件环境，传递依赖仍为 `limited`。
+- Hermes 能固定源码副本或发布版本的提交号，但安装时还会准备插件环境，传递依赖仍为 `limited`。在 Linux 上，Hermes 1.1.1 会在干净的环境中检查自带的 Node.js。请在主机或镜像中安装 `libatomic.so.1`（Debian 和 Ubuntu 的软件包名为 `libatomic1`）。只设置 `LD_LIBRARY_PATH` 无法通过该检查。
 - JiuwenSwarm 发布包固定顶层版本，传递依赖在安装时解析。发布包、源码和本地环境的可复现性均为 `limited`。
 - Local DeepAgents 需要 POSIX 环境，优先使用 `UV_BIN` 或 PATH 中的 `uv`。没有可用的 uv 时，使用 `PYTHON_BIN` 或从 PATH 探测带 venv 和 pip 的 Python 3.11 及以上版本。安装时只传递选中的工具。依赖在准备工作流时解析，可复现性仍为 `limited`。Docker DeepAgents 在提交端使用 `uv pip compile` 为 Linux/amd64 和 Python 3.12 生成带哈希的依赖锁，提交端需安装 uv 并能访问相关 wheel。
 
