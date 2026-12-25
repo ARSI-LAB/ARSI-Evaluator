@@ -98,6 +98,63 @@ test("an unreadable response is still forwarded unchanged, without a retry", asy
   });
 });
 
+test("ACP shutdown collects an already dispatched suggestion request exactly once after its client exits", async () => {
+  const received = Promise.withResolvers();
+  let calls = 0;
+  await fixture(async (req, res) => {
+    calls++;
+    await buffer(req);
+    received.resolve(res);
+  }, async relay => {
+    // ACP end_turn can arrive before the suggestion request reaches the relay.
+    await relay.settle();
+    const req = request(relay.endpoint + "/chat/completions", { method: "POST", headers });
+    req.on("error", () => {});
+    req.end(body);
+    const res = await received.promise;
+    req.destroy();
+    await once(req, "close").catch(() => {});
+    const final = relay.finish();
+    const event = "data: " + JSON.stringify({ usage }) + "\n\n";
+    res.writeHead(200, { "content-type": "text/event-stream" }).end(event + event + "data: [DONE]\n\n");
+    expect(await final).toMatchObject({ requests: 1, reported: 1, usage: { totalTokens: 120 } });
+    expect(calls).toBe(1);
+  });
+});
+
+test.each(["deadline", "stop"])("an abandoned ACP stream is bounded by %s", async end => {
+  const closed = Promise.withResolvers();
+  await fixture((_req, res) => {
+    res.on("close", () => closed.resolve());
+    res.writeHead(200, { "content-type": "text/event-stream" });
+    res.write("data: {}\n\n");
+  }, async relay => {
+    const response = await fetch(relay.endpoint + "/chat/completions", { method: "POST", headers, body });
+    const settled = relay.settle();
+    await response.body.cancel();
+    if (end === "stop") relay.close();
+    const final = await relay.finish(25);
+    await Promise.all([closed.promise, settled]);
+    expect(final).toEqual({ requests: 1, reported: 0, usage: {} });
+  });
+});
+
+test("waiting for the ACP session and the CLI process shares one shutdown deadline", async () => {
+  const closed = Promise.withResolvers();
+  await fixture((_req, res) => {
+    res.once("close", () => closed.resolve());
+    res.writeHead(200, { "content-type": "text/event-stream" });
+    res.write("data: {}\n\n");
+  }, async relay => {
+    const response = await fetch(relay.endpoint + "/chat/completions", { method: "POST", headers, body });
+    await relay.settle(0);
+    const final = await relay.finish(60_000);
+    await response.body.cancel().catch(() => {});
+    await closed.promise;
+    expect(final).toEqual({ requests: 1, reported: 0, usage: {} });
+  });
+});
+
 test("the provider sees client cancellation before a usage frame", async () => {
   const cancelled = Promise.withResolvers();
   await fixture((_req, res) => {

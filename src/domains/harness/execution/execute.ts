@@ -46,7 +46,7 @@ export async function executeHarness(input: PreparedTask, host: ProtocolContext)
   host.evidence.artifacts("logs/artifacts");
   // Read the final checkpoint after all writers have been stopped, including on cancellation.
   host.resources.plan([{ id: "accounting", phase: "collect", async run() {
-    host.evidence.account(tokenMeters(await collectAttemptAccounting(paths.root, record)));
+    host.evidence.account(tokenMeters(await collectAttemptAccounting(paths.root, record, warning => host.warn(warning))));
   } }]);
   await runSteps(input, host, components, record, progress, paths, source, dependenciesReady,
     { ...options, ...harnessOptions(options.protocolOptions) }, taskSignal);

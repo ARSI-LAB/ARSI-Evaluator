@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
-import type { AttemptKey } from "../contracts/result.js";
+import type { AttemptKey, Usage } from "../contracts/result.js";
+import { validUsage } from "../results/usage.js";
 import { checkedPath } from "./artifacts.js";
 import type { AtifTrajectory } from "./atif.js";
 
@@ -36,13 +37,28 @@ function nonnegativeInteger(value: unknown): boolean {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
+export function recoveredUsage(totals: unknown): Usage | undefined {
+  if (!obj(totals) || !obj(totals.extra) || totals.extra.recovered !== true || totals.extra.authoritative !== true) return;
+  const { total_tokens, reasoning_tokens, cache_write_tokens, model_usage } = totals.extra;
+  const usage = {
+    inputTokens: totals.total_prompt_tokens ?? null, outputTokens: totals.total_completion_tokens ?? null, totalTokens: total_tokens,
+    ...(totals.total_cached_tokens !== undefined && { cacheReadTokens: totals.total_cached_tokens }),
+    ...(cache_write_tokens !== undefined && { cacheWriteTokens: cache_write_tokens }),
+    ...(reasoning_tokens !== undefined && { reasoningTokens: reasoning_tokens }),
+    ...(totals.total_cost_usd !== undefined && { costUsd: totals.total_cost_usd }),
+    ...(model_usage !== undefined && { modelUsage: model_usage }),
+  };
+  if (validUsage(usage)) return usage;
+}
+
 function validTotals(value: unknown, steps: number): boolean {
   if (!obj(value) || value.total_steps !== steps) return false;
   const tokens = [value.total_prompt_tokens, value.total_completion_tokens, value.total_cached_tokens];
   if (tokens.some(n => n !== undefined && !nonnegativeInteger(n))) return false;
   if (value.total_cost_usd !== undefined &&
       !(typeof value.total_cost_usd === "number" && Number.isFinite(value.total_cost_usd) && value.total_cost_usd >= 0)) return false;
-  return value.extra === undefined || (obj(value.extra) && nonnegativeInteger(value.extra.total_tokens));
+  return value.extra === undefined || (obj(value.extra) && nonnegativeInteger(value.extra.total_tokens) &&
+    (value.extra.recovered === undefined || recoveredUsage(value) !== undefined));
 }
 
 /** Check the published Evaluator profile and attempt ownership before accepting worker evidence. */

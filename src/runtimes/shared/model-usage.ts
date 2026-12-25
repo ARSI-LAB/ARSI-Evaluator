@@ -2,7 +2,7 @@ import { readFile, stat } from "node:fs/promises";
 import { checkedPath } from "../../core/artifacts/artifacts.js";
 import type { ErrorCode } from "../../core/errors/registry.js";
 import { PhaseTimeoutError } from "../../core/policies/phase-timeout.js";
-import { tokenDetails, validUsage } from "../../core/results/usage.js";
+import { tokenDetails, usageDetails, validUsage } from "../../core/results/usage.js";
 import type { Usage } from "../../core/contracts/result.js";
 import type { SolveResult } from "../../domains/harness/contracts/result.js";
 
@@ -67,8 +67,9 @@ export async function readUsageCheckpoint(root: string): Promise<(UsageSnapshot 
     const snapshot = usageSnapshot(JSON.parse(await readFile(path, "utf8")));
     if (snapshot?.reported || snapshot?.provisional) {
       const { inputTokens, outputTokens, totalTokens } = snapshot.usage;
-      if (inputTokens !== undefined && outputTokens !== undefined && totalTokens !== undefined)
-        return { ...snapshot, usage: { ...snapshot.usage, inputTokens, outputTokens, totalTokens } };
+      if (inputTokens === undefined || outputTokens === undefined || totalTokens === undefined) return;
+      // Only recover counters from the runtime-writable checkpoint.
+      return { ...snapshot, usage: { inputTokens, outputTokens, totalTokens, ...usageDetails(snapshot.usage) } };
     }
   } catch { /* Optional checkpoint may be absent or invalid. Keep ATIF evidence. */ }
 }

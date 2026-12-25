@@ -2,9 +2,9 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { pythonRelayFiles } from "../../src/runtimes/shared/task-resource-files.js";
 import { createServer } from "node:http";
-import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { text } from "node:stream/consumers";
 import { afterEach, expect, test } from "vitest";
 import type { AttemptContext } from "../../src/core/contracts/component.js";
@@ -23,6 +23,7 @@ import { consumeJiuwenswarm } from "../../src/runtimes/jiuwenswarm/protocol.js";
 import { parseRunnerOutput, projectRunnerInput } from "../../src/runtimes/pi/protocol.js";
 import { startModelRelay } from "../../src/runtimes/shared/assets/model-relay.mjs";
 import { consumeNativeCode } from "../../src/runtimes/shared/native-code-protocol.js";
+import { nativeCodeInstallation } from "../../src/runtimes/shared/native-code-runtime.js";
 import { pythonUsage, usageSnapshot, withModelUsage } from "../../src/runtimes/shared/model-usage.js";
 import { consumeTrae } from "../../src/runtimes/trae/protocol.js";
 import { consumeZCode } from "../../src/runtimes/zcode/protocol.js";
@@ -764,4 +765,196 @@ test("multi-step summaries keep the same model across attempts without doubling 
   const total = { inputTokens: 800, outputTokens: 80, totalTokens: 880, cacheReadTokens: 160,
     reasoningTokens: 24, costUsd: 0.5 };
   expect(sumStepSolves(steps)?.usage).toEqual({ ...total, modelUsage: { main: total } });
+});
+
+test.each(["opencode", "minimaxcode"])("%s retains the relay ledger and model attribution on failure", async name => {
+  const context = await attempt();
+  const known = { ...expected, cacheReadTokens: 300, cacheWriteTokens: 0, reasoningTokens: 15 };
+  const usage = { ...known, modelUsage: { test: known } };
+  await writeFile(join(context.paths.execution, "model-usage.json"), JSON.stringify({ ...snapshot, usage: known }));
+  const handle = processOutput([{ ...snapshot, usage }, { type: "evaluator.error", message: "no final answer" }]);
+  await expect(consumeNativeCode(name, handle, context, [])).rejects.toMatchObject({ code: "SOLVER_RESULT_INCOMPLETE" });
+  const doc = await readAtif(context.paths.root, context.key, "agent/trajectory.json");
+  expect(doc?.extra).toMatchObject({ complete: false, status: "failed" });
+  expect(doc?.final_metrics).toMatchObject({ total_prompt_tokens: 600, total_completion_tokens: 60,
+    total_cached_tokens: 300, extra: { total_tokens: 660, authoritative: true, recovered: true,
+      reasoning_tokens: 15, cache_write_tokens: 0, model_usage: usage.modelUsage } });
+  const accounting = await collectAttemptAccounting(context.paths.root, { key: context.key, solve: null });
+  expect(accounting.usage).toEqual(usage);
+  expect(accounting.complete).toBe(false);
+});
+
+test("the MiniMax launcher publishes its last request ledger before reporting a CLI failure", async () => {
+  const context = await attempt();
+  const { root, execution } = context.paths;
+  const installation = await nativeCodeInstallation("minimaxcode", context.signal);
+  for (const { target, source } of installation.launcherFiles ?? []) {
+    const destination = join(root, target);
+    await mkdir(dirname(destination), { recursive: true });
+    await copyFile(source, destination);
+  }
+  await writeFile(join(root, "selected-cli.json"), JSON.stringify({ local: true, entry: resolve("tests/fixtures/failed-minimax.mjs") }));
+  const requests: string[] = [];
+  const server = createServer(async (req, res) => {
+    requests.push(JSON.parse(await text(req)).model);
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ model: "test", usage: { prompt_tokens: 400, completion_tokens: 40 } }));
+  });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const address = server.address();
+    if (!address || typeof address === "string") throw Error("Missing port");
+    const child = promisify(execFile)(process.execPath, ["launch.mjs", join(root, "home")], { cwd: root, timeout: 10000 });
+    child.child.stdin?.end(JSON.stringify({ baseUrl: "http://127.0.0.1:" + address.port + "/v1", api: "openai-completions",
+      model: "test", token: "local", apiKey: "upstream", toolPolicy: {}, prompt: "hello", outputDir: execution }));
+    const failure = await child.catch((error: unknown) => error);
+    expect(failure).toMatchObject({ code: 1 });
+    if (!(failure instanceof Error && "stdout" in failure && typeof failure.stdout === "string")) throw failure;
+    const events = failure.stdout.trim().split("\n").map(line => JSON.parse(line) as { type: string });
+    expect(events.map(event => event.type)).toEqual(["exec.completed", "evaluator.model_usage", "evaluator.error"]);
+    expect(requests).toEqual(["test"]);
+    expect(failure.stdout).not.toContain("upstream");
+    const handle = { ...processOutput(events), done: Promise.resolve({ code: 1, signal: null }) };
+    await expect(consumeNativeCode("minimaxcode", handle, context, [])).rejects.toMatchObject({ code: "SOLVER_RESULT_INCOMPLETE" });
+    const doc = await readAtif(root, context.key, "agent/trajectory.json");
+    expect(doc?.extra.complete).toBe(false);
+    expect(doc?.final_metrics.extra).toMatchObject({ total_tokens: 440, recovered: true, model_usage: { test: parent } });
+    expect(await collectAttemptAccounting(root, { key: context.key, solve: null })).toMatchObject({
+      usage: { ...parent, modelUsage: { test: parent } }, complete: false,
+    });
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
+}, 15000);
+
+test("a missing final frame recovers the last numeric checkpoint, without adding a partial frame", async () => {
+  const context = await attempt();
+  const checkpoint = { ...snapshot, usage: { ...expected, modelUsage: { untrusted: expected } } };
+  await writeFile(join(context.paths.execution, "model-usage.json"), JSON.stringify(checkpoint));
+  const handle = processOutput([{ ...snapshot, reported: 1, usage: parent }, { type: "evaluator.error" }]);
+  await expect(consumeNativeCode("minimaxcode", handle, context, [])).rejects.toThrow();
+  const doc = await readAtif(context.paths.root, context.key, "agent/trajectory.json");
+  expect(doc?.final_metrics).toMatchObject({ total_prompt_tokens: 600, total_completion_tokens: 60, extra: { total_tokens: 660 } });
+  expect(doc?.final_metrics.extra?.model_usage).toBeUndefined();
+  expect(doc?.extra.complete).toBe(false);
+});
+
+test("Claude Code never prices a cumulative total containing an unpriced request", async () => {
+  const priced = { ...parent, costUSD: 0.25, costBasis: "list" };
+  const first = { ...success, result_index: 0, modelUsage: {
+    unknown: { ...priced, costUSD: 5.604856, costBasis: "unknown" }, known: priced,
+  } };
+  const second = { ...success, result_index: 1, modelUsage: {
+    unknown: { ...priced, costBasis: "managed" }, known: priced,
+  } };
+  for (const events of [[first], [first, second]]) {
+    const context = await attempt();
+    const result = await consumeClaudeCode(processOutput(events), context, "");
+    expect(result.usage.totalTokens).toBe(880);
+    expect(result.usage.costUsd).toBeUndefined();
+    expect(result.usage.modelUsage?.unknown?.costUsd).toBeUndefined();
+    expect(result.usage.modelUsage?.known?.costUsd).toBe(0.25);
+    expect((await collectAttemptAccounting(context.paths.root, { key: context.key, solve: result })).cost).toBeNull();
+  }
+  expect((await consumeClaudeCode(processOutput([second]), await attempt(), "")).usage.costUsd).toBe(0.5);
+});
+
+const zIds = { sessionId: "parent", turnId: "turn" };
+function zRequest(requestId: string, phase: "started" | "completed", usage?: object) {
+  return { ...zIds, type: "session.updated", payload: { ...zIds, type: "model_request_" + phase, requestId, usage } };
+}
+function zChunk(assistantMessageId: string, kind: string, data = {}) {
+  return { ...zIds, type: "model.streaming", payload: { kind, assistantMessageId, ...data } };
+}
+const zResult = [{ type: "turn.completed", payload: { resultType: "success" } }, { type: "result", response: "", usage: parent }];
+
+test("ZCode attributes one request per message around a failed edit, parallel reads and duplicate summaries", async () => {
+  const context = await attempt();
+  const usage = { ...parent, cacheReadTokens: 200, reasoningTokens: 20 };
+  const read = (id: string) => zChunk("m2", "tool_call", { toolName: "Read", toolCallId: id });
+  const result = (toolCallId: string) => ({ type: "tool.updated", payload: { kind: "result", toolCallId, result: "ok" } });
+  const handle = processOutput([
+    zRequest("a", "started"), zChunk("m1", "start"), zChunk("m1", "reasoning_delta", { delta: "edit" }),
+    zChunk("m1", "tool_call", { toolName: "Edit", toolCallId: "edit" }), zChunk("m1", "finish"),
+    zRequest("a", "completed", usage), { type: "session.updated", payload: { usage } },
+    { type: "tool.updated", payload: { kind: "error", toolCallId: "edit", error: { message: "invalid edit" } } },
+    result("edit"), zRequest("b", "started"), zChunk("m2", "start"), read("read1"), read("read2"), zChunk("m2", "finish"),
+    result("read2"), zRequest("b", "completed", { inputTokens: 200, outputTokens: 20 }), result("read1"),
+    zRequest("b", "completed", usage), ...zResult, snapshot,
+  ]);
+  const solve = await consumeZCode(handle, context, []);
+  const doc = await readAtif(context.paths.root, context.key, "agent/trajectory.json");
+  expect(solve.usage).toEqual(expected);
+  const messages = doc?.steps.filter(step => step.source === "agent");
+  expect(messages).toHaveLength(2);
+  expect(messages?.[0]).toMatchObject({ tool_calls: [{ tool_call_id: "edit" }],
+    metrics: { prompt_tokens: 400, completion_tokens: 40, cached_tokens: 200, reasoning_tokens: 20 },
+    observation: { results: [{ source_call_id: "edit", content: "invalid edit", extra: { isError: true } }] },
+    extra: { invocation: { status: "error" } } });
+  expect(messages?.[1]).toMatchObject({ tool_calls: [{ tool_call_id: "read1" }, { tool_call_id: "read2" }],
+    metrics: { prompt_tokens: 200, completion_tokens: 20 } });
+  expect(messages?.[1]?.observation?.results.map(o => o.source_call_id)).toEqual(["read2", "read1"]);
+});
+
+test("ZCode preserves streamed text once and refuses to meter a replayed message or request", async () => {
+  const context = await attempt();
+  const stream = (id: string, message: string) => [
+    zRequest(id, "started"), zChunk(message, "start"), zChunk(message, "text_delta", { delta: "one" }),
+    zChunk(message, "text_delta", { delta: " two" }), zChunk(message, "finish"), zRequest(id, "completed", parent),
+  ];
+  const events = [...stream("a", "m"), ...stream("a", "m2"), ...stream("b", "m"), ...zResult, snapshot];
+  const solve = await consumeZCode(processOutput(events), context, []);
+  const doc = await readAtif(context.paths.root, context.key, "agent/trajectory.json");
+  const messages = doc?.steps.filter(step => step.source === "agent");
+  expect(messages?.map(step => step.message)).toEqual(["one two", "one two", "one two"]);
+  expect(messages?.filter(step => step.metrics)).toHaveLength(1);
+  expect(JSON.stringify(doc?.extra.native_events)).not.toContain("text_delta");
+  expect((await readFile(join(context.paths.execution, "session.jsonl"), "utf8")).match(/text_delta/gu)).toHaveLength(6);
+  expect(solve.usage).toEqual(expected);
+});
+
+test.each(["child", "overlap", "mismatch", "unfinished", "ambiguous"])("ZCode omits %s usage without a unique message owner", async mode => {
+  const context = await attempt();
+  await consumeZCode(processOutput([zRequest("a", "started"), zChunk("m", "start"),
+    ...(mode === "overlap" ? [zRequest("b", "started")] : []),
+    { ...zChunk("m", "text_delta", { delta: "ok" }), ...(mode === "child" && { sessionId: "child" }) },
+    ...(mode === "unfinished" ? [] : [zChunk(mode === "mismatch" ? "n" : "m", "finish")]),
+    zRequest(mode === "ambiguous" ? "other" : "a", "completed", parent), ...zResult, snapshot,
+  ]), context, []);
+  expect(await attributed(context)).toEqual([]);
+});
+
+test("progress frames stay in the native session without generating ATIF steps or duplicate text", async () => {
+  const item = (phase: string, id: string, data: object) => ({ type: "item." + phase,
+    item: { type: id === "answer" ? "agent_message" : "reasoning", id, ...data } });
+  const update = (data: object) => ({ type: "acp.message", message: { params: { update: {
+    sessionUpdate: "tool_call_update", toolCallId: "t", ...data,
+  } } } });
+  const repeat = (event: object) => Array.from({ length: 100 }, () => event);
+  const examples = {
+    minimaxcode: [item("started", "r", {}), ...repeat(item("updated", "r", { contentDelta: "x" })),
+      item("completed", "r", { content: "full reasoning" }), item("updated", "answer", { contentDelta: "o" }),
+      item("completed", "answer", { content: "ok" }), item("updated", "partial", { contentDelta: "unfinished" })],
+    kimicode: [update({ sessionUpdate: "tool_call", title: "Task" }), ...repeat(update({ status: "in_progress", content: [] })),
+      update({ rawInput: { key: 1 } }), update({ status: "failed", rawOutput: "tool failed" })],
+    claudecode: [...repeat({ type: "system", subtype: "thinking_tokens", estimated_tokens: 150 }), success],
+  };
+  for (const [name, events] of Object.entries(examples)) {
+    const context = await attempt();
+    const records = name === "claudecode" ? events : [...events, { type: "evaluator.result", finalText: "ok" }];
+    if (name === "claudecode") await consumeClaudeCode(processOutput(records), context, "");
+    else await consumeNativeCode(name, processOutput(records), context, []);
+    expect((await readFile(join(context.paths.execution, "session.jsonl"), "utf8")).trim().split("\n")).toHaveLength(records.length);
+    const doc = await readAtif(context.paths.root, context.key, "agent/trajectory.json");
+    expect(doc?.steps.length).toBeLessThan(8);
+    expect(doc?.extra.native_events?.length ?? 0).toBeLessThan(8);
+    if (name === "minimaxcode") expect(doc?.steps.filter(step => step.source === "agent")).toMatchObject([
+      { reasoning_content: "full reasoning" }, { message: "ok" }, { reasoning_content: "unfinished" },
+    ]);
+    if (name === "kimicode") expect(doc?.steps.find(s => s.tool_calls)).toMatchObject({
+      tool_calls: [{ tool_call_id: "t", arguments: { key: 1 } }],
+      observation: { results: [{ source_call_id: "t", content: "tool failed", extra: { status: "error" } }] },
+    });
+  }
 });

@@ -109,6 +109,9 @@ export async function startModelRelay({ api, baseUrl, apiKey, token, captureUsag
   let reported = 0;
   let provisional = 0;
   const active = new Map();
+  // Session closure and process exit share one grace period.
+  let settleUntil;
+  const remaining = () => Math.max(0, (settleUntil ?? Infinity) - performance.now());
   let finishing = false;
   let closed = false;
   function snapshot() {
@@ -209,13 +212,17 @@ export async function startModelRelay({ api, baseUrl, apiKey, token, captureUsag
     active.set(controller, done.promise);
     const capture = captureUsage && route !== "/messages/count_tokens";
     const call = {};
-    // Some clients abandon background completions on normal exit. Only
-    // drain already dispatched, non-streaming calls, bounded also by finish().
+    const downstream = new AbortController();
     let drain = false;
     let deadline;
     const cancel = () => {
       if (response.writableFinished) return;
-      if (drain) deadline = setTimeout(() => controller.abort(), 5000).unref();
+      downstream.abort();
+      // An ACP client can close an auxiliary stream as it exits after end_turn.
+      // Only finish reading calls already dispatched to the provider. close()
+      // still aborts immediately on explicit cancellation.
+      const grace = settleUntil !== undefined ? remaining() : drain ? 5000 : 0;
+      if (call.dispatched && grace > 0) deadline = setTimeout(() => controller.abort(), grace).unref();
       else controller.abort();
     };
     response.once("close", cancel);
@@ -252,6 +259,7 @@ export async function startModelRelay({ api, baseUrl, apiKey, token, captureUsag
         const req = send(target, { method: "POST", headers, signal: controller.signal }, resolve);
         req.on("error", reject);
         req.end(outgoing);
+        call.dispatched = capture;
       });
       const status = upstream.statusCode;
       const ok = status >= 200 && status < 300;
@@ -274,15 +282,17 @@ export async function startModelRelay({ api, baseUrl, apiKey, token, captureUsag
       }
       const output = filter ? filter(passthrough(), upstream.headers["content-type"] ?? "") : passthrough();
       for await (const chunk of output) {
-        if (!response.destroyed && !response.write(chunk))
-          await once(response, "drain", { signal: controller.signal });
+        if (!response.destroyed && !response.write(chunk)) {
+          try { await once(response, "drain", { signal: downstream.signal }); }
+          catch (error) { if (!downstream.signal.aborted) throw error; }
+        }
       }
       if (capture && !closed && call.input === undefined &&
           [400, 401, 403, 404, 405, 413, 415, 422, 429].includes(status)) {
         requests--;
         checkpoint();
       }
-      response.end();
+      if (!response.destroyed) response.end();
     } catch {
       if (!response.headersSent) policy?.release();
       if (response.destroyed) return;
@@ -313,8 +323,8 @@ export async function startModelRelay({ api, baseUrl, apiKey, token, captureUsag
     if (server.address().port > 10080) break;
     await new Promise(resolve => server.close(resolve));
   }
-  async function waitForActive(timeoutMs = 5000) {
-    if (!active.size) return;
+  async function waitForActive(timeoutMs) {
+    if (!active.size || timeoutMs <= 0) return;
     let timer;
     try {
       await Promise.race([
@@ -327,11 +337,14 @@ export async function startModelRelay({ api, baseUrl, apiKey, token, captureUsag
     endpoint: "http://127.0.0.1:" + server.address().port + "/v1",
     usage,
     snapshot,
-    waitForActive,
+    settle(timeoutMs = 5000) {
+      settleUntil ??= performance.now() + timeoutMs;
+      return waitForActive(remaining());
+    },
     async finish(timeoutMs = 5000) {
       finishing = true;
       server.close();
-      try { await waitForActive(timeoutMs); } finally { close(); }
+      try { await waitForActive(Math.min(timeoutMs, remaining())); } finally { close(); }
       return snapshot();
     },
     close,
