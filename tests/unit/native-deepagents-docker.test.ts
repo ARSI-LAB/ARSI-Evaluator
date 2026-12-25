@@ -206,6 +206,7 @@ describe("native deepagents docker preparation", () => {
         AGENT_MODEL_PROVIDER: "openai",
         AGENT_MODEL_NAME: "gpt-fake",
         OPENAI_BASE_URL: "http://127.0.0.1:9090/v1",
+        EVALUATOR_DEEPAGENTS_DOCKER: "1",
         EVALUATOR_RELAY_NODE: "node",
         EVALUATOR_RELAY_OUTPUT_DIR: "/logs/agent",
         OPENAI_API_KEY: "secret-key",

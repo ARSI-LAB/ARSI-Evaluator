@@ -185,10 +185,14 @@ export async function hermesRuntimeInstallation(
       ...(docker ? [{ executable: "bash", args: ["-c", [
         "set -e",
         "if ! command -v git >/dev/null || ! command -v curl >/dev/null || ! command -v xz >/dev/null \\",
-        "  || [ ! -s /etc/ssl/certs/ca-certificates.crt ]; then",
+        "  || [ ! -s /etc/ssl/certs/ca-certificates.crt ] || ! dpkg-query -L libatomic1 >/dev/null 2>&1; then",
         "  apt-get update",
-        "  apt-get install -y --no-install-recommends git curl xz-utils ca-certificates",
+        "  apt-get install -y --no-install-recommends git curl xz-utils ca-certificates libatomic1",
         "fi",
+        // Only the solver tree is copied from the build stage. Hermes PM
+        // supplies its own Node binary, which can require libatomic.so.1.
+        "mkdir -p hermes/lib",
+        'cp -L "$(dpkg-query -L libatomic1 | grep /libatomic.so.1$)" hermes/lib/libatomic.so.1',
       ].join("\n")] }] : []),
       ...(sourceFiles === undefined ? releaseCommands : []),
       { executable: "bash", args: ["-c", relockMirror], cwd: "hermes-agent", env: provisionEnv },
@@ -211,5 +215,5 @@ export async function hermesRuntimeInstallation(
   hash.update(HERMES_PIN);
   hash.update(canonicalJson({ commands: recipe.commands, probes: recipe.probes }));
   return { ...recipe, id: `hermes:${hash.digest("hex")}`, cacheName: selection === undefined ? `hermes-${version}` : "hermes",
-    ...(docker && selection !== undefined ? { dockerPackages: ["git", "curl", "ca-certificates", "build-essential"] } : {}) };
+    ...(docker && selection !== undefined ? { dockerPackages: ["git", "curl", "ca-certificates", "build-essential", "libatomic1"] } : {}) };
 }

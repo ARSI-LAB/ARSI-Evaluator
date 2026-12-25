@@ -138,12 +138,18 @@ def main():
 spec=importlib.util.spec_from_file_location('runner',sys.argv.pop(1))
 runner=importlib.util.module_from_spec(spec)
 spec.loader.exec_module(runner)
+import contextlib,os,types
 runner.install_output_capture=lambda relay=None: None
-runner.main()
+@contextlib.contextmanager
+def relay(endpoint, key):
+    assert key == 'fixture' and endpoint == 'https://model.invalid'
+    yield {'endpoint': 'http://127.0.0.1:1/v1', 'token': 'local'}
+sys.modules['model_usage']=types.SimpleNamespace(model_relay=relay)
+os.environ.update(EVALUATOR_RELAY_NODE='fixture', EVALUATOR_HERMES_ENDPOINT='https://model.invalid')
+runner.run()
 `);
   const result = await program(process.env.PYTHON_BIN ?? (process.platform === "win32" ? "python" : "python3"),
-    ["-c", `import os,runpy,sys;os.environ['EVALUATOR_HERMES_MEDIA']='1';sys.argv=sys.argv[1:];runpy.run_path(sys.argv[0],run_name='__main__')`, bootstrap,
-      resolve("src/runtimes/hermes/assets/runner.py"), root], [image], root);
+    [bootstrap, resolve("src/runtimes/hermes/assets/runner.py"), root], { apiKey: "fixture", media: [image] }, root);
   if (!allowed) { expect(result.code).not.toBe(0); expect(result.stderr).toContain("cannot preserve image tool results"); }
   else {
     expect(result.code, result.stderr).toBe(0);

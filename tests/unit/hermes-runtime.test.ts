@@ -83,6 +83,8 @@ test.skipIf(process.platform === "win32")("Docker supplies Hermes build tools be
 test("Docker provisions a selected release and stamps its actual commit and version", async () => {
   const installation = await hermesRuntimeInstallation(new AbortController().signal, undefined, true, { version: "0.22.0" });
   expect(installation.commands[1]?.args).toContain("v0.22.0");
+  expect(installation.dockerPackages).toContain("libatomic1");
+  expect(installation.commands[0]?.args[1]).toContain("hermes/lib/libatomic.so.1");
   expect(installation.commands.at(-2)?.args[1]).toContain('pm.cli install --trust-recorded');
   expect(installation.commands.at(-2)?.args[1]).toContain('--commit "$(git rev-parse HEAD)"');
   expect(installation.commands.at(-2)?.args[1]).toContain('--base-version "0.22.0"');

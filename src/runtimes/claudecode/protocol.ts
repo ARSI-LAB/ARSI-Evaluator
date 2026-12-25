@@ -23,7 +23,7 @@ function usageFrom(value: JsonValue | undefined): Usage {
 
 // Each indexed result has turn-local usage but modelUsage is a cumulative
 // snapshot across models and tasks. Consume the last snapshot exactly once.
-function modelTotals(value: JsonValue | undefined, secrets: readonly string[]): Usage | undefined {
+function modelTotals(value: JsonValue | undefined, secrets: readonly string[], unpriced: ReadonlySet<string>): Usage | undefined {
   const models = Object.entries(record(value) ?? {});
   const entries = new Map<string, Usage>();
   if (!models.length) return;
@@ -36,7 +36,8 @@ function modelTotals(value: JsonValue | undefined, secrets: readonly string[]): 
       cache_creation_input_tokens: model?.cacheCreationInputTokens ?? null,
     });
     if (usage.inputTokens === null || usage.outputTokens === null) return;
-    if (typeof model?.costUSD === "number" && Number.isFinite(model.costUSD) && model.costUSD > 0) usage.costUsd = model.costUSD;
+    if (!unpriced.has(name) && typeof model?.costUSD === "number" && Number.isFinite(model.costUSD) && model.costUSD > 0)
+      usage.costUsd = model.costUSD;
     entries.set(name, usage);
     inputTokens += usage.inputTokens;
     outputTokens += usage.outputTokens;
@@ -53,6 +54,7 @@ export function consumeClaudeCode(
   let firstFailedResult: CliEvent | undefined;
   const turnUsages: Usage[] = [];
   const messages = new Map<string, Usage>();
+  const unpriced = new Set<string>();
   const secrets = typeof secret === "string" ? [secret] : secret;
   return consumeCliJsonl(handle, context, secrets, {
     solver: "claudecode",
@@ -85,12 +87,18 @@ export function consumeClaudeCode(
       }
       // The CLI can complete queued turns after its initial result. Each
       // indexed result accounts for work since the previous result.
+      // costUSD is cumulative but costBasis only describes the latest
+      // request. Once a default-rate guess is included it cannot be removed.
+      for (const [name, entry] of Object.entries(record(event.modelUsage) ?? {})) {
+        const basis = record(entry)?.costBasis;
+        if (basis !== undefined && basis !== "list" && basis !== "managed") unpriced.add(name);
+      }
       result = event;
       if (event.is_error !== false || event.subtype !== "success") firstFailedResult ??= event;
       turnUsages.push(usageFrom(event.usage));
     },
     interruptedUsage() {
-      const models = modelTotals(result?.modelUsage, secrets);
+      const models = modelTotals(result?.modelUsage, secrets, unpriced);
       if (models) return models;
       if (!messages.size) return;
       let inputTokens = 0, outputTokens = 0;
@@ -118,7 +126,7 @@ export function consumeClaudeCode(
       }
       if (!result) throw new EvaluatorError("SOLVER_RESULT_INCOMPLETE", "Claude Code exited without a result event");
       if (typeof result.result !== "string") throw new EvaluatorError("SOLVER_PROTOCOL_INVALID", "Claude Code result is missing its final text");
-      const modelUsage = modelTotals(result.modelUsage, secrets);
+      const modelUsage = modelTotals(result.modelUsage, secrets, unpriced);
       if (modelUsage) return { finalText: result.result, usage: modelUsage,
         observations: { tokenAccounting: { source: "modelUsage", complete: true } } };
       const sum = (field: "inputTokens" | "outputTokens" | "totalTokens"): number | null => {

@@ -1,4 +1,5 @@
-import type { AttemptKey } from "../contracts/result.js";
+import type { AttemptKey, Usage } from "../contracts/result.js";
+import { validModels } from "../results/usage.js";
 import type { JsonValue } from "../contracts/task.js";
 
 type Fields = Record<string, JsonValue>;
@@ -16,7 +17,8 @@ export type AtifTrajectory = {
   agent: { name: string; version: string; model_name?: string };
   steps: AtifStep[];
   final_metrics: { total_steps: number; total_prompt_tokens?: number; total_completion_tokens?: number;
-    total_cached_tokens?: number; total_cost_usd?: number; extra?: { total_tokens: number; authoritative?: boolean } };
+    total_cached_tokens?: number; total_cost_usd?: number; extra?: { total_tokens: number; authoritative?: boolean;
+      recovered?: boolean; reasoning_tokens?: number; cache_write_tokens?: number; model_usage?: NonNullable<Usage["modelUsage"]> } };
   extra: { run_id: string; task_id: string; attempt_id: string; complete: boolean; status: string;
     revision: number; native_events?: JsonValue[]; step_path?: string; started_at?: string; ended_at?: string; final_text?: string };
 };
@@ -105,6 +107,7 @@ export class AtifRecorder {
   private readonly calls = new Map<string, AtifStep>();
   private readonly completedCalls = new Map<string, Observation>();
   private readonly meteredMessages = new Map<string, AtifStep>();
+  private readonly messageParts = new Map<string, AtifStep>();
   private stepCacheReads: number | undefined;
   private solveCacheReads: number | undefined;
   private roundStart: number | undefined;
@@ -270,6 +273,19 @@ export class AtifRecorder {
       if (data.role === "assistant") this.assistantStarted = at;
       return;
     }
+    if (type === "message_part") {
+      const id = string(data.id);
+      if (!id) return;
+      // A completed item replaces streamed fragments of that item only.
+      // Keep partial text in place when a tool starts or the process exits.
+      const step = this.messageParts.get(id) ?? this.step("agent", "", at);
+      this.messageParts.set(id, step);
+      const delta = string(data.delta) ?? "";
+      if (data.thinking) step.reasoning_content = string(data.content) ?? (step.reasoning_content ?? "") + delta;
+      else step.message = data.content == null ? String(step.message) + delta : message(data.content);
+      if (data.usage) this.measure(step, fields(data.usage), id);
+      return;
+    }
     if (type === "message_usage") {
       const id = string(data.id);
       const step = id && this.meteredMessages.get(id);
@@ -319,17 +335,27 @@ export class AtifRecorder {
       if (data.authoritative === true) {
         delete m.total_prompt_tokens;
         delete m.total_completion_tokens;
+        delete m.total_cost_usd;
         delete m.extra;
       }
       // The solve can include cache hits from unexpanded child agents.
       this.solveCacheReads = count(data.cacheReadTokens);
-      const cached = this.solveCacheReads ?? this.stepCacheReads;
+      const cached = this.solveCacheReads ?? (data.recovered ? undefined : this.stepCacheReads);
       if (cached === undefined) delete m.total_cached_tokens;
       else m.total_cached_tokens = cached;
       if (input !== undefined) m.total_prompt_tokens = Math.max(input, m.total_prompt_tokens ?? 0);
       if (output !== undefined) m.total_completion_tokens = Math.max(output, m.total_completion_tokens ?? 0);
       if (total !== undefined) m.extra = { total_tokens: Math.max(total, m.extra?.total_tokens ?? 0),
         ...(data.authoritative === true && { authoritative: true }) };
+      // Failed solves have no SolveResult. Keep the known dimensions of
+      // the selected ledger with its totals, never infer them from steps.
+      if (m.extra && data.recovered === true) {
+        m.extra.recovered = true;
+        const reasoning = count(data.reasoningTokens), written = count(data.cacheWriteTokens);
+        if (reasoning !== undefined) m.extra.reasoning_tokens = reasoning;
+        if (written !== undefined) m.extra.cache_write_tokens = written;
+        if (validModels(data.modelUsage)) m.extra.model_usage = data.modelUsage;
+      }
       if (typeof data.costUsd === "number" && data.costUsd >= 0) m.total_cost_usd = data.costUsd;
       else if (typeof data.cost === "number" && data.cost >= 0) m.total_cost_usd = Math.max(data.cost, m.total_cost_usd ?? 0);
       return;

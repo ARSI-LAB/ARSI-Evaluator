@@ -1,4 +1,8 @@
 import { expect, test } from "vitest";
+import { storeRecord, storeRun, setHarnessVerdict } from "../fixtures/results/store-fixture.js";
+import { computeSuccessRate } from "../../src/plugins/metrics/success-rate.js";
+import { HarborScoreMetrics } from "../../src/domains/harness/metrics/harbor-score.js";
+import { renderMarkdown } from "../../src/plugins/reporters/markdown.js";
 import { renderMetrics, readableDuration } from "../../src/plugins/reporters/fields.js";
 
 test("human metrics show scores and usage without field paths or explanations", () => {
@@ -34,4 +38,40 @@ test("unknown plugin metrics remain readable and escaped without changing zero o
   expect(markdown).not.toContain("[bad](https://invalid)");
   expect(readableDuration(55)).toBe("55 毫秒");
   expect(readableDuration(0)).toBe("0 秒");
+});
+
+test("a pending-only denominator stays in JSON without presenting a measured zero in Markdown", async () => {
+  const snapshot = { run: storeRun, pendingUnitIds: storeRun.units.map(unit => unit.id), records: [], digest: "initial" };
+  const metrics = { "success-rate": computeSuccessRate(snapshot),
+    "harbor-score": await new HarborScoreMetrics({ dimensions: [] }).calculate(snapshot) };
+  const report = renderMarkdown(snapshot, metrics);
+  expect(metrics["success-rate"]).toMatchObject({ denominator: 2, rate: 0, verified: 0, pending: 2 });
+  expect(metrics["harbor-score"].meanReward).toBe(0);
+  expect(report).toContain("暂无有效判分");
+  expect(report).toContain("待运行题目仍计入分母");
+  expect(report).toContain("| 正确率 | — |");
+  expect(report).toContain("| 平均奖励 | — |");
+  expect(report).not.toContain("**正确率 0.00%");
+  expect(report).not.toContain("记录耗时为");
+
+  const wrong = storeRecord();
+  setHarnessVerdict(wrong, { passed: false, score: 0, details: {} });
+  const partial = { ...snapshot, records: [wrong], pendingUnitIds: ["b"] };
+  const graded = renderMarkdown(partial, { "success-rate": computeSuccessRate(partial),
+    "harbor-score": await new HarborScoreMetrics({ dimensions: [] }).calculate(partial) });
+  expect(graded).toContain("**正确率 0.00%（0/2）**");
+  expect(graded).toContain("| 平均奖励 | 0 |");
+  expect(graded).not.toContain("暂无有效判分");
+});
+
+test("large differences between recorded duration and UTC span are disclosed without changing elapsed time", () => {
+  const render = (durationMs: number, finishedAt: string) => renderMarkdown({
+    run: { ...storeRun, finishedAt, durationMs }, pendingUnitIds: storeRun.units.map(unit => unit.id),
+    records: [], digest: "timing",
+  }, {});
+  const end = "2026-09-18T00:01:37.000Z";
+  expect(render(100000, end)).toContain("UTC 起止时间相差 97.00 秒，记录耗时为 100.00 秒");
+  expect(render(100000, end)).toContain("| 总耗时 | 1 分 40 秒 |");
+  expect(render(97120, end)).not.toContain("记录耗时为");
+  expect(render(0, "2026-09-17T23:59:59.900Z")).toContain("记录耗时为");
 });

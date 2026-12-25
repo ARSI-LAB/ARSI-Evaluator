@@ -114,6 +114,8 @@ Compose 同时声明 image 和 build 时只选择 image，不要求未采用的�
 
 `defaults.timeoutMultiplier` 缩放任务声明的求解及验证时限，显式 run 阶段时限优先。`defaults.agentUser` / `defaults.verifierUser` 补充缺省执行用户。多容器任务收集前，已停止的 main 只以 Evaluator 的维护入口重新启动，不重放任务启动脚本。sidecar 保持运行，以便执行 `verifier.collect` 并保存快照。收集命令失败会记录错误，并在停止写入后尝试导出已有文件。无法停止写入或完成导出时仍报告产物收集失败。
 
+多容器题目的每条 `artifacts` 声明只从指定的 `service` 收集，省略时使用 `main`。例如 `{ source = "/app/result.json", service = "api" }` 在 `api` 中缺失时，归档将这一项标为缺失，告警中包含路径和服务名。`main` 中的同名文件保留原样，不会代替该产物。即使所有可选文件或目录均缺失，Evaluator 仍会将已有产物交给验证器判分。只有确认路径不存在时才跳过该项。容器不存在、Docker 服务不可用、权限不足或复制失败仍会报错。
+
 `no-network` 的求解阶段仅允许模型网关；完全离线验证不使用模型网关。Docker 支持任务声明的 Compose 服务组、健康检查、依赖启动条件和 `network_mode: service:<名称>`，Solver 在 main 中运行，不暴露 Docker socket。Compose 需要 v2；只有 `main` 的配置可使用白名单、模型网关或离线网络，并保留任务的 `command` / `entrypoint`。包含额外任务服务的配置仍要求 bridge 网络；与白名单及其他隔离网络组合时明确拒绝，不降级为公网。SimpleAgent 支持公开 `skills_dir` 和 HTTP/SSE MCP。GPU、Windows 容器及未实现的 Compose 或步骤字段仍报不支持。
 
 工作目录可以是 `/opt` 等包含 Evaluator 运行时子目录的路径，不会自动改成 `/workspace`。文件传输仍禁止包含或覆盖运行时目录，因此不能归档整个 `/opt`；需要传输时应声明具体任务产物路径，例如 `/opt/task/output`。`/`、运行时目录本身及 `/proc`、`/sys`、`/dev` 等路径不能作为工作目录。

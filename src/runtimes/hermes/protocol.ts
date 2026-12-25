@@ -1,4 +1,4 @@
-import { usageDetails } from "../../core/results/usage.js";
+import { sumDetails, usageDetails, validModels, validUsage } from "../../core/results/usage.js";
 import { observePythonUsage, withModelUsage, type UsageSnapshot } from "../shared/model-usage.js";
 import type { ErrorCode } from "../../core/errors/registry.js";
 import { open, readFile, writeFile, type FileHandle } from "node:fs/promises";
@@ -125,6 +125,41 @@ function token(value: unknown): number | null {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
 }
 
+function hermesCounts(row: Record<string, JsonValue>): Usage {
+  const inputTokens = token(row.input_tokens), outputTokens = token(row.output_tokens);
+  const totalTokens = inputTokens == null || outputTokens == null ? token(row.total_tokens) : token(inputTokens + outputTokens);
+  // The native one-shot report includes cache reads/writes in input_tokens.
+  // Its normalized fields default to zero even when a provider omitted them.
+  const details = usageDetails(row);
+  if (row.reasoning_tokens === 0) delete details.reasoningTokens;
+  const read = token(row.cache_read_tokens), write = token(row.cache_write_tokens);
+  if (read) details.cacheReadTokens = read;
+  if (write) details.cacheWriteTokens = write;
+  const counts = { inputTokens, outputTokens, totalTokens };
+  const usage = { ...counts, ...details };
+  return validUsage(usage) ? usage : counts;
+}
+
+function hermesUsage(record: Record<string, JsonValue>, secret: string): Usage {
+  const main = hermesCounts(record);
+  const model = record.model;
+  const groups = typeof model === "string" && redactText(model, secret) === model ? { [model]: main } : undefined;
+  const modelUsage = main.totalTokens != null && validModels(groups) ? { modelUsage: groups } : {};
+  const auxiliary = asRecord(record.auxiliary ?? null);
+  const inclusive = asRecord(record.total_including_auxiliary ?? null);
+  // A separate auxiliary ledger has no guaranteed model attribution.
+  if (auxiliary && inclusive && main.inputTokens != null && main.outputTokens != null) {
+    const aux = hermesCounts(auxiliary);
+    if (aux.inputTokens != null && aux.outputTokens != null && aux.totalTokens) {
+      const inputTokens = main.inputTokens + aux.inputTokens, outputTokens = main.outputTokens + aux.outputTokens;
+      const totalTokens = inputTokens + outputTokens;
+      if (token(inclusive.total_tokens) === totalTokens)
+        return { inputTokens, outputTokens, totalTokens, ...sumDetails([main, aux]), ...modelUsage };
+    }
+  }
+  return { ...main, ...modelUsage };
+}
+
 /** Read usage and the Evaluator runner's typed terminal output evidence. */
 async function readUsageFile(path: string, secret: string): Promise<{ usage: Usage; truncatedFinalText: string | null; messages: JsonValue[]; nativeUsage: JsonValue }> {
   const unknown = { usage: { inputTokens: null, outputTokens: null, totalTokens: null }, truncatedFinalText: null, messages: [], nativeUsage: null };
@@ -150,9 +185,7 @@ async function readUsageFile(path: string, secret: string): Promise<{ usage: Usa
     && record.interrupted !== true && record.failure == null
     ? output.finalText : null;
   return {
-    usage: { ...usageDetails(record), inputTokens: token(record["input_tokens"]),
-      outputTokens: token(record["output_tokens"]),
-      totalTokens: token(record["total_tokens"]) },
+    usage: hermesUsage(record, secret),
     truncatedFinalText, messages: messages.map(message => redactEvidence(message, [secret])), nativeUsage: redactEvidence(record, [secret]),
   };
 }
@@ -228,7 +261,12 @@ export async function consumeHermes(
     if (context.signal.aborted) throw context.signal.reason ?? new DOMException("cancelled", "AbortError");
     if (collectUsage && (exit.code === 0 || exit.code === 2)) await collectUsage();
     const { usage: native, truncatedFinalText, messages, nativeUsage } = await readUsageFile(usageFilePath, secret);
-    const result = withModelUsage({ finalText: "", usage: native }, snapshot);
+    const report = asRecord(nativeUsage);
+    const calls = token(asRecord(report?.total_including_auxiliary ?? null)?.api_calls) ?? token(report?.api_calls);
+    // The parent session can omit delegates. It is a lower bound, never
+    // an extra ledger to add to the relay or a cap on its request count.
+    const ledger = snapshot && calls != null && calls > snapshot.requests ? { ...snapshot, requests: calls } : snapshot;
+    const result = withModelUsage({ finalText: "", usage: native }, ledger);
     const usage = result.usage;
     const record = {
       schemaVersion: 1,

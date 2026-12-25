@@ -163,6 +163,7 @@ export async function deepagentsDockerRuntimeInstallation(
   }
   const home = `{root}/${DEEPAGENTS_DOCKER_HOME_TARGET}`;
   const resources = `{root}/${DEEPAGENTS_DOCKER_RESOURCES_TARGET}`;
+  const project = "{root}/deepagents/project";
   const uvBin = `{root}/${DEEPAGENTS_DOCKER_UV_TARGET}`;
   const uvPythonDir = "{root}/uv-python";
   const uvCacheDir = "{root}/.uv-cache";
@@ -184,13 +185,16 @@ export async function deepagentsDockerRuntimeInstallation(
   ];
   const commands: RuntimeInstallation["commands"] = [
     { executable: uvBin, args: ["venv", "--python", "3.12", home], cwd: ".", env: uvEnv },
+    // An editable install can generate egg-info next to pyproject.toml.
+    // Keep its private project for the venv lifetime and verify the original.
+    { executable: "cp", args: ["-R", "--", resources, project] },
     ...(selection?.locked ? [{
       executable: uvBin, args: ["pip", "install", "--python", home + "/bin/python", "--require-hashes",
         "--no-deps", "--only-binary", ":all:", "-r", "{root}/deepagents/requirements.txt"], env: uvEnv,
     }] : []),
     {
       executable: uvBin,
-      args: ["pip", "install", "--python", home + "/bin/python", ...(selection?.locked ? ["--no-deps"] : []), "-e", resources,
+      args: ["pip", "install", "--python", home + "/bin/python", ...(selection?.locked ? ["--no-deps"] : []), "-e", project,
         ...(selection?.target === undefined ? [] : [`{root}/${selection.target}`])],
       cwd: ".",
       env: { ...uvEnv, UV_CONSTRAINT: "{root}/deepagents/constraints.txt" },
@@ -220,6 +224,7 @@ export async function deepagentsDockerRuntimeInstallation(
     hash.update(file.target);
     await hashRuntimeSource(hash, file.source, signal);
   }
+  hash.update(canonicalJson({ commands, probes }));
   return { id: `deepagents-docker:${hash.digest("hex")}`, cacheName: selection ? "deepagents" : `deepagents-${expected}`, files, commands, probes,
     ...(selection ? { dockerPlatform: "linux/amd64" } : {}) };
 }

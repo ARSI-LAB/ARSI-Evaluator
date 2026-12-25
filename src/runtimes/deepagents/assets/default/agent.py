@@ -27,7 +27,22 @@ def components(role):
         yield module.build()
 
 
-def skill_backend(directories):
+def workspace_backend():
+    """Enable command execution only in the Docker task environment."""
+    from deepagents.backends import FilesystemBackend
+
+    if os.environ.get("EVALUATOR_DEEPAGENTS_DOCKER") != "1":
+        return FilesystemBackend(root_dir=Path.cwd(), virtual_mode=True)
+
+    from deepagents.backends import LocalShellBackend
+
+    return LocalShellBackend(
+        root_dir=Path.cwd(), virtual_mode=False, inherit_env=False,
+        env={key: os.environ[key] for key in ("PATH", "HOME", "LANG") if key in os.environ},
+    )
+
+
+def skill_backend(directories, workspace):
     """Merge task and solver skills without writing into either source tree."""
     from deepagents.backends import CompositeBackend, FilesystemBackend, StateBackend
 
@@ -46,7 +61,7 @@ def skill_backend(directories):
             names.add(path.name.casefold())
             shutil.copytree(path, Path(temp.name) / path.name)
     return CompositeBackend(
-        default=StateBackend(),
+        default=workspace if workspace is not None else StateBackend(),
         routes={"/skills/": FilesystemBackend(root_dir=temp.name, virtual_mode=True)},
     )
 
@@ -57,14 +72,14 @@ async def build_agent_for_run(
     policy = policy or {}
     model_name = os.environ["AGENT_MODEL_NAME"]
     model_options = {} if reasoning_effort is None else {"reasoning_effort": reasoning_effort}
-    options = {}
+    no_tools = policy.get("tools") == "none"
+    options = {} if no_tools else {"backend": workspace_backend()}
     if policy.get("skills") != "disabled":
         roots = [Path(d) for d in skills_directories]
         if (ROOT / "skills").is_dir():
             roots.append(ROOT / "skills")
         if roots:
-            options.update(backend=skill_backend(roots), skills=["/skills/"])
-    no_tools = policy.get("tools") == "none"
+            options.update(backend=skill_backend(roots, options.get("backend")), skills=["/skills/"])
     layers = [*middleware, *components("middleware")]
     if no_tools or policy.get("subagent") == "disabled":
         try:

@@ -158,6 +158,8 @@ Pi, DSH and JiuwenSwarm support `source: local` only on Local. For DeepAgents an
 - JiuwenSwarm pins the top-level release and resolves transitive dependencies during installation. Release, checkout and local installations all have `limited` reproducibility.
 - Local DeepAgents requires POSIX. It prefers `UV_BIN` or `uv` on PATH. When uv is unavailable, it uses `PYTHON_BIN` or discovers Python 3.11 or later on PATH. The Python route requires venv and pip. Only the selected tool is passed to the installer. Dependency resolution at graph preparation time keeps reproducibility `limited`. Docker DeepAgents uses `uv pip compile` on the submitting host to generate a hashed wheel lock for Linux/amd64 and Python 3.12. Install uv there and ensure the required wheels are accessible.
 
+The Hermes Docker runtime bundles `libatomic.so.1` for minimal task images. For custom Chat Completions services, the runner sets up the local relay before starting Hermes. The main process and delegates that inherit the configuration share the same relay for the attempt.
+
 ## Source input and independent delivery
 
 In [Codex evaluations](deployment/codex-home.md), choose the program and optional resources independently. For a [Docker project using CustomSolver or a compatible native CLI](deployment/custom-artifacts.md), specify `runtime.entry` and `runtime.portable.files` to distribute verified outputs to Ray workers. The SDK can export the evaluated files from a completed run with a retained archive.
@@ -323,6 +325,8 @@ OpenCode prepares a locked plugin SDK and ripgrep for bundled releases, supplied
 
 To distribute a self-contained CustomSolver script through Ray Jobs, use a project directory, `runtime.entry` and `runtime.portable.files`. Prebuilt scripts need no `build` step. A standalone script path has limited reproducibility. To verify two Docker workers in the controlled Ray Jobs cluster, run `node scripts/ray-smoke/accept-extensions.mjs` in the coordinator. The check validates distinct worker receipts against random plugin and skill values. With BuildKit available on the coordinator, add `--python-project` to test a Python project and client reconnection. Add `--retry-project` to exercise a failed download and retry.
 
+The default DeepAgents graph uses the attempt workspace. Docker installs a copy of the project to preserve the original resource digest. File tools and `execute` operate on the same files in the task container, so the verifier can inspect the results directly. On Local, the built-in file tools use the workspace as their virtual root and the default graph keeps the host shell disabled. Use `tools: none` to disable tools. Custom graphs select their own backend.
+
 For DeepAgents, selecting named resources copies the default graph. The default graph loads HTTP MCP tools with a server name prefix. A custom graph must consume `mcp_servers` explicitly. Each directory under `tools`, `middleware` or `subagents` provides an `__init__.py` with a zero-argument `build()` returning one native object. Skills are mounted at `/skills/` in a temporary copy. Supply `resources.path` for your own graph instead.
 
 The default graph mounts both selected skills and task skills. A task may supply a directory containing `SKILL.md` or a parent directory with multiple skills. Duplicate directory names and symlinks in skills cause startup to fail. Set `skills: disabled` to skip both sources. The graph passes the service's `reasoningEffort` to ChatOpenAI as `reasoning_effort`. The model determines the supported levels.
@@ -441,6 +445,8 @@ With Docker, plugin code can still run on the host and invoke tools through the 
 ## Model Services and Independent Judges
 
 For supported endpoints, the evaluator starts a local relay for the solve. No separate deployment is needed. It replaces the local credential, forwards the native request body and streams the provider response while reading a copy for usage. It leaves `stream_options.include_usage` unchanged and passes errors back to the client, which controls retries. A service that omits usage may leave [accounting](reference/results.md) incomplete.
+
+If Claude Code or Kimi Code receives HTTP 401 on the Messages route, check which authentication headers the service accepts. When the client uses `x-api-key`, the relay sends the provider credential in `x-api-key`. A service that accepts only `Authorization: Bearer` can reject the request. Check both protocol and authentication compatibility. After an authentication failure, check the number of valid grades. A response without usage cannot establish the charge.
 
 Generation limits, tool restrictions and supplemental search are separate evaluation policies. They can change requests or validate tool events when applicable. For a native baseline, check the benchmark's tool policy and leave optional overrides unset.
 
@@ -638,7 +644,7 @@ This TRAE version sends its native `model_reasoning_effort` setting over Chat Co
 
 TRAE's native WebFetch works independently of MCP. Native search needs working credentials. Setting `mcp: disabled` removes the evaluator's supplementary search service.
 
-Evaluator downloads and caches the selected official `traecli` release on x64 Windows, WSL, and Linux Docker. The first run or `warmup` needs access to the TRAE release CDN. Warmup requires no model key. Download proxies use the [network configuration](network.md).
+Evaluator downloads and caches the selected official `traecli` release on x64 Windows, WSL, and Linux Docker. Before installation, Evaluator checks the target platform, file size and SHA-256 against the release manifest. It supports older standalone binaries and newer Linux `.tar.gz` and Windows `.zip` bundles. Extraction uses `tar` on Linux or the system `tar.exe` on Windows and keeps the executable and required helpers. The first run or `warmup` needs access to the TRAE release CDN. Warmup requires no model key. Download proxies use the [network configuration](network.md).
 
 Set `TRAE_MODEL`, `TRAE_ENDPOINT`, and `TRAE_API_KEY` before running this experiment.
 

@@ -37,10 +37,11 @@ test.each([false, true])("Hermes Docker installs and solves in isolated homes (l
     const prepared = await prepareHermes({ path: resolve("tests/fixtures/harness-resources/hermes"), harnessVersion: "0.21.6",
       options: locked ? { webSearch: "disabled", webFetch: "disabled" } : { tools: "none" },
       model: { name: "fake", endpoint: "https://example.test/v1", api: "openai-completions", provider: null },
-      auth: { value: "", reference: null } }, session, context, candidate);
+      auth: { value: "test-service-key", reference: null } }, session, context, candidate);
     expect((await prepared.solve({ id: "task", prompt: "hello" }, context)).finalText).toBe("done\n");
     const config = await readFile(join(context.paths.execution, "hermes-config.yaml"), "utf8");
-    expect(config).toContain(locked ? "base_url: http://127.0.0.1:4100/v1" : "base_url: https://example.test/v1");
+    expect(config).toContain("base_url: ${OPENAI_BASE_URL}");
+    expect(config).not.toContain("test-service-key");
     const install = start.mock.calls.find(([command]) => command.args[0]?.endsWith("hermes/assets/install.mjs"))?.[0];
     const solve = start.mock.calls.find(([command]) => command.executable === "bash")?.[0];
     expect(solve?.args[0]).toBe(`${runtimeRoot}/hermes/run-provisioned.sh`);
@@ -49,6 +50,9 @@ test.each([false, true])("Hermes Docker installs and solves in isolated homes (l
     expect(install?.env.HERMES_HOME).not.toBe(`${runtimeRoot}/.hermes`);
     expect(solve?.env.HERMES_HOME).toMatch(/^\/opt\/evaluator-agent\/state\//);
     expect(solve?.env.HOME).toBe(solve?.env.HERMES_HOME);
+    expect(solve?.env.EVALUATOR_HERMES_ENDPOINT).toBe(locked ? "http://127.0.0.1:4100/v1" : "https://example.test/v1");
+    expect(JSON.stringify([solve?.args, solve?.env])).not.toContain("test-service-key");
+    expect(JSON.parse(Buffer.from(solve?.input ?? []).toString("utf8"))).toEqual({ apiKey: "test-service-key", media: [] });
     const seed = start.mock.calls.find(([command]) => command.args.includes(runtimeRoot + "/.hermes/cache/uv"))?.[0];
     if (locked) {
       expect(seed?.args.at(-1)).toBe(solve?.env.HOME + "/cache/uv");
