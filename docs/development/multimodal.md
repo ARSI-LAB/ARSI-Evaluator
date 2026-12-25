@@ -62,7 +62,7 @@ const inputModalities = ["text", "image"] as const;
 - 在 `result.json` 中，`result.payload.inputAttachments` 保存最后一步的附件声明，程序可用 `harnessResult(record)?.inputAttachments` 读取。声明附件不会自动开启提示词和答案保存。逐步输入看每次调用的清单和轨迹。源文件、页图和模型产生的图像另存为文件。
 - 不修改活动会话中的图片编码来减少日志。Pi 在会话结束后整理证据，保证压缩上下文期间仍能读到原图。
 - Dify 检查开始节点文件变量直接进入 LLM 的文件选择器或普通提示模板，且该 LLM 位于通向结束节点的路径上；动态模型选择、文本提取后再进入 LLM 或孤立节点均不能通过此检查。原生 PDF 保留原字节并绑定为 `document`。执行前通过 Console 检查部署 Provider 的 `document` / `vision` 能力。
-- JiuwenSwarm 使用固定提交的进程 CLI，Runner 只补入附件请求和原生图片处理组件，保留原 CLI 的权限、超时、取消及输出。固定版本的初始附件处理会替换最新用户消息内容，因此适配器额外保留该消息中工具读出的图像块。运行时文件摘要覆盖该 Runner。
+- JiuwenSwarm 0.2.11 使用 JSONL 进程 CLI。Runner 保留原生权限、超时、取消和输出。附件适配确保后续模型请求同时包含初始图片和 `read_file` 读出的图片。运行时摘要覆盖该 Runner。
 
 ## 受控验证
 
@@ -80,7 +80,7 @@ export EVALUATOR_DSH_TEST_RUNTIME=/path/to/dsh-runtime
 export ARSI_EVALUATOR_API_KEY=fixture
 pnpm exec vitest run tests/integration/multimodal-runners.test.ts
 
-# 安装固定提交 9b3706f 的 JiuwenSwarm 及其依赖后运行真实 Harness 请求回归。
+# 在测试环境安装 workswarm==0.2.11 后运行真实 Harness 请求回归。
 export EVALUATOR_JIUWENSWARM_TEST_PYTHON=/path/to/jiuwenswarm-venv/bin/python
 pnpm exec vitest run tests/integration/jiuwenswarm-multimodal.test.ts tests/unit/jiuwenswarm-multimodal.test.ts tests/integration/dify-multimodal.test.ts
 ```

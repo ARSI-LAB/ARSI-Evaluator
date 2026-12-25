@@ -88,13 +88,15 @@ async function runSteps(
     if (at === "solve") limit = options.solveTimeoutSeconds ?? (step?.task ?? prepared)?.phaseTimeoutSeconds?.solve;
     else if (at === "verify") limit = options.verifyTimeoutSeconds ?? (step?.task ?? prepared)?.phaseTimeoutSeconds?.verify;
     if (limit !== undefined && (!Number.isFinite(limit) || limit <= 0)) throw new TypeError("Invalid phase time limit");
+    const expires = limit === undefined ? Infinity : performance.now() + limit * 1000;
+    const remainingMs = () => Math.max(0, Math.min(expires - performance.now(), host.remainingMs?.() ?? Infinity));
     const phaseDeadline = limit === undefined ? null : AbortSignal.timeout(Math.ceil(limit * 1000));
     const stageSignal = phaseDeadline === null ? activeSignal : AbortSignal.any([activeSignal, phaseDeadline]);
     // Post-cancellation cleanup and evidence collection have their own, fresh budget.
     if (taskSignal.aborted && activeSignal !== taskSignal)
-      return work(stageSignal, () => {});
+      return work(stageSignal, () => {}, remainingMs);
     try {
-      return await host.activity(at, work,
+      return await host.activity(at, (signal, activity) => work(signal, activity, remainingMs),
         { ...(at === "solve" || at === "verify" ? { phase: "execute" as const, stage: at } : { phase: at }), message: labels[at] ?? at, signal: stageSignal });
     } catch (error) {
       if (phaseDeadline?.aborted && !activeSignal.aborted) throw at === "solve" || at === "verify"

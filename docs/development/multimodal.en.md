@@ -62,7 +62,7 @@ For tool-based reading, check the next model request for an image block. A path,
 - In `result.json`, `result.payload.inputAttachments` holds the final step's declarations. Read them via `harnessResult(record)?.inputAttachments`. Attachments do not enable prompt or answer retention. Check each invocation's inputs and trajectory for earlier steps. Source files, rendered pages and generated images are collected separately.
 - Retain original images during an active session. Pi finalizes the evidence after the session so context compaction can still read the images.
 - Dify checks that the start node's file variable reaches the file selector or prompt of an LLM on the path to the end node. Dynamic model selection, text extraction and disconnected nodes fail that check. Native PDFs keep their bytes and use `document`. Check the provider's `document` and `vision` capabilities in the Console.
-- JiuwenSwarm uses the pinned CLI. The runner preserves its permissions, deadlines, cancellation and output. It keeps tool-read images when the pinned version replaces the latest user message with initial attachments. Its digest is part of runtime provenance.
+- JiuwenSwarm 0.2.11 uses the JSONL CLI. The runner preserves native permissions, deadlines, cancellation and output. Its attachment bridge keeps both initial images and images returned by `read_file` in later model calls. Runtime provenance includes the runner digest.
 
 ## Controlled checks
 
@@ -80,7 +80,7 @@ export EVALUATOR_DSH_TEST_RUNTIME=/path/to/dsh-runtime
 export ARSI_EVALUATOR_API_KEY=fixture
 pnpm exec vitest run tests/integration/multimodal-runners.test.ts
 
-# Install JiuwenSwarm at 9b3706f and its dependencies first.
+# Install workswarm==0.2.11 in the test environment first.
 export EVALUATOR_JIUWENSWARM_TEST_PYTHON=/path/to/jiuwenswarm-venv/bin/python
 pnpm exec vitest run tests/integration/jiuwenswarm-multimodal.test.ts tests/unit/jiuwenswarm-multimodal.test.ts tests/integration/dify-multimodal.test.ts
 ```

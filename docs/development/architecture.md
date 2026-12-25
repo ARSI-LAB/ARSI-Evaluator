@@ -227,6 +227,8 @@ Cordis Solver 工厂注入运行时提供者。各 CLI 的 `adapter.ts` 描述�
 
 模型代理在发送时登记请求，排除计数接口。先解析失败响应中的用量，再排除未上报用量的明确拒绝。正常结束用 `finish()` 停止接收新请求并最多等待 5 秒，强制关闭用 `close()` 中止在途请求。代理和 DSH 通过原子替换写入 `agent/model-usage.json`。DSH 在交出用量帧前保存快照，DeepAgents 按模型运行 ID 更新累计用量。Hermes 和 JiuwenSwarm 从完整 stderr 流中提取控制记录，诊断日志单独限长。
 
+JiuwenSwarm 0.2.11 通过标准输入提交 0.1 请求，按请求、会话和序号校验 JSONL 事件，使用唯一终态的输出。SDK 在进入题目工作区前绑定私有日志目录。仅 JiuwenSwarm 启用非流式响应回收。客户端提前断开后，代理最多继续读取已发出请求的响应 5 秒，仍受整体关闭时限约束。流式请求保持断开即取消。
+
 超时后继续评分会生成占位结果，和未返回结果一样需要恢复计数。Claude Code 失败时优先保存 `modelUsage`，缺失时按消息 ID 合并重复快照。ATIF v1.7 的 `final_metrics.extra.authoritative` 标记已核对的 Token 合计，恢复时直接采用它，避免重复的助手步骤放大用量。多步任务先逐步恢复并核对各字段，再汇总，不能用最后一步的检查点覆盖合计。
 
 `collectAttemptAccounting` 保留已核定的用量，避免重复的 ATIF 明细放大总数。多步任务按步骤汇总。未完成或缺少完整证据的尝试保留已知值并标记不完整。统计与重试口径见[结果指南](../users/reference/results.zh-CN.md)。

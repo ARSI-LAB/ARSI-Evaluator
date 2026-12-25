@@ -11,15 +11,23 @@ const python = process.env.EVALUATOR_JIUWENSWARM_TEST_PYTHON;
 
 test.skipIf(!python)("pinned JiuwenSwarm sends the initial image and native read_file images to the same model", async () => {
   const root = await mkdtemp(join(tmpdir(), "jiuwen-images-"));
+  const workspace = join(root, "workspace");
   const requests: Record<string, unknown>[] = [];
   const server = createServer(async (request, response) => {
     const chunks: Buffer[] = [];
     for await (const chunk of request) chunks.push(Buffer.from(chunk));
-    requests.push(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+    const payload = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    if (!payload.stream) {
+      // The native runtime may request follow-up suggestions after the answer.
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify({ choices: [{ message: { role: "assistant", content: "[]" }, finish_reason: "stop" }] }));
+      return;
+    }
+    requests.push(payload);
     const read = requests.length === 1;
     const base = { id: "jiuwen-vision", object: "chat.completion.chunk", created: 1, model: "vision" };
     const delta = read ? { role: "assistant", tool_calls: [{ index: 0, id: "read-picture", type: "function",
-      function: { name: "read_file", arguments: JSON.stringify({ file_path: join(root, "later.png") }) } }] } :
+      function: { name: "read_file", arguments: JSON.stringify({ file_path: join(workspace, "later.png") }) } }] } :
       { role: "assistant", content: "image checked" };
     response.writeHead(200, { "content-type": "text/event-stream" });
     for (const event of [
@@ -33,13 +41,13 @@ test.skipIf(!python)("pinned JiuwenSwarm sends the initial image and native read
     await mkdir(join(root, "config"));
     await writeFile(join(root, "config/config.yaml"), mergeJiuwenswarmModelConfig(
       "preferred_language: en\nrsi:\n  enabled: false\nsymphony:\n  enabled: false\n", true, undefined, { maxTokens: 2345, maxTurns: 4, contextWindow: 100000 }));
-    await writeFile(join(root, "later.png"), fixturePNG(true));
+    await mkdir(workspace);
+    await writeFile(join(workspace, "later.png"), fixturePNG(true));
     await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
     const address = server.address();
     if (!address || typeof address === "string") throw new Error("missing server port");
     const image = { name: "initial.png", mediaType: "image/png", data: fixturePNG().toString("base64") };
-    const child = spawn(python!, [resolve("src/runtimes/jiuwenswarm/assets/multimodal-runner.py"),
-      "Inspect the attached image and later.png.", "--output", "json", "--cwd", root, "--timeout", "30"], {
+    const child = spawn(python!, [resolve("src/runtimes/jiuwenswarm/assets/multimodal-runner.py")], {
       cwd: root, windowsHide: true,
       env: { ...process.env, HOME: root, USERPROFILE: root, JIUWENSWARM_DATA_DIR: root,
         PYTHONIOENCODING: "utf-8", API_BASE: `http://127.0.0.1:${address.port}/v1`, API_KEY: "fixture",
@@ -50,7 +58,11 @@ test.skipIf(!python)("pinned JiuwenSwarm sends the initial image and native read
     child.stdout.on("data", chunk => { stdout += String(chunk); });
     child.stderr.on("data", chunk => { stderr += String(chunk); });
     child.stdin.on("error", () => {});
-    child.stdin.end(JSON.stringify([image]));
+    child.stdin.end(JSON.stringify({
+      media: [image],
+      run: { schema_version: "0.1", type: "run", input: "Inspect the attached image and later.png.",
+        workspace: { cwd: workspace }, timeout_seconds: 30 },
+    }));
     const timer = setTimeout(() => child.kill(), 40_000);
     try {
       const code = await new Promise<number | null>((resolve, reject) => {
@@ -66,6 +78,7 @@ test.skipIf(!python)("pinned JiuwenSwarm sends the initial image and native read
     const imageUrls = JSON.stringify(requests[1]).match(/data:image\/[^"\s]+/g) ?? [];
     expect(new Set(imageUrls).size, JSON.stringify(requests[1])).toBeGreaterThanOrEqual(2);
     expect(stdout).toContain("image checked");
+    expect(await readdir(workspace)).toEqual(["later.png"]);
     expect((await readdir(root)).filter(name => name.startsWith(".evaluator-images-"))).toEqual([]);
   } finally {
     server.closeAllConnections();

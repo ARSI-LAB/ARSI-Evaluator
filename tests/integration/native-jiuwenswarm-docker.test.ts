@@ -9,8 +9,8 @@ import { buildFileManifest } from "../../src/core/artifacts/artifacts.js";
 import { fingerprintConfig } from "../../src/core/results/run-manifest.js";
 import {
   JIUWENSWARM_PROCESS_CLI_NAME,
-  JIUWENSWARM_VERSION,
-  jiuwenswarmDockerRuntimeInstallation,
+  JIUWENSWARM_MIN_VERSION,
+  jiuwenswarmEnvironmentInstallation,
 } from "../../src/runtimes/jiuwenswarm/runtime.js";
 import { resolveLinuxUvBinary } from "../../src/infrastructure/runtime-installation/uv-binary.js";
 import { JiuwenswarmSolver } from "../../src/domains/harness/solvers/jiuwenswarm.js";
@@ -20,7 +20,6 @@ import type { JsonValue } from "../../src/core/contracts/task.js";
 const fixtureBundle = join(import.meta.dirname, "..", "fixtures", "harness-resources", "jiuwenswarm");
 
 const dockerEnabled = process.env.EVALUATOR_TEST_DOCKER === "1";
-const checkout = process.env.JIUWENSWARM_CHECKOUT ?? "";
 // The image build injects the host uv into a linux/x64 container, so the gate
 // is the same resolution the docker installation performs.
 const hostUv = await resolveLinuxUvBinary(AbortSignal.timeout(20_000), message => new Error(message))
@@ -42,7 +41,7 @@ async function collect(
   return { stdout, stderr, code: exit.code, signal: exit.signal };
 }
 
-test.skipIf(!dockerEnabled || !hostUv || checkout === "")(
+test.skipIf(!dockerEnabled || !hostUv)(
   "bakes the jiuwenswarm harness and prepares the bundle with an unprivileged Docker image user",
   async () => {
     const signal = AbortSignal.timeout(1_800_000);
@@ -62,7 +61,7 @@ test.skipIf(!dockerEnabled || !hostUv || checkout === "")(
       const manifest = await buildFileManifest(context, []);
       const sourceHash = fingerprintConfig(manifest.files as unknown as JsonValue);
 
-      const installation = await jiuwenswarmDockerRuntimeInstallation(fixtureBundle, signal);
+      const installation = await jiuwenswarmEnvironmentInstallation(fixtureBundle, "docker", signal, JIUWENSWARM_MIN_VERSION);
       const environment = new DockerEnvironment({ platform: "linux/amd64" });
       const session = await environment.prepare(
         {
@@ -100,7 +99,7 @@ test.skipIf(!dockerEnabled || !hostUv || checkout === "")(
           { name: "fake-model", endpoint: "http://127.0.0.1:9/v1", provider: "fake", api: "openai-completions" },
           { value: "fake-key", reference: null },
           undefined,
-          { environmentName: "docker" },
+          { environmentName: "docker", runtime: { version: JIUWENSWARM_MIN_VERSION } },
         );
         const paths = {
           root,
@@ -116,8 +115,8 @@ test.skipIf(!dockerEnabled || !hostUv || checkout === "")(
         try {
           const recorded = JSON.parse(await readFile(join(agentDir, "installation.json"), "utf8"));
           expect(recorded).toMatchObject({
-            reused: true,
-            harnessVersion: JIUWENSWARM_VERSION,
+            digest: expect.any(String),
+            harnessVersion: JIUWENSWARM_MIN_VERSION,
             runtimeIdentity: session.runtime?.identity,
           });
           expect(recorded.home).toMatch(/^\/opt\/evaluator-agent\/state\/[a-f0-9]{24}$/u);
@@ -126,10 +125,10 @@ test.skipIf(!dockerEnabled || !hostUv || checkout === "")(
           const help = await collect(
             session,
             {
-              executable: posix.join(recorded.home as string, "bin", JIUWENSWARM_PROCESS_CLI_NAME),
+              executable: posix.join(session.runtime!.root, "jiuwenswarm/home/bin", JIUWENSWARM_PROCESS_CLI_NAME),
               args: ["--help"],
               cwd: "/workspace",
-              env: {},
+              env: { HOME: recorded.home, JIUWENSWARM_DATA_DIR: recorded.home },
               input: null,
             },
             signal,
@@ -138,6 +137,7 @@ test.skipIf(!dockerEnabled || !hostUv || checkout === "")(
           expect(`${help.stdout}${help.stderr}`.trim()).not.toBe("");
         } finally {
           await prepared.dispose?.(AbortSignal.timeout(60_000));
+          await solver.dispose();
         }
       } finally {
         await session.dispose(AbortSignal.timeout(60_000));

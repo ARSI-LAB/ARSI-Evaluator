@@ -1,3 +1,4 @@
+import { unavailable } from "../../../runtimes/shared/runtime-source.js";
 import { jiuwenswarmSource } from "../../../runtimes/jiuwenswarm/source.js";
 import type { JiuwenswarmBuild } from "../../../runtimes/jiuwenswarm/build.js";
 import { preparedDefaults } from "./resolve-resources.js";
@@ -6,10 +7,7 @@ import { expectNonEmptyString, expectPositiveInteger } from "../../../core/valid
 import type { EnvironmentSession, RuntimeRequirement } from "../../../core/contracts/environment.js";
 import type { AttemptContext, RuntimeProvenance } from "../../../core/contracts/component.js";
 import type { ResourceIdentity } from "../../../runtimes/shared/resource-tree.mjs";
-import {
-  JIUWENSWARM_VERSION,
-  jiuwenswarmEnvironmentInstallation,
-} from "../../../runtimes/jiuwenswarm/runtime.js";
+import { jiuwenswarmEnvironmentInstallation } from "../../../runtimes/jiuwenswarm/runtime.js";
 import type { HarnessPreparation } from "../../../runtimes/shared/preparation-state.js";
 
 import { PreparedHarnessSolver, type HarnessConfig, parseHarnessOptions } from "./prepared-harness.js";
@@ -37,21 +35,23 @@ export class JiuwenswarmSolver extends PreparedHarnessSolver<JiuwenswarmOptions,
   readonly method = "jiuwenswarm-rail";
 
   protected readonly defaults = (signal?: AbortSignal) => preparedDefaults("jiuwenswarm", signal);
-  readonly version = JIUWENSWARM_VERSION;
+  protected version: string | undefined;
   requirements(): RuntimeRequirement[] {
     return this.options.environmentName === "docker"
       ? super.requirements()
       : [{ name: "shell", version: "any", platform: "any" }];
   }
-  protected install(harness: ResourceIdentity["harness"], signal: AbortSignal) {
-    return this.options.runtime
-      ? this.select(JiuwenswarmSolver.source, harness, signal)
-      : jiuwenswarmEnvironmentInstallation(this.requirePath(), this.options.environmentName, signal);
+  protected install(harness: ResourceIdentity["harness"], signal: AbortSignal, lockedVersion?: string) {
+    if (this.options.runtime) return this.select(JiuwenswarmSolver.source, harness, signal);
+    // Normal runs receive a frozen selection. Older runs without a release
+    // archive still have an exact version in their recorded provenance.
+    this.version ??= lockedVersion;
+    if (!this.version) throw unavailable(this.kind, "missing resolved JiuwenSwarm release");
+    return jiuwenswarmEnvironmentInstallation(this.requirePath(), this.options.environmentName, signal, this.version);
   }
 
   protected async describe(provenance: RuntimeProvenance) {
-    // The companion checkout uses a host venv or resolves transitive wheels at
-    // Docker install time. Neither can be reconstructed from its SDK id alone.
+    // The top-level PyPI version is pinned, but transitive dependencies are resolved at install time.
     if (!this.options.runtime) {
       provenance.runtimeSelection = "default";
       provenance.runtimeReproducibility = "limited";
@@ -71,7 +71,7 @@ export class JiuwenswarmSolver extends PreparedHarnessSolver<JiuwenswarmOptions,
       {
         ...input,
         ...(extra && "jiuwenswarmPython" in extra && extra.jiuwenswarmPython
-          ? { jiuwenswarmPython: extra.jiuwenswarmPython }
+          ? { jiuwenswarmPython: extra.jiuwenswarmPython, checkout: extra.checkout === true }
           : {}),
       },
       session,

@@ -28,7 +28,7 @@ For SimpleAgent, the SDK's `resolveSolverResources` materializes inline `resourc
 
 ## Choose a runtime source
 
-Omit `evaluation.solver.config.runtime` or set `runtime: { version: latest }` to resolve the latest release during preparation. npm uses the configured registry's `latest` tag, which may point to an RC. TRAE uses the public stable channel. ZCode reads the CLI version from the latest GitHub release's source. Hermes uses the latest GitHub release. DeepAgents selects the latest stable, non-yanked wheel on the configured Python index. JiuwenSwarm retains its companion headless checkout and Dify uses the remote service.
+With the exceptions below, omit `evaluation.solver.config.runtime` or set `runtime: { version: latest }` to resolve the latest release during preparation. npm uses the configured registry's `latest` tag, which may point to an RC. TRAE uses the public stable channel. ZCode reads the CLI version from the latest GitHub release's source. Hermes uses the latest GitHub release. DeepAgents and JiuwenSwarm select the latest stable, non-yanked wheel on the configured Python index. Dify uses the remote service.
 
 `inspect` reports `latest` offline. Each `warmup` and new `run` resolves independently, so versions may differ. Check `runtimeProvenance.harnessVersion` or `runtimeProvenance.piSdkVersion` in `manifest.json` for the actual release. Workers, resume and retry reuse the archived inputs subject to the reproducibility limits below. Preparation fails if the registry is unavailable, the plugin version range excludes the release, or the release lacks a required patch. Configure access with `--network` or pin an exact version as shown below.
 
@@ -54,7 +54,18 @@ You can also use `runtime: { path: ./my-codex }` or `runtime: { source: local }`
 | DSH, Hermes, DeepAgents, JiuwenSwarm | `config.resources.path` selects resources and `config.runtime.path` selects runtime source. |
 | Dify, other built-in or remote solvers | Configure the corresponding service or register a custom Solver through a [Cordis patch](../development/external-plugins.en.md). |
 
-For JiuwenSwarm, use `runtime.path` or `runtime.source: local` to select a checkout with the headless entry point. The Local environment uses the checkout's Python environment prepared with `uv sync`. JiuwenSwarm has no verified headless release for `runtime.version`. The `inspect` command shows the Python distribution version, such as `0.2.5b1`. Project compatibility uses the corresponding release version, `0.2.5`.
+Local and Docker use uv to install the resolved `workswarm` version and its declared OpenJiuwen SDK. The minimum supported release is 0.2.11. Set `evaluation.solver.name: jiuwenswarm` and omit `config.runtime` and `config.resources`. Provide uv on PATH or set `UV_BIN`. Docker requires a Linux x86_64 uv binary. The initial installation needs access to Python 3.12 and package downloads. The release includes the headless CLI and requires no checkout or separate wheels.
+
+| `config.runtime` | JiuwenSwarm source |
+| --- | --- |
+| Omitted or `{ version: latest }` | Resolve the latest stable release for each new run. Concurrent tasks and resumed runs reuse the archived version. Lookup failures stop preparation. |
+| `{ version: "0.2.11" }` | Pin the release and skip latest-version discovery. Newer versions undergo distribution and entry point checks, though upstream interfaces can change. |
+| `{ source: local }` | Local only. Discover a checkout or virtual environment via `JIUWENSWARM_CHECKOUT`, `JIUWENSWARM_BIN` or PATH. Set the binary variable to the absolute path of the environment's `jiuwenswarm-process`. |
+| `{ path: ./jiuwenswarm }` | Use a checkout. On Local, run `uv sync` there or supply a matching CLI with `JIUWENSWARM_BIN`. Docker checkout builds still use `JIUWENSWARM_OPENJIUWEN_WHEEL` and `JIUWENSWARM_INTELLI_ROUTER_WHEEL`. |
+
+The runner sends a request over stdin with `--run-json -` and reads the answer from the terminal JSONL result. Events may have a null payload. When a successful result has a null `output`, the runner uses the text received so far or an empty string. A stream without a terminal result retains its verified events and cannot succeed. Logs, memory databases and configuration stay in the attempt's private directory. Tools operate in the task workspace. Older checkouts retain the single JSON envelope protocol.
+
+Local and Docker set JiuwenSwarm's `timeout_seconds` from the remaining solve budget. `evaluation.solveTimeoutSeconds` overrides the task's solve limit. If both are absent, the remaining unit budget applies. The unit deadline always caps the solve. Set `evaluation.solver.config.jiuwenswarmTimeoutSeconds` to shorten it. For example, an eight-hour task with sufficient unit time can run past 600 seconds by default. With an explicit 600-second CLI limit, the evaluator grades the existing workspace if time remains and grading after timeout is enabled.
 
 Run `arsi-evaluator inspect experiment.yaml` to see the source, detected layout, available version, and target platform in `solverRuntime`. Then run `arsi-evaluator warmup experiment.yaml` to prepare and verify the runtime in the task environment. In Docker-backed Ray or Ray Jobs experiments, Evaluator distributes the resolved runtime inputs.
 
@@ -62,7 +73,7 @@ Run `arsi-evaluator inspect experiment.yaml` to see the source, detected layout,
 
 - An installed CodeBuddy, Kimi Code, MiniMax Code or Qwen Code can be selected by its npm package directory or its declared command file. The package retains its sibling assets and dependency lock. Use the installed binary for standalone Claude Code, OpenCode and TRAE. Keep any companion files beside it. A supplied ZCode checkout uses the version in `apps/zcode-cli/package.json`.
 - For DSH, use the pnpm workspace root, the installed `@deepseek-ai/dsh` package or its `lib/bin.js`. The Solver also needs the DSH SDK. Pi and SimpleAgent accept the Pi SDK package, its public entry or its installed `pi` command file. An arbitrary CLI cannot replace an SDK.
-- For Hermes, provide the project with its PM activation scripts, lock and release stamp when its package version is `0.0.0`. For DeepAgents, choose a wheel, the Python project, or the monorepo root containing `libs/deepagents/pyproject.toml`. In a monorepo, `build` starts in the selected root and the installer uses the nested Python package. For JiuwenSwarm, keep the headless checkout and its prepared Local interpreter.
+- For Hermes, provide the project with its PM activation scripts, lock and release stamp when its package version is `0.0.0`. For DeepAgents, choose a wheel, the Python project, or the monorepo root containing `libs/deepagents/pyproject.toml`. In a monorepo, `build` starts in the selected root and the installer uses the nested Python package. JiuwenSwarm source builds on Local require a prepared interpreter.
 
 ### Choose a source build
 
@@ -144,7 +155,7 @@ Managed ZCode uses a release tag to pin a source commit and archive digest and b
 Pi, DSH and JiuwenSwarm support `source: local` only on Local. For DeepAgents and Hermes, supply a `path` or a supported exact version. The following dependencies determine whether an experiment can be resumed.
 
 - Hermes pins a checkout or release commit but provisions the plugin environment at install time. Its transitive dependency graph remains `limited`.
-- JiuwenSwarm uses a host virtual environment or resolves additional Docker dependencies alongside the two supplied wheels. The default companion checkout and explicit checkouts are both `limited`. A published package lacking the headless `jiuwenswarm-process` entry cannot replace that checkout.
+- JiuwenSwarm pins the top-level release and resolves transitive dependencies during installation. Release, checkout and local installations all have `limited` reproducibility.
 - Local DeepAgents requires POSIX. It prefers `UV_BIN` or `uv` on PATH. When uv is unavailable, it uses `PYTHON_BIN` or discovers Python 3.11 or later on PATH. The Python route requires venv and pip. Only the selected tool is passed to the installer. Dependency resolution at graph preparation time keeps reproducibility `limited`. Docker DeepAgents uses `uv pip compile` on the submitting host to generate a hashed wheel lock for Linux/amd64 and Python 3.12. Install uv there and ensure the required wheels are accessible.
 
 ## Source input and independent delivery
@@ -771,7 +782,7 @@ Omit `resources` to exercise the default program. Select individual files or dir
 
 ### Choose a runtime and optional resources
 
-Choose `evaluation.solver.name` first. Omit `resources` to run DSH with its native profile, Hermes without additional plugins, Pi with default settings or JiuwenSwarm with its native configuration. JiuwenSwarm needs a working headless checkout. DeepAgents defaults to `create_deep_agent` with an OpenAI-compatible model. For source customization, select a supported checkout or package with `runtime.path` and supply `resources.path` independently.
+Choose `evaluation.solver.name` first. Omit `resources` to run DSH with its native profile, Hermes without additional plugins, Pi with default settings or JiuwenSwarm with its native configuration. DeepAgents defaults to `create_deep_agent` with an OpenAI-compatible model. For source customization, select a supported checkout or package with `runtime.path` and supply `resources.path` independently.
 
 | Solver | Native files under `resources.path` |
 | --- | --- |

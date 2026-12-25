@@ -28,7 +28,7 @@ Codex 的推理强度和上下文设置可以来自服务，也可以来自原�
 
 ## 选择运行时来源
 
-省略 `evaluation.solver.config.runtime` 或写 `runtime: { version: latest }`，新实验会在准备时查询最新发布版本。npm 包使用配置源的 `latest` 标签，可能指向 RC。TRAE 使用公开稳定版，ZCode 使用最新 GitHub Release 对应源码中的 CLI 版本，Hermes 使用最新 GitHub Release，DeepAgents 选择配置的 Python 索引中未撤回的最新稳定版 wheel。JiuwenSwarm 沿用配套的 Headless 工作区，Dify 使用远端服务。
+大多数 Solver 在省略 `evaluation.solver.config.runtime` 或指定 `runtime: { version: latest }` 时，会在新实验准备阶段查询最新发布版本。npm 包使用配置源的 `latest` 标签，可能指向 RC。TRAE 使用公开稳定版，ZCode 使用最新 GitHub Release 对应源码中的 CLI 版本，Hermes 使用最新 GitHub Release，DeepAgents 和 JiuwenSwarm 选择配置的 Python 索引中未撤回的最新稳定版 wheel。Dify 使用远端服务。
 
 `inspect` 离线显示 `latest`。`warmup` 和每次新 `run` 分别解析一次，可能选到不同版本。实验在 `manifest.json` 的 `runtimeProvenance` 中记录实际的 `harnessVersion` 或 `piSdkVersion`。Worker、续跑和补测复用原实验的归档，仍受下文的可复现性限制。发布源不可达、原生资源版本范围不匹配或所需补丁不可用时，准备会失败。可通过 `--network` 配置网络，或像下面这样显式固定版本。
 
@@ -54,7 +54,18 @@ evaluation:
 | DSH、Hermes、DeepAgents、JiuwenSwarm | `config.resources.path` 指向原生资源，`config.runtime.path` 指向运行时源码。 |
 | Dify、其他内置和远程 Solver | 使用对应服务或插件配置。自定义 Solver 通过 [Cordis patch](../development/external-plugins.md) 注册。 |
 
-JiuwenSwarm 请用 `runtime.path` 或 `runtime.source: local` 选择带 headless 入口的 checkout。Local 环境使用该 checkout 通过 `uv sync` 准备的 Python 环境。当前没有可验证的 headless 发布物，因此 `runtime.version` 不适用于 JiuwenSwarm。`inspect` 显示 Python 发行版版本，例如 `0.2.5b1`，原生资源按对应的兼容版本 `0.2.5` 校验。
+Local 和 Docker 使用 uv 安装解析出的 `workswarm` 精确版本及其声明的 OpenJiuwen SDK。发布包最低支持 0.2.11。只需设置 `evaluation.solver.name: jiuwenswarm`，可以省略 `config.runtime` 和 `config.resources`。在主机 PATH 提供 uv 或设置 `UV_BIN`，Docker 构建需要 Linux x86_64 版 uv。首次安装需要获取 Python 3.12 和依赖。发布包自带无界面入口，无需额外下载源码或提供 wheel。
+
+| `config.runtime` | JiuwenSwarm 的来源 |
+| --- | --- |
+| 省略或 `{ version: latest }` | 每次新实验查询最新正式版。并发任务和续跑复用归档的精确版本，查询失败时直接报错 |
+| `{ version: "0.2.11" }` | 固定版本，跳过最新版本查询。指定更新版本时会检查发行版本和入口，原生接口仍可能变化 |
+| `{ source: local }` | 仅 Local。通过 `JIUWENSWARM_CHECKOUT`、`JIUWENSWARM_BIN` 或 PATH 查找已有环境。二进制变量填写虚拟环境中 `jiuwenswarm-process` 的绝对路径 |
+| `{ path: ./jiuwenswarm }` | 使用源码。Local 先在工程内执行 `uv sync`，也可以用 `JIUWENSWARM_BIN` 指定匹配的入口。Docker 源码构建沿用 `JIUWENSWARM_OPENJIUWEN_WHEEL` 和 `JIUWENSWARM_INTELLI_ROUTER_WHEEL` |
+
+新版通过标准输入执行 `--run-json -`，从 JSONL 的终态读取答案。事件允许 `payload: null`。成功终帧的 `output` 为 `null` 时使用已收到的正文，没有正文时返回空字符串。缺少终帧时保留已验证的事件，求解不会被判为成功。日志、记忆数据库和配置保存在尝试的私有目录，工具仍在题目工作区运行。旧版源码保留单个 JSON 输出兼容。
+
+Local 和 Docker 都按当前求解预算设置 JiuwenSwarm 的 `timeout_seconds`。优先使用 `evaluation.solveTimeoutSeconds`，省略时采用题目给出的求解时限。两者均未设置时使用整题剩余时间。所有情况都受整题剩余时间限制。需要提前停止时，可设置 `evaluation.solver.config.jiuwenswarmTimeoutSeconds`。例如题目允许 8 小时且整题预算充足时，默认不会在第 600 秒停止。显式设置原生上限为 600 秒后，若整题仍有时间，默认会继续验证已有工作区。
 
 运行 `arsi-evaluator inspect experiment.yaml`，查看 `solverRuntime` 的来源、布局、可读版本和目标平台。识别成功后运行 `arsi-evaluator warmup experiment.yaml`，在任务环境中准备并验证实际 CLI。在使用 Docker 的 Ray 或 Ray Jobs 实验中，Evaluator 会分发已解析的版本、依赖锁或宿主来源快照。
 
@@ -62,7 +73,7 @@ JiuwenSwarm 请用 `runtime.path` 或 `runtime.source: local` 选择带 headless
 
 - CodeBuddy、Kimi Code、MiniMax Code 和 Qwen Code 的 npm 安装可指定包目录或包声明的命令文件，保留同包资源和依赖锁。独立安装的 Claude Code、OpenCode 和 TRAE 可直接指定二进制文件，配套文件保留在原位置。ZCode 源码工程的 CLI 版本取自 `apps/zcode-cli/package.json`。
 - DSH 可指定 pnpm 工作区根目录、已安装的 `@deepseek-ai/dsh` 包或包内的 `lib/bin.js`。Solver 还需使用 DSH SDK。Pi 和 SimpleAgent 可指定 Pi SDK 包、该包公开的入口或已安装的 `pi` 命令文件。普通 CLI 无法替代这些 SDK。
-- Hermes 工程需包含 PM 激活脚本和依赖锁，包版本为 `0.0.0` 时还需发行版本标记。DeepAgents 可指定 wheel、Python 工程或含 `libs/deepagents/pyproject.toml` 的仓库根目录。选择仓库根目录时，`build` 在根目录执行，安装时选择嵌套的 Python 包。JiuwenSwarm 使用带无界面入口的源码工程，Local 环境需保留已准备好的解释器。
+- Hermes 工程需包含 PM 激活脚本和依赖锁，包版本为 `0.0.0` 时还需发行版本标记。DeepAgents 可指定 wheel、Python 工程或含 `libs/deepagents/pyproject.toml` 的仓库根目录。选择仓库根目录时，`build` 在根目录执行，安装时选择嵌套的 Python 包。选择 JiuwenSwarm 源码时，Local 环境需保留已准备好的解释器。
 
 ### 选择源码构建方式
 
@@ -144,7 +155,7 @@ ZCode 的托管发布版通过发布标签固定源码提交和归档摘要，�
 Pi、DSH 和 JiuwenSwarm 只在 Local 支持 `source: local`。DeepAgents 和 Hermes 请使用 `path` 或支持的精确版本。下面几种依赖会影响续跑。
 
 - Hermes 能固定源码副本或发布版本的提交号，但安装时还会准备插件环境，传递依赖仍为 `limited`。
-- JiuwenSwarm 依赖主机虚拟环境，或在 Docker 安装两个指定 wheel 后继续解析依赖。默认配套工程及显式指定的工程均为 `limited`。缺少无界面入口 `jiuwenswarm-process` 的发布包不能替代该工程。
+- JiuwenSwarm 发布包固定顶层版本，传递依赖在安装时解析。发布包、源码和本地环境的可复现性均为 `limited`。
 - Local DeepAgents 需要 POSIX 环境，优先使用 `UV_BIN` 或 PATH 中的 `uv`。没有可用的 uv 时，使用 `PYTHON_BIN` 或从 PATH 探测带 venv 和 pip 的 Python 3.11 及以上版本。安装时只传递选中的工具。依赖在准备工作流时解析，可复现性仍为 `limited`。Docker DeepAgents 在提交端使用 `uv pip compile` 为 Linux/amd64 和 Python 3.12 生成带哈希的依赖锁，提交端需安装 uv 并能访问相关 wheel。
 
 ## 源码来源与独立交付
@@ -773,7 +784,7 @@ JiuwenSwarm 关闭内层沙箱和审批。主 Agent 和三个默认子 Agent（`
 
 ### 选择运行方式
 
-先选 `evaluation.solver.name`，再按需配置 `runtime` 和 `resources`。省略 `resources` 时，DSH 使用原生 profile，Hermes 不安装额外插件，Pi 使用默认设置，JiuwenSwarm 使用原生配置，DeepAgents 通过内置的 `create_deep_agent` 工厂运行。该工厂使用 OpenAI 兼容接口。JiuwenSwarm 需要可运行的 headless 工程。对源码做定制时，`runtime.path` 指向对应 Harness 支持的项目或包，`resources.path` 可以独立指定。
+先选 `evaluation.solver.name`，再按需配置 `runtime` 和 `resources`。省略 `resources` 时，DSH 使用原生 profile，Hermes 不安装额外插件，Pi 使用默认设置，JiuwenSwarm 使用原生配置，DeepAgents 通过内置的 `create_deep_agent` 工厂运行。该工厂使用 OpenAI 兼容接口。对源码做定制时，`runtime.path` 指向对应 Harness 支持的项目或包，`resources.path` 可以独立指定。
 
 | Solver | `resources.path` 下的原生文件 |
 | --- | --- |

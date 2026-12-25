@@ -62,6 +62,8 @@ export interface ProtocolContext {
   awaitOperations(): Promise<void>;
   readonly identity: Readonly<AttemptKey>;
   readonly signal: AbortSignal;
+  /** Remaining unit budget, excluding cleanup. */
+  remainingMs?(): number;
   /** A copy of the host's unit timeout, for attaching to the interrupted operation. */
   readonly deadlineFailure?: Failure | undefined;
   readonly unit: EvaluationUnit;

@@ -50,7 +50,7 @@ services:
 | DeepAgents 0.7.15 | 用户图像消息 | `file.file_data` | 本仓 Runner 提供 `view_image` |
 | Hermes 固定版本 | 原生用户图像消息 | 明确拒绝 | 保留候选原生工具 |
 | Dify | 上传后绑定文件变量 | 原始 PDF 以 `document` 绑定 | 由工作流定义 |
-| JiuwenSwarm 0.2.5（9b3706f） | 原生图片消息 | 明确拒绝 | 原生 `read_file` |
+| JiuwenSwarm 0.2.11 | 原生图片消息 | 明确拒绝 | 原生 `read_file` |
 | Codex 0.167.0 | CLI `--image` | 使用 `pages` 模式 | Codex `view_image` |
 | Claude Code 2.1.322 | Messages `image` 内容块 | Messages `document` 内容块 | Claude Code `Read` |
 | ZCode 0.17.1 | CLI `--attach` | CLI `--attach` | ZCode `Read` |
