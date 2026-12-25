@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
-import { chmod, lstat, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -13,39 +13,36 @@ const platform = `${process.platform}-${process.arch}`;
 const artifacts = lock.platforms[platform];
 if (!artifacts) throw new Error(`TRAE CLI ${lock.version} does not support ${platform} in Evaluator`);
 
-// Public layout v1 puts the CLI, host and platform dependencies in a single checksummed bundle.
-// BSD tar on Windows also accepts the Windows zip. Extract only regular files in known locations.
+// The release manifest pins the archive. Limit extraction to known paths.
+// Only materialize regular files from the known public layout. Windows
+// ships libarchive tar.exe, which also reads the official ZIP distribution.
 async function installBundle(archive, destination) {
-  const list = (flags) => execFileSync("tar", [flags, archive], { encoding: "utf8" }).trimEnd().split(/\r?\n/u);
-  const names = list("-tf");
-  const details = list("-tvf");
-  const suffix = process.platform === "win32" ? ".exe" : "";
-  const entry = "traex" + suffix;
-  if (names.length > 64 || names.length !== details.length || details.some(line => !line.startsWith("-")) ||
-      new Set(names.map(name => name.toLowerCase())).size !== names.length ||
-      !names.includes(entry) || !names.includes("traex-code-mode-host" + suffix) ||
-      !suffix && !names.includes("dependencies/bwrap") ||
-      names.some(name => !/^(?:NOTICE|traex(?:-code-mode-host)?(?:\.exe)?|(?:bdms|dependencies|traecli-resources)\/[a-zA-Z0-9][a-zA-Z0-9_.-]*)$/u.test(name))) {
-    throw new Error("Unsupported or incomplete TRAE CLI bundle");
+  const windows = platform === "win32-x64";
+  const entry = windows ? "traex.exe" : "traex";
+  const host = windows ? "traex-code-mode-host.exe" : "traex-code-mode-host";
+  const required = [entry, host, ...(windows ? ["traecli-resources/traecli-command-runner.exe",
+    "traecli-resources/traecli-windows-sandbox-setup.exe"] : ["dependencies/bwrap"])];
+  const executables = [entry, host, "bdms/ld-musl.so.1", "bdms/traex-bdms-host",
+    "dependencies/bfs", "dependencies/bwrap", "dependencies/rg", "dependencies/ugrep"];
+  const allowed = new Set([...required, ...executables, "NOTICE", "dependencies/LICENSE.search",
+    "dependencies/rg.exe", "bdms/libmetasecml.so", "bdms/metasecml.dll"]);
+  const tar = windows ? join(process.env.SystemRoot, "System32", "tar.exe") : "tar";
+  const options = { cwd: root, windowsHide: true, encoding: "utf8" };
+  const listing = execFileSync(tar, ["-tvf", archive], options);
+  const files = new Set();
+  for (const line of listing.split(/\r?\n/u)) {
+    if (!line || line.startsWith("d")) continue;
+    const name = line.trim().split(/\s+/u).at(-1);
+    if (!line.startsWith("-") || files.has(name)) throw new Error("Invalid member in TRAE release archive");
+    if (allowed.has(name)) files.add(name);
   }
-  const stage = await mkdtemp(join(root, ".trae-"));
-  try {
-    execFileSync("tar", ["-xf", archive, "-C", stage]);
-    for (const name of names) {
-      const source = join(stage, name);
-      const target = name === entry ? destination : join(root, name);
-      const info = await lstat(source);
-      if (!info.isFile() || info.nlink !== 1) throw new Error("Invalid TRAE file " + name);
-      await mkdir(dirname(target), { recursive: true });
-      await rename(source, target);
-      if (name === entry || name.startsWith("traex-")) await chmod(target, 0o755);
-    }
-  } finally {
-    await rm(stage, { recursive: true, force: true });
-  }
+  for (const name of required) if (!files.has(name)) throw new Error("Missing TRAE release member " + name);
+  execFileSync(tar, ["-xkf", archive, "--", ...files], options);
+  if (!windows) for (const name of executables) if (files.has(name)) await chmod(join(root, name), 0o755);
+  await rename(join(root, entry), destination);
 }
 
-for (const { source, target, size, sha256, member, bundle } of artifacts) {
+for (const { source, target, size, sha256, member, layout } of artifacts) {
   const destination = join(root, target);
   const archive = `${destination}.download`;
   await mkdir(dirname(destination), { recursive: true });
@@ -64,7 +61,7 @@ for (const { source, target, size, sha256, member, bundle } of artifacts) {
     });
     await pipeline(Readable.fromWeb(response.body), verify, createWriteStream(archive, { flags: "wx" }));
     if (bytes !== size || hash.digest("hex") !== sha256) throw new Error(`TRAE archive ${source} failed size or SHA-256 verification`);
-    if (bundle) {
+    if (layout === 1) {
       await installBundle(archive, destination);
     } else if (member) {
       const binary = execFileSync("tar", ["-xOzf", archive, "--", member]);

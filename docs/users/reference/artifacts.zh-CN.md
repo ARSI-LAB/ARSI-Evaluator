@@ -32,6 +32,10 @@ flowchart TD
 
 协议通过 `evidenceName` 声明可以公开的名称。框架处理危险字符、长度、保留名及大小写冲突。需要区分时追加 ID 的 SHA-256 前 12 位，必要时延长。未声明名称时使用完整摘要。目录名和维度不得包含答案、密钥、私有路径或未授权的记录。各节点复用协调端的清单。
 
+对输出 JSONL 的 CLI，`agent/session.jsonl` 保留脱敏后的原生事件顺序。`agent/trajectory.json` 中的 ATIF 步骤按对话和工具调用组织。Claude Code 的思考进度、Kimi Code 的工具进度和 MiniMax Code 的流式片段不会逐条生成独立步骤。需要检查每次增量时读取原生会话，不能用 ATIF 步数推算模型请求数。
+
+轨迹中相邻步骤的时间戳倒退时，Harness 记录 `TRAJECTORY_TIMESTAMP_REGRESSION` 警告。按 `step_id` 顺序回放，原始时间戳保持不变。UTC 起止时间差与记录耗时明显不符时，Markdown 报告会同时列出两者。分析耗时请使用记录的时长。
+
 ## 当前结果与原始证据
 
 清单和尝试结果的 `schemaVersion` 为 4，内置布局版本为 2。领域内容单独记录 `result.schema` 和 `result.version`。Harness 和推理版本为 1，算子版本为 2。旧格式请用原版本打开。

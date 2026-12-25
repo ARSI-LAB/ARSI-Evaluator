@@ -6,10 +6,13 @@ import { exactNpmVersion, unavailable } from "../shared/runtime-source.js";
 import type { NativeAdapter } from "../shared/runtime-adapter.js";
 import { TRAE_VERSION, traeRuntimeInstallation } from "./runtime.js";
 
-const platforms = {
-  "linux-x64": "traex-linux-x86_64.tar.gz",
-  "win32-x64": "traex-windows-x86_64.zip",
-};
+const platforms = [
+  ["linux-x64", "linux-x86_64", "tar.gz", "traecli"],
+  ["win32-x64", "windows-x86_64", "zip", "traecli.exe"],
+] as const;
+
+const executableResources = ["traex-code-mode-host", "bdms/ld-musl.so.1", "bdms/traex-bdms-host",
+  "dependencies/bfs", "dependencies/bwrap", "dependencies/rg", "dependencies/ugrep"];
 
 async function bundled(signal: AbortSignal) {
   const raw = await readFile(new URL("./assets/release-lock.json", import.meta.url), { encoding: "utf8", signal });
@@ -25,18 +28,23 @@ function checksum(file: Record<string, unknown> | undefined, name: string) {
 }
 
 // Only checksums travel in replay YAML. The adapter owns the CDN, filenames and extraction layout.
-async function select(version: string, signal: AbortSignal, lookup: (name: string) => Record<string, unknown> | undefined) {
+async function select(
+  version: string, signal: AbortSignal,
+  lookup: (name: string, bundle?: { platform: string; compression: string }) => Record<string, unknown> | undefined,
+) {
   const { baseUrl, layouts } = await bundled(signal);
   const checksums: Record<string, ReturnType<typeof checksum>> = {};
-  const archive = (name: string) => {
-    const info = checksum(lookup(name), name);
+  const archive = (name: string, file = lookup(name)) => {
+    const info = checksum(file, name);
     checksums[name] = info;
     return { source: "releases/" + version + "/" + name, ...info };
   };
   const selected: Record<string, unknown[]> = {};
-  for (const [platform, name] of Object.entries(platforms)) {
-    if (lookup(name)) {
-      selected[platform] = [{ ...archive(name), target: "traecli" + (platform === "win32-x64" ? ".exe" : ""), bundle: true }];
+  for (const [platform, slug, format, target] of platforms) {
+    const name = "traex-" + slug + "." + format;
+    const bundle = lookup(name, { platform: slug, compression: format });
+    if (bundle) {
+      selected[platform] = [{ ...archive(name, bundle), target, layout: 1 }];
       continue;
     }
     // Older manifests list the executable and sidecars separately. Keep the pinned bubblewrap input.
@@ -65,10 +73,13 @@ export const adapter: NativeAdapter = {
         const asset = expectRecord(item, "TRAE artifact");
         return [asset, ...(Array.isArray(asset.sidecars) ? asset.sidecars.map(sidecar => expectRecord(sidecar, "TRAE sidecar")) : [])];
       });
-      const { checksums } = await select(version, signal, name => {
-        const file = files.find(item => item.url === baseUrl + "releases/" + version + "/" + name);
-        if (file && (name.endsWith(".tar.gz") || name.endsWith(".zip")) && file.layout_version !== 1)
-          throw unavailable("trae", "unsupported archive layout for " + name);
+      const { checksums } = await select(version, signal, (name, bundle) => {
+        const matches = files.filter(item => item.url === baseUrl + "releases/" + version + "/" + name);
+        if (matches.length > 1) throw unavailable("trae", "duplicate release artifact " + name);
+        const file = matches[0];
+        if (file && bundle && (file.platform !== bundle.platform || file.filename !== name ||
+            file.layout_version !== 1 || file.compression !== bundle.compression))
+          throw unavailable("trae", "unsupported release layout for " + name);
         return file;
       });
       return { version, releaseLock: { version, checksums } };
@@ -88,9 +99,11 @@ export const adapter: NativeAdapter = {
     },
   },
   releasePlatform: "linux/amd64",
-  resources: ["dependencies", "bdms", "traecli-resources", "traex-code-mode-host", "traex-code-mode-host.exe"],
-  executableResources: ["bdms/traex-bdms-host", "dependencies/bfs", "dependencies/rg", "dependencies/ugrep", "dependencies/bwrap", "traex-code-mode-host", "traecli-resources/bwrap"],
+  // A local executable can sit next to unrelated projects. Only package the known companions.
+  resources: ["traecli-resources", ...executableResources, "traex-code-mode-host.exe", "bdms/libmetasecml.so",
+    "bdms/metasecml.dll", "dependencies/rg.exe", "dependencies/LICENSE.search"],
+  executableResources: [...executableResources, "traecli-resources/bwrap"],
   install: traeRuntimeInstallation,
   probe: { args: ["exec"], flags: ["--json", "--ephemeral"], mcp: true },
-  version: TRAE_VERSION, executable: ["traecli", "trae"],
+  version: TRAE_VERSION, executable: ["traecli", "trae", "traex"],
 };

@@ -1,4 +1,4 @@
-import { usageSnapshot, withModelUsage } from "./model-usage.js";
+import { readUsageCheckpoint, usageSnapshot, withModelUsage, type UsageSnapshot } from "./model-usage.js";
 import { open, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
@@ -109,6 +109,8 @@ type CliProtocol = {
   solver: string;
   label: string;
   accept(event: CliEvent): void;
+  /** A fragment is already represented in the message and the ordered session log. */
+  project?(event: Record<string, JsonValue>, writer: TrajectoryWriter): Promise<boolean | "fragment">;
   interruptedUsage?(): SolveResult["usage"] | undefined;
   finish(exit: ExitResult, stderr: string): SolveResult;
 };
@@ -159,27 +161,31 @@ function qwenSteps(writer: TrajectoryWriter) {
 }
 
 /** Keep the full native record in session.jsonl and publish its conversation semantics in ATIF. */
-async function writeCliEvent(writer: TrajectoryWriter, type: string, safe: JsonValue, qwen: ReturnType<typeof qwenSteps> | undefined, deferUsage: boolean): Promise<void> {
-  // Keep ordered, redacted protocol records, including provider extensions and partial updates.
-  await writer.append("native_event", safe);
+async function writeCliEvent(
+  writer: TrajectoryWriter, type: string, safe: JsonValue, qwen: ReturnType<typeof qwenSteps> | undefined,
+  deferUsage: boolean, project: CliProtocol["project"],
+): Promise<void> {
   const event = record(safe);
-  const payload = record(event?.payload);
-  if (payload && event?.type === "model.streaming") {
-    if (payload.kind === "tool_call") {
-      await writer.append("tool_call", { callId: payload.toolCallId ?? null, name: payload.toolName ?? "tool", input: payload.input ?? {} });
-      return;
-    }
-    if (payload.kind === "text_delta" || payload.kind === "reasoning_delta" || payload.kind === "thinking_delta") {
-      await writer.append(payload.kind === "text_delta" ? "text" : "thinking", { text: payload.delta ?? "" });
-      return;
-    }
-  }
-  if (payload && event?.type === "tool.updated" && payload.kind === "result") {
-    await writer.append("tool_result", { callId: payload.toolCallId ?? null, result: payload.result ?? "",
-      isError: record(payload.result)?.success === false });
+  const message = record(event?.message);
+  const params = record(message?.params);
+  const update = record(params?.update);
+  const item = record(event?.item);
+  // session.jsonl is the ordered protocol log. Avoid copying progress-only
+  // frames into either ATIF system steps or the embedded event list.
+  if (type === "claudecode.system" && event?.subtype === "thinking_tokens") return;
+  if (update?.sessionUpdate === "tool_call_update" && update.rawInput === undefined && update.rawOutput === undefined &&
+      (update.status === undefined || update.status === "in_progress")) return;
+  if (type === "minimaxcode.item.updated" && item?.type === "tool_call" &&
+      record(item.toolCall)?.input === undefined && record(item.toolCall)?.output === undefined) return;
+  if (type.startsWith("minimaxcode.item.") && (item?.type === "agent_message" || item?.type === "reasoning") &&
+      typeof item.id === "string" && item.id) {
+    await writer.append("message_part", { id: item.id, thinking: item.type === "reasoning",
+      delta: item.contentDelta ?? "", content: item.text ?? item.content ?? null, usage: item.usage ?? null });
     return;
   }
-  const message = record(event?.message);
+  const projected = event && await project?.(event, writer);
+  if (projected !== "fragment") await writer.append("native_event", safe);
+  if (projected) return;
   if (message && (event?.type === "assistant" || event?.type === "user")) {
     const usage = record(message.usage);
     // CodeBuddy wraps OpenAI's inclusive prompt count in an Anthropic-shaped message.
@@ -191,8 +197,6 @@ async function writeCliEvent(writer: TrajectoryWriter, type: string, safe: JsonV
       ...(inclusive && { usage: { ...usage, inputTokens: usage.input_tokens ?? null } }) });
     return;
   }
-  const params = record(message?.params);
-  const update = record(params?.update);
   if (qwen && await qwen(params, update)) return;
   if (update?.sessionUpdate === "agent_message_chunk" || update?.sessionUpdate === "agent_thought_chunk") {
     await writer.append(update.sessionUpdate === "agent_message_chunk" ? "text" : "thinking", { text: record(update.content)?.text ?? "" });
@@ -212,7 +216,7 @@ async function writeCliEvent(writer: TrajectoryWriter, type: string, safe: JsonV
       result: output === "" || output == null ? blocks ?? "" : output });
     return;
   }
-  const item = record(event?.item);
+  if (update?.sessionUpdate === "tool_call_update" && update.rawInput !== undefined) return;
   if (item?.type === "tool_call" && (event?.type === "item.started" || event?.type === "item.updated" || event?.type === "item.completed")) {
     const tool = record(item.toolCall);
     if (tool) {
@@ -253,7 +257,7 @@ export async function consumeCliJsonl(
   const trajectory = new TrajectoryWriter(join(paths.execution, "trajectory.json"), key);
   let session: FileHandle | undefined;
   let stderr: FileHandle | undefined;
-  let snapshot: ReturnType<typeof usageSnapshot>;
+  let snapshot: UsageSnapshot | undefined;
   let pending: Promise<unknown>[] = [handle.done];
   // Observe rejection even if opening the attempt's evidence fails or takes time.
   void handle.done.catch(() => {});
@@ -283,13 +287,13 @@ export async function consumeCliJsonl(
       }
       if (event.type === "evaluator.model_usage") {
         hasSnapshot = true;
-        snapshot = usageSnapshot(event);
+        snapshot = usageSnapshot(safe);
         // Retain completed calls even when the CLI exits without a final answer.
         if (snapshot?.reported || snapshot?.provisional)
           await trajectory.append("usage", { ...snapshot.usage, authoritative: true }, true);
         return;
       }
-      await writeCliEvent(trajectory, `${protocol.solver}.${redactDiagnostic(event.type, secrets)}`, safe, qwen, deferUsage);
+      await writeCliEvent(trajectory, `${protocol.solver}.${redactDiagnostic(event.type, secrets)}`, safe, qwen, deferUsage, protocol.project);
       protocol.accept(event);
     });
     const stderrOutput = saveStderr(handle.stderr, stderr, secrets, protocol.label);
@@ -305,10 +309,9 @@ export async function consumeCliJsonl(
   } catch (error) {
     await stop();
     await Promise.allSettled(pending);
-    const recovered = protocol.interruptedUsage?.();
-    if (recovered && (!snapshot?.requests || (snapshot.reported < snapshot.requests &&
-        (recovered.totalTokens ?? 0) > (snapshot.usage.totalTokens ?? 0)))) {
-      await trajectory.append("usage", { ...recovered, authoritative: true }, true).catch(() => {});
+    const recovered = await interruptedCliUsage(paths.root, snapshot, protocol.interruptedUsage?.());
+    if (recovered?.totalTokens != null) {
+      await trajectory.append("usage", { ...recovered, authoritative: true, recovered: true }, true).catch(() => {});
     }
     const failure = signal.aborted ? signal.reason : error;
     const message = redactDiagnostic(failure instanceof Error ? failure.message : String(failure), secrets);
@@ -318,4 +321,24 @@ export async function consumeCliJsonl(
     signal.removeEventListener("abort", onAbort);
     await Promise.all([session?.close(), stderr?.close(), trajectory.close()]);
   }
+}
+
+/** Called after the process and both output streams have stopped. The
+ * checkpoint and the final control record cover the same relay requests. */
+async function interruptedCliUsage(
+  root: string, snapshot: UsageSnapshot | undefined, native: Usage | undefined,
+): Promise<Partial<Usage> | undefined> {
+  if (snapshot?.requests && snapshot.requests === snapshot.reported) return snapshot.usage;
+  const checkpoint = await readUsageCheckpoint(root);
+  if (checkpoint && checkpoint.requests >= (snapshot?.requests ?? 0)) {
+    if (checkpoint.requests === checkpoint.reported) {
+      // The in-memory record can identify models. The numeric file cannot.
+      if (snapshot && snapshot.usage.inputTokens === checkpoint.usage.inputTokens &&
+          snapshot.usage.outputTokens === checkpoint.usage.outputTokens) return snapshot.usage;
+      return checkpoint.usage;
+    }
+    if ((checkpoint.usage.totalTokens ?? -1) > (snapshot?.usage.totalTokens ?? -1)) snapshot = checkpoint;
+  }
+  if ((native?.totalTokens ?? -1) > (snapshot?.usage.totalTokens ?? -1)) return native;
+  return snapshot?.usage;
 }

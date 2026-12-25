@@ -11,7 +11,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 
-def install_output_capture(relay=None) -> None:
+def install_output_capture(relay=None, provider_key=None) -> None:
     # These hooks belong to the pinned Hermes runtime. Keep its recovery,
     # cleanup and exit-code decisions; only enrich the existing usage report.
     from agent import turn_response_check, turn_truncation
@@ -20,7 +20,7 @@ def install_output_capture(relay=None) -> None:
 
     recover = turn_response_check.recover_from_truncation
     write_usage = oneshot._write_usage_file
-    secrets = {os.environ.get("ARSI_EVALUATOR_API_KEY", ""), (relay or {}).get("token", "")}
+    secrets = {provider_key, os.environ.get("ARSI_EVALUATOR_API_KEY", ""), (relay or {}).get("token", "")}
     sensitive_values = {value for secret in secrets if secret for value in (secret, quote(secret, safe="~()*!.'-_"))}
 
     def capture(agent, response, finish_reason, *args, **kwargs):
@@ -184,11 +184,10 @@ def install_event_capture(event_id: str, relay=None) -> None:
     model_tools._emit_post_tool_call_hook = tool_return
 
 
-def main(relay=None) -> None:
+def main(relay=None, media=None, provider_key=None) -> None:
     root = Path(sys.argv.pop(1)).resolve()
     sys.path.insert(0, str(root))
-    install_output_capture(relay)
-    media = json.loads(sys.stdin.read()) if os.environ.get("EVALUATOR_HERMES_MEDIA") == "1" else []
+    install_output_capture(relay, provider_key)
     event_id = os.environ.pop("EVALUATOR_HERMES_LIVE_EVENT_ID", "")
     if (root / "hermes_cli" / "gateway_chat_startup.py").is_file():
         from hermes_cli import oneshot
@@ -226,12 +225,23 @@ def main(relay=None) -> None:
     hermes_main()
 
 
-if __name__ == "__main__":
+def run() -> None:
     if "EVALUATOR_RELAY_NODE" in os.environ:
         from model_usage import model_relay
 
         endpoint = os.environ.pop("EVALUATOR_HERMES_ENDPOINT")
-        with model_relay(endpoint, os.environ["ARSI_EVALUATOR_API_KEY"]) as service:
-            main({**service, "origin": endpoint})
+        request = json.load(sys.stdin)
+        provider_key = request.pop("apiKey")
+        with model_relay(endpoint, provider_key) as service:
+            # New Hermes launches may create the actual agent in a gateway
+            # process. Give both the alias and provider discovery the same
+            # local endpoint before either launch path reads its config.
+            os.environ.update(OPENAI_BASE_URL=service["endpoint"], OPENAI_API_KEY=service["token"],
+                              ARSI_EVALUATOR_API_KEY=service["token"])
+            main({**service, "origin": endpoint}, request.get("media"), provider_key)
     else:
         main()
+
+
+if __name__ == "__main__":
+    run()

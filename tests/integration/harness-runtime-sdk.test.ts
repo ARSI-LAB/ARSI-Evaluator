@@ -250,7 +250,8 @@ test.each([
   if (name === "trae") {
     const artifacts = ["traex-linux-x86_64.tar.gz", "traex-windows-x86_64.zip"].map(filename => ({
       url: "https://lf-cdn.trae.com.cn/obj/trae-com-cn/trae-cli/v2/releases/" + version + "/" + filename,
-      layout_version: 1, size: 100, sha256: "a".repeat(64),
+      filename, platform: filename.endsWith(".zip") ? "windows-x86_64" : "linux-x86_64",
+      compression: filename.endsWith(".zip") ? "zip" : "tar.gz", layout_version: 1, size: 100, sha256: "a".repeat(64),
     }));
     fetch.mockResolvedValueOnce(Response.json({ channel: "public", release_channel: "stable", version, artifacts }));
   } else {
@@ -291,7 +292,7 @@ test.each([
       if (name === "zcode") expect(metadata).toMatchObject({ commit: "b".repeat(40), cliVersion: version });
       else {
         expect(metadata.platforms["linux-x64"]).toEqual([expect.objectContaining({
-          bundle: true, source: "releases/0.226.0/traex-linux-x86_64.tar.gz", target: "traecli",
+          layout: 1, source: "releases/0.226.0/traex-linux-x86_64.tar.gz", target: "traecli",
         })]);
         expect(metadata.platforms["win32-x64"][0].target).toBe("traecli.exe");
       }

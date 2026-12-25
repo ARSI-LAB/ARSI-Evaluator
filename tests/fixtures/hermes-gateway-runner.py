@@ -122,11 +122,18 @@ def launch(args):
 startup.launch_gateway_chat = launch
 module("hermes_cli.main", main=lambda: startup.launch_gateway_chat(SimpleNamespace()))
 sys.argv = [entry, str(home), "-z", "task"]
-if scenario == "media":
-    os.environ["EVALUATOR_HERMES_MEDIA"] = "1"
-    sys.stdin = io.StringIO('[{"mediaType":"image/png","data":"eA=="}]')
+if scenario != "direct":
+    def model_relay(endpoint, key):
+        assert endpoint == "https://model.invalid/v1" and key == "provider-secret"
+        return contextlib.nullcontext(relay)
+
+    module("model_usage", model_relay=model_relay)
+    os.environ["EVALUATOR_RELAY_NODE"] = "fixture"
+    del os.environ["ARSI_EVALUATOR_API_KEY"]
+    media = [{"mediaType": "image/png", "data": "eA=="}] if scenario == "media" else []
+    sys.stdin = io.StringIO(json.dumps({"apiKey": "provider-secret", "media": media}))
 try:
-    runner.main(None if scenario == "direct" else relay)
+    runner.run()
 except KeyboardInterrupt:
     assert scenario == "cancel" and child.killed
     print("cancelled")

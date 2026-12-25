@@ -38,7 +38,7 @@ test.skipIf(process.env.EVALUATOR_TEST_DOCKER !== "1")(
       await fs.rm('/workspace/ancestor', { recursive: true });
       git('reset', '--hard', '-q', 'HEAD');
       await fs.rm('/workspace/new-link'); await fs.rm('/workspace/analysis.json');
-      helper('restore', 'aaaa', digest);
+      helper('restore', 'aaaa', digest, JSON.stringify({ uid: process.getuid(), gid: process.getgid() }));
       const link = path => fs.readlink(path).catch(e => { if (e.code === 'ENOENT') return null; throw e; });
       console.log(JSON.stringify({ parent: await link('/workspace/sub/parent'), absolute: await link('/workspace/absolute'),
         changed: await link('/workspace/changed'), added: await link('/workspace/new-link'),

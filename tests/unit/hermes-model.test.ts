@@ -5,7 +5,7 @@ import { HERMES_AUTH_ENV, hermesModelSettings } from "../../src/runtimes/hermes/
 test("maps the shared model to a custom endpoint alias with its own key env", () => {
   const value = parse(hermesModelSettings({ name: "office-mock-model", endpoint: "http://localhost:18080/v1", api: "openai-completions", provider: null }));
   expect(value.model_aliases["office-mock-model"]).toEqual({
-    model: "office-mock-model", provider: "custom", base_url: "http://localhost:18080/v1", key_env: HERMES_AUTH_ENV,
+    model: "office-mock-model", provider: "custom", base_url: "${OPENAI_BASE_URL}", key_env: HERMES_AUTH_ENV,
   });
 });
 

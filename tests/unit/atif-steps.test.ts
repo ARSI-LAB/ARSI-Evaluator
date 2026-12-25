@@ -81,3 +81,28 @@ test.each(["\n", "\r\n", " \n", "\n\n", " changed\n"])(
     expect(recorder.document.extra.final_text).toBe(finalText);
   },
 );
+
+test("backward step timestamps raise a warning while preserving step order and accounting", async () => {
+  await mkdir(resolve(".scratch"), { recursive: true });
+  const root = await mkdtemp(resolve(".scratch/atif-timing-"));
+  const { key } = storeRecord();
+  try {
+    await mkdir(join(root, "agent"));
+    const writer = new TrajectoryWriter(join(root, "agent", "trajectory.json"), key);
+    const early = "2026-12-25T00:00:01.000Z", late = "2026-12-25T00:00:01.450Z";
+    await writer.appendAt("start", {}, early);
+    await writer.appendAt("message", { role: "assistant", content: "first" }, late);
+    await writer.appendAt("message", { role: "assistant", content: "second" }, early);
+    const usage = { inputTokens: 15, outputTokens: 10, totalTokens: 25 };
+    await writer.append("usage", { ...usage, authoritative: true });
+    await writer.append("end", { status: "completed", finalText: "second" });
+    await writer.close();
+    const warnings: string[] = [];
+    const accounting = await collectAttemptAccounting(root, { key, solve: { usage } }, warning => warnings.push(warning.code));
+    expect(warnings).toEqual(["TRAJECTORY_TIMESTAMP_REGRESSION"]);
+    expect(accounting).toMatchObject({ usage, complete: true });
+    const trajectory = await readAtif(root, key, "agent/trajectory.json");
+    expect(trajectory?.steps.slice(1).map(s => [s.step_id, s.timestamp, s.message]))
+      .toEqual([[2, late, "first"], [3, early, "second"]]);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});

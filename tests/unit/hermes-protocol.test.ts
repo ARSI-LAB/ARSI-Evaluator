@@ -62,7 +62,9 @@ test("treats exit 0 as success, synthesizes the trajectory, and maps the usage f
 
   const result = await consumeHermes(process.handle, value, "", usagePath);
 
-  expect(result).toEqual({ finalText: "Answer: 42", usage: { inputTokens: 12, outputTokens: 5, totalTokens: 17 } });
+  expect(result).toEqual({ finalText: "Answer: 42", usage: {
+    inputTokens: 12, outputTokens: 5, totalTokens: 17, cacheReadTokens: 2, cacheWriteTokens: 1,
+  } });
   const saved = await evidence(value);
   expect(saved.trajectory.final_metrics).toMatchObject({ total_prompt_tokens: 12, total_completion_tokens: 5 });
   expect(saved.trajectory.extra.complete).toBe(true);
@@ -163,4 +165,32 @@ test("stops the process and retains partial evidence when cancelled", async () =
   expect(stopped).toBe(1);
   const saved = await evidence(value);
   expect(saved.trajectory.extra.complete).toBe(false);
+});
+
+test("Hermes native fallback retains cached input, model attribution and confirmed auxiliary counts once", async () => {
+  const value = await context("auxiliary");
+  const main = { inputTokens: 100, outputTokens: 10, totalTokens: 110, cacheReadTokens: 30, reasoningTokens: 7 };
+  const file = await writeUsage(value.paths.execution, { model: "test", input_tokens: 100, output_tokens: 10,
+    cache_read_tokens: 30, cache_write_tokens: 0, reasoning_tokens: 7, api_calls: 1,
+    auxiliary: { input_tokens: 20, output_tokens: 3, cache_read_tokens: 10, reasoning_tokens: 2, api_calls: 1 },
+    total_including_auxiliary: { total_tokens: 133, api_calls: 2 } });
+  const stderr = 'EVALUATOR_MODEL_USAGE {"requests":0,"reported":0,"usage":{}}\n';
+  const result = await consumeHermes(processHandle({ stdout: "done", stderr }).handle, value, "", file);
+  expect(result.usage).toEqual({ inputTokens: 120, outputTokens: 13, totalTokens: 133, cacheReadTokens: 40,
+    reasoningTokens: 9, modelUsage: { test: main } });
+  expect(result.observations).toMatchObject({ tokenAccounting: { source: "native", complete: false } });
+});
+
+test("Hermes relay covers a delegated model request outside the parent usage file", async () => {
+  const value = await context("delegate");
+  const file = await writeUsage(value.paths.execution, { model: "test", api_calls: 2,
+    input_tokens: 400, output_tokens: 40, total_tokens: 440, cache_read_tokens: 120 });
+  const counts = { inputTokens: 600, outputTokens: 60, totalTokens: 660, cacheReadTokens: 180, reasoningTokens: 24 };
+  const usage = { ...counts, modelUsage: { test: counts } };
+  const stderr = "EVALUATOR_MODEL_USAGE " + JSON.stringify({ requests: 3, reported: 3, usage }) + "\n";
+  const result = await consumeHermes(processHandle({ stdout: "done", stderr }).handle, value, "", file);
+  expect(result.usage).toEqual(usage);
+  expect(result.observations).toMatchObject({ tokenAccounting: { requests: 3, reported: 3, complete: true } });
+  expect((await evidence(value)).trajectory.final_metrics).toMatchObject({ total_prompt_tokens: 600,
+    total_completion_tokens: 60, total_cached_tokens: 180 });
 });

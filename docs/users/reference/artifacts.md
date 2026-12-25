@@ -32,6 +32,10 @@ Each run has a `runId` and a redacted `config.yaml`. The manifest lists `units[]
 
 The protocol can expose a public name through `evidenceName`. The framework handles unsafe characters, length limits, reserved names and case collisions. It adds a 12-character SHA-256 prefix of the ID when needed, extending it on collisions. Without a public name it uses the full digest. Keep secrets, answers, private paths and private input records out of names and dimensions. All nodes reuse the coordinator’s mapping.
 
+For JSONL CLIs, `agent/session.jsonl` keeps redacted native events in order. ATIF steps in `agent/trajectory.json` represent conversation and tool activity. Claude Code thinking progress, Kimi Code tool progress and MiniMax Code streaming fragments no longer produce one step per update. Consult the session log for individual updates. Step counts cannot establish the number of model requests.
+
+When a step has an earlier timestamp than the preceding step, Harness emits a `TRAJECTORY_TIMESTAMP_REGRESSION` warning. Replay in `step_id` order. The original timestamps remain intact. If the UTC interval differs substantially from the recorded duration, Markdown shows both. Use the recorded duration for timing analysis.
+
 ## Current results and original evidence
 
 Manifest and attempt records use `schemaVersion` 4. Built-in layouts use version 2. Check the independent `result.schema` and `result.version` for payloads. Harness and inference use version 1 and operators use version 2. Open older results with their originating release.

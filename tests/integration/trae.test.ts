@@ -3,11 +3,9 @@ import { createServer } from "node:http";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, test, vi } from "vitest";
-import { Evaluator } from "../../src/index.js";
-import { unitDigest } from "../../src/core/artifacts/artifacts.js";
+import { expect, test } from "vitest";
+import { Evaluator, resultDirectory } from "../../src/index.js";
 import { PINNED_NODE_IMAGE } from "../../src/infrastructure/containers/runtime-contract.js";
-import { TRAE_VERSION } from "../../src/runtimes/trae/runtime.js";
 import { writeFixture } from "../fixtures/dataset-tasks.js";
 
 const secret = "fixture-trae-auth-value";
@@ -71,7 +69,6 @@ for (const environment of ["local", "docker"] as const) {
 async function smoke(environment: "local" | "docker"): Promise<void> {
   const docker = environment === "docker";
   const root = await mkdtemp(join(tmpdir(), "arsi-evaluator-trae-test-"));
-  const { homedir } = await vi.importActual<typeof import("node:os")>("node:os");
   const marker = randomUUID();
   const outsideFile = docker ? "/tmp/trae-" + marker : join(root, "outside-" + marker);
   const fixture = await responsesFixture(docker, outsideFile, marker);
@@ -98,9 +95,12 @@ async function smoke(environment: "local" | "docker"): Promise<void> {
     if (!attempt) throw new Error("Missing attempt");
     expect(attempt, JSON.stringify(attempt.errors)).toMatchObject({
       executionStatus: "completed", assessment: { status: "valid" }, result: { payload: { verdict: { score: 1 }, solve: { finalText: expect.stringContaining(docker ? "文件已写入" : "答案已算出"),
-        usage: { inputTokens: 45, outputTokens: 21, totalTokens: 66 } } } }, collection: { groups: { "execution-trace": { status: "complete" } } },
+        usage: { inputTokens: 45, outputTokens: 21, totalTokens: 66, cacheReadTokens: 9, reasoningTokens: 6 } } } }, collection: { groups: { "execution-trace": { status: "complete" } } },
       });
-    expect(result.snapshot.run.runtimeProvenance).toMatchObject({ traeVersion: TRAE_VERSION });
+    expect(result.snapshot.run.runtimeProvenance).toMatchObject({
+      harness: "trae", runtimeSelection: "latest", runtimeKind: "managed",
+      harnessVersion: expect.stringMatching(/^\d+\.\d+\.\d+$/u),
+    });
     expect(fixture.requests).toHaveLength(3);
     for (const request of fixture.requests) expect(request).toMatchObject({ model, authenticated: true });
     const commandOutput = JSON.parse(fixture.requests[1]?.input ?? "[]").find((item: { type: string }) => item.type === "function_call_output");
@@ -110,7 +110,7 @@ async function smoke(environment: "local" | "docker"): Promise<void> {
       expect(fixture.requests[0]?.input).not.toMatch(/\.agents[/\\]+skills/u);
       expect((await readFile(outsideFile, "utf8")).trim()).toBe(marker);
     }
-    const agent = join(result.runDirectory, "tasks", attempt.key.unitId, "attempts", attempt.key.attemptId, "agent");
+    const agent = join(result.runDirectory, resultDirectory(result.snapshot.run, attempt.key), "agent");
     for (const filename of ["session.jsonl", "trajectory.json", "stderr.log"]) {
       expect(await readFile(join(agent, filename), "utf8")).not.toContain(secret);
     }

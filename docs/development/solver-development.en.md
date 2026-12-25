@@ -18,6 +18,10 @@ Use `bindComponentService(runtime)` for the model and credentials selected by `e
 
 Write an ATIF-v1.7 `trajectory.json` and a backend-specific `session.jsonl` under `context.paths.execution`. External plugins can import `TrajectoryWriter` from the package root. Supply redacted inputs, messages, tool calls and results in order, then close the writer. Step IDs start at 1 and `extra.complete` records receipt of the terminal event. See the [minimal example](add-solver.en.md#minimal-example).
 
+For CLI integrations, use a test service that independently logs requests from the main process, delegates and auxiliary calls. Workers may reload configuration in a fresh process. Bind the attempt relay before startup and allow a bounded interval for already dispatched requests on normal exit. Select one reliable aggregate when relay and native session records overlap. See [usage and fallback rules](../users/reference/results.md#harness-token-usage).
+
+Keep native progress events in the session log. Assemble ATIF fragments by message and match tool results, including errors, by call ID. Write `steps[].metrics` only when the request belongs to one identifiable assistant step. On CLI failure, stop producers and recover known counters before recording the error and sealing the incomplete trajectory. Check original events, the trajectory and the final result against an independent count.
+
 ## Declare runtime installation
 
 When Solver `runtimeInstallation()` returns `RuntimeInstallation`, it may set `cacheName`, e.g. example-agent-1.0.0. Local paths are `<root>/<cacheName>/<12-char-hash>`; the default name is runtime. Names accept 1–48 lowercase ASCII letters/digits/dots/hyphens, with alphanumeric ends, excluding Windows reserved devices. Names affect local paths only; the digest still covers id/platform/files/commands, leaving Docker identity unchanged. Install directly in final directories so commands may persist absolute {root}. See [runtime caches](../users/installation.md#local-runtime-cache-and-windows-path-length).
