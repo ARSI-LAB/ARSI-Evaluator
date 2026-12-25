@@ -29,7 +29,7 @@ import { adapter as zcode } from "../zcode/adapter.js";
 import { adapter as trae } from "../trae/adapter.js";
 import type { NativeAdapter as Recipe } from "./runtime-adapter.js";
 import {
-  assertBinaryPlatform, binaryPlatform, exactNpmVersion, fileInfo, packageRoot, parseRuntimeSource, pathEntries, readPackage,
+  assertBinaryPlatform, binaryPlatform, exactNpmVersion, fileInfo, packageRoot, parseRuntimeSource, snapshotFiles, pathEntries, readPackage,
   prebuiltFiles, runtimeSourceFiles, unavailable, type RuntimeSource,
 } from "./runtime-source.js";
 
@@ -175,11 +175,7 @@ export async function nativeRuntimeInput(name: NativeSolverName, source: Runtime
       return { entry, files: [{ source: join(found.root, found.entry), target: entry }], dispose };
     }
     if (found.kind === "binary") {
-      const entry = "runtime/" + found.entry;
-      const path = join(found.root, found.entry);
-      const files = [{ source: path, target: entry }];
-      if (found.resources) files.push(...await companionFiles(found.resources, dirname(path), found.entry.includes("/") ? "runtime/bin" : "runtime", signal));
-      return { entry: found.entry.includes("/") ? "runtime" : entry, files, dispose };
+      return { ...await binaryInput(found, signal), dispose };
     }
     if (found.kind === "checkout") {
       // Avoid shipping stale outputs when the supplied tree is a source archive without .git.
@@ -226,6 +222,15 @@ async function npmArchiveVersion(file: string, npm: string) {
   if (!manifest || invalid) return undefined;
   const selected = await manifest;
   return selected.name === npm && typeof selected.version === "string" ? exactNpmVersion(selected.version, npm) : undefined;
+}
+
+async function binaryInput(found: Extract<Detected, { kind: "binary" }>, signal: AbortSignal) {
+  const entry = "runtime/" + found.entry;
+  const path = join(found.root, found.entry);
+  const files = [{ source: path, target: entry }];
+  if (found.resources)
+    files.push(...await companionFiles(found.resources, dirname(path), found.entry.includes("/") ? "runtime/bin" : "runtime", signal));
+  return { entry: found.entry.includes("/") ? "runtime" : entry, files };
 }
 
 async function companionFiles(resources: readonly string[], directory: string, prefix: string, signal: AbortSignal) {
@@ -391,13 +396,25 @@ export function nativeRuntimeSupport(name: NativeSolverName): RuntimeSupport {
       if (adapter.npm) return latestNpm(adapter.npm, signal, network);
       throw unavailable(name, "no latest release channel");
     },
+    async requiresLock(version, signal) {
+      return !!adapter.release && version !== await pinnedVersion(name, signal);
+    },
     async pin(version, signal, network) {
       if (!adapter.release || version === await pinnedVersion(name, signal)) return;
       const resolved = await adapter.release.resolve(signal, await network(), version);
       if (resolved.version !== version) throw unavailable(name, "no verified release mapping for " + version);
       return resolved.releaseLock;
     },
-    async resolve({ solver, directory, environment, platform, signal }, config) {
+    async resolve({ solver, directory, environment, platform, signal, candidateSource }, config) {
+      if (candidateSource && config.path === undefined && (config.entry || config.build || config.portable)) {
+        // The Application owns the checkout. Validate commands now and resolve files once it binds the candidate.
+        const pending = parseRuntimeSource({ ...config, path: "." }, true);
+        if (!pending || !("path" in pending)) throw unavailable(name, "invalid candidate source");
+        checkPolicy(name, solver.config ?? {}, false);
+        if (pending.portable && (environment !== "docker" || platform === "linux/arm64"))
+          throw unavailable(name, "runtime.portable requires a Docker linux/amd64 target");
+        return { inspection: { harness: name, source: "path", kind: "checkout", status: "recognized" } };
+      }
       const source = parseRuntimeSource(config, true);
       const experiment = { environment: { name: environment, config: platform ? { platform } : {} } };
       const inspection = await inspectNativeSolver(name, source, {
@@ -410,12 +427,15 @@ export function nativeRuntimeSupport(name: NativeSolverName): RuntimeSupport {
       if (found.kind === "package-archive") return { inspection, path: found.file };
       if (found.kind === "custom" && found.singleFile) return { inspection, path: join(found.root, found.entry) };
       if (found.kind === "binary") {
-        if ("path" in source && (await fileInfo(source.path))?.isDirectory()) return { inspection, path: found.root };
+        if ("path" in source && (await fileInfo(source.path))?.isDirectory())
+          return { inspection, path: found.root, inventory: async () => (await binaryInput(found, signal)).files };
         if (found.resources?.length)
           throw unavailable(name, "Use runtime.path with the full CLI directory including companion files");
         return { inspection, path: join(found.root, found.entry) };
       }
-      return { inspection, path: found.root };
+      const outputs = "path" in source && !source.build ? source.portable?.files : undefined;
+      return { inspection, path: found.root,
+        inventory: () => snapshotFiles(found.root, signal, false, outputs, found.kind === "checkout" ? adapter.checkoutOutputs : undefined) };
     },
   };
 }

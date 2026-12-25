@@ -5,7 +5,7 @@ import { projectSource } from "../shared/project-source.js";
 import { findPythonProject, latestPythonRelease, readProject } from "../shared/python-project.js";
 import { fileInfo, unavailable } from "../shared/runtime-source.js";
 import { inspect } from "./assets/resources.mjs";
-import { buildJiuwenswarm } from "./build.js";
+import { buildJiuwenswarm, externalJiuwenswarmProcess, localJiuwenswarmProcess } from "./build.js";
 import {
   validateJiuwenswarmRelease,
   jiuwenswarmCheckoutFiles,
@@ -51,7 +51,25 @@ export const jiuwenswarmSource = projectSource({
   },
   version: jiuwenswarmCheckoutVersion,
   async program(project, environment, signal) {
-    if (project.kind === "checkout") return;
+    if (project.kind === "checkout") {
+      if (environment !== "local") return;
+      const local = await localJiuwenswarmProcess(project.path);
+      const external = await externalJiuwenswarmProcess();
+      const launcher = local && await realpath(local.command);
+      const requirement = "Set JIUWENSWARM_BIN to an absolute jiuwenswarm-process path in a prepared Python environment " +
+        "for workswarm==" + project.version + " before local replay. The source snapshot excludes .venv.";
+      const reusable = launcher && external && await realpath(external.command) === launcher;
+      return {
+        requirements: [requirement],
+        ...(launcher && { state: {
+          launcherDigest: await runtimeDigest(launcher, signal),
+          pythonDigest: await runtimeDigest(await realpath(await resolveJiuwenswarmPython(launcher)), signal),
+        } }),
+        verifyCapture() {
+          if (!reusable) throw unavailable("jiuwenswarm", requirement);
+        },
+      };
+    }
     if (environment !== "local") throw unavailable("jiuwenswarm", "installed Python environments are local only");
     const python = await resolveJiuwenswarmPython(project.path);
     // A process launcher alone cannot recreate the interpreter and installed dependencies.

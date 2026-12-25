@@ -65,6 +65,8 @@ Local 和 Docker 使用 uv 安装解析出的 `workswarm` 精确版本及其声�
 | `{ source: local }` | 仅 Local。通过 `JIUWENSWARM_CHECKOUT`、`JIUWENSWARM_BIN` 或 PATH 查找已有环境。二进制变量填写虚拟环境中 `jiuwenswarm-process` 的绝对路径 |
 | `{ path: ./jiuwenswarm }` | 使用源码。Local 先在工程内执行 `uv sync`，也可以用 `JIUWENSWARM_BIN` 指定匹配的入口。Docker 源码构建沿用 `JIUWENSWARM_OPENJIUWEN_WHEEL` 和 `JIUWENSWARM_INTELLI_ROUTER_WHEEL` |
 
+多轮实验锁定本机源码时，快照不包含 `.venv`。请将 `JIUWENSWARM_CHECKOUT` 指向已执行 `uv sync` 的原工程，或将 `JIUWENSWARM_BIN` 设为匹配的 `jiuwenswarm-process` 绝对路径。保留该环境供续跑校验启动器和 Python 解释器。迁移回放时在目标机准备对应版本并重新设置 `JIUWENSWARM_BIN`。
+
 新版通过标准输入执行 `--run-json -`，从 JSONL 的终态读取答案。事件允许 `payload: null`。成功终帧的 `output` 为 `null` 时使用已收到的正文，没有正文时返回空字符串。缺少终帧时保留已验证的事件，求解不会被判为成功。日志、记忆数据库和配置保存在尝试的私有目录，工具仍在题目工作区运行。旧版源码保留单个 JSON 输出兼容。
 
 Local 和 Docker 都按当前求解预算设置 JiuwenSwarm 的 `timeout_seconds`。优先使用 `evaluation.solveTimeoutSeconds`，省略时采用题目给出的求解时限。两者均未设置时使用整题剩余时间。所有情况都受整题剩余时间限制。需要提前停止时，可设置 `evaluation.solver.config.jiuwenswarmTimeoutSeconds`。例如题目允许 8 小时且整题预算充足时，默认不会在第 600 秒停止。显式设置原生上限为 600 秒后，若整题仍有时间，默认会继续验证已有工作区。

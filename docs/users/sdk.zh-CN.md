@@ -167,6 +167,12 @@ const replay = await exportHarnessRuntime({
 3. 导出时把返回的 `replay.runtime` 写入回放 YAML。未返回该字段时省略。`files` 使用导出目录下的相对路径，`requirements` 说明回放机需准备的依赖。JiuwenSwarm 本地安装导出 `source: local` 和所需发行版本，原机续跑仍须保留启动器及配套解释器。
 4. 如果调用方另外保存了授权的候选源码，锁定时传入 `candidateSource: true`。用 `bindHarnessSource` 绑定每个候选目录，导出时传入 `sourceDirectory`。保留 `entry` 和 `build`。比较候选时用 `fixedHarnessRuntimeIdentity` 保留平台、依赖和构建差异。
 
+应用单独提供源码时，Custom 和原生 CLI Solver 可以先声明 `entry` 和可选的 `build`，此时不必提供路径。SDK 先检查命令格式，绑定工程后再检查入口。构建命令可生成声明的产物。
+
+首次锁定 Git 工程时，按 Solver 的排除规则收集已跟踪和未忽略的工作文件。显式声明的预构建 `portable.files` 可包含被忽略的产物。原生二进制目录只收集可执行文件及配套文件。锁目录应放在源码树外。复制失败只清理本次创建的未完成快照，可用原目录重试。已有锁时传入 `previous`。Windows 输入短路径时，锁中保存的路径可能为长路径。
+
+TRAE 和 ZCode 的非内置版本需先调用 `lockHarnessRuntime`。只给版本号无法导出，导出过程不会联网补查。
+
 TRAE 和 ZCode 的导出配置可能带有自动生成的 `runtime.releaseLock`。它记录与该版本匹配的发布文件校验信息或源码提交。原样保留这个字段，后续准备和回放就能在上游发布新版本后继续定位原来的文件。手写配置只需选择版本，切换版本时重新锁定。对未内置映射的版本，首次锁定需联网读取 TRAE 对应版本的清单，或 ZCode 的发布列表和 CLI 源码。ZCode 匹配最近 100 个发布，较早的版本请保留并使用已导出的锁。
 
 旧版 ARSI 在省略 JiuwenSwarm 运行时的情况下曾默认选择本机程序。传入原程序记录后按旧选择校验，恢复时不会改用发布版。新实验仍默认选择最新正式版。

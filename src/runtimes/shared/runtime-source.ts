@@ -221,9 +221,15 @@ export function prebuiltFiles(root: string, files: readonly string[], signal: Ab
   return collectFiles(root, "runtime", signal, "checkout", [], files);
 }
 
+/** Original projects use Git ownership. Recopying a sealed tree must ignore the enclosing repository. */
+export function snapshotFiles(root: string, signal: AbortSignal, frozen: boolean, selected?: readonly string[],
+  excludedPaths: readonly string[] = []) {
+  return collectFiles(root, "runtime", signal, "snapshot", excludedPaths, selected, !frozen);
+}
+
 async function collectFiles(
   root: string, target: string, signal: AbortSignal, kind: "checkout" | "package" | "snapshot" | "host",
-  excludedPaths: readonly string[], selected?: readonly string[],
+  excludedPaths: readonly string[], selected?: readonly string[], useGit = kind === "checkout",
 ): Promise<RuntimeInstallation["files"]> {
   const files: RuntimeInstallation["files"] = [];
   const base = await realpath(root);
@@ -255,7 +261,7 @@ async function collectFiles(
     if (mode && isCredentialFile(src) && segments.some(part => ignored.test(part)))
       throw unavailable("Solver runtime", "sensitive tracked file " + path);
     if (segments.some(part => ignored.test(part))) return;
-    if (kind !== "snapshot" && !mode && !prefix && /^(?:sessions?|logs)$/iu.test(segments[0] ?? "") && !name.includes("/")) return;
+    if ((kind !== "snapshot" || useGit) && !mode && !prefix && /^(?:sessions?|logs)$/iu.test(segments[0] ?? "") && !name.includes("/")) return;
     const resolved = await realpath(src);
     if (!inside(resolved)) throw unavailable("Solver runtime", "snapshot link escapes project: " + path);
     const actual = info.isSymbolicLink() ? await lstat(resolved) : info;
@@ -288,7 +294,7 @@ async function collectFiles(
       for (const name of (await readdir(directory)).sort()) await add(directory, prefix, name);
     }
   }
-  await visit(base, "", kind === "checkout");
+  await visit(base, "", useGit);
   if (selected) {
     const included = new Set(files.map(file => file.target));
     for (const name of selected) {

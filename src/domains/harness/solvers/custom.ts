@@ -20,7 +20,7 @@ import { runtimeProcessEnvironment } from "../../../infrastructure/process/local
 import { runtimeOperations } from "./runtime-operations.js";
 import { customInput, inspectCustomRuntime, installationFor, launch, parseCustomRuntime } from "../../../runtimes/custom/runtime.js";
 import { packagePortable, verifiedArtifact } from "../../../runtimes/shared/portable-project.js";
-import { pathEntries } from "../../../runtimes/shared/runtime-source.js";
+import { pathEntries, snapshotFiles as runtimeSnapshotFiles } from "../../../runtimes/shared/runtime-source.js";
 import { consume, parseInvocation } from "../../../runtimes/custom/protocol.js";
 import {
   resourcePath,
@@ -221,7 +221,8 @@ export function registerCustom(ctx: Context) {
             return { inspection: describeCustom(runtime) };
           }
           await inspectCustomRuntime(runtime, directory, environment, signal, platform);
-          return { inspection: describeCustom(runtime), path: runtime.path };
+          return { inspection: describeCustom(runtime), path: runtime.path,
+            inventory: () => runtimeSnapshotFiles(runtime.path, signal, false, runtime.build.length ? undefined : runtime.portable?.files) };
         },
       }),
       async inspectRuntime({ runtime }, context) {

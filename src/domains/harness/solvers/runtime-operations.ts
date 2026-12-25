@@ -1,4 +1,5 @@
 import { resolve } from "node:path";
+import { realpath } from "node:fs/promises";
 import { fingerprintConfig } from "../../../core/results/run-manifest.js";
 import { expectNonEmptyString, parseProtocolOptions } from "../../../core/validation/input.js";
 import { runtimeDigest, runtimePath, snapshotRuntime } from "../../../runtimes/shared/runtime-snapshot.js";
@@ -74,6 +75,8 @@ function verifyProgram(previous: Config | undefined, version: string | undefined
   const expected = parseProtocolOptions(previous.identity).version;
   if (expected !== undefined && expected !== version) changed();
   const saved = previous.state === undefined ? undefined : parseProtocolOptions(previous.state).program;
+  // A source supplied only at evaluation time has no earlier installation to compare.
+  if (!saved && previous.state !== undefined && parseProtocolOptions(previous.state).candidateSource === true) return;
   if (fingerprintConfig(saved ?? null) !== fingerprintConfig(state ?? null))
     throw new TypeError("The locked runtime installation changed");
 }
@@ -104,13 +107,14 @@ export function runtimeOperations(support: RuntimeSupport): HarnessRuntimeOperat
       config, selector, requested: input.config,
       ...(directory && { source: { directory } }),
       inspection: { ...inspection, capabilities: solverCapabilities(name), resourceRoles: solverResourceRoles(name) },
+      ...(resolved.inventory && { inventory: resolved.inventory }),
       ...(resolved.program && { program: resolved.program }),
     };
   }
 
   return {
     async inspect(request) {
-      const { program: _program, selector: _selector, ...result } = await inspect(request);
+      const { inventory: _inventory, program: _program, selector: _selector, ...result } = await inspect(request);
       return result;
     },
     async lock(request, network) {
@@ -131,6 +135,7 @@ export function runtimeOperations(support: RuntimeSupport): HarnessRuntimeOperat
         selected = await inspect({ ...request, solver: { ...solver, config: { ...solver.config, runtime } } });
       }
       const { config, inspection, program } = selected;
+      program?.verifyCapture?.();
       if (!candidateSource && !request.previous && typeof config.version === "string" && config.releaseLock === undefined) {
         const metadata = await support.pin?.(config.version, signal, network);
         if (metadata) config.releaseLock = metadata;
@@ -141,7 +146,7 @@ export function runtimeOperations(support: RuntimeSupport): HarnessRuntimeOperat
         // An explicitly declared Application baseline supplies the actual program, even when
         // the Solver normally defaults to a moving release.
         if (config.version !== undefined) lock.config = recipe(config);
-        lock.state = { candidateSource: true };
+        lock.state = { candidateSource: true, ...(program?.state && { program: program.state }) };
         lock.identity.digest = fingerprintConfig(recipe(config));
       } else {
         if (program?.state) lock.state = { program: program.state };
@@ -151,8 +156,10 @@ export function runtimeOperations(support: RuntimeSupport): HarnessRuntimeOperat
         if (config.releaseLock !== undefined) lock.identity.digest = fingerprintConfig(config.releaseLock);
         if (typeof config.path === "string") {
           if (!request.previous)
-            config.path = program ? await program.capture(request.destination, signal)
-              : (await snapshotRuntime(config.path, request.destination, signal)).path;
+            config.path = program?.capture ? await program.capture(request.destination, signal)
+              : (await snapshotRuntime(config.path, request.destination, signal, {
+                ...(selected.inventory && { inventory: selected.inventory }),
+              })).path;
           lock.identity.digest = await runtimeDigest(config.path, signal);
         }
       }
@@ -166,6 +173,9 @@ export function runtimeOperations(support: RuntimeSupport): HarnessRuntimeOperat
       const { config } = requested(request, support);
       const saved = await verifySaved(request, config);
       if (saved) {
+        // A local launcher may be addressed by a Windows short name even though the lock stores its real path.
+        if (!saved.source && typeof config.path === "string" && config.path !== saved.config.path)
+          config.path = (await runtimePath(request.directory, config.path)).path;
         if (saved.source !== (sourceDirectory !== undefined) ||
             fingerprintConfig(saved.source ? recipe(saved.config) : saved.config) !==
             fingerprintConfig(saved.source ? recipe(config) : config)) changed();
@@ -175,15 +185,21 @@ export function runtimeOperations(support: RuntimeSupport): HarnessRuntimeOperat
       const { config: runtime, program, inspection } = selected;
       verifyProgram(request.previous, inspection.version, program?.state);
       if (runtime.version === "latest") throw new TypeError("Export requires a pinned version");
-      if (sourceDirectory && selected.source?.directory !== resolve(sourceDirectory)) changed();
-      if (program) return program.export(destination, signal);
+      if (typeof runtime.version === "string" && !runtime.releaseLock && await support.requiresLock?.(runtime.version, signal))
+        throw new TypeError("Export requires runtime.releaseLock. Call lockHarnessRuntime first.");
+      if (sourceDirectory && selected.source?.directory !== await realpath(sourceDirectory)) changed();
+      if (program?.export) return program.export(destination, signal);
       if (typeof runtime.path !== "string") return Object.keys(runtime).length ? { runtime } : {};
-      const copy = await snapshotRuntime(runtime.path, destination, signal, sourceDirectory !== undefined);
+      const copy = await snapshotRuntime(runtime.path, destination, signal, {
+        candidate: sourceDirectory !== undefined, frozen: !!saved && !saved.source,
+        ...(selected.inventory && (!saved || saved.source) && { inventory: selected.inventory }),
+      });
       const digest = await runtimeDigest(copy.path, signal);
       if (!sourceDirectory && request.previous?.schemaVersion === 1 &&
           digest !== parseProtocolOptions(request.previous.identity).digest)
         throw new Error("Exported runtime digest mismatch");
-      return { runtime: { ...runtime, path: copy.file }, files: [{ path: copy.file, digest }] };
+      return { runtime: { ...runtime, path: copy.file }, files: [{ path: copy.file, digest }],
+        ...(program?.requirements && { requirements: program.requirements }) };
     },
   };
 }

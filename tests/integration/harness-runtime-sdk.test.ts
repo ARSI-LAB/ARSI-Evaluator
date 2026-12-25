@@ -1,13 +1,15 @@
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
-  exportHarnessRuntime, fixedHarnessRuntimeIdentity, inspectHarnessRuntime, lockHarnessRuntime, solverNames,
+  bindHarnessSource, exportHarnessRuntime, fixedHarnessRuntimeIdentity, inspectHarnessRuntime, lockHarnessRuntime, solverNames,
   type HarnessRuntimeRequest, type JsonValue,
 } from "../../src/index.js";
 import { fingerprintConfig } from "../../src/core/results/run-manifest.js";
+import { localJiuwenswarmProcess } from "../../src/runtimes/jiuwenswarm/build.js";
 import { nativeRuntimeInput } from "../../src/runtimes/shared/native-solver-source.js";
 import { parseRuntimeSource } from "../../src/runtimes/shared/runtime-source.js";
 import { NetworkRuntime } from "../../src/infrastructure/network/runtime.js";
@@ -104,7 +106,7 @@ test("legacy selector and digest are both checked before migrating a fixed execu
   const previous = { path, selector: fingerprintConfig({ name: "custom", path: join(root, "original"), source: null }),
     sha256: createHash("sha256").update("test").digest("hex") };
   const lock = await lockHarnessRuntime({ ...target, destination: root, previous });
-  expect(lock).toMatchObject({ schemaVersion: 1, solver: "custom", config: { path } });
+  expect(lock).toMatchObject({ schemaVersion: 1, solver: "custom", config: { path: await realpath(path) } });
   await expect(inspectHarnessRuntime({ ...target, previous: { ...previous, selector: "bad" } })).rejects.toThrow(/selection/);
   await expect(inspectHarnessRuntime({ ...target, previous: { ...previous, sha256: "bad" } })).rejects.toThrow(/digest/);
 }, 30_000);
@@ -118,7 +120,7 @@ test("a source candidate can change code without changing the declared build or 
   const target = request("custom", { path: "project", build, entry });
   target.environment = "docker";
   const inspected = await inspectHarnessRuntime(target);
-  expect(inspected.source?.directory).toBe(src);
+  expect(inspected.source?.directory).toBe(await realpath(src));
   const previous = await lockHarnessRuntime({ ...target, candidateSource: true, destination: join(root, "lock") });
   const candidate = join(root, "edited");
   await mkdir(candidate);
@@ -150,7 +152,7 @@ test("the installed JiuwenSwarm process remains coupled to its local Python envi
   await expect(inspectHarnessRuntime({ ...implicit, benchmark: { name: "gpqa" } })).rejects.toThrow(/local only/);
   const destination = join(root, "lock");
   const previous = await lockHarnessRuntime({ ...target, destination });
-  expect(previous.config).toEqual({ path });
+  expect(previous.config).toEqual({ path: await realpath(path) });
   expect(previous.identity.version).toBe("0.2.11");
   const result = await exportHarnessRuntime({ ...target, destination, previous });
   expect(result.runtime).toEqual({ source: "local" });
@@ -164,7 +166,7 @@ test("the installed JiuwenSwarm process remains coupled to its local Python envi
   };
   const original = request("jiuwenswarm");
   const restored = await lockHarnessRuntime({ ...original, destination, previous: legacy });
-  expect(restored.config).toEqual({ path });
+  expect(restored.config).toEqual({ path: await realpath(path) });
   expect(await lockHarnessRuntime({ ...original, destination, previous: restored })).toEqual(restored);
   const explicit = request("jiuwenswarm", { version: "latest" });
   await expect(lockHarnessRuntime({ ...explicit, destination, previous: restored })).rejects.toThrow(/selection/);
@@ -380,4 +382,119 @@ test.each([
   expect(await lockHarnessRuntime({ ...target, environment, previous })).toEqual(previous);
   const other = environment === "docker" ? "local" : "docker";
   await expect(lockHarnessRuntime({ ...target, environment: other, previous })).rejects.toThrow(/selection/);
+}, 30_000);
+
+test("a Git checkout snapshots only runnable inputs, including explicitly selected portable artifacts", async () => {
+  const path = join(root, "project");
+  await mkdir(path);
+  execFileSync("git", ["init", "-q", path]);
+  await writeFile(join(path, ".gitignore"), "private.db\nmain.mjs\n");
+  await writeFile(join(path, "private.db"), "unrelated");
+  await writeFile(join(path, "main.mjs"), "console.log(1)");
+  await writeFile(join(path, "other.ts"), "export {}");
+  const target = { ...request("custom", { path, entry: { executable: "node", args: ["main.mjs"] },
+    portable: { files: ["main.mjs"] } }), environment: "docker" as const };
+  const destination = join(root, "lock");
+  const previous = await lockHarnessRuntime({ ...target, destination });
+  const files = [".gitignore", "main.mjs", "other.ts"];
+  expect(await readdir(join(destination, "runtime/project"))).toEqual(files);
+  await rm(path, { recursive: true });
+  expect(await lockHarnessRuntime({ ...target, destination, previous })).toEqual(previous);
+  const replay = join(root, "replay");
+  await exportHarnessRuntime({ ...request("custom", previous.config), environment: "docker", previous, destination: replay });
+  expect(await readdir(join(replay, "runtime/project"))).toEqual(files);
+}, 30_000);
+
+test("TRAE locks and exports its executable and declared companions only", async () => {
+  const path = join(root, "cli");
+  await mkdir(join(path, "dependencies"), { recursive: true });
+  const elf = Buffer.alloc(64);
+  elf.set([127, 69, 76, 70, 2, 1]);
+  elf.writeUInt16LE(62, 18);
+  await writeFile(join(path, "traex"), elf, { mode: 0o755 });
+  await writeFile(join(path, "dependencies/rg"), elf, { mode: 0o755 });
+  await writeFile(join(path, "dependencies/private.db"), "private");
+  await writeFile(join(path, "unrelated.db"), "private");
+  const target = { ...request("trae", { path }), environment: "docker" as const, platform: "linux/amd64" as const };
+  const destination = join(root, "lock");
+  const previous = await lockHarnessRuntime({ ...target, destination });
+  expect(await lockHarnessRuntime({ ...target, previous, destination })).toEqual(previous);
+  const replay = join(root, "replay");
+  await exportHarnessRuntime({ ...target, solver: { name: "trae", config: { runtime: previous.config } }, previous, destination: replay });
+  for (const dir of [destination, replay]) {
+    expect(await readdir(join(dir, "runtime/cli"))).toEqual(["dependencies", "traex"]);
+    expect(await readdir(join(dir, "runtime/cli/dependencies"))).toEqual(["rg"]);
+  }
+}, 30_000);
+
+test("a failed snapshot can be retried without deleting another writer's snapshot", async () => {
+  const path = join(root, "project");
+  await mkdir(path);
+  await writeFile(join(path, "main.mjs"), "ok");
+  await writeFile(join(path, "jobs-token"), "private");
+  const target = request("custom", { path, entry: { executable: "node", args: ["main.mjs"] } });
+  const destination = join(root, "lock");
+  await expect(lockHarnessRuntime({ ...target, destination })).rejects.toThrow(/private|sensitive/i);
+  await rm(join(path, "jobs-token"));
+  const previous = await lockHarnessRuntime({ ...target, destination });
+  await expect(lockHarnessRuntime({ ...target, destination })).rejects.toThrow(/EEXIST/);
+  expect(await lockHarnessRuntime({ ...target, previous, destination })).toEqual(previous);
+}, 30_000);
+
+test.each(["custom", "codex", "claudecode", "codebuddy", "kimicode", "minimaxcode", "opencode", "qwencode", "trae", "zcode"])(
+  "%s defers entry file validation until the Application supplies its source", async name => {
+    const entry = { executable: "node", args: ["main.mjs"] };
+    const target = { ...request(name, { entry }), candidateSource: true };
+    const destination = join(root, "replay");
+    const previous = await lockHarnessRuntime({ ...target, destination });
+    expect(await lockHarnessRuntime({ ...target, previous, destination })).toEqual(previous);
+    const sourceDirectory = join(root, "candidate");
+    await mkdir(sourceDirectory);
+    await writeFile(join(sourceDirectory, "README.md"), "no entry");
+    const bound = request(name, bindHarnessSource(previous.config, sourceDirectory));
+    const replay = { ...bound, sourceDirectory, destination, previous };
+    await expect(exportHarnessRuntime(replay)).rejects.toThrow(/entry|main\.mjs|ENOENT/i);
+    await writeFile(join(sourceDirectory, "main.mjs"), "console.log(1)");
+    expect((await exportHarnessRuntime(replay)).runtime).toEqual({ path: "./source", entry });
+    expect(await readFile(join(destination, "source/main.mjs"), "utf8")).toBe("console.log(1)");
+  }, 30_000,
+);
+
+test.each([["zcode", "0.18.0"], ["trae", "0.226.0"]])("%s requires verified dynamic metadata for replay", async (name, version) => {
+  const fetch = vi.spyOn(NetworkRuntime.prototype, "fetch").mockRejectedValue(new Error("unexpected network"));
+  await expect(exportHarnessRuntime({ ...request(name, { version }), destination: root })).rejects.toThrow(/releaseLock/);
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+test("JiuwenSwarm can run a captured checkout using its original external environment", async () => {
+  const path = join(root, "checkout");
+  const main = join(path, "jiuwenswarm/channels/process_cli");
+  const win = process.platform === "win32";
+  const bin = join(path, ".venv", win ? "Scripts" : "bin");
+  const launcher = join(bin, win ? "jiuwenswarm-process.exe" : "jiuwenswarm-process");
+  const python = join(bin, win ? "python.exe" : "python");
+  await mkdir(main, { recursive: true });
+  await mkdir(bin, { recursive: true });
+  await writeFile(join(main, "main.py"), "");
+  await writeFile(join(path, "pyproject.toml"), '[project]\nname = "workswarm"\nversion = "0.2.11"\n');
+  await writeFile(launcher, "launcher", { mode: 0o755 });
+  await writeFile(python, "interpreter", { mode: 0o755 });
+  vi.stubEnv("JIUWENSWARM_BIN", undefined);
+  vi.stubEnv("JIUWENSWARM_CHECKOUT", undefined);
+  const destination = join(root, "lock");
+  await expect(lockHarnessRuntime({ ...request("jiuwenswarm", { path }), destination })).rejects.toThrow(/JIUWENSWARM_BIN/);
+  vi.stubEnv("JIUWENSWARM_CHECKOUT", path);
+  const target = request("jiuwenswarm", { source: "local" });
+  const previous = await lockHarnessRuntime({ ...target, destination });
+  const locked = String(previous.config.path);
+  expect(await readdir(locked)).not.toContain(".venv");
+  expect((await localJiuwenswarmProcess(locked))?.command).toBe(launcher);
+  expect(await lockHarnessRuntime({ ...target, previous, destination })).toEqual(previous);
+  const replay = { ...request("jiuwenswarm", previous.config), previous, destination: join(root, "replay") };
+  const result = await exportHarnessRuntime(replay);
+  expect(result.requirements?.join()).toContain("JIUWENSWARM_BIN");
+  expect(JSON.stringify(result)).not.toContain(root);
+  await writeFile(python, "replaced");
+  await expect(lockHarnessRuntime({ ...target, previous, destination })).rejects.toThrow(/installation changed/);
+  await expect(exportHarnessRuntime(replay)).rejects.toThrow(/installation changed/);
 }, 30_000);

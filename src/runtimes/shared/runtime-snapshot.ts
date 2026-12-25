@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
 import { constants, createReadStream } from "node:fs";
-import { chmod, copyFile, lstat, mkdir, readdir, realpath } from "node:fs/promises";
+import { chmod, copyFile, lstat, mkdir, readdir, realpath, rm } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { runtimeRelativePath } from "../../infrastructure/runtime-installation/install.js";
 import { isCredentialFile } from "./resource-tree.mjs";
-import { runtimeSourceFiles } from "./runtime-source.js";
+import type { RuntimeInstallation } from "../../core/contracts/environment.js";
+import { snapshotFiles } from "./runtime-source.js";
 
 function privateEntry(name: string) {
   return /^(?:\.rsi|\.npmrc\.local|jobs-token)$/iu.test(name);
@@ -46,26 +47,43 @@ async function copy(source: string, target: string, signal: AbortSignal) {
 }
 
 /** Only copy the executable or the Solver's validated project inventory. Never copy a launcher's parent. */
-export async function snapshotRuntime(path: string, destination: string, signal: AbortSignal, candidate = false) {
+export async function snapshotRuntime(path: string, destination: string, signal: AbortSignal,
+  options: { candidate?: boolean; frozen?: boolean; inventory?: () => Promise<RuntimeInstallation["files"]> } = {}) {
   const source = await runtimePath(".", path);
-  const file = candidate ? "source" : "runtime/" + runtimeRelativePath(basename(source.path));
-  const target = resolve(destination, file);
-  const inPlace = target === source.path && candidate;
+  const file = options.candidate ? "source" : "runtime/" + runtimeRelativePath(basename(source.path));
+  const base = await realpath(destination).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT") throw error;
+    return destination;
+  });
+  const target = resolve(base, file);
+  const inPlace = target === source.path && options.candidate;
   const rel = relative(source.path, target);
   if (!inPlace && !isAbsolute(rel) && rel !== ".." && !rel.startsWith(".." + sep))
     throw new TypeError("The runtime snapshot must be outside the source tree");
+  const files = source.directory
+    ? await (options.inventory?.() ?? snapshotFiles(source.path, signal, !!options.frozen))
+    : undefined;
+  if (files && !files.length) throw new TypeError("Empty runtime directory");
+  signal.throwIfAborted();
   await mkdir(destination, { recursive: true, mode: 0o700 });
-  if (!candidate) await mkdir(join(destination, "runtime"), { mode: 0o700 });
-  if (source.directory) {
-    const files = await runtimeSourceFiles(source.path, "runtime", signal, "snapshot");
-    if (!files.length) throw new TypeError("Empty runtime directory");
-    if (!inPlace) await mkdir(target, { mode: 0o700 });
-    for (const { source: input, target: name } of files) {
-      const local = runtimeRelativePath(name.slice("runtime/".length));
-      if (local.split("/").some(privateEntry) || resolve(source.path, local) !== input)
-        throw new TypeError("Private state or symbolic link in runtime tree: " + local);
-      if (!inPlace) await copy(input, join(target, local), signal);
-    }
-  } else await copy(source.path, target, signal);
-  return { path: target, file: "./" + file };
+  // Reserve the root exclusively. A failed writer must never clean up a previous snapshot.
+  const owned = options.candidate ? target : dirname(target);
+  if (!inPlace) await mkdir(owned, { mode: 0o700 });
+  try {
+    if (files) {
+      for (const { source: input, target: name } of files) {
+        signal.throwIfAborted();
+        const local = runtimeRelativePath(name.slice("runtime/".length));
+        if (!name.startsWith("runtime/") || local.split("/").some(privateEntry) ||
+            resolve(source.path, local) !== input || await realpath(input) !== input)
+          throw new TypeError("Private state or symbolic link in runtime tree: " + local);
+        if (!inPlace) await copy(input, join(target, local), signal);
+      }
+    } else await copy(source.path, target, signal);
+    signal.throwIfAborted();
+    return { path: await realpath(target), file: "./" + file };
+  } catch (error) {
+    if (!inPlace) await rm(owned, { recursive: true, force: true });
+    throw error;
+  }
 }
