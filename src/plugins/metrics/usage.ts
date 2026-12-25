@@ -33,9 +33,12 @@ export function summarizeUsage(records: readonly AttemptRecord[], selected: numb
     return input == null ? cached == null : cached != null && cached <= input;
   });
   const input = inputTokens.total, cached = cacheReadTokens.total;
+  const totalTokens = sum("totalTokens");
   const modelUsage = sumModels(records.flatMap(record => record.accounting ?? []));
+  const attributed = Object.values(modelUsage ?? {}).reduce((sum, row) => sum + (row.totalTokens ?? 0), 0);
   return {
-    selected, recorded: records.length, incompleteRecords: selected - complete, inputTokens, outputTokens: sum("outputTokens"), totalTokens: sum("totalTokens"),
+    unattributedTokens: totalTokens.total == null || attributed > totalTokens.total ? null : totalTokens.total - attributed,
+    selected, recorded: records.length, incompleteRecords: selected - complete, inputTokens, outputTokens: sum("outputTokens"), totalTokens,
     cacheReadTokens, cacheWriteTokens: sum("cacheWriteTokens"), reasoningTokens: sum("reasoningTokens"),
     costUsd: sum("cost", "USD"), ...(modelUsage && { modelUsage }),
     uncachedInputTokens: paired && input != null && cached != null ? input - cached : null,
@@ -57,6 +60,7 @@ export class UsageMetrics implements Metrics {
       value.tokenAccountingCompleteness === 1 ? "complete" : "partial";
     return { value, files: [metricFile("efficiency", "tokens", value, status,
       ...keys.map(key => definition(key, "token", "sum", "selected-results", value[key].covered)),
+      definition("unattributedTokens", "token", "difference", "selected-results", value.totalTokens.covered),
       definition("costUsd", "USD", "sum", "selected-results", value.costUsd.covered),
       definition("uncachedInputTokens", "token", "difference", "selected-results", value.uncachedInputTokens == null ? 0 : value.inputTokens.covered),
       definition("cacheHitRate", "ratio", "ratio", "selected-results", value.cacheHitRate == null ? 0 : value.inputTokens.covered),

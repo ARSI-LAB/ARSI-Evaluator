@@ -111,3 +111,28 @@ test("the provider sees client cancellation before a usage frame", async () => {
     expect(await relay.finish()).toEqual({ requests: 1, reported: 0, usage: {} });
   });
 });
+
+test("an opted-in detached non-stream response is drained once during shutdown", async () => {
+  const sent = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  let requests = 0;
+  await fixture(async (req, res) => {
+    requests++;
+    expect(JSON.parse((await buffer(req)).toString())).toEqual({ model: "fixture", stream: false });
+    sent.resolve();
+    await release.promise;
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ usage: { prompt_tokens: 10, completion_tokens: 3 } }));
+  }, async relay => {
+    const client = request(relay.endpoint + "/chat/completions", { method: "POST", headers });
+    client.on("error", () => {});
+    client.end(JSON.stringify({ model: "fixture", stream: false }));
+    await sent.promise;
+    client.destroy();
+    await new Promise(resolve => setTimeout(resolve, 30));
+    const result = relay.finish();
+    release.resolve();
+    expect(await result).toMatchObject({ requests: 1, reported: 1, usage: { totalTokens: 13 } });
+    expect(requests).toBe(1);
+  }, { drainNonstream: true });
+});

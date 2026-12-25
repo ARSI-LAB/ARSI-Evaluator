@@ -167,7 +167,7 @@ if __name__ == "__main__":
     if "EVALUATOR_RELAY_NODE" in os.environ:
         from model_usage import model_relay
 
-        with model_relay(os.environ["API_BASE"], os.environ["API_KEY"]) as service:
+        with model_relay(os.environ["API_BASE"], os.environ["API_KEY"], drain_nonstream=True) as service:
             os.environ.update(API_BASE=service["endpoint"], API_KEY=service["token"])
             main()
     else:

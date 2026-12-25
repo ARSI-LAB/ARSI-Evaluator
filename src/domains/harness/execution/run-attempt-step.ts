@@ -14,6 +14,8 @@ import { classifyError } from "../../../core/errors/classify.js";
 import { EvaluatorError } from "../../../core/errors/evaluator-error.js";
 import { isErrorCode } from "../../../core/errors/registry.js";
 import { VerificationError } from "../../../core/errors/verification-error.js";
+import { readUsageCheckpoint, SolverFailureError, SolverTimeoutError } from "../../../runtimes/shared/model-usage.js";
+import { bounded } from "../../../core/execution/bounded.js";
 import { PhaseTimeoutError } from "../../../core/policies/phase-timeout.js";
 import { assertSolveResult } from "../validation.js";
 import { assertVerifyResult } from "../../shared/verdict.js";
@@ -141,7 +143,7 @@ export async function runAttemptStep(
     host.evidence.require(...directory.requiredFiles.map(file => outputs + "/" + file));
   }
   try {
-    record.solve = await stage("solve", async (signal, activity) => {
+    record.solve = await stage("solve", async (signal, activity, remainingMs) => {
       const input = { id: task.input.id, prompt: task.input.prompt,
         ...(task.input.attachments === undefined ? {} : { attachments: structuredClone(task.input.attachments) }),
         ...(task.input.payload === undefined ? {} : { payload: structuredClone(task.input.payload) }),
@@ -149,24 +151,44 @@ export async function runAttemptStep(
         ...(task.input.mcpServers === undefined ? {} : { mcpServers: task.input.mcpServers.map(server => ({ name: server.name, transport: server.transport, url: server.url })) }) };
       const servers=host.options?.protocolOptions?.agentMcpServers as Servers|undefined;
       if(servers)input.mcpServers=mergeServers(input.mcpServers,servers);
-      const solved = await resources.solve(input, { key, paths, signal, prompt: input.prompt, activity, warning: warning => {
+      const solved = await resources.solve(input, { key, paths, signal, remainingMs, prompt: input.prompt, activity, warning: warning => {
         if (!resources.acceptingResources) return;
         if (!isErrorCode(warning.code)) throw new EvaluatorError("SOLVER_PROTOCOL_INVALID", "Solver warning uses an unregistered error code");
         host.warn({ phase: "execute", stage: "solve", code: warning.code, message: warning.message });
-      } });
+      } }).catch((error: unknown) => {
+        // A stage deadline can end the foreground wait before the solver drains its pipes.
+        // Capture the partial result inside the tracked operation, before awaitOperations resolves.
+        if (error instanceof SolverTimeoutError || error instanceof SolverFailureError) {
+          assertSolveResult(error.partial);
+          record.solve = error.partial;
+        }
+        throw error;
+      });
       try { assertSolveResult(solved); }
       catch (cause) { throw new EvaluatorError("SOLVER_PROTOCOL_INVALID", "Solver returned a malformed result", {}, { cause }); }
       return solved;
     });
   } catch (error) {
-    if (taskSignal.aborted || !context.scoreAfterSolveTimeout) throw error;
+    if (taskSignal.aborted) throw error;
     const cancellation = error instanceof PhaseTimeoutError ? "agent" : undefined;
     if (cancellation === undefined && classifyError(error, { phase: "execute", service: "model" }).code !== "SOLVER_AGENT_TIMEOUT") throw error;
+    if (!context.scoreAfterSolveTimeout) {
+      // The stage timer may have won the race against the solver's partial
+      // result. Bound the drain even when no verifier needs the workspace.
+      const drain = AbortSignal.any([taskSignal, AbortSignal.timeout(host.options.cleanupTimeoutMs)]);
+      try { await bounded(() => resources.waitForPending(), drain); }
+      catch (cause) { if (!drain.aborted) throw cause; }
+      throw error;
+    }
     // The benchmark can still verify the workspace under its independent budget.
     failure("solve", error, undefined, "", cancellation, "observed");
     // Wait until the solver stops writing before grading its workspace.
-    record.solve = { finalText: "", usage: { inputTokens: null, outputTokens: null, totalTokens: null }, observations: { incomplete: true } };
     await resources.waitForPending();
+    if (!record.solve) {
+      const checkpoint = await readUsageCheckpoint(paths.root);
+      record.solve = { finalText: "", observations: { incomplete: true },
+        usage: checkpoint?.usage ?? { inputTokens: null, outputTokens: null, totalTokens: null } };
+    }
   }
 
   await finishSolve(step, context, taskSignal);

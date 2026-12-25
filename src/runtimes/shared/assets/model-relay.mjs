@@ -75,7 +75,7 @@ function observeResponse(upstream, inspect) {
   };
 }
 
-export async function startModelRelay({ api, baseUrl, apiKey, token, captureUsage = false, onMessageUsage, outputDir, prepare }) {
+export async function startModelRelay({ api, baseUrl, apiKey, token, captureUsage = false, drainNonstream = false, onMessageUsage, outputDir, prepare }) {
   const anthropic = api === "anthropic-messages";
   const base = anthropic && !baseUrl.endsWith("/v1") ? baseUrl + "/v1" : baseUrl;
   const group = () => ({ inputTokens: 0, outputTokens: 0, count: 0, details: new Map() });
@@ -209,7 +209,15 @@ export async function startModelRelay({ api, baseUrl, apiKey, token, captureUsag
     active.set(controller, done.promise);
     const capture = captureUsage && route !== "/messages/count_tokens";
     const call = {};
-    const cancel = () => { if (!response.writableFinished) controller.abort(); };
+    // Some clients abandon background completions on normal exit. Only
+    // drain already dispatched, non-streaming calls, bounded also by finish().
+    let drain = false;
+    let deadline;
+    const cancel = () => {
+      if (response.writableFinished) return;
+      if (drain) deadline = setTimeout(() => controller.abort(), 5000).unref();
+      else controller.abort();
+    };
     response.once("close", cancel);
     let policy;
     try {
@@ -221,7 +229,11 @@ export async function startModelRelay({ api, baseUrl, apiKey, token, captureUsag
       }
       const outgoing = policy?.body ?? body;
       if (capture) {
-        try { call.model = modelName(JSON.parse(outgoing.toString("utf8"))?.model); }
+        try {
+          const payload = JSON.parse(outgoing.toString("utf8"));
+          call.model = modelName(payload?.model);
+          drain = drainNonstream && !payload?.stream;
+        }
         catch { /* The provider decides how to handle non-JSON requests. */ }
       }
       const headers = forwarded(request.headers);
@@ -252,7 +264,7 @@ export async function startModelRelay({ api, baseUrl, apiKey, token, captureUsag
       }
       response.statusCode = status;
       for (const [name, value] of Object.entries(forwarded(upstream.headers))) response.setHeader(name, value);
-      if (!filter) response.flushHeaders();
+      if (!filter && !response.destroyed) response.flushHeaders();
       async function* passthrough() {
         for await (const chunk of upstream) {
           if (observer) observer.write(chunk);
@@ -262,7 +274,8 @@ export async function startModelRelay({ api, baseUrl, apiKey, token, captureUsag
       }
       const output = filter ? filter(passthrough(), upstream.headers["content-type"] ?? "") : passthrough();
       for await (const chunk of output) {
-        if (!response.write(chunk)) await once(response, "drain", { signal: controller.signal });
+        if (!response.destroyed && !response.write(chunk))
+          await once(response, "drain", { signal: controller.signal });
       }
       if (capture && !closed && call.input === undefined &&
           [400, 401, 403, 404, 405, 413, 415, 422, 429].includes(status)) {
@@ -280,6 +293,7 @@ export async function startModelRelay({ api, baseUrl, apiKey, token, captureUsag
           .end(JSON.stringify({ error: { message: "Model relay could not reach its upstream" } }));
       }
     } finally {
+      clearTimeout(deadline);
       response.off("close", cancel);
       active.delete(controller);
       done.resolve();

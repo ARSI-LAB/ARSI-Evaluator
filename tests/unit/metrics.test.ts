@@ -294,7 +294,7 @@ test("overview excludes a retained verdict from an invalid result", () => {
   snapshot.records[0]!.assessment.status = "invalid";
   snapshot.records[0]!.executionStatus = "cancelled";
   const report = renderMarkdown(snapshot, { "success-rate": computeSuccessRate(snapshot) });
-  expect(report).toContain("| 答对 / 答错 / 解题超时 | 0 / 1 / 0 |");
+  expect(report).toContain("| 答对 / 答错 | 0 / 1 |");
 });
 
 test("the report separates selected results from retry costs and uses weighted cache hits", async () => {
@@ -340,6 +340,16 @@ test("the report separates selected results from retry costs and uses weighted c
     record: onlyTotal, allocatedAt: onlyTotal.startedAt }] };
   const reportPartial = renderMarkdown(partial, await aggregateMetrics(partial, [new UsageMetrics()]));
   expect(reportPartial).toContain("不完整记录 | 1 | 1");
+  expect(reportPartial).toContain("| **未归属** | 110 | 110 |");
+  expect(report).not.toContain("**未归属**");
+  const mixed = { ...partial, attemptHistory: [
+    { key: previous.key, ordinal: 1, record: previous, allocatedAt: previous.startedAt },
+    { ...partial.attemptHistory[0]!, ordinal: 2 },
+  ] };
+  const summary = await aggregateMetrics(mixed, [new UsageMetrics()]);
+  expect(summary.usage).toMatchObject({ unattributedTokens: 110 });
+  expect(summary["attempt-accounting"]).toMatchObject({ usage: { unattributedTokens: 110, modelUsage: { fallback: retry } } });
+  expect(renderMarkdown(mixed, summary)).toContain("| **未归属** | 110 | 110 |");
 });
 
 test("absent optional counters stay unknown and reported zero is a valid cache miss", () => {

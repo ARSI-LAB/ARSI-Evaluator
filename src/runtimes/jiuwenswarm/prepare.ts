@@ -10,13 +10,14 @@ import { expectRecord } from "../../core/validation/input.js";
 import type { EnvironmentSession } from "../../core/contracts/environment.js";
 import type { PublicTask } from "../../domains/harness/contracts/task.js";
 import type { PreparedSolver } from "../../domains/harness/contracts/solver.js";
+import { DEFAULT_UNIT_TIMEOUT_SECONDS } from "../../core/policies/timeouts.js";
 import type { AttemptContext } from "../../core/contracts/component.js";
 
 import { canonicalJson } from "../../core/results/run-manifest.js";
 import { RuntimeError, cliJson, cliOutput } from "../shared/runtime-process.js";
 import type { ResourceIdentity } from "../shared/resource-tree.mjs";
 
-import { JIUWENSWARM_DOCKER_RESOURCES_TARGET, JIUWENSWARM_DOCKER_HOME_TARGET, JIUWENSWARM_LOCAL_SOURCE_TARGET, JIUWENSWARM_PROCESS_CLI_MARKER, JIUWENSWARM_PROCESS_CLI_NAME, JIUWENSWARM_TIMEOUT_SECONDS, jiuwenswarmProcessCliProbe, jiuwenswarmPythonPath } from "./runtime.js";
+import { JIUWENSWARM_DOCKER_RESOURCES_TARGET, JIUWENSWARM_DOCKER_HOME_TARGET, JIUWENSWARM_LOCAL_SOURCE_TARGET, JIUWENSWARM_PROCESS_CLI_MARKER, JIUWENSWARM_PROCESS_CLI_NAME, jiuwenswarmProcessCliProbe, jiuwenswarmPythonPath } from "./runtime.js";
 import { consumeJiuwenswarm } from "./protocol.js";
 import { runtimeProcessEnvironment } from "../../infrastructure/process/local.js";
 import { loadAttachments, requireInputModalities } from "../multimodal/input.js";
@@ -151,8 +152,14 @@ function jiuwenswarmReasoning({ model }: HarnessPreparation) {
 
 function requestBody(
   input: PublicTask, media: Awaited<ReturnType<typeof loadAttachments>>, cwd: string,
-  timeout = JIUWENSWARM_TIMEOUT_SECONDS, model?: string,
+  context: AttemptContext, configured?: number, model?: string,
 ) {
+  // Legacy CLIs accept whole seconds. The outer signal still enforces
+  // the precise deadline, including process startup.
+  const remaining = context.remainingMs?.() ?? Infinity;
+  const timeout = Number.isFinite(remaining)
+    ? Math.min(configured ?? Infinity, Math.max(1, Math.ceil(remaining / 1000)))
+    : configured ?? DEFAULT_UNIT_TIMEOUT_SECONDS;
   return Buffer.from(JSON.stringify({
     run: { schema_version: "0.1", type: "run", input: input.prompt, workspace: { cwd }, timeout_seconds: timeout, model },
     media, mcpServers: input.mcpServers, skillsDirectories: input.skillsDirectories,
@@ -275,7 +282,7 @@ export async function prepareJiuwenswarm(
     await writeFile(configPath, configureJiuwenswarmTools(configured, preparation, runtime.root, true, session.executionNetwork), { mode: 0o600 });
     return preparedAttempt(
       release,
-      async (input, signal) => {
+      async (input, signal, solveContext) => {
         requireInputModalities(input, preparation.model.inputModalities ?? ["text"]);
         requireInputModalities(input, ["text", "image"]);
         const media = await loadAttachments(input, session, { ...context, signal });
@@ -301,7 +308,7 @@ export async function prepareJiuwenswarm(
               ENDPOINT_PROFILE: "openai",
             },
             inheritEnv: false,
-            input: requestBody(input, media, session.workdir, preparation.options.jiuwenswarmTimeoutSeconds, reasoning?.modelName),
+            input: requestBody(input, media, session.workdir, solveContext, preparation.options.jiuwenswarmTimeoutSeconds, reasoning?.modelName),
           },
           signal,
         );
@@ -443,7 +450,7 @@ export async function prepareJiuwenswarmDocker(
   const apiBase = mapping && preparation.model.endpoint === mapping.originEndpoint ? mapping.baseUrl : endpoint;
   return preparedAttempt(
     async () => {},
-    async (input, signal) => {
+    async (input, signal, solveContext) => {
       requireInputModalities(input, preparation.model.inputModalities ?? ["text"]);
       requireInputModalities(input, ["text", "image"]);
       const media = await loadAttachments(input, session, { ...context, signal });
@@ -464,7 +471,7 @@ export async function prepareJiuwenswarmDocker(
             ENDPOINT_PROFILE: "openai",
           },
           inheritEnv: false,
-          input: requestBody(input, media, session.workdir, preparation.options.jiuwenswarmTimeoutSeconds, reasoning?.modelName),
+          input: requestBody(input, media, session.workdir, solveContext, preparation.options.jiuwenswarmTimeoutSeconds, reasoning?.modelName),
         },
         signal,
       );

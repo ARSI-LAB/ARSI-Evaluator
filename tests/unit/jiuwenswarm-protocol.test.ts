@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "vitest";
-import { mkdtemp, mkdir, readFile, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -405,10 +405,128 @@ test("rejects partial, mixed or duplicated JSONL streams", () => {
   ]) expect(() => parseJiuwenswarmEnvelope(lines(frames))).toThrow();
 });
 
-test("classifies machine deadline results even on a nonzero process exit", async () => {
-  const value = await context("deadline");
-  const stdout = lines([{ ...machineFrames()[2], sequence: 0, status: "timed_out", exit_code: 124,
-    error: { code: "TIMEOUT", message: "Command timed out." } }]);
+test.each([[31, 8], [12, 5]])("recovers checkpoint details on timeout (%i input, %i output)", async (inputTokens, outputTokens) => {
+  const value = await context("checkpoint");
+  const stdout = lines([{ ...machineFrames()[2], sequence: 0, status: "timed_out", exit_code: 124 }]);
+  const usage = { inputTokens, outputTokens, totalTokens: inputTokens + outputTokens, cacheReadTokens: 11 };
+  await writeFile(join(value.paths.execution, "model-usage.json"), JSON.stringify({ requests: 3, reported: 2, usage }));
   await expect(consumeJiuwenswarm(processHandle({ stdout, code: 124 }).handle, value, "")).rejects
-    .toMatchObject({ code: "SOLVER_AGENT_TIMEOUT" });
+    .toMatchObject({ code: "SOLVER_AGENT_TIMEOUT", partial: { usage, observations: { incomplete: true,
+      tokenAccounting: { complete: false, requests: 3, reported: 2 } } } });
+  const atif = JSON.parse(await readFile(join(value.paths.execution, "trajectory.json"), "utf8")) as AtifTrajectory;
+  expect(atif.final_metrics).toMatchObject({ total_prompt_tokens: inputTokens, total_completion_tokens: outputTokens,
+    total_cached_tokens: 11, extra: { total_tokens: usage.totalTokens } });
+});
+
+test.each([true, false])("keeps deadline usage on exit 124 with relay=%s", async relay => {
+  const value = await context("deadline");
+  const [first, second, result] = machineFrames();
+  const stdout = lines([first, second, { ...result, status: "timed_out", exit_code: 124,
+    error: { code: "TIMEOUT", message: "Command timed out." } }]);
+  const counts = { inputTokens: 12, outputTokens: 5, totalTokens: 17 };
+  const usage = relay ? { ...counts, cacheReadTokens: 9, reasoningTokens: 3, modelUsage: { main: counts } } : counts;
+  const stderr = relay ? "EVALUATOR_MODEL_USAGE " + JSON.stringify({ requests: 2, reported: 1, usage }) + "\n" : "";
+  await expect(consumeJiuwenswarm(processHandle({ stdout, code: 124, stderr }).handle, value, "")).rejects
+    .toMatchObject({ code: "SOLVER_AGENT_TIMEOUT", partial: { finalText: "", usage,
+      observations: { incomplete: true, tokenAccounting: { complete: false, source: relay ? "model-relay" : "native" } } } });
+  const atif = JSON.parse(await readFile(join(value.paths.execution, "trajectory.json"), "utf8")) as AtifTrajectory;
+  expect(atif.extra).toMatchObject({ status: "failed", complete: false });
+  expect(atif.final_metrics).toMatchObject({ total_prompt_tokens: 12, total_completion_tokens: 5, extra: { total_tokens: 17 } });
+  const session = await readFile(join(value.paths.execution, "session.jsonl"), "utf8");
+  expect(JSON.parse(session.trim().split("\n").at(-1)!)).toMatchObject({ exitCode: 124, usage });
+});
+
+test("accepts nullable machine fields and falls back to visible text only when present", async () => {
+  const [first, , result] = machineFrames();
+  const empty = { ...first, event_type: "runtime.event", payload: null };
+  for (const [start, answer] of [[empty, ""], [first, "partial"]] as const) {
+    const value = await context("nullable");
+    const stdout = lines([start, { ...result, sequence: 1, output: null }]);
+    await expect(consumeJiuwenswarm(processHandle({ stdout }).handle, value, "")).resolves
+      .toMatchObject({ finalText: answer, usage: { totalTokens: 17 } });
+  }
+  expect(() => parseJiuwenswarmEnvelope(lines([{ ...empty, payload: [] }, { ...result, sequence: 1 }]))).toThrow();
+  expect(() => parseJiuwenswarmEnvelope(lines([{ ...result, sequence: 0, output: 12 }]))).toThrow();
+});
+
+test("does not replay earlier tool preambles into the interrupted reasoning step", async () => {
+  const value = await context("tool-deadline");
+  const [first, second, result] = machineFrames();
+  const frame = (sequence: number, event_type: string, payload: object) =>
+    ({ ...first, sequence, event_type, payload: { execution_id: "main", ...payload } });
+  const stdout = lines([first, second,
+    frame(2, "chat.tool_call", { name: "shell", tool_call_id: "t" }),
+    frame(3, "chat.tool_result", { tool_call_id: "t", result: "ok" }),
+    frame(4, "chat.llm_call_start", {}), frame(5, "chat.reasoning", { delta: "thinking" }),
+    { ...result, sequence: 6, status: "timed_out", exit_code: 124, output: "partial" }]);
+  await expect(consumeJiuwenswarm(processHandle({ stdout, code: 124 }).handle, value, "")).rejects
+    .toMatchObject({ code: "SOLVER_AGENT_TIMEOUT", partial: { finalText: "", usage: { totalTokens: 17 } } });
+  const doc = JSON.parse(await readFile(join(value.paths.execution, "trajectory.json"), "utf8")) as AtifTrajectory;
+  const agents = doc.steps.filter(step => step.source === "agent");
+  expect(agents.map(step => step.message)).toEqual(["partial", ""]);
+  expect(agents[0]).toMatchObject({ metrics: { prompt_tokens: 12, completion_tokens: 5 },
+    observation: { results: [{ source_call_id: "t" }] } });
+  expect(agents[1]?.reasoning_content).toBe("thinking");
+  expect(agents[1]?.metrics).toBeUndefined();
+});
+
+test.each(["relay", "checkpoint", "native"])("preserves verified frames on an outer deadline with %s", async source => {
+  const controller = new AbortController();
+  const value = await context("outer", controller.signal);
+  const [first, second] = machineFrames();
+  const data = Buffer.from(lines([{ ...first, payload: { execution_id: "main", delta: "你好 secret" } }, second]) + '{"type":');
+  const counts = { inputTokens: 20, outputTokens: 9, totalTokens: 29, cacheReadTokens: 8, reasoningTokens: 3 };
+  const usage = source === "relay" ? { ...counts, modelUsage: { main: counts } } : counts;
+  const ledger = JSON.stringify({ requests: 2, reported: 2, usage });
+  if (source === "checkpoint") await writeFile(join(value.paths.execution, "model-usage.json"), ledger);
+  const { handle } = processHandle({ stderr: source === "relay" ? "log\nEVALUATOR_MODEL_USAGE " + ledger + "\n" : "" });
+  handle.stdout = (async function* () {
+    for (const byte of data) yield Uint8Array.of(byte);
+    controller.abort(new DOMException("solve deadline", "TimeoutError"));
+    throw new Error("pipe closed");
+  })();
+  const expected = source === "native" ? { inputTokens: 12, outputTokens: 5, totalTokens: 17 } : usage;
+  await expect(consumeJiuwenswarm(handle, value, "secret", { maxEnvelopeBytes: 4096, maxStderrBytes: 2 }))
+    .rejects.toMatchObject({ code: "SOLVER_AGENT_TIMEOUT", partial: { finalText: "", usage: expected, observations: { incomplete: true } } });
+  const session = await readFile(join(value.paths.execution, "session.jsonl"), "utf8");
+  expect(session).not.toContain("secret");
+  const records = session.trim().split("\n").map(line => JSON.parse(line));
+  expect(records[0].events).toHaveLength(2);
+  expect(records[1].usage).toEqual(expected);
+  const doc = JSON.parse(await readFile(join(value.paths.execution, "trajectory.json"), "utf8")) as AtifTrajectory;
+  expect(doc.extra).toMatchObject({ status: "failed", complete: false });
+  expect(doc.steps.at(-1)?.extra?.details).toMatchObject({ code: "SOLVER_AGENT_TIMEOUT" });
+  expect(doc.steps.filter(step => step.source === "agent")).toMatchObject([
+    { message: "你好 [redacted]", metrics: { prompt_tokens: 12, completion_tokens: 5 } },
+  ]);
+  expect(doc.final_metrics.extra?.total_tokens).toBe(expected.totalTokens);
+});
+
+test("a prefix without a terminal frame never succeeds or accepts records after a sequence gap", async () => {
+  const value = await context("gap");
+  const [first, second, result] = machineFrames();
+  const stdout = lines([first, second, { ...first, sequence: 7 }, { ...result, output: "untrusted" }]);
+  await expect(consumeJiuwenswarm(processHandle({ stdout }).handle, value, "")).rejects
+    .toMatchObject({ code: "SOLVER_PROTOCOL_INVALID", partial: { usage: { totalTokens: 17 } } });
+  const session = await readFile(join(value.paths.execution, "session.jsonl"), "utf8");
+  expect(session).not.toContain("untrusted");
+});
+
+test("counts distinct native rounds once when the ledger and terminal summary are missing", async () => {
+  const [first, second] = machineFrames();
+  const stdout = lines([first, second,
+    { ...first, sequence: 2, event_type: "chat.llm_call_start", payload: {} },
+    { ...first, sequence: 3 }, { ...second, sequence: 4 },
+    { ...first, sequence: 5, event_type: "chat.llm_call_start", payload: {} },
+    { ...first, sequence: 6 }, { ...second, sequence: 7 }, { ...second, sequence: 8 },
+  ]);
+  const value = await context("native-prefix");
+  await expect(consumeJiuwenswarm(processHandle({ stdout }).handle, value, "")).rejects
+    .toMatchObject({ code: "SOLVER_PROTOCOL_INVALID", partial: {
+      usage: { inputTokens: 24, outputTokens: 10, totalTokens: 34 },
+      observations: { incomplete: true, tokenAccounting: { complete: false } },
+    } });
+  const doc = JSON.parse(await readFile(join(value.paths.execution, "trajectory.json"), "utf8")) as AtifTrajectory;
+  expect(doc.steps.filter(step => step.metrics)).toHaveLength(2);
+  expect(doc.final_metrics.extra?.total_tokens).toBe(34);
 });

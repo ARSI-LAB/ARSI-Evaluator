@@ -1,23 +1,7 @@
-import { readFile, stat } from "node:fs/promises";
-import { checkedPath } from "../../../core/artifacts/artifacts.js";
-import { usageSnapshot } from "../../../runtimes/shared/model-usage.js";
+import { readUsageCheckpoint } from "../../../runtimes/shared/model-usage.js";
 import { readAtif } from "../../../core/artifacts/read-atif.js";
 import type { AttemptRecord, Usage } from "../../../core/contracts/result.js";
 import type { AttemptStepResult, SolveResult } from "../contracts/result.js";
-
-async function interruptedUsage(root: string): Promise<{ usage: Usage; complete: boolean } | undefined> {
-  try {
-    const path = await checkedPath(root, "agent/model-usage.json");
-    const info = await stat(path);
-    if (!info.isFile() || info.size > 4096) return;
-    const snapshot = usageSnapshot(JSON.parse(await readFile(path, "utf8")));
-    if (snapshot?.reported || snapshot?.provisional) {
-      const { inputTokens, outputTokens, totalTokens } = snapshot.usage;
-      if (inputTokens !== undefined && outputTokens !== undefined && totalTokens !== undefined)
-        return { usage: { ...snapshot.usage, inputTokens, outputTokens, totalTokens }, complete: snapshot.requests === snapshot.reported };
-    }
-  } catch { /* Optional checkpoint may be absent or invalid. Keep ATIF evidence. */ }
-}
 
 /** Sum only persisted provider usage, never infer server consumption from request duration. */
 export async function collectAttemptAccounting(
@@ -59,11 +43,11 @@ export async function collectAttemptAccounting(
     && typeof accounting.complete === "boolean") {
     return { usage: record.solve.usage, cost, currency: cost === null ? null : "USD", complete: accounting.complete && !incomplete };
   }
-  // Scoring a timed-out workspace supplies an empty, incomplete solve.
+  // Recover counters when the runtime did not deliver a final ledger.
   // A combined trajectory already includes its step-local checkpoints.
   if (!record.steps?.length && (!record.solve || incomplete)) {
-    const checkpoint = await interruptedUsage(root);
-    if (checkpoint && (checkpoint.complete || !authoritative ||
+    const checkpoint = await readUsageCheckpoint(root);
+    if (checkpoint && (checkpoint.requests === checkpoint.reported || !authoritative ||
         (checkpoint.usage.totalTokens ?? 0) >= (usage.totalTokens ?? 0))) {
       return { usage: checkpoint.usage, cost, currency: cost === null ? null : "USD", complete: false };
     }

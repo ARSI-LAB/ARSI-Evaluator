@@ -46,8 +46,6 @@ export async function resolveJiuwenswarmPython(command: string): Promise<string>
     throw new JiuwenswarmRuntimeError("ENV_RUNTIME_INSTALL_FAILED", "JiuwenSwarm requires the Python interpreter beside its process CLI entry point");
   return python;
 }
-/** Default headless task deadline; solver.config.jiuwenswarmTimeoutSeconds can override it. */
-export const JIUWENSWARM_TIMEOUT_SECONDS = 600;
 
 /** In-image asset layout for the docker solver image. */
 export const JIUWENSWARM_DOCKER_RESOURCES_TARGET = "resources";

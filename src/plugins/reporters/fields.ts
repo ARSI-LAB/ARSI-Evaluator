@@ -132,10 +132,13 @@ export function renderMetrics(metrics: MetricResults, rendered: readonly string[
     lines.push("");
     const models = scopes.map(scope => object(scope?.modelUsage));
     const names = new Set(models.flatMap(group => Object.keys(group ?? {})));
-    if (names.size) {
+    const missing = scopes.map(scope => scope?.unattributedTokens);
+    const showMissing = missing.some(value => typeof value === "number" && value > 0);
+    if (names.size || showMissing) {
       lines.push("#### 按模型统计", "", "| 模型 | 最终结果 Token | 运行累计 Token |", "| --- | ---: | ---: |");
       for (const name of [...names].sort())
         lines.push(`| ${escaped(name)} | ${models.map(group => number(object(group?.[name])?.totalTokens)).join(" | ")} |`);
+      if (showMissing) lines.push("| **未归属** | " + missing.map(value => number(value)).join(" | ") + " |");
       lines.push("");
     }
   }

@@ -1,6 +1,7 @@
 import { harnessOptions } from "../configuration.js";
 import type { EvaluationProtocol } from "../../../core/contracts/protocol.js";
 import type { PreparedTask } from "../contracts/task.js";
+import { plainObject } from "../../../core/validation/json.js";
 import { EvaluatorError } from "../../../core/errors/evaluator-error.js";
 import { isStreamTaskRetryEligible } from "../execution/automatic-retry.js";
 import { materializeHarness } from "../execution/materialize.js";
@@ -46,10 +47,14 @@ export const harnessProtocol: EvaluationProtocol<PreparedTask, HarnessResult> = 
     if (stage !== "solve") return undefined;
     return {
       code: "SOLVER_AGENT_TIMEOUT", result: { solve: null, verdict: null },
-      // The last completed step's answer is not an answer to the entire task.
-      withEvidence: ({ steps, task, inputAttachments }) => ({
-        solve: null, verdict: null, ...(steps && { steps }), ...(task && { task }), ...(inputAttachments && { inputAttachments }),
-      }),
+      withEvidence: ({ solve, steps, task, inputAttachments }) => {
+        // Preserve a single interrupted solve's counters. Step answers stay on their own steps.
+        const partial = !steps && solve?.finalText === "" && plainObject(solve.observations) && solve.observations.incomplete === true;
+        return {
+          solve: partial ? solve : null, verdict: null,
+          ...(steps && { steps }), ...(task && { task }), ...(inputAttachments && { inputAttachments }),
+        };
+      },
     };
   },
   incompleteEvidence(facts, missing) {

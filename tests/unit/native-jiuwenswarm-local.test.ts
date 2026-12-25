@@ -129,7 +129,11 @@ describe("native jiuwenswarm local preparation", () => {
     } finally { await solver.dispose(); }
   });
 
-  it.each([undefined, 1200])("launches UTF-8 jiuwenswarm-process with timeout override %s", async timeoutSeconds => {
+  it.each([
+    { timeoutSeconds: undefined, remaining: 28_800_000, expected: 28_800 },
+    { timeoutSeconds: 1200, remaining: 28_800_000, expected: 1200 },
+    { timeoutSeconds: 1200, remaining: 31_500, expected: 32 },
+  ])("caps the CLI timeout at $expected seconds", async ({ timeoutSeconds, remaining, expected }) => {
     const digest = (await verifyResources(fixtureBundle,"jiuwenswarm")).digest;
     const paths = await agentPaths("jiuwenswarm-local-");
     const python = join(paths.runtimeRoot, "jiuwenswarm/home", process.platform === "win32" ? "Scripts/python.exe" : "bin/python");
@@ -143,7 +147,7 @@ describe("native jiuwenswarm local preparation", () => {
       const solver = localSolver(timeoutSeconds);
       await solver.provenance(signal);
       const prepared = await solver.prepare(session, attemptContext(paths));
-      await prepared.solve({ id: "test:0", prompt: "hello" }, attemptContext(paths)).catch(() => {});
+      await prepared.solve({ id: "test:0", prompt: "hello" }, { ...attemptContext(paths), remainingMs: () => remaining }).catch(() => {});
       await prepared.dispose?.(signal);
 
       const verify = started.find(spec => spec.args[0]?.endsWith("install.mjs"));
@@ -162,7 +166,7 @@ describe("native jiuwenswarm local preparation", () => {
       expect(solve?.cwd).toBe(state);
       expect(JSON.parse(String(solve?.input)).run).toEqual({
         schema_version: "0.1", type: "run", input: "hello", workspace: { cwd: "/workspace" },
-        timeout_seconds: timeoutSeconds ?? 600,
+        timeout_seconds: expected,
       });
       expect(solve?.env).toMatchObject({
         PYTHONIOENCODING: "utf-8",

@@ -9,7 +9,7 @@ from pathlib import Path
 
 
 @contextmanager
-def model_relay(endpoint, key):
+def model_relay(endpoint, key, *, drain_nonstream=False):
     entry = Path(__file__).resolve().parent / "python-relay.mjs"
     node = os.environ.pop("EVALUATOR_RELAY_NODE")
     with subprocess.Popen(
@@ -32,7 +32,7 @@ def model_relay(endpoint, key):
                 print("\nEVALUATOR_MODEL_USAGE " + json.dumps(snapshot), file=sys.__stderr__, flush=True)
 
         try:
-            print(json.dumps({"baseUrl": endpoint, "apiKey": key}), file=process.stdin, flush=True)
+            print(json.dumps({"baseUrl": endpoint, "apiKey": key, "drainNonstream": drain_nonstream}), file=process.stdin, flush=True)
             service = json.loads(process.stdout.readline())
             for name in ("NO_PROXY", "no_proxy"):
                 os.environ[name] = ",".join(filter(None, (os.environ.get(name), "127.0.0.1")))

@@ -1,3 +1,4 @@
+import { consumeJiuwenswarm } from "../../src/runtimes/jiuwenswarm/protocol.js";
 import { reporting as contribution } from "../../src/domains/harness/reporting.js";
 import { testUnits } from "../fixtures/results/units.js";
 import { harnessResult } from "../../src/domains/harness/result.js";
@@ -90,6 +91,46 @@ test("runTask without an explicit whole-task budget can solve past the old 300-s
       value.components, source, new AbortController().signal);
     expect(record.executionStatus).toBe("completed");
   } finally { vi.useRealTimers(); }
+});
+
+test.each([true, false])("JiuwenSwarm deadline keeps known usage with grading=%s", async grade => {
+  const value = await fixture();
+  value.config.experiment.run.unitIds = ["a"];
+  value.config.experiment.run.timeoutSeconds = 3600;
+  value.config.experiment.protocolOptions = { scoreAfterSolveTimeout: grade, ...(grade && { solveTimeoutSeconds: 1800 }) };
+  const prepare = value.components.benchmark.prepare.bind(value.components.benchmark);
+  value.components.benchmark.prepare = async (...args) => ({ ...await prepare(...args), phaseTimeoutSeconds: { solve: 28_800 } });
+  const counts = { inputTokens: 600, outputTokens: 60, totalTokens: 660, cacheReadTokens: 500, reasoningTokens: 42 };
+  const usage = { ...counts, modelUsage: { main: counts } };
+  let remaining = 0;
+  value.components.solver.solve = async (_input, _session, context) => {
+    remaining = context.remainingMs?.() ?? 0;
+    const result = { schema_version: "0.1", sequence: 0, type: "result", request_id: "r", session_id: "s",
+      status: "timed_out", exit_code: 124, error: { code: "TIMEOUT", message: "Timed out" },
+      usage: { input_tokens: 600, output_tokens: 60, total_tokens: 660 } };
+    await writeFile(join(context.paths.execution, "model-usage.json"), JSON.stringify({ requests: 3, reported: 2, usage: counts }));
+    return consumeJiuwenswarm({
+      stdout: (async function* () { yield Buffer.from(JSON.stringify(result) + "\n"); })(),
+      stderr: (async function* () { yield Buffer.from("EVALUATOR_MODEL_USAGE " +
+        JSON.stringify({ requests: 3, reported: 2, usage }) + "\n"); })(),
+      done: Promise.resolve({ code: 124, signal: null }), async stop() {},
+    }, context, "");
+  };
+  const result = await runEngine({ ...value, signal: new AbortController().signal });
+  const limit = (grade ? 1800 : 3600) * 1000;
+  expect(remaining).toBeGreaterThan(limit - 10_000);
+  expect(remaining).toBeLessThanOrEqual(limit);
+  expect(result.records[0]).toMatchObject({
+    executionStatus: grade ? "completed" : "timed-out", assessment: { status: "valid", passed: grade },
+    result: { payload: { solve: { finalText: "", usage, observations: { incomplete: true } } } },
+    accounting: { complete: false, modelUsage: usage.modelUsage, observations: expect.arrayContaining([
+      expect.objectContaining({ id: "totalTokens", value: 660 }),
+    ]) },
+  });
+  const report = renderMarkdown(result, {});
+  expect(report).toContain("因超时终止 " + (grade ? "0" : "1"));
+  expect(report).toContain("Agent 解题超时 1，其中超时后完成评分 " + (grade ? "1" : "0"));
+  expect(report).toContain("| 答对 / 答错 | " + (grade ? "1" : "0") + " / 0 |");
 });
 
 test("a run can force a valid zero after solve timeout and skip the task on resume", async () => {
@@ -218,6 +259,8 @@ test.each(["partial", "missing-session", "missing-trajectory", "export-failure"]
     expect(record.accounting).toMatchObject({ complete: false, observations: expect.arrayContaining([
       expect.objectContaining({ id: "totalTokens", value: 660, complete: false }),
     ]) });
+    expect(harnessResult(record)?.solve).toMatchObject({ observations: { incomplete: true },
+      usage: { inputTokens: 600, outputTokens: 60, totalTokens: 660 } });
     if (evidence === "export-failure") {
       expect(record).toMatchObject({ executionStatus: "failed", assessment: { status: "unavailable" }, result: { payload: { verdict: null } }, cleanupStatus: "cleaned" });
       expect(value.events).not.toContain("verify");
@@ -320,4 +363,58 @@ test("Ray infrastructure cancellation cannot be misclassified by an aborting har
     configFingerprint: storeRun.configFingerprint }), value.components, source, controller.signal);
   expect(result).toMatchObject({ executionStatus: "failed", result: { payload: { verdict: null } } });
   expect(computeSuccessRate(await value.components.store.snapshot())).toMatchObject({ denominator: 0, invalid: 1 });
+});
+
+test.each(["outer-graded", "outer-ungraded", "unit-deadline", "failed"])("JiuwenSwarm %s preserves relay details through collection", async scenario => {
+  const value = await fixture();
+  value.config.experiment.run.unitIds = ["a"];
+  const failed = scenario === "failed";
+  const grade = scenario === "outer-graded";
+  const unitDeadline = scenario === "unit-deadline";
+  if (unitDeadline) value.config.experiment.run.timeoutSeconds = 0.5;
+  value.config.experiment.protocolOptions = { scoreAfterSolveTimeout: grade, solveTimeoutSeconds: failed || unitDeadline ? 10 : 0.2 };
+  const counts = { inputTokens: 20, outputTokens: 9, totalTokens: 29, cacheReadTokens: 8, reasoningTokens: 3 };
+  const usage = { ...counts, modelUsage: { main: counts } };
+  value.components.solver.solve = async (_input, _session, context) => {
+    const base = { schema_version: "0.1", request_id: "r", session_id: "s" };
+    const event = { ...base, sequence: 0, type: "event", event_type: "chat.delta", payload: { delta: "work", execution_id: "main" } };
+    const terminal = { ...base, sequence: 1, type: "result", status: "failed", exit_code: 1, output: "work",
+      error: { code: "RUNTIME_FAILED", message: "native failure" }, usage: { input_tokens: 12, output_tokens: 5, total_tokens: 17 } };
+    const stopped = Promise.withResolvers<void>();
+    if (failed) stopped.resolve();
+    return consumeJiuwenswarm({
+      stdout: (async function* () {
+        yield Buffer.from(JSON.stringify(event) + "\n");
+        await stopped.promise;
+        if (failed) yield Buffer.from(JSON.stringify(terminal) + "\n");
+      })(),
+      stderr: (async function* () {
+        await stopped.promise;
+        yield Buffer.from("EVALUATOR_MODEL_USAGE " + JSON.stringify({ requests: 2, reported: 2, usage }) + "\n");
+      })(),
+      done: stopped.promise.then(() => ({ code: failed ? 1 : null, signal: failed ? null : "SIGTERM" })),
+      async stop() { stopped.resolve(); },
+    }, context, "");
+  };
+  const result = await runEngine({ ...value, signal: new AbortController().signal });
+  const attempt = result.records[0];
+  expect(attempt).toMatchObject({
+    executionStatus: failed ? "failed" : grade ? "completed" : "timed-out",
+    errors: expect.arrayContaining([expect.objectContaining({ code: failed ? "INTERNAL_ERROR" : "SOLVER_AGENT_TIMEOUT" })]),
+    result: { payload: { solve: { finalText: "", usage, observations: { incomplete: true } } } },
+    accounting: { complete: false, modelUsage: usage.modelUsage, observations: expect.arrayContaining([
+      expect.objectContaining({ id: "totalTokens", value: 29 }),
+    ]) },
+  });
+  expect(value.events.includes("verify")).toBe(grade);
+  if (!attempt) throw new Error("missing attempt");
+  const directory = join(value.config.experiment.output.directory, result.run.runId, resultDirectory(result.run, attempt.key), "agent");
+  const atif = JSON.parse(await readFile(join(directory, "trajectory.json"), "utf8"));
+  expect(atif).toMatchObject({
+    extra: { status: "failed", complete: false },
+    final_metrics: { total_prompt_tokens: 20, total_completion_tokens: 9, total_cached_tokens: 8, extra: { total_tokens: 29 } },
+  });
+  expect(atif.steps.at(-1).extra.details.code).toBe(failed ? "INTERNAL_ERROR" : "SOLVER_AGENT_TIMEOUT");
+  const session = await readFile(join(directory, "session.jsonl"), "utf8");
+  expect(JSON.parse(session.trim().split("\n").at(-1) ?? "{}").usage).toEqual(usage);
 });

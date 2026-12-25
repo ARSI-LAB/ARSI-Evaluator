@@ -147,7 +147,11 @@ it("an explicit service effort selects the native JiuwenSwarm model preset", asy
 });
 
 describe("native jiuwenswarm docker preparation", () => {
-  it.each([undefined, 1200])("prepares the baked resources and launches with timeout override %s", async timeoutSeconds => {
+  it.each([
+    { timeoutSeconds: undefined, remaining: 28_800_000, expected: 28_800 },
+    { timeoutSeconds: 1200, remaining: 28_800_000, expected: 1200 },
+    { timeoutSeconds: 1200, remaining: 31_500, expected: 32 },
+  ])("caps the CLI timeout at $expected seconds", async ({ timeoutSeconds, remaining, expected }) => {
     const digest = (await verifyResources(fixtureBundle,"jiuwenswarm")).digest;
     const { session, started, solveSpec, uploaded } = fakeDockerSession({
       verifyDigest: digest,
@@ -169,7 +173,7 @@ describe("native jiuwenswarm docker preparation", () => {
         stream_first_chunk_timeout: 180, stream_idle_timeout: 120, custom_headers: {} });
       expect(uploaded[0]).not.toContain("secret-key");
       // An empty protocol stream makes consumeJiuwenswarm fail, which is fine here.
-      await prepared.solve({ id: "test:0", prompt: "hello" }, attemptContext(paths)).catch(() => {});
+      await prepared.solve({ id: "test:0", prompt: "hello" }, { ...attemptContext(paths), remainingMs: () => remaining }).catch(() => {});
       await prepared.dispose?.(signal);
 
       const verify = started.find(spec => spec.args[0]?.endsWith("install.mjs"));
@@ -191,7 +195,7 @@ describe("native jiuwenswarm docker preparation", () => {
       expect(solve?.cwd).toBe(state);
       expect(JSON.parse(String(solve?.input)).run).toEqual({
         schema_version: "0.1", type: "run", input: "hello", workspace: { cwd: "/workspace" },
-        timeout_seconds: timeoutSeconds ?? 600,
+        timeout_seconds: expected,
       });
       expect(solve?.env).toMatchObject({
         JIUWENSWARM_DATA_DIR: state,

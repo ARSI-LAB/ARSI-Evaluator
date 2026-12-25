@@ -1,6 +1,6 @@
 import type { ReportContributor } from "../../core/contracts/reporter.js";
 import { harnessResult } from "./result.js";
-import { evaluationPassed, isEvaluationComplete, isInvalidEvaluation, attemptTimeoutKind } from "../../core/results/evaluation-outcome.js";
+import { evaluationPassed, isEvaluationComplete, isInvalidEvaluation } from "../../core/results/evaluation-outcome.js";
 import type { ReportBlock } from "../../core/contracts/reporter.js";
 
 export const reporting = {
@@ -12,14 +12,16 @@ export const reporting = {
   },
   sections({ snapshot }) {
     const records = snapshot.records;
+    const timeouts = records.filter(record => record.errors.some(error => error.code === "SOLVER_AGENT_TIMEOUT"));
+    const graded = records.filter(record => record.executionStatus === "completed" && isEvaluationComplete(record));
+    const continued = timeouts.filter(record => isEvaluationComplete(record) && harnessResult(record)?.verdict != null);
     const blocks: ReportBlock[] = [
-      { type: "table", columns: ["判分", "数量"], rows: [["答对 / 答错 / 解题超时", [
-        records.filter(record => isEvaluationComplete(record) && evaluationPassed(record) === true).length,
-        records.filter(record => isEvaluationComplete(record) && record.executionStatus === "completed" && evaluationPassed(record) === false).length,
-        records.filter(record => attemptTimeoutKind(record) === "agent").length,
+      { type: "table", columns: ["判分", "数量"], rows: [["答对 / 答错", [
+        graded.filter(record => evaluationPassed(record) === true).length,
+        graded.filter(record => evaluationPassed(record) === false).length,
       ].join(" / ")]] },
-      { type: "text", text: "Agent 解题超时 " + records.filter(record => attemptTimeoutKind(record) === "agent").length +
-        "；无效 " + records.filter(isInvalidEvaluation).length + "。" },
+      { type: "text", text: "Agent 解题超时 " + timeouts.length + "，其中超时后完成评分 " + continued.length +
+        "（已计入判分）。无效 " + records.filter(isInvalidEvaluation).length + "。" },
     ];
     const fallbackScores = records.flatMap(record => {
       const details = harnessResult(record)?.verdict?.details;
