@@ -1,9 +1,10 @@
 /** HTML rendering: the live dashboard and the offline single-file snapshot. */
+import { randomBytes } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { feedbackPayload } from "./routes-query.js";
 import { runMetrics } from "./run-metrics.js";
-import { sanitizeSnapshot, snapshotSummary, snapshotTrace } from "./snapshot-privacy.js";
+import { sanitizeSnapshot, type SnapshotDisclosure } from "./snapshot-privacy.js";
 import { RT } from "./runtime.js";
 import { replyJson, type Reply } from "./server.js";
 
@@ -111,13 +112,20 @@ function sourceStamp(paths: string[]): string {
   return paths.map(path => String(statSync(path).mtimeMs)).join("|");
 }
 
-function compose(snapshotScript = ""): string {
+function compose(payload?: string): string {
   const directory = viewDir();
   const read = (name: string): string => readFileSync(join(directory, name), "utf8");
+  // Recorded messages and tool output can contain arbitrary markup. An offline
+  // snapshot needs only its own two scripts, inline styling and data images.
+  const nonce = payload === undefined ? "" : randomBytes(18).toString("base64");
+  const script = nonce ? `<script nonce="${nonce}">` : "<script>";
+  const snapshotScript = nonce ? `${script}window.__SNAPSHOT__=${payload};</script>\n` : "";
+  const policy = nonce ? `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'"/>` : "";
   // Function replacements keep "$" sequences in the payload literal.
   const html = read("index.html")
+    .replace("<head>", () => `<head>${policy}`)
     .replace(CSS_SLOT, () => `<style>\n${read("view.css")}\n</style>`)
-    .replace(JS_SLOT, () => `${snapshotScript}<script>\n${JS_FILES.map(read).join("\n")}\n</script>`);
+    .replace(JS_SLOT, () => `${snapshotScript}${script}\n${JS_FILES.map(read).join("\n")}\n</script>`);
   return html;
 }
 
@@ -142,10 +150,11 @@ export function renderLivePage(): string {
   return PAGE_CACHE.html;
 }
 
-/** Inlines the snapshot payload; "</" is escaped so data cannot close the script block early. */
+/** Avoid both script end tags and the HTML parser's escaped script states in captured code. */
 export function renderSnapshot(snapshot: unknown): string {
-  const payload = JSON.stringify(snapshot).replaceAll("</", "<\\/");
-  return compose(`<script>window.__SNAPSHOT__=${payload};</script>\n`);
+  const payload = JSON.stringify(snapshot).replaceAll("<", "\\u003c")
+    .replaceAll("\u2028", "\\u2028").replaceAll("\u2029", "\\u2029");
+  return compose(payload);
 }
 
 export function index(): Reply {
@@ -156,34 +165,35 @@ export function index(): Reply {
 }
 
 /** Single-file HTML snapshot with feedback and trace payloads inlined. */
-export function exportSnapshot(epoch: string, traces: boolean, lang: "en" | "zh" = "en"): Reply {
+export function exportSnapshot(epoch: string, traces: boolean, lang: "en" | "zh" = "en",
+  disclosure: SnapshotDisclosure = "full"): Reply {
   if (RT.store === null) return replyJson({ error: "store disabled" }, 503);
   const result = feedbackPayload(epoch, null, lang, true);
   if (!result.ok) return replyJson({ error: result.error }, result.status);
   const feedback = result.body;
   const conclusion = asObject(feedback.conclusion);
-  const snapshot: Record<string, unknown> = {
-    epoch: feedback.epoch ?? epoch,
-    disclosure: "public",
+  const runId = String(feedback.epoch ?? epoch);
+  const snapshot = sanitizeSnapshot({
+    epoch: runId,
     exported_at: new Date().toISOString().replace(/\.\d{3}Z$/u, "Z"),
     schema_version: conclusion.schema_version,
     rules_version: asObject(conclusion.engine).rules_version,
     feedback,
-  };
-  snapshot.rewards = RT.db.attemptLabels(String(snapshot.epoch), traces);
-  snapshot.observations = runMetrics(RT.db, String(snapshot.epoch), { limit: 200 });
-  if (traces) {
-    const rows = RT.db.listTraces(String(snapshot.epoch));
-    snapshot.docs = rows.map(row => row.kind === "trajectory" ? snapshotTrace(row.payload) : snapshotSummary(row.payload));
-    snapshot.sessions = rows.map(row => row.session);
-  }
-  const short = String(snapshot.epoch).slice(0, 8);
+    rewards: RT.db.attemptLabels(runId, traces),
+    observations: runMetrics(RT.db, runId, { limit: 200 }),
+  }, {
+    disclosure,
+    traces: traces ? RT.db.listTraces(runId) : null,
+    secrets: [RT.cfg.token, process.env.TRACER_LLM_API_KEY, process.env.MODEL_API_KEY],
+  });
+  const short = String(snapshot.epoch).slice(0, 8).replace(/[^\w-]/gu, "_");
+  const mode = !traces ? "metrics" : disclosure === "full" ? "full" : "redacted";
   return {
-    text: renderSnapshot(sanitizeSnapshot(snapshot)),
+    text: renderSnapshot(snapshot),
     headers: {
       "cache-control": "no-store",
       "content-type": "text/html; charset=utf-8",
-      "content-disposition": `attachment; filename="tracer-${short}-snapshot.html"`,
+      "content-disposition": `attachment; filename="tracer-${short}-snapshot-${mode}.html"`,
     },
   };
 }

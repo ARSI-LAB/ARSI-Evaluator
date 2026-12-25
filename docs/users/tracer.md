@@ -82,7 +82,18 @@ An attempt can have a token total even when a request did not report usage. The 
 
 Bounded asynchronous previews can skip or combine updates. Judgments and verification details come from committed results. Collection of authorized lightweight evidence also works with `--tracer` off. Import the saved run or use the [read-only SDK](sdk.md#read-harness-evidence-by-unit).
 
-Shareable HTML snapshots retain public task descriptions, scores, approved verification and resource evidence, step links and timing. They omit session messages, reasoning, tool arguments and raw tool results. Feedback uses rules and export makes no model call. Check dataset permissions and public prompts before sharing. Restrict access to full run directories, which may contain original sessions and reference answers.
+### Export an offline snapshot
+
+Select a run, choose the content next to **Export Snapshot**, then download the single HTML file. Open it offline in a browser. Both modes retain public task descriptions, scores, approved verification and resource evidence, step links and timing. Feedback uses rules. Export makes no model call.
+
+| Mode | Trajectory content | Filename suffix |
+| --- | --- | --- |
+| **Full trajectory** (default) | Includes recorded messages, reasoning, tool arguments and results for local review | `-full.html` |
+| **Redacted for sharing** | Removes that content from the file and keeps tool names, call relationships and execution status | `-redacted.html` |
+
+Both modes mask recognized API keys, authentication headers, passwords and tokens. Restrict access to full snapshots. They can still contain code, file paths and unrecognized sensitive text. Before sharing, choose **Redacted for sharing** and check dataset permissions and public prompts. Export cannot restore missing or truncated data. To replace an older redacted snapshot, export again from the original run directory or a Collector that still holds the trajectory.
+
+For HTTP clients, `GET /v1/export?epoch=<run-id>` defaults to a full trajectory. Append `&redact=1` for a redacted snapshot or `&traces=0` to omit all trajectories. Set `redact=1` explicitly in automated sharing scripts.
 
 ### Compare two runs
 

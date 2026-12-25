@@ -1,5 +1,7 @@
 import { publicEvidencePrompt, publicEvidenceText } from "arsi-evaluator";
+import { credentialField, MASK, snapshotRedactor } from "./snapshot-credentials.js";
 
+export type SnapshotDisclosure = "full" | "public";
 type Row = Record<string, unknown>;
 function object(value: unknown): Row {
   return value && typeof value === "object" && !Array.isArray(value) ? Object.fromEntries(Object.entries(value)) : {};
@@ -90,27 +92,67 @@ function answerTiming(value: unknown) {
   return { requestId, turn, finalTextMs, truncated };
 }
 
-/** Never whitelist a field by name alone. Only traverse these actual array/object paths. */
-function sanitize(input: unknown, path: string): unknown {
-  if (Array.isArray(input)) return input.map(item => sanitize(item, path + "[]"));
-  if (input && typeof input === "object") {
-    const fields: [string, unknown][] = [];
-    for (const [key, item] of Object.entries(input)) {
-      if (key === "answer" && path === ".observations.attempts.items[]") {
-        const timing = answerTiming(item);
-        if (timing) fields.push([key, timing]);
-        continue;
-      }
-      if (/^(?:answer|referenceAnswer|reference_answer|hiddenTests|verificationLog|verdict_details|raw|native_events|reasoning_content|final_text|llm_error|artifacts|password|api_?key|authorization|secret)$/iu.test(key)) continue;
-      const next = /^\w+$/u.test(key) ? path + "." + key : "!";
-      fields.push([publicEvidenceText(key), sanitize(item, next)]);
-    }
-    return Object.fromEntries(fields);
-  }
-  if (path === ".rewards[].harness.task.inputs[].prompt" && typeof input === "string") return publicEvidencePrompt(input);
-  return typeof input === "string" ? publicEvidenceText(input) : input;
+type Scope = "metadata" | "trajectory" | "content";
+
+interface SnapshotOptions {
+  disclosure?: SnapshotDisclosure;
+  traces?: readonly Row[] | null;
+  secrets?: readonly (string | undefined)[];
 }
 
-export function sanitizeSnapshot(input: unknown): unknown {
-  return sanitize(input, "");
+export function sanitizeSnapshot(input: Row, options: SnapshotOptions = {}): Row {
+  const { disclosure = "public", traces, secrets = [] } = options;
+  const redact = snapshotRedactor(secrets);
+
+  function sanitize(value: unknown, path: string, scope: Scope): unknown {
+    if (Array.isArray(value)) {
+      return value.map((item, index) => {
+        // Header tuples and command argument lists can put the key and value in separate entries.
+        const previous: unknown = value[index - 1];
+        if (typeof previous === "string" && credentialField(previous)) return MASK;
+        return sanitize(item, path + "[]", scope);
+      });
+    }
+    if (value && typeof value === "object") {
+      const fields: [string, unknown][] = [];
+      const name = "name" in value ? value.name : "key" in value ? value.key : undefined;
+      for (const [key, item] of Object.entries(value)) {
+        if (scope === "metadata" && key === "answer" && path === ".observations.attempts.items[]") {
+          const timing = answerTiming(item);
+          if (timing) fields.push([key, timing]);
+          continue;
+        }
+        if (/^(?:reference_?answer|hidden_?tests|verification_?log|verdict_?details|native_events|llm_error)$/iu.test(key)) continue;
+        if (scope !== "content" && /^(?:answer|raw|artifacts)$/iu.test(key)) continue;
+        if (scope === "metadata" && /^(?:reasoning_content|final_text)$/iu.test(key)) continue;
+        const safeKey = scope === "metadata" ? publicEvidenceText(redact(key)) : redact(key);
+        if (credentialField(key) || (key === "value" && typeof name === "string" && credentialField(name))) {
+          if (scope !== "metadata") fields.push([safeKey, MASK]);
+          continue;
+        }
+        const next = /^\w+$/u.test(key) ? path + "." + key : "!";
+        const content = scope === "trajectory" && /^(?:arguments|message|content|reasoning_content)$/u.test(key);
+        fields.push([safeKey, sanitize(item, next, content ? "content" : scope)]);
+      }
+      return Object.fromEntries(fields);
+    }
+    if (typeof value !== "string") return value;
+    const text = redact(value);
+    if (scope !== "metadata") return text;
+    return path === ".rewards[].harness.task.inputs[].prompt" ? publicEvidencePrompt(text) : publicEvidenceText(text);
+  }
+
+  // The store's document kind selects the policy. Content cannot opt itself
+  // into full disclosure by supplying a "steps" or "disclosure" field.
+  const result = object(sanitize(input, "", "metadata"));
+  result.disclosure = disclosure;
+  if (traces) {
+    result.docs = traces.map(({ kind, payload }) => {
+      if (kind !== "trajectory") return sanitize(snapshotSummary(payload), "", "metadata");
+      if (disclosure === "full") return sanitize(payload, "", "trajectory");
+      return sanitize(snapshotTrace(payload), "", "metadata");
+    });
+    result.sessions = sanitize(traces.map(row => row.session), ".sessions", "metadata");
+  }
+  return result;
 }

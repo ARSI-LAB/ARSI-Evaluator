@@ -14,6 +14,9 @@ button{background:#21262d;color:var(--txt);border:1px solid var(--line);border-r
 button:hover{background:#30363d}
 button:disabled{opacity:.45;cursor:not-allowed}
 button:disabled:hover{background:#21262d}
+.snap-export{display:inline-flex;max-width:100%}
+.snap-export select{min-width:0;background:var(--bg);color:var(--txt);border:1px solid var(--line);border-radius:6px 0 0 6px;padding:5px 8px;font-size:13px;cursor:pointer}
+.snap-export button{border-left:0;border-radius:0 6px 6px 0;white-space:nowrap}
 .epochpick{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--dim)}
 .epochpick select{background:#21262d;color:var(--txt);border:1px solid var(--line);border-radius:6px;padding:4px 8px;font-size:13px}
 /* Open run directory: the offline entry point when the store has no data. */

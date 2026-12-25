@@ -13,7 +13,14 @@
   <button id="openDir" data-online data-i18n="Open Directory" data-i18n-title="Open a directory dialog and import a run directory from anywhere">Open Directory</button>
   <button id="uploadRun" data-online data-i18n="Upload results">Upload results</button>
   <input type="file" id="runFiles" webkitdirectory multiple hidden>
-  <button id="snapBtn" data-online data-i18n="Export Snapshot" data-i18n-title="Download the current run's conclusion, metrics and trajectories as a single offline HTML file">Export Snapshot</button>
+  <div class="snap-export" data-online>
+    <select id="snapMode" aria-labelledby="snapModeLabel" data-i18n-title="Full mode includes messages, reasoning and tool content. Both modes mask recognized credentials.">
+      <option value="full" data-i18n="Full trajectory">Full trajectory</option>
+      <option value="public" data-i18n="Redacted for sharing">Redacted for sharing</option>
+    </select>
+    <button id="snapBtn" data-i18n="Export Snapshot" data-i18n-title="Download the current run's conclusion, metrics and trajectories as a single offline HTML file">Export Snapshot</button>
+    <span id="snapModeLabel" hidden data-i18n="Snapshot content">Snapshot content</span>
+  </div>
   <label class="epochpick"><span data-i18n="Run">Run</span>
     <select id="epochSel"><option value="" data-i18n="All">All</option></select>
   </label>

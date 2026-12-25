@@ -136,7 +136,8 @@ async function exportFiles(){
 // Snapshot export: let the browser download a single HTML file; no data assembly on the frontend.
 $("#snapBtn").onclick=()=>{
   if(!CUR_EPOCH){toast(tr("Select a run first"));return;}
-  location.href=apiUrl("/v1/export?epoch="+encodeURIComponent(CUR_EPOCH));
+  const redact=$("#snapMode").value==="full"?"0":"1";
+  location.href=apiUrl("/v1/export?epoch="+encodeURIComponent(CUR_EPOCH)+"&redact="+redact);
 };
 function openEpoch(j){
   const u=new URL(location.href);u.searchParams.set("epoch",j.epoch);
@@ -314,6 +315,7 @@ function syncLangBtn(){const b=document.getElementById("langBtn");if(b)b.textCon
 function snapHead(){
   const docs=(SNAP&&SNAP.docs)||[],bits=[tr("Offline snapshot")];
   if(SNAP.disclosure==="public"&&docs.length)bits.push(tr("Messages and tool content hidden"));
+  if(SNAP.disclosure==="full"&&docs.length)bits.push(tr("Full trajectory · recognized credentials masked"));
   if(SNAP.epoch)bits.push(tr("Run {id}",{id:esc(SNAP.epoch)}));
   if(SNAP.exported_at)bits.push(tr("exported at {t}",{t:esc(SNAP.exported_at)}));
   if(SNAP.rules_version!=null)bits.push(tr("Rules v{n}",{n:esc(SNAP.rules_version)}));
