@@ -15,6 +15,8 @@ function tabFromHash(){
 document.getElementById("tabs").onclick=e=>{const b=e.target.closest(".tab");if(b){AUTO_TAB=false;setTab(b.dataset.t);}};
 document.getElementById("trajList").onclick=e=>{const g=e.target.closest(".trajgroup");
   if(g){toggleTask(g.dataset.task);return;}
+  const other=e.target.closest(".case-lookup");
+  if(other){void observationView.openTrace(other.dataset.attempt,other.dataset.unit);return;}
   const b=e.target.closest(".trajitem");if(!b)return;selectTrace(+b.dataset.i);renderNav();};
 document.getElementById("expandAll").onclick=()=>{COLLAPSED.clear();render();};
 document.getElementById("collapseAll").onclick=()=>{ROWS.forEach(r=>{if(r.hasChildren)COLLAPSED.add(r.id);});render();};
@@ -91,7 +93,8 @@ $("#runFiles").onchange=async event=>{
       const primary=inventory.files.some(f=>f.kind==="trajectory"&&f.format==="atif"&&f.primary);
       const names=["files.json","allocation.json","result.json",...inventory.files.filter(f=>
         (f.kind==="trajectory"&&f.format==="atif"&&(!primary||f.primary))||f.kind==="agentx-summary"||
-        (f.kind==="runtime-observations"&&f.format==="jsonl")).map(f=>f.path)];
+        (f.kind==="runtime-observations"&&f.format==="jsonl")||
+        (f.kind==="harness-observations"&&f.format==="json"&&files.has(prefix+f.path))).map(f=>f.path)];
       const entries=names.map(name=>files.get(prefix+name));
       if(entries.some(file=>!file))throw Error(tr("No inventory found"));
       const bytes=entries.reduce((n,file)=>n+file.size,0);
@@ -310,10 +313,12 @@ function syncLangBtn(){const b=document.getElementById("langBtn");if(b)b.textCon
 // Snapshot header text is rebuilt on toggle so its labels follow the selected language too.
 function snapHead(){
   const docs=(SNAP&&SNAP.docs)||[],bits=[tr("Offline snapshot")];
+  if(SNAP.disclosure==="public"&&docs.length)bits.push(tr("Messages and tool content hidden"));
   if(SNAP.epoch)bits.push(tr("Run {id}",{id:esc(SNAP.epoch)}));
   if(SNAP.exported_at)bits.push(tr("exported at {t}",{t:esc(SNAP.exported_at)}));
   if(SNAP.rules_version!=null)bits.push(tr("Rules v{n}",{n:esc(SNAP.rules_version)}));
-  bits.push(docs.length?tr("{n} trajectories inlined",{n:docs.length}):tr("feedback only (no trajectories inlined)"));
+  bits.push(docs.length?tr("{n} trajectories inlined",{n:docs.length}):SNAP.rewards?.some(o=>o.harness)?
+    (getLang()==="zh"?"内联任务证据，无轨迹步骤":"Task evidence only, no trajectory steps"):tr("feedback only (no trajectories inlined)"));
   return bits.join(" · ");
 }
 // Backend-rendered text is language-specific, so a toggle re-renders local views and refetches the feedback payload.
@@ -338,7 +343,8 @@ function bootstrap(){
     const targetTab=tabFromHash();
     const docs=SNAP.docs||[];
     docs.forEach((d,i)=>{try{ingest(JSON.stringify(d),true,SNAP.sessions?.[i]);}catch(e){console.warn("snapshot doc skipped",e);}});
-    setTab(targetTab||(docs.length?"traj":SNAP.observations?"met":"fb"));
+    ensureRewards();showPreviews();
+    setTab(targetTab||(docs.length||TRACES.length?"traj":SNAP.observations?"met":"fb"));
     const ab=document.getElementById("analyze");
     if(ab){ab.disabled=true;ab.title=tr("Snapshot data is offline; online analysis is unavailable");}
     // The header states snapshot identity (epoch, export time, rule version) so archived runs stay reconcilable.

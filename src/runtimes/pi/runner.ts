@@ -22,10 +22,11 @@ import {
   type ResourceLoader,
 } from "@earendil-works/pi-coding-agent";
 import { InMemoryCredentialStore, type Api, type AssistantMessage } from "@earendil-works/pi-ai";
-import { mkdir, mkdtemp, readFile, readdir, stat, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readFile, readdir, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { PiObservations } from "./runtime-observations.js";
 import type { JsonValue } from "../../core/contracts/task.js";
 import type { SolveResult } from "../../domains/harness/contracts/result.js";
 import { startTiming } from "../shared/request-timing.mjs";
@@ -67,6 +68,7 @@ type TrajectorySink = Pick<TrajectoryWriter, "append" | "flush" | "close"> & Par
 
 export type RunnerOptions = {
   observeModelRequest?: ModelObserver;
+  observeRuntime?: (event: JsonValue) => void;
   modelUsage?: () => Promise<UsageSnapshot>;
   responseUsage?: ReadonlyMap<string, JsonValue>;
   createTrajectoryWriter?: (path: string, key: RunnerInput["key"]) => TrajectorySink;
@@ -110,7 +112,7 @@ function redact(value: JsonValue, secret: string): JsonValue {
   return value;
 }
 
-async function resourceLoaderFor(input: RunnerInput, settingsManager: SettingsManager, systemPrompt: string): Promise<ResourceLoader> {
+async function resourceLoaderFor(input: RunnerInput, settingsManager: SettingsManager, systemPrompt: string, serversFromFiles: string[]): Promise<ResourceLoader> {
   const noSkills = input.toolAccess?.skills === "disabled";
   const skillPaths = new Set(noSkills ? [] : input.input.skillsDirectories);
   const resources=input.piResourcesDir??input.piConfigDir;
@@ -156,6 +158,7 @@ async function resourceLoaderFor(input: RunnerInput, settingsManager: SettingsMa
           servers.some(s => s.name.toLowerCase() === server.name.toLowerCase()))
         throw new RunnerFailure("CONFIG_INVALID", "Invalid or conflicting Pi MCP resource");
       servers.push(server);
+      serversFromFiles.push(server.name);
     }
   }
   const factories = [...(input.toolAccess?.mcp !== "disabled" && servers.length ? [taskMcpExtension(servers, join(input.outputDir, "mcp.log"))] : [])];
@@ -440,7 +443,11 @@ export async function run(input: RunnerInput, options: RunnerOptions = {}): Prom
   const requiredSearch = access.webSearch === "enabled" && !useSearch ? access.webSearchTools ?? ["web_search"] : [];
   const systemPrompt = !shellPath ? SYSTEM_PROMPT : `${SYSTEM_PROMPT} The command tool is ${shell}; use ${shell === "powershell" ? "PowerShell" : "Bash"} syntax for commands.`;
   await mkdir(input.outputDir, { recursive: true });
-  const trajectory = (options.createTrajectoryWriter ?? ((path, key) => new TrajectoryWriter(path, key, 256, "simpleagent")))(
+  // The agent bind mount retains the host owner's IDs in this user namespace.
+  // Capture them once before loading task code. Local paths keep their normal owner.
+  const mount = input.outputDir === "/logs/agent" && process.getuid?.() === 0 ? await lstat(input.outputDir) : undefined;
+  const owner = mount?.isDirectory() && mount.uid !== 0 ? { uid: mount.uid, gid: mount.gid } : undefined;
+  const trajectory = (options.createTrajectoryWriter ?? ((path, key) => new TrajectoryWriter(path, key, 256, "simpleagent", owner)))(
     join(input.outputDir, "trajectory.json"),
     input.key,
   );
@@ -502,7 +509,10 @@ export async function run(input: RunnerInput, options: RunnerOptions = {}): Prom
   if (expectedMedia.length && JSON.stringify(expectedMedia) !== JSON.stringify(input.media?.map(item => item.name))) {
     throw new RunnerFailure("SOLVER_PROTOCOL_INVALID", "Prepared media does not match the task attachment order");
   }
-  const resourceLoader = await resourceLoaderFor(input, settingsManager, systemPrompt);
+  const serversFromFiles: string[] = [];
+  const resourceLoader = await resourceLoaderFor(input, settingsManager, systemPrompt, serversFromFiles);
+  const observations = (options.observeRuntime || options.observeModelRequest)
+    ? new PiObservations(input, event => options.observeRuntime?.(event)) : undefined;
   // `tools` deliberately stays out of createAgentSession: the SDK treats that
   // option as an allow-list, which would filter extension tools out of
   // the registry entirely. The settings' defaultTools carry the same baseline
@@ -549,6 +559,7 @@ export async function run(input: RunnerInput, options: RunnerOptions = {}): Prom
       process.stderr.write(`extension error (${error.extensionPath}): ${String(error.error)}\n`);
     },
   });
+  observations?.inventory(resourceLoader, serversFromFiles);
   // MCP finishes registration in before_agent_start, after bindExtensions returns.
   let webToolFailure: RunnerFailure | undefined;
   if (requiredSearch.length || access.webFetch === "enabled") {
@@ -579,6 +590,8 @@ export async function run(input: RunnerInput, options: RunnerOptions = {}): Prom
   if (observe) {
     const stream = session.agent.streamFunction;
     session.agent.streamFunction = (model, context, streamOptions) => {
+      if (observations?.summaryCall()) return stream(model, context, streamOptions);
+      observations?.active(() => session.getActiveToolNames());
       timing?.finish("interrupted");
       timing = startTiming("pi", observe, {
         piTurn: ++piTurn,
@@ -625,6 +638,7 @@ export async function run(input: RunnerInput, options: RunnerOptions = {}): Prom
       lines: lines.slice(-LIVE_LINES).map(line => safeLiveText(line, [input.auth.value])) } });
   };
   const event = (value: AgentSessionEvent) => {
+    if (value.type !== "message_update") observations?.accept(value);
     if (value.type === "message_update" && timing) {
       const part = value.assistantMessageEvent;
       timing.chunk(part.type === "thinking_delta" && part.delta.length > 0,
@@ -745,6 +759,7 @@ export async function run(input: RunnerInput, options: RunnerOptions = {}): Prom
   } finally {
     for (const signal of ["SIGINT", "SIGTERM", "SIGBREAK"] as NodeJS.Signals[]) process.off(signal, abort);
     unsubscribe();
+    observations?.finish();
     timing?.finish("interrupted");
     await session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
     session.dispose();
@@ -768,6 +783,10 @@ export async function startPiRunner(): Promise<void> {
     // A runner process owns one attempt. Native Pi also propagates this policy to child processes.
     process.env.PI_SOLVER_TOOL_POLICY = JSON.stringify(pickSolverToolPolicy(input.toolAccess ?? {}));
     auth = input.auth.value;
+    const observeRuntime = (event: JsonValue) => {
+      if (process.stdout.writableNeedDrain) throw new Error("Busy diagnostic sink");
+      output({ schemaVersion: 1, type: "runtime", event });
+    };
     const observeModelRequest: ModelObserver = request => {
       if (!process.stdout.writableNeedDrain) output({ schemaVersion: 1, type: "observation", request });
     };
@@ -783,7 +802,7 @@ export async function startPiRunner(): Promise<void> {
       const result = relay ? await run({
         ...input, auth: { ...input.auth, value: token },
         model: { ...input.model, endpoint: api === "anthropic-messages" ? new URL(relay.endpoint).origin : relay.endpoint },
-      }, { modelUsage: relay.finish, responseUsage, observeModelRequest }) : await run(input, { observeModelRequest });
+      }, { modelUsage: relay.finish, responseUsage, observeModelRequest, observeRuntime }) : await run(input, { observeModelRequest, observeRuntime });
       output({ schemaVersion: 1, type: "result", result });
     } finally {
       relay?.close();

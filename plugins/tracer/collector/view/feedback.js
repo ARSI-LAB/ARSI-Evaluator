@@ -5,6 +5,8 @@ function resetView(){
   TRACES.length=0;ACTIVE=-1;TRACEID=0;TRAJ=null;ROWS=[];STEPS=[];SEQ=0;COLLAPSED.clear();TASK_COLLAPSED.clear();
   METRICS=null;METRICS_RAW=null;ATTEMPT={key:null,trajKey:null,sumKey:null,warn:null};SUMMARIES.clear();SUM_META.clear();
   PENDING_SESSION=null;SEL_KEY=null;CUR_ROWS=[];CUR_ROW=null;CUR_STEP=null;
+  RUN_LABELS={};REWARDS=null;labelsByTask();REWARDS_EPOCH="";REWARDS_REVISION++;
+  caseView.clearFilters();caseView.render(null);
   USER_PICKED=false;FILTER="";const f=$("#filter");if(f)f.value="";
   $("#trajList").innerHTML="";$("#railCount").textContent="0";
   $("#namesBody").innerHTML="";$("#tracksBody").innerHTML="";$("#summary").innerHTML="";$("#fcount").textContent="";

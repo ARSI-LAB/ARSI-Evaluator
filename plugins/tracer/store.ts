@@ -13,8 +13,9 @@ import type {
   RunManifest,
   RunStore,
 } from "arsi-evaluator";
-import { checkedPath, inlineObservationText, OBSERVATION_KIND, parseObservations, type JsonValue } from "arsi-evaluator";
+import { checkedPath, harnessTraceRecord, isHarnessPreview, inlineObservationText, OBSERVATION_KIND, parseObservations, type JsonValue } from "arsi-evaluator";
 import { LiveRequests } from "./live-requests.js";
+import { datasetLabel } from "./observations.js";
 import type { TracerClient } from "./client.js";
 import { TrajectoryTailer } from "./tail.js";
 
@@ -40,7 +41,7 @@ export class TracerStore implements RunStore {
   private readonly mirror: MirrorQueue;
   private readonly live: LiveRequests;
   private ready = Promise.resolve();
-  private run?: { id: string; liveTrajectory?: string; config: Record<string, JsonValue> };
+  private run?: { id: string; harness: boolean; liveTrajectory?: string; config: Record<string, JsonValue> };
   private runDirectory: string | null = null;
 
   constructor(
@@ -93,8 +94,11 @@ export class TracerStore implements RunStore {
 
   private async begin(directory: string, manifest: RunManifest) {
     const config = manifest.configSummary;
-    this.run = { id: manifest.runId, ...(manifest.protocol.liveTrajectory && { liveTrajectory: manifest.protocol.liveTrajectory }),
+    const dataset = datasetLabel(manifest.source);
+    this.run = { id: manifest.runId, harness: manifest.protocol.resultSchema === "harness.result",
+      ...(manifest.protocol.liveTrajectory && { liveTrajectory: manifest.protocol.liveTrajectory }),
       config: { ...(config && typeof config === "object" && !Array.isArray(config) ? config : {}),
+        ...(dataset && { dataset }),
         ...(manifest.units.length && { selectedUnits: manifest.units.length }) } };
     this.runDirectory = directory;
     this.ready = this.client.begin(manifest.runId, manifest.configFingerprint, this.run.config)
@@ -113,6 +117,11 @@ export class TracerStore implements RunStore {
     this.live.put(key, request);
   }
 
+  observeEvidence(key: AttemptKey, kind: string, change: JsonValue): void {
+    this.inner.observeEvidence?.(key, kind, change);
+    if (kind === "harness-observations" && isHarnessPreview(change)) this.live.put(key, undefined, change);
+  }
+
   observeWorkspace(key: AttemptKey, paths: AttemptPaths): void {
     this.inner.observeWorkspace?.(key, paths);
     if (this.run?.liveTrajectory) this.tail(key, paths, this.run.liveTrajectory);
@@ -125,10 +134,12 @@ export class TracerStore implements RunStore {
   async updateRun(patch: Parameters<RunStore["updateRun"]>[0]): Promise<void> {
     await this.inner.updateRun(patch);
     const run = this.run;
-    if (run && patch.units && run.config.selectedUnits !== patch.units.length) {
-      run.config.selectedUnits = patch.units.length;
+    const dataset = datasetLabel(patch.source);
+    if (run && ((patch.units && run.config.selectedUnits !== patch.units.length) || (dataset && run.config.dataset !== dataset))) {
+      if (patch.units) run.config.selectedUnits = patch.units.length;
+      if (dataset) run.config.dataset = dataset;
       this.ready = this.ready.then(() => this.client.begin(run.id, undefined, run.config))
-        .catch(() => this.warn("Cannot update Tracer unit count", "warning"));
+        .catch(() => this.warn("Cannot update Tracer run information", "warning"));
     }
     if (this.run && patch.status !== undefined && patch.status !== "running") {
       const epoch = this.run.id;
@@ -241,12 +252,12 @@ export class TracerStore implements RunStore {
     const size = (sources: EvidenceFile[]) => sources.reduce((sum, file) => sum + file.size, 1024 + (inline?.data.length ?? 0));
     const primary = files.files.some(file => file.kind === "trajectory" && file.format === "atif" && file.primary);
     let sources = files.files.filter(file => (file.kind === "trajectory" && file.format === "atif" && (!primary || file.primary)) ||
-      file.kind === "agentx-summary" || file.kind === OBSERVATION_KIND);
+      file.kind === "agentx-summary" || file.kind === OBSERVATION_KIND || file.kind === "harness-observations");
     // Preserve outcomes and tiny request summaries when the full trajectory cannot fit.
     if (!this.mirror.fits(size(sources))) {
       this.client.markIncomplete();
       this.warn("Tracer queue is full. Import saved results to recover skipped evidence.", "warning");
-      sources = sources.filter(file => file.kind === OBSERVATION_KIND);
+      sources = sources.filter(file => file.kind === OBSERVATION_KIND || file.kind === "harness-observations");
       if (!this.mirror.fits(size(sources))) { sources = []; inline = undefined; }
     }
     const bytes = size(sources);
@@ -255,10 +266,12 @@ export class TracerStore implements RunStore {
     this.mirror.enqueue(keyOf(record.key), bytes, async () => {
       await Promise.all([this.ready, stopped]);
       if (this.client.stopped) return;
-      const { lines, summaries, observations, ordinal } = prepared ?? await read();
+      const { lines, summaries, observations, ordinal, harness } = prepared ?? await read();
       const { attemptId, runId } = record.key;
       if (observations) await this.client.observations([{ ...observations, sealed: true }]);
-      await this.client.ingest(attemptId, [JSON.stringify(ordinal ? { resultRecord: record, ordinal } : record)], runId);
+      const payload = harnessTraceRecord(record, harness, this.run?.harness);
+      await this.client.ingest(attemptId, [JSON.stringify(ordinal || "harnessObservations" in payload || "harnessAttempt" in payload
+        ? { ...payload, ordinal: ordinal ?? 0 } : payload.resultRecord)], runId);
       if (lines.length) await this.client.ingest(attemptId, lines, runId);
       for (const summary of summaries) await this.client.ingest(summary.session, [summary.line], runId);
     });
@@ -286,11 +299,25 @@ export class TracerStore implements RunStore {
       this.client.markIncomplete();
       this.warn("Cannot verify model observations for " + record.key.attemptId, "warning");
     }
+    const diagnostics = files.filter(file => file.kind === "harness-observations");
+    let harness: unknown;
+    if (paths && diagnostics.length) {
+      try {
+        const entry = diagnostics[0];
+        if (diagnostics.length !== 1 || entry?.format !== "json" || entry.required !== false || entry.stage !== undefined || entry.size > 256 * 1024)
+          throw new TypeError("Invalid observation registration");
+        harness = JSON.parse(await verifiedText(paths.root, entry));
+      } catch {
+        this.client.markIncomplete();
+        harness = null;
+        this.warn("Cannot verify Harness observations for " + record.key.attemptId, "warning");
+      }
+    }
     const lines = (await Promise.all(files.filter(file => file.kind === "trajectory")
       .map(file => this.readTrajectory(record, paths, file)))).flat();
     const summaries = (await Promise.all(files.filter(file => file.kind === "agentx-summary")
       .map(file => this.readSummary(record, paths, file)))).filter(summary => summary !== null);
-    return { lines, summaries, ordinal, observations };
+    return { lines, summaries, ordinal, observations, harness };
   }
 
   /**

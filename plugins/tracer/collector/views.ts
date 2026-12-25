@@ -3,6 +3,7 @@ import { readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { feedbackPayload } from "./routes-query.js";
 import { runMetrics } from "./run-metrics.js";
+import { sanitizeSnapshot, snapshotSummary, snapshotTrace } from "./snapshot-privacy.js";
 import { RT } from "./runtime.js";
 import { replyJson, type Reply } from "./server.js";
 
@@ -10,7 +11,7 @@ const CSS_SLOT = "<!-- VIEW_CSS -->";
 const JS_SLOT = "<!-- VIEW_JS -->";
 
 /** Loaded in order into one script block, so globals stay shared. */
-const JS_FILES = ["i18n.js", "core.js", "traj.js", "metrics.js", "feedback.js", "observations.js", "app.js"] as const;
+const JS_FILES = ["i18n.js", "core.js", "traj.js", "metrics.js", "feedback.js", "observations.js", "evidence.js", "app.js"] as const;
 
 /** Live SSE bootstrap; the escapes are resolved by the browser, not by this module. */
 const LIVE_BOOTSTRAP = String.raw`
@@ -157,27 +158,28 @@ export function index(): Reply {
 /** Single-file HTML snapshot with feedback and trace payloads inlined. */
 export function exportSnapshot(epoch: string, traces: boolean, lang: "en" | "zh" = "en"): Reply {
   if (RT.store === null) return replyJson({ error: "store disabled" }, 503);
-  const result = feedbackPayload(epoch, null, lang);
+  const result = feedbackPayload(epoch, null, lang, true);
   if (!result.ok) return replyJson({ error: result.error }, result.status);
   const feedback = result.body;
   const conclusion = asObject(feedback.conclusion);
   const snapshot: Record<string, unknown> = {
     epoch: feedback.epoch ?? epoch,
+    disclosure: "public",
     exported_at: new Date().toISOString().replace(/\.\d{3}Z$/u, "Z"),
     schema_version: conclusion.schema_version,
     rules_version: asObject(conclusion.engine).rules_version,
     feedback,
   };
-  snapshot.rewards = RT.db.listAttempts(String(snapshot.epoch)).map(({ task_id, attempt_id, success, reward }) => ({ task_id, attempt_id, success, reward }));
+  snapshot.rewards = RT.db.attemptLabels(String(snapshot.epoch), traces);
   snapshot.observations = runMetrics(RT.db, String(snapshot.epoch), { limit: 200 });
   if (traces) {
     const rows = RT.db.listTraces(String(snapshot.epoch));
-    snapshot.docs = rows.map(row => row.payload);
+    snapshot.docs = rows.map(row => row.kind === "trajectory" ? snapshotTrace(row.payload) : snapshotSummary(row.payload));
     snapshot.sessions = rows.map(row => row.session);
   }
   const short = String(snapshot.epoch).slice(0, 8);
   return {
-    text: renderSnapshot(snapshot),
+    text: renderSnapshot(sanitizeSnapshot(snapshot)),
     headers: {
       "cache-control": "no-store",
       "content-type": "text/html; charset=utf-8",

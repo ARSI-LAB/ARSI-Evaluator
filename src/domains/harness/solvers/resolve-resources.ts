@@ -236,7 +236,7 @@ export async function resolveSolverResources(
         data: Buffer.from(JSON.stringify(effective.states, null, 2) + "\n").toString("base64"),
       }])], signal);
     const target = effective.files.length ? await publish(effective.files, signal) : undefined;
-    return { path: target, servers: effective.servers, commits, ...(inventoryPath ? { inventoryPath } : {}) };
+    return { path: target, servers: effective.servers, commits, ...(effective.selections && { selections: effective.selections }), ...(inventoryPath ? { inventoryPath } : {}) };
   } finally {
     await rm(work, { force: true, recursive: true });
   }

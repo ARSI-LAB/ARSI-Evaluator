@@ -4,6 +4,7 @@ import { object, required, strings, task, verificationRecord } from "./records.j
 import { scoreChoice } from "./scoring/choices.js";
 
 export const gpqaDefinition: BenchmarkDefinition = {
+  publicEvidence: { prompt: true, attachments: true, scoringId: "gpqa.v1" },
   name: "gpqa",
   selections: ["test"],
   transformRows(rows) {

@@ -1,3 +1,4 @@
+import { observeRuntime } from "../shared/resource-observations.js";
 import { sumDetails } from "../../core/results/usage.js";
 import { observePythonUsage, usageSnapshot, withModelUsage, type UsageSnapshot } from "../shared/model-usage.js";
 import type { ErrorCode } from "../../core/errors/registry.js";
@@ -202,6 +203,7 @@ class DshStreamState {
     private readonly activity?: ActivityListener,
     private readonly prompt?: string,
     private readonly modelName?: string,
+    private readonly observeRuntime?: (event: JsonValue) => void,
   ) {}
 
   async accept(value: JsonValue, index: number): Promise<void> {
@@ -274,6 +276,8 @@ class DshStreamState {
         const redactedId = redactText(callId, this.secret);
         const live = replayed && this.liveResults.delete(redactedId);
         await this.toolOutput(value);
+        if (value.truncated === true && this.label === "DSH")
+          observeRuntime({ ...(this.observeRuntime && { observeRuntime: this.observeRuntime }) }, { kind: "context", source: "dsh", fact: "preview_clipped", callId: redactedId });
         if (live && value.result === undefined) return;
         const result = string(value.result, "tool_result.result");
         if (live) {
@@ -593,7 +597,7 @@ export async function consumeDsh(
     await Promise.allSettled([handle.stop(100), trajectory.close()]);
     throw error;
   }
-  const state = new DshStreamState(trajectory, secret, label, reference => inspectToolOutput(context, reference), context.activity, context.prompt, context.modelName);
+  const state = new DshStreamState(trajectory, secret, label, reference => inspectToolOutput(context, reference), context.activity, context.prompt, context.modelName, context.observeRuntime);
   let stopRequested = false;
   const requestStop = async (): Promise<void> => {
     if (stopRequested) return;
@@ -625,6 +629,11 @@ export async function consumeDsh(
     const native = state.finish(exit);
     const result = relay ? withModelUsage(native, relay) : native;
     const reason = state.reason();
+    if (label === "DSH" && isRecord(reason)) {
+      const limited = reason.kind === "max-tokens";
+      observeRuntime(context, { kind: "context", source: "dsh", fact: limited ? "generation_truncated" : "stop",
+        reason: limited ? "length" : reason.kind === "completed" ? "stop" : "other" });
+    }
     if (reason !== null && isRecord(reason) && reason.kind === "max-tokens") {
       const warning = { code: "SOLVER_OUTPUT_LIMIT" as const,
         message: `${label} model output was truncated (reason=max-tokens); continuing evaluation with the actual output.` };

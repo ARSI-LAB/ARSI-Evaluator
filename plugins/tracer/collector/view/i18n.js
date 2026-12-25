@@ -11,6 +11,8 @@ function initialLang(){
 }
 let LANG=initialLang();
 const ZH={
+  "No matching traces":"没有符合条件的轨迹",
+  "Evaluation outcome":"评测判定",
   "Errors":"错误数",
   "Interactivity":"单用户吞吐",
   "Request throughput":"请求吞吐",
@@ -364,6 +366,7 @@ const ZH={
   "Run {id} may have failed before recording any steps.":"评测轮次 {id} 可能在记录步骤前已失败。",
   "Snapshot data is offline; online analysis is unavailable":"快照为离线数据，不能触发在线分析",
   "Offline snapshot":"离线快照",
+  "Messages and tool content hidden":"会话正文与工具内容已隐藏",
   "Run":"评测轮次",
   "Run {id}":"评测轮次 {id}",
   "Candidate":"候选",

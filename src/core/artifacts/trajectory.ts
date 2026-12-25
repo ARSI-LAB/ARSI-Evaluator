@@ -15,14 +15,30 @@ export class TrajectoryQueueOverflowError extends Error {
   }
 }
 
+type CheckpointOwner = { uid: number; gid: number };
+
 /** Readers see either the previous checkpoint or a complete new JSON document. */
-export async function publishTrajectory(path: string, document: AtifTrajectory): Promise<void> {
+export async function publishTrajectory(path: string, document: AtifTrajectory, owner?: CheckpointOwner): Promise<void> {
   const temporary = path + "." + randomUUID() + ".tmp";
   const handle = await open(temporary, "wx", 0o600);
   try {
     try {
       await handle.writeFile(JSON.stringify(document) + "\n", "utf8");
       await handle.sync();
+      if (owner) {
+        // Only transfer the private inode created above. Never follow a replacement
+        // path or make checkpoints world-readable for a live observer.
+        const info = await handle.stat();
+        if (info.isFile() && info.nlink === 1 && info.uid !== owner.uid) {
+          try { await handle.chown(owner.uid, owner.gid); }
+          catch (error) {
+            // Some user namespaces cannot transfer ownership. Keep the original
+            // 0600 checkpoint for the environment's normal end-of-session recovery.
+            if (!(error instanceof Error) || !("code" in error) ||
+                !["EPERM", "EACCES", "EINVAL", "ENOSYS", "ENOTSUP"].includes(String(error.code))) throw error;
+          }
+        }
+      }
     } finally { await handle.close(); }
     await rename(temporary, path);
   } finally { await rm(temporary, { force: true }); }
@@ -42,6 +58,7 @@ export class TrajectoryWriter {
     key: AttemptKey,
     private readonly maximumPending = 256,
     agentName?: string,
+    private readonly checkpointOwner?: CheckpointOwner,
   ) {
     this.recorder = new AtifRecorder(key, agentName);
     this.timer = setInterval(() => {
@@ -52,7 +69,7 @@ export class TrajectoryWriter {
 
   private async checkpoint(): Promise<void> {
     if (!this.dirty) return;
-    await publishTrajectory(this.path, this.recorder.document);
+    await publishTrajectory(this.path, this.recorder.document, this.checkpointOwner);
     this.dirty = false;
   }
 

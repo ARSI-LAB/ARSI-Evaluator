@@ -57,10 +57,13 @@ export interface StageContext {
 
 export interface ProtocolContext {
   observeModelRequest?: import("./observations.js").ModelObserver;
+  /** Optional preview of public domain evidence. Never used for grading or recovery. */
+  observeEvidence?(kind: string, change: JsonValue): void;
   openStage(definition: { id: string }): StageContext;
   runStage<T>(definition: { id: string }, execute: (stage: StageContext) => Promise<T>): Promise<T>;
   readonly cleanupSignal: AbortSignal;
   awaitOperations(): Promise<void>;
+  readonly referenceOrigins?: Readonly<Record<string, string>>;
   readonly identity: Readonly<AttemptKey>;
   readonly signal: AbortSignal;
   /** Remaining unit budget, excluding cleanup. */
@@ -99,6 +102,8 @@ export interface ProtocolContext {
     artifacts(prefix: string): void;
     /** Preserve partial observations on interruption. These cannot make a cancelled attempt valid. */
     seal(directory: string): Promise<void>;
+    /** Optional in-memory diagnostic snapshot. A protocol may register one bounded JSON document. */
+    diagnostic?(kind: string, capture: () => JsonValue): void;
     checkpoint(value: JsonValue): void;
     retain(value: JsonValue): void;
     /** Known usage may be reported during cleanup, until the host seals the record. */

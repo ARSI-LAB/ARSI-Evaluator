@@ -70,6 +70,11 @@ function details(r){
       (fold?`<button class="copybtn expandbtn" data-exp="1">${tr("Show full text")}</button>`:"")+`</section>`);
   };
   CUR_ROW=r;CUR_STEP=st||null;
+  if(r.compaction){
+    $("#details").innerHTML=caseView.compressionHTML(r.compaction);
+    if(window.innerWidth<=820&&window.__openDet)window.__openDet();
+    return;
+  }
   // Synthetic row: the system prompt has no times of its own, but it is the trace's first input, so it gets its own row
   if(r.sysPrompt){
     out.push(`<div class="dnav"><button data-nav="-1"${idx<=0?" disabled":""}>↑ ${tr("Prev")}</button><button data-nav="1"${(idx<0||idx>=CUR_ROWS.length-1)?" disabled":""}>↓ ${tr("Next")}</button>`+(idx<0?"":`<span class="hint">${idx+1} / ${CUR_ROWS.length}</span>`)+`</div>`);
@@ -108,18 +113,24 @@ function details(r){
       (rl?`<button class="copybtn expandbtn" data-exp="1">${tr("Show full text")}</button>`:"")+`</section>`);
   }
   // Messages are usually markdown: render code blocks, bold and inline code; long text folds by default
-  const rawMsg=typeof st.message==="string"?st.message:JSON.stringify(st.message||"");
+  const msg=displayMessage(st);
+  const rawMsg=typeof msg==="string"?msg:JSON.stringify(msg||"");
   const msgLong=rawMsg.length>900;
-  if(rawMsg.trim())out.push(`<section><h4>Message <button class="copybtn" data-cp="1">${tr("Copy")}</button></h4><div class="msg md${msgLong?" fold":""}">${mdHTML(st.message)}</div>`+
+  const withheld=SNAP?.disclosure==="public";
+  if(withheld)out.push('<div class="note">'+tr("Messages and tool content hidden")+'</div>');
+  else if(rawMsg.trim())out.push(`<section><h4>Message <button class="copybtn" data-cp="1">${tr("Copy")}</button></h4><div class="msg md${msgLong?" fold":""}">${mdHTML(msg)}</div>`+
     (msgLong?`<button class="copybtn expandbtn" data-exp="1">${tr("Show full text")}</button>`:"")+`</section>`);
   // On tool-call turns the model returns only the reasoning block + toolCall, so the body is empty by design: say so, no blank box
   else if(st.source==="agent")out.push(`<section><h4>Message</h4><div class="note">${tr("No text output this turn: the model only returned reasoning and tool calls.")}</div></section>`);
-  if(r.tool!=null){const tc=st.tool_calls[r.tool];
+  if(withheld){
+    const calls=r.tool!=null?[st.tool_calls[r.tool]]:st.tool_calls||[];
+    for(const call of calls)out.push('<div class="kv">'+esc(call.function_name)+' · '+esc(call.tool_call_id)+'</div>');
+  }else if(r.tool!=null){const tc=st.tool_calls[r.tool];
     out.push(`<section><h4>Tool call · ${esc(tc.function_name)} <button class="copybtn" data-cp="1">${tr("Copy")}</button></h4>${toolArgsHTML(tc.function_name,tc.arguments,false)}</section>`);}
   else if(st.tool_calls&&st.tool_calls.length){
     out.push(`<section><h4>Tool calls · ${st.tool_calls.length} <button class="copybtn" data-cp="1">${tr("Copy")}</button></h4>`+
       st.tool_calls.map(t=>toolArgsHTML(t.function_name,t.arguments)).join("")+`</section>`);}
-  if(st.observation)sec("Observation",obsHTML(st.observation),false,obsMeta(st.observation),"out");
+  if(!withheld&&st.observation)sec("Observation",obsHTML(st.observation),false,obsMeta(st.observation),"out");
   if(st.metrics)out.push(`<section><h4>Metrics</h4>${metricsHTML(st.metrics)}</section>`);
   // Ancestry is two or three metadata fields; one line reads better than a whole JSON block
   if(st.extra&&st.extra.ancestry){const a=st.extra.ancestry;
@@ -196,6 +207,7 @@ function argPreview(args){
     if(s.startsWith("{")||s.startsWith("[")){try{a=JSON.parse(s)}catch(e){return trunc(s)}}else return trunc(s);}
   if(a&&typeof a==="object"){
     const ks=Object.keys(a);
+    if(!ks.length)return "";
     // If a primary argument such as command or path exists show only it; the rest (timeout etc.) stay out of the inline preview
     const pk=ks.find(k=>typeof a[k]==="string"&&/^(command|cmd|script|code|input|path|file|query|pattern|url)$/i.test(k))
       ||ks.find(k=>typeof a[k]==="string");

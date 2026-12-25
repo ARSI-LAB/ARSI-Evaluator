@@ -57,6 +57,7 @@ export const ERROR_CODES = {
   VERIFY_TIMEOUT: definition("verifier", "attempt", "finalize", "Verification exceeded its budget. Preserve official verification deadlines; ordinary verification timeouts are not retried."),
   VERIFY_EXEC_FAILED: definition("verifier", "attempt", "finalize", "The verifier failed or produced no score. Check the original verification output."),
   VERIFY_RESULT_INVALID: definition("verifier", "attempt", "finalize", "The verifier score format is invalid. Preserve the original output and do not fabricate a zero score."),
+  OPTIONAL_EVIDENCE_INCOMPLETE: definition("storage", "attempt", "finalize", "Optional protocol observations could not be saved."),
   RUNTIME_OBSERVATIONS_INCOMPLETE: definition("storage", "attempt", "finalize", "Optional request observations could not be saved. Check storage space and file permissions."),
   PATCH_BINARY_DIFF: definition("verifier", "attempt", "finalize", "The text patch omits binary file contents. Clean replay cannot reproduce these changes."),
   PATCH_HEAD_CHANGED: definition("verifier", "attempt", "finalize", "Git HEAD changed during solving. Clean replay includes only differences from the final HEAD. Leave intended changes uncommitted."),

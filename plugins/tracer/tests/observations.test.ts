@@ -1,12 +1,16 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { expect, test, vi } from "vitest";
-import { type FileManifest, type ModelRequest } from "arsi-evaluator";
+import { openHarnessEvidence, harnessResult, type FileManifest, type ModelRequest } from "arsi-evaluator";
 import { RequestRecorder } from "../../../src/core/artifacts/request-observations.js";
 import { LocalRunStore } from "../../../src/plugins/stores/local.js";
-import { fixtureFailure, storeRecord, storeKey, storeRun } from "../../../tests/fixtures/results/store-fixture.js";
+import { buildFileManifest } from "../../../src/core/artifacts/artifacts.js";
+import { publishDiagnostic } from "../../../src/core/artifacts/diagnostic.js";
+import { snapshotSummary, snapshotTrace } from "../collector/snapshot-privacy.js";
+import { exportSnapshot } from "../collector/views.js";
+import { fixtureTrajectory, setHarnessVerdict, fixtureFailure, storeRecord, storeKey, storeRun } from "../../../tests/fixtures/results/store-fixture.js";
 import { TracerClient } from "../client.js";
 import { importDirectory, importStatic, parseFilesPayload } from "../collector/importer.js";
 import { broadcast, enqueue, handleDoc } from "../collector/ingest.js";
@@ -314,4 +318,115 @@ test("live Store, run import and upload agree on calls, retry history and offici
     offline.close();
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test("live, folder import, upload and safe HTML agree with the SDK without disclosing private evidence", async () => {
+  await mkdir(resolve(".scratch"), { recursive: true });
+  const root = await mkdtemp(resolve(".scratch/tracer-evidence-"));
+  const online = collector();
+  RT.cfg.view = resolve("plugins/tracer/collector/view");
+  const offline = new TraceStore(":memory:");
+  const client = new TracerClient(parseTracerConfig({ autostart: false }), () => {});
+  const sent: string[] = [];
+  vi.spyOn(client, "begin").mockResolvedValue();
+  vi.spyOn(client, "ingest").mockImplementation(async (id, lines) => {
+    for (const line of lines) {
+      if (line.includes("resultRecord")) sent.push(line);
+      await handleDoc(id, JSON.parse(line));
+    }
+  });
+  const key = { ...storeKey, unitId: "b" };
+  const { runId, unitId, attemptId } = key;
+  const store = new TracerStore(new LocalRunStore(), client, () => {});
+  const evidence = (db: TraceStore) => db.harnessEvidence(runId, unitId, attemptId);
+  try {
+    await store.create(root, storeRun, {});
+    const paths = await store.allocate(key);
+    const record = storeRecord(key);
+    const prompt = "Public task </script><script>throw 42</script>";
+    const result = harnessResult(record);
+    if (!result) throw new Error("Expected Harness result");
+    result.task = { prompt, answer: "HIDDEN_reference" };
+    setHarnessVerdict(record, { passed: false, score: 0, details: {
+      failedChecks: [{ name: "smoke", detail: "HIDDEN_detail" }], log: "HIDDEN_log" } });
+    const trace = JSON.parse(fixtureTrajectory([1, 2], key));
+    Object.assign(trace.steps[0], {
+      message: "HIDDEN_message", reasoning_content: "HIDDEN_reasoning",
+      extra: { invocation: { status: "failed", error: "HIDDEN_failure" } },
+      tool_calls: [{ tool_call_id: "c1", function_name: "read", arguments: { file: "/home/HIDDEN_host" } }],
+      observation: { results: [{ source_call_id: "c1", content: "HIDDEN_body", extra: { isError: false, info: "HIDDEN_status" } }] },
+    });
+    await writeFile(join(paths.root, "trajectory.json"), JSON.stringify(trace));
+    const files = await buildFileManifest(paths.root, []);
+    const entry = files.files.find(file => file.path === "trajectory.json");
+    if (!entry) throw new Error("Expected trajectory");
+    Object.assign(entry, { kind: "trajectory", format: "atif", primary: true });
+    const raw = { schemaVersion: 1, key, inputs: [{ benchmarkStep: null, promptSource: "result",
+      promptDigest: createHash("sha256").update(prompt).digest("hex") }], verification: "checks",
+      events: [{ kind: "resource", source: "pi", type: "skill", name: "debug", scope: "user", fact: "read",
+        status: "yes", benchmarkStep: null, callId: "c1" }], dropped: { inputs: 0, events: 0, steps: [] } };
+    expect(await publishDiagnostic(paths.root, files, "harness-observations", "json", Buffer.from(JSON.stringify(raw)))).toBe(true);
+    await store.commit(record, files);
+    await store.flush();
+    expect(sent).toHaveLength(1);
+    expect(sent.join("")).not.toMatch(/HIDDEN_|Answer: 42/u);
+    const directory = join(root, runId);
+    const sdk = await openHarnessEvidence({ directory, unitIds: [unitId] });
+    const view = await sdk.getAttempt(key);
+    expect(view.outcome).toBe("failed");
+    expect(view.verification?.overall.checks).toEqual([{ id: "smoke", status: "failed" }]);
+    const actual = evidence(online);
+    expect(actual?.task).toEqual(view.task);
+    expect(actual?.verification).toEqual(expect.objectContaining({ overall: view.verification?.overall, steps: [] }));
+    expect(view.resources).toMatchObject(actual?.resources ?? {});
+    expect(online.attemptLabels(runId)).toMatchObject([{ selected: true, outcome: "failed" }]);
+    expect(JSON.stringify(online.listAttempts(runId))).not.toContain("Public task");
+    const html = exportSnapshot(runId, true, "zh").text;
+    expect(html).toBeDefined();
+    expect(html).not.toMatch(/HIDDEN_|Answer: 42/u);
+    expect(html).not.toContain(prompt);
+    const snapshot = JSON.parse(html?.match(/window\.__SNAPSHOT__=(.+?);<\/script>/u)?.[1] ?? "{}");
+    expect(snapshot.disclosure).toBe("public");
+    expect(snapshot.rewards[0].harness).toEqual(actual);
+    expect(snapshot.docs[0].steps[0].tool_calls[0].tool_call_id).toBe("c1");
+    RT.store = offline;
+    await importDirectory(directory);
+    expect(evidence(offline)).toEqual(actual);
+    const payload: Array<{ path: string; text: string }> = [];
+    for (const entry of await readdir(directory, { recursive: true })) {
+      if (!/(?:manifest|allocation|files|result|trajectory|harness-observations)\.json$/u.test(entry)) continue;
+      payload.push({ path: entry.replaceAll("\\", "/"), text: await readFile(join(directory, entry), "utf8") });
+    }
+    offline.purge(false);
+    expect(evidence(offline)).toBeNull();
+    await importStatic(parseFilesPayload(payload), "", "test");
+    expect(evidence(offline)).toEqual(actual);
+    const broken = payload.find(item => item.path.endsWith("harness-observations.json"));
+    if (!broken) throw new Error("Missing diagnostic");
+    broken.text += " ";
+    await importStatic(parseFilesPayload(payload), "", "test");
+    expect(evidence(offline)).toMatchObject({ outcome: "failed", issue: "integrity_failure", task: { status: "missing" } });
+  } finally {
+    await store.close();
+    online.close();
+    offline.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("shareable snapshots preserve child links and AgentX counters without native payloads", () => {
+  const trajectory = snapshotTrace({ steps: [{
+    extra: { tool_invocations: [{ start_timestamp: 10, end_timestamp: 14, payload: "HIDDEN_args" }] },
+    observation: { results: [{ subagent_trajectory_ref: [
+    { session_id: "child", location: "HIDDEN_path" }], content: "HIDDEN_body" }] } }],
+    subagent_trajectories: [{ session_id: "child", steps: [{ message: "HIDDEN_solution", metrics: { prompt_tokens: 12 } }] }] });
+  const summary = snapshotSummary({ kind: "agentx", telemetry: { sources: [{ kind: "ascend", deviceId: 1,
+    endpoint: "HIDDEN_address", errors: ["HIDDEN_error"] }] }, profiling: { ttft: { p50: 127 } },
+    workload: { concurrency: 4, variant: "steady", user: "HIDDEN_name" }, output: "HIDDEN_output" });
+  expect(trajectory).toMatchObject({ subagent_trajectories: [{ session_id: "child", steps: [{ metrics: { prompt_tokens: 12 } }] }],
+    steps: [{ extra: { tool_invocations: [{ start_timestamp: 10, end_timestamp: 14 }] },
+      observation: { results: [{ subagent_trajectory_ref: [{ session_id: "child" }] }] } }] });
+  expect(summary).toMatchObject({ kind: "agentx", workload: { concurrency: 4, variant: "steady" }, profiling: { ttft: { p50: 127 } },
+    telemetry: { sources: [{ kind: "ascend", deviceId: 1 }] } });
+  expect(JSON.stringify([summary, trajectory, snapshotTrace({ private: "HIDDEN_legacy" })])).not.toContain("HIDDEN_");
 });

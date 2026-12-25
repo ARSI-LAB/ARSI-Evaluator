@@ -85,7 +85,8 @@ async function readEvents(
 
 // Strip the relay's ASCII frames before decoding diagnostic UTF-8 or counting
 // stderr bytes. Reads may split a frame, a secret or a multibyte character.
-export async function* diagnosticBytes(source: ProcessHandle["stderr"], observe?: ModelObserver): AsyncGenerator<Uint8Array> {
+export async function* diagnosticBytes(source: ProcessHandle["stderr"], observe?: ModelObserver,
+  runtime?: AttemptContext["observeRuntime"]): AsyncGenerator<Uint8Array> {
   const marker = Buffer.from("\x1eARSI1");
   let pending: Buffer | undefined;
   for await (const chunk of source) {
@@ -113,6 +114,17 @@ export async function* diagnosticBytes(source: ProcessHandle["stderr"], observe?
       try {
         const data: unknown = JSON.parse(bytes.toString("utf8", marker.length, end));
         if (isModelRequest(data) && data.source === "relay") observe?.(data);
+        else if (runtime) {
+          assertJsonValue(data);
+          const summary = record(record(data)?.codexSkills);
+          if (summary) for (const field of ["builtin", "plugin", "selected", "task", "workspace", "excluded", "invalidExternal"]) {
+            const count = summary[field];
+            if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 0) continue;
+            const fact = field === "excluded" ? "excluded" : field === "invalidExternal" ? "invalid" : "discovered";
+            runtime({ kind: "inventory", source: "codex", type: "skill", count, fact,
+              scope: fact !== "discovered" ? "unknown" : field === "selected" ? "user" : field });
+          }
+        }
       } catch { /* Optional diagnostic frame. Never interpret it as an agent failure. */ }
       bytes = bytes.subarray(end + 1);
     }
@@ -121,7 +133,7 @@ export async function* diagnosticBytes(source: ProcessHandle["stderr"], observe?
 }
 
 async function saveStderr(source: ProcessHandle["stderr"], file: FileHandle, secrets: readonly string[], label: string,
-  observe?: ModelObserver): Promise<string> {
+  observe?: ModelObserver, runtime?: AttemptContext["observeRuntime"]): Promise<string> {
   const decoder = new StringDecoder("utf8");
   let pending = "";
   let bytes = 0;
@@ -131,7 +143,7 @@ async function saveStderr(source: ProcessHandle["stderr"], file: FileHandle, sec
     tail = (tail + safe).slice(-4096);
     await file.appendFile(safe, "utf8");
   };
-  for await (const chunk of diagnosticBytes(source, observe)) {
+  for await (const chunk of diagnosticBytes(source, observe, runtime)) {
     bytes += chunk.byteLength;
     if (bytes > MAX_STDERR_BYTES) continue;
     pending += decoder.write(Buffer.from(chunk));
@@ -336,7 +348,7 @@ export async function consumeCliJsonl(
       await writeCliEvent(trajectory, `${protocol.solver}.${redactDiagnostic(event.type, secrets)}`, safe, qwen, deferUsage, protocol.project);
       protocol.accept(event);
     });
-    const stderrOutput = saveStderr(handle.stderr, stderr, secrets, protocol.label, context.observeModelRequest);
+    const stderrOutput = saveStderr(handle.stderr, stderr, secrets, protocol.label, context.observeModelRequest, protocol.solver === "codex" ? context.observeRuntime : undefined);
     pending = [handle.done, stdout, stderrOutput];
     const [exit, , stderrTail] = await Promise.all([handle.done, stdout, stderrOutput]);
     signal.throwIfAborted();

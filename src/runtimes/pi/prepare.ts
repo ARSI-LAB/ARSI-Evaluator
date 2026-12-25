@@ -19,7 +19,7 @@ import { runtimeProcessEnvironment } from "../../infrastructure/process/local.js
 import { piFetchOptions, projectRunnerInput } from "./protocol.js";
 import { consumePiRunner } from "./process.js";
 
-import { type HarnessPreparation, checkStagedDigest, attemptHome, preparedAttempt } from "../shared/preparation-state.js";
+import { type HarnessPreparation, observedInstallation, attemptHome, preparedAttempt } from "../shared/preparation-state.js";
 export async function preparePi(
   preparation: HarnessPreparation<{ pi?: { settings?: Record<string, JsonValue> } & import("../shared/solver-tool-policy.js").WebToolNames }> & { piArtifactDigest: string | undefined },
   session: EnvironmentSession,
@@ -68,7 +68,7 @@ export async function preparePi(
     env.HOME = home;
     env.USERPROFILE = home;
     const staged = await cliJson(start, command([resources, home, candidate.digest]), context.signal);
-    const { extensions } = checkStagedDigest(candidate, staged);
+    const { extensions } = observedInstallation(context, preparation, candidate, staged);
     const installed = { ...candidate, home, extensionsStaged: extensions };
     await mkdir(context.paths.execution, { recursive: true });
     await writeFile(
@@ -115,7 +115,10 @@ export async function preparePi(
         );
       },
       (handle, solveContext, signal) =>
-        consumePiRunner(handle, preparation.auth.value, join(solveContext.paths.execution, "stderr.log"), signal, solveContext.warning, solveContext.activity, solveContext.observeModelRequest),
+        consumePiRunner(handle, preparation.auth.value, join(solveContext.paths.execution, "stderr.log"), signal, solveContext.warning, solveContext.activity, solveContext.observeModelRequest,
+          event => solveContext.observeRuntime?.(preparation.resourceObservations?.scope === "builtin"
+            && event && typeof event === "object" && !Array.isArray(event) && event.scope === "user"
+            ? { ...event, scope: "builtin" } : event)),
       ["text", "image"],
     );
   } catch (error) {

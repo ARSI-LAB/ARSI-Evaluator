@@ -170,3 +170,16 @@ export type { DomainDefinition } from "./application/plugins/domain.js";
 export type * from "./core/contracts/diagnostics.js";
 export {inspectResources as inspectHarnessResources} from './domains/harness/solvers/capabilities.js';
 export { exportPortableArtifact, type PortableArtifactReceipt } from "./application/export-portable-artifact.js";
+export { openHarnessEvidence, compareHarnessRuns, type HarnessEvidenceOptions, type HarnessEvidence, type HarnessField } from "./domains/harness/evidence/query.js";
+export type { StepQuery, EvidencePage, EvidenceRange } from "./domains/harness/evidence/steps.js";
+export { EvidenceReadError, type EvidenceIssue } from "./plugins/stores/evidence-reader.js";
+export { publicText as publicEvidenceText, publicPrompt as publicEvidencePrompt } from "./domains/harness/evidence/safety.js";
+export { projectHarnessEvidence, harnessTraceRecord } from "./domains/harness/evidence/projection.js";
+export { analyzeHarnessTools, emptyToolStats, type ToolStats } from "./domains/harness/evidence/tools.js";
+export type { HarnessOutcome, VerificationEvidence } from "./domains/harness/evidence/assessment.js";
+export type { HarnessDisclosure, HarnessObservations, HarnessPreview, HarnessStage, RuntimeObservation, CompactionEvidence } from "./domains/harness/contracts/observations.js";
+export { isHarnessPreview } from "./domains/harness/evidence/validation.js";
+export { projectLiveHarness } from "./domains/harness/evidence/live.js";
+export { summarizeHarnessResource, type HarnessResourceTarget, type HarnessResourceSample } from "./domains/harness/evidence/resource-summary.js";
+export { compareHarnessCases, summarizeHarnessSamples, type HarnessSample, type ComparisonConditions,
+  type ControlledChange, type HarnessCondition } from "./domains/harness/evidence/comparison.js";

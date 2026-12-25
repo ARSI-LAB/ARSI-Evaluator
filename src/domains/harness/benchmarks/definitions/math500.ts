@@ -4,6 +4,7 @@ import { scoreMath500 } from "./scoring/judge.js";
 import { MATH_QUERY_TEMPLATE } from "./prompts.js";
 
 export const math500Definition: BenchmarkDefinition = {
+  publicEvidence: { prompt: true, attachments: true, scoringId: "math500.v1" },
   name: "math500",
   selections: ["test"],
   prepare(id, { value }, index) {

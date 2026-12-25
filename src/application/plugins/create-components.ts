@@ -162,6 +162,7 @@ export async function createRunComponents(
 
   return {
     ...assembled,
+    ...(config.resolution && { referenceOrigins: Object.freeze({ ...config.resolution.origins }) }),
     ...(binding ? {
       runtimeReference: { digest: binding.digest, entry: binding.entry },
       async retainRuntime(directory: string, signal: AbortSignal) {

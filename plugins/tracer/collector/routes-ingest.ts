@@ -104,7 +104,8 @@ export function registerIngestRoutes(router: Router): void {
       if (!Array.isArray(input) || !input.length || input.length > 512) throw Error();
       batches = input.map(observationBatch);
     } catch { return replyJson({ error: "bad observations" }, 400); }
-    for (const epoch of RT.db.observe(batches)) broadcast({ kind: "observations", epoch });
+    const previews = new Set(batches.filter(batch => batch.previews).map(batch => batch.key.runId));
+    for (const epoch of RT.db.observe(batches)) broadcast({ kind: previews.has(epoch) ? "evidence" : "observations", epoch });
     return replyJson({ accepted: batches.length });
   });
 

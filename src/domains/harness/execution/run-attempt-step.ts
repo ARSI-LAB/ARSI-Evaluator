@@ -41,6 +41,7 @@ export function createAttemptStep(task: PreparedTask) {
 }
 
 export type StepContext = {
+  recorder?: import("../evidence/recorder.js").HarnessRecorder;
   benchmark: HarnessBenchmark;
   resources: AttemptResources;
   record: import("./execute.js").HarnessDraft;
@@ -127,7 +128,7 @@ async function finishSolve(step: AttemptStep, context: StepContext, signal: Abor
 }
 
 export async function runAttemptStep(
-  step: AttemptStep, context: StepContext, multiStep: boolean,
+  step: AttemptStep, context: StepContext, multiStep: boolean, benchmarkStep?: string,
 ): Promise<void> {
   const { task } = step;
   const { benchmark, resources, record, stage, failure, prepareEnvironment, paths, taskSignal, dependenciesReady, host } = context;
@@ -151,7 +152,10 @@ export async function runAttemptStep(
         ...(task.input.mcpServers === undefined ? {} : { mcpServers: task.input.mcpServers.map(server => ({ name: server.name, transport: server.transport, url: server.url })) }) };
       const servers=host.options?.protocolOptions?.agentMcpServers as Servers|undefined;
       if(servers)input.mcpServers=mergeServers(input.mcpServers,servers);
+      context.recorder?.handoff(input, benchmarkStep ?? null, task.input.mcpServers, host.options?.protocolOptions?.includeTaskAnswer === true);
+      context.recorder?.stage("solving", benchmarkStep ?? null);
       const solved = await resources.solve(input, { key, paths, signal, remainingMs, prompt: input.prompt, activity,
+        ...(context.recorder && { observeRuntime: context.recorder.observer(benchmarkStep ?? null) }),
         ...(host.observeModelRequest && { observeModelRequest: host.observeModelRequest }), warning: warning => {
         if (!resources.acceptingResources) return;
         if (!isErrorCode(warning.code)) throw new EvaluatorError("SOLVER_PROTOCOL_INVALID", "Solver warning uses an unregistered error code");
@@ -192,6 +196,7 @@ export async function runAttemptStep(
     }
   }
 
+  context.recorder?.stage("awaiting_verification", benchmarkStep ?? null);
   await finishSolve(step, context, taskSignal);
   if (beforeSolve !== undefined) return gradeWorkspace(task, context, beforeSolve);
   const shared = task.verificationMode === "shared";

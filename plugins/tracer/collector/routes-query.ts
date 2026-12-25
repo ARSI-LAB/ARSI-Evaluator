@@ -20,8 +20,8 @@ import {
 import { RUNNING_STATUSES } from "./ingest.js";
 import { type Lang, langOfHeaders, msg, scopeOf } from "./i18n.js";
 import { analyzeEpoch, analyzeTrajectory } from "./llm-analysis.js";
-import { runMetrics } from "./run-metrics.js";
-import type { TraceStore } from "./trace-store.js";
+import { runLabels, runMetrics } from "./run-metrics.js";
+import { parseJson, type Row, type TraceStore } from "./trace-store.js";
 import { RT, authorized } from "./runtime.js";
 import { replyJson, unauthorized, type Router } from "./server.js";
 import { analyzeDigest, buildSignals, signalsToFindings } from "./signals.js";
@@ -45,7 +45,7 @@ function storeDisabled(): ReturnType<typeof replyJson> {
 export type FeedbackResult = { ok: true; body: Obj } | { ok: false; status: number; error: string };
 
 /** Feedback payload shared by the HTTP route and the single-file snapshot export. */
-export function feedbackPayload(epoch: string | null, target: string | null, lang: Lang = "en"): FeedbackResult {
+export function feedbackPayload(epoch: string | null, target: string | null, lang: Lang = "en", snapshot = false): FeedbackResult {
   if (RT.store === null) return { ok: false, status: 503, error: "store disabled" };
   const ep = epoch ?? RT.store.latestEpoch();
   if (!ep) return { ok: false, status: 404, error: "no epoch" };
@@ -58,7 +58,7 @@ export function feedbackPayload(epoch: string | null, target: string | null, lan
   fb.signals = visibleSignals;
   // English is canonical; Chinese is only valid while it was translated from the current English
   // payload, so a stale translation is rebuilt instead of being served or mixed in.
-  const configured = LLM.config() !== null;
+  const configured = !snapshot && LLM.config() !== null;
   const factsHash = configured ? LLM.digestHash(LLM.buildFacts(traces, outcomes)[0]) : null;
   const enAnalysis = RT.store.getLatestAnalysis(ep, scopeOf("epoch", "en")) as Obj | null;
   const zhAnalysis = RT.store.getLatestAnalysis(ep, scopeOf("epoch", "zh")) as Obj | null;
@@ -79,14 +79,14 @@ export function feedbackPayload(epoch: string | null, target: string | null, lan
     markAnalyzing(ep);
     void reanalyze(ep, lang);
   }
-  if (analysis === null) {
+  if (snapshot || analysis === null) {
     analysis = {
       source: "rules",
       model: null,
       digest_hash: null,
       findings: signalsToFindings(visibleSignals),
     };
-    if (LLM.STATS.last_error) analysis.llm_error = LLM.STATS.last_error;
+    if (!snapshot && LLM.STATS.last_error) analysis.llm_error = LLM.STATS.last_error;
   }
   fb.analysis = analysis;
   fb.artifacts = artifactsOf(run);
@@ -101,7 +101,7 @@ export function feedbackPayload(epoch: string | null, target: string | null, lan
     translate_failures: LLM.STATS.translate_failures,
     configured,
   };
-  RT.store.saveFeedback(ep, fb);
+  if (!snapshot) RT.store.saveFeedback(ep, fb);
   return { ok: true, body: fb };
 }
 
@@ -129,6 +129,13 @@ export function registerQueryRoutes(router: Router): void {
     }
     return replyJson(last.value, 200, NO_STORE);
   });
+  router.get("/v1/harness-evidence", async ctx => {
+    if (RT.store === null) return storeDisabled();
+    const epoch = ctx.query("epoch"), task = ctx.query("task"), attempt = ctx.query("attempt");
+    if (!epoch || !task || !attempt) return replyJson({ error: "Missing attempt identity" }, 400);
+    return replyJson({ evidence: RT.store.harnessEvidence(epoch, task, attempt) }, 200, NO_STORE);
+  });
+
   router.get("/v1/outcomes", async ctx => {
     if (RT.store === null) return storeDisabled();
     const epoch = ctx.query("epoch");
@@ -136,8 +143,8 @@ export function registerQueryRoutes(router: Router): void {
     return replyJson(
       {
         epoch,
-        outcomes: (ctx.query("attempts") === "1" ? RT.store.listAttempts(epoch) : RT.store.listOutcomes(epoch)).map(outcome => ({
-          ...(ctx.query("attempts") === "1" && { attempt_id: outcome.attempt_id }),
+        ...(ctx.query("attempts") === "1" && { labels: runLabels(parseJson<Row>(RT.store.getRun(epoch)?.config) ?? {}) }),
+        outcomes: ctx.query("attempts") === "1" ? RT.store.attemptLabels(epoch) : RT.store.listOutcomes(epoch).map(outcome => ({
           task_id: outcome.task_id,
           success: outcome.success,
           reward: outcome.reward,
@@ -313,7 +320,7 @@ export function registerQueryRoutes(router: Router): void {
     }
     const traces = RT.store.listTraces(String(ep));
     const outcomes = RT.store.listOutcomes(String(ep));
-    const sigs = buildSignals(traces, outcomes, population(traces, outcomes), lang);
+    const sigs = buildSignals(traces, outcomes, population(traces, outcomes), lang, RT.store.requests(String(ep)));
     const result: Obj = {
       epoch: ep,
       summary: msg(lang, "Rule analysis (no LLM call)", "规则分析（未调用 LLM）"),

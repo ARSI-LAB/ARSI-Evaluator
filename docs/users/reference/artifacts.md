@@ -55,11 +55,19 @@ Both forms use the same JSONL. The first line contains `schemaVersion=1`, the ru
 
 `source` identifies the collection layer. The value `pi` maps to **SDK layer** and `relay` maps to **HTTP layer**. `startedAt` is Unix time in milliseconds. Durations use a monotonic clock in the producing process. Stream mode `events` supports full event statistics, `prefix` observes only the response prefix, `none` represents non-streaming calls and `unknown` indicates unconfirmed mode. Missing fields stay absent. Unfinished requests become `interrupted` at sealing. The 12 non-overlapping buckets in `gaps` have inclusive upper bounds of 1, 2, 4, 8, 16, 32, 64, 128, 256, 512 and 1024 milliseconds, followed by an overflow bucket.
 
-`piTurn` numbers SDK invocations starting at one, including retries. `agentOffsetMs` measures elapsed time from the first invocation on a monotonic clock. `answerCandidate` marks a normal or length-limited response without tool calls. After confirming the final turn from a complete sequence, the Collector adds its `agentOffsetMs` to its `firstTextMs` to compute attempt-level `finalTextMs`. This avoids comparing timestamps across processes.
+`piTurn` numbers ordinary SDK replies starting at one, including retries. Identified compaction calls are recorded separately. `agentOffsetMs` measures elapsed time from the first invocation on a monotonic clock. `answerCandidate` marks a normal or length-limited response without tool calls. After confirming the final turn from a complete sequence, the Collector adds its `agentOffsetMs` to its `firstTextMs` to compute attempt-level `finalTextMs`. This avoids comparing timestamps across processes.
 
 Each attempt retains up to 4,096 requests in a file of up to 2 MiB. To fit the file, the recorder removes gap histograms first, then omits requests if necessary. Check both `reduced` and `dropped` when interpreting percentiles.
 
 No file is created without observations. Insufficient free space, a staging timeout or a sealing failure adds a `RUNTIME_OBSERVATIONS_INCOMPLETE` warning to `result.json`. Grading and required evidence groups are unaffected. Registered files still undergo size and SHA-256 verification. See [Tracer](../tracer.md#inspect-live-and-saved-metrics).
+
+### Optional Harness observations
+
+Each committed attempt can register one `kind=harness-observations` file with `format=json` and `required=false`. Look it up in `files.json` and verify size, SHA-256 and attempt identity. Its own `schemaVersion` is 1. Fields include `key`, ordered `inputs`, `events`, `dropped` counts with affected benchmark steps, and optional scoring or verification declarations. The file contains no copy of the full ATIF, model request body, Skill text or verifier logs. Existing v4 manifests and attempts, v3 file inventories and v2 result indexes keep their formats.
+
+A `context` event with `fact=compaction` can carry the trigger, status, start and duration, summary call count, previous token count, estimated remaining tokens and native session usage. One activity can cover multiple summary calls. The next assistant termination event after successful compaction may report actual input in `inputAfterCompaction`. Summary text is omitted. Preview phases and sequence numbers stay transient in the Collector.
+
+The Benchmark authorizes public fields. A single-step prompt already in the result can be referenced by digest. `includeTaskAnswer` controls the existing result disclosure independently. No future step is published in advance. A failed optional seal produces `OPTIONAL_EVIDENCE_INCOMPLETE` without adding a mandatory collection group. Missing observations in older runs remain unknown. Use the [read-only SDK](../sdk.md#read-harness-evidence-by-unit) to query them without a Collector.
 
 ### Follow an index row to the evidence
 

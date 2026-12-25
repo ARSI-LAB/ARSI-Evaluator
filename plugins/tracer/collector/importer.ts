@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, lstatSync } from "node:fs";
 import { basename, dirname, join, relative, sep } from "node:path";
 import { assertAtif, assertAttemptRecord, evidencePath, inlineObservationText, OBSERVATION_BYTES, OBSERVATION_KIND, parseObservations } from "arsi-evaluator";
-import { attemptKey } from "../observations.js";
+import { attemptKey, datasetLabel } from "../observations.js";
 import { outcomeFromResult } from "./outcome.js";
 
 import { TRAJECTORY_SEQ, broadcast, handleDoc, guessKind } from "./ingest.js";
@@ -12,7 +12,7 @@ import { RT } from "./runtime.js";
 const UUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 const MAX_FILES = 5000;
 
-type Entry = [string, string, string?, string?, { run: string; session: string }?];
+type Entry = [string, string, string?, string?, ({ run: string; session: string } | undefined)?, unknown?, boolean?];
 
 function kindOf(text: string, declared?: string): string {
   if (declared) return declared;
@@ -101,10 +101,10 @@ export async function importStatic(entries: Entry[], fixedEpoch: string, fallbac
     return epoch;
   };
 
-  for (const [rel, text, kind, group, registered] of [...entries].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0))) {
+  for (const [rel, text, kind, group, registered, harness, harnessAttempt] of [...entries].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0))) {
     const name = kindOf(text, kind);
     if (name === "result" && RT.store) {
-      const result = outcomeFromResult(JSON.parse(text));
+      const result = outcomeFromResult(JSON.parse(text), harness, harnessAttempt);
       if (!result) throw Error("Invalid committed attempt");
       const epoch = fixedEpoch || String(result.run_id);
       if (!epochs.includes(epoch)) epochs.push(epoch);
@@ -184,7 +184,7 @@ export async function importStatic(entries: Entry[], fixedEpoch: string, fallbac
   };
 }
 
-type RunOwner = { root: string; id: string; directories: Map<string, string>; metadata: Entry };
+type RunOwner = { root: string; id: string; harness: boolean; directories: Map<string, string>; metadata: Entry };
 
 function runOwner(root: string, text: string): RunOwner | undefined {
   const manifest = asObject(JSON.parse(text));
@@ -198,9 +198,10 @@ function runOwner(root: string, text: string): RunOwner | undefined {
       throw Error("Invalid run unit");
     directories.set(unit.id, root + evidencePath(protocol.root + "/" + unit.directory) + "/attempts/");
   }
+  const dataset = datasetLabel(manifest.source);
   const metadata = { runId: manifest.runId, configFingerprint: manifest.configFingerprint,
-    configSummary: { ...asObject(manifest.configSummary), selectedUnits: directories.size } };
-  return { root, id: manifest.runId, directories, metadata: [root + "manifest.json", JSON.stringify(metadata), "run"] };
+    configSummary: { ...asObject(manifest.configSummary), selectedUnits: directories.size, ...(dataset && { dataset }) } };
+  return { root, id: manifest.runId, harness: protocol.resultSchema === "harness.result", directories, metadata: [root + "manifest.json", JSON.stringify(metadata), "run"] };
 }
 
 // A folder upload and a local directory must pass the same checks. Ignore
@@ -212,6 +213,7 @@ function registeredEntries(dir: string, read: (name: string) => Buffer, committe
   if (inventory.schemaVersion !== 3 || !Array.isArray(inventory.files)) throw Error("Unsupported evidence inventory");
   if (!committed && (owner || allocation.key)) return [];
   const key = committed ? attemptKey(allocation.key) : undefined;
+  const files = inventory.files.map(asObject);
   if (key) {
     const ordinal = allocation.ordinal;
     if (!Number.isSafeInteger(ordinal) || typeof ordinal !== "number" || ordinal < 1) throw Error("Invalid allocation ordinal");
@@ -224,10 +226,23 @@ function registeredEntries(dir: string, read: (name: string) => Buffer, committe
     assertAttemptRecord(result);
     if (result.key.runId !== key.runId || result.key.unitId !== key.unitId || result.key.attemptId !== key.attemptId)
       throw Error("Result does not match allocation");
-    entries.push([dir + "result.json", text, "result", String(ordinal)]);
+    let harness: unknown;
+    const registered = files.filter(file => file.kind === "harness-observations");
+    if (registered.length) {
+      try {
+        const file = registered[0];
+        if (registered.length !== 1 || file?.format !== "json" || file.required !== false || file.stage !== undefined
+          || typeof file.path !== "string" || file.path !== evidencePath(file.path) || Number(file.size) > 256 * 1024
+          || files.some(other => other !== file && other.path === file.path)) throw Error("Invalid optional evidence");
+        const bytes = read(file.path);
+        if (bytes.length !== file.size || createHash("sha256").update(bytes).digest("hex") !== file.sha256)
+          throw Error("Invalid optional checksum");
+        harness = JSON.parse(bytes.toString("utf8"));
+      } catch { harness = null; }
+    }
+    entries.push([dir + "result.json", text, "result", String(ordinal), undefined, harness, owner?.harness === true]);
   }
 
-  const files = inventory.files.map(asObject);
   const merged = files.some(file => file.kind === "trajectory" && file.format === "atif" && file.primary);
   const seen = new Set<string>();
   let observations = false;
@@ -277,7 +292,7 @@ function* directoryGroups(root: string, dir = root, parent?: RunOwner): Generato
       if (lstatSync(location).isSymbolicLink()) throw Error("Symlink in evidence path");
     }
     const stat = lstatSync(location);
-    if (!stat.isFile() || stat.size > 128 * 1024 * 1024) throw Error("Invalid or oversized evidence file");
+    if (!stat.isFile() || stat.nlink !== 1 || stat.size > 128 * 1024 * 1024) throw Error("Invalid or oversized evidence file");
     return readFileSync(location);
   };
   if (names.has("files.json") && names.has("allocation.json")) {

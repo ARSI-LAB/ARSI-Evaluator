@@ -28,6 +28,7 @@ async function protocol(
   warning?: (warning: { code: ErrorCode; message: string }) => void,
   activity?: ActivityListener,
   observe?: ModelObserver,
+  runtime?: (event: import("../../core/contracts/task.js").JsonValue) => void,
 ): Promise<{ output: RunnerOutput | null; stderr: string; exit: Awaited<ProcessHandle["done"]> }> {
   let parsed: RunnerOutput | null = null;
   let diagnostic = "";
@@ -51,8 +52,12 @@ async function protocol(
           message = parseRunnerOutput(value);
         } catch (error) {
           // Isolate malformed optional diagnostics from the result protocol.
-          if (value && typeof value === "object" && "type" in value && value.type === "observation") continue;
+          if (value && typeof value === "object" && "type" in value && (value.type === "observation" || value.type === "runtime")) continue;
           throw new PiRunnerError("SOLVER_PROTOCOL_INVALID", error instanceof Error ? error.message : String(error), { cause: error });
+        }
+        if (message.type === "runtime") {
+          try { runtime?.(message.event); } catch { /* optional */ }
+          continue;
         }
         if (message.type === "observation") {
           try { observe?.(message.request); } catch { /* The result has priority over diagnostics. */ }
@@ -97,13 +102,14 @@ export async function consumePiRunner(
   warning?: (warning: { code: ErrorCode; message: string }) => void,
   activity?: ActivityListener,
   observe?: ModelObserver,
+  runtime?: (event: import("../../core/contracts/task.js").JsonValue) => void,
 ): Promise<SolveResult> {
   let outcome;
   try {
     outcome = await protocol(handle, item => warning?.({ code: item.code,
       message: auth === "" ? item.message : item.message.replaceAll(auth, "[redacted]") }), item => activity?.({ ...item,
         ...(item.message === undefined ? {} : { message: safeLiveText(item.message, [auth]) }),
-        ...(item.lines ? { lines: item.lines.map(line => safeLiveText(line, [auth])) } : {}) }), observe);
+        ...(item.lines ? { lines: item.lines.map(line => safeLiveText(line, [auth])) } : {}) }), observe, runtime);
   } catch (error) {
     const diagnostic = typeof error === "object" && error !== null && "runnerStderr" in error
       ? String(error.runnerStderr)

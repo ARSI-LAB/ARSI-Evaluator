@@ -38,6 +38,10 @@ To inspect a saved run, start `arsi-evaluator tracer serve`. Choose **Open Direc
 
 **TTFT measures the wait for the first output.** The first non-empty reasoning, text or tool argument delta ends the wait. Headers, empty role frames, heartbeats, usage and page refreshes never trigger TTFT. A later failure preserves a measured TTFT. TTFT shows a dash until the first effective delta. The “Waited” timer in the status column starts when the Collector first sees the request. It never enters the percentiles. A refresh delay can make the last visible wait longer than the measured TTFT.
 
+During continuous output the client sends cumulative chunk counts and the latest output offset about every five seconds. **Since output update** measures time since the Collector received a progress update, including delivery delays. **Longest pause** measures gaps between consecutive output chunks. **Last output to end** measures the remaining time until termination. It can include protocol and error handling.
+
+For a single SDK session with reliable turn numbers and monotonic offsets, Tracer uses the offsets for ordering and estimated concurrency. The details retain original start timestamps. Cross-process alignment, restarts and missing offsets may introduce wall-clock skew. The ATIF waterfall uses the trajectory's own timestamps.
+
 **Agent · first final text** measures how long it takes to see the final answer after any tool calls. See the distribution in the run overview and individual attempts under execution and tools. Timing starts at the first SDK invocation and continues to the first non-empty text delta in the final answer, including tool execution and retry waits. Request-level first text starts at that request and may include explanations preceding tool calls.
 
 Confirming the final turn requires a committed, completed attempt with a complete, sealed sequence of SDK calls. A truncated answer with text counts towards percentiles and carries a truncation flag. Confirmed answers without text are counted separately. Missing turns, omitted requests and legacy timing records leave the final turn unconfirmed. Coverage counts attempts with a measured first final text out of all committed attempts with requests recorded at the SDK layer.
@@ -59,6 +63,26 @@ During ordinary attempts, Hermes and DeepAgents graphs that use Evaluator's midd
 **Feedback** shows rule-based diagnostics and suggested actions. When LLM analysis identifies a specific step, select **Locate step** to open it in the trajectory waterfall.
 
 ![Tracer Feedback showing suggested actions, rule diagnostics, and an LLM finding linked to a failed tool call](imgs/tracer-trajectory-analysis.png)
+
+### Inspect evaluation evidence for an attempt
+
+In **Trajectory**, combine unit ID, Skill name and outcome or current phase. Matching a Skill name only means a resource record exists. For a retried unit, check which attempt contributed to the score. You can open matching attempts outside the recent list on demand. Filters leave aggregate denominators unchanged.
+
+With `--tracer`, workers that support live evidence send approved public input when preparing the current step. **Evaluation evidence** can show a task description, run labels and phase before the first ATIF step. Expand long prompts in place. Preparation order, disclosure restrictions and older records can leave fields unavailable. Multi-step tasks keep future inputs undisclosed.
+
+**Preparing → Solving → Awaiting verification → Verifying → Finalizing** describes progress. Some attempts skip phases. Committed results distinguish passed, failed, score only and no valid judgment. A scored agent timeout shows both the assessment and the timeout.
+
+- Expand a failed check to inspect its public identifier, benchmark step and reason code. Only a complete list of binary checks yields a pass count and denominator. Harbor shows the primary reward, component values and threshold separately.
+- Expand a resource to see its origin, version granularity and observations. A step link opens the matching tool call when the association is unique. Discovery, reads, loads and invocations are separate facts. A successful read shows that the agent read a file. A discovery count cannot establish individual use.
+- Context events distinguish generation limits, truncated tool content, clipped previews and compaction. When a turn can be identified, select **◆ Compaction** on the waterfall to see the trigger, duration, previous context and native summary calls and usage. The estimate after compaction and the next actual input are distinct. Summary calls are excluded from ordinary response TTFT. Avoid adding their usage again to official totals.
+
+Use **Metrics → Overview** to compare provisional usage from open attempts with committed totals. Each attempt uses one source. The SDK estimate covers ordinary replies. A completed trajectory summary or committed result supersedes the estimate. Finished requests without usage remain in the request coverage denominator. Cache hit rate divides summed cache reads by total input for exactly the same samples. A zero denominator or missing pairs yield a dash.
+
+An attempt can have a token total even when a request did not report usage. The overview counts attempts with totals and flags those with partial or unknown usage. **Model request performance** shows TTFT coverage, the fraction of ended requests with both input and output counts, and request retries. Retrying a model request stays within the same task attempt.
+
+Bounded asynchronous previews can skip or combine updates. Judgments and verification details come from committed results. Collection of authorized lightweight evidence also works with `--tracer` off. Import the saved run or use the [read-only SDK](sdk.md#read-harness-evidence-by-unit).
+
+Shareable HTML snapshots retain public task descriptions, scores, approved verification and resource evidence, step links and timing. They omit session messages, reasoning, tool arguments and raw tool results. Feedback uses rules and export makes no model call. Check dataset permissions and public prompts before sharing. Restrict access to full run directories, which may contain original sessions and reference answers.
 
 ### Compare two runs
 

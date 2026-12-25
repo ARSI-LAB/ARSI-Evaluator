@@ -203,6 +203,26 @@ test("stream failure after Anthropic thinking preserves timing and partial cache
   expect(final.gaps).toBeUndefined();
 });
 
+test("continuous output uses bounded progress updates and retains the full gap distribution", () => {
+  let now = 0;
+  const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+  try {
+    const updates: ModelRequest[] = [];
+    const timing = startTiming("pi", state => updates.push(state));
+    for (now = 1; now <= 12000; now++) timing.chunk(true, false, false);
+    expect(updates.map(r => r.chunks)).toEqual([undefined, 1, 5001, 10001]);
+    now = 158000;
+    timing.chunk(true, false, false);
+    expect(updates.at(-1)).toMatchObject({ ttftMs: 1, chunks: 12001, lastOutputMs: 158000, maxGapMs: 146000, maxGapAtMs: 12000 });
+    timing.finish("cancelled");
+    timing.chunk(false, true, false);
+    expect(updates).toHaveLength(6);
+    expect(updates.at(-1)).toMatchObject({ status: "cancelled", chunks: 12001 });
+    expect(updates.every(isModelRequest)).toBe(true);
+    expect(updates.at(-1)?.gaps?.reduce((n, v) => n + v, 0)).toBe(12000);
+  } finally { clock.mockRestore(); }
+});
+
 test("the optional Pi channel validates snapshots and rejects secret fields and contradictory metrics", () => {
   const received: ModelRequest[] = [];
   const call = startTiming("pi", item => received.push(item));
@@ -306,4 +326,21 @@ test("structured channel strips only frames, keeps split text intact and rejects
   for await (const chunk of diagnosticBytes(chunks(), item => observed.push(item))) parts.push(chunk);
   expect(Buffer.concat(parts)).toEqual(raw);
   expect(observed).toEqual([value]);
+});
+
+test("Codex private frames report only bounded counts by source, never individual Skill use", async () => {
+  const summary = { selected: 3, task: 1, builtin: 0, plugin: -1, workspace: "10", invalidExternal: 2, path: "/private" };
+  async function* chunks() {
+    const data = Buffer.from("before\x1eARSI1" + JSON.stringify({ codexSkills: summary }) + "\x1fafter");
+    for (const byte of data) yield Uint8Array.of(byte);
+  }
+  const events: unknown[] = [];
+  const parts: Uint8Array[] = [];
+  for await (const chunk of diagnosticBytes(chunks(), undefined, event => events.push(event))) parts.push(chunk);
+  expect(Buffer.concat(parts).toString()).toEqual("beforeafter");
+  expect(events).toEqual([["builtin", "discovered", 0], ["user", "discovered", 3], ["task", "discovered", 1],
+    ["unknown", "invalid", 2]].map(([scope, fact, count]) => ({ source: "codex", kind: "inventory", type: "skill", scope, fact, count })));
+  const safe: Uint8Array[] = [];
+  for await (const chunk of diagnosticBytes(chunks(), undefined, () => { throw Error("offline"); })) safe.push(chunk);
+  expect(Buffer.concat(safe).toString()).toEqual("beforeafter");
 });

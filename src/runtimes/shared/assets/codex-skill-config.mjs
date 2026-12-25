@@ -123,4 +123,5 @@ export async function isolateCodexSkills(executable, prefix, env, settings, inpu
     await writeFile(join(input.outputDir, "solver-skills.json"),
       JSON.stringify({ ...summary, excluded: excluded.size, invalidExternal: invalidExternal.size }) + "\n", { flag: "wx", mode: 0o600 });
   }
+  return { ...summary, excluded: excluded.size, invalidExternal: invalidExternal.size };
 }

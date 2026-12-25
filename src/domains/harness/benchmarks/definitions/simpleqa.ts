@@ -3,6 +3,7 @@ import { object, required, task } from "./records.js";
 import { scoreSimpleQa } from "./scoring/judge.js";
 
 export const simpleqaDefinition: BenchmarkDefinition = {
+  publicEvidence: { prompt: true, attachments: true },
   name: "simpleqa",
   selections: ["test"],
   prepare(id, { value }, index) {

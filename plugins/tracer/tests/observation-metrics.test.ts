@@ -86,7 +86,7 @@ test.each(["zh", "en"] as const)("request performance shows collection layers an
       expect(html).toContain(heading + sdk);
       expect(html).toContain(heading + http);
     }
-    expect(overview).toContain("1 / 2</span>");
+    expect(overview).toContain(http + (lang === "zh" ? " · TTFT 覆盖 1 / 2" : " · TTFT coverage 1 / 2"));
     expect(requests).toContain(call);
     expect(execution).toContain(call);
     const filtered = open("relay", "source");
@@ -124,6 +124,64 @@ test("TTFT coverage, gap buckets, TPOT and filters respect source, overlapping s
     expect(filtered.model.items).toMatchObject([{ id: second.id, concurrency: 2 }]);
     expect(runMetrics(db, "run", { order: "ttftMs", source: "pi", offset: 1, limit: 1 }).model.items)
       .toMatchObject([{ id: failed.id }]);
+  } finally { db.close(); }
+});
+
+test("committed totals do not hide a request with missing usage or an incomplete attempt", async () => {
+  const db = new TraceStore(":memory:");
+  try {
+    const lost = request({ status: "error", durationMs: 320 });
+    observations(db, [lost, request({ retryOf: lost.id, inputTokens: 34, outputTokens: 0, durationMs: 100 })]);
+    db.addOutcome("run", { task_id: "unit", attempt_id: "done", status: "completed", complete: true,
+      tokens: { totalTokens: 34, inputTokens: 34, outputTokens: 0 }, accounting_complete: false }, 1);
+    const open = await snapshotView(db);
+    const html = open("overview");
+    expect(html).toContain("有合计的尝试 1 / 1");
+    expect(html).toContain("用量不完整或未知 1");
+    expect(html).toContain("已结束请求用量覆盖 1 / 2");
+    expect(html).toContain("请求重试 1");
+    expect(open("execution")).toContain("用量不完整");
+  } finally { db.close(); }
+});
+
+test("time after last output includes an errored stream's terminal wait, but never inflates inter-chunk gaps", async () => {
+  const db = new TraceStore(":memory:");
+  try {
+    const error = request({ status: "error", durationMs: 655347.413, lastOutputMs: 354381.02, ttftMs: 828.904,
+      firstReasoningMs: 828.904, maxGapMs: 101066.187, chunks: 11543 });
+    observations(db, [error, request({ status: "running", lastOutputMs: 12 }),
+      request({ stream: "prefix", status: "completed", durationMs: 530 }),
+      request({ durationMs: 100, lastOutputMs: 100, firstTextMs: 100, ttftMs: 100, chunks: 1 })], false);
+    const { model } = runMetrics(db, "run");
+    expect(model.groups[0]?.stats.afterLastOutputMs).toMatchObject({ n: 2, min: 0, max: 300966.393 });
+    expect(model.groups[0]?.usagePairs).toBe(0);
+    expect(model.items.find(row => row.id === error.id)).toMatchObject({ maxGapMs: 101066.187, afterLastOutputMs: 300966.393 });
+    const open = await snapshotView(db);
+    expect(open("overview")).toContain("已结束请求用量覆盖 0 / 3");
+    expect(open("requests")).toContain("末次输出至结束");
+  } finally { db.close(); }
+});
+
+test("clock steps never manufacture overlap within one session, including live and filtered requests", () => {
+  const db = new TraceStore(":memory:");
+  try {
+    const start = 1_800_000_000_000;
+    const first = request({ piTurn: 1, agentOffsetMs: 0, startedAt: start, durationMs: 200.125 });
+    const next = request({ piTurn: 2, agentOffsetMs: 200.125, startedAt: start - 90, durationMs: 300.001 });
+    const last = request({ piTurn: 3, agentOffsetMs: 500.126, startedAt: start + 10, status: "running" });
+    observations(db, [next, last, first], false);
+    const data = runMetrics(db, "run", { order: "time" });
+    expect(data.model.items.map(r => r.id)).toEqual([first.id, next.id, last.id]);
+    expect(data.model.items.map(r => r.concurrency)).toEqual([1, 1, 1]);
+    expect(data.model.groups[0]).toMatchObject({ monotonic: 3, peakConcurrency: 1 });
+    expect(data.model.items[1]).toMatchObject({ startedAt: start - 90, timelineAt: start + 200.125 });
+    expect(runMetrics(db, "run", { minConcurrency: 2 }).model.matched).toBe(0);
+    observations(db, [first, next, { ...last, agentOffsetMs: 401, status: "completed", durationMs: 30 }]);
+    expect(runMetrics(db, "run", { minConcurrency: 2 }).model.items).toMatchObject([{ id: last.id, concurrency: 2 }]);
+    observations(db, [first, { ...next, piTurn: 1, agentOffsetMs: 0 }]);
+    expect(runMetrics(db, "run").model.groups[0]).toMatchObject({ monotonic: 0, peakConcurrency: 2 });
+    observations(db, [first, { ...next, agentOffsetMs: 100, durationMs: 0 }]);
+    expect(runMetrics(db, "run").model.groups[0]).toMatchObject({ monotonic: 2, peakConcurrency: 1 });
   } finally { db.close(); }
 });
 

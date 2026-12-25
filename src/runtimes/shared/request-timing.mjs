@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 
 // Loaded by the standalone Pi bundle and by CLI relay launchers. Never retain payloads.
-// A snapshot is cumulative. Only key transitions cross process boundaries.
+// A snapshot is cumulative. Continuous output is sampled without per-frame I/O or timers.
+const PROGRESS_INTERVAL_MS = 5000;
 export function startTiming(source, emit, { retryOf, retryWaitMs, compactions, piTurn, agentStart } = {}) {
   const startedAt = Date.now();
   const start = performance.now();
@@ -14,6 +15,7 @@ export function startTiming(source, emit, { retryOf, retryWaitMs, compactions, p
     ...(compactions && { compactions }),
   };
 
+  let lastProgress = 0;
   function send() {
     state.revision++;
     try { emit({ ...state, ...(state.gaps && { gaps: state.gaps.slice() }) }); }
@@ -56,7 +58,10 @@ export function startTiming(source, emit, { retryOf, retryWaitMs, compactions, p
         state.lastOutputMs = now;
         state.chunks = (state.chunks ?? 0) + 1;
       }
-      if (changed) send();
+      if (changed || state.stream === "events" && now - lastProgress >= PROGRESS_INTERVAL_MS) {
+        lastProgress = now;
+        send();
+      }
     },
     finish(status, usage = {}) {
       if (state.status !== "running") return;

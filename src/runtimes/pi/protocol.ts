@@ -39,6 +39,7 @@ export type RunnerInput = {
 };
 
 export type RunnerOutput =
+  | { schemaVersion: 1; type: "runtime"; event: JsonValue }
   | { schemaVersion: 1; type: "observation"; request: import("../../core/contracts/observations.js").ModelRequest }
   | { schemaVersion: 1; type: "activity"; activity: ComponentActivity }
   | { schemaVersion: 1; type: "result"; result: SolveResult }
@@ -231,6 +232,10 @@ function extensionPaths(value: unknown): string[] {
 export function parseRunnerOutput(value: unknown): RunnerOutput {
   const root = record(value, "runner output");
   if (root.schemaVersion !== 1) throw new TypeError("runner output schemaVersion must be 1");
+  if (root.type === "runtime") {
+    fields(root, ["schemaVersion", "type", "event"], "runner output");
+    return { schemaVersion: 1, type: "runtime", event: jsonRecord(root.event, "runner output.event") };
+  }
   if (root.type === "observation") {
     fields(root, ["schemaVersion", "type", "request"], "runner output");
     if (!isModelRequest(root.request)) throw new TypeError("invalid runner request observation");

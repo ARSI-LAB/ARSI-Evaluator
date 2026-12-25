@@ -1,3 +1,4 @@
+import { observeTree } from "../../../runtimes/shared/resource-observations.js";
 import { checkAgentLimits, modelWithLimits, parseAgentOptions, type AgentLimits } from "./agent-limits.js";
 import { sameCandidate } from "../../../runtimes/shared/preparation-state.js";
 import type { ModelConfig, RuntimeAuth } from "../../../core/contracts/config.js";
@@ -49,6 +50,7 @@ export abstract class PreparedHarnessSolver<T extends object = {}, Extra extends
   protected abstract readonly version: string | undefined;
   protected abstract readonly method: string | undefined;
   private candidate?: ResourceIdentity;
+  private resourceFiles: string[] = [];
   private installationIdentity?: string;
   protected harnessVersion: string | undefined;
   private selection?: ProjectSelection<Extra>;
@@ -132,7 +134,13 @@ export abstract class PreparedHarnessSolver<T extends object = {}, Extra extends
   async provenance(signal: AbortSignal, previous?: RuntimeProvenance): Promise<RuntimeProvenance> {
     signal.throwIfAborted();
     this.path = this.resources ?? await this.defaults?.(signal);
-    const identified = await this.inspectResources(this.path);
+    const files: string[] = [];
+    // Reuse the mandatory inventory walk. Do not add fields to the locked installation receipt.
+    const identified = await this.inspectResources(this.path, undefined, async path => {
+      if (files.length < 257 && /^(?:skills\/.+\/SKILL\.md|(?:extensions|plugins)\/[^/]+\/package\.json|AGENTS\.md|agent\/instructions\.md)$/iu.test(path))
+        files.push(path);
+    });
+    this.resourceFiles = files;
     const policy = pickSolverToolPolicy(this.options);
     if (identified.hasSkills && policy.skills === "disabled")
       throw new TypeError("Skill resources conflict with skills: disabled");
@@ -227,10 +235,13 @@ export abstract class PreparedHarnessSolver<T extends object = {}, Extra extends
         "ENV_RUNTIME_INSTALL_FAILED",
         this.kind + " requires an environment-prepared runtime and state directory",
       );
+    const scope = this.extended ? "user" : "builtin";
+    observeTree(context, candidate, scope, "configured", "yes", this.resourceFiles);
     return this.start(
       {
         network: this.network,
         path: this.path,
+        resourceObservations: { scope, files: this.resourceFiles },
         model: modelWithLimits(this.model, this.options.limits ?? {}),
         auth: this.auth,
         options: sessionToolPolicy(this.kind, this.options, session),

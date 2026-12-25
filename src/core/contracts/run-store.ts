@@ -21,6 +21,7 @@ export interface RunStore {
   open(runDir: string): Promise<RunManifest>;
   /** Optional non-blocking live copy. The committed evidence is authoritative. */
   observeModelRequest?(key: AttemptKey, request: import("./observations.js").ModelRequest): void;
+  observeEvidence?(key: AttemptKey, kind: string, change: JsonValue): void;
   observeWorkspace?(key: AttemptKey, paths: AttemptPaths): void;
   allocate(key: AttemptKey): Promise<AttemptPaths>;
   listAttempts(): Promise<AttemptSummary[]>;

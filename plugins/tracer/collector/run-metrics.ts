@@ -1,5 +1,6 @@
 import { attemptIdentity, distribution, modelMetrics, sumKnown, type AnswerTiming, type Query } from "./model-metrics.js";
 import { combineTools, object } from "./tool-metrics.js";
+import { committedCache } from "./token-usage.js";
 import { parseJson, type Row, type TraceStore } from "./trace-store.js";
 
 function times(attempts: Row[], key: "phase_ms" | "stage_ms") {
@@ -69,6 +70,15 @@ function speed(outcomes: Row[]) {
 }
 
 /** Metrics use only the selected outcome for correctness, and every attempt for spend. */
+export function runLabels(config: Row) {
+  return {
+    modelName: typeof config.model === "string" ? config.model : null,
+    ...(typeof config.executor === "string" && { executor: config.executor }),
+    ...(typeof config.dataset === "string" && { dataset: config.dataset }),
+    ...(typeof config.benchmark === "string" && { benchmark: config.benchmark }),
+  };
+}
+
 export function runMetrics(db: TraceStore, epoch: string, query: Query = {}) {
   const run = db.getRun(epoch) ?? {};
   const config = object(parseJson(run.config));
@@ -80,12 +90,7 @@ export function runMetrics(db: TraceStore, epoch: string, query: Query = {}) {
   const passed = graded.filter(item => !!item.success).length;
   const sessions = db.listSessions(epoch);
   const trajectories = sessions.filter(row => row.kind === "trajectory");
-  const usage = new Map(trajectories.map(session => [object(session.stats).attempt, object(object(session.stats).usage)]));
-  const attempts = db.listAttempts(epoch).map(row => {
-    const fallback = usage.get(row.attempt_id);
-    if (!fallback) return row;
-    return { ...row, tokens: { ...fallback, ...object(row.tokens) }, cost_usd: row.cost_usd ?? fallback.costUsd };
-  });
+  const attempts = db.listAttempts(epoch);
   const byId = new Set(attempts.map(attemptIdentity));
   const coverage = db.observationAttempts(epoch);
   const sealed = coverage.filter(row => row.sealed).length;
@@ -101,17 +106,23 @@ export function runMetrics(db: TraceStore, epoch: string, query: Query = {}) {
     .sort((a, b) => Number(b.latency_ms) - Number(a.latency_ms));
   const offset = query.attemptOffset ?? 0;
   const parent = query.parent || (run.parent_id ? db.findRunByCandidate(String(run.parent_id), epoch)?.epoch : null);
-  const { model, agent, answers } = modelMetrics(db, epoch, query, coverage, finished, attempts);
+  const { model, agent, answers, liveUsage } = modelMetrics(db, epoch, query, coverage, finished, attempts);
+  if (!finished) for (const session of trajectories) {
+    const stats = object(session.stats);
+    if (!stats.task || !stats.attempt) continue;
+    const key = attemptIdentity({ task_id: stats.task, attempt_id: stats.attempt });
+    if (!byId.has(key)) liveUsage.trajectory(key, stats);
+  }
   const tools = combineTools(sessions.filter(session => {
     const stats = object(session.stats);
     return (!query.attempt || stats.attempt === query.attempt) && (!query.task || String(stats.task).includes(query.task));
   }));
   return {
     epoch, finished, incomplete: db.syncIncomplete(epoch), updated: Date.now(), status: run.status ?? "unknown", started: run.started_at, ended: run.finished_at,
-    modelName: typeof config.model === "string" ? config.model : null, executor: config.executor,
+    ...runLabels(config),
     basis: { benchmark: config.benchmark, model: config.model, scheduler: config.scheduler, budget: object(config.run).timeoutSeconds },
     summary: {
-      agent,
+      agent, liveUsage: liveUsage.summary(), cache: committedCache(attempts),
       units: selected.length, expected: typeof config.selectedUnits === "number" ? config.selectedUnits : null,
       active: finished ? 0 : open.length, unconfirmed: finished ? open.length : 0,
       attempted: attempts.length, retries: attempts.length - selected.length,

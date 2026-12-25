@@ -3,6 +3,7 @@ import { object, required, task, verificationRecord } from "./records.js";
 import { scoreGsm8k } from "./scoring/answers.js";
 
 export const gsm8kDefinition: BenchmarkDefinition = {
+  publicEvidence: { prompt: true, attachments: true, scoringId: "gsm8k.v1" },
   name: "gsm8k",
   selections: ["test"],
   prepare(id, { value }, index) {

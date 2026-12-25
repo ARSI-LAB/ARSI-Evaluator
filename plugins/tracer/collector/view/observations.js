@@ -18,6 +18,7 @@ const observationView=(()=>{
     firstTextMs:t("Request · first text","请求首正文"),firstReasoningMs:t("First reasoning","首思考"),firstToolMs:t("First tool input","首工具参数"),
     finalTextMs:t("Agent · first final text","Agent 最终轮首正文"),elapsed:t("Waited","已等待"),
     headersMs:t("Response headers","响应头"),firstChunkMs:t("First data frame","首数据帧"),maxGapMs:t("Longest pause","最长停顿"),
+    afterLastOutputMs:t("Last output to end","末次输出至结束"),
     tpotMs:"TPOT",outputPerSecond:t("Output rate","输出速率"),retryWaitMs:t("Retry wait","重试等待"),
     inputTokens:t("Input tokens","输入 Token"),outputTokens:t("Output tokens","输出 Token"),
     cachedTokens:t("Cache read","缓存读取"),cacheWriteTokens:t("Cache write","缓存写入"),reasoningTokens:t("Reasoning","推理 Token"),
@@ -90,17 +91,38 @@ const observationView=(()=>{
   }
   function overview(data){
     const s=data.summary;
+    const live=s.liveUsage, provisional=!data.finished&&(s.active||live?.attempts);
     const missing=s.missing+s.dropped+s.unconfirmed;
     let html=tiles([
       tile(t("Results / selected","已有结果 / 已选题目"),num(s.units)+" / "+num(s.expected),t("Valid assessments ","有效判分 ")+num(s.valid)),
-      tile(label("rate"),pct(s.passRate),num(s.passed)+" / "+num(s.graded)+" · "+t("Boolean verdicts","有通过结论"),"ok"),
-      tile(t("Active attempts","执行中尝试"),num(s.active),t("Retries ","重试 ")+num(s.retries)+" · "+label("timed-out")+" "+num(s.timeouts)),
+      tile(label("rate"),pct(s.passRate),num(s.passed)+" / "+num(s.graded)+" · "+t("Boolean verdicts","有通过结论"),
+        s.passRate===1?"ok":s.passRate===0?"bad":""),
+      tile(t("Active attempts","执行中尝试"),num(s.active),t("Task retries ","题目重试 ")+num(s.retries)+" · "+label("timed-out")+" "+num(s.timeouts)),
       tile(t("Attempt P95","尝试耗时 P95"),ms(s.durations.p95),"P50 "+ms(s.durations.p50)+" · n="+s.durations.n),
       tile(t("Requests","模型请求"),num(data.model.total),t("Sealed attempts ","已封存尝试 ")+num(s.recorded)+" / "+num(s.attempted)),
+      provisional&&!s.attempted&&live?
+        tile(t("In progress · known tokens","运行中 · 已知 Token"),num(live.totalTokens),
+          t("Paired samples ","已知输入输出 ")+live.pairs+" / "+live.samples):
       !s.attempted&&s.trajectories?
         tile(t("Tokens from trajectories","轨迹记录的 Token"),num(s.trajectoryTokens.value),label("coverage")+" "+s.trajectoryTokens.n+" / "+s.trajectories):
-        tile(t("Tokens consumed","已知 Token 消耗"),num(s.tokens.totalTokens.value),label("coverage")+" "+s.tokens.totalTokens.n+" / "+s.attempted)
+        tile(t("Committed · known tokens","已提交 · 已知 Token"),num(s.tokens.totalTokens.value),
+          t("Attempts with totals ","有合计的尝试 ")+s.tokens.totalTokens.n+" / "+s.attempted+
+          (s.incomplete?t(" · Unconfirmed usage "," · 用量不完整或未知 ")+s.incomplete:""),s.incomplete?"wait":"")
     ]);
+    if(provisional&&live){
+      const sources=Object.entries(live.sources).filter(([,n])=>n).map(([name,n])=>
+        (name==="trajectory"?t("Trajectory summary","轨迹汇总"):name==="steps"?t("Step totals","步骤累计"):label(name))+" × "+n);
+      if(live.requestSamples)sources.push(t("Requests with usage ","有用量的已结束请求 ")+live.requestPairs+" / "+live.requestSamples);
+      html+=panel(t("In progress · provisional usage","运行中 · 暂计用量"),sources.join(" · "),
+        tiles([tile(label("inputTokens"),num(live.inputTokens),t("Paired samples ","已知输入输出 ")+live.pairs+" / "+live.samples),
+          tile(label("outputTokens"),num(live.outputTokens),t("Known total ","已知合计 ")+num(live.totalTokens)),
+          tile(label("cachedTokens"),num(live.cachedTokens),t("Matched input ","同口径输入 ")+num(live.cacheInput)),
+          tile(t("Cache hit rate","缓存命中率"),pct(live.cacheHitRate),t("Samples ","样本 ")+live.cacheSamples+" / "+live.samples)])+
+        note(t("Open attempts only. One source per attempt. Unreported usage is unknown. Committed results replace these estimates.",
+          "仅含未提交尝试，每次尝试只取一种来源。尚未上报的用量保持未知，提交后以正式结果为准。")+
+          (live.sources.pi?t(" SDK figures count assistant replies. Summary usage appears separately on the trajectory.",
+            " SDK 暂计只含普通回复，上下文压缩用量在轨迹中单列。"):"")));
+    }
     if(missing||s.reduced||s.cleanup||data.incomplete)html+=note(t("Check coverage · not sealed ","请核对覆盖率 · 未封存 ")+s.missing+
       t(" · omitted "," · 遗漏 ")+s.dropped+t(" · reduced "," · 精简 ")+s.reduced+t(" · unsynchronized "," · 未同步 ")+s.unconfirmed+
       t(" · cleanup unconfirmed "," · 清理未确认 ")+s.cleanup+(data.incomplete?t(" · import saved results to recover"," · 可导入本地结果补齐"):""));
@@ -116,6 +138,7 @@ const observationView=(()=>{
       panel(t("All attempts","全部尝试"),"n="+s.attempted,grid([t("Spend","消耗"),label("total"),label("coverage")],[
         [label("inputTokens"),num(s.tokens.inputTokens.value),s.tokens.inputTokens.n+" / "+s.attempted],
         [label("outputTokens"),num(s.tokens.outputTokens.value),s.tokens.outputTokens.n+" / "+s.attempted],
+        [t("Cache hit rate","缓存命中率"),pct(s.cache?.cacheHitRate),num(s.cache?.cacheSamples)+" / "+s.attempted],
         [label("costUsd"),dollars(s.totalCost.value),s.totalCost.n+" / "+s.attempted],
         [t("Failed attempts · tokens","未通过或执行失败 · Token"),num(s.failedTokens.value),s.failedTokens.n+" / "+s.failures],
         [t("Cost per pass","每题通过成本"),dollars(s.perPass),muted(t("Full usage only","仅完整用量"))]
@@ -137,7 +160,11 @@ const observationView=(()=>{
   }
   function modelOverview(g){
     const st=g.stats;
-    return performancePanel(g,t("TTFT coverage ","TTFT 覆盖 ")+st.ttftMs.n+" / "+g.n,tiles([
+    const ended=g.n-g.running;
+    const coverage=t("TTFT coverage ","TTFT 覆盖 ")+st.ttftMs.n+" / "+g.n+
+      (ended&&g.usagePairs!=null?t(" · Ended with usage "," · 已结束请求用量覆盖 ")+g.usagePairs+" / "+ended:"")+
+      (g.retries?t(" · Request retries "," · 请求重试 ")+g.retries:"");
+    return performancePanel(g,coverage,tiles([
       tile("TTFT · P50",ms(st.ttftMs.p50),"P95 "+ms(st.ttftMs.p95)+" · P99 "+ms(st.ttftMs.p99),"focus"),
       tile(label("firstTextMs")+" · P50",ms(st.firstTextMs.p50),label("n")+" "+st.firstTextMs.n+" / "+g.n),
       tile("E2E · P95",ms(st.durationMs.p95),"P50 "+ms(st.durationMs.p50)+" · n="+st.durationMs.n),
@@ -175,15 +202,20 @@ const observationView=(()=>{
     const max=model.items.reduce((m,r)=>Math.max(m,r.durationMs??r.lastOutputMs??r.ttftMs??0),0);
     const sources=new Set(model.items.map(r=>r.source));
     const rows=model.items.map(r=>{
-      const first=r.ttftMs,gen=r.durationMs!=null&&first!=null?r.durationMs-first:null;
+      const first=r.ttftMs,tail=r.afterLastOutputMs;
+      const gen=r.durationMs!=null&&first!=null?r.durationMs-first-(tail??0):null;
       const live=r.status==="running",wait=live&&first==null;
       const firstKinds=first==null?[]:[["firstReasoningMs",t("Reasoning","思考")],["firstTextMs",t("Text","正文")],
         ["firstToolMs",t("Tool input","工具参数")]].filter(([key])=>r[key]===first).map(([,name])=>name);
       const firstLabel=firstKinds.length?t("First · ","首输出 · ")+firstKinds.join(" / "):
         wait?label("waiting"):r.stream==="none"?t("No TTFT","无 TTFT"):t("Not observed","未观测到首输出");
       const tag=badge(label(wait?"waiting":r.status),wait?"wait":r.status==="completed"?"ok":live?"focus":"bad");
-      const elapsed=wait&&Number.isFinite(r.activeMs)?
-        '<small>'+esc(label("elapsed"))+' <b data-wait="'+r.activeMs+'">'+esc(ms(r.activeMs))+'</b></small>':"";
+      const timer=(name,value)=>Number.isFinite(value)?
+        '<small>'+esc(name)+' <b '+(wait?'data-wait':'data-elapsed')+'="'+value+'">'+esc(ms(value))+'</b></small>':"";
+      const elapsed=live?timer(wait?label("elapsed"):t("Active","已进行"),r.activeMs)+
+        (r.chunks!=null?small(num(r.chunks)+t(" output chunks"," 个输出块")):"")+
+        timer(t("Since output update","距输出更新"),r.sinceUpdateMs)+
+        (r.maxGapMs!=null?small(label("maxGapMs")+" "+ms(r.maxGapMs)):""):"";
       const after=r.retryOf?" · "+t("retry","重试"):"";
       const facts=[["ID",r.id],[label("attempt"),r.attempt],[label("time"),dtText(r.startedAt)],
         [label("source"),label(r.source)+" · "+label(r.stream)],["HTTP",r.httpStatus??"—"],[t("Retried request","原请求 ID"),r.retryOf??"—"],
@@ -192,15 +224,16 @@ const observationView=(()=>{
         ...(r.finalTextMs!=null?[[label("finalTextMs"),ms(r.finalTextMs)]]:[]),
         ...["headersMs","firstChunkMs","firstReasoningMs","firstTextMs","firstToolMs","retryWaitMs","maxGapMs"].map(k=>[label(k),ms(r[k])]),
         [t("Pause offset","停顿起点"),ms(r.maxGapAtMs)],[label("chunks"),num(r.chunks)],
+        [t("Last output offset","最近输出位置"),ms(r.lastOutputMs)],[label("afterLastOutputMs"),ms(tail)],
         [label("outputPerSecond"),num(r.outputPerSecond)+" tok/s"],[label("costUsd"),dollars(r.costUsd)]];
       const detail='<details data-rid="'+esc(r.id)+'"><summary title="'+esc(r.task)+'">'+esc(r.task)+'</summary><div class="ob-facts">'+
         facts.map(([k,v])=>'<div>'+small(k)+'<b>'+esc(v)+'</b></div>').join("")+jump(r.attempt)+'</div></details>';
       return [detail+small(label(r.source)+after+(r.sealed?"":" · "+t("provisional","暂定"))),
-        tag+elapsed+small((r.httpStatus?r.httpStatus+" · ":"")+label(r.stream)),meters([[first,"gold"],[gen,"blue"]],max)+small(firstLabel),
+        tag+elapsed+small((r.httpStatus?r.httpStatus+" · ":"")+label(r.stream)),meters([[first,"gold"],[gen,"blue"],[tail,"tail"]],max)+small(firstLabel),
         ms(first)+(sources.size>1?small(ttftLabel(r.source)):""),ms(r.firstTextMs),ms(r.durationMs),ms(r.tpotMs),
         num(r.inputTokens)+" / "+num(r.outputTokens),num(r.concurrency),jump(r.attempt)];
     });
-    return grid([label("task"),label("status"),t("Wait / generate","等待 / 生成"),sources.size===1?ttftLabel(model.items[0].source):"TTFT",label("firstTextMs"),"E2E","TPOT",
+    return grid([label("task"),label("status"),t("Request timeline","请求时间线"),sources.size===1?ttftLabel(model.items[0].source):"TTFT",label("firstTextMs"),"E2E","TPOT",
       t("Tokens in / out","输入 / 输出"),t("Overlap ≈","约并发"),label("trace")],rows,"ob-requests")+pagination(model,"offset");
   }
   function requests(data){
@@ -215,11 +248,13 @@ const observationView=(()=>{
       coverage=t("Included details · ","已内嵌明细 · ")+num(items.length)+(query.attempt?"":" / "+num(groups.reduce((n,g)=>n+g.n,0)));
     }
     let html=filters(data)+panel(t("Model requests","模型请求"),coverage,
-      note(t("Open a unit for timing details. Amber marks time to first output, blue marks the rest of the request. The live timer starts when the collection service receives the request.",
-        "展开题目查看请求详情。黄色为等待首输出，蓝色为其余请求耗时。“已等待”从采集服务收到请求时开始计时。"))+requestTable(model));
+      note(t("Open a unit for details. Amber shows time to first output. Blue shows elapsed time after that. Purple separates the time from the last observed output to termination when available, including protocol or error handling.",
+        "展开题目查看详情。黄色为等待首输出，蓝色为首输出后的耗时。能确认末次输出时，紫色单列从末次输出到请求结束的时间，其中可能包含协议收尾和错误处理。"))+
+      note(t("During continuous output, updates arrive about every 5 s. Time since an update includes delivery delays. The longest pause measures completed gaps between output chunks.",
+        "连续生成时约每 5 秒更新一次。距输出更新的时间包含上报延迟，最长停顿只统计已观测到的相邻输出块间隔。"))+requestTable(model));
     for(const g of model.groups){
       const stats=g.stats;
-      const latency=["ttftMs","firstTextMs","firstReasoningMs","firstToolMs","firstChunkMs","headersMs","durationMs","tpotMs","maxGapMs","retryWaitMs"];
+      const latency=["ttftMs","firstTextMs","firstReasoningMs","firstToolMs","firstChunkMs","headersMs","durationMs","tpotMs","maxGapMs","afterLastOutputMs","retryWaitMs"].filter(k=>stats[k]);
       const rate=stats.outputPerSecond;
       const totals=Object.entries(g.totals).map(([name,entry])=>[esc(label(name)),name==="costUsd"?dollars(entry.value):num(entry.value),entry.n+" / "+g.n]);
       html+=performancePanel(g,t("Matched requests ","匹配请求数 ")+num(g.n),
@@ -232,8 +267,10 @@ const observationView=(()=>{
         note(t("TTFT starts at ","TTFT 从")+origin(g.source)+t(". Reasoning, text and tool arguments count. First text only counts text. TPOT estimates generation time per token after the first. Output rate includes the initial wait.",
           "起算。首个非空思考、正文或工具参数计入 TTFT，请求首正文只计正文。TPOT 估算首输出之后的平均生成时延，输出速率包含初始等待。"))+
         note(label("none")+" "+g.nonstream+" · "+label("prefix")+" "+g.prefix+" · "+label("interrupted")+" "+g.interrupted+
-          t(" · Concurrency estimates overlap of recorded start times and durations. Clock differences can affect it.",
-            " · 并发按已记录的开始时间和时长估计，跨节点时钟偏差可能影响数值。"))+
+          t(" · Peak overlap ≈ "," · 估算并发峰值 ")+num(g.peakConcurrency)+
+          t(" · Monotonic start offsets "," · 使用单调时钟 ")+num(g.monotonic)+" / "+num(g.n)+
+          t(". Other requests and alignment between sessions use wall clocks and may be skewed.",
+            "。其余请求及不同会话之间按系统时间对齐，可能有偏差。"))+
         '<div class="ob-columns"><div>'+heading(t("Token and cost breakdown","Token 与成本"),label("coverage"))+
         grid([t("Metric","指标"),label("total"),label("n")],totals)+note(t("Failed requests · input / output / cost ","未成功请求 · 输入 / 输出 / 成本 ")+
         num(g.failedInput.value)+" / "+num(g.failedOutput.value)+" / "+dollars(g.failedCost.value))+'</div><div>'+
@@ -276,7 +313,8 @@ const observationView=(()=>{
         num(a.score)+(a.success==null?"":a.success?" ✓":" ×"),ms(a.queueMs),ms(a.durationMs),
         ms(a.answer?.finalTextMs)+(a.answer?.truncated?small(t("Truncated","已截断")):"")+
           (a.answer&&a.answer.finalTextMs==null?small(t("No text","无正文")):""),
-        num(a.tokens?.totalTokens),dollars(a.cost),button("attempt",label("requests"),a.id)+jump(a.id)];
+        num(a.tokens?.totalTokens)+(a.complete===false?small(t("Partial usage","用量不完整")):""),
+        dollars(a.cost),button("attempt",label("requests"),a.id)+jump(a.id)];
     }));
   }
   function execution(d){
@@ -317,8 +355,8 @@ const observationView=(()=>{
       note(t("Current minus ","本轮减去 ")+c.parent+t(" · Attempts "," · 尝试次数 ")+d.summary.attempted+" / "+c.previousAttempts)+
       grid([t("Metric","指标"),label("n"),t("Mean change","平均变化")],Object.entries(c.summary).map(([k,r])=>
         [esc(label(k)),r.n+" / "+c.common,k==="success"&&r.mean!=null?sign(r.mean*100)+" pp":sign(r.mean)+(k==="latencyMs"?" ms":k==="cost"?" USD":"")]))+
-      note(t("A missing field removes only that pair from its metric. Check budgets and coverage before attributing changes.",
-        "缺少字段时只从对应指标中排除这一对样本。比较时请同时核对预算、重试与采集覆盖。"))+
+      note(t("Units here are matched by ID. Task versions and scoring rules have not been verified. Missing measurements are excluded per metric.",
+        "此处按题目 ID 对照，未核验题目版本和判分规则。各指标单独排除缺测样本。"))+
       heading(t("Regressions or slower units","退化或耗时增加的题目"),t("Up to 20","最多 20 项"))+
       grid([label("task"),label("success"),label("score"),"Δ ms","Δ Token","Δ USD"],c.regressions.map(r=>
         [jump(r.attempt,r.task),sign(r.success),sign(r.score),sign(r.latencyMs),sign(r.tokens),sign(r.cost)])));
@@ -406,22 +444,28 @@ const observationView=(()=>{
     if(SNAP||(!Object.keys(query).length&&state&&!state.model.offset&&state.model.matched===state.model.total))render();
     schedule(true);
   }
-  async function openTrace(id){
-    const before=epoch;
-    const match=entry=>entry.session===id||entry.traj?.extra?.attempt_id===id;
+  async function openTrace(id,task){
+    const before=CUR_EPOCH;
+    const belongs=doc=>!task||traceField(doc,"task_id")===task;
+    const match=entry=>belongs(entry.traj)&&(entry.session===id||traceField(entry.traj,"attempt_id")===id);
     let index=TRACES.findIndex(match);
     if(index<0&&SNAP){
-      const doc=SNAP.docs?.find(item=>Array.isArray(item.steps)&&(item.trajectory_id===id||item.extra?.attempt_id===id));
+      const doc=SNAP.docs?.find(item=>Array.isArray(item.steps)&&belongs(item)&&(item.trajectory_id===id||traceField(item,"attempt_id")===id));
       if(doc){addTrace(doc);index=TRACES.findIndex(match);}
     }
     if(index<0&&!SNAP){
       try {
-        const response=await fetch(apiUrl("/v1/sessions/"+encodeURIComponent(id)+"?epoch="+encodeURIComponent(epoch)));
+        const response=await fetch(apiUrl("/v1/sessions/"+encodeURIComponent(id)+"?epoch="+encodeURIComponent(before)));
         const data=await response.json();
-        const trace=(data.batches||[]).find(entry=>entry.kind==="trajectory");
-        if(before!==epoch)return;
+        const trace=(data.batches||[]).find(entry=>entry.kind==="trajectory"&&belongs(entry.data));
+        if(before!==CUR_EPOCH)return;
         if(trace){addTrace(trace.data);index=TRACES.findIndex(match);}
       } catch { /* A missing trajectory still has a usable outcome. */ }
+    }
+    if(before!==CUR_EPOCH)return;
+    if(index<0&&task){
+      const label=labelsByTask().get(task)?.find(r=>r.attempt_id===id);
+      if(label&&caseView.matches(label)){addPreview(label);index=TRACES.findIndex(match);}
     }
     if(index<0){toast(t("No trajectory for this attempt yet.","该尝试尚无可用轨迹。"));return;}
     AUTO_TAB=false;PENDING_SESSION=null;setTab("traj");selectTrace(index);
@@ -452,14 +496,14 @@ const observationView=(()=>{
   document.addEventListener("visibilitychange",()=>{if(!document.hidden)schedule(true);});
   setInterval(()=>{
     if(TAB!=="met"||SNAP||document.hidden)return;
-    root().querySelectorAll("[data-wait]").forEach(el=>{el.textContent=ms(Number(el.dataset.wait)+performance.now()-loaded);});
+    root().querySelectorAll("[data-wait],[data-elapsed]").forEach(el=>{el.textContent=ms(Number(el.dataset.wait??el.dataset.elapsed)+performance.now()-loaded);});
   },500);
-  return {schedule,render,reset,inference:()=>change("inference")};
+  return {schedule,render,reset,openTrace,inference:()=>change("inference")};
 })();
 window.__observationsChanged=kind=>{
   observationView.schedule();
-  if(kind==="outcome"||kind==="finish"){
-    REWARDS_EPOCH="";
-    if(TRAJ)ensureRewards();
+  if(!kind||kind==="evidence"||kind==="outcome"||kind==="finish"){
+    REWARDS_REVISION++;
+    ensureRewards(true);
   }
 };

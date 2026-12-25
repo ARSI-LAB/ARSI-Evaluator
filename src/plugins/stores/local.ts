@@ -48,7 +48,7 @@ export class StoreError extends Error {
   }
 }
 
-function safeId(value: string): string {
+export function safeId(value: string): string {
   if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/.test(value) || value.endsWith("."))
     throw new StoreError("CONFIG_INVALID", "Unsafe run or attempt ID");
   return value;
@@ -92,7 +92,7 @@ async function atomicWrite(path: string, contents: string): Promise<void> {
 function serialized(value: unknown): string {
   return JSON.stringify(value, null, 2) + "\n";
 }
-function validateRun(run: RunManifest): void {
+export function validateRun(run: RunManifest): void {
   safeId(run.runId);
   try {
     const unitIds = new Set(run.units.map(unit => unit.id));

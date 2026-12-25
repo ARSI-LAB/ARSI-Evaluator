@@ -41,9 +41,15 @@
         </div>
         <div class="barrow"><div id="summary"></div></div>
       </div>
+      <section id="caseEvidence" hidden></section>
       <div id="body">
         <div id="trajrail">
           <div class="railhead"><span data-i18n="Traces">Traces</span> <span class="cnt" id="railCount">0</span></div>
+          <div class="case-filters">
+            <input id="caseTask" type="search" autocomplete="off" aria-label="Unit" placeholder="Unit ID">
+            <input id="caseSkill" type="search" autocomplete="off" aria-label="Skill" placeholder="Skill">
+            <select id="caseFilter" aria-label="Filter by evaluation outcome" data-i18n-title="Evaluation outcome"></select>
+          </div>
           <div id="trajList"></div>
           <div id="railfoot"><button id="analyze" data-i18n="AI Analysis">AI Analysis</button></div>
         </div>

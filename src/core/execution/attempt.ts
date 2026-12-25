@@ -1,6 +1,7 @@
 import { withJournal, retireJournal } from "../resources/recovery.js";
 import { assertEnvironmentAccess } from "../validation/environment-access.js";
 import { join } from "node:path";
+import { OptionalDiagnostic } from "../artifacts/diagnostic.js";
 import { RequestRecorder } from "../artifacts/request-observations.js";
 import { evidencePath } from "../artifacts/artifacts.js";
 import { performance } from "node:perf_hooks";
@@ -32,8 +33,8 @@ import { validateDomainRecord } from "../results/codec.js";
 import { unitId } from "../preparation/task-preparation.js";
 
 type Budget = RunTaskOptions & { started: number; startedAt: string; timeoutSeconds: number; cleanupTimeoutMs: number };
-type Components = Pick<RunComponents, "protocol" | "protocolIdentity" | "domain" | "benchmark" | "environment"> & {
-  store: Pick<RunComponents["store"], "snapshot" | "observeWorkspace" | "observeModelRequest" | "supportsInlineObservations">;
+type Components = Pick<RunComponents, "protocol" | "protocolIdentity" | "domain" | "benchmark" | "environment" | "referenceOrigins"> & {
+  store: Pick<RunComponents["store"], "snapshot" | "observeWorkspace" | "observeModelRequest" | "observeEvidence" | "supportsInlineObservations">;
 };
 
 export async function executeAttempt(entry: DispatchEntry, components: Components, attempt: AttemptPaths,
@@ -43,7 +44,7 @@ export async function executeAttempt(entry: DispatchEntry, components: Component
   const { requestBudget, ...budget } = options;
   const requests = new RequestRecorder(key, components.store.observeModelRequest
     ? request => components.store.observeModelRequest?.(key, request) : undefined, requestBudget);
-  try { return await withJournal(key, () => executeManagedAttempt(entry, components, attempt, source, parent, budget, requests)); }
+  try { return await withJournal(key, () => executeManagedAttempt(entry, components, attempt, source, parent, budget, requests, requestBudget)); }
   finally {
     requests.close();
     await retireJournal(key);
@@ -52,7 +53,7 @@ export async function executeAttempt(entry: DispatchEntry, components: Component
 
 async function executeManagedAttempt(
   { job, preparation }: DispatchEntry, components: Components, attempt: AttemptPaths, source: SourceLock,
-  parent: AbortSignal, options: Budget, requests: RequestRecorder,
+  parent: AbortSignal, options: Budget, requests: RequestRecorder, requestBudget: Budget["requestBudget"],
 ) {
   const { protocol, protocolIdentity, environment, benchmark } = components;
 
@@ -100,6 +101,7 @@ async function executeManagedAttempt(
     void work.then(() => pending.delete(work), () => pending.delete(work));
     return work;
   }
+  const diagnostic = new OptionalDiagnostic();
   const { evidence, collect } = attemptEvidence(paths.root, signal, secrets, facts, track, protocol.incompleteEvidence);
   const defer = (release: (signal: AbortSignal) => Promise<void>, label = "") => {
     signal.throwIfAborted();
@@ -156,6 +158,11 @@ async function executeManagedAttempt(
   }
   const context: ProtocolContext = {
     observeModelRequest: requests.observe,
+    ...(components.store.observeEvidence && { observeEvidence(kind, change) {
+      try { components.store.observeEvidence?.(key, kind, change); }
+      catch { /* An optional observer cannot abort a protocol stage. */ }
+    } }),
+    ...(components.referenceOrigins && { referenceOrigins: components.referenceOrigins }),
     identity: key, signal, paths: Object.freeze({ ...paths }), options: Object.freeze(limits),
     get cleanupSignal() { return signal.aborted ? cleanupBudget().collection : signal; },
     async awaitOperations() { await Promise.allSettled([...operations]); },
@@ -193,6 +200,7 @@ async function executeManagedAttempt(
     component: (slot, contract) => componentValue(components.domain, slot, contract),
     evidence: {
       ...evidence,
+      diagnostic: (kind, capture) => diagnostic.register(kind, capture),
       seal(directory) {
         signal.throwIfAborted();
         return track(work.seal(evidencePath(directory)));
@@ -405,6 +413,7 @@ async function executeManagedAttempt(
     if (facts.accounting && (facts.executionStatus === "timed-out" || facts.executionStatus === "cancelled"))
       facts.accounting.complete = false;
     requests.stop();
+    diagnostic.stop(rejectCredentials);
     sealed = true;
   }
 
@@ -419,6 +428,12 @@ async function executeManagedAttempt(
   if (!await requests.seal(attempt.root, files, inline)) {
     const warning = { phase: "collect", code: "RUNTIME_OBSERVATIONS_INCOMPLETE",
       message: "Optional model request observations could not be saved" } as const;
+    (facts.warnings ??= []).push(warning);
+    onProgress?.({ phase: warning.phase, warning: true, message: warning.message, unitId: key.unitId, attemptId: key.attemptId });
+  }
+  if (!await diagnostic.seal(attempt.root, files, requestBudget)) {
+    const warning = { phase: "collect", code: "OPTIONAL_EVIDENCE_INCOMPLETE",
+      message: "Optional protocol observations could not be saved" } as const;
     (facts.warnings ??= []).push(warning);
     onProgress?.({ phase: warning.phase, warning: true, message: warning.message, unitId: key.unitId, attemptId: key.attemptId });
   }

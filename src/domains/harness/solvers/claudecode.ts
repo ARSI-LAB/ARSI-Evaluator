@@ -1,3 +1,4 @@
+import { observeSnapshot } from "./resources.js";
 import {expectRecord,rejectUnknown} from "../../../core/validation/input.js";
 import { mergeServers } from "./capabilities.js";
 import type { SkillSnapshot } from "./resources.js";
@@ -83,6 +84,7 @@ export class ClaudeCodeSolver implements Solver {
   }
 
   async solve(input: PublicTask, session: EnvironmentSession, context: AttemptContext): Promise<SolveResult> {
+    observeSnapshot(context, this.resources);
     const { maxTurns, ...policy } = sessionToolPolicy("claudecode", this.policy, session);
     const { signal } = context;
     signal.throwIfAborted();

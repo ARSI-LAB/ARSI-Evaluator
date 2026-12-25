@@ -145,6 +145,27 @@ Harness 评分未完成时可抛出 `new VerificationError(message, jsonEvidence
 
 轨迹路径由框架写入 `AttemptRecord.trajectory`，有无 verdict 都使用这个位置。`VerifyResult` 不接受 `trajectory` 字段；Verifier 只返回验证结果，不能通过旧字段重复声明证据位置。
 
+### Harness 的公开证据声明
+
+在 `HarnessBenchmark` 或 `BenchmarkDefinition` 上声明 `publicEvidence`。每个字段都需要题库确认可披露。未声明时，只读视图默认不返回题面、结构化载荷或验证详情。交给 Solver 的任务可能含有只允许在评测过程中使用的内容。
+
+```ts
+import type { HarnessDisclosure } from "arsi-evaluator";
+
+const publicEvidence = {
+  prompt: true,
+  attachments: true,
+  constraints: ["language", "limit"],
+  verification: "checks",
+  scoringId: "service-check.v1",
+} satisfies HarnessDisclosure;
+```
+
+- `constraints` 只选择 `input.payload` 中允许公开的标量。附件只提供类型、内容摘要和可披露的文件名。题面与 `includeTaskAnswer` 分开处理。
+- 使用 `checks` 时，在 `verdict.details.checks` 中提供 `{ id, status, group?, reasonCode? }`，使用稳定的公开标识。检查项可以是 `passed`、`failed`、`skipped`、`error` 或 `unknown`。只有完整列举、显式设置 `details.coverage = "complete"` 且全部有二元结论时才计算比例。只提供 `failedChecks` 时可以披露名称和组，私有的 `detail` 仍然省略。
+- `scoringId` 标识可比较的评分规则。规则、阈值或判分器版本变化时应更新该标识。无法确认等价时省略。Harbor 使用原生奖励、主项、通过阈值和多步骤策略。
+- 通过[只读 SDK](../users/sdk.zh-CN.md#按题读取-harness-评测证据)校验实际导出字段。至少覆盖不披露答案、提前终止和私有验证信息。格式和上限见[产物说明](../users/reference/artifacts.zh-CN.md)。
+
 ## 发布默认 Profile
 
 Profile 是配置元数据，通过 Cordis 注册，仍由现有 Benchmark、Solver 等执行组件提供行为：

@@ -86,6 +86,77 @@ function listOutcomes(result) {
 
 `snapshot.records` 保留每个任务当前选中的记录，`pendingUnitIds` 列出待处理任务。程序要查历次尝试时再读 `attemptHistory`。先判断 `assessment.status`，仅在有效且存在时使用 `passed`、`score`。包根导出 `harnessResult`、`inferenceResult` 和 `operatorResult`，它们接收单条记录并校验对应结果。没有匹配的数据会返回 `undefined`，匹配到不支持的版本会报错。[结果字段与目录](reference/results.zh-CN.md)
 
+## 按题读取 Harness 评测证据
+
+用包根的 `openHarnessEvidence` 打开本地运行目录或已下载的 Ray 运行。读取端不启动 Solver、加载实验插件、调用模型或写入运行目录。传入包含 `manifest.json` 的目录和宿主批准的 `unitIds`。空数组只授权空集。宿主应代替优化器执行查询，并隔离原始目录的文件访问权限。
+
+```ts
+import { openHarnessEvidence } from "arsi-evaluator";
+
+async function inspect(directory: string, unitIds: string[], signal: AbortSignal) {
+  const view = await openHarnessEvidence({ directory, unitIds, signal });
+  const page = await view.listCases({ limit: 20 });
+  for (const item of page.items) {
+    const history = await view.listAttempts(item.unitId);
+    if (!item.selected) continue;
+    const key = item.selected.key;
+    const detail = await view.getAttempt(key, ["task", "verification", "resources", "trajectory"]);
+    const primary = detail.trajectories?.find(file => file.primary);
+    const steps = primary && await view.readSteps(key, { ref: primary.ref, limit: 5, maxBytes: 8192 });
+    console.log(item.unitId, item.outcome, history.total, detail.task?.status, steps?.total);
+  }
+  return page.nextOffset;
+}
+```
+
+列表按清单顺序返回。用上次的 `nextOffset` 作为下次的 `offset`，直到它为 `null`。每页最多 100 条。每次分配都有完整的 `runId + unitId + attemptId`，可用 `ordinal`、`committed`、`selected`、`remote` 区分历史尝试、正式选中结果和未回传分配。`passed`、`failed` 来自有效的二元判定，`score_only` 只有分数，`unavailable` 没有可用判定，`pending` 尚未提交。Agent 超时被正式判零时同时保留 `timeout` 和 `failed`。
+
+| 字段授权 | 可读取的信息 |
+| --- | --- |
+| 默认的 `task`、`configuration`、`verification`、`resources` | 已执行步骤的公开题面、配置摘要、获准的检查或奖励、资源来源和实际观测。参考答案与私有验证日志始终排除 |
+| 默认的 `performance`、`deliverables`、`trajectory`、`behavior` | 请求分位数与覆盖、已登记交付物和轨迹引用、工具行为、上下文事件与有身份依据的子会话。列表不扫描 ATIF，查询行为时才解析主轨迹 |
+| 显式授权的 `finalAnswer`、`patch`、`legacyPrompt` | 允许读取求解器的最终答复、登记的文本补丁、没有独立证据的旧单步结果题面。分别配合 `finalAnswer`、`deliverables`、`task` 请求相关字段 |
+| 显式授权的 `messages`、`toolArguments`、`toolOutputs` | 需同时授权 `trajectory`，并在 `readSteps` 中打开对应布尔选项。用户消息标为 `observed_input`，不等同于原题。返回 Agent 消息还要授权 `finalAnswer`。系统消息和推理原文始终省略 |
+
+提供 `fields` 会替换默认授权。`getAttempt(key, fields)` 可进一步缩小范围。`readSteps` 支持 `fromStep`、`throughStep`、`callId` 和指定轨迹引用。`readEvidence(ref, options)` 只接受当前视图签发的引用。文本片段按 UTF-8 字节限制，续读直接使用返回的偏移量。结构化证据页最多 256 KiB，单段文本最多 64 KiB。读取页只限制响应体，解析仍需要打开整份目标 JSON。超过 32 MiB 的 ATIF 和超过 8 MiB 的补丁会被拒绝。
+
+可选证据异常见 `issues` 或字段的 `status`。直接读取失败会抛出 `EvidenceReadError`，按 `code` 区分 `denied`、`missing`、`unsupported`、`integrity_failure`、`too_large`、`invalid_query`。收到 `snapshot_changed` 后重新打开视图，丢弃旧页和引用。传入的 `AbortSignal` 对整个视图有效。
+
+### 比较独立运行与资源使用
+
+调用 `compareHarnessRuns(before, after, ["resources"])` 声明本次允许资源变化。两个视图都需授权 `configuration`、`task`、`resources`、`verification`。协议、来源、题面、步骤与评分条件必须可核对且一致。允许指定的变量还有 `model`、`runtime`、`environment`、`budget`。条件缺失时保留 `unverified`，条件不兼容时保留 `incompatible`。仅可比样本计入持续通过、转为通过、转为失败或持续失败。一次翻转无法说明原因。
+
+`compareHarnessCases` 可逐对核对，`summarizeHarnessSamples` 按独立运行保留二元判分分母。定向重测用 `run.unitIds` 启动不同运行。自动重试和补测仍属于原运行。`summarizeHarnessResource({ type: "skill", name, scope: "user" }, details)` 接受多条 `getAttempt` 结果，按尝试去重。读取率与加载率只统计资源可用并且相应事实可判定的尝试。未知、不可用、不适用分别计数。调用成功率只计能与返回唯一配对的调用。
+
+例如，要找出改动 Skill 后仍未通过的题目，可使用两个默认授权视图。先核对可比条件，只对持续失败的题目读取分项、Skill 证据、修改后自测与产物摘要。这样可以发现总分未变但通过了更多检查的题目。没有明确自测证据时，`testAfterModification` 保持 `unknown`。
+
+```ts
+import { compareHarnessRuns, type HarnessEvidence } from "arsi-evaluator";
+
+async function inspectPersistentFailures(before: HarnessEvidence, after: HarnessEvidence) {
+  const pairs = await compareHarnessRuns(before, after, ["resources"]);
+  for (const row of pairs.items) {
+    if (row.transition !== "failed_both" || !row.before || !row.after) continue;
+    const fields = ["verification", "resources", "behavior", "deliverables"] as const;
+    const left = await before.getAttempt(row.before, fields);
+    const right = await after.getAttempt(row.after, fields);
+    for (const item of [left, right]) {
+      console.log(item.key, item.assessment?.score, item.verification?.overall.checks,
+        item.behavior?.data?.testAfterModification, item.deliverables?.items);
+      if (item.resources && "items" in item.resources) {
+        for (const resource of item.resources.items) {
+          if (resource.type === "skill") console.log(resource.scope, resource.name,
+            resource.version, resource.facts.read, resource.facts.loaded);
+        }
+      }
+    }
+  }
+  return pairs.totals;
+}
+```
+
+详见[产物与完整性](reference/artifacts.zh-CN.md)和 [Tracer 的轨迹分析](tracer.zh-CN.md#分析轨迹)。
+
 ## 参数与路径
 
 `EvaluatorRunOptions` 和进度类型 `ProgressEvent`、`ProgressListener` 从包根导出。

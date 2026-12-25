@@ -1,6 +1,5 @@
-import { createHash, randomUUID } from "node:crypto";
-import { link, statfs, unlink, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { createHash } from "node:crypto";
+import { publishDiagnostic } from "./diagnostic.js";
 import { deflateRawSync, inflateRawSync } from "node:zlib";
 import type { AttemptKey, FileManifest } from "../contracts/result.js";
 import type { ModelObserver, ModelRequest, RequestObservations } from "../contracts/observations.js";
@@ -12,9 +11,6 @@ const MAX_REQUESTS = 4096;
 const INLINE_FORMAT = "jsonl+deflate-raw+base64";
 const INLINE_LIMIT = 4096;
 const INLINE_BASE64_LIMIT = 2048;
-// Only bound optional staging. The exclusive link and inventory publication
-// must be ordered with commit and are never run by a detached writer.
-const STAGING_TIMEOUT_MS = 250;
 const idPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/u;
 const durations = new Set(["agentOffsetMs", "retryWaitMs", "headersMs", "firstChunkMs", "firstReasoningMs", "firstTextMs",
   "firstToolMs", "ttftMs", "lastOutputMs", "durationMs", "maxGapMs", "maxGapAtMs", "costUsd"]);
@@ -137,21 +133,6 @@ export class RequestBudget {
   }
 }
 
-async function stage(directory: string, tmp: string, data: Buffer, signal: AbortSignal): Promise<boolean> {
-  // Preserve headroom for the result, inventory and ordinary agent evidence.
-  const space = await statfs(directory).catch(() => undefined);
-  if (signal.aborted || (space && space.bsize > 0 && space.bavail * space.bsize < data.length + 4 * OBSERVATION_BYTES)) return false;
-  try {
-    await writeFile(tmp, data, { flag: "wx", mode: 0o600, signal });
-    if (!signal.aborted) return true;
-  } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "EEXIST") return false;
-  }
-  // A late write can only touch this attempt's private, ignored staging file.
-  await unlink(tmp).catch(() => {});
-  return false;
-}
-
 /** No per-delta I/O. Each attempt has a bounded set of pending or completed requests. */
 export class RequestRecorder {
   private readonly records = new Map<string, ModelRequest>();
@@ -229,37 +210,12 @@ export class RequestRecorder {
   async seal(directory: string, files: FileManifest, inline = false): Promise<boolean> {
     this.stop();
     if (!this.records.size && !this.dropped) return true;
-    const name = "runtime-observations.jsonl";
-    const tmp = join(directory, ".evaluator-" + randomUUID() + ".tmp");
-    let staged = false;
-    let timer: NodeJS.Timeout | undefined;
     try {
       if (files.inlineObservations || files.files.some(file => file.kind === OBSERVATION_KIND)) return false;
       const data = this.encode();
       if (inline && tryInline(files, data)) return true;
-      if (this.budget?.backlogged) return false;
-      const abort = new AbortController();
-      const staging = stage(directory, tmp, data, abort.signal);
-      const timeout = new Promise<false>(resolve => {
-        timer = setTimeout(() => {
-          abort.abort();
-          this.budget?.trackTimeout(staging);
-          resolve(false);
-        }, STAGING_TIMEOUT_MS);
-      });
-      staged = await Promise.race([staging, timeout]);
-      clearTimeout(timer);
-      if (!staged) return false;
-      const sha256 = createHash("sha256").update(data).digest("hex");
-      await link(tmp, join(directory, name));
-      files.files.push({ path: name, size: data.length, sha256, kind: OBSERVATION_KIND, format: "jsonl", required: false });
-      files.files.sort((a, b) => a.path.localeCompare(b.path));
-      return true;
+      return await publishDiagnostic(directory, files, OBSERVATION_KIND, "jsonl", data, this.budget);
     } catch { return false; }
-    finally {
-      clearTimeout(timer);
-      this.close();
-      if (staged) await unlink(tmp).catch(() => {});
-    }
+    finally { this.close(); }
   }
 }

@@ -1,4 +1,5 @@
 /** Spool buffering and ingestion of traces and task outcomes. */
+import { addUsage, emptyUsage } from "./token-usage.js";
 import { appendFileSync, mkdirSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { open, readdir, rename, unlink } from "node:fs/promises";
 import { join } from "node:path";
@@ -183,6 +184,7 @@ function trajectoryStats(data: unknown): Obj | null {
   if (!Array.isArray(steps)) return null;
   let errors = 0;
   let tokens = 0;
+  const stepUsage = emptyUsage();
   const starts: number[] = [];
   const ends: number[] = [];
   for (const step of steps) {
@@ -192,6 +194,8 @@ function trajectoryStats(data: unknown): Obj | null {
     const status = String(invocation.status ?? item.status ?? "").toLowerCase();
     if (ERR_STATUS.has(status)) errors += 1;
     const metrics = asObject(item.metrics);
+    if (metrics.prompt_tokens !== undefined || metrics.completion_tokens !== undefined)
+      addUsage(stepUsage, metrics.prompt_tokens, metrics.completion_tokens, metrics.cached_tokens);
     for (const name of ["prompt_tokens", "completion_tokens"]) {
       const value = metrics[name];
       if (typeof value === "number") tokens += Math.trunc(value);
@@ -216,7 +220,7 @@ function trajectoryStats(data: unknown): Obj | null {
     if (Number.isFinite(elapsed) && elapsed >= 0) durationMs = elapsed;
   }
   return {
-    task: extra.task_id, attempt: extra.attempt_id,
+    task: extra.task_id, attempt: extra.attempt_id, stepUsage, completed: extra.complete === true,
     tools: toolStats(steps), usage: {
       inputTokens: totals.total_prompt_tokens, outputTokens: totals.total_completion_tokens,
       totalTokens: totalTokens ?? (typeof totals.total_prompt_tokens === "number" && typeof totals.total_completion_tokens === "number" ? tokens : undefined),
@@ -246,7 +250,9 @@ function persist(sess: string, kind: string, seq: number | null, data: unknown, 
       if (truthy(ctx.candidate_id) || truthy(ctx.parent_id)) {
         storeRef.upsertRun(epoch, ctx.candidate_id as string | null, ctx.parent_id as string | null);
       }
-      storeRef.addOutcome(epoch, asObject(data));
+      // Only committed, schema-checked records can provide the optional evidence projection.
+      const { harness: _detail, harnessOutcome: _label, ...summary } = asObject(data);
+      storeRef.addOutcome(epoch, summary);
     }
     return;
   }
@@ -297,13 +303,13 @@ export function broadcast(event: unknown): void {
 }
 
 /** Store result.json as an outcome keyed by runId. */
-function handleResult(obj: Obj, ordinal = 0): Obj | null {
+function handleResult(obj: Obj, ordinal = 0, observations?: unknown, harness = false): Obj | null {
   if (RT.store === null) return null;
   const db = RT.store;
-  const outcome = outcomeFromResult(obj);
+  const outcome = outcomeFromResult(obj, observations, harness);
   if (outcome === null || !outcome.task_id) {
     RT.st.metrics.bad_lines += 1;
-    deadLetter(JSON.stringify(obj), "Invalid Evaluator attempt record");
+    deadLetter("{}", "Invalid Evaluator attempt record");
     return null;
   }
   const epoch = String(outcome.run_id);
@@ -349,8 +355,8 @@ export async function handleDoc(sessionHint: string | null, doc: unknown): Promi
     return { session, epoch, seq: TRAJECTORY_SEQ, kind: "trajectory", at: Date.now() / 1000, text: JSON.stringify(document) };
   }
   if ("key" in obj && "executionStatus" in obj) return handleResult(obj);
-  if ("resultRecord" in obj && typeof obj.ordinal === "number" && Number.isSafeInteger(obj.ordinal) && obj.ordinal > 0)
-    return handleResult(asObject(obj.resultRecord), obj.ordinal);
+  if ("resultRecord" in obj && typeof obj.ordinal === "number" && Number.isSafeInteger(obj.ordinal) && obj.ordinal >= 0)
+    return handleResult(asObject(obj.resultRecord), obj.ordinal, obj.harnessObservations, obj.harnessAttempt === true);
 
   let session: string;
   let seq: number | null;

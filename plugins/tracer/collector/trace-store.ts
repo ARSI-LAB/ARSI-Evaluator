@@ -2,7 +2,7 @@
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type { ModelRequest } from "arsi-evaluator";
+import { projectLiveHarness, type HarnessPreview, type ModelRequest } from "arsi-evaluator";
 import type { ObservationBatch } from "../observations.js";
 
 const DDL = `
@@ -38,6 +38,14 @@ CREATE TABLE IF NOT EXISTS observation_attempts(
 CREATE TABLE IF NOT EXISTS model_requests(
   epoch TEXT, task_id TEXT, attempt_id TEXT, id TEXT, revision INTEGER, terminal INTEGER, payload TEXT, first_seen INTEGER,
   PRIMARY KEY(epoch, task_id, attempt_id, id)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS harness_evidence(
+  epoch TEXT, task_id TEXT, attempt_id TEXT, payload TEXT NOT NULL,
+  PRIMARY KEY(epoch, task_id, attempt_id)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS harness_previews(
+  epoch TEXT, task_id TEXT, attempt_id TEXT, sequence INTEGER, stage TEXT, skill TEXT, bytes INTEGER, payload TEXT NOT NULL,
+  PRIMARY KEY(epoch, task_id, attempt_id, sequence)
 ) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS attempt_history(
   epoch TEXT, task_id TEXT, attempt_id TEXT, ordinal INTEGER, complete INTEGER, payload TEXT,
@@ -113,6 +121,8 @@ export function parseJson<T = unknown>(text: unknown): T | null {
 export class TraceStore {
   private readonly db: DatabaseSync;
   private auto = 0;
+  // Local monotonic clocks are valid only during this Collector process.
+  private readonly clocks = new Map<string, { start: number; update: number; revision: number }>();
 
   constructor(readonly path: string) {
     if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
@@ -132,6 +142,7 @@ export class TraceStore {
   }
 
   close(): void {
+    this.clocks.clear();
     this.db.close();
   }
 
@@ -347,13 +358,22 @@ export class TraceStore {
         if (!batch.sealed && prior?.sealed) continue;
         const sealed = Number(batch.sealed);
         const now = Date.now();
-        let updated = false;
+        let updated = batch.previews ? this.savePreviews(runId, unitId, attemptId, batch.previews) : false;
         if (batch.sealed && prior)
           updated = !!prune.run(...args, JSON.stringify(batch.requests.map(request => request.id))).changes;
         for (const request of batch.requests) {
           const result = put.run(...args, request.id, request.revision, Number(request.status !== "running"),
             JSON.stringify(request), now, sealed);
-          if (result.changes) updated = true;
+          if (!result.changes) continue;
+          updated = true;
+          const id = JSON.stringify([...args, request.id]);
+          if (request.status !== "running") this.clocks.delete(id);
+          else {
+            const t = performance.now();
+            const start = this.clocks.get(id)?.start ?? t;
+            if (this.clocks.size >= 16384) this.clocks.delete(this.clocks.keys().next().value ?? "");
+            this.clocks.set(id, { start, update: t, revision: request.revision });
+          }
         }
         // Running epochs are exempt from retention. Standalone and late batches still need a fresh activity time.
         if (!prior || prior.sealed !== sealed || prior.dropped !== batch.dropped || prior.reduced !== batch.reduced ||
@@ -367,16 +387,42 @@ export class TraceStore {
     return changed;
   }
 
+  private savePreviews(epoch: string, task: string, attempt: string, changes: HarnessPreview[]): boolean {
+    const args = [epoch, task, attempt];
+    const committed = this.db.prepare("SELECT 1 FROM harness_evidence WHERE epoch=? AND task_id=? AND attempt_id=? " +
+      "UNION ALL SELECT 1 FROM attempt_history WHERE epoch=? AND task_id=? AND attempt_id=? " +
+      "UNION ALL SELECT 1 FROM outcomes WHERE epoch=? AND task_id=? AND attempt_id=? LIMIT 1");
+    if (committed.get(...args, ...args, ...args)) return false;
+    const prior = this.db.prepare("SELECT SUM(bytes) AS total FROM harness_previews WHERE epoch=? AND task_id=? AND attempt_id=?").get(...args);
+    let bytes = Number(prior?.total ?? 0), changed = false;
+    const save = this.db.prepare("INSERT OR IGNORE INTO harness_previews VALUES(?,?,?,?,?,?,?,?)");
+    for (const change of changes) {
+      const text = JSON.stringify(change), size = Buffer.byteLength(text);
+      if (bytes + size > 512 * 1024) continue;
+      const stage = change.kind === "stage" ? change.stage : null;
+      const skill = change.kind === "event" && change.event.kind === "resource" && change.event.type === "skill"
+        ? change.event.name : null;
+      if (save.run(...args, change.sequence, stage, skill, size, text).changes) {
+        bytes += size;
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
   observationAttempts(epoch: string): Row[] {
     return this.db.prepare("SELECT * FROM observation_attempts WHERE epoch=?").all(epoch);
   }
 
-  *requests(epoch: string, attemptId?: string): Iterable<{ task: string; attempt: string; request: ModelRequest; firstSeen: number }> {
+  *requests(epoch: string, attemptId?: string) {
     const query = this.db.prepare("SELECT task_id,attempt_id,payload,first_seen FROM model_requests WHERE epoch=?" +
       (attemptId ? " AND attempt_id=?" : ""));
     for (const entry of query.iterate(epoch, ...(attemptId ? [attemptId] : []))) {
       const request = parseJson<ModelRequest>(entry.payload);
-      if (request) yield { task: String(entry.task_id), attempt: String(entry.attempt_id), request, firstSeen: Number(entry.first_seen) };
+      if (!request) continue;
+      const clock = request.status === "running" ? this.clocks.get(JSON.stringify([epoch, entry.task_id, entry.attempt_id, request.id])) : undefined;
+      yield { task: String(entry.task_id), attempt: String(entry.attempt_id), request, firstSeen: Number(entry.first_seen),
+        clock: clock?.revision === request.revision ? clock : undefined };
     }
   }
 
@@ -394,7 +440,17 @@ export class TraceStore {
 
   private saveOutcome(epoch: string, data: Record<string, unknown>, ordinal: number): void {
     const unitId = String(data.task_id ?? data.unitId ?? "");
-    const payload = JSON.stringify(data);
+    // One optional projection per attempt. Metric refreshes never parse prompts or resource arrays.
+    const { harness, ...summary } = data;
+    if (data.attempt_id) this.db.prepare("DELETE FROM harness_previews WHERE epoch=? AND task_id=? AND attempt_id=?")
+      .run(epoch, unitId, String(data.attempt_id));
+    if (data.attempt_id && harness && typeof harness === "object" && "outcome" in harness) {
+      this.db.prepare("INSERT INTO harness_evidence VALUES(?,?,?,?) ON CONFLICT(epoch,task_id,attempt_id) DO UPDATE SET " +
+        "payload=excluded.payload WHERE payload IS NOT excluded.payload")
+        .run(epoch, unitId, String(data.attempt_id), JSON.stringify(harness));
+      summary.harnessOutcome = harness.outcome;
+    }
+    const payload = JSON.stringify(summary);
     if (data.attempt_id && ordinal > 0) {
       const id = String(data.attempt_id);
       const prior = this.db.prepare("SELECT attempt_id,ordinal,complete,json_extract(payload,'$.status') AS status FROM attempt_history " +
@@ -433,6 +489,48 @@ export class TraceStore {
         String(data.attempt_id ?? ""),
         payload,
       );
+  }
+
+  harnessEvidence(epoch: string, task: string, attempt: string): Row | null {
+    const row = this.db.prepare("SELECT payload FROM harness_evidence WHERE epoch=? AND task_id=? AND attempt_id=?")
+      .get(epoch, task, attempt);
+    if (row) return parseJson<Row>(row.payload);
+    const changes = this.db.prepare("SELECT payload FROM harness_previews WHERE epoch=? AND task_id=? AND attempt_id=? ORDER BY sequence")
+      .all(epoch, task, attempt).flatMap(entry => parseJson<HarnessPreview>(entry.payload) ?? []);
+    return changes.length ? projectLiveHarness({ runId: epoch, unitId: task, attemptId: attempt }, changes) : null;
+  }
+
+  /** Keep full prompts and event arrays off the trajectory navigation request. */
+  attemptLabels(epoch: string, includeEvidence = false) {
+    const rows = this.db.prepare("SELECT task_id,attempt_id FROM outcomes WHERE epoch=?").all(epoch);
+    const selected = new Map<unknown, unknown>(rows.map(row => [row.task_id, row.attempt_id]));
+    const labels: Row[] = this.listAttempts(epoch).map(({ task_id, attempt_id, success, reward, harnessOutcome, harnessSkills, assessment, status, ordinal }) => ({
+      task_id, attempt_id, success, reward, assessment, status, ordinal, selected: selected.get(task_id) === attempt_id,
+      ...(Array.isArray(harnessSkills) && { skills: harnessSkills }),
+      ...(typeof harnessOutcome === "string" && { outcome: harnessOutcome,
+        ...(includeEvidence && { harness: this.harnessEvidence(epoch, String(task_id), String(attempt_id)) }) }),
+    }));
+    const open = this.db.prepare("SELECT task_id,attempt_id,sequence,stage,skill FROM harness_previews " +
+      "WHERE epoch=? ORDER BY task_id,attempt_id,sequence").iterate(epoch);
+    const finished = this.getRun(epoch)?.status === "finished";
+    let current: Row | undefined;
+    let skills = new Set<string>();
+    for (const item of open) {
+      if (!current || current.task_id !== item.task_id || current.attempt_id !== item.attempt_id) {
+        skills = new Set();
+        current = { task_id: item.task_id, attempt_id: item.attempt_id, live: true, selected: false,
+          revision: 0, stage: "preparing", ...(finished && { outcome: "unavailable" }),
+          ...(includeEvidence && { harness: this.harnessEvidence(epoch, String(item.task_id), String(item.attempt_id)) }) };
+        labels.push(current);
+      }
+      current.revision = Number(current.revision) + 1;
+      if (item.stage) current.stage = item.stage;
+      if (typeof item.skill === "string" && !skills.has(item.skill)) {
+        skills.add(item.skill);
+        current.skills = [...skills];
+      }
+    }
+    return labels;
   }
 
   /** Find an outcome by attempt to attach scoring details to trajectory-level analysis. */
@@ -600,7 +698,7 @@ export class TraceStore {
   }
 
   deleteEpoch(epoch: string): boolean {
-    for (const table of ["traces", "outcomes", "sessions", "feedback", "analyses", "sync_status", "model_requests", "observation_attempts", "attempt_history"]) {
+    for (const table of ["traces", "outcomes", "sessions", "feedback", "analyses", "sync_status", "model_requests", "observation_attempts", "attempt_history", "harness_evidence", "harness_previews"]) {
       this.db.prepare(`DELETE FROM ${table} WHERE epoch=?`).run(epoch);
     }
     this.db.prepare("DELETE FROM runs WHERE epoch=?").run(epoch);
@@ -638,7 +736,7 @@ export class TraceStore {
   }
 
   purge(vacuum = true): boolean {
-    for (const table of ["traces", "outcomes", "sessions", "feedback", "runs", "experience", "analyses", "sync_status", "model_requests", "observation_attempts", "attempt_history"]) {
+    for (const table of ["traces", "outcomes", "sessions", "feedback", "runs", "experience", "analyses", "sync_status", "model_requests", "observation_attempts", "attempt_history", "harness_evidence", "harness_previews"]) {
       this.db.exec(`DELETE FROM ${table}`);
     }
     if (vacuum) this.db.exec("VACUUM");

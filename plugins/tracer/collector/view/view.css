@@ -429,6 +429,7 @@ body.snap [data-online]{display:none}
 .ob-badge.ok,.ob-tile.ok b{color:#61dfbd;background-color:#103b354a}
 .ob-badge.wait,.ob-tile.wait b,[data-wait]{color:#f4bd66}
 .ob-badge.bad{background:#492634;color:#ffadb1}
+.ob-tile.bad b{color:#ffadb1}
 .ob-badge.focus,.ob-tile.focus b{color:var(--accent)}
 .ob-tile.ok b{background:none}
 .ob-note{margin:10px 0 14px;line-height:1.7}
@@ -458,6 +459,7 @@ body.snap [data-online]{display:none}
 :is(.ob-track,.ob-bars) .green{background:#37bda4}
 :is(.ob-track,.ob-bars) .blue{background:#559de9}
 :is(.ob-track,.ob-bars) .gold{background:#ebb060}
+.ob-track .tail{background:#ad89ed}
 .ob-pages{justify-content:flex-end}
 .ob-form{align-items:end;padding:13px;background:#141c27;border:1px solid var(--line);border-radius:8px;margin-bottom:14px;gap:10px}
 .ob-form label{display:flex;flex-direction:column;gap:3px;color:var(--soft);font-size:12px;max-width:100%}
@@ -467,3 +469,62 @@ body.snap [data-online]{display:none}
 .ob-form input:focus,.ob-form select:focus{outline:1px solid var(--accent)}
 @media(max-width:1020px){.ob-columns{grid-template-columns:1fr}.ob-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}#metricsScroll{padding:12px}.ob-card{padding:12px}}
 @media(max-width:560px){.ob-nav{gap:3px}#observationPanel .ob-nav button{padding:6px 8px;font-size:13px}.ob-tile{padding:10px}.ob-tile>b{font-size:20px}.ob-form label{flex:1;min-width:115px}.ob-axis{gap:4px}.ob-head strong{font-size:17px}}
+
+/* The evidence panel shares the available height with the trajectory. */
+#caseEvidence{margin-top:0;flex:none;background:var(--bg);border-bottom:1px solid var(--line)}
+#caseToggle{display:flex;gap:10px;align-items:center;text-align:left;width:100%;padding:8px 16px;border:0;border-radius:0;background:#111b26;color:#e6edf3;font-weight:600}
+#caseToggle:hover{background:#192939}
+#caseToggle small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;font-weight:400}
+.case-more{margin-left:auto;color:#79c0ff;font-weight:400;font-size:12px;white-space:nowrap}
+.case-tag{align-self:flex-start;justify-self:start;font-size:12px;border-radius:4px;padding:1px 7px;white-space:nowrap;display:inline-block;background:#253241;color:#adbac7;font-weight:500;line-height:1.6}
+.case-tag.ok{color:#56e3be;background:#103a32}
+.case-tag.bad{color:#ffa198;background:#442027}
+#caseEvidence small,.case-note{font-size:12px;color:#9aafc3}
+.case-note{padding:12px}
+.case-filters{display:grid;gap:6px;margin:6px 10px;flex:none}
+.case-filters input,#caseFilter{min-width:0;width:100%;padding:5px 7px;color:var(--txt);background:var(--panel);border:1px solid var(--line);border-radius:5px;font-size:13px}
+.case-filters input:focus,#caseFilter:focus{outline:1px solid #58a6ff}
+.case-tag.live{color:#91caff;background:#143350}
+.case-tag.verify{color:#d0b3ff;background:#35254e}
+.case-tag.wait{color:#efbe71;background:#3a2e1b}
+.case-phase{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:9px 0}
+.case-phase span{padding:3px 7px;background:#202a35;color:#a8b5c7;border-radius:4px;font-size:12px}
+.case-phase span.active{background:#153858;color:#96d0ff}
+.case-summary{display:flex;gap:12px;flex-wrap:wrap}
+.case-lookup{background:var(--panel);border:1px solid var(--line);text-align:left;display:block;width:100%;white-space:normal;overflow-wrap:anywhere;margin:5px 0}
+.case-lookup .case-tag{margin-left:4px}
+.wf-bar:empty{padding:0}
+.wf-bar.compaction{background:#9561d0;color:white}
+.case-compression{border-left:3px solid #ac85ed;padding:6px 10px;margin:8px 0;background:#1a1c2b}
+.case-links{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.case-stops{margin-top:7px}
+#caseBody{max-height:min(40vh,550px);overflow:auto;font-size:13px;padding:0 16px 12px;overscroll-behavior:contain}
+#caseBody article{min-width:0;padding:10px 13px;background:var(--panel);border:1px solid var(--line);border-radius:7px;margin-top:8px;overflow-wrap:anywhere}
+.case-grid{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:10px}
+.case-grid>div{min-width:0}
+.case-info{margin-top:10px;gap:5px 12px;overflow-wrap:anywhere}
+.case-prompt>summary{cursor:pointer;list-style:none}
+.case-prompt>summary span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;color:#dae4ee;line-height:1.6;margin:6px 0}
+.case-prompt>summary b{font-weight:500;color:#79c0ff;font-size:12px}
+.case-prompt:not([open])>summary b:last-child,.case-prompt[open]>summary span,.case-prompt[open]>summary b:first-of-type{display:none}
+.case-prompt[open]>summary{margin-top:6px}
+#caseBody pre{color:#dae4ee;margin:6px 0 2px;white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.6 -apple-system,Segoe UI,sans-serif}
+.case-signals,.case-heading,.case-score{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.case-heading,.case-score{justify-content:space-between}
+.case-heading strong{font-weight:600}
+.case-signals{padding-top:8px}
+.case-chip,.case-event{display:inline-flex;gap:6px;color:#a3b8cb;margin:2px 7px 2px 0;align-items:center;font-size:12px}
+.case-event{background:var(--bg);border:1px solid var(--line);border-radius:5px;padding:2px 6px}
+.case-chip b,.case-score b{color:#cbdded;font-weight:500;font-variant-numeric:tabular-nums}
+.case-score{padding:5px 0;margin:3px 0;border-bottom:1px solid #2b3744}
+.case-check summary,.case-table summary{cursor:pointer;color:#aad4ff}
+.case-check .case-tag{margin:5px 8px 1px 0}
+.case-table{overflow-x:auto}
+.case-table table{border-collapse:collapse;margin:5px 0;width:100%;font-size:12px}
+.case-table td,.case-table th{padding:4px 9px;text-align:center;white-space:nowrap;vertical-align:top;border-top:1px solid #2b3744;color:#99aabb}
+.case-table th{background:#1d2633;color:#c4d5e6;font-weight:500}
+.case-table td:first-child,.case-table th:first-child{text-align:left;min-width:130px;max-width:360px;white-space:normal}
+.case-table .positive{color:#56e3be}
+.case-table .negative{color:#f6c177}
+.case-link{color:#8bc9ff;background:transparent;padding:1px 6px;font-size:12px;border-color:#355572}
+@media(max-width:760px){.case-grid{display:block}.case-more{display:none}#caseBody{padding:0 9px 8px;max-height:34vh}#caseToggle{padding:6px 10px}#caseToggle small{max-width:42vw}}

@@ -36,6 +36,7 @@ const SEVERITY_ORDER: Record<string, number> = { high: 0, medium: 1, low: 2 };
 type Obj = Record<string, unknown>;
 
 interface StoreLike {
+  requests?: import("./trace-store.js").TraceStore["requests"];
   listTraces(epoch: string, session?: string | null, limit?: number | null, offset?: number): Obj[];
   listOutcomes(epoch: string): Obj[];
   findRunByCandidate(candidateId: string, excludeEpoch?: string | null): Obj | null;
@@ -604,7 +605,7 @@ export function prepareFeedback(
   lang: Lang = "en",
 ) {
   const pop = population(traces, outcomes);
-  const signals = buildSignals(traces, outcomes, pop, lang);
+  const signals = buildSignals(traces, outcomes, pop, lang, store?.requests?.(epoch));
   const comparison = compareWithParent(epoch, run, pop, outcomes, store, lang);
   const { parentEpoch, delta, explain } = comparison;
   const feedback: Obj = { ...makeFeedback(epoch, run, pop, signals, delta, explain) };

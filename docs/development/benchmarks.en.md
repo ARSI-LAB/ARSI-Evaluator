@@ -145,6 +145,27 @@ For incomplete Harness grading, throw `new VerificationError(message, jsonEviden
 
 Framework owns `AttemptRecord.trajectory`, with or without verdict. `VerifyResult` accepts no `trajectory`; verifiers cannot redeclare evidence paths through legacy fields.
 
+### Public evidence for Harness
+
+Declare `publicEvidence` on a `HarnessBenchmark` or a `BenchmarkDefinition`. Authorize only fields the benchmark may share. Without a declaration the default view omits the prompt, structured payload and verification details. The Solver may receive input that is private to execution.
+
+```ts
+import type { HarnessDisclosure } from "arsi-evaluator";
+
+const publicEvidence = {
+  prompt: true,
+  attachments: true,
+  constraints: ["language", "limit"],
+  verification: "checks",
+  scoringId: "service-check.v1",
+} satisfies HarnessDisclosure;
+```
+
+- `constraints` selects public scalars in `input.payload`. Attachments expose only their type, content digest and eligible file name. Prompt sharing is independent of `includeTaskAnswer`.
+- For `checks`, provide `{ id, status, group?, reasonCode? }` entries under `verdict.details.checks` with stable public identifiers. Supported statuses are `passed`, `failed`, `skipped`, `error` and `unknown`. A rate requires an exhaustive list, explicit `details.coverage = "complete"` and a binary result on every check. A `failedChecks` list shares names and groups while keeping `detail` private.
+- Use `scoringId` to identify equivalent grading rules. Change it when the rule, threshold or grader version changes. Omit it when equivalence is uncertain. Harbor uses its native rewards, primary component, threshold and step aggregation strategy.
+- Check the [read-only SDK](../users/sdk.md) output with answer disclosure disabled, early termination and private verifier information. See [artifacts](../users/reference/artifacts.md) for the format and limits.
+
 ## Publish Default Profiles
 
 Profiles are Cordis-registered configuration metadata; existing execution components still implement behavior:
