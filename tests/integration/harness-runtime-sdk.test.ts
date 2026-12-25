@@ -146,6 +146,8 @@ test("the installed JiuwenSwarm process remains coupled to its local Python envi
   await expect(inspectHarnessRuntime(target)).rejects.toThrow(/interpreter beside/);
   await writeFile(join(bin, win ? "python.exe" : "python"), "python", { mode: 0o755 });
   await expect(inspectHarnessRuntime({ ...target, environment: "docker" })).rejects.toThrow(/local only/);
+  const { environment: _local, ...implicit } = target;
+  await expect(inspectHarnessRuntime({ ...implicit, benchmark: { name: "gpqa" } })).rejects.toThrow(/local only/);
   const destination = join(root, "lock");
   const previous = await lockHarnessRuntime({ ...target, destination });
   expect(previous.config).toEqual({ path });
@@ -325,3 +327,14 @@ test("TRAE preserves legacy sidecars and the separately pinned sandbox executabl
     } finally { await input?.dispose?.(); }
   } finally { await network.dispose(); }
 });
+
+test.each([
+  ["terminalbench", "docker"], ["gpqa", "docker"], ["mmlu", "local"],
+] as const)("%s uses the benchmark profile when the runtime target is omitted", async (name, environment) => {
+  const { environment: _unused, ...input } = request("pi", { version: "1.1.0" });
+  const target = { ...input, benchmark: { name }, destination: root };
+  const previous = await lockHarnessRuntime(target);
+  expect(await lockHarnessRuntime({ ...target, environment, previous })).toEqual(previous);
+  const other = environment === "docker" ? "local" : "docker";
+  await expect(lockHarnessRuntime({ ...target, environment: other, previous })).rejects.toThrow(/selection/);
+}, 30_000);

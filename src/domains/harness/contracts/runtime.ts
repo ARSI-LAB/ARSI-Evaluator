@@ -1,4 +1,4 @@
-import type { HarnessRuntimeExport, HarnessRuntimeRequest } from "../../../core/contracts/solver-runtime.js";
+import type { HarnessRuntimeExport, HarnessRuntimeRequest, RuntimeTarget } from "../../../core/contracts/solver-runtime.js";
 import type { SolverRuntimeInspection } from "../../../core/contracts/experiment-commands.js";
 import type { NetworkAccess } from "../../../core/contracts/network.js";
 import type { JsonValue } from "../../../core/contracts/task.js";
@@ -19,7 +19,7 @@ export type RuntimeSupport = {
   latest?(signal: AbortSignal, network: NetworkAccess): Promise<string | { version: string; releaseLock: JsonObject }>;
   /** Find immutable metadata for a specific release outside the bundled mapping. */
   pin?(version: string, signal: AbortSignal, network: () => Promise<NetworkAccess>): Promise<JsonObject | undefined>;
-  resolve(request: HarnessRuntimeRequest, config: JsonObject): Promise<{
+  resolve(request: RuntimeTarget<HarnessRuntimeRequest>, config: JsonObject): Promise<{
     inspection: SolverRuntimeInspection;
     path?: string;
     program?: ProgramOperations;

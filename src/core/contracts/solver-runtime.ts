@@ -7,7 +7,9 @@ type JsonObject = Record<string, JsonValue>;
 export type HarnessRuntimeRequest = {
   solver: { name: string; config?: JsonObject };
   directory: string;
-  environment: string;
+  /** A benchmark selector lets inspection honor the same profile defaults as evaluation. */
+  benchmark?: { name: string; version?: string; scenario?: string };
+  environment?: string;
   platform?: string;
   signal: AbortSignal;
   networkConfigPath?: string;
@@ -53,8 +55,10 @@ export type HarnessRuntimeExport = {
   requirements?: string[];
 };
 
+export type RuntimeTarget<T> = T & { environment: string };
+
 export type HarnessRuntimeOperations = {
-  inspect(request: HarnessRuntimeRequest): Promise<HarnessRuntimeInspection>;
-  lock(request: HarnessRuntimeLockRequest, network: () => Promise<NetworkAccess>): Promise<HarnessRuntimeLock>;
-  export(request: HarnessRuntimeExportRequest): Promise<HarnessRuntimeExport>;
+  inspect(request: RuntimeTarget<HarnessRuntimeRequest>): Promise<HarnessRuntimeInspection>;
+  lock(request: RuntimeTarget<HarnessRuntimeLockRequest>, network: () => Promise<NetworkAccess>): Promise<HarnessRuntimeLock>;
+  export(request: RuntimeTarget<HarnessRuntimeExportRequest>): Promise<HarnessRuntimeExport>;
 };

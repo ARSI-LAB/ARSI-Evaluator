@@ -160,6 +160,8 @@ const replay = await exportHarnessRuntime({
 });
 ```
 
+Pass the same `environment` and `platform` as the evaluation. When YAML omits the environment, pass `benchmark` with its `name` and optional `version` and `scenario`. The SDK reads the evaluation profile defaults. For example, GPQA defaults to Docker and MMLU to local execution. A standalone request without either selector uses the local host.
+
 1. `inspectHarnessRuntime` checks the selected program and target without looking up releases, installing dependencies or running a build. Resolve an explicit Git project with `resolveRuntimeProject` first. `preview.requested` retains the original selection with absolute paths. `preview.config` describes the resolved input. Only an explicit `preview.source` identifies a project that the application may authorize for edits.
 2. Persist the complete lock as private experiment data. Set only `solver.config.runtime` from `lock.config`. Omit that field for an empty config, as with Dify and choice-logprobs. A moving release is resolved once. Pass the original selection and `previous` on retry. Missing files, changed digests or a changed selection fail verification. For older runs, pass the saved program record as `previous` or a previously pinned release as `previousConfig`. Old JiuwenSwarm program records retain the local default used at capture. New experiments default to the latest stable release.
 3. Use `replay.runtime` in the exported YAML when present. Keep `files` relative to the export root and share `requirements` with the receiving host. A local JiuwenSwarm installation exports `source: local` and the required distribution version. Keep its original interpreter and process launcher together for retries.

@@ -3,7 +3,7 @@ import { fingerprintConfig } from "../../../core/results/run-manifest.js";
 import { expectNonEmptyString, parseProtocolOptions } from "../../../core/validation/input.js";
 import { runtimeDigest, runtimePath, snapshotRuntime } from "../../../runtimes/shared/runtime-snapshot.js";
 import type {
-  HarnessRuntimeLock, HarnessRuntimeOperations, HarnessRuntimeRequest,
+  HarnessRuntimeLock, HarnessRuntimeOperations, HarnessRuntimeRequest, RuntimeTarget,
 } from "../../../core/contracts/solver-runtime.js";
 import type { RuntimeSupport } from "../contracts/runtime.js";
 import { solverCapabilities, solverNames, solverProfile } from "./capabilities.js";
@@ -27,7 +27,7 @@ function legacyProgram(previous: Config | undefined) {
     previous.state !== undefined && parseProtocolOptions(previous.state).legacyProgram === true);
 }
 
-function requested(request: HarnessRuntimeRequest, support: RuntimeSupport) {
+function requested(request: RuntimeTarget<HarnessRuntimeRequest>, support: RuntimeSupport) {
   const declared = request.solver.config?.runtime;
   const value = declared === undefined && legacyProgram(request.previous) ? support.legacyDefault : declared;
   const config: Config = value === undefined ? (support.latest ? { version: "latest" } : {}) : parseProtocolOptions(value);
@@ -81,7 +81,7 @@ function verifyProgram(previous: Config | undefined, version: string | undefined
 /** The shared machinery handles snapshots and selector continuity. Discovery, validation
  * and external prerequisites come from the Solver registered on this contract. */
 export function runtimeOperations(support: RuntimeSupport): HarnessRuntimeOperations {
-  async function inspect(request: HarnessRuntimeRequest) {
+  async function inspect(request: RuntimeTarget<HarnessRuntimeRequest>) {
     request.signal.throwIfAborted();
     const input = requested(request, support);
     const { selector } = input;
