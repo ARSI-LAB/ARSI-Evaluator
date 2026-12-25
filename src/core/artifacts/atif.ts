@@ -339,7 +339,12 @@ export class AtifRecorder {
       if (typeof data.finalText === "string") {
         doc.extra.final_text = data.finalText;
         const messages = doc.steps.flatMap(step => step.source === "agent" && typeof step.message === "string" && step.message ? [step.message] : []);
-        if (data.finalText && !messages.includes(data.finalText) && messages.join("") !== data.finalText) {
+        // Some CLIs print a line ending after their last recorded reply. Preserve
+        // both texts without adding a synthetic step for the same model response.
+        const last = messages.at(-1);
+        const printed = !this.finalUsage && last !== undefined &&
+          (data.finalText === `${last}\n` || data.finalText === `${last}\r\n`);
+        if (data.finalText && !printed && !messages.includes(data.finalText) && messages.join("") !== data.finalText) {
           const step = this.step("agent", data.finalText, at);
           if (this.finalUsage) this.measure(step, this.finalUsage);
         }

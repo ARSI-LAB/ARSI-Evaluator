@@ -80,7 +80,7 @@ export async function hermesRuntimeInstallation(
   const files = [...await stagingFiles(new URL("./assets/install.mjs", import.meta.url)), ...searchToolFiles(), ...(sourceFiles ?? []),
     ...pythonRelayFiles("hermes"),
     { source: fileURLToPath(new URL("./assets/runner.py", import.meta.url)), target: "hermes/runner.py" },
-    ...["run-provisioned.sh", "prepare-runtime-state.py"].map(name =>
+    ...["run-provisioned.sh", "prepare-runtime-state.py", "gateway_session.py"].map(name =>
       ({ source: fileURLToPath(new URL(`./assets/${name}`, import.meta.url)), target: `hermes/${name}` }))];
   const hash = createHash("sha256").update("hermes-runtime-sdk-1");
   for (const file of files) {

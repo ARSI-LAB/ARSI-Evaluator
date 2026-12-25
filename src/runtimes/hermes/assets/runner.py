@@ -20,6 +20,8 @@ def install_output_capture(relay=None) -> None:
 
     recover = turn_response_check.recover_from_truncation
     write_usage = oneshot._write_usage_file
+    secrets = {os.environ.get("ARSI_EVALUATOR_API_KEY", ""), (relay or {}).get("token", "")}
+    sensitive_values = {value for secret in secrets if secret for value in (secret, quote(secret, safe="~()*!.'-_"))}
 
     def capture(agent, response, finish_reason, *args, **kwargs):
         verdict = recover(agent, response, finish_reason, *args, **kwargs)
@@ -57,12 +59,11 @@ def install_output_capture(relay=None) -> None:
         if path and isinstance(result.get("messages"), list):
             target = Path(path).expanduser()
             data = json.loads(target.read_text(encoding="utf-8"))
-            secret = os.environ.get("ARSI_EVALUATOR_API_KEY", "")
+
             def clean(value):
                 if isinstance(value, str):
-                    for token in (secret, quote(secret, safe="~()*!.'-_")):
-                        if token:
-                            value = value.replace(token, "[redacted]")
+                    for token in sensitive_values:
+                        value = value.replace(token, "[redacted]")
                     if value.startswith("data:image/") and ";base64," in value:
                         import base64
                         import hashlib
@@ -89,10 +90,8 @@ def install_output_capture(relay=None) -> None:
         target = Path(path).expanduser()
         data = json.loads(target.read_text(encoding="utf-8"))
         captured = dict(result["evaluator_output"])
-        secret = os.environ.get("ARSI_EVALUATOR_API_KEY", "")
-        if secret:
-            for sensitive in {secret, quote(secret, safe="~()*!.'-_")}:
-                captured["finalText"] = captured["finalText"].replace(sensitive, "[redacted]")
+        for sensitive in sensitive_values:
+            captured["finalText"] = captured["finalText"].replace(sensitive, "[redacted]")
         data["evaluator_output"] = captured
         target.write_text(json.dumps(data) + "\n", encoding="utf-8")
 
@@ -100,16 +99,11 @@ def install_output_capture(relay=None) -> None:
     oneshot._write_usage_file = report
 
 
-def install_event_capture(event_id: str, relay=None) -> None:
-    import model_tools
-    import run_agent
-
+def event_writer(event_id: str):
     # The one-shot CLI redirects sys.stdout while the conversation runs. Keep
     # its original stream so events can reach the evaluator before the answer.
     output = sys.stdout
     lock = threading.Lock()
-    base = run_agent.AIAgent
-    post = model_tools._emit_post_tool_call_hook
     started = set()
     returned = set()
 
@@ -124,6 +118,17 @@ def install_event_capture(event_id: str, relay=None) -> None:
                 observed.add(call_id)
             output.write(line)
             output.flush()
+
+    return emit, started, returned
+
+
+def install_event_capture(event_id: str, relay=None) -> None:
+    import model_tools
+    import run_agent
+
+    emit, started, returned = event_writer(event_id)
+    base = run_agent.AIAgent
+    post = model_tools._emit_post_tool_call_hook
 
     def tool_return(**event):
         # Parallel workers emit this hook as they return. The display callback
@@ -183,9 +188,16 @@ def main(relay=None) -> None:
     root = Path(sys.argv.pop(1)).resolve()
     sys.path.insert(0, str(root))
     install_output_capture(relay)
-    if os.environ.get("EVALUATOR_HERMES_MEDIA") == "1":
+    media = json.loads(sys.stdin.read()) if os.environ.get("EVALUATOR_HERMES_MEDIA") == "1" else []
+    event_id = os.environ.pop("EVALUATOR_HERMES_LIVE_EVENT_ID", "")
+    if (root / "hermes_cli" / "gateway_chat_startup.py").is_file():
+        from hermes_cli import oneshot
+        if not hasattr(oneshot, "run_oneshot"):
+            from gateway_session import run_gateway
+            return run_gateway(relay, media, event_writer(event_id) if event_id else None)
+
+    if media:
         import run_agent
-        media = json.loads(sys.stdin.read())
         original_agent = run_agent.AIAgent
         pending = True
 
@@ -207,7 +219,6 @@ def main(relay=None) -> None:
                 return super().run_conversation(content, *args, **kwargs)
 
         run_agent.AIAgent = MultimodalAgent
-    event_id = os.environ.pop("EVALUATOR_HERMES_LIVE_EVENT_ID", "")
     if event_id:
         install_event_capture(event_id, relay)
     from hermes_cli.main import main as hermes_main

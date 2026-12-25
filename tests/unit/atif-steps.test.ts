@@ -66,3 +66,18 @@ test("Pi response IDs deduplicate SDK messages and only confirmed reasoning zero
   recorder.append("message", { ...data, responseId: "confirmed", usage: { reasoningTokens: 0, outputTokens: 1 } }, at);
   expect(recorder.document.steps.at(-1)?.metrics?.reasoning_tokens).toBe(0);
 });
+
+test.each(["\n", "\r\n", " \n", "\n\n", " changed\n"])(
+  "only a single printed line ending duplicates a recorded answer (%j)", suffix => {
+    const recorder = new AtifRecorder(storeRecord().key);
+    const at = new Date().toISOString();
+    recorder.append("start", {}, at);
+    recorder.append("message", { role: "assistant", content: "done", usage: { inputTokens: 2, outputTokens: 1 } }, at);
+    const finalText = `done${suffix}`;
+    recorder.append("end", { status: "completed", finalText }, at);
+    const answers = recorder.document.steps.filter(step => step.source === "agent");
+    expect(answers.map(step => step.message)).toEqual(suffix === "\n" || suffix === "\r\n" ? ["done"] : ["done", finalText]);
+    expect(answers.flatMap(step => step.metrics ? [step.metrics] : [])).toEqual([{ prompt_tokens: 2, completion_tokens: 1 }]);
+    expect(recorder.document.extra.final_text).toBe(finalText);
+  },
+);
