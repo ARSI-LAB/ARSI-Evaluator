@@ -33,11 +33,11 @@ export function renderMetrics(metrics: MetricResults, rendered: readonly string[
     for (const [key, label] of [["selected", "选定题数"], ["denominator", "计分题数"], ["verified", "正常评分题数"],
       ["passed", "答对题数"], ["invalid", "无效评测"], ["pending", "待运行"]] as const)
       scoreRows.push(`| ${label} | ${number(success[key])} |`);
-    scoreRows.push(`| 正确率 | ${percent(success.rate)} |`);
+    scoreRows.push(`| 正确率 | ${success.verified === 0 ? "—" : percent(success.rate)} |`);
   }
   const harbor = object(metrics["harbor-score"]);
   if (harbor && harbor.applicable !== false) {
-    scoreRows.push(`| 平均奖励 | ${number(harbor.meanReward)} |`);
+    scoreRows.push(`| 平均奖励 | ${harbor.verified === 0 ? "—" : number(harbor.meanReward)} |`);
     for (const [name, value] of Object.entries(object(harbor.dimensions) ?? {}))
       scoreRows.push(`| 奖励 ${escaped(name)} | ${number(value)} |`);
   }
