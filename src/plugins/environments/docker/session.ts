@@ -249,11 +249,12 @@ export class DockerSession implements EnvironmentSession {
         await this.project?.enterMaintenance(signal);
         await this.command(["start", this.id], { signal });
       }
-      if (spec.kind === "artifacts" && spec.services && this.project) await this.project.snapshotArtifacts(this.id, spec, signal);
       if (spec.kind === "git-patch")
         return await exportGitPatch({ id: this.id, workdir: this.workdir, command: this.command,
           user: this.metadata.executionUsers?.public }, spec, target, signal);
-      return await exportWorkspace({ id: this.id, workdir: this.workdir, command: this.command }, spec, target, signal);
+      const missing = spec.kind === "artifacts" && spec.services && this.project
+        ? await this.project.snapshotArtifacts(this.id, spec, signal) : [];
+      return await exportWorkspace({ id: this.id, workdir: this.workdir, command: this.command }, spec, target, signal, missing);
     } catch (error) {
       exportFailure = error;
       throw error;

@@ -320,6 +320,7 @@ export async function exportWorkspace(
   spec: TransferSpec,
   target: string,
   signal: AbortSignal,
+  missingServicePaths: readonly string[] = [],
 ): Promise<TransferArtifact> {
   validateTransferSpec(spec, session.workdir);
   signal.throwIfAborted();
@@ -341,6 +342,7 @@ export async function exportWorkspace(
         "export",
         token,
         JSON.stringify(spec),
+        ...missingServicePaths,
       ],
       { signal },
     );
@@ -351,7 +353,7 @@ export async function exportWorkspace(
     if (spec.kind === "artifacts") {
       result.warnings = spec.paths.flatMap((root, index) => manifest.present[index] ? [] : [{
         code: "ARTIFACT_COLLECTION_INCOMPLETE",
-        message: `Declared artifact is absent: ${root}; continuing to the official verifier`,
+        message: `Declared artifact is absent: ${root}${spec.services?.[root] ? " (service=" + spec.services[root] + ")" : ""}; continuing to the official verifier`,
       }]);
     }
     if (manifest.skippedSymlinks?.length) {
@@ -437,7 +439,7 @@ import { spawn } from "node:child_process";
 const unsafeSymlinkReason = ${unsafeSymlinkReason.toString()};
 const stateRoots = ${stateRoots.toString()};
 const artifactExcluded = ${artifactExcluded.toString()};
-const [mode, token, argument, ownerJson] = process.argv.slice(2);
+const [mode, token, argument, ...extra] = process.argv.slice(2);
 if (!/^[a-f0-9-]+$/.test(token ?? "")) throw new Error("Invalid state token");
 const stage = "/opt/evaluator/transfers/" + token;
 const hashFile = async path => { const hash = createHash("sha256"); for await (const chunk of createReadStream(path)) hash.update(chunk); return hash.digest("hex"); };
@@ -497,8 +499,19 @@ if (mode === "cleanup") {
 else if (mode === "init") await mkdir(stage, { recursive: true, mode: 0o700 });
 else if (mode === "export") {
   const spec = JSON.parse(argument); await mkdir(stage + "/payload", { recursive: true, mode: 0o700 }); const present = [];
+  // A missing sidecar output must never fall back to a same-named file on main.
+  const missingServicePaths = new Set(extra);
   for (const [index, root] of stateRoots(spec).entries()) {
-    let handle; try { handle = await openPath(root); } catch (error) { if (error.code === "ENOENT" && (spec.kind !== "artifacts" || (spec.optionalPaths ?? []).includes(root))) { present.push(false); continue; } throw error; }
+    if (missingServicePaths.has(root)) { present.push(false); continue; }
+    let handle;
+    try { handle = await openPath(root); }
+    catch (error) {
+      // Once copied from a service the staged output must still exist.
+      if (error.code !== "ENOENT" || (spec.kind === "artifacts" &&
+        (spec.services?.[root] || !spec.optionalPaths?.includes(root)))) throw error;
+      present.push(false);
+      continue;
+    }
     present.push(true); try { await snapshot(handle, "payload/" + index, stage + "/payload/" + index, spec.kind === "artifacts" ? spec.excludes?.[root] ?? [] : [], "", root === "/workspace"); } finally { await handle.close(); }
   }
   await writeFile(stage + "/manifest.json", JSON.stringify({ version: 1, spec, present, entries, skippedSymlinks }));
@@ -507,7 +520,7 @@ else if (mode === "export") {
   if (await hashFile(stage + "/state.tar") !== argument) throw new Error("TRANSFER_CHECKSUM_MISMATCH");
   await mkdir(stage + "/unpack"); await tar(["--extract", "--file", stage + "/state.tar", "--directory", stage + "/unpack", "--no-same-owner", "--same-permissions"]);
   const manifest = JSON.parse(await readFile(stage + "/unpack/manifest.json", "utf8"));
-  const owner = JSON.parse(ownerJson);
+  const owner = JSON.parse(extra[0]);
   if (![owner.uid, owner.gid].every(id => Number.isSafeInteger(id) && id >= 0)) throw new Error("Invalid restore owner");
   for (const entry of manifest.entries) await lchown(stage + "/unpack/" + entry.path, owner.uid, owner.gid);
   const roots = stateRoots(manifest.spec);
