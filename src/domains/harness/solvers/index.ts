@@ -1,5 +1,6 @@
 import {solverCapabilities} from "./capabilities.js";
 import { boundEnginePath, boundResourcePath, withNativeResources } from "./runtime-resources.js";
+import { embeddedRuntime, runtimeOperations } from "./runtime-operations.js";
 import { registerCustom } from "./custom.js";
 import type { SolverSource } from "../../../runtimes/shared/solver-source.js";
 import {
@@ -39,6 +40,7 @@ import { OpenCodeSolver, parseOpenCodeConfig } from "./opencode.js";
 import type { Solver } from "../contracts/solver.js";
 import type { SolverRuntimeInspection } from "../../../core/contracts/experiment-commands.js";
 import {
+  nativeRuntimeSupport,
   inspectNativeSolver,
   nativeRuntimeInput,
   createNativeRuntimeProvider,
@@ -107,6 +109,7 @@ function registerNativeSolver<T extends AgentLimits>(
       },
     },
     {
+      runtime: runtimeOperations(nativeRuntimeSupport(name)),
       inspectRuntime: async ({ source, config }, context) => ({
         capabilities:solverCapabilities(name),
         ...(await inspectNativeSolver(name, source, context, { ...config })),
@@ -196,6 +199,7 @@ function registerPrepared<T extends HarnessConfig>(
       },
     },
     {
+      runtime: adapter.support ? runtimeOperations(adapter.support) : embeddedRuntime("remote"),
       inspectRuntime: async (config, { experiment, directory, environment, signal }) => ({
         capabilities:solverCapabilities(kind),
         ...(await adapter.inspect({
@@ -288,7 +292,12 @@ export function apply(ctx: Context): void {
       return new ChoiceLogprobsSolver(config, model, auth, runtime.environmentName);
     },
     undefined,
-    { inspectRuntime: inspectBuiltin("builtin") },
+    {
+      runtime: embeddedRuntime("builtin", ({ environment }) => {
+        if (environment !== "local") throw new TypeError("choice-logprobs requires environment: local");
+      }),
+      inspectRuntime: inspectBuiltin("builtin"),
+    },
   );
 
   registerPrepared(ctx, parseDshConfig, DshSolver, (c, r) => ({
@@ -360,6 +369,7 @@ export function apply(ctx: Context): void {
       },
     },
     {
+      runtime: runtimeOperations(PiSolver.source.support),
       inspectRuntime: async (config, { directory, environment, experiment }) =>
         ({...(await inspectPiSdk(config.runtime, directory, environment, experiment.environment.name)),capabilities:solverCapabilities("simpleagent")}),
       async doctor({ resources }, { directory, check }) {

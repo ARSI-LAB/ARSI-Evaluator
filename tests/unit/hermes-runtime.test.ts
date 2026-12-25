@@ -7,6 +7,7 @@ test.skipIf(process.platform === "win32")("local Hermes installs only the runtim
   const installation = await hermesRuntimeInstallation(signal);
 
   expect(installation.files).toContainEqual(expect.objectContaining({ target: "hermes/runner.py" }));
+  expect(installation.files).toContainEqual(expect.objectContaining({ target: "hermes/gateway_session.py" }));
 
   // clone + pin + checkout
   expect(installation.commands.slice(0, 4)).toEqual([

@@ -208,8 +208,9 @@ export async function prepareHermes(
               ...env,
               HERMES_HOME: state,
               HERMES_YOLO_MODE: "1",
+              ...(model.endpoint && { EVALUATOR_HERMES_ENDPOINT: model.endpoint }),
               ...(relay ? {
-                EVALUATOR_RELAY_OUTPUT_DIR: session.executionOutputDir, EVALUATOR_RELAY_NODE: node, EVALUATOR_HERMES_ENDPOINT: relay,
+                EVALUATOR_RELAY_OUTPUT_DIR: session.executionOutputDir, EVALUATOR_RELAY_NODE: node,
               } : { [HERMES_AUTH_ENV]: preparation.auth.value }),
               OFFICE_AGENT_WORKDIR: path(state, "work", "office-agent"),
               EVALUATOR_HERMES_LIVE_EVENT_ID: liveEventId,

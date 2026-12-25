@@ -98,5 +98,13 @@ export async function buildJiuwenswarm({
 // A prepared checkout is authoritative. Never fall back to an arbitrary PATH entry.
 export async function localJiuwenswarmProcess(checkout: string, explicit = process.env["JIUWENSWARM_BIN"]) {
   const installed = await resolveJiuwenswarmCommand({ JIUWENSWARM_CHECKOUT: checkout });
-  return installed ?? (explicit ? resolveJiuwenswarmCommand({ JIUWENSWARM_BIN: explicit }) : undefined);
+  if (installed) return installed;
+  return externalJiuwenswarmProcess(explicit);
+}
+
+// The captured checkout intentionally has no .venv. Only use an explicitly configured environment.
+export async function externalJiuwenswarmProcess(explicit = process.env["JIUWENSWARM_BIN"]) {
+  if (explicit) return resolveJiuwenswarmCommand({ JIUWENSWARM_BIN: explicit });
+  const checkout = process.env["JIUWENSWARM_CHECKOUT"];
+  return checkout ? resolveJiuwenswarmCommand({ JIUWENSWARM_CHECKOUT: checkout }) : undefined;
 }

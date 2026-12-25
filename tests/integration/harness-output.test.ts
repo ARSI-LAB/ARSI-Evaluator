@@ -119,3 +119,39 @@ test.each(["length", "empty", "network", "no-reason", "auth", "cancelled", "cont
     }
   },
 );
+
+test.each(["relay", "direct", "media", "unavailable", "cancel"])(
+  "Hermes gateway one-shot preserves the selected session and releases its owner (%s)", async scenario => {
+    const value = await context();
+    const report = join(value.paths.execution, "usage.json");
+    const { stdout, stderr } = await exec(python, [resolve("tests/fixtures/hermes-gateway-runner.py"),
+      resolve("src/runtimes/hermes/assets/runner.py"), report, scenario], { signal: value.signal });
+    if (scenario === "cancel") {
+      expect(stdout.trim()).toBe("cancelled");
+      return;
+    }
+    const raw = await readFile(report, "utf8");
+    expect(raw + stderr + stdout).not.toMatch(/provider-secret|private store/u);
+    if (scenario !== "direct") expect(raw).not.toContain("relay-secret");
+    if (scenario === "unavailable") {
+      expect(stderr).toContain("transcript unavailable");
+      expect(JSON.parse(raw)).not.toHaveProperty("evaluator_messages");
+    } else {
+      expect(JSON.parse(raw).evaluator_messages).toHaveLength(3);
+      expect(raw).not.toContain("unused");
+    }
+    const result = await consumeHermes(handle(stdout, 0), value, "provider-secret", report,
+      undefined, { harness: "hermes" }, undefined, "live");
+    expect(result.finalText).toMatch(/^answer\r?\n$/u);
+    expect(result.usage).toMatchObject({ inputTokens: 7, outputTokens: 3, totalTokens: 10 });
+    const trajectory = JSON.parse(await readFile(join(value.paths.execution, "trajectory.json"), "utf8")) as AtifTrajectory;
+    if (scenario === "media") {
+      const answers = trajectory.steps.filter(step => step.source === "agent" && step.message);
+      expect(answers.map(step => step.message)).toEqual(["answer"]);
+      expect(trajectory.extra.final_text).toBe(result.finalText);
+      expect(JSON.parse(raw).evaluator_messages.at(-1).content).toBe("answer");
+    }
+    expect(trajectory.steps.flatMap(step => step.tool_calls ?? [])).toHaveLength(1);
+    expect(trajectory.steps.flatMap(step => step.observation?.results ?? [])).toHaveLength(1);
+  },
+);

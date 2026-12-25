@@ -139,7 +139,9 @@ spec=importlib.util.spec_from_file_location('runner',sys.argv.pop(1))
 runner=importlib.util.module_from_spec(spec)
 spec.loader.exec_module(runner)
 import contextlib,os,types
-runner.install_output_capture=lambda relay=None: None
+def capture(relay, provider_key):
+    assert relay["token"] == "local" and provider_key == "fixture"
+runner.install_output_capture=capture
 @contextlib.contextmanager
 def relay(endpoint, key):
     assert key == 'fixture' and endpoint == 'https://model.invalid'

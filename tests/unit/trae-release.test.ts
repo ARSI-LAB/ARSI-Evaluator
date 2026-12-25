@@ -18,8 +18,10 @@ afterEach(() => { vi.unstubAllGlobals(); });
 
 async function latest(artifacts: unknown[]) {
   vi.stubGlobal("fetch", async () => Response.json({ version, channel: "public", release_channel: "stable", artifacts }));
-  if (!adapter.latest) throw Error("Expected TRAE release resolution");
-  return (await adapter.latest(AbortSignal.timeout(3000))).assets["release-lock.json"];
+  if (!adapter.release) throw Error("Expected TRAE release resolution");
+  const signal = AbortSignal.timeout(3000);
+  const resolved = await adapter.release.resolve(signal);
+  return (await adapter.release.files(resolved.version, resolved.releaseLock, signal))["release-lock.json"];
 }
 
 test("TRAE freezes one verified layout-1 bundle per platform, including the bundled sandbox", async () => {
@@ -30,8 +32,13 @@ test("TRAE freezes one verified layout-1 bundle per platform, including the bund
 });
 
 test.each([{ layout_version: 2 }, { sha256: "invalid" }, { size: -1 }, { platform: "linux-aarch64" },
+  { filename: "wrong.tar.gz" }, { compression: "zip" },
   { url: "https://example.org/traex-linux-x86_64.tar.gz" }])("TRAE refuses invalid public archives (%#)", async change => {
   await expect(latest([{ ...linux, ...change }, windows])).rejects.toThrow(/release/u);
+});
+
+test("TRAE refuses ambiguous public release metadata", async () => {
+  await expect(latest([linux, linux, windows])).rejects.toThrow(/duplicate release artifact/u);
 });
 
 test("TRAE still resolves separate legacy gzip sidecars and the pinned bubblewrap archive", async () => {

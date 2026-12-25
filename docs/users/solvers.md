@@ -32,6 +32,8 @@ With the exceptions below, omit `evaluation.solver.config.runtime` or set `runti
 
 `inspect` reports `latest` offline. Each `warmup` and new `run` resolves independently, so versions may differ. Check `runtimeProvenance.harnessVersion` or `runtimeProvenance.piSdkVersion` in `manifest.json` for the actual release. Workers, resume and retry reuse the archived inputs subject to the reproducibility limits below. Preparation fails if the registry is unavailable, the plugin version range excludes the release, or the release lacks a required patch. Configure access with `--network` or pin an exact version as shown below.
 
+An exported TRAE or ZCode configuration can include a generated `runtime.releaseLock`. It identifies the release files by checksum or pins their source commit. Keep it intact so preparation and replay can find the same files after the upstream channel moves. For a new configuration, select a version and let the SDK generate a fresh lock. For versions outside the bundled mappings, the first lock needs network access to the versioned TRAE manifest or ZCode's published release list and CLI sources. The ZCode lookup checks the 100 most recent releases. Preserve the exported lock for older versions.
+
 ```yaml
 benchmark:
   name: terminalbench
@@ -62,6 +64,8 @@ Local and Docker use uv to install the resolved `workswarm` version and its decl
 | `{ version: "0.2.11" }` | Pin the release and skip latest-version discovery. Newer versions undergo distribution and entry point checks, though upstream interfaces can change. |
 | `{ source: local }` | Local only. Discover a checkout or virtual environment via `JIUWENSWARM_CHECKOUT`, `JIUWENSWARM_BIN` or PATH. Set the binary variable to the absolute path of the environment's `jiuwenswarm-process`. |
 | `{ path: ./jiuwenswarm }` | Use a checkout. On Local, run `uv sync` there or supply a matching CLI with `JIUWENSWARM_BIN`. Docker checkout builds still use `JIUWENSWARM_OPENJIUWEN_WHEEL` and `JIUWENSWARM_INTELLI_ROUTER_WHEEL`. |
+
+For a local source lock, set `JIUWENSWARM_CHECKOUT` to the original project prepared with `uv sync` or set `JIUWENSWARM_BIN` to the absolute path of its matching `jiuwenswarm-process`. The snapshot excludes `.venv`. Keep the environment available for launcher and Python digest checks on retry. For replay on another host, prepare the matching version there and set `JIUWENSWARM_BIN` again.
 
 The runner sends a request over stdin with `--run-json -` and reads the answer from the terminal JSONL result. Events may have a null payload. When a successful result has a null `output`, the runner uses the text received so far or an empty string. A stream without a terminal result retains its verified events and cannot succeed. Logs, memory databases and configuration stay in the attempt's private directory. Tools operate in the task workspace. Older checkouts retain the single JSON envelope protocol.
 
@@ -150,11 +154,11 @@ Check `manifest.json` for `runtimeProvenance`. Compare `runtimeSourceContent` an
 
 `locked` indicates eligibility for distribution and recovery. Check `runtimeProvenance.runtimeArtifactMode` for the delivery boundary. A built-in source build (`built-on-target`) pins inputs and allows each target to build or reuse its cache. A staged checkout (`source-on-target`) can use target interpreters and libraries. Toolchains, system libraries and output bytes can differ. See `runtimeDependencyContent` when available. For identical artifacts, declare `runtime.portable` in a supported Docker project and check the `portable` mode, `runtimeArtifactContent` and platform. If the field is absent, check the installation method.
 
-Managed ZCode uses a release tag to pin a source commit and archive digest and builds its CLI with pnpm on the target. Check for `preparation: build` in `inspect`. Select an existing executable with its companion resources through `runtime.path`.
+Managed ZCode uses a release tag to pin a source commit and archive digest and builds its CLI with pnpm on the target. The CLI version comes from the manifest at that commit. If the GitHub raw file service returns HTTP 5xx, the adapter reads the same file once through the configured GitHub API within the original timeout. Check for `preparation: build` in `inspect`. Select an existing executable with its companion resources through `runtime.path`.
 
-Pi, DSH and JiuwenSwarm support `source: local` only on Local. For DeepAgents and Hermes, supply a `path` or a supported exact version. The following dependencies determine whether an experiment can be resumed.
+Pi, DSH and JiuwenSwarm support `source: local` only on Local. For DeepAgents and Hermes, omit `runtime` to resolve the default release or provide a `path` or an exact version. The following dependencies determine whether an experiment can be resumed.
 
-- Hermes pins a checkout or release commit but provisions the plugin environment at install time. Its transitive dependency graph remains `limited`.
+- Hermes pins a checkout or release commit but provisions the plugin environment at install time. Its transitive dependency graph remains `limited`. On Linux, Hermes 1.1.1 checks its packaged Node.js in a clean environment. Install `libatomic.so.1` on the host or in the image (the `libatomic1` package on Debian and Ubuntu). Setting `LD_LIBRARY_PATH` alone does not satisfy the check. The adapter supports the original in-process CLI and the gateway-backed one-shot CLI. The latter starts a sessions-only Hermes process for the attempt. Evaluator collects tool events and the selected session transcript, then stops the process it started. No preconfigured Hermes service or additional credentials are required.
 - JiuwenSwarm pins the top-level release and resolves transitive dependencies during installation. Release, checkout and local installations all have `limited` reproducibility.
 - Local DeepAgents requires POSIX. It prefers `UV_BIN` or `uv` on PATH. When uv is unavailable, it uses `PYTHON_BIN` or discovers Python 3.11 or later on PATH. The Python route requires venv and pip. Only the selected tool is passed to the installer. Dependency resolution at graph preparation time keeps reproducibility `limited`. Docker DeepAgents uses `uv pip compile` on the submitting host to generate a hashed wheel lock for Linux/amd64 and Python 3.12. Install uv there and ensure the required wheels are accessible.
 
@@ -216,6 +220,8 @@ evaluation:
       invocation: { input: stdin, output: stdout }
 environment: local
 ```
+
+Omit `invocation` for the default stdin and stdout protocol. For Node.js use `entry: { executable: node, args: [main.mjs] }`. Before a search, run `arsi-evaluator inspect experiment.yaml` to check the entry, host tools and target platform. An entry generated by a build is checked when the build runs. Docker builds use the image's tools. A portable build requires Linux amd64 Docker. To freeze a standalone program or project for multiple evaluations, use the [SDK runtime operations](sdk.md#keep-a-harness-fixed-across-experiments). Keep required companion files in a project directory. Do not put secrets in it.
 
 - By default the program receives the prompt followed by a newline on stdin. Its final answer is up to 4 MiB of UTF-8 stdout. Use `invocation.args: ["--task", "{task}"]` to pass the prompt as one literal argument without shell expansion. Use `input: json` for one JSON line with `id`, `prompt` and optional `payload`. With `output: json` return an object with a nonempty string `finalText`. Send diagnostics to stderr. Nonzero exit, empty output, invalid JSON and excessive output fail the attempt.
 - With `output: json`, a custom program can return `{"finalText":"ok","usage":{"inputTokens":120,"outputTokens":30,"totalTokens":150}}`. The program must count each parent and child request once across the solve. Input, output and their sum must be nonnegative safe integers. The optional total must equal the sum. Invalid usage fails the protocol check. Plain text and JSON without `usage` leave token counts unknown.

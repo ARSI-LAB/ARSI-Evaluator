@@ -131,6 +131,52 @@ const preview = await evaluator.cleanup({ configPath });
 
 `inspect()` returns resolved settings and their origins without download probes. `doctor()` runs dependency and network checks. `cleanup()` previews the images owned by the configuration by default. Explicit `{ configPath, execute: true }` performs cleanup. Check `nodes` for the results.
 
+## Keep a Harness fixed across experiments
+
+Use the registered Solver to inspect the program, lock it once, and export a replay. The example assumes `agent/main.py` and a new destination outside the project. It runs no user code.
+
+```ts
+import {
+  inspectHarnessRuntime, lockHarnessRuntime, exportHarnessRuntime,
+  type HarnessRuntimeRequest,
+} from "arsi-evaluator";
+import { resolve } from "node:path";
+
+const request: HarnessRuntimeRequest = {
+  solver: { name: "custom", config: {
+    runtime: { path: "./agent", entry: { executable: "python3", args: ["main.py"] } },
+  } },
+  directory: process.cwd(),
+  environment: "local",
+  signal: new AbortController().signal,
+};
+const preview = await inspectHarnessRuntime(request);
+const destination = resolve("experiment");
+const lock = await lockHarnessRuntime({ ...request, destination });
+const restored = await lockHarnessRuntime({ ...request, previous: lock, destination });
+const replay = await exportHarnessRuntime({
+  ...request, previous: restored, destination: resolve("replay"),
+  solver: { ...request.solver, config: { ...request.solver.config, runtime: restored.config } },
+});
+```
+
+Pass the same `environment` and `platform` as the evaluation. When YAML omits the environment, pass `benchmark` with its `name` and optional `version` and `scenario`. The SDK reads the evaluation profile defaults. For example, GPQA defaults to Docker and MMLU to local execution. A standalone request without either selector uses the local host.
+
+1. `inspectHarnessRuntime` checks the selected program and target without looking up releases, installing dependencies or running a build. Resolve an explicit Git project with `resolveRuntimeProject` first. `preview.requested` retains the original selection with absolute paths. `preview.config` describes the resolved input. Only an explicit `preview.source` identifies a project that the application may authorize for edits.
+2. Persist the complete lock as private experiment data. Set only `solver.config.runtime` from `lock.config`. Omit that field for an empty config, as with Dify and choice-logprobs. A moving release is resolved once. Pass the original selection and `previous` on retry. Missing files, changed digests or a changed selection fail verification. For older runs, pass the saved program record as `previous` or a previously pinned release as `previousConfig`. Old JiuwenSwarm program records retain the local default used at capture. New experiments default to the latest stable release.
+3. Use `replay.runtime` in the exported YAML when present. Keep `files` relative to the export root and share `requirements` with the receiving host. A local JiuwenSwarm installation exports `source: local` and the required distribution version. Keep its original interpreter and process launcher together for retries.
+4. When the application captures authorized candidate source separately, lock with `candidateSource: true`. Use `bindHarnessSource` with each candidate directory and pass `sourceDirectory` to export. Include `entry` and `build` throughout. `fixedHarnessRuntimeIdentity` preserves platform, dependency and build differences when comparing candidates.
+
+When the Application owns the source, Custom and the native CLI Solvers accept `entry` and optional `build` before a path is available. The SDK checks command syntax first and checks the actual entry against the bound project. A build may create its declared output.
+
+For a Git checkout the first snapshot includes tracked and non-ignored working files, subject to the Solver's exclusions. Explicit prebuilt `portable.files` can include ignored outputs. For a native binary directory the Solver selects its executable and required companions. Keep the lock directory outside the source. A failed copy removes only its own partial snapshot. Retry with the same destination and use `previous` for an existing lock. The stored path may use the long Windows name even if the input used a short alias.
+
+For TRAE and ZCode versions without a bundled mapping, call `lockHarnessRuntime` first. Export rejects a version alone and never queries the release channel.
+
+An exported TRAE or ZCode configuration can include a generated `runtime.releaseLock`. It identifies the release files by checksum or pins their source commit. Keep it intact so preparation and replay can find the same files after the upstream channel moves. For a new configuration, select a version and let the SDK generate a fresh lock. For versions outside the bundled mappings, the first lock needs network access to the versioned TRAE manifest or ZCode's published release list and CLI sources. The ZCode lookup checks the 100 most recent releases. Preserve the exported lock for older versions.
+
+This lock covers a series of Evaluator runs. A single run still uses its own manifest, transport and [resume rules](solvers.md). In particular, a runtime marked `limited` can prevent direct resume. `resolveSolverRuntime` and `resolveSolverRuntimeFile` remain available for version and path lookups.
+
 ## Cancellation, Resume, and Reports
 
 Call `controller.abort()` to cancel. The SDK registers no SIGINT/SIGTERM listeners; servers should convert HTTP disconnects, cancellation, or process signals into AbortSignal. Cleanup and partial evidence storage take time. Wait for `run()` before exiting; do not abandon a running evaluation after a `Promise.race` timeout.

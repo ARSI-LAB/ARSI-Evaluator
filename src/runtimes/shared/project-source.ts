@@ -1,12 +1,14 @@
 import { realpath } from "node:fs/promises";
 import { basename, resolve } from "node:path";
+import type { ProgramOperations, RuntimeSupport } from "../../domains/harness/contracts/runtime.js";
 import type { SolverRuntimeInput } from "../../core/contracts/config-transport.js";
 import type { SolverRuntimeInspection } from "../../core/contracts/experiment-commands.js";
 import type { NetworkAccess } from "../../core/contracts/network.js";
+import { parseSolverToolPolicy } from "./solver-tool-policy.js";
 import { releaseInput, wantsLatest } from "./latest.js";
 import type { Project, ProjectBuild, ProjectBuilder, ProjectVersion } from "./project-build.js";
 import type { InspectResources, ResourceIdentity } from "./resource-tree.mjs";
-import { exactNpmVersion, fileInfo, runtimeSourceFiles, unavailable, type RuntimeSource } from "./runtime-source.js";
+import { exactNpmVersion, parseRuntimeSource, fileInfo, runtimeSourceFiles, unavailable, type RuntimeSource } from "./runtime-source.js";
 import { solverSource, type SolverSource, type SourceInput, type SourceInspection } from "./solver-source.js";
 import { assertHarnessVersionCompatible } from "./version-range.js";
 
@@ -25,6 +27,8 @@ type ProjectAdapter<T extends object, R extends ResourceIdentity> = {
   detect: DetectProject;
   local(env: NodeJS.ProcessEnv, detect: DetectProject): Promise<Project | undefined>;
   reuse?: false;
+  legacyDefault?: RuntimeSupport["legacyDefault"];
+  program?(project: Project, environment: string, signal: AbortSignal): Promise<ProgramOperations | undefined>;
   version?(version: string): ProjectVersion;
   inspect?(request: SourceInspection, project?: Project): Promise<Pick<SolverRuntimeInspection,
     "reproducibility" | "diagnostic" | "buildSystem" | "preparation" | "dependencyLock">>;
@@ -90,7 +94,9 @@ export function projectSource<T extends object, R extends ResourceIdentity>(
   }
 
   async function latest(signal: AbortSignal, network?: NetworkAccess) {
-    return release.latest(signal, network);
+    const version = await release.latest(signal, network);
+    release.validate?.(version);
+    return version;
   }
 
   const runtime = solverSource({
@@ -137,5 +143,24 @@ export function projectSource<T extends object, R extends ResourceIdentity>(
     },
   });
 
-  return { ...runtime, latest, discover, resolve: resolveSource, build: adapter.build };
+  const support: RuntimeSupport = {
+    ...(adapter.legacyDefault && { legacyDefault: adapter.legacyDefault }),
+    latest,
+    async resolve({ directory, solver, signal, environment }, config) {
+      const source = parseRuntimeSource(config, "project");
+      const found = source && !("version" in source) ? await discover(source, directory, process.env) : undefined;
+      const path = found?.workspace ?? found?.path;
+      // Discovery can find a checkout even when the native adapter must build its own environment.
+      const selected = source && "source" in source && path ? { path } : source;
+      const options = solver.config ?? {};
+      const inspection = await runtime.inspect({
+        resources: undefined, source: selected, directory, signal, env: process.env, environment,
+        policy: parseSolverToolPolicy(options, name, Object.keys(options)),
+      });
+      if (source && "source" in source) inspection.source = "local";
+      const program = found && await adapter.program?.(found, environment, signal);
+      return { inspection, ...(path && { path }), ...(program && { program }) };
+    },
+  };
+  return { ...runtime, support, latest, discover, resolve: resolveSource, build: adapter.build };
 }

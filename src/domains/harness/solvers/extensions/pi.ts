@@ -1,8 +1,12 @@
 import { inspect } from "../../../../runtimes/pi/assets/resources.mjs";
-import type { ExtensionProfile } from "./profile.js";
+import { omitBundledResources, type ExtensionProfile } from "./profile.js";
 
 export default {
   inspect,
+  normalizeRuntimeIdentity(fixed) {
+    delete fixed.artifact; // Pi's artifact is the candidate resource digest.
+    omitBundledResources(fixed);
+  },
   name: "pi",
   instructions: ["AGENTS.md"],
   tree: "pi",

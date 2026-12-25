@@ -113,13 +113,12 @@ function asCordisPlugin(value: unknown, id: string): Plugin {
   throw new TypeError(`plugin ${id} does not export a Cordis plugin entry`);
 }
 
-export async function openPluginRegistry(patchPath?: string, options: PluginRuntimeOptions = {}) {
+async function openRegistry<T extends object>(initialize: (ctx: Context) => Promise<T>) {
   const ctx = new Context();
   try {
     await ctx.plugin(registryPlugin);
     await ctx.plugin(builtins);
-    const metadata = await loadExperimentPlugins(ctx, patchPath, options);
-    validateProfiles(ctx.evaluator.configCatalog());
+    const metadata = await initialize(ctx);
     let disposed = false;
     return {
       ctx,
@@ -134,6 +133,19 @@ export async function openPluginRegistry(patchPath?: string, options: PluginRunt
     await ctx.fiber.dispose();
     throw error;
   }
+}
+
+/** Standalone SDK inspection only needs registered builtins. Execution always verifies package and plugin digests. */
+export function openBuiltinRegistry() {
+  return openRegistry(async () => ({}));
+}
+
+export function openPluginRegistry(patchPath?: string, options: PluginRuntimeOptions = {}) {
+  return openRegistry(async ctx => {
+    const metadata = await loadExperimentPlugins(ctx, patchPath, options);
+    validateProfiles(ctx.evaluator.configCatalog());
+    return metadata;
+  });
 }
 
 export type PluginRegistry = Awaited<ReturnType<typeof openPluginRegistry>>;

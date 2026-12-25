@@ -1,8 +1,9 @@
 import { inspect } from "../../../../runtimes/deepagents/assets/resources.mjs";
-import type { ExtensionProfile } from "./profile.js";
+import { omitBundledResources, type ExtensionProfile } from "./profile.js";
 
 export default {
   inspect,
+  normalizeRuntimeIdentity: omitBundledResources,
   name: "deepagents",
   tree: "deepagents",
   packagedFiles: ["agent.py", "langgraph.json", "pyproject.toml"],

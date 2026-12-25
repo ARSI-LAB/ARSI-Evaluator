@@ -11,6 +11,7 @@ import { t } from "tar";
 import type { ContainerPlatform, RuntimeInstallation } from "../../core/contracts/environment.js";
 import type { NetworkAccess } from "../../core/contracts/network.js";
 import type { SolverRuntimeInput } from "../../core/contracts/config-transport.js";
+import type { RuntimeSupport } from "../../domains/harness/contracts/runtime.js";
 import type { ExperimentCommandContext, SolverRuntimeInspection } from "../../core/contracts/experiment-commands.js";
 import type { PluginFactoryContext } from "../../core/contracts/plugin.js";
 import { fingerprintConfig } from "../../core/results/run-manifest.js";
@@ -28,7 +29,7 @@ import { adapter as zcode } from "../zcode/adapter.js";
 import { adapter as trae } from "../trae/adapter.js";
 import type { NativeAdapter as Recipe } from "./runtime-adapter.js";
 import {
-  assertBinaryPlatform, binaryPlatform, exactNpmVersion, fileInfo, packageRoot, pathEntries, readPackage,
+  assertBinaryPlatform, binaryPlatform, exactNpmVersion, fileInfo, packageRoot, parseRuntimeSource, snapshotFiles, pathEntries, readPackage,
   prebuiltFiles, runtimeSourceFiles, unavailable, type RuntimeSource,
 } from "./runtime-source.js";
 
@@ -109,20 +110,25 @@ export async function nativeRuntimeInput(name: NativeSolverName, source: Runtime
   config: Record<string, unknown> = {}): Promise<SolverRuntimeInput | undefined> {
   const recipe = recipes[name];
   if (wantsLatest(source)) {
-    if (recipe.latest) {
-      const { version, assets } = await recipe.latest(signal, network);
-      return releaseInput(name, version, signal, undefined, assets);
+    if (recipe.release) {
+      const { version, releaseLock } = await recipe.release.resolve(signal, network);
+      return releaseInput(name, version, signal, undefined, await recipe.release.files(version, releaseLock, signal));
     }
     if (!recipe.npm) throw unavailable(name, "no latest release channel");
     const version = await latestNpm(recipe.npm, signal, network);
     return releaseInput(name, version, signal, await nativeRuntimeInput(name, { version, requested: "latest" }, directory, signal, network, environment, config));
   }
-  // ARSI may have resolved a newer binary release before submitting this run.
-  if ("version" in source && recipe.latest && !recipe.npm && source.version !== await pinnedVersion(name, signal)) {
+  if ("version" in source && source.releaseLock) {
+    if (!recipe.release) throw unavailable(name, "unexpected runtime.releaseLock");
+    const assets = await recipe.release.files(source.version, source.releaseLock, signal);
+    return releaseInput(name, source.version, signal, undefined, assets);
+  }
+  // Older clients supplied a bare version even for releases outside the bundled mapping.
+  if ("version" in source && recipe.release && source.version !== await pinnedVersion(name, signal)) {
     exactNpmVersion(source.version, name);
-    const { version, assets } = await recipe.latest(signal, network);
+    const { version, releaseLock } = await recipe.release.resolve(signal, network, source.version);
     if (source.version !== version) throw unavailable(name, "no verified release mapping for " + source.version);
-    return releaseInput(name, version, signal, undefined, assets);
+    return releaseInput(name, version, signal, undefined, await recipe.release.files(version, releaseLock, signal));
   }
   if ("version" in source && await official(name, source.version, signal)) {
     if (!recipe.npm) return;
@@ -169,11 +175,7 @@ export async function nativeRuntimeInput(name: NativeSolverName, source: Runtime
       return { entry, files: [{ source: join(found.root, found.entry), target: entry }], dispose };
     }
     if (found.kind === "binary") {
-      const entry = "runtime/" + found.entry;
-      const path = join(found.root, found.entry);
-      const files = [{ source: path, target: entry }];
-      if (found.resources) files.push(...await companionFiles(found.resources, dirname(path), found.entry.includes("/") ? "runtime/bin" : "runtime", signal));
-      return { entry: found.entry.includes("/") ? "runtime" : entry, files, dispose };
+      return { ...await binaryInput(found, signal), dispose };
     }
     if (found.kind === "checkout") {
       // Avoid shipping stale outputs when the supplied tree is a source archive without .git.
@@ -220,6 +222,15 @@ async function npmArchiveVersion(file: string, npm: string) {
   if (!manifest || invalid) return undefined;
   const selected = await manifest;
   return selected.name === npm && typeof selected.version === "string" ? exactNpmVersion(selected.version, npm) : undefined;
+}
+
+async function binaryInput(found: Extract<Detected, { kind: "binary" }>, signal: AbortSignal) {
+  const entry = "runtime/" + found.entry;
+  const path = join(found.root, found.entry);
+  const files = [{ source: path, target: entry }];
+  if (found.resources)
+    files.push(...await companionFiles(found.resources, dirname(path), found.entry.includes("/") ? "runtime/bin" : "runtime", signal));
+  return { entry: found.entry.includes("/") ? "runtime" : entry, files };
 }
 
 async function companionFiles(resources: readonly string[], directory: string, prefix: string, signal: AbortSignal) {
@@ -372,18 +383,75 @@ export async function discoverNativeSolver(name: NativeSolverName, source: Exclu
   return detect(name, entry, environment, target);
 }
 
-export function inspectionPlatform(experiment: ExperimentCommandContext["experiment"]): ContainerPlatform | undefined {
+export function inspectionPlatform(experiment: Pick<ExperimentCommandContext["experiment"], "environment">): ContainerPlatform | undefined {
   const platform = experiment.environment.config.platform;
   return experiment.environment.name === "docker" && (platform === "linux/amd64" || platform === "linux/arm64") ? platform : undefined;
 }
 
+export function nativeRuntimeSupport(name: NativeSolverName): RuntimeSupport {
+  const adapter: Recipe = recipes[name];
+  return {
+    async latest(signal, network) {
+      if (adapter.release) return adapter.release.resolve(signal, network);
+      if (adapter.npm) return latestNpm(adapter.npm, signal, network);
+      throw unavailable(name, "no latest release channel");
+    },
+    async requiresLock(version, signal) {
+      return !!adapter.release && version !== await pinnedVersion(name, signal);
+    },
+    async pin(version, signal, network) {
+      if (!adapter.release || version === await pinnedVersion(name, signal)) return;
+      const resolved = await adapter.release.resolve(signal, await network(), version);
+      if (resolved.version !== version) throw unavailable(name, "no verified release mapping for " + version);
+      return resolved.releaseLock;
+    },
+    async resolve({ solver, directory, environment, platform, signal, candidateSource }, config) {
+      if (candidateSource && config.path === undefined && (config.entry || config.build || config.portable)) {
+        // The Application owns the checkout. Validate commands now and resolve files once it binds the candidate.
+        const pending = parseRuntimeSource({ ...config, path: "." }, true);
+        if (!pending || !("path" in pending)) throw unavailable(name, "invalid candidate source");
+        checkPolicy(name, solver.config ?? {}, false);
+        if (pending.portable && (environment !== "docker" || platform === "linux/arm64"))
+          throw unavailable(name, "runtime.portable requires a Docker linux/amd64 target");
+        return { inspection: { harness: name, source: "path", kind: "checkout", status: "recognized" } };
+      }
+      const source = parseRuntimeSource(config, true);
+      const experiment = { environment: { name: environment, config: platform ? { platform } : {} } };
+      const inspection = await inspectNativeSolver(name, source, {
+        directory, experiment, environment: process.env, signal,
+      }, solver.config);
+      if (!source || "version" in source || inspection.status !== "recognized") return { inspection };
+      const found = await discoverNativeSolver(name, source, directory, process.env, environment, inspectionPlatform(experiment));
+      if (found.kind === "package" && found.vendor)
+        throw unavailable(name, "the selected launcher needs its platform package; select the native executable or a release version");
+      if (found.kind === "package-archive") return { inspection, path: found.file };
+      if (found.kind === "custom" && found.singleFile) return { inspection, path: join(found.root, found.entry) };
+      if (found.kind === "binary") {
+        if ("path" in source && (await fileInfo(source.path))?.isDirectory())
+          return { inspection, path: found.root, inventory: async () => (await binaryInput(found, signal)).files };
+        if (found.resources?.length)
+          throw unavailable(name, "Use runtime.path with the full CLI directory including companion files");
+        return { inspection, path: join(found.root, found.entry) };
+      }
+      const outputs = "path" in source && !source.build ? source.portable?.files : undefined;
+      return { inspection, path: found.root,
+        inventory: () => snapshotFiles(found.root, signal, false, outputs, found.kind === "checkout" ? adapter.checkoutOutputs : undefined) };
+    },
+  };
+}
+
 export async function inspectNativeSolver(name: NativeSolverName, source: RuntimeSource | undefined,
-  context: ExperimentCommandContext & { environment: NodeJS.ProcessEnv; signal: AbortSignal }, config: Record<string, unknown> = {}): Promise<SolverRuntimeInspection> {
+  context: { directory: string; experiment: Pick<ExperimentCommandContext["experiment"], "environment">; environment: NodeJS.ProcessEnv; signal: AbortSignal }, config: Record<string, unknown> = {}): Promise<SolverRuntimeInspection> {
   const selection = source === undefined ? "default" : "version" in source ? "version" : "path" in source ? "path" : "local";
   try {
     if (source === undefined || "version" in source) {
       const version = source?.version ?? "latest";
-      if (version !== "latest" && recipes[name].latest && !recipes[name].npm) exactNpmVersion(version, name);
+      const release = recipes[name].release;
+      if (source?.releaseLock) {
+        if (!release) throw unavailable(name, "unexpected runtime.releaseLock");
+        await release.files(version, source.releaseLock, context.signal);
+      }
+      if (version !== "latest" && release) exactNpmVersion(version, name);
       else if (version !== "latest") checkPolicy(name, config, await official(name, version, context.signal));
       const target = inspectionPlatform(context.experiment);
       if (target && recipes[name].releasePlatform && target !== recipes[name].releasePlatform)
@@ -465,7 +533,7 @@ export function createNativeRuntimeProvider(name: NativeSolverName, source: Runt
   let pending: Promise<{ installation: RuntimeInstallation; provenance: RuntimeProvenance }> | undefined;
 
   async function prepare(signal: AbortSignal) {
-    const frozenRelease = recipe.latest && "version" in source && runtime.solverRuntimeBinding
+    const frozenRelease = recipe.release && "version" in source && runtime.solverRuntimeBinding
       ? { root: runtime.solverRuntimeBinding.path, version: source.version } : undefined;
     // Portable projects are compiled once on the submitter. Never execute their
     // build on a worker or resolve files from a submitter path after staging.

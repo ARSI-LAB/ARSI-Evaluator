@@ -1,7 +1,15 @@
 import { SOLVER_TOOL_FIELDS } from "../../../../runtimes/shared/solver-tool-policy.js";
 import type { NativeAdapter } from "../../../../runtimes/shared/runtime-adapter.js";
 
+type RuntimeFacts = Record<string, import("../../../../core/contracts/task.js").JsonValue>;
+
+/** Installations that embed the resource tree publish separate source and recipe digests. */
+export function omitBundledResources(fixed: RuntimeFacts) {
+  if (fixed.runtimeRecipeContent && fixed.runtimeSourceContent) delete fixed.runtimeContent;
+}
+
 export interface ExtensionProfile {
+  normalizeRuntimeIdentity?(fixed: RuntimeFacts): void;
   name: string;
   tree?: string;
   packagedFiles?: string[];
