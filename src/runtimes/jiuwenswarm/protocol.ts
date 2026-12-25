@@ -227,41 +227,59 @@ function stderrEvidence(value: CollectedText, secret: string, maximum: number): 
   return `${text}${text.endsWith("\n") ? "" : "\n"}[stderr truncated after ${maximum} bytes]\n`;
 }
 
-/**
- * Parse the one-shot `jiuwenswarm-process --output json` envelope. The process
- * exits 0 even when the runtime reports an error, so the envelope's `ok` and
- * event-level `chat.error` / `runtime.error` payloads are authoritative.
- */
-export function parseJiuwenswarmEnvelope(text: string): { ok: boolean; events: unknown[] } {
+type Envelope = { ok: boolean; events: unknown[]; result?: Record<string, unknown> };
+
+/** Legacy one-shot envelopes can include startup diagnostics. Machine mode
+ * emits a single ordered JSONL stream with exactly one terminal result. */
+export function parseJiuwenswarmEnvelope(text: string): Envelope {
   const trimmed = text.trim();
-  if (trimmed === "") throw malformed("jiuwenswarm", "stdout is empty; no JSON envelope was produced");
-  const envelopes: Array<{ ok: boolean; events: unknown[] }> = [];
-  const inspect = (value: unknown): void => {
-    const envelope = record(value, "envelope");
-    const ok = envelope.ok;
-    if (typeof ok !== "boolean") throw malformed("jiuwenswarm", "envelope.ok must be a boolean");
-    const events = envelope.events;
-    if (!Array.isArray(events)) throw malformed("jiuwenswarm", "envelope.events must be an array");
-    envelopes.push({ ...envelope, ok, events });
-  };
-  try {
-    inspect(JSON.parse(trimmed) as unknown);
-  } catch {
-    // Multi-record output (e.g. an unrelated line before the envelope) still
-    // yields one terminal envelope; the last record wins.
-    let found = false;
-    for (const line of trimmed.split(/\r?\n/)) {
-      if (line.trim() === "") continue;
-      try {
-        inspect(JSON.parse(line) as unknown);
-        found = true;
-      } catch {
-        // Skip non-JSON diagnostic lines; the final envelope is authoritative.
-      }
+  if (!trimmed) throw malformed("jiuwenswarm", "stdout is empty; no JSON envelope was produced");
+  const events: unknown[] = [];
+  let legacy: Envelope | undefined;
+  let result: Record<string, unknown> | undefined;
+  let request: string | undefined;
+  let session: string | undefined;
+  const inspect = (value: unknown) => {
+    if (result) throw malformed("jiuwenswarm", "unexpected record after result");
+    if (isRecord(value) && typeof value.ok === "boolean" && Array.isArray(value.events) && !request) {
+      legacy = { ...value, ok: value.ok, events: value.events };
+      return;
     }
-    if (!found) throw malformed("jiuwenswarm", "stdout did not contain a JSON envelope");
+    if (!request && (!isRecord(value) || (value.type !== "event" && value.type !== "result"))) return;
+    const frame = record(value, "JSONL record");
+    if (legacy || frame.schema_version !== "0.1" || frame.sequence !== events.length)
+      throw malformed("jiuwenswarm", "invalid JSONL schema or sequence");
+    request ??= string(frame.request_id, "request_id");
+    if (frame.session_id != null) session ??= string(frame.session_id, "session_id");
+    if (!request || frame.request_id !== request || (session && session !== frame.session_id))
+      throw malformed("jiuwenswarm", "inconsistent JSONL request or session");
+    if (frame.type === "result") {
+      result = frame;
+    } else if (frame.type === "event") {
+      const type = string(frame.event_type, "event_type");
+      const payload = record(frame.payload, "payload");
+      if (payload.event_type !== undefined && payload.event_type !== type)
+        throw malformed("jiuwenswarm", "inconsistent event type");
+      events.push({ ...frame, channel_id: "process_cli", payload: { ...payload, event_type: type } });
+    } else throw malformed("jiuwenswarm", "unexpected JSONL record");
+  };
+  let single: unknown;
+  try { single = JSON.parse(trimmed); } catch { /* Multiple JSONL records or legacy diagnostics. */ }
+  if (single !== undefined) inspect(single);
+  else for (const line of trimmed.split(/\r?\n/u)) {
+    if (!line.trim()) continue;
+    let value: unknown;
+    try { value = JSON.parse(line); } catch {
+      if (request) throw malformed("jiuwenswarm", "invalid JSONL record");
+      continue;
+    }
+    inspect(value);
   }
-  return envelopes.at(-1) ?? { ok: false, events: [] };
+  if (legacy) return legacy;
+  if (!result) throw malformed("jiuwenswarm", request ? "missing JSONL result" : "stdout did not contain a JSON envelope");
+  const ok = result.status === "completed" && result.exit_code === 0 && result.error == null;
+  if (ok) string(result.output, "result.output");
+  return { ok, events, result };
 }
 
 /**
@@ -333,6 +351,7 @@ export async function consumeJiuwenswarm(
     let error: Error | undefined;
     let outputTruncated = false;
     let usage: Usage | null = null;
+    let firstStepUsage: Usage | null = null;
     let pendingDeltas = "";
     let pendingFinal = "";
     let pendingThinking = "";
@@ -374,6 +393,10 @@ export async function consumeJiuwenswarm(
       if (typeof payload.event_type !== "string") continue;
       const eventType = payload.event_type;
       const at = eventTimestamp(payload.timestamp);
+      if (eventType === "chat.llm_call_start") {
+        await flushOutput();
+        await endRound();
+      }
       if (["chat.reasoning", "chat.delta", "chat.final", "chat.tool_call", "tool.use", "chat.usage_metadata"].includes(eventType)) {
         const id = typeof payload.execution_id === "string" ? payload.execution_id : "";
         if (!round) {
@@ -424,10 +447,7 @@ export async function consumeJiuwenswarm(
         const mapped = usageOf(payload);
         if (mapped !== null) usage = mapped;
       }
-      if (eventType === "chat.usage_metadata" && usage === null) {
-        const mapped = usageMetadataOf(payload);
-        if (mapped !== null) usage = mapped;
-      }
+      if (eventType === "chat.usage_metadata") firstStepUsage ??= usageMetadataOf(payload);
       if (eventType === "chat.error" || eventType === "runtime.error" || event.ok === false) {
         const failure = runtimeFailure(event, payload, secret);
         if (failure instanceof ModelOutputTruncatedError) {
@@ -443,6 +463,19 @@ export async function consumeJiuwenswarm(
         }
       }
     }
+    const terminal = envelope.result;
+    if (terminal) {
+      usage ??= usageOf(terminal);
+      if (!envelope.ok && !outputTruncated) {
+        const detail = isRecord(terminal.error) ? terminal.error.message : terminal.error;
+        const message = redactText(firstString(detail, terminal.status) ?? "unsuccessful completion", secret);
+        if (terminal.status === "timed_out")
+          error = new PhaseTimeoutError("execute", message, { code: "SOLVER_AGENT_TIMEOUT" });
+        else error ??= new JiuwenswarmProtocolError("INTERNAL_ERROR", "jiuwenswarm reported an error: " + message);
+      }
+      if (typeof terminal.output === "string" && !pendingDeltas && !pendingFinal) pendingFinal = terminal.output;
+    }
+    usage ??= firstStepUsage;
     // RSI's trajectory reader consumes data.text rather than end.finalText.
     await flushOutput();
     await endRound();
@@ -455,7 +488,7 @@ export async function consumeJiuwenswarm(
         `jiuwenswarm exited with code ${exit.code ?? exit.signal}`,
       );
     }
-    const finalText = redactText(assembleText(deltas, final), secret);
+    const finalText = redactText(typeof terminal?.output === "string" ? terminal.output : assembleText(deltas, final), secret);
     const result = withModelUsage({ finalText, usage: usage ?? { inputTokens: null, outputTokens: null, totalTokens: null } }, snapshot);
     const resolvedUsage = result.usage;
     const sessionRecord = {
@@ -469,7 +502,7 @@ export async function consumeJiuwenswarm(
     await trajectory.append("native_event", sessionRecord);
     await trajectory.append("usage", { ...resolvedUsage, authoritative: !!snapshot });
     await trajectory.appendAt("end", { status: "completed", finalText }, finishedAt, true);
-    return snapshot || stderrText.truncated ? result : { finalText, usage: resolvedUsage };
+    return terminal || snapshot || stderrText.truncated ? result : { finalText, usage: resolvedUsage };
   } catch (error) {
     await requestStop();
     const settled = await Promise.allSettled([stdout, stderr, handle.done]);

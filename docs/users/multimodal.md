@@ -48,7 +48,7 @@ The native example requires `DEEPAGENTS_RESOURCES_PATH` and a target service acc
 | DeepAgents 0.7.15 | Image messages | `file.file_data` | Runner `view_image` |
 | Pinned Hermes | Native user image messages | Rejected | Candidate native tools |
 | Dify | File upload and variable binding | Original PDF bound as `document` | Workflow-defined |
-| JiuwenSwarm 0.2.5 (9b3706f) | Native image messages | Rejected | Native `read_file` |
+| JiuwenSwarm 0.2.11 | Native image messages | Rejected | Native `read_file` |
 | Codex 0.167.0 | CLI `--image` | Use `pages` mode | Codex `view_image` |
 | Claude Code 2.1.322 | Messages `image` blocks | Messages `document` blocks | Claude Code `Read` |
 | ZCode 0.17.1 | CLI `--attach` | CLI `--attach` | ZCode `Read` |

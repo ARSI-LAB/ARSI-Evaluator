@@ -1,14 +1,16 @@
-import { basename, join } from "node:path";
+import { readdir } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
 import { projectSource } from "../shared/project-source.js";
-import { findPythonProject, readProject } from "../shared/python-project.js";
-import { fileInfo } from "../shared/runtime-source.js";
+import { findPythonProject, latestPythonRelease, readProject } from "../shared/python-project.js";
+import { fileInfo, unavailable } from "../shared/runtime-source.js";
 import { inspect } from "./assets/resources.mjs";
 import { buildJiuwenswarm } from "./build.js";
 import {
-  JIUWENSWARM_VERSION,
+  validateJiuwenswarmRelease,
   jiuwenswarmCheckoutFiles,
   jiuwenswarmCheckoutVersion,
   jiuwenswarmDependencyWheels,
+  resolveJiuwenswarmCommand,
 } from "./runtime.js";
 
 export const jiuwenswarmSource = projectSource({
@@ -16,23 +18,46 @@ export const jiuwenswarmSource = projectSource({
   inspectResources: inspect,
   checkout: env => env.JIUWENSWARM_CHECKOUT,
   async detect(root) {
+    if (/^jiuwenswarm-process(?:\.exe)?$/iu.test(basename(root)) && (await fileInfo(root))?.isFile()) {
+      const prefix = dirname(dirname(root));
+      const lib = join(prefix, "lib");
+      const sites = process.platform === "win32" ? [join(prefix, "Lib/site-packages")]
+        : (await readdir(lib)).filter(dir => /^python3\.\d+$/u.test(dir)).map(dir => join(lib, dir, "site-packages"));
+      for (const site of sites) {
+        if (!(await fileInfo(site))?.isDirectory()) continue;
+        for (const entry of await readdir(site)) {
+          const version = /^(?:workswarm|jiuwenswarm)-(.+)\.dist-info$/iu.exec(entry)?.[1];
+          if (version) return { kind: "package", version, path: root };
+        }
+      }
+      return;
+    }
     const project = await readProject(root);
     if (project && ["jiuwenswarm", "workswarm"].includes(project.name) &&
         (await fileInfo(join(root, "jiuwenswarm/channels/process_cli/main.py")))?.isFile()) {
       return { kind: "checkout", version: project.version, path: root };
     }
   },
-  local: (env, detect) => findPythonProject("jiuwenswarm-process", env, detect),
+  async local(env, detect) {
+    if (!env.JIUWENSWARM_BIN) {
+      const checkout = await findPythonProject("jiuwenswarm-process", env, detect);
+      if (checkout) return checkout;
+    }
+    const cli = await resolveJiuwenswarmCommand(env);
+    return cli && detect(cli.command);
+  },
   version: jiuwenswarmCheckoutVersion,
   async inspect() {
     return { reproducibility: "limited" };
   },
   release: {
-    installed: JIUWENSWARM_VERSION,
-    unavailable: "runtime.version is unavailable because there is no verified release providing jiuwenswarm-process; use runtime.path or runtime.source: local",
+    latest: (signal, network) => latestPythonRelease("workswarm", signal, network),
+    validate: validateJiuwenswarmRelease,
+    async freeze() { return {}; },
   },
   async freezeProject({ environment, signal }, found) {
     if (environment === "local") return;
+    if (found.kind !== "checkout") throw unavailable("jiuwenswarm", "installed Python environments are local only");
     const files = await jiuwenswarmCheckoutFiles(found.path, "runtime", signal);
     files.push(
       ...(await jiuwenswarmDependencyWheels(found.path)).map(file => ({

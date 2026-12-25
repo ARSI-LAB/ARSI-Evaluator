@@ -12,6 +12,7 @@ import {
   JIUWENSWARM_DOCKER_SOURCE_TARGET,
   JIUWENSWARM_DOCKER_UV_TARGET,
   jiuwenswarmDockerRuntimeInstallation,
+  jiuwenswarmEnvironmentInstallation,
   jiuwenswarmRewriteRequirements,
 } from "../../src/runtimes/jiuwenswarm/runtime.js";
 import { runtimeInventory } from "../../src/infrastructure/runtime-installation/install.js";
@@ -287,4 +288,15 @@ describe("jiuwenswarm docker dependency rewrite", () => {
     const noPin = await writeProject(["[project]", "dependencies = [", '    "loguru>=0.7.3",', "]"].join("\n"));
     await expect(rewrite(noPin)).rejects.toMatchObject({ code: 1 });
   });
+});
+
+it.each(["local", "docker"])("installs the resolved PyPI version without checkout assets on %s", async environment => {
+  await fixtureUv();
+  const installation = await jiuwenswarmEnvironmentInstallation(fixtureBundle, environment, new AbortController().signal, "0.2.13");
+  const commands = installation.commands.map(command => command.args);
+  expect(commands[0]).toContain("3.12");
+  expect(commands[1]).toContain("workswarm==0.2.13");
+  expect(installation.probes.some(probe => probe.args.includes("0.2.13"))).toBe(true);
+  expect(installation.files.some(file => file.target.endsWith(".whl") || file.target.includes("rewrite-requirements"))).toBe(false);
+  expect(installation.files.some(file => file.target === JIUWENSWARM_DOCKER_UV_TARGET)).toBe(environment === "docker");
 });

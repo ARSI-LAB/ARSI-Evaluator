@@ -29,12 +29,13 @@ type ProjectAdapter<T extends object, R extends ResourceIdentity> = {
   inspect?(request: SourceInspection, project?: Project): Promise<Pick<SolverRuntimeInspection,
     "reproducibility" | "diagnostic" | "buildSystem" | "preparation" | "dependencyLock">>;
   release: {
+    validate?(version: string): void;
     latest: Latest;
     freeze(request: SourceInput, version: string, range: string): Promise<{
       input?: SolverRuntimeInput;
       metadata?: Record<string, unknown>;
     }>;
-  } | { installed: string; unavailable: string };
+  };
   freezeProject?(request: SourceInput, project: Project): Promise<SolverRuntimeInput | undefined>;
   build: ProjectBuild<T>;
 };
@@ -77,8 +78,9 @@ export function projectSource<T extends object, R extends ResourceIdentity>(
   async function resolveSource(source: RuntimeSource, directory: string, env: NodeJS.ProcessEnv):
     Promise<ProjectVersion & { candidate?: Project }> {
     if ("version" in source) {
-      if ("unavailable" in release) throw unavailable(name, release.unavailable);
-      return { compatibility: exactNpmVersion(source.version, name) };
+      const compatibility = exactNpmVersion(source.version, name);
+      release.validate?.(compatibility);
+      return { compatibility };
     }
     if ("source" in source && adapter.reuse === false)
       throw unavailable(name, "this adapter requires a managed environment; use runtime.path for an explicit build");
@@ -88,7 +90,6 @@ export function projectSource<T extends object, R extends ResourceIdentity>(
   }
 
   async function latest(signal: AbortSignal, network?: NetworkAccess) {
-    if ("unavailable" in release) throw unavailable(name, "no managed latest release available");
     return release.latest(signal, network);
   }
 
@@ -100,8 +101,8 @@ export function projectSource<T extends object, R extends ResourceIdentity>(
       const selection = !source ? "default" : "version" in source ? "version" : "path" in source ? "path" : "local";
       if (environment === "docker" && selection === "local")
         throw unavailable(name, "cannot migrate installed dependencies; select runtime.path to build for Docker");
-      const selected = !source || (wantsLatest(source) && "latest" in release)
-        ? { compatibility: "installed" in release ? release.installed : "latest" }
+      const selected = wantsLatest(source)
+        ? { compatibility: "latest" }
         : await resolveSource(source, directory, env);
       if (selected.compatibility !== "latest") assertHarnessVersionCompatible(selected.compatibility, range);
       return {
@@ -119,12 +120,9 @@ export function projectSource<T extends object, R extends ResourceIdentity>(
     async input(request, range) {
       const { source, directory, signal, network, environment } = request;
       if (!source || "version" in source) {
-        if ("unavailable" in release) {
-          if (source) throw unavailable(name, release.unavailable);
-          return;
-        }
         const moving = wantsLatest(source);
         const version = moving ? await latest(signal, network) : exactNpmVersion(source.version, name);
+        release.validate?.(version);
         assertHarnessVersionCompatible(version, range);
         const { input, metadata } = await release.freeze(request, version, range);
         return moving || metadata ? releaseInput(name, version, signal, input, metadata) : input;

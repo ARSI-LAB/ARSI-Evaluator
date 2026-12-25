@@ -354,3 +354,61 @@ test("parses a terminal envelope from multi-record output", () => {
   expect(parseJiuwenswarmEnvelope(text).ok).toBe(true);
   expect(parseJiuwenswarmEnvelope(text).events).toHaveLength(1);
 });
+
+function machineFrames() {
+  const base = { schema_version: "0.1", request_id: "request", session_id: "session" };
+  return [
+    { ...base, sequence: 0, type: "event", event_type: "chat.delta", payload: { delta: "partial", execution_id: "main" } },
+    { ...base, sequence: 1, type: "event", event_type: "chat.usage_metadata", payload: {
+      execution_id: "main", metadata: { usage_metadata: { input_tokens: 12, output_tokens: 5, total_tokens: 17 } },
+    } },
+    { ...base, sequence: 2, type: "result", status: "completed", exit_code: 0, output: "answer",
+      usage: { input_tokens: 12, output_tokens: 5, total_tokens: 17 } },
+  ];
+}
+
+function lines(records: unknown[]) {
+  return records.map(frame => JSON.stringify(frame)).join("\n") + "\n";
+}
+
+test("uses the machine answer, attributes only step metadata and counts child and background calls once", async () => {
+  const value = await context("jsonl");
+  const stderr = "EVALUATOR_MODEL_USAGE " + JSON.stringify({
+    requests: 3, reported: 3, usage: { inputTokens: 40, outputTokens: 9, totalTokens: 49 },
+  }) + "\n";
+  const { handle } = processHandle({ stdout: lines(machineFrames()), stderr });
+  await expect(consumeJiuwenswarm(handle, value, "")).resolves.toMatchObject({
+    finalText: "answer", usage: { inputTokens: 40, outputTokens: 9, totalTokens: 49 },
+    observations: { tokenAccounting: { complete: true, requests: 3, reported: 3 } },
+  });
+  const atif = JSON.parse(await readFile(join(value.paths.execution, "trajectory.json"), "utf8")) as AtifTrajectory;
+  expect(atif.steps.filter(step => step.metrics).map(step => step.metrics)).toMatchObject([
+    { prompt_tokens: 12, completion_tokens: 5 },
+  ]);
+  expect(atif.final_metrics).toMatchObject({ total_prompt_tokens: 40, total_completion_tokens: 9 });
+});
+
+test("does not certify main-only native usage as complete without a relay snapshot", async () => {
+  const value = await context("native");
+  const { handle } = processHandle({ stdout: lines(machineFrames()) });
+  await expect(consumeJiuwenswarm(handle, value, "")).resolves.toMatchObject({
+    usage: { totalTokens: 17 }, observations: { tokenAccounting: { source: "native", complete: false } },
+  });
+});
+
+test("rejects partial, mixed or duplicated JSONL streams", () => {
+  const [first, second, result] = machineFrames();
+  for (const frames of [
+    [first, second], [first, result], [first, second, result, result],
+    [first, { ...second, request_id: "other" }, result], [first, second, { ...result, schema_version: "2" }],
+    [first, second, { ...result, session_id: "other" }],
+  ]) expect(() => parseJiuwenswarmEnvelope(lines(frames))).toThrow();
+});
+
+test("classifies machine deadline results even on a nonzero process exit", async () => {
+  const value = await context("deadline");
+  const stdout = lines([{ ...machineFrames()[2], sequence: 0, status: "timed_out", exit_code: 124,
+    error: { code: "TIMEOUT", message: "Command timed out." } }]);
+  await expect(consumeJiuwenswarm(processHandle({ stdout, code: 124 }).handle, value, "")).rejects
+    .toMatchObject({ code: "SOLVER_AGENT_TIMEOUT" });
+});

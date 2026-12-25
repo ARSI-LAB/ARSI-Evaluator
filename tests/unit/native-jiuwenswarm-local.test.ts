@@ -1,11 +1,10 @@
-import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { CommandSpec, EnvironmentSession, ProcessHandle } from "../../src/core/contracts/environment.js";
 import type { AttemptContext } from "../../src/core/contracts/component.js";
 import { inspectResources as verifyResources } from "../../src/domains/harness/solvers/capabilities.js";
-import { JIUWENSWARM_VERSION } from "../../src/runtimes/jiuwenswarm/runtime.js";
 import { JiuwenswarmSolver } from "../../src/domains/harness/solvers/jiuwenswarm.js";
 
 const fixtureBundle = join(import.meta.dirname, "..", "fixtures", "harness-resources", "jiuwenswarm");
@@ -18,7 +17,11 @@ const model = {
   api: "openai-completions",
 } as const;
 
-const HARNESS = { name: "jiuwenswarm", versionRange: "*", actualVersion: JIUWENSWARM_VERSION };
+const HARNESS = { name: "jiuwenswarm", versionRange: "*", actualVersion: "0.2.13" };
+
+class FixtureSolver extends JiuwenswarmSolver {
+  protected override version = HARNESS.actualVersion;
+}
 
 function fakeHandle(output: { stdout?: string }): ProcessHandle {
   const bytes = output.stdout === undefined ? [] : [new TextEncoder().encode(output.stdout)];
@@ -97,7 +100,7 @@ function attemptContext(paths: { root: string; execution: string }): AttemptCont
 }
 
 function localSolver(jiuwenswarmTimeoutSeconds?: number) {
-  return new JiuwenswarmSolver(fixtureBundle,
+  return new FixtureSolver(fixtureBundle,
     { ...model },
     { value: "secret-key", reference: null },
     { installation: async () => ({ id: "fixture-runtime", files: [], commands: [], probes: [] }) },
@@ -116,17 +119,20 @@ async function agentPaths(prefix: string): Promise<{ root: string; execution: st
 }
 
 describe("native jiuwenswarm local preparation", () => {
+  it("requires a resolved release and honors legacy provenance without a release archive", async () => {
+    const solver = new JiuwenswarmSolver(undefined, model, { value: "fixture", reference: null });
+    try {
+      await expect(solver.provenance(signal)).rejects.toThrow("missing resolved JiuwenSwarm release");
+      const previous = { harness: "jiuwenswarm", harnessVersion: "0.2.11", runtimeSelection: "default" };
+      expect(await solver.provenance(signal, previous)).toMatchObject(previous);
+      expect((await solver.runtimeInstallation(signal)).commands[1]?.args).toContain("workswarm==0.2.11");
+    } finally { await solver.dispose(); }
+  });
+
   it.each([undefined, 1200])("launches UTF-8 jiuwenswarm-process with timeout override %s", async timeoutSeconds => {
     const digest = (await verifyResources(fixtureBundle,"jiuwenswarm")).digest;
     const paths = await agentPaths("jiuwenswarm-local-");
-    const jiuwenswarm = join(paths.root, "jiuwenswarm-process.exe");
-    await writeFile(jiuwenswarm, "");
-    await chmod(jiuwenswarm, 0o755);
-    const python = join(paths.root, process.platform === "win32" ? "python.exe" : "python");
-    await writeFile(python, "");
-    await chmod(python, 0o755);
-    const previous = process.env["JIUWENSWARM_BIN"];
-    process.env["JIUWENSWARM_BIN"] = jiuwenswarm;
+    const python = join(paths.runtimeRoot, "jiuwenswarm/home", process.platform === "win32" ? "Scripts/python.exe" : "bin/python");
     try {
       const { session, started, solveSpec } = fakeLocalSession({
         verifyDigest: digest,
@@ -152,8 +158,12 @@ describe("native jiuwenswarm local preparation", () => {
 
       const solve = solveSpec();
       expect(solve?.executable).toBe(python);
-      expect(solve?.args).toEqual([join(paths.runtimeRoot, "jiuwenswarm", "multimodal-runner.py"), "hello", "--output", "json", "--cwd", "/workspace", "--timeout", String(timeoutSeconds ?? 600)]);
-      expect(solve?.cwd).toBe("/workspace");
+      expect(solve?.args).toEqual([join(paths.runtimeRoot, "jiuwenswarm", "multimodal-runner.py")]);
+      expect(solve?.cwd).toBe(state);
+      expect(JSON.parse(String(solve?.input)).run).toEqual({
+        schema_version: "0.1", type: "run", input: "hello", workspace: { cwd: "/workspace" },
+        timeout_seconds: timeoutSeconds ?? 600,
+      });
       expect(solve?.env).toMatchObject({
         PYTHONIOENCODING: "utf-8",
         JIUWENSWARM_DATA_DIR: state,
@@ -175,8 +185,6 @@ describe("native jiuwenswarm local preparation", () => {
         runtimeIdentity: "local-runtime-identity",
       });
     } finally {
-      if (previous === undefined) delete process.env["JIUWENSWARM_BIN"];
-      else process.env["JIUWENSWARM_BIN"] = previous;
       await rm(paths.root, { recursive: true, force: true });
     }
   });

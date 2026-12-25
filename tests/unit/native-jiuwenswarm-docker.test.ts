@@ -6,7 +6,7 @@ import { parse as parseYaml } from "yaml";
 import type { CommandSpec, EnvironmentSession, ProcessHandle } from "../../src/core/contracts/environment.js";
 import type { AttemptContext } from "../../src/core/contracts/component.js";
 import { inspectResources as verifyResources } from "../../src/domains/harness/solvers/capabilities.js";
-import { JIUWENSWARM_PROCESS_CLI_MARKER, JIUWENSWARM_VERSION } from "../../src/runtimes/jiuwenswarm/runtime.js";
+import { JIUWENSWARM_PROCESS_CLI_MARKER } from "../../src/runtimes/jiuwenswarm/runtime.js";
 import { JiuwenswarmSolver, parseJiuwenswarmConfig } from "../../src/domains/harness/solvers/jiuwenswarm.js";
 
 const fixtureBundle = join(import.meta.dirname, "..", "fixtures", "harness-resources", "jiuwenswarm");
@@ -19,7 +19,11 @@ const model = {
   api: "openai-completions",
 } as const;
 
-const HARNESS = { name: "jiuwenswarm", versionRange: "*", actualVersion: JIUWENSWARM_VERSION };
+const HARNESS = { name: "jiuwenswarm", versionRange: "*", actualVersion: "0.2.13" };
+
+class FixtureSolver extends JiuwenswarmSolver {
+  protected override version = HARNESS.actualVersion;
+}
 
 function fakeHandle(output: { stdout?: string }): ProcessHandle {
   const bytes = output.stdout === undefined ? [] : [new TextEncoder().encode(output.stdout)];
@@ -106,7 +110,7 @@ function attemptContext(paths: { root: string; execution: string }): AttemptCont
 }
 
 function dockerSolver(jiuwenswarmTimeoutSeconds?: number, reasoningEffort?: "low") {
-  return new JiuwenswarmSolver(fixtureBundle,
+  return new FixtureSolver(fixtureBundle,
     { ...model, ...(reasoningEffort === undefined ? {} : { reasoningEffort }) },
     { value: "secret-key", reference: null },
     { installation: async () => ({ id: "fixture-runtime", files: [], commands: [], probes: [] }) },
@@ -131,7 +135,7 @@ it("an explicit service effort selects the native JiuwenSwarm model preset", asy
     const prepared = await solver.prepare(session, attemptContext(paths));
     await prepared.solve({ id: "test:0", prompt: "hello" }, attemptContext(paths)).catch(() => {});
     expect(solveSpec()?.args[0]).toMatch(/multimodal-runner\.py$/);
-    expect(solveSpec()?.args).toContain(`--_model-selection=${model.name}`);
+    expect(JSON.parse(String(solveSpec()?.input)).run.model).toBe(model.name);
     expect(solveSpec()?.env).toMatchObject({ MODEL_NAME: model.name });
     expect(solveSpec()?.env).not.toHaveProperty("EVALUATOR_REASONING_EFFORT");
     const installed = parseYaml(uploaded[0]!);
@@ -183,8 +187,12 @@ describe("native jiuwenswarm docker preparation", () => {
 
       const solve = solveSpec();
       expect(solve?.executable).toBe("/opt/evaluator-agent/jiuwenswarm/home/bin/python");
-      expect(solve?.args).toEqual(["/opt/evaluator-agent/jiuwenswarm/multimodal-runner.py", "hello", "--output", "json", "--cwd", "/workspace", "--timeout", String(timeoutSeconds ?? 600)]);
-      expect(solve?.cwd).toBe("/workspace");
+      expect(solve?.args).toEqual(["/opt/evaluator-agent/jiuwenswarm/multimodal-runner.py"]);
+      expect(solve?.cwd).toBe(state);
+      expect(JSON.parse(String(solve?.input)).run).toEqual({
+        schema_version: "0.1", type: "run", input: "hello", workspace: { cwd: "/workspace" },
+        timeout_seconds: timeoutSeconds ?? 600,
+      });
       expect(solve?.env).toMatchObject({
         JIUWENSWARM_DATA_DIR: state,
         API_BASE: "http://127.0.0.1:9090/v1",
@@ -200,7 +208,7 @@ describe("native jiuwenswarm docker preparation", () => {
       expect(installation).toMatchObject({
         digest,
         harness: HARNESS,
-        harnessVersion: JIUWENSWARM_VERSION,
+        harnessVersion: HARNESS.actualVersion,
         runtimeIdentity: "docker-image-identity",
       });
       expect(installation.preparationIdentity).toMatch(/^[a-f0-9]{64}$/);
@@ -310,7 +318,7 @@ describe("native jiuwenswarm docker preparation", () => {
       { name: "node", version: "24.x", platform: "any" },
       { name: "shell", version: "any", platform: "any" },
     ]);
-    const local = new JiuwenswarmSolver(fixtureBundle,
+    const local = new FixtureSolver(fixtureBundle,
       { ...model },
       { value: "secret-key", reference: null },
       { installation: async () => ({ id: "fixture-runtime", files: [], commands: [], probes: [] }) },

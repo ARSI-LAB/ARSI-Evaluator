@@ -8,6 +8,7 @@ import type { ReasoningEffort } from "../../core/contracts/config.js";
 import { expectRecord } from "../../core/validation/input.js";
 
 import type { EnvironmentSession } from "../../core/contracts/environment.js";
+import type { PublicTask } from "../../domains/harness/contracts/task.js";
 import type { PreparedSolver } from "../../domains/harness/contracts/solver.js";
 import type { AttemptContext } from "../../core/contracts/component.js";
 
@@ -15,7 +16,7 @@ import { canonicalJson } from "../../core/results/run-manifest.js";
 import { RuntimeError, cliJson, cliOutput } from "../shared/runtime-process.js";
 import type { ResourceIdentity } from "../shared/resource-tree.mjs";
 
-import { JIUWENSWARM_DOCKER_RESOURCES_TARGET, JIUWENSWARM_DOCKER_HOME_TARGET, JIUWENSWARM_LOCAL_SOURCE_TARGET, JIUWENSWARM_PROCESS_CLI_MARKER, JIUWENSWARM_PROCESS_CLI_NAME, JIUWENSWARM_TIMEOUT_SECONDS, JIUWENSWARM_VERSION, jiuwenswarmProcessCliProbe, resolveJiuwenswarmCommand, resolveJiuwenswarmPython } from "./runtime.js";
+import { JIUWENSWARM_DOCKER_RESOURCES_TARGET, JIUWENSWARM_DOCKER_HOME_TARGET, JIUWENSWARM_LOCAL_SOURCE_TARGET, JIUWENSWARM_PROCESS_CLI_MARKER, JIUWENSWARM_PROCESS_CLI_NAME, JIUWENSWARM_TIMEOUT_SECONDS, jiuwenswarmProcessCliProbe, jiuwenswarmPythonPath } from "./runtime.js";
 import { consumeJiuwenswarm } from "./protocol.js";
 import { runtimeProcessEnvironment } from "../../infrastructure/process/local.js";
 import { loadAttachments, requireInputModalities } from "../multimodal/input.js";
@@ -148,6 +149,16 @@ function jiuwenswarmReasoning({ model }: HarnessPreparation) {
   return model.reasoningEffort === undefined ? undefined : { modelName: model.name, level: model.reasoningEffort };
 }
 
+function requestBody(
+  input: PublicTask, media: Awaited<ReturnType<typeof loadAttachments>>, cwd: string,
+  timeout = JIUWENSWARM_TIMEOUT_SECONDS, model?: string,
+) {
+  return Buffer.from(JSON.stringify({
+    run: { schema_version: "0.1", type: "run", input: input.prompt, workspace: { cwd }, timeout_seconds: timeout, model },
+    media, mcpServers: input.mcpServers, skillsDirectories: input.skillsDirectories,
+  }));
+}
+
 function configureJiuwenswarmTools(config: string, preparation: HarnessPreparation<{ jiuwenswarmhome?: string; jiuwenswarmTimeoutSeconds?: number }>, root: string, local: boolean, network: EnvironmentSession["executionNetwork"]) {
   const doc = expectRecord(parseYaml(config), "JiuwenSwarm config");
   const mcp = expectRecord(doc.mcp ?? {}, "JiuwenSwarm MCP");
@@ -190,14 +201,12 @@ function imageInputEnabled(preparation: HarnessPreparation<{ jiuwenswarmhome?: s
 }
 
 export async function prepareJiuwenswarm(
-  preparation: HarnessPreparation<{ jiuwenswarmhome?: string; jiuwenswarmTimeoutSeconds?: number }> & { jiuwenswarmPython?: string },
+  preparation: HarnessPreparation<{ jiuwenswarmhome?: string; jiuwenswarmTimeoutSeconds?: number }> & { jiuwenswarmPython?: string; checkout?: boolean },
   session: EnvironmentSession,
   context: AttemptContext,
   candidate: ResourceIdentity,
 ): Promise<PreparedSolver> {
   const runtime = session.runtime!;
-  // jiuwenswarm-process is a host binary run against an isolated data
-  // directory, so this release supports the managed local runtime only.
   if (!runtime.persistent)
     throw new RuntimeError(
       "ENV_RUNTIME_INSTALL_FAILED",
@@ -252,17 +261,7 @@ export async function prepareJiuwenswarm(
       JSON.stringify({ ...installed, runtimeIdentity: runtime.identity, preparationIdentity: identity }),
       { mode: 0o600 },
     );
-    let python = preparation.jiuwenswarmPython;
-    if (python === undefined) {
-      const jiuwenswarm = await resolveJiuwenswarmCommand(process.env);
-      if (jiuwenswarm === undefined) {
-        throw new RuntimeError(
-          "ENV_RUNTIME_INSTALL_FAILED",
-          "cannot resolve jiuwenswarm-process; set JIUWENSWARM_BIN or JIUWENSWARM_CHECKOUT to the pinned runtime",
-        );
-      }
-      python = await resolveJiuwenswarmPython(jiuwenswarm.command);
-    }
+    const python = preparation.jiuwenswarmPython ?? join(runtime.root, jiuwenswarmPythonPath(false));
     const endpoint = preparation.model.endpoint;
     if (endpoint === null)
       throw new RuntimeError("SOLVER_PROTOCOL_INVALID", "jiuwenswarm solver requires a model endpoint");
@@ -283,25 +282,15 @@ export async function prepareJiuwenswarm(
         return start(
           {
             executable: python,
-            args: [
-              join(runtime.root, "jiuwenswarm", "multimodal-runner.py"),
-              input.prompt,
-              "--output",
-              "json",
-              "--cwd",
-              session.workdir,
-              "--timeout",
-              String(preparation.options.jiuwenswarmTimeoutSeconds ?? JIUWENSWARM_TIMEOUT_SECONDS),
-              ...(reasoning === undefined ? [] : [`--_model-selection=${reasoning.modelName}`]),
-            ],
-            cwd: session.workdir,
+            args: [join(runtime.root, "jiuwenswarm", "multimodal-runner.py")],
+            cwd: state,
             env: {
               ...env,
               // jiuwenswarm writes the JSON envelope on stdout; the Windows
               // console default (cp936) cannot encode model output such as
               // U+2212 and aborts the run before any envelope is written.
               PYTHONIOENCODING: "utf-8",
-              ...(preparation.jiuwenswarmPython === undefined ? {} : { PYTHONPATH: join(runtime.root, JIUWENSWARM_LOCAL_SOURCE_TARGET) }),
+              ...(!preparation.checkout ? {} : { PYTHONPATH: join(runtime.root, JIUWENSWARM_LOCAL_SOURCE_TARGET) }),
               JIUWENSWARM_DATA_DIR: state,
               ...(hasPolicy ? { EVALUATOR_JIUWENSWARM_TOOL_POLICY: JSON.stringify(policy) } : {}),
               EVALUATOR_RELAY_OUTPUT_DIR: session.executionOutputDir, EVALUATOR_RELAY_NODE: node,
@@ -312,7 +301,7 @@ export async function prepareJiuwenswarm(
               ENDPOINT_PROFILE: "openai",
             },
             inheritEnv: false,
-            input: Buffer.from(JSON.stringify({ media, mcpServers: input.mcpServers, skillsDirectories: input.skillsDirectories })),
+            input: requestBody(input, media, session.workdir, preparation.options.jiuwenswarmTimeoutSeconds, reasoning?.modelName),
           },
           signal,
         );
@@ -353,7 +342,6 @@ export async function prepareJiuwenswarmDocker(
   const resources = posix.join(root, JIUWENSWARM_DOCKER_RESOURCES_TARGET);
   const home = posix.join(root, JIUWENSWARM_DOCKER_HOME_TARGET);
   const installerEntry = posix.join(root, "jiuwenswarm", "assets", "install.mjs");
-  const version = preparation.harnessVersion ?? JIUWENSWARM_VERSION;
   const images = imageInputEnabled(preparation);
   // The container is disposable, so the resources home derives from the attempt
   // identity instead of a shared host cache; model binding stays per-attempt
@@ -440,7 +428,7 @@ export async function prepareJiuwenswarmDocker(
     join(context.paths.execution, "installation.json"),
     JSON.stringify({
       ...installed,
-      harnessVersion: version,
+      harnessVersion: preparation.harnessVersion,
       runtimeIdentity: runtime.identity,
       preparationIdentity: identity,
     }),
@@ -462,18 +450,8 @@ export async function prepareJiuwenswarmDocker(
       return start(
         {
           executable: posix.join(home, "bin", "python"),
-          args: [
-            posix.join(root, "jiuwenswarm", "multimodal-runner.py"),
-            input.prompt,
-            "--output",
-            "json",
-            "--cwd",
-            session.workdir,
-            "--timeout",
-            String(preparation.options.jiuwenswarmTimeoutSeconds ?? JIUWENSWARM_TIMEOUT_SECONDS),
-            ...(reasoning === undefined ? [] : [`--_model-selection=${reasoning.modelName}`]),
-          ],
-          cwd: session.workdir,
+          args: [posix.join(root, "jiuwenswarm", "multimodal-runner.py")],
+          cwd: state,
           env: {
             ...env,
             JIUWENSWARM_DATA_DIR: state,
@@ -486,7 +464,7 @@ export async function prepareJiuwenswarmDocker(
             ENDPOINT_PROFILE: "openai",
           },
           inheritEnv: false,
-          input: Buffer.from(JSON.stringify({ media, mcpServers: input.mcpServers, skillsDirectories: input.skillsDirectories })),
+          input: requestBody(input, media, session.workdir, preparation.options.jiuwenswarmTimeoutSeconds, reasoning?.modelName),
         },
         signal,
       );

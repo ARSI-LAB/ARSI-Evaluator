@@ -18,6 +18,7 @@ import { JobsClient } from "../../src/infrastructure/ray/jobs-client.js";
 import {
   copyRuntimeArchive, prepareRaySolverRuntime, projectSolverRuntime, receiveRuntimeArchive,
 } from "../../src/infrastructure/ray/solver-runtime-input.js";
+import { frozenSource } from "../../src/runtimes/shared/latest.js";
 import { CODEX_VERSION } from "../../src/runtimes/codex/runtime.js";
 import { DSH_VERSION } from "../../src/runtimes/dsh/runtime.js";
 import { PI_VERSION } from "../../src/runtimes/pi/runtime.js";
@@ -29,6 +30,11 @@ const signal = new AbortController().signal;
 // Exercise the deployment path with the network and cluster process replaced at their boundaries.
 async function dispatch(loaded: LoadedConfig, root: string, registry: PluginRegistry) {
   const runtime = createPluginRuntime(loaded, root);
+  if (loaded.experiment.components.solver?.name === "jiuwenswarm") {
+    vi.spyOn(runtime.network, "fetch").mockResolvedValue(new Response(
+      '<a href="release">workswarm-0.2.13-py3-none-any.whl</a>',
+    ));
+  }
   const { kind: _kind, ...connection } = loaded.deployment!;
   const jobs = parseJobsConfig({ ...connection, ...loaded.experiment.scheduler.config });
   const deployment = new RayJobsDeployment(jobs, runtime,
@@ -95,7 +101,9 @@ test.each([
     const engine = boundEnginePath(binding);
     if (name === "dsh") {
       expect(await readFile(join(engine!, "package.json"), "utf8")).toContain("@deepseek-ai/dsh");
-    } else if (name === "jiuwenswarm") expect(engine).toBeUndefined();
+    } else if (name === "jiuwenswarm") {
+      expect(await frozenSource(undefined, engine, name)).toEqual({ version: "0.2.13", requested: "latest" });
+    }
   } finally {
     await registry.dispose();
     await rm(root, { recursive: true, force: true });
@@ -147,11 +155,12 @@ test.skipIf(process.platform === "win32")("native executable bits change identit
     await chmod(script, 0o700);
     await expect(inspectResources(root, "jiuwenswarm", before.digest)).rejects.toThrow(/digest changed/);
     const after = await inspectResources(root, "jiuwenswarm");
-    const prepared = await prepareRaySolverRuntime({ name: "jiuwenswarm", config: { resources: { path: root } } },
+    const prepared = await prepareRaySolverRuntime({ name: "jiuwenswarm", config: { runtime: { version: "0.2.11" }, resources: { path: root } } },
       "docker", root, (_, id) => registry.ctx.evaluator.configTransport("component/harness/solver", id), signal);
     if (!prepared) throw new Error("No runtime archive");
     try {
-      await expect(inspectResources(prepared.binding.path, "jiuwenswarm", after.digest)).resolves.toEqual(after);
+      const resources = boundResourcePath(prepared.binding, "runtime/resources", root);
+      await expect(inspectResources(resources, "jiuwenswarm", after.digest)).resolves.toEqual(after);
     } finally {
       await prepared.dispose();
     }
