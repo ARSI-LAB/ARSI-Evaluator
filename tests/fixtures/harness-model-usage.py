@@ -54,12 +54,14 @@ else:
 
     def main():
         from run_agent import AIAgent
-        AIAgent(base_url=origin, api_key="upstream")
+        assert os.environ["OPENAI_BASE_URL"] != origin
+        assert os.environ["OPENAI_API_KEY"] == os.environ["ARSI_EVALUATOR_API_KEY"] != "upstream"
+        AIAgent(base_url=os.environ["OPENAI_BASE_URL"], api_key=os.environ["ARSI_EVALUATOR_API_KEY"])
         sys.modules["hermes_cli.oneshot"]._write_usage_file(None, {})
         os._exit(0)
 
-    os.environ.update(EVALUATOR_HERMES_ENDPOINT=origin, ARSI_EVALUATOR_API_KEY="upstream",
-                      EVALUATOR_HERMES_LIVE_EVENT_ID="fixture")
+    os.environ.update(EVALUATOR_HERMES_ENDPOINT=origin, EVALUATOR_HERMES_LIVE_EVENT_ID="fixture")
+    sys.stdin = io.StringIO(json.dumps({"apiKey": "upstream", "media": []}))
     module("run_agent", AIAgent=Agent)
     module("model_tools", _emit_post_tool_call_hook=lambda **kwargs: None,
            _post_tool_call_hook_suppressed=contextvars.ContextVar("suppressed", default=False))

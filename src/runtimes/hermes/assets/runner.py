@@ -179,13 +179,12 @@ def install_event_capture(event_id: str, relay=None) -> None:
     model_tools._emit_post_tool_call_hook = tool_return
 
 
-def main(relay=None) -> None:
+def main(relay=None, media=None) -> None:
     root = Path(sys.argv.pop(1)).resolve()
     sys.path.insert(0, str(root))
     install_output_capture(relay)
-    if os.environ.get("EVALUATOR_HERMES_MEDIA") == "1":
+    if media:
         import run_agent
-        media = json.loads(sys.stdin.read())
         original_agent = run_agent.AIAgent
         pending = True
 
@@ -215,12 +214,22 @@ def main(relay=None) -> None:
     hermes_main()
 
 
-if __name__ == "__main__":
+def run() -> None:
     if "EVALUATOR_RELAY_NODE" in os.environ:
         from model_usage import model_relay
 
         endpoint = os.environ.pop("EVALUATOR_HERMES_ENDPOINT")
-        with model_relay(endpoint, os.environ["ARSI_EVALUATOR_API_KEY"]) as service:
-            main({**service, "origin": endpoint})
+        request = json.load(sys.stdin)
+        with model_relay(endpoint, request.pop("apiKey")) as service:
+            # New Hermes launches may create the actual agent in a gateway
+            # process. Give both the alias and provider discovery the same
+            # local endpoint before either launch path reads its config.
+            os.environ.update(OPENAI_BASE_URL=service["endpoint"], OPENAI_API_KEY=service["token"],
+                              ARSI_EVALUATOR_API_KEY=service["token"])
+            main({**service, "origin": endpoint}, request.get("media"))
     else:
         main()
+
+
+if __name__ == "__main__":
+    run()
