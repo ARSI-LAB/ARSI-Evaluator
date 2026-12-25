@@ -1,8 +1,9 @@
 import { inspect } from "../../../../runtimes/jiuwenswarm/assets/resources.mjs";
-import type { ExtensionProfile } from "./profile.js";
+import { omitBundledResources, type ExtensionProfile } from "./profile.js";
 
 export default {
   inspect,
+  normalizeRuntimeIdentity: omitBundledResources,
   name: "jiuwenswarm",
   tree: "jiuwenswarm",
   packagedFiles: ["config/config.yaml"],

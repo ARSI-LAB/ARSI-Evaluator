@@ -1,8 +1,13 @@
 export { collectCredentialReferences, isCredentialName, checkCredentialUrl } from "./config/credentials.js";
 export * as solverResourceFormat from "./domains/harness/solvers/resource-format.js";
 export { solverArgumentKind } from "./runtimes/shared/runtime-source.js";
+export { bindHarnessSource, fixedHarnessRuntimeIdentity } from "./domains/harness/solvers/runtime-operations.js";
 export { resolveRuntimeProject } from "./domains/harness/solvers/git-project.js";
-export { resolveSolverRuntime, resolveSolverRuntimeFile } from "./application/solver-runtime.js";
+export type {
+  HarnessRuntimeRequest, HarnessRuntimeInspection, HarnessRuntimeLock, HarnessRuntimeLockRequest,
+  HarnessRuntimeExport, HarnessRuntimeExportRequest, HarnessRuntimeOperations,
+} from "./core/contracts/solver-runtime.js";
+export { inspectHarnessRuntime, lockHarnessRuntime, exportHarnessRuntime, resolveSolverRuntime, resolveSolverRuntimeFile } from "./application/solver-runtime.js";
 export {solverCapabilities,solverNames,normalizeCapabilities} from "./domains/harness/solvers/capabilities.js";
 export {resolveSolverResources} from "./domains/harness/solvers/resolve-resources.js";
 export { solverResourceRoles, readSkillSnapshot } from "./domains/harness/solvers/resources.js";

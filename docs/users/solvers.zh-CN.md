@@ -32,6 +32,8 @@ Codex 的推理强度和上下文设置可以来自服务，也可以来自原�
 
 `inspect` 离线显示 `latest`。`warmup` 和每次新 `run` 分别解析一次，可能选到不同版本。实验在 `manifest.json` 的 `runtimeProvenance` 中记录实际的 `harnessVersion` 或 `piSdkVersion`。Worker、续跑和补测复用原实验的归档，仍受下文的可复现性限制。发布源不可达、原生资源版本范围不匹配或所需补丁不可用时，准备会失败。可通过 `--network` 配置网络，或像下面这样显式固定版本。
 
+TRAE 和 ZCode 的导出配置可能带有自动生成的 `runtime.releaseLock`。它记录与该版本匹配的发布文件校验信息或源码提交。原样保留这个字段，后续准备和回放就能在上游发布新版本后继续定位原来的文件。手写配置只需选择版本，切换版本时重新锁定。对未内置映射的版本，首次锁定需联网读取 TRAE 对应版本的清单，或 ZCode 的发布列表和 CLI 源码。ZCode 匹配最近 100 个发布，较早的版本请保留并使用已导出的锁。
+
 ```yaml
 benchmark:
   name: terminalbench
@@ -214,6 +216,8 @@ evaluation:
       invocation: { input: stdin, output: stdout }
 environment: local
 ```
+
+使用默认标准输入输出协议时可省略 `invocation`。Node.js 项目可写 `entry: { executable: node, args: [main.mjs] }`。运行 `arsi-evaluator inspect experiment.yaml` 预先检查入口、本机工具和目标平台。由构建生成的入口在构建时检查。Docker 构建使用镜像中的工具，portable 构建需要 Linux amd64 Docker。多轮实验可以用 [SDK 运行时接口](sdk.zh-CN.md#多轮实验锁定同一个-harness) 固定程序。依赖配套文件时使用工程目录，凭据应放在工程外。
 
 - 默认把完整提示和一个换行符写入标准输入，读取最多 4 MiB 的 UTF-8 标准输出。使用 `invocation.args: ["--task", "{task}"]` 可把题目作为单个参数传入，避免 shell 展开。`input: json` 改为发送包含 `id`、`prompt` 和可选 `payload` 的一行 JSON。`output: json` 要求输出对象的 `finalText` 为非空字符串。调试信息写入标准错误。非零退出、空答案、无效 JSON 和超限输出均判为执行失败。
 - 自定义程序可用 `output: json` 返回整次求解的用量，例如 `{"finalText":"ok","usage":{"inputTokens":120,"outputTokens":30,"totalTokens":150}}`。程序负责合并主调用和子调用，每次请求只算一次。输入和输出必须是非负安全整数，合计也须在安全整数范围内。`totalTokens` 可省略，填写时须等于两者之和。无效的 `usage` 会导致协议错误。纯文本或省略 `usage` 时用量未知。

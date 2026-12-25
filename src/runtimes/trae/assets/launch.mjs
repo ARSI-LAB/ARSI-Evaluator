@@ -50,7 +50,7 @@ try {
   env.EVALUATOR_TRAE_API_KEY = token;
   env.NO_PROXY = env.no_proxy = [env.NO_PROXY ?? env.no_proxy, "127.0.0.1"].filter(Boolean).join(",");
   if (process.platform === "linux") {
-    env.PATH = [join(dirname(entry), "traecli-resources"), process.env.PATH].filter(Boolean).join(delimiter);
+    env.PATH = [join(dirname(entry), "dependencies"), join(dirname(entry), "traecli-resources"), process.env.PATH].filter(Boolean).join(delimiter);
   }
   if (policy.skills === "disabled") {
     const config = await disabledSkillConfig(executable, prefix, env, settings);

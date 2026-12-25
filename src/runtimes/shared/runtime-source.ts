@@ -7,12 +7,16 @@ import { lstat, open, readFile, readdir, realpath } from "node:fs/promises";
 import { basename, delimiter, dirname, join, resolve, relative, isAbsolute, sep } from "node:path";
 import { valid } from "semver";
 import { EvaluatorError } from "../../core/errors/evaluator-error.js";
-import { expectNonEmptyString, expectRecord, rejectUnknown } from "../../core/validation/input.js";
+import { expectNonEmptyString, expectRecord, parseProtocolOptions, rejectUnknown } from "../../core/validation/input.js";
+import type { JsonValue } from "../../core/contracts/task.js";
 import type { ContainerPlatform, RuntimeInstallation, RuntimeInstallCommand } from "../../core/contracts/environment.js";
 import { parsePortable, type PortableArtifact } from "./portable-spec.js";
 
 type Entry = { executable: string; args: string[] };
-export type RuntimeSource = { version: string; requested?: "latest" } | { path: string; build?: RuntimeInstallCommand[]; entry?: Entry; portable?: PortableArtifact } | { source: "local" };
+export type RuntimeSource =
+  | { version: string; requested?: "latest"; releaseLock?: Record<string, JsonValue> }
+  | { path: string; build?: RuntimeInstallCommand[]; entry?: Entry; portable?: PortableArtifact }
+  | { source: "local" };
 
 /** Only an interpreter's entry script is a project path. The rest of argv is opaque. */
 export function solverArgumentKind(
@@ -44,6 +48,11 @@ export function parseRuntimeSource(value: unknown, native: boolean | "project" =
   if (value === undefined) return undefined;
   const label = "evaluation.solver.config.runtime";
   const config = expectRecord(value, label);
+  if (native === true && config.releaseLock !== undefined) {
+    rejectUnknown(config, ["version", "releaseLock"], label);
+    const version = exactNpmVersion(expectNonEmptyString(config.version, label + ".version"), label);
+    return { version, releaseLock: parseProtocolOptions(config.releaseLock) };
+  }
   rejectUnknown(config, native === true ? ["version", "path", "source", "build", "entry", "portable"]
     : native === "project" ? ["version", "path", "source", "build"] : ["version", "path", "source"], label);
   if (native && (config.build !== undefined || config.entry !== undefined || config.portable !== undefined)) {

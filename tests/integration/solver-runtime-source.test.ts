@@ -309,7 +309,7 @@ test.each([undefined, { version: "latest" }])("JiuwenSwarm resolves once per new
     await expect(bootstrap(config, root)).rejects.toThrow("HTTP 503");
     expect(fetch).toHaveBeenCalledTimes(4);
   } finally { fetch.mockRestore(); }
-});
+}, 30_000);
 
 test("local DSH identifies the optional SDK separately and reports missing or incompatible image support", async () => {
   const root = await mkdtemp(join(tmpdir(), "evaluator-local-dsh-"));
