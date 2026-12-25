@@ -111,14 +111,8 @@ await normalizeRuntimeText(new URL("../dist/infrastructure/ray/python/", import.
 const distribution = new URL("../dist/", import.meta.url);
 await cp(new URL("../src/infrastructure/network/package-mirror.mjs", import.meta.url),
   new URL("infrastructure/network/package-mirror.mjs", distribution));
-// Keep third-party notices with the copied scoring templates and ports.
-await cp(new URL("../src/domains/harness/benchmarks/definitions/scoring/LICENSE-MIT", import.meta.url),
-  new URL("domains/harness/benchmarks/definitions/scoring/LICENSE-MIT", distribution));
-const officeqaAssets = new URL("domains/harness/benchmarks/definitions/officeqa-pro-v2/runtime/", distribution);
-await mkdir(officeqaAssets, { recursive: true });
-for (const name of ["reward.py", "LICENSE-APACHE", "NOTICE"]) {
-  await cp(new URL(`../src/domains/harness/benchmarks/definitions/officeqa-pro-v2/runtime/${name}`, import.meta.url), new URL(name, officeqaAssets));
-}
+const officeqaReward = "domains/harness/benchmarks/definitions/officeqa-pro-v2/runtime/reward.py";
+await cp(new URL(`../src/${officeqaReward}`, import.meta.url), new URL(officeqaReward, distribution));
 // kernel verification and profiling assets ride with the compiled protocol.
 const kernelKernelAssets = new URL("../dist/domains/operator/benchmarks/kernel/runtime/", import.meta.url);
 await mkdir(kernelKernelAssets, { recursive: true });

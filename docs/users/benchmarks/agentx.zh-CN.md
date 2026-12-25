@@ -1,7 +1,7 @@
 # AgentX 性能评测
 
 > 调用全局采集接口前，请先为本轮评测独占采集窗口，再设置 `evaluation.profiling.exclusive: true`。所有控制端须共用同一个采集根目录。详见[独占控制与异常恢复](../../development/resource-lifecycle.md)。
-
+>
 > [English](./agentx.md) | 中文
 
 日常实验可以通过 `evaluation.target`、`evaluation.workload`、`evaluation.concurrency` 和 `evaluation.collect` 选择负载和采集模式。[推理引擎压测配置](./inference-workloads.zh-CN.md)
@@ -299,7 +299,7 @@ arsi-evaluator run playbook/agentx/agentx-service-profiling.yaml
 | `full`（显式 collect 的默认值） | 在同一次诊断回放中开启服务 profiler，收集所有可用指标类型。在推理节点使用回环服务地址并指定物理卡号（例如 `devices: [0, 1]`），同时启动系统资源采样及 msprof 的 HBM、L2 计数器采集。 |
 | `timeline` | 为 vLLM Ascend 启用 torch profiler，并将服务启动参数 `--profiler-config` 中的 `torch_profiler_dir` 和 YAML 的 `traceDirectory` 指向同一共享目录。协调端通过 `/start_profile` 和 `/stop_profile` 控制服务，只读取本轮新增的 rank。SGLang 用户设 `engine: sglang`，服务会收到本档的独立输出目录。 |
 | `compute` | 在服务主机使用本机回环地址和已配置 CANN 的 `msprof`、`npu-smi`，指定 `devices: [1]` 等物理卡号。按 PipeUtilization 采集 Cube、Vector、MTE 等已导出字段。 |
-| `bandwidth` / `cache` | 使用相同的本机设置。分别采集片上内存读写带宽或 L2Cache 命中指标，实际字段取决于硬件和 CANN 导出。每次诊断只选一种。若 CANN 只导出命中及缺失后重分配次数，报告保留原始计数，并列出“命中 /（命中 + 缺失后重分配）”的口径。 |
+| `bandwidth` / `cache` | 使用相同的本机设置。分别采集片上内存读写带宽或 L2 Cache 命中指标，实际字段取决于硬件和 CANN 导出。每次诊断只选一种。若 CANN 只导出命中及缺失后重分配次数，报告保留原始计数，并列出“命中 /（命中 + 缺失后重分配）”的口径。 |
 
 综合诊断的服务配置与 timeline 相同。要查看 Shape 和框架显存分配，在 vLLM Ascend 启动参数 `--profiler-config` 中设置 `torch_profiler_record_shapes: true` 和 `torch_profiler_with_memory: true`。多卡服务运行实际跨卡负载后可查看 HCCL 数据。各类型在报告中标明来源、覆盖数和缺失原因，`metrics/index.json` 提供分类数据入口。
 

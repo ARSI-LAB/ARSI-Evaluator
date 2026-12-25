@@ -88,8 +88,7 @@ Harbor Benchmark 共用“任务声明镜像优先，无镜像才构建”的[�
 
 本地临时测试配置放在 .scratch，不纳入此目录或提交。
 
-
-### 对比原生配置和额外资源
+## 对比原生配置和额外资源
 
 [GSM8K Pi 基线](gsm8k/gsm8k-pi-ray.yaml)和 [Pi + Skill](gsm8k/gsm8k-pi-with-skill-ray.yaml)使用相同的两题配置。后者通过 `resources.skills` 提供 [check-units](resources/arithmetic/skills/check-units/SKILL.md)。两者都不需要设置 `PI_RESOURCES`。
 

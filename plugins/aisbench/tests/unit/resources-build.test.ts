@@ -53,7 +53,7 @@ test.each(["profiles/aisbench.yaml", "runtime/remote.py", "runtime/upstream/data
   }, 15000);
 
 test("rejects an incomplete installation before registering components", async () => {
-  const path = join(directory, "dist/runtime/upstream/NOTICE.md");
+  const path = join(directory, "dist/runtime/upstream/aisbench_test.py");
   await unlink(path);
   await expect(load()).rejects.toThrow(/AISBench resource missing/u);
   await build();

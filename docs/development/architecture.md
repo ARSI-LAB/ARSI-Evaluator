@@ -35,7 +35,7 @@ Evaluator 可以单独从 YAML 运行。与 ARSI 配合时，Application 管理�
 | 位置 | 负责的行为与主要入口 |
 | --- | --- |
 | [src/index.ts](../../src/index.ts) | 显式导出包根 API 和公共类型；内部模块直接引用所属实现，不通过包根转引 |
-| [src/cli.ts](../../src/cli.ts)、[cli/](../../src/cli) | 安装进程信号处理、定义和分派命令、显示终端进度、设置退出码 |
+| [src/cli.ts](../../src/cli.ts)、[cli/](../../src/cli) | 注册进程信号处理函数、定义和分派命令、显示终端进度、设置退出码 |
 | [application/](../../src/application) | 完成运行、报告、预热、补测、诊断等用户操作；创建和释放组件，选择本地执行或 Ray Jobs |
 | [config/](../../src/config) | 读取 YAML、展开环境变量和 Profile、校验与脱敏；不创建 Cordis Context 或运行组件 |
 | [core/](../../src/core) | 定义组件契约；执行来源锁定、选题、准备、调度、attempt、恢复、结果和产物处理 |

@@ -20,7 +20,7 @@ SDK 调用方可通过 `solverArgumentKind` 区分解释器入口脚本和字面
 
 按名称选择 Skill、插件、MCP 服务或子 Agent 的方法，见[资源启停](resource-activation.zh-CN.md)。
 
-### 避免重复覆盖原生设置
+## 避免重复覆盖原生设置
 
 Codex 的推理强度和上下文设置可以来自服务，也可以来自原生配置。对同一字段给出不同值时，Solver 会拒绝启动。服务的 `contextWindow` 同时控制 `model_context_window` 和 `model_auto_compact_token_limit`。需要单独调整压缩阈值时，移除服务的上下文覆盖，在原生文件中明确设置这两项。
 
@@ -341,7 +341,6 @@ DeepAgents 按名称选择资源时使用内置图。内置图会加载 HTTP MCP
 
 Dify 插件由服务端工作空间管理。使用 `nativeConfig` 指定工作流 YAML，搭配 `plugins: [./provider]`。每个目录仅含一份 `dependency.json`，其中的 `identifier` 必须与工作流市场依赖完全一致，格式为 `发布方/插件名:版本@64位十六进制摘要`。即使复用发布结果也需要 Console 读取权限。Evaluator 在导入或复用前检查已安装版本，不会安装、升级或卸载共享插件。已发布应用的依赖由服务端管理。
 
-
 ## 控制工具和网页访问
 
 在 `evaluation.solver.config` 中设置以下字段。省略字段或使用 `default` 保留原生行为。显式禁用优先于自动审批。
@@ -375,13 +374,13 @@ Dify 插件由服务端工作空间管理。使用 `nativeConfig` 指定工作�
 
 `tools: none` 可以和 `mcp: disabled` 或任一网页字段的 `disabled` 同用。它与 `webSearch: enabled`、`webFetch: enabled` 分别冲突，因为关闭内置工具也会关闭搜索和抓取。若要使用网页工具，省略 `tools`；若要只保留自行声明的 MCP，省略两个网页字段。
 
-任务网络为 `none` 或 `model-api` 时，默认关闭 WebSearch 和 WebFetch，显式开启任一项会报配置错误。域名白名单允许抓取名单内的地址。当前公共搜索后端无法遵守相同名单，因此白名单任务默认关闭搜索，显式开启会报错。
+任务网络为 `none` 或 `model-api` 时，默认关闭 WebSearch 和 WebFetch，显式开启任一项会报配置错误。配置域名允许列表后，任务只能抓取列表允许的地址。当前公共搜索后端无法按域名限制搜索范围，因此这类任务默认关闭搜索，显式开启会报错。
 
 local 中的文件和 Shell 操作使用当前操作系统用户的权限，可以写任务目录之外该用户有权写入的路径。Docker 保留指定的用户、挂载和网络策略。CodeBuddy 为主 Agent 和子 Agent 分别设置免审批。
 
 网页工具优先使用 Harness 原生入口。若原生工具需要未配置的厂商凭据，Evaluator 支持补充工具的入口可继续求解，用户继续使用原有模型凭据和网页开关。可识别的原生工具调用失败时，Evaluator 在钩子或下一轮工具结果中补充证据。对于由上游执行、且没有可配对客户端结果的托管工具，Harness 或模型可以选择补充工具。
 
-任务允许公开联网时，使用 Exa 的搜索和抓取分别调用公共 MCP 的 `web_search_exa` 和 `web_fetch_exa`，不使用模型 API Key。补充搜索必须返回结构化来源。抓取失败、回退和后端保存在轨迹或网页工具日志中。Pi 和 SimpleAgent 的补充抓取直连目标网站。域名白名单任务的补充抓取也使用直接 HTTP，并逐次校验重定向。详见[网页工具网络规则](network.zh-CN.md#网页工具网络规则)。
+任务允许公开联网时，使用 Exa 的搜索和抓取分别调用公共 MCP 的 `web_search_exa` 和 `web_fetch_exa`，不使用模型 API Key。补充搜索必须返回结构化来源。抓取失败、回退和后端保存在轨迹或网页工具日志中。Pi 和 SimpleAgent 的补充抓取直连目标网站。配置域名允许列表后，补充抓取也通过 HTTP 直连目标网站，并校验每次重定向。详见[网页工具网络规则](network.zh-CN.md#网页工具网络规则)。
 
 准备 Hermes 或 DeepAgents 时，可用 `--network network.yaml` 指定包源和代理。WSL local 使用宿主可达的代理，Docker 的 `build` 与 `runtime` 分别填写容器可达的地址。将本地模型网关的主机名列入 `noProxy`。详见[网络配置](network.zh-CN.md)。
 
@@ -609,7 +608,7 @@ evaluation:
 
 ZCode 的自定义模型路由通过补充 MCP 提供搜索。`webSearch: enabled` 与 `mcp: disabled` 不能同时设置。关闭 MCP 时仍可独立使用原生 `WebFetch`。
 
-Evaluator 在准备运行时时从解析到的 Git 提交构建 ZCode CLI。首次运行或预热需要访问 GitHub 和 npm registry，后续运行复用构建缓存。预热无需模型密钥。镜像源配置见[网络配置指南](network.zh-CN.md)。
+在运行时准备阶段，Evaluator 根据解析出的 Git 提交构建 ZCode CLI。首次运行或预热需要访问 GitHub 和 npm registry，后续运行复用构建缓存。预热无需模型密钥。镜像源配置见[网络配置指南](network.zh-CN.md)。
 
 ```yaml
 services:
