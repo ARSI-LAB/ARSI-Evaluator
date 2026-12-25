@@ -160,6 +160,8 @@ class Client:
         return ["proof_verify_pair"]
 sys.modules["langchain_mcp_adapters.client"] = SimpleNamespace(MultiServerMCPClient=Client)
 sys.modules["deepagents"] = SimpleNamespace(create_deep_agent=lambda **opts: opts["tools"])
+sys.modules["deepagents.backends"] = SimpleNamespace(FilesystemBackend=lambda **opts: object())
+os.environ["EVALUATOR_DEEPAGENTS_DOCKER"] = "0"
 sys.modules["langchain_openai"] = SimpleNamespace(ChatOpenAI=lambda **kwargs: object())
 os.environ["AGENT_MODEL_NAME"] = "fixture"
 build = runpy.run_path(sys.argv[1])["build_agent_for_run"]

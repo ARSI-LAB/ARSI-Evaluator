@@ -17,7 +17,13 @@ class Model(BaseHTTPRequestHandler):
     def do_POST(self):
         requests.append(json.loads(self.rfile.read(int(self.headers["content-length"]))))
         message = {"role": "assistant", "content": "ok"}
-        if len(requests) == 1 and delegate:
+        if len(requests) <= len(workspace_calls):
+            name, args = workspace_calls[len(requests) - 1]
+            message.update(content=None, tool_calls=[{
+                "id": f"workspace_{len(requests)}", "type": "function",
+                "function": {"name": name, "arguments": json.dumps(args)},
+            }])
+        elif len(requests) == 1 and delegate:
             message.update(content=None, tool_calls=[{
                 "id": "call_delegate", "type": "function",
                 "function": {"name": "task", "arguments": json.dumps({
@@ -56,8 +62,17 @@ with tempfile.TemporaryDirectory() as directory, ThreadingHTTPServer(("127.0.0.1
     single = make_skill(root / "task" / "single")
     make_skill(root / "others" / "another")
 
-    def run(*, delegate_agent=False, retry_child=False, **policy):
-        global delegate, retry
+    def run(*, delegate_agent=False, retry_child=False, workspace=False, docker=False, **policy):
+        global delegate, retry, workspace_calls
+        workspace_calls = []
+        if workspace:
+            name = "docker.txt" if docker else "local.txt"
+            path = str(root / name) if docker else "/" + name
+            workspace_calls = [("write_file", {"file_path": path, "content": "workspace-content"})]
+            if docker:
+                workspace_calls.append(("execute", {"command":
+                    'test -z "$OPENAI_API_KEY$OPENAI_BASE_URL$EVALUATOR_RELAY_NODE" && cat docker.txt > shell.txt'
+                }))
         delegate = delegate_agent
         retry = retry_child
         requests.clear()
@@ -68,11 +83,12 @@ with tempfile.TemporaryDirectory() as directory, ThreadingHTTPServer(("127.0.0.1
             env={**{k: os.environ[k] for k in ("PATH", "SystemRoot") if k in os.environ},
                  "OPENAI_BASE_URL": f"http://127.0.0.1:{server.server_port}/v1",
                  "EVALUATOR_RELAY_NODE": shutil.which("node") or "node",
+                 "EVALUATOR_DEEPAGENTS_DOCKER": "1" if docker else "0",
                  "OPENAI_API_KEY": "fixture", "AGENT_MODEL_NAME": "test", "HOME": directory},
             capture_output=True, cwd=root, text=True, timeout=40,
         )
         assert result.returncode == 0, result.stdout[-500:] + result.stderr[-500:]
-        calls = 3 if delegate else 1
+        calls = 3 if delegate else 1 + len(workspace_calls)
         assert len(requests) == calls + int(retry), len(requests)
         # Count every actual HTTP attempt, including a failed child request
         # hidden inside one ChatOpenAI invocation. The SDK reuses its messages.
@@ -98,7 +114,7 @@ with tempfile.TemporaryDirectory() as directory, ThreadingHTTPServer(("127.0.0.1
         # and hidden SDK retries belong to the ledger, never the last reply.
         messages = [e["data"] for e in map(json.loads, result.stdout.splitlines())
                     if e.get("event") == "message" and e["data"]["role"] == "assistant"]
-        expected_steps = [1, len(requests)] if delegate else [1]
+        expected_steps = [1, len(requests)] if delegate else range(1, calls + 1)
         assert [m["usage"]["inputTokens"] for m in messages] == [100 * n for n in expected_steps]
         assert [m["usage"]["outputTokens"] for m in messages] == [10 * n for n in expected_steps]
         req = requests[0]
@@ -118,6 +134,11 @@ with tempfile.TemporaryDirectory() as directory, ThreadingHTTPServer(("127.0.0.1
     baseline = run(delegate_agent=True)
     assert run(delegate_agent=True, retry_child=True) == baseline
     assert {"read_file", "task"} <= baseline
+    assert "execute" not in run(workspace=True)
+    assert (root / "local.txt").read_text().strip() == "workspace-content"
+    assert "execute" in run(workspace=True, docker=True)
+    assert (root / "shell.txt").read_text().strip() == "workspace-content"
+    assert not run(docker=True, tools="none")
     assert run(subagent="disabled") == baseline - {"task"}
     assert not run(tools="none")
     assert not run(tools="none", subagent="disabled", skills="disabled")
