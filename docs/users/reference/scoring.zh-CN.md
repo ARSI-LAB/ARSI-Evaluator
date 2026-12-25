@@ -133,6 +133,8 @@ quality-score 的 mean/rawMean 只基于有测量分数的有效结果，measure
 
 `success-rate` 以选中数量为起点，扣除无效项和没有 `assessment.passed` 的有效测量。待处理项单独显示为 `pending`，可能仍在分母中。若有有效测量但没有可计入的二元判断，且分母为零，则返回 `applicable: false`。例如三题里有一道答对、一道答错、一道验证失败，且没有待处理项，正确率为 1/2。只有 `assessment` 明确判零分时才按零分统计。
 
+先看 `verified`。有效判分为零时，Markdown 报告用 `—` 表示正确率和 Harbor 平均奖励暂不可用。有有效判分且全部答错时，正确率显示 `0.00%`。若待运行题目仍计入分母，报告会提示补测可能改变结果。JSON 指标保留原有计算结果和分母。
+
 推理压测关注请求是否测全、错误率、吞吐和延迟。把预热、清理和运行总耗时与请求计时分开看。详见 [AgentX](../benchmarks/agentx.zh-CN.md) 和 [AISBench](../benchmarks/aisbench.zh-CN.md)。算子按所选操作分别记录正确性和计时，单独测耗时不能证明正确性，详见[算子结果](../benchmarks/kernel-npu.zh-CN.md#指标与结果)。
 
 [返回用户手册](../README.zh-CN.md) · [快速上手](../quick-start.zh-CN.md)

@@ -158,6 +158,8 @@ Pi、DSH 和 JiuwenSwarm 只在 Local 支持 `source: local`。DeepAgents 和 He
 - JiuwenSwarm 发布包固定顶层版本，传递依赖在安装时解析。发布包、源码和本地环境的可复现性均为 `limited`。
 - Local DeepAgents 需要 POSIX 环境，优先使用 `UV_BIN` 或 PATH 中的 `uv`。没有可用的 uv 时，使用 `PYTHON_BIN` 或从 PATH 探测带 venv 和 pip 的 Python 3.11 及以上版本。安装时只传递选中的工具。依赖在准备工作流时解析，可复现性仍为 `limited`。Docker DeepAgents 在提交端使用 `uv pip compile` 为 Linux/amd64 和 Python 3.12 生成带哈希的依赖锁，提交端需安装 uv 并能访问相关 wheel。
 
+Hermes 的 Docker 运行时随附 `libatomic.so.1`，适用于缺少该库的精简任务镜像。自定义 Chat Completions 服务由运行器在 Hermes 启动前配置，主进程和继承配置的委派进程共用本次尝试的本地网关。
+
 ## 源码来源与独立交付
 
 [Codex 评测](deployment/codex-home.zh-CN.md)分别指定程序与可选资源。使用 [CustomSolver 或兼容原生 CLI 的 Docker 工程](deployment/custom-artifacts.zh-CN.md)时，显式指定 `runtime.entry` 和 `runtime.portable.files` 后，提交端可以将经校验的产物分发至 Ray 节点。保留归档的已完成实验可通过 SDK 导出实际评测的文件。
@@ -323,6 +325,8 @@ OpenCode 的发行版、用户程序和源码模式都在准备阶段安装锁�
 
 Ray Jobs 分发自包含的 CustomSolver 脚本时，请使用工程目录、`runtime.entry` 和 `runtime.portable.files`。预构建脚本无需 `build`，直接指定单个脚本路径的运行时属于 `limited`。在受控 Ray Jobs 集群的协调容器内运行 `node scripts/ray-smoke/accept-extensions.mjs`，可用插件与技能的随机值核验两个 Docker 工作节点各自的 MCP 回执。若协调容器可使用 BuildKit，加上 `--python-project` 可检查 Python 工程及客户端断线恢复，再加 `--retry-project` 可检查网络下载失败后的补测。
 
+DeepAgents 内置图使用本次尝试的工作目录。Docker 在项目副本中安装依赖，保留原始资源摘要。文件工具和 `execute` 在任务容器中操作同一份文件，验证器可以直接检查生成结果。Local 的文件工具以工作目录为虚拟根目录，内置图不启用宿主 Shell。`tools: none` 关闭工具。自定义图自行选择后端。
+
 DeepAgents 按名称选择资源时使用内置图。内置图会加载 HTTP MCP 工具，并为工具名加上服务名作为前缀。自定义图需要显式处理 `mcp_servers`。每个 `tools`、`middleware` 或 `subagents` 目录提供一个带有无参 `build()` 工厂的 `__init__.py`，返回相应的原生对象。技能通过临时副本挂载在 `/skills/`。自定义图工程可使用 `resources.path`。
 
 内置图将任务提供的 Skill 和显式选择的 Skill 一起挂载。任务可提供单个含 `SKILL.md` 的目录或多个技能的父目录。重名或带符号链接的技能会导致启动失败。`skills: disabled` 会跳过两类技能。服务的 `reasoningEffort` 传给 ChatOpenAI 的 `reasoning_effort`，实际支持的档位取决于模型。
@@ -441,6 +445,8 @@ Harness 默认用 `simpleagent`。MMLU 预设 `choice-logprobs`，需要模型�
 ## 模型服务与独立裁判
 
 对支持的端点，评测器会在求解时启动本地网关，无需另行部署。网关替换本地认证凭据，转发原生请求体和响应流，从响应副本读取用量。它保留客户端的 `stream_options.include_usage` 设置，服务端报错时交由客户端决定是否重试。服务端未返回用量时，[统计结果](reference/results.zh-CN.md)可能不完整。
+
+若 Claude Code 或 Kimi Code 在 Messages 路径返回 401，请核对服务支持的认证头。客户端使用 `x-api-key` 时，网关也通过 `x-api-key` 发送上游凭据。仅接受 `Authorization: Bearer` 的服务可能拒绝这种请求。协议和认证方式均须与客户端匹配。鉴权中止时先查看有效判分数，未返回用量的请求无法确认实际费用。
 
 生成限额、工具限制和搜索补充由独立的评测策略负责。策略生效时可能调整请求或检查工具事件。运行原生基线时，请核对题库的工具限制，并留空可选的覆盖参数。
 
@@ -638,7 +644,7 @@ evaluation:
 
 TRAE 的原生 WebFetch 可独立于 MCP 使用。原生搜索需要可用的认证；`mcp: disabled` 会移除评测器补充的搜索服务。
 
-Evaluator 在 x64 Windows、WSL 和 Linux Docker 中下载并缓存所选版本的官方 `traecli`。首次运行或预热需要访问 TRAE 发布 CDN，预热无需模型密钥。下载代理使用现有的[网络配置](network.zh-CN.md)。
+Evaluator 在 x64 Windows、WSL 和 Linux Docker 中下载并缓存所选版本的官方 `traecli`。安装前按正式发布清单校验平台、文件大小和 SHA-256。兼容旧版单文件和新版 Linux `.tar.gz`、Windows `.zip` 包。解包需要 Linux 的 `tar` 或 Windows 系统自带的 `tar.exe`，运行时保留主程序和配套工具。首次运行或预热需要访问 TRAE 发布 CDN，预热无需模型密钥。下载代理使用现有的[网络配置](network.zh-CN.md)。
 
 设置 `TRAE_MODEL`、`TRAE_ENDPOINT` 和 `TRAE_API_KEY` 后运行以下实验。
 

@@ -133,6 +133,8 @@ quality-score mean/rawMean use valid measured scores; measured reports coverage.
 
 `success-rate` starts with the selected count and subtracts invalid items and valid measurements without `assessment.passed`. Pending items are shown as `pending` and may still contribute to the denominator. When valid unmeasured outcomes leave a zero denominator, the result is `applicable: false`. For example, one correct answer, one wrong answer and one verification failure with nothing pending yield 1/2. Count a timeout as zero only when the assessment says so.
 
+Check `verified` first. With no valid grades, Markdown shows `—` for accuracy and mean Harbor reward. A run with valid grades and no correct answers shows `0.00%` accuracy. If pending items still count in the denominator, the report flags that completing them may change the result. The JSON metrics retain the original values and denominators.
+
 Inference reports focus on coverage, request errors, throughput and latency. Keep warmup, cleanup and overall elapsed time separate from request measurements. See [AgentX](../benchmarks/agentx.md) and [AISBench](../benchmarks/aisbench.md). Kernel operations report correctness and timing separately. Timing alone cannot establish correctness. See [kernel results](../benchmarks/kernel-npu.md).
 
 [User guide](../README.md) · [Quick start](../quick-start.md)

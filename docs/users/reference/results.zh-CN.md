@@ -116,11 +116,15 @@ Choice Logprobs 分别统计每次返回用量的 HTTP 请求，只有成功回�
 
 配置模型服务时，内置 CLI 和 Pi 可按经过评测代理的请求核算。Hermes 的自定义 Chat Completions 模型和 JiuwenSwarm 的 OpenAI 路径也使用该代理。DeepAgents 默认 Graph 的主 Agent 和子 Agent 共用评测代理。即使 LangChain 只记录一次模型调用，代理也会分别统计 SDK 重试中每次返回用量的请求。代理与 LangChain 回调的统计只取一份。自行绑定模型的自定义 Graph 依赖回调覆盖范围。DSH 对显式配置且不带查询参数和片段的 Chat Completions、Responses 和 Messages 端点使用评测代理。原生服务商路径沿用 DSH 模型流事件，这类事件可能缺少推理用量、值为零的缓存计数或模型名称。Claude Code 可回退到按模型累计的 `modelUsage`。代理无法观察绕过配置端点的扩展、独立凭据或订阅客户端的请求。无完整计数时应核对原生用量和服务方记录。Dify 和自定义 Solver 的统计取决于外部运行时提供的证据。
 
-模型代理在发送请求时登记，正常退出最多等待 5 秒。失败响应带有有效用量时也会计入，随后成功的重试单独计算。明确拒绝且未返回用量的请求可排除。网关超时等无法确认消耗的情况会标记为不完整。Chat Completions 或 Messages 断流前若只收到中间计数，报告保留已知值，`provisional` 表示这类请求数。多步骤中任一步缺少 Token 用量，汇总也会标记为不完整。自定义程序可以[通过 JSON 返回包含子调用的合计](../solvers.zh-CN.md)。
+Hermes 还会核对原生 API 调用数。若原生记录显示的调用多于网关观察到的请求，覆盖状态为不完整。原生回退时，`cache_read_tokens` 已包含在输入中，只有可核对的辅助用量才计入整轮合计。Claude Code 将 `costBasis` 标为 `unknown` 时，即使返回美元估值，也不采用该模型的累计费用。
+
+模型代理在发送请求时登记，正常退出最多等待 5 秒。Qwen Code 等 ACP 客户端给出最终答复后，已发出的辅助请求仍可能返回用量。网关在收尾窗口内继续读取，既不重发请求，也不延长用户设置的求解时限。失败响应带有有效用量时也会计入，随后成功的重试单独计算。明确拒绝且未返回用量的请求可排除。网关超时等无法确认消耗的情况会标记为不完整。Chat Completions 或 Messages 断流前若只收到中间计数，报告保留已知值，`provisional` 表示这类请求数。多步骤中任一步缺少 Token 用量，汇总也会标记为不完整。自定义程序可以[通过 JSON 返回包含子调用的合计](../solvers.zh-CN.md)。
 
 JiuwenSwarm 0.2.11 的原生终态用量可能只覆盖主会话。网关按请求统计，包括子 Agent、模型能力探测和后台建议。即使 CLI 已退出，也会限时等待已发出的非流式请求。超过时限仍缺少用量时标记不完整。ATIF 步骤仅展示能明确归属的模型调用，步骤之和可能小于最终用量。
 
 超时或取消后，Harness 会从 `agent/model-usage.json` 或已保存的轨迹中恢复一份已知用量，即使继续对工作区评分也会恢复。例如，已记录 12 个输入 Token、20 个输出 Token 和 0.01 美元时，报告保留这些数值并将 `accounting.complete` 设为 `false`。评测进程退出后才由服务端生成的用量可能无法恢复，实际费用请核对服务商记录。评分结果另见 `assessment`。
+
+CLI 未交付最终回答时，如果能在封存轨迹前读到有效计数，`final_metrics` 会保留同一份用量并标记 `extra.recovered: true`。仅有数字检查点时不推断模型归属。此标记不改变失败状态，不能把该合计再加到 `accounting`。
 
 #### 查看单次模型调用的用量
 
@@ -133,7 +137,8 @@ JiuwenSwarm 0.2.11 的原生终态用量可能只覆盖主会话。网关按请�
 | Pi、SimpleAgent、Claude Code、CodeBuddy、Hermes 的单条助手消息 | 使用消息自带的用量。同一消息 ID 的多次快照只保留一份计数。Claude Code 使用评测代理时，按消息 ID 匹配供应商最终用量。CodeBuddy 未上报缓存写入时，忽略其占位零值。 |
 | DSH、DeepAgents、Qwen Code、JiuwenSwarm | 使用能唯一对应一个步骤的模型调用或实时消息。交错调用无法区分时省略用量。DSH 多模态轨迹仅在末条助手消息与最终回答一致时关联该消息用量。 |
 | Choice Logprobs | 将单次请求的用量记在对应的答案步骤。 |
-| Codex、Trae、MiniMax Code、OpenCode、Kimi Code、Z Code、Custom、Dify | 仅有轮次、会话、工作流或程序合计时，不给最终回答分配用量。单独提供的消息用量可随对应消息记录。 |
+| ZCode | 仅当同一会话和轮次的请求起止、流边界及助手消息能唯一匹配时写入用量。重复摘要不再累计。工具报错也会结束对应调用。 |
+| Codex、TRAE、MiniMax Code、OpenCode、Kimi Code、Custom、Dify | 仅有轮次、会话、工作流或程序合计时，不给最终回答分配用量。单独提供的消息用量可随对应消息记录。 |
 
 整次求解仍以 `final_metrics` 和尝试的 `accounting` 为准。未单独展开的子调用、重试和上下文压缩可能只出现在汇总中。例如主轨迹两步各用 110 和 330 Token，子调用另用 220 Token，则步骤合计为 440，求解合计为 660。不要把两种合计相加。
 
