@@ -531,6 +531,20 @@ test("counts distinct native rounds once when the ledger and terminal summary ar
   expect(doc.final_metrics.extra?.total_tokens).toBe(34);
 });
 
+test.each([{ signal: "SIGTERM" }, { code: 143 }, { code: 137 }])("reports a terminated empty stream as a crash: %o", async exit => {
+  const value = await context("terminated");
+  await expect(consumeJiuwenswarm(processHandle({ stdout: "", ...exit }).handle, value, ""))
+    .rejects.toMatchObject({ code: "SOLVER_PROCESS_CRASHED" });
+});
+
+test("preserves a JSONL timeout result when the process subsequently exits with 143", async () => {
+  const value = await context("terminated-after-timeout");
+  const [delta, usage, result] = machineFrames();
+  const stdout = lines([delta, usage, { ...result, status: "timed_out", exit_code: 124 }]);
+  await expect(consumeJiuwenswarm(processHandle({ stdout, code: 143 }).handle, value, ""))
+    .rejects.toMatchObject({ code: "SOLVER_AGENT_TIMEOUT", partial: { usage: { totalTokens: 17 } } });
+});
+
 test("keeps complete long JSONL sessions and late usage when the stream exceeds the envelope limit", async () => {
   const value = await context("long-jsonl");
   const [delta, metadata, result] = machineFrames();

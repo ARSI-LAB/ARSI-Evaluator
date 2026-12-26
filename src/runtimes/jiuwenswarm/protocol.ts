@@ -525,6 +525,9 @@ export async function consumeJiuwenswarm(
           throw new JiuwenswarmProtocolError("CONFIG_INVALID", redactText(diagnostic.evaluatorConfigurationError, secret));
       }
       if (invalid) throw invalid;
+      // JSONL frames are consumed incrementally and leave the legacy stdout buffer empty.
+      if (!reader.machine && !stdoutText.text.trim() && (exit.signal !== null || exit.code === 143 || exit.code === 137))
+        throw new JiuwenswarmProtocolError("SOLVER_PROCESS_CRASHED", `jiuwenswarm terminated before producing output (${exit.signal ?? exit.code})`);
       envelope = reader.finish(stdoutText.text);
     } catch (cause) {
       if (!(cause instanceof JiuwenswarmProtocolError)) throw cause;

@@ -26,6 +26,21 @@ export function parseRewardEvidence(text: string, format: "json" | "txt"): Recor
 }
 
 
+// Check access as the actual verifier user. Never print configuration, paths or credentials.
+const runTests = [
+  "mkdir -p /logs/verifier && rm -f /logs/verifier/reward.json /logs/verifier/reward.txt || exit 1",
+  "dependency_error() { printf '%s' verifier-dependency-unreadable; exit 46; }",
+  'case "$PIP_CONFIG_FILE" in /*) [ -r "$PIP_CONFIG_FILE" ] && [ ! -d "$PIP_CONFIG_FILE" ] || dependency_error ;; esac',
+  // Only local absolute paths are checked. Disable glob expansion of environment values.
+  "(",
+  "  set -f",
+  "  for location in $PIP_FIND_LINKS; do",
+  '    case "$location" in /*) [ -r "$location" ] && { [ ! -d "$location" ] || [ -x "$location" ]; } || dependency_error ;; esac',
+  "  done",
+  ") || exit 46",
+  "bash /tests/test.sh > /logs/verifier/test-stdout.txt 2> /logs/verifier/test-stderr.txt",
+].join("\n");
+
 export class HarborShellVerifier implements Verifier {
   async prepare(task: VerificationTask, signal: AbortSignal): Promise<JsonValue> {
     signal.throwIfAborted();
@@ -60,16 +75,15 @@ export class HarborShellVerifier implements Verifier {
     const run = async (command: string, environment: Record<string, string> = {}) => readProcess(await session.start({
       executable: "bash", args: ["-c", command], cwd: session.workdir, env: environment, input: null,
     }, active), active);
-    const exit = await run(
-      "mkdir -p /logs/verifier && rm -f /logs/verifier/reward.json /logs/verifier/reward.txt && bash /tests/test.sh > /logs/verifier/test-stdout.txt 2> /logs/verifier/test-stderr.txt",
-      env as Record<string, string>,
-    );
+    const exit = await run(runTests, env as Record<string, string>);
+    if (exit.code === 46 && exit.stdout === "verifier-dependency-unreadable")
+      throw new EvaluatorError("ENV_RUNTIME_ASSET_MISSING", "Verifier cannot access a configured local pip dependency. Check PIP_CONFIG_FILE and PIP_FIND_LINKS permissions for the verifier user.");
     if (exit.signal !== null) throw new Error(`Verifier was terminated: ${exit.signal}`);
     const reward = await run(
       "if [ -f /logs/verifier/reward.json ]; then f=/logs/verifier/reward.json; fmt=json; elif [ -f /logs/verifier/reward.txt ]; then f=/logs/verifier/reward.txt; fmt=txt; else exit 44; fi; [ $(wc -c < \"$f\") -le 1048576 ] || exit 45; printf '%s\\n' \"$fmt\"; cat -- \"$f\"",
     );
     if (reward.code !== 0 || reward.signal !== null) {
-      if (reward.code === 44 && exit.code !== 0) {
+      if (reward.code === 44) {
         const diagnostic = await run("tail -c 32768 /logs/verifier/test-stderr.txt /logs/verifier/test-stdout.txt");
         const failure = classifyError(new Error(diagnostic.stdout), { phase: "execute", stage: "verify", service: "verifier" });
         if (failure.code === "NETWORK_FAILURE") throw new EvaluatorError("NETWORK_FAILURE", "Verifier dependency transfer failed before producing reward", failure.details);

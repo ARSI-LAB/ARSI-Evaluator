@@ -141,11 +141,13 @@ network_mode = "no-network"
 
 Shared transitions stop all solve processes before switching allowlists/disconnecting egress. Changes terminate old connections. Controlled sessions may switch to Docker bridge for `public` verification. A shared session without a gateway cannot add an allowlist later; use separate verification. Local rejects allowlists because it cannot enforce them. Ray nodes use the same Docker capability; rules travel with tasks rather than coordinator-local addresses.
 
-Plugin authors set `EnvironmentSpec.network` to `{ kind: "allowlist", allowedHosts: ["example.org"] }`; verification uses `PreparedTask.verificationNetwork`. This is an environment contract, requiring no benchmark-name branches or component type. [Harbor task documentation](https://github.com/harbor-framework/harbor/blob/main/docs/content/docs/tasks/index.mdx) defines phase networking, and [Terminal-Bench Science contributing rules](https://github.com/harbor-framework/terminal-bench-science/blob/main/CONTRIBUTING.md) permit verifier allowlists. Supported protocol/rule scope is as described above, not every upstream backend capability.
+Plugin authors set `EnvironmentSpec.network` to `{ kind: "allowlist", allowedHosts: ["example.org"] }`; verification uses `PreparedTask.verificationNetwork`. This is an environment contract, requiring no benchmark-name branches or component type. [Harbor task documentation](https://docs.harborframework.com/tasks/configuration) defines phase networking, and [Terminal-Bench Science contributing rules](https://github.com/harbor-framework/terminal-bench-science/blob/main/CONTRIBUTING.md) permit verifier allowlists. Supported protocol/rule scope is as described above, not every upstream backend capability.
 
 ### Verification and File Delivery
 
 Shell verifiers execute dataset `tests/test.sh`, preferring `reward.json` over `reward.txt`. Reward map values must be finite. A nonzero exit with valid reward preserves both exit code and reward. Missing/malformed rewards and configured error sentinels are verification failures rather than ordinary zeros.
+
+Before the test starts, the shell verifier checks access to absolute local paths in `PIP_CONFIG_FILE` and `PIP_FIND_LINKS` as the verifier user. An inaccessible path produces `ENV_RUNTIME_ASSET_MISSING`. Remote indexes and individual package availability are not probed.
 
 For a zero score, inspect `assessment.status` and `result.payload.verdict` in the [attempt record](../reference/results.md). Then check the logs and reward files under `verifier/`. Some scripts write zero even when dependency installation fails. Verify that the tests actually ran.
 

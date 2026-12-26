@@ -56,7 +56,9 @@ Recovery is blocked while a task is still running or resource release is unconfi
 
 ## Eligible Failures
 
-First confirm `protocol.recovery` is `resume` in `manifest.json`. The current attempt must have no valid assessment, no cancellation and confirmed cleanup. All errors must have code `NETWORK_FAILURE`, with recognizable network evidence in at least one. A task that was graded successfully after a network error is ineligible.
+For a named `--unit-id`, one failed attempt with only a solve-stage `SOLVER_PROCESS_CRASHED` or verify-stage `ENV_RUNTIME_ASSET_MISSING` also qualifies after cleanup. Fix the cause before requesting a retry. Neither automatic retries nor unfiltered requests include these failures.
+
+First confirm `protocol.recovery` is `resume` in `manifest.json`. The current attempt must have no valid assessment, no cancellation and confirmed cleanup. For network recovery, all errors must have code `NETWORK_FAILURE`, with recognizable network evidence in at least one. A task that was graded successfully after a network error is ineligible.
 
 | Operation | Eligible evidence | Ineligible evidence |
 | --- | --- | --- |

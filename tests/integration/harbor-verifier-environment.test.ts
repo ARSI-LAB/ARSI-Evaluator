@@ -134,3 +134,23 @@ test("unused verifier TOML healthcheck declarations are still validated", async 
   await expect(prepare({ verifier: '[verifier.environment]\ndocker_image="grading:locked"\n[verifier.environment.healthcheck]\ncommand="ready"\nretries=0\n' }))
     .rejects.toThrow("healthcheck.retries");
 });
+
+test.each([
+  { PIP_CONFIG_FILE: "/missing/private/pip.conf" },
+  { PIP_FIND_LINKS: "https://example.invalid /missing/wheels" },
+])("inaccessible verifier dependencies stop before a native zero can be recorded", async env => {
+  const { spawnSync } = await import("node:child_process");
+  const { root } = await prepare();
+  const start: EnvironmentSession["start"] = async command => {
+    const script = command.args[1]?.replaceAll("/logs/verifier", join(root, "verifier")).replaceAll("/tests/test.sh", join(root, "tests/test.sh"));
+    if (!script) throw new Error("Missing verification command");
+    const output = spawnSync("bash", ["-c", script], { env: command.env });
+    expect(output.stdout.toString()).toBe("verifier-dependency-unreadable");
+    return { stdout: (async function* () { yield output.stdout; })(), stderr: (async function* () { yield output.stderr; })(),
+      done: Promise.resolve({ code: output.status, signal: output.signal }), async stop() {} };
+  };
+  const session: EnvironmentSession = { id: "grading", workdir: root, executionOutputDir: root, validationOutputDir: root, metadata: {},
+    async upload() {}, start, async download() {}, async exportState() { throw new Error("unused"); }, async restoreState() {}, async dispose() {} };
+  await expect(new HarborShellVerifier().verify({ descriptor: { taskDir: root }, testsInImage: true, env }, session, signal()))
+    .rejects.toMatchObject({ code: "ENV_RUNTIME_ASSET_MISSING" });
+});

@@ -9,7 +9,7 @@ import type { RunManifest } from "../core/contracts/result.js";
 import { gatewayRun, locateRun } from "../infrastructure/filesystem/run-index.js";
 import { submitRetry, controlTransaction } from "./retry-control/mailbox.js";
 import { assertResumable } from "../core/recovery/resume.js";
-import { isManualRetryEligible } from "../core/recovery/manual-retry.js";
+import { matchesRetrySelection } from "../core/recovery/manual-retry.js";
 import { identifyNetworkFailure } from "../core/errors/network-failure.js";
 import { loadSavedConfig } from "./config.js";
 import { loadNetworkConfig } from "../config/network.js";
@@ -87,7 +87,7 @@ export async function retryRun(options: { networkConfigPath?: string; run: strin
     // The engine owns the exclusive RunStore lock; a second CLI cannot write results.
     await components.store.open(directory);
     const snapshot = await components.store.snapshot();
-    const selected = snapshot.records.filter(record => isManualRetryEligible(record) && (!options.unitIds.length || options.unitIds.includes(record.key.unitId)));
+    const selected = snapshot.records.filter(record => matchesRetrySelection(record, options.unitIds));
     const sourceFailure = !snapshot.run.source && snapshot.run.failure?.code === "NETWORK_FAILURE" && identifyNetworkFailure([
       snapshot.run.failure, ...(snapshot.run.failure.causes ?? []),
     ], { phase: "prepare", component: "source" }) !== null;
@@ -95,9 +95,9 @@ export async function retryRun(options: { networkConfigPath?: string; run: strin
     if (!selected.length && !sourceFailure) {
       await controlTransaction(directory, async state => {
         const request = state.requests.find(item => item.requestId === submitted.request.requestId)!;
-        request.status = "rejected"; request.message = "No current eligible network failures";
+        request.status = "rejected"; request.message = "No current eligible failures";
       });
-      log("No current tasks qualify for network recovery; no attempt was created."); return 0;
+      log("No current tasks qualify for recovery; no attempt was created."); return 0;
     }
     const result = await runEngine({ components, config, signal, resumeDirectory: directory,
       ...(sourceFailure ? {} : { retryUnitIds: selected.map(record => record.key.unitId) }), retryRequestId: submitted.request.requestId,

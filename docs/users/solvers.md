@@ -20,7 +20,7 @@ This page covers models and agents for `harness`. The benchmark supplies the tas
 
 To select individual Skills, plugins, MCP servers or subagents, see [resource activation](resource-activation.md).
 
-### Avoid conflicting native settings
+## Avoid conflicting native settings
 
 Codex rejects conflicting service and native values for reasoning effort or context limits. The service's `contextWindow` controls both `model_context_window` and `model_auto_compact_token_limit`. To tune compaction independently, omit the service override and set both fields in the native file.
 
@@ -342,7 +342,6 @@ The default graph mounts both selected skills and task skills. A task may supply
 On the default graph, `subagent: disabled` removes both the SDK's general-purpose delegate and selected delegates. `tools: none` also removes filesystem and supplementary tools. The `mcp` switch separately controls declared MCP servers. A custom graph must implement `policy`, `skills_directories` and `reasoning_effort` in `build_agent_for_run`. The runner blocks forbidden calls observed by its recording middleware. Calls detected only on replay fail the evaluation after execution and cannot be undone. If a custom graph bypasses the middleware and omits calls from its results, Evaluator cannot verify which tools reached the model.
 
 Dify plugins are workspace dependencies. Pair a workflow YAML via `nativeConfig` with `plugins: [./provider]`. Each plugin directory contains only `dependency.json` with an `identifier` equal to a marketplace dependency in the DSL (`publisher/plugin:version@sha256hex`). Console read access is required even when reusing a publication. The evaluator checks the exact installed identifier before importing or reusing the workflow. It never installs, upgrades or removes workspace plugins. For a published app the service manages all dependencies.
-
 
 ## Configure tools and web access
 

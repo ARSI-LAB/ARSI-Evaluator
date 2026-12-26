@@ -2,7 +2,7 @@
 
 > [English](./network-retry.md) | 中文
 
-想补测前先看 `manifest.json` 中的 `protocol.recovery`。如果是 `single-run`，例如绑定推理服务的压测，只能新开一次运行。允许恢复时，`arsi-evaluator retry` 会在原运行里重新执行有明确网络故障的任务，保留上一次的记录。有效零分、正常答错和有效的智能体超时都不会补测。
+补测前，先查看 `manifest.json` 中的 `protocol.recovery`。如果是 `single-run`，例如绑定推理服务的压测，只能新开一次运行。允许恢复时，`arsi-evaluator retry` 会在原运行里重新执行有明确网络故障的任务，保留上一次的记录。有效零分、正常答错和有效的智能体超时都不会补测。
 
 ![图中区分原 Attempt 内的请求重试、响应截断且确认清理后的自动重跑，以及在原 Run 中创建新 Attempt 的手动补测](imgs/10-flowchart-network-retry.png)
 
@@ -56,7 +56,9 @@ arsi-evaluator retry --run <run-directory> --unit-id terminal-bench/example --re
 
 ## 哪些失败可以补测
 
-先检查 `manifest.json` 中的 `protocol.recovery` 为 `resume`。当前尝试必须没有有效结论、没有被取消、已经确认清理，且所有错误都为 `NETWORK_FAILURE`，其中至少一项能识别出具体网络故障。发生过网络错误而最后正常判分的任务不符合条件。
+显式指定 `--unit-id` 时，若该题执行失败且唯一错误是求解阶段的 `SOLVER_PROCESS_CRASHED` 或验证阶段的 `ENV_RUNTIME_ASSET_MISSING`，确认清理后也可补测。先修复原因再提交请求。自动重试和未指定题目的请求均不包含这两类失败。
+
+先检查 `manifest.json` 中的 `protocol.recovery` 为 `resume`。当前尝试必须没有有效结论、没有被取消、已经确认清理，且网络补测要求所有错误都为 `NETWORK_FAILURE`，其中至少一项能识别出具体网络故障。发生过网络错误而最后正常判分的任务不符合条件。
 
 | 操作 | 可以补测的证据 | 不能据此补测 |
 | --- | --- | --- |

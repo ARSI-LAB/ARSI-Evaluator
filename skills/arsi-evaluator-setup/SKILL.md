@@ -25,7 +25,7 @@ description: Use when the user wants to run an ARSI-Evaluator benchmark without 
 - **书面语提问。** 每个问题标 `[必选]` / `[可选]` / `[条件必填]`，标签只放在 header；问句使用简洁、规范的书面语，默认值、示例与限制条件放在选项描述中。用户回答“默认”“你决定”或“不知道”时采用默认值，并在后续摘要中写明。
 - **密钥只留在环境变量。** YAML 中只写 `${ENV_NAME}` 引用；询问变量名，不询问密钥值，也不把值写进 YAML、命令、日志或对话。
 - **先预检，后确认，再运行。** 按用户选择的模式执行：配置模式只跑 `inspect`；预检模式和运行模式跑 `inspect` 与 `doctor`。只有运行模式需要在 Preflight 汇总后取得用户确认，再执行 `run`。
-- **Benchmark 字段只以 Profile 和 CLI 输出为准。** `benchmark list` 决定真实存在的 Benchmark ID，`benchmark info`、`init` 和 Profile 决定字段与默认值。不得根据名称或其它 Benchmark 的格式推测字段：不把 `math500` 改写成 `math-500`，也不假设 Judge/Verifier 字段在所有 Benchmark 中位置相同。Profile 未声明的字段不得编造。Benchmark 不在注册表时，按“回退流程”询问用户提供配置、数据来源或插件 patch，不要臆造 URL、路径或字段。每个访谈问题都必须能追溯到 CLI 输出、Profile 字段或校验要求，无法追溯就不要问。
+- **Benchmark 字段只以 Profile 和 CLI 输出为准。** `benchmark list` 决定真实存在的 Benchmark ID，`benchmark info`、`init` 和 Profile 决定字段与默认值。不得根据名称或其他 Benchmark 的格式推测字段：不把 `math500` 改写成 `math-500`，也不假设 Judge/Verifier 字段在所有 Benchmark 中位置相同。Profile 未声明的字段不得编造。Benchmark 不在注册表时，按“回退流程”询问用户提供配置、数据来源或插件 patch，不要臆造 URL、路径或字段。每个访谈问题都必须能追溯到 CLI 输出、Profile 字段或校验要求，无法追溯就不要问。
 
 ## 流程总览
 

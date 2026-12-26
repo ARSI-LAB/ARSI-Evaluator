@@ -116,7 +116,7 @@ Compose 同时声明 image 和 build 时只选择 image，不要求未采用的�
 
 多容器题目的每条 `artifacts` 声明只从指定的 `service` 收集，省略时使用 `main`。例如 `{ source = "/app/result.json", service = "api" }` 在 `api` 中缺失时，归档将这一项标为缺失，告警中包含路径和服务名。`main` 中的同名文件保留原样，不会代替该产物。即使所有可选文件或目录均缺失，Evaluator 仍会将已有产物交给验证器判分。只有确认路径不存在时才跳过该项。容器不存在、Docker 服务不可用、权限不足或复制失败仍会报错。
 
-`no-network` 的求解阶段仅允许模型网关；完全离线验证不使用模型网关。Docker 支持任务声明的 Compose 服务组、健康检查、依赖启动条件和 `network_mode: service:<名称>`，Solver 在 main 中运行，不暴露 Docker socket。Compose 需要 v2；只有 `main` 的配置可使用白名单、模型网关或离线网络，并保留任务的 `command` / `entrypoint`。包含额外任务服务的配置仍要求 bridge 网络；与白名单及其他隔离网络组合时明确拒绝，不降级为公网。SimpleAgent 支持公开 `skills_dir` 和 HTTP/SSE MCP。GPU、Windows 容器及未实现的 Compose 或步骤字段仍报不支持。
+`no-network` 的求解阶段仅允许模型网关；完全离线验证不使用模型网关。Docker 支持任务声明的 Compose 服务组、健康检查、依赖启动条件和 `network_mode: service:<名称>`，Solver 在 main 中运行，不暴露 Docker socket。Compose 需要 v2；仅包含 `main` 服务时，可使用域名允许列表、模型网关或离线网络，并保留任务的 `command` / `entrypoint`。如果还包含其他任务服务，则必须使用 bridge 网络。此时配置域名允许列表或其他隔离网络会报错，系统不会自动切换到公网。SimpleAgent 支持公开 `skills_dir` 和 HTTP/SSE MCP。GPU、Windows 容器及未实现的 Compose 或步骤字段仍报不支持。
 
 工作目录可以是 `/opt` 等包含 Evaluator 运行时子目录的路径，不会自动改成 `/workspace`。文件传输仍禁止包含或覆盖运行时目录，因此不能归档整个 `/opt`；需要传输时应声明具体任务产物路径，例如 `/opt/task/output`。`/`、运行时目录本身及 `/proc`、`/sys`、`/dev` 等路径不能作为工作目录。
 
@@ -126,7 +126,7 @@ Compose 同时声明 image 和 build 时只选择 image，不要求未采用的�
 
 图中 shared 和 separate 是两种可选模式。shared 保留任务文件系统并切换到验证阶段；separate 按声明导出状态，确认求解环境回收后再创建验证环境。模型网关按所选网络策略提供通路，Local 不提供 Docker 的容器隔离能力。
 
-网络策略分别来自 `[environment]` 基线、`[agent]` 覆盖和 `[verifier]` 覆盖；独立验证环境优先采用 `[verifier.environment]` 基线，没有时继承原 `[environment]`，不继承 agent 覆盖。支持 `public`、`no-network` 和以下域名白名单：
+网络策略分别来自 `[environment]` 基线、`[agent]` 覆盖和 `[verifier]` 覆盖；独立验证环境优先采用 `[verifier.environment]` 基线，没有时继承原 `[environment]`，不继承 agent 覆盖。支持 `public`、`no-network` 和 `allowlist`。以下示例为求解阶段设置域名允许列表，并在验证阶段禁用网络。
 
 ```toml
 [agent]
@@ -139,13 +139,15 @@ network_mode = "no-network"
 
 `allowed_hosts` 仅能用于显式声明 `allowlist` 的同一段；省略或空数组禁止任务外网访问。精确域名不包含子域名，`*.example.org` 仅包含子域名，根域名须另列。支持 HTTP/HTTPS：Docker 任务容器保持隔离，通过受控代理访问允许域名；模型 API 使用单独的 origin/path 受限通路。删除代理变量不会放开外网，但不遵循代理的程序也无法访问允许的域名。其他直接 TCP/UDP 协议、IP/CIDR、URL、端口及路径规则不支持；非法规则明确报错。镜像构建和运行时安装属于准备阶段，沿用其独立网络配置。
 
-shared 阶段切换先停止所有求解进程，再切换白名单或断开出口；白名单变更会断开旧连接。受控会话可以在验证声明为 `public` 时切换到 Docker bridge。原本没有网关的共享会话不能临时增加白名单，请使用 separate 验证环境。Local 无法执行白名单并明确拒绝；Ray 执行节点使用同一个 Docker 环境能力，白名单规则随任务传输，不依赖协调端本地地址。
+在 shared 模式下切换到验证阶段时，Evaluator 先停止所有求解进程，再切换域名允许列表或断开网络出口。列表变更会断开旧连接。受控会话可以在验证声明为 `public` 时切换到 Docker bridge。如果共享会话最初没有网关，验证阶段就无法临时启用域名允许列表。此时请使用 separate 验证环境。Local 不支持域名允许列表，配置后会报错。Ray 执行节点使用相同的 Docker 网络能力，允许列表规则随任务传输，不依赖协调端的本地地址。
 
-插件作者可以在 `EnvironmentSpec.network` 设置 `{ kind: "allowlist", allowedHosts: ["example.org"] }`；验证阶段复用 `PreparedTask.verificationNetwork`。这属于环境契约，无需增加 Benchmark 名称判断或新的组件类型。[Harbor 官方规范](https://github.com/harbor-framework/harbor/blob/main/docs/content/docs/tasks/index.mdx) 已定义阶段网络策略，[Terminal-Bench Science 的贡献规范](https://github.com/harbor-framework/terminal-bench-science/blob/main/CONTRIBUTING.md) 也允许验证器使用白名单；本实现的协议和规则范围以上文为准，不等于支持上游全部后端能力。
+插件作者可以在 `EnvironmentSpec.network` 设置 `{ kind: "allowlist", allowedHosts: ["example.org"] }`；验证阶段复用 `PreparedTask.verificationNetwork`。这属于环境契约，无需增加 Benchmark 名称判断或新的组件类型。[Harbor 官方规范](https://docs.harborframework.com/tasks/configuration) 已定义阶段网络策略，[Terminal-Bench Science 的贡献规范](https://github.com/harbor-framework/terminal-bench-science/blob/main/CONTRIBUTING.md) 也允许验证器使用域名允许列表。Evaluator 支持的协议和规则范围以上文为准。
 
 ### 验证与文件交付
 
 Shell verifier 执行数据集原有 `tests/test.sh`，优先读取 `reward.json`，其次读取 `reward.txt`。奖励映射中的值必须为有限数；非零退出码若同时产生有效奖励，保留退出码并采用奖励。没有奖励、格式错误和配置的错误哨兵按验证失败记录，不能当成普通零分。
+
+Shell verifier 启动测试前，以验证用户身份检查 `PIP_CONFIG_FILE` 和 `PIP_FIND_LINKS` 中的本地绝对路径。路径不可访问时报告 `ENV_RUNTIME_ASSET_MISSING`。不探测远端索引或单个依赖包是否可用。
 
 遇到零分，先打开[这次尝试的结果](../reference/results.zh-CN.md)，看 `assessment.status` 和 `result.payload.verdict`。再检查 `verifier/` 里的日志和奖励文件。有些脚本在依赖安装失败时也会写出 0，复核时要确认测试真的执行过。
 

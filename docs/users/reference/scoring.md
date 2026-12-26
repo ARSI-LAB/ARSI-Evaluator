@@ -44,7 +44,7 @@ MATH-500/SimpleQA/HealthBench templates/parsers follow [OpenAI simple-evals652c8
 
 OfficeQA `reward.py` SHA-256 is `0d91698c87df6d889339aac36f63ae0966607f169890b0bf8b472b26bfe8138f`. Full predictions go directly to `score_answer` for extraction/matching. Infrastructure failures produce no scores; answers are not packaged.
 
-Copied templates retain [MIT licensing](../../../src/domains/harness/benchmarks/definitions/scoring/LICENSE-MIT). OfficeQA [Apache license](../../../src/domains/harness/benchmarks/definitions/officeqa-pro-v2/runtime/LICENSE-APACHE)/[NOTICE](../../../src/domains/harness/benchmarks/definitions/officeqa-pro-v2/runtime/NOTICE) remain beside scripts and ship in builds.
+The OpenAI simple-evals templates use the MIT license. The OfficeQA scoring script uses [Apache 2.0](../../../LICENSE).
 
 ## MMLU Probability Scoring and Service Requirements
 
@@ -64,7 +64,7 @@ evaluation:
       thinking: disabled
 ```
 
-Tokens such as ` B` and space-B group by trimmed uppercase letters; each choice uses maximum logprob, including known generated-token probability. Missing options use -100 as [original](https://github.com/hendrycks/test/blob/4450500f923c49f1fb1dd3d99108a0bd9717b660/evaluate.py), recorded in missingChoices. Ties prefer A/B/C/D order; all-missing therefore chooses A with all omissions recorded, not evidence of valid probabilities for every option.
+The scorer trims whitespace and groups tokens by uppercase letter. For example, `B` with or without a leading space counts as the same choice. Each choice uses the highest logprob in its group, including the generated token’s logprob when available. Missing options use -100 as [original](https://github.com/hendrycks/test/blob/4450500f923c49f1fb1dd3d99108a0bd9717b660/evaluate.py), recorded in missingChoices. Ties prefer A/B/C/D order; all-missing therefore chooses A with all omissions recorded, not evidence of valid probabilities for every option.
 
 `choiceLogprobs` saves actual/fallback values; `choiceProbabilities` is softmax across four options, not full-vocabulary probabilities. Observations/evidence retain raw candidates, parameters, response model ID, and prompt SHA-256.
 

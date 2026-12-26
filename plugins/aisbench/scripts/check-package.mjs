@@ -81,7 +81,7 @@ try {
     "dist/runtime/upstream/aisbench_test.py", "dist/runtime/upstream/generate_dataset.py",
     "dist/runtime/upstream/data_picker.py", "dist/runtime/upstream/default_api.py",
     "dist/runtime/upstream/cal_prefix_hit_rate.py", "dist/runtime/upstream/save_file.py",
-    "dist/runtime/upstream/GSM8K.jsonl", "dist/runtime/upstream/LICENSE", "dist/runtime/upstream/NOTICE.md",
+    "dist/runtime/upstream/GSM8K.jsonl",
     "cordis.patch.yaml", "README.md", "playbook/01-ssh.yaml",
   ]) assert((await stat(join(installedPlugin, asset))).size > 0, `Missing packed asset: ${asset}`);
   for (const file of ["consumer.mjs", "no-external.mjs"]) {

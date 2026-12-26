@@ -91,7 +91,7 @@ Sec 枚举完整 60 题，包含 51 道单步骤和 9 道多步骤任务。多�
 
 Sec Profile 按[官方场景配置](https://github.com/Tencent/workbuddy-bench/blob/625b2233093ae4f23e76be28c1f341d41cc70373/configs/bench/wb-bench-sec-v1.0.yaml)将求解及验证时限乘 2，使用 `dev` 求解、`root` 验证。整题保护上限为 36000 秒，避免旧的 6000 秒上限提前截断官方阶段时限。阶段时限可被显式 run 配置覆盖，比较成绩时应保留实际配置。官方默认每题 3 次独立尝试；Evaluator 的任务故障重试不能替代独立尝试，应执行三次完整独立 run，分别保存结果。SimpleAgent 可通过 `services.default.contextWindow: 200000` 配置官方上下文阈值，该字段不限制单次回复长度；不同 Solver 的提示、工具及压缩实现仍由各自 harness 决定。
 
-任务的 HTTP/HTTPS 白名单和 `no-network` 验证策略按声明执行。进入下一步前，Evaluator 停止验证进程、删除私有测试和验证日志、恢复作答网络。一次尝试包含全部已执行的步骤。打开[单题结果](../reference/results.zh-CN.md)，在 `result.payload.steps` 中查看每步的作答、判定和错误。按 `evidencePath` 到 `steps/<name>/` 找对应文件。整题得分看 `assessment.score`。切换题目范围后新建运行。
+任务的 HTTP/HTTPS 域名允许列表和 `no-network` 验证策略按声明执行。进入下一步前，Evaluator 停止验证进程、删除私有测试和验证日志、恢复作答网络。一次尝试包含全部已执行的步骤。打开[单题结果](../reference/results.zh-CN.md)，在 `result.payload.steps` 中查看每步的作答、判定和错误。按 `evidencePath` 到 `steps/<name>/` 找对应文件。整题得分看 `assessment.score`。切换题目范围后新建运行。
 
 ## 下载与故障处理
 
