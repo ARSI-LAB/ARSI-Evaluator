@@ -2,7 +2,7 @@
 
 > [English](./network-retry.md) | 中文
 
-想补测前先看 `manifest.json` 中的 `protocol.recovery`。如果是 `single-run`，例如绑定推理服务的压测，只能新开一次运行。允许恢复时，`arsi-evaluator retry` 会在原运行里重新执行有明确网络故障的任务，保留上一次的记录。有效零分、正常答错和有效的智能体超时都不会补测。
+补测前，先查看 `manifest.json` 中的 `protocol.recovery`。如果是 `single-run`，例如绑定推理服务的压测，只能新开一次运行。允许恢复时，`arsi-evaluator retry` 会在原运行里重新执行有明确网络故障的任务，保留上一次的记录。有效零分、正常答错和有效的智能体超时都不会补测。
 
 ![图中区分原 Attempt 内的请求重试、响应截断且确认清理后的自动重跑，以及在原 Run 中创建新 Attempt 的手动补测](imgs/10-flowchart-network-retry.png)
 

@@ -1,4 +1,4 @@
-// Adapted from OpenAI simple-evals, MIT license; see scoring/LICENSE-MIT.
+// Adapted from OpenAI simple-evals, MIT license.
 // Pinned revision: 652c89d0ca9df547706735883097e9537d40dc47.
 
 export const MGSM_INSTRUCTIONS: Record<string, string> = {

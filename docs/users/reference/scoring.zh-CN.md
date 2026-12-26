@@ -10,7 +10,7 @@
 
 | Benchmark | 协议 | 结果 |
 | --- | --- | --- |
-| GSM8K | 原作者数值 exact match | 提示词要求最终答案使用 `#### 42`，提取第一个符合规则的 `#### ` 数值并去除逗号。缺少标记不算正确，不再把任意末行当作答案。 |
+| GSM8K | 原作者数值 exact match | 最终答案格式为 `#### 42`。评分器提取第一个紧跟在四个井号和一个空格后的数值，并去除数值中的逗号。缺少标记不算正确，不再把任意末行当作答案。 |
 | MMLU | mmlu-chat-logprobs-v1 | 同科目前 5 道 dev 题作为示例，以 `Answer:` 结束测试题；通过 Chat 接口获取下一个输出位置的候选 logprobs，按 A/B/C/D 最大值选答案。score/passed 表示与标准选项是否相同，不解析生成的字母。 |
 | MMLU-Pro | 原作者 API 版本 | 使用同类别 validation CoT 示例，删除 `N/A` 占位选项；依次提取 `answer is (X)`、`Answer: X`、最后一个独立选项字母。 |
 | GPQA | simple-evals 生成式提取 | 使用 seed 0 的选项抽样排列；按 `Answer: B` 或 `Answer: $B$` 提取，不混入原作者另一套回答解析器。 |
@@ -44,7 +44,7 @@ MATH-500、SimpleQA、HealthBench 的模板与裁判解析规则依据固定的 
 
 OfficeQA `reward.py` 的 SHA-256 为 `0d91698c87df6d889339aac36f63ae0966607f169890b0bf8b472b26bfe8138f`。运行时将完整预测直接传给 `score_answer`，最终答案提取与匹配由原始脚本执行；基础设施失败不产生分数，题库答案不随程序包分发。
 
-复制模板的 MIT 许可保存在 [LICENSE-MIT](../../../src/domains/harness/benchmarks/definitions/scoring/LICENSE-MIT)。OfficeQA 的原始 [LICENSE-APACHE](../../../src/domains/harness/benchmarks/definitions/officeqa-pro-v2/runtime/LICENSE-APACHE) 和 [NOTICE](../../../src/domains/harness/benchmarks/definitions/officeqa-pro-v2/runtime/NOTICE) 保留在评分脚本旁，并随构建打包。
+OpenAI simple-evals 模板采用 MIT 许可，OfficeQA 评分脚本采用 [Apache 2.0](../../../LICENSE)。
 
 ## MMLU 概率评分与服务要求
 
@@ -64,7 +64,7 @@ evaluation:
       thinking: disabled
 ```
 
-同一选项可能对应 `B`、` B` 等 token，本适配按去除首尾空白后的大写字母分组，取该组选项的最大 logprob；生成 token 本身的已知 logprob 也参与比较。没有出现在返回概率中的选项按[原作者脚本](https://github.com/hendrycks/test/blob/4450500f923c49f1fb1dd3d99108a0bd9717b660/evaluate.py)使用 -100，`missingChoices` 保存缺失项。平局取 A/B/C/D 中最靠前的选项。因此所有选项都缺失时仍会按原脚本选 A，结果会明确列出全部缺失项；这类结果不代表模型对四个选项都提供了有效概率。
+例如，`B` 和带一个前导空格的 `B` 都代表选项 B。评分器去除 token 首尾的空白，按大写字母分组，取每组最大的 logprob。生成 token 本身的已知 logprob 也参与比较。没有出现在返回概率中的选项按[原作者脚本](https://github.com/hendrycks/test/blob/4450500f923c49f1fb1dd3d99108a0bd9717b660/evaluate.py)使用 -100，`missingChoices` 保存缺失项。平局取 A/B/C/D 中最靠前的选项。因此所有选项都缺失时仍会按原脚本选 A，结果会明确列出全部缺失项；这类结果不代表模型对四个选项都提供了有效概率。
 
 `choiceLogprobs` 保存四个选项的实际值或 fallback，`choiceProbabilities` 保存四个选项间的 softmax，而不是 token 在完整词表中的概率。原始候选、请求参数、响应模型标识和提示词 SHA-256 保存在 Solver observations，并进入评分证据。
 

@@ -16,7 +16,7 @@
 
 需要 Linux、可用 NPU、CANN、torch、torch_npu、triton-ascend；详细采集模块还依赖 pandas、NumPy 和 Jinja2。Python 应使用已验证可运行算子的解释器；启动前加载其 CANN 环境。仅支持 `local` 环境与 `local` 调度器，并发固定为 1；确保指定设备没有其他计时任务。验证由本 Benchmark 内置 worker 执行，不能另配 `evaluation.verifier`。仅运行可信候选。Python 使用当前系统账户的权限，可以访问该账户的文件与进程。运行模型生成的代码时，使用独立评测账户或主机，并将模型凭据与私有文件保存在其权限范围之外。
 
-kernel worker 按白名单继承 Python 和 CANN 路径、编译器设置、设备绑定等运行时变量。模型密钥应仅由调用模型的进程持有。
+kernel worker 仅继承允许列表中的运行时变量，包括 Python 和 CANN 路径、编译器设置、设备绑定等。模型密钥应仅由调用模型的进程持有。
 
 ```bash
 export KERNEL_EVAL_PYTHON=/absolute/path/to/venv/bin/python

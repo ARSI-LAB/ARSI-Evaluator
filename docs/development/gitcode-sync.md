@@ -11,7 +11,7 @@ GitHub 的 `master` 是源分支。合并 PR 或直接推送到该分支后，Gi
 
 ## GitCode 专属目录
 
-白名单为仓库根目录的 `.atomgit/`，其中包括 [GitCode PR #128](https://gitcode.com/Ascend/AscendAgent-Evaluator/pull/128) 新增的门禁。GitCode 可独立增删该目录下的配置。每批同步以读取到的 GitCode `master` 为基线，原样保留当时的 `.atomgit/`，其余文件与 GitHub 对应提交逐一保持一致。GitHub 提交占用根目录的 `.atomgit` 路径，或 GitCode 在白名单外出现未同步的差异时，工作流报错停止。
+[同步脚本](../../.github/workflows/bridge/git_ops.py)仅允许 GitCode 独立维护仓库根目录的 `.atomgit/`。该目录包含 GitCode PR #128 新增的门禁配置。每批同步以读取到的 GitCode `master` 为基线，原样保留当时的 `.atomgit/`，其余文件与 GitHub 对应提交逐一保持一致。GitHub 提交占用根目录的 `.atomgit` 路径，或 GitCode 在 `.atomgit/` 目录之外存在未同步的差异时，工作流报错停止。
 
 ## 配置成员
 

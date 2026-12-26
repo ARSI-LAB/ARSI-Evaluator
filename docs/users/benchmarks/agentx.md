@@ -1,7 +1,7 @@
 # AgentX Performance Evaluation
 
 > Global service profiling requires `evaluation.profiling.exclusive: true`. Reserve the profiling window for this run and use the same trace directory for all controllers. See [ownership and recovery](../../development/resource-lifecycle.en.md).
-
+>
 > English | [中文](./agentx.zh-CN.md)
 
 Use `evaluation.target`, `evaluation.workload`, `evaluation.concurrency` and `evaluation.collect` to select a load and measurement mode. [Inference workload configuration](./inference-workloads.md)
@@ -298,7 +298,7 @@ The formal pass scrapes the service's `/metrics` every second. Raw JSONL preserv
 | `full` (default with an explicit collect) | Collect all available categories during one diagnostic replay. On the inference node, configure the loopback service endpoint and physical `devices` to collect node resources and msprof HBM and L2 alongside the service profiler. |
 | `timeline` | Enable the vLLM Ascend torch profiler. Set `torch_profiler_dir` in the service's `--profiler-config` and YAML `traceDirectory` to the same shared path. The evaluator calls `/start_profile` and `/stop_profile` and reads newly created ranks. With `engine: sglang` the service receives a per-window output directory. |
 | `compute` | Run on the serving host with a loopback inference endpoint, CANN's `msprof` and `npu-smi` on PATH, and explicit physical `devices`. PipeUtilization reports available Cube, Vector and MTE counters. |
-| `bandwidth`, `cache` | The same setup captures on-chip memory bandwidth or L2Cache statistics. Available fields depend on the device and CANN. Each diagnostic selects one preset. If CANN only exports hits and reallocations on misses, the report preserves those counts and labels the derived fraction as hits / (hits + miss allocations). |
+| `bandwidth`, `cache` | The same setup captures on-chip memory bandwidth or L2 Cache statistics. Available fields depend on the device and CANN. Each diagnostic selects one preset. If CANN only exports hits and reallocations on misses, the report preserves those counts and labels the derived fraction as hits / (hits + miss allocations). |
 
 Full diagnostics use the same service profiler configuration as timeline. Enable `torch_profiler_record_shapes` and `torch_profiler_with_memory` on vLLM Ascend to capture shapes and framework allocation records. A sharded service exercising collectives can also export HCCL evidence. The report and metrics JSON record coverage, sources and missing evidence by category.
 
