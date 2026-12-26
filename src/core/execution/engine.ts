@@ -10,6 +10,7 @@ import type { AttemptKey, AttemptRecord, ResultSnapshot, RunManifest } from "../
 import type { UnitExecutor, UnitJob } from "../contracts/scheduler.js";
 import { fingerprintConfig, fingerprintResumeConfig, hasRunFormat } from "../results/run-manifest.js";
 import { runTask } from "./run-task.js";
+import { RequestBudget } from "../artifacts/request-observations.js";
 import { createUnitPreparer } from "../preparation/materialize-task.js";
 import { preparationConcurrency } from "../preparation/preparation-timeout.js";
 import type { PreparationPipeline } from "../contracts/preparation.js";
@@ -323,6 +324,7 @@ export async function executeEngine({
   };
   let pipeline: PreparationPipeline | undefined;
   let taskQueue: TaskQueue | undefined;
+  const requestBudget = new RequestBudget();
   const pool = new ResourcePool(scopes, signal, (config.experiment.run.cleanupTimeoutSeconds ?? 120) * 1000);
   let poolClosing = false;
   let releaseImages: (() => Promise<void>) | undefined;
@@ -412,6 +414,7 @@ export async function executeEngine({
       dispatched.delete(job.attemptId);
       const record = await runTask(entry, components, source, taskSignal, {
         pool,
+        requestBudget,
         preparationConcurrency: preparationConcurrency(
           Number(config.experiment.scheduler.config.concurrency ?? 1), selected.length),
         ...(config.experiment.run.preparation?.environmentTimeoutSeconds === undefined ? {} : { environmentTimeoutSeconds: config.experiment.run.preparation.environmentTimeoutSeconds }),

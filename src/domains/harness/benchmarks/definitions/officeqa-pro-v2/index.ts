@@ -21,6 +21,7 @@ type Loaded = { questions: Map<string, Question> };
 
 /** Official questions and scorer with parsed JSON or original PDFs, not an image-only harness. */
 export class OfficeQAProV2Benchmark implements HarnessBenchmark {
+  readonly publicEvidence = { prompt: true, attachments: true } as const;
   readonly validateSourceOnCompletedResume = true;
   readonly verificationRuntime: VerificationRuntime;
   private readonly source: DatasetFileSource;

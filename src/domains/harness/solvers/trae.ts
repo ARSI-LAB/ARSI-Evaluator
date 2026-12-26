@@ -1,3 +1,4 @@
+import { observeSnapshot } from "./resources.js";
 import { mergeServers } from "./capabilities.js";
 import { type SkillSnapshot, skillProvenance } from "./resources.js";
 import type { NativeRuntimeProvider } from "../../../runtimes/shared/native-solver-source.js";
@@ -80,6 +81,7 @@ export class TraeSolver implements Solver {
   }
 
   async solve(input: PublicTask, session: EnvironmentSession, context: AttemptContext): Promise<SolveResult> {
+    observeSnapshot(context, this.resources);
     const policy = sessionToolPolicy("trae", this.policy, session);
     const { signal } = context;
     signal.throwIfAborted();

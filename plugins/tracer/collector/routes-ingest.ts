@@ -1,14 +1,16 @@
 /** HTTP routes for ingestion, replay and session browsing. */
 import { execFile } from "node:child_process";
 import { gunzipSync } from "node:zlib";
+import { unlink } from "node:fs/promises";
 import { mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join, resolve, sep } from "node:path";
+import { isAbsolute, join, resolve, sep } from "node:path";
 
 import { exportAnalysis } from "./analysis-service.js";
 import { dirRoots, findDirByName, hasResults } from "./discovery.js";
-import { collectDirEntries, importStatic, parseFilesPayload } from "./importer.js";
-import { enqueue, spoolDir, spoolWrite } from "./ingest.js";
+import { importDirectory, importStatic, parseFilesPayload } from "./importer.js";
+import { observationBatch } from "../observations.js";
+import { broadcast, enqueue, releaseSpool, spoolDir, spoolWrite } from "./ingest.js";
 import { type Lang, langOfHeaders, msg } from "./i18n.js";
 import * as LLM from "./llm-analysis.js";
 import { RT, authorized, type Subscriber } from "./runtime.js";
@@ -25,15 +27,26 @@ function requestLang(ctx: {
 
 /** Bounded SSE backlog: a slow browser must not grow collector memory without limit. */
 class SseClient implements Subscriber {
-  private readonly queue: unknown[] = [];
+  private readonly queue: Array<{ event: unknown; bytes: number }> = [];
+  private bytes = 0;
   private resume: (() => void) | null = null;
   closed = false;
 
-  constructor(private readonly capacity: number) {}
+  constructor(private readonly capacity: number, private readonly epoch: string | null,
+    private readonly session: string | null, private readonly summaries: boolean) {}
 
   push(event: unknown): boolean {
-    if (this.closed || this.queue.length >= this.capacity) return false;
-    this.queue.push(event);
+    if (this.closed) return false;
+    const data = event as Obj;
+    if ((this.epoch && this.epoch !== data.epoch) || (this.session && this.session !== data.session)) return true;
+    const update = this.summaries && data.kind === "trajectory" ? { epoch: data.epoch, kind: "observations", cursor: data.cursor } : data;
+    const bytes = typeof update.text === "string" ? Buffer.byteLength(update.text) + 256 : 256;
+    if (this.queue.length >= this.capacity || this.bytes + bytes > 16 * 1024 * 1024) {
+      this.close();
+      return false;
+    }
+    this.bytes += bytes;
+    this.queue.push({ event: update, bytes });
     this.resume?.();
     return true;
   }
@@ -43,9 +56,15 @@ class SseClient implements Subscriber {
     this.resume?.();
   }
 
+  private take(): { event: unknown } {
+    const entry = this.queue.shift()!;
+    this.bytes -= entry.bytes;
+    return { event: entry.event };
+  }
+
   /** Next event, or null on timeout (used to emit keep-alive pings). */
   async next(timeoutMs: number): Promise<{ event: unknown } | null> {
-    if (this.queue.length > 0) return { event: this.queue.shift() };
+    if (this.queue.length > 0) return this.take();
     if (this.closed) return null;
     return new Promise(resolveNext => {
       let done = false;
@@ -58,7 +77,7 @@ class SseClient implements Subscriber {
       };
       const timer = setTimeout(() => finish(null), timeoutMs);
       this.resume = () => {
-        if (this.queue.length > 0) finish({ event: this.queue.shift() });
+        if (this.queue.length > 0) finish(this.take());
         else if (this.closed) finish(null);
       };
     });
@@ -66,16 +85,36 @@ class SseClient implements Subscriber {
 }
 
 function sse(event: string, data: unknown): string {
-  return `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+  const cursor = (data as Obj).cursor;
+  const id = typeof cursor === "number" ? "id: " + RT.st.streamId + "/" + cursor + "\n" : "";
+  return id + `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
 }
 
 export function registerIngestRoutes(router: Router): void {
+  // Transient snapshots do not need a second, append-only spool. A single SQL
+  // transaction acknowledges each batch. Only a small invalidation goes to SSE.
+  router.post("/v1/observations", async ctx => {
+    if (!authorized(ctx.req)) return unauthorized();
+    if (!RT.store) return replyJson({ error: "store disabled" }, 503);
+    const raw = await ctx.body();
+    if (raw.length > Math.min(RT.cfg.maxBody, 4 * 1024 * 1024)) return replyJson({ error: "too large" }, 413);
+    let batches;
+    try {
+      const input: unknown = JSON.parse(raw.toString("utf8"));
+      if (!Array.isArray(input) || !input.length || input.length > 512) throw Error();
+      batches = input.map(observationBatch);
+    } catch { return replyJson({ error: "bad observations" }, 400); }
+    const previews = new Set(batches.filter(batch => batch.previews).map(batch => batch.key.runId));
+    for (const epoch of RT.db.observe(batches)) broadcast({ kind: previews.has(epoch) ? "evidence" : "observations", epoch });
+    return replyJson({ accepted: batches.length });
+  });
+
   router.post("/v1/ingest", async ctx => {
     if (!authorized(ctx.req)) return unauthorized();
     let raw = await ctx.body();
     if (String(ctx.req.headers["content-encoding"] ?? "").toLowerCase() === "gzip") {
       try {
-        raw = gunzipSync(raw);
+        raw = gunzipSync(raw, { maxOutputLength: RT.cfg.maxBody });
       } catch {
         return replyJson({ error: "bad gzip" }, 400);
       }
@@ -93,7 +132,10 @@ export function registerIngestRoutes(router: Router): void {
       return replyJson({ error: "spool unavailable", detail: String(error) }, 503);
     }
     RT.st.metrics.received_lines += lines.length;
-    if (!enqueue(path)) {
+    if (!enqueue(path, ctx.query("epoch"))) {
+      if (!RT.st.queued.has(path)) {
+        await unlink(path).then(() => releaseSpool(path), () => {});
+      }
       RT.st.metrics.rejected_429 += 1;
       return replyJson({ error: "backpressure" }, 429, { "retry-after": "1" });
     }
@@ -147,7 +189,7 @@ export function registerIngestRoutes(router: Router): void {
     let root: string | null = null;
     if (raw) {
       const expanded = expandUser(raw);
-      if (!expanded.startsWith("/") || !isDir(expanded)) {
+      if (!isAbsolute(expanded) || !isDir(expanded)) {
         return replyJson(
           { error: msg(lang, `Directory does not exist (an absolute server path is required): ${raw}`, `目录不存在（需要服务器上的绝对路径）：${raw}`) },
           400,
@@ -165,7 +207,9 @@ export function registerIngestRoutes(router: Router): void {
     } else {
       return replyJson({ error: msg(lang, "dir or name is required", "需要 dir 或 name") }, 400);
     }
-    const result = await importStatic(collectDirEntries(root), String(body.epoch ?? "").trim(), basename(root));
+    let result;
+    try { result = await importDirectory(root, String(body.epoch ?? "").trim()); }
+    catch { return replyJson({ error: "Cannot verify run identity or registered evidence" }, 400); }
     // Offline imports skip the plugin export hook, so persist results here.
     const epochs = Array.isArray(result.epochs) && result.epochs.length > 0 ? result.epochs : [result.epoch];
     for (const epoch of epochs) {
@@ -205,7 +249,9 @@ export function registerIngestRoutes(router: Router): void {
     }
     const files = body?.files;
     if (!Array.isArray(files) || files.length === 0) return replyJson({ error: msg(lang, "No files received", "没有收到文件") }, 400);
-    const entries = parseFilesPayload(files);
+    let entries;
+    try { entries = parseFilesPayload(files); }
+    catch { return replyJson({ error: "Cannot verify uploaded run identity or registered evidence" }, 400); }
     if (entries.length === 0) {
       return replyJson(
         { error: msg(lang, "No recognizable summary or ATIF trajectory", "没有可识别的摘要或 ATIF 轨迹") },
@@ -225,16 +271,23 @@ export function registerIngestRoutes(router: Router): void {
       connection: "keep-alive",
       "x-accel-buffering": "no",
     });
-    const client = new SseClient(RT.cfg.subQueue);
+    const summaries = ctx.query("metrics") === "1";
+    const client = new SseClient(RT.cfg.subQueue, epoch, session, summaries);
+    const [stream, number] = String(ctx.req.headers["last-event-id"] ?? "").split("/");
+    const last = Number(number);
+    const recent = RT.st.recent.toArray();
+    const resume = stream === RT.st.streamId && Number.isSafeInteger(last) && last >= (recent[0]?.cursor ?? 1) - 1 && last <= RT.st.cursor;
+    const changed = resume ? [...new Set(recent.filter(item => item.cursor > last && (!epoch || item.epoch === epoch))
+      .flatMap(item => item.session ? [item.session] : []))] : undefined;
     RT.st.subscribers.add(client);
-    ctx.req.on("close", () => {
+    ctx.res.on("close", () => {
       client.close();
       RT.st.subscribers.delete(client);
     });
 
     const burst: string[] = [": connected\n\n", `: ${" ".repeat(2048)}\n\n`];
     let count = 0;
-    for (const trace of RT.db.replayTraces(session, epoch, RT.cfg.replayMax)) {
+    for (const trace of RT.db.replayTraces(session, epoch, RT.cfg.replayMax, summaries, changed)) {
       const payload = trace.payload;
       burst.push(
         sse("ingest", {
@@ -248,7 +301,7 @@ export function registerIngestRoutes(router: Router): void {
       );
       count += 1;
     }
-    if (count === 0) {
+    if (!resume && !summaries && count === 0) {
       for (const [sessionId, cached] of RT.st.sessions) {
         if (session && sessionId !== session) continue;
         if (epoch && cached.epoch !== epoch) continue;
@@ -269,17 +322,32 @@ export function registerIngestRoutes(router: Router): void {
       }
     }
     // Empty replay: tell the client explicitly instead of showing a blank page.
-    if (count === 0) burst.push(sse("replay_empty", { epoch, session }));
-    ctx.res.write(burst.join(""));
-
+    if (!resume && !summaries && count === 0) burst.push(sse("replay_empty", { epoch, session }));
+    burst.push(sse("checkpoint", { epoch, cursor: RT.st.cursor }));
+    const send = async (text: string) => {
+      if (ctx.res.destroyed || ctx.res.write(text)) return;
+      await new Promise<void>(resolve => {
+        const resume = () => {
+          clearTimeout(timeout);
+          ctx.res.off("drain", resume);
+          ctx.res.off("close", resume);
+          resolve();
+        };
+        const timeout = setTimeout(() => { ctx.res.destroy(); resume(); }, 10000);
+        ctx.res.once("drain", resume);
+        ctx.res.once("close", resume);
+      });
+    };
     void (async () => {
+      for (const block of burst) { if (client.closed) break; await send(block); }
+      burst.length = 0;
       while (!client.closed) {
         const next = await client.next(5000);
         if (client.closed) break;
-        ctx.res.write(next === null ? ": ping\n\n" : sse("ingest", next.event));
+        await send(next === null ? ": ping\n\n" : sse("ingest", next.event));
       }
       ctx.res.end();
-    })();
+    })().catch(() => ctx.res.destroy());
     return undefined;
   });
 
@@ -325,7 +393,7 @@ export function registerIngestRoutes(router: Router): void {
       });
     }
     const cached = RT.st.sessions.get(sid);
-    if (cached === undefined) return replyJson({ error: "not found" }, 404);
+    if (!cached || (epoch && cached.epoch !== epoch)) return replyJson({ error: "not found" }, 404);
     const all = cached.batches.toArray();
     const batches = all.slice(offset, offset + limit);
     return replyJson({

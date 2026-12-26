@@ -1,3 +1,4 @@
+import { observeSnapshot } from "./resources.js";
 import { mergeServers } from "./capabilities.js";
 import { type SkillSnapshot, skillProvenance } from "./resources.js";
 import type { NativeRuntimeProvider } from "../../../runtimes/shared/native-solver-source.js";
@@ -76,6 +77,7 @@ export class NativeCodeSolver implements Solver {
   }
 
   async solve(input: PublicTask, session: EnvironmentSession, context: AttemptContext): Promise<SolveResult> {
+    observeSnapshot(context, this.resources);
     context.signal.throwIfAborted();
     const { model, auth } = this.binding;
     if (auth && (!auth.value.trim() || /[\r\n\0]/u.test(auth.value))) throw new EvaluatorError("MODEL_AUTH_FAILED", `${this.name} requires a non-empty, single-line API key`);

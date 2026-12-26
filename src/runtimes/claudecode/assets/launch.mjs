@@ -73,7 +73,7 @@ try {
   // SUBPROCESS_ENV_SCRUB forces the pinned CLI back to its default approval
   // mode. Keep the real credential in this relay on every operating system.
   const messages = new Map();
-  if (!input.native) relay = await startPolicyRelay({
+  if (!input.native) relay = await startPolicyRelay({ reportObservations: true,
     onMessageUsage: (id, usage) => messages.set(id, usage), outputDir: input.outputDir, captureUsage: true, disableHostedSearch: input.toolPolicy?.webSearch === "disabled",
     disableWebFetch: policy.webFetch === "disabled", disableMcp: policy.mcp === "disabled", disableBuiltinTools: input.toolPolicy?.tools === "none", api: "anthropic-messages", baseUrl,
     apiKey, token: relayKey, maxTokens });

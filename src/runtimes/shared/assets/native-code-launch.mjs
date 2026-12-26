@@ -50,7 +50,7 @@ export async function launchCodeCli({ entry, native = false, enforceMaxTurns = f
   let options;
   try {
     resources = await taskServers(input, entry.includes("opencode-ai"));
-    if (!input.native) relay = await startPolicyRelay({ outputDir: input.outputDir,
+    if (!input.native) relay = await startPolicyRelay({ reportObservations: true, outputDir: input.outputDir,
       api: input.api, baseUrl: input.baseUrl, apiKey: input.apiKey, token: input.token, maxTokens: input.maxTokens,
       completeWebTools: resources.completeWebTools, disableBuiltinTools: input.toolPolicy.tools === "none", disableMcp: input.toolPolicy.mcp === "disabled",
       isMcpTool: name => options?.isMcpTool ? options.isMcpTool(name) : name.startsWith("mcp__"),

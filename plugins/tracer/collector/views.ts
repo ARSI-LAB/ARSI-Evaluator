@@ -1,7 +1,10 @@
 /** HTML rendering: the live dashboard and the offline single-file snapshot. */
+import { randomBytes } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { feedbackPayload } from "./routes-query.js";
+import { runMetrics } from "./run-metrics.js";
+import { sanitizeSnapshot, type SnapshotDisclosure } from "./snapshot-privacy.js";
 import { RT } from "./runtime.js";
 import { replyJson, type Reply } from "./server.js";
 
@@ -9,7 +12,7 @@ const CSS_SLOT = "<!-- VIEW_CSS -->";
 const JS_SLOT = "<!-- VIEW_JS -->";
 
 /** Loaded in order into one script block, so globals stay shared. */
-const JS_FILES = ["i18n.js", "core.js", "traj.js", "metrics.js", "feedback.js", "app.js"] as const;
+const JS_FILES = ["i18n.js", "core.js", "traj.js", "metrics.js", "feedback.js", "observations.js", "evidence.js", "app.js"] as const;
 
 /** Live SSE bootstrap; the escapes are resolved by the browser, not by this module. */
 const LIVE_BOOTSTRAP = String.raw`
@@ -21,11 +24,12 @@ const LIVE_BOOTSTRAP = String.raw`
   var epoch=qs.get("epoch")||"";
   var n=0;
   var es=null;
+  var metricsOnly=false;
   var hideT=null;
   var pill=document.createElement("div");
   pill.style.cssText="position:fixed;right:12px;bottom:12px;z-index:99999;padding:4px 10px;border-radius:12px;font:13px/1.6 ui-monospace,Menlo,monospace;background:#21262d;color:#8b949e;border:1px solid #30363d;display:none;transition:opacity .5s";
   var tr=typeof window.T==="function"?window.T:function(s){return s;};
-  pill.title=tr("SSE live push: events from a running evaluation are appended without a refresh");
+  pill.title=tr("Evaluation events appear automatically as the run progresses.");
   document.body.appendChild(pill);
   // The badge only appears for live events; replay and history stay silent.
   function showPill(txt,color){pill.textContent=txt;pill.style.color=color;pill.style.display="block";pill.style.opacity="1";clearTimeout(hideT);hideT=setTimeout(function(){pill.style.opacity="0";},8000);}
@@ -33,7 +37,8 @@ const LIVE_BOOTSTRAP = String.raw`
   function handle(e){
     var m;try{m=JSON.parse(e.data);}catch(err){console.warn("[live] bad json",err);return;}
     if(epoch&&m.epoch!==epoch){console.log("[live] skip epoch",m.epoch,"current",epoch);return;}
-    if(m.text!=null&&typeof window.ingest==="function"){try{window.ingest(m.text,true);}catch(err){console.warn("[live] ingest failed",err);}}
+    if(m.text!=null&&typeof window.ingest==="function"){try{window.ingest(m.text,true,m.session);}catch(err){console.warn("[live] ingest failed",err);}}
+    if(!m.replay&&window.__observationsChanged)window.__observationsChanged(m.kind);
     if(m.replay)return;
     n++;
     var steps=typeof window.__stepCount==="function"?window.__stepCount():null;
@@ -47,15 +52,18 @@ const LIVE_BOOTSTRAP = String.raw`
     // otherwise a refresh would leave a single trajectory in the list.
     var p=[];
     if(epoch)p.push("epoch="+encodeURIComponent(epoch));
+    metricsOnly=typeof TAB!=="undefined"&&TAB==="met";
+    if(metricsOnly)p.push("metrics=1");
     var url="/v1/stream"+(p.length?"?"+p.join("&"):"");
     es=new EventSource(url);
-    es.addEventListener("open",function(){console.log("[live] connected",url);});
+    es.addEventListener("open",function(){if(window.__observationsChanged)window.__observationsChanged();console.log("[live] connected",url);});
     es.addEventListener("error",function(){showPill(tr("\u25cb live: reconnecting…"),"#d29922");console.log("[live] reconnecting");});
     es.addEventListener("ingest",handle);
     es.addEventListener("replay_empty",function(){if(typeof window.__emptyEpoch==="function")window.__emptyEpoch(tag());});
     es.onmessage=handle;
   }
   window.__liveConnect=function(ep){epoch=ep||"";connect();};
+  window.__traceSubscription=function(tab){if(es&&metricsOnly!==(tab==="met"))connect();};
   window.__clearSession=function(){session="";};
   // Follow the newest epoch unless the user picked one explicitly.
   function pollLatest(){
@@ -104,13 +112,20 @@ function sourceStamp(paths: string[]): string {
   return paths.map(path => String(statSync(path).mtimeMs)).join("|");
 }
 
-function compose(snapshotScript = ""): string {
+function compose(payload?: string): string {
   const directory = viewDir();
   const read = (name: string): string => readFileSync(join(directory, name), "utf8");
+  // Recorded messages and tool output can contain arbitrary markup. An offline
+  // snapshot needs only its own two scripts, inline styling and data images.
+  const nonce = payload === undefined ? "" : randomBytes(18).toString("base64");
+  const script = nonce ? `<script nonce="${nonce}">` : "<script>";
+  const snapshotScript = nonce ? `${script}window.__SNAPSHOT__=${payload};</script>\n` : "";
+  const policy = nonce ? `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'"/>` : "";
   // Function replacements keep "$" sequences in the payload literal.
   const html = read("index.html")
+    .replace("<head>", () => `<head>${policy}`)
     .replace(CSS_SLOT, () => `<style>\n${read("view.css")}\n</style>`)
-    .replace(JS_SLOT, () => `${snapshotScript}<script>\n${JS_FILES.map(read).join("\n")}\n</script>`);
+    .replace(JS_SLOT, () => `${snapshotScript}${script}\n${JS_FILES.map(read).join("\n")}\n</script>`);
   return html;
 }
 
@@ -135,10 +150,11 @@ export function renderLivePage(): string {
   return PAGE_CACHE.html;
 }
 
-/** Inlines the snapshot payload; "</" is escaped so data cannot close the script block early. */
+/** Avoid both script end tags and the HTML parser's escaped script states in captured code. */
 export function renderSnapshot(snapshot: unknown): string {
-  const payload = JSON.stringify(snapshot).replaceAll("</", "<\\/");
-  return compose(`<script>window.__SNAPSHOT__=${payload};</script>\n`);
+  const payload = JSON.stringify(snapshot).replaceAll("<", "\\u003c")
+    .replaceAll("\u2028", "\\u2028").replaceAll("\u2029", "\\u2029");
+  return compose(payload);
 }
 
 export function index(): Reply {
@@ -149,27 +165,35 @@ export function index(): Reply {
 }
 
 /** Single-file HTML snapshot with feedback and trace payloads inlined. */
-export function exportSnapshot(epoch: string, traces: boolean, lang: "en" | "zh" = "en"): Reply {
+export function exportSnapshot(epoch: string, traces: boolean, lang: "en" | "zh" = "en",
+  disclosure: SnapshotDisclosure = "full"): Reply {
   if (RT.store === null) return replyJson({ error: "store disabled" }, 503);
-  const result = feedbackPayload(epoch, null, lang);
+  const result = feedbackPayload(epoch, null, lang, true);
   if (!result.ok) return replyJson({ error: result.error }, result.status);
   const feedback = result.body;
   const conclusion = asObject(feedback.conclusion);
-  const snapshot: Record<string, unknown> = {
-    epoch: feedback.epoch ?? epoch,
+  const runId = String(feedback.epoch ?? epoch);
+  const snapshot = sanitizeSnapshot({
+    epoch: runId,
     exported_at: new Date().toISOString().replace(/\.\d{3}Z$/u, "Z"),
     schema_version: conclusion.schema_version,
     rules_version: asObject(conclusion.engine).rules_version,
     feedback,
-  };
-  if (traces) snapshot.docs = RT.db.listTraces(String(snapshot.epoch)).map(row => row.payload);
-  const short = String(snapshot.epoch).slice(0, 8);
+    rewards: RT.db.attemptLabels(runId, traces),
+    observations: runMetrics(RT.db, runId, { limit: 200 }),
+  }, {
+    disclosure,
+    traces: traces ? RT.db.listTraces(runId) : null,
+    secrets: [RT.cfg.token, process.env.TRACER_LLM_API_KEY, process.env.MODEL_API_KEY],
+  });
+  const short = String(snapshot.epoch).slice(0, 8).replace(/[^\w-]/gu, "_");
+  const mode = !traces ? "metrics" : disclosure === "full" ? "full" : "redacted";
   return {
     text: renderSnapshot(snapshot),
     headers: {
       "cache-control": "no-store",
       "content-type": "text/html; charset=utf-8",
-      "content-disposition": `attachment; filename="tracer-${short}-snapshot.html"`,
+      "content-disposition": `attachment; filename="tracer-${short}-snapshot-${mode}.html"`,
     },
   };
 }

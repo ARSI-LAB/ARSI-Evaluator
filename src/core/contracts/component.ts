@@ -27,6 +27,9 @@ export function selectedRuntimeSlot(slots: ComponentSlots, selections: Record<st
 }
 
 export type AttemptContext = {
+  /** Best-effort, domain-validated metadata. Never send request bodies or environment paths. */
+  observeRuntime?: (event: import("./task.js").JsonValue) => void;
+  observeModelRequest?: import("./observations.js").ModelObserver;
   resources?: import("./resources.js").ResourceScopeManager;
   key: AttemptKey;
   paths: RuntimePaths;

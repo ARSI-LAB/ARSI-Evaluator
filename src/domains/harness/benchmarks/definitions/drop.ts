@@ -29,6 +29,7 @@ function flattenDocument(value: JsonValue, selection: string): BenchmarkRecord[]
 }
 
 export const dropDefinition: BenchmarkDefinition = {
+  publicEvidence: { prompt: true, attachments: true, scoringId: "drop.v1" },
   name: "drop",
   selections: ["test"],
   transformRows(rows) {

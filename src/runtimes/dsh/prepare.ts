@@ -25,7 +25,7 @@ import { parseDshFields } from "./profile-fields.js";
 import { runtimeProcessEnvironment } from "../../infrastructure/process/local.js";
 import { localDshMedia, localDshLauncher, type LocalDsh } from "./local-runtime.js";
 
-import { type HarnessPreparation, checkStagedDigest, attemptHome, writeHomeConfig, preparedAttempt } from "../shared/preparation-state.js";
+import { type HarnessPreparation, observedInstallation, attemptHome, writeHomeConfig, preparedAttempt } from "../shared/preparation-state.js";
 export async function prepareDsh(
   preparation: HarnessPreparation<{ dshhome?: string; dshprofile?: string }> & { localDsh?: LocalDsh; dshEntry?: string; dshSdkBase?: string },
   session: EnvironmentSession,
@@ -117,7 +117,7 @@ export async function prepareDsh(
     const profileFields = profileText === undefined ? [] : parseDshFields(profileText, true);
     if (!local && preparation.path) await session.upload(preparation.path, resources, context.signal);
     const staged = await cliJson(start, command([resources, home, candidate.digest, profile]), context.signal);
-    const { plugins } = checkStagedDigest(candidate, staged);
+    const { plugins } = observedInstallation(context, preparation, candidate, staged);
     const installed = { ...candidate, home, profile, pluginsStaged: plugins };
     await mkdir(context.paths.execution, { recursive: true });
     const modelFile = join(context.paths.execution, "model.patch.yaml");
@@ -275,7 +275,7 @@ export async function prepareDsh(
         );
       },
       (handle, solveContext, signal, input) => input.attachments?.length
-        ? consumePiRunner(handle, preparation.auth.value, join(solveContext.paths.execution, "stderr.log"), signal, solveContext.warning, solveContext.activity)
+        ? consumePiRunner(handle, preparation.auth.value, join(solveContext.paths.execution, "stderr.log"), signal, solveContext.warning, solveContext.activity, solveContext.observeModelRequest, solveContext.observeRuntime)
         : consumeDsh(handle, { ...solveContext, signal, environment: session, modelName: preparation.model.name }, preparation.auth.value),
       ["text", "image"],
     );

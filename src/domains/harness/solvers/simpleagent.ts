@@ -1,3 +1,4 @@
+import { observeTree } from "../../../runtimes/shared/resource-observations.js";
 import { inspect } from "../../../runtimes/pi/assets/resources.mjs";
 import { parseAgentOptions, type AgentLimits } from "./agent-limits.js";
 import { loadAttachments } from "../../../runtimes/multimodal/input.js";
@@ -92,6 +93,7 @@ function mappedModel(session: EnvironmentSession, model: ModelConfig): ModelConf
 export class SimpleAgentSolver implements Solver {
   readonly inputModalities = ["text", "image"] as const;
   private staged: Promise<StagedPiResources> | undefined;
+  private inventory?: Awaited<ReturnType<typeof inspect>>;
 
   constructor(
     private readonly model: ModelConfig,
@@ -105,9 +107,8 @@ export class SimpleAgentSolver implements Solver {
       this.provenance = async signal => {
         signal.throwIfAborted();
         const staged = await this.stage(signal);
-        const resources = staged
-          ? { solverResourceContent: (await inspect(staged.resourcePath)).digest }
-          : {};
+        if (staged) this.inventory = await inspect(staged.resourcePath);
+        const resources = this.inventory ? { solverResourceContent: this.inventory.digest } : {};
         if (selectedSdk) {
           const selected = await selectedSdk.get(await this.baseInstallation(signal), signal);
           return { ...resources, piSdkVersion: selected.version, runtimeContent: selected.identity,
@@ -154,6 +155,7 @@ export class SimpleAgentSolver implements Solver {
   }
 
   async prepare(session: EnvironmentSession, context: AttemptContext): Promise<PreparedSolver> {
+    if (this.inventory) observeTree(context, this.inventory, "user", "configured");
     const runner = this.runner(session, context.signal);
     return {
       solve: (input, solveContext) => this.execute(input, session, runner, solveContext),
@@ -232,7 +234,7 @@ export class SimpleAgentSolver implements Solver {
       context.signal,
     );
     try {
-      return await consumePiRunner(handle, this.auth.value, join(context.paths.execution, "stderr.log"), context.signal, context.warning, context.activity);
+      return await consumePiRunner(handle, this.auth.value, join(context.paths.execution, "stderr.log"), context.signal, context.warning, context.activity, context.observeModelRequest, context.observeRuntime);
     } catch (error) {
       if (error instanceof PiRunnerError) throw new SimpleAgentError(error.code, error.message.replace(`${error.code}: `, ""), { cause: error });
       throw error;

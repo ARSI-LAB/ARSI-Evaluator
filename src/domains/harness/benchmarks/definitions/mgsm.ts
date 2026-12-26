@@ -6,6 +6,7 @@ import { MGSM_INSTRUCTIONS, MGSM_ANSWER_PREFIXES } from "./prompts.js";
 const LANGUAGES = ["en", "de", "fr", "es", "ru", "zh", "ja", "th", "te", "bn", "sw"] as const;
 
 export const mgsmDefinition: BenchmarkDefinition = {
+  publicEvidence: { prompt: true, attachments: true, scoringId: "mgsm.v1" },
   name: "mgsm",
   selections: LANGUAGES,
   prepare(id, { value, selection: language }, index) {

@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { analyzeEpochTask } from "./analysis-service.js";
-import { purgeRetention, spoolDir } from "./ingest.js";
+import { broadcast, purgeRetention, spoolDir } from "./ingest.js";
 import { langOfHeaders, msg } from "./i18n.js";
 import { pending } from "./llm-analysis.js";
 import { RT, authorized } from "./runtime.js";
@@ -26,15 +26,20 @@ export function registerRunRoutes(router: Router): void {
     const body = await ctx.json<Obj>();
     const epoch = body?.epoch;
     if (!epoch) return replyJson({ error: "epoch required" }, 400);
-    RT.db.upsertRun(
-      String(epoch),
-      (body.candidate_id ?? null) as string | null,
-      (body.parent_id ?? null) as string | null,
-      body.fingerprint ?? null,
-      body.config !== null && typeof body.config === "object" && !Array.isArray(body.config)
-        ? (body.config as Obj)
-        : null,
-    );
+    const db = RT.db;
+    db.write(() => {
+      db.upsertRun(
+        String(epoch),
+        (body.candidate_id ?? null) as string | null,
+        (body.parent_id ?? null) as string | null,
+        body.fingerprint ?? null,
+        body.config !== null && typeof body.config === "object" && !Array.isArray(body.config)
+          ? (body.config as Obj)
+          : null,
+      );
+      if (body.running === true) db.resumeRun(String(epoch));
+    });
+    if (body.running === true) broadcast({ epoch, kind: "start" });
     return replyJson({ ok: true, epoch });
   });
 
@@ -73,13 +78,14 @@ export function registerRunRoutes(router: Router): void {
   router.post("/v1/runs/:epoch/finish", async ctx => {
     if (!authorized(ctx.req)) return unauthorized();
     if (RT.store === null) return storeDisabled();
-    await ctx.body();
+    const body = await ctx.json<Obj>();
     const epoch = ctx.params.epoch!;
     // The client exports signals/conclusion as soon as this responds, so the
     // spooled evidence has to be in SQLite first; otherwise a backlog silently
     // drops the last batches from the exported analysis.
-    await RT.st.queue.whenIdle();
-    const run = RT.store.finishRun(epoch);
+    await RT.st.waitForRun(epoch);
+    const run = RT.store.finishRun(epoch, body.incomplete === true);
+    broadcast({ epoch, kind: "finish" });
     // analysis_pending tells callers to keep polling /v1/feedback for LLM results.
     const pendingAnalysis = pending(RT.store, epoch);
     void analyzeEpochTask(epoch);

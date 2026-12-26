@@ -3,6 +3,7 @@ import { object, required, task } from "./records.js";
 import { scoreHealthBench } from "./scoring/judge.js";
 
 export const healthbenchDefinition: BenchmarkDefinition = {
+  publicEvidence: { prompt: true, attachments: true },
   name: "healthbench",
   selections: ["test"],
   prepare(id, { value }, index) {

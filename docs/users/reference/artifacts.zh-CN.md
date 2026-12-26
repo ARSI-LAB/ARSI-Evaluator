@@ -45,6 +45,30 @@ flowchart TD
 - `files.json` 版本为 3。`files[]` 保存相对尝试目录的路径、大小和 SHA-256。按 `kind`、`format`、`stage` 查找证据。标准轨迹用 `trajectory` 和 `atif`，`sessionPath` 指向原始会话。优先用 `primary` 标明的合并轨迹。`missing[]` 保留原因及已登记的要求。超时或取消不撤销要求。
 - `results.jsonl` 每行格式版本为 2，按清单顺序保存 `unitId`、`dimensions`、`attemptId`、`attemptCount`、`executionStatus`、`assessment`、`durationMs`、`collection`、`errorCodes` 和相对运行目录的 `path`。没有已提交结果时状态为 `pending`，尝试 ID 与路径为空。远端回传状态见可选的 `remoteStatus`。索引在收尾和离线重建时生成，执行中请看进度事件。
 
+### 请求观测
+
+每次尝试至多一份请求摘要。先读 `files.json` 的可选字段 `inlineObservations`。缺少该字段时，按 `kind=runtime-observations`、`format=jsonl`、`required=false` 查找独立文件。两者互斥。旧版独立文件可继续导入。使用新版 Collector 读取内联摘要。
+
+本地 Store 只在原始 JSONL 和序列化后的整个清单都不超过 4 KiB，且编码后数据不超过 2,048 个字符时考虑内联。`format=jsonl+deflate-raw+base64` 表示将 JSONL 做原始 DEFLATE 压缩后编码。对 `data` 做 Base64 解码后，按压缩字节核对 `size` 和 `sha256`，解压上限为 4 KiB。SDK 可用 `parseObservations(inlineObservationText(entry), key)` 校验并读取。大摘要和未开启该能力的 Store 沿用独立文件。
+
+两种载体使用相同的 JSONL。首行包含 `schemaVersion=1`、`key`（Run、Unit、Attempt）、省略的请求数 `dropped` 和去掉间隔直方图的请求数 `reduced`。其后每行对应一个请求 ID 的最后状态。只有首事件、耗时、状态、计数和可得的用量，不复制请求或响应正文。
+
+`source` 标明采集方式。`pi` 对应“SDK 层采集”，`relay` 对应“HTTP 层采集”。`startedAt` 是 Unix 毫秒，耗时在采集进程用单调时钟计算。流模式 `events` 支持完整事件统计，`prefix` 只观察响应前缀，`none` 表示非流式，`unknown` 表示尚未确认。缺失字段不补零。未结束的请求在封存时标为 `interrupted`。有间隔样本时，`gaps` 的 12 桶分别表示不超过 1、2、4、8、16、32、64、128、256、512、1024 毫秒和更长的互斥区间。
+
+`piTurn` 从 1 开始对普通 SDK 回复编号，含重试。能单独识别的压缩摘要调用另行记录。`agentOffsetMs` 是相对首次调用的单调时钟偏移。`answerCandidate` 只在结束时没有工具调用，且正常停止或长度截断时出现。Collector 从完整序列确定最终轮，将该轮的 `agentOffsetMs` 与 `firstTextMs` 相加，得到尝试级 `finalTextMs`。计算不依赖跨进程时间戳。
+
+当前每次尝试最多保留 4,096 条请求，文件上限为 2 MiB。超出文件上限时先省略间隔直方图，再省略请求。分析分位数时请同时检查 `reduced` 与 `dropped`。
+
+没有观测时不产生该文件。可用空间不足、暂存写入超时或封存失败时 `result.json` 记录 `RUNTIME_OBSERVATIONS_INCOMPLETE` 警告，不影响判分和正式采集分组。已登记文件仍按清单校验大小和 SHA-256。查看方法见 [Tracer](../tracer.zh-CN.md#实时查看与离线复查)。
+
+### 可选的 Harness 观测
+
+一次已提交的尝试至多登记一份 `kind=harness-observations`、`format=json`、`required=false` 的文件。按 `files.json` 查找并核验大小、SHA-256 和完整尝试键。文件自带 `schemaVersion=1`，包含 `key`、按执行顺序记录的 `inputs`、`events`、丢弃计数与受影响步骤 `dropped`，以及可选的评分与验证声明。文件不复制完整 ATIF、模型请求正文、Skill 原文或验证日志。运行清单和尝试仍为 v4，文件清单为 v3，结果索引为 v2。
+
+`events` 中的 `context` / `compaction` 可携带触发原因、状态、起止计时依据、摘要调用数、压缩前 Token、压缩后估计值和原生会话用量。一次活动可含多次摘要调用。紧随成功压缩的助手结束事件可以带 `inputAfterCompaction`，表示该回复实际报告的输入。事件不保存摘要正文。实时阶段和预览序号仅供 Collector 暂存，正式文件不保存预览副本。
+
+题库声明允许公开的内容。单步题面已保存在结果里时，可按摘要引用。原有 `includeTaskAnswer` 单独控制结果中的披露。已提交的证据只记录实际交付给 Solver 的输入。实时预览只包含进入准备阶段的步骤。可选文件封存失败产生 `OPTIONAL_EVIDENCE_INCOMPLETE` 警告，不新增必需收集分组。旧运行缺少的观测保持未知。可直接用[只读 SDK](../sdk.zh-CN.md#按题读取-harness-评测证据)查询，无需启动 Collector。
+
 ### 从一行索引找到证据
 
 以 GSM8K 的 `test:0` 为例，下面简化了执行编号和耗时。冒号被替换，框架加上了短摘要。读取程序直接使用 `path`。

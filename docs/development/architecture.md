@@ -50,6 +50,8 @@ core 的契约位于 `contracts/`；执行在 `execution/`，准备在 `preparat
 
 使用模型的运行时可以发布 ATIF 轨迹。内核校验产物身份并建立文件清单，Harness 负责汇总多步用量。Tracer 读取当前结果和 ATIF 文档。原始 `session.jsonl` 仅供诊断。
 
+请求观测沿 [ModelObserver](../../src/core/contracts/observations.ts) 回传。Pi 和 Model Relay 在源端计时，发送状态变化和限频的累计进度。[RequestRecorder](../../src/core/artifacts/request-observations.ts) 按尝试保存有界摘要，在正式证据发布后、Store 提交前封存可选摘要。支持内联的 Store 可在文件清单中保存小摘要，较大摘要沿用独立 JSONL。采集不依赖 Tracer。启用 `--tracer` 时，[Store 装饰器](../../plugins/tracer/store.ts) 合并实时副本，异步上传已提交证据。Collector 按请求 ID 和修订号更新 SQLite，封存时在同一事务中删除多余预览并校正有差异的记录。Pi 最终轮首正文按完整的已封存请求序列和已提交的尝试计算。指标页通过 SSE 接收变化通知，通过 `GET /v1/observations` 获取聚合和分页明细。[离线导入](../../plugins/tracer/collector/importer.ts) 沿用相同判分与聚合逻辑。
+
 config 负责配置文件读取和解析，不加载插件模块。[plugin-patch.ts](../../src/config/plugin-patch.ts) 读取 patch、校验条目并计算 patch 摘要；[load-module.ts](../../src/application/plugins/load-module.ts) 按 patch 所在目录定位模块、读取版本或计算文件摘要并执行动态 import。配置文件读取仍有 I/O，不能把整个 config 当作纯函数集合。core 也包含文件读写，并通过契约触发组件 I/O；其约束是不依赖应用装配和具体组件实现。infrastructure 可以使用 Evaluator 契约，但不决定题目得分、补测资格或调度策略。
 
 ## 允许的源码依赖
@@ -182,6 +184,16 @@ flowchart TD
 框架把 `manifest.units` 作为唯一的对象清单。协议在 `evidenceName` 声明公开名，协调端处理重名并分配目录，节点复用该目录。存储只分配尝试根目录与 `allocation.json`。各领域声明需要的执行位置，用 `evidence.register`、`trajectory`、`require` 和 `write` 登记、要求或写入证据。验证器私有文件和执行认证仍受各自的访问限制。
 
 Tracer 通过协议声明的位置跟踪运行中的轨迹，归档后从 `files.json` 查找轨迹和测量摘要。合并轨迹优先。报告层在同一个快照上选择当前结果、计算指标并渲染报告。存储在写锁下复核摘要，最后发布 `publication.json`。目录命名、分类指标、对象报告、恢复策略分别决定，新领域无需改动公共存储。
+
+### Harness 证据的写入和读取
+
+[Harness 记录器](../../src/domains/harness/evidence/recorder.ts)在每步交付给 Solver 时，按 Benchmark 的 `publicEvidence` 声明投影题面、附件摘要与标量约束。运行时只通过 `observeRuntime` 传递受限事件。激活选择、已核对的交付回执和会话内发现或调用分别保留。未知插件默认不披露题面，验证详情需显式声明可公开的映射。
+
+通过 `ProtocolContext.observeEvidence` 和 `RunStore.observeEvidence` 可选通道，[实时预览](../../src/domains/harness/evidence/live.ts)只传当前步骤获准的输入、阶段与受限事件。Tracer 复用[异步批次](../../plugins/tracer/live-requests.ts)，按运行、题目、尝试与序号去重。Collector 单独保存限量预览，SSE 通知页面按需查询。正式提交以一个事务替换相应预览，迟到事件不能覆盖判定。关闭 Tracer 后无需生成实时副本。Docker 中 SimpleAgent 仅在原子发布前调整新建的私有 ATIF 文件属主，宿主以只读方式跟踪。
+
+[公共执行收尾](../../src/core/execution/attempt.ts)停止生产者后冻结并检查凭证。稳定文件发布后，[通用写入器](../../src/core/artifacts/diagnostic.ts)独占发布可选证据。单份上限 256 KiB，暂存超时后只清理私有临时文件。只有成功后才追加清单条目。它不参与必需收集分组，远端仍由 Store 按已登记文件核对传输。
+
+包根导出的 [Harness 查询](../../src/domains/harness/evidence/query.ts)组合[只读存储访问](../../src/plugins/stores/evidence-reader.ts)、正式选优器与 Harness 编解码器。读者绑定快照、授权题目和可读字段，按需解析单题证据，不申请写锁或执行实验插件。Tracer 在线和离线使用[相同的公开投影](../../src/domains/harness/evidence/projection.ts)和[工具行为统计](../../src/domains/harness/evidence/tools.ts)，在现有数据库中每次尝试只保存一份可选详情。指标刷新不解析题面和事件数组。
 
 ### 谁来判断两轮评测能否比较
 

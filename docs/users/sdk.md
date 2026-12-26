@@ -89,6 +89,77 @@ function listOutcomes(result) {
 
 `snapshot.records` contains current records, with outstanding tasks listed in `pendingUnitIds`. Use `attemptHistory` for earlier attempts. Check `assessment.status` before reading optional `passed` or `score`. The package exports `harnessResult`, `inferenceResult` and `operatorResult`. Each accepts a single record and validates the matching payload. Missing or unrelated results return `undefined`. An unsupported version of a matching schema throws. See [result fields and directories](reference/results.md).
 
+## Read Harness evidence by unit
+
+Open a local run or a downloaded Ray run with `openHarnessEvidence` from the package root. The reader uses the run directory containing `manifest.json` without taking a writer lock, loading experiment plugins, starting the Solver or calling a model. The trusted host must supply the allowed `unitIds` and mediate access for an optimizer that cannot read the underlying files. An empty array grants access to zero units.
+
+```ts
+import { openHarnessEvidence } from "arsi-evaluator";
+
+async function inspect(directory: string, unitIds: string[], signal: AbortSignal) {
+  const view = await openHarnessEvidence({ directory, unitIds, signal });
+  const page = await view.listCases({ limit: 20 });
+  for (const item of page.items) {
+    const history = await view.listAttempts(item.unitId);
+    if (!item.selected) continue;
+    const key = item.selected.key;
+    const detail = await view.getAttempt(key, ["task", "verification", "resources", "trajectory"]);
+    const primary = detail.trajectories?.find(file => file.primary);
+    const steps = primary && await view.readSteps(key, { ref: primary.ref, limit: 5, maxBytes: 8192 });
+    console.log(item.unitId, item.outcome, history.total, detail.task?.status, steps?.total);
+  }
+  return page.nextOffset;
+}
+```
+
+Cases follow manifest order. Pass `nextOffset` as the next `offset` until it returns `null`. A page holds up to 100 items. Each allocation has a full `runId + unitId + attemptId` key. Inspect `ordinal`, `committed`, `selected` and `remote` for history, official selection and outstanding remote work. Only valid binary assessments produce `passed` or `failed`. Other outcomes are `score_only`, `unavailable` and `pending`. An agent timeout with a valid failing score retains both `timeout` and `failed`.
+
+| Field grants | Data available |
+| --- | --- |
+| Default `task`, `configuration`, `verification`, `resources` | Public input for executed benchmark steps, configuration summary, approved checks or rewards, resource origins and observed events. Reference answers and private verifier logs are excluded |
+| Default `performance`, `deliverables`, `trajectory`, `behavior` | Request percentiles and coverage, registered output and trajectory references, tool behavior, context events and attributable child sessions. Listing units skips ATIF bodies. Requesting behavior parses the primary trajectory |
+| Explicit `finalAnswer`, `patch`, `legacyPrompt` | Solver response, registered text patch, or the prompt from an older single-step result without independent observations. Request these with `finalAnswer`, `deliverables` or `task` respectively |
+| Explicit `messages`, `toolArguments`, `toolOutputs` | Also grant `trajectory` and set the matching flags on `readSteps`. User messages are labeled `observed_input` because they may wrap the original prompt. Agent messages also require `finalAnswer`. System messages and reasoning are omitted |
+
+Supplying `fields` replaces the default grants. Narrow a single query with `getAttempt(key, fields)`. Filter `readSteps` by `fromStep`, `throughStep`, `callId` and trajectory reference. `readEvidence(ref, options)` accepts references issued by the same view. Text clips are limited by UTF-8 bytes. Use the returned offset to continue. The cap is 256 KiB per structured evidence page and 64 KiB per text clip. Paging limits the response, while reading a page requires parsing its target JSON. ATIF files over 32 MiB and patches over 8 MiB are rejected.
+
+Check `issues` or a field's `status` when optional evidence is unavailable. Direct reads throw `EvidenceReadError` with a `code` of `denied`, `missing`, `unsupported`, `integrity_failure`, `too_large` or `invalid_query`. On `snapshot_changed`, discard old pages and references and reopen the view. The supplied `AbortSignal` applies to all reads.
+
+### Compare independent runs and resource usage
+
+Call `compareHarnessRuns(before, after, ["resources"])` to allow an intentional change in resources. Both views need `configuration`, `task`, `resources` and `verification`. Protocol, source, input, step scope and scoring must be known and match. Other controllable conditions are `model`, `runtime`, `environment` and `budget`. Missing conditions yield `unverified`. Uncontrolled changes yield `incompatible`. Only comparable pairs contribute to passing both, improving, regressing or failing both. A single transition cannot establish causation.
+
+Use `compareHarnessCases` for individual pairs and `summarizeHarnessSamples` for binary denominators by run. Start independent runs with `run.unitIds` for targeted repetition. Retries and manual follow-ups belong to the original run. `summarizeHarnessResource({ type: "skill", name, scope: "user" }, details)` takes results from `getAttempt` and deduplicates by attempt. Read and load rates require known availability and a decidable state. Unknown, unavailable and inapplicable cases are counted separately. Call success requires a unique match between invocation and result.
+
+To investigate cases that still fail after a Skill change, open two views with the default fields. Check comparability first, then fetch checks, Skill evidence, tests after edits and artifact digests for persistent failures. This can reveal additional passing checks at the same overall score. Without reliable evidence of testing, `testAfterModification` stays `unknown`.
+
+```ts
+import { compareHarnessRuns, type HarnessEvidence } from "arsi-evaluator";
+
+async function inspectPersistentFailures(before: HarnessEvidence, after: HarnessEvidence) {
+  const pairs = await compareHarnessRuns(before, after, ["resources"]);
+  for (const row of pairs.items) {
+    if (row.transition !== "failed_both" || !row.before || !row.after) continue;
+    const fields = ["verification", "resources", "behavior", "deliverables"] as const;
+    const left = await before.getAttempt(row.before, fields);
+    const right = await after.getAttempt(row.after, fields);
+    for (const item of [left, right]) {
+      console.log(item.key, item.assessment?.score, item.verification?.overall.checks,
+        item.behavior?.data?.testAfterModification, item.deliverables?.items);
+      if (item.resources && "items" in item.resources) {
+        for (const resource of item.resources.items) {
+          if (resource.type === "skill") console.log(resource.scope, resource.name,
+            resource.version, resource.facts.read, resource.facts.loaded);
+        }
+      }
+    }
+  }
+  return pairs.totals;
+}
+```
+
+See [artifact integrity](reference/artifacts.md) and [trajectory analysis](tracer.md#analyze-trajectories).
+
 ## Options and Paths
 
 `EvaluatorRunOptions`, `ProgressEvent`, and `ProgressListener` are exported from the package root.

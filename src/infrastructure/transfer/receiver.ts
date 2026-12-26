@@ -186,7 +186,7 @@ export class DirectoryReceiver {
       if ((await this.missing(manifest)).length)
         throw new TransferError("TRANSFER_FAILED", "Upload has missing files", 409);
       const root = await checkedPath(this.root, `${id}/evidence`);
-      await verifyFileManifest(root, { schemaVersion: 3, files: manifest.files, missing: manifest.missing });
+      await verifyFileManifest(root, manifest, manifest.key);
       const accepted = await this.accept(structuredClone(manifest), root);
       const receipt = createReceipt(manifest, accepted);
       await atomicJson(join(this.root, id, "receipt.json"), receipt);

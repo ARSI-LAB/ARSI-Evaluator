@@ -3,6 +3,7 @@ import { object, required, strings, task, verificationRecord } from "./records.j
 import { scoreTrivia } from "./scoring/answers.js";
 
 export const triviaqaDefinition: BenchmarkDefinition = {
+  publicEvidence: { prompt: true, attachments: true, scoringId: "triviaqa.v1" },
   name: "triviaqa",
   selections: ["test"],
   prepare(id, { value }, index) {

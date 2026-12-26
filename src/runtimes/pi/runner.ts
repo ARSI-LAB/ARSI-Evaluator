@@ -22,12 +22,15 @@ import {
   type ResourceLoader,
 } from "@earendil-works/pi-coding-agent";
 import { InMemoryCredentialStore, type Api, type AssistantMessage } from "@earendil-works/pi-ai";
-import { mkdir, mkdtemp, readFile, readdir, stat, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readFile, readdir, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { PiObservations } from "./runtime-observations.js";
 import type { JsonValue } from "../../core/contracts/task.js";
 import type { SolveResult } from "../../domains/harness/contracts/result.js";
+import { startTiming } from "../shared/request-timing.mjs";
+import type { ModelObserver } from "../../core/contracts/observations.js";
 import { parsePiDocument, parsePiResourceServer } from "./assets/resources.mjs";
 import { parseRunnerInput, type RunnerInput, type RunnerOutput } from "./protocol.js";
 import { parseReasoningEffort, validateReasoningEffortApi } from "../../core/validation/reasoning-effort.js";
@@ -61,9 +64,11 @@ class RunnerFailure extends Error {
   }
 }
 
-type TrajectorySink = Pick<TrajectoryWriter, "append" | "flush" | "close">;
+type TrajectorySink = Pick<TrajectoryWriter, "append" | "flush" | "close"> & Partial<Pick<TrajectoryWriter, "appendAt">>;
 
 export type RunnerOptions = {
+  observeModelRequest?: ModelObserver;
+  observeRuntime?: (event: JsonValue) => void;
   modelUsage?: () => Promise<UsageSnapshot>;
   responseUsage?: ReadonlyMap<string, JsonValue>;
   createTrajectoryWriter?: (path: string, key: RunnerInput["key"]) => TrajectorySink;
@@ -107,7 +112,7 @@ function redact(value: JsonValue, secret: string): JsonValue {
   return value;
 }
 
-async function resourceLoaderFor(input: RunnerInput, settingsManager: SettingsManager, systemPrompt: string): Promise<ResourceLoader> {
+async function resourceLoaderFor(input: RunnerInput, settingsManager: SettingsManager, systemPrompt: string, serversFromFiles: string[]): Promise<ResourceLoader> {
   const noSkills = input.toolAccess?.skills === "disabled";
   const skillPaths = new Set(noSkills ? [] : input.input.skillsDirectories);
   const resources=input.piResourcesDir??input.piConfigDir;
@@ -153,6 +158,7 @@ async function resourceLoaderFor(input: RunnerInput, settingsManager: SettingsMa
           servers.some(s => s.name.toLowerCase() === server.name.toLowerCase()))
         throw new RunnerFailure("CONFIG_INVALID", "Invalid or conflicting Pi MCP resource");
       servers.push(server);
+      serversFromFiles.push(server.name);
     }
   }
   const factories = [...(input.toolAccess?.mcp !== "disabled" && servers.length ? [taskMcpExtension(servers, join(input.outputDir, "mcp.log"))] : [])];
@@ -437,7 +443,11 @@ export async function run(input: RunnerInput, options: RunnerOptions = {}): Prom
   const requiredSearch = access.webSearch === "enabled" && !useSearch ? access.webSearchTools ?? ["web_search"] : [];
   const systemPrompt = !shellPath ? SYSTEM_PROMPT : `${SYSTEM_PROMPT} The command tool is ${shell}; use ${shell === "powershell" ? "PowerShell" : "Bash"} syntax for commands.`;
   await mkdir(input.outputDir, { recursive: true });
-  const trajectory = (options.createTrajectoryWriter ?? ((path, key) => new TrajectoryWriter(path, key, 256, "simpleagent")))(
+  // The agent bind mount retains the host owner's IDs in this user namespace.
+  // Capture them once before loading task code. Local paths keep their normal owner.
+  const mount = input.outputDir === "/logs/agent" && process.getuid?.() === 0 ? await lstat(input.outputDir) : undefined;
+  const owner = mount?.isDirectory() && mount.uid !== 0 ? { uid: mount.uid, gid: mount.gid } : undefined;
+  const trajectory = (options.createTrajectoryWriter ?? ((path, key) => new TrajectoryWriter(path, key, 256, "simpleagent", owner)))(
     join(input.outputDir, "trajectory.json"),
     input.key,
   );
@@ -499,7 +509,10 @@ export async function run(input: RunnerInput, options: RunnerOptions = {}): Prom
   if (expectedMedia.length && JSON.stringify(expectedMedia) !== JSON.stringify(input.media?.map(item => item.name))) {
     throw new RunnerFailure("SOLVER_PROTOCOL_INVALID", "Prepared media does not match the task attachment order");
   }
-  const resourceLoader = await resourceLoaderFor(input, settingsManager, systemPrompt);
+  const serversFromFiles: string[] = [];
+  const resourceLoader = await resourceLoaderFor(input, settingsManager, systemPrompt, serversFromFiles);
+  const observations = (options.observeRuntime || options.observeModelRequest)
+    ? new PiObservations(input, event => options.observeRuntime?.(event)) : undefined;
   // `tools` deliberately stays out of createAgentSession: the SDK treats that
   // option as an allow-list, which would filter extension tools out of
   // the registry entirely. The settings' defaultTools carry the same baseline
@@ -546,6 +559,7 @@ export async function run(input: RunnerInput, options: RunnerOptions = {}): Prom
       process.stderr.write(`extension error (${error.extensionPath}): ${String(error.error)}\n`);
     },
   });
+  observations?.inventory(resourceLoader, serversFromFiles);
   // MCP finishes registration in before_agent_start, after bindExtensions returns.
   let webToolFailure: RunnerFailure | undefined;
   if (requiredSearch.length || access.webFetch === "enabled") {
@@ -564,6 +578,33 @@ export async function run(input: RunnerInput, options: RunnerOptions = {}): Prom
       return stream(model, context, options);
     };
   }
+  // Pi may emit message_start only after an upstream response. Measure from the
+  // stream invocation, and label this as SDK latency, not HTTP wire timing.
+  let timing: ReturnType<typeof startTiming> | undefined;
+  let previous: string | undefined;
+  let retryAt: number | undefined;
+  let compactions = 0;
+  let agentStart: number | undefined;
+  let piTurn = 0;
+  const observe = options.observeModelRequest;
+  if (observe) {
+    const stream = session.agent.streamFunction;
+    session.agent.streamFunction = (model, context, streamOptions) => {
+      if (observations?.summaryCall()) return stream(model, context, streamOptions);
+      observations?.active(() => session.getActiveToolNames());
+      timing?.finish("interrupted");
+      timing = startTiming("pi", observe, {
+        piTurn: ++piTurn,
+        ...(agentStart !== undefined && { agentStart }),
+        ...(retryAt !== undefined && previous && { retryOf: previous, retryWaitMs: Math.round(performance.now() - retryAt) }),
+        compactions,
+      });
+      agentStart ??= timing.start;
+      retryAt = undefined;
+      compactions = 0;
+      return stream(model, context, streamOptions);
+    };
+  }
   let nativeCaptured = false;
   const captureNativeSession = async () => {
     if (nativeCaptured) return;
@@ -575,7 +616,10 @@ export async function run(input: RunnerInput, options: RunnerOptions = {}): Prom
   let writeFailure: unknown;
   let modalityFailure: RunnerFailure | undefined;
   const write = (type: string, data: JsonValue, durable = false) => {
-    void trajectory.append(type, externalizeMedia(redact(data, input.auth.value), input.outputDir), durable).catch(error => {
+    const at = type === "tool_start" || type === "tool_result" ? new Date().toISOString() : undefined;
+    const safe = externalizeMedia(redact(data, input.auth.value), input.outputDir);
+    const pending = at && trajectory.appendAt ? trajectory.appendAt(type, safe, at, durable) : trajectory.append(type, safe, durable);
+    void pending.catch(error => {
       writeFailure ??= error;
       void session.abort().catch(() => {});
     });
@@ -594,6 +638,30 @@ export async function run(input: RunnerInput, options: RunnerOptions = {}): Prom
       lines: lines.slice(-LIVE_LINES).map(line => safeLiveText(line, [input.auth.value])) } });
   };
   const event = (value: AgentSessionEvent) => {
+    if (value.type !== "message_update") observations?.accept(value);
+    if (value.type === "message_update" && timing) {
+      const part = value.assistantMessageEvent;
+      timing.chunk(part.type === "thinking_delta" && part.delta.length > 0,
+        part.type === "text_delta" && part.delta.length > 0, part.type === "toolcall_delta" && part.delta.length > 0);
+    } else if (value.type === "message_end" && value.message.role === "assistant" && timing) {
+      const { usage, stopReason } = value.message;
+      previous = timing.id;
+      timing.finish(stopReason === "error" ? "error" : stopReason === "aborted" ? "cancelled" : "completed", {
+        truncated: stopReason === "length",
+        ...((stopReason === "stop" || stopReason === "length") &&
+          !value.message.content.some(block => block.type === "toolCall") && { answerCandidate: true }),
+        // Pi initializes missing usage and prices to zero. Leave unknown values absent.
+        ...(usage.totalTokens > 0 && {
+          inputTokens: usage.input + usage.cacheRead + usage.cacheWrite, outputTokens: usage.output,
+          cachedTokens: usage.cacheRead, cacheWriteTokens: usage.cacheWrite,
+          ...(usage.reasoning !== undefined && { reasoningTokens: usage.reasoning }),
+          ...(usage.cost.total > 0 && { costUsd: usage.cost.total }),
+        }),
+      });
+      timing = undefined;
+    } else if (value.type === "auto_retry_start") retryAt = performance.now();
+    else if (value.type === "compaction_end" && value.result !== undefined) compactions++;
+
     if (value.type === "tool_execution_end" && Array.isArray(value.result?.content) && value.result.content.some((block: unknown) =>
       typeof block === "object" && block !== null && "type" in block && block.type === "image") &&
         (!model.input.includes("image") || settingsManager.getSettings().images?.blockImages)) {
@@ -691,6 +759,8 @@ export async function run(input: RunnerInput, options: RunnerOptions = {}): Prom
   } finally {
     for (const signal of ["SIGINT", "SIGTERM", "SIGBREAK"] as NodeJS.Signals[]) process.off(signal, abort);
     unsubscribe();
+    observations?.finish();
+    timing?.finish("interrupted");
     await session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
     session.dispose();
     try {
@@ -713,6 +783,13 @@ export async function startPiRunner(): Promise<void> {
     // A runner process owns one attempt. Native Pi also propagates this policy to child processes.
     process.env.PI_SOLVER_TOOL_POLICY = JSON.stringify(pickSolverToolPolicy(input.toolAccess ?? {}));
     auth = input.auth.value;
+    const observeRuntime = (event: JsonValue) => {
+      if (process.stdout.writableNeedDrain) throw new Error("Busy diagnostic sink");
+      output({ schemaVersion: 1, type: "runtime", event });
+    };
+    const observeModelRequest: ModelObserver = request => {
+      if (!process.stdout.writableNeedDrain) output({ schemaVersion: 1, type: "observation", request });
+    };
     const { endpoint, api } = input.model;
     const token = randomUUID();
     const responseUsage = new Map<string, JsonValue>();
@@ -725,7 +802,7 @@ export async function startPiRunner(): Promise<void> {
       const result = relay ? await run({
         ...input, auth: { ...input.auth, value: token },
         model: { ...input.model, endpoint: api === "anthropic-messages" ? new URL(relay.endpoint).origin : relay.endpoint },
-      }, { modelUsage: relay.finish, responseUsage }) : await run(input);
+      }, { modelUsage: relay.finish, responseUsage, observeModelRequest, observeRuntime }) : await run(input, { observeModelRequest, observeRuntime });
       output({ schemaVersion: 1, type: "result", result });
     } finally {
       relay?.close();
