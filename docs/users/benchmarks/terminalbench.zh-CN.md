@@ -17,7 +17,7 @@
 
 ## 环境与支持条件
 
-任务声明了镜像时优先使用固定镜像；没有镜像声明时才按 Dockerfile 构建。Compose 服务组按任务声明启动，GPU 等尚未实现的能力记录为 unsupported；资源不足记录 `ENV_RESOURCE_REQUIREMENTS_UNMET`。不要通过删除来源中的失败任务来解释为完整题集成绩。
+任务声明了镜像时优先使用固定镜像；没有镜像声明时才按 Dockerfile 构建。Compose 服务组按任务声明启动，GPU 等尚未实现的能力记录为 unsupported；资源不足记录 `ENV_RESOURCE_REQUIREMENTS_UNMET`。删除失败任务后，不得将剩余任务的成绩作为完整题集成绩。
 
 ARM64 节点运行 amd64 镜像需要 QEMU/binfmt，见[Docker 平台规则](../deployment/docker-platform.zh-CN.md)。求解与验证的镜像选择、网络和产物交付见[Harbor 指南](harbor.zh-CN.md#执行与验证边界)，预算与并发见[环境准备](../concurrency.zh-CN.md)。
 

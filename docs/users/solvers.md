@@ -835,7 +835,7 @@ Point `DSH_RESOURCES` at the directory containing `plugins/`. Start a new run af
 | `dsh` | Prepare and run through DSH; see [DSH output](usage.md#dsh-tool-output) |
 | `deepagents` **Beta** | Set `graphs.agent` in `langgraph.json` to `./agent.py:build_agent_for_run`. The evaluator passes the run policy, task MCP servers, skill directories and middleware to the factory before it builds the main graph and its children. Preparation rejects the old `:agent` reference. |
 | `hermes` **Beta** | Hermes adapter |
-| `jiuwenswarm` **Beta** | Jiuwenswarm adapter |
+| `jiuwenswarm` **Beta** | JiuwenSwarm adapter |
 | `pi` **Beta** | pi with release artifact and settings digest validation |
 | `dify` **Beta** | Install a remote application with the SDK, then execute its Workflow; see below |
 

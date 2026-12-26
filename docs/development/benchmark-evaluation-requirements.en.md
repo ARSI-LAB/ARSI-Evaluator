@@ -146,7 +146,7 @@ storage = "16g"
 | Storage | Declaration with `storage.enforced: false` | No reservation/write cap; deployment/monitoring must provide capacity |
 | GPU/NPU | Incomplete device/memory/driver support; Harbor rejects GPUs | `gpus: 1` alone is insufficient; no silent CPU fallback; assess backend/scheduling/contracts first |
 
-Harbor environment/verifier.environment accepts `cpus`,memory/memory_mb,storage/storage_mb. Do not specify both forms in one section. Use supported units such as4g/4096m.
+Harbor environment/verifier.environment accepts `cpus`, memory/memory_mb, storage/storage_mb. Do not specify both forms in one section. Use supported units such as 4g/4096m.
 
 Separate verification inherits resources/platform and may override. shared uses one container; different quotas/environments require separate plus delivery acceptance, not a conflicting independent declaration.
 
@@ -176,7 +176,7 @@ Ray currently requests1 CPU+1evaluator_slot per task, without resource-weighted 
 | Whole attempt | `run.timeoutSeconds` | Execution budget per attempt, default 7200/profile override; not whole experiment |
 | Solve | `evaluation.solveTimeoutSeconds` then agent.timeout_sec | Starts at solve; absent means only whole-attempt cap |
 | Verify | `evaluation.verifyTimeoutSeconds` then verifier.timeout_sec | Starts at verify; absent means only whole-attempt cap |
-| Early preparation | Environment build_timeout_sec/run.preparation | Base×min(node effective concurrency,10), no default round cap |
+| Early preparation | Environment build_timeout_sec/run.preparation | Base×min(node effective concurrency, 10), no default round cap |
 | Collect commands | verifier.collect timeout_sec | Per command, default 60 seconds, also outer-phase bound |
 | Cleanup | No ordinary YAML option | Independent bounded cleanup; may finish after attempt deadline; inspect status |
 
@@ -275,7 +275,7 @@ my-benchmark/
 
 Official images below replace `environment/Dockerfile` builds. **Image addresses/digests are placeholders; replace with real official target-compatible references and verify time/resources too.**
 
-`task.toml`：
+`task.toml`:
 
 ```toml
 version = "1.0"

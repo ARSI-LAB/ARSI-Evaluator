@@ -37,9 +37,9 @@ Full diagnostics automatically save in attempt result.json. Preparation diagnost
 - **Incomplete evidence** preserves scores that have already been awarded. With `collect: all`, both the performance and profiling passes must finish archiving before the benchmark can certify the point. See [result files](results.md#interpret-an-attempt).
 - **Resume** requires `protocol.recovery: resume`. Reclaim resources first, then restart incomplete or invalid tasks. Skip valid outcomes, including agent timeouts with a valid assessment. Original cleanup diagnostics remain and can still cause an `error` status.
 
-Reported errors have exhausted operation retries and `retryable`:false. Manual recovery separately checks network evidence/scores/cleanup rather than automatically dispatching from that field. `abort_run` and `stop_dispatch` both halt dispatch/cancel active tasks; the latter requires node/resource repair, without background cleanup or reassignment.
+Once the operation has exhausted its retries, Evaluator reports the error with `retryable: false`. Manual recovery separately checks network evidence/scores/cleanup rather than automatically dispatching from that field. `abort_run` and `stop_dispatch` both halt dispatch/cancel active tasks; the latter requires node/resource repair, without background cleanup or reassignment.
 
-CLI exits:`0` completed including wrong answers/valid agent timeouts;`1` runtime/system failure;`2` configuration/arguments;`130` cancellation. One retained valid score does not guarantee run exit 0.
+The CLI returns `0` on completion (including wrong answers and valid agent timeouts), `1` for a runtime or system failure, `2` for a configuration or argument error, and `130` for cancellation. One retained valid score does not guarantee run exit 0.
 
 ## Error Codes
 
@@ -70,7 +70,7 @@ CLI exits:`0` completed including wrong answers/valid agent timeouts;`1` runtime
 | `ENV_PREPARED_IMAGE_LOST` | Receipt image missing/changed | Stop dispatch |
 | `ENV_PREPARATION_FAILED` / `ENV_PREPARATION_TIMEOUT` | Other preparation failure/timeout | Invalid, no retry |
 | `SOLVER_AGENT_TIMEOUT` | Agent budget exhausted | Grade existing work by default if the task still has time |
-| `SOLVER_PROCESS_CRASHED` | Abnormal agent exit | Invalid, no retry;137 alone does not prove OOM |
+| `SOLVER_PROCESS_CRASHED` | Abnormal agent exit | Invalid, no retry. Exit code 137 alone does not prove OOM |
 | `SOLVER_PROTOCOL_INVALID` | Invalid events/status/output | Invalid, no retry |
 | `SOLVER_RESULT_INCOMPLETE` | Agent turn incomplete | Invalid; only explicit network evidence qualifies recovery |
 | `SOLVER_OUTPUT_LIMIT` | Token-truncated output | Invalid, no recovery; retain harness truncation error |

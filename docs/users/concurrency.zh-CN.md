@@ -16,7 +16,7 @@
 
 ## 任务数量与滚动补位
 
-`scheduler.concurrency: 20`（完整写法为 `scheduler.config.concurrency: 20`） 表示最多 20 个未完成任务。任意一个完成验证、清理和持久化后即可补入下一题，不需要等待其余 19 个结束。等待模型的任务仍占一个数量槽位。
+`scheduler.concurrency: 20`（完整写法为 `scheduler.config.concurrency: 20`）表示最多 20 个未完成任务。任意一个完成验证、清理和持久化后即可补入下一题，不需要等待其余 19 个结束。等待模型的任务仍占一个数量槽位。
 
 本地执行在失败结果返回调度器之前判断 `run.onError`。`run.onError` 默认 `continue`。显式设置 abort 时不再补位；`continue` 允许普通任务失败后继续。准备镜像丢失属于基础设施错误，即使设置 `continue` 也停止本轮派发。
 

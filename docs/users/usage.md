@@ -71,7 +71,7 @@ arsi-evaluator warmup first-run.yaml --unit-ids-file unit-ids.json --patch cordi
 arsi-evaluator run first-run.yaml --unit-ids-file unit-ids.json --patch cordis.patch.yaml
 ```
 
-task-ids-file overrides selection exactly as run. Matching configuration, task versions, platform, and daemon reuse ready image IDs during later evaluations. Each attempt still starts its own container. If cleanup removes a prepared image, resuming triggers a new preparation round. Model keys are unnecessary, but model names/endpoints/resource paths must be valid. Unlike dry-run's data download/enumeration, warmup accepts neither dry-run nor resume.
+For both `warmup` and `run`, `--unit-ids-file` overrides the selection in the YAML file. Matching configuration, task versions, platform, and daemon reuse ready image IDs during later evaluations. Each attempt still starts its own container. If cleanup removes a prepared image, resuming triggers a new preparation round. Model keys are unnecessary, but model names/endpoints/resource paths must be valid. Unlike dry-run's data download/enumeration, warmup accepts neither dry-run nor resume.
 
 Local Docker, Ray Client, and Ray Jobs use the same command. Ray allocates by node slots before image work; each task/node prepares only assigned tasks/dependencies. Unassigned nodes get no request. Coordinator prepares no task images. Jobs returns progress/cancellation/summaries through authenticated TLS gateways.
 

@@ -154,7 +154,7 @@ Only package/version comparisons are accepted, excluding URLs/options/extras/mar
 
 `GOGC=off` diagnoses compatibility but does not remove emulated compilation cost. `go build ./...` can exhaust native budgets. Avoid global `GOCACHE` overrides, which bypass existing warmed `/tmp/gocache` or similar. Choosing a cache directory alone does not remove initial builds.
 
-Build public baseline caches separately and map exact images with imageOverrides. Warmup compiles public source only, verifies commit/clean workspace, uses offline2-CPU8-GiB containers, retains derived images, and removes temporary containers. Preserve declared `GOCACHE` or default `/root/.cache/go-build`, saved in derived env. Original tags remain. Initial compilation still costs time; later containers reuse caches.
+Build public baseline caches separately and map exact images with imageOverrides. Warmup compiles public source only, verifies commit/clean workspace, uses offline containers with 2 CPUs and 8 GiB of memory, retains derived images, and removes temporary containers. Preserve declared `GOCACHE` or default `/root/.cache/go-build`, saved in derived env. Original tags remain. Initial compilation still costs time; later containers reuse caches.
 
 ```bash
 bash scripts/prewarm-go-image.sh \
@@ -163,7 +163,7 @@ bash scripts/prewarm-go-image.sh \
   'full-base_commit_hash-from-task.toml'
 ```
 
-Argument4 selects public module paths such as `/app/backend`; later args limit public packages such as ./internal/services. Defaults run `go build ./...` in /app. Never point to hidden tests or solved workspaces.
+Argument 4 selects public module paths such as `/app/backend`; later args limit public packages such as ./internal/services. Defaults run `go build ./...` in /app. Never point to hidden tests or solved workspaces.
 
 ```yaml
 environment:
@@ -191,7 +191,7 @@ Existing `NODE_OPTIONS` remain. `result.json` `environments.solve/verify.resourc
 
 This limits available parallelism, not all hardware discovery. Python 3.12 os.cpu_count()/nproc --all may still show host totals. Use `len(os.sched_getaffinity(0))` and explicit TOML budgets in tests. Raw hardware counts do not define available budgets. See Terminal-Bench [check-nproc](https://github.com/harbor-framework/terminal-bench/blob/main/docs/TASK_REVIEW_AUTOMATION.md#check-nproc).
 
-Preventing accidental test overparallelism removes one OOM cause, without guaranteeing all tasks fit8 GiB. Patches/typechecking/tests may still need more memory; investigate separately.
+Preventing accidental test overparallelism removes one OOM cause, without guaranteeing all tasks fit within 8 GiB. Patches/typechecking/tests may still need more memory; investigate separately.
 
 ## Do Cleanup or Collection Failures Mean Wrong Answers?
 
@@ -201,7 +201,7 @@ Read the [attempt result](../reference/results.md) first. `assessment.status` de
 - `ARTIFACT_COLLECTION_INCOMPLETE`: trajectories/sessions/deliverables may be missing. Valid verifier scores remain with incomplete evidence.
 - `Workspace transfer cleanup failed`: may precede verification; not an ordinary zero.
 
-Retain original diagnostics. Avoid global Docker cleanup during other evaluations or recursive chmod777. See [error policies](../reference/errors.md).
+Retain original diagnostics. Avoid global Docker cleanup during other evaluations or recursive `chmod 777`. See [error policies](../reference/errors.md).
 
 ## Inspect Container EACCES Errors
 

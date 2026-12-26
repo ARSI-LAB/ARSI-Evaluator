@@ -89,7 +89,7 @@ evaluation:
 
 ## 第四种评测如何接入
 
-[记忆示例](../../tests/fixtures/memory/plugin.mjs)用 `registerDomain` 分别声明 `components`、`configuration`、`execution` 和 `results`。配置解析通过 `configCatalog()` 取得可复制的 Profile 和显式配置表，执行工厂留在注册表。示例在运行范围创建监听服务，在写入阶段借用地址并建立单独会话，随后查询和判定。证据位于 `observations/`，指标位于 `quality/recall.json`。
+[记忆示例](../../tests/fixtures/memory/plugin.mjs)用 `registerDomain` 分别声明 `components`、`configuration`、`execution` 和 `results`。配置解析通过 `configCatalog()` 取得可复制的 Profile 和显式配置表，执行工厂留在注册表。示例在运行范围创建监听服务，在写入阶段借用地址并建立单独会话，随后查询和判定。证据位于 `observations/`，指标位于 `metrics/quality/recall.json`。
 
 领域或 Benchmark 可以提供 `reporting.sections`、`unitReports` 和 `diagnostics.requirements`。指标组件可提供自己的报告内容。默认 Markdown 报告按顺序和标识组织区块。离线重建只加载报告所需组件。诊断使用只读探测，不能发起真实采集。详见[新增领域](add-domain.md)和[插件接口](plugins.md)。
 

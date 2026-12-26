@@ -41,7 +41,7 @@ Select YAML by service type. Standard defaults to one hour per point. `evaluatio
 
 ### Self-Hosted Inference
 
-Start inference first. For an unauthenticated service on local port8000 whose `/v1/models` returns `my-qwen`:
+Start inference first. For an unauthenticated service on local port 8000 whose `/v1/models` returns `my-qwen`:
 
 ```bash
 export MODEL_NAME='my-qwen'

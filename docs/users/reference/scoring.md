@@ -29,13 +29,13 @@ MATH-500/SimpleQA/HealthBench templates/parsers follow [OpenAI simple-evals652c8
 
 | Benchmark | Reference implementation |
 | --- | --- |
-| GSM8K | [openai/grade-school-math 3101c7d：dataset.py](https://github.com/openai/grade-school-math/blob/3101c7d5072418e28b9008a6636bde82a006892c/grade_school_math/dataset.py) |
+| GSM8K | [openai/grade-school-math 3101c7d: dataset.py](https://github.com/openai/grade-school-math/blob/3101c7d5072418e28b9008a6636bde82a006892c/grade_school_math/dataset.py) |
 | MMLU | [hendrycks/test4450500 evaluate.py](https://github.com/hendrycks/test/blob/4450500f923c49f1fb1dd3d99108a0bd9717b660/evaluate.py):5-shot,argmax,missing=-100,softmax; Chat differences below |
-| MMLU-Pro | [TIGER-AI-Lab/MMLU-Pro f418b11：evaluate_from_api.py](https://github.com/TIGER-AI-Lab/MMLU-Pro/blob/f418b116db00b065c2aea046518d8fcf74d39872/evaluate_from_api.py) |
+| MMLU-Pro | [TIGER-AI-Lab/MMLU-Pro f418b11: evaluate_from_api.py](https://github.com/TIGER-AI-Lab/MMLU-Pro/blob/f418b116db00b065c2aea046518d8fcf74d39872/evaluate_from_api.py) |
 | GPQA | [simple-evals652c89d gpqa_eval.py](https://github.com/openai/simple-evals/blob/652c89d0ca9df547706735883097e9537d40dc47/gpqa_eval.py) and common.py |
 | MATH-500 | [math_eval.py](https://github.com/openai/simple-evals/blob/652c89d0ca9df547706735883097e9537d40dc47/math_eval.py) and full common.py equivalence template |
 | MGSM | [mgsm_eval.py](https://github.com/openai/simple-evals/blob/652c89d0ca9df547706735883097e9537d40dc47/mgsm_eval.py): multilingual instructions/prefixes/numeric rules |
-| TriviaQA | [mandarjoshi90/triviaqa ca43b58：triviaqa_evaluation.py](https://github.com/mandarjoshi90/triviaqa/blob/ca43b5820b107f3970cf4b7d67f7db7a98117b79/evaluation/triviaqa_evaluation.py) |
+| TriviaQA | [mandarjoshi90/triviaqa ca43b58: triviaqa_evaluation.py](https://github.com/mandarjoshi90/triviaqa/blob/ca43b5820b107f3970cf4b7d67f7db7a98117b79/evaluation/triviaqa_evaluation.py) |
 | DROP | [AllenAI b1f3722 drop.py](https://github.com/allenai/allennlp-models/blob/b1f372248c17ad12684d344955fbcd98e957e77e/allennlp_models/rc/tools/drop.py); official ZIP SHA-256 `39d2278a29fd729de301b111a45f434c24834f40df8f4ff116d864589e3249d6` |
 | HumanEval | [execution.py](https://github.com/openai/human-eval/blob/b9453e8f1865df0a0057a1383767caa400acfbcf/human_eval/execution.py): exception handling/3-second limit; adds Docker isolation/completion markers |
 | SimpleQA | [simpleqa_eval.py](https://github.com/openai/simple-evals/blob/652c89d0ca9df547706735883097e9537d40dc47/simpleqa_eval.py), full judge template |

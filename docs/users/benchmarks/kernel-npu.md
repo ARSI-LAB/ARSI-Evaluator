@@ -259,7 +259,7 @@ profiling.metadata.trace                    # Trace availability and reason
 profiling.metadata.cacheRequested / cacheEnabled / cacheHit # Cache request, availability and reuse
 profiling.metadata.hardwareDerived          # Unavailable hardware-derived fields and reason
 profiling.analysis.trace / roofline         # Each analysis may be null when unavailable
-profiling.artifacts                        # Raw evidence paths relative to verifier/
+profiling.artifacts                        # Raw evidence paths relative to profiling/
 ```
 
 Completed profiles require `kernel-original-f542-v1` in the profile and kernel metadata. The replay receipt and diagnostic protocol record the effective `inputUnmodified` setting.

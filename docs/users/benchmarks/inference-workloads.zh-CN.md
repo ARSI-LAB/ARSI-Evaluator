@@ -107,7 +107,7 @@ workload:
   args: [--models, vllm_api_stream_chat, --datasets, textvqa_gen_base64, --debug]
 ~~~
 
-无值开关占一个元素，重复参数按顺序写入列表。支持 `--stream` 的版本可直接传这个开关；通过模板开启流式的版本可选 `vllm_api_stream_chat`。省略并发时沿用工具配置，结果落在 `measurements/configured/attempts/<attemptId>/`。显式分档时会核对工具实际使用的并发。原生 Python 配置可能自带服务地址，文件入口仅支持 `collect: performance`。按题测 GSM8K 延用原有 Benchmark 和结果目录。
+无值开关占一个元素，重复参数按顺序写入列表。支持 `--stream` 的版本可直接传这个开关；通过模板开启流式的版本可选 `vllm_api_stream_chat`。省略并发时沿用工具配置，结果落在 `measurements/configured/attempts/<attemptId>/`。显式分档时会核对工具实际使用的并发。原生 Python 配置可能自带服务地址，文件入口仅支持 `collect: performance`。按题测 GSM8K 沿用原有 Benchmark 和结果目录。
 
 已有 AISBench Python 配置时，可以直接上传文件。
 

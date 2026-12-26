@@ -58,7 +58,7 @@ printf '\n'
 export MODEL_API_KEY
 ```
 
-Windows PowerShell：
+Windows PowerShell:
 
 ```powershell
 $env:MODEL_NAME = "your-model-id"

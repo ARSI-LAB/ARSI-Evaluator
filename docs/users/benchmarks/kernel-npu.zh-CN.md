@@ -2,7 +2,7 @@
 
 > [English](./kernel-npu.md) | 中文
 
-`kernel` 在昇腾 NPU 上验证已有候选，输出正确性、参考耗时、候选耗时和加速比，并可采集候选的详细硬件性能指标。`operator` 仅提交固定产物，不生成或修复代码，不调用模型。独立运行只需要 Evaluator、输入样例和 NPU 运行时。与 RSI 联合使用时，由 RSI Proposer 生成新候选，再通过完整 SDK 评测冻结产物；正确性、计时和详细 profiling 均由本协议完成。静态源码诊断、模型分析瓶颈和修改 kernel 由优化器负责。
+`kernel` 在昇腾 NPU 上验证已有候选，输出正确性、参考耗时、候选耗时和加速比，并可采集候选的详细硬件性能指标。`operator` 仅提交固定产物，不生成或修复代码，不调用模型。独立运行只需要 Evaluator、输入样例和 NPU 运行时。与 RSI 联合使用时，由 RSI Proposer 生成新候选，再通过完整 SDK 评测冻结产物；正确性、计时和详细 profiling 均由本协议完成。优化器负责静态诊断源码、分析模型瓶颈并修改 kernel。
 
 ![NPU 算子评测先对照参考结果检查正确性，通过后计时并报告耗时与加速比，也可选择采集详细性能指标](imgs/01-flowchart-kernel-npu.png)
 
@@ -259,7 +259,7 @@ profiling.metadata.trace                    # trace 可用状态与原因
 profiling.metadata.cacheRequested / cacheEnabled / cacheHit # 缓存请求、实际启用与复用
 profiling.metadata.hardwareDerived          # 不可用的硬件派生字段与原因
 profiling.analysis.trace / roofline         # 不可用的分析分别为 null
-profiling.artifacts                        # 相对 verifier/ 的原始证据路径
+profiling.artifacts                        # 相对 profiling/ 的原始证据路径
 ```
 
 已完成的采集在 profile 和 kernel 元数据中都要求 `kernel-original-f542-v1`。重放回执和诊断协议均记录实际使用的 `inputUnmodified`。
