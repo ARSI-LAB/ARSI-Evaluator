@@ -34,6 +34,8 @@ The protocol can expose a public name through `evidenceName`. The framework hand
 
 For JSONL CLIs, `agent/session.jsonl` keeps redacted native events in order. ATIF steps in `agent/trajectory.json` represent conversation and tool activity. Claude Code thinking progress, Kimi Code tool progress and MiniMax Code streaming fragments no longer produce one step per update. Consult the session log for individual updates. Step counts cannot establish the number of model requests.
 
+JiuwenSwarm writes two records to `agent/session.jsonl`. The first holds the verified `events` array in order and the terminal `result` when available. The second records the process exit code and usage. For a machine session whose encoded first record exceeds 64 MiB, ATIF `extra.native_events` includes `events_file` and `event_count` in place of the inline array. Resolve the file relative to that trajectory, including in a combined multi-step trajectory. The session record can span hundreds of MiB, so use a streaming JSON reader for large event arrays. The ATIF steps and token totals follow the same rules at all sizes.
+
 When a step has an earlier timestamp than the preceding step, Harness emits a `TRAJECTORY_TIMESTAMP_REGRESSION` warning. Replay in `step_id` order. The original timestamps remain intact. If the UTC interval differs substantially from the recorded duration, Markdown shows both. Use the recorded duration for timing analysis.
 
 ## Current results and original evidence

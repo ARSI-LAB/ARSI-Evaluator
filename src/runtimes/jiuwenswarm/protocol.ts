@@ -12,6 +12,7 @@ import { PhaseTimeoutError } from "../../core/policies/phase-timeout.js";
 import { ModelOutputTruncatedError } from "../../core/policies/model-output-truncated.js";
 import { TrajectoryWriter } from "../../core/artifacts/trajectory.js";
 import { externalizeMedia } from "../multimodal/evidence.js";
+import { machineSession, readStdout } from "./session.js";
 
 const DEFAULT_LIMITS = {
   maxEnvelopeBytes: 64 * 1024 * 1024,
@@ -205,33 +206,15 @@ function assembleText(deltas: string, final: string): string {
 
 type CollectedText = { text: string; truncated: boolean };
 
-async function collectText(
-  source: AsyncIterable<Uint8Array>, maximum: number, onLine?: (line: string) => Promise<void>,
-): Promise<CollectedText> {
+async function collectText(source: AsyncIterable<Uint8Array>, maximum: number): Promise<CollectedText> {
   const decoder = new TextDecoder();
   const chunks: string[] = [];
-  let pending = "";
   let remaining = maximum;
   for await (const chunk of source) {
-    if (remaining > 0) {
-      const decoded = decoder.decode(chunk.subarray(0, remaining), { stream: true });
-      chunks.push(decoded);
-      if (onLine) {
-        const lines = decoded.split("\n");
-        for (const [index, line] of lines.entries()) {
-          if (index) {
-            await onLine(pending);
-            pending = "";
-          }
-          pending += line;
-        }
-      }
-    }
+    if (remaining > 0) chunks.push(decoder.decode(chunk.subarray(0, remaining), { stream: true }));
     remaining -= chunk.byteLength;
   }
-  const tail = decoder.decode();
-  if (onLine && remaining >= 0 && (pending || tail)) await onLine(pending + tail);
-  return { text: chunks.join("") + tail, truncated: remaining < 0 };
+  return { text: chunks.join("") + decoder.decode(), truncated: remaining < 0 };
 }
 
 function stderrEvidence(value: CollectedText, secret: string, maximum: number): string {
@@ -244,7 +227,7 @@ type Envelope = { ok: boolean; events: unknown[]; result?: Record<string, unknow
 
 /** Only a complete stream can succeed. Its verified prefix is still useful on interruption. */
 function envelopeReader() {
-  const events: unknown[] = [];
+  let sequence = 0;
   let legacy: Envelope | undefined;
   let result: Record<string, unknown> | undefined;
   let request: string | undefined;
@@ -257,7 +240,7 @@ function envelopeReader() {
     }
     if (!request && (!isRecord(value) || (value.type !== "event" && value.type !== "result"))) return;
     const frame = record(value, "JSONL record");
-    if (legacy || frame.schema_version !== "0.1" || frame.sequence !== events.length)
+    if (legacy || frame.schema_version !== "0.1" || frame.sequence !== sequence)
       throw malformed("jiuwenswarm", "invalid JSONL schema or sequence");
     request ??= string(frame.request_id, "request_id");
     if (frame.session_id != null) session ??= string(frame.session_id, "session_id");
@@ -271,13 +254,12 @@ function envelopeReader() {
       if (payload.event_type !== undefined && payload.event_type !== type)
         throw malformed("jiuwenswarm", "inconsistent event type");
       const event = { ...frame, channel_id: "process_cli", payload: { ...payload, event_type: type } };
-      events.push(event);
+      sequence++;
       return event;
     } else throw malformed("jiuwenswarm", "unexpected JSONL record");
   };
   return {
-    events,
-    get legacyEvents() { return legacy?.events; },
+    get machine() { return request !== undefined; },
     line(line: string) {
       if (!line.trim()) return;
       let value: unknown;
@@ -287,7 +269,7 @@ function envelopeReader() {
       }
       return inspect(value);
     },
-    finish(text: string): Envelope {
+    finish(text: string, events: unknown[] = []): Envelope {
       if (!request && !legacy) {
         if (!text.trim()) throw malformed("jiuwenswarm", "stdout is empty; no JSON envelope was produced");
         // Some older checkouts pretty-print a single envelope.
@@ -306,8 +288,12 @@ function envelopeReader() {
 
 export function parseJiuwenswarmEnvelope(text: string): Envelope {
   const reader = envelopeReader();
-  for (const line of text.split("\n")) reader.line(line);
-  return reader.finish(text);
+  const events: unknown[] = [];
+  for (const line of text.split("\n")) {
+    const event = reader.line(line);
+    if (event) events.push(event);
+  }
+  return reader.finish(text, events);
 }
 
 function solveDeadline(signal: AbortSignal): PhaseTimeoutError | undefined {
@@ -345,13 +331,18 @@ export async function consumeJiuwenswarm(
   }
   // Stopping a process can reject a pipe read or its exit promise. Still drain
   // the other pipe so a late accounting record accompanies the verified prefix.
+  let processFailure: JiuwenswarmProtocolError | undefined;
   async function* drain(stream: AsyncIterable<Uint8Array>) {
     try { yield* stream; }
-    catch (cause) { if (!context.signal.aborted) throw cause; }
+    catch (cause) {
+      if (!context.signal.aborted) {
+        processFailure ??= malformed("jiuwenswarm", "process stream interrupted", { cause });
+        await requestStop();
+      }
+    }
   }
-  let stdout: Promise<CollectedText> | undefined;
+  let stdout: ReturnType<typeof readStdout> | undefined;
   let snapshot: UsageSnapshot | undefined;
-  const stderr = collectText(observePythonUsage(drain(handle.stderr), value => { snapshot = value; }), limits.maxStderrBytes);
   let stopRequested = false;
   const requestStop = async (): Promise<void> => {
     if (stopRequested) return;
@@ -368,6 +359,7 @@ export async function consumeJiuwenswarm(
   context.signal.addEventListener("abort", onAbort, { once: true });
   if (context.signal.aborted) void requestStop();
 
+  const stderr = collectText(observePythonUsage(drain(handle.stderr), value => { snapshot = value; }), limits.maxStderrBytes);
   let runtimeErrorAt: string | undefined;
   try {
     let deltas = "";
@@ -490,20 +482,29 @@ export async function consumeJiuwenswarm(
     };
 
     const reader = envelopeReader();
+    const native = machineSession(session, limits.maxEnvelopeBytes);
+    const evidence = (raw: unknown) => externalizeMedia(redact(raw, secret), context.paths.execution);
     let invalid: JiuwenswarmProtocolError | undefined;
-    stdout = collectText(drain(handle.stdout), limits.maxEnvelopeBytes, async line => {
-      if (invalid) return; // Drain the pipe without trusting frames after a broken record.
+    stdout = readStdout(drain(handle.stdout), limits.maxEnvelopeBytes, async line => {
+      if (invalid) return reader.machine;
       try {
         const event = reader.line(line);
-        if (event) await consumeEvent(event);
+        if (event) {
+          await native.append(evidence(event));
+          await consumeEvent(event);
+        }
       } catch (cause) {
         if (!(cause instanceof JiuwenswarmProtocolError)) throw cause;
         invalid = cause;
       }
+      return reader.machine;
     });
     const [exit, stdoutText, stderrText] = await Promise.all([
-      handle.done.catch((cause: unknown) => {
-        if (!context.signal.aborted) throw cause;
+      handle.done.catch(async (cause: unknown) => {
+        if (!context.signal.aborted) {
+          processFailure ??= new JiuwenswarmProtocolError("SOLVER_PROCESS_CRASHED", "jiuwenswarm process failed", { cause });
+          await requestStop();
+        }
         return { code: null, signal: null };
       }),
       stdout, stderr,
@@ -512,30 +513,34 @@ export async function consumeJiuwenswarm(
       encoding: "utf8",
       mode: 0o600,
     });
-    if (exit.code === 78 && !context.signal.aborted) {
-      const lastLine = stdoutText.text.trimEnd().split("\n").at(-1) ?? "";
-      if (lastLine.startsWith('{"evaluatorConfigurationError":')) {
-        const diagnostic = record(JSON.parse(lastLine), "JiuwenSwarm configuration error");
-        if (typeof diagnostic.evaluatorConfigurationError === "string")
-          throw new JiuwenswarmProtocolError("CONFIG_INVALID", redactText(diagnostic.evaluatorConfigurationError, secret));
-      }
-    }
     let envelope: Envelope;
     try {
-      if (stdoutText.truncated) throw outputLimit("jiuwenswarm", "stdout exceeded " + limits.maxEnvelopeBytes + " bytes");
+      if (processFailure) throw processFailure;
+      if (stdoutText.problem === "encoding") throw malformed("jiuwenswarm", "invalid UTF-8 in stdout");
+      if (stdoutText.problem === "oversize") throw outputLimit("jiuwenswarm", "stdout record exceeded " + limits.maxEnvelopeBytes + " bytes");
+      if (exit.code === 78 && !context.signal.aborted && stdoutText.configurationLine) {
+        let diagnostic: unknown;
+        try { diagnostic = JSON.parse(stdoutText.configurationLine); } catch { /* Report the protocol error below. */ }
+        if (isRecord(diagnostic) && typeof diagnostic.evaluatorConfigurationError === "string")
+          throw new JiuwenswarmProtocolError("CONFIG_INVALID", redactText(diagnostic.evaluatorConfigurationError, secret));
+      }
       if (invalid) throw invalid;
       envelope = reader.finish(stdoutText.text);
     } catch (cause) {
       if (!(cause instanceof JiuwenswarmProtocolError)) throw cause;
       error = cause;
-      envelope = { ok: false, events: reader.events };
+      envelope = { ok: false, events: [] };
     }
-    const nativeEnvelope = externalizeMedia(redact(envelope, secret), context.paths.execution);
-    await session.appendFile(`${JSON.stringify(nativeEnvelope)}\n`, "utf8");
-    await trajectory.append("native_event", nativeEnvelope);
     const terminal = envelope.result;
-    // Legacy envelopes arrive as one object. Machine events were consumed as they arrived.
-    for (const raw of reader.legacyEvents ?? []) await consumeEvent(raw);
+    if (reader.machine) {
+      const summary = await native.finish(envelope.ok, terminal && evidence(terminal));
+      await trajectory.append("native_event", summary);
+    } else {
+      const legacy = evidence(envelope);
+      await session.appendFile(JSON.stringify(legacy) + "\n", "utf8");
+      await trajectory.append("native_event", legacy);
+      for (const raw of envelope.events) await consumeEvent(raw);
+    }
     if (terminal) {
       usage ??= usageOf(terminal);
       if (!envelope.ok && !outputTruncated) {
@@ -576,7 +581,7 @@ export async function consumeJiuwenswarm(
       at: new Date().toISOString(),
       exitCode: exit.code,
       usage: resolvedUsage,
-      ...(stdoutText.truncated ? { truncated: true } : {}),
+      ...(stdoutText.problem === "oversize" ? { truncated: true } : {}),
     };
     await session.appendFile(`${JSON.stringify(sessionRecord)}\n`, "utf8");
     await trajectory.append("native_event", sessionRecord);

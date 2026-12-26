@@ -161,6 +161,7 @@ describe("native jiuwenswarm local preparation", () => {
       expect(state.startsWith(paths.stateRoot)).toBe(true);
 
       const solve = solveSpec();
+      expect(solve?.outputBufferBytes).toBeNull();
       expect(solve?.executable).toBe(python);
       expect(solve?.args).toEqual([join(paths.runtimeRoot, "jiuwenswarm", "multimodal-runner.py")]);
       expect(solve?.cwd).toBe(state);
