@@ -20,7 +20,7 @@ description: Use when the user wants to run an ARSI-Evaluator benchmark without 
 ## 核心原则
 
 - **先发现，后提问。** 先运行 `benchmark list`、`benchmark info` 和 `init`，复用 Profile 提供的版本、场景、数据来源、验证器、默认并发和运行参数。只问没有原生默认值、会改变评测结果或执行成本的事项。
-- **按模式收集必填项。** 对 harness，Benchmark、Harness、模型服务（model + base_url + 密钥变量名）属于必选，集中在第 1 轮询问。每个问题给出“比如 <名称>”示例，并说明可通过 `benchmark list`、`benchmark info <name>` 查询更多候选；条件必填项（独立裁判、`HF_TOKEN`、SSH 凭据）随所属必选项一并询问。
+- **按模式收集必填项。** 使用 `harness` 协议时，Benchmark、Harness 和模型服务（model + base_url + 密钥变量名）属于必选，集中在第 1 轮询问。每个问题给出“比如 <名称>”示例，并说明可通过 `benchmark list`、`benchmark info <name>` 查询更多候选；条件必填项（独立裁判、`HF_TOKEN`、SSH 凭据）随所属必选项一并询问。
 - **可选项先确认开关。** 第 2 轮只询问是否配置可选项（运行任务数量、并发度、执行环境等）。选择“采用默认值”则不再询问其他项，直接进入生成阶段；选择“需要配置”才进入第 3 轮。
 - **书面语提问。** 每个问题标 `[必选]` / `[可选]` / `[条件必填]`，标签只放在 header；问句使用简洁、规范的书面语，默认值、示例与限制条件放在选项描述中。用户回答“默认”“你决定”或“不知道”时采用默认值，并在后续摘要中写明。
 - **密钥只留在环境变量。** YAML 中只写 `${ENV_NAME}` 引用；询问变量名，不询问密钥值，也不把值写进 YAML、命令、日志或对话。
@@ -229,7 +229,7 @@ arsi-evaluator doctor  <experiment.yaml> --network <network.yaml>
 | 调度与并发 | 做题写调度和准备并发，压测写每档并发和采集轮次，内置算子评测单机串行 |
 | 准备 | 是否需要先 `warmup`；预计拉取或构建的镜像与运行时依赖 |
 | 预算 | 超时、最大题数、模型调用或外部花费上限（如有） |
-| 预检 | inspect 结果、doctor 的 passed/failed/not-checked、仍存在的风险 |
+| 预检 | `inspect` 的解析结果、`doctor` 的检查状态（`passed`、`failed`、`not-checked`）和仍存在的风险 |
 | 下一步 | 即将执行的完整 `run` 命令 |
 
 然后询问用户是否确认配置和执行范围并开始运行。用户选择调整时，回到对应轮次，修改后重新执行 `inspect` 和受影响的 `doctor` 检查。配置模式在 `inspect` 后停止并交付 YAML；预检模式在此停止并交付配置摘要与预检结论。

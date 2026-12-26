@@ -4,7 +4,7 @@
 
 For subscription authentication, omit `evaluation.solver.config.runtime` or specify an official `runtime.version`. The Evaluator prepares that release. Matching the version of a local installation does not select its executable. To use `runtime.path` or `runtime.source: local`, configure an API service instead. Personal login files are withheld from user-selected programs.
 
-Pair a subscription with its official CLI. Check the provider's terms for the task, automation and execution environment. Login alone cannot establish model access or remaining quota. Magpie provides third-party forwarding. Check any reverse proxy and cross-harness restrictions separately.
+Pair a subscription with its official CLI. Check the provider's terms for the task, automation and execution environment. After signing in, verify access to the requested model and check your remaining quota. If you use Magpie to forward requests, also check whether your provider permits reverse proxies and access through a different Harness.
 
 ## Choose a source
 
@@ -69,9 +69,13 @@ arsi-evaluator run playbook/gsm8k/gsm8k-codex-native-docker.yaml --allow-native-
 ```ts
 import { Evaluator, nativeAuthStatus } from "arsi-evaluator";
 
-const status = await nativeAuthStatus("codex");
+// Check which login source is available for Docker without sending a model request.
+const [status] = await nativeAuthStatus("codex");
+if (!status?.docker) throw new Error("Sign in to Codex for Docker before running this example.");
+
 await new Evaluator().run({
   configPath: "playbook/gsm8k/gsm8k-codex-native-docker.yaml",
+  // Grant access only for this trusted local Docker run.
   allowNativeAuthInDocker: true,
 });
 ```
@@ -79,6 +83,6 @@ await new Evaluator().run({
 ## Docker authorization and troubleshooting
 
 - Grant access only to trusted tasks on a local Docker bridge. The host must authorize each execution, including resume. YAML, exported configurations, Ray and remote Docker cannot grant access. Inspect, dry runs and warmup do not inject credentials. Use a task whose network policy permits the official provider.
-- A private directory is staged through launcher stdin for each solve and removed before verification. Tasks, tools and plugins running as the same user could access credentials. Review the code, data, image and MCP servers. Local tasks need the same level of trust.
+- A private directory is staged through launcher stdin for each solve and removed before verification. Because any code running as the same user could access credentials, review the task code, tools, plugins, data, container image and MCP servers before granting access. Apply the same checks to local runs.
 - Evaluator serializes credential use per harness. Refreshed copies are discarded. Sign in again with the corresponding CLI or `--source managed` after expiry. Check the source selector for a missing login. Wait out rate limits, check quota, and verify plan access and native model ID on rejection. Evaluator does not switch models or fall back to paid API credentials.
 - Check the manifest for runtime version and source, and `agent/trajectory.json` for CLI events. Verify served model separately from requested model. Missing usage, first-token latency and cost remain unknown. Authentication failures have no valid score.

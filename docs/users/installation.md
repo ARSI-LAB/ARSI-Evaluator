@@ -1,5 +1,7 @@
 # Installation and Deployment
 
+Build Evaluator from source and register the `arsi-evaluator` command to run experiments from any directory. For a Linux server, you can also run the CLI in a management container.
+
 > English | [中文](./installation.zh-CN.md)
 
 [Project home](../../README.md) · [User guide](README.md)

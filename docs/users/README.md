@@ -1,5 +1,7 @@
 # Evaluator User Documentation
 
+Choose a task, a service load test, or a kernel benchmark. Each guide shows how to configure the experiment, run it, and interpret the results.
+
 See [Native subscription login](native-auth.md) for Codex, Claude Code, Kimi Code and BigModel on Local and local Docker.
 
 > English | [中文](./README.zh-CN.md)
@@ -14,7 +16,7 @@ Start with [installation](installation.md), then choose an example from the thre
 
 Start a run with `arsi-evaluator run <yaml>`. The `benchmark` selects the source of evaluation units. The `protocol` determines how to run each unit and assess its result. You can usually keep the benchmark’s default protocol and follow the [configuration guide](config.md) to fill in `evaluation`.
 
-![The scheduler dispatches units, a built-in or custom protocol executes each attempt, and the framework saves results and publishes metrics and reports.](../../imgs/01-framework-project-overview-v2.png)
+![How Evaluator schedules units, runs attempts, and reports results](../../imgs/01-framework-project-overview-v2.png)
 
 `Custom` represents a domain supplied by a plugin. To load an external plugin, run `arsi-evaluator run <yaml> --patch <patch.yaml>`. To define your own workflow and metrics, see [Add an evaluation domain](../development/add-domain.en.md).
 

@@ -1,5 +1,7 @@
 # Daily Operations
 
+Use the CLI to select tasks, prepare images, and set execution limits. Track progress during a run, then resume eligible tasks or rebuild reports from saved results.
+
 > English | [中文](./usage.zh-CN.md)
 
 Task and model examples use `first-run.yaml` from the [two-question quick start](quick-start.md). Merge fragments into existing fields. For services, see [workloads and concurrency](benchmarks/inference-workloads.md). For kernels, see [manifests and operations](benchmarks/kernel-npu.md). All three share the [result guide](reference/results.md).
@@ -106,7 +108,9 @@ Tasks with identical Docker build inputs reuse the final image. The inventory re
 
 Cleanup covers managed solve bases, final images, separate verification images, Node, and sidecars. Solver installation stages are kept in BuildKit's cache. Recorded sources actually downloaded by Evaluator may be removed; preexisting references remain. `--all` handles historical arsi-evaluator images; external history without download proof stays. Unrecorded third-party images are not guessed from YAML.
 
-Skip images referenced by running/stopped containers, occupied by preparation/evaluation, or with uncertain occupancy. Recheck IDs before deleting selected references only; no force/prune. Ray nodes sharing one daemon must share EVALUATOR_CACHE_DIR/records to combine deletion; mismatched records conflict/skip.
+Cleanup skips images used by running or stopped containers and images reserved for preparation or evaluation. It also skips an image if it cannot confirm that the image is free. Immediately before deletion, Evaluator checks the image ID again and removes only the selected references. It never forces deletion or runs a global prune.
+
+Ray nodes on the same Docker daemon must share `EVALUATOR_CACHE_DIR` and the image records to combine deletions. If the records conflict, cleanup reports the conflict and skips the affected image.
 
 stdout JSON lists candidate/deleted/retained/skipped/failed by node, each with reasons. Exit0 success,`1` delete/unreachable-node failure,`2` arguments,`130` cancellation. Repeated cleanup tolerates already-missing images.
 
@@ -114,7 +118,7 @@ Records default to `EVALUATOR_CACHE_DIR/docker-images`, otherwise system cache l
 
 This command leaves build caches, datasets, archives, results, and persistent Ray clusters. Removing references may free less disk than image size because layers remain shared.
 
-Cleanup checks references against Docker first. Missing tags are omitted from the results and no longer protect other references to the same image. Executing cleanup removes those stale records from the daemon's inventory. A preview leaves the inventory intact.
+Cleanup checks each reference against Docker. If a tag no longer exists, it disappears from the cleanup list and no longer protects other references to the same image. A preview leaves the inventory intact. Only an executed cleanup removes stale records from the inventory for that daemon.
 
 ### Increase Execution Concurrency
 
@@ -140,7 +144,7 @@ run:
 - `onError: continue` continues ordinary failures; `abort` stops. Authentication/quota/resource/unconfirmed-cleanup faults may still end runs.
 - Network retries usually repeat the request. For confirmed truncated model responses with successful cleanup and other checks, Harness can restart a whole task up to twice. Supported adapters use `services.<name>.retry.maxAttempts` for request retries. See [network retries](network-retry.md).
 
-Wrong answers, ordinary timeouts, and preparation failures are not all retried. Do not overwrite historical attempts to improve scores. See [errors/recovery](reference/errors.md).
+These retry rules exclude wrong answers and ordinary solve timeouts. Preparation failures qualify only when they meet the recovery criteria. Do not overwrite historical attempts to improve scores. See [errors/recovery](reference/errors.md).
 
 Preparation/cleanup budgets are separate from run.timeoutSeconds. `run.preparation` configures local pipelines; Ray pipelines are unsupported. See [preparation](concurrency.md).
 

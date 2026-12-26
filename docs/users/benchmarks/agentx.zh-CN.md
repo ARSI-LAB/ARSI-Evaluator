@@ -6,7 +6,7 @@
 
 日常实验可以通过 `evaluation.target`、`evaluation.workload`、`evaluation.concurrency` 和 `evaluation.collect` 选择负载和采集模式。[推理引擎压测配置](./inference-workloads.zh-CN.md)
 
-AgentX 按脱敏记录重放一段对话中每次请求的长度、前缀复用、等待时间和子任务之间的依赖，用来测量模型服务的吞吐和延迟。它使用 [agentx-harness 1.0.7](https://inferencex.semianalysis.com/agentx/quickstart) 的 `agentx` 场景。
+AgentX 按脱敏记录重放一段对话中每次请求的长度、前缀复用、等待时间和子任务之间的依赖，用来测量模型服务的吞吐和延迟。AgentX 使用 [agentx-harness 1.0.7](https://inferencex.semianalysis.com/agentx/quickstart) 的 `agentx` 场景。
 
 例如 `evaluation.concurrency: [1, 8]` 会先测 1 个会话，再测 8 个并行会话。一个会话中的子任务也可能同时发出请求，所以这里的 8 指会话数。每一档单独保存结果。用 `assessment.status` 看测量是否有效。这里没有标准答案，结果中省略 `assessment.passed` 和 `assessment.score`。
 
@@ -115,7 +115,16 @@ replay 的时间参数是安全上限，完成有限请求后允许提前结束�
 
 Trace 数量少并不意味着回放很快：单条来源可包含数十个主请求、后台分支及数小时的原始等待。Harness 1.0.7 的全局空闲压缩仅在整个系统空闲时跳过部分等待，不等同于逐请求删除延迟。给两条 Trace 设置 600 秒安全上限，可能在请求均成功时仍因未派发全部来源请求而失败。排查时同时检查 `harness.log` 的 `timeout_triggered`、分支统计和 `replay-coverage.json`；先区分安全截止与请求/分支缺陷，保留原始负载后增加预算，不通过忽略延迟或删减分支制造完整回放。
 
-在 `evaluation.target.load.agentx` 下可以设置 `tokenizerRevision`、`requestTimeoutSeconds`、`trustRemoteCode` 和下文的 `networkLatency`。Evaluator 会记录 tokenizer 的版本和内容摘要。`trustRemoteCode` 默认为 `false`。每次请求输出多长由回放记录决定。AgentX 使用本地调度和 local 或 Docker 环境，每档测量一次。无需为它配置答题或判分工具。
+在 `evaluation.target.load.agentx` 下按需设置以下参数。
+
+| 参数 | 类型 | 用途与默认行为 |
+| --- | --- | --- |
+| `tokenizerRevision` | 非空字符串 | 指定 Hugging Face 上 tokenizer 的分支、标签或提交。首次解析默认使用 `main`，Evaluator 记录解析出的版本和内容摘要。使用本地目录时必须省略此项 |
+| `requestTimeoutSeconds` | 正数 | 单次请求的超时时间，单位为秒。省略时沿用 AgentX Harness 的默认设置 |
+| `trustRemoteCode` | 布尔值 | 是否允许加载 tokenizer 仓库中的自定义代码，默认为 `false` |
+| `networkLatency` | 对象 | 控制网络延时校准，详见下一节 |
+
+回放记录决定每次请求的输出长度。AgentX 使用本地调度和 local 或 Docker 环境，每档测量一次。无需为它配置答题或判分工具。
 
 ### 网络延时校准
 
@@ -208,7 +217,7 @@ telemetry:
 
 裸机采样只允许 `npu-smi info -m` 和显式设备/芯片的 `info -t usages|memory|power|temp`。不会执行 `npu-smi set`、改 device-share、安装包、改系统文件或绑定设备到管理/任务容器。仅在工作目录保存控制和诊断文件。Docker 示例见 [agentx-npu-docker.yaml](../../../playbook/agentx/agentx-npu-docker.yaml)；不需要手动启动采样脚本、额外的执行容器或 SSH Worker。
 
-可使用[local Ascend 标准测评示例](../../../playbook/agentx/agentx-npu-local.yaml)。启动 vLLM 后，导出模型变量，在 YAML 中填写匹配的 tokenizer、`vllm.endpoint` 和实际设备号，再执行 `doctor`、`run --dry-run` 和 `run`。前两步不启动设备采样。InfraAgent 仍通过原 SSH worker 运行这些 CLI 命令，只需在生成的 YAML 中加入上述采样配置；无需另起采样服务，也无需传入 NPU 采样端口。
+可使用[local Ascend 标准测评示例](../../../playbook/agentx/agentx-npu-local.yaml)。启动 vLLM 后，导出模型变量，在 YAML 中填写匹配的 tokenizer、`vllm.endpoint` 和实际设备号，再执行 `doctor`、`run --dry-run` 和 `run`。前两步不启动设备采样。InfraAgent 仍通过原 SSH Worker 运行这些 CLI 命令，只需在生成的 YAML 中加入上述采样配置；无需另起采样服务，也无需传入 NPU 采样端口。
 
 外部已运行的采样服务继续使用 `endpoint` 配置；不能与 `mode: local` / `devices` 混用。Evaluator 只抓取外部端点，不启动或关闭该服务：
 
@@ -317,7 +326,7 @@ arsi-evaluator run playbook/agentx/agentx-service-profiling.yaml
 
 时间线报告列出每个 rank 的热点算子、输入 Shape、Runtime 调用和 Memcpy，以及 HCCL 的执行时间和与计算重叠的时间。重叠按同一设备时钟上的区间求交；缺少相应事件时显示为缺失。多 rank 时报告标出未被计算覆盖的通信时间最长的 rank。能导出 Shape 的服务端 profiler 和 CANN 版本才能提供 Shape。只有主机事件时状态为 `host-only`。协调端需要 Python 3.11–3.13，原始 rank 需要离线解析时可用 `evaluation.target.service.analysisPython` 指向安装了匹配 torch_npu 的解释器。
 
-在同机使用回环地址时，设置 `evaluation.target.service.devices: [1]` 也会在诊断期间读取服务主机的 CPU 忙碌率、可用内存、各网口收发字节，以及所选物理 NPU 的利用率和 HBM 占用。记录保留采集所在主机或容器可见的网络接口。服务在容器里时可用 `evaluation.target.service.samplerPython` 指定在该容器中执行 Python 的程序，该程序需转发标准输入，且能以相同路径访问 evaluator 的 AgentX 脚本和结果目录。
+在同机使用回环地址时，设置 `evaluation.target.service.devices: [1]` 也会在诊断期间读取服务主机的 CPU 忙碌率、可用内存、各网口收发字节，以及所选物理 NPU 的利用率和 HBM 占用。记录保留采集所在主机或容器可见的网络接口。服务在容器里时可用 `evaluation.target.service.samplerPython` 指定在该容器中执行 Python 的程序，该程序需转发标准输入，且能以相同路径访问 Evaluator 的 AgentX 脚本和结果目录。
 
 诊断轮还可指定服务节点的 Prometheus exporter。以下名称适用于 node_exporter；NPU 显存、利用率等需按设备 exporter 实际暴露的名称配置。同名序列按标签分开，保留 endpoint 及时间戳。
 

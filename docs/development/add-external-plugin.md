@@ -2,7 +2,7 @@
 
 > [English](./add-external-plugin.en.md) | 中文
 
-这个例子用一个 JavaScript 文件新增指标 `external-completed-count`。准备三个文件即可。`completed-count.mjs` 写指标怎么计算，`cordis.patch.yaml` 告诉 Evaluator 加载哪个文件，`experiment.yaml` 选择要用的指标。
+外部指标 `external-completed-count` 统计执行完成的记录数。将三个文件放在同一目录中。`completed-count.mjs` 实现计算逻辑，`cordis.patch.yaml` 指定要加载的模块，`experiment.yaml` 选择指标。
 
 先用 `--patch` 加载模块，再由实验里的 `metrics` 选择它。这个示例统计 `executionStatus` 为 `completed` 的记录。如需统计已得出有效结论的评测数量，见[另一种指标](built-in-role-development.md)。
 
@@ -17,10 +17,12 @@
 运行 `mkdir -p .scratch/external-plugin-example`，在该目录创建 `completed-count.mjs`。Evaluator 加载文件时会调用 `apply(ctx)`，这段代码把指标注册为 `external-completed-count`。
 
 ```js
+// Cordis 在调用 apply 前注入注册服务。
 export const inject = ["evaluator"];
 
 export function apply(ctx) {
   ctx.evaluator.register("metrics", "external-completed-count", config => {
+    // 指标没有可配置项，拒绝多余字段可以发现配置拼写错误。
     if (config === null || typeof config !== "object" || Array.isArray(config) || Object.keys(config).length !== 0) {
       throw new TypeError("external-completed-count accepts no configuration fields");
     }
@@ -28,9 +30,11 @@ export function apply(ctx) {
   }, () => ({
     name: "external-completed-count",
     async compute(snapshot) {
+      // 执行完成的记录也包括答错的情况。
       const value = { completed: snapshot.records.filter(record => record.executionStatus === "completed").length };
       return {
         value,
+        // 将同一计数写入 metrics/execution/，并记录本次选中的评测单元总数。
         files: [{
           category: "execution", group: "external-completed-count", version: 1,
           scope: "selected-results", status: "complete",

@@ -27,7 +27,7 @@ Not every scenario calls a model. The following reflects pinned [Tencent/workbud
 | --- | --- | --- |
 | Code | Disabled; verifier makes no model calls | Runs pytest, scripts, or structured report rules from `tests/verifier.toml` and uses their scores |
 | Office | Optional, disabled by default | Always checks files/business rules; adds `tests/judge.yaml` rubrics only with an explicit judge service |
-| Web | Enabled; all 70 tasks contain model checks | Checklist selects rule, LLM, VLM, or agent judges; ordinary failures deduct penalties, fatal failures zero the score |
+| Web | Enabled; all 70 tasks contain model checks | The checklist selects rule, LLM, VLM, or agent judges. Ordinary failures reduce the score, while fatal failures set it to zero |
 | Sec | Disabled; no CompositeVerifier model judge | `tests/test.sh` uses task scorers for PoC verification, YARA matching, or ground-truth comparison |
 
 The Code profile uses `environment.config.buildPipConstraints` for confirmed incompatible tasks: `workbuddy/bug_fix-medium-incorrect_linenos_on_fstring` gets `pytest<8`; `workbuddy/feature-medium-add_support_for_dependencies` gets `pytest<8` and `anyio<4.15`. Constraints apply before original Dockerfile installs, without suppressing pytest warnings or changing scoring. Other Code tasks retain requirements, including explicit pytest>=9. Office, Web, and other profiles have no such defaults.

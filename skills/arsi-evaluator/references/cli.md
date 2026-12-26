@@ -20,10 +20,15 @@
 | Kernel 精度 | `arsi-evaluator run experiment.yaml` | 设置 `benchmark.config.operation: precision`，只验证正确性。 |
 | Kernel Profiling | `arsi-evaluator run experiment.yaml` | 设置 `benchmark.config.operation: profile`，独立采集性能数据。 |
 | Kernel 完整调用 | `arsi-evaluator run experiment.yaml` | 设置 `benchmark.config.operation: full-call`，检查输出缓冲区并测整轮耗时。 |
-| 对比推荐服务 | `arsi-evaluator compare-recommendation BASE_RUN FAST_RUN` | 比较两次已保存的推荐负载测量。 |
+| 对比推荐负载 | `arsi-evaluator compare-recommendation BASE_RUN FAST_RUN` | 比较两次已保存的推荐负载测量。 |
 
-先用 `benchmark info` 查 `protocol`。做题和测算子可以按规则续跑。AgentX、AISBench 和推荐负载一旦连接模型服务测量，必须新开运行。AISBench 单独准备或校验数据时支持续跑。以[结果目录](../../../docs/users/reference/results.zh-CN.md)下 `manifest.json` 中的 `protocol.recovery` 为准。
+先用 `benchmark info` 查看 `protocol`。做题和测算子通常可以续跑，但 AgentX、AISBench 和推荐负载一旦连接模型服务开始测量，就必须新开运行。AISBench 单独准备或校验数据时仍可续跑。具体以[结果目录](../../../docs/users/reference/results.zh-CN.md)下 `manifest.json` 中的 `protocol.recovery` 为准。
 
-`benchmark list/info`、`init`、`inspect`、`doctor`、`warmup` 和 `run` 支持显式 `--patch`。inspect、doctor、warmup、run 和 retry 支持 `--network`。retry 从保存的 run 恢复插件，传参时省略 `--patch`。report 重建时仍需要能访问 run 记录的外部报告插件。
+`--patch` 和 `--network` 都接受 YAML 文件路径，相对路径从执行命令时的工作目录解析。
+
+- `--patch cordis.patch.yaml` 在随包插件之外加载指定插件。支持 `benchmark list`、`benchmark info`、`init`、`inspect`、`doctor`、`warmup`、`run` 和指定了实验 YAML 的 `cleanup images`。省略该选项时不追加插件。
+- `--network network.yaml` 指定下载源、代理等网络设置。支持 `inspect`、`doctor`、`warmup`、`run` 和 `retry`。新实验未指定时，先查 `EVALUATOR_NETWORK_CONFIG`，再查 `~/.arsi-evaluator/network.yaml`。
+
+`retry` 从已保存的运行中恢复插件，不接受 `--patch`。用 `report` 重建报告时，需确保原运行记录的外部报告插件仍可访问。
 
 参阅 [CLI 使用指南](../../../docs/users/usage.zh-CN.md)。

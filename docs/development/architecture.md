@@ -2,6 +2,8 @@
 
 > [English](./architecture.en.md) | 中文
 
+一次评测从配置解析和插件注册开始，经过任务准备、执行和资源清理，最终根据保存的结果生成报告。修改评测流程时，可按下文的调用顺序定位负责该功能的模块，确认由哪个组件释放资源。
+
 ## 领域与公共框架如何分工
 
 **领域定义评测流程和指标。** 在 Agent Harness 评测中，智能体先作答，验证器再检查答案。成功率只统计有明确通过或未通过结论的题目。推理服务可以按并发档发压，统计延迟和吞吐量，按需另做性能分析。算子可以校验精度、测量耗时并计算加速比。
@@ -211,7 +213,18 @@ Tracer 通过协议声明的位置跟踪运行中的轨迹，归档后从 `files
 
 `createRunComponents` 和 `createBenchmark` 必须接收已有注册表，不负责打开或关闭注册表。前者返回不含 `dispose()` 的 `RunComponents`，后者直接返回 Benchmark；工厂创建的资源一直由该注册表管理，装配失败也由注册表所有者的 `finally` 清理。
 
-公开 [bootstrap](../../src/application/plugins/bootstrap.ts) 自行打开注册表，失败时关闭，成功时返回 `BootstrappedComponents`（组件字段加 `dispose()`）。其签名为 `bootstrap(config, directory, patchPath?, onWarning?, imageConfigFingerprint?)`，调用方在 `finally` 中调用返回值的 `dispose()`。重复释放由注册表处理。
+公开的 [bootstrap](../../src/application/plugins/bootstrap.ts) 自行打开注册表。装配失败时由 `bootstrap` 关闭注册表。成功时返回 `BootstrappedComponents`，调用方应在 `finally` 中执行 `await components.dispose()`。重复释放由注册表处理。
+
+通常只需传入前两个参数，即 `const components = await bootstrap(config, experimentDir)`。下表按位置列出参数。传入后面的可选参数时，跳过的位置用 `undefined` 占位。
+
+| 参数 | 类型 | 用途 |
+| --- | --- | --- |
+| `config` | `LoadedConfig` | 必填。传入 `loadConfig` 返回的实验配置 |
+| `experimentDir` | `string` | 必填。指定实验目录，组件以此为基准解析相对路径 |
+| `patchPath` | `string` | 可选。指定要额外加载的插件 patch 文件路径 |
+| `onWarning` | `(message: string) => void` | 可选。接收组件发出的警告消息 |
+| `imageConfigFingerprint` | `string` | 可选。传入已有的镜像配置指纹。省略时根据实验配置计算 |
+| `options` | [`RunComponentOptions`](../../src/application/plugins/create-components.ts) | 可选。传入插件选择、取消信号或运行时绑定等设置，默认启用运行时准备 |
 
 `executeExperiment` 负责关闭它使用的注册表，包括通过内部 `execution` 参数转交的注册表；`executeWarmup` 自建的注册表由它关闭，通过 `execution` 借用的注册表由 Jobs 入口关闭。预览、诊断和 Ray worker 入口在退出时关闭各自注册表。Worker 执行函数必须接收注册表，结果上传前不执行无效的组件释放调用。直接调用公开 `runEngine` 时，它只关闭自己创建的补测控制，不创建注册表、不替换组件，也不关闭调用方资源。
 
@@ -237,7 +250,7 @@ JiuwenSwarm 0.2.11 通过标准输入提交 0.1 请求，按请求、会话和�
 
 ## 补测、Ray 与 Docker
 
-Engine 在 `admitRetryRequests` 中读取结果、检查资格、预留队列并填写请求绑定。`prepareRetryTask` 为新的 attempt 重新规划并准备依赖。内部队列把任务和准备结果一起传递，区分按需准备、已生成描述、依赖就绪和准备失败。执行器通过 `attemptId` 取回本次准备结果。流水线的就绪时间只属于对应的 attempt。 [准备状态定义](../../src/core/preparation/task-preparation.ts)
+Engine 在 `admitRetryRequests` 中读取结果、检查资格、预留队列并填写请求绑定。`prepareRetryTask` 为新的 attempt 重新规划并准备依赖。内部队列把任务和准备结果一起传递，区分按需准备、已生成描述、依赖就绪和准备失败。执行器通过 `attemptId` 取回本次准备结果。流水线的就绪时间只属于对应的 attempt。[准备状态定义](../../src/core/preparation/task-preparation.ts)
 
 公开 Scheduler 仍接收 `UnitJob`。Ray 的准备凭证保留在 worker 上，worker 验证凭证后才把任务作为依赖就绪交给执行器。
 

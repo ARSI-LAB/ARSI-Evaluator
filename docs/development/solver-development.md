@@ -24,7 +24,9 @@ Solver 在 `context.paths.execution` 下写入 ATIF-v1.7 文档 `trajectory.json
 
 ## 声明安装步骤
 
-Solver 的 `runtimeInstallation()` 返回 `RuntimeInstallation` 时，可以设置 `cacheName`，例如 `example-agent-1.0.0`。本机托管目录为 `<缓存根目录>/<cacheName>/<12 位内容哈希>`；未设置时名称为 `runtime`。名称为 1～48 个小写 ASCII 字母、数字、点或连字符，首尾必须是字母或数字，不接受 Windows 设备保留名称。名称仅用于本机缓存目录，不参与内容摘要；完整摘要仍根据 `id`、平台、文件及命令计算，Docker 镜像身份不受名称影响。安装直接在最终目录执行，因此命令可以保存 `{root}` 的绝对路径。缓存位置及清理方法见[安装指南](../users/installation.zh-CN.md#本机运行时缓存与-windows-路径长度)。
+Solver 的 `runtimeInstallation()` 返回 `RuntimeInstallation` 时，可将 `cacheName` 设为 `example-agent-1.0.0` 等名称。名称由 1～48 个小写 ASCII 字母、数字、点或连字符组成，首尾必须是字母或数字，不能使用 Windows 设备保留名称。
+
+本机运行时缓存目录为 `<缓存根目录>/<cacheName>/<内容哈希的前 12 位>`，其中 `cacheName` 默认为 `runtime`。完整的内容哈希由 `id`、平台、文件及命令计算。更改 `cacheName` 只影响本机运行时缓存目录，不影响内容哈希或 Docker 镜像身份。安装直接在最终目录执行，因此命令可以保存 `{root}` 的绝对路径。缓存位置及清理方法见[安装指南](../users/installation.zh-CN.md#本机运行时缓存与-windows-路径长度)。
 
 `runtimeInstallation()` 返回安装所需文件、命令和探针。需要落在目标环境内的安装交给 Environment，避免在组件注册或配置校验时启动安装。
 

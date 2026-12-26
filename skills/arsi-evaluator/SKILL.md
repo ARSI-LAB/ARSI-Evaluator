@@ -5,6 +5,8 @@ description: Use when an agent needs to configure, inspect, diagnose, warm up, r
 
 # 使用 ARSI-Evaluator 完成评测
 
+已有实验 YAML 时，先检查配置和运行环境，再小规模试跑并核对结果。恢复已有实验时，先根据保存的运行状态选择续跑、补测或重建报告。
+
 在 Evaluator 仓库根目录操作。通过 `npx skills add` 安装到其他项目时，示例和指南仍在 Evaluator checkout 的 `playbook/` 和 `docs/` 下，按链接中的仓库路径查找。用 `arsi-evaluator --help` 和子命令的 `--help` 确认当前版本；从源码运行时，按仓库要求用 `pnpm install --frozen-lockfile` 和 `pnpm build`，然后用 `node dist/cli.js` 替换下文的 `arsi-evaluator`。
 
 用户没有实验 YAML、希望分批问答生成配置并运行，使用配套的 `arsi-evaluator-setup` Skill。

@@ -2,7 +2,9 @@
 
 > English | [中文](./add-domain.md)
 
-For a new dataset, [add a benchmark](benchmarks.en.md). If saved results already contain the data needed for a new metric, [add a metric component](built-in-role-development.en.md). Register a domain protocol when existing protocols cannot describe your units, workflow, or result semantics.
+Register a domain protocol when existing protocols cannot describe your evaluation units, workflow or results. Use the memory plugin below to see how a conversation becomes a unit of evaluation and how the protocol measures and reports recall.
+
+For a new dataset, [add a benchmark](benchmarks.en.md). If saved results already contain the data needed for a new metric, [add a metric component](built-in-role-development.en.md).
 
 The [memory evaluation plugin](../../tests/fixtures/memory/plugin.mjs) stores “the city is Shanghai” and asks for the city later. Retrying the question alone would lose the context, so **one conversation** is the unit of evaluation.
 
@@ -47,7 +49,7 @@ The report should show `Memory recall` equal to `1`. This local example checks t
 
 The plugin owns `evaluation.namespace`. Adding memory evaluation requires no public top-level `backend` option or changes to scheduling and core execution.
 
-The example registers `reporting.sections` and `unitReports`. The default Markdown reporter combines the domain and benchmark sections. The benchmark's `doctor` check describes the service before execution. Read `metrics/quality/recall.json` for the measured value. No trajectory is required.
+Before running the example, use the benchmark's `doctor` check to see when the service starts. After the run, read the recall rate from `metrics/quality/recall.json`. The metric uses saved results and requires no agent trajectory. The plugin declares report sections with `reporting.sections` and requests individual reports with `unitReports`, so the default Markdown reporter can combine domain and benchmark content.
 
 ## Resources and recovery
 

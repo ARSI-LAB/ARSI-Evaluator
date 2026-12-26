@@ -1,5 +1,7 @@
 # 安装与部署
 
+从源码构建 Evaluator 并注册 `arsi-evaluator` 命令后，即可在任意目录运行实验。在 Linux 服务器上，也可以使用管理容器运行 CLI。
+
 > [English](./installation.md) | 中文
 
 [返回项目主页](../../README.zh-CN.md) · [用户手册](README.zh-CN.md)

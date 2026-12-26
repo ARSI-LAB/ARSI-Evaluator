@@ -1,5 +1,7 @@
 # 外部插件
 
+要在实验中使用外部组件，先用 patch 加载插件，再在实验 YAML 中按注册名选择组件。已有插件可直接加载，新插件可参考下方的指标组件示例。
+
 ## 加载已有插件
 
 1. 准备与当前 Evaluator 匹配的 ESM JavaScript 入口或已安装的 npm 包。TypeScript 入口先在插件项目中编译。
@@ -11,7 +13,7 @@
          name: ./dist/index.js
    ```
 
-   CLI 的 `--patch` 路径相对当前目录，模块文件路径和 npm 包从 patch 文件目录解析。实验 YAML 按插件注册时的组件名选择 `{ name, config }`，例如从外部插件指南选择指标组件 `valid-count`。patch 模块 ID 和组件注册名分别用于模块识别和组件选择。
+   CLI 的 `--patch` 路径相对当前目录，模块文件路径和 npm 包从 patch 文件目录解析。实验 YAML 按插件注册时的组件名选择 `{ name, config }`，例如选择外部插件接入指南中的指标组件 `valid-count`。patch 模块 ID 和组件注册名分别用于模块识别和组件选择。
 3. 在相关命令传 `--patch cordis.patch.yaml`。先用 `inspect` 确认实验选中了预期组件，再按主流程执行 doctor、dry-run、warmup 和小样本 run，检查组件行为或产物。续跑使用与原 run 匹配的 patch、编译产物和插件版本。
 
 ## 编写新插件

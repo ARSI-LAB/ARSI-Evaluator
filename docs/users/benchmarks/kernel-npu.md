@@ -4,7 +4,7 @@
 
 `kernel` validates existing candidates on Ascend NPUs, returning correctness, reference/candidate duration, speedup, and optional detailed hardware profiling. `operator` submits fixed artifacts without generation, repair, or model calls. Standalone use needs Evaluator, inputs, and NPU runtime. RSI generates candidates through its Proposer and evaluates frozen artifacts through the full SDK. This protocol performs correctness/timing/profiling; optimizers handle source diagnostics, model bottleneck analysis, and edits.
 
-![NPU kernel evaluation checks candidate output against a reference before timing, reports runtime and speedup, and can collect optional profiling](imgs/01-flowchart-kernel-npu.png)
+![NPU kernel checks, timing, speedup, and optional profiling](imgs/01-flowchart-kernel-npu.png)
 
 ## Hardware Selection
 

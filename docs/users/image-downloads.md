@@ -44,7 +44,7 @@ This example uses `docker.pull.method: docker` as the default and adds a separat
 | Image category | Configuration | Acquisition |
 | --- | --- | --- |
 | Shared images such as Node | `docker.pull` | Run `docker pull` |
-| Terminal-Bench solve, verify, and service images | `docker.benchmarks.terminalbench` | Download task images from ModelScope and load them into Docker automatically |
+| Terminal-Bench solve, verification, and service images | `docker.benchmarks.terminalbench` | Download task images from ModelScope and load them into Docker automatically |
 | Other benchmarks' task images without a separate setting | `docker.pull` | Run `docker pull` |
 
 You can also change `docker.pull` to `method: registry-client` with `backend: nodejs` or `skopeo`. Shared images and task images without a separate setting then use that backend, while Terminal-Bench task images still download from ModelScope.
@@ -138,7 +138,7 @@ The opening example shows how to download task images from ModelScope. For image
 
 Download URLs combine `baseUrl`, task path, platform, and phase. For `terminal-bench/vf2-speedup-networkx`, the solve image is at `<baseUrl>/vf2-speedup-networkx/linux/amd64/solve.tar.gz`, and the verification image uses `verify.tar.gz`. Service images use `<phase>/services/<service>.tar.gz`. [File layout for publishing task images (Chinese)](../development/image-archives.md#文件布局)
 
-For a solve image, a local tag such as `arsi-evaluator/terminalbench4.0/vf2-speedup-networkx:linux-amd64-base` maps to `vf2-speedup-networkx/linux/amd64/solve.tar.gz`. Evaluator assigns local tags from the image ID and reuses any existing reference. Solver images are built on the execution node.
+For a solve image, a local tag such as `arsi-evaluator/terminalbench4.0/vf2-speedup-networkx:linux-amd64-base` maps to `vf2-speedup-networkx/linux/amd64/solve.tar.gz`. Evaluator assigns local tags from the image ID and reuses any existing reference. The execution node adds the Solver to this base image to build the final solve image.
 
 If ModelScope or Hugging Face returns `404` for a task image, or the download exhausts its retries for a transient network failure, Evaluator uses `docker.pull` to get the image from the registry declared by the task. It preserves the platform and pinned digest. For example, if a Terminal-Bench 4.0 solve image is missing on ModelScope, Evaluator uses the task's original Docker Hub reference. This fallback skips `docker.mirrors` and caches the registry image separately from ModelScope and Hugging Face downloads. Evaluator reports an error if the task has no registry image reference, or if authentication, file validation, or `docker load` fails.
 

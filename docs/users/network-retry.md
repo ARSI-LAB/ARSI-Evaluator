@@ -4,7 +4,7 @@
 
 Check `protocol.recovery` in `manifest.json` first. For `single-run`, as in service-bound load tests, start a new run. Where recovery is supported, `arsi-evaluator retry` re-executes tasks with confirmed network failures within the original run and preserves earlier records. Valid zeros, wrong answers and valid agent timeouts are ineligible.
 
-![Three recovery paths show request retry within the same attempt, automatic reruns after stream truncation and confirmed cleanup, and manual recovery into a new attempt in the same run](imgs/10-flowchart-network-retry.png)
+![Request retries, automatic task reruns, and manual recovery](imgs/10-flowchart-network-retry.png)
 
 ## Automatic Network Retries
 
@@ -27,7 +27,7 @@ Each new attempt starts with a fresh workspace and a full task deadline. Earlier
 
 A bare `APIConnectionError`, ordinary SSE error, HTTP 400, authentication or quota failure, valid zero, cancellation, or collection/cleanup failure does not trigger this automatic recovery. Model request timeouts are also outside this rule. Image builds use `ENV_IMAGE_BUILD_FAILED` and do not automatically rerun the task. Third-party plugins and task scripts control their own retries.
 
-Remove `run.taskRetry` from old YAML. Configure model request limits as above and recover failed tasks manually with the commands below. See [resume requirements](usage.md#resume-and-rebuild-reports).
+Evaluator 0.1.0 rejects YAML files that contain `run.taskRetry` during configuration validation. To migrate an older file, remove that field. Use `services.<name>.retry.maxAttempts` for supported model adapters and the commands below to recover eligible failed tasks. See [resume requirements](usage.md#resume-and-rebuild-reports).
 
 ## Commands
 

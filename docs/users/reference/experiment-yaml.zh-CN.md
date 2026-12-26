@@ -88,7 +88,7 @@ Claude Code 等使用 Evaluator Messages 转发层的 CLI 只需设置 `model`�
 
 | 字段 | 类型 | 必填条件或默认值 | 用途与限制 |
 | --- | --- | --- | --- |
-| `evaluation.target` | string / object | infer-engine | 命名 target 或内联的 service、load 配置。只制数和校验可仅写 load。 |
+| `evaluation.target` | string / object | infer-engine 必填 | 用名称引用 `targets.yaml` 中的目标（如 `target: vllm-tp2`），也可将目标的 `service` 和 `load` 直接写在 `target` 下。仅制数或校验数据时只需提供 `load`。 |
 | `evaluation.workload` | object | infer-engine 必填 | 选择 type 和该负载的参数。 |
 | `evaluation.concurrency` | 正整数列表 | 结构化负载默认 `[1]`，原生入口采用原生并发 | 每档单独运行并保存结果。 |
 | `evaluation.collect` | performance、profiling、all | 新负载写法默认 performance | 选择正式轮、诊断轮或两轮。 |

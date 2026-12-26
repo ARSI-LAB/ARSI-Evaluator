@@ -39,9 +39,12 @@ export function createFixedAnswerSolver(config: { answer: string }): Solver {
     async solve(input, _session, context) {
       const { key, paths, signal } = context;
       signal.throwIfAborted();
+      // The answer comes from the config, so no model tokens are consumed.
       const usage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
+      // Keep the task ID and answer in the session log for this attempt.
       await writeFile(join(paths.execution, "session.jsonl"), JSON.stringify({ unitId: input.id, answer: config.answer }) + "\n",
         { encoding: "utf8", mode: 0o600, signal });
+      // Record the prompt, usage and final answer in order, and close the writer even on failure.
       const writer = new TrajectoryWriter(join(paths.execution, "trajectory.json"), key);
       try {
         await writer.append("start", { solver: "fixed-answer", prompt: input.prompt });

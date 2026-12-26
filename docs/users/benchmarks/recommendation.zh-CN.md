@@ -8,15 +8,15 @@
 
 ## SGLang-GR
 
-选择 `protocol: infer-engine`、`benchmark.name: recommendation` 和运行中的 SGLang-GR 服务根地址。服务需提供 `/v1/gr/catalog`、`/v1/gr/beam_search`、GR 计数器及诊断所需的 profiler 控制接口。压测客户端在 evaluator 本地运行，catalog 的绝对路径须同时对客户端和服务可读。正式轮和诊断轮复用同一个服务。
+选择 `protocol: infer-engine`、`benchmark.name: recommendation` 和运行中的 SGLang-GR 服务根地址。服务需提供 `/v1/gr/catalog`、`/v1/gr/beam_search`、GR 计数器及诊断所需的 profiler 控制接口。运行 Evaluator 的主机就是发压机，压测客户端在该机上运行。发压机和服务端必须能通过同一绝对路径读取 catalog。正式轮和诊断轮复用同一个服务。
 
 ## 运行北极星五档
 
-用 gr-a2 的 NPU eager 路径做双卡测量时，在服务启动命令中指定两张空闲卡及 `--tp-size 2 --disable-decode-cuda-graph`，在 YAML 的 `evaluation.target.service.devices` 填相同的物理卡号。例如服务使用 `ASCEND_RT_VISIBLE_DEVICES=6,7` 时填 `[6, 7]`。在服务端设置 `SGLANG_NPU_PROFILE_AUTO_EXPORT=0`，让 evaluator 调用 `/start_profile` 和 `/stop_profile` 后用 `torch_npu` 解析各 rank 的原始 trace。这样可避免多个 scheduler 同时解析同一个输出目录。采集端的解析环境须能导入与服务兼容的 `torch_npu`。
+用 gr-a2 的 NPU eager 路径做双卡测量时，在服务启动命令中指定两张空闲卡及 `--tp-size 2 --disable-decode-cuda-graph`，在 YAML 的 `evaluation.target.service.devices` 填相同的物理卡号。例如服务使用 `ASCEND_RT_VISIBLE_DEVICES=6,7` 时填 `[6, 7]`。在服务端设置 `SGLANG_NPU_PROFILE_AUTO_EXPORT=0`，让 Evaluator 调用 `/start_profile` 和 `/stop_profile` 后用 `torch_npu` 解析各 rank 的原始 trace。这样可避免多个 scheduler 同时解析同一个输出目录。采集端的解析环境须能导入与服务兼容的 `torch_npu`。
 
 gr-a2 的前缀文件接口要求 `prefix1.json` 为 tokenizer 中每个 `s_a` 分量提供至少一个合法的 `s_b`。在有 8,192 个 `s_a` 分量的 OneRec 词表上，缺少任何一个首层键都会使 `/v1/gr/catalog` 返回 HTTP 400。做跨引擎对比时，应使用两端都能载入的同一份 catalog。
 
-在服务所在的 Linux 主机或共享挂载的容器中，按实际模型、输入、物理设备修改 [north-star.yaml](../../../playbook/recommendation/north-star.yaml)。本机服务地址预设为 `127.0.0.1:30000`。执行命令的 Python 需要能导入模型的 tokenizer；可在 `evaluation.target.load.recommendation.pythonExecutable` 指定解释器绝对路径。服务端和采集端须能读写同一路径的 trace 目录；远程服务可在 `evaluation.target.service.ssh` 指定已有的 SSH 别名，由 evaluator 回收 trace。使用 `full` 预设并指定 `evaluation.target.service.devices` 时，节点采样器使用 CANN 环境中的 `msprof` 和 `npu-smi`。
+在服务所在的 Linux 主机或共享挂载的容器中，按实际模型、输入、物理设备修改 [north-star.yaml](../../../playbook/recommendation/north-star.yaml)。本机服务地址预设为 `127.0.0.1:30000`。执行命令的 Python 需要能导入模型的 tokenizer；可在 `evaluation.target.load.recommendation.pythonExecutable` 指定解释器绝对路径。服务端和采集端须能读写同一路径的 trace 目录；远程服务可在 `evaluation.target.service.ssh` 指定已有的 SSH 别名，由 Evaluator 回收 trace。使用 `full` 预设并指定 `evaluation.target.service.devices` 时，节点采样器使用 CANN 环境中的 `msprof` 和 `npu-smi`。
 
 请替换实际路径。以下示例假设服务无需认证。
 
@@ -45,7 +45,7 @@ arsi-evaluator run playbook/recommendation/north-star.yaml
 | 来源 | 指标与口径 |
 | --- | --- |
 | performance/outputs/session.jsonl | 完整响应 E2E、最近秩 p50/p90/p95/p99、有效请求、QPS、成功请求/s、token/s。输入 token 吞吐依赖 tokenizer。非流式接口只在请求结束返回候选。逐请求历史字段 `ttftMs = e2eMs` 沿用原脚本对完整响应的计时，`ttftBasis: non_streaming_complete_response` 标识此口径，tpotMs 是 E2E 均摊；流式首 token、ITL、TPOT 单列为空。 |
-| 服务 /metrics | 测量窗边界快照及窗口内约每秒采样。默认记录 token 使用率、运行与排队请求；可用 benchmark.config.engineMetrics 指定 Prometheus 指标。 |
+| 服务 /metrics | 在测量窗口开始和结束时各保存一次快照，窗口内约每秒采样一次。默认记录 token 使用率、运行与排队请求；可用 benchmark.config.engineMetrics 指定 Prometheus 指标。 |
 | GR counters 和响应 | 服务端 Prefill/Decode 分段、admission/commit、overshoot、快路命中/未命中/未验证及候选合法性、分数。 |
 | profiling/trace | 共享服务采集器的算子、Shape、Runtime、Memcpy、Kernel 与等待、Host 同步、短 Kernel、EXTEND/DECODE、ATB，以及可用的 HBM、PMU、L2、HCCL 与计算通信重叠。full、timeline、compute、bandwidth、cache 预设行为见 [服务诊断指南](agentx.zh-CN.md)。 |
 | 可选设备遥测 | 正式轮支持与 AgentX 相同的 evaluation.target.service.telemetry.ascend 本机或 exporter 选择。利用率、HBM、功耗、温度按 device/chip 标签保存。 |
@@ -60,7 +60,7 @@ arsi-evaluator run playbook/recommendation/north-star.yaml
 
 使用 [vLLM-GR 北极星配置](../../../playbook/recommendation/north-star-vllm.yaml)。在 Ascend 容器中安装固定版本的 vLLM-GR、xllm-ops 和模型，给该容器分配一张空闲卡。启动参数对应上游提交 `c4733c62142fd168455b1f45dc57cadc0fbab771`、ModelRunner V1 和单 Trie 表。安装及 CLI 补丁见[上游 Ascend 指南](https://github.com/vllm-project/vllm-gr/blob/c4733c62142fd168455b1f45dc57cadc0fbab771/docs/getting_started/installation/npu.md)。
 
-准备时指定实际模型目录（含权重和同版本 tokenizer）、上游源码和输入路径。下列命令从构建后的 evaluator 仓库根目录运行。GR_SERVING 和 GR_TRACE_DIR 使用服务端与 evaluator 共同可见的绝对路径。
+准备时指定实际模型目录（含权重和同版本 tokenizer）、上游源码和输入路径。下列命令从构建后的 Evaluator 仓库根目录运行。GR_SERVING 和 GR_TRACE_DIR 使用服务端与 evaluator 共同可见的绝对路径。
 
 ```bash
 export GR_TOKENIZER_DIR=/models/OneRec-1.7B

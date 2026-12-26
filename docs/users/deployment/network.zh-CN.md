@@ -52,7 +52,7 @@ node scripts/network/bootstrap.mjs --network network.yaml -- pnpm install --froz
 node scripts/network/bootstrap.mjs --network network.yaml -- pnpm ray:ensure
 ```
 
-toolbox 使用 `EVALUATOR_NETWORK_CONFIG` 指定的文件，或用户目录下的默认网络文件。启动器会把该文件用于安装、构建和管理容器。
+toolbox 使用 `EVALUATOR_NETWORK_CONFIG` 指定的网络 YAML，未设置时使用用户目录下的默认网络 YAML。启动器会把该文件用于安装、构建和管理容器。
 
 Ray 节点需要能访问配置中的下载地址和代理。`${VARIABLE}` 引用需要在对应节点设置；选择 skopeo 后端时，也需要在执行下载的节点预装 skopeo。
 

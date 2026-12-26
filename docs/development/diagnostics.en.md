@@ -2,6 +2,8 @@
 
 > English | [中文](./diagnostics.md)
 
+Plugin authors can report failures with `EvaluatorError` and declare read-only service checks with `diagnostics.requirements`. The examples show how to preserve the cause of an invalid reward and check whether a memory service is ready.
+
 [Development documentation](README.en.md) · [Error code reference](../users/reference/errors.md)
 
 ## Integrating Plugins
@@ -12,8 +14,10 @@ New plugins should throw explicit error types rather than rely on string diagnos
 import { EvaluatorError } from "arsi-evaluator";
 
 throw new EvaluatorError(
+  // Use a registered code for policy decisions and a message that is safe to display.
   "VERIFY_RESULT_INVALID",
   "Verifier reward must be a finite number",
+  // Identify the failing operation and keep the underlying exception in cause.
   { component: "custom-benchmark", operation: "read-reward" },
   { cause: originalError },
 );
@@ -29,8 +33,8 @@ Keep OS errno, external SDK exception names, HTTP statuses, and process exit cod
 
 ## Read-only service checks
 
-A domain or benchmark can return the following from `diagnostics.requirements`. The host merges identical declarations. Two targets for the same name are an error. Use a public readiness endpoint with no credentials, query or fragment. The probe sends a HEAD request without following redirects. It never starts or stops collection.
+A domain or benchmark can declare a readiness endpoint in `diagnostics.requirements`. The host merges identical declarations but rejects conflicting URLs for the same name. Supply a public URL without credentials, a query string or a fragment. The probe sends a `HEAD` request without following redirects and leaves any running collection unchanged.
 
-```ts
+```typescript
 return { endpoints: [{ name: "memory", url: "https://memory.example.org/ready" }] };
 ```

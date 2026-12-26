@@ -2,7 +2,7 @@
 
 [English](multimodal.md) | 中文
 
-这里讲 `harness` 如何把题目里的公开图片和 PDF 交给模型。题库用 `attachments` 指定文件，服务用 `inputModalities` 声明支持的输入。还要确认模型请求确实带上了文件内容。推理服务压测使用[AISBench 多模态负载](benchmarks/aisbench.zh-CN.md)。
+使用 `harness` 评测多模态任务时，先确认 Solver 和模型服务都支持题目中的图片或 PDF。题库用 `attachments` 指定文件，服务用 `inputModalities` 声明支持的输入。还要确认模型请求确实带上了文件内容。推理服务压测使用[AISBench 多模态负载](benchmarks/aisbench.zh-CN.md)。
 
 ![公开附件通过兼容的 Solver 以图片字节、渲染后的 PNG 页面或原始 PDF 字节送入模型](imgs/11-flowchart-multimodal-input.png)
 
@@ -47,10 +47,10 @@ services:
 | --- | --- | --- | --- |
 | SimpleAgent / Pi | 已接入 | 明确拒绝 | Pi `read` |
 | DSH 0.2.2-rc.1 | SDK 结构化输入 | 明确拒绝 | 安装配置中的 `read_image` |
-| DeepAgents 0.7.15 | 用户图像消息 | `file.file_data` | 本仓 Runner 提供 `view_image` |
+| DeepAgents 0.7.15 | 原生用户图像消息 | `file.file_data` | 本仓 Runner 提供 `view_image` |
 | Hermes 固定版本 | 原生用户图像消息 | 明确拒绝 | 保留候选原生工具 |
 | Dify | 上传后绑定文件变量 | 原始 PDF 以 `document` 绑定 | 由工作流定义 |
-| JiuwenSwarm 0.2.11 | 原生图片消息 | 明确拒绝 | 原生 `read_file` |
+| JiuwenSwarm 0.2.11 | 原生用户图像消息 | 明确拒绝 | 原生 `read_file` |
 | Codex 0.167.0 | CLI `--image` | 使用 `pages` 模式 | Codex `view_image` |
 | Claude Code 2.1.322 | Messages `image` 内容块 | Messages `document` 内容块 | Claude Code `Read` |
 | ZCode 0.17.1 | CLI `--attach` | CLI `--attach` | ZCode `Read` |

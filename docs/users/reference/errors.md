@@ -73,7 +73,7 @@ The CLI returns `0` on completion (including wrong answers and valid agent timeo
 | `SOLVER_PROCESS_CRASHED` | Abnormal agent exit | Invalid, no retry. Exit code 137 alone does not prove OOM |
 | `SOLVER_PROTOCOL_INVALID` | Invalid events/status/output | Invalid, no retry |
 | `SOLVER_RESULT_INCOMPLETE` | Agent turn incomplete | Invalid; only explicit network evidence qualifies recovery |
-| `SOLVER_OUTPUT_LIMIT` | Token-truncated output | Invalid, no recovery; retain harness truncation error |
+| `SOLVER_OUTPUT_LIMIT` | Token-truncated output | Invalid, no recovery; retain Harness truncation error |
 | `MODEL_RATE_LIMIT` | HTTP 429/throttling | NETWORK_FAILURE only when explicitly recoverable; no recovery without evidence |
 | `MODEL_AUTH_FAILED` | Model service authentication failed or the login expired. Includes HTTP 401/403 from `start_profile` and required recommendation service requests | Check the endpoint, credentials and permissions. Dispatch stops even with `run.onError: continue` |
 | `MODEL_ACCESS_DENIED` | Provider explicitly refuses the selected model for this account | Abort run |

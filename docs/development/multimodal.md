@@ -2,7 +2,9 @@
 
 > [English](./multimodal.en.md) | 中文
 
-本页适用于 `harness`。使用与当前限制见[用户指南](../users/multimodal.zh-CN.md)，最小实现见[多模态示例](../../tests/fixtures/multimodal/plugin.mjs)。推理服务的图片负载见[AISBench](../users/benchmarks/aisbench.zh-CN.md)。
+开发 `harness` 多模态插件时，题库负责声明公开附件，Solver 负责按输入能力向模型发送图片或 PDF。下面说明如何锁定文件来源、选择 PDF 传递方式，并检查每次尝试保存的证据。
+
+使用方法与限制见[用户指南](../users/multimodal.zh-CN.md)，最小实现见[多模态示例](../../tests/fixtures/multimodal/plugin.mjs)。推理服务的图片负载见[AISBench](../users/benchmarks/aisbench.zh-CN.md)。
 
 ## 题库如何提供公开文件
 

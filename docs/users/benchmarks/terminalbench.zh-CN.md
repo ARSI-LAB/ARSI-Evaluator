@@ -21,4 +21,4 @@
 
 ARM64 节点运行 amd64 镜像需要 QEMU/binfmt，见[Docker 平台规则](../deployment/docker-platform.zh-CN.md)。求解与验证的镜像选择、网络和产物交付见[Harbor 指南](harbor.zh-CN.md#执行与验证边界)，预算与并发见[环境准备](../concurrency.zh-CN.md)。
 
-Terminal-Bench 使用 `harness`。任务内的测试脚本负责给分。打开[单题结果](../reference/results.zh-CN.md)，用 `assessment.status` 确认评分有效，再读 `assessment.score`。遇到零分，检查 `verifier/` 的日志，确认测试确实执行。更换版本或来源后新建运行。
+环境准备就绪后，Evaluator 通过 `harness` 协议执行 Terminal-Bench 任务，由任务自带的测试脚本评分。打开[单题结果](../reference/results.zh-CN.md)，用 `assessment.status` 确认评分有效，再读 `assessment.score`。遇到零分，检查 `verifier/` 的日志，确认测试确实执行。更换版本或来源后新建运行。

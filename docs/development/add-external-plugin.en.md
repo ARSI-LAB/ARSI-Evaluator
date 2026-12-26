@@ -17,10 +17,12 @@ Put all three files under `.scratch/external-plugin-example/`. Follow the [insta
 Run `mkdir -p .scratch/external-plugin-example` and create `completed-count.mjs` in that directory. Evaluator calls `apply(ctx)` when it loads the file, and this function registers the metric as `external-completed-count`.
 
 ```js
+// Cordis provides the registration service before it calls apply.
 export const inject = ["evaluator"];
 
 export function apply(ctx) {
   ctx.evaluator.register("metrics", "external-completed-count", config => {
+    // Reject extra fields to catch typos in a metric that takes no options.
     if (config === null || typeof config !== "object" || Array.isArray(config) || Object.keys(config).length !== 0) {
       throw new TypeError("external-completed-count accepts no configuration fields");
     }
@@ -28,9 +30,11 @@ export function apply(ctx) {
   }, () => ({
     name: "external-completed-count",
     async compute(snapshot) {
+      // A completed execution can still produce an incorrect answer.
       const value = { completed: snapshot.records.filter(record => record.executionStatus === "completed").length };
       return {
         value,
+        // Publish the same count under metrics/execution/ and record the size of the selection.
         files: [{
           category: "execution", group: "external-completed-count", version: 1,
           scope: "selected-results", status: "complete",

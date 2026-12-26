@@ -2,7 +2,7 @@
 
 > [English](./add-solver.en.md) | 中文
 
-这个例子新增一个叫 `fixed-answer` 的内置 Solver。它把 YAML 里写好的答案返回给评测框架，然后用一道本地选择题跑完整流程。
+内置 Solver `fixed-answer` 直接返回 YAML 中预设的答案。注册这个 Solver 后，用一道本地选择题验证作答、轨迹记录和评分流程。
 
 需要改两处源码。新建 `src/domains/harness/solvers/fixed-answer.ts`，再在 `src/domains/harness/solvers/index.ts` 注册它。测试用的 CSV 和 YAML 都放在 `.scratch/solver-example/`。下文的命令在仓库根目录的 Bash 或 WSL 中运行，先按[安装指南](../users/installation.zh-CN.md)装好依赖。
 
@@ -39,9 +39,12 @@ export function createFixedAnswerSolver(config: { answer: string }): Solver {
     async solve(input, _session, context) {
       const { key, paths, signal } = context;
       signal.throwIfAborted();
+      // 直接返回预设答案，不调用模型，因此各项 Token 用量均为 0。
       const usage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
+      // 在本次尝试的会话日志中保留题目 ID 和预设答案。
       await writeFile(join(paths.execution, "session.jsonl"), JSON.stringify({ unitId: input.id, answer: config.answer }) + "\n",
         { encoding: "utf8", mode: 0o600, signal });
+      // 按顺序记录题面、用量和最终答案，写入失败时也要关闭轨迹文件。
       const writer = new TrajectoryWriter(join(paths.execution, "trajectory.json"), key);
       try {
         await writer.append("start", { solver: "fixed-answer", prompt: input.prompt });

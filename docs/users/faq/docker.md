@@ -1,5 +1,7 @@
 # Docker and Cross-Architecture FAQ
 
+Use this FAQ to identify the images and containers for a run, check when Docker can reuse them, and troubleshoot build failures, cross-architecture emulation and resource limits.
+
 For [Native subscription login](../native-auth.md), supply `--allow-native-auth-in-docker` only for trusted local bridge tasks. Code running as the solver user may read credentials. YAML cannot authorize access.
 
 > English | [中文](./docker.zh-CN.md)
@@ -157,6 +159,7 @@ Only package/version comparisons are accepted, excluding URLs/options/extras/mar
 Build public baseline caches separately and map exact images with imageOverrides. Warmup compiles public source only, verifies commit/clean workspace, uses offline containers with 2 CPUs and 8 GiB of memory, retains derived images, and removes temporary containers. Preserve declared `GOCACHE` or default `/root/.cache/go-build`, saved in derived env. Original tags remain. Initial compilation still costs time; later containers reuse caches.
 
 ```bash
+# Supply the public task image, an unused tag for the warmed image and the full base_commit from task.toml.
 bash scripts/prewarm-go-image.sh \
   'public-task-image-reference' \
   'arsi-evaluator-prewarm:task-name' \

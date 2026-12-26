@@ -2,7 +2,7 @@
 
 [English](./inference-workloads.md)
 
-AgentX、AISBench 和推荐负载都使用 `infer-engine`。先在下方的 `targets.yaml` 中登记模型服务和发请求的机器。然后在实验中用 `evaluation.target` 选择目标，用 `evaluation.workload` 指定请求，用 `evaluation.concurrency` 选择并发档位。`evaluation.collect` 决定每档采集哪些数据。
+AgentX、AISBench 和推荐负载都使用 `infer-engine`。先在下方的 `targets.yaml` 中登记模型服务和发压机。然后在实验中用 `evaluation.target` 选择目标，用 `evaluation.workload` 指定请求，用 `evaluation.concurrency` 选择并发档位。`evaluation.collect` 决定每档采集哪些数据。
 
 这里无需填写顶层 `services`、`benchmark.scenario` 或调度器并发。用 `requests` 或 `traces` 控制规模。选题用的 `run.maxUnits`、`run.unitIds`、`run.offset` 和 `run.sampling` 在这里都不适用。
 
@@ -107,7 +107,7 @@ workload:
   args: [--models, vllm_api_stream_chat, --datasets, textvqa_gen_base64, --debug]
 ~~~
 
-无值开关占一个元素，重复参数按顺序写入列表。支持 `--stream` 的版本可直接传这个开关；通过模板开启流式的版本可选 `vllm_api_stream_chat`。省略并发时沿用工具配置，结果落在 `measurements/configured/attempts/<attemptId>/`。显式分档时会核对工具实际使用的并发。原生 Python 配置可能自带服务地址，文件入口仅支持 `collect: performance`。按题测 GSM8K 沿用原有 Benchmark 和结果目录。
+无值开关占一个元素，重复参数按顺序写入列表。AISBench 3.1 通过模型模板启用流式请求，例如上面的 `vllm_api_stream_chat`。使用其他版本时，在发压机的 AISBench Python 环境中运行 `ais_bench --help`，仅当帮助信息中列出 `--stream` 时才传入该开关。省略并发时沿用工具配置，结果落在 `measurements/configured/attempts/<attemptId>/`。显式分档时会核对工具实际使用的并发。原生 Python 配置可能自带服务地址，文件入口仅支持 `collect: performance`。按题测 GSM8K 沿用原有 Benchmark 和结果目录。
 
 已有 AISBench Python 配置时，可以直接上传文件。
 
@@ -148,7 +148,7 @@ AISBench 单独准备或校验图文数据时，只需配置 `evaluation.target.
 
 ## 产物目录树
 
-以 `concurrency: [1, 8]`、`collect: all` 和 `full` 采集为例。先看 `report.md` 比较两档成绩，再从 `metrics/` 的分类文件追到对应并发、轮次和原始文件。下图展开并发 1，并发 8 的结构相同。
+本例设置 `evaluation.concurrency: [1, 8]` 和 `evaluation.collect: all`，每档都执行正式轮和诊断轮。诊断轮使用 `evaluation.profiling.preset: full`，采集执行时间线、通信、主机与设备资源以及可用的硬件计数器。先看 `report.md` 比较两档成绩，再从 `metrics/` 的分类文件追到对应并发、轮次和原始文件。下图展开并发 1，并发 8 的结构相同。
 
 ~~~text
 <output.directory>/<run_id>/

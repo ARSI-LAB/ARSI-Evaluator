@@ -2,6 +2,8 @@
 
 > [English](./diagnostics.en.md) | 中文
 
+插件通过 `EvaluatorError` 报告执行失败，通过 `diagnostics.requirements` 声明服务就绪检查。下面以读取奖励失败和检查记忆服务为例，说明如何保留错误原因、排查服务可用性。
+
 [开发文档](README.md) · [错误码参考](../users/reference/errors.zh-CN.md)
 
 ## 插件接入
@@ -12,8 +14,10 @@
 import { EvaluatorError } from "arsi-evaluator";
 
 throw new EvaluatorError(
+  // 框架按已登记的错误码选择处理策略，消息中只写可以公开的诊断信息。
   "VERIFY_RESULT_INVALID",
   "Verifier reward must be a finite number",
+  // 用组件名和操作名定位故障，底层异常保存在 cause 中。
   { component: "custom-benchmark", operation: "read-reward" },
   { cause: originalError },
 );
@@ -31,6 +35,6 @@ throw new EvaluatorError(
 
 领域或基准可以从 `diagnostics.requirements` 返回下列声明。框架合并相同声明，同名不同地址会报错。就绪检查地址必须公开，不带凭据、查询参数和片段。框架发送 HEAD 请求，不跟随重定向，也不会启动或停止采集。
 
-```ts
+```typescript
 return { endpoints: [{ name: "memory", url: "https://memory.example.org/ready" }] };
 ```

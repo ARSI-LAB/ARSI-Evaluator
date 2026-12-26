@@ -36,7 +36,7 @@ Each row shows the full command. Replace placeholders such as `<yaml>` with actu
 | `arsi-evaluator login <harness>` | Reuse or start [official login](../native-auth.md). | `--source system\|managed`, `--environment local\|docker` |
 | `arsi-evaluator auth status [harness]` | Check CLI versions and available sources for Local and Docker. | `--json` |
 | `arsi-evaluator logout <harness>` | Remove local managed credentials only. | — |
-| `arsi-evaluator run <yaml>` | Run an evaluation and save the results. | `--patch <path>`, `--network <yaml>`, `--progress <mode>`, `--unit-ids-file <json>`, `--model <name>`, `--endpoint <url>`, `--api-key <key>`, `--api-key-env <name>`, `--allow-native-auth-in-docker` |
+| `arsi-evaluator run <yaml>` | Run an evaluation and save the results. Docker tasks cannot use native login by default. To authorize a trusted task on a local Docker bridge, pass `--allow-native-auth-in-docker` on the host each time you start or resume the run. | `--patch <path>`, `--network <yaml>`, `--progress <mode>`, `--unit-ids-file <json>`, `--model <name>`, `--endpoint <url>`, `--api-key <key>`, `--api-key-env <name>`, `--allow-native-auth-in-docker` |
 | `arsi-evaluator run <yaml> --dry-run` | Resolve the dataset and list the selected task IDs. The CLI may download the dataset as needed. | See the `run` row |
 | `arsi-evaluator run <yaml> --resume [run-id]` | Restart incomplete or invalid tasks in a run that supports resume. | See `run` |
 | `arsi-evaluator run <yaml> --tracer [url]` | Run an evaluation and mirror attempt evidence to Tracer. Pass a URL to use another Collector endpoint. | See the `run` row |

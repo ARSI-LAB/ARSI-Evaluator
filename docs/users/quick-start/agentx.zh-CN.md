@@ -2,7 +2,7 @@
 
 > [English](./agentx.md) | 中文
 
-先启动推理服务，再用 `doctor → run --dry-run → run` 检查并运行实验。把服务地址填在 `evaluation.target.service` 下，回放方式填在 `evaluation.workload` 下。这里选择 local 回放，无需创建任务容器。启用硬件采样后，Evaluator 会在运行期间从宿主机采集数据。
+先启动推理服务，再用 `doctor → run --dry-run → run` 检查并运行实验。把服务地址填在 `evaluation.target.service` 下，回放方式填在 `evaluation.workload` 下。本示例使用 AgentX 在本机回放（`local`），无需创建任务容器。启用硬件采样后，Evaluator 会在运行期间从宿主机采集数据。
 
 [项目主页](../../../README.zh-CN.md) · [用户文档](../README.zh-CN.md) · [AgentX 完整指南](../benchmarks/agentx.zh-CN.md)
 

@@ -102,6 +102,8 @@ arsi-evaluator run playbook/gsm8k/gsm8k-magpie-codex.yaml
 
 ## 共用网关和独立裁判
 
+在这个 SimpleQA 实验中，Codex 使用 `candidate` 服务，经名为 `office` 的 Magpie 网关作答。评分请求由 `judgeService` 指向独立的 `judge` 服务，使用单独的端点和密钥。
+
 ```yaml
 gateways:
   office:

@@ -1,17 +1,23 @@
 # DocOps 插件使用说明
 
-本目录提供独立的本地 package `@arsi-evaluator/docops`，包含 DocOps benchmark 和配套的 `docops-docker` 执行环境。它通过 Evaluator 的公共 API 工作，随根项目构建和发布，由 CLI 和 SDK 默认注册。
+`@arsi-evaluator/docops` 是一个独立的本地插件包，通过 Evaluator 公共 API 提供 DocOps Benchmark 和配套的 `docops-docker` 执行环境。插件随根项目构建和发布，CLI 和 SDK 默认注册该插件。
 
 ## 环境准备
 
-在仓库根目录安装 evaluator 依赖并构建 CLI：
+在仓库根目录安装 Evaluator 依赖并构建 CLI。
 
 ```bash
 pnpm install --frozen-lockfile
 pnpm build
 ```
 
-完整评测使用 Docker 环境。运行前确保 Docker daemon 可用，并设置 [Playbook](./playbook/docops.yaml) 中引用的模型环境变量：`MODEL_NAME`、`MODEL_ENDPOINT` 和 `MODEL_API_KEY`。
+完整评测在 Docker 中运行。确认 Docker daemon 可用后，在执行评测的终端设置 [Playbook](./playbook/docops.yaml) 读取的三个环境变量。
+
+| 环境变量 | 填写内容 |
+| --- | --- |
+| `MODEL_NAME` | 模型服务返回的模型 ID，须与服务端部署的名称一致 |
+| `MODEL_ENDPOINT` | OpenAI 兼容服务的 API 基址，例如 `https://model.example.org/v1`，无需追加具体请求路径 |
+| `MODEL_API_KEY` | 模型服务提供的访问密钥。通过环境变量传入，避免将密钥写入 YAML 或提交到仓库 |
 
 ## 单独开发 DocOps
 

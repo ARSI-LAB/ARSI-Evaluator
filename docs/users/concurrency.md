@@ -26,7 +26,7 @@ Built-in Harbor, DeepSWE, WorkBuddy, and Hugging Face benchmarks plan selected t
 
 HumanEval Python and `harbor-python` helper images count toward preparation budgets, avoiding model calls before failed verification setup. Local pipelines and Ray wait for these dependencies. Helper containers are created per attempt and cleaned on success, failure, and cancellation. `result.json` `environments.verificationRuntime` stores image/container identities. Unconfirmed deletion records cleanup failure and stops dispatch while retaining valid scores.
 
-Each task's solve and verify environments are timed separately: base limit × min(effective preparation concurrency, 10). Queueing and ready-slot waits are excluded; no round limit applies by default. Harbor uses each environment's `build_timeout_sec`, then `defaults.buildTimeoutSeconds` (generic Harbor 600 seconds, DeepSWE 1800). Record benchmarks default to 600; OfficeQA Pro V2 and AgentX use 3600. See [preparation timeouts](config.md#environment-preparation-timeouts) for overrides/round caps.
+Each task's solve and verify environments are timed separately: base limit × min(effective preparation concurrency, 10). Queueing and ready-slot waits are excluded; no round limit applies by default. Harbor uses each environment's `build_timeout_sec`, then `defaults.buildTimeoutSeconds` (600 seconds for generic Harbor and 1800 seconds for DeepSWE). Record benchmarks default to 600 seconds. OfficeQA Pro V2 and AgentX use 3600 seconds. See [preparation timeouts](config.md#environment-preparation-timeouts) for overrides/round caps.
 
 Batch waits for the round; pipelines dispatch by readiness. Individual preparation failures save infrastructure errors without scores. `run.onError: continue` allows other successful tasks; `abort` stops them. Cancellation, unconfirmed cleanup, storage, or other stop-dispatch faults still terminate work.
 
@@ -42,13 +42,15 @@ Network retries occur within requests/downloads/pulls and are bounded. Exhaustio
 
 For quality benchmarks, an Agent solve timeout stops solving and grades the work already produced if the task still has time. Successful verification saves the actual verdict and the solve timeout diagnostic. Failure to prepare the work for grading or to run the verifier makes the attempt invalid.
 
-Set `evaluation.scoreAfterSolveTimeout: false` to skip the verifier after a solve timeout and count the whole task as a valid zero. Exhausting `run.timeoutSeconds` while solving also skips the verifier for that step. A valid timeout zero is recorded as `executionStatus: timed-out`, `assessment.status: valid` and `result.payload.verdict: null`. Dispatch continues after cleanup and persistence, and resume skips the task. [Run configuration](config.md#whole-task-and-phase-timeouts)
+Set `evaluation.scoreAfterSolveTimeout: false` to skip the verifier after a solve timeout and count the whole task as a valid zero. Exhausting `run.timeoutSeconds` while solving also skips the verifier for that step. A valid timeout zero is recorded as `executionStatus: timed-out`, `assessment.status: valid` and `result.payload.verdict: null`. Dispatch continues after cleanup and persistence, and resume skips the task. For the settings that control these limits, see [Run configuration](config.md#whole-task-and-phase-timeouts).
 
 After Harness finishes verification, final environment disposal has a separate deadline. A score already obtained survives cleanup that finishes past `run.timeoutSeconds`. Observed usage survives interruption as described in [result files](reference/results.md).
 
 An AgentX timeout leaves an incomplete measurement with no accuracy or zero score. Ordinary deadlines are ineligible for network retries. With `evaluation.collect: all`, each concurrency point runs the formal pass, resumes the same environment and starts diagnostics. Evidence goes to `performance/` and `profiling/` separately. On interruption the driver waits for the profiler to stop or the remote job to exit. If termination cannot be confirmed, the framework records `cleanupStatus: unconfirmed` and halts dispatch even under `run.onError: continue`. Check the service before starting a new measurement.
 
-Recoverable model transport timeouts retry the individual request in the same SDK session. Budget exhaustion ends the attempt without restarting solving. Verification/framework budget exhaustion also does not automatically rerun. Invalid tasks retain unscored reasons; a valid zero removes historical network errors from the latest report. Task phase limits apply unless explicitly overridden by YAML. Wrong answers are not retried.
+For a recoverable transport timeout, the model SDK retries only the affected request in the same session. When the solve budget runs out, the SDK stops retrying. Evaluator can still grade the existing work if the task has time left and grading after timeout is enabled. Exceeding a verification or framework budget also does not trigger a rerun. Evaluator uses the task’s phase limits unless you override them in YAML.
+
+Invalid tasks retain the reason they could not be scored. If a task later receives a valid zero, its earlier network errors drop out of the latest report. Wrong answers do not trigger retries.
 
 ```yaml
 run:
@@ -59,7 +61,7 @@ Unconfirmed cleanup or remote process exit stops dispatch, retaining evidence an
 
 Planned local agent tasks normally use `pipeline`. Set `run.preparation.mode: batch` to prepare the entire batch first. Multiple preparations can run in parallel, but execution waits for all of them. Ray defaults to batch preparation. The scheduler also arranges preparation for manual retries.
 
-Use `inspect` to check the resolved settings. AgentX, AISBench and recommendation workloads specify `batch` with preparation concurrency 1. Set `evaluation.concurrency` for load points. Only benchmarks that need solving or private grading environments prepare them.
+Use `inspect` to check the resolved settings. AgentX, AISBench, and recommendation workloads use `batch` with a preparation concurrency of 1. To change the load on the service, set `evaluation.concurrency`. Evaluator prepares solve and private grading environments only for benchmarks that require them.
 
 ## Local Parallel Batch Preparation
 
@@ -99,7 +101,17 @@ Explicit network preparation failures may receive bounded recovery; other failur
 
 `preparationRounds[].units` records queueing, environment preparation, separate solve/verify durations, and Docker task-image/runtime/Solver durations and cache sources. Attempt `readiness` records waits for execution slots. Reports/duration metrics read offline; missing fields remain unknown. Preparation/execution overlap, so their times cannot simply be added as wall-clock duration.
 
-memory means completed in-process cache; shared means coalesced active preparation; image means existing image; built means new build; reference means explicitly supplied image. These are not BuildKit layer hit rates. Shared Solver installs are reused while tasks keep independent workspaces/containers. Ray rejects explicit pipeline and retains batch protocols.
+The cache source tells you how Evaluator prepared the resource. It does not measure the BuildKit layer hit rate.
+
+| Source | Meaning |
+| --- | --- |
+| `memory` | The process reused a completed preparation. |
+| `shared` | The process joined a matching preparation already in progress. |
+| `image` | Docker already had the image. |
+| `built` | Docker built a new image. |
+| `reference` | The experiment supplied the image reference directly. |
+
+Tasks can reuse a Solver installation while keeping separate workspaces and containers. Ray uses batch preparation and rejects an explicit `pipeline` setting.
 
 Tasks with the same build inputs reuse Docker image tags in the same phase and service. Batch, pipeline, and Ray use the same naming rules. Each Docker daemon has its own cache. See [Docker FAQ](faq/docker.md#identify-and-inspect-task-images) for inspection, reuse, and upgrades.
 

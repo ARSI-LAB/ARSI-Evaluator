@@ -146,7 +146,7 @@ storage = "16g"
 | Storage | Declaration with `storage.enforced: false` | No reservation/write cap; deployment/monitoring must provide capacity |
 | GPU/NPU | Incomplete device/memory/driver support; Harbor rejects GPUs | `gpus: 1` alone is insufficient; no silent CPU fallback; assess backend/scheduling/contracts first |
 
-Harbor environment/verifier.environment accepts `cpus`, memory/memory_mb, storage/storage_mb. Do not specify both forms in one section. Use supported units such as 4g/4096m.
+In Harbor, both `environment` and `verifier.environment` accept `cpus`, `memory` or `memory_mb`, and `storage` or `storage_mb`. In each section, choose one form per resource. Use supported units such as `4g` or `4096m` for `memory` and `storage`.
 
 Separate verification inherits resources/platform and may override. shared uses one container; different quotas/environments require separate plus delivery acceptance, not a conflicting independent declaration.
 
@@ -174,8 +174,8 @@ Ray currently requests1 CPU+1evaluator_slot per task, without resource-weighted 
 | Time item | Field | Meaning/default |
 | --- | --- | --- |
 | Whole attempt | `run.timeoutSeconds` | Execution budget per attempt, default 7200/profile override; not whole experiment |
-| Solve | `evaluation.solveTimeoutSeconds` then agent.timeout_sec | Starts at solve; absent means only whole-attempt cap |
-| Verify | `evaluation.verifyTimeoutSeconds` then verifier.timeout_sec | Starts at verify; absent means only whole-attempt cap |
+| Solve | `evaluation.solveTimeoutSeconds` then `agent.timeout_sec` | Starts at solve. If both fields are absent, only the whole-attempt limit applies |
+| Verify | `evaluation.verifyTimeoutSeconds` then `verifier.timeout_sec` | Starts at verify. If both fields are absent, only the whole-attempt limit applies |
 | Early preparation | Environment build_timeout_sec/run.preparation | Base×min(node effective concurrency, 10), no default round cap |
 | Collect commands | verifier.collect timeout_sec | Per command, default 60 seconds, also outer-phase bound |
 | Cleanup | No ordinary YAML option | Independent bounded cleanup; may finish after attempt deadline; inspect status |
@@ -193,7 +193,7 @@ Shell verification includes test upload/script/reward reads, not just `test.sh` 
 
 ### 7.2 Harbor Preparation Budgets
 
-Solve/separate verification retain independent build declarations, falling back to defaults.buildTimeoutSeconds. `PreparedTask.preparationTimeoutSeconds` stores bases; plan preparation.defaultTimeoutSeconds stores defaults; schedulers supply node effective concurrency. Each phase multiplies its base by `min(C, 10)`, excluding queueing and without taking a dataset-wide maximum.
+Solve and separate verification environments each declare a build timeout, with `defaults.buildTimeoutSeconds` as the fallback. The task stores its base limits in `PreparedTask.preparationTimeoutSeconds`, and the plan stores its default in `preparation.defaultTimeoutSeconds`. Each phase multiplies its own base by `min(C, 10)`, where the scheduler supplies the effective concurrency `C` on that node. The limit excludes queue time and does not depend on the longest build in the dataset.
 
 Early preparation is outside task execution. No default round cap. [Configuration](../users/config.md#environment-preparation-timeouts) owns overrides/round caps/pipeline busy-time/old-field migration. Extended preparation does not change solve/scoring/classification.
 

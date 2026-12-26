@@ -72,7 +72,7 @@ targets:
 
 Install the specified AISBench version in the selected load-host Python environment. AgentX uses the evaluator environment by default. Its optional `evaluation.target.load.ssh` selects an SSH host with Python 3.11–3.13 on which evaluator caches the pinned Harness. SSH aliases must support non-interactive login, verified host keys and file transfer.
 
-Dataset and tokenizer paths refer to the load host. AgentX’s optional Harness telemetry endpoints belong in `evaluation.target.service.telemetry`. For a co-located local sampler, set `evaluation.target.service.telemetry.ascend.mode` to `local` and list physical IDs once in `evaluation.target.service.devices`. `evaluation.target.service.ssh` selects the inference host over SSH. Enable the vLLM torch profiler on startup and make its output visible there at `traceDirectory`. For SGLang, use `engine: sglang`. `devices` lists physical NPU IDs used by the service. When evaluator runs on the inference host, omit `evaluation.target.service.ssh` and select a loopback model URL and physical devices for local sampling. Driver and CANN tool availability determine hardware counter coverage. If only the serving container has `msprof`, set `service.samplerPython` to an interpreter or wrapper that runs Python in that container. Mount the sampling script and output directory at the same absolute paths. `doctor` uses that interpreter to check the devices and `msprof`.
+Dataset and tokenizer paths refer to the load host. AgentX’s optional Harness telemetry endpoints belong in `evaluation.target.service.telemetry`. For a co-located local sampler, set `evaluation.target.service.telemetry.ascend.mode` to `local` and list physical IDs once in `evaluation.target.service.devices`. `evaluation.target.service.ssh` selects the inference host over SSH. Enable the vLLM torch profiler on startup and make its output visible there at `traceDirectory`. For SGLang, use `engine: sglang`. `devices` lists physical NPU IDs used by the service. When Evaluator runs on the inference host, omit `evaluation.target.service.ssh` and select a loopback model URL and physical devices for local sampling. Driver and CANN tool availability determine hardware counter coverage. If only the serving container has `msprof`, set `service.samplerPython` to an interpreter or wrapper that runs Python in that container. For the interpreter to find the sampling script and write the results, mount the script and output directory at the same absolute paths inside and outside the container. `doctor` uses that interpreter to check the devices and `msprof`.
 
 ## Select the workload
 
@@ -80,11 +80,13 @@ Dataset and tokenizer paths refer to the load host. AgentX’s optional Harness 
 | --- | --- | --- |
 | AgentX | time-window | `durationSeconds`, standard window 3,600 seconds |
 | AgentX | replay | `traces`, number of complete sessions |
-| AISBench | dataset | Native `dataset` configuration name, optional `requests` and `backend`. Select the installed dataset config for GSM8K or TextVQA. For `gsm8k_gen`, adding `inputTokens` builds fixed-length prompts and selects the Completions backend. Set `outputTokens` independently for the output limit |
+| AISBench | dataset | Select an installed `dataset` such as `gsm8k_gen` or `textvqa_gen_base64`. Use `requests` to limit the number of requests and `outputTokens` to cap output length. The optional `backend` selects the model template described below |
 | AISBench | synthetic-text | `inputTokens`, `outputTokens`, `requests`, optional `corpus: gsm8k` for GSM8K Completions and `prefixCache` for shared prefixes |
 | AISBench | synthetic-multimodal | `images`, `textTokens`, `outputTokens`, `requests`, or `manifest` for previously prepared inputs |
 | Both | native | `args` as individual CLI tokens. AISBench also accepts `file` and `files` to upload Python configs and companion modules relative to the experiment |
 | [Recommendation](./recommendation.md) | north-star, custom | `north-star` uses fixed points. With `custom`, select inputs, concurrency, `requests` and `warmup` |
+
+For native datasets, `evaluation.workload.backend` accepts one AISBench model template name or a list of names available on the load host. The default is `vllm_api_stream_chat` for streaming requests and `vllm_api_general_chat` when `stream: false`. For fixed-length GSM8K prompts, set `dataset: gsm8k_gen` and `inputTokens`. Omit `backend` in this case because Evaluator selects the Completions backend automatically.
 
 To generate 100 image and text requests, use this workload under `evaluation`.
 
@@ -107,7 +109,7 @@ workload:
   args: [--models, vllm_api_stream_chat, --datasets, textvqa_gen_base64, --debug]
 ~~~
 
-A switch occupies one list element. Order and repeated flags are preserved for the installed CLI. Versions that accept `--stream` can receive it directly. Versions with separate streaming templates can use `vllm_api_stream_chat`. Omit `concurrency` for native defaults and results under `measurements/configured/attempts/<attemptId>/`. Explicit points verify the tool's concurrency. Python configs can select their own service and support `collect: performance`. Per-question GSM8K evaluation keeps its existing configuration and task directories.
+A switch occupies one list element. Order and repeated flags are preserved for the installed CLI. AISBench 3.1 selects streaming through the model template, as in the `vllm_api_stream_chat` example above. For other releases, check `ais_bench --help` in the Python environment on the load host. Pass `--stream` only if the installed CLI lists it. Omit `concurrency` for native defaults and results under `measurements/configured/attempts/<attemptId>/`. Explicit points verify the tool's concurrency. Python configs can select their own service and support `collect: performance`. Per-question GSM8K evaluation keeps its existing configuration and task directories.
 
 ## Run and read results
 
@@ -134,7 +136,7 @@ arsi-evaluator run experiment.yaml
 arsi-evaluator report <run-dir>
 ~~~
 
-`inspect` shows the expanded configuration and native argument sources. The tool invocation is recorded with each point. `doctor` probes the model, paths on the load host, and profiling prerequisites on the serving node.
+`inspect` shows the expanded configuration and native argument sources. The tool invocation is recorded with each point. `doctor` probes the model, paths on the load host, and profiling prerequisites on the inference host.
 
 | collect | Operations at each point | Results |
 | --- | --- | --- |
@@ -198,7 +200,7 @@ Measurement files group values by concurrency in `data.points`. Evidence paths a
 | `engine/` | `engine.json` uses the service metrics endpoint for KV cache utilization and running and waiting requests. Window means, peaks or counter deltas appear when available. |
 | `resource/` | `host.json` aggregates CPU, available memory, disk I/O and network samples from the serving node. `npu.json` includes device utilization, device memory usage and allocator statistics when available. Sources include the node sampler, configured exporters and service traces. |
 | `execution/` | `operators.json` uses per-rank operator and kernel tables for counts, cumulative time, top operators and available shapes. `runtime.json` ranks Runtime calls and memory copies by time using timeline events. |
-| `hardware/` | `hbm.json` records HBM bandwidth, `pmu.json` records available pipeline counters such as Cube, Vector and MTE, and `cache.json` records L2 cache events and derived hit ratios when available. Sources include service profiler databases, kernel tables and msprof exports. |
+| `hardware/` | `hbm.json` records HBM bandwidth, `pmu.json` records available pipeline counters such as Cube, Vector and MTE, and `cache.json` records L2 Cache events and derived hit ratios when available. Sources include service profiler databases, kernel tables and msprof exports. |
 | `parallelism/` | `communication.json` uses HCCL exports and timeline events for communication time and available inter-rank link data. `timeline.json` reports per-rank compute time, communication time, overlap and communication time exposed outside compute. |
 
 **Finding raw evidence by tool.** AgentX writes Harness logs and per-request exports to `performance/outputs/` and diagnostic warmup output to `profiling/outputs/warmup/`. Native AISBench dataset runs save the redacted command to `performance/native-plan.json` and dataset reports to `performance/outputs/`. When engine sampling is enabled, `performance/engine-series.jsonl` contains the raw readings. AISBench keeps its separate warmup job under `profiling/warmup/`. Both tools collect the service evidence under `profiling/trace/`. Inspect each rank’s `ASCEND_PROFILER_OUTPUT/` for native analysis files and `trace/msprof/` for collected hardware counters. Category coverage records explain missing evidence.

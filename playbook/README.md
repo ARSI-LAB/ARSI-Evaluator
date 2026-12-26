@@ -82,7 +82,13 @@ Ray 示例只写 scheduler.name: ray 和并发数；未指定连接地址时，�
 
 实验相对路径以 YAML 所在目录为基准。Ray 在提交端读取显式选择的资源，再将文件和可执行标记交给工作节点，工作节点无需挂载相同路径。
 
-数据来源、校验摘要、任务解析、验证器和默认超时在插件 Profile 中维护。WorkBuddy Office 默认规则评分；Web 最简配置共享默认模型服务，已有独立 judge 服务的示例保留该路由。Security 必须在 Linux/WSL 使用原生 Linux 缓存目录。
+插件 Profile 统一维护数据来源、校验摘要、任务解析、验证器和默认超时。
+
+使用 WorkBuddy 示例时，还需按场景检查评分方式和缓存位置。
+
+- Office 默认使用规则评分。
+- Web 的最简配置让作答和评分共用默认模型服务。示例若已配置独立的 `judge` 服务，评分仍使用该服务。
+- Security 必须使用 Linux 原生文件系统上的缓存目录。在 WSL 中也应避开挂载的 Windows 目录。
 
 Harbor Benchmark 共用“任务声明镜像优先，无镜像才构建”的[环境选择规则](../docs/users/benchmarks/harbor.zh-CN.md#执行与验证边界)。Terminal-Bench 4.0 示例使用官方预构建任务包，并指定 linux/amd64；ARM64 节点需要可用的 QEMU/binfmt。来源从旧 Git 数据切换到发布包后，应新建实验，不能绕过历史续跑的来源校验。
 

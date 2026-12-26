@@ -86,7 +86,7 @@ GitHub 来源的 `source.exclude` 精确匹配仓库相对路径及其子目录�
 
 ## 执行与验证边界
 
-支持旧式 Harbor `version = "1.0"` 或省略 version，以及使用非空 `schema_version` 标记的 Linux 任务。支持 shell verifier 的有序 `[[steps]]`：每步读取自己的指令、公开 workdir 和测试，使用步骤时限、奖励门槛及 `mean` / `final` 总分规则。共享测试先上传，步骤测试随后覆盖；步骤间保留工作区并清除私有验证材料。Python verifier 的多步骤、步骤 healthcheck 等尚未实现的字段明确拒绝。版本标记作为元数据保留，具体执行能力仍逐项检查。资源、环境变量和时限来自任务 TOML；YAML 的 `defaults` 补充缺省值。无法静态确定工作目录时，在 YAML 中设置 `defaults.workdir`。
+支持旧式 Harbor `version = "1.0"` 或省略 version，以及使用非空 `schema_version` 标记的 Linux 任务。支持 Shell Verifier 的有序 `[[steps]]`：每步读取自己的指令、公开 workdir 和测试，使用步骤时限、奖励门槛及 `mean` / `final` 总分规则。共享测试先上传，步骤测试随后覆盖；步骤间保留工作区并清除私有验证材料。Python Verifier 的多步骤、步骤 healthcheck 等尚未实现的字段明确拒绝。版本标记作为元数据保留，具体执行能力仍逐项检查。资源、环境变量和时限来自任务 TOML；YAML 的 `defaults` 补充缺省值。无法静态确定工作目录时，在 YAML 中设置 `defaults.workdir`。
 
 Docker 按任务声明的用户、阶段默认用户、镜像 `USER` 的顺序选择求解和评分身份。各阶段用户都可以在 `/workspace` 顶层创建条目，已有子项保留原有权限。Evaluator 上传的新文件归对应阶段的用户。共享评分按已有文件的权限访问同一工作区，独立评分容器以评分用户接收声明的产物副本。
 
@@ -96,7 +96,7 @@ Docker 按任务声明的用户、阶段默认用户、镜像 `USER` 的顺序�
 | --- | --- |
 | 解题主容器 | `environment.docker_image` → Compose `main.image` → Compose `main.build` → `environment/Dockerfile` |
 | 独立验证主容器 | `verifier.environment.docker_image` → 私有 Compose `main.image` → 私有 Compose `main.build` → `tests/Dockerfile`；没有私有环境定义时复用解题环境定义 |
-| Compose 侧车 | 该服务的 `image` → 该服务的 `build` |
+| Compose sidecar | 该服务的 `image` → 该服务的 `build` |
 
 Compose 同时声明 image 和 build 时只选择 image，不要求未采用的构建目录存在；显式主镜像仅覆盖主容器，仍保留该环境的侧车、依赖与健康检查。Docker 节点优先复用符合平台的本地镜像，缺少时拉取。声明了镜像但拉取失败、认证失败或平台不支持时保留错误，不静默改为 Dockerfile 构建。使用预构建基础镜像后，框架仍可能构建必要的 Evaluator/Solver 运行时层。
 
@@ -108,9 +108,9 @@ Compose 同时声明 image 和 build 时只选择 image，不要求未采用的�
 
 交付文件只按显式声明收集，不会自动附加 `/logs/artifacts`。任务未声明顶层 `artifacts` 且接入配置没有提供收集路径时，不收集交付文件，也不因某个猜测的目录不存在而警告；`artifacts = []` 显式关闭交付文件收集。共享容器中的 grader 仍可读取模型按题目要求生成的文件；独立验证环境也可以在没有文件传输时正常启动。日志、轨迹和评分结果继续保存，未配置交付文件收集不代表模型没有生成文件。
 
-只有协议明确约定了交付目录时，接入配置才应通过 `benchmark.config.defaults.artifactPaths` 提供默认路径；任务自身的 `artifacts` 声明优先，空数组会禁用默认值。配置明确指定的 `taskProfiles.extraPaths` 也属于额外收集声明；`artifacts = []` 同样禁用它。这些配置不改变 solver 工作目录和验证规则。需要保留交付文件时，应按题目声明准确的路径；明确声明的路径不存在时，仍记录 `ARTIFACT_COLLECTION_INCOMPLETE`，由官方验证器决定奖励。
+只有协议明确约定了交付目录时，接入配置才应通过 `benchmark.config.defaults.artifactPaths` 提供默认路径；任务自身的 `artifacts` 声明优先，空数组会禁用默认值。配置明确指定的 `taskProfiles.extraPaths` 也属于额外收集声明；`artifacts = []` 同样禁用它。这些配置不改变 Solver 工作目录和验证规则。需要保留交付文件时，应按题目声明准确的路径；明确声明的路径不存在时，仍记录 `ARTIFACT_COLLECTION_INCOMPLETE`，由官方验证器决定奖励。
 
-求解超时且整题还有时间时，默认让 verifier 评分已有工作区，并保留实际奖励和超时记录。用 `evaluation.scoreAfterSolveTimeout: false` 将本次 run 的解题超时改为直接计有效 0 分。其他求解错误结束当前 attempt，并保存错误和已有产物。[run 配置](../config.zh-CN.md#整题与阶段超时)
+求解超时且整题还有时间时，默认让 Verifier 评分已有工作区，并保留实际奖励和超时记录。用 `evaluation.scoreAfterSolveTimeout: false` 将本次 run 的解题超时改为直接计有效 0 分。其他求解错误结束当前 attempt，并保存错误和已有产物。[run 配置](../config.zh-CN.md#整题与阶段超时)
 
 `defaults.timeoutMultiplier` 缩放任务声明的求解及验证时限，显式 run 阶段时限优先。`defaults.agentUser` / `defaults.verifierUser` 补充缺省执行用户。多容器任务收集前，已停止的 main 只以 Evaluator 的维护入口重新启动，不重放任务启动脚本。sidecar 保持运行，以便执行 `verifier.collect` 并保存快照。收集命令失败会记录错误，并在停止写入后尝试导出已有文件。无法停止写入或完成导出时仍报告产物收集失败。
 
@@ -145,7 +145,7 @@ network_mode = "no-network"
 
 ### 验证与文件交付
 
-Shell verifier 执行数据集原有 `tests/test.sh`，优先读取 `reward.json`，其次读取 `reward.txt`。奖励映射中的值必须为有限数；非零退出码若同时产生有效奖励，保留退出码并采用奖励。没有奖励、格式错误和配置的错误哨兵按验证失败记录，不能当成普通零分。
+Shell Verifier 执行数据集原有 `tests/test.sh`，优先读取 `reward.json`，其次读取 `reward.txt`。奖励映射中的值必须为有限数；非零退出码若同时产生有效奖励，保留退出码并采用奖励。没有奖励、格式错误和配置的错误哨兵按验证失败记录，不能当成普通零分。
 
 遇到零分，先打开[这次尝试的结果](../reference/results.zh-CN.md)，看 `assessment.status` 和 `result.payload.verdict`。再检查 `verifier/` 里的日志和奖励文件。有些脚本在依赖安装失败时也会写出 0，复核时要确认测试真的执行过。
 

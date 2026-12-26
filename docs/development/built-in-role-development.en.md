@@ -21,10 +21,12 @@ export class AssessedCountMetrics implements Metrics {
 
   async compute(snapshot: ResultSnapshot): ReturnType<Metrics["compute"]> {
     const current = selectedRecords(snapshot);
+    // Keep pending units in selected. Only valid assessments contribute to assessed.
     const value = {
       selected: snapshot.run.units.length,
       assessed: current.filter(isEvaluationComplete).length,
     };
+    // The category and group determine the output path. The sample count covers the full selection.
     return { value, files: [{ category: "quality", group: "assessed-count",
       version: 1, status: "complete", scope: "selected-results",
       definitions: [{ id: "assessed-count", version: 1, unit: "count", population: "selected-units",

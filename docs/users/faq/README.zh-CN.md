@@ -62,7 +62,7 @@
 
 ### WorkBuddy Office 一定需要模型裁判吗？
 
-不需要，Office 默认使用规则评分，绑定 judge 后才启用模型 rubric；Web 则需要模型裁判，视觉检查还需要图片输入能力。四种场景的评分和关闭 judge 的方法见[WorkBuddy 指南](../benchmarks/workbuddy.zh-CN.md#workbuddy-的上游-compositeverifier)。
+不需要，Office 默认使用规则评分，绑定 Judge 后才启用模型 rubric；Web 则需要模型裁判，视觉检查还需要图片输入能力。四种场景的评分和关闭 Judge 的方法见[WorkBuddy 指南](../benchmarks/workbuddy.zh-CN.md#workbuddy-的上游-compositeverifier)。
 
 ### 为什么 Security 不支持在 Windows 目录解压？
 

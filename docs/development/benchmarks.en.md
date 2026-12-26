@@ -83,7 +83,7 @@ The optional `validateRun(config)` checks combinations of components without all
 
 `DefinedBenchmark` in `definitions/defined-benchmark.ts` receives `DatasetRecordSource` with resolve(previous,signal)/rows(lock,selection,signal). Any compatible adapter works; benchmarks do not instantiate HF downloaders themselves.
 
-Definition.prepare returns only input/verification; `DefinedBenchmark` supplies default environments. Definitions cannot declare full resources/phase budgets. Use Harbor/full `Benchmark` for task containers/transfers/separate verification. Private helper processes may use `verificationRuntime` below.
+`Definition.prepare` returns the input and verification data, and `DefinedBenchmark` supplies default environments. Because a definition cannot specify the full resource requirements or phase budgets, use Harbor or implement a full `Benchmark` for task containers, file transfers or separate verification. For private helper processes, see `verificationRuntime` below.
 
 GSM8K example:
 
@@ -112,7 +112,7 @@ sources/huggingface handles Hub/endpoints; github handles trees/blobs/materializ
 
 With `planBenchmarkRun()`, prepare can throw `new EvaluatorError("TASK_DATA_INVALID", message)` or BENCHMARK_UNSUPPORTED. Planning records `preparationFailures` and checks remaining tasks; `run.onError` determines execution. Import `EvaluatorError` from package roots without Harbor-specific codes.
 
-Only these explicitly declared top-level task errors qualify. Source/config/unknown exceptions stop planning. Plain `Error`, code text, unknown `UNSUPPORTED_*` prefixes, or codes only in cause do not qualify. Explicit network task-source failures retain bounded recovery; run-level errors never downgrade. Harbor uses the same codes without legacy conversion.
+Only the top-level task errors listed above qualify. In contrast, source errors, configuration errors and unknown exceptions stop planning. A plain `Error`, a code in the message or cause, or an unregistered `UNSUPPORTED_*` code does not qualify. Explicit network failures while fetching task sources retain bounded recovery. Run-level errors never downgrade. Harbor uses the same codes without converting legacy codes.
 
 Download changes require lock/offline-resume tests; Definition changes require public/private/scoring tests; defaults require parsing tests. Internal renames preserve task/source IDs, but source/package paths affect digests; retain version consistency checks.
 
@@ -166,7 +166,7 @@ This example inherits `harness` from `harbor`. A standalone profile normally set
 
 The profile's `plugin` points to the implementation. `defaults.components` can preselect components, as in WorkBuddy Web's `verifier.service: $default`. An experiment selects its service using `evaluation.verifier.service`. Keep plugin defaults separate from [public YAML](../users/reference/experiment-yaml.md). Import `ConfigProfile`, `UserConfig`, `ResolvedProfiles` and the pure `resolveConfig` function from the package root. Use asynchronous `loadConfig` for external target files.
 
-Built-ins live in each category’s profiles directory. Inheriting harbor YAML publishes compatible datasets without Loader/Engine edits. External plugins may read packaged YAML through readProfileDirectory/registerProfile. Duplicate IDs/cycles/missing parents fail. Ship files in packages/node digests; built-in YAML already ships.
+Built-ins live in each category's profiles directory. Inheriting harbor YAML publishes compatible datasets without Loader/Engine edits. External plugins may read packaged YAML through readProfileDirectory/registerProfile. Duplicate IDs/cycles/missing parents fail. Ship files in packages/node digests; built-in YAML already ships.
 
 ## Three Runnable Integration Examples
 
@@ -203,7 +203,7 @@ arsi-evaluator doctor .scratch/benchmark-init/experiment.yaml --patch tests/fixt
 arsi-evaluator run .scratch/benchmark-init/experiment.yaml --patch tests/fixtures/benchmark-examples/patch.yaml
 ```
 
-`init` never overwrites. Harbor copies `harbor/` beside config. Change `benchmark.config.path` for records or source for Harbor. Paths are always YAML-relative, not patch-relative.
+Choose a new output path because `init` never overwrites an existing file. For the Harbor example, also copy `harbor/` beside the generated YAML file. To use another data source, change `benchmark.config.path` for records or `benchmark.config.source` for Harbor. Resolve relative data paths from the directory containing the experiment YAML.
 
 ### Example Boundaries
 
@@ -221,8 +221,8 @@ Reuse [registry lifecycle](../../tests/integration/registry-lifecycle.test.ts), 
 
 See [development rules](../../AGENTS.md#代码开发规范) for checks/build/tests. Distinguish controlled regression from real runs; final delivery cites integration acceptance.
 
-[Development documentation](README.en.md) · [Requirements/acceptance](benchmark-evaluation-requirements.en.md) · [Plugin development/loading](plugins.en.md)
-
 ## Image and PDF tasks
 
 In `harness`, use `PublicTask.attachments` to declare public files. See [multimodal development](multimodal.en.md) for an example, source locking, preparation paths and verification.
+
+[Development documentation](README.en.md) · [Requirements/acceptance](benchmark-evaluation-requirements.en.md) · [Plugin development/loading](plugins.en.md)

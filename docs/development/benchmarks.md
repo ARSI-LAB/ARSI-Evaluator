@@ -94,7 +94,9 @@ GSM8K 示例：
 
 给其他来源实现 adapter 后，可以复用相同 Definition；不需要修改题目转换、评分或 Engine。第三方插件可从包根导入 `DefinedBenchmark`、`BenchmarkDefinition` 和 `DatasetRecordSource`，通过现有 Cordis 注册与显式 patch 加载。注册和校验阶段不能启动下载或评测。公共契约和复用能力由包根导出。
 
-`benchmark.name`、`cacheDir`、`hfToken`、`dockerExecutable` 由所选组件及 Profile 校验。hfToken 可使用 `${HF_TOKEN}` 从 YAML/SDK env 获取，旧 hfTokenEnv 不再接受。含凭据的组件通过 `secretFields: ["hfToken"]` 声明 Ray 投递时删除该字段，节点读取自身 HF_TOKEN。HF 配置项属于当前内置来源组合，并非所有定义型题库必须提供的参数。
+`benchmark.name`、`cacheDir`、`hfToken`、`dockerExecutable` 由所选组件及 Profile 校验。下面以采用内置 Hugging Face 来源的题库为例说明认证配置。
+
+旧配置中的 `hfTokenEnv: HF_TOKEN` 会触发未知字段错误。迁移时删除该字段，改用 `hfToken: ${HF_TOKEN}`，并通过运行环境或 SDK 的 `env` 提供 `HF_TOKEN`。含凭据的组件用 `secretFields: ["hfToken"]` 声明敏感字段。Ray 投递时会删除该字段，因此还需在执行节点配置 `HF_TOKEN`。
 
 Definition 需要额外验证进程时，可通过 `verificationRuntime(context)` 返回运行环境实现，`DefinedBenchmark` 会交给框架准备和释放。HumanEval 的 Python 镜像在环境准备阶段解析为本机镜像 ID，评分代码只在已创建的验证容器内运行。接口及失败处理要求见[验证器运行环境](plugins.md#验证器运行环境)。
 
@@ -150,13 +152,16 @@ Harness 评分未完成时可抛出 `new VerificationError(message, jsonEvidence
 Profile 是配置元数据，通过 Cordis 注册，仍由现有 Benchmark、Solver 等执行组件提供行为：
 
 ```js
+// 由 Cordis 注入 Evaluator 注册表，加载模块时调用 apply。
 export const inject = ["evaluator"];
 export function apply(ctx) {
   ctx.evaluator.registerProfile({
+    // 实验用 benchmark.name 选择此 Profile，执行时复用 harbor 的协议和实现。
     id: "my-benchmark",
     role: "benchmark",
     extends: "harbor",
     plugin: { name: "harbor", config: { /* 固定 source、tasks、scoring */ } },
+    // 实验未指定整题时限时，默认使用 3600 秒。
     defaults: { run: { timeoutSeconds: 3600 } },
   });
 }

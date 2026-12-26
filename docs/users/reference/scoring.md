@@ -60,15 +60,15 @@ evaluation:
   solver:
     name: choice-logprobs
     config:
-      topLogprobs: 20
-      thinking: disabled
+      topLogprobs: 20  # Request 1–20 candidate tokens for the answer position.
+      thinking: disabled  # Use this when the service would otherwise emit reasoning first.
 ```
 
 The scorer trims whitespace and groups tokens by uppercase letter. For example, `B` with or without a leading space counts as the same choice. Each choice uses the highest logprob in its group, including the generated token’s logprob when available. Missing options use -100 as [original](https://github.com/hendrycks/test/blob/4450500f923c49f1fb1dd3d99108a0bd9717b660/evaluate.py), recorded in missingChoices. Ties prefer A/B/C/D order; all-missing therefore chooses A with all omissions recorded, not evidence of valid probabilities for every option.
 
 `choiceLogprobs` saves actual/fallback values; `choiceProbabilities` is softmax across four options, not full-vocabulary probabilities. Observations/evidence retain raw candidates, parameters, response model ID, and prompt SHA-256.
 
-No old-context automatic cropping is reproduced. Overflow remains request failure without removing examples. Changed dev sources/prompts require new output directories. See [MMLU YAML](../../../playbook/mmlu/mmlu-simpleagent.yaml).
+Evaluator keeps every few-shot example, so a prompt that exceeds the context window fails the request. Use a new output directory if you change the development set or the prompt. See [MMLU YAML](../../../playbook/mmlu/mmlu-simpleagent.yaml).
 
 ### Differences from Official MMLU
 
@@ -135,6 +135,8 @@ quality-score mean/rawMean use valid measured scores; measured reports coverage.
 
 Check `verified` first. With no valid grades, Markdown shows `—` for accuracy and mean Harbor reward. A run with valid grades and no correct answers shows `0.00%` accuracy. If pending items still count in the denominator, the report flags that completing them may change the result. The JSON metrics retain the original values and denominators.
 
-Inference reports focus on coverage, request errors, throughput and latency. Keep warmup, cleanup and overall elapsed time separate from request measurements. See [AgentX](../benchmarks/agentx.md) and [AISBench](../benchmarks/aisbench.md). Kernel operations report correctness and timing separately. Timing alone cannot establish correctness. See [kernel results](../benchmarks/kernel-npu.md).
+Inference reports focus on coverage, request errors, throughput and latency. Keep warmup, cleanup and overall elapsed time separate from request measurements. See [AgentX](../benchmarks/agentx.md) and [AISBench](../benchmarks/aisbench.md).
+
+For kernel evaluations, check correctness and execution time separately. A fast kernel can still produce incorrect results. See [kernel results](../benchmarks/kernel-npu.md).
 
 [User guide](../README.md) · [Quick start](../quick-start.md)
