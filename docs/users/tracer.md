@@ -1,5 +1,7 @@
 # Tracer
 
+Run an experiment with `--tracer` to follow model calls and tool activity in a browser. Use the same dashboard to review metrics and feedback for each attempt.
+
 > English | [中文](./tracer.zh-CN.md)
 
 [User guide](README.md) · [Tracer CLI reference](reference/cli.md#tracer)

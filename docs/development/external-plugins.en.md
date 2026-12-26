@@ -110,10 +110,12 @@ export function apply(ctx: EvaluatorPluginContext): void {
     (): Metrics => ({
       name: "valid-count",
       async compute(snapshot) {
+        // Include valid assessments even when the task has no pass/fail label.
         const value = {
           valid: snapshot.records.filter(record => record.assessment.status === "valid").length,
           selected: snapshot.run.units.length,
         };
+        // Publish the count in metrics/quality/valid-count.json with its unit and sample population.
         return { value, files: [{ category: "quality", group: "valid-count",
           version: 1, status: "complete", scope: "selected-results",
           definitions: [{ id: "valid-count", version: 1, unit: "count", population: "selected-units",

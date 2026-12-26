@@ -1,8 +1,10 @@
 # Install and Run Evaluations in the Management Container
 
+On a Linux server, use the management container to install dependencies and run Evaluator without installing its toolchain on the host.
+
 > English | [中文](./container-toolbox.zh-CN.md)
 
-For Linux servers with Docker Engine. The host needs the Evaluator repository and access to `/var/run/docker.sock`. The management container provides Node.js, pnpm, Python, and other dependencies.
+The host needs Docker Engine, the Evaluator repository and access to `/var/run/docker.sock`. The management container provides Node.js, pnpm, Python and other dependencies.
 
 ## Start from the Host
 
@@ -27,7 +29,7 @@ arsi-evaluator doctor /path/to/config.yaml
 arsi-evaluator run /path/to/config.yaml
 ```
 
-Set the variables used by your example again when reentering the container. This container runs Evaluator. Docker can launch separate task containers for agent benchmarks. AgentX requires an existing service. Kernel evaluation requires direct NPU access from the evaluation process. Starting the management container alone does not provide these. See [Playbooks](../../../playbook/README.md) and [Ray configuration](../config.md#ray-and-execution-nodes).
+Each time you reenter the container, set the environment variables your example requires. The management container runs Evaluator, while Docker can launch separate task containers for agent benchmarks. Other workloads need additional resources. Start the inference service before running AgentX. For kernel evaluation, ensure that the evaluation process can access the NPU directly. See [Playbooks](../../../playbook/README.md) and [Ray configuration](../config.md#ray-and-execution-nodes).
 
 To open another terminal in the running container, run on the host:
 

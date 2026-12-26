@@ -2,7 +2,7 @@
 
 > English | [中文](./runtime-validation.md)
 
-For developers modifying Evaluator. Record controlled tests separately from manual capacity tests; fixtures are not ordinary user defaults. Run commands from the repository root.
+When changing Evaluator, record controlled runtime tests separately from manual capacity measurements. The fixtures use test-specific settings that differ from user defaults. Run all commands from the repository root.
 
 [Developer guides](README.en.md) · [Concurrency](../users/concurrency.md)
 
@@ -34,7 +34,15 @@ Pi readiness resolves dependencies through ESM, supports package-local and paren
 
 The regular [Office Ray Playbook](../../playbook/workbuddy/workbuddy-office-ray.yaml) retains main-repository defaults: concurrency 2, four tasks, and 4500 seconds per task. Default Ray Compose provides one slot per worker across two workers. The separate [test YAML](../../tests/fixtures/workbuddy-office-ray-20/experiment.yaml) uses 20 tasks, concurrency 20, build budget multiplier 20, and 9000 seconds per task. Configuration unit tests load this fixture without starting a real evaluation.
 
-For manual concurrency-20 execution, set `MODEL_NAME`, `MODEL_ENDPOINT`, and `MODEL_API_KEY`, then run from the repository root:
+For a manual test with 20 concurrent tasks, set all six variables below in the shell that submits the job. The fixture uses separate services for the solver and the judge.
+
+| Solver | Judge | Required value |
+| --- | --- | --- |
+| `MODEL_NAME` | `JUDGE_MODEL_NAME` | Model ID accepted by the corresponding service |
+| `MODEL_ENDPOINT` | `JUDGE_MODEL_ENDPOINT` | OpenAI-compatible API base URL reachable by the workers, such as `https://inference.example.org/v1` |
+| `MODEL_API_KEY` | `JUDGE_MODEL_API_KEY` | API key issued by the service provider, supplied through your secret manager or shell environment |
+
+Run the following commands from the repository root.
 
 ```bash
 arsi-evaluator run tests/fixtures/workbuddy-office-ray-20/experiment.yaml --dry-run

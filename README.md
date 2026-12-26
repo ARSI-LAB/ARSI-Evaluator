@@ -69,7 +69,7 @@ ARSI-Evaluator covers three types of evaluation. See the [benchmark list](docs/u
     <tr>
       <td align="center" valign="middle">
         <a href="docs/experiment/officeqa-pro-v2/accuracy-by-model.png">
-          <img src="docs/experiment/officeqa-pro-v2/accuracy-by-model.png" alt="OfficeQA Pro V2 model accuracy. deepseek-v4.1-flash-1017 64.44%, hy4-flash 56.67%, MiniMax-M3.1-Flash 53.33%, qwen3.8-flash 51.11%, glm-5.3-flash 47.78%" width="100%">
+          <img src="docs/experiment/officeqa-pro-v2/accuracy-by-model.png" alt="OfficeQA Pro V2 accuracy for five models paired with their own agents, ranging from 47.78% to 64.44%." width="100%">
         </a>
       </td>
       <td align="center" valign="middle">

@@ -1,5 +1,7 @@
 # Progressive Experiment Configuration
 
+Start with the defaults for your benchmark. Add only the YAML settings you need to select tasks, connect a model, allocate hardware, or run on a cluster. Use `inspect` to check the resolved configuration before running the experiment.
+
 [SWE-bench Pro Public V2](benchmarks/swebench-pro.md) defaults to `harness`. To replay a saved run use `protocol: patch-replay` and `evaluation.sourceRun` without services or a solver.
 
 With `services.<name>.auth: native`, the solver uses the official login. Omit `base_url`, `api_key`, `api`, `provider` and `gateway`. See [Native subscription login](native-auth.md).
@@ -291,7 +293,7 @@ Default metrics: harbor-score, success-rate, duration, usage; DeepSWE adds f2p/p
 
 Use `inspect` to check the resolved settings. Use `run --dry-run` to see the selected units. The dry run can download data as it resolves the source.
 
-![Evaluator uses registered plugins and the experiment YAML to select a protocol, apply defaults and validate settings before creating components](imgs/02-framework-config-plugins.png)
+![How Evaluator resolves YAML settings and creates plugin components](imgs/02-framework-config-plugins.png)
 
 ```bash
 arsi-evaluator inspect experiment.yaml

@@ -33,14 +33,14 @@
 
 | 完整命令 | 用途 | 可选参数 |
 | --- | --- | --- |
-| `arsi-evaluator login <harness>` | 复用或启动[官方登录](../native-auth.zh-CN.md)。 | `--source system\|managed`, `--environment local\|docker` |
+| `arsi-evaluator login <harness>` | 复用或启动[官方登录](../native-auth.zh-CN.md)。`--source system` 只复用系统登录，`--source managed` 启动 Evaluator 管理的独立登录。`--environment` 指定登录用于本机（`local`，默认）或容器（`docker`）。 | `--source system\|managed`, `--environment local\|docker` |
 | `arsi-evaluator auth status [harness]` | 检查 CLI 版本和两种环境的可用登录来源。 | `--json` |
 | `arsi-evaluator logout <harness>` | 删除本机独立登录，保留原系统账户。 | — |
 | `arsi-evaluator run <yaml>` | 执行评测并保存结果。 | `--patch <path>`, `--network <yaml>`, `--progress <mode>`, `--unit-ids-file <json>`, `--model <name>`, `--endpoint <url>`, `--api-key <key>`, `--api-key-env <name>`, `--allow-native-auth-in-docker` |
 | `arsi-evaluator run <yaml> --dry-run` | 解析数据集并列出所选任务 ID，必要时会下载数据集。 | 见 `run` 一行 |
 | `arsi-evaluator run <yaml> --resume [run-id]` | 在支持续跑的运行中重新执行未完成或无效的任务。 | 见 `run` 一行 |
 | `arsi-evaluator run <yaml> --tracer [url]` | 运行评测并将 Attempt 证据同步到 Tracer。传入 URL 可指定本次使用的 Collector 地址。 | 见 `run` 一行 |
-| `arsi-evaluator retry --run <id-or-directory>` | 在原 Run 内补测符合条件的网络失败任务。可重复传入 `--unit-id` 缩小范围，用 `--request-id` 避免重复提交，并用 `--reason` 记录原因。 | `--unit-id <id>`, `--request-id <id>`, `--reason <text>`, `--network <yaml>`, `--progress <mode>` |
+| `arsi-evaluator retry --run <id-or-directory>` | 在原运行中补测符合条件的网络失败任务。可重复传入 `--unit-id` 缩小范围，用 `--request-id` 避免重复提交，并用 `--reason` 记录原因。 | `--unit-id <id>`, `--request-id <id>`, `--reason <text>`, `--network <yaml>`, `--progress <mode>` |
 | `arsi-evaluator report <run-dir>` | 按保存的记录和插件重建报告，无需模型密钥。 | — |
 | `arsi-evaluator compare-recommendation <base-run-dir> <fast-run-dir>` | [逐请求对比推荐候选和分数](../benchmarks/recommendation.zh-CN.md)，以 JSON 输出。 | — |
 

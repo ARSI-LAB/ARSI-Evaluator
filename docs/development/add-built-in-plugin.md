@@ -2,7 +2,7 @@
 
 > [English](./add-built-in-plugin.en.md) | 中文
 
-先判断需求影响哪一步。比如想知道“选了多少题，其中多少题有可用的结论”，现有结果已经包含这些信息。增加一个指标就够了。想让模型用一种新方法做题，则应当去 `harness` 增加作答组件。
+在仓库中增加内置插件时，先按职责选择注册入口。根据已保存的结果计算指标，用 `register` 注册公共角色。为 `harness` 增加作答方式，用 `registerComponent` 注册 Solver。需要定义新的评测协议时，用 `registerDomain` 注册领域。
 
 ```mermaid
 flowchart LR

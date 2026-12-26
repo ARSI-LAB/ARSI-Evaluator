@@ -29,13 +29,13 @@ MATH-500/SimpleQA/HealthBench templates/parsers follow [OpenAI simple-evals652c8
 
 | Benchmark | Reference implementation |
 | --- | --- |
-| GSM8K | [openai/grade-school-math 3101c7d：dataset.py](https://github.com/openai/grade-school-math/blob/3101c7d5072418e28b9008a6636bde82a006892c/grade_school_math/dataset.py) |
+| GSM8K | [openai/grade-school-math 3101c7d: dataset.py](https://github.com/openai/grade-school-math/blob/3101c7d5072418e28b9008a6636bde82a006892c/grade_school_math/dataset.py) |
 | MMLU | [hendrycks/test4450500 evaluate.py](https://github.com/hendrycks/test/blob/4450500f923c49f1fb1dd3d99108a0bd9717b660/evaluate.py):5-shot,argmax,missing=-100,softmax; Chat differences below |
-| MMLU-Pro | [TIGER-AI-Lab/MMLU-Pro f418b11：evaluate_from_api.py](https://github.com/TIGER-AI-Lab/MMLU-Pro/blob/f418b116db00b065c2aea046518d8fcf74d39872/evaluate_from_api.py) |
+| MMLU-Pro | [TIGER-AI-Lab/MMLU-Pro f418b11: evaluate_from_api.py](https://github.com/TIGER-AI-Lab/MMLU-Pro/blob/f418b116db00b065c2aea046518d8fcf74d39872/evaluate_from_api.py) |
 | GPQA | [simple-evals652c89d gpqa_eval.py](https://github.com/openai/simple-evals/blob/652c89d0ca9df547706735883097e9537d40dc47/gpqa_eval.py) and common.py |
 | MATH-500 | [math_eval.py](https://github.com/openai/simple-evals/blob/652c89d0ca9df547706735883097e9537d40dc47/math_eval.py) and full common.py equivalence template |
 | MGSM | [mgsm_eval.py](https://github.com/openai/simple-evals/blob/652c89d0ca9df547706735883097e9537d40dc47/mgsm_eval.py): multilingual instructions/prefixes/numeric rules |
-| TriviaQA | [mandarjoshi90/triviaqa ca43b58：triviaqa_evaluation.py](https://github.com/mandarjoshi90/triviaqa/blob/ca43b5820b107f3970cf4b7d67f7db7a98117b79/evaluation/triviaqa_evaluation.py) |
+| TriviaQA | [mandarjoshi90/triviaqa ca43b58: triviaqa_evaluation.py](https://github.com/mandarjoshi90/triviaqa/blob/ca43b5820b107f3970cf4b7d67f7db7a98117b79/evaluation/triviaqa_evaluation.py) |
 | DROP | [AllenAI b1f3722 drop.py](https://github.com/allenai/allennlp-models/blob/b1f372248c17ad12684d344955fbcd98e957e77e/allennlp_models/rc/tools/drop.py); official ZIP SHA-256 `39d2278a29fd729de301b111a45f434c24834f40df8f4ff116d864589e3249d6` |
 | HumanEval | [execution.py](https://github.com/openai/human-eval/blob/b9453e8f1865df0a0057a1383767caa400acfbcf/human_eval/execution.py): exception handling/3-second limit; adds Docker isolation/completion markers |
 | SimpleQA | [simpleqa_eval.py](https://github.com/openai/simple-evals/blob/652c89d0ca9df547706735883097e9537d40dc47/simpleqa_eval.py), full judge template |
@@ -60,15 +60,15 @@ evaluation:
   solver:
     name: choice-logprobs
     config:
-      topLogprobs: 20
-      thinking: disabled
+      topLogprobs: 20  # Request 1–20 candidate tokens for the answer position.
+      thinking: disabled  # Use this when the service would otherwise emit reasoning first.
 ```
 
 The scorer trims whitespace and groups tokens by uppercase letter. For example, `B` with or without a leading space counts as the same choice. Each choice uses the highest logprob in its group, including the generated token’s logprob when available. Missing options use -100 as [original](https://github.com/hendrycks/test/blob/4450500f923c49f1fb1dd3d99108a0bd9717b660/evaluate.py), recorded in missingChoices. Ties prefer A/B/C/D order; all-missing therefore chooses A with all omissions recorded, not evidence of valid probabilities for every option.
 
 `choiceLogprobs` saves actual/fallback values; `choiceProbabilities` is softmax across four options, not full-vocabulary probabilities. Observations/evidence retain raw candidates, parameters, response model ID, and prompt SHA-256.
 
-No old-context automatic cropping is reproduced. Overflow remains request failure without removing examples. Changed dev sources/prompts require new output directories. See [MMLU YAML](../../../playbook/mmlu/mmlu-simpleagent.yaml).
+Evaluator keeps every few-shot example, so a prompt that exceeds the context window fails the request. Use a new output directory if you change the development set or the prompt. See [MMLU YAML](../../../playbook/mmlu/mmlu-simpleagent.yaml).
 
 ### Differences from Official MMLU
 
@@ -135,6 +135,8 @@ quality-score mean/rawMean use valid measured scores; measured reports coverage.
 
 Check `verified` first. With no valid grades, Markdown shows `—` for accuracy and mean Harbor reward. A run with valid grades and no correct answers shows `0.00%` accuracy. If pending items still count in the denominator, the report flags that completing them may change the result. The JSON metrics retain the original values and denominators.
 
-Inference reports focus on coverage, request errors, throughput and latency. Keep warmup, cleanup and overall elapsed time separate from request measurements. See [AgentX](../benchmarks/agentx.md) and [AISBench](../benchmarks/aisbench.md). Kernel operations report correctness and timing separately. Timing alone cannot establish correctness. See [kernel results](../benchmarks/kernel-npu.md).
+Inference reports focus on coverage, request errors, throughput and latency. Keep warmup, cleanup and overall elapsed time separate from request measurements. See [AgentX](../benchmarks/agentx.md) and [AISBench](../benchmarks/aisbench.md).
+
+For kernel evaluations, check correctness and execution time separately. A fast kernel can still produce incorrect results. See [kernel results](../benchmarks/kernel-npu.md).
 
 [User guide](../README.md) · [Quick start](../quick-start.md)

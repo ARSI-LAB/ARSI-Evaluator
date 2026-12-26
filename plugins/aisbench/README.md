@@ -14,7 +14,7 @@
 
 ## 安装和构建
 
-需要按图片规格、文本长度和请求数生成负载时，使用[生成多模态数据示例](playbook/03-generated-multimodal.yaml)。压测机安装 AISBench 官方 Prefix Cache 插件后，Evaluator 会在同一次测评中生成一次数据，再逐档测量。[制数配置说明](../../docs/users/benchmarks/aisbench.zh-CN.md#按图片规格生成数据)
+需要按图片规格、文本长度和请求数生成负载时，使用[生成多模态数据示例](playbook/03-generated-multimodal.yaml)。发压机安装 AISBench 官方 Prefix Cache 插件后，Evaluator 会在同一次测评中生成一次数据，再逐档测量。[制数配置说明](../../docs/users/benchmarks/aisbench.zh-CN.md#按图片规格生成数据)
 
 需要 Node.js 24.22.1（24.x）及 pnpm 11.22.0，宿主版本 `0.1.0`。在仓库根目录执行：
 
@@ -31,7 +31,7 @@ pnpm build
 
 编辑 [playbook/01-ssh.yaml](playbook/01-ssh.yaml)，填写远端服务器、AISBench 精确安装版本、Python、AISBench 目录、tokenizer 和工作目录。Conda/venv 直接指定环境中的 Python 绝对路径，无需 `activate`。
 
-Evaluator 以 `pythonExecutable` 所属环境为准，通过该解释器加载 AISBench 包声明的 console entry point，不直接执行同目录的 `ais_bench` 包装脚本。这样即使包装脚本的 shebang 指向镜像制作时的另一个 Python，也不会在压测宿主机上误报 `No such file or directory`。Synthetic 和固定 GSM8K 共用同一个解析结果，用户无需导出 PATH 或手工设置模块路径，PATH 中的其他 AISBench 环境也不会被误选。固定 GSM8K 必须从 `aisbenchWorkPath/plugins/prefix_cache/ais_bench_prefix_cache/generation.py` 找到生成器，并会优先使用该源码，避免 Editable install 的 `.pth` 未加载时回退到不同安装；缺少该文件时任务会直接失败。环境中仍需安装所声明的 AISBench 版本和运行依赖。
+Evaluator 以 `pythonExecutable` 所属环境为准，通过该解释器加载 AISBench 包声明的 console entry point，不直接执行同目录的 `ais_bench` 包装脚本。这样即使包装脚本的 shebang 指向镜像制作时的另一个 Python，也不会在发压机上误报 `No such file or directory`。Synthetic 和固定 GSM8K 共用同一个解析结果，用户无需导出 PATH 或手工设置模块路径，PATH 中的其他 AISBench 环境也不会被误选。固定 GSM8K 必须从 `aisbenchWorkPath/plugins/prefix_cache/ais_bench_prefix_cache/generation.py` 找到生成器，并会优先使用该源码，避免 Editable install 的 `.pth` 未加载时回退到不同安装；缺少该文件时任务会直接失败。环境中仍需安装所声明的 AISBench 版本和运行依赖。
 
 本机需要 OpenSSH，使用密钥或 ssh-agent。`identityFile`、`knownHostsFile` 和 `sshConfigFile` 都是本机路径，相对实验 YAML 目录解析；其他目录是远端 POSIX 绝对路径。提供 `knownHostsFile` 时仍启用 `StrictHostKeyChecking=yes`，但只信任该受管文件，不读取用户或系统级 known_hosts。提供 `identityFile` 时只允许该任务私钥进行公钥认证，不使用 ssh-agent、默认身份或交互认证；未提供时保留 ssh-agent 用法。
 
@@ -53,24 +53,25 @@ arsi-evaluator run plugins/aisbench/playbook/01-ssh.yaml
 
 选 `type: dataset`、`dataset: gsm8k_gen` 可以按原题发压。在同一层填写 `inputTokens` 后，Evaluator 用 AISBench 官方 Prefix Cache 生成器把 GSM8K 题目拼成定长文本，直接发送到 `/v1/completions`。[安装说明与 4096/512 示例](../../docs/users/benchmarks/aisbench.zh-CN.md#固定长度合成工作负载)
 
-一个实验可以指定多个并发档位，Evaluator 按顺序发压。下表的负载选项位于 `evaluation.workload`，请求并发列表写在 `evaluation.concurrency`。
+在 `evaluation.concurrency` 中指定请求并发档位，取值为非空且元素不重复的正整数列表。例如，设置为 `[1, 8]` 时，Evaluator 先以并发 1 发压，再以并发 8 发压。仅制数或校验数据时不设置该字段。
 
-| 配置 | 含义 |
-| --- | --- |
-| `corpus` | `synthetic-text` 的可选语料，`gsm8k` 表示用题目制数；`dataset` 负载直接按数据集名称选择 |
-| `inputTokens` | GSM8K 完整 prompt 在发压端重新编码后的 token 数 |
-| `outputTokens` | 输出长度设置 |
-| `requests` | 正式压测数据条数，预热另计 |
-| `warmups` | 定长 GSM8K 或纯合成文本每档正式轮的预热请求数，默认 0 |
-| `concurrency` | 请求最大并发 |
-| `requestRate` | 请求速率，0 使用上游不限速行为 |
-| `testType` | `stream` 或 `text` |
-| `prefixCache.enabled` | 生成公共前缀数据 |
-| `prefixCache.prefixCount` | 公共前缀种类数 |
-| `prefixCache.prefixRatio` | 公共前缀占输入长度的比例 |
-| `prefixCache.warmup` | 测量前发送公共前缀预热 |
-| `prefixCache.dp` | 预热使用的数据并行域数量 |
-| `prefixCache.seed` | 数据生成随机种子 |
+下表列出 `evaluation.workload` 下的常用负载选项。默认值适用于 `synthetic-text`。使用 `dataset` 时，省略 `inputTokens` 会保留原生数据集模板，定长 GSM8K 负载使用 `inputTokens` 指定输入长度，输出长度和请求数的默认值与合成文本相同。
+
+| 配置 | 类型与取值 | 默认值与说明 |
+| --- | --- | --- |
+| `corpus` | 字符串，`synthetic` 或 `gsm8k` | 默认生成合成字符串。启用公共前缀后默认使用 GSM8K 题目制数。`dataset` 负载直接按数据集名称选择语料 |
+| `inputTokens` | 正整数，单位为 token | 默认 2048。定长 GSM8K 按发压机重新编码后的完整 prompt 计算输入长度 |
+| `outputTokens` | 正整数，单位为 token | 默认 512，指定每次请求的输出长度上限 |
+| `requests` | 正整数或正整数列表 | 默认 160。单个值用于所有并发档位，列表按顺序为每档指定正式请求数，不含预热 |
+| `warmups` | 非负整数 | 默认 0，指定定长 GSM8K 或纯合成文本每档正式轮的预热请求数 |
+| `requestRate` | 非负数，单位为请求数/秒 | 默认 0，沿用上游不限速行为 |
+| `testType` | 字符串，`stream` 或 `text` | 默认 `stream`。纯合成字符串仅支持流式请求 |
+| `prefixCache.enabled` | 布尔值 | 默认 `false`。设为 `true` 时生成公共前缀数据 |
+| `prefixCache.prefixCount` | 正整数 | 默认 1，指定公共前缀种类数 |
+| `prefixCache.prefixRatio` | 数值，启用时大于 0 且不超过 1 | 公共前缀占输入长度的比例。启用时默认 0.5，关闭时须省略或设为 0。公共前缀至少占 1 个 token，比例小于 1 时还须为后缀留出至少 4 个 token |
+| `prefixCache.warmup` | 布尔值 | 默认 `false`。启用公共前缀后，可设为 `true` 在测量前预热 |
+| `prefixCache.dp` | 正整数 | 默认 1，指定预热使用的数据并行域数量 |
+| `prefixCache.seed` | 非负整数 | 默认 42，指定数据生成随机种子 |
 
 这些参数控制负载，不会打开服务端缓存，也不保证实际命中率。测量命中率时填写 `evaluation.target.load.aisbench.podInfo`，其值为远端可访问的 vLLM 指标节点 `host:port`，与模型 API 地址分开。缺少指标不会伪造结果。不启用公共前缀时将 `enabled`、`warmup` 设为 false，并删除 `prefixRatio` 或设为 0。使用原生题库时选择 `evaluation.workload.type: dataset`。
 
@@ -123,4 +124,4 @@ plugins/aisbench/
 
 ## 作业中断后的检查
 
-同一 SSH 作业由服务端锁保护。开始请求的响应丢失时，Driver 仍可用本次尝试身份查询并取消作业。远端按作业指纹和重试令牌核对归属，发送停止信号和升级强制停止前都要验证进程身份。无法确认时，保留远端目录并停止后续调度。只在得到终态后下载证据。用户提供的输入目录、分词器和持久化制数结果由用户管理。详见[恢复流程](../../docs/development/resource-lifecycle.md)。
+同一 SSH 作业由服务端锁保护。开始请求的响应丢失时，Driver 仍可用本次尝试身份查询并取消作业。远端按作业指纹和重试令牌核对归属，发送停止信号和升级强制停止前都要验证进程身份。无法确认时，保留远端目录并停止后续调度。只在得到终态后下载证据。用户提供的输入目录、tokenizer 和持久化制数结果由用户管理。详见[恢复流程](../../docs/development/resource-lifecycle.md)。

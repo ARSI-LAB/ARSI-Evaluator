@@ -4,7 +4,7 @@
 
 补测前，先查看 `manifest.json` 中的 `protocol.recovery`。如果是 `single-run`，例如绑定推理服务的压测，只能新开一次运行。允许恢复时，`arsi-evaluator retry` 会在原运行里重新执行有明确网络故障的任务，保留上一次的记录。有效零分、正常答错和有效的智能体超时都不会补测。
 
-![图中区分原 Attempt 内的请求重试、响应截断且确认清理后的自动重跑，以及在原 Run 中创建新 Attempt 的手动补测](imgs/10-flowchart-network-retry.png)
+![网络故障的三种恢复方式，包括请求重试、自动重跑和手动补测](imgs/10-flowchart-network-retry.png)
 
 ## 自动网络重试
 
@@ -38,9 +38,9 @@ arsi-evaluator retry --run <run-directory> --unit-id terminal-bench/example --re
 
 重复传入 `--unit-id` 可选择多道题；省略时筛选全部符合条件的网络失败任务。没有符合条件的题目时，命令正常返回，不创建新的执行记录。补测已结束的评测时，可传入 `--network network.yaml` 更换下载源或代理。仍在运行的评测继续使用启动时的网络配置。
 
-可用 Run ID 或结果目录指定原评测。ID 索引默认保存在 `~/.arsi-evaluator/runs/`，可用 `EVALUATOR_RUN_INDEX_DIR` 修改。跨主机复制结果后，请直接传结果目录。Ray Jobs 需要通过原网关操作远端 run，并保留原网关认证；下载到本机的结果副本不能直接代替远端 run。
+可用 Run ID 或结果目录指定原评测。ID 索引默认保存在 `~/.arsi-evaluator/runs/`，可用 `EVALUATOR_RUN_INDEX_DIR` 修改。跨主机复制结果后，请直接传结果目录。Ray Jobs 需要通过原网关操作远端运行，并保留原网关认证；下载到本机的结果副本不能直接代替远端运行。
 
-原评测仍在运行时，命令向原进程提交补测请求，其他题目继续执行；原评测已结束时，会在同一个 run 中恢复。`retry` 只选择符合条件的网络失败任务，`--resume` 则按续跑规则处理未完成任务。
+原评测仍在运行时，命令向原进程提交补测请求，其他题目继续执行；原评测已结束时，会在原运行中恢复。`retry` 只选择符合条件的网络失败任务，`--resume` 则按续跑规则处理未完成任务。
 
 准备数据或环境期间，请求可能显示 `pending`，调度就绪后处理；`accepted` 表示已受理，`rejected` 表示未受理，应按返回原因处理。
 
@@ -52,7 +52,7 @@ arsi-evaluator retry --run <run-directory> --unit-id terminal-bench/example --re
 
 每次手动请求为符合条件的任务增加一次执行。如果这次执行发生明确模型断流，且该题仍有自动重跑预算，也会使用上述兜底。同一个 `requestId` 重发不会重复创建执行；已经准备或运行中的题目也不会重复排队。
 
-原任务仍在运行或资源释放未确认时不能补测，以免同一道题同时执行。Local 和 Ray 均支持补测；Ray Jobs 仍通过原网关操作，并将新结果写回原 run。
+原任务仍在运行或资源释放未确认时不能补测，以免同一道题同时执行。Local 和 Ray 均支持补测；Ray Jobs 仍通过原网关操作，并将新结果写回原运行。
 
 ## 哪些失败可以补测
 
@@ -72,7 +72,7 @@ arsi-evaluator retry --run <run-directory> --unit-id terminal-bench/example --re
 
 ## 最新结果与历史
 
-每题只使用一个合法有效结果，不选最高分。如果首次 Docker Pull 失败、补测得到官方零分，最新报告显示该题正常完成、评分 0，原网络错误不再进入失败列表和错误统计。如果所有题目都有有效结果，且没有未解决的清理或运行级故障，Run 从 `error` 恢复为 `completed`。
+每题只使用一个合法有效结果，不选最高分。如果首次 Docker Pull 失败、补测得到官方零分，最新报告显示该题正常完成、评分 0，原网络错误不再进入失败列表和错误统计。当所有题目都有有效结果，且清理和运行级故障均已解决时，原运行的状态从 `error` 恢复为 `completed`。
 
 - 在 `<protocol.root>/<单元目录>/attempts/` 保留原始失败和新尝试的结果、轨迹及日志。Harness 的根目录是 `tasks`。详见[结果文件](reference/results.zh-CN.md)。
 - `manifest.json` 保留初始化失败与准备轮次历史。

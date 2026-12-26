@@ -1,6 +1,6 @@
 # OfficeQA Pro V2 运行报告
 
-`deepseek-v4.1-flash-1017`。十一种 Solver 各运行 90 题，共 990 条最终计分记录，其中 577 条答对，2 条求解超时。[实验设置与图表](README.md)
+OfficeQA Pro V2 评测使用 `deepseek-v4.1-flash-1017`，十一种 Solver 各运行 90 题，共 990 条最终计分记录，其中 577 条答对，2 条求解超时。[实验设置与图表](README.md)
 
 ## 各 Solver 的最终成绩
 

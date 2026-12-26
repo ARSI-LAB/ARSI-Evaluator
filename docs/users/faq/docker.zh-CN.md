@@ -1,6 +1,6 @@
 # Docker 与跨架构运行 FAQ
 
-使用[原生订阅登录](../native-auth.zh-CN.md)时，仅对可信本机 bridge 任务加 `--allow-native-auth-in-docker`。与 Solver 同用户的代码可能读取凭据。实验 YAML 无法授权。
+使用[原生订阅登录](../native-auth.zh-CN.md)时，与 Solver 以同一用户身份运行的代码可能读取凭据。因此，仅对可信的本机 Docker bridge 任务传入 `--allow-native-auth-in-docker`。每次运行都需要宿主机显式授权，实验 YAML 无法授予该权限。
 
 > [English](./docker.md) | 中文
 
@@ -12,7 +12,7 @@
 
 使用独立的网络 YAML，通过 `--network network.yaml` 传入。`docker.pull.method` 选择 Docker 原生拉取或 Registry API 下载，`docker.mirrors` 指定要使用的 Registry 镜像源。要为指定题库从 ModelScope 或 Hugging Face 下载任务镜像，设置 `docker.benchmarks`。
 
-Registry API 支持内置 Node.js 下载器和用户预装的 skopeo。代理配置在 `proxy` 中，执行进程、daemon、构建步骤和安装容器分别使用 `host`、`daemon`、`build`、`runtime` 覆盖值。 [代理配置](../reference/network.zh-CN.md) · [任务镜像下载与回退](../image-downloads.zh-CN.md#任务镜像下载与回退)
+Registry API 支持内置 Node.js 下载器和用户预装的 skopeo。代理配置在 `proxy` 中，执行进程、daemon、构建步骤和安装容器分别使用 `host`、`daemon`、`build`、`runtime` 覆盖值。详见[代理配置](../reference/network.zh-CN.md)和[任务镜像下载与回退](../image-downloads.zh-CN.md#任务镜像下载与回退)。
 
 `FROM` 和外部 `COPY --from` 由 Docker 自带构建器下载，使用 daemon 已生效的网络设置。`doctor experiment.yaml` 检查镜像获取、`FROM` 和 `RUN`，并生成配置建议，不修改配置或重启 Docker；管理员应用建议后再次运行诊断。
 
@@ -20,20 +20,20 @@ Registry API 支持内置 Node.js 下载器和用户预装的 skopeo。代理配
 
 ## 如何查看评测镜像？
 
-同一 Docker daemon 内，Evaluator 按实际镜像 ID 复用已有引用。新准备的镜像每个 ID 最多保留一个 Evaluator 管理的标签，已有来源引用可以直接复用。每次答题仍用成品镜像 ID 启动独立容器。
+同一 Docker daemon 内，Evaluator 按实际镜像 ID 复用已有引用。新准备的镜像每个 ID 最多保留一个 Evaluator 管理的标签，已有来源引用可以直接复用。每次答题仍用最终解题镜像 ID 启动独立容器。
 
 Evaluator 生成的引用采用 `arsi-evaluator/<仓库路径>:<平台>-<用途>`。以 `arsi-evaluator/terminalbench4.0/coq-block-bound:linux-amd64-solver-codex` 为例：
 
 - `arsi-evaluator` 是 Evaluator 的镜像命名空间。
 - `terminalbench4.0/coq-block-bound` 是题库版本和题目路径。按题提供镜像的 Harbor 题库使用这个结构。题库共用一个镜像时，只写题库名，例如 `officeqa-pro-v2`。使用 Evaluator 默认基础环境时，仓库路径为 `base`。
 - `linux-amd64` 对应 Docker 平台 `linux/amd64`。ARM64 使用 `linux-arm64`。
-- `solver-codex` 表示用 Codex 求解时启动的成品镜像。`base` 表示基础镜像，`verify` 表示独立验证镜像，`solve-service-redis` 表示求解阶段的 Redis Sidecar，验证阶段使用 `verify-service-<服务名>`。
+- `solver-codex` 表示用 Codex 求解时启动的最终解题镜像。`base` 表示基础镜像，`verify` 表示独立验证镜像，`solve-service-redis` 表示求解阶段的 Redis Sidecar，验证阶段使用 `verify-service-<服务名>`。
 
 | 保留的镜像 | 引用示例 |
 | --- | --- |
 | 默认解题基础镜像 | `arsi-evaluator/base:linux-amd64-base` |
 | Harbor 题目基础镜像 | `arsi-evaluator/terminalbench4.0/coq-block-bound:linux-amd64-base` |
-| Solver 成品 | `arsi-evaluator/terminalbench4.0/coq-block-bound:linux-amd64-solver-codex` |
+| 最终解题镜像 | `arsi-evaluator/terminalbench4.0/coq-block-bound:linux-amd64-solver-codex` |
 | OfficeQA Pro V2 共享语料镜像 | `arsi-evaluator/officeqa-pro-v2:linux-amd64-base` |
 | 独立验证镜像 | `arsi-evaluator/officeqa-pro-v2:linux-amd64-verify` |
 | Sidecar | `arsi-evaluator/terminalbench4.0/example:linux-amd64-solve-service-redis` |
@@ -41,7 +41,7 @@ Evaluator 生成的引用采用 `arsi-evaluator/<仓库路径>:<平台>-<用途>
 
 同名标签已指向另一镜像时，后续镜像使用 `-2`、`-3` 等序号。序号只用于区分同名镜像。多个任务或用途命中同一镜像 ID 时，沿用已登记的引用。例如两道题共用验证镜像时，可能只看到其中一道题的仓库路径。
 
-从 ModelScope 下载题目基础镜像时，本地标签 `linux-amd64-base` 对应远端任务目录中的 `linux/amd64/solve.tar.gz`。 [验证镜像和 Sidecar 文件路径](../../development/image-archives.md#文件布局)
+从 ModelScope 下载题目基础镜像时，本地标签 `linux-amd64-base` 对应远端任务目录中的 `linux/amd64/solve.tar.gz`。其他镜像的路径见[验证镜像和 Sidecar 文件路径](../../development/image-archives.md#文件布局)。
 
 Solver 安装和 Runtime 辅助程序在一次多阶段构建中加入最终解题镜像。安装阶段可在不同基础镜像之间复用 BuildKit 缓存，构建用的临时标签在准备结束时释放。独立验证只保留实际用于启动验证容器的镜像，以及其他任务仍在使用的来源引用。
 
@@ -178,7 +178,7 @@ environment:
       GOMAXPROCS: "2"
 ```
 
-映射缺省为空，精确匹配一次，不递归匹配；只作用于任务镜像，不替换固定的 evaluator Node 或模型网关镜像。结果记录实际使用的镜像引用与 ID，实验配置保留映射。Docker 根据构建目录中的文件内容和权限生成缓存键，并在构建前核对快照与目录是否一致。
+映射缺省为空，精确匹配一次，不递归匹配；只作用于任务镜像，不替换固定的 Evaluator Node 或模型网关镜像。结果记录实际使用的镜像引用与 ID，实验配置保留映射。Docker 根据构建目录中的文件内容和权限生成缓存键，并在构建前核对快照与目录是否一致。
 
 输入必须是公开原始任务镜像，不要从求解完成或执行过隐藏测试的容器提交缓存镜像。每个新任务容器保留独立可写层，验证器缓存不传回求解器。不要通过改官方测试或增加验证预算来提高评分。预热后先用相同保存 patch 单独验证，检查日志、镜像身份与评分是否一致。
 

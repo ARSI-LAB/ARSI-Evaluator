@@ -1,5 +1,7 @@
 # 用官方 CLI 登录订阅
 
+使用官方 CLI 的订阅登录运行评测时，先选择登录来源，再用一道 GSM8K 题验证模型访问权限。在 Docker 中运行还需要宿主机单独授权。
+
 [English](native-auth.md) · [配置指南](config.zh-CN.md) · [第三方网关](gateways.zh-CN.md)
 
 使用订阅登录时，省略 `evaluation.solver.config.runtime` 或指定官方 `runtime.version`，由 Evaluator 准备发行版。即使指定的版本号与本机相同，实际执行的也是 Evaluator 准备的程序。要运行 `runtime.path` 或 `runtime.source: local` 指向的程序，请配置 API 服务。Evaluator 不会把个人登录文件交给用户指定的程序。
@@ -22,7 +24,7 @@ arsi-evaluator login zcode --source managed --environment docker
 arsi-evaluator logout codex
 ```
 
-`auth status` 区分系统 CLI 版本、独立登录使用的固定版本和两个环境可用的认证来源。`credentials-present` 表示发现格式匹配的材料。检查不发送推理请求，无法确认的套餐、权限和额度用 JSON 的 `null` 表示。`logout` 只删除本机 `~/.arsi-evaluator/auth/<harness>` 下的独立状态。需要撤销服务端授权时请使用厂商的账户管理入口。
+`auth status` 区分系统 CLI 版本、独立登录使用的固定版本和两个环境可用的登录来源。`credentials-present` 表示发现格式匹配的材料。检查不发送推理请求，无法确认的套餐、权限和额度用 JSON 的 `null` 表示。`logout` 只删除本机 `~/.arsi-evaluator/auth/<harness>` 下的独立状态。需要撤销服务端授权时请使用厂商的账户管理入口。
 
 - **ChatGPT** 使用 Codex 官方登录的 `auth.json`。检测到 API Key 登录或仅有系统密钥库时，请使用 `login codex --source managed` 建立文件型登录。
 - **Claude** 在 Local 支持官方 `.credentials.json` 中的 Claude OAuth。Docker 使用 [Claude Code setup-token](https://code.claude.com/docs/en/authentication) 产生的长期令牌。将其通过安全的宿主机工具注入 `CLAUDE_CODE_OAUTH_TOKEN`。Windows 可在变量生效时执行 `login claudecode --source managed`，使用当前用户 DPAPI 加密保存，再清除变量。其他平台可使用环境变量配合默认来源。不要将令牌写入 YAML、命令参数或脚本。请在私有交互终端进行授权。
@@ -45,7 +47,7 @@ arsi-evaluator logout codex
 ```yaml
 services:
   default:
-    auth: native
+    auth: native  # 优先复用系统登录，其次查找 Evaluator 管理的登录
     model: ${CODEX_MODEL}
 benchmark:
   name: gsm8k
@@ -54,10 +56,10 @@ evaluation:
     name: codex
 environment: local
 run:
-  maxUnits: 1
+  maxUnits: 1  # 最多选取一道 GSM8K 题
 ```
 
-可将 `auth: native` 改成 `auth: { mode: native, source: system }` 或 `auth: { mode: native, source: managed }` 来固定来源。仅限所选 Solver 服务。普通 Judge 和 Verifier 请另配直连或网关服务。同一服务禁止声明 `gateway`、`api`、`provider`、`base_url`、`api_key`。允许覆盖模型名，禁止覆盖端点或认证。原生模式不支持显式请求重试策略、Codex、Kimi 和 ZCode 的全工具禁用和输出上限，以及 Kimi 与 ZCode 的上下文覆盖。
+可将 `auth: native` 改成 `auth: { mode: native, source: system }` 或 `auth: { mode: native, source: managed }` 来固定登录来源。只有所选 Solver 的服务可以使用原生登录，因此普通 Judge 和 Verifier 需要另配直连或网关服务。同一服务禁止声明 `gateway`、`api`、`provider`、`base_url`、`api_key`。允许覆盖模型名，禁止覆盖端点或认证。原生模式不支持显式请求重试策略、Codex、Kimi 和 ZCode 的全工具禁用和输出上限，以及 Kimi 与 ZCode 的上下文覆盖。
 
 ```bash
 arsi-evaluator inspect playbook/gsm8k/gsm8k-codex-native-local.yaml
@@ -80,5 +82,5 @@ await new Evaluator().run({
 
 - 仅向可信本机 Docker 的 bridge 任务显式授权。授权由宿主机每次传入，续跑也需要。YAML、导出文件、Ray 和远端 Docker 均不能获得该权限。预热、检查和试运行不会注入登录信息。需要可访问官方服务的网络，不要为此放宽受限任务的网络策略。
 - 每次求解单独创建认证目录，在验证前删除。凭据通过启动器标准输入传送。同一用户执行的任务、工具、插件或镜像仍可能接触认证材料。请先审查代码、数据、MCP 与镜像。Local 同样需要信任，尤其不能靠目录权限防御同一用户的任意代码。
-- 同一 Harness 的 Evaluator 进程串行使用凭据。CLI 在临时副本上的刷新不会写回宿主。失效时用对应官方 CLI 或 `--source managed` 重新登录。固定来源不可用时请确认 YAML 与实际登录来源一致。限流时等待服务端窗口恢复，额度不足时核对账户。模型被拒绝时检查原生 ID 和套餐授权，Evaluator 不会改用 API Key 或其他模型。
-- 在 manifest 中查看版本和实际认证来源，在任务的 `agent/trajectory.json` 中查看事件。请求模型和实际服务模型需要分别核验。没有返回的 usage、首 Token 耗时及计费无法推断。认证阶段失败的任务没有有效分数。
+- 同一 Harness 的 Evaluator 进程串行使用凭据。CLI 在临时副本上的刷新不会写回宿主。失效时用对应官方 CLI 或 `--source managed` 重新登录。指定的登录来源不可用时，请核对 YAML 中的 `auth.source` 与实际登录来源是否一致。限流时等待服务端窗口恢复，额度不足时核对账户。模型被拒绝时检查原生 ID 和套餐授权，Evaluator 不会改用 API Key 或其他模型。
+- 在 manifest 中查看版本和实际登录来源，在任务的 `agent/trajectory.json` 中查看事件。请求模型和实际服务模型需要分别核验。没有返回的 usage、首 Token 耗时及计费无法推断。认证阶段失败的任务没有有效分数。

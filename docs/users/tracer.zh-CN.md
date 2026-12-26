@@ -1,5 +1,7 @@
 # Tracer
 
+运行实验时加上 `--tracer`，即可在浏览器中跟踪模型调用和工具执行过程，并查看每次尝试（Attempt）的指标和反馈。
+
 > [English](./tracer.md) | 中文
 
 [使用指南](README.zh-CN.md) · [Tracer 命令参考](reference/cli.zh-CN.md#tracer)
@@ -20,11 +22,11 @@ Tracer 默认按需启动本地 Collector，或复用使用同一数据库的健
 
 ### 分析轨迹
 
-一次运行里，同一个 `unitId` 可以有多次尝试。用 `attemptId` 对照保存的 `result.json`。Tracer 从 `assessment` 读取有效结论，未测量的通过状态或分数会留空。若只有耗时或吞吐，先查[测量结果和文件](reference/results.zh-CN.md)。
+同一次运行中，一个 `unitId` 可以对应多个 Attempt。用 `attemptId` 找到该次尝试的 `result.json`。Tracer 从 `assessment` 读取有效结论，未测量的通过状态或分数会留空。若只有耗时或吞吐，先查[测量结果和文件](reference/results.zh-CN.md)。
 
 运行中，Tracer 跟踪协议声明的实时轨迹。导入结果目录时，它按 `files.json` 中的用途和格式读取 ATIF-v1.7 轨迹、会话关联和 AgentX 摘要。多步任务优先使用合并轨迹。工具调用见 `steps[].tool_calls`，结果在同一步的 `observation.results`。推理阶段的轨迹可以位于 `performance/driver/trajectory.json`。
 
-Hermes 和接入 Evaluator 中间件的 DeepAgents 图会在执行过程中更新普通 attempt 的轨迹。工具调用可先出现在 **Trajectory** 中，返回后补上结果。工具开始和返回时间均由运行时提供时，瀑布图使用实测区间。其余记录沿用原有的步骤时间展示。未接入中间件的 DeepAgents 图在运行结束后从图的最终消息生成轨迹。
+Hermes 和接入 Evaluator 中间件的 DeepAgents 图会在每个 Attempt 执行期间更新轨迹。工具调用可先出现在 **Trajectory** 中，返回后补上结果。工具开始和返回时间均由运行时提供时，瀑布图使用实测区间。其余记录沿用原有的步骤时间展示。未接入中间件的 DeepAgents 图在运行结束后从图的最终消息生成轨迹。
 
 **Feedback** 展示规则诊断和改进建议。LLM 分析指出具体步骤时，点击 **Locate step** 可跳到轨迹瀑布图中的对应位置。
 

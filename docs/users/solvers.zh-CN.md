@@ -837,7 +837,7 @@ evaluation:
 | `dsh` | 按 DSH 协议准备与运行，工具输出格式见[DSH 说明](usage.zh-CN.md#dsh-工具输出) |
 | `deepagents` **Beta** | 在 `langgraph.json` 的 `graphs.agent` 声明 `./agent.py:build_agent_for_run`。Evaluator 将本次策略、任务 MCP、技能目录和中间件传入构图函数，由原生工程在创建主图和子图前应用。旧的 `:agent` 声明在准备阶段报错。 |
 | `hermes` **Beta** | 使用 Hermes 适配器 |
-| `jiuwenswarm` **Beta** | 使用 Jiuwenswarm 适配器 |
+| `jiuwenswarm` **Beta** | 使用 JiuwenSwarm 适配器 |
 | `pi` **Beta** | 使用 pi，检查发布产物与设置摘要 |
 | `dify` **Beta** | 通过 SDK 安装远程应用，再运行 Workflow，见下文 |
 

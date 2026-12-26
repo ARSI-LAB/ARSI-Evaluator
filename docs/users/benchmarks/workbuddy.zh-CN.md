@@ -2,7 +2,7 @@
 
 > [English](./workbuddy.md) | 中文
 
-WorkBuddy 包含 Code、Office、Web 和 Security 四种场景，使用 `harness` 执行 Harbor 任务。使用 `benchmark.name: workbuddy` 和 `benchmark.scenario` 选择场景，默认 `code`、版本 `1.0`。
+WorkBuddy 包含 Code、Office、Web 和 Security（简称 Sec）四种场景，使用 `harness` 执行 Harbor 任务。使用 `benchmark.name: workbuddy` 和 `benchmark.scenario` 选择场景，默认 `code`、版本 `1.0`。
 
 [用户文档](../README.zh-CN.md) · [Benchmark 目录](README.zh-CN.md) · [Harbor 执行规则](harbor.zh-CN.md)
 
@@ -13,13 +13,13 @@ WorkBuddy 包含 Code、Office、Web 和 Security 四种场景，使用 `harness
 | Code | Docker、任务内测试及 Python verifier 运行时 | [Code 示例](../../../playbook/workbuddy/workbuddy-code.yaml) |
 | Office | Docker、能交付文件的 Agent；模型评分可选 | [Office 示例](../../../playbook/workbuddy/workbuddy-office.yaml) |
 | Web | Docker、模型裁判；视觉检查需裁判支持图片 | [Web 示例](../../../playbook/workbuddy/workbuddy-web.yaml) |
-| Security | Linux 原生文件系统、Docker、任务网络策略 | [Security 示例](../../../playbook/workbuddy/workbuddy-security.yaml) |
+| Sec | Linux 原生文件系统、Docker、任务网络策略 | [Security 示例](../../../playbook/workbuddy/workbuddy-security.yaml) |
 
 在仓库根目录运行 `arsi-evaluator doctor <config.yaml>`，再执行 `arsi-evaluator run <config.yaml>`。模型变量和全局 CLI 见[安装与入门](../quick-start.zh-CN.md)。Office 文件交付应使用 SimpleAgent 或具备文件操作能力的 DSH；Dify 的文件限制见[Solver 指南](../solvers.zh-CN.md#使用-dify)。
 
 ## WorkBuddy 的上游 CompositeVerifier
 
-Office、Code、Web 使用 `harbor-python`，调用固定提交的上游 `workbuddy_bench.judge:CompositeVerifier` 和数据集内的共享插件，不复制上游判分规则。Sec 使用原有 shell verifier。相关来源、校验和、任务数量和元数据扩展均在 Playbook 中声明。
+Office、Code、Web 使用 `harbor-python`，调用固定提交的上游 `workbuddy_bench.judge:CompositeVerifier` 和数据集内的共享插件，不复制上游判分规则。Sec 场景沿用任务自带的 Shell Verifier。相关来源、校验和、任务数量和元数据扩展均在 Playbook 中声明。
 
 四个场景并非都调用模型。以下以当前固定的 [Tencent/workbuddy-bench 提交 `625b223`](https://github.com/Tencent/workbuddy-bench/blob/625b2233093ae4f23e76be28c1f341d41cc70373/configs/README.md#current-dataset-entry-points) 和 Playbook 锁定的 v1.0 数据集为准：
 

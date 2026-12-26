@@ -42,7 +42,7 @@ return prepareEnvironment("verify", async signal => {
 
 ## 扩展 doctor 和 inspect
 
-调用 `ctx.evaluator.register(role, name, validate, factory, transport, commands)` 时，第六个参数可提供 `doctor`、`inspect`，两者都可省略。无需传输规则时，第五个参数传 `undefined`。宿主使用既有的插件索引和 patch 注册表，按当前实验实际选中的组件调用回调，并传入该组件校验后的配置。相同组件的别名和子 profile 使用展开后的实现名。
+调用 `ctx.evaluator.register(role, name, validate, factory, transport, commands)` 时，第六个参数可提供 `doctor`、`inspect`，两者都可省略。无需传输规则时，第五个参数传 `undefined`。宿主使用既有的插件索引和 patch 注册表，按当前实验实际选中的组件调用回调，并传入该组件校验后的配置。相同组件的别名和子 Profile 使用展开后的实现名。
 
 `doctor(config, context)` 通过 `await context.check("检查名", async () => ...)` 添加检查，用 `context.signal` 取消探测。失败原因会脱敏，其他检查仍可执行。Ray Jobs 的节点检查沿用远端诊断流程。`inspect(config, context)` 离线返回 `CommandPreview`，也可以返回 `undefined`。命令预览只读配置，避免启动服务或访问 SSH。单个预览写入 `invocation`，多个预览写入带有组件名与角色的 `invocations`。CLI 与 SDK 的 `evaluator.doctor()`、`evaluator.inspect()` 使用同一注册表。公开类型为 `ExperimentCommands<T>`、`DoctorContext`、`ExperimentCommandContext` 和 `CommandPreview`。
 
@@ -121,7 +121,7 @@ Benchmark 实现 `planRun()` 时，Scheduler 需要实现 `prepareUnits(jobs, pl
 
 `PreparationContext`、`ScheduledPreparation` 等类型以及 `createPreparationRound`、`runPreparationRound` 从包根导出。前者创建公共准备记录并校验预算，后者在 Scheduler 提供的整批工作外设置绝对预算并保存结果。`context.settings` 可能省略，此时由 Scheduler 选择默认值；内置 Local 默认 pipeline，准备并发等于自身执行并发，Ray 默认 batch。配置解析会为显式声明的 preparation 补齐 mode 和 concurrency，外部 Scheduler 的缺省模式仍为 batch。Scheduler 公共契约不再包含数组版 `execute()` 或 `prepareRun()`；带 `planRun()` 的 Benchmark 需要 `prepareUnits()`；没有运行计划的 Benchmark 仍可使用原来的 attempt 内准备。Ray 节点调用公共单题准备函数，协调端只安排节点和检查回执，不能在协调端调用本地环境准备回调。
 
-远端 Scheduler 支持独立 `warmup` 时，还需实现 `setupPreparation(context, signal)`。`SchedulerPreparationContext` 提供来源、配置摘要、插件版本、协议标识和运行时来源，以及进度回调；没有评测 Store。此入口只初始化节点连接和准备控制通道，不能创建评测 Run、分配 Attempt 或启用评测结果上传。正式评测仍调用 `setup(SchedulerContext, signal)`。两个入口应复用连接和节点分配代码。`prepareUnits()` 可返回 `placements: { unitId, nodeId }[]`，包括已分配但准备失败的题，供预热摘要显示；执行必须使用已经准备的节点。资源通过插件生命周期释放，取消后等待节点准备工作退出。
+远端 Scheduler 支持独立 `warmup` 时，还需实现 `setupPreparation(context, signal)`。`SchedulerPreparationContext` 提供来源、配置摘要、插件版本、协议标识和运行时来源，以及进度回调；没有评测 Store。此入口只初始化节点连接和准备控制通道，不能创建评测 run、分配 attempt 或启用评测结果上传。正式评测仍调用 `setup(SchedulerContext, signal)`。两个入口应复用连接和节点分配代码。`prepareUnits()` 可返回 `placements: { unitId, nodeId }[]`，包括已分配但准备失败的题，供预热摘要显示；执行必须使用已经准备的节点。资源通过插件生命周期释放，取消后等待节点准备工作退出。
 
 Store 和 Scheduler 只能提交 `schemaVersion: 4` 的 [AttemptRecord](../../src/core/contracts/result.ts)。执行看 `executionStatus`，清理看 `cleanupStatus`，结论看 `assessment`。用 `harnessResult(record)`、`inferenceResult(record)`、`operatorResult(record)` 访问相应领域数据，用 `attemptStatus()` 和 `attemptTimeoutKind()` 生成展示值。不得将展示值写回记录。旧结果只能使用写出它们的版本读取。详见[结果文件](../users/reference/results.zh-CN.md)和[错误码](../users/reference/errors.zh-CN.md)。
 
@@ -320,7 +320,7 @@ ctx.evaluator.register("benchmark", "my-records", validateConfig, createBenchmar
 - `prepare(task, receipt, { key, paths, signal, activity? })` 使用回执创建本次验证资源，返回 `VerificationRuntimeSession`。这里禁止重新构建或下载镜像；准备失败时应释放已分配资源，无法确认释放时抛出带 `CLEANUP_FAILED` 的错误。
 - 句柄的 `verify(result, environment, signal)` 返回 `VerifyResult`；有运行句柄时 `harness` 调用该方法，否则调用 `Benchmark.verify`。`environment` 是按原共享/独立规则选择的任务验证环境，允许为 null。`metadata` 保存到 `result.json` 的 `environments.verificationRuntime`，只能包含可持久化的运行信息。
 - 框架在成功、失败、取消及准备句柄迟到时调用 `dispose`，使用独立的清理信号。清理异常写入 attempt，不能吞掉异常后报告清理成功。需要续跑回收的组件同时提供 `recoverAttempts(keys, signal)`，仅回收指定 attempt 的资源。
-- Ray 只把本题没有最终记录或清理未确认的历史尝试交给 Worker 恢复。首次执行或所有历史尝试都已确认清理时，私有验证器可以省略 `recoverAttempts`。需要确认回收却没有该方法时，Worker 返回 `CLEANUP_FAILED`，不启动新任务。
+- Ray 只把本题没有最终记录或清理未确认的历史尝试交给 worker 恢复。首次执行或所有历史尝试都已确认清理时，私有验证器可以省略 `recoverAttempts`。需要确认回收却没有该方法时，worker 返回 `CLEANUP_FAILED`，不启动新任务。
 
 可组合的 Verifier 使用 `runtime: VerificationRuntime<JsonValue, VerificationEvidence>`，接收它自己的私有描述。Harbor 将其接入上述流程，并继续用原评分配置处理返回的奖励。内置 `harbor-python` 与 HumanEval 已使用该生命周期；其容器按 attempt 打标签，并通过不可变镜像 ID 创建，执行阶段禁止自动 pull。
 

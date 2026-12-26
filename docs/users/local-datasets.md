@@ -67,7 +67,9 @@ A benchmark with one file selection can also accept a single file in its expecte
 | DROP | `benchmark.config.localPath`: the published `.zip`, or the extracted parent containing `drop_dataset/drop_dataset_train.json` and `drop_dataset/drop_dataset_dev.json` |
 | Kernel | The `benchmark.config.manifest` file lists tasks, references and candidate files; see [Kernel](benchmarks/kernel-npu.md) |
 
-AgentX records the local source as `local:<content digest>`. Configure `evaluation.target` and `evaluation.workload`, with the tokenizer under `evaluation.target.load.tokenizer`. AISBench reads its data on the load host. See [AISBench](benchmarks/aisbench.md) for paths and multimodal manifests.
+AgentX records the local source as `local:<content digest>`. AgentX requires both a target and a workload. Set `evaluation.target` to a name from `targets.yaml` or an inline object describing the service and load host. Set `load.tokenizer` on that target to the tokenizer path on the load host. The `evaluation.workload` object selects the test mode. For example, `{ type: replay, traces: 8 }` replays the first eight sessions. See the [complete AgentX example](benchmarks/inference-workloads.md).
+
+AISBench reads its data on the load host. See [AISBench](benchmarks/aisbench.md) for paths and multimodal manifests.
 
 ## Paths, Validation and Limits
 

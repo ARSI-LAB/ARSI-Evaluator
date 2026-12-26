@@ -1,12 +1,14 @@
 # AISBench SSH Plugin
 
+Run AISBench over SSH to measure throughput and latency on a model service. Compare concurrency levels with the same dataset or synthetic inputs, then inspect the profiling results for each level.
+
 > Global service profiling requires `evaluation.profiling.exclusive: true`. Reserve the profiling window for this run and use the same trace directory for all controllers. See [ownership and recovery](../../development/resource-lifecycle.en.md).
 >
 > English | [中文](./aisbench.zh-CN.md)
 
 Use `evaluation.target`, `evaluation.workload`, `evaluation.concurrency` and `evaluation.collect` to select a load and measurement mode. [Inference workload configuration](./inference-workloads.md)
 
-AISBench ships with Evaluator and loads automatically. Use `benchmark.name: aisbench` for datasets, synthetic inputs or native commands. Use `evaluation.workload.type: native` for native arguments or configuration files. Service measurements require a fresh run each time. Standalone multimodal data preparation and validation support resume. See [run results](../reference/results.md).
+AISBench ships with Evaluator and loads automatically. Set `benchmark.name: aisbench` to use the plugin. Use `evaluation.workload.type: native` for native arguments or configuration files. Start a new run for each service measurement. You can resume a run only when preparing or validating multimodal data separately. See [run results](../reference/results.md).
 
 Evaluator always uses the environment selected by `evaluation.target.load.aisbench.pythonExecutable`. It loads the AISBench package console entry point through that interpreter instead of executing the generated `ais_bench` wrapper, so a wrapper whose shebang names a Python from another image cannot break remote execution. Users do not need to activate the environment, export PATH or configure AISBench module paths, and an unrelated AISBench installation on PATH is not selected. The environment must still contain the declared AISBench version and its runtime dependencies.
 
@@ -42,7 +44,7 @@ Set `evaluation.target.load.data.mmmuParquetDir` to `/data/MMMU` in the YAML. AI
 
 ### Generate multimodal requests
 
-Install the matching upstream generator in the load generator's AISBench Python environment with `python -m pip install -e ./plugins/prefix_cache` from the AISBench source tree. AISBench 3.1.0 and plugin 0.5.0 have been verified together. If the host wheel omits `ais_bench.benchmark.datasets.utils`, run `python -m pip install -e .` from the same source tree. Prepare the MMMU Parquet files and the model tokenizer there. The [generated multimodal playbook](../../../plugins/aisbench/playbook/03-generated-multimodal.yaml) selects `evaluation.workload.type: synthetic-multimodal`. Set `images` to `single_1080p` for one native 1920×1080 image or `multi_720p_5` for five copies of a native 1280×720 image. Set `mmmuParquetDir` to the remote directory containing the matching image.
+Install the matching upstream generator in the load node's AISBench Python environment with `python -m pip install -e ./plugins/prefix_cache` from the AISBench source tree. AISBench 3.1.0 and plugin 0.5.0 have been verified together. If the host wheel omits `ais_bench.benchmark.datasets.utils`, run `python -m pip install -e .` from the same source tree. Prepare the MMMU Parquet files and the model tokenizer there. The [generated multimodal playbook](../../../plugins/aisbench/playbook/03-generated-multimodal.yaml) selects `evaluation.workload.type: synthetic-multimodal`. Set `images` to `single_1080p` for one native 1920×1080 image or `multi_720p_5` for five copies of a native 1280×720 image. Set `mmmuParquetDir` to the remote directory containing the matching image.
 
 For example, the following experiment sends 16 requests per image preset at each of two concurrency points. Replace the service settings, SSH alias, interpreter, installed version and paths with your own.
 
@@ -83,7 +85,7 @@ evaluation:
 
 `images: [single_1080p, multi_720p_5]` selects both presets. Omit it for a single 1080p image. `textTokens` counts the text using the SSH driver's `evaluation.target.load.tokenizer`. The generator uses the bundled GSM8K corpus or a remote `corpusPath` with enough distinct questions. With both presets, `concurrency: [1, 8]` and `requests: 16` produce four groups of 16 requests each. Use `requests: [4, 16]` for the first four and all sixteen requests respectively. The report includes per-group throughput and latency. Generated workloads default to streaming and a 256-token output limit. The summary in the point’s `performance/native-plan.json` records counts, dimensions and digests per preset. [Upstream generator](https://github.com/AISBench/benchmark/blob/7ace6948a3a2726578aed869db0d5885ace11d55/plugins/prefix_cache/MULTIMODAL.md)
 
-For data preparation use `evaluation.workload.action: prepare`. Omit concurrency and collect. Only the load host is required. Evaluator allocates a persistent path or uses `evaluation.target.load.data.outputDirectory`. The report gives the manifest path. To validate an existing manifest, put this workload under `evaluation` alongside `target`.
+For data preparation use `evaluation.workload.action: prepare`. Omit concurrency and collect. Only the load node is required. Evaluator allocates a persistent path or uses `evaluation.target.load.data.outputDirectory`. The report gives the manifest path. To validate an existing manifest, put this workload under `evaluation` alongside `target`.
 
 ```yaml
 workload:
@@ -98,7 +100,7 @@ Set `action` to `run` and configure the service to replay those inputs. Use `sam
 
 Select an installed upstream dataset using `evaluation.workload.dataset`, for example `[videomme_gen]` for video or `[vocalsound_gen_base64]` for audio. For your own media, `mm_custom_gen` accepts `mm_type: path` or `base64` and the video frame count `num_frames`. The selected service backend must accept that media type. [Upstream multimodal guide](https://github.com/AISBench/benchmark/blob/7ace6948a3a2726578aed869db0d5885ace11d55/docs/source_en/advanced_tutorials/multimodal_benchmark.md)
 
-Start with the [TextVQA playbook](../../../plugins/aisbench/playbook/02-native-textvqa.yaml). Put the running model endpoint in `evaluation.target.service` and the load generator's SSH connection and Python environment in `evaluation.target.load`. Install the requested AISBench version and prepare its dataset, tokenizer and multimodal dependencies on that Linux host. [TextVQA setup](https://github.com/AISBench/benchmark/blob/master/ais_bench/benchmark/configs/datasets/textvqa/README_en.md)
+Start with the [TextVQA playbook](../../../plugins/aisbench/playbook/02-native-textvqa.yaml). Put the running model endpoint in `evaluation.target.service` and the load node's SSH connection and Python environment in `evaluation.target.load`. Install the requested AISBench version and prepare its dataset, tokenizer and multimodal dependencies on that Linux host. [TextVQA setup](https://github.com/AISBench/benchmark/blob/master/ais_bench/benchmark/configs/datasets/textvqa/README_en.md)
 
 ```yaml
 protocol: infer-engine
@@ -129,7 +131,7 @@ workload:
         mm_type: path
 ```
 
-Use this example for a JPEG dataset encoded as Base64. The default custom template uses `file://` paths. Change both `mm_type` and the service's prompt template. The path belongs to the load host. Define `vllm-tp2` as shown in [inference workloads](inference-workloads.md).
+Use this example for a JPEG dataset encoded as Base64. The default custom template uses `file://` paths. Change both `mm_type` and the service's prompt template. The path belongs to the load node. Define `vllm-tp2` as shown in [inference workloads](inference-workloads.md).
 
 ```yaml
 protocol: infer-engine
@@ -175,13 +177,13 @@ Audio has a native `vocalsound_gen_base64` template. The custom Base64 video loa
 
 The `aisbench-ssh` driver maps `evaluation.target.load.tokenizer` to `--path`. Omit it to keep the native tokenizer setting. Set `evaluation.target.load.aisbench.workingDirectory` when upstream expects a particular current directory. Existing SSH configurations can also supply `evaluation.target.load.aisbench.aisbenchWorkPath` as the fallback. Dataset overrides apply to the upstream configuration loaded in the job process. Mappings merge by key and arrays replace existing arrays. If a task expands to multiple datasets, use `datasets[].abbr` to identify the member to modify. `evaluation.target.load.ssh.knownHostsFile` and `evaluation.target.load.ssh.sshConfigFile` accept local paths when the caller manages SSH trust explicitly; host checking remains strict.
 
-For an existing native configuration, set `evaluation.workload.type: native`. Select the file with `evaluation.workload.file: ./bench/run.py` and optional sibling `files: [./bench/helper.py]`, or with `evaluation.workload.remoteFile: /bench/run.py`. Omit `backend` and `dataset` in that case. The file owns model routing and can read `EVALUATOR_AISBENCH_MODEL`, `EVALUATOR_AISBENCH_BASE_URL` and `EVALUATOR_AISBENCH_API_KEY`. Local Python files are hashed and transferred. Data and weights stay on the load generator.
+For an existing native configuration, set `evaluation.workload.type: native`. Select the file with `evaluation.workload.file: ./bench/run.py` and optional sibling `files: [./bench/helper.py]`, or with `evaluation.workload.remoteFile: /bench/run.py`. Omit `backend` and `dataset` in that case. The file owns model routing and can read `EVALUATOR_AISBENCH_MODEL`, `EVALUATOR_AISBENCH_BASE_URL` and `EVALUATOR_AISBENCH_API_KEY`. Local Python files are hashed and transferred. Data and weights stay on the load node.
 
 Evaluator's dry run validates the local configuration and lists tasks. During execution, the selected remote version must support the requested options and datasets. For a measurement, the redacted command is saved under `measurements/cN/attempts/<attemptId>/performance/native-plan.json`. A native configuration that selects its own concurrency uses `measurements/configured/attempts/<attemptId>/`. Standalone dataset preparation and validation keep their task and attempt directories. Native text artifacts live in the adjacent `outputs/` directory, and `collection.json` lists omitted private configs and unsupported file formats. Reports preserve per-group request counts, throughput and available latency percentiles with their upstream units. Missing groups, failed requests and unrecognized output are identified in the report.
 
 ## Collect serving performance and Ascend profiles in one run
 
-The [service profiling playbook](../../../plugins/aisbench/playbook/04-service-profiling.yaml) runs formal and diagnostic TextVQA passes against one SGLang service at concurrency 1 and 8. Set the endpoint, load host, serving node and trace path for your deployment.
+The [service profiling playbook](../../../plugins/aisbench/playbook/04-service-profiling.yaml) runs formal and diagnostic TextVQA passes against one SGLang service at concurrency 1 and 8. Set the endpoint, load node, serving node and trace path for your deployment.
 
 ~~~bash
 arsi-evaluator run plugins/aisbench/playbook/04-service-profiling.yaml

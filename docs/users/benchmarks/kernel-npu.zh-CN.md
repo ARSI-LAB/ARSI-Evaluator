@@ -2,7 +2,7 @@
 
 > [English](./kernel-npu.md) | 中文
 
-`kernel` 在昇腾 NPU 上验证已有候选，输出正确性、参考耗时、候选耗时和加速比，并可采集候选的详细硬件性能指标。`operator` 仅提交固定产物，不生成或修复代码，不调用模型。独立运行只需要 Evaluator、输入样例和 NPU 运行时。与 RSI 联合使用时，由 RSI Proposer 生成新候选，再通过完整 SDK 评测冻结产物；正确性、计时和详细 profiling 均由本协议完成。静态源码诊断、模型分析瓶颈和修改 kernel 由优化器负责。
+`kernel` 在昇腾 NPU 上验证已有候选，输出正确性、参考耗时、候选耗时和加速比，并可采集候选的详细硬件性能指标。`operator` 仅提交固定产物，不生成或修复代码，不调用模型。独立运行只需要 Evaluator、输入样例和 NPU 运行时。与 RSI 联合使用时，由 RSI Proposer 生成新候选，再通过完整 SDK 评测冻结产物；正确性、计时和详细性能采集均由本协议完成。优化器负责静态诊断源码、分析模型瓶颈并修改 kernel。
 
 ![NPU 算子评测先对照参考结果检查正确性，通过后计时并报告耗时与加速比，也可选择采集详细性能指标](imgs/01-flowchart-kernel-npu.png)
 
@@ -14,7 +14,7 @@
 
 先按[安装指南](../installation.zh-CN.md)准备 Evaluator 依赖。
 
-需要 Linux、可用 NPU、CANN、torch、torch_npu、triton-ascend；详细采集模块还依赖 pandas、NumPy 和 Jinja2。Python 应使用已验证可运行算子的解释器；启动前加载其 CANN 环境。仅支持 `local` 环境与 `local` 调度器，并发固定为 1；确保指定设备没有其他计时任务。验证由本 Benchmark 内置 worker 执行，不能另配 `evaluation.verifier`。仅运行可信候选。Python 使用当前系统账户的权限，可以访问该账户的文件与进程。运行模型生成的代码时，使用独立评测账户或主机，并将模型凭据与私有文件保存在其权限范围之外。
+需要 Linux、可用 NPU、CANN、torch、torch_npu、triton-ascend；详细性能采集模块还依赖 pandas、NumPy 和 Jinja2。Python 应使用已验证可运行算子的解释器；启动前加载其 CANN 环境。仅支持 `local` 环境与 `local` 调度器，并发固定为 1；确保指定设备没有其他计时任务。验证由本 Benchmark 内置 worker 执行，不能另配 `evaluation.verifier`。仅运行可信候选。Python 使用当前系统账户的权限，可以访问该账户的文件与进程。运行模型生成的代码时，使用独立评测账户或主机，并将模型凭据与私有文件保存在其权限范围之外。
 
 kernel worker 仅继承允许列表中的运行时变量，包括 Python 和 CANN 路径、编译器设置、设备绑定等。模型密钥应仅由调用模型的进程持有。
 
@@ -39,10 +39,10 @@ arsi-evaluator run experiment.yaml
 
 | 操作 | 行为 |
 | --- | --- |
-| `evaluate`（默认） | 检查正确性，通过后测量参考与候选耗时并计算加速比；可随后采集详细 profiling |
+| `evaluate`（默认） | 检查正确性，通过后测量参考与候选耗时并计算加速比；随后可执行详细性能采集 |
 | `precision` | 只检查正确性，任务声明严格契约时保留严格 assessment；不计时或采集 profiling |
 | `bench` | 只测量候选耗时，不检查正确性、不测量参考、不计算加速比或候选分数；计时范围仅包含 Triton kernel |
-| `profile` | 独立采集全新详细诊断，不检查正确性、不执行标准计时、不产生候选分数；详见下文 |
+| `profile` | 独立执行一次新的详细性能采集，不检查正确性、不执行标准计时、不产生候选分数；详见下文 |
 | `full-call` | 检查录制调用对输出缓冲区的写回，以 NPU Event 测量整轮原始顺序调用 |
 
 例如，在完整实验中使用以下 Benchmark 配置：
@@ -98,10 +98,10 @@ Ascend C 任务（`format: ascendc`）要求严格契约和单个 seed。候选�
 - 候选提供 `kernel_function(*inputs)`。严格任务契约可通过 `inputUnmodified: false` 允许候选修改输入；输出与输入共享存储时，还需设置 `output.independent: false`。输出仍须与参考数值一致，并符合契约的形状、dtype、设备和布局。任务作者须显式提供参数、权重、状态和入口签名，Evaluator 不会推断这些信息。
 - 当前验证算子调用的输出等价性，不验证回填 Inductor 时的符号替换契约，也不代替整个模型的端到端回归测试。
 - `referenceKind: pytorch` 表示可信的 PyTorch 数学参考；`original-kernel` 表示与原始 kernel 的输出等价，不能据此声称独立验证了数学正确性。此字段由任务作者根据参考源码选择。
-- 默认比较完整输出，包括嵌套 tensor/list/tuple/dict 和标量。只有显式声明 `outputIndices` 才选择顶层 tuple/list 的指定元素。某些导出的输出含 `(tensor, tiling参数...)`，此时可用 `[0]` 排除非计算输出的元数据；多 tensor 输出须保留所有相关索引。
+- 默认比较完整输出，包括 Tensor、标量以及由 list、tuple 或 dict 组成的嵌套结构。只有显式声明 `outputIndices` 才选择顶层 tuple/list 的指定元素。某些导出的输出含 `(tensor, tiling参数...)`，此时可用 `[0]` 排除非计算输出的元数据；多 Tensor 输出须保留所有相关索引。
 - 固定种子，每个种子重复调用候选两次。比较形状、dtype、设备与数值；Tensor 和嵌套 Python 浮点标量均检查有限性。参考含 NaN/Inf 属于无效评测，候选含 NaN/Inf 判为不通过。参考及候选输入分别复制并保留 stride。
 
-来源锁包含清单、候选、参考、依赖、验证入口 `precision.py`、计时模块 `timing.py`、`strict.py`、`timing_evidence.py`、采集目标 `msprof_replay.py`（被 msprof 进程 attach 跑算子的重放脚本）的 SHA-256。变化后必须新建 run；续跑会拒绝变化。依赖文件在 Solver 结束并切换到验证阶段后注入，Solver 的公开输入不包含参考内容。
+来源锁包含清单、候选、参考、依赖、验证入口 `precision.py`、计时模块 `timing.py`、`strict.py`、`timing_evidence.py`、采集目标 `msprof_replay.py`（重放并运行算子时，msprof 会附加到该脚本的进程上采集数据）的 SHA-256。变化后必须新建 run；续跑会拒绝变化。依赖文件在 Solver 结束并切换到验证阶段后注入，Solver 的公开输入不包含参考内容。
 
 ## 严格任务契约与计时审计
 
@@ -122,7 +122,7 @@ Manifest 的任务可提供 `contract`，包含 caseId、输入张量契约、�
 
 严格计时保存 schemaVersion 2 / `profiler-flow/v1` 证据，通过 CPU→NPU flow 关联分配设备 kernel 到 profiler Step。原 CSV Step Id 原样保留，不改写，也不作为唯一关联依据。审计拒绝缺失或歧义证据并排除 warmup Step。均值包含每次调用的全部设备 kernel，不包含主机发射时延；CSV 与 trace 随结果保存。公共 SDK 导出契约、assessment、计时证据解析和逐样本审计接口。
 
-严格评测通过时，参考和候选均生成 schema 版本 2 计时证据，记录请求的预热与正式调用次数。设置 `inputUnmodified: false` 后，每次预热和正式调用都使用一份新输入。计时器先完成并同步输入准备，再测量算子。参考与候选的样本均记录 `stepLayout: "prepare-then-run"`。审计这类样本时，将冻结的任务契约传给 `parseKernelTimingEvidence(value, contract)` 和 `auditKernelTimingSample(sample, csv, trace, contract)`。原始 trace 保留准备活动，均值只计入执行步骤。详细 profiling 也会在开启 MSTX 区间前准备好正式输入。
+严格评测通过时，参考和候选均生成 schema 版本 2 计时证据，记录请求的预热与正式调用次数。设置 `inputUnmodified: false` 后，每次预热和正式调用都使用一份新输入。计时器先完成并同步输入准备，再测量算子。参考与候选的样本均记录 `stepLayout: "prepare-then-run"`。审计这类样本时，将冻结的任务契约传给 `parseKernelTimingEvidence(value, contract)` 和 `auditKernelTimingSample(sample, csv, trace, contract)`。原始 trace 保留准备活动，均值只计入执行步骤。详细性能采集也会在开启 MSTX 区间前准备好正式输入。
 
 ## 详细性能采集
 
@@ -232,10 +232,10 @@ Replay 使用未修改的 `problem.get_inputs()` 和配置中的第一个 seed�
 | `passRateValid` | 正确数 / 有效判定数 |
 | `passCoverage / fasterCoverage` | 正确数或加速数 / 全部所选任务数 |
 | `geometricMeanSpeedup` | 仅正确且完整计时任务的加速比几何均值 |
-| `profilingRequested` | 已保存结果中明确请求详细采集的任务数 |
-| `profiled / profilingErrors / profilingUncollected` | 详细采集完成、失败、已请求但未采集的任务数 |
-| `profilingCoverage` | 详细采集完成数 / 全部所选任务数 |
-| `rows` | 各任务操作、计时范围、参考种类、状态、耗时、加速比、详细采集摘要与证据路径 |
+| `profilingRequested` | 已保存结果中明确请求详细性能采集的任务数 |
+| `profiled / profilingErrors / profilingUncollected` | 详细性能采集完成、失败、已请求但未采集的任务数 |
+| `profilingCoverage` | 详细性能采集完成数 / 全部所选任务数 |
+| `rows` | 各任务操作、计时范围、参考种类、状态、耗时、加速比、详细性能采集摘要与证据路径 |
 
 缺少 NPU、参考失败、计时缺失或非法、worker 协议错误以及验证超时属于无效评测，不当作候选零分。无数据的指标为 null，不写 NaN/Infinity。不要只看成功样本的平均加速比而忽略覆盖率。
 
@@ -259,12 +259,12 @@ profiling.metadata.trace                    # trace 可用状态与原因
 profiling.metadata.cacheRequested / cacheEnabled / cacheHit # 缓存请求、实际启用与复用
 profiling.metadata.hardwareDerived          # 不可用的硬件派生字段与原因
 profiling.analysis.trace / roofline         # 不可用的分析分别为 null
-profiling.artifacts                        # 相对 verifier/ 的原始证据路径
+profiling.artifacts                        # 相对 profiling/ 的原始证据路径
 ```
 
 已完成的采集在 profile 和 kernel 元数据中都要求 `kernel-original-f542-v1`。重放回执和诊断协议均记录实际使用的 `inputUnmodified`。
 
-检查 `executionStatus` 和 `assessment.status` 后，有正确性结论时读 `assessment.passed`。如果请求了详细采集，再检查 `result.payload.details.profiling.status`。采集失败时，已有的精度结果可能仍然有效。计算加速比等指标前，确认需要的数值存在且有限。
+检查 `executionStatus` 和 `assessment.status` 后，有正确性结论时读 `assessment.passed`。如果请求了详细性能采集，再检查 `result.payload.details.profiling.status`。采集失败时，已有的精度结果可能仍然有效。计算加速比等指标前，确认需要的数值存在且有限。
 
 Node.js 可用 `operatorResult(record)` 读取算子结果。Python 可以调用 CLI 后读取上述 JSON。`report` 读取当前版本保存的记录，不需要模型或 NPU。中断后可用相同配置和来源续跑。输出目录中有多次运行时，给 `--resume` 指定运行 ID。
 

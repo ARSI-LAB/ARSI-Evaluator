@@ -1,5 +1,7 @@
 # Evaluator 用户文档
 
+要评估模型或 Agent 的作答能力、测量推理服务的性能，或验证算子的正确性和速度，可从下表选择示例，按指南配置实验、运行评测并解读结果。
+
 [原生订阅登录](native-auth.zh-CN.md)支持在 Local 和本机 Docker 使用 Codex、Claude Code、Kimi Code 和智谱 BigModel 官方认证。
 
 > [English](./README.md) | 中文
@@ -60,8 +62,8 @@
 | 阅读与事实问答 | `drop`、`triviaqa` | 答案提取、归一化与匹配；DROP 的当前口径见[评分说明](reference/scoring.zh-CN.md) |
 | 文档检索与财政问答 | `officeqa-pro-v2` | [OfficeQA Pro V2](benchmarks/officeqa-pro-v2.zh-CN.md)：默认可搜索的解析 JSON，也支持原始 PDF；不含纯图片测评协议，需授权 HF token |
 | 代码生成 | `humaneval` | 用 Docker 运行 Python 测试；即使 Solver 用 local，验证仍需要 Docker |
-| 模型裁判问答 | `simpleqa` | 需要显式配置 Judge 服务，输出三类答案判定 |
-| 医疗对话质量 | `healthbench` | 需要 Judge 服务，逐项 rubric 评分，可只有连续分数而没有通过率 |
+| 模型裁判问答 | `simpleqa` | 需要显式配置裁判模型服务，输出三类答案判定 |
+| 医疗对话质量 | `healthbench` | 需要裁判模型服务，逐项 rubric 评分，可只有连续分数而没有通过率 |
 | 软件工程 | `deepswe`、`swebench`、[`swebench-pro`](benchmarks/swebench-pro.zh-CN.md) | DeepSWE 1.1、Verified 1.0 和 Public V2 均需 Docker 和任务镜像 |
 | 终端任务 | `terminalbench` | 默认版本 2.0，使用 Docker 和任务内验证器 |
 | 办公、代码、网页、安全任务 | `workbuddy` | `scenario` 选 `office`、`code`、`web`、`security`，默认 `code`；使用 Docker |

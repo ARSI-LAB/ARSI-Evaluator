@@ -29,7 +29,9 @@ const renderedPages: TaskAttachment = {
 };
 ```
 
-`pages` is a list of one-based page numbers in delivery order. Preserve the requested pages and mode even if conversion fails.
+`pages` lists one-based page numbers in delivery order. The example sends page 3 before page 1. Preserve the requested pages and mode even if conversion fails.
+
+For `mode: "pages"`, set `dpi` to an integer from 1 to 300 dots per inch. Pin `rendererVersion` to the exact three-part Poppler version reported by `pdftoppm -v` on the execution node. The renderer checks this version before use. The cache key includes the PDF digest, page number, resolution and renderer version.
 
 1. Download, verify and lock public files in `resolveSource()`. Include their SHA-256 digests in `SourceLock.files`. Derive order, pages and rendering settings from configuration or locked task metadata.
 2. In `prepare()`, stage files from the execution node's cache with `solveEnv.initialFiles`. Match `target` to the attachment `path`. Keep coordinator-local absolute paths off the wire.
@@ -46,7 +48,7 @@ This example declares support for text and images.
 const inputModalities = ["text", "image"] as const;
 ```
 
-Return this value as the solver's `inputModalities` property. If `prepare()` returns a `PreparedSolver` with an explicit capability list, that list takes precedence. With both omitted, only text is supported. Advertise only the input types actually delivered to the model.
+Declare the input modalities that the solver can deliver to the model in `inputModalities`. If `prepare()` returns a `PreparedSolver` with its own `inputModalities`, that list takes precedence. If neither declares input modalities, the solver supports text only.
 
 External solvers use `EnvironmentSession.download()` to read the file in the target environment. Check size, actual format, digest and model/API capabilities. Convert the bytes to the target SDK format. Use the attachment contract for files and propagate `AttemptContext.signal` through reading, rendering and requests. Preserve task and attachment identity on failure.
 

@@ -1,5 +1,7 @@
 # Docker 目标平台
 
+Evaluator 准备 Docker 任务时会在 `linux/amd64` 和 `linux/arm64` 之间选择目标平台。可按下方的优先级确认实际采用的平台，再判断执行节点是否需要通过 QEMU 模拟运行所选镜像。
+
 使用[原生订阅登录](../native-auth.zh-CN.md)时，仅对可信本机 bridge 任务加 `--allow-native-auth-in-docker`。与 Solver 同用户的代码可能读取凭据。实验 YAML 无法授权。
 
 > [English](./docker-platform.md) | 中文

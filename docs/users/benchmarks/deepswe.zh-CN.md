@@ -37,7 +37,7 @@ v1.1 的[公开题面](https://github.com/datacurve-ai/deep-swe/blob/0b9fabbb63b
 
 DeepSWE 使用 `harness`。任务声明决定 CPU、内存和验证时限。整题和环境准备分别计时，见[并发与环境准备](../concurrency.zh-CN.md)。
 
-先看[每题结果](../reference/results.zh-CN.md)中的 `assessment.status` 和 `assessment.score`，再看 `result.payload.verdict` 和原始测试日志。`harbor-score` 从保存的奖励汇总 `f2p`、`p2p`、`partial`。缺失的维度不能按 0 计算。保留官方测试，区分测试未通过和测试未运行。
+先看[每题结果](../reference/results.zh-CN.md)中的 `assessment.status` 和 `assessment.score`，再看 `result.payload.verdict` 和原始测试日志。汇总成绩时，`harbor-score` 从已保存的奖励中读取 `f2p`、`p2p` 和 `partial`。若某个维度缺失，应保留缺失状态，不能按 0 计算。排查时请保留官方测试，并根据日志区分测试未通过和测试未运行。
 
 ## 常见问题
 

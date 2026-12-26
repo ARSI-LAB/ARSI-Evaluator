@@ -2,7 +2,9 @@
 
 > [English](./add-domain.en.md) | 中文
 
-如果只是增加题目，可以[接入新的 Benchmark](benchmarks.md)。如果已有记录足以计算新指标，可以[添加指标组件](built-in-role-development.md)。当现有协议无法表达评测单元、执行步骤或结果含义时，再注册新的领域协议。
+当现有协议无法表达评测单元、执行步骤或结果含义时，需要注册新的领域协议。下面通过记忆评测插件，演示如何定义一段对话、执行记忆查询并汇总命中率。
+
+如果只是增加题目，可以[接入新的基准](benchmarks.md)。如果已有记录足以计算新指标，可以[添加指标组件](built-in-role-development.md)。
 
 以[记忆评测插件](../../tests/fixtures/memory/plugin.mjs)为例。先存入“城市是上海”，再询问城市名称。单独重跑最后一个问题会丢失上下文，因此把**一段对话**作为一个评测单元。
 
@@ -45,7 +47,7 @@ pnpm exec vitest run tests/integration/domain-protocol.test.ts
 | 保存什么 | `evidence.write` 保存 `observations/answer.json`。`codec.parse` 只接受一个布尔字段 `recalled`，`assess` 给出结论 | 写入 `memories/`、记录执行状态、保存文件清单 |
 | 怎样汇总 | 指标 `recall` 统计有效对话中的命中比例。`markdown` 展示它 | 重读保存的结果并校验，不再启动后端 |
 
-`evaluation.namespace` 只对这个例子有意义。它留在插件中。新增这种评测不需要在公共配置里增加 `backend` 字段，也不需要修改调度器或主执行流程。
+`evaluation.namespace` 只用于记忆评测，因此由插件解析和校验。新增这种评测不需要在公共配置里增加 `backend` 字段，也不需要修改调度器或主执行流程。
 
 例子用 `reporting.sections` 提供业务内容，通过 `unitReports` 申请独立报告。默认 Markdown 报告器合并领域和基准的内容。基准的 `doctor` 检查会说明服务的启动时机。命中率保存在 `metrics/quality/recall.json`，不需要生成 Agent 轨迹。
 

@@ -40,9 +40,9 @@
 - **多场景评测**：支持 Agent Harness、推理引擎和算子评测，兼容多种 Benchmark 与自定义任务。 [Benchmark 列表](docs/users/README.zh-CN.md#现在能测哪些-benchmark)
 - **多种 Agent 接入**：支持内置 SimpleAgent，并可直接接入 DSH、Dify、Pi、DeepAgents 等 Agent Harness。 [Agent 接入](docs/users/solvers.zh-CN.md)
 - **灵活的执行方式**：支持本地、Docker 和 Ray 分布式执行，提供并发控制、环境预热及网络配置。 [执行模式](docs/users/usage.zh-CN.md#本地docker-与-ray)
-- **可靠的评测流程**：支持执行证据留存、故障诊断、中断续跑及网络失败补测。 [续跑与恢复](docs/users/usage.zh-CN.md#续跑与重建报告) · [网络补测](docs/users/network-retry.zh-CN.md)
+- **可靠的评测流程**：支持执行证据留存、故障诊断、中断续跑及网络故障补测。[续跑与恢复](docs/users/usage.zh-CN.md#续跑与重建报告) · [网络故障补测](docs/users/network-retry.zh-CN.md)
 - **指标与轨迹分析**：支持评测指标统计、离线报告生成，以及通过 Tracer 查看执行轨迹与反馈。 [结果与报告](docs/users/usage.zh-CN.md#如何读结果)
-- **插件与 SDK 扩展**：支持自定义评测组件，并提供 Node.js SDK 集成评测能力。 [插件开发](docs/development/README.md#第一次新增组件) · [SDK 集成](docs/users/sdk.zh-CN.md)
+- **插件与 SDK 扩展**：支持自定义评测组件，并提供 Node.js SDK 集成评测能力。[插件开发](docs/development/README.md#第一次新增组件) · [SDK 集成](docs/users/sdk.zh-CN.md)
 
 ## 🧪 支持的 Benchmark
 
@@ -69,7 +69,7 @@ ARSI-Evaluator 覆盖以下三类评测场景，完整支持列表及运行条�
     <tr>
       <td align="center" valign="middle">
         <a href="docs/experiment/officeqa-pro-v2/accuracy-by-model.png">
-          <img src="docs/experiment/officeqa-pro-v2/accuracy-by-model.png" alt="OfficeQA Pro V2 模型准确率。deepseek-v4.1-flash-1017 64.44%，hy4-flash 56.67%，MiniMax-M3.1-Flash 53.33%，qwen3.8-flash 51.11%，glm-5.3-flash 47.78%" width="100%">
+          <img src="docs/experiment/officeqa-pro-v2/accuracy-by-model.png" alt="五个模型搭配各自的 Agent 在 OfficeQA Pro V2 上的准确率，范围为 47.78% 至 64.44%。" width="100%">
         </a>
       </td>
       <td align="center" valign="middle">

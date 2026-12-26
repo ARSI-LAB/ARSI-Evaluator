@@ -21,10 +21,12 @@ export class AssessedCountMetrics implements Metrics {
 
   async compute(snapshot: ResultSnapshot): ReturnType<Metrics["compute"]> {
     const current = selectedRecords(snapshot);
+    // selected 包含待执行的评测单元，assessed 只统计已有有效结论的单元。
     const value = {
       selected: snapshot.run.units.length,
       assessed: current.filter(isEvaluationComplete).length,
     };
+    // category 和 group 决定指标文件路径，samples 按全部选中的评测单元计数。
     return { value, files: [{ category: "quality", group: "assessed-count",
       version: 1, status: "complete", scope: "selected-results",
       definitions: [{ id: "assessed-count", version: 1, unit: "count", population: "selected-units",

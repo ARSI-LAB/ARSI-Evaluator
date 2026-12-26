@@ -34,7 +34,7 @@ arsi-evaluator run experiment.yaml --network playbook/network/archives.yaml
 
 `--network` selects a file for that invocation only; pass it again in subsequent commands. Without it, Evaluator uses the environment variable or the default file in your user directory. See [set a default network file](reference/network.md#set-a-default-network-file).
 
-This file changes Terminal-Bench task image acquisition only; the selected tasks and platform must have published archives. To check connectivity or prepare images first, use `doctor` or `warmup` with the same experiment file and `--network`. `run` also prepares images and dependencies automatically.
+The `archives.yaml` example changes only how Evaluator downloads Terminal-Bench task images. Check that archives exist for the selected tasks and platform. To check connectivity or prepare images first, use `doctor` or `warmup` with the same experiment file and `--network`. `run` also prepares images and dependencies automatically.
 
 ## Further reading
 

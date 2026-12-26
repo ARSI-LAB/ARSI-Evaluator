@@ -1,6 +1,6 @@
 # OfficeQA Pro V2 运行报告
 
-`MiniMax-M3.1-Flash`，推理强度 `low`。十一种 Solver 各覆盖全部 90 题，共 990 条最终计分记录，其中 458 条答对，3 条求解超时。[实验设置与图表](README.md)
+OfficeQA Pro V2 评测使用 `MiniMax-M3.1-Flash`，推理强度设为 `low`。十一种 Solver 各覆盖全部 90 题，共 990 条最终计分记录，其中 458 条答对，3 条求解超时。[实验设置与图表](README.md)
 
 ## 各 Solver 的最终成绩
 

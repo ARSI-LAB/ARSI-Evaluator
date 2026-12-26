@@ -36,7 +36,7 @@
 | `gateways.<name>.type` | 枚举 | 声明网关时必填 | `magpie`。 |
 | `gateways.<name>.url` | 字符串 | 默认 `http://127.0.0.1:3425` | 网关根地址，不含 API 路径。 |
 | `gateways.<name>.api_key` | 环境变量引用 | 非回环地址必填 | 如 `${MAGPIE_KEY}`。 |
-| `services.<name>.auth` | 字符串或对象 | 可选 | [原生订阅登录](../native-auth.zh-CN.md) 支持 `native` 或 `{ mode: native, source: system }` / `managed`. 只用于所选官方 Solver，和网关、端点、API Key、协议及 provider 互斥。 |
+| `services.<name>.auth` | 字符串或对象 | 可选 | [原生订阅登录](../native-auth.zh-CN.md) 支持 `native` 或 `{ mode: native, source: system }` / `managed`。只用于所选官方 Solver，和网关、端点、API Key、协议及 provider 互斥。 |
 | `services.<name>.gateway` | 字符串 | 可选 | 引用网关，与服务的 `base_url`、`api_key`、`provider` 互斥。 |
 | `services.<name>.base_url` | 非空字符串 | 直连必填 | 模型请求的基础地址，须符合所选协议。 |
 | `services.<name>.api_key` | 环境变量引用字符串 | 直连服务执行时需要，可由支持的 CLI 选项提供 | YAML 使用完整引用，如 `${MODEL_API_KEY}`。CLI 凭证覆盖只作用于 Solver 服务。`inspect` 允许缺少凭证。 |
@@ -88,7 +88,7 @@ Claude Code 等使用 Evaluator Messages 转发层的 CLI 只需设置 `model`�
 
 | 字段 | 类型 | 必填条件或默认值 | 用途与限制 |
 | --- | --- | --- | --- |
-| `evaluation.target` | string / object | infer-engine | 命名 target 或内联的 service、load 配置。只制数和校验可仅写 load。 |
+| `evaluation.target` | string / object | infer-engine 必填 | 用名称引用 `targets.yaml` 中的目标（如 `target: vllm-tp2`），也可将目标的 `service` 和 `load` 直接写在 `target` 下。仅制数或校验数据时只需提供 `load`。 |
 | `evaluation.workload` | object | infer-engine 必填 | 选择 type 和该负载的参数。 |
 | `evaluation.concurrency` | 正整数列表 | 结构化负载默认 `[1]`，原生入口采用原生并发 | 每档单独运行并保存结果。 |
 | `evaluation.collect` | performance、profiling、all | 新负载写法默认 performance | 选择正式轮、诊断轮或两轮。 |

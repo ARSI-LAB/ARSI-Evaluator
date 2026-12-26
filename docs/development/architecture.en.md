@@ -2,6 +2,8 @@
 
 > English | [中文](./architecture.md)
 
+Trace an evaluation from configuration and plugin registration through execution, cleanup and reporting. Use the module boundaries and ownership rules below to decide where to implement a change and which component must release each resource.
+
 ## How domains and the framework work together
 
 **Each domain defines its workflow and metrics.** An agent can answer a question and have it graded, with success rate calculated across valid binary assessments. A service test can measure latency and throughput at each concurrency level and optionally run a separate profiling pass. A kernel evaluation can check accuracy, measure execution time, and compute speedup.
@@ -37,7 +39,7 @@ Evaluator can run directly from YAML. For ARSI experiments, the Application owns
 | [application/](../../src/application) | Run, report, warmup, retry, and diagnostic operations; component creation and disposal; local execution or Ray Jobs deployment |
 | [config/](../../src/config) | YAML loading, environment and Profile expansion, validation, and redaction; no Cordis Context or runtime component creation |
 | [core/](../../src/core) | Component contracts, source locking, task selection, preparation, scheduling, attempts, recovery, results, and artifacts |
-| [domains/](../../src/domains) | Protocols, benchmarks, executors and domain reporting. Shared staged execution lives under shared/. |
+| [domains/](../../src/domains) | Protocols, benchmarks, executors and domain reporting, with shared execution stages in `shared/` |
 | [plugins/](../../src/plugins) | Composition, generic environment, scheduling, storage, metrics and reporting |
 | [runtimes/](../../src/runtimes) | Installation recipes, bridges, protocols, and assets for specific programs such as Pi, DSH, Hermes, and AgentX |
 | [infrastructure/](../../src/infrastructure) | Process, shell, container, network, download, installation lock, IPC, transfer, and provenance I/O |

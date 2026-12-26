@@ -1,5 +1,7 @@
 # Data Downloads and Image Build FAQ
 
+When a dataset download or image build fails, identify which process made the request before checking its mirrors, proxy and cache. This FAQ also covers Python package conflicts in older tasks and when you can retry individual tasks.
+
 > English | [Simplified Chinese](./downloads.zh-CN.md)
 
 [FAQ index](README.md) · [User documentation](../README.md)

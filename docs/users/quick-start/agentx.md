@@ -8,15 +8,15 @@ Start your inference service, then use `doctor → run --dry-run → run` to che
 
 ## 1. Choose an Environment and Build
 
-For the optional management container, run this command from the Evaluator repository on a Linux Docker host. To run directly on the host, start with the build commands below.
+To use the optional management container (toolbox), run the following command from the Evaluator repository on a Linux Docker host. Skip this command if you plan to run directly on the host.
 
 ```bash
 bash scripts/toolbox/run.sh
 ```
 
-The container is optional. Otherwise prepare Node/pnpm through [source installation](../installation.md#install-from-source), plus Python 3.11–3.13/venv. No toolbox/Docker daemon is required. Commands run directly on the host; the harness installs only in an isolated cached venv, without global Python changes/system package installation.
+If you use the toolbox, run the remaining commands inside it. The toolbox sets `PNPM_HOME` and `PATH` and creates the required directories automatically.
 
-With toolbox, run commands inside it. PNPM_HOME/global PATH/directories are automatic, without pnpm setup/manual exports. Direct hosts configure global bins through installation instructions.
+To run directly on the host, install Node.js and pnpm and configure the global executable directory as described in [source installation](../installation.md#install-from-source). Install Python 3.11–3.13 with `venv` support. Evaluator installs the Harness in an isolated, cached virtual environment. This setup requires no Docker daemon or changes to the system Python environment.
 
 ```bash
 pnpm install --frozen-lockfile
@@ -41,7 +41,7 @@ Select YAML by service type. Standard defaults to one hour per point. `evaluatio
 
 ### Self-Hosted Inference
 
-Start inference first. For an unauthenticated service on local port8000 whose `/v1/models` returns `my-qwen`:
+Start inference first. For an unauthenticated service on local port 8000 whose `/v1/models` returns `my-qwen`:
 
 ```bash
 export MODEL_NAME='my-qwen'
@@ -69,7 +69,7 @@ export EVALUATOR_CONFIG="$EVALUATOR_DIR/playbook/agentx/agentx-model-api.yaml"
 
 Online YAML omits `telemetry` entirely, starting no NPU sampling or local `/metrics` requests. Ordinary APIs expose no server engine/hardware monitoring, which cannot be inferred from Chat Completions. Reports contain only collected request/replay metrics. Do not attach unrelated local hardware/services.
 
-Online model IDs also may not identify `tokenizer` repositories. Supply a matching accessible `tokenizer` repository/path. Without it, or without `ignore_eos`, streaming, full context/output lengths, the API cannot be assumed standard-compatible.
+An online model ID may differ from its tokenizer repository name. Set `tokenizer` to a matching repository or directory that Evaluator can read. For a standard run, also verify that the API supports `ignore_eos`, streaming, and the context and output lengths required by the traces.
 
 ### Interactive Input
 
@@ -88,7 +88,7 @@ Unauthenticated services still need a nonempty key placeholder such as EMPTY. Mo
 Self-hosted collection example (omit `telemetry` for online APIs):
 
 ```yaml
-protocol: infer-engine
+protocol: infer-engine  # Measure the inference service with a replay workload.
 benchmark:
   name: agentx
 evaluation:
@@ -98,22 +98,24 @@ evaluation:
       base_url: ${MODEL_ENDPOINT}
       api_key: ${MODEL_API_KEY}
       devices:
-        - 4
+        - 4  # Replace with the physical NPU ID used by the service.
       telemetry:
         vllm:
           endpoint: http://127.0.0.1:8000/metrics
         ascend:
-          mode: local
+          mode: local  # Collect device metrics on the host.
     load:
       tokenizer: /path/to/tokenizer
   workload:
     type: time-window
-  concurrency: [ 1, 4, 8 ]
+  concurrency: [ 1, 4, 8 ]  # Run each session count separately.
 ```
 
 To retain raw and network-adjusted latency, set `evaluation.target.load.agentx.networkLatency.mode` to `automatic`. It probes each second by default; reports include RTT, probe status, and both latency sets. Omission disables it. See [network calibration](../benchmarks/agentx.md#network-latency-calibration).
 
-Local replay runs in Evaluator's environment without AgentX images/containers. Toolbox maps no NPU and uses no privileged mode. Sampling always runs on the host using existing `npu-smi info`, without installs, driver changes, or device-share. Toolbox startup prepares an idle control channel without device queries; `run` starts sampling selected cards. Direct-host runs start a local sampler automatically without toolbox. Completion, failure, cancellation, or disconnect stops it.
+Local replay runs in Evaluator's environment without a separate AgentX image or task container. The toolbox needs neither NPU access nor privileged mode. The sampler runs on the host using the existing `npu-smi info` command, without installing software or changing drivers.
+
+At startup, the toolbox opens an idle control channel. Sampling starts when `run` requests metrics for the selected cards. On a direct host, `run` starts the local sampler automatically. In both cases, the sampler stops when the run completes, fails, is canceled, or loses its connection.
 
 Toolbox sampling requires host Python 3.9+/driver npu-smi; direct-host replay needs Python 3.11–3.13/venv/npu-smi. Inside containers without a host channel, `doctor` fails rather than sampling container devices. For separate task containers, use [Docker](../../../playbook/agentx/agentx-npu-docker.yaml), still sampling only on the host.
 

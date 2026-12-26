@@ -1,16 +1,18 @@
 # AgentX Performance Evaluation
 
+Use AgentX to measure the throughput and latency of an inference service as the number of concurrent sessions changes.
+
 > Global service profiling requires `evaluation.profiling.exclusive: true`. Reserve the profiling window for this run and use the same trace directory for all controllers. See [ownership and recovery](../../development/resource-lifecycle.en.md).
 >
 > English | [中文](./agentx.zh-CN.md)
 
 Use `evaluation.target`, `evaluation.workload`, `evaluation.concurrency` and `evaluation.collect` to select a load and measurement mode. [Inference workload configuration](./inference-workloads.md)
 
-AgentX replays redacted traces with the original request lengths, prefix reuse, waits and subagent dependencies to measure service throughput and latency. It uses the `agentx` scenario from [agentx-harness 1.0.7](https://inferencex.semianalysis.com/agentx/quickstart).
+AgentX replays redacted traces, preserving request lengths, prefix reuse, wait times, and subagent dependencies. The replay uses the `agentx` scenario from [agentx-harness 1.0.7](https://inferencex.semianalysis.com/agentx/quickstart).
 
 With `evaluation.concurrency: [1, 8]`, Evaluator first measures one active session tree, then eight in parallel. Subagents can issue additional simultaneous requests. Each point gets a separate result. Check `assessment.status` for measurement validity. There is no reference answer, so results omit `assessment.passed` and `assessment.score`.
 
-![AgentX replays the same trace at one and eight concurrent sessions and measures service throughput and latency at each level](../imgs/09-flowchart-agentx-performance-v2.png)
+![AgentX replay with one and eight concurrent sessions](../imgs/09-flowchart-agentx-performance-v2.png)
 
 ## Hardware Selection
 
@@ -106,7 +108,7 @@ evaluation:
 
 Seed remains 42 with the 0.25–0.75 starting window, official warmup, and original waits. Non3600 durations pass `--unsafe-override`, preserve upstream validity, and locally mark `comparable: false` with custom_duration. They are not comparable formal one-hour scores.
 
-`durationSeconds` excludes preparation/warmup/teardown;60 does not bound the whole command. Default task budget is 10800 seconds and need not change for 60. Total must be at least `durationSeconds + 3900`; increase `run.timeoutSeconds` for longer windows. Insufficient budgets fail before execution.
+The 60-second window set by `durationSeconds` covers only the measurement period. It excludes preparation, warmup, and teardown. Default task budget is 10800 seconds and need not change for 60. Total must be at least `durationSeconds + 3900`; increase `run.timeoutSeconds` for longer windows. Insufficient budgets fail before execution.
 
 `replay` completes the first N traces, requiring explicit evaluation.workload.traces. The example uses first 50 sessions, tree concurrency 8, and starts at request0, finishing all main/subagent requests. It retains official reconstruction/dependencies/waits, disables extra single-token warmup, and profiles every request. Startup/drain make it incomparable to one-hour standard. `durationSeconds` defaults 86400 as a safety cap; task budget 172800. Early caps, missing/duplicate/cancelled requests fail points with partial artifacts; a new run remeasures the point. Concurrency cannot exceed selected sessions.
 
@@ -257,7 +259,7 @@ python3 dist/runtimes/agentx/assets/ascend_metrics.py \
   --device-id 4 --chip-id 0 --host 127.0.0.1 --port 18095
 ```
 
-The script queries usages/memory/power/temp with fixed -i4 -c0. Target interval 1 second runs four queries serially, so actual cadence depends on duration; command timeout 2 seconds by default. Adjust --interval/--command-timeout. Snapshot TTL=max(3×interval,4×timeout+interval), default 9 seconds, avoids premature expiry during queries. Failures/expired snapshots return 503 and recover after successful sampling without zeros. SIGTERM/SIGINT stops HTTP/sampling threads; active queries wait at most their timeout.
+The script queries usages/memory/power/temp with fixed -i4 -c0. Target interval 1 second runs four queries serially, so actual cadence depends on duration; command timeout 2 seconds by default. Adjust --interval/--command-timeout. To keep snapshots valid during queries, the script sets `TTL = max(3 × interval, 4 × timeout + interval)`. The default is 9 seconds. Failures/expired snapshots return 503 and recover after successful sampling without zeros. SIGTERM/SIGINT stops HTTP/sampling threads; active queries wait at most their timeout.
 
 Hardware reports show NPU/AI Core utilization, HBM use/capacity/bandwidth, power/temperature per device/chip, without merging chip utilization into card utilization. HBM keeps npu-smi MB; exact used memory is not inferred from rounded percentages. Only manually started inference containers map cards. Use physical host IDs, not assumed container logical IDs.
 
@@ -296,7 +298,7 @@ The formal pass scrapes the service's `/metrics` every second. Raw JSONL preserv
 | `evaluation.profiling.preset` | Setup and evidence |
 | --- | --- |
 | `full` (default with an explicit collect) | Collect all available categories during one diagnostic replay. On the inference node, configure the loopback service endpoint and physical `devices` to collect node resources and msprof HBM and L2 alongside the service profiler. |
-| `timeline` | Enable the vLLM Ascend torch profiler. Set `torch_profiler_dir` in the service's `--profiler-config` and YAML `traceDirectory` to the same shared path. The evaluator calls `/start_profile` and `/stop_profile` and reads newly created ranks. With `engine: sglang` the service receives a per-window output directory. |
+| `timeline` | Enable the vLLM Ascend torch profiler. Set `torch_profiler_dir` in the service's `--profiler-config` and YAML `traceDirectory` to the same shared path. Evaluator calls `/start_profile` and `/stop_profile` and reads newly created ranks. With `engine: sglang` the service receives a per-window output directory. |
 | `compute` | Run on the serving host with a loopback inference endpoint, CANN's `msprof` and `npu-smi` on PATH, and explicit physical `devices`. PipeUtilization reports available Cube, Vector and MTE counters. |
 | `bandwidth`, `cache` | The same setup captures on-chip memory bandwidth or L2 Cache statistics. Available fields depend on the device and CANN. Each diagnostic selects one preset. If CANN only exports hits and reallocations on misses, the report preserves those counts and labels the derived fraction as hits / (hits + miss allocations). |
 
@@ -307,7 +309,7 @@ Full diagnostics use the same service profiler configuration as timeline. Enable
 | Is the host keeping up? | CPU busy and I/O wait, total and available RAM, per-block-device I/O counts, bytes and busy time, and network interface counters. The sampler sees its own namespaces. Disks and partitions are listed individually. |
 | How much NPU memory does the workload use? | Physical chip utilization, HBM capacity and occupancy, plus framework allocated, reserved and active memory by rank and component. |
 | Where does execution time go? | Operators and shapes, Runtime, copies, device intervals and per-kernel Cube, Vector and MTE statistics in native column units. |
-| Is memory traffic limiting execution? | Read and write bandwidth per HBM channel from the rank database (bytes/s converted to decimal MB/s) or the msprof export, plus available L2 events. |
+| Is memory traffic limiting execution? | Read and write bandwidth per HBM channel from the rank database (B/s converted to decimal MB/s) or the msprof export, plus available L2 events. |
 | How much communication is exposed? | HCCL times, compute overlap and per-link transport, transferred size, duration and bandwidth by rank. |
 
 Each point's `profiling/trace/` retains new API process traces and each rank's native exports, profiler databases, metadata and raw inputs for offline reanalysis. Each `evaluator-artifacts.json` lists paths and sizes relative to its rank. Inspect `ASCEND_PROFILER_OUTPUT/communication.json` for individual HCCL calls and `communication_matrix.json` for links. Storage grows with the number of ranks and profile duration. PMU windows include replay-client setup and drain.

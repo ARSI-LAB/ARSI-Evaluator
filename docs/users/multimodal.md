@@ -17,6 +17,8 @@ node dist/cli.js run tests/fixtures/multimodal/image.yaml --patch tests/fixtures
 
 The [fixture](../../tests/fixtures/multimodal/figure.png) contains no textual answer. The Benchmark stages it in the public workspace; the Solver checks its SHA-256 and sends the image bytes. Output remains a text answer.
 
+For a model that accepts both text and images, declare both input types on the service used by the Solver.
+
 ```yaml
 services:
   default:

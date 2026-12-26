@@ -85,7 +85,7 @@ python3 scripts/read-results.py <run-dir>
 
 ## 证据和恢复
 
-查看 `collection.status`，再遍历 `collection.groups`。每组记录预期、收齐、缺失和不完整的数量。没有登记的分组可以不存在。`cleanup.issues` 解释失败或跳过的动作，`cleanup.quarantine` 定位留在执行节点的隔离材料。按来源、指标 ID、单位和阶段读取 `accounting.observations`。版本 2 的累计用量指标在 `data.meters` 中统计所有尝试。参见[资源生命周期](../../development/resource-lifecycle.md)。
+查看 `collection.status`，再遍历 `collection.groups`。每组列出预期、已收集、缺失和不完整的产物数量。没有登记的分组可以不存在。`cleanup.issues` 解释失败或跳过的动作，`cleanup.quarantine` 定位留在执行节点的隔离材料。按来源、指标 ID、单位和阶段读取 `accounting.observations`。版本 2 的累计用量指标在 `data.meters` 中统计所有尝试。参见[资源生命周期](../../development/resource-lifecycle.md)。
 
 ## 如何定位执行失败
 

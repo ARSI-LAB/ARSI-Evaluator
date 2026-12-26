@@ -1,5 +1,7 @@
 # Network configuration for deployment
 
+Configure download sources and proxies where each request originates. A successful connection from the host does not guarantee that Docker builds, task containers or Ray workers can reach the same destination.
+
 > English | [中文](network.zh-CN.md)
 
 [Network configuration](../network.md)

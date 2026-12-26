@@ -64,7 +64,7 @@ evaluation:
       thinking: disabled
 ```
 
-例如，`B` 和带一个前导空格的 `B` 都代表选项 B。评分器去除 token 首尾的空白，按大写字母分组，取每组最大的 logprob。生成 token 本身的已知 logprob 也参与比较。没有出现在返回概率中的选项按[原作者脚本](https://github.com/hendrycks/test/blob/4450500f923c49f1fb1dd3d99108a0bd9717b660/evaluate.py)使用 -100，`missingChoices` 保存缺失项。平局取 A/B/C/D 中最靠前的选项。因此所有选项都缺失时仍会按原脚本选 A，结果会明确列出全部缺失项；这类结果不代表模型对四个选项都提供了有效概率。
+例如，`B` 和 `␠B` 都代表选项 B，其中 `␠` 表示一个前导空格。评分器去除 token 首尾的空白，按大写字母分组，取每组最大的 logprob。生成 token 本身的已知 logprob 也参与比较。没有出现在返回概率中的选项按[原作者脚本](https://github.com/hendrycks/test/blob/4450500f923c49f1fb1dd3d99108a0bd9717b660/evaluate.py)使用 -100，`missingChoices` 保存缺失项。平局取 A/B/C/D 中最靠前的选项。因此所有选项都缺失时仍会按原脚本选 A，结果会明确列出全部缺失项；这类结果不代表模型对四个选项都提供了有效概率。
 
 `choiceLogprobs` 保存四个选项的实际值或 fallback，`choiceProbabilities` 保存四个选项间的 softmax，而不是 token 在完整词表中的概率。原始候选、请求参数、响应模型标识和提示词 SHA-256 保存在 Solver observations，并进入评分证据。
 
@@ -117,7 +117,7 @@ benchmark:
     judgeService: judge
 ```
 
-Judge 不自动绑定被测模型。可以显式填写 default 复用同一服务，但该选择会进入保存配置和结果证据。认证值不会写入结果；裁判模型/协议身份、Prompt 哈希及解释保存在 verdict.details 中。
+Judge 不自动绑定被测模型。可以显式填写 default 复用同一服务，但该选择会进入保存配置和结果证据。认证值不会写入结果；裁判模型/协议身份、提示词哈希及解释保存在 verdict.details 中。
 
 MATH-500 同样必须通过 `benchmark.config.judgeService` 指定服务。内置 Profile 默认指向名为 `judge` 的服务；完整示例见 [MATH-500 全量配置](../../../playbook/math500/math500-simpleagent.yaml)。从旧的确定性评分方式迁移时，需要增加 `services.judge` 的模型、地址和认证配置，并新建运行目录。
 
@@ -125,7 +125,7 @@ MATH-500 的每份有效模型回答都会触发等价裁判请求，即使答�
 
 HealthBench 评分协议不要求本项目额外设置固定回复上限。上例未配置 `maxTokens`，显式 Chat Completions 服务的 Solver/Judge 请求均不发送输出 token 上限，由服务端决定。显式填写上限时仍会生效；服务端截断、非法 Judge 输出与调用失败均保留为失败，不伪装为合法得分。证据中的 `parameters.maxTokens:null` 与 `outputLimit:provider-default` 表示本次未发送客户端上限。
 
-HealthBench 中途评分失败时，`result.payload.verdict.details.grades` 可保留已完成的逐项判断，`failedRubric` 记录失败项。裁判身份、Prompt 哈希和脱敏后的错误信息可供核对。未完成的判分没有可用分数，执行状态与结论状态分别查看。
+HealthBench 中途评分失败时，`result.payload.verdict.details.grades` 可保留已完成的逐项判断，`failedRubric` 记录失败项。裁判身份、提示词哈希和脱敏后的错误信息可供核对。未完成的判分没有可用分数，执行状态与结论状态分别查看。
 
 ## 指标分母
 

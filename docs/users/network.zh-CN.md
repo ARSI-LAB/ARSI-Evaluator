@@ -2,7 +2,7 @@
 
 > [English](network.md) | 中文
 
-把代理、下载源和镜像来源写在独立的网络 YAML，用 `--network` 指定。评测对象仍写在实验 YAML。做题的模型服务在 `services`，压测的推理服务和发压机在 `evaluation.target`，算子清单在 `benchmark.config.manifest`。
+将代理、下载源和 Docker 镜像源写入独立的网络 YAML 文件，用 `--network` 指定该文件。评测对象仍写在实验 YAML。做题的模型服务在 `services`，压测的推理服务和发压机在 `evaluation.target`，算子清单在 `benchmark.config.manifest`。
 
 ```bash
 arsi-evaluator run experiment.yaml --network network.yaml
@@ -34,7 +34,7 @@ arsi-evaluator run experiment.yaml --network playbook/network/archives.yaml
 
 `--network` 只选择本次命令使用的文件，后续命令需要再次传入。省略参数时使用环境变量或用户目录中的默认文件，见[设置默认网络文件](reference/network.zh-CN.md#设置默认网络文件)。
 
-该配置只改变 Terminal-Bench 的任务镜像来源，远端需已发布所选任务和平台。需要先检查连接或准备镜像时，可分别执行 `doctor` 或 `warmup`，并传入相同的实验文件和 `--network`；`run` 也会自动准备镜像和依赖。
+`archives.yaml` 只改变 Terminal-Bench 任务镜像的下载方式，远端需已发布所选任务和平台对应的镜像归档。需要先检查连接或准备镜像时，可分别执行 `doctor` 或 `warmup`，并传入相同的实验文件和 `--network`；`run` 也会自动准备镜像和依赖。
 
 ## 按需阅读
 

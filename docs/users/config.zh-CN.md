@@ -373,7 +373,7 @@ SimpleQA/HealthBench 通过 benchmark.config.judgeService 显式选择 services 
 
 先看运行目录 `manifest.json` 里的 `protocol.recovery`。`single-run` 需要重新开始。允许恢复时，`arsi-evaluator retry --run <run-id>` 可补测符合条件的网络失败。有效零分、取消、清理未确认或混有其他错误的任务不会被选中。
 
-Harness 有一条例外处理。若模型的流式回答中途截断、只有这类网络错误，且取消和清理检查通过，框架最多自动重跑整题两次，之前的工具操作也会重新执行。详见[网络补测](network-retry.zh-CN.md)。
+Harness 有一条例外处理。若模型的流式回答中途截断、只有这类网络错误，且取消和清理检查通过，框架最多自动重跑整题两次，之前的工具操作也会重新执行。详见[网络故障补测](network-retry.zh-CN.md)。
 
 [返回用户手册](README.zh-CN.md) · [快速上手](quick-start.zh-CN.md)
 

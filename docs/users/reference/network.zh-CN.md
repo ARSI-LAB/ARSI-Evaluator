@@ -4,7 +4,7 @@
 
 [网络配置入口](../network.zh-CN.md)
 
-本页的字段都写在 `--network` 选择的网络文件中。先复制示例，修改下载地址或代理，再检查环境变量是否覆盖了配置。确认可用后，可以将它设为默认文件。模型地址、压测目标和算子清单保留在[实验配置](experiment-yaml.zh-CN.md)中。
+本页的字段都写在 `--network` 选择的网络文件中。先复制示例，修改下载地址或代理，再检查环境变量是否覆盖了配置。验证通过后，可将这份网络配置设为默认文件。模型地址、压测目标和算子清单保留在[实验配置](experiment-yaml.zh-CN.md)中。
 
 ## 修改 mirrors.yaml
 
@@ -82,7 +82,12 @@ sources:
 - 构建任务镜像时，`RUN pip install` 和 `RUN npm ci` 在包请求层回退，单个来源遇到临时网络故障会尝试三次。构建仍只执行一次，包的原有摘要和依赖锁继续有效。PyPI 转发覆盖镜像地址本身、已识别的镜像文件域名和官方文件域名。显式额外索引、私有 registry 和命令指定的下载地址继续由包管理器处理。此功能需要 Windows Docker Desktop，或带本机 bridge 的 Linux Docker Engine。转发通过 Evaluator 宿主代理访问上游。
 - APT 保留 `sources.apt` 的字符串写法。在 Docker 构建中，匹配到的 Debian、Ubuntu 和 Ubuntu Ports 仓库按 APT 规则尝试用户配置的镜像、仓库示例中的阿里云对应镜像和发行版官方仓库。相同地址只列一次，原签名校验继续生效。
 
-Docker 镜像另由 `docker` 配置：`docker.pull` 设置共享镜像及未单独配置的题库任务镜像的获取方式，`docker.benchmarks` 为指定题库的任务镜像单独选择方式。例如，任务镜像从 ModelScope 下载、共享镜像使用 `docker pull`，见[带注释的完整配置](../image-downloads.zh-CN.md#从-modelscope-下载任务镜像)。`docker.mirrors` 只修改 Registry 下载地址。
+Docker 镜像的获取方式由两项配置决定。
+
+- `docker.pull` 是共享镜像和未单独配置的任务镜像的默认设置。省略时使用 `{ method: docker }`，即执行 `docker pull`。设置 `method: registry-client` 时，`backend` 可选 `nodejs`（默认）或 `skopeo`。
+- `docker.benchmarks` 按题库名配置任务镜像。每个题库可使用上述两种方式，也可设置 `method: archive`，同时填写 `provider`（`modelscope` 或 `huggingface`）和 `baseUrl`。见[从 ModelScope 下载任务镜像的完整示例](../image-downloads.zh-CN.md#从-modelscope-下载任务镜像)。
+
+`docker.mirrors` 只修改 Registry 下载地址。
 
 例如，`mirrors.yaml` 中的 `docker.mirrors.docker.io` 使用 DockerProxy。要恢复直接从 Docker Hub 拉取，删除该条目；若不使用任何 Registry 镜像源，在已有的 `docker:` 下将 `mirrors` 改为 `mirrors: {}`。配置结构和匹配规则见[镜像下载](../image-downloads.zh-CN.md#镜像获取方式)。
 

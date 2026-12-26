@@ -69,7 +69,7 @@ For a local source lock, set `JIUWENSWARM_CHECKOUT` to the original project prep
 
 The runner sends a request over stdin with `--run-json -` and reads the answer from the terminal JSONL result. Events may have a null payload. When a successful result has a null `output`, the runner uses the text received so far or an empty string. A stream without a terminal result retains its verified events and cannot succeed. Logs, memory databases and configuration stay in the attempt's private directory. Tools operate in the task workspace. Older checkouts retain the single JSON envelope protocol.
 
-Local and Docker set JiuwenSwarm's `timeout_seconds` from the remaining solve budget. `evaluation.solveTimeoutSeconds` overrides the task's solve limit. If both are absent, the remaining unit budget applies. The unit deadline always caps the solve. Set `evaluation.solver.config.jiuwenswarmTimeoutSeconds` to shorten it. For example, an eight-hour task with sufficient unit time can run past 600 seconds by default. With an explicit 600-second CLI limit, the evaluator grades the existing workspace if time remains and grading after timeout is enabled.
+Local and Docker set JiuwenSwarm's `timeout_seconds` from the remaining solve budget. `evaluation.solveTimeoutSeconds` overrides the task's solve limit. If both are absent, the remaining unit budget applies. The unit deadline always caps the solve. Set `evaluation.solver.config.jiuwenswarmTimeoutSeconds` to shorten it. For example, an eight-hour task with sufficient unit time can run past 600 seconds by default. With an explicit 600-second CLI limit, Evaluator grades the existing workspace if time remains and grading after timeout is enabled.
 
 Run `arsi-evaluator inspect experiment.yaml` to see the source, detected layout, available version, and target platform in `solverRuntime`. Then run `arsi-evaluator warmup experiment.yaml` to prepare and verify the runtime in the task environment. In Docker-backed Ray or Ray Jobs experiments, Evaluator distributes the resolved runtime inputs.
 
@@ -275,7 +275,7 @@ Capabilities describe the adapter contract. Check the model request, tool event 
 | CustomSolver | skills, plugins, nativeConfig (JSON) | http, sse, stdio declarations |
 | choice-logprobs | no agent tools or resource lists | none |
 
-Codex allows reasoning effort and summary, verbosity, context and compaction limits, personality, developer instructions, project documentation limits and fallback filenames, and compact prompt. Claude Code allows language, output style, thinking, effort, spinner tips and co-author attribution settings. Model routing and permission settings are reserved. Native resources can execute code. For CustomSolver, the program must read the supplied directories or declarations itself. The environment variables are `ARSI_RESOURCES_DIR`, `ARSI_SKILLS_DIR`, `ARSI_PLUGINS_DIR`, `ARSI_NATIVE_CONFIG` and `ARSI_MCP_SERVERS` (JSON). Only applicable variables are set. The evaluator does not start a custom program's MCP clients or control its internal tools.
+Codex allows reasoning effort and summary, verbosity, context and compaction limits, personality, developer instructions, project documentation limits and fallback filenames, and compact prompt. Claude Code allows language, output style, thinking, effort, spinner tips and co-author attribution settings. Model routing and permission settings are reserved. Native resources can execute code. For CustomSolver, the program must read the supplied directories or declarations itself. The environment variables are `ARSI_RESOURCES_DIR`, `ARSI_SKILLS_DIR`, `ARSI_PLUGINS_DIR`, `ARSI_NATIVE_CONFIG` and `ARSI_MCP_SERVERS` (JSON). Only applicable variables are set. Evaluator does not start a custom program's MCP clients or control its internal tools.
 
 ### Native plugins and packages
 
@@ -339,7 +339,7 @@ The default graph mounts both selected skills and task skills. A task may supply
 
 On the default graph, `subagent: disabled` removes both the SDK's general-purpose delegate and selected delegates. `tools: none` also removes filesystem and supplementary tools. The `mcp` switch separately controls declared MCP servers. A custom graph must implement `policy`, `skills_directories` and `reasoning_effort` in `build_agent_for_run`. The runner blocks forbidden calls observed by its recording middleware. Calls detected only on replay fail the evaluation after execution and cannot be undone. If a custom graph bypasses the middleware and omits calls from its results, Evaluator cannot verify which tools reached the model.
 
-Dify plugins are workspace dependencies. Pair a workflow YAML via `nativeConfig` with `plugins: [./provider]`. Each plugin directory contains only `dependency.json` with an `identifier` equal to a marketplace dependency in the DSL (`publisher/plugin:version@sha256hex`). Console read access is required even when reusing a publication. The evaluator checks the exact installed identifier before importing or reusing the workflow. It never installs, upgrades or removes workspace plugins. For a published app the service manages all dependencies.
+Dify plugins are workspace dependencies. Pair a workflow YAML via `nativeConfig` with `plugins: [./provider]`. Each plugin directory contains only `dependency.json` with an `identifier` equal to a marketplace dependency in the DSL (`publisher/plugin:version@sha256hex`). Console read access is required even when reusing a publication. Evaluator checks the exact installed identifier before importing or reusing the workflow. It never installs, upgrades or removes workspace plugins. For a published app the service manages all dependencies.
 
 ## Configure tools and web access
 
@@ -443,13 +443,13 @@ Images and rendered PDF pages require an image-capable model. Original PDFs requ
 | `qwencode`, `kimicode`, `minimaxcode`, `opencode` | Official Code CLIs for text, images, PDF pages and tool tasks | A streaming Chat Completions, Responses or Messages service |
 | `choice-logprobs` | Candidate probabilities at one output position for MMLU | local environment; actual logprobs/top_logprobs support; disable thinking when needed |
 
-Harness defaults to `simpleagent`. MMLU selects `choice-logprobs` and requires candidate probabilities from the service. See [scoring requirements](reference/scoring.md#mmlu-probability-scoring-and-service-requirements).
+The default Solver for the `harness` protocol is `simpleagent`. MMLU selects `choice-logprobs` and requires candidate probabilities from the service. See [scoring requirements](reference/scoring.md#mmlu-probability-scoring-and-service-requirements).
 
 With Docker, plugin code can still run on the host and invoke tools through the task environment. A solver receives public input only. The benchmark or a private verifier grades the response. See [result files](reference/results.md).
 
 ## Model Services and Independent Judges
 
-For supported endpoints, the evaluator starts a local relay for the solve. No separate deployment is needed. It replaces the local credential, forwards the native request body and streams the provider response while reading a copy for usage. It leaves `stream_options.include_usage` unchanged and passes errors back to the client, which controls retries. A service that omits usage may leave [accounting](reference/results.md) incomplete.
+For supported endpoints, Evaluator starts a local relay for the solve. No separate deployment is needed. It replaces the local credential, forwards the native request body and streams the provider response while reading a copy for usage. It leaves `stream_options.include_usage` unchanged and passes errors back to the client, which controls retries. A service that omits usage may leave [accounting](reference/results.md) incomplete.
 
 If Claude Code or Kimi Code receives HTTP 401 on the Messages route, check which authentication headers the service accepts. When the client uses `x-api-key`, the relay sends the provider credential in `x-api-key`. A service that accepts only `Authorization: Bearer` can reject the request. Check both protocol and authentication compatibility. After an authentication failure, check the number of valid grades. A response without usage cannot establish the charge.
 
@@ -542,7 +542,7 @@ When Codex reports a malformed skill in a personal or ancestor skills directory 
 
 To check the requests locally, set `EVALUATOR_CODEX_TEST_CLI` to a native Codex executable or `EVALUATOR_DEEPAGENTS_TEST_PYTHON` to a Python interpreter with DeepAgents and langchain-openai installed. Run `npx --no-install vitest run tests/integration/native-solver-boundaries.test.ts`. The tests use a loopback model service and synthetic credentials. Each real runtime test is skipped unless its variable is set.
 
-Codex still runs through `exec`. The evaluator provides a separate `web_fetch` tool through its local MCP server, so a solver can fetch a page with search disabled. Disabling fetch also removes Codex's combined native search and page-opening tool. The supplementary search tool then returns source URLs. Set `webSearch: enabled`, `webFetch: enabled`, and `mcp: disabled` together to expose the native combined tool only. The model endpoint determines whether that tool can return page bodies. With MCP disabled, enabling fetch requires explicitly enabling search as well. Enabling search while explicitly disabling fetch also fails before startup. With `tools: none`, the evaluator removes both supplementary web tools and leaves independently declared MCP servers subject to the `mcp` setting.
+Codex still runs through `exec`. Evaluator provides a separate `web_fetch` tool through its local MCP server, so a solver can fetch a page with search disabled. Disabling fetch also removes Codex's combined native search and page-opening tool. The supplementary search tool then returns source URLs. Set `webSearch: enabled`, `webFetch: enabled`, and `mcp: disabled` together to expose the native combined tool only. The model endpoint determines whether that tool can return page bodies. With MCP disabled, enabling fetch requires explicitly enabling search as well. Enabling search while explicitly disabling fetch also fails before startup. With `tools: none`, Evaluator removes both supplementary web tools and leaves independently declared MCP servers subject to the `mcp` setting.
 
 `codex` runs Codex CLI in the task working directory on the local machine or in Docker. Evaluator installs the selected CLI release during environment preparation and authenticates with the selected model service. Save the following experiment YAML and set `CODEX_MODEL`, `CODEX_ENDPOINT`, and `CODEX_API_KEY` before running it.
 
@@ -647,7 +647,7 @@ For images and PDF pages, declare `image` in the service's `inputModalities`. Fo
 
 This TRAE version sends its native `model_reasoning_effort` setting over Chat Completions. To set the service’s `reasoningEffort` explicitly, use `api: openai-completions`. For Responses and Messages, omit the field.
 
-TRAE's native WebFetch works independently of MCP. Native search needs working credentials. Setting `mcp: disabled` removes the evaluator's supplementary search service.
+TRAE's native WebFetch works independently of MCP. Native search needs working credentials. Setting `mcp: disabled` removes Evaluator's supplementary search service.
 
 Evaluator downloads and caches the selected official `traecli` release on x64 Windows, WSL, and Linux Docker. Before installation, Evaluator checks the target platform, file size and SHA-256 against the release manifest. It supports older standalone binaries and newer Linux `.tar.gz` and Windows `.zip` bundles. Extraction uses `tar` on Linux or the system `tar.exe` on Windows and keeps the executable and required helpers. The first run or `warmup` needs access to the TRAE release CDN. Warmup requires no model key. Download proxies use the [network configuration](network.md).
 
@@ -781,7 +781,7 @@ Choose a Harness by `evaluation.solver.name`. Use `skills/` or `plugins/` for DS
 | DSH | The six switches target the pinned 0.2.2-rc.1 runtime. Explicit search or fetch requires the selected profile and model service to expose `web_search` or `web_fetch`. The search plugin can fall back to supplementary search. |
 | Pi | With `webFetch: enabled`, Pi prefers the Evaluator’s direct HTTP `web_fetch` tool, which works with `mcp: disabled`. It replaces common fetch-only tool names and tools named in `pi.webFetchTools`. Leaving `webFetch` at `default` keeps the project's tools. `pi.webSearchTools` names search tools, and assigning a tool to opposing policies is a configuration error. The same rules apply to aliases in `simpleagent.resources`. |
 | JiuwenSwarm | Fetch defaults to the project configuration. Explicit fetch can activate the native fetch tool. With `mcp: disabled`, supplementary search is removed. Explicit search then requires a native search tool visible to the main session. A tool name in the config alone is insufficient. |
-| DeepAgents | The graph returned by `build_agent_for_run` controls built-ins, fetch, delegation, MCP and skills. The maintained example provides fetch. When explicitly enabled, Evaluator also provides a supplementary fetch tool to the graph. The evaluator's search and fetch tools can still run with MCP disabled. |
+| DeepAgents | The graph returned by `build_agent_for_run` controls built-ins, fetch, delegation, MCP and skills. The maintained example provides fetch. When explicitly enabled, Evaluator also provides a supplementary fetch tool to the graph. Evaluator's search and fetch tools can still run with MCP disabled. |
 
 JiuwenSwarm disables its inner sandbox and approval prompts. The main agent and the three default children (`statusline-setup`, `explore_agent`, and `plan_agent`) can load task and project skills through their own native `skill_tool`. The optional `code_agent` and `browser_agent` also get their own readers when enabled. Setting `skills: disabled` removes skill discovery and the reader from these sessions. File tools retain their configured access. By default, the project selects the available web tools. Set `webFetch: enabled` to enable the native `fetch_webpage` tool or `webFetch: disabled` to remove it from the model's tool list while keeping other tools available. Hermes uses a local terminal with approvals off. DeepAgents graphs and remote Dify workflows control their own execution backends. Adapters reject restrictions they cannot enforce.
 
@@ -833,19 +833,19 @@ Point `DSH_RESOURCES` at the directory containing `plugins/`. Start a new run af
 | Harness declaration | Behavior |
 | --- | --- |
 | `dsh` | Prepare and run through DSH; see [DSH output](usage.md#dsh-tool-output) |
-| `deepagents` **Beta** | Set `graphs.agent` in `langgraph.json` to `./agent.py:build_agent_for_run`. The evaluator passes the run policy, task MCP servers, skill directories and middleware to the factory before it builds the main graph and its children. Preparation rejects the old `:agent` reference. |
+| `deepagents` **Beta** | Set `graphs.agent` in `langgraph.json` to `./agent.py:build_agent_for_run`. Evaluator passes the run policy, task MCP servers, skill directories and middleware to the factory before it builds the main graph and its children. Preparation rejects the old `:agent` reference. |
 | `hermes` **Beta** | Hermes adapter |
-| `jiuwenswarm` **Beta** | Jiuwenswarm adapter |
+| `jiuwenswarm` **Beta** | JiuwenSwarm adapter |
 | `pi` **Beta** | pi with release artifact and settings digest validation |
 | `dify` **Beta** | Install a remote application with the SDK, then execute its Workflow; see below |
 
 Some harnesses require preinstalled local runtimes or dependency installation during Docker preparation. Local directories do not automatically become container/remote paths. Check resource and harness deployment requirements before choosing a [Playbook](../../playbook/README.md) environment.
 
-Specify existing installations with Solver settings such as `dshhome`, `dshprofile`, `hermeshome`, or `jiuwenswarmhome`. `jiuwenswarmTimeoutSeconds` applies only to that harness. Additional pi settings use `evaluation.solver.config.pi.settings`, unsupported by other harnesses.
+Specify existing installations with Solver settings such as `dshhome`, `dshprofile`, `hermeshome`, or `jiuwenswarmhome`. For JiuwenSwarm, `evaluation.solver.config.jiuwenswarmTimeoutSeconds` sets an optional time limit in whole seconds. Use a positive integer such as `1200` for 20 minutes. By default, JiuwenSwarm uses the remaining solve budget. An explicit limit can shorten that budget but cannot extend it. Additional pi settings use `evaluation.solver.config.pi.settings`, unsupported by other harnesses.
 
 Local Pi, DSH, Hermes and JiuwenSwarm create a separate writable directory per attempt and clean it up afterwards. Installations remain cached. Explicit `dshhome`, `hermeshome` and `jiuwenswarmhome` directories persist. Their existing skills, plugins, settings and history can affect later attempts. Use a dedicated persistent home only when cross-task state is intentional.
 
-For local DSH, the CLI can run text tasks without a separate image SDK. To run image tasks, the selected CLI must resolve both `@deepseek-ai/dsh-sdk-client` and `@deepseek-ai/dsh-llm/assistant-stream` from matching releases. Use the validated CLI version 0.2.2-rc.1. Inspect reports missing or mismatched packages without importing them. The evaluator leaves the selected installation untouched. Explicit `runtime.source: local` records the CLI and installed dependencies separately, including the optional SDK. This mode remains limited to a single local experiment.
+For local DSH, the CLI can run text tasks without a separate image SDK. To run image tasks, the selected CLI must resolve both `@deepseek-ai/dsh-sdk-client` and `@deepseek-ai/dsh-llm/assistant-stream` from matching releases. Use the validated CLI version 0.2.2-rc.1. Inspect reports missing or mismatched packages without importing them. Evaluator leaves the selected installation untouched. Explicit `runtime.source: local` records the CLI and installed dependencies separately, including the optional SDK. This mode remains limited to a single local experiment.
 
 DSH resolves npm `latest` by default and checks the plugin’s `peerDependencies["@deepseek-ai/dsh"]` range when present. Select `runtime: { source: local }` to reuse a local CLI.
 
@@ -898,7 +898,7 @@ services retains required framework metadata. In this example `MODEL_API_KEY` on
 
 `dify.registryPath` selects the installation record file, relative to the YAML directory. By default it uses `dify/<service-address-digest>/installations.json` below the SDK's default registry directory. Concurrent attempts sharing a file on one machine use a file lock and create one application. Remote nodes have separate records; installation is not deduplicated across nodes. An explicit registry containing the same workflow for another service is rejected; choose another file. Registry files contain Service API keys and must not be committed. Run artifacts only contain credential-free installation evidence. Applications remain installed in persistent mode after evaluation.
 
-Import mode records workflow content and runner version. The evaluator cannot verify the remote platform version or detect external changes to a published workflow.
+Import mode records workflow content and runner version. Evaluator cannot verify the remote platform version or detect external changes to a published workflow.
 
 **The Dify harness does not sync generated files back to task environments.** Office and repository-editing tasks need SimpleAgent or another Harness that writes through EnvironmentSession. The [Office Dify YAML](../../playbook/workbuddy/workbuddy-office-dify.yaml) only demonstrates configuration.
 

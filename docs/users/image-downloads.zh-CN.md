@@ -130,11 +130,11 @@ arsi-evaluator warmup experiment.yaml --network network-skopeo.yaml
 
 使用 `registry-client` 时，按实际下载的 Registry 引用和平台复用本机镜像缓存。使用 `method: docker` 时，Docker 自己管理镜像层缓存。
 
-镜像站遇到连接故障、限流或临时服务错误时，先重试镜像站。重试耗尽后，同一个后端使用原始镜像引用再尝试。鉴权、摘要校验、平台或 Docker 导入失败会直接报告错误。Docker 原生拉取仍受 daemon 自身的镜像配置控制。
+镜像源遇到连接故障、限流或临时服务错误时，先重试同一镜像源。重试耗尽后，同一个后端使用原始镜像引用再尝试。鉴权、摘要校验、平台或 Docker 导入失败会直接报告错误。Docker 原生拉取仍受 daemon 自身的镜像配置控制。
 
 ### 任务镜像下载与回退
 
-从 ModelScope 下载任务镜像的配置见[上方示例](#从-modelscope-下载任务镜像)。如果镜像文件发布在 Hugging Face，设置 `provider: huggingface`，并填写对应的 `baseUrl`。 [Hugging Face 配置示例](../development/image-archives.md#网络配置)
+从 ModelScope 下载任务镜像的配置见[上方示例](#从-modelscope-下载任务镜像)。如果镜像文件发布在 Hugging Face，设置 `provider: huggingface`，并填写对应的 `baseUrl`。详见[Hugging Face 配置示例](../development/image-archives.md#网络配置)。
 
 镜像文件的下载地址由 `baseUrl`、任务路径、平台和阶段组成。以 `terminal-bench/vf2-speedup-networkx` 为例，解题镜像位于 `<baseUrl>/vf2-speedup-networkx/linux/amd64/solve.tar.gz`，验证镜像使用 `verify.tar.gz`，服务镜像位于 `<阶段>/services/<服务名>.tar.gz`。 [发布镜像文件的目录结构](../development/image-archives.md#文件布局)
 

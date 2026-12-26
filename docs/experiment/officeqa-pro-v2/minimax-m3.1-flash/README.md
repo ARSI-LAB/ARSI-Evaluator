@@ -1,6 +1,6 @@
 # OfficeQA Pro V2 · MiniMax-M3.1-Flash
 
-推理强度为 `low`。十一种 Solver 各覆盖全部 90 题，合计答对 458/990 题次（46.26%）。MiniMax Code 答对 48 题（53.33%），居本组首位。Qwen Code 答对 40 题（44.44%），求解耗时中位数为 2 分 47 秒，P90 为 10 分 47 秒。[运行报告](report.md) · [全部实验](../../README.md)
+本次 OfficeQA Pro V2 实验使用 `MiniMax-M3.1-Flash`，推理强度设为 `low`。十一种 Solver 各覆盖全部 90 题，合计答对 458/990 题次（46.26%）。MiniMax Code 答对 48 题（53.33%），居本组首位。Qwen Code 答对 40 题（44.44%），求解耗时中位数为 2 分 47 秒，P90 为 10 分 47 秒。[运行报告](report.md) · [全部实验](../../README.md)
 
 ## 实验条件与补测
 

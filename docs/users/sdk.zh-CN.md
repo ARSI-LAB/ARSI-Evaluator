@@ -90,16 +90,17 @@ function listOutcomes(result) {
 
 `EvaluatorRunOptions` 和进度类型 `ProgressEvent`、`ProgressListener` 从包根导出。
 
-| 参数 | 含义 |
-| --- | --- |
-| `configPath` | 实验 YAML；相对路径以调用时的当前目录解析 |
-| `networkConfigPath` | 网络 YAML，路径相对当前工作目录；省略时读取 `EVALUATOR_NETWORK_CONFIG`，再读取 `~/.arsi-evaluator/network.yaml` |
-| `patchPath` | 在默认注册的随包插件之外追加插件。路径相对当前目录解析 |
-| `overrides` | 有绑定服务时可设置 `model`、`endpoint`、`apiKey` 或 `apiKeyEnv`。两个认证选项互斥。`plugins` 可启用已安装的运行扩展，如 [Tracer](tracer.zh-CN.md) |
-| `env` | 用于 YAML 变量展开和模型认证，省略时使用 `process.env`；显式传入时使用该对象，不自动合并 |
-| `signal` | 调用方的 `AbortSignal` |
-| `resume` | `true` 选择输出目录中唯一的已有 run；字符串指定 run ID；省略或 `false` 新建 run |
-| `onProgress` | 同步进度回调；任务阶段有 task/attempt 标识，Ray Jobs 日志使用 `deployment` 阶段 |
+| 参数 | 类型 | 必填 | 用法与省略时的行为 |
+| --- | --- | --- | --- |
+| `configPath` | `string` | 是 | 实验 YAML 路径。相对路径从调用时的工作目录解析 |
+| `networkConfigPath` | `string` | 否 | 网络 YAML 路径，相对当前工作目录解析。省略时优先使用 `EVALUATOR_NETWORK_CONFIG` 指定的文件，未设置该变量时使用 `~/.arsi-evaluator/network.yaml` |
+| `patchPath` | `string` | 否 | 额外插件的 patch 文件路径，相对当前工作目录解析。省略时只加载默认插件 |
+| `overrides` | `CliOverrides` | 否 | 省略时沿用实验配置。可覆盖绑定服务的 `model`、`endpoint`、`apiKey` 或 `apiKeyEnv`。两个密钥选项互斥。`plugins` 可启用已安装的运行扩展，如 [Tracer](tracer.zh-CN.md) |
+| `env` | `Record<string, string \| undefined>` | 否 | 用于展开 YAML 变量和读取模型凭据。省略时使用 `process.env`，显式传入时只使用给定对象 |
+| `allowNativeAuthInDocker` | `boolean` | 否 | 默认关闭。仅在信任本机 Docker 中的任务时设为 `true`，允许其使用个人订阅凭据。详见[原生订阅登录](native-auth.zh-CN.md) |
+| `signal` | `AbortSignal` | 否 | 传入后可通过对应的 `AbortController` 取消本次调用 |
+| `resume` | `boolean` 或 `string` | 否 | 省略或传 `false` 时新建运行。传 `true` 时，输出目录中必须恰好有一条运行记录。传字符串时按指定的运行 ID 续跑 |
+| `onProgress` | `ProgressListener` | 否 | 省略时不接收进度回调。回调同步执行，任务事件可带 `unitId` 和 `attemptId`，Ray Jobs 日志使用 `deployment` 阶段 |
 
 YAML 内的资源目录、输出等路径仍相对 YAML 目录；patch 内的模块路径相对 patch 文件。SDK 不调用 `process.chdir()`，也不修改 `process.env`。单个实例可并行调用，各次运行有独立 Registry 和资源；仍应给不同实验选择合适的输出路径，避免主动对同一个 run 同时续跑。
 

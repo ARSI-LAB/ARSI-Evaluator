@@ -2,7 +2,7 @@
 
 > English | [中文](./add-built-in-plugin.md)
 
-Identify the behavior that needs to change. Counting selected tasks and usable outcomes only requires a metric over saved results. Changing how an agent solves a task belongs in a `harness` component.
+To add a built-in plugin, choose a registration method based on the behavior you need. Use `register` for a shared role such as a metric over saved results, `registerComponent` for a domain component such as a new Solver, or `registerDomain` for a new evaluation protocol.
 
 ```mermaid
 flowchart LR

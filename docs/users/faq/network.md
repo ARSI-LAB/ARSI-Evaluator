@@ -1,5 +1,7 @@
 # Check network and download failures
 
+When a download fails, use `inspect` to check the effective settings and `doctor` to identify which node and destination are affected. For task images and build dependencies, run `warmup` to test the actual download.
+
 > English | [中文](network.zh-CN.md)
 
 [Network configuration](../network.md)

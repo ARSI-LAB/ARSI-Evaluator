@@ -4,7 +4,7 @@
 
 `kernel` validates existing candidates on Ascend NPUs, returning correctness, reference/candidate duration, speedup, and optional detailed hardware profiling. `operator` submits fixed artifacts without generation, repair, or model calls. Standalone use needs Evaluator, inputs, and NPU runtime. RSI generates candidates through its Proposer and evaluates frozen artifacts through the full SDK. This protocol performs correctness/timing/profiling; optimizers handle source diagnostics, model bottleneck analysis, and edits.
 
-![NPU kernel evaluation checks candidate output against a reference before timing, reports runtime and speedup, and can collect optional profiling](imgs/01-flowchart-kernel-npu.png)
+![NPU kernel checks, timing, speedup, and optional profiling](imgs/01-flowchart-kernel-npu.png)
 
 ## Hardware Selection
 
@@ -259,7 +259,7 @@ profiling.metadata.trace                    # Trace availability and reason
 profiling.metadata.cacheRequested / cacheEnabled / cacheHit # Cache request, availability and reuse
 profiling.metadata.hardwareDerived          # Unavailable hardware-derived fields and reason
 profiling.analysis.trace / roofline         # Each analysis may be null when unavailable
-profiling.artifacts                        # Raw evidence paths relative to verifier/
+profiling.artifacts                        # Raw evidence paths relative to profiling/
 ```
 
 Completed profiles require `kernel-original-f542-v1` in the profile and kernel metadata. The replay receipt and diagnostic protocol record the effective `inputUnmodified` setting.

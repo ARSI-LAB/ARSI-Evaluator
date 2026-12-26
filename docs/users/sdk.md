@@ -41,7 +41,9 @@ const controller = new AbortController();
 try {
   const result = await evaluator.run({
     configPath: "/path/to/config.yaml",
+    // Call controller.abort() to cancel, then wait for run() to finish cleanup.
     signal: controller.signal,
+    // Progress events arrive while run() is still pending.
     onProgress(event) {
       console.log(event.phase, event.message);
     },
@@ -54,6 +56,7 @@ try {
   }
 } catch (error) {
   if (!(error instanceof EvaluatorRunError)) throw error;
+  // A failed run may still have saved results for inspection.
   console.error(error.phase, error.message);
   console.error("Partial results: ", error.result?.runDirectory);
 }

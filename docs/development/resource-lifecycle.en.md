@@ -71,11 +71,11 @@ Call `evidence.checkpoint` when a stage completes. Use `retain` to add partial r
 
 ```yaml
 evaluation:
-  collect: all
+  collect: all  # Run separate performance and profiling passes.
   profiling:
-    preset: full
+    preset: full  # Include host metrics alongside device metrics and timelines.
     exclusive: true
-    exportTimeoutSeconds: 600
+    exportTimeoutSeconds: 600  # Allow up to 10 minutes for the profile export.
 ```
 
 Set `exclusive: true` only when the deployment reserves that window for this evaluation. Ordinary load, read-only monitoring and sampling without global controls need no such authorization. With SSH, acquire control on the service node. For remote control via shared storage, specify a stable `profiling.controlTarget`. All participants must use the same controlled capture root, including clients using different forwarded addresses.

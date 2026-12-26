@@ -23,7 +23,7 @@ flowchart TD
 
 | `protocol.name` | `protocol.root` | `result.schema` | 在 `result.payload` 中看什么 |
 | --- | --- | --- | --- |
-| `harness` | `tasks` | `harness.result` | `solve` 是作答，`verdict` 是判定，有多步任务时还可看 `steps` |
+| `harness` | `tasks` | `harness.result` | `solve` 是作答，`verdict` 是判定，多步骤任务还可查看 `steps` |
 | `infer-engine` | `measurements` | `inference.measurement` | `measurement` 是测量记录，`verdict` 是对测量的检查，可能还有 `steps` |
 | `operator` | `kernels` | `operator.evaluation` | `details` 记录算子检查和测量细节 |
 

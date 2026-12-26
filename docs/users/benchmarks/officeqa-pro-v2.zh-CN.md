@@ -38,7 +38,7 @@ arsi-evaluator run playbook/officeqa-pro-v2/officeqa-pro-v2-parsed-json-simpleag
 arsi-evaluator run playbook/officeqa-pro-v2/officeqa-pro-v2-parsed-json-simpleagent.yaml
 ```
 
-`doctor` 检查配置、本机依赖和网络，执行临时下载及构建探针，不下载完整题库或语料。`--dry-run` 按现有 CLI 规则查询来源、读取题目 CSV 并输出选题 ID；它需要题库访问权限，首次可能下载约 225KB 的题目 CSV，但不下载文档语料、不构建镜像、不调用模型。
+`doctor` 检查配置、本机依赖和网络，执行临时下载及构建探针，不下载完整数据集或语料。`--dry-run` 按现有 CLI 规则查询来源、读取题目 CSV 并输出选题 ID；该操作需要数据集访问权限，首次可能下载约 225KB 的题目 CSV，但不下载文档语料、不构建镜像、不调用模型。
 
 Playbook 中的 JSON、PDF、单机和 Ray 配置均不设置题数限制，运行全部 90 题。以下命令使用[解析 JSON 全量配置](../../../playbook/officeqa-pro-v2/officeqa-pro-v2-parsed-json-full.yaml)：
 
@@ -59,14 +59,16 @@ benchmark:
     tolerance: 0
 ```
 
-| 字段 | 默认值与说明 |
-| --- | --- |
-| `corpusFormat` | 默认 `parsed-json`，也支持 `pdf`（原始 PDF，允许文本提取）；一次运行只提供一种格式，不支持纯图片输入协议 |
-| `revision` | `65a2b315780417bc50d7bfe6e5bdb904e63fda65`，必须是完整 commit SHA |
-| `cacheDir` | `${EVALUATOR_CACHE_DIR}/officeqa-pro-v2`，由 Profile 提供；相对路径以实验 YAML 所在目录为准 |
-| `hfToken` | 写为 `${HF_TOKEN}`，直接读取运行终端或 SDK `env` 提供的值；不写真实 token，不注入求解容器 |
-| `dockerExecutable` | `docker`，私有评分容器使用的 Docker 命令 |
-| `tolerance` | `0`，数值相对误差容忍值，范围 `[0, 1]`，例如 `0.01` 表示 1% |
+下表中的 `benchmark.config` 字段在使用内置 Profile 时均可省略。访问受限数据集时仍需提供有效的 Hugging Face 凭据。
+
+| 字段 | 类型 | 默认值与说明 |
+| --- | --- | --- |
+| `corpusFormat` | 字符串 | 默认 `parsed-json`，也支持 `pdf`（原始 PDF，允许文本提取）；一次运行只提供一种格式，不支持纯图片输入协议 |
+| `revision` | 字符串 | `65a2b315780417bc50d7bfe6e5bdb904e63fda65`，必须是完整 commit SHA |
+| `cacheDir` | 字符串 | `${EVALUATOR_CACHE_DIR}/officeqa-pro-v2`，由 Profile 提供；相对路径以实验 YAML 所在目录为准 |
+| `hfToken` | 字符串 | 省略时尝试读取进程环境变量 `HF_TOKEN`。写为 `${HF_TOKEN}` 时，从运行终端或 SDK `env` 读取；不写真实 token，不注入求解容器 |
+| `dockerExecutable` | 字符串 | `docker`，私有评分容器使用的 Docker 命令 |
+| `tolerance` | 数值 | `0`，数值相对误差容忍度，范围 `[0, 1]`，例如 `0.01` 表示 1% |
 
 OfficeQA Pro V2 使用 `harness`，默认用 Docker、SimpleAgent 和本地调度，每次运行一题。单题限时和默认环境准备时限各为 3600 秒。要更换 Agent，设置 [`evaluation.solver`](../solvers.zh-CN.md)。评分由题库自带的脚本完成，省略 `evaluation.verifier`，无需裁判模型。该题库不支持 local 环境。
 
@@ -80,7 +82,7 @@ JSON 格式保留官方 `document.elements` 和页面结构。公开文档位于
 
 Prompt 要求用 `<FINAL_ANSWER>…</FINAL_ANSWER>` 提交单行、简短答案，解释放在标签外。最终答案的提取、数值、货币、会计负数、单位、百分比、文本标签和列表匹配均遵循固定版本的官方脚本。`tolerance: 0` 表示数值零容忍度，不代表原始字符串逐字相等。官方函数在输入不符合其答案规则时可返回零分。
 
-打开[每题结果](../reference/results.zh-CN.md)，先看 `assessment.status`。正常判分时，`assessment.score` 为 0 或 1。`result.payload.verdict.details` 记录评分脚本版本、SHA-256、容差和语料格式。评分容器启动失败、判分超时、取消或输出无效都要单独排查。比较成绩时注明文档格式和容差。
+打开[每题结果](../reference/results.zh-CN.md)，先看 `assessment.status`。正常判分时，`assessment.score` 为 0 或 1。`result.payload.verdict.details` 记录评分脚本版本、SHA-256、容忍度和语料格式。评分容器启动失败、判分超时、取消或输出无效都要单独排查。比较成绩时注明文档格式和容忍度。
 
 默认不额外保存参考答案。要复核答案，可启用 `evaluation.includeTaskAnswer: true`，作答结束后从 `result.payload.task.answer` 查看。Agent 无法事先读取这个答案。`/workspace` 作为任务产物收集。
 
