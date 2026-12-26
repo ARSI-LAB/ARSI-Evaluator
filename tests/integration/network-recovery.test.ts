@@ -98,6 +98,26 @@ test("terminal retry keeps run ID, never redoes zero scores and updates the repo
   await value.components.store.close();
   await expect(runEngine({ ...value, signal: new AbortController().signal, resumeDirectory: directory, retryUnitIds: ["b"] })).rejects.toThrow("without a current network failure");
 });
+test("targeted recovery reruns only a crashed solver and retains completed siblings", async () => {
+  const value = await fixture();
+  const solve = value.components.solver.solve;
+  const calls: string[] = [];
+  value.components.solver.solve = async (...args) => {
+    const id = args[0].id;
+    calls.push(id);
+    if (id === "a" && calls.filter(item => item === id).length === 1)
+      throw new EvaluatorError("SOLVER_PROCESS_CRASHED", "solver terminated");
+    return solve(...args);
+  };
+  const first = await runEngine({ ...value, signal: new AbortController().signal });
+  const directory = join(value.config.experiment.output.directory, first.run.runId);
+  expect(calls.sort()).toEqual(["a", "b", "c"]);
+  await value.components.store.close();
+  const final = await runEngine({ ...value, signal: new AbortController().signal, resumeDirectory: directory, retryUnitIds: ["a"] });
+  expect(final.run.status).toBe("completed");
+  expect(final.attemptHistory).toHaveLength(4);
+  expect(calls).toEqual(["a", "b", "c", "a"]);
+});
 test("active manual request is replay-idempotent and remains in the original coordinator", async () => {
   const value = await fixture(); const solve = value.components.solver.solve;
   const held = Promise.withResolvers<void>(); const failed = Promise.withResolvers<void>();

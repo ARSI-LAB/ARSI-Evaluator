@@ -1,6 +1,6 @@
 import { PhaseTimeoutError } from "../../src/core/policies/phase-timeout.js";
 import { expect, test } from "vitest";
-import { isManualRetryEligible } from "../../src/core/recovery/manual-retry.js";
+import { isManualRetryEligible, matchesRetrySelection } from "../../src/core/recovery/manual-retry.js";
 import { isStreamTaskRetryEligible } from "../../src/domains/harness/execution/automatic-retry.js";
 import { classifyError } from "../../src/core/errors/classify.js";
 import { TaskQueue } from "../../src/core/execution/task-queue.js";
@@ -126,3 +126,14 @@ test("a crashing or malformed harness cannot turn incidental stderr into a netwo
   for (const code of ["SOLVER_PROCESS_CRASHED", "SOLVER_PROTOCOL_INVALID"])
     expect(isManualRetryEligible(failure(Object.assign(new Error("earlier tool output: ReadTimeout"), { code })))).toBe(false);
 });
+
+test.each([["SOLVER_PROCESS_CRASHED", "solve"], ["ENV_RUNTIME_ASSET_MISSING", "verify"]] as const)(
+  "requires explicit selection and no valid assessment for %s", (code, stage) => {
+    const record = failure(Object.assign(new Error("failed"), { code }), { phase: "execute", stage });
+    expect(matchesRetrySelection(record, ["a"])).toBe(true);
+    expect(matchesRetrySelection(record, [])).toBe(false);
+    expect(matchesRetrySelection(record, ["b"])).toBe(false);
+    expect(isStreamTaskRetryEligible(record)).toBe(false);
+    expect(matchesRetrySelection({ ...record, assessment: { status: "valid", score: 0, passed: false } }, ["a"])).toBe(false);
+    expect(matchesRetrySelection({ ...record, errors: [...record.errors, ...record.errors] }, ["a"])).toBe(false);
+  });

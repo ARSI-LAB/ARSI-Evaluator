@@ -530,3 +530,9 @@ test("counts distinct native rounds once when the ledger and terminal summary ar
   expect(doc.steps.filter(step => step.metrics)).toHaveLength(2);
   expect(doc.final_metrics.extra?.total_tokens).toBe(34);
 });
+
+test.each([{ signal: "SIGTERM" }, { code: 143 }, { code: 137 }])("reports a terminated empty stream as a crash: %o", async exit => {
+  const value = await context("terminated");
+  await expect(consumeJiuwenswarm(processHandle({ stdout: "", ...exit }).handle, value, ""))
+    .rejects.toMatchObject({ code: "SOLVER_PROCESS_CRASHED" });
+});

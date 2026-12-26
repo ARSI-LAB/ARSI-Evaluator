@@ -147,6 +147,8 @@ network_mode = "no-network"
 
 Shell verifier 执行数据集原有 `tests/test.sh`，优先读取 `reward.json`，其次读取 `reward.txt`。奖励映射中的值必须为有限数；非零退出码若同时产生有效奖励，保留退出码并采用奖励。没有奖励、格式错误和配置的错误哨兵按验证失败记录，不能当成普通零分。
 
+Shell verifier 启动测试前，以验证用户身份检查 `PIP_CONFIG_FILE` 和 `PIP_FIND_LINKS` 中的本地绝对路径。路径不可访问时报告 `ENV_RUNTIME_ASSET_MISSING`。不探测远端索引或单个依赖包是否可用。
+
 遇到零分，先打开[这次尝试的结果](../reference/results.zh-CN.md)，看 `assessment.status` 和 `result.payload.verdict`。再检查 `verifier/` 里的日志和奖励文件。有些脚本在依赖安装失败时也会写出 0，复核时要确认测试真的执行过。
 
 远程 Solver 也必须能向任务环境交付文件。当前 DSH 的 Dify Harness 只返回文本，没有将工作流文件同步到 EnvironmentSession；Dify Office YAML 仅展示配置组合，完整 Office 文件评测应使用 simpleagent 或具备文件操作能力的 DSH。

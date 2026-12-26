@@ -58,7 +58,8 @@ export const harnessProtocol: EvaluationProtocol<PreparedTask, HarnessResult> = 
     };
   },
   incompleteEvidence(facts, missing) {
-    const interrupted = facts.errors.some(error => error.code === "NETWORK_FAILURE") &&
+    const interrupted = facts.errors.some(error => error.code === "NETWORK_FAILURE" ||
+      (error.code === "SOLVER_PROCESS_CRASHED" && error.stage === "solve")) &&
       missing.every(file => file.kind === "trajectory" || file.kind === "session");
     const timedOut = facts.executionStatus === "timed-out" || facts.errors.some(error => error.code.endsWith("_TIMEOUT"));
     return interrupted || (!missing.length && timedOut) ? "warning" : "error";
