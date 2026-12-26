@@ -95,7 +95,13 @@ export async function combineStepTrajectories(root: string, record: Pick<Attempt
     doc.extra.revision += child?.extra.revision ?? 0;
     if (child?.extra.native_events) {
       const events = doc.extra.native_events ??= [];
-      for (const event of child.extra.native_events) events.push(event);
+      for (const event of child.extra.native_events) {
+        // Session references in the child are relative to its own trajectory.
+        if (event && typeof event === "object" && !Array.isArray(event) &&
+          event.events_file === "session.jsonl" && typeof event.event_count === "number") {
+          events.push({ ...event, events_file: "../" + step.evidencePath + "/agent/session.jsonl" });
+        } else events.push(event);
+      }
     }
     if (child?.final_metrics.total_cached_tokens !== undefined)
       doc.final_metrics.total_cached_tokens = (doc.final_metrics.total_cached_tokens ?? 0) + child.final_metrics.total_cached_tokens;

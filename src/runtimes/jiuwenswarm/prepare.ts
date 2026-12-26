@@ -308,6 +308,8 @@ export async function prepareJiuwenswarm(
               ENDPOINT_PROFILE: "openai",
             },
             inheritEnv: false,
+            // Local processes otherwise retain just a diagnostic tail during bursts.
+            outputBufferBytes: null,
             input: requestBody(input, media, session.workdir, solveContext, preparation.options.jiuwenswarmTimeoutSeconds, reasoning?.modelName),
           },
           signal,
