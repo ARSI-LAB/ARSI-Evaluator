@@ -524,6 +524,8 @@ export async function consumeJiuwenswarm(
     try {
       if (stdoutText.truncated) throw outputLimit("jiuwenswarm", "stdout exceeded " + limits.maxEnvelopeBytes + " bytes");
       if (invalid) throw invalid;
+      if (!stdoutText.text.trim() && (exit.signal !== null || exit.code === 143 || exit.code === 137))
+        throw new JiuwenswarmProtocolError("SOLVER_PROCESS_CRASHED", `jiuwenswarm terminated before producing output (${exit.signal ?? exit.code})`);
       envelope = reader.finish(stdoutText.text);
     } catch (cause) {
       if (!(cause instanceof JiuwenswarmProtocolError)) throw cause;

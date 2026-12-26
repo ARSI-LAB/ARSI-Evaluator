@@ -112,7 +112,7 @@ export function parseCommand(argv: string[], extensions: CliExtensions = { comma
   program.command("report").description("Rebuild metrics and report.md from saved results without a model API key")
     .argument("<run-dir>", "Directory containing a saved run")
     .action((directory: string) => { result = { kind: "report", directory }; });
-  network(progress(program.command("retry").description("Retry network failures within an existing run")))
+  network(progress(program.command("retry").description("Retry network failures or selected solver crashes and missing verifier assets within a run")))
     .requiredOption("--run <id-or-directory>", "Saved run ID or run directory")
     .option("--unit-id <id>", "Restrict retries to this unit; may be repeated", (value: string, previous: string[]) => [...previous, value], [])
     .option("--request-id <id>", "Idempotency identifier for this retry request")

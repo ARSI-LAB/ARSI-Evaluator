@@ -56,7 +56,9 @@ arsi-evaluator retry --run <run-directory> --unit-id terminal-bench/example --re
 
 ## 哪些失败可以补测
 
-先检查 `manifest.json` 中的 `protocol.recovery` 为 `resume`。当前尝试必须没有有效结论、没有被取消、已经确认清理，且所有错误都为 `NETWORK_FAILURE`，其中至少一项能识别出具体网络故障。发生过网络错误而最后正常判分的任务不符合条件。
+显式指定 `--unit-id` 时，若该题执行失败且唯一错误是求解阶段的 `SOLVER_PROCESS_CRASHED` 或验证阶段的 `ENV_RUNTIME_ASSET_MISSING`，确认清理后也可补测。先修复原因再提交请求。自动重试和未指定题目的请求均不包含这两类失败。
+
+先检查 `manifest.json` 中的 `protocol.recovery` 为 `resume`。当前尝试必须没有有效结论、没有被取消、已经确认清理，且网络补测要求所有错误都为 `NETWORK_FAILURE`，其中至少一项能识别出具体网络故障。发生过网络错误而最后正常判分的任务不符合条件。
 
 | 操作 | 可以补测的证据 | 不能据此补测 |
 | --- | --- | --- |

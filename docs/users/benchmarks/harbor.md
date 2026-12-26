@@ -147,6 +147,8 @@ Plugin authors set `EnvironmentSpec.network` to `{ kind: "allowlist", allowedHos
 
 Shell verifiers execute dataset `tests/test.sh`, preferring `reward.json` over `reward.txt`. Reward map values must be finite. A nonzero exit with valid reward preserves both exit code and reward. Missing/malformed rewards and configured error sentinels are verification failures rather than ordinary zeros.
 
+Before the test starts, the shell verifier checks access to absolute local paths in `PIP_CONFIG_FILE` and `PIP_FIND_LINKS` as the verifier user. An inaccessible path produces `ENV_RUNTIME_ASSET_MISSING`. Remote indexes and individual package availability are not probed.
+
 For a zero score, inspect `assessment.status` and `result.payload.verdict` in the [attempt record](../reference/results.md). Then check the logs and reward files under `verifier/`. Some scripts write zero even when dependency installation fails. Verify that the tests actually ran.
 
 Remote solvers must deliver files into the environment. Dify Harness currently returns text without syncing workflow files to EnvironmentSession. Dify Office YAML demonstrates configuration only; full Office file evaluation requires simpleagent or file-capable DSH.

@@ -18,7 +18,7 @@ import { onDemand, type DispatchEntry, type UnitPreparation } from "../preparati
 
 import { resolveRunStatus } from "../results/unit-result-resolver.js";
 import { TaskQueue } from "./task-queue.js";
-import { isManualRetryEligible } from "../recovery/manual-retry.js";
+import { isManualRetryEligible, matchesRetrySelection } from "../recovery/manual-retry.js";
 import { assertResumePluginVersions, planResume } from "../recovery/resume.js";
 import { ResumeError } from "../recovery/resume-error.js";
 import { enumerateSelectedUnits } from "../selection/task-selection.js";
@@ -61,7 +61,7 @@ async function admitRetryRequests(
   try {
     const records = (await store.snapshot()).records;
     for (const request of requests) {
-      for (const record of records.filter(item => isManualRetryEligible(item) && (!request.unitIds.length || request.unitIds.includes(item.key.unitId)))) {
+      for (const record of records.filter(item => matchesRetrySelection(item, request.unitIds))) {
         const original = originals.get(record.key.unitId);
         const reservation = original ? queue.reserve(onDemand({ ...original, attemptId: randomUUID() }), record.key.attemptId) : undefined;
         if (reservation) {
@@ -70,7 +70,7 @@ async function admitRetryRequests(
         }
       }
       request.status = Object.keys(request.bindings).length ? "accepted" : "rejected";
-      request.message = request.status === "rejected" ? "No eligible idle network failures" : "Admitted by coordinator";
+      request.message = request.status === "rejected" ? "No eligible idle failures" : "Admitted by coordinator";
     }
     return {
       commit: () => {
@@ -253,8 +253,8 @@ export async function executeEngine({
   if (retryRequestId && components.store.controlDirectory) {
     await retryControl.claim(components.store.controlDirectory, retryRequestId, async () => {
       const bindings: Record<string, string> = {};
-      for (const record of (await components.store.snapshot()).records.filter(isManualRetryEligible))
-        if (!retryUnitIds || retryUnitIds.includes(record.key.unitId)) bindings[record.key.unitId] = record.key.attemptId;
+      for (const record of (await components.store.snapshot()).records.filter(item => matchesRetrySelection(item, retryUnitIds ?? [])))
+        bindings[record.key.unitId] = record.key.attemptId;
       return bindings;
     });
   }
@@ -292,8 +292,8 @@ export async function executeEngine({
     return await components.store.snapshot();
   }
   const current = previous ? (await components.store.snapshot()).records : [];
-  const eligible = new Map(current.filter(isManualRetryEligible).map(record => [record.key.unitId, record.key.attemptId]));
-  if (retryUnitIds?.some(id => !eligible.has(id))) throw new Error("Retry selection contains a task without a current network failure");
+  const eligible = new Map(current.filter(item => matchesRetrySelection(item, retryUnitIds ?? [])).map(record => [record.key.unitId, record.key.attemptId]));
+  if (retryUnitIds?.some(id => !eligible.has(id))) throw new Error("Retry selection contains a task without a current network failure or eligible explicit recovery");
   const restart = retryUnitIds ? new Set(retryUnitIds) : sourceWasLocked ? new Set(resume!.restartUnitIds) : null;
   const originals = new Map<string, UnitJob>(selected.map((ref, i) => [ref.id, {
     unit: manifest.units[i]!,
@@ -445,7 +445,7 @@ export async function executeEngine({
         if (expected) {
           const current = components.store.currentUnitResult ? await components.store.currentUnitResult(job.unitId)
             : (await components.store.snapshot()).records.find(record => record.key.unitId === job.unitId);
-          if (!current || current.key.attemptId !== expected || !isManualRetryEligible(current)) { retry.discard(job); continue; }
+          if (!current || current.key.attemptId !== expected || !isManualRetryEligible(current, true)) { retry.discard(job); continue; }
         }
         if (preparation.state === "on-demand" && originals.get(job.unitId)?.attemptId !== job.attemptId) {
           const prepared = await prepareRetryTask(job, {
