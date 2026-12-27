@@ -1,5 +1,8 @@
 import { expect, test } from "vitest";
 import { removeDockerContainer, stopDockerContainer } from "../../src/infrastructure/containers/cleanup.js";
+import { recoverDockerAttempts } from "../../src/infrastructure/containers/recovery.js";
+import { restoreInterruptedDockerLogs } from "../../src/infrastructure/containers/log-recovery.js";
+import { dockerAttemptLabels } from "../../src/infrastructure/containers/attempt-labels.js";
 import type { DockerCommand } from "../../src/infrastructure/containers/runtime-contract.js";
 
 const id = "a".repeat(64);
@@ -10,7 +13,7 @@ test("stops the namespace with a grace period before deleting it", async () => {
   const calls: string[][] = [];
   const command: DockerCommand = async args => { calls.push(args); return output; };
   await removeDockerContainer(command, id, new AbortController().signal);
-  expect(calls).toEqual([["stop", "--time", "2", id], ["rm", "--force", id]]);
+  expect(calls).toEqual([["stop", "--time", "2", id], ["rm", "--force", "--volumes", id]]);
 });
 
 test("confirms deletion when a timed-out Docker client lost the response", async () => {
@@ -63,6 +66,39 @@ test("allows an asynchronous daemon removal to settle beyond the first three rep
   };
   await removeDockerContainer(command, id, new AbortController().signal, limits);
   expect(confirmations).toBe(4);
+});
+
+const key = { runId: "run", unitId: "unit", attemptId: "attempt" };
+
+test.each([restoreInterruptedDockerLogs, recoverDockerAttempts])(
+  "a late removal between ps and inspect is accepted only for the selected ID (%#)",
+  async recover => {
+    const listed = id.slice(0, 12);
+    const inspect = (reason: string): DockerCommand => async args => {
+      if (args[0] === "ps") return { stdout: listed, stderr: "" };
+      if (args[0] === "inspect") throw new Error(reason);
+      throw new Error("Unexpected mutation of a missing resource");
+    };
+    const signal = AbortSignal.timeout(5_000);
+    await expect(recover(inspect("Error: No such object: " + listed), [key], signal)).resolves.toBeUndefined();
+    for (const reason of ["lost Docker connection", "No such container: another-id"])
+      await expect(recover(inspect(reason), [key], signal)).rejects.toThrow(reason);
+  },
+);
+
+test("recovery reconciles a lost rm reply and keeps the anonymous volume flag", async () => {
+  const calls: string[][] = [];
+  const command: DockerCommand = async args => {
+    calls.push(args);
+    if (args[0] === "ps") return { stdout: id, stderr: "" };
+    if (args[0] === "inspect")
+      return { stdout: JSON.stringify([{ Config: { Labels: dockerAttemptLabels(key, "solve") } }]), stderr: "" };
+    if (args[0] === "rm") throw new Error("lost Docker response");
+    if (args[0] === "container") throw new Error("No such container: " + id);
+    return output;
+  };
+  await recoverDockerAttempts(command, [key], AbortSignal.timeout(5_000));
+  expect(calls.slice(-2)).toEqual([["rm", "--force", "--volumes", id], ["container", "inspect", id, "--format", "{{.Id}}"]]);
 });
 
 test("honors cancellation before starting cleanup", async () => {

@@ -1,4 +1,4 @@
-import { scanTree } from "../../shared/resource-tree.mjs";
+import { checkNativeSettings, scanTree } from "../../shared/resource-tree.mjs";
 import { posix } from "node:path";
 import ignore from "ignore";
 
@@ -111,7 +111,7 @@ export async function inspectPiInventory(root, expected, visitFile) {
         if (!rest.length) throw new Error("Expected a Pi extension package");
         if (!packages.has(name)) packages.set(name, undefined);
         if (rest.join("/") === "package.json") packages.set(name, parsePiDocument(content, path));
-      } else if (path === "settings.json") parsePiDocument(content, path);
+      } else if (path === "settings.json") checkNativeSettings(parsePiDocument(content, path), path);
       await visitFile?.(path, content, executable);
     });
   const extensions = [];

@@ -21,6 +21,7 @@ import { loadAttachments, requireInputModalities } from "../multimodal/input.js"
 import type { ModelConfig } from "../../core/contracts/config.js";
 import { assertDifyFileWorkflow } from "./multimodal.js";
 import { assertDifyModelCapabilities } from "./model-capabilities.js";
+import { createPrivateState } from "../shared/native-state.js";
 import { attachmentModalities } from "../../core/validation/multimodal.js";
 
 export async function prepareDify(
@@ -42,11 +43,12 @@ export async function prepareDify(
       "ENV_RUNTIME_INSTALL_FAILED",
       "Dify requires an environment-prepared runtime",
     );
-  const execute = (apiKey: string, appId: string, receipt?: { installationId: string; reused: boolean }) => {
+  const execute = async (apiKey: string, appId: string, receipt?: { installationId: string; reused: boolean }) => {
     const local = runtime.persistent;
     const path = local ? join : posix.join;
+    const native = await createPrivateState(session, context.signal);
     return preparedAttempt(
-      async () => {},
+      native.release,
       async (input, solveSignal) => {
         if (input.mcpServers?.length || input.skillsDirectories?.length) {
           throw new EvaluatorError(
@@ -81,7 +83,7 @@ export async function prepareDify(
             executable: local ? process.execPath : "node",
             args: [path(runtime.root, "dify", "runner.mjs")],
             cwd: session.workdir,
-            env: local ? runtimeProcessEnvironment() : {},
+            env: local ? runtimeProcessEnvironment(native.env) : native.env,
             inheritEnv: false,
             input: Buffer.from(
               `${JSON.stringify({

@@ -61,7 +61,7 @@ test.skipIf(!dockerEnabled || !hostUv)(
       const manifest = await buildFileManifest(context, []);
       const sourceHash = fingerprintConfig(manifest.files as unknown as JsonValue);
 
-      const installation = await jiuwenswarmEnvironmentInstallation(fixtureBundle, "docker", signal, JIUWENSWARM_MIN_VERSION);
+      const installation = await jiuwenswarmEnvironmentInstallation(true, signal, JIUWENSWARM_MIN_VERSION);
       const environment = new DockerEnvironment({ platform: "linux/amd64" });
       const session = await environment.prepare(
         {
@@ -119,7 +119,7 @@ test.skipIf(!dockerEnabled || !hostUv)(
             harnessVersion: JIUWENSWARM_MIN_VERSION,
             runtimeIdentity: session.runtime?.identity,
           });
-          expect(recorded.home).toMatch(/^\/opt\/evaluator-agent\/state\/[a-f0-9]{24}$/u);
+          expect(recorded.home).toMatch(/^\/opt\/evaluator-agent\/state\/native\/attempt-[0-9]+-[a-f0-9]{24}$/u);
 
           // The baked venv must really execute the headless CLI in the container.
           const help = await collect(

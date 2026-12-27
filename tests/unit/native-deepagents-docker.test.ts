@@ -37,6 +37,7 @@ function fakeSession(options: SessionOptions = {}): {
     ...(options.modelEndpoint === undefined ? {} : { modelEndpoint: options.modelEndpoint }),
     start: async spec => {
       started.push(spec);
+      if (spec.executable === "node" && spec.args[0] === "-e") return fakeHandle({});
       if (spec.args[0]?.endsWith("install.mjs")) {
         return fakeHandle({
           stdout: `${JSON.stringify({
@@ -59,8 +60,9 @@ function fakeSession(options: SessionOptions = {}): {
       }
       throw new Error(`unexpected command: ${spec.executable} ${spec.args.join(" ")}`);
     },
-    upload: async () => {
-      throw new Error("upload must not be called: the bundle is baked into the image");
+    upload: async (source, target) => {
+      expect(target).toMatch(/^\/opt\/evaluator-agent\/state\/candidate-[a-f0-9-]{36}$/u);
+      expect((await verifyResources(source, "deepagents")).digest).toBe((await verifyResources(fixtureBundle, "deepagents")).digest);
     },
     ...sessionDefaults(),
   };
@@ -102,6 +104,8 @@ describe.skipIf(process.platform === "win32")("native deepagents local preparati
       const prepared = await solver.prepare(session, attemptContext({ root, execution: join(root, "agent") }));
       await prepared.dispose?.(signal);
       const install = started.find(command => command.args[0]?.endsWith("install.mjs"));
+      expect(install?.env?.HOME).toContain("attempt-");
+      expect(install?.env?.HOME).not.toBe(install?.args[2]);
       expect(install?.env?.PYTHON_BIN).toBe(source === "python" ? "python3.12" : undefined);
       expect(install?.env?.UV_BIN).toBe(source === "uv" ? "uv" : undefined);
     } finally {
@@ -123,7 +127,7 @@ describe("native deepagents docker preparation", () => {
     }
   });
 
-  it("verifies the baked bundle, records installation evidence and returns the container solve handle", async () => {
+  it("verifies the uploaded graph, records installation evidence and returns the container solve handle", async () => {
     const { signal, attemptContext } = preparationContext();
     const digest = (await verifyResources(fixtureBundle,"deepagents")).digest;
     const { session, started, solveSpec } = fakeSession({
@@ -149,6 +153,7 @@ describe("native deepagents docker preparation", () => {
       const verify = started.find(spec => spec.args[0]?.endsWith("install.mjs"));
       expect(verify?.executable).toBe("node");
       expect(verify?.args[0]).toBe("/opt/evaluator-agent/deepagents/assets/install.mjs");
+      expect(verify?.args[1]).toMatch(/^\/opt\/evaluator-agent\/state\/candidate-[a-f0-9-]{36}$/u);
       expect(verify?.args).toContain(digest);
       expect(verify?.cwd).toBe("/opt/evaluator-agent");
 
@@ -160,7 +165,7 @@ describe("native deepagents docker preparation", () => {
       expect(solve?.args).toEqual([
         "/opt/evaluator-agent/deepagents/runner.py",
         "--graph-dir",
-        "/opt/evaluator-agent/resources",
+        verify?.args[1],
         "--factory-module",
         "agent.py",
         "--json",
@@ -174,7 +179,12 @@ describe("native deepagents docker preparation", () => {
         EVALUATOR_RELAY_NODE: "node",
         EVALUATOR_RELAY_OUTPUT_DIR: "/logs/agent",
         OPENAI_API_KEY: "secret-key",
-        HOME: "/tmp",
+        HOME: expect.stringMatching(/^\/opt\/evaluator-agent\/state\/native\/attempt-/),
+        USERPROFILE: solve?.env.HOME,
+        XDG_CONFIG_HOME: solve?.env.HOME + "/config",
+        XDG_DATA_HOME: solve?.env.HOME + "/data",
+        XDG_CACHE_HOME: expect.stringMatching(/^\/opt\/evaluator-agent\/state\/scratch\//),
+        TMPDIR: expect.stringMatching(/^\/opt\/evaluator-agent\/state\/scratch\//),
         PATH: "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
         SSL_CERT_FILE: "/opt/evaluator-agent/deepagents/home/lib/python3.12/site-packages/certifi/cacert.pem",
       });

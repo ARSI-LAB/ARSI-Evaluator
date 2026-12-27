@@ -1,7 +1,7 @@
 import { selectedCli } from "./runtimes/shared/assets/selected-cli.mjs";
 import { recordSelectedCli } from "./runtimes/shared/assets/selected-cli.mjs";
 import { stageAuthentication, officialEnvironment } from "./runtimes/shared/assets/native-auth.mjs";
-import { nativeMcpConfig, stagePlugins, pluginCommand, localMarketplace, stageHomeFiles, stageSolverSkills, stageSkills, taskServers } from "./runtimes/shared/assets/task-resources.mjs";
+import { createCliHome, nativeMcpConfig, stagePlugins, pluginCommand, localMarketplace, stageHomeFiles, stageSolverSkills, stageSkills, taskServers } from "./runtimes/shared/assets/task-resources.mjs";
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { mkdir, rm, writeFile } from "node:fs/promises";
@@ -14,7 +14,7 @@ const input = JSON.parse(readFileSync(0, "utf8"));
 recordSelectedCli(import.meta.dirname, input.outputDir);
 const { apiKey, api, baseUrl, model, inputModalities, maxTokens, contextWindow, reasoningEffort, prompt, token, media = [], toolPolicy = {} } = input;
 const settings = join(home, ".zcode", "cli");
-await mkdir(home, { mode: 0o700 });
+await createCliHome(home);
 let relay;
 let resources;
 try {

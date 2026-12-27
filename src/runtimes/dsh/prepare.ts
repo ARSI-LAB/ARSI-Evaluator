@@ -16,6 +16,8 @@ import type { AttemptContext } from "../../core/contracts/component.js";
 import { canonicalJson } from "../../core/results/run-manifest.js";
 import { RuntimeError, cliJson, cliOutput } from "../shared/runtime-process.js";
 import type { ResourceIdentity } from "../shared/resource-tree.mjs";
+import { uploadCandidate } from "../shared/candidate-upload.js";
+import { inspect } from "./assets/resources.mjs";
 import { DSH_VERSION } from "./runtime.js";
 
 import { DSH_AUTH_ENV, DSH_ENDPOINT_PROVIDER, dshModelPatch, dshPermissionPatch, dshSdkPatch } from "./model.js";
@@ -34,12 +36,6 @@ export async function prepareDsh(
 ): Promise<PreparedSolver> {
   preparation = { ...preparation, model: await resolveModelInput(preparation.model) };
   const runtime = session.runtime!;
-  const stateRoot = runtime.stateRoot;
-  if (stateRoot === undefined)
-    throw new RuntimeError(
-      "ENV_RUNTIME_INSTALL_FAILED",
-      "runtime requires an environment-prepared state directory",
-    );
   const local = runtime.persistent;
   const path = local ? join : posix.join;
   const node = local ? process.execPath : "node";
@@ -74,7 +70,7 @@ export async function prepareDsh(
     .digest("hex");
   const configuredHome = local ? preparation.options.dshhome : undefined;
   const customHome = configuredHome !== undefined;
-  const { state, release } = await attemptHome(stateRoot, local, identity, context.signal, configuredHome);
+  const { state, env: native, release } = await attemptHome(session, context.signal, identity, configuredHome);
   const home = state;
   let dsh = preparation.dshEntry ? path(runtime.root, preparation.dshEntry)
     : path(runtime.root, "node_modules", "@deepseek-ai", "dsh", "lib", "bin.js");
@@ -86,8 +82,7 @@ export async function prepareDsh(
   const env = {
     ...systemEnv,
     PATH: `${path(runtime.root, "node_modules", ".bin")}${local ? delimiter : ":"}${hostPath}`,
-    HOME: home,
-    USERPROFILE: home,
+    ...native,
     DSH_BIN: dsh,
     DSH_HOME: home,
     DSH_PERMISSION_MODE: "danger-full-access",
@@ -106,13 +101,13 @@ export async function prepareDsh(
     const outputHook = path(runtime.root, "dsh-output-hook.mjs");
     if (local && preparation.localDsh) dsh = await localDshLauncher(preparation.localDsh, state, outputHook);
     env.DSH_BIN = dsh;
-    const resources = local || !preparation.path ? preparation.path ?? "" : path(state, "resources");
+    const resources = local || !preparation.path ? preparation.path ?? ""
+      : await uploadCandidate(session, preparation.path, inspect, candidate, context.signal);
     const profileText = !preparation.path ? undefined : await readFile(join(preparation.path, "cordis.patch.yml"), "utf8").catch((error: NodeJS.ErrnoException) => {
       if (error.code !== "ENOENT") throw error;
       return undefined;
     });
     const profileFields = profileText === undefined ? [] : parseDshFields(profileText, true);
-    if (!local && preparation.path) await session.upload(preparation.path, resources, context.signal);
     const staged = await cliJson(start, command([resources, home, candidate.digest, profile]), context.signal);
     const { plugins } = checkStagedDigest(candidate, staged);
     const installed = { ...candidate, home, profile, pluginsStaged: plugins };

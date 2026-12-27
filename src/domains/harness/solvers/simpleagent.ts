@@ -1,4 +1,7 @@
 import { inspect } from "../../../runtimes/pi/assets/resources.mjs";
+import { piDockerRuntime, type piDockerOptions } from "../../../runtimes/pi/runtime.js";
+import { uploadCandidate } from "../../../runtimes/shared/candidate-upload.js";
+import { cliOutput } from "../../../runtimes/shared/runtime-process.js";
 import { parseAgentOptions, type AgentLimits } from "./agent-limits.js";
 import { loadAttachments } from "../../../runtimes/multimodal/input.js";
 import type { ErrorCode } from "../../../core/errors/registry.js";
@@ -24,6 +27,7 @@ import { expectNonEmptyString, expectRecord, rejectUnknown } from "../../../core
 import { sessionToolPolicy, parseWebToolNames, toolPolicyProvenance, type SolverToolPolicy, type WebToolNames } from "../../../runtimes/shared/solver-tool-policy.js";
 import { parseRuntimeSource, type RuntimeSource } from "../../../runtimes/shared/runtime-source.js";
 import type { PiSdkSelection } from "../../../runtimes/pi/sdk-source.js";
+import { createPrivateState } from "../../../runtimes/shared/native-state.js";
 
 export class SimpleAgentError extends Error {
   constructor(
@@ -92,6 +96,7 @@ function mappedModel(session: EnvironmentSession, model: ModelConfig): ModelConf
 export class SimpleAgentSolver implements Solver {
   readonly inputModalities = ["text", "image"] as const;
   private staged: Promise<StagedPiResources> | undefined;
+  private candidate?: ReturnType<typeof inspect>;
 
   constructor(
     private readonly model: ModelConfig,
@@ -100,13 +105,14 @@ export class SimpleAgentSolver implements Solver {
     private readonly toolPolicy?: ShellToolPolicy,
     private readonly policy: SolverToolPolicy & WebToolNames = {},
     private readonly selectedSdk?: PiSdkSelection,
+    private readonly docker?: ReturnType<typeof piDockerOptions>,
   ) {
     if (resources || Object.keys(policy).length > 0 || selectedSdk !== undefined) {
       this.provenance = async signal => {
         signal.throwIfAborted();
         const staged = await this.stage(signal);
         const resources = staged
-          ? { solverResourceContent: (await inspect(staged.resourcePath)).digest }
+          ? { solverResourceContent: (await (this.candidate ??= inspect(staged.resourcePath))).digest }
           : {};
         if (selectedSdk) {
           const selected = await selectedSdk.get(await this.baseInstallation(signal), signal);
@@ -144,7 +150,9 @@ export class SimpleAgentSolver implements Solver {
   }
 
   private baseInstallation(signal: AbortSignal): Promise<RuntimeInstallation> {
-    return this.stage(signal).then(staged => createPiRuntimeInstallation(signal, staged));
+    return this.stage(signal).then(staged => this.docker
+      ? piDockerRuntime(signal, staged, this.docker.buildWithResources)
+      : createPiRuntimeInstallation(signal, staged));
   }
 
   /** Stage once per command; the Registry releases the copy after all attempts. */
@@ -155,13 +163,15 @@ export class SimpleAgentSolver implements Solver {
 
   async prepare(session: EnvironmentSession, context: AttemptContext): Promise<PreparedSolver> {
     const runner = this.runner(session, context.signal);
+    const resources = await this.extensions(session, context.signal);
     return {
-      solve: (input, solveContext) => this.execute(input, session, runner, solveContext),
+      solve: (input, solveContext) => this.execute(input, session, runner, solveContext, resources),
     };
   }
 
   async solve(input: PublicTask, session: EnvironmentSession, context: AttemptContext): Promise<SolveResult> {
-    return await this.execute(input, session, this.runner(session, context.signal), context);
+    const prepared = await this.prepare(session, context);
+    return prepared.solve(input, context);
   }
 
   private runner(session: EnvironmentSession, signal: AbortSignal): string {
@@ -181,16 +191,27 @@ export class SimpleAgentSolver implements Solver {
       : posix.join(runtime.root, "dist", "runtimes", "pi", "runner.js");
   }
 
-  /** Extension entry paths inside the target environment, or undefined without resources. */
-  private async extensions(session: EnvironmentSession, signal: AbortSignal): Promise<string[] | undefined> {
+  private async extensions(session: EnvironmentSession, signal: AbortSignal) {
     const staged = await this.stage(signal);
-    if (staged === undefined) return undefined;
+    if (staged === undefined) return {};
     const runtime = session.runtime;
     if (!runtime || typeof runtime.root !== "string" || runtime.root === "") {
       throw new SimpleAgentError("ENV_RUNTIME_INSTALL_FAILED", "simpleagent requires an environment-prepared runtime");
     }
     const joinTarget = local(session) ? join : posix.join;
-    return staged.entries.map(entry => joinTarget(runtime.root, "resources", entry));
+    let piResourcesDir = joinTarget(runtime.root, "resources");
+    if (!local(session)) {
+      const candidate = await (this.candidate ??= inspect(staged.resourcePath));
+      piResourcesDir = await uploadCandidate(session, staged.resourcePath, inspect, candidate, signal);
+      // SimpleAgent reads the original layout directly and has no Pi installation step.
+      await cliOutput(session.start.bind(session), {
+        executable: "node", cwd: runtime.root, env: {}, inheritEnv: false, input: null,
+        args: ["-e", "import('./pi/assets/resources.mjs').then(({inspect}) => inspect(process.argv[1], process.argv[2]))",
+          piResourcesDir, candidate.digest],
+      }, signal);
+    }
+    const extensions = staged.entries.map(entry => joinTarget(piResourcesDir, entry));
+    return { piResourcesDir, ...(extensions.length ? { extensions } : {}) };
   }
 
   private async execute(
@@ -198,6 +219,7 @@ export class SimpleAgentSolver implements Solver {
     session: EnvironmentSession,
     runner: string,
     context: AttemptContext,
+    resources: { piResourcesDir?: string; extensions?: string[] },
   ): Promise<SolveResult> {
     if (this.resources === undefined && this.policy.subagent === "disabled") {
       context.warning?.({
@@ -205,7 +227,6 @@ export class SimpleAgentSolver implements Solver {
         message: "simpleagent: subagent: disabled has no built-in capability to turn off. The policy still applies to workspace extensions.",
       });
     }
-    const extensions = await this.extensions(session, context.signal);
     const toolAccess = sessionToolPolicy("simpleagent", this.policy, session);
     const runnerInput = projectRunnerInput({
       ...(input.attachments?.length ? { media: await loadAttachments(input, session, context) } : {}),
@@ -218,24 +239,26 @@ export class SimpleAgentSolver implements Solver {
       ...(this.toolPolicy === undefined ? {} : { toolPolicy: this.toolPolicy }),
       toolAccess,
       ...piFetchOptions(toolAccess, session.executionNetwork),
-      ...(extensions?.length ? { extensions } : {}),
-      ...(extensions && session.runtime?.root ? {piResourcesDir:(local(session)?join:posix.join)(session.runtime.root,"resources")} : {}),
+      ...resources,
     });
-    const handle = await session.start(
-      {
-        executable: local(session) ? process.execPath : "node",
-        args: [runner],
-        cwd: session.workdir,
-        env: {},
-        input: Buffer.from(`${JSON.stringify(runnerInput)}\n`, "utf8"),
-      },
-      context.signal,
-    );
+    const native = await createPrivateState(session, context.signal);
     try {
+      const handle = await session.start(
+        {
+          executable: local(session) ? process.execPath : "node",
+          args: [runner],
+          cwd: session.workdir,
+          env: { ...native.env, PI_CODING_AGENT_DIR: native.env.XDG_CONFIG_HOME },
+          input: Buffer.from(`${JSON.stringify(runnerInput)}\n`, "utf8"),
+        },
+        context.signal,
+      );
       return await consumePiRunner(handle, this.auth.value, join(context.paths.execution, "stderr.log"), context.signal, context.warning, context.activity);
     } catch (error) {
       if (error instanceof PiRunnerError) throw new SimpleAgentError(error.code, error.message.replace(`${error.code}: `, ""), { cause: error });
       throw error;
+    } finally {
+      await native.release();
     }
   }
 }

@@ -14,7 +14,7 @@ vi.mock("../../src/infrastructure/containers/command.js", () => ({ runDockerComm
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 
-async function fixture() {
+async function fixture(failStart = false) {
   const root = await mkdtemp(join(tmpdir(), "docker-preparation-cleanup-"));
   const cache = join(root, "cache");
   vi.stubEnv("EVALUATOR_CACHE_DIR", cache);
@@ -35,6 +35,7 @@ async function fixture() {
       else stdout = format === "{{.Os}}/{{.Architecture}}" ? "linux/amd64" : digest;
     }
     else if (args[0] === "create") stdout = id;
+    else if (args[0] === "start" && failStart) throw new Error("fixture startup failure");
     else if (args[0] === "inspect") stdout = "[]";
     else if (args[0] === "exec" && args.includes("process.stdout.write(process.platform + '/' + process.arch)")) stdout = "linux/x64";
     else if (args[0] === "exec" && args[8] === "workdir") stdout = JSON.stringify(args[10]);
@@ -74,7 +75,7 @@ test.each([false, true])("Compose preparation releases its gateway even when pro
     else await expect(result).rejects.toBe(primary);
     const volume = calls.find(args => args[0] === "volume" && args[1] === "create")?.at(-1);
     expect(volume).toBeTypeOf("string");
-    expect(calls).toContainEqual(["rm", "--force", id]);
+    expect(calls).toContainEqual(["rm", "--force", "--volumes", id]);
     expect(calls.at(-1)).toEqual(["volume", "rm", "--force", volume]);
     expect(await leaseCount()).toBe(0);
   } finally { await rm(root, { recursive: true, force: true }); }
@@ -125,6 +126,22 @@ test("a missing prepared sidecar fails before Compose starts or Docker pulls an 
     await expect(new DockerEnvironment().prepare({ ...spec, prepared, services: { api: { image: "fixture/api", properties: {} } } },
       paths, executionAccess, AbortSignal.timeout(5_000))).rejects.toMatchObject({ code: "ENV_PREPARED_IMAGE_LOST" });
     expect(calls.some(args => ["compose", "create", "pull", "build"].includes(args[0]!))).toBe(false);
+    expect(await leaseCount()).toBe(0);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("failed tmpfs startup releases the image lease and every anonymous container volume", async () => {
+  const { root, paths, calls, id, digest, spec, prepared, leaseCount } = await fixture(true);
+  const runtime = { root: "/opt/evaluator-agent", stateRoot: "/opt/evaluator-agent/state", persistent: false, identity: "fixture" };
+  try {
+    const environment = new DockerEnvironment({ runtimeState: { storage: "tmpfs", size: "64MiB" } });
+    await expect(environment.prepare({ ...spec,
+      prepared: { ...prepared, solverImage: { image: digest, digest, runtime } },
+    }, paths, executionAccess, AbortSignal.timeout(5_000))).rejects.toThrow(/fixture startup failure/);
+    const create = calls.find(args => args[0] === "create");
+    expect(create).toContain("--tmpfs");
+    expect(create).toContain("/opt/evaluator-agent/state/native:rw,exec,nosuid,nodev,size=67108864,mode=1777");
+    expect(calls).toContainEqual(["rm", "--force", "--volumes", id]);
     expect(await leaseCount()).toBe(0);
   } finally { await rm(root, { recursive: true, force: true }); }
 });

@@ -10,7 +10,7 @@ export async function stopDockerContainer(
   command: DockerCommand,
   id: string,
   signal: AbortSignal,
-  limits: { commandMs?: number; inspectMs?: number; retryDelayMs?: number } = {},
+  limits: { commandMs?: number; inspectMs?: number; retryDelayMs?: number; allowMissing?: boolean } = {},
 ): Promise<void> {
   const failures: unknown[] = [];
   const budget = AbortSignal.any([signal, AbortSignal.timeout(50_000)]);
@@ -21,7 +21,10 @@ export async function stopDockerContainer(
         signal: AbortSignal.any([budget, AbortSignal.timeout(limits.commandMs ?? 10_000)]),
       });
       return;
-    } catch (error) { failures.push(error); }
+    } catch (error) {
+      if (limits.allowMissing && missingDockerContainer(error, id)) return;
+      failures.push(error);
+    }
     signal.throwIfAborted();
     try {
       const response = await command(["container", "inspect", id, "--format", "{{json .State}}"], {
@@ -30,7 +33,10 @@ export async function stopDockerContainer(
       const state: unknown = JSON.parse(response.stdout);
       if (state !== null && typeof state === "object" && "Running" in state && state.Running === false
         && "Pid" in state && state.Pid === 0 && "Status" in state && state.Status === "exited") return;
-    } catch (error) { failures.push(error); }
+    } catch (error) {
+      if (limits.allowMissing && missingDockerContainer(error, id)) return;
+      failures.push(error);
+    }
     if (budget.aborted) break;
     if (index < 2) await delay(limits.retryDelayMs ?? 1_000, undefined, { signal: budget });
   }
@@ -42,13 +48,16 @@ class DockerCleanupError extends Error {
   readonly code: ErrorCode = "CLEANUP_FAILED";
 }
 
-function missingContainer(error: unknown): boolean {
-  return error instanceof Error && /No such (?:container|object):/iu.test(error.message);
+export function missingDockerContainer(error: unknown, id: string): boolean {
+  if (!(error instanceof Error)) return false;
+  const missing = /No such (?:container|object):\s*(\S+)/iu.exec(error.message)?.[1];
+  return missing === id || Boolean(missing && /^[a-f0-9]{64}$/u.test(missing) && id.length >= 12 && missing.startsWith(id));
 }
 
 async function attempt(
   command: DockerCommand,
   args: string[],
+  id: string,
   parent: AbortSignal,
   timeoutMs: number,
   label: string,
@@ -56,9 +65,9 @@ async function attempt(
   const signal = AbortSignal.any([parent, AbortSignal.timeout(timeoutMs)]);
   const started = performance.now();
   try {
-    await command(args, { signal });
+    await command([...args, id], { signal });
   } catch (cause) {
-    if (missingContainer(cause)) return;
+    if (missingDockerContainer(cause, id)) return;
     throw new Error(`${label} failed after ${Math.round(performance.now() - started)}ms`, { cause });
   }
 }
@@ -85,7 +94,7 @@ export async function removeDockerContainer(
   try {
     // Give PID 1 a chance to exit before Docker falls back to SIGKILL. A stopped
     // namespace is still the boundary, including writers outside tracked groups.
-    await attempt(command, ["stop", "--time", CONTAINER_STOP_GRACE_SECONDS, id], cleanupSignal, Math.min(commandMs, 5_000), `stop container ${id}`);
+    await attempt(command, ["stop", "--time", CONTAINER_STOP_GRACE_SECONDS], id, cleanupSignal, Math.min(commandMs, 5_000), `stop container ${id}`);
   } catch (error) {
     failures.push(error);
   }
@@ -93,7 +102,7 @@ export async function removeDockerContainer(
     signal.throwIfAborted();
     if (cleanupSignal.aborted) throw failed();
     try {
-      await attempt(command, ["rm", "--force", id], cleanupSignal, commandMs, `remove container ${id}`);
+      await attempt(command, ["rm", "--force", "--volumes"], id, cleanupSignal, commandMs, `remove container ${id}`);
       return;
     } catch (error) {
       failures.push(error);
@@ -107,7 +116,7 @@ export async function removeDockerContainer(
     } catch (error) {
       // Only an explicit NotFound is confirmation. Connection errors, timeouts,
       // and a container still marked removing must never count as cleanup.
-      if (missingContainer(error)) return;
+      if (missingDockerContainer(error, id)) return;
       failures.push(new Error(`confirm removal of container ${id} failed`, { cause: error }));
     }
     if (index < 7) {

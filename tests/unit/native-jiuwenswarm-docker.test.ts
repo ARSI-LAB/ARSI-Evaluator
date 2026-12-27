@@ -13,6 +13,7 @@ type SessionOptions = {
   verifyDigest?: string;
   probeOutput?: string;
   persistent?: boolean;
+  version?: string;
   modelEndpoint?: { baseUrl: string; originEndpoint: string };
 };
 
@@ -40,8 +41,9 @@ function fakeDockerSession(options: SessionOptions = {}): {
     ...(options.modelEndpoint === undefined ? {} : { modelEndpoint: options.modelEndpoint }),
     start: async spec => {
       started.push(spec);
+      if (spec.executable === "node" && spec.args[0] === "-e") return fakeHandle({});
       if (spec.args[0]?.endsWith("install.mjs")) {
-        return fakeHandle({ stdout: `${JSON.stringify({ digest: options.verifyDigest, harness: HARNESS })}\n` });
+        return fakeHandle({ stdout: `${JSON.stringify({ digest: options.verifyDigest, harness: { ...HARNESS, actualVersion: options.version ?? HARNESS.actualVersion } })}\n` });
       }
       if (spec.executable.endsWith("/bin/python")) {
         if (spec.args[0]?.endsWith("/multimodal-runner.py")) {
@@ -54,7 +56,11 @@ function fakeDockerSession(options: SessionOptions = {}): {
       throw new Error(`unexpected command: ${spec.executable} ${spec.args.join(" ")}`);
     },
     upload: async (source, target) => {
-      if (!target.endsWith("/config/config.yaml")) throw new Error("only model config overlay may be uploaded");
+      if (target.startsWith("/opt/evaluator-agent/state/candidate-")) {
+        expect((await verifyResources(source, "jiuwenswarm")).digest).toBe((await verifyResources(fixtureBundle, "jiuwenswarm")).digest);
+        return;
+      }
+      if (!target.endsWith("/config/config.yaml")) throw new Error("unexpected upload destination");
       uploaded.push(await readFile(source, "utf8"));
     },
     ...sessionDefaults(),
@@ -62,8 +68,12 @@ function fakeDockerSession(options: SessionOptions = {}): {
   return { session, started, solveSpec: () => solve, uploaded };
 }
 
+class DockerFixtureSolver extends FixtureSolver {
+  selectFixtureVersion(version: string) { this.version = version; }
+}
+
 function dockerSolver(jiuwenswarmTimeoutSeconds?: number, reasoningEffort?: "low") {
-  return new FixtureSolver(fixtureBundle,
+  return new DockerFixtureSolver(fixtureBundle,
     { ...model, ...(reasoningEffort === undefined ? {} : { reasoningEffort }) },
     { value: "secret-key", reference: null },
     { installation: async () => ({ id: "fixture-runtime", files: [], commands: [], probes: [] }) },
@@ -109,6 +119,26 @@ it("an explicit service effort selects the native JiuwenSwarm model preset", asy
 });
 
 describe("native jiuwenswarm docker preparation", () => {
+  it.each(["0.2.11", "0.2.13"])("only enables project lock recovery for the verified Docker version %s", async version => {
+    const { signal, attemptContext } = preparationContext();
+    const digest = (await verifyResources(fixtureBundle, "jiuwenswarm")).digest;
+    const { session, solveSpec } = fakeDockerSession({ verifyDigest: digest, version });
+    const solver = dockerSolver();
+    solver.selectFixtureVersion(version);
+    await solver.provenance(signal);
+    const paths = await agentPaths("jiuwenswarm-project-lock-");
+    try {
+      const prepared = await solver.prepare(session, attemptContext(paths));
+      await prepared.solve({ id: "test:0", prompt: "hello" }, attemptContext(paths)).catch(() => {});
+      const input = JSON.parse(String(solveSpec()?.input));
+      expect(input.retryProjectLock).toBe(version === "0.2.11" ? true : undefined);
+      expect(input.run).not.toHaveProperty("retryProjectLock");
+      await prepared.dispose?.(signal);
+    } finally {
+      await rm(paths.root, { recursive: true, force: true });
+    }
+  });
+
   it.each(timeoutCases)("caps the CLI timeout at $expected seconds", async ({ timeoutSeconds, remaining, expected }) => {
     const { signal, attemptContext } = preparationContext();
     const digest = (await verifyResources(fixtureBundle,"jiuwenswarm")).digest;
@@ -138,12 +168,13 @@ describe("native jiuwenswarm docker preparation", () => {
       const verify = started.find(spec => spec.args[0]?.endsWith("install.mjs"));
       expect(verify?.executable).toBe("node");
       expect(verify?.args[0]).toBe("/opt/evaluator-agent/jiuwenswarm/assets/install.mjs");
+      expect(verify?.args[1]).toMatch(/^\/opt\/evaluator-agent\/state\/candidate-[a-f0-9-]{36}$/u);
       expect(verify?.args).toContain(digest);
       expect(verify?.cwd).toBe("/opt/evaluator-agent");
       expect(verify?.env).toMatchObject({ AGENT_MODEL_PROVIDER: "OpenAI", AGENT_MODEL_NAME: "gpt-fake" });
 
       const state = String(verify?.args[2]);
-      expect(state.startsWith("/opt/evaluator-agent/state/")).toBe(true);
+      expect(state.startsWith("/opt/evaluator-agent/state/native/attempt-")).toBe(true);
 
       const probe = started.find(spec => spec.executable.endsWith("/bin/python"));
       expect(probe?.executable).toBe("/opt/evaluator-agent/jiuwenswarm/home/bin/python");
@@ -155,12 +186,18 @@ describe("native jiuwenswarm docker preparation", () => {
       expect(JSON.parse(String(solve?.input)).run).toEqual(expectedRun(expected));
       expect(solve?.env).toMatchObject({
         JIUWENSWARM_DATA_DIR: state,
+        EVALUATOR_JIUWENSWARM_LOG_DIR: expect.stringMatching(/^\/opt\/evaluator-agent\/state\/scratch\//),
         API_BASE: "http://127.0.0.1:9090/v1",
         API_KEY: "secret-key",
         MODEL_NAME: "gpt-fake",
         MODEL_PROVIDER: "OpenAI",
         ENDPOINT_PROFILE: "openai",
         HOME: state,
+        USERPROFILE: state,
+        XDG_CONFIG_HOME: state + "/config",
+        XDG_DATA_HOME: state + "/data",
+        XDG_CACHE_HOME: expect.stringMatching(/^\/opt\/evaluator-agent\/state\/scratch\//),
+        TMPDIR: expect.stringMatching(/^\/opt\/evaluator-agent\/state\/scratch\//),
         PATH: "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
       });
 

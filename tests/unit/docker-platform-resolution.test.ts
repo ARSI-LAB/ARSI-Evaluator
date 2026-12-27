@@ -72,7 +72,7 @@ test.each(["linux/amd64", "linux/arm64"] as const)("shares a successful QEMU pro
   expect(create).toContain("--read-only");
   expect(create).not.toContain("--privileged");
   const name = create[create.indexOf("--name") + 1];
-  expect(calls.at(-1)).toEqual(["rm", "--force", name]);
+  expect(calls.at(-1)).toEqual(["rm", "--force", "--volumes", name]);
 });
 
 test("missing QEMU is an infrastructure failure and a failed probe is not cached", async () => {

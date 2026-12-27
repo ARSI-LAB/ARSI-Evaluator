@@ -39,7 +39,15 @@ export function apply(ctx) {
     async materialize(spec, signal, _ready, _activity, context) {
       await event("materialize", context.unitId);
       signal.throwIfAborted();
-      if (options.failTask === context.unitId) throw new Error(`Fixture preparation failed ${process.env.WARMUP_TEST_TOKEN ?? ""}`);
+      if (options.failTask === context.unitId) {
+        const token = process.env.WARMUP_TEST_TOKEN ?? "";
+        let cause = Object.assign(new Error(`registry denied ${token} https://user:password@registry.invalid/pkg?sig=private-query Bearer sensitive-credential`),
+          { operation: "build", code: "DOCKER_DENIED" });
+        for (let i = 0; i < (options.wrapDepth ?? 0); i++) {
+          cause = new Error("building layer " + i + " " + ".".repeat(2500), { cause });
+        }
+        throw new Error(`Fixture preparation failed ${token}`, { cause });
+      }
       return spec;
     },
     prepare: forbidden,

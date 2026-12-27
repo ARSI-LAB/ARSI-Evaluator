@@ -8,6 +8,12 @@ import { JiuwenswarmSolver } from "../../src/domains/harness/solvers/jiuwenswarm
 import { fakeHandle, model, preparationContext, sessionDefaults } from "../fixtures/native-preparation.js";
 import { expectedRun, FixtureSolver, fixtureBundle, HARNESS, timeoutCases } from "../fixtures/jiuwenswarm-preparation.js";
 
+const LOCAL_HARNESS = { ...HARNESS, actualVersion: "0.2.11" };
+
+class LocalFixtureSolver extends FixtureSolver {
+  protected override version = LOCAL_HARNESS.actualVersion;
+}
+
 function fakeLocalSession(options: {
   verifyDigest?: string;
   runtimeRoot: string;
@@ -36,7 +42,7 @@ function fakeLocalSession(options: {
       started.push(spec);
       if (spec.executable === process.execPath) {
         if (spec.args[0]?.endsWith("install.mjs"))
-          return fakeHandle({ stdout: `${JSON.stringify({ digest: options.verifyDigest, harness: HARNESS })}\n` });
+          return fakeHandle({ stdout: `${JSON.stringify({ digest: options.verifyDigest, harness: LOCAL_HARNESS })}\n` });
         throw new Error(`unexpected CLI command: ${spec.args.join(" ")}`);
       }
       if (spec.executable === options.python) {
@@ -54,7 +60,7 @@ function fakeLocalSession(options: {
 }
 
 function localSolver(jiuwenswarmTimeoutSeconds?: number) {
-  return new FixtureSolver(fixtureBundle,
+  return new LocalFixtureSolver(fixtureBundle,
     { ...model },
     { value: "secret-key", reference: null },
     { installation: async () => ({ id: "fixture-runtime", files: [], commands: [], probes: [] }) },
@@ -113,9 +119,11 @@ describe("native jiuwenswarm local preparation", () => {
       expect(state.startsWith(paths.stateRoot)).toBe(true);
 
       const solve = solveSpec();
+      expect(solve?.outputBufferBytes).toBeNull();
       expect(solve?.executable).toBe(python);
       expect(solve?.args).toEqual([join(paths.runtimeRoot, "jiuwenswarm", "multimodal-runner.py")]);
       expect(solve?.cwd).toBe(state);
+      expect(JSON.parse(String(solve?.input))).not.toHaveProperty("retryProjectLock");
       expect(JSON.parse(String(solve?.input)).run).toEqual(expectedRun(expected));
       expect(solve?.env).toMatchObject({
         PYTHONIOENCODING: "utf-8",
@@ -133,7 +141,7 @@ describe("native jiuwenswarm local preparation", () => {
       const installation = JSON.parse(await readFile(join(paths.execution, "installation.json"), "utf8"));
       expect(installation).toMatchObject({
         digest,
-        harness: HARNESS,
+        harness: LOCAL_HARNESS,
         home: state,
         runtimeIdentity: "local-runtime-identity",
       });

@@ -1,7 +1,7 @@
-import { stageHomeFiles, stagePlugins, pluginCommand, stageSolverSkills, stageSkills, taskServers } from "./task-resources.mjs";
+import { createCliHome, stageHomeFiles, stagePlugins, pluginCommand, stageSolverSkills, stageSkills, taskServers } from "./task-resources.mjs";
 import { spawn, spawnSync } from "node:child_process";
 import { readFileSync, writeSync } from "node:fs";
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { startPolicyRelay } from "./model-policy.mjs";
@@ -44,7 +44,7 @@ export async function launchCodeCli({ entry, native = false, enforceMaxTurns = f
   const home = process.argv[2];
   const input = JSON.parse(readFileSync(0, "utf8"));
   recordSelectedCli(root, input.outputDir);
-  await mkdir(home, { recursive: true, mode: 0o700 });
+  await createCliHome(home);
   let relay;
   let resources;
   let options;
@@ -59,8 +59,7 @@ export async function launchCodeCli({ entry, native = false, enforceMaxTurns = f
       maxModelCalls: enforceMaxTurns ? input.maxTurns : undefined });
     const env = Object.fromEntries(Object.entries(process.env).filter(([name]) =>
       !/^(?:QWEN_|OPENAI_|ANTHROPIC_|KIMI_|MINIMAX_|MAVIS_|OPENCODE_|OTEL_|DASHSCOPE_|ENABLE_WEB_)/iu.test(name)));
-    Object.assign(env, { HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: join(home, "config"),
-      XDG_CACHE_HOME: join(home, "cache"), XDG_DATA_HOME: join(home, "data"),
+    Object.assign(env, { HOME: home, USERPROFILE: home,
       NO_PROXY: [env.NO_PROXY ?? env.no_proxy, "127.0.0.1"].filter(Boolean).join(",") });
     env.no_proxy = env.NO_PROXY;
     const files = [];

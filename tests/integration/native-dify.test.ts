@@ -101,7 +101,7 @@ async function paths(name: string): Promise<RuntimePaths> {
 /** Session that really spawns the requested command (the dify runner) — same seam as LocalEnvironment. */
 function fakeSession(agentDir: string): EnvironmentSession {
   const start = async (command: CommandSpec, signal: AbortSignal): Promise<ProcessHandle> => {
-    const child: ChildProcess = spawn(command.executable, command.args, { cwd: command.cwd, env: { ...process.env } });
+    const child: ChildProcess = spawn(command.executable, command.args, { cwd: command.cwd, env: { ...process.env, ...command.env } });
     const runnerStdin = child.stdin;
     if (runnerStdin === null) throw new Error("spawned runner stdin unavailable");
     if (command.input !== null) runnerStdin.write(command.input);
@@ -129,7 +129,7 @@ function fakeSession(agentDir: string): EnvironmentSession {
     executionOutputDir: agentDir,
     validationOutputDir: root,
     metadata: { kind: "local" },
-    runtime: { root: runtimeRoot, persistent: true, identity: "fixture-runtime" },
+    runtime: { root: runtimeRoot, stateRoot: join(root, "state"), persistent: true, identity: "fixture-runtime" },
     start,
     async upload() {},
     async download() {},
@@ -435,7 +435,7 @@ describe("native Harness Dify preparation", () => {
     const context = await attemptContext("docker");
     let command: CommandSpec | undefined;
     const session = fakeSession(context.paths.execution);
-    session.runtime = { root: "/opt/evaluator-agent", identity: "docker-runtime", persistent: false };
+    session.runtime = { root: "/opt/evaluator-agent", stateRoot: "/opt/evaluator-agent/state", identity: "docker-runtime", persistent: false };
     session.workdir = "/workspace";
     session.start = async spec => {
       command = spec;
@@ -446,7 +446,8 @@ describe("native Harness Dify preparation", () => {
     const prepared = await makeSolver().prepare(session, context);
     try {
       expect((await prepared.solve({ id: "task-1", prompt: "text" }, context)).finalText).toBe("docker");
-      expect(command).toMatchObject({ executable: "node", args: ["/opt/evaluator-agent/dify/runner.mjs"], inheritEnv: false, env: {} });
+      expect(command).toMatchObject({ executable: "node", args: ["/opt/evaluator-agent/dify/runner.mjs"], inheritEnv: false,
+        env: { HOME: expect.stringMatching(/^\/opt\/evaluator-agent\/state\/native\//), USERPROFILE: command?.env.HOME } });
     } finally { await prepared.dispose?.(signal); }
   });
 });

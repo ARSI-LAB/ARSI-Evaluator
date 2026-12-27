@@ -34,6 +34,8 @@ flowchart TD
 
 对输出 JSONL 的 CLI，`agent/session.jsonl` 保留脱敏后的原生事件顺序。`agent/trajectory.json` 中的 ATIF 步骤按对话和工具调用组织。Claude Code 的思考进度、Kimi Code 的工具进度和 MiniMax Code 的流式片段不会逐条生成独立步骤。需要检查每次增量时读取原生会话，不能用 ATIF 步数推算模型请求数。
 
+JiuwenSwarm 的 `agent/session.jsonl` 包含两条记录。首条记录按顺序保存已验证的 `events` 数组，有终帧时一并保存 `result`。第二条记录保存进程退出码和用量。机器协议首条记录编码后超过 64 MiB 时，ATIF `extra.native_events` 用 `events_file` 和 `event_count` 引用原生事件，省去内联数组。按轨迹文件所在目录解析该路径，多步合并轨迹也遵循这一规则。长会话的单条归档记录可能达到数百 MiB，建议流式读取 JSON 数组。各规模的会话使用相同的 ATIF 步骤与用量统计规则。
+
 轨迹中相邻步骤的时间戳倒退时，Harness 记录 `TRAJECTORY_TIMESTAMP_REGRESSION` 警告。按 `step_id` 顺序回放，原始时间戳保持不变。UTC 起止时间差与记录耗时明显不符时，Markdown 报告会同时列出两者。分析耗时请使用记录的时长。
 
 ## 当前结果与原始证据

@@ -271,7 +271,26 @@ export HF_TOKEN
 
 也可将只有 token 的 UTF-8 文本文件放在 Windows，再在 WSL 中读取，例如 `export HF_TOKEN="$(cat /mnt/c/Users/your-name/Desktop/hf_token.txt)"`。不要把 token 值写入 YAML、命令参数、聊天或结果。使用其他环境变量名时直接引用，例如 `hfToken: ${DATASET_TOKEN}`；Ray 节点仍需配置 HF_TOKEN。认证请求建议使用官方 `HF_ENDPOINT=https://huggingface.co`；镜像对 gated 数据的支持可能不同。权限要求见 [HF gated datasets](https://huggingface.co/docs/hub/datasets-gated)。
 
+## Docker 原生状态存储
+
+默认使用 `storage: container`。每次求解尝试拥有独立容器，条件允许时可以将原生 HOME、配置和数据目录放在有上限的内存文件系统中。
+
+```yaml
+environment:
+  name: docker
+  config:
+    runtimeState:
+      storage: tmpfs
+      size: 512MiB
+```
+
+`tmpfs` 必须指定正整数大小，单位为 `KiB`、`MiB` 或 `GiB`。`container` 不接受 `size`。仅挂载求解容器的 `/opt/evaluator-agent/state/native`，允许执行 Skill 脚本，禁用设备和 setuid。候选交付目录、依赖、题目、独立缓存与临时目录、轨迹和用量检查点仍在磁盘上。Docker 停止时会清空 tmpfs，需要在重启后延续状态的多步任务自动使用容器可写层。如果 Compose 的主服务已声明 `tmpfs`，请保留默认存储方式，Evaluator 会拒绝覆盖已有挂载。实际存储方式见求解环境元数据 `runtimeState.storage`。
+
+Docker 内存限制由题目决定，tmpfs 用量会占用容器内存。内存紧张、插件较大或需要在重启后读取状态时使用默认值。清理时移除容器和随附的匿名卷，保留用户具名卷与宿主挂载。
+
 ## 本机模型服务与 Docker
+
+隔离网络的任务通过本次 Attempt 专属的数据套接字访问模型网关。求解进程可以继续使用镜像中的非 root 用户，网关的网络策略控制接口只在网关容器内可见。
 
 如果本地服务无需鉴权，但客户端要求填写 `api_key`，建议按服务说明使用 `EMPTY` 等不易与答案混淆的占位值。框架会检查结果中的字符串和字段名。对于仅由 1 至 3 个英文字母或数字组成的值，框架检查它是否独立出现。例如，使用 `x` 时，`finalText`、`linux` 和 `x64` 都可以正常保留。回答中单独出现的 `x` 仍可能被遮盖或拦截。
 

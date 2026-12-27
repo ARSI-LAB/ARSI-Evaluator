@@ -26,14 +26,11 @@ import { pathToFileURL } from "node:url";
   await import(pathToFileURL(runner).href);
 })().catch(error => { console.error(error); process.exitCode = 1; });`;
 
-/**
- * Compose the pi runtime installation. Staging adds its files under
- * `resources/` plus the Python dependencies the selected bridge needs; because
- * those files do not exist inside the repository, the runtime cannot use the
- * project itself as the local runtime root and always goes through the managed
- * cache (local) or the image layer (Docker).
- */
-export async function createPiRuntimeInstallation(signal: AbortSignal, resources?: StagedPiResources): Promise<RuntimeInstallation> {
+/** Only installation inputs belong in the Docker image. Local installations
+ * retain their managed resource copy for native extension loading. */
+export async function createPiRuntimeInstallation(
+  signal: AbortSignal, resources?: StagedPiResources, includeResources = true,
+): Promise<RuntimeInstallation> {
   signal.throwIfAborted();
   const project = repositoryRoot();
   const compiled = join(project, "dist", "runtimes", "pi");
@@ -67,7 +64,7 @@ export async function createPiRuntimeInstallation(signal: AbortSignal, resources
   ];
   const probes: RuntimeInstallation["probes"] = [{ executable: "node", args: ["--input-type=module", "--eval", probe] }];
   if (resources) {
-    files.push({ source: join(resources.root, "resources"), target: "resources" });
+    if (includeResources) files.push({ source: join(resources.root, "resources"), target: "resources" });
     if (resources.pythonPackages.length > 0) {
       commands.push({
         executable: "python3",

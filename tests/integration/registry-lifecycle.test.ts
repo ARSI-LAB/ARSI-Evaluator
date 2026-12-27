@@ -3,7 +3,8 @@ import { access, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
+import * as piResources from "../../src/runtimes/pi/resources.js";
 import { stringify } from "yaml";
 import { runCli } from "../../src/cli/main.js";
 import { bootstrap } from "../../src/application/plugins/bootstrap.js";
@@ -36,23 +37,25 @@ test("unregistering a component also removes its doctor and inspect callbacks", 
   } finally { await registry.dispose(); }
 });
 
-test("Registry disposal releases a simpleagent's staged resources", async () => {
+test.each(["local", "docker"])("Registry disposal releases SimpleAgent resources in %s", async environment => {
   const root = await mkdtemp(join(tmpdir(), "staging-lifecycle-"));
   const file = join(root, "experiment.yaml");
   await writeFile(file, stringify({ services: { default: { model: "fixture", base_url: "https://fixture.invalid", api_key: "${KEY}" } },
-    benchmark: { name: "gsm8k" }, evaluation: { solver: { name: "simpleagent", config: { runtime: { version: "1.1.0" }, resources: { path: join(import.meta.dirname, "../fixtures/pi-resources") } } } } }));
+    environment: { name: environment }, benchmark: { name: "gsm8k" }, evaluation: { solver: { name: "simpleagent", config: { runtime: { version: "1.1.0" }, resources: { path: join(import.meta.dirname, "../fixtures/pi-resources") } } } } }));
   const config = await loadConfig(file, {}, { KEY: "fixture-key" });
   const components = await bootstrap(config, root);
+  const staging = vi.spyOn(piResources, "stagePiResources");
   try {
     if (!components.executor?.runtimeInstallation) throw new Error("Missing Pi runtime installation");
     const installation = await components.executor.runtimeInstallation(AbortSignal.timeout(5000));
-    const resources = installation.files.find(file => file.target === "resources")?.source;
+    const resources = (await staging.mock.results[0]?.value)?.root;
     if (!resources) throw new Error("Missing staged resources");
+    expect(installation.files.some(file => file.target === "resources")).toBe(environment === "local");
     await access(resources);
     await components.dispose();
     await components.dispose();
     await expect(access(resources)).rejects.toMatchObject({ code: "ENOENT" });
-  } finally { await components.dispose(); await rm(root, { recursive: true, force: true }); }
+  } finally { staging.mockRestore(); await components.dispose(); await rm(root, { recursive: true, force: true }); }
 });
 
 test.each([{ flags: [] }, { flags: ["--dry-run"] }])("a command shares one registry and releases its effects: $flags", async ({ flags }) => {

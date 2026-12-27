@@ -22,6 +22,7 @@ import { ChoiceLogprobsSolver, parseChoiceLogprobsConfig } from "./choice-logpro
 import type { HarnessConfig, HarnessOptions } from "./prepared-harness.js";
 import { DshSolver, parseDshConfig } from "./dsh.js";
 import { PiSolver, parsePiConfig } from "./pi.js";
+import { piDockerOptions } from "../../../runtimes/pi/runtime.js";
 import { HermesSolver, parseHermesConfig } from "./hermes.js";
 import { JiuwenswarmSolver, parseJiuwenswarmConfig } from "./jiuwenswarm.js";
 import { DeepagentsSolver, parseDeepagentsConfig, defaultGraph } from "./deepagents.js";
@@ -357,6 +358,7 @@ export function apply(ctx: Context): void {
               runtime.network,
               engine,
             ),
+        piDockerOptions(runtime.environmentName, selected),
       );
       ctx.effect(() => () => solver.dispose(), "simpleagent staging lifecycle");
       return solver;

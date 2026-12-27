@@ -3,7 +3,7 @@ import { mergeServers } from "./capabilities.js";
 import type { SkillSnapshot } from "./resources.js";
 import type { NativeRuntimeProvider } from "../../../runtimes/shared/native-solver-source.js";
 import { parseAgentOptions, type AgentLimits } from "./agent-limits.js";
-import { randomUUID } from "node:crypto";
+import { nativeState } from "../../../runtimes/shared/native-state.js";
 import { rm } from "node:fs/promises";
 import { join, posix } from "node:path";
 import type { EnvironmentSession, RuntimeRequirement } from "../../../core/contracts/environment.js";
@@ -98,7 +98,7 @@ export class ClaudeCodeSolver implements Solver {
     const baseUrl = mapping?.originEndpoint === model.endpoint ? messagesEndpoint(mapping.baseUrl) : this.endpoint;
     const local = runtime.persistent;
     const path = local ? join : posix.join;
-    const home = path(runtime.stateRoot, `attempt-${randomUUID()}`);
+    const { state: home, env: native } = nativeState(runtime.stateRoot, runtime.persistent, session.metadata);
     const requiredWebTools = [
       ...(policy.webSearch === "enabled" ? ["WebSearch"] : []),
       ...(policy.webFetch === "enabled" ? ["WebFetch"] : []),
@@ -124,7 +124,7 @@ export class ClaudeCodeSolver implements Solver {
           ...(policy.mcp === "disabled" ? ["--strict-mcp-config"] : []),
           ...(denied.length ? ["--disallowedTools", ...denied] : [])],
         cwd: session.workdir,
-        env: gitBash === undefined ? {} : { CLAUDE_CODE_GIT_BASH_PATH: gitBash },
+        env: { ...native, ...(gitBash === undefined ? {} : { CLAUDE_CODE_GIT_BASH_PATH: gitBash }) },
         inheritEnv: false,
         input: Buffer.from(JSON.stringify({ toolPolicy: policy, outputDir: session.executionOutputDir, nativeConfig: this.resources?.native, homeFiles: this.resources?.extra?.filter(f=>/^(instructions|subagents)\//u.test(f.path)), pluginFiles: this.resources?.extra?.filter(f=>f.path.startsWith("plugins/")), solverSkills: this.resources?.skills, skillsDirectories: input.skillsDirectories, mcpServers: mergeServers(input.mcpServers, this.resources?.servers),
           fetchNetwork: typeof session.executionNetwork === "object"

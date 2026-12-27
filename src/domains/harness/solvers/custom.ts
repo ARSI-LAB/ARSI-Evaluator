@@ -30,6 +30,7 @@ import {
   withSkillSnapshot,
   type SkillSnapshot,
 } from "./resources.js";
+import { createPrivateState } from "../../../runtimes/shared/native-state.js";
 
 function parseCustomConfig(value: unknown) {
   const config = expectRecord(value, "custom");
@@ -148,6 +149,8 @@ export class CustomSolver implements Solver {
       env.MODEL_API_KEY = auth.value;
     }
     const dir = path(location.stateRoot, "skills-" + randomUUID());
+    const native = await createPrivateState(session, signal);
+    Object.assign(env, native.env, { ARSI_STATE_DIR: native.state });
     try {
       if (this.skills) {
         env.ARSI_RESOURCES_DIR=dir;
@@ -185,7 +188,9 @@ export class CustomSolver implements Solver {
       );
       return await consume(handle, invocation.output, signal, this.service?.auth.value);
     } finally {
-      if (this.skills && location.persistent) await rm(dir, { recursive: true, force: true });
+      try {
+        if (this.skills && location.persistent) await rm(dir, { recursive: true, force: true });
+      } finally { await native.release(); }
     }
   }
 }

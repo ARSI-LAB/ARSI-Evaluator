@@ -64,6 +64,8 @@ Selection follows unitIds/sampling/offset/maxUnits. It prepares solve/separate-v
 
 Final output contains one ready/failed count line followed by each failed task's ID, error code, and reason. Successful task details and the full JSON are omitted. An entirely successful warmup prints only the count line; failures return exit code `1`.
 
+Set `EVALUATOR_DEBUG=1` to print each failed unit’s preparation step and available causes to stderr. Each additional diagnostic is redacted and limited to 8,192 characters. The summary and exit code stay the same.
+
 For fixed IDs/external plugins:
 
 ```bash
@@ -83,7 +85,7 @@ External plugins require benchmark.planRun()/scheduler.prepareUnits(); local env
 
 ### Delete Evaluation Images
 
-`cleanup images` previews by default; `--yes` deletes without interactive confirmation:
+`cleanup images` previews image references by default. You can run `cleanup images --all --yes` directly without a prior preview or an interactive prompt. This also removes eligible historical Solver images. Before running it, save any versions needed to resume or replay an RSI experiment, especially those you can no longer download or rebuild.
 
 ```bash
 # Preview task images and dependencies prepared by this configuration
@@ -163,6 +165,8 @@ Supports --model/--endpoint/--api-key-env or literal --api-key. Last two are mut
 `warmup`, `doctor`, and `inspect` read model settings from YAML and do not accept these overrides. Edit the YAML or its referenced environment variables before checking or preparing a different configuration.
 
 ## Resume and Rebuild Reports
+
+With `runtimeReproducibility: limited`, a local `--resume` can reuse results only if the data source is locked, all units have valid results and cleanup is confirmed. Evaluator checks the candidate and runtime identities before reusing those results. Starting another attempt, retrying a unit or recovering resources still requires locked dependencies. Use `report` to rebuild an existing report.
 
 Only runs using `schemaVersion: 4` and `protocol.recovery: resume` can resume. Use the release that created older runs to inspect or report them. Start a fresh run when switching to this format. A single-run protocol still supports offline reporting.
 

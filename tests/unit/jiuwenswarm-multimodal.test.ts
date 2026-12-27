@@ -81,3 +81,58 @@ with patch.dict(sys.modules, {resources.__name__: resources, process_cli.__name_
 `, runner], { encoding: "utf8", windowsHide: true, timeout: 10_000 });
   expect(result.status, result.error?.message ?? result.stderr).toBe(0);
 });
+
+test("retries only native projects.json lock acquisition, never the operation or release", () => {
+  const runner = fileURLToPath(new URL("../../src/runtimes/jiuwenswarm/assets/multimodal-runner.py", import.meta.url));
+  const result = spawnSync(python, ["-c", `
+from contextlib import contextmanager
+from pathlib import Path
+from types import SimpleNamespace
+import runpy
+import sys
+
+install = runpy.run_path(sys.argv[1])["install_project_lock_retry"]
+state = Path.cwd().resolve() / "private"
+project = state / "profile" / "agent" / "projects.json"
+for case in ["busy", "exhausted", "body", "release", "other", "nonblocking", "different", "outside", "wrong-cause"]:
+    actions = []
+    timeout = OSError("timeout acquiring projects.json lock")
+    def fail():
+        raise timeout from (PermissionError() if case == "wrong-cause" else BlockingIOError())
+
+    @contextmanager
+    def native(path, *, blocking=True):
+        actions.append("enter")
+        if case == "other":
+            raise OSError("disk failure")
+        if case not in ("body", "release") and not (case == "busy" and len(actions) == 3):
+            fail()
+        try:
+            yield "acquired"
+        finally:
+            actions.append("release")
+            if case == "release":
+                fail()
+
+    store = SimpleNamespace(file_lock=native)
+    install(store, state)
+    path = project.with_name("other.json") if case == "different" else project
+    if case == "outside":
+        path = state.parent / "projects.json"
+    try:
+        with store.file_lock(path, blocking=case != "nonblocking") as acquired:
+            assert acquired == "acquired"
+            actions.append("body")
+            if case == "body":
+                fail()
+        assert case == "busy"
+    except OSError as error:
+        assert case != "busy"
+        assert str(error) == "disk failure" if case == "other" else error is timeout
+    expected = ["enter"] * (3 if case in ("busy", "exhausted") else 1)
+    if case in ("busy", "body", "release"):
+        expected += ["body", "release"]
+    assert actions == expected, (case, actions)
+`, runner], { encoding: "utf8", windowsHide: true, timeout: 10_000 });
+  expect(result.status, result.error?.message ?? result.stderr).toBe(0);
+});

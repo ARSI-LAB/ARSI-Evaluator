@@ -163,7 +163,7 @@ def run_cleanup(node_id, run_id, attempt_id):
         raise RuntimeError("Ray node cleanup could not list containers")
     ids = listed.stdout.split()
     if ids:
-        removed = subprocess.run(["docker", "rm", "--force", *ids], capture_output=True, text=True, timeout=120)
+        removed = subprocess.run(["docker", "rm", "--force", "--volumes", *ids], capture_output=True, text=True, timeout=120)
         if removed.returncode != 0:
             raise RuntimeError("Ray node cleanup could not remove leaked containers")
     return {"nodeId": node_id, "removed": len(ids)}

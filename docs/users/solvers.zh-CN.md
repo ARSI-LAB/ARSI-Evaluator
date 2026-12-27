@@ -28,7 +28,7 @@ Codex 的推理强度和上下文设置可以来自服务，也可以来自原�
 
 ## 选择运行时来源
 
-大多数 Solver 在省略 `evaluation.solver.config.runtime` 或指定 `runtime: { version: latest }` 时，会在新实验准备阶段查询最新发布版本。npm 包使用配置源的 `latest` 标签，可能指向 RC。TRAE 使用公开稳定版，ZCode 使用最新 GitHub Release 对应源码中的 CLI 版本，Hermes 使用最新 GitHub Release，DeepAgents 和 JiuwenSwarm 选择配置的 Python 索引中未撤回的最新稳定版 wheel。Dify 使用远端服务。
+大多数 Solver 在省略 `evaluation.solver.config.runtime` 或指定 `runtime: { version: latest }` 时，会在新实验准备阶段查询最新发布版本。npm 包使用配置源的 `latest` 标签，可能指向 RC。TRAE 使用公开稳定版，ZCode 使用最新 GitHub Release 对应源码中的 CLI 版本，Hermes 使用最新 GitHub Release，DeepAgents 和 JiuwenSwarm 选择配置的 Python 索引中未撤回的最新稳定版 wheel。支持 Simple API 的 JSON 和 HTML 两种响应，撤回原因留空的文件也会排除。Dify 使用远端服务。
 
 `inspect` 离线显示 `latest`。`warmup` 和每次新 `run` 分别解析一次，可能选到不同版本。实验在 `manifest.json` 的 `runtimeProvenance` 中记录实际的 `harnessVersion` 或 `piSdkVersion`。Worker、续跑和补测复用原实验的归档，仍受下文的可复现性限制。发布源不可达、原生资源版本范围不匹配或所需补丁不可用时，准备会失败。可通过 `--network` 配置网络，或像下面这样显式固定版本。
 
@@ -68,6 +68,12 @@ Local 和 Docker 使用 uv 安装解析出的 `workswarm` 精确版本及其声�
 多轮实验锁定本机源码时，快照不包含 `.venv`。请将 `JIUWENSWARM_CHECKOUT` 指向已执行 `uv sync` 的原工程，或将 `JIUWENSWARM_BIN` 设为匹配的 `jiuwenswarm-process` 绝对路径。保留该环境供续跑校验启动器和 Python 解释器。迁移回放时在目标机准备对应版本并重新设置 `JIUWENSWARM_BIN`。
 
 新版通过标准输入执行 `--run-json -`，从 JSONL 的终态读取答案。事件允许 `payload: null`。成功终帧的 `output` 为 `null` 时使用已收到的正文，没有正文时返回空字符串。缺少终帧时保留已验证的事件，求解不会被判为成功。日志、记忆数据库和配置保存在尝试的私有目录，工具仍在题目工作区运行。旧版源码保留单个 JSON 输出兼容。
+
+JiuwenSwarm 的 JSONL 每帧最多 64 MiB，换行分隔符不计入帧大小。多帧会话的累计大小可以超过该值。单帧超限或损坏时，求解失败并保留此前已验证的事件。旧版单个 JSON 包仍限制为 64 MiB。详见[会话产物](reference/artifacts.zh-CN.md)。
+
+JiuwenSwarm 在容器启动后交付候选。使用发布包或标准源码安装时，仅修改 Skill 可以复用最终镜像。自定义构建步骤仍可读取完整的构建输入。Docker 中锁定为 0.2.11 的原生进程若在进入 `projects.json` 文件锁前等待超时，最多额外尝试两次，仍受求解时限约束。不会重放已执行的写入。
+
+网关缺少供应商用量时，先比较同一次求解的控制记录、数字检查点与原生汇总。保留有依据的计数及未完整覆盖的标记，不叠加来源或重新发起模型调用。
 
 Local 和 Docker 都按当前求解预算设置 JiuwenSwarm 的 `timeout_seconds`。优先使用 `evaluation.solveTimeoutSeconds`，省略时采用题目给出的求解时限。两者均未设置时使用整题剩余时间。所有情况都受整题剩余时间限制。需要提前停止时，可设置 `evaluation.solver.config.jiuwenswarmTimeoutSeconds`。例如题目允许 8 小时且整题预算充足时，默认不会在第 600 秒停止。显式设置原生上限为 600 秒后，若整题仍有时间，默认会继续验证已有工作区。
 
@@ -150,7 +156,7 @@ Git 工作区按磁盘内容收集已跟踪文件和未被忽略的新增文件�
 
 在 `manifest.json` 的 `runtimeProvenance` 中分别比较源码摘要 `runtimeSourceContent` 和依赖摘要 `runtimeDependencyContent`。`runtimeRecipeContent` 标识安装步骤、启动脚本和探针，`runtimeContent` 标识完整安装输入。使用自选入口安装的原生 CLI 还会在 `agent/solver-runtime.json` 记录目标平台和入口文件摘要。该记录优先使用声明版本。若没有声明，准备阶段会尝试从 `--version` 第一行提取唯一的语义版本号。离线检查不会执行用户程序。默认安装路径不保证有该文件。
 
-`runtimeReproducibility: limited` 只支持本次单机实验，不能用于 Ray、续跑或补测。除明确声明 portable 产物的受支持 Docker 工程外，自定义 `build`、以解释器启动的自定义 `entry` 和直接使用本机安装都属于这一类。需要跨节点或补测时，请提供可迁移的原生二进制或适配器能识别的带锁发布包。补测应保留原运行的私有目录 `.solver-runtime`，其中可能包含源码。请勿将该目录作为公开报告分享。
+`runtimeReproducibility: limited` 只支持单机执行，本机[续跑](usage.zh-CN.md#续跑与重建报告)只能复用已完成的结果。除明确声明 portable 产物的受支持 Docker 工程外，自定义 `build`、以解释器启动的自定义 `entry` 和直接使用本机安装都属于这一类。需要使用 Ray、续跑未完成的题目或补测时，请提供可迁移的原生二进制或适配器能识别的带锁发布包。补测应保留原运行的私有目录 `.solver-runtime`，其中可能包含源码。请勿将该目录作为公开报告分享。
 
 `locked` 表示满足当前的分发与恢复准入条件。查看 `runtimeProvenance.runtimeArtifactMode` 判断交付边界。内置源码构建（`built-on-target`）固定输入，各目标环境可独立构建并复用本地缓存。直接准备源码（`source-on-target`）可能依赖目标环境的解释器和库。工具链、系统库及最终文件可能不同。有依赖摘要时另见 `runtimeDependencyContent`。要求每个节点使用相同产物时，请在受支持的 Docker 工程中声明 `runtime.portable`，核对 `portable` 模式、`runtimeArtifactContent` 和目标平台。没有该字段时请按实际安装方式判断。
 
@@ -229,6 +235,16 @@ environment: local
 - `runtime.entry.executable` 可以是 `python`、`python3`、`node` 或工程内相对路径。脚本入口的第一个参数是工程内脚本路径。编译工程可增加 `runtime.build: [{ executable: cargo, args: [build, --release] }]`，入口设为 `{ executable: target/release/my-agent }`。构建命令按顺序在安装副本中执行，可指定相对 `cwd`。自备工具链和依赖。未指定 `runtime.portable` 时，运行 Python 脚本需要任务镜像提供解释器。[可分发的 Python 工程](deployment/custom-artifacts.zh-CN.md)使用固定版本的专用解释器。仅使用可信程序和构建命令。
 - 程序可以从 `ARSI_PROJECT_DIR` 定位工程。可选的 `resources.path` 提供 `skills/<name>/SKILL.md`，程序自行读取 `ARSI_SKILLS_DIR` 下的技能。没有额外技能时不设置该变量。运行记录包括调用起止和最终答案，程序内部的工具事件与 token 用量不会自动推断。
 - 无需模型的程序可以省略 `services`。若程序要使用评测服务，请配置 `services` 和 `invocation.modelEnv: true`，仅求解进程获得 `MODEL_NAME`、`MODEL_API_KEY` 和已配置的 `MODEL_ENDPOINT`。密钥用环境引用，禁止在输出或参数中打印。自研程序没有官方版本通道。复杂交互可用[外部 Solver 插件](../development/external-plugins.md)。
+
+## Docker 多轮评测中的候选与状态
+
+同一题目镜像、平台和安装输入下，切换或移除无需构建的 Skill、插件、提示词和配置可复用最终 Solver 镜像。DSH、Hermes、JiuwenSwarm、Pi、SimpleAgent 和 DeepAgents 的内置 Graph 在启动后交付动态文件。其他原生 CLI 和 Custom 从本次快照加载已声明的资源。安装依赖、源码构建、自定义 Graph 的可编辑安装或读取资源的自定义构建变化，仍可能产生新镜像。
+
+候选内容仍属于实验身份。更换候选应开始新实验。续跑与补测核对原候选，已完成的题目复用结果，新求解使用新容器和工作区。可回放的实验从归档输入恢复，无需导出运行中 HOME。每次 Attempt 有私有 HOME、XDG 和临时目录。多步任务切换执行用户时，分别使用各自的私有目录。Custom 可通过 `ARSI_STATE_DIR` 定位状态目录。Local 显式持久目录、自定义程序自行连接的存储和 Dify 服务端状态由使用方管理。
+
+请只提交初始资源。原生资源根目录不接受历史会话、轨迹、日志、运行锁、数据库及登录文件。JiuwenSwarm 还会检查 `templates/` 覆盖的 HOME 和原生 Agent 目录。显式提供的 `initial-memory/MEMORY.md` 或独立的 `initial-memory/memory.db` 会按候选摘要锁定，仅在首次初始化时复制到私有 `agent/workspace/memory/`。同一用户的后续步骤保留已写入的记忆。不要上传 WAL、SHM 或使用中的数据库。实际读取取决于原生记忆配置。Skill 参考数据和插件源码可以包含合法的数据库或日志样例。路径检查无法识别伪装成普通文本的记录和密钥，提交前仍需检查内容。
+
+需要将原生状态放入内存时，参见[配置指南](config.zh-CN.md#docker-原生状态存储)。
 
 ## 按能力和资源选择 Solver
 
@@ -606,6 +622,8 @@ evaluation:
 
 ## 使用 ZCode
 
+如果 LiteLLM 在 Chat Completions 路由上拒绝 ZCode 发送的 `thinking` 参数，先确认所选模型和代理是否支持 Responses API。支持时可在对应的 `services` 条目中指定 `api: openai-responses`，`base_url` 保留 `/v1`。Evaluator 不会替用户删除原生请求中的参数。
+
 ZCode 的自定义模型路由通过补充 MCP 提供搜索。`webSearch: enabled` 与 `mcp: disabled` 不能同时设置。关闭 MCP 时仍可独立使用原生 `WebFetch`。
 
 在运行时准备阶段，Evaluator 根据解析出的 Git 提交构建 ZCode CLI。首次运行或预热需要访问 GitHub 和 npm registry，后续运行复用构建缓存。预热无需模型密钥。镜像源配置见[网络配置指南](network.zh-CN.md)。
@@ -802,7 +820,7 @@ JiuwenSwarm 关闭内层沙箱和审批。主 Agent 和三个默认子 Agent（`
 | Codex、Claude Code、Qwen Code、Kimi Code、MiniMax Code、OpenCode、ZCode、TRAE、CodeBuddy | `skills/<name>/SKILL.md`，每次运行隔离，重名时报错 |
 | DSH、Hermes | 独立技能放在 `skills/<name>/`，插件放在 `plugins/<name>/`，分别使用 DSH 的 `package.json` 和 Hermes 的 `plugin.yaml` |
 | Pi | `skills/`、`extensions/`、`settings.json`、`AGENTS.md`，可只提供技能 |
-| JiuwenSwarm | `skills/`、`config/`、`templates/`、`packages/`。安装时更新技能登记和插件目录 |
+| JiuwenSwarm | `skills/`、`config/`、`templates/`、`packages/`、`agent/`、`plugins/` 和可选的 `initial-memory/`。在私有目录中初始化候选时更新技能登记和插件目录 |
 | DeepAgents | `langgraph.json`、`pyproject.toml` 和定义 `build_agent_for_run` 的 Python 文件 |
 | Dify | `workflow.yaml`。若已有发布的应用，省略资源目录，设置 `config.dify.baseUrl`、`config.dify.appId` 和执行节点环境变量 `DIFY_APP_API_KEY`。该模式仅调用文本工作流，不导入、发布或更改应用 |
 

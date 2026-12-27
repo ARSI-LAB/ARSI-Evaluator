@@ -12,6 +12,32 @@ import tempfile
 from pathlib import Path
 
 
+def install_project_lock_retry(project_store, state: Path) -> None:
+    """Allow slow Docker fsyncs to finish without replaying a project operation."""
+    native = project_store.file_lock
+
+    @contextlib.contextmanager
+    def file_lock(data_path: Path, *, blocking: bool = True):
+        with contextlib.ExitStack() as stack:
+            for attempt in range(3):
+                try:
+                    locked = stack.enter_context(native(data_path, blocking=blocking))
+                    break
+                except OSError as error:
+                    # In workswarm 0.2.11 only the Linux flock acquisition timeout
+                    # has this cause and message. File I/O and nonblocking calls fail as-is.
+                    if (attempt == 2 or not blocking or data_path.name != "projects.json"
+                            or not data_path.resolve().is_relative_to(state)
+                            or str(error) != "timeout acquiring projects.json lock"
+                            or not isinstance(error.__cause__, BlockingIOError)):
+                        raise
+                    print("JiuwenSwarm projects.json lock still busy, retrying acquisition", file=sys.stderr)
+            # Body and release exceptions must never be handled as acquisition failures.
+            yield locked
+
+    project_store.file_lock = file_lock
+
+
 def main() -> None:
     # The SDK passes an empty proxy URL to HTTPX instead of connecting directly.
     # Docker uses empty values to clear inherited proxies.
@@ -51,8 +77,13 @@ def main() -> None:
 
                 # Lazy per-module loggers resolve relative paths after chdir.
                 config = get_log_config_snapshot()
-                config["log_path"] = str(Path(os.environ["JIUWENSWARM_DATA_DIR"]) / "logs" / "core")
+                logs = os.environ.get("EVALUATOR_JIUWENSWARM_LOG_DIR") or Path(os.environ["JIUWENSWARM_DATA_DIR"]) / "logs"
+                config["log_path"] = str(Path(logs) / "core")
                 configure_log_config(config)
+                if resources.get("retryProjectLock") is True:
+                    from jiuwenswarm.server.runtime.session import project_store
+
+                    install_project_lock_retry(project_store, Path(os.environ["JIUWENSWARM_DATA_DIR"]).resolve())
         if machine:
             sys.argv[1:] = ["--run-json", "-"]
             sys.stdin = io.StringIO(json.dumps(run))
@@ -167,7 +198,9 @@ if __name__ == "__main__":
     if "EVALUATOR_RELAY_NODE" in os.environ:
         from model_usage import model_relay
 
-        with model_relay(os.environ["API_BASE"], os.environ["API_KEY"], drain_nonstream=True) as service:
+        # The native CLI disconnects its next-input suggestion on shutdown.
+        # The outer solve deadline still bounds this wait for its usage.
+        with model_relay(os.environ["API_BASE"], os.environ["API_KEY"], drain_nonstream_seconds=30) as service:
             os.environ.update(API_BASE=service["endpoint"], API_KEY=service["token"])
             main()
     else:

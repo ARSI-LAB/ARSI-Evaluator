@@ -16,6 +16,7 @@ import type { ResourceIdentity } from "../../../runtimes/shared/resource-tree.mj
 import {
   PI_VERSION,
   describePiRuntime,
+  piDockerOptions,
   disposePiRuntime,
   type PiRuntime,
 } from "../../../runtimes/pi/runtime.js";
@@ -75,6 +76,7 @@ export class PiSolver extends PreparedHarnessSolver<PiOptions> {
       this.piConfigurationDigest,
       this.piRuntime,
       signal,
+      piDockerOptions(this.options.environmentName, this.options.runtime),
     );
     if (!this.options.runtime) return base;
     this.sdk ??= new PiSdkSelection(

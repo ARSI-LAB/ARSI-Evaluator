@@ -20,12 +20,38 @@ function htmlAttribute(value: string): string {
   });
 }
 
+// Mirrors may leave comparison operators unescaped inside quoted attributes.
+const anchor = /<a(?=\s|>)(?:[^"'<>]|"[^"]*"|'[^']*')*>/giu;
+
+function jsonPage(contents: string) {
+  const page = record(JSON.parse(contents));
+  if (!page || !Array.isArray(page.files)) throw new Error("Invalid Python Simple API project response");
+  return { page, files: page.files as unknown[] };
+}
+
+/** Simple API withdrawal is a per-file property, including an empty reason. */
+export function* availablePythonFiles(contents: string) {
+  if (contents.trimStart().startsWith("{")) {
+    for (const entry of jsonPage(contents).files) {
+      const file = record(entry);
+      if (typeof file?.filename === "string" && (file.yanked === undefined || file.yanked === false))
+        yield file.filename;
+    }
+    return;
+  }
+  const link = new RegExp("(" + anchor.source + ")([^<]+)</a\\s*>", "giu");
+  for (const [, tag, filename] of contents.matchAll(link)) {
+    const attributes = tag?.replace(/"[^"]*"|'[^']*'/gu, "");
+    if (attributes && filename && /\shref\s*=/iu.test(attributes) && !/\sdata-yanked(?=[\s=>])/iu.test(attributes))
+      yield htmlAttribute(filename.trim());
+  }
+}
+
 /** Preserve both Simple API representations, including per-file metadata and selection attributes. */
 export function rewritePythonIndex(contents: string, replace: (link: PythonIndexLink) => string | undefined): string {
   if (contents.trimStart().startsWith("{")) {
-    const page = record(JSON.parse(contents));
-    if (!page || !Array.isArray(page.files)) throw new Error("Invalid Python Simple API project response");
-    for (const entry of page.files as unknown[]) {
+    const { page, files } = jsonPage(contents);
+    for (const entry of files) {
       const file = record(entry);
       if (!file || typeof file.url !== "string") continue;
       const sha256 = hash(file.hashes);
@@ -38,7 +64,7 @@ export function rewritePythonIndex(contents: string, replace: (link: PythonIndex
     }
     return JSON.stringify(page);
   }
-  return contents.replace(/<a(?=\s|>)(?:[^"'<>]|"[^"]*"|'[^']*')*>/giu, tag => {
+  return contents.replace(anchor, tag => {
     const metadataAttribute = /\sdata-(?:core|dist-info)-metadata\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>]+))/iu.exec(tag);
     const value = metadataAttribute?.[1] ?? metadataAttribute?.[2] ?? metadataAttribute?.[3];
     const digest = /^sha256=([a-f0-9]{64})$/iu.exec(value ?? "")?.[1]?.toLowerCase();

@@ -5,6 +5,7 @@ import {
   JIUWENSWARM_DOCKER_SOURCE_TARGET,
   JIUWENSWARM_LOCAL_SOURCE_TARGET,
   jiuwenswarmCheckoutFiles,
+  jiuwenswarmDockerCheckoutFiles,
   jiuwenswarmDistributionProbe,
   jiuwenswarmEnvironmentInstallation,
   jiuwenswarmDockerRuntimeInstallation,
@@ -34,7 +35,7 @@ export async function buildJiuwenswarm({
   let sourceFiles: RuntimeInstallation["files"] = [];
   let installation: RuntimeInstallation;
   if (!candidate) {
-    installation = await jiuwenswarmEnvironmentInstallation(resources, docker ? "docker" : "local", signal, version);
+    installation = await jiuwenswarmEnvironmentInstallation(docker, signal, version);
   } else if (distributionVersion === undefined) {
     throw unavailable(name, "missing Python distribution version");
   } else if (candidate.kind === "package") {
@@ -43,18 +44,13 @@ export async function buildJiuwenswarm({
     installation = await jiuwenswarmRuntimeInstallation(signal);
     installation.probes.push(jiuwenswarmDistributionProbe(python, distributionVersion), jiuwenswarmProcessCliProbe(python));
   } else if (docker) {
-    if (!resources) throw unavailable(name, "Docker requires the resolved JiuwenSwarm configuration");
-    sourceFiles = (
-      await jiuwenswarmCheckoutFiles(candidate.path, JIUWENSWARM_DOCKER_SOURCE_TARGET, signal)
-    ).filter((file) => projectBuild !== undefined ||
-      /^(?:pyproject\.toml|MANIFEST\.in|LICENSE|OPEN_SOURCE_SOFTWARE_NOTICE\.md|jiuwenswarm\/|jiuwenbox\/)/u.test(
-        file.target.slice(JIUWENSWARM_DOCKER_SOURCE_TARGET.length + 1),
-      ),
-    );
-    installation = await jiuwenswarmDockerRuntimeInstallation(resources, signal, {
+    if (projectBuild && !resources) throw unavailable(name, "Custom Docker builds require resolved JiuwenSwarm resources");
+    sourceFiles = await jiuwenswarmDockerCheckoutFiles(candidate.path, signal, projectBuild);
+    installation = await jiuwenswarmDockerRuntimeInstallation(signal, {
       checkout: candidate.path,
       files: sourceFiles,
       version: distributionVersion,
+      ...(projectBuild && resources ? { resources } : {}),
     });
     sourceFiles = [
       ...sourceFiles,
@@ -90,7 +86,7 @@ export async function buildJiuwenswarm({
   if (projectBuild) installation.commands.unshift(...projectCommands(docker ? JIUWENSWARM_DOCKER_SOURCE_TARGET : JIUWENSWARM_LOCAL_SOURCE_TARGET, projectBuild));
   return {
     installation, sourceFiles, extra, locked: false,
-    ...(docker ? { resourceTarget: JIUWENSWARM_DOCKER_RESOURCES_TARGET } : {}),
+    ...(docker && projectBuild ? { resourceTarget: JIUWENSWARM_DOCKER_RESOURCES_TARGET } : {}),
   };
 }
 

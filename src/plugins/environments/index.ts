@@ -1,6 +1,7 @@
 import type { Context } from "@deepseek-ai/cordis";
 import { LocalEnvironment } from "./local/environment.js";
 import { DockerEnvironment, parseDockerContainerEnv, parseDockerImageOverrides } from "./docker/environment.js";
+import { parseDockerRuntimeState } from "./docker/runtime-state.js";
 import { parseBuildPipConstraints } from "../../infrastructure/containers/pip-constraints.js";
 import { parseDockerPlatform, parseDockerEmulation } from "../../infrastructure/containers/platform.js";
 import { PINNED_NODE_IMAGE } from "../../infrastructure/containers/runtime-contract.js";
@@ -23,13 +24,14 @@ export function apply(ctx: Context): void {
     "docker",
     (value: unknown) => {
       const config = expectRecord(value, "docker environment");
-      rejectUnknown(config, ["dockerExecutable", "nodeImage", "image", "platform", "allowEmulation", "containerEnv", "buildPipConstraints", "imageOverrides"], "docker environment");
+      rejectUnknown(config, ["dockerExecutable", "nodeImage", "image", "platform", "allowEmulation", "containerEnv", "buildPipConstraints", "imageOverrides", "runtimeState"], "docker environment");
       const nodeImage =
         config.nodeImage === undefined ? undefined : expectNonEmptyString(config.nodeImage, "nodeImage");
       if (nodeImage !== undefined && nodeImage !== PINNED_NODE_IMAGE)
         throw new TypeError(`docker nodeImage must equal the pinned runtime image ${PINNED_NODE_IMAGE}`);
       return {
         platform: parseDockerPlatform(config.platform),
+        ...(config.runtimeState === undefined ? {} : { runtimeState: parseDockerRuntimeState(config.runtimeState) }),
         ...(config.allowEmulation === undefined ? {} : { allowEmulation: parseDockerEmulation(config.allowEmulation) }),
         ...(config.containerEnv === undefined ? {} : { containerEnv: parseDockerContainerEnv(config.containerEnv) }),
         ...(config.buildPipConstraints === undefined ? {} : { buildPipConstraints: parseBuildPipConstraints(config.buildPipConstraints) }),

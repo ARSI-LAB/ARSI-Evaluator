@@ -1,6 +1,29 @@
 import type { AttemptKey } from "../../core/contracts/result.js";
 import { DOCKER_ATTEMPT_LABEL, dockerAttemptLabels } from "./attempt-labels.js";
 import type { DockerCommand } from "./runtime-contract.js";
+import { missingDockerContainer, removeDockerContainer } from "./cleanup.js";
+
+export type InspectedContainer = {
+  Config?: { Labels?: Record<string, string> };
+  Image?: string;
+  Mounts?: { Type: string; Source: string; Destination: string; RW: boolean }[];
+};
+
+// A timed-out removal can complete after ps listed the original container.
+export async function inspectRecoveryContainer(command: DockerCommand, id: string, signal: AbortSignal): Promise<InspectedContainer | undefined> {
+  if (!/^[a-f0-9]{12,64}$/u.test(id)) throw new Error("Invalid Docker container identity during recovery");
+  let stdout: string;
+  try { ({ stdout } = await command(["inspect", id], { signal })); }
+  catch (error) {
+    signal.throwIfAborted();
+    if (missingDockerContainer(error, id)) return;
+    throw error;
+  }
+  const inspected: unknown = JSON.parse(stdout);
+  if (!Array.isArray(inspected) || inspected.length !== 1 || !inspected[0] || typeof inspected[0] !== "object")
+    throw new Error("Invalid Docker recovery inspection");
+  return inspected[0];
+}
 
 /** The three allocation labels jointly identify resources; never prune by name. */
 export async function recoverDockerAttempts(
@@ -22,18 +45,16 @@ export async function recoverDockerAttempts(
     );
     const ids = output.stdout.trim().split(/\s+/u).filter(Boolean);
     for (const id of ids) {
-      if (!/^[a-f0-9]{12,64}$/u.test(id)) throw new Error("Invalid Docker container identity during recovery");
-      const inspected = JSON.parse((await command(["inspect", id], { signal })).stdout) as {
-        Config?: { Labels?: Record<string, string> };
-      }[];
-      const actual = inspected[0]?.Config?.Labels;
+      const inspected = await inspectRecoveryContainer(command, id, signal);
+      if (!inspected) continue;
+      const actual = inspected.Config?.Labels;
       if (
         !actual ||
         Object.entries(expected).some(([name, value]) => actual[name] !== value) ||
         !["solve", "verify"].includes(actual[DOCKER_ATTEMPT_LABEL.phase] ?? "")
       )
         throw new Error("Docker recovery label identity changed");
-      await command(["rm", "--force", id], { signal });
+      await removeDockerContainer(command, id, signal);
     }
   }
 }
