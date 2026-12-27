@@ -8,6 +8,7 @@ import { outcomeFromResult } from "./outcome.js";
 import { round } from "./num.js";
 import { BoundedDeque, RT } from "./runtime.js";
 import { ERR_STATUS } from "./signals.js";
+import { asObject } from "./values.js";
 
 export const KNOWN_KINDS = new Set(["trajectory", "outcome", "summary"]);
 // External producers may label a summary differently (AgentX writes kind=agentx).
@@ -27,10 +28,6 @@ function truthy(value: unknown): boolean {
   if (Array.isArray(value)) return value.length > 0;
   if (typeof value === "object") return Object.keys(value).length > 0;
   return true;
-}
-
-function asObject(value: unknown): Obj {
-  return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Obj) : {};
 }
 
 export function inferSession(obj: unknown): string | null {

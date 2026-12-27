@@ -23,14 +23,11 @@ import { analyzeEpoch, analyzeTrajectory } from "./llm-analysis.js";
 import { RT, authorized } from "./runtime.js";
 import { replyJson, unauthorized, type Router } from "./server.js";
 import { analyzeDigest, buildSignals, signalsToFindings } from "./signals.js";
+import { asObject } from "./values.js";
 
 type Obj = Record<string, unknown>;
 
 const NO_STORE = { "Cache-Control": "no-store" };
-
-function asObject(value: unknown): Obj {
-  return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Obj) : {};
-}
 
 function requestLang(ctx: { query(name: string): string | null; req: { headers: Record<string, string | string[] | undefined> } }): Lang {
   return langOfHeaders(ctx.query("lang"), ctx.req.headers["accept-language"]);

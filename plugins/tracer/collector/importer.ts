@@ -5,6 +5,7 @@ import { basename, dirname, join, relative, sep } from "node:path";
 
 import { TRAJECTORY_SEQ, broadcast, handleDoc, guessKind } from "./ingest.js";
 import { RT } from "./runtime.js";
+import { asObject } from "./values.js";
 
 const UUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 const MAX_FILES = 5000;
@@ -29,10 +30,6 @@ export interface ImportResult {
 
 function parts(rel: string): string[] {
   return rel.split(/[\\/]/).filter(part => part.length > 0);
-}
-
-function asObject(value: unknown): Obj {
-  return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Obj) : {};
 }
 
 /** Use attempts/<attemptId> as session id when the path exposes one. */

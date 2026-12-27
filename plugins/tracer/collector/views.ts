@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { feedbackPayload } from "./routes-query.js";
 import { RT } from "./runtime.js";
 import { replyJson, type Reply } from "./server.js";
+import { asObject } from "./values.js";
 
 const CSS_SLOT = "<!-- VIEW_CSS -->";
 const JS_SLOT = "<!-- VIEW_JS -->";
@@ -172,10 +173,4 @@ export function exportSnapshot(epoch: string, traces: boolean, lang: "en" | "zh"
       "content-disposition": `attachment; filename="tracer-${short}-snapshot.html"`,
     },
   };
-}
-
-function asObject(value: unknown): Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : {};
 }

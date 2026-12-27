@@ -3,6 +3,7 @@ import { attribution } from "./attribution.js";
 import { type Lang, msg } from "./i18n.js";
 import { round } from "./num.js";
 import type { TaskComparison } from "./task-comparison.js";
+import { asObject, isNumber } from "./values.js";
 
 export const MIN_TASKS = 20;
 export const SUCCESS_EPS = 0.02;
@@ -14,14 +15,6 @@ type Interval = [number, number];
 
 interface StoreLike {
   findRunByCandidate(candidateId: string, excludeEpoch?: string | null): Obj | null;
-}
-
-function asObject(value: unknown): Obj {
-  return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Obj) : {};
-}
-
-function isNumber(value: unknown): value is number {
-  return typeof value === "number";
 }
 
 function diff(current: unknown, previous: unknown): number | null {
