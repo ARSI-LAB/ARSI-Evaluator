@@ -1,5 +1,5 @@
 import { consumeJiuwenswarm } from "../../src/runtimes/jiuwenswarm/protocol.js";
-import { reporting as contribution } from "../../src/domains/harness/reporting.js";
+import { renderMarkdown } from "../fixtures/results/harness-markdown.js";
 import { testUnits } from "../fixtures/results/units.js";
 import { harnessResult } from "../../src/domains/harness/result.js";
 import { attemptTimeoutKind } from "../../src/core/results/evaluation-outcome.js";
@@ -17,10 +17,6 @@ import { LocalScheduler } from "../../src/plugins/schedulers/local/scheduler.js"
 import { computeSuccessRate } from "../../src/plugins/metrics/success-rate.js";
 import { HarborScoreMetrics } from "../../src/domains/harness/metrics/harbor-score.js";
 const harborScore = new HarborScoreMetrics({ dimensions: [] });
-import { renderMarkdown as renderBase } from "../../src/plugins/reporters/markdown.js";
-function renderMarkdown(snapshot: Parameters<typeof renderBase>[0], metrics: Parameters<typeof renderBase>[1], evidenceRoot = "") {
-  return renderBase(snapshot, metrics, evidenceRoot, contribution.sections({ snapshot, metrics, evidenceRoot }), contribution.labels);
-}
 import { harness, rejectOnNextAbort, source } from "../fixtures/engine/fakes.js";
 import { storeRun, fixtureTrajectory } from "../fixtures/results/store-fixture.js";
 
