@@ -1,22 +1,17 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
-import type { ExitResult, ProcessHandle } from "../../src/core/contracts/environment.js";
+import type { ProcessHandle } from "../../src/core/contracts/environment.js";
 import type { ServiceBinding } from "../../src/core/contracts/plugin.js";
 import { parseZCodeConfig, ZCodeSolver } from "../../src/domains/harness/solvers/zcode.js";
 import { consumeZCode } from "../../src/runtimes/zcode/protocol.js";
+import { attemptFactory, expectCliAbort } from "../fixtures/cli-protocol.js";
 
 const secrets = ["fixture-service-secret", "fixture-relay-token"];
 const roots: string[] = [];
 afterEach(async () => { await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
 
-async function context(signal = new AbortController().signal) {
-  const agent = await mkdtemp(join(tmpdir(), "zcode-protocol-"));
-  roots.push(agent);
-  return { key: { runId: "run", unitId: "task", attemptId: "attempt" },
-    paths: { root: agent, execution: agent, validation: agent, products: agent }, signal };
-}
+const context = attemptFactory(roots, "zcode-protocol-");
 
 async function* chunks(...parts: string[]) {
   for (const part of parts) yield Buffer.from(part);
@@ -92,18 +87,9 @@ test.each([
 });
 
 test.each(["AbortError", "TimeoutError"])("ZCode stops the process and retains events on %s", async name => {
-  const controller = new AbortController();
-  const attempt = await context(controller.signal);
-  const exit = Promise.withResolvers<ExitResult>();
-  const handle = processWith(jsonl({ type: "turn.started" }));
-  handle.done = exit.promise;
-  handle.stop = vi.fn(async () => exit.resolve({ code: null, signal: "SIGTERM" }));
-  const solved = consumeZCode(handle, attempt, secrets);
-  const reason = new DOMException("stop attempt", name);
-  controller.abort(reason);
-  await expect(solved).rejects.toBe(reason);
-  expect(handle.stop).toHaveBeenCalledOnce();
-  expect(await readFile(join(attempt.paths.execution, "session.jsonl"), "utf8")).toContain("turn.started");
+  await expectCliAbort(context, () => processWith(jsonl({ type: "turn.started" })),
+    (handle, attempt) => consumeZCode(handle, attempt, secrets),
+    () => new DOMException("stop attempt", name), "turn.started");
 });
 
 test("ZCode validates service settings without requiring credentials during preparation", async () => {

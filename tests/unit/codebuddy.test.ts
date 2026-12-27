@@ -1,31 +1,19 @@
 import { spawn } from "node:child_process";
-import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, expect, test } from "vitest";
 import type { ExitResult, ProcessHandle } from "../../src/core/contracts/environment.js";
 import type { ServiceBinding } from "../../src/core/contracts/plugin.js";
-import type { AttemptContext } from "../../src/core/contracts/component.js";
 import { CodeBuddySolver, parseCodeBuddyConfig } from "../../src/domains/harness/solvers/codebuddy.js";
 import { consumeCodeBuddy } from "../../src/runtimes/codebuddy/protocol.js";
+import { attemptFactory, chunks, expectCliAbort, jsonl, processFactory } from "../fixtures/cli-protocol.js";
 
 const secrets = ["fixture-codebuddy-upstream", "fixture-codebuddy-relay"];
 const roots: string[] = [];
 afterEach(async () => { await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
 
-async function attempt(signal = new AbortController().signal): Promise<AttemptContext> {
-  const agent = await mkdtemp(join(tmpdir(), "codebuddy-protocol-"));
-  roots.push(agent);
-  return { key: { runId: "run", unitId: "task", attemptId: "attempt" }, paths: { root: agent, execution: agent, validation: agent, products: agent }, signal };
-}
-
-async function* chunks(...values: Uint8Array[]) { yield* values; }
-
-function processWith(stdout: ProcessHandle["stdout"], code = 0): ProcessHandle {
-  return { stdout, stderr: chunks(Buffer.from(secrets.join(" ") + "\n")), done: Promise.resolve({ code, signal: null }), stop: vi.fn(async () => {}) };
-}
-
-const jsonl = (...events: object[]) => Buffer.from(events.map(event => JSON.stringify(event) + "\n").join(""));
+const attempt = attemptFactory(roots, "codebuddy-protocol-");
+const processWith = processFactory(() => chunks(Buffer.from(secrets.join(" ") + "\n")));
 const started = { type: "system", subtype: "init" };
 const success = { type: "result", subtype: "success", is_error: false, result: `答案 ${secrets.join(" ")}` };
 
@@ -64,17 +52,9 @@ test.each([
 
 test.each([new DOMException("cancelled", "AbortError"), new DOMException("timed out", "TimeoutError")])(
   "CodeBuddy stops on abort and retains the reason (%s)", async reason => {
-    const controller = new AbortController();
-    const context = await attempt(controller.signal);
-    const { promise: done, resolve } = Promise.withResolvers<ExitResult>();
-    const handle = processWith(chunks(jsonl(started)));
-    handle.done = done;
-    handle.stop = vi.fn(async () => { resolve({ code: null, signal: "SIGTERM" }); });
-    const pending = consumeCodeBuddy(handle, context, secrets);
-    controller.abort(reason);
-    await expect(pending).rejects.toBe(reason);
-    expect(handle.stop).toHaveBeenCalledOnce();
-    expect(await readFile(join(context.paths.execution, "session.jsonl"), "utf8")).toContain('"subtype":"init"');
+    await expectCliAbort(attempt, () => processWith(chunks(jsonl(started))),
+      (handle, context) => consumeCodeBuddy(handle, context, secrets),
+      () => reason, '"subtype":"init"');
   },
 );
 

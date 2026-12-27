@@ -1,13 +1,12 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
 import type { CommandSpec, EnvironmentSession, ProcessHandle } from "../../src/core/contracts/environment.js";
 import type { ServiceBinding } from "../../src/core/contracts/plugin.js";
-import type { AttemptContext } from "../../src/core/contracts/component.js";
 import { NativeCodeSolver, parseNativeCodeConfig } from "../../src/domains/harness/solvers/native-code.js";
 import { consumeNativeCode } from "../../src/runtimes/shared/native-code-protocol.js";
 import { nativeCodeInstallation, nativeCodeVersions } from "../../src/runtimes/shared/native-code-runtime.js";
+import { attemptFactory, jsonl, processFactory } from "../fixtures/cli-protocol.js";
 
 const names = ["qwencode", "kimicode", "minimaxcode", "opencode"] as const;
 const roots: string[] = [];
@@ -60,15 +59,14 @@ test("Qwen Code rejects a service tier unavailable in its native effort selector
     .toThrow(/Qwen Code does not offer reasoningEffort: minimal/u);
 });
 
-async function context(): Promise<AttemptContext> {
-  const root = await mkdtemp(join(tmpdir(), "native-code-protocol-"));
-  roots.push(root);
-  return { key: { runId: "r", unitId: "t", attemptId: "a" }, paths: { root, execution: root, validation: root, products: root }, signal: new AbortController().signal };
-}
+const context = attemptFactory(roots, "native-code-protocol-", { runId: "r", unitId: "t", attemptId: "a" });
 
-async function* chunks(...events: object[]) { yield Buffer.from(events.map(event => JSON.stringify(event) + "\n").join("")); }
+// Even an empty event list emits one zero-byte chunk.
+async function* chunks(...events: object[]) { yield jsonl(...events); }
+const processWith = processFactory(() => chunks());
+
 function handle(events: object[], code = 0): ProcessHandle {
-  return { stdout: chunks(...events), stderr: chunks(), done: Promise.resolve({ code, signal: null }), stop: vi.fn(async () => {}) };
+  return processWith(chunks(...events), code);
 }
 
 test("native code protocol keeps raw turns, final text and missing usage separate", async () => {
