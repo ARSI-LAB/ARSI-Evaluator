@@ -16,7 +16,6 @@ export const HERMES_VERSION = "0.21.6";
 /** Upstream commit that builds HERMES_VERSION (the host v0.21.6 git install). */
 export const HERMES_PIN = "818c13be1dc4fd28987e1e881a9408224afd4535";
 
-/** A task's HOME is isolated. Reuse the tools and interpreter staged with the installation. */
 export async function resolveHermesRelease(version: string, signal: AbortSignal, network?: NetworkAccess) {
   if (version === HERMES_VERSION) return HERMES_PIN;
   const repo = "https://github.com/NousResearch/hermes-agent.git";

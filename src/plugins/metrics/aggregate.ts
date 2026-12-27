@@ -3,7 +3,6 @@ import { meterKey } from "../../core/results/meters.js";
 import { metricFile, definition } from "./files.js";
 import type { Metrics, MetricResults, PublishedMetric } from "../../core/contracts/metrics.js";
 import type { ResultSnapshot } from "../../core/contracts/result.js";
-import type { JsonValue } from "../../core/contracts/task.js";
 import { assertJsonValue } from "../../core/validation/input.js";
 
 export async function aggregateMetrics(snapshot: ResultSnapshot, plugins: Metrics[], files: PublishedMetric[] = []): Promise<MetricResults> {

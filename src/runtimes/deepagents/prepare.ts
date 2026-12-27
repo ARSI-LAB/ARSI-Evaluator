@@ -163,8 +163,6 @@ export async function prepareDeepagentsLocal(
   const factoryModule = "factoryModule" in candidate ? candidate.factoryModule : undefined;
   if (typeof factoryModule !== "string" || !factoryModule) throw new RuntimeError("CONFIG_INVALID", "DeepAgents graph has no verified run factory");
   const runtime = session.runtime!;
-  // venv creation, editable installs and the POSIX venv layout are only
-  // provided for managed local runtimes in this release.
   if (!runtime.persistent)
     throw new RuntimeError(
       "ENV_RUNTIME_INSTALL_FAILED",

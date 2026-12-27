@@ -209,7 +209,6 @@ export class DocOpsBenchmark implements HarnessBenchmark {
       const document = await readDocOpsDocument(taskDir);
       const instruction = await readFile(await checkedPath(taskDir, "instruction.md"), "utf8");
       if (!instruction.trim()) throw new TypeError("DocOps instruction.md must not be empty");
-      const testsDir = await checkedPath(taskDir, "tests");
       await readFile(await checkedPath(taskDir, "tests/test.sh"));
       const environmentDir = await checkedPath(taskDir, "environment");
       await readFile(await checkedPath(taskDir, "environment/Dockerfile"));

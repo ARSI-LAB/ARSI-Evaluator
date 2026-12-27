@@ -35,7 +35,6 @@ export class PythonRandom {
       }
     }
     this.state[0] = 0x80000000;
-    this.index = 624;
   }
 
   private init(seed: number): void {
@@ -71,13 +70,6 @@ export class PythonRandom {
     while (true) {
       const value = this.next() >>> (32 - bits);
       if (value < limit) return value;
-    }
-  }
-
-  shuffle<T>(values: T[]): void {
-    for (let i = values.length - 1; i > 0; i--) {
-      const j = this.below(i + 1);
-      [values[i], values[j]] = [values[j]!, values[i]!];
     }
   }
 

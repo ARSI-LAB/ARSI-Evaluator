@@ -90,7 +90,6 @@ def rank_timeline(events, kernel_rows):
         slot[1] += duration
 
     # Some CANN versions omit the device task type in the Chrome event.
-    # Use the kernel table in the same profiler clock for absent categories only.
     fallback = defaultdict(list)
     fallback_groups = defaultdict(lambda: defaultdict(lambda: [0, 0.0]))
     for row in kernel_rows:

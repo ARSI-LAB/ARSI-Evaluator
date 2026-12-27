@@ -55,9 +55,6 @@ async function readJson(path: string, label: string): Promise<Record<string, unk
   let value: unknown;
   try { value = parsePiDocument(await readFile(path), label); }
   catch (error) { throw new PiResourcesError("ENV_RUNTIME_INSTALL_FAILED", `${label} is not valid JSON`, { cause: error }); }
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
-    throw new PiResourcesError("ENV_RUNTIME_INSTALL_FAILED", `${label} must be an object`);
-  }
   return value as Record<string, unknown>;
 }
 

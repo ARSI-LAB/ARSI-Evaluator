@@ -169,7 +169,6 @@ export async function executeRemoteNode(input: unknown, node: NodeConfig, token:
       throw new Error("Ray node evaluation protocol differs from dispatch");
     const runtimeProvenance = await resolveRuntimeProvenance(components.executor, cancellation.signal, [
       ...secrets,
-      token,
     ], remote.runtimeProvenance);
     assertRuntimeProvenance(remote.runtimeProvenance, runtimeProvenance);
     assertWorkerVersions(
@@ -336,7 +335,6 @@ export async function startNodeWorker(): Promise<void> {
     const { NetworkRuntime } = await import("../../infrastructure/network/runtime.js");
     const { diagnoseNetwork } = await import("../diagnostics/network.js");
     const { parseNetworkProbePlan } = await import("../diagnostics/network-plan.js");
-    const { loadPackageDigest } = await import("../../infrastructure/provenance/package.js");
     const chunks: Buffer[] = [];
     let size = 0;
     for await (const chunk of process.stdin) {

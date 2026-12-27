@@ -176,7 +176,6 @@ async function readUsageFile(path: string, secret: string): Promise<{ usage: Usa
   assertJsonValue(value);
   const { evaluator_messages: transcript, ...record } = value as Record<string, JsonValue>;
   const messages = transcript ?? [];
-  assertJsonValue(messages);
   if (!Array.isArray(messages)) throw new Error("Invalid Hermes conversation evidence");
   const output = record.evaluator_output;
   const truncatedFinalText = typeof output === "object" && output !== null && !Array.isArray(output)

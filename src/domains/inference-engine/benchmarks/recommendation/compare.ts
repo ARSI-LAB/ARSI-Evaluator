@@ -1,5 +1,4 @@
 import type { ResultSnapshot } from "../../../../core/contracts/result.js";
-import { isEvaluationComplete } from "../../../../core/results/evaluation-outcome.js";
 import { fingerprintConfig } from "../../../../core/results/run-manifest.js";
 import { expectRecord } from "../../../../core/validation/input.js";
 import { lockedPoint, pointCoordinates, savedPhase } from "./evidence.js";

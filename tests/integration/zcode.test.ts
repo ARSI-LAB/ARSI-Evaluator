@@ -6,7 +6,6 @@ import { join } from "node:path";
 import { expect, test } from "vitest";
 import { executeWarmup } from "../../src/application/warmup.js";
 import { loadNetworkConfig } from "../../src/config/network.js";
-import { unitDigest } from "../../src/core/artifacts/artifacts.js";
 import { PINNED_NODE_IMAGE } from "../../src/infrastructure/containers/runtime-contract.js";
 import { NetworkRuntime } from "../../src/infrastructure/network/runtime.js";
 import { Evaluator } from "../../src/index.js";

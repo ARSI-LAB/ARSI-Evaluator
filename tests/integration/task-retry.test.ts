@@ -10,7 +10,6 @@ import { runEngine } from "../../src/application/run-engine.js";
 import { runTask } from "../../src/core/execution/run-task.js";
 import { onDemand } from "../../src/core/preparation/task-preparation.js";
 import { LocalScheduler } from "../../src/plugins/schedulers/local/scheduler.js";
-import { unitDigest } from "../../src/core/artifacts/artifacts.js";
 import { harness, source } from "../fixtures/engine/fakes.js";
 import { EvaluatorError } from "../../src/core/errors/evaluator-error.js";
 import { computeSuccessRate } from "../../src/plugins/metrics/success-rate.js";

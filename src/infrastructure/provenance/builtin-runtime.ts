@@ -43,7 +43,6 @@ async function readProvenance(url: URL): Promise<string> {
     const expected = value.files[name];
     if (
       !/^[a-zA-Z0-9._-]+$/u.test(name) ||
-      name === "builtin-provenance.json" ||
       typeof expected !== "string" ||
       !DIGEST.test(expected)
     ) {

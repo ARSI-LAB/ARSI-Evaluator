@@ -1,17 +1,6 @@
 // Adapted from ARSI-LAB/ResourceHarness, Apache-2.0, for Evaluator-owned Dify workflows.
 /** Shape transforms applied to a compiled workflow DSL before import. */
 
-export interface DifyModelBinding {
-  readonly provider: string
-  readonly model: string
-}
-
-export interface DifyHumanInputBinding {
-  readonly webappDelivery: boolean
-  readonly defaultAction: string
-  readonly actionTitle: string
-}
-
 type NodeData = Record<string, unknown>
 
 function graphNodes(doc: Record<string, unknown>): NodeData[] {
@@ -44,14 +33,6 @@ export function normalizeIfElseCases(doc: Record<string, unknown>): void {
   }
 }
 
-export function applyModelBinding(doc: Record<string, unknown>, model: DifyModelBinding): void {
-  for (const data of graphNodes(doc)) {
-    if (data['type'] !== 'llm') continue
-    data['model'] = { provider: model.provider, name: model.model, mode: 'chat', completion_params: {} }
-    data['context'] = data['context'] ?? { enabled: false, variable_selector: [] }
-  }
-}
-
 export function normalizeHumanInputFields(doc: Record<string, unknown>): void {
   // dify 1.17.x workflow canvas requires these fields on human-input nodes:
   // getOutputVars reads payload.inputs and checkValid reads the rest — missing
@@ -63,19 +44,5 @@ export function normalizeHumanInputFields(doc: Record<string, unknown>): void {
     if (typeof data['form_content'] !== 'string') data['form_content'] = ''
     if (typeof data['timeout'] !== 'number') data['timeout'] = 3
     if (typeof data['timeout_unit'] !== 'string') data['timeout_unit'] = 'day'
-  }
-}
-
-export function applyHumanInputBinding(doc: Record<string, unknown>, binding: DifyHumanInputBinding): void {
-  normalizeHumanInputFields(doc)
-  for (const data of graphNodes(doc)) {
-    if (data['type'] !== 'human-input') continue
-    if (binding.webappDelivery) {
-      data['delivery_methods'] = [{ type: 'webapp', enabled: true }]
-    }
-    const actions = data['user_actions']
-    if (binding.defaultAction !== '' && (!Array.isArray(actions) || actions.length === 0)) {
-      data['user_actions'] = [{ id: binding.defaultAction, title: binding.actionTitle, button_style: 'primary' }]
-    }
   }
 }

@@ -86,7 +86,6 @@ describe("native resource installer runtime files", () => {
   it("ships only DSH setup code and enforces peer constraints on isolated workers", async () => {
     const signal = AbortSignal.timeout(20_000);
     const installation = await dshRuntimeInstallation(signal);
-    expect(installation.files.map(file => file.target)).toContain("dsh/assets/install.mjs");
     expect(installation.files.map(file => file.target)).toContain("dsh-output-hook.mjs");
     expect(installation.files.filter(file => file.target.endsWith("/install.mjs")).map(file => file.target))
       .toEqual(["dsh/assets/install.mjs"]);

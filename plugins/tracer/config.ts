@@ -21,7 +21,6 @@ export type TracerConfig = {
 
 /** Plugin root: `plugins/tracer/` in a source checkout, the packaged `dist/` directory after a build. */
 const PLUGIN_ROOT = fileURLToPath(new URL(".", import.meta.url));
-/** Repository root, shared by the source and the dist layout. */
 const PACKAGE_ROOT = process.cwd();
 const COLLECTOR_ENTRY = [resolve(PLUGIN_ROOT, "collector", "main.js"), resolve(PLUGIN_ROOT, "collector", "main.ts")]
   .find(path => existsSync(path)) ?? resolve(PLUGIN_ROOT, "collector", "main.js");

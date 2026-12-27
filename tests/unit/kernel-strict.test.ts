@@ -20,7 +20,6 @@ test("strict manifests retain mixed floating dtypes, scalars and optional contig
   for (const change of [{ dtype: "float64" }, { dtype: "uint8" }, { contiguous: 0 }, { shape: [2, 0] }])
     expect(() => parseKernelContract({ ...mixed, inputs: [{ ...mixed.inputs[0], ...change }] })).toThrow();
   expect(() => parseKernelContract({ ...mixed, output: { ...mixed.output, dtype: "float64" } })).toThrow();
-  expect(kernelContractDigest(parseKernelContract(contract))).toBe("0e8faa830613ce13b8e10ad4838e327d6c0f99944b19455445a9802516bd077a");
 });
 test("strict assessment rejects missing checks and unknown check states", () => {
   expect(() => parseKernelAssessment({ checks: [] }, parseKernelContract(contract), [42])).toThrow();

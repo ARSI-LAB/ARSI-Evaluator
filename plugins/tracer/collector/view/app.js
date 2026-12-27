@@ -124,7 +124,6 @@ async function runAnalysis(){
   const body=$("#aibody");$("#aipanel").classList.add("on");$("#aiback").classList.add("on");body.innerHTML='<div class="kv"><span class="spin"></span>'+tr("Analyzing the current trajectory…")+'</div>';
   // The panel analyzes only the current trajectory (digest level); epoch-level analysis lives on the Feedback page.
   const digest=buildDigest();
-  if(!ANALYZE_ENDPOINT){renderFindings(heuristicFindings(digest));return;}
   try{
     const r=await fetch(apiUrl(ANALYZE_ENDPOINT),{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({digest,epoch:CUR_EPOCH})});
     if(!r.ok)throw new Error("HTTP "+r.status);

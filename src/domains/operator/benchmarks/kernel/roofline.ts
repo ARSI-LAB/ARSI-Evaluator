@@ -16,14 +16,11 @@ export interface RooflineConfig {
   boundThresholdPct: number;
   /** Classify as underutilized below this maximum utilization, before testing pipeline bounds. */
   underutilizedThresholdPct: number;
-  /** Reserved roofline efficiency threshold; current NPU metrics cannot establish at_roofline. */
-  thresholdPct: number;
 }
 
 export const DEFAULT_ROOFLINE_CONFIG: RooflineConfig = {
   boundThresholdPct: 0.4,
   underutilizedThresholdPct: 0.8,
-  thresholdPct: 0.8,
 };
 
 /** msprof metric keys must match MSPROF_METRIC_COLUMNS in msprof-csv.ts. */
@@ -50,12 +47,6 @@ type MetricsTable = Record<string, Record<string, unknown>>;
 
 const vecTimeOf = (row: Record<string, unknown>): number => {
   const value = row['aiv_vec_time'];
-  const parsed = typeof value === 'number' ? value : Number(value);
-  return Number.isFinite(parsed) ? parsed : 0;
-};
-
-const ratioOf = (row: Record<string, unknown>, key: string): number => {
-  const value = row[key];
   const parsed = typeof value === 'number' ? value : Number(value);
   return Number.isFinite(parsed) ? parsed : 0;
 };

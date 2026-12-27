@@ -310,7 +310,6 @@ export async function handleDoc(sessionHint: string | null, doc: unknown): Promi
       epoch: obj.epoch,
       candidate_id: obj.candidate_id,
       parent_id: obj.parent_id,
-      task_id: obj.task_id,
     };
     kind = explicitKind ?? guessKind(data);
   } else {
@@ -322,7 +321,6 @@ export async function handleDoc(sessionHint: string | null, doc: unknown): Promi
       epoch: obj.epoch,
       candidate_id: obj.candidate_id,
       parent_id: obj.parent_id,
-      task_id: obj.task_id,
     };
     kind = explicitKind ?? guessKind(obj);
   }

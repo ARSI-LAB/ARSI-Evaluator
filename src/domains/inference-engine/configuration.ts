@@ -32,7 +32,6 @@ type BenchmarkSelection = { name: string; scenario?: string; config?: Row; workl
 
 function expandWorkload(benchmark: BenchmarkSelection, chain: ConfigProfile[]): BenchmarkSelection {
   const { workload, collect, concurrency, ...selection } = benchmark;
-  if (workload === undefined && collect === undefined && concurrency === undefined) return selection;
   const type = expectNonEmptyString(workload?.type, "evaluation.workload.type");
   const preset = chain.map(p => presets(p)[type]).findLast(Boolean);
   if (!preset || !workload) throw new TypeError("Unknown evaluation.workload.type " + type + " for " + benchmark.name);
@@ -52,7 +51,6 @@ function expandWorkload(benchmark: BenchmarkSelection, chain: ConfigProfile[]): 
   for (const [key, dest] of Object.entries(preset.fields)) if (workload[key] !== undefined) set(dest, workload[key]);
   if (concurrency !== undefined) {
     if (!Array.isArray(concurrency) || !concurrency.length || new Set(concurrency).size !== concurrency.length) throw new TypeError("evaluation.concurrency must list distinct positive integers");
-    concurrency.forEach(n => expectPositiveInteger(n, "evaluation.concurrency"));
     config.concurrency = concurrency;
   }
   const dataOnly = preset.dataOnlyActions?.includes(String(workload.action));

@@ -254,8 +254,6 @@ test("native-owned concurrency and dataset-only operations retain their distinct
 test("a missing stop_profile confirmation blocks the following baseline", async () => {
   const benchmark = new AisbenchBenchmark(parseNativeConfig({ ...selection, concurrency: [1, 8], measurementMode: "all", serviceProfiler: { exclusive: true, provider: "sglang", traceDirectory: "/trace" } }), factory("."));
   const snapshot = aisbenchSnapshot();
-  const solve = inferenceResult(snapshot.records[0])!.measurement!;
   snapshot.records[0]!.cleanupStatus = "unconfirmed";
-  solve.observations = { collections: [{ profiling: { status: "failed", error: "stop_profile unconfirmed" } }] };
   await expect(benchmark.validatePrerequisites({ id: "next", recordKey: 8 }, async () => snapshot)).rejects.toThrow(/stop_profile unconfirmed/u);
 });

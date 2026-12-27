@@ -7,8 +7,7 @@ import { publishArtifactDirectory, validateArtifactDirectory } from "../../../co
 import { readCollectOutput } from "../../../core/artifacts/collect-output.js";
 import type { HarnessBenchmark } from "../contracts/benchmark.js";
 import type { AttemptStepResult } from "../contracts/result.js";
-import type { RuntimePaths, Phase as HostPhase } from "../../../core/contracts/result.js";
-type Phase = HostPhase | "solve" | "verify";
+import type { RuntimePaths } from "../../../core/contracts/result.js";
 import type { PreparedTask } from "../contracts/task.js";
 import { classifyError } from "../../../core/errors/classify.js";
 import { EvaluatorError } from "../../../core/errors/evaluator-error.js";

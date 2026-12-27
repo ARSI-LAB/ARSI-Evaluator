@@ -1,5 +1,4 @@
 import importlib.util
-import json
 import tempfile
 import time
 import unittest

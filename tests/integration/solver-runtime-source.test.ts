@@ -643,9 +643,7 @@ test.skipIf(process.env.EVALUATOR_TEST_DOCKER !== "1")("Docker executes the sele
   const active = AbortSignal.timeout(180_000);
   const configuredVersion = process.env.EVALUATOR_TEST_SOLVER_RELEASE;
   const selected = select(root, "docker", configuredVersion ? { version: configuredVersion } : { path: "candidate" });
-  const images: string[] = [];
   const command: DockerCommand = (args, options) => {
-    if (args[0] === "build") images.push(args[args.indexOf("--tag") + 1]!);
     return runDockerCommand("docker", args, options);
   };
   try {

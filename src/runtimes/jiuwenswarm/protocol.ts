@@ -25,7 +25,6 @@ class JiuwenswarmProtocolError extends Error {
     options?: ErrorOptions,
   ) {
     super(message, options);
-    this.code = code;
     this.name = "JiuwenswarmProtocolError";
   }
 }

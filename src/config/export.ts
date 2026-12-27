@@ -46,7 +46,6 @@ export function exportConfig(config: LoadedConfig): JsonValue {
       config: expectRecord(saved.benchmark, "saved benchmark").config,
     },
     evaluation: { ...expectRecord(components, "components"), ...expectRecord(protocolOptions ?? {}, "protocolOptions") },
-    metrics: saved.metrics,
   };
   assertJsonValue(output);
   return output;

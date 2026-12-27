@@ -384,11 +384,6 @@ export class TraceStore {
       .run(epoch, JSON.stringify(payload), nowSeconds());
   }
 
-  getFeedback(epoch: string): unknown {
-    const row = this.db.prepare("SELECT payload FROM feedback WHERE epoch=?").get(epoch) as Row | undefined;
-    return row === undefined ? null : (parseJson(row.payload) ?? null);
-  }
-
   /** Store an LLM analysis keyed by input digest, model and scope. */
   saveAnalysis(epoch: string, digestHash: string, model: string, payload: unknown, scope = "epoch"): void {
     this.db

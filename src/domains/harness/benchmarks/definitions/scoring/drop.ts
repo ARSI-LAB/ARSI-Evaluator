@@ -30,7 +30,6 @@ function roundF1(value: number): number {
   const exponent = Number((bits >> 52n) & 0x7ffn);
   const significand = (bits & ((1n << 52n) - 1n)) + (exponent ? 1n << 52n : 0n);
   const shift = (exponent || 1) - 1023 - 52;
-  if (shift >= 0) return value;
   const numerator = significand * 100n, denominator = 1n << BigInt(-shift);
   const whole = numerator / denominator, remainder = numerator % denominator;
   const up = remainder * 2n > denominator || (remainder * 2n === denominator && whole % 2n === 1n);
@@ -40,7 +39,6 @@ function roundF1(value: number): number {
 /** Maximum one-to-one span alignment using the Hungarian assignment algorithm. */
 function alignedF1(predicted: string[], gold: string[]): number {
   const n = Math.max(predicted.length, gold.length);
-  if (!n) return 0;
   // Padding represents an unmatched span, not an actual empty-string answer.
   const weight = (i: number, j: number) => i < predicted.length && j < gold.length ? spanF1(predicted[i] ?? "", gold[j] ?? "") : 0;
   const u = Array<number>(n + 1).fill(0), v = [...u], matching = [...u], previous = [...u];

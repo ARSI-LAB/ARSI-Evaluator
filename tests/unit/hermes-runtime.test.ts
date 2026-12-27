@@ -9,7 +9,6 @@ test.skipIf(process.platform === "win32")("local Hermes installs only the runtim
   expect(installation.files).toContainEqual(expect.objectContaining({ target: "hermes/runner.py" }));
   expect(installation.files).toContainEqual(expect.objectContaining({ target: "hermes/gateway_session.py" }));
 
-  // clone + pin + checkout
   expect(installation.commands.slice(0, 4)).toEqual([
     { executable: "git", args: ["clone", "--depth", "1", "https://github.com/NousResearch/hermes-agent.git"] },
     { executable: "git", args: ["fetch", "--depth", "1", "origin", HERMES_PIN], cwd: "hermes-agent" },
@@ -49,7 +48,6 @@ test.skipIf(process.platform === "win32")("local Hermes installs only the runtim
   expect(versionProbe.args.join(" ")).toContain(HERMES_VERSION);
   expect(versionProbe.env).toEqual(provisionEnv);
 
-  // identity is a reproducible digest
   expect(installation.id).toMatch(/^hermes:[a-f0-9]{64}$/);
 });
 

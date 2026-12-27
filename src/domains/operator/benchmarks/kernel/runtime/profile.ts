@@ -426,39 +426,37 @@ export async function kernelProfile(args: KernelProfileArgs, options: KernelExec
         throw lastError ?? new Error("msprof profiling failed without diagnostics");
     }
 
-    if (metrics !== null) {
-      if (collection === "PipeTimeline,Default") {
-        let trace: { traceEvents?: unknown };
-        try { trace = JSON.parse(await readFile(join(profileDir, "trace.json"), "utf8")) as { traceEvents?: unknown }; }
-        catch { throw new ProfileStepError("No trace.json valid data found", false); }
-        if (!Array.isArray(trace.traceEvents)) throw new ProfileStepError("No trace.json events found", false);
-        metadata["trace"] = { status: "available", artifact: "trace.json" };
-      }
-      const timestamp = new Date().toISOString().replace(/\.\d+Z$/, "Z");
-      const originalMetadata = {
-        kernel_file: resolve(args.kernel), problem_file: resolve(args.problem),
-        round_num: args.round, timestamp, msprof_version: null,
-      };
-      // round{N}_msprof_metrics.json, metrics-dataframe.csv and original-result.json
-      // preserve the Python artifact set for archiving and reconciliation.
-      await writeFile(join(logsDir, `round${String(args.round).padStart(3, "0")}_msprof_metrics.json`),
-        JSON.stringify({ metrics, metadata: originalMetadata, profile_dir: profileDir }, null, 2), "utf8");
-      await writeFile(join(profilingDir, "metrics-dataframe.csv"),
-        metricsToCsv(Object.entries(metrics).map(([blockId, entry]) => ({ block_id: blockId, ...entry }))), "utf8");
-      await writeFile(join(profilingDir, "original-result.json"),
-        JSON.stringify({ metrics, metadata: originalMetadata, profile_dir: profileDir }, null, 2), "utf8");
-      metadata["originalMetadata"] = originalMetadata;
-      if (profileDir !== "") metadata["profileDir"] = relativeTo(root, profileDir);
-      const artifacts = profileDir ? await listArtifacts(root, profileDir) : [];
-      result["kernels"] = [{
-        name: kernelName, metrics,
-        metadata: { ...metadata }, artifacts,
-      }];
-      result["status"] = "completed";
-      result["error"] = "";
-      if (cache !== null && cached === null)
-        await cache.put(profileDir, { metrics, replay: metadata["replay"] as Record<string, unknown> });
+    if (collection === "PipeTimeline,Default") {
+      let trace: { traceEvents?: unknown };
+      try { trace = JSON.parse(await readFile(join(profileDir, "trace.json"), "utf8")) as { traceEvents?: unknown }; }
+      catch { throw new ProfileStepError("No trace.json valid data found", false); }
+      if (!Array.isArray(trace.traceEvents)) throw new ProfileStepError("No trace.json events found", false);
+      metadata["trace"] = { status: "available", artifact: "trace.json" };
     }
+    const timestamp = new Date().toISOString().replace(/\.\d+Z$/, "Z");
+    const originalMetadata = {
+      kernel_file: resolve(args.kernel), problem_file: resolve(args.problem),
+      round_num: args.round, timestamp, msprof_version: null,
+    };
+    // round{N}_msprof_metrics.json, metrics-dataframe.csv and original-result.json
+    // preserve the Python artifact set for archiving and reconciliation.
+    await writeFile(join(logsDir, `round${String(args.round).padStart(3, "0")}_msprof_metrics.json`),
+      JSON.stringify({ metrics, metadata: originalMetadata, profile_dir: profileDir }, null, 2), "utf8");
+    await writeFile(join(profilingDir, "metrics-dataframe.csv"),
+      metricsToCsv(Object.entries(metrics).map(([blockId, entry]) => ({ block_id: blockId, ...entry }))), "utf8");
+    await writeFile(join(profilingDir, "original-result.json"),
+      JSON.stringify({ metrics, metadata: originalMetadata, profile_dir: profileDir }, null, 2), "utf8");
+    metadata["originalMetadata"] = originalMetadata;
+    if (profileDir !== "") metadata["profileDir"] = relativeTo(root, profileDir);
+    const artifacts = profileDir ? await listArtifacts(root, profileDir) : [];
+    result["kernels"] = [{
+      name: kernelName, metrics,
+      metadata: { ...metadata }, artifacts,
+    }];
+    result["status"] = "completed";
+    result["error"] = "";
+    if (cache !== null && cached === null)
+      await cache.put(profileDir, { metrics, replay: metadata["replay"] as Record<string, unknown> });
   } catch (error) {
     if (error instanceof KernelExecError) throw error;
     options.signal?.throwIfAborted();

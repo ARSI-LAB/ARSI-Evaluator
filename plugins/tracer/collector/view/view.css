@@ -16,7 +16,6 @@ button:disabled{opacity:.45;cursor:not-allowed}
 button:disabled:hover{background:#21262d}
 .epochpick{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--dim)}
 .epochpick select{background:#21262d;color:var(--txt);border:1px solid var(--line);border-radius:6px;padding:4px 8px;font-size:13px}
-/* Open run directory: the offline entry point when the store has no data. */
 .epov{width:100%;border-collapse:collapse;margin-top:10px;font-size:13px}
 .epov th,.epov td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
 .epov th{color:var(--dim);font-weight:500}
@@ -44,7 +43,6 @@ main{display:flex;flex-direction:column;flex:1;min-height:0}
 .wf-row:hover{background:#1c2230}
 .wf-name{flex:1;min-width:0;display:flex;align-items:center;gap:6px;overflow:hidden;white-space:nowrap;padding-right:8px}
 .wf-name small{color:var(--dim);font-size:12px;overflow:hidden;text-overflow:ellipsis}
-.wf-name.d1{padding-left:22px}
 .dot{width:8px;height:8px;border-radius:50%;flex:none;background:var(--system)}
 .dot.agent{background:var(--agent2)}.dot.user{background:var(--user)}.dot.system{background:var(--system)}.dot.tool{background:var(--tool2)}
 /* Step category tags: one source mixes model decisions, tool calls, and tool results, so color tells them apart.
@@ -85,14 +83,10 @@ details.sigbox[open]>summary::before{content:"▾"}
 details.sigbox[open]>summary{margin-bottom:8px}
 /* Status area on the right of a collapsed summary: keeps a fixed "title · note ... badge" structure. */
 details.sigbox>summary .sumr{margin-left:auto;display:flex;gap:4px;align-items:center}
-/* Subtext after a title stays muted: no bold and one size smaller. */
-details.sigbox>summary .hint{font-weight:400;font-size:13px}
 /* Shared summary slots: title + muted subtitle (scope/source) + status or action on the right. */
 details.sigbox>summary .ssub{font-weight:400;font-size:13px;color:#8b949e}
 .fnd .ev button{padding:2px 9px;font-size:13px}
 .dhead{font-size:16px;margin-bottom:6px}
-/* Key values in details (step/source/model, share, gap, window) are bold; labels stay muted. */
-#details .kv b{color:#e6edf3;font-variant-numeric:tabular-nums}
 .badge{font-size:12px;padding:1px 7px;border-radius:10px;background:#21262d;color:var(--dim);text-transform:uppercase}
 .kv{color:var(--dim);font-size:14px;margin-bottom:4px}
 section{margin-top:10px}
@@ -356,7 +350,6 @@ button,.tab,.viewbtn{font-size:14px}
 #profview td.ok{color:#3fb950}#profview td.bad{color:#f85149}
 #profview .epov tbody tr{cursor:default}
 /* Details panel: JSON highlighting, lightweight markdown, long-text folding. */
-.hl-k{color:#79c0ff}.hl-s{color:#a5d6a7}.hl-n{color:#e3b341}.hl-b{color:#d2a8ff}
 .md b{color:#fff}
 .md code{background:#21262d;padding:1px 5px;border-radius:4px;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:13px}
 .md pre.code{max-height:260px;background:#0b0f14;border:1px solid var(--line);border-radius:6px;padding:8px;margin:6px 0;white-space:pre-wrap;word-break:break-word;font-size:13px}

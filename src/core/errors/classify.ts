@@ -107,7 +107,6 @@ function selectCode(values: unknown[], context: ErrorContext): ErrorCode {
     if (context.operation === "build") return "ENV_IMAGE_BUILD_TIMEOUT";
     if (context.service === "verifier") return "VERIFY_TIMEOUT";
     if (context.phase === "transfer") return "TRANSFER_TIMEOUT";
-    if (context.service === "model") return "SOLVER_AGENT_TIMEOUT";
     if (["prepare", "environment", "install"].includes(context.phase) && context.component !== "source") return "ENV_PREPARATION_TIMEOUT";
   }
   if (canonical === "ENV_PREPARATION_FAILED") {

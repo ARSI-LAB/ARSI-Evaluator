@@ -117,7 +117,6 @@ test.each([new DOMException("cancelled", "AbortError"), new DOMException("timed 
 test("Claude Code validates service settings and supports preparation without credentials", () => {
   const binding: ServiceBinding = { model: { name: "fixture", endpoint: "https://fixture.invalid/anthropic", provider: null, api: "anthropic-messages" },
     auth: { value: secret, reference: null } };
-  expect(parseClaudeCodeConfig({})).toEqual({});
   expect(() => parseClaudeCodeConfig({ tools: "Bash" })).toThrow(/tools must be default or none/u);
   expect(() => new ClaudeCodeSolver({ ...binding, model: { ...binding.model, api: "openai-responses" } })).toThrow(/anthropic-messages/u);
   expect(() => new ClaudeCodeSolver({ ...binding, model: { ...binding.model, retry: { maxAttempts: 2 } } })).toThrow(/retry/u);

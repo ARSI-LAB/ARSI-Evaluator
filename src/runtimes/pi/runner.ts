@@ -222,8 +222,6 @@ async function installedPiSettings(agentDir: string): Promise<Record<string, unk
   } catch (error) {
     throw new RunnerFailure("CONFIG_INVALID", "installed Pi settings.json is missing or invalid", { cause: error });
   }
-  if (value === null || typeof value !== "object" || Array.isArray(value))
-    throw new RunnerFailure("CONFIG_INVALID", "installed Pi settings.json must be an object");
   return value as Record<string, unknown>;
 }
 

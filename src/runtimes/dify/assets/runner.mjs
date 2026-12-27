@@ -25,10 +25,6 @@ function httpFailureCode(status) {
   return "MODEL_UNAVAILABLE";
 }
 
-
-const HINT_LINE_RE = /^\[hint:([^\]]+)\]/;
-const HINT_KV_RE = /(\w+)=([^;\]]+)/g;
-
 function readStdinJson() {
   return new Promise((resolve, reject) => {
     let buffered = "";
@@ -39,18 +35,6 @@ function readStdinJson() {
     });
     process.stdin.on("error", reject);
   });
-}
-
-function parseHint(text) {
-  for (const line of text.split("\n")) {
-    const match = HINT_LINE_RE.exec(line.trim());
-    if (match) return Object.fromEntries([...match[1].matchAll(HINT_KV_RE)].map(pair => [pair[1], pair[2].trim()]));
-  }
-  return {};
-}
-
-function stripHintLine(text) {
-  return HINT_LINE_RE.test(text) ? text.replace(HINT_LINE_RE, "").replace(/^\n+/, "") : text;
 }
 
 function numberOr(value) {

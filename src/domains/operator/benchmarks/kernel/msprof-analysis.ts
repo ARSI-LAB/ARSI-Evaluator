@@ -1,5 +1,3 @@
-import { readFile, readdir } from "node:fs/promises";
-import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { parseCsv, type MetricRow } from "./msprof-csv.js";
 
@@ -56,88 +54,9 @@ export function findTritonKernelName(source: string): string | undefined {
     const def = line.match(/^\s*(?:async\s+)?def\s+(\w+)/);
     if (def) {
       if (pendingJit) return def[1]!;
-      pendingJit = false;
     }
   }
   return undefined;
-}
-
-/** 在 Triton cache 里按名找编译元数据 json；只认精确文件名 `<kernel>.json`，
- * 按内容兜底扫会拿到别的内核的元数据让 ub_ratio 悄悄算错 —— 宁缺勿错。 */
-async function findCompileMetadata(tritonCacheDir: string, kernelName: string): Promise<string | null> {
-  const search = async (dir: string): Promise<string | null> => {
-    const entries = await readdir(dir, { withFileTypes: true }).catch(() => null);
-    if (entries === null) return null;
-    for (const entry of entries) {
-      const path = join(dir, entry.name);
-      if (entry.isDirectory()) {
-        const hit = await search(path);
-        if (hit !== null) return hit;
-      } else if (entry.name === `${kernelName}.json`) return path;
-    }
-    return null;
-  };
-  return search(tritonCacheDir);
-}
-
-/**
- * 从 msprof stdout 与 Triton 编译元数据解析 ub_ratio（get_ub_ratio 语义）。
- * 读不到编译元数据返回 null（ub_ratio 只是诊断细节，不该带走整次剖析）；
- * 型号缺失按默认型号兜底；required_ub_bits 超容量抛错（数值不可能，报错优于错值）。
- */
-export async function resolveUbRatio(stdout: string, tritonCacheDir: string,
-  kernelName: string, deviceName?: string): Promise<number | null> {
-  let metadataPath: string | null = null;
-  const winner = stdout.match(/best config selected: BLOCK_M: (\d+), BLOCK_D: (\d+)/);
-  if (winner) {
-    // autotune 场景：从日志配对「BLOCK 组合 → 编译产物 hash」，只认胜出组合的元数据。
-    const pairs: Array<[string, string, string]> = [];
-    let pos = 0;
-    for (;;) {
-      const i = stdout.indexOf("Autotuning kernel", pos);
-      if (i === -1) break;
-      const next = stdout.indexOf("Autotuning kernel", i + 1);
-      const segment = stdout.slice(i, next === -1 ? stdout.length : next);
-      const config = segment.match(/Auto\S+ kernel[^\n]*with config BLOCK_M: (\d+), BLOCK_D: (\d+)/);
-      const hash = segment.match(/\[DEBUG\] cmd_list:[^\n]*[/\\]([A-Z0-9]+)[/\\]/);
-      if (config && hash) pairs.push([config[1]!, config[2]!, hash[1]!]);
-      pos = i + 1;
-    }
-    const win = pairs.find(([bm, bd]) => bm === winner[1] && bd === winner[2]);
-    if (win === undefined) throw new Error(`No hash found for BLOCK_M=${winner[1]}, BLOCK_D=${winner[2]}`);
-    metadataPath = join(tritonCacheDir, win[2], `${kernelName}.json`);
-    if (!existsSync(metadataPath)) metadataPath = null;
-  } else {
-    metadataPath = await findCompileMetadata(tritonCacheDir, kernelName);
-  }
-  if (metadataPath === null) return null;
-  const metadata = JSON.parse(await readFile(metadataPath, "utf8")) as { required_ub_bits?: number };
-  const requiredUbBits = metadata["required_ub_bits"];
-  if (typeof requiredUbBits !== "number") throw new Error(`missing required_ub_bits in ${metadataPath}`);
-  const specs = getNpuSpecs(deviceName ?? DEFAULT_NPU_DEVICE);
-  if (specs === null) throw new Error(`device_name '${deviceName}' not found in NPU specs; cannot determine ub_size_kb`);
-  const ratio = requiredUbBits / (specs.ub_size_kb * 8 * 1024);
-  if (ratio > 1.0)
-    throw new Error(`ub_ratio ${ratio.toFixed(4)} > 1.0 for kernel '${kernelName}': ` +
-      `required_ub_bits=${requiredUbBits} exceeds ub_size_kb=${specs.ub_size_kb} capacity`);
-  return ratio;
-}
-
-/** 从 trace.json 统计被占用的向量核数占比（_get_core_utilization 语义）。 */
-export async function getCoreUtilization(profDir: string): Promise<number> {
-  let trace: { traceEvents?: Array<{ pid?: unknown }> };
-  try {
-    trace = JSON.parse(await readFile(join(profDir, "trace.json"), "utf8"));
-  } catch {
-    throw new Error(`No trace.json found under ${profDir}`);
-  }
-  const usedCores = new Set<string>();
-  for (const event of trace.traceEvents ?? []) {
-    if (typeof event.pid === "string" && event.pid.toLowerCase().includes(".veccore"))
-      usedCores.add(event.pid);
-  }
-  const specs = getNpuSpecs(DEFAULT_NPU_DEVICE)!;
-  return usedCores.size / specs.vector_count;
 }
 
 function number(value: unknown): number | null {
@@ -213,7 +132,6 @@ function selectLongestCore(events: Record<string, unknown>[]): {
 } | null {
   const cores = new Map<string, { pipe: string; ts: number; dur: number }[]>();
   for (const raw of events) {
-    if (raw === null || typeof raw !== "object") continue;
     const pipe = pipeOf(raw);
     if (!TRACE_PIPES.includes(pipe as (typeof TRACE_PIPES)[number])) continue;
     const ts = number(raw["ts"]);
@@ -223,7 +141,6 @@ function selectLongestCore(events: Record<string, unknown>[]): {
     if (!cores.has(pid)) cores.set(pid, []);
     cores.get(pid)!.push({ pipe, ts, dur });
   }
-  if (cores.size === 0) return null;
   let best: { core: string; events: { pipe: string; ts: number; dur: number }[]; span: number } | null = null;
   for (const [core, list] of cores) {
     const span = Math.max(...list.map(e => e.ts + e.dur)) - Math.min(...list.map(e => e.ts));

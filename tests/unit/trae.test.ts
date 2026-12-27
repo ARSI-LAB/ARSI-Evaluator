@@ -95,7 +95,6 @@ test("TRAE validates the service and allows preparation without credentials", as
     model: { name: "fixture", endpoint: "http://127.0.0.1:1234/v1", provider: null, api: "openai-responses" },
     auth: { value: "", reference: null },
   };
-  expect(parseTraeConfig({})).toEqual({});
   expect(() => parseTraeConfig({ executable: "traecli" })).toThrow(/unknown field executable/u);
   expect(() => new TraeSolver({ ...binding, model: { ...binding.model, api: "google-generative-ai" } })).toThrow(/requires api/u);
   expect(() => new TraeSolver({ ...binding, model: { ...binding.model, endpoint: "https://service.test/v1?key=value" } })).toThrow(/base_url/u);

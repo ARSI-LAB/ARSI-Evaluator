@@ -30,8 +30,6 @@ test.skipIf(process.env.EVALUATOR_TEST_DOCKER !== "1")("proxy-only registry imag
     const acquire = (pullImage: typeof pull) => inventory.use(undefined, signal, () =>
       acquireBaseImage(inventory, f.reference, "linux/amd64", f.reference, pullImage, signal));
     const first = await acquire(pull);
-    expect(first).not.toBeNull();
-    if (!first) throw new Error("Missing imported image");
     images.add(first.reference);
     const imported = await pull(f.reference, "linux/amd64", signal);
     images.add(imported.reference);

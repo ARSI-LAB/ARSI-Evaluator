@@ -210,7 +210,6 @@ test("OfficeQA is discoverable without network and Ray localizes node paths", as
   try {
     const lookup = (role: string, name: string) => registry.ctx.evaluator.configTransport(role, name);
     const selection = { name: "officeqa-pro-v2", config: { cacheDir: "/coordinator/cache", dockerExecutable: "/coordinator/docker", corpusFormat: "pdf", hfToken: "coordinator-secret" } };
-    // Node-local fields are removed by projection before validation.
     const { projectPortableSelection } = await import("../../src/infrastructure/ray/protocol.js");
     const portable = projectPortableSelection(selection, "benchmark", lookup);
     validatePortableSelection(portable, "benchmark", lookup);

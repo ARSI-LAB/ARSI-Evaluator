@@ -135,7 +135,6 @@ export function parseKernelManifest(value: unknown) {
       ...(indices === undefined ? {} : { outputIndices: indices as number[] }) };
   });
 }
-export type KernelTask = ReturnType<typeof parseKernelManifest>[number];
 
 const digest = (value: Buffer | string) => createHash("sha256").update(value).digest("hex");
 export class KernelBenchmark implements OperatorBenchmark {
