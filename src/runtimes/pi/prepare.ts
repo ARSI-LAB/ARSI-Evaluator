@@ -10,8 +10,10 @@ import type { AttemptContext } from "../../core/contracts/component.js";
 
 import type { JsonValue } from "../../core/contracts/task.js";
 import { canonicalJson } from "../../core/results/run-manifest.js";
-import { RuntimeError, cliJson } from "../shared/runtime-process.js";
+import { cliJson } from "../shared/runtime-process.js";
 import type { ResourceIdentity } from "../shared/resource-tree.mjs";
+import { uploadCandidate } from "../shared/candidate-upload.js";
+import { inspect } from "./assets/resources.mjs";
 
 import { runtimeProcessEnvironment } from "../../infrastructure/process/local.js";
 
@@ -27,9 +29,6 @@ export async function preparePi(
   candidate: ResourceIdentity,
 ): Promise<PreparedSolver> {
   const runtime = session.runtime!;
-  const stateRoot = runtime.stateRoot;
-  if (stateRoot === undefined)
-    throw new RuntimeError("ENV_RUNTIME_INSTALL_FAILED", "Pi requires an environment-prepared state directory");
   const local = runtime.persistent;
   const path = local ? join : posix.join;
   const node = local ? process.execPath : "node";
@@ -45,15 +44,12 @@ export async function preparePi(
     .update(canonicalJson({ kind: "pi", candidate, runtime: runtime.identity, settings, ...toolConfig,
       ...(preparation.model.reasoningEffort === undefined ? {} : { reasoningEffort: preparation.model.reasoningEffort }) } as JsonValue))
     .digest("hex");
-  const { state, release } = await attemptHome(stateRoot, local, identity, context.signal);
-  const home = path(state, "home");
+  const { state: home, env: native, release } = await attemptHome(session, context.signal, identity);
   const installerEntry = path(runtime.root, "pi", "assets", "install.mjs");
   const runner = path(runtime.root, "dist", "runtimes", "pi", "runner.js");
-  const resources = path(runtime.root, "resources");
   const env = {
     ...(local ? runtimeProcessEnvironment() : { PATH: "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" }),
-    HOME: state,
-    USERPROFILE: state,
+    ...native,
   };
   const start = session.start.bind(session);
   const command = (args: string[]) => ({
@@ -65,8 +61,8 @@ export async function preparePi(
     input: null,
   });
   try {
-    env.HOME = home;
-    env.USERPROFILE = home;
+    const resources = local ? path(runtime.root, "resources")
+      : await uploadCandidate(session, preparation.path, inspect, candidate, context.signal);
     const staged = await cliJson(start, command([resources, home, candidate.digest]), context.signal);
     const { extensions } = checkStagedDigest(candidate, staged);
     const installed = { ...candidate, home, extensionsStaged: extensions };
@@ -108,7 +104,7 @@ export async function preparePi(
             executable: node,
             args: [runner],
             cwd: session.workdir,
-            env: {},
+            env: { ...native, PI_CODING_AGENT_DIR: codingAgentDir },
             input: Buffer.from(`${JSON.stringify(runnerInput)}\n`, "utf8"),
           },
           signal,

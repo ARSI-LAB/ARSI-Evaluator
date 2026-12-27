@@ -16,11 +16,12 @@ import type { AttemptContext } from "../../core/contracts/component.js";
 import { canonicalJson } from "../../core/results/run-manifest.js";
 import { RuntimeError, cliJson, cliOutput } from "../shared/runtime-process.js";
 import type { ResourceIdentity } from "../shared/resource-tree.mjs";
+import { uploadCandidate } from "../shared/candidate-upload.js";
+import { inspect } from "./assets/resources.mjs";
 
 import { consumeDsh } from "../dsh/protocol.js";
 import { deepagentsModelBinding } from "./model.js";
 import {
-  DEEPAGENTS_DOCKER_RESOURCES_TARGET,
   DEEPAGENTS_DOCKER_HOME_TARGET,
   DEEPAGENTS_VERSION,
   resolveDeepagentsPythonRuntime,
@@ -30,6 +31,7 @@ import { acquireRuntimeLock } from "../../infrastructure/runtime-installation/lo
 import { runtimeProcessEnvironment } from "../../infrastructure/process/local.js";
 
 import { type HarnessPreparation, checkStagedDigest, hasCode, claimPersistentState, preparedAttempt } from "../shared/preparation-state.js";
+import { createPrivateState } from "../shared/native-state.js";
 
 export async function prepareDeepagentsDocker(
   preparation: HarnessPreparation,
@@ -45,11 +47,12 @@ export async function prepareDeepagentsDocker(
   if (runtime.persistent)
     throw new RuntimeError("ENV_RUNTIME_INSTALL_FAILED", "deepagents docker preparation requires the docker environment");
   const root = runtime.root;
-  const resources = posix.join(root, DEEPAGENTS_DOCKER_RESOURCES_TARGET);
+  const resources = await uploadCandidate(session, preparation.path, inspect, candidate, context.signal);
   const home = posix.join(root, DEEPAGENTS_DOCKER_HOME_TARGET);
   const python = posix.join(home, "bin", "python");
   const runner = posix.join(root, "deepagents", "runner.py");
-  const containerEnv = { PATH: "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" };
+  const native = await createPrivateState(session, context.signal);
+  const containerEnv = { ...native.env, PATH: "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" };
   const start = session.start.bind(session);
   const command = (args: string[]) => ({
     executable: "node",
@@ -123,7 +126,7 @@ export async function prepareDeepagentsDocker(
   const mapping = session.modelEndpoint;
   if (mapping && preparation.model.endpoint === mapping.originEndpoint) selection.OPENAI_BASE_URL = mapping.baseUrl;
   return preparedAttempt(
-    async () => {},
+    native.release,
     async (input, signal) =>
       start(
         {
@@ -133,7 +136,7 @@ export async function prepareDeepagentsDocker(
           env: {
             PATH: "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
             LANG: "C.UTF-8",
-            HOME: "/tmp",
+            ...native.env,
             ...(certifi === undefined || certifi === "" ? {} : { SSL_CERT_FILE: certifi }),
             ...selection,
             EVALUATOR_DEEPAGENTS_DOCKER: "1",
@@ -189,10 +192,11 @@ export async function prepareDeepagentsLocal(
   const runner = join(runtime.root, "deepagents", "runner.py");
   const constraints = join(runtime.root, "deepagents", "constraints.txt");
   const version = preparation.harnessVersion ?? DEEPAGENTS_VERSION;
+  // Cache only the managed virtual environment. Installers, probes and the
+  // selected graph all run with the same disposable user directories.
+  const native = await createPrivateState(session, context.signal);
   const env = {
-    ...runtimeProcessEnvironment(),
-    HOME: state,
-    USERPROFILE: state,
+    ...runtimeProcessEnvironment(native.env),
     // Deterministic installs: pip/uv must resolve the pinned harness version
     // recorded by the post-install probe, never a drifting range resolution.
     UV_CONSTRAINT: constraints,
@@ -212,7 +216,13 @@ export async function prepareDeepagentsLocal(
     inheritEnv: false,
     input: null,
   });
-  const release = await acquireRuntimeLock(join(stateRoot, `${identity}.lock`), context.signal);
+  const unlock = await acquireRuntimeLock(join(stateRoot, `${identity}.lock`), context.signal).catch(async error => {
+    await native.release();
+    throw error;
+  });
+  const release = async () => {
+    try { await native.release(); } finally { await unlock(); }
+  };
   try {
     if (preparation.deepagentsTarget !== undefined) {
       const override = join(stateRoot, `${identity}.constraints.txt`);
@@ -247,16 +257,12 @@ export async function prepareDeepagentsLocal(
         state = join(stateRoot, identity.slice(0, 24));
       }
     }
-    env.HOME = state;
-    env.USERPROFILE = state;
     const resources = preparation.path;
     if (!resources) throw new RuntimeError("CONFIG_INVALID", "Missing DeepAgents graph directory");
     const staged = await cliJson(start, command([resources, state, candidate.digest]), context.signal);
     const { reused } = checkStagedDigest(candidate, staged);
     const installed = { ...candidate, reused };
     state = await claimPersistentState(stateRoot, state, identity);
-    env.HOME = state;
-    env.USERPROFILE = state;
     const python = join(state, "bin", "python");
     const probed = (
       await cliOutput(
@@ -294,7 +300,7 @@ export async function prepareDeepagentsLocal(
             args: [runner, "--graph-dir", resources, "--factory-module", factoryModule, "--json"],
             cwd: session.workdir,
             env: {
-              ...env,
+              ...runtimeProcessEnvironment(native.env),
               ...binding.selection,
               EVALUATOR_DEEPAGENTS_DOCKER: "0",
               EVALUATOR_RELAY_NODE: node,

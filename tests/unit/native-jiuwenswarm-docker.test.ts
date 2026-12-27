@@ -70,6 +70,7 @@ function fakeDockerSession(options: SessionOptions = {}): {
     ...(options.modelEndpoint === undefined ? {} : { modelEndpoint: options.modelEndpoint }),
     start: async spec => {
       started.push(spec);
+      if (spec.executable === "node" && spec.args[0] === "-e") return fakeHandle({});
       if (spec.args[0]?.endsWith("install.mjs")) {
         return fakeHandle({ stdout: `${JSON.stringify({ digest: options.verifyDigest, harness: HARNESS })}\n` });
       }
@@ -84,7 +85,11 @@ function fakeDockerSession(options: SessionOptions = {}): {
       throw new Error(`unexpected command: ${spec.executable} ${spec.args.join(" ")}`);
     },
     upload: async (source, target) => {
-      if (!target.endsWith("/config/config.yaml")) throw new Error("only model config overlay may be uploaded");
+      if (target.startsWith("/opt/evaluator-agent/state/candidate-")) {
+        expect((await verifyResources(source, "jiuwenswarm")).digest).toBe((await verifyResources(fixtureBundle, "jiuwenswarm")).digest);
+        return;
+      }
+      if (!target.endsWith("/config/config.yaml")) throw new Error("unexpected upload destination");
       uploaded.push(await readFile(source, "utf8"));
     },
     download: async () => {
@@ -179,12 +184,13 @@ describe("native jiuwenswarm docker preparation", () => {
       const verify = started.find(spec => spec.args[0]?.endsWith("install.mjs"));
       expect(verify?.executable).toBe("node");
       expect(verify?.args[0]).toBe("/opt/evaluator-agent/jiuwenswarm/assets/install.mjs");
+      expect(verify?.args[1]).toMatch(/^\/opt\/evaluator-agent\/state\/candidate-[a-f0-9-]{36}$/u);
       expect(verify?.args).toContain(digest);
       expect(verify?.cwd).toBe("/opt/evaluator-agent");
       expect(verify?.env).toMatchObject({ AGENT_MODEL_PROVIDER: "OpenAI", AGENT_MODEL_NAME: "gpt-fake" });
 
       const state = String(verify?.args[2]);
-      expect(state.startsWith("/opt/evaluator-agent/state/")).toBe(true);
+      expect(state.startsWith("/opt/evaluator-agent/state/native/attempt-")).toBe(true);
 
       const probe = started.find(spec => spec.executable.endsWith("/bin/python"));
       expect(probe?.executable).toBe("/opt/evaluator-agent/jiuwenswarm/home/bin/python");
@@ -199,12 +205,18 @@ describe("native jiuwenswarm docker preparation", () => {
       });
       expect(solve?.env).toMatchObject({
         JIUWENSWARM_DATA_DIR: state,
+        EVALUATOR_JIUWENSWARM_LOG_DIR: expect.stringMatching(/^\/opt\/evaluator-agent\/state\/scratch\//),
         API_BASE: "http://127.0.0.1:9090/v1",
         API_KEY: "secret-key",
         MODEL_NAME: "gpt-fake",
         MODEL_PROVIDER: "OpenAI",
         ENDPOINT_PROFILE: "openai",
         HOME: state,
+        USERPROFILE: state,
+        XDG_CONFIG_HOME: state + "/config",
+        XDG_DATA_HOME: state + "/data",
+        XDG_CACHE_HOME: expect.stringMatching(/^\/opt\/evaluator-agent\/state\/scratch\//),
+        TMPDIR: expect.stringMatching(/^\/opt\/evaluator-agent\/state\/scratch\//),
         PATH: "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
       });
 

@@ -51,7 +51,8 @@ def main() -> None:
 
                 # Lazy per-module loggers resolve relative paths after chdir.
                 config = get_log_config_snapshot()
-                config["log_path"] = str(Path(os.environ["JIUWENSWARM_DATA_DIR"]) / "logs" / "core")
+                logs = os.environ.get("EVALUATOR_JIUWENSWARM_LOG_DIR") or Path(os.environ["JIUWENSWARM_DATA_DIR"]) / "logs"
+                config["log_path"] = str(Path(logs) / "core")
                 configure_log_config(config)
         if machine:
             sys.argv[1:] = ["--run-json", "-"]

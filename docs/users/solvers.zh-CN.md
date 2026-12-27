@@ -69,6 +69,8 @@ Local 和 Docker 使用 uv 安装解析出的 `workswarm` 精确版本及其声�
 
 新版通过标准输入执行 `--run-json -`，从 JSONL 的终态读取答案。事件允许 `payload: null`。成功终帧的 `output` 为 `null` 时使用已收到的正文，没有正文时返回空字符串。缺少终帧时保留已验证的事件，求解不会被判为成功。日志、记忆数据库和配置保存在尝试的私有目录，工具仍在题目工作区运行。旧版源码保留单个 JSON 输出兼容。
 
+JiuwenSwarm 在容器启动后交付候选。使用发布包或标准源码安装时，仅修改 Skill 可以复用最终镜像。自定义构建步骤仍可读取完整的构建输入。
+
 Local 和 Docker 都按当前求解预算设置 JiuwenSwarm 的 `timeout_seconds`。优先使用 `evaluation.solveTimeoutSeconds`，省略时采用题目给出的求解时限。两者均未设置时使用整题剩余时间。所有情况都受整题剩余时间限制。需要提前停止时，可设置 `evaluation.solver.config.jiuwenswarmTimeoutSeconds`。例如题目允许 8 小时且整题预算充足时，默认不会在第 600 秒停止。显式设置原生上限为 600 秒后，若整题仍有时间，默认会继续验证已有工作区。
 
 运行 `arsi-evaluator inspect experiment.yaml`，查看 `solverRuntime` 的来源、布局、可读版本和目标平台。识别成功后运行 `arsi-evaluator warmup experiment.yaml`，在任务环境中准备并验证实际 CLI。在使用 Docker 的 Ray 或 Ray Jobs 实验中，Evaluator 会分发已解析的版本、依赖锁或宿主来源快照。
@@ -229,6 +231,16 @@ environment: local
 - `runtime.entry.executable` 可以是 `python`、`python3`、`node` 或工程内相对路径。脚本入口的第一个参数是工程内脚本路径。编译工程可增加 `runtime.build: [{ executable: cargo, args: [build, --release] }]`，入口设为 `{ executable: target/release/my-agent }`。构建命令按顺序在安装副本中执行，可指定相对 `cwd`。自备工具链和依赖。未指定 `runtime.portable` 时，运行 Python 脚本需要任务镜像提供解释器。[可分发的 Python 工程](deployment/custom-artifacts.zh-CN.md)使用固定版本的专用解释器。仅使用可信程序和构建命令。
 - 程序可以从 `ARSI_PROJECT_DIR` 定位工程。可选的 `resources.path` 提供 `skills/<name>/SKILL.md`，程序自行读取 `ARSI_SKILLS_DIR` 下的技能。没有额外技能时不设置该变量。运行记录包括调用起止和最终答案，程序内部的工具事件与 token 用量不会自动推断。
 - 无需模型的程序可以省略 `services`。若程序要使用评测服务，请配置 `services` 和 `invocation.modelEnv: true`，仅求解进程获得 `MODEL_NAME`、`MODEL_API_KEY` 和已配置的 `MODEL_ENDPOINT`。密钥用环境引用，禁止在输出或参数中打印。自研程序没有官方版本通道。复杂交互可用[外部 Solver 插件](../development/external-plugins.md)。
+
+## Docker 多轮评测中的候选与状态
+
+同一题目镜像、平台和安装输入下，切换或移除无需构建的 Skill、插件、提示词和配置可复用最终 Solver 镜像。DSH、Hermes、JiuwenSwarm、Pi、SimpleAgent 和 DeepAgents 的内置 Graph 在启动后交付动态文件。其他原生 CLI 和 Custom 从本次快照加载已声明的资源。安装依赖、源码构建、自定义 Graph 的可编辑安装或读取资源的自定义构建变化，仍可能产生新镜像。
+
+候选内容仍属于实验身份。更换候选应开始新实验。续跑与补测核对原候选，已完成的题目复用结果，新求解使用新容器和工作区。可回放的实验从归档输入恢复，无需导出运行中 HOME。每次 Attempt 有私有 HOME、XDG 和临时目录。多步任务切换执行用户时，分别使用各自的私有目录。Custom 可通过 `ARSI_STATE_DIR` 定位状态目录。Local 显式持久目录、自定义程序自行连接的存储和 Dify 服务端状态由使用方管理。
+
+请只提交初始资源。原生资源根目录不接受历史会话、轨迹、日志、运行锁、数据库及登录文件。JiuwenSwarm 还会检查 `templates/` 覆盖的 HOME 和原生 Agent 目录。显式提供的 `initial-memory/MEMORY.md` 或独立的 `initial-memory/memory.db` 会按候选摘要锁定，仅在首次初始化时复制到私有 `agent/workspace/memory/`。同一用户的后续步骤保留已写入的记忆。不要上传 WAL、SHM 或使用中的数据库。实际读取取决于原生记忆配置。Skill 参考数据和插件源码可以包含合法的数据库或日志样例。路径检查无法识别伪装成普通文本的记录和密钥，提交前仍需检查内容。
+
+需要将原生状态放入内存时，参见[配置指南](config.zh-CN.md#docker-原生状态存储)。
 
 ## 按能力和资源选择 Solver
 
@@ -606,6 +618,8 @@ evaluation:
 
 ## 使用 ZCode
 
+如果 LiteLLM 在 Chat Completions 路由上拒绝 ZCode 发送的 `thinking` 参数，先确认所选模型和代理是否支持 Responses API。支持时可在对应的 `services` 条目中指定 `api: openai-responses`，`base_url` 保留 `/v1`。Evaluator 不会替用户删除原生请求中的参数。
+
 ZCode 的自定义模型路由通过补充 MCP 提供搜索。`webSearch: enabled` 与 `mcp: disabled` 不能同时设置。关闭 MCP 时仍可独立使用原生 `WebFetch`。
 
 在运行时准备阶段，Evaluator 根据解析出的 Git 提交构建 ZCode CLI。首次运行或预热需要访问 GitHub 和 npm registry，后续运行复用构建缓存。预热无需模型密钥。镜像源配置见[网络配置指南](network.zh-CN.md)。
@@ -802,7 +816,7 @@ JiuwenSwarm 关闭内层沙箱和审批。主 Agent 和三个默认子 Agent（`
 | Codex、Claude Code、Qwen Code、Kimi Code、MiniMax Code、OpenCode、ZCode、TRAE、CodeBuddy | `skills/<name>/SKILL.md`，每次运行隔离，重名时报错 |
 | DSH、Hermes | 独立技能放在 `skills/<name>/`，插件放在 `plugins/<name>/`，分别使用 DSH 的 `package.json` 和 Hermes 的 `plugin.yaml` |
 | Pi | `skills/`、`extensions/`、`settings.json`、`AGENTS.md`，可只提供技能 |
-| JiuwenSwarm | `skills/`、`config/`、`templates/`、`packages/`。安装时更新技能登记和插件目录 |
+| JiuwenSwarm | `skills/`、`config/`、`templates/`、`packages/`、`agent/`、`plugins/` 和可选的 `initial-memory/`。在私有目录中初始化候选时更新技能登记和插件目录 |
 | DeepAgents | `langgraph.json`、`pyproject.toml` 和定义 `build_agent_for_run` 的 Python 文件 |
 | Dify | `workflow.yaml`。若已有发布的应用，省略资源目录，设置 `config.dify.baseUrl`、`config.dify.appId` 和执行节点环境变量 `DIFY_APP_API_KEY`。该模式仅调用文本工作流，不导入、发布或更改应用 |
 

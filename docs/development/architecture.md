@@ -239,7 +239,19 @@ JiuwenSwarm 0.2.11 通过标准输入提交 0.1 请求，按请求、会话和�
 
 Docker 镜像按基础镜像、平台、实际安装文件、环境、安装命令与探测逻辑复用。安装和最终探测都检查受管的 `state/`。安装时该目录必须为空，最终镜像只保留空的 `native/` 和 `scratch/` 父目录。父目录由 root 创建并设置为 `01777`，各执行用户的子目录为 `0700`。安装工具可显式指定保留依赖的目录。默认探测在临时工作目录读取安装文件，按声明需要特定工作目录的工具仍使用显式路径。只有确实依赖候选的构建步骤才把相应输入计入安装清单。
 
+候选身份由适配器独立锁定。原生目录适配器通过 `uploadCandidate` 重扫输入，向容器新建目录交付匹配摘要的文件，安装器再次校验。其他 CLI 从锁定的结构化资源初始化。每次 Attempt 新建容器和工作区，原生状态使用私有 HOME、XDG 和临时目录。可复用的多步原生目录由执行 UID 和准备身份共同确定。仅协议要求的同题步骤可以复用环境。多步任务在容器重启前后使用可写层。单步任务可选限额 tmpfs。候选副本、日志和检查点不依赖 tmpfs。
+
 普通容器销毁及恢复使用 `docker rm --force --volumes` 回收匿名卷。镜像由用户[显式清理](../users/usage.zh-CN.md#删除评测镜像)。Compose 清理复用停写后的日志恢复状态。若网络命名空间所属服务已退出，记录可核实的服务状态，并只用受信任的无网络辅助容器恢复挂载日志的访问权。原尝试仍记录环境异常。
+
+在可运行 Linux 容器和 Compose 的机器上，从仓库根目录执行以下 Bash 命令可复测隔离。测试使用固定 Node 镜像、实际 Docker 容器和受控 CLI 或服务，不需要模型密钥。常规测试集另行校验各 Solver 的真实安装清单和镜像键。
+
+```bash
+pnpm build
+EVALUATOR_TEST_DOCKER=1 EVALUATOR_COMPOSE_DOCKER_TESTS=1 pnpm test --run --maxWorkers 2 \
+  tests/integration/docker-solver-resources.test.ts tests/integration/docker-private-state.test.ts \
+  tests/integration/docker-native-cli-isolation.test.ts tests/integration/docker-runtime-state.test.ts \
+  tests/integration/docker-compose-maintenance.test.ts
+```
 
 Engine 在 `admitRetryRequests` 中读取结果、检查资格、预留队列并填写请求绑定。`prepareRetryTask` 为新的 attempt 重新规划并准备依赖。内部队列把任务和准备结果一起传递，区分按需准备、已生成描述、依赖就绪和准备失败。执行器通过 `attemptId` 取回本次准备结果。流水线的就绪时间只属于对应的 attempt。 [准备状态定义](../../src/core/preparation/task-preparation.ts)
 

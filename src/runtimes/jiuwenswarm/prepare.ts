@@ -16,8 +16,10 @@ import type { AttemptContext } from "../../core/contracts/component.js";
 import { canonicalJson } from "../../core/results/run-manifest.js";
 import { RuntimeError, cliJson, cliOutput } from "../shared/runtime-process.js";
 import type { ResourceIdentity } from "../shared/resource-tree.mjs";
+import { uploadCandidate } from "../shared/candidate-upload.js";
+import { inspect } from "./assets/resources.mjs";
 
-import { JIUWENSWARM_DOCKER_RESOURCES_TARGET, JIUWENSWARM_DOCKER_HOME_TARGET, JIUWENSWARM_LOCAL_SOURCE_TARGET, JIUWENSWARM_PROCESS_CLI_MARKER, JIUWENSWARM_PROCESS_CLI_NAME, jiuwenswarmProcessCliProbe, jiuwenswarmPythonPath } from "./runtime.js";
+import { JIUWENSWARM_DOCKER_HOME_TARGET, JIUWENSWARM_LOCAL_SOURCE_TARGET, JIUWENSWARM_PROCESS_CLI_MARKER, JIUWENSWARM_PROCESS_CLI_NAME, jiuwenswarmProcessCliProbe, jiuwenswarmPythonPath } from "./runtime.js";
 import { consumeJiuwenswarm } from "./protocol.js";
 import { runtimeProcessEnvironment } from "../../infrastructure/process/local.js";
 import { loadAttachments, requireInputModalities } from "../multimodal/input.js";
@@ -219,12 +221,6 @@ export async function prepareJiuwenswarm(
       "ENV_RUNTIME_INSTALL_FAILED",
       "jiuwenswarm requires the local environment in this release",
     );
-  const stateRoot = runtime.stateRoot;
-  if (stateRoot === undefined)
-    throw new RuntimeError(
-      "ENV_RUNTIME_INSTALL_FAILED",
-      "runtime requires an environment-prepared state directory",
-    );
   const node = process.execPath;
   const images = imageInputEnabled(preparation);
   // Limits are persisted in config.yaml and participate in the home identity.
@@ -237,13 +233,13 @@ export async function prepareJiuwenswarm(
       ...(reasoning === undefined ? {} : { reasoning }) }))
     .digest("hex");
   const configuredHome = preparation.options.jiuwenswarmhome;
-  const { state, release } = await attemptHome(stateRoot, true, identity, context.signal, configuredHome);
+  const { state, env: native, release } = await attemptHome(session, context.signal, identity, configuredHome);
   const installerEntry = join(runtime.root, "jiuwenswarm", "assets", "install.mjs");
   const env = {
     ...runtimeProcessEnvironment(),
-    HOME: state,
-    USERPROFILE: state,
+    ...native,
     AGENT_MODEL_PROVIDER: "OpenAI",
+    JIUWENSWARM_DATA_DIR: state,
     AGENT_MODEL_NAME: preparation.model.name,
   };
   const start = session.start.bind(session);
@@ -296,7 +292,6 @@ export async function prepareJiuwenswarm(
               // U+2212 and aborts the run before any envelope is written.
               PYTHONIOENCODING: "utf-8",
               ...(!preparation.checkout ? {} : { PYTHONPATH: join(runtime.root, JIUWENSWARM_LOCAL_SOURCE_TARGET) }),
-              JIUWENSWARM_DATA_DIR: state,
               ...(hasPolicy ? { EVALUATOR_JIUWENSWARM_TOOL_POLICY: JSON.stringify(policy) } : {}),
               EVALUATOR_RELAY_OUTPUT_DIR: session.executionOutputDir, EVALUATOR_RELAY_NODE: node,
               API_BASE: endpoint,
@@ -320,14 +315,7 @@ export async function prepareJiuwenswarm(
   }
 }
 
-  /**
-   * Docker jiuwenswarm preparation: the harness venv was baked into the solver
-   * image at build time, so prepare only cross-checks the baked content against
-   * the locked candidate, installs the resources into the container's state root
-   * and records the installation evidence. The image is immutable and the
-   * container is single-attempt, so no runtime lock is needed.
-   */
-
+/** The venv is image-owned. Install the locked candidate only in this attempt's state. */
 export async function prepareJiuwenswarmDocker(
   preparation: HarnessPreparation<{ jiuwenswarmhome?: string; jiuwenswarmTimeoutSeconds?: number }>,
   session: EnvironmentSession,
@@ -337,14 +325,8 @@ export async function prepareJiuwenswarmDocker(
   const runtime = session.runtime!;
   if (runtime.persistent)
     throw new RuntimeError("ENV_RUNTIME_INSTALL_FAILED", "jiuwenswarm docker preparation requires the docker environment");
-  const stateRoot = runtime.stateRoot;
-  if (stateRoot === undefined)
-    throw new RuntimeError(
-      "ENV_RUNTIME_INSTALL_FAILED",
-      "runtime requires an environment-prepared state directory",
-    );
   const root = runtime.root;
-  const resources = posix.join(root, JIUWENSWARM_DOCKER_RESOURCES_TARGET);
+  const resources = await uploadCandidate(session, preparation.path, inspect, candidate, context.signal);
   const home = posix.join(root, JIUWENSWARM_DOCKER_HOME_TARGET);
   const installerEntry = posix.join(root, "jiuwenswarm", "assets", "install.mjs");
   const images = imageInputEnabled(preparation);
@@ -359,12 +341,13 @@ export async function prepareJiuwenswarmDocker(
     .update(canonicalJson({ kind: "jiuwenswarm-docker", candidate, runtime: runtime.identity, ...limits, ...(hasPolicy ? { toolPolicy: policy } : {}),
       ...(reasoning === undefined ? {} : { reasoning }) }))
     .digest("hex");
-  const state = posix.join(stateRoot, identity.slice(0, 24));
+  const { state, env: native, release } = await attemptHome(session, context.signal, identity);
   const env = {
     PATH: "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
-    HOME: state,
-    USERPROFILE: state,
+    ...native,
     AGENT_MODEL_PROVIDER: "OpenAI",
+    JIUWENSWARM_DATA_DIR: state,
+    EVALUATOR_JIUWENSWARM_LOG_DIR: posix.join(posix.dirname(native.TMPDIR), "logs"),
     AGENT_MODEL_NAME: preparation.model.name,
   };
   const start = session.start.bind(session);
@@ -446,7 +429,7 @@ export async function prepareJiuwenswarmDocker(
   const mapping = session.modelEndpoint;
   const apiBase = mapping && preparation.model.endpoint === mapping.originEndpoint ? mapping.baseUrl : endpoint;
   return preparedAttempt(
-    async () => {},
+    release,
     async (input, signal, solveContext) => {
       requireInputModalities(input, preparation.model.inputModalities ?? ["text"]);
       requireInputModalities(input, ["text", "image"]);
@@ -458,7 +441,6 @@ export async function prepareJiuwenswarmDocker(
           cwd: state,
           env: {
             ...env,
-            JIUWENSWARM_DATA_DIR: state,
             ...(hasPolicy ? { EVALUATOR_JIUWENSWARM_TOOL_POLICY: JSON.stringify(policy) } : {}),
             EVALUATOR_RELAY_OUTPUT_DIR: session.executionOutputDir, EVALUATOR_RELAY_NODE: "node",
             API_BASE: apiBase,

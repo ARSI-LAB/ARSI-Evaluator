@@ -82,7 +82,7 @@ function fakeSession(rootPath: string, stdout: string): EnvironmentSession {
     executionOutputDir: rootPath,
     validationOutputDir: rootPath,
     metadata: { kind: "local" },
-    runtime: { root: rootPath, persistent: true, identity: "fixture-runtime" },
+    runtime: { root: rootPath, stateRoot: join(rootPath, "state"), persistent: true, identity: "fixture-runtime" },
     async start() { return processHandle; },
     async upload() {},
     async download() {},
@@ -103,9 +103,9 @@ function remoteSession(
     executionOutputDir: "/output/agent",
     validationOutputDir: "/output/verifier",
     metadata: { kind: "docker" },
-    ...(prepared ? { runtime: { root: "/opt/evaluator-agent", persistent: false, identity: "fixture-runtime" } } : {}),
+    ...(prepared ? { runtime: { root: "/opt/evaluator-agent", stateRoot: "/opt/evaluator-agent/state", persistent: false, identity: "fixture-runtime" } } : {}),
     async start(command) {
-      commands.push(command);
+      if (command.args[0] !== "-e") commands.push(command);
       return {
         stdout: chunks(`${JSON.stringify({ schemaVersion: 1, type: "result", result: { finalText: "done", usage: { inputTokens: null, outputTokens: null, totalTokens: null } } })}\n`),
         stderr: chunks(""),
@@ -504,7 +504,15 @@ describe("simpleagent runner", () => {
     expect(uploads).toEqual([]);
     expect(commands).toHaveLength(1);
     expect(commands[0]?.args).toEqual(["/opt/evaluator-agent/dist/runtimes/pi/runner.js"]);
-    expect(commands[0]?.env).toEqual({});
+    const env = commands[0]?.env;
+    expect(env).toMatchObject({
+      HOME: expect.stringMatching(/^\/opt\/evaluator-agent\/state\/native\/attempt-/),
+      USERPROFILE: env?.HOME, XDG_CONFIG_HOME: env?.HOME + "/config", XDG_DATA_HOME: env?.HOME + "/data",
+      PI_CODING_AGENT_DIR: env?.XDG_CONFIG_HOME,
+      XDG_CACHE_HOME: expect.stringMatching(/^\/opt\/evaluator-agent\/state\/scratch\//),
+      TMPDIR: expect.stringMatching(/^\/opt\/evaluator-agent\/state\/scratch\//),
+    });
+    expect(env).not.toHaveProperty("EVALUATOR_HTTP2");
   });
 
   test("rejects a direct solve when the environment has not prepared a runtime", async () => {
@@ -759,8 +767,11 @@ describe("simpleagent native resources", () => {
     })).resolves.toMatchObject({ finalText: "done" });
     expect(commands).toHaveLength(1);
     const stdin = parseRunnerInput(JSON.parse((commands[0]?.input ?? Buffer.alloc(0)).toString("utf8")));
-    expect(stdin.extensions).toEqual(["/opt/evaluator-agent/resources/extensions/demo/extension.js"]);
+    expect(uploads).toEqual([expect.stringMatching(/^\/opt\/evaluator-agent\/state\/candidate-[a-f0-9-]{36}$/u)]);
+    expect(stdin.piResourcesDir).toBe(uploads[0]);
+    expect(stdin.extensions).toEqual([uploads[0] + "/extensions/demo/extension.js"]);
     expect(stdin.toolPolicy).toEqual({ shellTimeoutSeconds: 120, shellMaxTimeoutSeconds: 300 });
+    await solver.dispose();
   });
 
   test("a second Pi attempt cannot discover the first attempt's generated Skill", async () => {

@@ -1,9 +1,10 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { prepareSolverLayer } from "../../src/infrastructure/containers/solver-runtime.js";
 import { DockerRuntime } from "../../src/infrastructure/containers/runtime.js";
 import { PINNED_NODE_IMAGE, type DockerCommand } from "../../src/infrastructure/containers/runtime-contract.js";
 
@@ -114,4 +115,21 @@ test("changing solver files or the platform creates a different final image", as
   const changed = await fake.runtime().prepare("task", [], signal, undefined, undefined, spec);
   const arm = await new DockerRuntime(fake.command, PINNED_NODE_IMAGE, "linux/arm64").prepare("task", [], signal, undefined, undefined, spec);
   expect(new Set([first.image, changed.image, arm.image]).size).toBe(3);
+});
+
+test("explicit build resources are staged with installation inputs and checked for changes", async () => {
+  const spec = await installation();
+  const signal = AbortSignal.timeout(10000);
+  const source = spec.files[0]!.source;
+  const target = "resources/pyproject.toml";
+  spec.files.push({ source, target });
+  const context = await mkdtemp(join(tmpdir(), "evaluator-solver-context-"));
+  roots.push(context);
+  const regular = await prepareSolverLayer(spec, "linux/amd64", signal);
+  await regular.write(context, signal);
+  expect(await readFile(join(context, "inputs", target), "utf8")).toBe(await readFile(source, "utf8"));
+  await writeFile(source, "changed");
+  const next = await mkdtemp(join(tmpdir(), "evaluator-solver-changed-"));
+  roots.push(next);
+  await expect(regular.write(next, signal)).rejects.toMatchObject({ code: "SOURCE_CHANGED" });
 });

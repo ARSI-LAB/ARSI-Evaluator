@@ -4,7 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import { afterAll, expect, test } from "vitest";
 
 import { disposePiResources, PiResourcesError, stagePiResources, type StagedPiResources } from "../../src/runtimes/pi/resources.js";
-import { disposePiRuntime } from "../../src/runtimes/pi/runtime.js";
+import { disposePiRuntime, piDockerRuntime } from "../../src/runtimes/pi/runtime.js";
 import { parseRunnerInput, projectRunnerInput } from "../../src/runtimes/pi/protocol.js";
 import { parseSimpleAgentConfig } from "../../src/domains/harness/solvers/simpleagent.js";
 import { parsePiDocument } from "../../src/runtimes/pi/assets/resources.mjs";
@@ -52,6 +52,29 @@ const extensionEntry = "export default function extension() {}\n";
 async function stage(path: string, settings?: Record<string, unknown>) {
   return await stagePiResources({ path, ...(settings === undefined ? {} : { settings }) }, new AbortController().signal);
 }
+
+test("Pi Docker reuses dependencies across resource edits and rebuilds for changed dependency pins", async () => {
+  const signal = new AbortController().signal;
+  const lock = (pin: string) => JSON.stringify({ python: { packages: [{ kind: "required", package: "demo", module: "demo", pin }] } });
+  const source = await writeResources({
+    "dependencies.lock": lock("1.0.0"), "skills/demo/SKILL.md": "first", "extensions/demo/package.json": extensionPackage,
+    "extensions/demo/extension.js": extensionEntry,
+  });
+  async function image(buildWithResources = false) {
+    const staged = await stage(source);
+    roots.push(staged.root);
+    return piDockerRuntime(signal, staged, buildWithResources);
+  }
+  const first = await image();
+  expect(first.files.some(file => file.target === "resources")).toBe(false);
+  expect(first.commands.some(command => command.args.includes("demo==1.0.0"))).toBe(true);
+  await writeFile(join(source, "skills/demo/SKILL.md"), "second");
+  await writeFile(join(source, "extensions/demo/extension.js"), "// revised");
+  expect((await image()).id).toBe(first.id);
+  await writeFile(join(source, "dependencies.lock"), lock("2.0.0"));
+  expect((await image()).id).not.toBe(first.id);
+  expect((await image(true)).files.some(file => file.target === "resources")).toBe(true);
+}, 30_000);
 
 test("stagePiResources excludes native credentials and uses the installer JSON encoding", async () => {
   const path = await writeResources({

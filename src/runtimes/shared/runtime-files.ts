@@ -4,6 +4,7 @@ import { lstat, readFile, readdir, realpath } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import type { InspectResources } from "./resource-tree.mjs";
 
 const require = createRequire(import.meta.url);
 
@@ -25,6 +26,19 @@ function packageDirectory(specifier: string): string {
 }
 
 export type RuntimeFile = { source: string; target: string };
+
+/** Custom builds may consume a complete candidate. Do not recursively add
+ * ignored or unverified files to that build context. */
+export async function candidateBuildFiles(
+  root: string, target: string, inspect: InspectResources, signal: AbortSignal,
+): Promise<RuntimeFile[]> {
+  const files: RuntimeFile[] = [];
+  await inspect(root, undefined, async path => {
+    signal.throwIfAborted();
+    files.push({ source: join(root, path), target: target + "/" + path });
+  });
+  return files;
+}
 
 /** Preserve the entry module's relative imports in a standalone worker. */
 export async function stagingFiles(entry: URL, packages: string[] = []): Promise<RuntimeFile[]> {

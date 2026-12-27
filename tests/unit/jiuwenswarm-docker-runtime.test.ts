@@ -6,12 +6,12 @@ import { promisify } from "node:util";
 import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as uvBinary from "../../src/infrastructure/runtime-installation/uv-binary.js";
+import { buildJiuwenswarm } from "../../src/runtimes/jiuwenswarm/build.js";
 import {
   JIUWENSWARM_DOCKER_RESOURCES_TARGET,
   JIUWENSWARM_DOCKER_HOME_TARGET,
   JIUWENSWARM_DOCKER_SOURCE_TARGET,
   JIUWENSWARM_DOCKER_UV_TARGET,
-  jiuwenswarmDockerRuntimeInstallation,
   jiuwenswarmEnvironmentInstallation,
   jiuwenswarmRewriteRequirements,
 } from "../../src/runtimes/jiuwenswarm/runtime.js";
@@ -55,6 +55,7 @@ async function fakeCheckout(): Promise<string> {
   for (const entry of ["jiuwenswarm", "jiuwenbox"]) await mkdir(join(root, entry), { recursive: true });
   await writeFile(join(root, "jiuwenswarm", "__init__.py"), "");
   await writeFile(join(root, "jiuwenbox", "__init__.py"), "");
+  await writeFile(join(root, "build.py"), "# custom build step\n");
   await writeFile(join(root, "MANIFEST.in"), "recursive-include jiuwenswarm/resources *\n");
   await writeFile(join(root, "LICENSE"), "Apache-2.0\n");
   await writeFile(join(root, "OPEN_SOURCE_SOFTWARE_NOTICE.md"), "notice\n");
@@ -63,7 +64,7 @@ async function fakeCheckout(): Promise<string> {
     [
       "[project]",
       'name = "workswarm"',
-      'version = "0.2.5.beta1"',
+      'version = "0.2.11"',
       "dependencies = [",
       '    "openjiuwen @ git+https://gitcode.com/openJiuwen/agent-core.git@9e3390195a9ea15235b2b5f7412cb2aa440622cc",',
       '    "loguru>=0.7.3,<0.8",',
@@ -78,21 +79,31 @@ async function fakeCheckout(): Promise<string> {
   return root;
 }
 
+async function checkoutInstallation(checkout: string, resources?: string, customBuild = false) {
+  const { installation } = await buildJiuwenswarm({
+    name: "jiuwenswarm", version: "0.2.11", stage: checkout, versionRange: "*",
+    candidate: { kind: "checkout", path: checkout, version: "0.2.11" },
+    docker: true, signal: new AbortController().signal, distributionVersion: "0.2.11",
+    ...(customBuild && { projectBuild: [{ executable: "test", args: ["-d", "{root}/resources"] }] }),
+    resources, network: undefined, frozen: undefined, disposeWith: () => {},
+  });
+  return installation;
+}
+
 describe("jiuwenswarm docker runtime installation", () => {
-  it("bakes the pinned checkout, uv binary and bundle with build-time venv commands", async () => {
+  it("installs only the pinned checkout and its dependencies in the solver image", async () => {
     await fixtureUv();
-    process.env.UV_BIN = "uv";
-    process.env.JIUWENSWARM_CHECKOUT = await fakeCheckout();
-    const installation = await jiuwenswarmDockerRuntimeInstallation(fixtureBundle, new AbortController().signal);
+    const installation = await checkoutInstallation(await fakeCheckout());
     const targets = installation.files.map(file => file.target);
     expect(targets).toContain("jiuwenswarm/assets/install.mjs");
     expect(targets).toContain("jiuwenswarm/rewrite-requirements.mjs");
     expect(targets).toContain("jiuwenswarm/probe-rwlock.py");
     expect(targets).toContain(`${JIUWENSWARM_DOCKER_SOURCE_TARGET}/pyproject.toml`);
-    expect(targets).toContain(`${JIUWENSWARM_DOCKER_SOURCE_TARGET}/jiuwenswarm`);
-    expect(targets).toContain(`${JIUWENSWARM_DOCKER_SOURCE_TARGET}/jiuwenbox`);
+    expect(targets).toContain(`${JIUWENSWARM_DOCKER_SOURCE_TARGET}/jiuwenswarm/__init__.py`);
+    expect(targets).toContain(`${JIUWENSWARM_DOCKER_SOURCE_TARGET}/jiuwenbox/__init__.py`);
+    expect(targets).not.toContain(`${JIUWENSWARM_DOCKER_SOURCE_TARGET}/build.py`);
     expect(targets).toContain(JIUWENSWARM_DOCKER_UV_TARGET);
-    expect(targets).toContain(JIUWENSWARM_DOCKER_RESOURCES_TARGET);
+    expect(targets.some(target => target.startsWith(JIUWENSWARM_DOCKER_RESOURCES_TARGET + "/"))).toBe(false);
     expect(targets).toContain(`jiuwenswarm/deps/${sdkWheelName}`);
     expect(targets).toContain(`jiuwenswarm/deps/${routerWheelName}`);
     // tests, docs and the checkout's own venv never reach the image
@@ -129,8 +140,9 @@ describe("jiuwenswarm docker runtime installation", () => {
     });
     expect(cacheClean?.args).toEqual(["cache", "clean"]);
 
-    expect(installation.probes).toHaveLength(4);
-    expect(installation.probes[3]).toEqual({
+    expect(installation.dockerPlatform).toBe("linux/amd64");
+    expect(installation.probes[3]?.args).toContain("0.2.11");
+    expect(installation.probes[4]).toEqual({
       executable: `{root}/${JIUWENSWARM_DOCKER_HOME_TARGET}/bin/python`,
       args: ["{root}/jiuwenswarm/probe-rwlock.py"],
     });
@@ -143,56 +155,58 @@ describe("jiuwenswarm docker runtime installation", () => {
     expect(installation.probes[2]?.args[1]).toContain("jiuwenswarm.agents.swarm.assembly");
   });
 
-  it("derives a stable identity that changes with the bundle and the checkout", async () => {
+  it("reuses one image across candidates but invalidates it for checkout and dependency changes", async () => {
     await fixtureUv();
-    process.env.UV_BIN = "uv";
     const checkout = await fakeCheckout();
-    process.env.JIUWENSWARM_CHECKOUT = checkout;
     const signal = new AbortController().signal;
-    const first = await jiuwenswarmDockerRuntimeInstallation(fixtureBundle, signal);
-    expect((await jiuwenswarmDockerRuntimeInstallation(fixtureBundle, signal)).id).toBe(first.id);
+    const first = await checkoutInstallation(checkout, fixtureBundle);
 
     const staged = await mkdtemp(join(tmpdir(), "jiuwenswarm-docker-bundle-"));
     temporary.push(staged);
     await cp(fixtureBundle, staged, { recursive: true });
-    await writeFile(join(staged, "config.yaml"), "preferred_language: en\n");
-    expect((await jiuwenswarmDockerRuntimeInstallation(staged, signal)).id).not.toBe(first.id);
+    await writeFile(join(staged, "config", "config.yaml"), "preferred_language: en\n");
+    const next = await checkoutInstallation(checkout, staged);
+    expect(next.id).toBe(first.id);
+    expect((await runtimeInventory(next, "linux/x64", signal)).identity).toBe(
+      (await runtimeInventory(first, "linux/x64", signal)).identity,
+    );
 
     await writeFile(join(checkout, "jiuwenswarm", "__init__.py"), "# changed\n");
-    expect((await jiuwenswarmDockerRuntimeInstallation(fixtureBundle, signal)).id).not.toBe(first.id);
-    const changed = await jiuwenswarmDockerRuntimeInstallation(fixtureBundle, signal);
+    const changed = await checkoutInstallation(checkout, fixtureBundle);
+    expect(changed.id).not.toBe(first.id);
     await writeFile(join(checkout, sdkWheelName), "changed pinned SDK wheel");
-    expect((await jiuwenswarmDockerRuntimeInstallation(fixtureBundle, signal)).id).not.toBe(changed.id);
+    expect((await checkoutInstallation(checkout, fixtureBundle)).id).not.toBe(changed.id);
+  }, 30_000);
 
-    const inventory = await runtimeInventory(first, "linux/x64", signal);
-    expect(inventory.identity).toMatch(/^[a-f0-9]{64}$/);
+  it("keeps resources available to user-specified checkout build steps", async () => {
+    await fixtureUv();
+    const checkout = await fakeCheckout();
+    await expect(checkoutInstallation(checkout, undefined, true)).rejects.toThrow("require resolved JiuwenSwarm resources");
+    const installation = await checkoutInstallation(checkout, fixtureBundle, true);
+    expect(installation.files.map(file => file.target)).toContain(`${JIUWENSWARM_DOCKER_SOURCE_TARGET}/build.py`);
+    expect(installation.files).toContainEqual({
+      source: join(fixtureBundle, "config/config.yaml"), target: JIUWENSWARM_DOCKER_RESOURCES_TARGET + "/config/config.yaml",
+    });
+    expect(installation.commands[0]?.args).toContain("{root}/resources");
   });
 
-  it("requires JIUWENSWARM_CHECKOUT to be the pinned checkout", async () => {
-    process.env.UV_BIN = "uv";
-    const signal = new AbortController().signal;
-    delete process.env.JIUWENSWARM_CHECKOUT;
-    await expect(jiuwenswarmDockerRuntimeInstallation(fixtureBundle, signal)).rejects.toMatchObject({
-      name: "JiuwenswarmRuntimeError",
-      code: "ENV_RUNTIME_INSTALL_FAILED",
-    });
-    process.env.JIUWENSWARM_CHECKOUT = "relative/checkout";
-    await expect(jiuwenswarmDockerRuntimeInstallation(fixtureBundle, signal)).rejects.toMatchObject({
+  it("rejects a relative or incomplete checkout even with a valid local checkout configured", async () => {
+    process.env.JIUWENSWARM_CHECKOUT = await fakeCheckout();
+    await expect(checkoutInstallation("relative/checkout")).rejects.toMatchObject({
       code: "ENV_RUNTIME_INSTALL_FAILED",
     });
     const empty = await mkdtemp(join(tmpdir(), "jiuwenswarm-empty-checkout-"));
     temporary.push(empty);
-    process.env.JIUWENSWARM_CHECKOUT = empty;
-    await expect(jiuwenswarmDockerRuntimeInstallation(fixtureBundle, signal)).rejects.toMatchObject({
+    await expect(checkoutInstallation(empty)).rejects.toMatchObject({
       code: "ENV_RUNTIME_INSTALL_FAILED",
     });
   });
 
   it("rejects a missing host uv with ENV_RUNTIME_INSTALL_FAILED", async () => {
-    process.env.JIUWENSWARM_CHECKOUT = await fakeCheckout();
+    const checkout = await fakeCheckout();
     process.env.UV_BIN = join(tmpdir(), "definitely-missing-uv-binary");
     process.env.PATH = "/nonexistent-path-for-test";
-    await expect(jiuwenswarmDockerRuntimeInstallation(fixtureBundle, new AbortController().signal)).rejects.toMatchObject({
+    await expect(checkoutInstallation(checkout)).rejects.toMatchObject({
       name: "JiuwenswarmRuntimeError",
       code: "ENV_RUNTIME_INSTALL_FAILED",
     });
@@ -200,18 +214,18 @@ describe("jiuwenswarm docker runtime installation", () => {
 
   it.each([undefined, "relative/openjiuwen-0.1.18-py3-none-any.whl", join(tmpdir(), "openjiuwen-0.1.18-cp312-win_amd64.whl"), join(tmpdir(), "openjiuwen-missing-py3-none-any.whl")])(
     "rejects missing or incompatible dependency wheels before image build: %s", async wheel => {
-      process.env.JIUWENSWARM_CHECKOUT = await fakeCheckout();
+      const checkout = await fakeCheckout();
       if (wheel === undefined) delete process.env.JIUWENSWARM_OPENJIUWEN_WHEEL;
       else process.env.JIUWENSWARM_OPENJIUWEN_WHEEL = wheel;
-      await expect(jiuwenswarmDockerRuntimeInstallation(fixtureBundle, new AbortController().signal))
+      await expect(checkoutInstallation(checkout))
         .rejects.toMatchObject({ code: "ENV_RUNTIME_INSTALL_FAILED" });
     },
   );
 
   it("requires the transitive Git-pinned intelli-router wheel", async () => {
-    process.env.JIUWENSWARM_CHECKOUT = await fakeCheckout();
+    const checkout = await fakeCheckout();
     delete process.env.JIUWENSWARM_INTELLI_ROUTER_WHEEL;
-    await expect(jiuwenswarmDockerRuntimeInstallation(fixtureBundle, new AbortController().signal))
+    await expect(checkoutInstallation(checkout))
       .rejects.toThrow("JIUWENSWARM_INTELLI_ROUTER_WHEEL");
   });
 
@@ -221,9 +235,9 @@ describe("jiuwenswarm docker runtime installation", () => {
     const fakeUv = join(staging, "uv");
     await writeFile(fakeUv, "#!/bin/sh\necho 'uv 9.9.9'\n");
     await chmod(fakeUv, 0o755);
-    process.env.JIUWENSWARM_CHECKOUT = await fakeCheckout();
+    const checkout = await fakeCheckout();
     process.env.UV_BIN = fakeUv;
-    await expect(jiuwenswarmDockerRuntimeInstallation(fixtureBundle, new AbortController().signal)).rejects.toMatchObject({
+    await expect(checkoutInstallation(checkout)).rejects.toMatchObject({
       name: "JiuwenswarmRuntimeError",
       code: "ENV_RUNTIME_INSTALL_FAILED",
     });
@@ -291,7 +305,8 @@ describe("jiuwenswarm docker dependency rewrite", () => {
 
 it.each(["local", "docker"])("installs the resolved PyPI version without checkout assets on %s", async environment => {
   await fixtureUv();
-  const installation = await jiuwenswarmEnvironmentInstallation(fixtureBundle, environment, new AbortController().signal, "0.2.13");
+  const installation = await jiuwenswarmEnvironmentInstallation(environment === "docker", new AbortController().signal, "0.2.13");
+  expect(installation.files.some(file => file.target.startsWith(JIUWENSWARM_DOCKER_RESOURCES_TARGET + "/"))).toBe(false);
   const commands = installation.commands.map(command => command.args);
   expect(commands[0]).toContain("3.12");
   expect(commands[1]).toContain("workswarm==0.2.13");
