@@ -99,10 +99,6 @@ export class BoundedDeque<T> {
   toArray(): T[] {
     return [...this.items];
   }
-
-  get length(): number {
-    return this.items.length;
-  }
 }
 
 export interface Batch {

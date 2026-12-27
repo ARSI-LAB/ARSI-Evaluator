@@ -256,7 +256,6 @@ async function runCliCommand(
     finally { await registry?.dispose(); }
   }
   if (command.kind === "doctor") {
-    secrets.push(command.overrides.apiKey ?? "", process.env[command.overrides.apiKeyEnv ?? ""] ?? "");
     try {
       const { diagnoseExperiment } = await import("../application/inspection.js");
       const result = await diagnoseExperiment({ ...command, onLoaded: config => secrets.push(...loadedConfigSecrets(config)) }, signal, io.error);
@@ -283,7 +282,6 @@ async function runCliCommand(
     }
   }
   if (command.kind === "inspect") {
-    secrets.push(command.overrides.apiKey ?? "", process.env[command.overrides.apiKeyEnv ?? ""] ?? "");
     try {
       const { inspectExperiment } = await import("../application/inspection.js");
       const result = await inspectExperiment({ ...command, signal, onLoaded: config => secrets.push(...loadedConfigSecrets(config)) });

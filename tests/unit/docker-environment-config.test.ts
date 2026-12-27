@@ -10,8 +10,6 @@ import { createHash } from "node:crypto";
 import { DockerRuntime } from "../../src/infrastructure/containers/runtime.js";
 import { DOCKER_PLATFORM, PINNED_NODE_IMAGE, type DockerCommand } from "../../src/infrastructure/containers/runtime-contract.js";
 import { DockerEnvironment, parseDockerContainerEnv, parseDockerImageOverrides } from "../../src/plugins/environments/docker/environment.js";
-import { redactConfig, redactSecrets } from "../../src/config/redact.js";
-
 
 test("validates and copies explicit task runtime environment settings", () => {
   expect(parseDockerContainerEnv()).toEqual({});

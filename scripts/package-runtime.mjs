@@ -99,15 +99,11 @@ const verifierPython = new URL("../dist/domains/harness/verifiers/python/runtime
 await mkdir(verifierPython, { recursive: true });
 for (const name of ["worker.py", "workbuddy.py", "Dockerfile", "build-runtime.py"]) {
   await cp(new URL(`../src/domains/harness/verifiers/python/runtime/${name}`, import.meta.url), new URL(name, verifierPython));
-  await normalizeRuntimeFile(new URL(name, verifierPython));
 }
 try {
   await mkdir(new URL("../dist/infrastructure/ray/python/", import.meta.url), { recursive: true });
   await cp(python, new URL("../dist/infrastructure/ray/python/", import.meta.url), { recursive: true, filter: isRuntimeAsset });
 } catch (error) { if (error.code !== "ENOENT") throw error; }
-// Normalize copied text assets before hashing so Windows and Linux builds
-// reproduce the same runtime identities.
-await normalizeRuntimeText(new URL("../dist/infrastructure/ray/python/", import.meta.url));
 const distribution = new URL("../dist/", import.meta.url);
 await cp(new URL("../src/infrastructure/network/package-mirror.mjs", import.meta.url),
   new URL("infrastructure/network/package-mirror.mjs", distribution));
@@ -118,7 +114,6 @@ const kernelKernelAssets = new URL("../dist/domains/operator/benchmarks/kernel/r
 await mkdir(kernelKernelAssets, { recursive: true });
 for (const name of ["precision.py", "replay_contract.py", "timing.py", "msprof_replay.py", "strict.py", "timing_evidence.py"]) {
   await cp(new URL(`../src/domains/operator/benchmarks/kernel/runtime/${name}`, import.meta.url), new URL(name, kernelKernelAssets));
-  await normalizeRuntimeFile(new URL(name, kernelKernelAssets));
 }
 for (const category of ["harness", "inference-engine", "operator"]) {
   await cp(new URL(`../src/domains/${category}/benchmarks/profiles/`, import.meta.url), new URL(`domains/${category}/benchmarks/profiles/`, distribution), { recursive: true });
@@ -133,7 +128,6 @@ for (const directory of ["dsh", "deepagents", "dify", "pi", "jiuwenswarm", "herm
   const target = new URL(`../dist/runtimes/${directory}/assets/`, import.meta.url);
   await mkdir(target, { recursive: true });
   await cp(new URL(`../src/runtimes/${directory}/assets/`, import.meta.url), target, { recursive: true, filter: isRuntimeAsset });
-  await normalizeRuntimeText(target);
 }
 await cp(new URL("runtimes/shared/assets/reasoning_effort.py", distribution),
   new URL("runtimes/agentx/assets/reasoning_effort.py", distribution));

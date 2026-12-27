@@ -265,7 +265,6 @@ describe("jiuwenswarm docker dependency rewrite", () => {
     expect(rewritten).toContain(`"${sdkRequirement}"`);
     expect(await readFile(join(target, "..", "evaluator-overrides.txt"), "utf8"))
       .toBe(`intelli-router @ ${pathToFileURL(routerWheelPath).href}\nfilelock==3.29.0\n`);
-    // every other requirement and source entry survives untouched
     expect(rewritten).toContain('"loguru>=0.7.3,<0.8"');
     expect(rewritten).toContain("workswarm-tui = { path = './packages/jiuwenswarm-tui' }");
   });

@@ -74,7 +74,6 @@ function span(step: Obj): [number | null, number | null] {
   if (typeof timestamp === "string") {
     const parsed = Date.parse(timestamp);
     if (!Number.isNaN(parsed)) return [parsed / 1000, parsed / 1000];
-    return [null, null];
   }
   return [null, null];
 }

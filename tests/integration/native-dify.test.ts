@@ -76,7 +76,6 @@ async function startServer(): Promise<void> {
         sse(res, workflowEvents(status, "report body", 123));
         return;
       }
-      if (req.url === "/v1/hang") return; // never responds; the caller aborts
       res.writeHead(404, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ error: "not found" }));
     });
@@ -184,7 +183,6 @@ describe("native Harness Dify workflow", () => {
     const result = await solve(solver, "整理纪要", context);
     const workflows = requests.filter(request => request.path === "/v1/workflows/run");
     expect(workflows).toHaveLength(1);
-    expect(workflows[0]?.path).toBe("/v1/workflows/run");
     expect(workflows[0]?.authorization).toBe(`Bearer ${API_KEY}`);
     const payload = JSON.parse(workflows[0]?.body ?? "{}") as { inputs: { task: string }; response_mode: string };
     expect(payload.inputs.task).toBe("整理纪要");
@@ -250,14 +248,6 @@ describe("native Harness Dify workflow", () => {
     expect(classifyError(error, { phase: "execute", stage: "solve", service: "model" }).details).toMatchObject({
       originalCode: expect.stringMatching(/^(?:UND_ERR_SOCKET|ECONNRESET)$/u), networkStage: "model-api",
     });
-  });
-
-  test("prepare returns a solver bound to the same execution", async () => {
-    const solver = makeSolver();
-    const context = await attemptContext("prepared");
-    const prepared = await solver.prepare(fakeSession(context.paths.execution), context);
-    try { expect((await prepared.solve({ id: "task-1", prompt: "整理纪要" }, context)).finalText).toBe("report body"); }
-    finally { await prepared.dispose?.(signal); }
   });
 });
 

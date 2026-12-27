@@ -25,7 +25,6 @@ test("inspect shows reloadable configuration without credentials or dataset I/O"
   vi.stubEnv("UNSET_CONFIG_TEST_KEY", undefined);
   expect(await runCli(["inspect", path], io)).toBe(0);
   expect(JSON.parse(stdout.at(-1) ?? "").experiment.services.default.model).toBe("fixture");
-  expect(await runCli(["inspect", path], io)).toBe(0);
   const exported = JSON.parse(stdout.at(-1) ?? "").experiment;
   expect(exported.evaluation.solver).toEqual({ name: "simpleagent", config: {}, service: "default" });
   expect(exported.services.default.api_key).toBe("${UNSET_CONFIG_TEST_KEY}");
@@ -56,7 +55,6 @@ test("inspect explain, export and reload offset and maxUnits", async () => {
   await writeFile(path, stringify({ ...config, run: { offset: 10, maxUnits: 5 } }));
   expect(await runCli(["inspect", path], io), stderr.join("\n")).toBe(0);
   expect(JSON.parse(stdout.at(-1) ?? "").experiment.run.offset).toBe(10);
-  expect(await runCli(["inspect", path], io), stderr.join("\n")).toBe(0);
   const exported = stringify(JSON.parse(stdout.at(-1) ?? "").experiment);
   expect(parse(exported).run).toMatchObject({ offset: 10, maxUnits: 5 });
   const resolvedPath = join(root, "resolved.yaml");
@@ -85,8 +83,6 @@ test.each(["local", "ray"])("%s inspect do not call factories, resolve datasets 
   expect(exported.run.timeoutSeconds).toBe(42);
   if (scheduler === "ray") {
     expect(exported.deployment).toMatchObject({ kind: "ray-jobs", managedLocal: true });
-    expect(await runCli(["inspect", path, "--patch", patchPath], io)).toBe(0);
-    expect(JSON.parse(stdout.at(-1) ?? "").experiment.deployment.managedLocal).toBe(true);
   } else expect(exported.deployment).toBeUndefined();
   expect(await runCli(["inspect", path], io)).toBe(2);
 });

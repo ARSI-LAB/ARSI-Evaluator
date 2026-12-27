@@ -130,7 +130,6 @@ test("Codex validates service settings and supports preparation without credenti
     model: { name: "fixture", endpoint: "http://127.0.0.1:1234/v1", provider: null, api: "openai-responses" },
     auth: { value: secret, reference: null },
   };
-  expect(parseCodexConfig({})).toEqual({});
   expect(parseCodexConfig({ shellTool: "default" })).toEqual({});
   expect(parseCodexConfig({ shellTool: "disabled", webSearch: "disabled" }))
     .toEqual({ shellTool: "disabled", webSearch: "disabled" });

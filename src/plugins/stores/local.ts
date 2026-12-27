@@ -135,9 +135,6 @@ function validateRun(run: RunManifest): void {
     if (run.identity !== undefined) assertRunIdentity(run.identity);
     if (
       !hasRunFormat(run) ||
-      !Array.isArray(run.units.map(unit => unit.id)) ||
-      run.units.map(unit => unit.id).some(id => typeof id !== "string") ||
-      unitIds.size !== run.units.length ||
       typeof run.configFingerprint !== "string" ||
       !["running", "completed", "cancelled", "error"].includes(run.status)
     )

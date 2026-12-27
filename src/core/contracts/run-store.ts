@@ -8,7 +8,6 @@ import type {
   RunManifest,
   RemoteAttemptState,
   RemoteAttemptUpdate,
-  UnitEntry,
 } from "./result.js";
 import type { JsonValue } from "./task.js";
 import type { ReportBundle } from "./reporter.js";

@@ -1,16 +1,9 @@
-import { access, cp, mkdir, mkdtemp, rm } from "node:fs/promises";
+import { access } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { tmpdir } from "node:os";
 import type { RuntimeInstallation } from "../../core/contracts/environment.js";
 import { loadBuiltinRuntimeDigest } from "../../infrastructure/provenance/builtin-runtime.js";
 import type { StagedPiResources } from "./resources.js";
-
-export type PiRuntimePackage = {
-  root: string;
-  runner: string;
-  dispose(): Promise<void>;
-};
 
 function repositoryRoot(): string {
   return resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -87,35 +80,4 @@ export async function createPiRuntimeInstallation(signal: AbortSignal, resources
     return { id, cacheName, files, commands, probes };
   }
   return { id, cacheName, files, commands, probes, localRoot: project };
-}
-
-export async function createPiRuntimePackage(): Promise<PiRuntimePackage> {
-  const project = repositoryRoot();
-  const compiled = join(project, "dist", "runtimes", "pi");
-  const runner = join(compiled, "runner.js");
-  try {
-    await access(runner);
-  } catch (error) {
-    throw new Error("pi runner is not built; run pnpm build before starting simpleagent", { cause: error });
-  }
-  const root = await mkdtemp(join(tmpdir(), "evaluator-pi-runtime-"));
-  try {
-    const target = join(root, "dist", "runtimes", "pi");
-    await mkdir(target, { recursive: true });
-    await Promise.all([
-      cp(join(compiled, "runtime-package.json"), join(root, "package.json")),
-      cp(join(compiled, "runtime-lock.json"), join(root, "package-lock.json")),
-      cp(compiled, target, { recursive: true }),
-    ]);
-    return {
-      root,
-      runner,
-      async dispose() {
-        await rm(root, { recursive: true, force: true });
-      },
-    };
-  } catch (error) {
-    await rm(root, { recursive: true, force: true });
-    throw error;
-  }
 }

@@ -93,7 +93,6 @@ export class CliLiveProgress {
         if (live.status === "failed") for (const line of live.lines.slice(-5)) this.line(`  ${line}`);
       }
       // Late events cannot resurrect recently ended operations; bound long-running retry histories.
-      for (const [id, at] of this.ended) if (now - at > 60_000 && this.ended.size > 4096) this.ended.delete(id);
       while (this.ended.size > 4096) {
         const id = this.ended.keys().next().value;
         if (id === undefined) break;

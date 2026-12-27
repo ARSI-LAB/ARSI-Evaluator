@@ -210,8 +210,6 @@ export function renderAgentXTables(value: JsonValue | undefined): Content[] {
       }
       lines.push("", "修正值直接读取官方 Harness 导出，保留原始延迟；ITL、吞吐及上方性能对比表不做 RTT 扣减。平均 TCP RTT 只校准客户端到端点的往返估算，不能消除所有代理、传输或客户端开销。未导出的值显示 —，不补算。", "");
     }
-    const rawPoint = metric.points.find((p: Record<string, unknown>) => String(p.unitId) === unitId) as Record<string, unknown> | undefined;
-    const measurement = rawPoint?.measurement as Record<string, unknown> | undefined;
     if (summary.replayCoverage) {
       const coverage = summary.replayCoverage;
       lines.push(`完整回放覆盖率：${coverage.completedTraces} / ${coverage.selectedTraces} 个 trace；${coverage.observedRequests} / ${coverage.expectedRequests} 次请求；成功 ${coverage.successfulRequests}，失败 ${coverage.failedRequests}，取消 ${coverage.cancelledRequests}；缺失 ${coverage.missingRequests}，重复 ${coverage.duplicateRequests}，未知 ${coverage.unexpectedRequests}。`, "");

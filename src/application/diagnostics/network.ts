@@ -48,8 +48,6 @@ export async function diagnoseNetwork(network: NetworkAccess, signal: AbortSigna
       "FROM 使用当前 Docker daemon 的网络，docker.mirrors 不会改写 FROM。检查 Docker/buildx 和 daemon 到目标 registry 的连接；只改网络 YAML 无法修复 daemon 的连接。无代理运行可选择能直连的预构建任务镜像，通过 docker.pull 下载。" };
     if (name === "docker-run") return { yamlFields: ["sources.apt", "docker.buildNetwork", "proxy.overrides.build"], action:
       "检查失败发生在 FROM 还是 RUN；FROM 失败按 docker-from 提示处理。RUN 下载失败时将 sources.apt 中对应发行版源改为容器可直连地址，检查 docker.buildNetwork 的 DNS/网络；无代理时 build 的 http/https 保持 null。" };
-    if (name === "benchmark-archive") return { yamlFields: [`docker.benchmarks.${options.benchmark}.baseUrl`], action:
-      "填写所选 benchmark 的镜像目录下载根地址，按任务 ID、平台和用途上传 tar.gz 后执行 warmup。" };
     return { yamlFields: [name === "benchmark-image-acquisition" ? `docker.benchmarks.${options.benchmark}` : "docker.pull", "docker.mirrors"], action:
       "核对镜像来源、认证及失败原因。无代理下载可设置 docker.pull.method=registry-client、backend=nodejs，并将 docker.mirrors 的对应 registry 改为可直连镜像源；skopeo 后端需安装支持 copy --preserve-digests 的版本。不会自动切换来源或后端。" };
   };

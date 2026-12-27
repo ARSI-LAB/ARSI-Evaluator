@@ -1,5 +1,4 @@
 import { executionAccess } from "../../src/core/validation/environment-access.js";
-import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";

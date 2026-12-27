@@ -105,10 +105,7 @@ export async function prepareDsh(
   try {
     const outputHook = path(runtime.root, "dsh-output-hook.mjs");
     if (local && preparation.localDsh) dsh = await localDshLauncher(preparation.localDsh, state, outputHook);
-    env.HOME = home;
     env.DSH_BIN = dsh;
-    env.USERPROFILE = home;
-    env.DSH_HOME = home;
     const resources = local || !preparation.path ? preparation.path ?? "" : path(state, "resources");
     const profileText = !preparation.path ? undefined : await readFile(join(preparation.path, "cordis.patch.yml"), "utf8").catch((error: NodeJS.ErrnoException) => {
       if (error.code !== "ENOENT") throw error;

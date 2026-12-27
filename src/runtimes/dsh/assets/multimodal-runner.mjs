@@ -172,7 +172,6 @@ try {
   if (result.finishReason === "max-tokens") emit({ type: "warning", code: "SOLVER_OUTPUT_LIMIT", message: "DSH model output was truncated" });
   emit({ type: "result", result: { finalText: result.finalResponse, usage, observations: { tokenAccounting } } });
 } catch (error) {
-  const secret = process.env.ARSI_EVALUATOR_API_KEY ?? "";
   const message = String(error.message);
   record("error", { message });
   emit({ type: "error", code: error.code === "MODULE_NOT_FOUND" ? "BENCHMARK_UNSUPPORTED" : "SOLVER_PROTOCOL_INVALID",

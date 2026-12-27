@@ -131,7 +131,6 @@ export function preparePipeline(
           if (prepared && !consumerClosed && !signal.aborted && !streamError) {
             ready.push({ unit: prepared, timing, ...(preparationFailure ? { failure: preparationFailure } : {}) });
             progress(timing, preparationFailure ? `Environment preparation failed; task is invalid; ${timing.error}` : `Environment ready; preparation took ${(durationMs / 1000).toFixed(1)}s`, !!preparationFailure);
-            notify();
           } else {
             progress(timing, `Environment preparation ${timing.status}; elapsed ${(durationMs / 1000).toFixed(1)}s; ${timing.error ?? "cancelled"}`, true);
           }

@@ -18,5 +18,3 @@ export async function loadRunIdentity(): Promise<RunIdentity> {
     runtime: { node: process.version, platform: process.platform, arch: process.arch },
   };
 }
-
-/** Persisted manifests are a validation boundary. */

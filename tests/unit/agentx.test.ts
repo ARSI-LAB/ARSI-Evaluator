@@ -12,7 +12,6 @@ import { agentXEndpoint, parseAgentXReplayConfig } from "../../src/domains/infer
 import { openPluginRegistry } from "../../src/application/plugins/open-registry.js";
 import { resolveInput } from "../../src/config/resolve.js";
 import { assertAttemptRecord } from "../../src/core/results/record-validation.js";
-import { assertVerifyResult } from "../../src/domains/shared/verdict.js";
 import { evaluationScore, isEvaluationComplete } from "../../src/core/results/evaluation-outcome.js";
 import { computeSuccessRate } from "../../src/plugins/metrics/success-rate.js";
 import { HarborScoreMetrics } from "../../src/domains/harness/metrics/harbor-score.js";

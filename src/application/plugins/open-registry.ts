@@ -143,7 +143,6 @@ export function openBuiltinRegistry() {
 export function openPluginRegistry(patchPath?: string, options: PluginRuntimeOptions = {}) {
   return openRegistry(async ctx => {
     const metadata = await loadExperimentPlugins(ctx, patchPath, options);
-    validateProfiles(ctx.evaluator.configCatalog());
     return metadata;
   });
 }

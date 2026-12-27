@@ -177,7 +177,6 @@ export function signalsPayload(epoch: string, lang: Lang = "en"): Obj {
     population: pop,
     signals: buildSignals(traces, outcomes, pop, lang),
   };
-  // Profiling runs carry per-tier inference/hardware metrics instead of population data.
   if (isProfilingRun(traces)) {
     const perf = profilingPerf(traces, lang);
     const parent = attachParentPerf(perf, epoch, run, RT.db, lang);

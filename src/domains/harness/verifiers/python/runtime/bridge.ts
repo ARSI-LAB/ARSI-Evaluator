@@ -66,7 +66,6 @@ export async function preparePythonVerifier(
         const { worker, done } = container.start(active);
         let diagnostic = "";
         worker.stderr.on("data", chunk => { diagnostic = (diagnostic + String(chunk)).slice(-16384); });
-        worker.stdin.on("error", () => {});
         const write = (value: unknown) => { if (!worker.stdin.destroyed) worker.stdin.write(JSON.stringify(value) + "\n"); };
         const localPath = (source: string, prefix: string, root: string) => {
           if (source !== prefix && !source.startsWith(prefix + "/")) throw new Error("Worker path is outside its admitted mount");

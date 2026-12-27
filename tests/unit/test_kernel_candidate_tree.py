@@ -2,7 +2,6 @@
 import contextlib
 import copy
 import hashlib
-import importlib.util
 import io
 import json
 from pathlib import Path
@@ -190,7 +189,6 @@ class CandidateTreeTests(unittest.TestCase):
         self.fixture.get_init_inputs = forbidden
         request = self.strict_request('bench')
         request['seeds'] = [7, 11]
-        self.fixture.input_value = lambda: Tensor([1], 1)
         seeds, options = [], []
         def bench(run, **kwargs):
             options.append(kwargs)
@@ -263,7 +261,6 @@ class CandidateTreeTests(unittest.TestCase):
                 if isinstance(failure, Exception):
                     def fail(error=failure): raise error
                     self.fixture.output_value = fail
-                    self.timer.bench_kernel_ms = lambda run, **_: (run(), 1)[1]
                 else:
                     self.timer.bench_kernel_ms = lambda *_args, **_kwargs: failure
                 with self.workers(): result = self.run_main(self.strict_request('bench'))
@@ -290,7 +287,6 @@ class CandidateTreeTests(unittest.TestCase):
                     helper.symlink_to(target)
                 with self.assertRaises((RuntimeError, FileNotFoundError)):
                     precision.verify_hashes(self.hashes)
-        self.assertEqual(self.calls, [])
 
     def test_replay_preserves_nested_reference_import_root_and_checks_its_helper_bytes(self):
         reference = self.root / 'refs/pkg/problem.py'

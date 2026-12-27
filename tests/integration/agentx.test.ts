@@ -21,7 +21,6 @@ import { onDemand } from "../../src/core/preparation/task-preparation.js";
 import { planResume } from "../../src/core/recovery/resume.js";
 import { saveReport, rebuildReport } from "../../src/application/report/index.js";
 import { MarkdownReporter } from "../../src/plugins/reporters/markdown.js";
-import { LocalScheduler } from "../../src/plugins/schedulers/local/scheduler.js";
 import { storeRun } from "../fixtures/results/store-fixture.js";
 import { measurementFixture } from "../fixtures/engine/inference.js";
 import { source } from "../fixtures/engine/fakes.js";
@@ -166,7 +165,6 @@ test("performance payload survives public projection; timeout remains incomplete
   expect(planResume(result.run, await value.components.store.listAttempts(), result.run.configFingerprint).restartUnitIds).toEqual(["a"]);
   value.driver.runWorkload = async () => ({ summary: "measured", usage: { inputTokens: null, outputTokens: null, totalTokens: null }, observations: {} });
   await value.components.store.close();
-  value.config.experiment.run.timeoutSeconds = 1;
   const resumed = await runEngine({ ...value, signal: signal(), resumeDirectory: join(value.config.experiment.output.directory, result.run.runId) });
   expect(resumed.records[0]).toMatchObject({ executionStatus: "completed", assessment: { status: "valid" }, result: { payload: { verdict: { passed: null } } } });
   expect(planResume(resumed.run, await value.components.store.listAttempts(), resumed.run.configFingerprint).restartUnitIds).toEqual([]);
@@ -179,15 +177,13 @@ test.each(["none", "v2", "custom-duration"] as const)("offline reporting reprodu
   const summary = normalizeAgentXExport(profileExport(), { ...workload, durationSeconds: version === "custom-duration" ? 60 : 3600 }, lexicon);
   if (version !== "none" && version !== "custom-duration") {
     const telemetry: AgentXTelemetry = normalizeTelemetry(telemetryConfig, "fixture-model", serverMetricsEvidence());
-    if (version === "v2") {
-      const hardware = telemetry.sources.find(source => source.kind === "ascend");
-      if (!hardware) throw new Error("fixture hardware");
-      const second = structuredClone(hardware);
-      second.deviceId = 5;
-      second.endpoint = "http://127.0.0.1:18096/metrics";
-      for (const series of [...second.series, ...second.warmupSeries]) series.labels.device_id = "5";
-      telemetry.sources.push(second);
-    }
+    const hardware = telemetry.sources.find(source => source.kind === "ascend");
+    if (!hardware) throw new Error("fixture hardware");
+    const second = structuredClone(hardware);
+    second.deviceId = 5;
+    second.endpoint = "http://127.0.0.1:18096/metrics";
+    for (const series of [...second.series, ...second.warmupSeries]) series.labels.device_id = "5";
+    telemetry.sources.push(second);
     summary.telemetry = telemetry;
   }
   value.driver.runWorkload = async (...args) => ({ ...await solve(...args), observations: summary });

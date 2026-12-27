@@ -55,7 +55,6 @@ export async function prepareDify(
           );
         }
         requireInputModalities(input, model?.inputModalities ?? ["text"]);
-        requireInputModalities(input, ["text", "image", "pdf"]);
         if (input.attachments?.length && !options.filesInput)
           throw new EvaluatorError(
             "CONFIG_INVALID",

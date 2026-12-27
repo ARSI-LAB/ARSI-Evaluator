@@ -38,7 +38,6 @@ test("doctor creates the default YAML and names the failed field and recommendat
 
 test("experiment doctor preserves configuration checks and uses the selected network YAML", async () => {
   const root = await mkdtemp(join(tmpdir(), "doctor-network-")); roots.push(root);
-  await mkdir(join(root, "data"));
   const file = join(root, "experiment.yaml"), network = join(root, "network.yaml");
   await writeFile(file, "services:\n  default:\n    model: fixture\n    base_url: https://model.invalid/v1\n    api_key: ${TEST_KEY}\nbenchmark: gsm8k\nenvironment: local\n");
   await writeFile(network, "sources:\n  huggingface: https://hub.test\n");

@@ -251,7 +251,6 @@ describe("native deepagents docker preparation", () => {
   });
 
   it("rejects a verify digest that differs from the locked candidate", async () => {
-    const digest = (await verifyResources(fixtureBundle,"deepagents")).digest;
     const { session } = fakeSession({ verifyDigest: "sha256:" + "0".repeat(64) });
     const solver = new DeepagentsSolver(fixtureBundle,
       { ...model },

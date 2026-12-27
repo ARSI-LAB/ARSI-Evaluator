@@ -5,7 +5,6 @@ import { copyFrom } from "../../shared/stage-files.mjs";
 
 const [root, home, digest] = process.argv.slice(2);
 const { result: selected, extensions: entriesToInstall } = await inspectPiInventory(root || undefined, digest);
-await mkdir(home, { recursive: true });
 const entries = root ? await readdir(root) : [];
 const copy = copyFrom(root);
 const agent = join(home, "agent");
@@ -16,8 +15,6 @@ for (const part of ["skills", "extensions", "mcp"]) {
 const settings = entries.includes("settings.json")
   ? parsePiDocument(await readFile(join(root, "settings.json")), "settings.json")
   : {};
-if (!settings || typeof settings !== "object" || Array.isArray(settings))
-  throw new Error("Pi settings must be a JSON object");
 const extensions = [];
 for (const entry of entriesToInstall) {
   const target = join(agent, entry);

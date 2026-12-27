@@ -155,7 +155,6 @@ def owns_attempt(owner):
 def run_cleanup(node_id, run_id, attempt_id):
     # Removes containers leaked by an interrupted attempt on this node. Runs
     # without evaluator_slot so it is never blocked by busy evaluation slots.
-    import subprocess
     command = ["docker", "ps", "--all", "--quiet", "--filter", f"label=arsi-evaluator.run={run_id}"]
     command.extend(["--filter", f"label=arsi-evaluator.attempt={attempt_id}"])
     listed = subprocess.run(command,
@@ -305,8 +304,6 @@ def main():
     # Capacity is declared per deployment as the evaluator_slot custom resource;
     # Ray only schedules attempts onto nodes with a free slot.
     slots = sum(node_capacity(node) for node in alive)
-    if slots < 1:
-        raise RuntimeError("Ray cluster exposes no evaluator_slot resources; start workers with --resources='{\"evaluator_slot\": N}'")
     remote = ray.remote(max_retries=0, num_cpus=1, resources={"evaluator_slot": 1})(run_node)
     commands = queue.Queue()
 

@@ -1,4 +1,3 @@
-/** Optional LLM feedback analysis; inactive without TRACER_LLM_BASE_URL and TRACER_LLM_MODEL. */
 import { createHash } from "node:crypto";
 
 import { isProfilingRun, population, profilingPerf } from "./aggregate.js";
@@ -485,11 +484,6 @@ function runFacts(traces: Obj[], outcomes: Obj[]): [Obj, Refs] {
     sessions,
     metrics: new Set([
       ...Object.keys(pop),
-      "success_rate",
-      "steps_mean",
-      "p50_latency_ms",
-      "p95_latency_ms",
-      "cost_usd",
       "cost_per_task",
     ]),
   };

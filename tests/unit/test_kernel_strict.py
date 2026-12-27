@@ -57,9 +57,6 @@ class StrictTests(unittest.TestCase):
             import torch
         except ModuleNotFoundError:
             self.skipTest('CPU or device PyTorch required for storage semantics')
-        spec = importlib.util.spec_from_file_location('kernel_precision', path.with_name('precision.py'))
-        precision = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(precision)
         with torch.inference_mode():
             base = torch.arange(8, dtype=torch.float16)
             left, right = base[1:7:2], base[3:6]

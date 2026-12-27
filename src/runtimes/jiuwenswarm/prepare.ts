@@ -256,8 +256,6 @@ export async function prepareJiuwenswarm(
     input: null,
   });
   try {
-    env.HOME = state;
-    env.USERPROFILE = state;
     const staged = await cliJson(start, command([preparation.path ?? "", state, candidate.digest]), context.signal);
     const { skills } = checkStagedDigest(candidate, staged);
     const installed = { ...candidate, home: state, skillsStaged: skills };
@@ -430,7 +428,6 @@ export async function prepareJiuwenswarmDocker(
     );
   }
   context.signal.throwIfAborted();
-  await mkdir(context.paths.execution, { recursive: true });
   await writeFile(
     join(context.paths.execution, "installation.json"),
     JSON.stringify({

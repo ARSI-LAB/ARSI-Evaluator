@@ -111,9 +111,6 @@ export async function prepareHermes(
     input: null,
   });
   try {
-    env.HOME = state;
-    env.USERPROFILE = state;
-    env.HERMES_HOME = state;
     const resources = local || !preparation.path ? preparation.path ?? "" : path(state, "resources");
     if (!local && preparation.path) await session.upload(preparation.path, resources, context.signal);
     if (locked && !local) {
@@ -130,8 +127,6 @@ export async function prepareHermes(
     const { plugins } = checkStagedDigest(candidate, staged);
     const installed = { ...candidate, home: state, pluginsStaged: plugins };
     context.signal.throwIfAborted();
-    // Merge the solver's model_aliases into the install-written config.yaml
-    // without clobbering model.default/model.provider owned by the preparation.
     const target = path(state, "config.yaml");
     const existing = local ? await readFile(target, { encoding: "utf8", signal: context.signal }).catch(error => {
       if (!hasCode(error, "ENOENT")) throw error;
@@ -206,7 +201,6 @@ export async function prepareHermes(
             cwd: session.workdir,
             env: {
               ...env,
-              HERMES_HOME: state,
               HERMES_YOLO_MODE: "1",
               ...(model.endpoint && { EVALUATOR_HERMES_ENDPOINT: model.endpoint }),
               ...(relay ? {

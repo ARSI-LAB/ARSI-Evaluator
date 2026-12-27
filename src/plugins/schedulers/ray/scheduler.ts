@@ -13,7 +13,6 @@ import { PACKAGE_RUNTIME_ID } from "../../../core/results/runtime-identity.js";
 import { loadPackageDigest } from "../../../infrastructure/provenance/package.js";
 import { LocalScheduler } from "../local/scheduler.js";
 import { runPreparationQueue } from "../shared/preparation-queue.js";
-import { isEvaluationComplete } from "../../../core/results/evaluation-outcome.js";
 import { saveInvalidAttempt } from "../../../core/results/invalid-attempt.js";
 import { formatError } from "../../../core/errors/diagnostics.js";
 import { failureDecision, requiresDispatchStop } from "../../../core/policies/error-policy.js";

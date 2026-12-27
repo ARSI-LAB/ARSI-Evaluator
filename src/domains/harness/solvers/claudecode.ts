@@ -7,7 +7,6 @@ import { randomUUID } from "node:crypto";
 import { rm } from "node:fs/promises";
 import { join, posix } from "node:path";
 import type { EnvironmentSession, RuntimeRequirement } from "../../../core/contracts/environment.js";
-import type { ServiceBinding } from "../../../core/contracts/plugin.js";
 import type { SolveResult } from "../contracts/result.js";
 import type { Solver } from "../contracts/solver.js";
 import type { AttemptContext, RuntimeProvenance } from "../../../core/contracts/component.js";

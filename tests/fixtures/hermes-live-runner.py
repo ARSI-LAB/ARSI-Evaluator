@@ -3,7 +3,6 @@
 import contextlib
 import contextvars
 import io
-import json
 import runpy
 import sys
 import time

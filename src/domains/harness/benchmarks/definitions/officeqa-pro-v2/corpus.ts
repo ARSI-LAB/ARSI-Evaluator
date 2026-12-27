@@ -36,22 +36,19 @@ export async function buildOfficeQAProV2CorpusContext(source: DatasetFileSource,
     throw error;
   });
   if (existing) return { context, dockerfile: "Dockerfile", sourceHash: await validate(context), visibility: "public" };
-  return build();
 
-  async function build(): Promise<NonNullable<EnvironmentSpec["build"]>> {
-    const stage = await mkdtemp(join(parent, ".stage-"));
-    try {
-      await mkdir(join(stage, "corpus"));
-      await writeFile(join(stage, "Dockerfile"), recipe, "utf8");
-      for (const [index, file] of files.entries()) {
-        signal.throwIfAborted();
-        datasetActivity(`Preparing public document ${index + 1}/${files.length}`);
-        await copyFile(await source.file(lock, file.path, signal), join(stage, "corpus", basename(file.path)));
-      }
-      await validate(stage);
-      try { await rename(stage, context); }
-      catch (cause) { signal.throwIfAborted(); await validate(context).catch(error => { throw new Error("OfficeQA build context publication failed", { cause: new AggregateError([cause, error]) }); }); }
-      return { context, dockerfile: "Dockerfile", sourceHash: await validate(context), visibility: "public" };
-    } finally { await rm(stage, { recursive: true, force: true }); }
-  }
+  const stage = await mkdtemp(join(parent, ".stage-"));
+  try {
+    await mkdir(join(stage, "corpus"));
+    await writeFile(join(stage, "Dockerfile"), recipe, "utf8");
+    for (const [index, file] of files.entries()) {
+      signal.throwIfAborted();
+      datasetActivity(`Preparing public document ${index + 1}/${files.length}`);
+      await copyFile(await source.file(lock, file.path, signal), join(stage, "corpus", basename(file.path)));
+    }
+    await validate(stage);
+    try { await rename(stage, context); }
+    catch (cause) { signal.throwIfAborted(); await validate(context).catch(error => { throw new Error("OfficeQA build context publication failed", { cause: new AggregateError([cause, error]) }); }); }
+    return { context, dockerfile: "Dockerfile", sourceHash: await validate(context), visibility: "public" };
+  } finally { await rm(stage, { recursive: true, force: true }); }
 }

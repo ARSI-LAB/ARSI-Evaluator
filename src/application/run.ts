@@ -221,7 +221,6 @@ export async function executeExperiment(options: ExecutionOptions): Promise<Exec
         result = local;
         if (!reportAttempted) {
           try {
-            reportAttempted = true;
             progress({ phase: "report", message: "Saving partial results report after failure" });
             await saveReport(components.store, components.metrics, components.reporter, components.protocol.codec, resume === undefined ? "update" : "resume");
             local.reportPath = join(local.runDirectory, "report.md");

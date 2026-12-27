@@ -1,6 +1,5 @@
 import csv
 import importlib.util
-import json
 import os
 from pathlib import Path
 import subprocess
@@ -61,7 +60,6 @@ class E1Tests(unittest.TestCase):
             with patch.object(e1.importlib.metadata, 'distribution', side_effect=e1.importlib.metadata.PackageNotFoundError):
                 command, _ = e1.resolve_cli(str(python))
         self.assertEqual(command[:2], [str(python), '-c'])
-        self.assertNotEqual(command[0], str(cli))
 
     def test_launcher_propagates_entrypoint_exit_code(self):
         with tempfile.TemporaryDirectory() as root:

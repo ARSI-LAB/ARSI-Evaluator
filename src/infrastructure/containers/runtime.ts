@@ -433,17 +433,3 @@ export class DockerRuntime {
     );
   }
 }
-
-export async function prepareRuntimeImage(
-  baseImage: string,
-  requirements: RuntimeRequirement[],
-  signal: AbortSignal,
-): Promise<{ image: string; digest: string }> {
-  const { runDockerCommand } = await import("./command.js");
-  const prepared = await new DockerRuntime((args, options) => runDockerCommand("docker", args, options)).prepare(
-    baseImage,
-    requirements,
-    signal,
-  );
-  return { image: prepared.image, digest: prepared.digest };
-}

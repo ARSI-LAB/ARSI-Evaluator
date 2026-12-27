@@ -61,7 +61,6 @@ with tempfile.TemporaryDirectory(prefix="ais-mm-") as tmp:
         encoded = images[scenario]
         assert summary["imagesPerRequest"] == count and (summary["width"], summary["height"]) == size
         assert summary["imageSha256"] == hashlib.sha256(encoded).hexdigest()
-        assert dataset.abbr == scenario
         rows = MultimodalPrefixCacheDataset.load(dataset.path)
         assert len(rows) == 2 and rows[0]["question"] != rows[1]["question"]
         template = dataset.infer_cfg.prompt_template

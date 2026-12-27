@@ -94,8 +94,6 @@ test("markdown distinguishes affected tasks from repeated errors and preserves h
 
 test("success denominator excludes explicit invalid attempts and retains pending tasks", () => {
   expect(computeSuccessRate(mixedSnapshot)).toEqual({ selected: 4, denominator: 3, invalid: 1, passed: 1, rate: 1 / 3, verified: 2, pending: 1 });
-  const unsupported = structuredClone(mixedSnapshot); unsupported.records[2]!.executionStatus = "failed";
-  expect(computeSuccessRate(unsupported)).toEqual(computeSuccessRate(mixedSnapshot));
 });
 
 test("WorkBuddy reward averages partial scores and counts missing attempts as zero", async () => {

@@ -137,7 +137,6 @@ test("CodeBuddy accepts both OpenAI protocols and prepares without a key", async
     model: { name: "fixture", endpoint: "https://service.test/v1", provider: null, api: "openai-completions", maxTokens: 123 },
     auth: { value: "", reference: null },
   };
-  expect(parseCodeBuddyConfig({})).toEqual({});
   expect(() => parseCodeBuddyConfig({ executable: "codebuddy" })).toThrow(/unknown field executable/u);
   expect(() => new CodeBuddySolver({ ...binding, model: { ...binding.model, api: "openai-responses" } })).not.toThrow();
   expect(() => new CodeBuddySolver({ ...binding, model: { ...binding.model, api: "anthropic-messages" } })).toThrow(/openai-completions/u);

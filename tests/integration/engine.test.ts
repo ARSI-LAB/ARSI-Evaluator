@@ -187,7 +187,6 @@ test("DSH max-tokens exit 1 reaches benchmark verification with its partial outp
   });
   components.benchmark.verify = verify;
   const result = await runTask(onDemand(job), components, source, new AbortController().signal);
-  expect(result.errors).toEqual([]);
   expect(verify).toHaveBeenCalledOnce();
   expect(result).toMatchObject({ executionStatus: "completed", assessment: { status: "valid" }, result: { payload: { verdict: { score: 0.25 } } }, errors: [],
     warnings: [expect.objectContaining({ code: "SOLVER_OUTPUT_LIMIT" })] });

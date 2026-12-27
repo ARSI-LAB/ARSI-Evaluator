@@ -125,7 +125,6 @@ async function measure(task: PreparedWorkload, name: string, session: Environmen
     });
     assertMeasurement(measured);
     step.measurement = measured;
-    phase = "execute";
     step.verdict = await context.activity("validate", signal => benchmark.verifyMeasurement(task, measured, signal), { phase });
   } catch (error) {
     if (!context.signal.aborted) {

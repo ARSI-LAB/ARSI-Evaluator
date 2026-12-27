@@ -13,7 +13,6 @@ import { deepagentsDockerRuntimeInstallation } from "../../src/runtimes/deepagen
 import { DeepagentsSolver } from "../../src/domains/harness/solvers/deepagents.js";
 import type { JsonValue } from "../../src/core/contracts/task.js";
 
-const execFileAsync = promisify(execFile);
 const fixtureBundle = join(import.meta.dirname, "..", "fixtures", "harness-resources", "deepagents");
 
 const dockerEnabled = process.env.EVALUATOR_TEST_DOCKER === "1";
@@ -89,8 +88,6 @@ test.skipIf(!dockerEnabled || !hostUv)(
         // step 2 (in 11/out 7/total 18, cache 3/2). Both inputs already include cache.
         expect(result.usage).toEqual({ inputTokens: 16, outputTokens: 11, totalTokens: 27 });
 
-        // The fixture graph's write_file round-trip must have landed in the
-        // container task workspace (LocalShellBackend, cwd = workdir).
         const markerPath = join(root, "marker.txt");
         await session.download("/workspace/marker.txt", markerPath, signal);
         expect(await readFile(markerPath, "utf8")).toBe(marker);

@@ -19,7 +19,6 @@ function installEgressProxy(server, initialHosts) {
     return value ? new URL(value) : null;
   };
   server.on("connect", (request, socket, head) => {
-    track(socket);
     let target;
     try {
       target = new URL("https://" + request.url);

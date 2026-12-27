@@ -128,7 +128,6 @@ test("remote admission uses the task's latest ordinal and checks that task's evi
   await writeFile(join(first.root, "agent", "log.txt"), "original");
   await store.commit(storeRecord(), await buildFileManifest(first.root, []));
   expect((await store.listAttempts()).map(item => item.key)).toEqual([storeKey, older, latest]);
-  await mkdir(join(first.root, "agent"), { recursive: true });
   await writeFile(join(first.root, "agent", "log.txt"), "changed");
 
   expect(await store.importAttempt(storeRecord(older), files, upload)).toBe(false);
@@ -140,7 +139,6 @@ test("remote admission uses the task's latest ordinal and checks that task's evi
   if (result) result.remote.receipt = "changed";
   expect((await store.remoteUnitResult("b"))?.remote.receipt).toBe("receipt");
   await expect(store.snapshot()).rejects.toThrow(/digest|checksum|changed/i);
-  await mkdir(join(paths.root, "agent"), { recursive: true });
   await writeFile(join(paths.root, "agent", "log.txt"), "corrupt");
   await expect(store.remoteUnitResult("b")).rejects.toThrow(/digest|checksum|changed/i);
   await expect(store.importAttempt(storeRecord(latest), files, upload)).rejects.toThrow(/digest|checksum|changed/i);
@@ -168,7 +166,6 @@ test("changed file bytes cannot be committed using an old checksum", async () =>
   await mkdir(join(paths.root, "agent"), { recursive: true });
   await writeFile(join(paths.root, "agent", "stderr.log"), "before");
   const files = await buildFileManifest(paths.root, []);
-  await mkdir(join(paths.root, "agent"), { recursive: true });
   await writeFile(join(paths.root, "agent", "stderr.log"), "after");
   await expect(store.commit(storeRecord(), files)).rejects.toThrow(/digest|checksum|changed/i);
   expect((await store.snapshot()).records).toEqual([]);
@@ -189,7 +186,6 @@ test("snapshots detect tampered committed evidence", async () => {
   await mkdir(join(paths.root, "agent"), { recursive: true });
   await writeFile(join(paths.root, "agent", "stderr.log"), "before");
   await store.commit(storeRecord(), await buildFileManifest(paths.root, []));
-  await mkdir(join(paths.root, "agent"), { recursive: true });
   await writeFile(join(paths.root, "agent", "stderr.log"), "corrupt");
   await expect(store.snapshot()).rejects.toThrow(/digest|checksum|changed/i);
 });
@@ -262,11 +258,9 @@ test("a declared complete trajectory requires contiguous ATIF steps, completion 
   const record = storeRecord(); record.collection.groups["execution-trace"] = { status: "complete", expected: 1, collected: 1, missing: 0, incomplete: 0 };
   await mkdir(join(paths.root, "agent"), { recursive: true });
   await writeFile(join(paths.root, "agent", "session.jsonl"), "{}\n");
-  await mkdir(join(paths.root, "agent"), { recursive: true });
   await writeFile(join(paths.root, "agent", "trajectory.json"), fixtureTrajectory([1, 3]));
   await expect(store.commit(record, await buildFileManifest(paths.root, []))).rejects.toThrow(/STORE_RECORD_INVALID/);
   expect((await store.snapshot()).records).toEqual([]);
-  await mkdir(join(paths.root, "agent"), { recursive: true });
   await writeFile(join(paths.root, "agent", "trajectory.json"), fixtureTrajectory());
   await store.commit(record, await buildFileManifest(paths.root, []));
   expect((await store.snapshot()).records[0]?.collection.groups["execution-trace"]?.status).toBe("complete");
@@ -302,7 +296,6 @@ test.each([
   const { store } = await setup(); const paths = await store.allocate(storeKey);
   await mkdir(join(paths.root, "agent"), { recursive: true });
   await writeFile(join(paths.root, "agent", "trajectory.json"), contents);
-  await mkdir(join(paths.root, "agent"), { recursive: true });
   await writeFile(join(paths.root, "agent", "session.jsonl"), "{}\n");
   const record = storeRecord(); record.collection.groups["execution-trace"] = { status: "complete", expected: 1, collected: 1, missing: 0, incomplete: 0 };
   await expect(store.commit(record, await buildFileManifest(paths.root, []))).rejects.toThrow(/STORE_RECORD_INVALID/);
@@ -326,7 +319,6 @@ test("resume preserves prior reports and updates keep evidence links usable with
   const record = storeRecord();
   await mkdir(join(paths.root, "agent"), { recursive: true });
   await writeFile(join(paths.root, "agent", "trajectory.json"), fixtureTrajectory());
-  await mkdir(join(paths.root, "agent"), { recursive: true });
   await writeFile(join(paths.root, "agent", "session.jsonl"), "{}\n");
   record.collection.groups["execution-trace"] = { status: "complete", expected: 1, collected: 1, missing: 0, incomplete: 0 };
   record.trajectory = "agent/trajectory.json";

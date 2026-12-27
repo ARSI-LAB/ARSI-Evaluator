@@ -13,7 +13,6 @@ const taskDir = process.env.WORKBUDDY_TASK_DIR ?? resolve(".cache/workbuddy/data
 const modelName = process.env.MODEL_NAME ?? "qwen3.8-flash";
 const modelEndpoint = process.env.MODEL_ENDPOINT ?? "https://dashscope.aliyuncs.com/compatible-mode/v1";
 
-/** 同步执行一个外部命令并返回 stdout（用于 tar / docker 编排）。 */
 function run(command: string, args: string[]): string {
   return execFileSync(command, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
 }

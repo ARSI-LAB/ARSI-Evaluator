@@ -214,7 +214,6 @@ const ERR_STATUS=new Set(["error","failed","failure","timeout","timed-out"]);
 // otherwise every row becomes "rundefined", selecting one highlights the whole column and ↑↓ never leaves the first row.
 const rowKey=r=>{const st=r.step||(r.occ&&r.occ[0]);
   if(st)return "s"+st.step_id+(r.tool==null?"":":t"+r.tool);return "r"+r.id;};
-// The event generator writes step_id as "s49"; the UI shows the bare number while data and filters keep the raw value
 const stepNo=id=>String(id==null?"":id).replace(/^s(?=\d)/,"");
 const rowErr=r=>{const st=r.step||(r.occ&&r.occ[0]);if(!st)return false;
   const inv=(st.extra&&st.extra.invocation)||{};return ERR_STATUS.has(String(inv.status||st.status||"").toLowerCase());};
@@ -223,13 +222,6 @@ const emptyHTML=(title,desc,cls)=>'<div class="empty '+(cls||"")+'"><b>'+esc(tit
 function relTime(d){const s=(Date.now()-d.getTime())/1000;
   if(s<60)return tr("just now");if(s<3600)return tr("{n} min ago",{n:Math.floor(s/60)});
   if(s<86400)return tr("{n} h ago",{n:Math.floor(s/3600)});return tr("{n} d ago",{n:Math.floor(s/86400)});}
-// JSON highlighting: only keys, strings, numbers and booleans; that is enough to read it
-function jsonHL(txt){
-  return esc(txt).replace(/(&quot;(?:[^&]|&(?!quot;))*?&quot;)(\s*:)?|\b(true|false|null)\b|-?\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b/g,(m,str,col,bn)=>{
-    if(str)return '<span class="'+(col?"hl-k":"hl-s")+'">'+str+"</span>"+(col||"");
-    if(bn)return '<span class="hl-b">'+bn+"</span>";
-    return '<span class="hl-n">'+m+"</span>";});
-}
 // Lightweight markdown: fenced blocks, inline code and bold; everything else stays as-is (LaTeX is not parsed)
 function mdHTML(v){
   if(v==null)return"";
@@ -403,8 +395,6 @@ function metaTraj(){
   if(profilingOnly())return `<b>agentx profiling</b> · <code>${TRACES.length}</code> ${tr("attempts")} · ${tr("no agent steps")}`;
   const m=TRAJ.agent||{},aid=activeAttempt(),sid=TRAJ.session_id||"";
   const id=(sid&&sid!==aid)?" · session <code>"+esc(sid)+"</code>":"";
-  // No longer duplicated: the bold agent name is dropped, only the model field remains.
-  // The epoch dropdown now reads "short id · candidate · status", so it can no longer backfill the model.
   const eo=(EPOCHS||[]).find(x=>x.epoch===CUR_EPOCH)||{};
   const model=m.model_name||(m.name&&m.name.indexOf("/")>=0?m.name:"")||eo.model||eo.model_name||"—";
   return `model <code>${esc(model)}</code>`+id;
@@ -491,7 +481,6 @@ function render(){
   $("#fcount").textContent=FILTER?list.length+"/"+raw.length+" "+tr("rows"):"";
   renderRows(list);
 }
-// "Nice" tick interval at 1/2/5×10^n
 function niceStep(raw){if(!isFinite(raw)||raw<=0)return 1;
   const p=Math.pow(10,Math.floor(Math.log10(raw))),m=raw/p;
   return (m<=1?1:m<=2?2:m<=5?5:10)*p;}

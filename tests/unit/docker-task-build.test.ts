@@ -78,7 +78,6 @@ else if (args[0] === "build") {
     args.includes("--platform") ? args[3] : "linux/amd64";
   if (process.env.EVALUATOR_TEST_NODE_MIRROR && reference.startsWith("node:")) { console.error("No such image"); process.exit(1); }
   if (reference.includes(":solve-task-") || reference.includes(":verify-task-") || process.env.EVALUATOR_TEST_RUNTIME_ID && reference.includes("-runtime-")) { console.error("No such image"); process.exit(1); }
-  if (args.some(arg => arg.includes("-archive-")) && !fs.existsSync(log + ".loaded")) { console.error("No such image"); process.exit(1); }
   if ((isPin(reference) || isRegistryFixture(reference)) && !fs.existsSync(pinFile(reference))) { console.error("No such image"); process.exit(1); }
   if (process.env.EVALUATOR_TEST_SIDECAR_INDEX) {
     const selected = "sha256:" + "e".repeat(64);
@@ -95,7 +94,6 @@ else if (args[0] === "build") {
     }
   }
   const id = reference === "fixture/mutable" && process.env.EVALUATOR_TEST_MUTABLE_ID ||
-    reference.includes("-runtime-") && process.env.EVALUATOR_TEST_RUNTIME_ID ||
     (isPin(reference) || isRegistryFixture(reference)) && fs.readFileSync(pinFile(reference), "utf8") || digest;
   if (format === "[{{json .Id}},{{json .RepoTags}},{{json .RepoDigests}}]") { console.log(JSON.stringify([id, [reference], []])); process.exit(0); }
   if (format === "[{{json .Id}},{{json .Os}},{{json .Architecture}}]") { console.log(JSON.stringify([id, ...actual.split("/")])); process.exit(0); }
@@ -441,7 +439,6 @@ test("rewrites the Node binary URL without changing versions or public task file
 });
 
 test.each(["file:///tmp/node", "https://user:secret@example.test/node", "https://example.test/node?key=secret", "https://example.test/a'$HOME"])("rejects unsafe Node mirror %s", async mirror => {
-  const { environment, spec } = await fixture("FROM fixture/base\n");
   vi.stubEnv("EVALUATOR_NODE_MIRROR", mirror);
   expect(() => new DockerEnvironment({ dockerExecutable: "fixture-docker" })).toThrow("network.sources.node.dist");
 });
@@ -525,7 +522,6 @@ test("task image mappings never replace the pinned internal model gateway", asyn
 test("the internal gateway uses the explicitly supplied Node reference", async () => {
   const { spec, log } = await fixture("FROM fixture/base\n");
   const origin = "https://fixture.mirror.example.test";
-  vi.stubEnv("EVALUATOR_NODE_IMAGE_MIRROR", "");
   vi.stubEnv("EVALUATOR_TEST_NODE_MIRROR", origin);
   vi.stubEnv("EVALUATOR_TEST_COMMAND_LOG", log + ".commands");
   const environment = new DockerEnvironment({ dockerExecutable: "fixture-docker", network: new NetworkRuntime(networkDocument({ docker: { mirrors: { "docker.io": origin } } }, {})) });

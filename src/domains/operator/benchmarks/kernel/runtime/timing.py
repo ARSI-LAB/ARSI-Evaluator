@@ -155,9 +155,6 @@ def _bench_npu_profiler(fn, warmup=5, active=20, prof_dir=None, keep_res=False,
 
 def _collect_npu_prof_result(base_dir, num_warmup, num_active):
     """Sum all device operators per iteration, including reductions; reject missing or corrupt records."""
-    import csv
-    import math
-
     kernel_details_file = None
     for root, _, files in os.walk(base_dir):
         for file in files:
@@ -263,8 +260,3 @@ def bench_kernel_ms(fn, **kwargs):
 def bench_prepared_kernel_ms(fn, prepare, **kwargs):
     """Call fn(prepare()) with a fresh input tree, measuring only fn's device kernels."""
     return bench_kernel(fn, prepare=prepare, **kwargs)
-
-
-def bench_kernel_us(fn, **kwargs):
-    """Return the benchmark result in microseconds."""
-    return bench_kernel(fn, **kwargs) * 1000

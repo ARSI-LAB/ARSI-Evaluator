@@ -175,7 +175,6 @@ function spawnPosix(command: CommandSpec): Spawned {
       if (child.pid !== undefined) killGroup(child.pid, "SIGKILL");
     },
     async cleanup() {
-      await Promise.resolve();
     },
   };
 }

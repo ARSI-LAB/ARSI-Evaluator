@@ -180,18 +180,14 @@ afterEach(() => { vi.unstubAllEnvs(); });
 describe("simpleagent runner", () => {
   test.skipIf(process.platform === "win32")("honors the explicit Bash path before starting a model session", async () => {
     vi.stubEnv("ARSI_EVALUATOR_BASH_PATH", join(root, "missing-shell"));
-    try {
-      await expect(run(projectRunnerInput({
-        key: { runId: "run", unitId: "shell", attemptId: "attempt" },
-        input: { id: "shell", prompt: "unused" },
-        model: { name: "fixture", endpoint, provider: null, api: "openai-completions" },
-        auth: { value: "fixture", reference: null },
-        workdir: root,
-        outputDir: join(root, "invalid-shell"),
-      }))).rejects.toThrow(/ARSI_EVALUATOR_BASH_PATH/u);
-    } finally {
-      vi.unstubAllEnvs();
-    }
+    await expect(run(projectRunnerInput({
+      key: { runId: "run", unitId: "shell", attemptId: "attempt" },
+      input: { id: "shell", prompt: "unused" },
+      model: { name: "fixture", endpoint, provider: null, api: "openai-completions" },
+      auth: { value: "fixture", reference: null },
+      workdir: root,
+      outputDir: join(root, "invalid-shell"),
+    }))).rejects.toThrow(/ARSI_EVALUATOR_BASH_PATH/u);
   });
 
   test("projects only public task fields into runner stdin", () => {

@@ -55,7 +55,6 @@ export class RecommendationDriver implements WorkloadDriver {
     const payload = input.payload;
     if (!payload || typeof payload !== "object" || Array.isArray(payload) || !payload.workload) throw new TypeError("Missing GR workload");
     const service = this.service;
-    if (!service) throw new Error("Missing GR collection service or credentials");
     const { signal } = context;
     const trajectory = new TrajectoryWriter(join(context.paths.execution, "trajectory.json"), context.key);
     const directory = join(context.paths.root, payload.collection === "profiling" ? "profiling" : "performance");

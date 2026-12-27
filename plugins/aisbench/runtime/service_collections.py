@@ -21,7 +21,6 @@ def read_metrics_endpoint(config):
         return response.read().decode("utf-8")
 
 
-# Preserve separate label sets; gauges only have before/after readings.
 SAMPLE = re.compile(r'^([\w:]+)(\{(?:[^"{}]|"(?:[^"\\]|\\.)*")*\})?\s+(\S+)(?:\s+\S+)?$')
 
 

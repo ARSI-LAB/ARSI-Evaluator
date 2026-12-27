@@ -20,7 +20,6 @@ test.each(["docker.io", "registry-1.docker.io", "index.docker.io"])("does not re
 });
 
 test.each(["linux/amd64", "linux/arm64"] as const)("shares a configured Node mirror pull and builds with its pinned reference on %s", async platform => {
-  vi.stubEnv("EVALUATOR_NODE_IMAGE_MIRROR", "");
   const calls: string[][] = [];
   let pulled = false;
   const command: DockerCommand = async args => {
@@ -68,7 +67,6 @@ test("an explicit mirror still rejects the wrong digest without falling back", a
 });
 
 test("retries a transient mirror failure before pulling the original pinned Node image", async () => {
-  vi.stubEnv("EVALUATOR_NODE_IMAGE_MIRROR", "");
   const pulls: string[] = [];
   let installed = false;
   const command: DockerCommand = async args => {

@@ -1,6 +1,5 @@
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import type { RuntimeInstallation } from "../../src/core/contracts/environment.js";
 import { applicationCacheRoot, prepareLocalRuntime, runtimeCacheRoot, runtimeInventory } from "../../src/infrastructure/runtime-installation/install.js";

@@ -22,7 +22,6 @@ export class ModelGatewayError extends Error {
   }
 }
 
-/** The only upstream the gateway will ever talk to, derived from model.endpoint. */
 export type ModelEndpointPolicy = {
   /** scheme://host[:port] the gateway forwards to. */
   origin: string;
@@ -110,7 +109,6 @@ const server = createServer((request, response) => {
   const abort = new AbortController();
   response.on("close", () => abort.abort());
   (async () => {
-    if (request.method === "CONNECT") { response.writeHead(405, { "content-type": "text/plain" }); response.end("CONNECT is not allowed"); return; }
     const proxyRequest = /^[a-z][a-z0-9+.-]*:/i.test(request.url ?? "");
     const incoming = new URL(request.url ?? "/", origin || "http://model.invalid");
     if (proxyRequest ? incoming.protocol !== "http:" || incoming.username || incoming.password || !egress.allowed(incoming.hostname)

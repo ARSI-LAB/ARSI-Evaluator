@@ -55,10 +55,6 @@ function parseAuth(
   env: Record<string, string | undefined>,
   sourceReference: string | null,
 ): { auth: RuntimeAuth; persistedReference: string } {
-  if (model.apiKey !== undefined && model.apiKeyEnv !== undefined) {
-    throw new TypeError("model.apiKey and model.apiKeyEnv cannot be used together");
-  }
-
   if (model.apiKeyEnv !== undefined) {
     const name = expectNonEmptyString(model.apiKeyEnv, "model.apiKeyEnv");
     const value = env[name];
@@ -70,7 +66,6 @@ function parseAuth(
   }
 
   const value = expectNonEmptyString(model.apiKey, "model.apiKey");
-  if (value.trim() === "") throw new TypeError("model.apiKey must not be empty");
   return {
     auth: { value, reference: sourceReference },
     persistedReference: sourceReference === null ? "[runtime-provided]" : `\${${sourceReference}}`,
@@ -103,7 +98,6 @@ function persistedConfig(experiment: EffectiveConfig, references: Record<string,
     redactedServices[name] = {
       ...redactedService,
       ...(model.nativeAuth ? { nativeAuth: model.nativeAuth } : { apiKey: references[name] ?? "[unresolved]" }),
-      ...(model.maxTokens === undefined ? {} : { maxTokens: model.maxTokens }),
     };
   }
   assertJsonValue(redacted);

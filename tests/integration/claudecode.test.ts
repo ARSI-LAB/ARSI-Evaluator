@@ -5,7 +5,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import { Evaluator } from "../../src/index.js";
-import { unitDigest } from "../../src/core/artifacts/artifacts.js";
 import { PINNED_NODE_IMAGE } from "../../src/infrastructure/containers/runtime-contract.js";
 import { LocalEnvironment } from "../../src/plugins/environments/local/environment.js";
 import { ClaudeCodeSolver } from "../../src/domains/harness/solvers/claudecode.js";

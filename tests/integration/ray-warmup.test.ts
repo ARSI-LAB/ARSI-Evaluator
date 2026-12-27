@@ -91,7 +91,6 @@ test("capacity weighting and node ordering are the same for warmup and formal pr
   const { components, config, scheduler } = second;
   const source = await components.benchmark.resolveSource(null, new AbortController().signal);
   const run = { ...storeRun, source, configFingerprint: fingerprintConfig(config.persisted), pluginVersions: components.pluginVersions };
-  vi.spyOn(components.store, "listAttempts").mockResolvedValue([]);
   await scheduler.setup({ run, safeConfig: config.persisted, store: components.store }, new AbortController().signal);
   const refs = []; for await (const ref of components.benchmark.enumerate(source, new AbortController().signal)) refs.push(ref);
   const plan = await components.benchmark.planRun!(refs, source, new AbortController().signal);

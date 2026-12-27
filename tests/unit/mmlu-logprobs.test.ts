@@ -65,7 +65,6 @@ test("MMLU uses five same-subject examples without disclosing the test answer", 
   expect(task.input.prompt).not.toContain("dev 5");
   expect(task.input.prompt).not.toContain("wrong subject");
   expect(task.input.prompt).not.toContain("Think step by step");
-  expect(task.input.prompt).toMatch(/test question\nA\. a\nB\. b\nC\. c\nD\. d\nAnswer:$/);
   // The answer-only instruction applies to the scored question only, not the dev examples.
   expect(task.input.prompt.match(/Answer with exactly one letter: A, B, C, or D\./g)).toHaveLength(1);
   expect(task.input.prompt).toMatch(/Answer with exactly one letter: A, B, C, or D\.\nDo not provide an explanation\.\n\nQuestion: test question\nA\. a\nB\. b\nC\. c\nD\. d\nAnswer:$/);

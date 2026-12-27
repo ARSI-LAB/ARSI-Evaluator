@@ -33,7 +33,6 @@ afterAll(async () => {
   await Promise.all(roots.map(root => rm(root, { recursive: true, force: true })));
 });
 
-/** Write a native resource directory tree into a fresh temp directory. */
 async function writeResources(files: Record<string, string>): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), "pi-resources-unit-"));
   roots.push(root);

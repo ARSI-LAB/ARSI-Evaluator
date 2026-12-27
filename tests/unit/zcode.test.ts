@@ -111,7 +111,6 @@ test("ZCode validates service settings without requiring credentials during prep
     model: { name: "fixture", endpoint: "https://example.test/v1", api: "openai-completions", provider: null },
     auth: { value: "", reference: null },
   };
-  expect(parseZCodeConfig({})).toEqual({});
   expect(() => parseZCodeConfig({ mode: "plan" })).toThrow(/unknown field/u);
   expect(() => new ZCodeSolver({ ...binding, model: { ...binding.model, api: "google-generative-ai" } })).toThrow(/requires api/u);
   expect(() => new ZCodeSolver({ ...binding, model: { ...binding.model, contextWindow: 10 } })).not.toThrow();

@@ -60,7 +60,6 @@ class HostTelemetryTests(unittest.TestCase):
                 sample_connection({"schemaVersion": 1, "op": "sample", "devices": [{"deviceId": 4, "chipId": 0}]},
                                   reader, writer, Path(directory))
                 responses = [json.loads(line) for line in writer.getvalue().splitlines()]
-                self.assertEqual(responses[0]["type"], "ready")
                 self.assertEqual([r["type"] for r in responses], ["ready", "finished"] if message else ["ready"])
                 self.assert_closed(responses[0]["targets"])
                 self.assertGreaterEqual(run.call_count, 4)

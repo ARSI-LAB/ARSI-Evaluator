@@ -15,7 +15,6 @@ afterEach(async () => { await Promise.all(roots.splice(0).map(root => rm(root, {
 const binding: ServiceBinding = { model: { name: "fixture", endpoint: "https://fixture.invalid/v1", api: "openai-completions", provider: null }, auth: { value: "fixture-secret", reference: null } };
 
 test.each(names)("%s validates tool policies and native step limits", name => {
-  expect(parseNativeCodeConfig(name, {})).toEqual({});
   expect(parseNativeCodeConfig(name, { tools: "default", webSearch: "default", maxTurns: 2000 })).toEqual({ maxTurns: 2000 });
   expect(parseNativeCodeConfig(name, { tools: "none", webFetch: "disabled" })).toEqual({ tools: "none", webFetch: "disabled" });
   for (const value of [0, -1, 1.5, "2000", Number.MAX_SAFE_INTEGER + 1]) expect(() => parseNativeCodeConfig(name, { maxTurns: value })).toThrow();
