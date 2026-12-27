@@ -1,0 +1,7 @@
+NPU Utilization(%) : 35
+Aicore Usage Rate(%) : 30
+HBM Usage Rate(%) : 80
+HBM Bandwidth Usage Rate(%) : 25
+HBM Capacity(MB) : 32768
+NPU Real-time Power(W) : 180.5
+NPU Temperature (C) : 49

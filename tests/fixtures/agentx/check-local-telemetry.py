@@ -21,14 +21,7 @@ import ascend_metrics as npu
 from local_telemetry import LocalTelemetry, discover_chips
 import runner
 
-READINGS = """NPU Utilization(%) : 35
-Aicore Usage Rate(%) : 30
-HBM Usage Rate(%) : 80
-HBM Bandwidth Usage Rate(%) : 25
-HBM Capacity(MB) : 32768
-NPU Real-time Power(W) : 180.5
-NPU Temperature (C) : 49
-"""
+READINGS = Path(__file__).with_name("device-readings.txt").read_text(encoding="utf-8")
 MAPPING = """NPU ID  Chip ID  Chip Logic ID  Chip Name
  4  0  0  Ascend 910B
  4  1  -  Mcu
