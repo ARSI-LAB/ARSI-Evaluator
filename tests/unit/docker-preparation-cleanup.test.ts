@@ -74,7 +74,7 @@ test.each([false, true])("Compose preparation releases its gateway even when pro
     else await expect(result).rejects.toBe(primary);
     const volume = calls.find(args => args[0] === "volume" && args[1] === "create")?.at(-1);
     expect(volume).toBeTypeOf("string");
-    expect(calls).toContainEqual(["rm", "--force", id]);
+    expect(calls).toContainEqual(["rm", "--force", "--volumes", id]);
     expect(calls.at(-1)).toEqual(["volume", "rm", "--force", volume]);
     expect(await leaseCount()).toBe(0);
   } finally { await rm(root, { recursive: true, force: true }); }

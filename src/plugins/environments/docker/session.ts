@@ -105,6 +105,8 @@ export class DockerSession implements EnvironmentSession {
   private processEnv: Record<string, string> = {};
   private disposed = false;
   private quiesced = false;
+  private logsRestored = false;
+  private networkFailure?: DockerEnvironmentError;
   private disposal: Promise<void> | null = null;
   constructor(
     readonly id: string,
@@ -119,6 +121,7 @@ export class DockerSession implements EnvironmentSession {
     gateway?: GatewayHandle,
     private readonly project?: DockerComposeProject,
     private readonly resolvedWorkdir: string = workdir,
+    private readonly recoverLogOwnership?: (signal: AbortSignal) => Promise<void>,
   ) {
     this.metadata = metadata;
     if (metadata.installation) this.runtime = metadata.installation;
@@ -202,7 +205,7 @@ export class DockerSession implements EnvironmentSession {
       if (state.Running !== true) {
         restoreStoppedState = true;
         await this.project?.enterMaintenance(signal);
-        await this.command(["start", this.id], { signal });
+        await this.startMaintenance(signal);
       }
       snapshotAttempted = true;
       await this.command([...dockerExecUser(user), this.id, EVALUATOR_NODE_EXECUTABLE, PROCESS_HELPER, "snapshot", token, allowed.root, origin], {
@@ -224,7 +227,7 @@ export class DockerSession implements EnvironmentSession {
     }
     await completeDockerDownload(
       this.command,
-      { containerId: this.id, token, staging, snapshotAttempted, restoreStoppedState, user },
+      { containerId: this.id, token, staging, snapshotAttempted, restoreStoppedState: restoreStoppedState && !this.networkFailure, user },
       outcome,
     );
   }
@@ -247,7 +250,7 @@ export class DockerSession implements EnvironmentSession {
       // solver exec processes are not restarted with the container.
       if (restoreStoppedState) {
         await this.project?.enterMaintenance(signal);
-        await this.command(["start", this.id], { signal });
+        await this.startMaintenance(signal);
       }
       if (spec.kind === "git-patch")
         return await exportGitPatch({ id: this.id, workdir: this.workdir, command: this.command,
@@ -259,7 +262,7 @@ export class DockerSession implements EnvironmentSession {
       exportFailure = error;
       throw error;
     } finally {
-      if (restoreStoppedState) {
+      if (restoreStoppedState && !this.networkFailure) {
         try {
           await this.command(["stop", "--time", "0", this.id], { signal: AbortSignal.timeout(5_000) });
         } catch (error) {
@@ -302,10 +305,11 @@ export class DockerSession implements EnvironmentSession {
         // Timeout cancellation stops main's entire namespace. Restart only the
         // managed idle entrypoint; leave live sidecars and their evidence intact.
         await this.project.enterMaintenance(signal);
-        await this.command(["start", this.id], { signal });
-      }
+        await this.startMaintenance(signal);
+      } else await this.checkNetworkOwner(signal);
     } else await this.quiesce(signal);
     this.quiesced = false;
+    this.logsRestored = false;
     if (typeof network === "object") {
       if (!this.gateway) throw new Error("Shared verifier needs a prepared gateway for allowlist; declare a separate verifier environment");
       await this.gateway.resume(signal);
@@ -362,19 +366,50 @@ export class DockerSession implements EnvironmentSession {
     if (network === undefined) delete this.metadata.executionNetwork;
     else this.metadata.executionNetwork = network;
   }
+  private async checkNetworkOwner(signal: AbortSignal): Promise<void> {
+    signal.throwIfAborted();
+    if (this.networkFailure) throw this.networkFailure;
+    const failure = await this.project?.networkOwnerFailure(signal);
+    if (failure) {
+      this.networkFailure = failure;
+      throw failure;
+    }
+  }
+
+  private async startMaintenance(signal: AbortSignal): Promise<void> {
+    await this.checkNetworkOwner(signal);
+    try { await this.command(["start", this.id], { signal }); }
+    catch (cause) {
+      // The owner can exit between inspect and start. Preserve other Docker errors.
+      await this.checkNetworkOwner(signal);
+      throw cause;
+    }
+  }
+
+  private async sealLogs(signal: AbortSignal): Promise<void> {
+    if (this.logsRestored) return;
+    // Stop all writers before restoring private evidence to the coordinator.
+    await this.project?.enterMaintenance(signal);
+    await stopDockerContainer(this.command, this.id, signal);
+    try {
+      await this.startMaintenance(signal);
+      await restoreDockerLogOwnership(this.command, this.id, this.logOwners, signal);
+    } catch (error) {
+      if (!this.networkFailure || error !== this.networkFailure || !this.recoverLogOwnership) throw error;
+      await this.recoverLogOwnership(signal);
+    }
+    this.logsRestored = true;
+  }
+
   async quiesce(signal: AbortSignal): Promise<void> {
     this.active();
     this.quiesced = true;
     await Promise.allSettled(this.starting);
     signal.throwIfAborted();
     await Promise.all([...this.processes].map(handle => handle.stop(PROCESS_STOP_GRACE_MS)));
-    // Stop the entire PID namespace, including detached writers. Restart only
-    // our fixed idle entrypoint so controlled export can use docker exec.
-    await this.project?.enterMaintenance(signal);
-    await stopDockerContainer(this.command, this.id, signal);
-    signal.throwIfAborted();
-    await this.command(["start", this.id], { signal });
-    await restoreDockerLogOwnership(this.command, this.id, this.logOwners, signal);
+    await this.sealLogs(signal);
+    // A recovered log mount does not make the interrupted workspace gradeable.
+    if (this.networkFailure) throw this.networkFailure;
   }
 
   async startService(service: string, command: CommandSpec, signal: AbortSignal): Promise<ProcessHandle> {
@@ -392,12 +427,9 @@ export class DockerSession implements EnvironmentSession {
       try {
         await Promise.allSettled(this.starting);
         await Promise.all([...this.processes].map(handle => handle.stop(PROCESS_STOP_GRACE_MS).catch(() => {})));
-        // Stop detached writers before handing private 0600 evidence back to
-        // its original host owner; collection runs after this session ends.
-        await this.project?.enterMaintenance(signal);
-        await stopDockerContainer(this.command, this.id, signal);
-        await this.command(["start", this.id], { signal });
-        await restoreDockerLogOwnership(this.command, this.id, this.logOwners, signal);
+        // A successful quiesce already restored these mounts. Do not restart
+        // a namespace for cleanup when no further work has been admitted.
+        await this.sealLogs(signal);
       } catch (error) { failures.push(error); }
       // The task's mount keeps the socket volume in use even after the gateway
       // stops. Remove the task first, sharing the caller's cleanup budget.

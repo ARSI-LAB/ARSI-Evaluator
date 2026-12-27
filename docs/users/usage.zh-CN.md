@@ -83,7 +83,7 @@ arsi-evaluator run first-run.yaml --unit-ids-file unit-ids.json --patch cordis.p
 
 ### 删除评测镜像
 
-`cleanup images` 默认只预览；添加 `--yes` 才删除，没有交互确认：
+`cleanup images` 默认只预览待删除的镜像引用。可以直接运行 `cleanup images --all --yes`，无需先预览或交互确认。该命令也会删除符合清理条件的历史 Solver 镜像。如果后续 RSI 续跑或回放需要特定版本，请先确认已另行保存，尤其是无法重新下载或构建的版本。
 
 ```bash
 # 查看同一配置准备过的任务镜像及其依赖

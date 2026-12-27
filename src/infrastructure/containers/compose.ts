@@ -7,6 +7,7 @@ import type { AttemptKey, RuntimePaths } from "../../core/contracts/result.js";
 import type { JsonValue } from "../../core/contracts/task.js";
 import type { DockerCommand } from "./runtime-contract.js";
 import { EVALUATOR_NODE_EXECUTABLE, PROCESS_HELPER } from "./runtime-contract.js";
+import { redactDiagnostic } from "../../core/errors/diagnostics.js";
 import { buildFileManifest } from "../../core/artifacts/artifacts.js";
 import { startLocalProcess, runtimeProcessEnvironment } from "../process/local.js";
 import { ComposeEntrypoint } from "./compose-entrypoint.js";
@@ -163,6 +164,37 @@ export class DockerComposeProject {
   async enterMaintenance(signal: AbortSignal): Promise<void> {
     await this.entrypoint.enterMaintenance(signal);
   }
+  /** A stopped network owner cannot lend its namespace to a restarted main. */
+  async networkOwnerFailure(signal: AbortSignal): Promise<DockerEnvironmentError | undefined> {
+    let name = "main";
+    const visited = new Set<string>();
+    while (!visited.has(name)) {
+      visited.add(name);
+      const mode = this.spec.services?.[name]?.properties.network_mode;
+      if (typeof mode !== "string" || !mode.startsWith("service:")) return;
+      name = mode.slice("service:".length);
+      const id = this.containers.get(name);
+      if (!id) throw new Error("Missing network service identity for " + name);
+      const response = await this.command(["container", "inspect", id, "--format", "{{json .State}}"], { signal });
+      signal.throwIfAborted();
+      const state: unknown = JSON.parse(response.stdout);
+      if (!state || typeof state !== "object" || !("Running" in state)) throw new Error("Invalid Docker network service state");
+      if (state.Running === true) continue;
+      if (state.Running !== false || !("Status" in state) || (state.Status !== "exited" && state.Status !== "dead") ||
+          !("ExitCode" in state) || typeof state.ExitCode !== "number" || !("OOMKilled" in state) || typeof state.OOMKilled !== "boolean" ||
+          !("FinishedAt" in state) || typeof state.FinishedAt !== "string" || !Number.isFinite(Date.parse(state.FinishedAt)))
+        throw new Error("Cannot confirm exit of Docker network service " + name);
+      // Store just the lifecycle receipt. Inspect output also contains potentially private healthcheck logs.
+      const receipt = { service: name, id, status: state.Status, exitCode: state.ExitCode, oomKilled: state.OOMKilled,
+        finishedAt: new Date(state.FinishedAt).toISOString() };
+      await writeFile(join(this.paths.root, "compose-" + this.phase + "-network-exit.json"), JSON.stringify(receipt) + "\n",
+        { mode: 0o600, signal });
+      return new DockerEnvironmentError(receipt.oomKilled ? "ENV_CONTAINER_OOM" : "ENV_CONTAINER_EXITED",
+        "Compose network service " + name + " exited at " + receipt.finishedAt + " with code " + receipt.exitCode +
+        " (OOMKilled=" + receipt.oomKilled + "). The stopped main container cannot rejoin its network.", undefined, id);
+    }
+    throw new Error("Cyclic Docker network namespace dependency");
+  }
   async start(service: string, command: CommandSpec, signal: AbortSignal): Promise<ProcessHandle> {
     const id = this.containers.get(service);
     if (!id || service === "main") throw new Error(`Unknown sidecar service: ${service}`);
@@ -207,8 +239,11 @@ export class DockerComposeProject {
   }
   private async cleanup(signal: AbortSignal): Promise<void> {
     try {
-      const logs = await this.command(this.args(["logs", "--no-color", "--tail", "100"]), { signal, maxBuffer: 8 * 1024 * 1024 });
-      await writeFile(join(this.paths.root, `compose-${this.phase}.log`), logs.stdout + logs.stderr);
+      // An optional log read must not consume the release budget or turn a confirmed down into a resource leak.
+      const logs = await this.command(this.args(["logs", "--no-color", "--tail", "100"]), {
+        signal: AbortSignal.any([signal, AbortSignal.timeout(5_000)]), maxBuffer: 8 * 1024 * 1024,
+      }).catch(() => ({ stdout: "Compose logs unavailable.\n", stderr: "" }));
+      await writeFile(join(this.paths.root, `compose-${this.phase}.log`), redactDiagnostic(logs.stdout + logs.stderr), { mode: 0o600 });
     } finally {
       await this.command(this.args(["down", "--volumes", "--remove-orphans", "--timeout", "2"]), { signal });
     }

@@ -44,13 +44,14 @@ test("Docker recovery looks up and verifies the ARSI-Evaluator attempt labels", 
   const docker = vi.fn<DockerCommand>()
     .mockResolvedValueOnce({ stdout: id, stderr: "" })
     .mockResolvedValueOnce({ stdout: JSON.stringify([{ Config: { Labels: labels } }]), stderr: "" })
-    .mockResolvedValueOnce({ stdout: "", stderr: "" });
+    .mockResolvedValue({ stdout: "", stderr: "" });
   await recoverDockerAttempts(docker, [key], signal());
   expect(docker.mock.calls.map(([args]) => args)).toEqual([
     ["ps", "--all", "--quiet", "--filter", "label=arsi-evaluator.run=run",
       "--filter", "label=arsi-evaluator.unit=task", "--filter", "label=arsi-evaluator.attempt=attempt"],
     ["inspect", id],
-    ["rm", "--force", id],
+    ["stop", "--time", "2", id],
+    ["rm", "--force", "--volumes", id],
   ]);
 });
 

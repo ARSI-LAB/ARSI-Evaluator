@@ -12,7 +12,7 @@ import { constants } from "node:fs";
 import { access, chmod, cp, lstat, mkdir, mkdtemp, open, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
-import { captureDockerLogOwnership, makeDockerLogsWritable } from "../../../infrastructure/containers/log-ownership.js";
+import { captureDockerLogOwnership, makeDockerLogsWritable, restoreStoppedLogOwnership } from "../../../infrastructure/containers/log-ownership.js";
 import { prepareDockerExecutionUser, prepareDockerWorkdir, uploadDockerFile, type DockerExecutionOwner } from "../../../infrastructure/containers/file-access.js";
 import { assertDockerCapacity, readDockerCapacity, type DockerCapacity } from "../../../infrastructure/containers/resources.js";
 import { applyBuildPipConstraints, parseBuildPipConstraints } from "../../../infrastructure/containers/pip-constraints.js";
@@ -32,6 +32,7 @@ import { validateNetworkPolicy } from "../../../core/policies/network-policy.js"
 import { EGRESS_PROXY_ENV } from "../../../infrastructure/network/egress-proxy.js";
 import { inspectFile } from "../../../core/artifacts/artifacts.js";
 import { fingerprintConfig } from "../../../core/results/run-manifest.js";
+import { removeDockerContainer } from "../../../infrastructure/containers/cleanup.js";
 import { recoverDockerAttempts } from "../../../infrastructure/containers/recovery.js";
 import { dockerAttemptLabels } from "../../../infrastructure/containers/attempt-labels.js";
 import { DockerBuildCache } from "../../../infrastructure/containers/build-cache.js";
@@ -1003,6 +1004,10 @@ export class DockerEnvironment implements Environment {
         gateway,
         project,
         resolvedWorkdir,
+        async active => restoreStoppedLogOwnership(this.command, {
+          image: await this.addressableImage(this.runtimes.get(platform)?.nodeImage ?? this.nodeImage, active),
+          platform, labels: launch.labels, mounts, owners: logOwners,
+        }, active),
       );
     } catch (error) {
       let failure = error;
@@ -1028,7 +1033,9 @@ export async function rethrowPreparationFailure(
   primary: unknown,
 ): Promise<never> {
   try {
-    await command(["rm", "--force", containerId], { signal: AbortSignal.timeout(10_000) });
+    // Keep the original 10s startup cleanup budget, including time to confirm a lost rm reply.
+    await removeDockerContainer(command, containerId, AbortSignal.timeout(10_000),
+      { commandMs: 3_000, inspectMs: 1_000, retryDelayMs: 250 });
   } catch (cleanup) {
     throw new DockerEnvironmentError(
       "CLEANUP_FAILED",

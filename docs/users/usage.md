@@ -83,7 +83,7 @@ External plugins require benchmark.planRun()/scheduler.prepareUnits(); local env
 
 ### Delete Evaluation Images
 
-`cleanup images` previews by default; `--yes` deletes without interactive confirmation:
+`cleanup images` previews image references by default. You can run `cleanup images --all --yes` directly without a prior preview or an interactive prompt. This also removes eligible historical Solver images. Before running it, save any versions needed to resume or replay an RSI experiment, especially those you can no longer download or rebuild.
 
 ```bash
 # Preview task images and dependencies prepared by this configuration

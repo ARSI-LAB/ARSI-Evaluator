@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import type { DockerCommand } from "./runtime-contract.js";
 import type { ContainerPlatform } from "../../core/contracts/environment.js";
 import type { ImageCleanupRequest, ImageCleanupNode, ImageCleanupItem } from "../../core/contracts/image-cleanup.js";
+import { rejectUnknown } from "../../core/validation/input.js";
 import { DockerEnvironmentError } from "./error.js";
 import { DOCKER_IMAGE_NAMESPACE, dockerImageReference } from "./image-name.js";
 import { imageReference } from "./registry-image.js";
@@ -457,6 +458,8 @@ export class DockerImageInventory {
   }
 
   async cleanup(request: ImageCleanupRequest, signal: AbortSignal): Promise<ImageCleanupNode> {
+    // Ignoring an unsupported filter could expand a destructive operation.
+    rejectUnknown(request, ["all", "execute", "configFingerprint"], "image cleanup request");
     if (!request.all && !request.configFingerprint) throw new TypeError("Image cleanup requires a configuration or --all");
     const callerSignal = signal;
     const deadline = AbortSignal.timeout(600_000);

@@ -85,6 +85,13 @@ test("legacy cache hits rename in place, preserving both owners and a conflictin
   expect(fake.images.get(preferred)).toBe(otherId);
 });
 
+test("an unsupported image filter cannot silently expand cleanup to all images", async () => {
+  const fake = docker();
+  const request = { all: true, execute: true, filter: "unexpected" };
+  await expect(fake.inventory.cleanup(request, signal())).rejects.toThrow(/unknown field filter/);
+  expect(fake.calls).toEqual([]);
+});
+
 test("preview lists downloaded and derived references without modifying the receipt or removing images", async () => {
   const fake = docker(); await acquire(fake);
   const file = (await readdir(directory)).find(file => file.endsWith(".json"))!;

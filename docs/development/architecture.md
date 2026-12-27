@@ -237,6 +237,8 @@ JiuwenSwarm 0.2.11 通过标准输入提交 0.1 请求，按请求、会话和�
 
 ## 补测、Ray 与 Docker
 
+普通容器销毁及恢复使用 `docker rm --force --volumes` 回收匿名卷。镜像由用户[显式清理](../users/usage.zh-CN.md#删除评测镜像)。Compose 清理复用停写后的日志恢复状态。若网络命名空间所属服务已退出，记录可核实的服务状态，并只用受信任的无网络辅助容器恢复挂载日志的访问权。原尝试仍记录环境异常。
+
 Engine 在 `admitRetryRequests` 中读取结果、检查资格、预留队列并填写请求绑定。`prepareRetryTask` 为新的 attempt 重新规划并准备依赖。内部队列把任务和准备结果一起传递，区分按需准备、已生成描述、依赖就绪和准备失败。执行器通过 `attemptId` 取回本次准备结果。流水线的就绪时间只属于对应的 attempt。 [准备状态定义](../../src/core/preparation/task-preparation.ts)
 
 公开 Scheduler 仍接收 `UnitJob`。Ray 的准备凭证保留在 worker 上，worker 验证凭证后才把任务作为依赖就绪交给执行器。
