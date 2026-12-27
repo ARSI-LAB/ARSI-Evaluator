@@ -69,6 +69,8 @@ Local 和 Docker 使用 uv 安装解析出的 `workswarm` 精确版本及其声�
 
 新版通过标准输入执行 `--run-json -`，从 JSONL 的终态读取答案。事件允许 `payload: null`。成功终帧的 `output` 为 `null` 时使用已收到的正文，没有正文时返回空字符串。缺少终帧时保留已验证的事件，求解不会被判为成功。日志、记忆数据库和配置保存在尝试的私有目录，工具仍在题目工作区运行。旧版源码保留单个 JSON 输出兼容。
 
+JiuwenSwarm 的 JSONL 每帧最多 64 MiB，换行分隔符不计入帧大小。多帧会话的累计大小可以超过该值。单帧超限或损坏时，求解失败并保留此前已验证的事件。旧版单个 JSON 包仍限制为 64 MiB。详见[会话产物](reference/artifacts.zh-CN.md)。
+
 JiuwenSwarm 在容器启动后交付候选。使用发布包或标准源码安装时，仅修改 Skill 可以复用最终镜像。自定义构建步骤仍可读取完整的构建输入。
 
 Local 和 Docker 都按当前求解预算设置 JiuwenSwarm 的 `timeout_seconds`。优先使用 `evaluation.solveTimeoutSeconds`，省略时采用题目给出的求解时限。两者均未设置时使用整题剩余时间。所有情况都受整题剩余时间限制。需要提前停止时，可设置 `evaluation.solver.config.jiuwenswarmTimeoutSeconds`。例如题目允许 8 小时且整题预算充足时，默认不会在第 600 秒停止。显式设置原生上限为 600 秒后，若整题仍有时间，默认会继续验证已有工作区。

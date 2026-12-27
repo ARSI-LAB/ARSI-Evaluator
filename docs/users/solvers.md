@@ -69,6 +69,8 @@ For a local source lock, set `JIUWENSWARM_CHECKOUT` to the original project prep
 
 The runner sends a request over stdin with `--run-json -` and reads the answer from the terminal JSONL result. Events may have a null payload. When a successful result has a null `output`, the runner uses the text received so far or an empty string. A stream without a terminal result retains its verified events and cannot succeed. Logs, memory databases and configuration stay in the attempt's private directory. Tools operate in the task workspace. Older checkouts retain the single JSON envelope protocol.
 
+The JiuwenSwarm JSONL reader accepts up to 64 MiB per frame, excluding the line delimiter. The session can exceed that size across multiple frames. A malformed or oversized frame fails the solve and preserves the verified prefix. The legacy single JSON envelope remains limited to 64 MiB. See [session artifacts](reference/artifacts.md).
+
 JiuwenSwarm stages each Docker candidate after container startup. Its release and standard source installations can reuse the final image across Skill revisions. Custom build steps retain their inputs.
 
 Local and Docker set JiuwenSwarm's `timeout_seconds` from the remaining solve budget. `evaluation.solveTimeoutSeconds` overrides the task's solve limit. If both are absent, the remaining unit budget applies. The unit deadline always caps the solve. Set `evaluation.solver.config.jiuwenswarmTimeoutSeconds` to shorten it. For example, an eight-hour task with sufficient unit time can run past 600 seconds by default. With an explicit 600-second CLI limit, the evaluator grades the existing workspace if time remains and grading after timeout is enabled.
