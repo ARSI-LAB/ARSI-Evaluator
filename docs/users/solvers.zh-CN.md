@@ -28,7 +28,7 @@ Codex 的推理强度和上下文设置可以来自服务，也可以来自原�
 
 ## 选择运行时来源
 
-大多数 Solver 在省略 `evaluation.solver.config.runtime` 或指定 `runtime: { version: latest }` 时，会在新实验准备阶段查询最新发布版本。npm 包使用配置源的 `latest` 标签，可能指向 RC。TRAE 使用公开稳定版，ZCode 使用最新 GitHub Release 对应源码中的 CLI 版本，Hermes 使用最新 GitHub Release，DeepAgents 和 JiuwenSwarm 选择配置的 Python 索引中未撤回的最新稳定版 wheel。Dify 使用远端服务。
+大多数 Solver 在省略 `evaluation.solver.config.runtime` 或指定 `runtime: { version: latest }` 时，会在新实验准备阶段查询最新发布版本。npm 包使用配置源的 `latest` 标签，可能指向 RC。TRAE 使用公开稳定版，ZCode 使用最新 GitHub Release 对应源码中的 CLI 版本，Hermes 使用最新 GitHub Release，DeepAgents 和 JiuwenSwarm 选择配置的 Python 索引中未撤回的最新稳定版 wheel。支持 Simple API 的 JSON 和 HTML 两种响应，撤回原因留空的文件也会排除。Dify 使用远端服务。
 
 `inspect` 离线显示 `latest`。`warmup` 和每次新 `run` 分别解析一次，可能选到不同版本。实验在 `manifest.json` 的 `runtimeProvenance` 中记录实际的 `harnessVersion` 或 `piSdkVersion`。Worker、续跑和补测复用原实验的归档，仍受下文的可复现性限制。发布源不可达、原生资源版本范围不匹配或所需补丁不可用时，准备会失败。可通过 `--network` 配置网络，或像下面这样显式固定版本。
 
