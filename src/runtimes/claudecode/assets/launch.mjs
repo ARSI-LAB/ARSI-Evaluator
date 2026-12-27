@@ -1,9 +1,9 @@
 import { stageAuthentication, officialEnvironment } from "./runtimes/shared/assets/native-auth.mjs";
-import { nativeMcpConfig, stagePlugins, stageHomeFiles, stageSolverSkills, stageSkills } from "./runtimes/shared/assets/task-resources.mjs";
+import { createCliHome, nativeMcpConfig, stagePlugins, stageHomeFiles, stageSolverSkills, stageSkills } from "./runtimes/shared/assets/task-resources.mjs";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { mkdir, realpath, rm, writeFile } from "node:fs/promises";
+import { realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { startPolicyRelay } from "./runtimes/shared/assets/model-policy.mjs";
@@ -18,7 +18,7 @@ const { apiKey, prompt, baseUrl, model, maxTokens, contextWindow, reasoningEffor
 // It strips the suffix before sending the model ID to the provider.
 const cliModel = contextWindow === 1_000_000 && !/\[1m\]$/iu.test(model) ? `${model}[1m]` : model;
 args.push("--model", cliModel);
-await mkdir(home, { mode: 0o700 });
+await createCliHome(home);
 let relay;
 try {
   await stageHomeFiles(input.homeFiles, join(home, ".claude"));

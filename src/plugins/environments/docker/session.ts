@@ -1,3 +1,4 @@
+import type { RuntimeStateStorage } from "./runtime-state.js";
 import { DockerEnvironmentError } from "../../../infrastructure/containers/error.js";
 import { randomUUID } from "node:crypto";
 import { cp, mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
@@ -33,6 +34,7 @@ export type DockerMetadata = {
   baseImage: { reference: string; id: string };
   derivedImage: { reference: string; id: string };
   installation?: RuntimeLocation;
+  runtimeState?: RuntimeStateStorage;
   modelEndpoint?: {
     baseUrl: string;
     originEndpoint: string;

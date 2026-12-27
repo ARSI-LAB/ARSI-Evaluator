@@ -3,7 +3,7 @@ import { once } from "node:events";
 import { createServer, request } from "node:http";
 import { gzipSync } from "node:zlib";
 import { connect } from "node:net";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test } from "vitest";
@@ -59,6 +59,10 @@ async function get(socketPath: string, path: string, method = "GET", body?: stri
 
 test("HTTP proxy checks target domains and redirects while model routing stays separate", async () => {
   const gateway = await fixture(["localhost"]);
+  if (process.platform === "linux") {
+    // Linux checks write permission on the Unix socket for connect(2).
+    expect((await stat(gateway.socket)).mode & 0o022).toBe(0o022);
+  }
   expect(await get(gateway.socket, gateway.origin + "/")).toMatchObject({ status: 200, body: "upstream" });
   expect(await get(gateway.socket, "http://blocked.invalid/")).toMatchObject({ status: 403 });
   expect(await get(gateway.socket, "http://localhost.evil.invalid/")).toMatchObject({ status: 403 });

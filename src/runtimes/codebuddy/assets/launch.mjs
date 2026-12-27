@@ -1,7 +1,7 @@
-import { nativeMcpConfig, stagePlugins, stageHomeFiles, stageSolverSkills, stageSkills, taskServers } from "./runtimes/shared/assets/task-resources.mjs";
+import { createCliHome, nativeMcpConfig, stagePlugins, stageHomeFiles, stageSolverSkills, stageSkills, taskServers } from "./runtimes/shared/assets/task-resources.mjs";
 import { spawn } from "node:child_process";
 import { readFileSync, writeSync } from "node:fs";
-import { lstat, mkdir, rm, writeFile } from "node:fs/promises";
+import { lstat, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { startPolicyRelay } from "./runtimes/shared/assets/model-policy.mjs";
 import { selectedCli, recordSelectedCli } from "./runtimes/shared/assets/selected-cli.mjs";
@@ -22,7 +22,7 @@ if (projectModels) {
   process.exit(1);
 }
 
-await mkdir(home, { mode: 0o700 });
+await createCliHome(home);
 let resources;
 let relay;
 try {

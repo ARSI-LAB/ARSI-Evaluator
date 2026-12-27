@@ -235,6 +235,8 @@ Recovery covers missing results and the placeholder used when scoring a timed-ou
 
 ## Retry, Ray, and Docker
 
+Docker keys the image on the base image, platform, actual installation files, environment, commands and probes. The managed `state/` directory must be empty during installation. Final probes allow only the empty, root-owned `native/` and `scratch/` parents with mode `01777`. Per-user directories use mode `0700`. Provisioners can explicitly retain dependencies in their own installation directories. Probes use a disposable working directory with access to installed files unless they require a specific working directory. Build steps that consume candidate files still include those inputs in the installation inventory.
+
 Normal teardown and recovery reclaim anonymous volumes with `docker rm --force --volumes`. Users [remove images explicitly](../users/usage.md#delete-evaluation-images). Compose cleanup reuses the result of restoring log ownership after writers stop. If the service owning a shared network namespace exits, record its lifecycle facts and restore only the mounted evidence through a trusted offline helper. The attempt retains its environment error.
 
 Within Engine, `admitRetryRequests` reads results, checks eligibility, reserves queue slots, and fills request bindings. `prepareRetryTask` replans and prepares dependencies for a new attempt. The internal queue carries the job and its preparation result together. The executor uses the attempt ID to retrieve that result and distinguish on-demand preparation, a task description, ready dependencies, or failed preparation. Pipeline readiness times belong to the corresponding attempt. [Preparation state types](../../src/core/preparation/task-preparation.ts)

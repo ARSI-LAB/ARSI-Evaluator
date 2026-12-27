@@ -112,6 +112,8 @@ export type EnvironmentSpec = {
    * writes outside /logs/agent (e.g. /logs/artifacts) reach the verifier.
    */
   sharedLogs?: boolean;
+  /** Native runtime files must survive stop/restart between steps using the same environment. */
+  preserveRuntimeState?: boolean;
   /** Alternate checkout when the image has no repository at workdir. */
   gitWorkdirFallback?: string;
 };

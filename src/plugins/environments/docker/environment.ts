@@ -1,4 +1,6 @@
 import { assertEnvironmentAccess, executionAccess } from "../../../core/validation/environment-access.js";
+import { parseDockerRuntimeState, runtimeStateMount, runtimeStateStorage,
+  type DockerRuntimeState } from "./runtime-state.js";
 import { runDockerCommand } from "../../../infrastructure/containers/command.js";
 import { DockerEnvironmentError } from "../../../infrastructure/containers/error.js";
 import { NetworkRuntime } from "../../../infrastructure/network/runtime.js";
@@ -179,6 +181,7 @@ type DockerLaunchImages = Pick<DockerPreparationReceipt, "launchImage" | "gatewa
 
 type DockerMount = { source: string; target: string };
 type DockerContainerLaunch = {
+  stateMount?: string;
   image: string;
   platform: ContainerPlatform;
   labels: Record<string, string>;
@@ -230,6 +233,7 @@ function containerCreateArgs(spec: EnvironmentSpec, launch: DockerContainerLaunc
     "--init",
     "--platform",
     platform,
+    ...(launch.stateMount ? ["--tmpfs", launch.stateMount] : []),
     ...Object.entries(labels).flatMap(([name, value]) => ["--label", `${name}=${value}`]),
     ...Object.entries(containerEnv).flatMap(([key, value]) => ["--env", `${key}=${value}`]),
     "--add-host", "host.docker.internal:host-gateway",
@@ -250,6 +254,7 @@ function composeMainOptions(spec: EnvironmentSpec, launch: DockerContainerLaunch
   const { image: launchImage, platform, labels: labelMap, environment: containerEnv, isolatedGateway, mounts, volumeMounts } = launch;
   return {
     image: launchImage, platform, init: true,
+    ...(launch.stateMount ? { tmpfs: [launch.stateMount] } : {}),
     command: [EVALUATOR_NODE_EXECUTABLE, PROCESS_HELPER, "idle"], environment: containerEnv, labels: labelMap,
     ...(spec.network === "none" || isolatedGateway ? { network_mode: "none" } : {}),
     ...(spec.network === "host" ? { network_mode: "host" } : {}),
@@ -263,6 +268,7 @@ function composeMainOptions(spec: EnvironmentSpec, launch: DockerContainerLaunch
 }
 
 export type DockerEnvironmentOptions = {
+  runtimeState?: DockerRuntimeState;
   imageConfigFingerprint?: string;
   solverName?: string;
   /** Fetch external base images before an uncached build; never allocate task containers here. */
@@ -334,6 +340,7 @@ async function preflightRuntimes(
 export class DockerEnvironment implements Environment {
   private readonly prepareBuild: DockerEnvironmentOptions["prepareBuild"];
   readonly supportsRuntimeInstallation = true;
+  private readonly runtimeState: DockerRuntimeState;
   private readonly containerEnv: Record<string, string>;
   private readonly buildPipConstraints: Record<string, string[]>;
   private readonly imageOverrides: Record<string, string>;
@@ -359,6 +366,7 @@ export class DockerEnvironment implements Environment {
   /** Base task image used when the benchmark's environment spec has no image. */
   private readonly defaultImage: string | null;
   constructor(options: DockerEnvironmentOptions = {}) {
+    this.runtimeState = parseDockerRuntimeState(options.runtimeState);
     this.network = options.network ?? new NetworkRuntime();
     this.prepareBuild = options.prepareBuild;
     this.platformSelection = parseDockerPlatform(options.platform);
@@ -913,6 +921,10 @@ export class DockerEnvironment implements Environment {
       writable(paths.validation, "verifier output directory"),
     ]);
     const phase = materials === "public" ? "solve" : "verify";
+    const storage = runtimeStateStorage(this.runtimeState, phase, solverImage?.runtime, spec.preserveRuntimeState === true);
+    const stateMount = runtimeStateMount(storage);
+    if (stateMount && spec.services?.main?.properties.tmpfs !== undefined)
+      throw new TypeError("docker runtimeState cannot override a Compose main service tmpfs declaration");
     const mounts = await prepareLogMounts(paths, phase, agent, verifier, spec.sharedLogs);
     if (paths.verifyMounts) await this.verifySharedMounts(mounts, key, phase, platform, signal);
     const { forwardedEnv, isolatedGateway, allowlist, modelPolicy, containerEnv } = await this.prepareLaunchEnvironment(spec, launchImage, signal);
@@ -937,7 +949,7 @@ export class DockerEnvironment implements Environment {
         volumeMounts.push({ source: gateway.volume, target: GATEWAY_SOCKET_TARGET });
       }
       const launch: DockerContainerLaunch = {
-        image: launchImage, platform,
+        image: launchImage, platform, ...(stateMount && { stateMount }),
         labels: dockerAttemptLabels(key, phase),
         environment: containerEnv, forwardedEnv, isolatedGateway, mounts, volumeMounts,
       };
@@ -988,6 +1000,7 @@ export class DockerEnvironment implements Environment {
         derivedImage: { reference: solverImage?.image ?? runtime.image, id: solverImage?.digest ?? runtime.digest },
         runtimes,
         ...(solverImage ? { installation: solverImage.runtime } : {}),
+        ...(storage && { runtimeState: storage }),
         ...(modelEndpoint ? { modelEndpoint } : {}),
         resources,
       };

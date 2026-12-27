@@ -2,7 +2,7 @@ import { mergeServers } from "./capabilities.js";
 import type { SkillSnapshot } from "./resources.js";
 import type { NativeRuntimeProvider } from "../../../runtimes/shared/native-solver-source.js";
 import { parseAgentOptions, type AgentLimits } from "./agent-limits.js";
-import { randomUUID } from "node:crypto";
+import { nativeState } from "../../../runtimes/shared/native-state.js";
 import { rm } from "node:fs/promises";
 import { join, posix } from "node:path";
 import type { EnvironmentSession, RuntimeRequirement } from "../../../core/contracts/environment.js";
@@ -104,7 +104,7 @@ export class CodexSolver implements Solver {
     const endpoint = mapping?.originEndpoint === model.endpoint ? responsesEndpoint(mapping.baseUrl) : this.endpoint;
     const local = runtime.persistent;
     const path = local ? join : posix.join;
-    const home = path(runtime.stateRoot, `attempt-${randomUUID()}`);
+    const { state: home, env: native } = nativeState(runtime.stateRoot, runtime.persistent, session.metadata);
     const settings = [
       'approval_policy="never"',
       ...(policy.tools === "none" || policy.subagent === "disabled" ? ["features.multi_agent=false", "features.multi_agent_v2=false"] : []),
@@ -138,7 +138,7 @@ export class CodexSolver implements Solver {
           ...(policy.tools === "none" || policy.shellTool === "disabled" ? ["--disable", "shell_tool"] : policy.shellTool==="enabled"?["--enable","shell_tool"]:[]),
           ...settings.flatMap(setting => ["-c", setting]), "-"],
         cwd: session.workdir,
-        env: {},
+        env: native,
         inheritEnv: false,
         input: Buffer.from(JSON.stringify({ toolPolicy: policy, fetchNetwork: typeof session.executionNetwork === "object"
           ? { allowedHosts: normalizeAllowedHosts(session.executionNetwork.allowedHosts) } : session.executionNetwork ?? "bridge",
