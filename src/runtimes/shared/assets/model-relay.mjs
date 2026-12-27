@@ -75,7 +75,7 @@ function observeResponse(upstream, inspect) {
   };
 }
 
-export async function startModelRelay({ api, baseUrl, apiKey, token, captureUsage = false, drainNonstream = false, onMessageUsage, outputDir, prepare }) {
+export async function startModelRelay({ api, baseUrl, apiKey, token, captureUsage = false, drainNonstreamMs = 0, onMessageUsage, outputDir, prepare }) {
   const anthropic = api === "anthropic-messages";
   const base = anthropic && !baseUrl.endsWith("/v1") ? baseUrl + "/v1" : baseUrl;
   const group = () => ({ inputTokens: 0, outputTokens: 0, count: 0, details: new Map() });
@@ -136,8 +136,15 @@ export async function startModelRelay({ api, baseUrl, apiKey, token, captureUsag
   }
   function commit(call, usage, terminal = true) {
     if (closed || (call.terminal && !terminal)) return;
-    const input = usage?.prompt_tokens ?? usage?.input_tokens;
-    const output = usage?.completion_tokens ?? usage?.output_tokens;
+    let input = usage?.prompt_tokens ?? usage?.input_tokens;
+    let output = usage?.completion_tokens ?? usage?.output_tokens;
+    // OpenAI totals include both sides of this response. Anthropic reports
+    // cache inputs separately, so this identity does not apply there.
+    const total = usage?.total_tokens;
+    if (!anthropic && Number.isSafeInteger(total) && total >= 0) {
+      if (input == null && Number.isSafeInteger(output)) input = total - output;
+      else if (output == null && Number.isSafeInteger(input)) output = total - input;
+    }
     const read = anthropic ? usage?.cache_read_input_tokens ?? 0 : 0;
     const writeCount = anthropic ? usage?.cache_creation_input_tokens :
       usage?.prompt_tokens_details?.cache_write_tokens ?? usage?.input_tokens_details?.cache_write_tokens;
@@ -209,11 +216,10 @@ export async function startModelRelay({ api, baseUrl, apiKey, token, captureUsag
     const controller = new AbortController();
     if (finishing) return response.writeHead(503).end();
     const done = Promise.withResolvers();
-    active.set(controller, done.promise);
+    const call = { done: done.promise };
+    active.set(controller, call);
     const capture = captureUsage && route !== "/messages/count_tokens";
-    const call = {};
     const downstream = new AbortController();
-    let drain = false;
     let deadline;
     const cancel = () => {
       if (response.writableFinished) return;
@@ -221,7 +227,7 @@ export async function startModelRelay({ api, baseUrl, apiKey, token, captureUsag
       // An ACP client can close an auxiliary stream as it exits after end_turn.
       // Only finish reading calls already dispatched to the provider. close()
       // still aborts immediately on explicit cancellation.
-      const grace = settleUntil !== undefined ? remaining() : drain ? 5000 : 0;
+      const grace = settleUntil !== undefined ? remaining() : call.drainMs ?? 0;
       if (call.dispatched && grace > 0) deadline = setTimeout(() => controller.abort(), grace).unref();
       else controller.abort();
     };
@@ -239,7 +245,7 @@ export async function startModelRelay({ api, baseUrl, apiKey, token, captureUsag
         try {
           const payload = JSON.parse(outgoing.toString("utf8"));
           call.model = modelName(payload?.model);
-          drain = drainNonstream && !payload?.stream;
+          if (!payload?.stream) call.drainMs = drainNonstreamMs;
         }
         catch { /* The provider decides how to handle non-JSON requests. */ }
       }
@@ -328,7 +334,7 @@ export async function startModelRelay({ api, baseUrl, apiKey, token, captureUsag
     let timer;
     try {
       await Promise.race([
-        Promise.all(active.values()),
+        Promise.all(Array.from(active.values(), call => call.done)),
         new Promise(resolve => { timer = setTimeout(resolve, timeoutMs); }),
       ]);
     } finally { clearTimeout(timer); }
@@ -341,7 +347,10 @@ export async function startModelRelay({ api, baseUrl, apiKey, token, captureUsag
       settleUntil ??= performance.now() + timeoutMs;
       return waitForActive(remaining());
     },
-    async finish(timeoutMs = 5000) {
+    async finish(timeoutMs) {
+      // Only an already dispatched, opted-in non-stream request needs the
+      // longer window. A client disconnect starts its own timer immediately.
+      timeoutMs ??= Array.from(active.values()).some(call => call.dispatched && call.drainMs) ? drainNonstreamMs : 5000;
       finishing = true;
       server.close();
       try { await waitForActive(Math.min(timeoutMs, remaining())); } finally { close(); }

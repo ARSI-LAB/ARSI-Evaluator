@@ -73,6 +73,8 @@ JiuwenSwarm 的 JSONL 每帧最多 64 MiB，换行分隔符不计入帧大小。
 
 JiuwenSwarm 在容器启动后交付候选。使用发布包或标准源码安装时，仅修改 Skill 可以复用最终镜像。自定义构建步骤仍可读取完整的构建输入。
 
+网关缺少供应商用量时，先比较同一次求解的控制记录、数字检查点与原生汇总。保留有依据的计数及未完整覆盖的标记，不叠加来源或重新发起模型调用。
+
 Local 和 Docker 都按当前求解预算设置 JiuwenSwarm 的 `timeout_seconds`。优先使用 `evaluation.solveTimeoutSeconds`，省略时采用题目给出的求解时限。两者均未设置时使用整题剩余时间。所有情况都受整题剩余时间限制。需要提前停止时，可设置 `evaluation.solver.config.jiuwenswarmTimeoutSeconds`。例如题目允许 8 小时且整题预算充足时，默认不会在第 600 秒停止。显式设置原生上限为 600 秒后，若整题仍有时间，默认会继续验证已有工作区。
 
 运行 `arsi-evaluator inspect experiment.yaml`，查看 `solverRuntime` 的来源、布局、可读版本和目标平台。识别成功后运行 `arsi-evaluator warmup experiment.yaml`，在任务环境中准备并验证实际 CLI。在使用 Docker 的 Ray 或 Ray Jobs 实验中，Evaluator 会分发已解析的版本、依赖锁或宿主来源快照。

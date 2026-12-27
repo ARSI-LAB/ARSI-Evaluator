@@ -73,6 +73,8 @@ The JiuwenSwarm JSONL reader accepts up to 64 MiB per frame, excluding the line 
 
 JiuwenSwarm stages each Docker candidate after container startup. Its release and standard source installations can reuse the final image across Skill revisions. Custom build steps retain their inputs.
 
+When provider usage is missing, the adapter compares the relay record, numeric checkpoint and native totals for the same solve. It retains known counts and marks incomplete coverage without summing overlapping sources or resending model calls.
+
 Local and Docker set JiuwenSwarm's `timeout_seconds` from the remaining solve budget. `evaluation.solveTimeoutSeconds` overrides the task's solve limit. If both are absent, the remaining unit budget applies. The unit deadline always caps the solve. Set `evaluation.solver.config.jiuwenswarmTimeoutSeconds` to shorten it. For example, an eight-hour task with sufficient unit time can run past 600 seconds by default. With an explicit 600-second CLI limit, the evaluator grades the existing workspace if time remains and grading after timeout is enabled.
 
 Run `arsi-evaluator inspect experiment.yaml` to see the source, detected layout, available version, and target platform in `solverRuntime`. Then run `arsi-evaluator warmup experiment.yaml` to prepare and verify the runtime in the task environment. In Docker-backed Ray or Ray Jobs experiments, Evaluator distributes the resolved runtime inputs.

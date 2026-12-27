@@ -5,6 +5,8 @@ import { join } from "node:path";
 
 import type { AttemptContext, ProcessHandle } from "../../src/index.js";
 import type { AtifTrajectory } from "../../src/core/artifacts/atif.js";
+import { readAtif, recoveredUsage } from "../../src/core/artifacts/read-atif.js";
+import { collectAttemptAccounting } from "../../src/domains/harness/execution/attempt-accounting.js";
 import { consumeJiuwenswarm, parseJiuwenswarmEnvelope } from "../../src/runtimes/jiuwenswarm/protocol.js";
 
 const roots: string[] = [];
@@ -396,6 +398,113 @@ test("does not certify main-only native usage as complete without a relay snapsh
   });
 });
 
+test("keeps known relay usage once and exposes missing provider coverage on a successful solve", async () => {
+  const value = await context("missing-report");
+  const usage = { inputTokens: 36124423, outputTokens: 847426, totalTokens: 36971849,
+    cacheReadTokens: 34230784, reasoningTokens: 624378 };
+  const ledger = { requests: 335, reported: 334, usage };
+  const stderr = "EVALUATOR_MODEL_USAGE " + JSON.stringify(ledger) + "\n";
+  await writeFile(join(value.paths.execution, "model-usage.json"), JSON.stringify(ledger));
+  const solve = await consumeJiuwenswarm(processHandle({ stdout: lines(machineFrames()), stderr }).handle, value, "");
+  const coverage = { requests: 335, reported: 334, complete: false, source: "model-relay" };
+  expect(solve.usage).toEqual(usage);
+  expect(solve.observations).toEqual({ tokenAccounting: coverage });
+  const doc = await readAtif(value.paths.root, value.key, "agent/trajectory.json");
+  expect(doc?.extra.complete).toBe(true);
+  expect(doc?.extra.native_events?.at(-1)).toMatchObject({ usage, tokenAccounting: coverage });
+  expect(doc?.final_metrics.extra).toMatchObject({ total_tokens: usage.totalTokens });
+  expect(doc?.steps.filter(step => step.metrics).map(step => step.metrics)).toEqual([{ prompt_tokens: 12, completion_tokens: 5 }]);
+  expect(await collectAttemptAccounting(value.paths.root, { key: value.key, solve }))
+    .toMatchObject({ usage, complete: false, cost: null });
+});
+
+test("uses a later native result with exact input and output when the gateway missed a response", async () => {
+  const value = await context("native-fallback");
+  const [first, , result] = machineFrames();
+  const stdout = lines([{ ...first, event_type: "chat.usage_summary", payload: {
+    usage: { input_tokens: 12, output_tokens: 5, total_tokens: 17 },
+  } }, { ...result, sequence: 1, usage: { input_tokens: 22, output_tokens: 8 } }]);
+  const stderr = "EVALUATOR_MODEL_USAGE " + JSON.stringify({
+    requests: 2, reported: 1, usage: { inputTokens: 12, outputTokens: 5, cacheReadTokens: 9 },
+  });
+  const solve = await consumeJiuwenswarm(processHandle({ stdout, stderr }).handle, value, "");
+  expect(solve.usage).toEqual({ inputTokens: 22, outputTokens: 8, totalTokens: 30 });
+  expect(solve.observations).toMatchObject({ tokenAccounting: { source: "native", complete: false } });
+});
+
+test("uses a checkpoint after a lost final control record without certifying coverage", async () => {
+  const value = await context("control-missing");
+  const usage = { inputTokens: 31, outputTokens: 8, totalTokens: 39, cacheReadTokens: 0, reasoningTokens: 3 };
+  await writeFile(join(value.paths.execution, "model-usage.json"), JSON.stringify({ requests: 2, reported: 2, usage }));
+  const solve = await consumeJiuwenswarm(processHandle({ stdout: lines(machineFrames()) }).handle, value, "");
+  expect(solve.usage).toEqual(usage);
+  expect(solve.observations).toMatchObject({ tokenAccounting: { requests: 2, reported: 2, complete: false } });
+});
+
+test("a stale checkpoint cannot replace or enrich a different control ledger", async () => {
+  const value = await context("stale-checkpoint");
+  const usage = { inputTokens: 31, outputTokens: 8, totalTokens: 39, reasoningTokens: 3 };
+  const control = { requests: 3, reported: 2, usage };
+  const stderr = "EVALUATOR_MODEL_USAGE " + JSON.stringify(control);
+  await writeFile(join(value.paths.execution, "model-usage.json"), JSON.stringify({
+    requests: 2, reported: 2, usage: { ...usage, cacheReadTokens: 10, reasoningTokens: 4 },
+  }));
+  const solve = await consumeJiuwenswarm(processHandle({ stdout: lines(machineFrames()), stderr }).handle, value, "");
+  expect(solve.usage).toEqual(usage);
+  expect(solve.observations).toMatchObject({ tokenAccounting: { requests: 3, reported: 2, complete: false } });
+});
+
+test.each(["cancel", "timeout", "failure"])("reconciles checkpoint counters once after %s", async scenario => {
+  const controller = new AbortController();
+  const value = await context("interruption", controller.signal);
+  const [first, second, result] = machineFrames();
+  const failure = scenario === "failure";
+  const base = { inputTokens: 20, outputTokens: 9, totalTokens: 29 };
+  const counts = { requests: 3, reported: failure ? 3 : 2 };
+  const saved = { ...base, cacheReadTokens: 8, cacheWriteTokens: 0, reasoningTokens: 3 };
+  const modelUsage = { main: base };
+  const ledger = failure ? { ...counts, usage: { ...base, modelUsage } }
+    : { requests: 2, reported: 1, usage: { inputTokens: 12, outputTokens: 5, cacheReadTokens: 1 } };
+  const stderr = "EVALUATOR_MODEL_USAGE " + JSON.stringify(ledger);
+  await writeFile(join(value.paths.execution, "model-usage.json"), JSON.stringify({ ...counts, usage: saved }));
+  const { handle } = processHandle({ stderr, code: 1 });
+  const reason = new DOMException("ended", scenario === "timeout" ? "TimeoutError" : "AbortError");
+  handle.stdout = (async function* () {
+    yield Buffer.from(lines([first, second, { ...result, status: "failed", exit_code: 1 }]));
+    if (!failure) controller.abort(reason);
+  })();
+  const expected = failure ? { ...saved, modelUsage } : saved;
+  const pending = consumeJiuwenswarm(handle, value, "");
+  if (scenario === "cancel") await expect(pending).rejects.toBe(reason);
+  else await expect(pending).rejects.toMatchObject({
+    code: failure ? "INTERNAL_ERROR" : "SOLVER_AGENT_TIMEOUT",
+    partial: { usage: expected, observations: { incomplete: true, tokenAccounting: { complete: false, ...counts } } },
+  });
+  const doc = await readAtif(value.paths.root, value.key, "agent/trajectory.json");
+  expect(doc?.extra.complete).toBe(false);
+  expect(recoveredUsage(doc?.final_metrics)).toEqual(expected);
+  expect(doc?.extra.native_events?.at(-1)).toMatchObject({ usage: expected, tokenAccounting: { ...counts, complete: false } });
+  const session = await readFile(join(value.paths.execution, "session.jsonl"), "utf8");
+  expect(JSON.parse(session.trimEnd().split("\n").at(-1) ?? "{}").usage).toEqual(expected);
+  expect(await collectAttemptAccounting(value.paths.root, { key: value.key, solve: null }))
+    .toMatchObject({ usage: expected, complete: false, cost: null });
+});
+
+test("a broken pipe retains usage from the other pipe without replacing the failure", async () => {
+  const value = await context("pipe-failure");
+  const usage = { inputTokens: 18, outputTokens: 6, totalTokens: 24, cacheReadTokens: 0, reasoningTokens: 4 };
+  const { handle } = processHandle({ stderr: "EVALUATOR_MODEL_USAGE " + JSON.stringify({ requests: 2, reported: 1, usage }) });
+  const error = new Error("lost stdout");
+  handle.stdout = (async function* () { throw error; })();
+  await expect(consumeJiuwenswarm(handle, value, "")).rejects.toMatchObject({
+    code: "SOLVER_PROTOCOL_INVALID", cause: { cause: error },
+    partial: { usage, observations: { incomplete: true, tokenAccounting: { complete: false, requests: 2, reported: 1 } } },
+  });
+  const doc = await readAtif(value.paths.root, value.key, "agent/trajectory.json");
+  expect(recoveredUsage(doc?.final_metrics)).toEqual(usage);
+  expect(doc?.extra.status).toBe("failed");
+});
+
 test("rejects partial, mixed or duplicated JSONL streams", () => {
   const [first, second, result] = machineFrames();
   for (const frames of [
@@ -493,6 +602,7 @@ test.each(["relay", "checkpoint", "native"])("preserves verified frames on an ou
   const records = session.trim().split("\n").map(line => JSON.parse(line));
   expect(records[0].events).toHaveLength(2);
   expect(records[1].usage).toEqual(expected);
+  if (source !== "native") expect(records[1].tokenAccounting).toMatchObject({ requests: 2, reported: 2, complete: false });
   const doc = JSON.parse(await readFile(join(value.paths.execution, "trajectory.json"), "utf8")) as AtifTrajectory;
   expect(doc.extra).toMatchObject({ status: "failed", complete: false });
   expect(doc.steps.at(-1)?.extra?.details).toMatchObject({ code: "SOLVER_AGENT_TIMEOUT" });

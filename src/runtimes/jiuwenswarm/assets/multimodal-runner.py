@@ -168,7 +168,9 @@ if __name__ == "__main__":
     if "EVALUATOR_RELAY_NODE" in os.environ:
         from model_usage import model_relay
 
-        with model_relay(os.environ["API_BASE"], os.environ["API_KEY"], drain_nonstream=True) as service:
+        # The native CLI disconnects its next-input suggestion on shutdown.
+        # The outer solve deadline still bounds this wait for its usage.
+        with model_relay(os.environ["API_BASE"], os.environ["API_KEY"], drain_nonstream_seconds=30) as service:
             os.environ.update(API_BASE=service["endpoint"], API_KEY=service["token"])
             main()
     else:

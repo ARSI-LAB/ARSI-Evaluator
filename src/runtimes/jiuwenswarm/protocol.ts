@@ -1,4 +1,4 @@
-import { sumDetails, usageDetails } from "../../core/results/usage.js";
+import { sumDetails, tokenDetails, usageDetails, validUsage } from "../../core/results/usage.js";
 import { observePythonUsage, readUsageCheckpoint, SolverFailureError, SolverTimeoutError, withModelUsage, type UsageSnapshot } from "../shared/model-usage.js";
 import type { ErrorCode } from "../../core/errors/registry.js";
 import { open, writeFile, type FileHandle } from "node:fs/promises";
@@ -165,7 +165,7 @@ function errorMessage(error: unknown): string {
 }
 
 function counter(value: unknown): number | null {
-  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return null;
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) return null;
   return value;
 }
 
@@ -174,7 +174,7 @@ function usageOf(payload: Record<string, unknown>): Usage | null {
   if (!isRecord(usage)) return null;
   const input = counter(usage.input_tokens);
   const output = counter(usage.output_tokens);
-  const total = counter(usage.total_tokens);
+  const total = counter(usage.total_tokens) ?? (input !== null && output !== null ? counter(input + output) : null);
   if (input === null && output === null && total === null) return null;
   return { ...usageDetails(usage), inputTokens: input, outputTokens: output, totalTokens: total,
     ...(usage.cache_authoritative === true && counter(usage.cache_read_tokens) != null &&
@@ -185,15 +185,38 @@ function usageOf(payload: Record<string, unknown>): Usage | null {
 function usageMetadataOf(payload: Record<string, unknown>): Usage | null {
   const metadata = payload.metadata;
   if (!isRecord(metadata)) return null;
-  const usage = metadata.usage_metadata;
-  if (!isRecord(usage)) return null;
-  const input = counter(usage.input_tokens);
-  const output = counter(usage.output_tokens);
-  const total = counter(usage.total_tokens);
-  if (input === null && output === null && total === null) return null;
-  return { ...usageDetails(usage), inputTokens: input, outputTokens: output, totalTokens: total,
-    ...(usage.cache_authoritative === true && counter(usage.cache_read_tokens) != null &&
-      { cacheReadTokens: counter(usage.cache_read_tokens) }) };
+  return usageOf({ usage: metadata.usage_metadata });
+}
+
+// A later result can include calls made after chat.usage_summary. Never
+// combine the summary's details with a larger result from another scope.
+function nativeUsage(summary: Usage | null, terminal: Usage | null): Usage | null {
+  if (!terminal || !validUsage(terminal)) return summary;
+  if (!summary || !validUsage(summary) || (terminal.totalTokens ?? -1) > (summary.totalTokens ?? -1)) return terminal;
+  return summary;
+}
+
+// The control record and the numeric checkpoint describe the same relay.
+// Keep one snapshot, including any model attribution available only on stderr.
+async function relayUsage(root: string, control: UsageSnapshot | undefined, interrupted: boolean): Promise<UsageSnapshot | undefined> {
+  // A complete final control record already covers all dispatched calls.
+  if (!interrupted && control?.requests && control.reported === control.requests) return control;
+  const saved = await readUsageCheckpoint(root);
+  if (!saved) return control;
+  if (!control) return saved;
+  if (saved.requests < control.requests || saved.reported < control.reported) return control;
+  if (saved.reported > control.reported ||
+      ((saved.provisional ?? 0) > (control.provisional ?? 0) &&
+        (saved.usage.totalTokens ?? 0) > (control.usage.totalTokens ?? 0))) return saved;
+  // A matching checkpoint can restore missing detail, never supply fields
+  // from a different request population or override an observed counter.
+  if (saved.requests !== control.requests || saved.provisional !== control.provisional ||
+      saved.usage.inputTokens !== control.usage.inputTokens || saved.usage.outputTokens !== control.usage.outputTokens ||
+      [...tokenDetails, "costUsd" as const].some(key =>
+        control.usage[key] != null && saved.usage[key] != null && control.usage[key] !== saved.usage[key]))
+    return control;
+  const usage = { ...control.usage, ...saved.usage };
+  return validUsage(usage) ? { ...control, usage } : control;
 }
 
 /** Assemble assistant text the same way the runtime's own one-shot summary does. */
@@ -360,6 +383,7 @@ export async function consumeJiuwenswarm(
 
   const stderr = collectText(observePythonUsage(drain(handle.stderr), value => { snapshot = value; }), limits.maxStderrBytes);
   let runtimeErrorAt: string | undefined;
+  let recordedUsage = false;
   try {
     let deltas = "";
     let final = "";
@@ -544,7 +568,7 @@ export async function consumeJiuwenswarm(
       for (const raw of envelope.events) await consumeEvent(raw);
     }
     if (terminal) {
-      usage ??= usageOf(terminal);
+      usage = nativeUsage(usage, usageOf(terminal));
       if (!envelope.ok && !outputTruncated) {
         const detail = isRecord(terminal.error) ? terminal.error.message : terminal.error;
         const message = redactText(firstString(detail, terminal.status) ?? "unsuccessful completion", secret);
@@ -566,8 +590,8 @@ export async function consumeJiuwenswarm(
         `jiuwenswarm exited with code ${exit.code ?? exit.signal}`,
       );
     }
-    if ((error || context.signal.aborted) && !snapshot?.reported && !snapshot?.provisional)
-      snapshot = await readUsageCheckpoint(context.paths.root) ?? snapshot;
+    const control = snapshot;
+    snapshot = await relayUsage(context.paths.root, control, !!error || context.signal.aborted);
     // Without a terminal summary, retain only unambiguous model rounds.
     if (!usage && stepCounts.length) {
       const sum = (key: "inputTokens" | "outputTokens" | "totalTokens") =>
@@ -578,16 +602,25 @@ export async function consumeJiuwenswarm(
     const finalText = redactText(typeof terminal?.output === "string" ? terminal.output : assembleText(deltas, final), secret);
     const result = withModelUsage({ finalText, usage: usage ?? { inputTokens: null, outputTokens: null, totalTokens: null } }, snapshot);
     const resolvedUsage = result.usage;
+    const interrupted = !!error || context.signal.aborted;
+    const accounting = result.observations && typeof result.observations === "object" && !Array.isArray(result.observations)
+      ? result.observations.tokenAccounting : undefined;
+    if (accounting && typeof accounting === "object" && !Array.isArray(accounting) &&
+        (interrupted || !control || snapshot?.requests !== control.requests || snapshot.reported !== control.reported))
+      accounting.complete = false;
     const sessionRecord = {
       schemaVersion: 1,
       at: new Date().toISOString(),
       exitCode: exit.code,
       usage: resolvedUsage,
+      ...(accounting && { tokenAccounting: accounting }),
       ...(stdoutText.problem === "oversize" ? { truncated: true } : {}),
     };
     await session.appendFile(`${JSON.stringify(sessionRecord)}\n`, "utf8");
     await trajectory.append("native_event", sessionRecord);
-    await trajectory.append("usage", { ...resolvedUsage, authoritative: !!snapshot });
+    const recovered = interrupted && resolvedUsage.totalTokens !== null && validUsage(resolvedUsage);
+    await trajectory.append("usage", { ...resolvedUsage, authoritative: !!snapshot || recovered, ...(recovered && { recovered }) });
+    recordedUsage = true;
     error = solveDeadline(context.signal) ?? error;
     if (error) {
       if (!usage && !snapshot?.reported && !snapshot?.provisional) throw error;
@@ -610,6 +643,13 @@ export async function consumeJiuwenswarm(
     const failure = error instanceof SolverTimeoutError ? error :
       solveDeadline(context.signal) ?? (context.signal.aborted ? context.signal.reason : error);
     try {
+      // A pipe can fail before an envelope exists. Preserve the drained relay
+      // ledger even then, without changing the original exception or status.
+      if (!recordedUsage) {
+        const ledger = await relayUsage(context.paths.root, snapshot, true);
+        if (ledger?.usage.totalTokens != null)
+          await trajectory.append("usage", { ...ledger.usage, authoritative: true, recovered: true });
+      }
       await trajectory.appendAt(
         "error",
         {
