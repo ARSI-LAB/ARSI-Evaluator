@@ -7,7 +7,7 @@ import { prefixProfilingPaths } from "../../src/domains/operator/benchmarks/kern
 import { parseKernelProfiling, kernelVerdict } from "../../src/domains/operator/benchmarks/kernel/result.js";
 import { parseKernelConfig, parseKernelManifest } from "../../src/domains/operator/benchmarks/kernel/index.js";
 import { analyzeRoofline, DEFAULT_ROOFLINE_CONFIG } from "../../src/domains/operator/benchmarks/kernel/roofline.js";
-import { analyzeTraceEvents, getNpuSpecs, DEFAULT_NPU_DEVICE } from "../../src/domains/operator/benchmarks/kernel/msprof-analysis.js";
+import { analyzeTraceEvents } from "../../src/domains/operator/benchmarks/kernel/msprof-analysis.js";
 import { KernelMetrics } from "../../src/domains/operator/metrics/kernel.js";
 import { mixedSnapshot } from "../fixtures/results/mixed-run/fixture.js";
 import { renderKernelTables } from "../../src/domains/operator/reporters/kernel-tables.js";
@@ -176,11 +176,6 @@ test("roofline picks the busiest pipe with underutilized priority", () => {
   expect(mid.bottleneck).toBe("vec");
   // Warn on empty tables without throwing.
   expect(analyzeRoofline({}).warnings).toContain("Empty msprof_metrics");
-});
-
-test("npu specs lookup falls back to the default device", () => {
-  expect(getNpuSpecs(DEFAULT_NPU_DEVICE)?.vector_count).toBe(56);
-  expect(getNpuSpecs("UNKNOWN CHIP")).toBeNull();
 });
 
 test("renderKernelTables renders rows and hides metrics summary", () => {

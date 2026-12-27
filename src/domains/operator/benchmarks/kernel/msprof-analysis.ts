@@ -7,41 +7,6 @@ import { parseCsv, type MetricRow } from "./msprof-csv.js";
  * 纯计算，零 NPU。
  */
 
-/**
- * NPU 规格表（kernel 原版 npu_specs.py / npu_specs_database.py 的 TS 语义移植）。
- * 纯静态数据：ub_size_kb 参与 ub_ratio 换算，vector_count 参与核利用率换算。
- */
-export interface NpuSpecs {
-  name: string;
-  L2_cache_mb: number;
-  L1_cache_kb: number;
-  vector_count: number;
-  ub_size_kb: number;
-  cube_count: number;
-  hbm_gb: number;
-}
-
-/** Ascend 芯片规格（来源：官方芯片规格 / npu-smi、CANN 硬件探测）。 */
-const NPU_SPECS_DATABASE: Readonly<Record<string, NpuSpecs>> = {
-  "ASCEND 950PR 128G": {
-    name: "ASCEND 950PR 128G",
-    L2_cache_mb: 128,
-    L1_cache_kb: 512,
-    vector_count: 56,
-    ub_size_kb: 248,
-    cube_count: 28,
-    hbm_gb: 128,
-  },
-};
-
-/** 按精确型号查规格；未知型号返回 null（调用方决定是否降级为默认型号）。 */
-export function getNpuSpecs(deviceName: string): NpuSpecs | null {
-  return NPU_SPECS_DATABASE[deviceName] ?? null;
-}
-
-/** 未指定型号时的兜底型号（与原版 get_ub_ratio 行为一致）。 */
-export const DEFAULT_NPU_DEVICE = "ASCEND 950PR 128G";
-
 export function findTritonKernelName(source: string): string | undefined {
   const lines = source.split("\n");
   let pendingJit = false;
