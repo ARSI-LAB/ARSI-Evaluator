@@ -6,6 +6,7 @@ import { type Lang, msg } from "./i18n.js";
 import { round } from "./num.js";
 import { ERR_STATUS } from "./signals.js";
 import { compareTasks, type TaskComparison } from "./task-comparison.js";
+import { asObject, isNumber, listOf } from "./values.js";
 
 export const SCHEMA_VERSION = "EvalConclusion";
 const RULES_VERSION = 4;
@@ -34,18 +35,6 @@ interface AnalysisLike {
   model?: unknown;
   summary?: unknown;
   findings?: Obj[];
-}
-
-function asObject(value: unknown): Obj {
-  return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Obj) : {};
-}
-
-function isNumber(value: unknown): value is number {
-  return typeof value === "number";
-}
-
-function listOf(value: unknown): Obj[] {
-  return Array.isArray(value) ? (value as Obj[]) : [];
 }
 
 function stringsOf(value: unknown): string[] {

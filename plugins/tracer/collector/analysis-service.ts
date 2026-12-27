@@ -9,6 +9,7 @@ import { type Lang, msg, scopeOf } from "./i18n.js";
 import { analyzeEpoch } from "./llm-analysis.js";
 import { RT } from "./runtime.js";
 import { buildSignals } from "./signals.js";
+import { asObject, listOf } from "./values.js";
 
 // Epochs with an analysis in flight; keeps refreshes from stacking duplicate runs.
 const ANALYZING = new Set<string>();
@@ -26,14 +27,6 @@ interface ConclusionOptions {
   comparison?: ReturnType<typeof compareWithParent>;
   analysis?: Obj | null;
   lang?: Lang;
-}
-
-function asObject(value: unknown): Obj {
-  return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Obj) : {};
-}
-
-function listOf(value: unknown): Obj[] {
-  return Array.isArray(value) ? (value as Obj[]) : [];
 }
 
 function generatedAt(): string {

@@ -18,14 +18,7 @@ sys.path.insert(0, str(Path(sys.argv.pop(1)).resolve()))
 from host_telemetry import SamplingServer, sample_connection
 from local_telemetry import LocalTelemetry
 
-READINGS = """NPU Utilization(%) : 35
-Aicore Usage Rate(%) : 30
-HBM Usage Rate(%) : 80
-HBM Bandwidth Usage Rate(%) : 25
-HBM Capacity(MB) : 32768
-NPU Real-time Power(W) : 180.5
-NPU Temperature (C) : 49
-"""
+READINGS = Path(__file__).with_name("device-readings.txt").read_text(encoding="utf-8")
 
 
 def readonly_query(command, **kwargs):

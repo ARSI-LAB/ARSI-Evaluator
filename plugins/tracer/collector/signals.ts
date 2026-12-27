@@ -1,6 +1,7 @@
 /** Deterministic rule engine producing OptFeedback signals without any LLM call. */
 import { type Lang, msg } from "./i18n.js";
 import { round } from "./num.js";
+import { asObject, isNumber } from "./values.js";
 
 export const ERR_STATUS = new Set(["error", "failed", "failure", "timeout", "timed-out"]);
 const SEV_ORDER: Record<string, number> = { high: 0, medium: 1, low: 2 };
@@ -37,14 +38,6 @@ export interface Finding {
   detail: string | null;
   recommendation: string | null;
   evidence?: Obj;
-}
-
-function asObject(value: unknown): Obj {
-  return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Obj) : {};
-}
-
-function isNumber(value: unknown): value is number {
-  return typeof value === "number";
 }
 
 function isLlm(fn: unknown): boolean {

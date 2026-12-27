@@ -122,19 +122,17 @@ test("validates DocOps Docker configuration", () => {
   expect(() => parseDocOpsDockerConfig({ cacheDir: "./cache", extra: true })).toThrow(/unknown field/i);
 });
 
-test("downloads, verifies, loads and retags a missing DocOps image once", async () => {
-  const { root, spec } = await fixture();
-  const source = await remote();
+function dockerArchiveFixture(archiveTag: string, digestChar: string) {
   const images = new Set<string>();
   const calls: string[][] = [];
   const command: DockerCommand = async args => {
     calls.push([...args]);
     if (args[0] === "image" && args[1] === "inspect") {
       if (!images.has(args[2]!)) throw new Error("missing image");
-      return { stdout: `${"a".repeat(64)}\n`, stderr: "" };
+      return { stdout: `${digestChar.repeat(64)}\n`, stderr: "" };
     }
     if (args[0] === "load") {
-      images.add("harbor-codex-base:2.1.114-amd64");
+      images.add(archiveTag);
       return { stdout: "loaded", stderr: "" };
     }
     if (args[0] === "tag") {
@@ -143,6 +141,13 @@ test("downloads, verifies, loads and retags a missing DocOps image once", async 
     }
     throw new Error(`unexpected docker command: ${args.join(" ")}`);
   };
+  return { command, images, calls };
+}
+
+test("downloads, verifies, loads and retags a missing DocOps image once", async () => {
+  const { root, spec } = await fixture();
+  const source = await remote();
+  const { command, images, calls } = dockerArchiveFixture("harbor-codex-base:2.1.114-amd64", "a");
   const provider = new DocOpsImageProvider({
     profile: "amd",
     repository: "fixture/docops",
@@ -197,24 +202,7 @@ test("rejects a GitHub pointer that does not match the locked tree before LFS ne
 test("reuses the verified DocOps archive without repeating Git LFS negotiation", async () => {
   const { root, spec } = await fixture();
   const source = await remote();
-  const images = new Set<string>();
-  let loads = 0;
-  const command: DockerCommand = async args => {
-    if (args[0] === "image" && args[1] === "inspect") {
-      if (!images.has(args[2]!)) throw new Error("missing image");
-      return { stdout: `${"d".repeat(64)}\n`, stderr: "" };
-    }
-    if (args[0] === "load") {
-      loads += 1;
-      images.add("harbor-codex-base:2.1.114-amd64");
-      return { stdout: "loaded", stderr: "" };
-    }
-    if (args[0] === "tag") {
-      images.add(args[2]!);
-      return { stdout: "", stderr: "" };
-    }
-    throw new Error(`unexpected docker command: ${args.join(" ")}`);
-  };
+  const { command, images, calls } = dockerArchiveFixture("harbor-codex-base:2.1.114-amd64", "d");
   const config = {
     profile: "amd" as const,
     repository: "fixture/docops",
@@ -225,7 +213,7 @@ test("reuses the verified DocOps archive without repeating Git LFS negotiation",
   images.clear();
   await new DocOpsImageProvider(config, command, source.transport).ensureForSpec(spec, new AbortController().signal);
 
-  expect(loads).toBe(2);
+  expect(calls.filter(args => args[0] === "load")).toHaveLength(2);
   expect(source.requests.filter(request => request.includes("/info/lfs/objects/batch"))).toHaveLength(1);
   expect(source.requests.filter(request => request.startsWith("GET /lfs/objects/"))).toHaveLength(1);
 });
@@ -233,24 +221,7 @@ test("reuses the verified DocOps archive without repeating Git LFS negotiation",
 test("retags the x86 Codex 0.80 archive with the task image name", async () => {
   const { root, spec } = await fixture();
   const source = await remote({ archivePath: "docker/images/x86/harbor-codex080-chat-base_0.80.0_linux-amd64.tar.gz" });
-  const images = new Set<string>();
-  const tags: string[][] = [];
-  const command: DockerCommand = async args => {
-    if (args[0] === "image" && args[1] === "inspect") {
-      if (!images.has(args[2]!)) throw new Error("missing image");
-      return { stdout: `${"c".repeat(64)}\n`, stderr: "" };
-    }
-    if (args[0] === "load") {
-      images.add("harbor-codex080-chat-base:0.80.0-amd64");
-      return { stdout: "loaded", stderr: "" };
-    }
-    if (args[0] === "tag") {
-      tags.push([...args]);
-      images.add(args[2]!);
-      return { stdout: "", stderr: "" };
-    }
-    throw new Error(`unexpected docker command: ${args.join(" ")}`);
-  };
+  const { command, calls } = dockerArchiveFixture("harbor-codex080-chat-base:0.80.0-amd64", "c");
   const provider = new DocOpsImageProvider({
     profile: "x86",
     repository: "fixture/docops",
@@ -258,6 +229,7 @@ test("retags the x86 Codex 0.80 archive with the task image name", async () => {
     cacheDir: join(root, "cache"),
   }, command, source.transport);
   await provider.ensureForSpec(spec, new AbortController().signal);
+  const tags = calls.filter(args => args[0] === "tag");
   expect(tags).toEqual([["tag", "harbor-codex080-chat-base:0.80.0-amd64", "harbor-codex-base:2.1.114"]]);
 });
 

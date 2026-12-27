@@ -9,6 +9,7 @@ import { checkHostTelemetry, startHostTelemetry } from "../../src/runtimes/agent
 import { AgentXReplayDriver, parseAgentXReplayConfig } from "../../src/domains/inference-engine/drivers/agentx-replay.js";
 import type { EnvironmentSession } from "../../src/core/contracts/environment.js";
 import { writeBridgeTrajectory, workload, profileExport } from "../fixtures/agentx/export.js";
+import { startHostSamplingServer } from "../fixtures/agentx/host-sampling-server.js";
 import { serverMetricsEvidence, telemetryConfig } from "../fixtures/agentx/server-metrics.js";
 import { diagnose } from "../../src/application/diagnostics/doctor.js";
 import { openPluginRegistry } from "../../src/application/plugins/open-registry.js";
@@ -29,24 +30,10 @@ test.skipIf(!available)("host protocol enforces read-only commands, explicit car
 test("CLI uses host sampling for doctor and waits for cleanup even when the task is cancelled", async () => {
   const calls: Record<string, unknown>[] = [];
   const target = { deviceId: 4, chipId: 0, endpoint: "http://127.0.0.1:12345/metrics", errors: [] };
-  const server = createServer(socket => {
-    let buffer = "";
-    socket.setEncoding("utf8");
-    socket.on("data", (chunk: string) => {
-      buffer += chunk;
-      let boundary: number;
-      while ((boundary = buffer.indexOf("\n")) >= 0) {
-        const value = JSON.parse(buffer.slice(0, boundary)) as Record<string, unknown>;
-        buffer = buffer.slice(boundary + 1); calls.push(value);
-        const type = value.op === "ping" ? "pong" : value.op === "finish" ? "finished" : "ready";
-        socket.write(JSON.stringify({ schemaVersion: 1, type, targets: [target] }) + "\n");
-      }
-    });
+  const server = await startHostSamplingServer(target, request => {
+    calls.push(request);
+    return request.op === "ping" ? "pong" : request.op === "finish" ? "finished" : "ready";
   });
-  await new Promise<void>(done => server.listen(0, "127.0.0.1", done));
-  const address = server.address(); if (!address || typeof address === "string") throw new Error("Missing fixture port");
-  vi.stubEnv("EVALUATOR_HOST_TELEMETRY_ADDRESS", `127.0.0.1:${address.port}`);
-  vi.stubEnv("EVALUATOR_HOST_TELEMETRY_TOKEN", "fixture-token");
   try {
     await checkHostTelemetry(new AbortController().signal);
     expect(calls.map(call => call.op)).toEqual(["ping"]);
@@ -146,22 +133,10 @@ test.each([
   await mkdir(paths.execution);
   const operations: unknown[] = [];
   const target = { deviceId: 4, chipId: 0, endpoint: telemetryConfig.ascend.endpoint, errors: [] };
-  const server = createServer(socket => {
-    let buffer = ""; socket.setEncoding("utf8");
-    socket.on("data", (chunk: string) => {
-      buffer += chunk;
-      let boundary: number;
-      while ((boundary = buffer.indexOf("\n")) >= 0) {
-        const message = JSON.parse(buffer.slice(0, boundary)) as Record<string, unknown>;
-        buffer = buffer.slice(boundary + 1); operations.push(message.op);
-        socket.write(JSON.stringify({ schemaVersion: 1, type: message.op === "sample" ? "ready" : "finished", targets: [target] }) + "\n");
-      }
-    });
+  const server = await startHostSamplingServer(target, ({ op }) => {
+    operations.push(op);
+    return op === "sample" ? "ready" : "finished";
   });
-  await new Promise<void>(done => server.listen(0, "127.0.0.1", done));
-  const address = server.address(); if (!address || typeof address === "string") throw new Error("Missing fixture port");
-  vi.stubEnv("EVALUATOR_HOST_TELEMETRY_ADDRESS", `127.0.0.1:${address.port}`);
-  vi.stubEnv("EVALUATOR_HOST_TELEMETRY_TOKEN", "fixture-token");
   const model = { name: "fixture-model", endpoint: "http://127.0.0.1:18194/v1", provider: null, api: "openai-completions" as const };
   const auth = { value: "fixture-secret", reference: null };
   const controller = new AbortController();

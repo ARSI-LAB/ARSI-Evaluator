@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { isProfilingRun, population, profilingPerf } from "./aggregate.js";
 import { type Lang, msg, scopeOf } from "./i18n.js";
 import { round } from "./num.js";
+import { asObject, isNumber, listOf } from "./values.js";
 
 const SEVERITIES = ["high", "medium", "low"] as const;
 const MAX_FINDINGS = 12;
@@ -178,18 +179,6 @@ const TRANSLATE_PROMPT =
   "3. Do not add, remove, merge or reorder findings; emit exactly one output item per input item.\n" +
   "4. Do not explain, do not add commentary, no code fences. Respond with strict JSON only:\n" +
   '{"summary": "...", "findings": [{"title": "...", "detail": "...", "recommendation": "..."}]}';
-
-function asObject(value: unknown): Obj {
-  return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Obj) : {};
-}
-
-function isNumber(value: unknown): value is number {
-  return typeof value === "number";
-}
-
-function listOf(value: unknown): Obj[] {
-  return Array.isArray(value) ? (value as Obj[]) : [];
-}
 
 /** Hash of the translatable text only; a new timestamp must not invalidate a cached translation. */
 export function contentHash(payload: Obj): string {

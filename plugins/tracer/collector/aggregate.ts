@@ -5,6 +5,7 @@ import { round } from "./num.js";
 import { makeFeedback } from "./schema.js";
 import { buildSignals } from "./signals.js";
 import { compareTasks, type TaskComparison } from "./task-comparison.js";
+import { asObject, isNumber } from "./values.js";
 
 const PERF_TTFT_P95_MS = 1000.0;
 const PERF_CACHE_HIT_MIN = 0.5;
@@ -39,14 +40,6 @@ interface StoreLike {
   listTraces(epoch: string, session?: string | null, limit?: number | null, offset?: number): Obj[];
   listOutcomes(epoch: string): Obj[];
   findRunByCandidate(candidateId: string, excludeEpoch?: string | null): Obj | null;
-}
-
-function asObject(value: unknown): Obj {
-  return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Obj) : {};
-}
-
-function isNumber(value: unknown): value is number {
-  return typeof value === "number";
 }
 
 function valuesOf(value: unknown): unknown[] {

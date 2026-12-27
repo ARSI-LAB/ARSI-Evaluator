@@ -90,50 +90,7 @@ test("offline third-party reporting loads only selected report factories and che
   expect(await runCli(["report", wrong], io)).toBe(1); expect(stderr.join("\n")).toMatch(/version/i);
 });
 
-test("offline third-party reports load their plugin from the saved explicit patch path", async () => {
-  const root = await mkdtemp(join(tmpdir(), "evaluator-report-patch-")); roots.push(root);
-  const configDirectory = join(root, "experiment");
-  const patchDirectory = join(root, "plugins");
-  await mkdir(configDirectory);
-  await mkdir(patchDirectory);
-  const fixture = join(import.meta.dirname, "../fixtures/plugins/valid");
-  const pluginPath = join(patchDirectory, "plugin.mjs");
-  const patchPath = join(patchDirectory, "cordis.patch.yaml");
-  await copyFile(join(fixture, "plugin.mjs"), pluginPath);
-  await writeFile(patchPath, JSON.stringify([{ insert: [{ id: "fixture-seven-roles", name: "./plugin.mjs" }] }]));
-  const entry = { id: "fixture-seven-roles", name: "./plugin.mjs" };
-  const resolved = await loadPluginModule(entry, patchPath);
-  const manifest: RunManifest = {
-    ...mixedSnapshot.run,
-    pluginRuntime: {
-      configDirectory,
-      patchPath: resolve(patchPath),
-      entries: [entry],
-      reportingProviders: {
-        "metrics:fixture-metrics": entry.id,
-        "reporter:fixture-reporter": entry.id,
-      },
-    },
-    pluginVersions: { [entry.id]: resolved.version },
-  };
-  const configuration = {
-    metrics: [{ name: "fixture-metrics", config: { marker: "metrics" } }],
-    reporter: { name: "fixture-reporter", config: { marker: "reporter" } },
-  };
-  const runDir = await savedRun(configuration, manifest);
-  delete (globalThis as Record<string, unknown>).__t02FixtureState;
-  const { io, stderr } = output();
-
-  expect(await runCli(["report", runDir], io)).toBe(0);
-
-  const state = (globalThis as Record<string, unknown>).__t02FixtureState as { created: string[] };
-  expect(state.created).toEqual(["metrics", "reporter"]);
-  expect(stderr.join("\n")).not.toContain("ERROR");
-  expect(await readFile(join(runDir, "report.md"), "utf8")).toContain("fixture");
-});
-
-test("downloaded Ray Jobs reports use the submitter patch and retain coordinator provenance", async () => {
-  const root = await mkdtemp(join(tmpdir(), "evaluator-ray-report-patch-")); roots.push(root);
+async function savedReportWithPatch(root: string, coordinator?: { configDirectory: string; patchPath: string }) {
   const configDirectory = join(root, "experiment");
   const patchDirectory = join(root, "plugins");
   await mkdir(configDirectory);
@@ -147,8 +104,7 @@ test("downloaded Ray Jobs reports use the submitter patch and retain coordinator
   const manifest: RunManifest = {
     ...mixedSnapshot.run,
     pluginRuntime: {
-      configDirectory: "/experiment",
-      patchPath: "/experiment/cordis.patch.yaml",
+      ...(coordinator ?? { configDirectory, patchPath: resolve(patchPath) }),
       entries: [entry],
       reportingProviders: {
         "metrics:fixture-metrics": entry.id,
@@ -162,6 +118,29 @@ test("downloaded Ray Jobs reports use the submitter patch and retain coordinator
     reporter: { name: "fixture-reporter", config: { marker: "reporter" } },
   };
   const runDir = await savedRun(configuration, manifest);
+  return { runDir, configDirectory, patchPath };
+}
+
+test("offline third-party reports load their plugin from the saved explicit patch path", async () => {
+  const root = await mkdtemp(join(tmpdir(), "evaluator-report-patch-")); roots.push(root);
+  const { runDir } = await savedReportWithPatch(root);
+  delete (globalThis as Record<string, unknown>).__t02FixtureState;
+  const { io, stderr } = output();
+
+  expect(await runCli(["report", runDir], io)).toBe(0);
+
+  const state = (globalThis as Record<string, unknown>).__t02FixtureState as { created: string[] };
+  expect(state.created).toEqual(["metrics", "reporter"]);
+  expect(stderr.join("\n")).not.toContain("ERROR");
+  expect(await readFile(join(runDir, "report.md"), "utf8")).toContain("fixture");
+});
+
+test("downloaded Ray Jobs reports use the submitter patch and retain coordinator provenance", async () => {
+  const root = await mkdtemp(join(tmpdir(), "evaluator-ray-report-patch-")); roots.push(root);
+  const { runDir, configDirectory, patchPath } = await savedReportWithPatch(root, {
+    configDirectory: "/experiment",
+    patchPath: "/experiment/cordis.patch.yaml",
+  });
   const { io, stderr } = output();
 
   await rebuildDownloadedReport(runDir, { configDirectory, pluginPatchPath: resolve(patchPath) });

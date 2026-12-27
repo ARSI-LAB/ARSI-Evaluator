@@ -16,6 +16,7 @@ async function fixture(
     attempts?: { writeEvidence: boolean; code: number }[];
     outputBytes?: number;
     exitCode?: number;
+    deviceName?: string;
     outputLimitBytes?: number;
     cleanupGraceMs?: number;
     cleanupTimeoutMs?: number;
@@ -26,7 +27,8 @@ async function fixture(
     ascendc?: boolean;
   } = {},
 ) {
-  const { attempts, outputBytes = 0, exitCode = 0, inputUnmodified, candidateTree, helperKernel, nestedReference, ascendc, ...limits } = processOptions;
+  const { attempts, outputBytes = 0, exitCode = 0, deviceName = "Ascend950PR", inputUnmodified,
+    candidateTree, helperKernel, nestedReference, ascendc, ...limits } = processOptions;
   const dir = await mkdtemp(join(tmpdir(), "kernel-profile-sdk-"));
   const manifest = join(dir, "manifest.json");
   await writeFile(join(dir, "problem.py"), "class Model: pass\n");
@@ -98,7 +100,7 @@ async function fixture(
         await writeFile(join(profile, "ResourceConflictRatio.csv"), "block_id,aiv_vec_wait_ratio\n0,0.1\n");
         if (mode === "complete") await writeFile(join(profile, "trace.json"), JSON.stringify({ traceEvents: [{ pid: "core0.veccore0", tid: "VECTOR", ts: 0, dur: 10 }] }));
         await writeFile(resultPath, JSON.stringify({ inputUnmodified: mode === "missing-input-policy" ? undefined : (replayRequest as { inputUnmodified: boolean }).inputUnmodified,
-          seed: mode === "wrong-seed" ? 41 : 42, warmup: 7, requestedLogicalDevice: 0, logicalDevice: 0, deviceCount: 1, capture: { method: "mstx", range: "rsi_operator_profile", toolId: 4097, rangeId: 0, warmupCompleted: mode === "wrong-capture" ? 6 : 7, callsInRange: 1 }, deviceName: "Ascend950PR", inputContract: "unchanged problem.get_inputs", environment: { device: "fixture950 logical=0", visibleDevices: "0" } }));
+          seed: mode === "wrong-seed" ? 41 : 42, warmup: 7, requestedLogicalDevice: 0, logicalDevice: 0, deviceCount: 1, capture: { method: "mstx", range: "rsi_operator_profile", toolId: 4097, rangeId: 0, warmupCompleted: mode === "wrong-capture" ? 6 : 7, callsInRange: 1 }, deviceName, inputContract: "unchanged problem.get_inputs", environment: { device: "fixture950 logical=0", visibleDevices: "0" } }));
       }
       return { stdout: (async function* () { if (outputBytes) yield Buffer.from("x".repeat(outputBytes)); })(), stderr: (async function* () {})(), done: Promise.resolve({ code: attempt?.code ?? exitCode, signal: null }),
         async stop(grace) { stopped++; stopGrace.push(grace); if (mode === "cleanup") throw new Error("cannot stop"); } };
@@ -136,8 +138,9 @@ test("failed profiler preserves complete native console output", async () => {
   } finally { await rm(f.dir, { recursive: true, force: true }); }
 });
 
-test("independent profile uses the SDK session and frozen seed without running precision or benchmark", async () => {
-  const f = await fixture();
+test.each(["Ascend950PR", "ASCEND 950PR 128G", "UNKNOWN CHIP"])(
+  "independent profile uses the SDK session and frozen seed without running precision or benchmark (%s)", async deviceName => {
+  const f = await fixture("complete", 0, "profile", undefined, { deviceName });
   try {
     const verdict = await f.benchmark.evaluate(f.task, f.session, f.signal);
     expect(verdict.passed).toBeNull(); expect(verdict).not.toHaveProperty("score");
@@ -151,6 +154,7 @@ test("independent profile uses the SDK session and frozen seed without running p
     expect(f.commands[0]?.args).toContain("--mstx=on");
     expect(f.commands[0]?.args).toContain("--mstx-include=rsi_operator_profile");
     const raw = await readFile(join(f.session.executionOutputDir, "raw.json"), "utf8");
+    expect(JSON.parse(raw)).toMatchObject({ metadata: { replay: { deviceName } } });
     expect(raw).not.toContain('"core_utilization"'); expect(raw).not.toContain('"ub_ratio"');
   } finally { await rm(f.dir, { recursive: true, force: true }); }
 });

@@ -16,14 +16,7 @@ sys.path.insert(0, str(Path(sys.argv.pop(1)).resolve()))
 import ascend_metrics as npu
 from server_metrics import CounterWindow, read_server_metrics
 
-READINGS = """NPU Utilization(%) : 35
-Aicore Usage Rate(%) : 30
-HBM Usage Rate(%) : 80
-HBM Bandwidth Usage Rate(%) : 25
-HBM Capacity(MB) : 32768
-NPU Real-time Power(W) : 180.5
-NPU Temperature (C) : 49
-"""
+READINGS = Path(__file__).with_name("device-readings.txt").read_text(encoding="utf-8")
 
 
 class TelemetryTests(unittest.TestCase):
@@ -164,9 +157,10 @@ class TelemetryTests(unittest.TestCase):
             counter = {"total": 250, "rate": 25}
             # A long real run exceeds the 16 MiB stdout protocol limit with slices.
             slices = [{"start_ns": n, "end_ns": n + 1, "avg": 0.2} for n in range(350000)]
+            # Use nanoseconds so the observed 250-token increment has rate 25/s.
             raw = {"schema_version": "1.1", "metrics_phase": "profiling", "evaluator_collection_error_count": 0,
                    "summary": {"endpoints_successful": [url], "phase_time_ranges": {
-                       "profiling": {"start_ns": 1, "end_ns": 20}}},
+                       "profiling": {"start_ns": 1, "end_ns": 20000000000}}},
                    "metrics": {"kv": {"type": "gauge", "series": [
                        {"endpoint_url": url, "labels": {"model_name": "test"}, "stats": stats, "timeslices": slices}]},
                        "tokens": {"type": "counter", "series": [
@@ -181,10 +175,6 @@ class TelemetryTests(unittest.TestCase):
                 "endpoint_url": url, "timestamp_ns": stamp,
                 "metrics": {"tokens": [{"labels": {}, "value": value}]}})
                 for stamp, value in [(0, 100), (10000000000, 350)]))
-            # Use nanoseconds so the observed 250-token increment has rate 25/s.
-            raw["summary"]["phase_time_ranges"]["profiling"]["end_ns"] = 20000000000
-            content = json.dumps(raw)
-            path.write_text(content)
             evidence = read_server_metrics(root, {"vllm": {"endpoint": url}})
             self.assertIsNone(evidence["error"])
             self.assertLess(len(json.dumps(evidence)), 4096)

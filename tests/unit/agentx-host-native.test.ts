@@ -1,7 +1,7 @@
 import { EventEmitter } from "node:events";
-import { createServer } from "node:net";
 import { PassThrough, Writable } from "node:stream";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { startHostSamplingServer } from "../fixtures/agentx/host-sampling-server.js";
 
 const native = vi.hoisted(() => ({ container: false, access: vi.fn(), execute: vi.fn(), spawn: vi.fn() }));
 vi.mock("node:fs/promises", () => ({ access: native.access }));
@@ -70,22 +70,10 @@ test("a management container uses the configured host channel without probing or
   native.container = true;
   const target = { deviceId: 4, chipId: 0, endpoint: "http://127.0.0.1:12345/metrics", errors: [] };
   const operations: unknown[] = [];
-  const server = createServer(socket => {
-    let buffer = ""; socket.setEncoding("utf8");
-    socket.on("data", (chunk: string) => {
-      buffer += chunk;
-      let boundary: number;
-      while ((boundary = buffer.indexOf("\n")) >= 0) {
-        const request = JSON.parse(buffer.slice(0, boundary)) as Record<string, unknown>;
-        buffer = buffer.slice(boundary + 1); operations.push(request.op);
-        socket.write(JSON.stringify({ schemaVersion: 1, type: request.op === "ping" ? "pong" : request.op === "sample" ? "ready" : "finished", targets: [target] }) + "\n");
-      }
-    });
+  const server = await startHostSamplingServer(target, ({ op }) => {
+    operations.push(op);
+    return op === "ping" ? "pong" : op === "sample" ? "ready" : "finished";
   });
-  await new Promise<void>(done => server.listen(0, "127.0.0.1", done));
-  const address = server.address(); if (!address || typeof address === "string") throw new Error("Missing fixture port");
-  vi.stubEnv("EVALUATOR_HOST_TELEMETRY_ADDRESS", `127.0.0.1:${address.port}`);
-  vi.stubEnv("EVALUATOR_HOST_TELEMETRY_TOKEN", "fixture-token");
   try {
     await checkHostTelemetry(new AbortController().signal);
     const sampling = await startHostTelemetry([{ deviceId: 4 }], "/unused", new AbortController().signal);
