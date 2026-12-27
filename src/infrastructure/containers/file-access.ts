@@ -44,7 +44,7 @@ import { lstat, mkdir, open, readdir, realpath, rename, rm, stat } from "node:fs
 import { pipeline } from "node:stream/promises";
 import { posix } from "node:path";
 
-const [operation, token, target, ownerJson, parentMode] = process.argv.slice(1);
+const [operation, token, target, ownerJson, parentMode, host] = process.argv.slice(1);
 if (!/^[a-f0-9-]{36}$/u.test(token)) throw new Error("Invalid upload token");
 const stage = "/opt/evaluator/uploads/" + token;
 const flags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
@@ -106,7 +106,10 @@ async function publish(source, destination, replaceOwner) {
     await pipeline(createReadStream(source), createWriteStream("", { fd: handle.fd, autoClose: false }));
     const retained = replaceOwner ? undefined : previous;
     await handle.chown(retained?.uid ?? owner.uid, retained?.gid ?? owner.gid);
-    await handle.chmod(retained ? retained.mode & 0o777 : (info.mode & 0o777) | 0o400);
+    // Win32 lstat exposes no POSIX execute bits for regular files. Docker cp
+    // synthesizes them, so do not publish them as part of the resource identity.
+    const uploaded = info.mode & (host === "win32" ? 0o666 : 0o777);
+    await handle.chmod(retained ? retained.mode & 0o777 : uploaded | 0o400);
     await rename(temporary, destination);
   } finally {
     await handle.close();
@@ -140,7 +143,7 @@ function fileAccess(
 ) {
   return command([
     ...dockerExecUser("0:0"), id, EVALUATOR_NODE_EXECUTABLE, "--input-type=module", "-e", fileAccessSource,
-    operation, token, target, JSON.stringify(owner), parentMode,
+    operation, token, target, JSON.stringify(owner), parentMode, process.platform,
   ], { signal });
 }
 

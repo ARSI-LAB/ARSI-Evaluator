@@ -10,6 +10,10 @@ For [Native subscription login](../native-auth.md), supply `--allow-native-auth-
 
 Run shell commands from the Evaluator root and merge YAML fragments into actual experiments.
 
+## How do Windows uploads preserve Harness resource identity?
+
+When a Windows client uploads regular files to Linux containers, the Evaluator strips execute bits added by `docker cp`. Existing destination permissions remain in place on ordinary overwrites. Linux and WSL uploads retain source execute bits on new files. The runtime still checks the resource digest before installation.
+
 ## Configure image sources and proxies
 
 Pass a separate network YAML with `--network network.yaml`. `docker.pull.method` selects native Docker or Registry API downloads, and `docker.mirrors` specifies registry mirrors. Set `docker.benchmarks` to download a benchmark's task images from ModelScope or Hugging Face.
