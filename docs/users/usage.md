@@ -64,6 +64,8 @@ Selection follows unitIds/sampling/offset/maxUnits. It prepares solve/separate-v
 
 Final output contains one ready/failed count line followed by each failed task's ID, error code, and reason. Successful task details and the full JSON are omitted. An entirely successful warmup prints only the count line; failures return exit code `1`.
 
+Set `EVALUATOR_DEBUG=1` to print each failed unit’s preparation step and available causes to stderr. Each additional diagnostic is redacted and limited to 8,192 characters. The summary and exit code stay the same.
+
 For fixed IDs/external plugins:
 
 ```bash
