@@ -1,9 +1,10 @@
 import { execFile } from "node:child_process";
-import { chmod, copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, copyFile, cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import * as uvBinary from "../../src/infrastructure/runtime-installation/uv-binary.js";
 import {
   DEEPAGENTS_DOCKER_RESOURCES_TARGET,
   DEEPAGENTS_DOCKER_HOME_TARGET,
@@ -18,6 +19,7 @@ const fixtureBundle = join(import.meta.dirname, "..", "fixtures", "harness-resou
 const envSnapshot = { ...process.env };
 
 afterEach(() => {
+  vi.restoreAllMocks();
   process.env = { ...envSnapshot };
 });
 
@@ -26,6 +28,37 @@ const hostUv = await execFileAsync("uv", ["--version"])
   .catch(() => false);
 
 describe("deepagents docker runtime installation", () => {
+  it("installs the default graph once across Skill edits and preserves complete custom project inputs", async () => {
+    const stage = await mkdtemp(join(tmpdir(), "deepagents-default-"));
+    try {
+      const signal = new AbortController().signal;
+      const uv = join(stage, "uv");
+      await writeFile(uv, "fixture uv binary");
+      vi.spyOn(uvBinary, "resolveLinuxUvBinary").mockResolvedValue({ path: uv, version: "0.9.9" });
+      const graph = join(stage, "graph");
+      await cp("src/runtimes/deepagents/assets/default", graph, { recursive: true });
+      const first = await deepagentsDockerRuntimeInstallation(graph, signal);
+      await mkdir(join(graph, "skills", "demo"), { recursive: true });
+      await writeFile(join(graph, "skills", "demo", "SKILL.md"), "candidate");
+      const next = await deepagentsDockerRuntimeInstallation(graph, signal);
+      expect(next.id).toBe(first.id);
+      const inventory = await runtimeInventory(next, "linux/x64", signal);
+      expect(inventory.files.some(file => file.target.startsWith("resources/") || file.target.includes("/skills/"))).toBe(false);
+      expect(inventory.files.some(file => file.target === "deepagents/project/agent.py")).toBe(true);
+      await writeFile(join(graph, "setup.py"), "# custom installer");
+      await mkdir(join(graph, ".git"));
+      await writeFile(join(graph, ".git", "config"), "ignored");
+      const custom = await deepagentsDockerRuntimeInstallation(graph, signal);
+      expect(custom.id).not.toBe(first.id);
+      expect(custom.files.map(file => file.target)).toContain("resources/setup.py");
+      expect(custom.files.some(file => file.target.includes(".git/"))).toBe(false);
+      await writeFile(join(graph, "skills", "demo", "SKILL.md"), "updated");
+      expect((await deepagentsDockerRuntimeInstallation(graph, signal)).id).not.toBe(custom.id);
+    } finally {
+      await rm(stage, { recursive: true, force: true });
+    }
+  }, 30_000);
+
   it("bakes the bundle, uv binary and CLI assets with build-time venv commands", async () => {
     if (!hostUv) return;
     process.env.UV_BIN = "uv";
@@ -38,7 +71,7 @@ describe("deepagents docker runtime installation", () => {
     ]));
     expect(targets).toContain("deepagents/constraints.txt");
     expect(targets).toContain(DEEPAGENTS_DOCKER_UV_TARGET);
-    expect(targets).toContain(DEEPAGENTS_DOCKER_RESOURCES_TARGET);
+    expect(targets).toContain(DEEPAGENTS_DOCKER_RESOURCES_TARGET + "/pyproject.toml");
     expect(installation.id.startsWith("deepagents-docker:")).toBe(true);
     const [venv, stage, install, cacheClean] = installation.commands;
     if (!venv || !stage || !install || !cacheClean) throw new Error("expected a staged editable install");

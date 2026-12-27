@@ -159,7 +159,13 @@ const control = createServer((request, response) => {
 });
 await new Promise((resolve, reject) => { control.once("error", reject); control.listen(controlSocket, resolve); });
 server.on("clientError", (_error, socket) => socket.end("HTTP/1.1 400 Bad Request\r\n\r\n"));
-await new Promise((resolve, reject) => { server.once("error", reject); server.listen(socketPath, resolve); });
+// Only this attempt's data socket is mounted in the task container. The
+// forwarder runs as the task user, whose UID may differ from the gateway's.
+// Keep the policy control socket private to the gateway.
+await new Promise((resolve, reject) => {
+  server.once("error", reject);
+  server.listen({ path: socketPath, writableAll: true }, resolve);
+});
 process.stdout.write("model-gateway listening\n");
 `;
 

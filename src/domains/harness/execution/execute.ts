@@ -159,7 +159,8 @@ async function runSteps(
     const first = prepared.steps?.[0];
     const initialStep = createAttemptStep(first?.task ?? prepared);
     step = initialStep;
-    const solverEnvironment = prepared.solveEnv;
+    const solverEnvironment = (prepared.steps?.length ?? 0) > 1
+      ? { ...prepared.solveEnv, preserveRuntimeState: true } : prepared.solveEnv;
     await prepareEnvironment("solve", prepared, async preparationSignal => {
       const installation = !dependenciesReady && components.executor.runtimeInstallation
         ? await stage("install", async (stageSignal, activity) => {

@@ -27,7 +27,7 @@ function overlay(base, next) {
   };
 }
 import { join } from "node:path";
-import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { inspect } from "./resources.mjs";
 import { copyFrom } from "../../shared/stage-files.mjs";
 
@@ -41,6 +41,26 @@ const configFile = join(home, "config", "config.yaml");
 const defaults = await readOptional(configFile);
 for (const part of ["config", "agent", "plugins"])
   if (entries.includes(part)) await copy(part, join(home, part));
+// A later step may reopen this home with live SQLite sidecars. Seed a new
+// directory atomically, never merge a snapshot into a running memory store.
+if (entries.includes("initial-memory")) {
+  const workspace = join(home, "agent", "workspace");
+  const memory = join(workspace, "memory");
+  const current = await lstat(memory).catch(error => {
+    if (error.code !== "ENOENT") throw error;
+  });
+  if (current && !current.isDirectory()) throw new Error("Invalid JiuwenSwarm memory directory");
+  if (!current) {
+    await mkdir(workspace, { recursive: true });
+    const staged = await mkdtemp(join(workspace, ".initial-memory-"));
+    try {
+      await copy("initial-memory", staged);
+      await rename(staged, memory);
+    } finally {
+      await rm(staged, { recursive: true, force: true });
+    }
+  }
+}
 if (defaults && entries.includes("config")) {
   const current = await readOptional(configFile);
   await writeFile(configFile, stringify(overlay(parse(defaults), parse(current) ?? {})));

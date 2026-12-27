@@ -108,6 +108,8 @@ test.each(["pi", "jiuwenswarm"])("%s installs skills without plugin packages", a
     await mkdir(skill, { recursive: true });
     await writeFile(join(skill, "SKILL.md"), "---\nname: sample\ndescription: Example.\n---\nUse a test.\n");
     if (name === "jiuwenswarm") {
+      await mkdir(join(input, "initial-memory"));
+      await writeFile(join(input, "initial-memory", "MEMORY.md"), "seed");
       for (const [path, data] of [
         ["templates/config", "models:\n  defaults:\n    timeout: 3\n"],
         ["config", "models:\n  defaults:\n    retries: 2\n"],
@@ -124,7 +126,13 @@ test.each(["pi", "jiuwenswarm"])("%s installs skills without plugin packages", a
         { env: { ...process.env, AGENT_MODEL_NAME: "test" } },
       );
     await install();
+    const memory = join(home, "agent", "workspace", "memory", "MEMORY.md");
+    if (name === "jiuwenswarm") {
+      expect(await readFile(memory, "utf8")).toBe("seed");
+      await writeFile(memory, "updated in step one");
+    }
     await install();
+    if (name === "jiuwenswarm") expect(await readFile(memory, "utf8")).toBe("updated in step one");
     const path = join(home, "agent", ...(name === "pi" ? [] : ["workspace"]), "skills");
     expect(await readFile(join(path, "sample", "SKILL.md"), "utf8")).toContain("Use a test");
     if (name === "jiuwenswarm") {

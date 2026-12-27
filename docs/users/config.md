@@ -271,7 +271,26 @@ export HF_TOKEN
 
 Alternatively, read a token-only UTF-8 Windows file in WSL, e.g. `export HF_TOKEN="$(cat /mnt/c/Users/your-name/Desktop/hf_token.txt)"`. Keep values out of YAML, arguments, chats, and results. Other names may be referenced as `hfToken: ${DATASET_TOKEN}`; Ray still requires HF_TOKEN. Prefer official `HF_ENDPOINT=https://huggingface.co` for authenticated requests; gated mirror support varies. See [HF gated datasets](https://huggingface.co/docs/hub/datasets-gated).
 
+## Docker native state storage
+
+Each solve attempt gets its own container. The default `storage: container` uses its writable layer. To put the native home, configuration and data on a bounded memory-backed filesystem, set the following options.
+
+```yaml
+environment:
+  name: docker
+  config:
+    runtimeState:
+      storage: tmpfs
+      size: 512MiB
+```
+
+`tmpfs` requires a positive integer size in `KiB`, `MiB` or `GiB`. Omit `size` for `container`. Only `/opt/evaluator-agent/state/native` in the solve container gets this mount. It permits Skill execution and disables devices and setuid. The candidate delivery directory, dependencies, workspace, separate caches and temporary directories, trajectories and usage checkpoints stay on disk. Stopping a container clears tmpfs. Multi-step tasks that retain state across restarts use the writable layer automatically. Keep the default if the main Compose service already declares `tmpfs`. Evaluator rejects conflicting mounts. Check `runtimeState.storage` in the solve environment metadata for the effective setting.
+
+The task sets the container memory limit. Files on tmpfs count toward that limit. Use the default for constrained hosts, large plugins or state needed after restart. Teardown reclaims attached anonymous volumes and preserves user-owned named volumes and bind mounts.
+
 ## Local Model Services and Docker
+
+Network-isolated tasks connect to the model gateway through a data socket scoped to the current attempt. The solver can run as the image’s non-root user. The network policy control socket stays inside the gateway container.
 
 If the local service needs no authentication but the client requires `api_key`, choose a supported placeholder unlikely to occur in answers, such as `EMPTY`. The host checks strings and field names in results. For keys of one to three ASCII letters or digits, it looks for a standalone match. A placeholder of `x` preserves `finalText`, `linux` and `x64`. A standalone `x` in an answer can still be redacted or rejected.
 

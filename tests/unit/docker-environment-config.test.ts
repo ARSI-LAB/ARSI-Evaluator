@@ -10,6 +10,33 @@ import { createHash } from "node:crypto";
 import { DockerRuntime } from "../../src/infrastructure/containers/runtime.js";
 import { DOCKER_PLATFORM, PINNED_NODE_IMAGE, type DockerCommand } from "../../src/infrastructure/containers/runtime-contract.js";
 import { DockerEnvironment, parseDockerContainerEnv, parseDockerImageOverrides } from "../../src/plugins/environments/docker/environment.js";
+import { parseDockerRuntimeState, runtimeStateMount, runtimeStateStorage } from "../../src/plugins/environments/docker/runtime-state.js";
+
+const runtime = { root: "/opt/evaluator-agent", stateRoot: "/opt/evaluator-agent/state", persistent: false, identity: "fixture" };
+
+test("Docker keeps native state on disk unless explicitly given a bounded tmpfs", () => {
+  expect(parseDockerRuntimeState()).toEqual({ storage: "container" });
+  for (const [size, sizeBytes] of [["1025KiB", 1025 * 1024], ["512MiB", 512 * 1024 ** 2], ["2GiB", 2 * 1024 ** 3]] as const) {
+    const config = parseDockerRuntimeState({ storage: "tmpfs", size });
+    expect(runtimeStateStorage(config, "solve", runtime, false)).toMatchObject({ storage: "tmpfs", sizeBytes });
+  }
+  for (const value of [null, {}, [], "tmpfs", { storage: "bind" }, { storage: "container", size: "1GiB" },
+    { storage: "tmpfs" }, { storage: "tmpfs", size: "1MiB", path: "/workspace" },
+    ...[0, 1, "0MiB", "-2GiB", "1.5MiB", "9007199254740992KiB", "32M", "1MiB,exec"].map(size => ({ storage: "tmpfs", size }))])
+    expect(() => parseDockerRuntimeState(value)).toThrow("runtimeState");
+});
+
+test("native tmpfs only applies to one disposable solve and never to an alternate state root", () => {
+  const tmpfs = parseDockerRuntimeState({ storage: "tmpfs", size: "512MiB" });
+  const mount = runtimeStateMount(runtimeStateStorage(tmpfs, "solve", runtime, false));
+  expect(mount).toBe("/opt/evaluator-agent/state/native:rw,exec,nosuid,nodev,size=536870912,mode=1777");
+  expect(runtimeStateStorage(tmpfs, "solve", runtime, true)).toEqual({ storage: "container" });
+  expect(runtimeStateStorage(tmpfs, "verify", runtime, false)).toBeUndefined();
+  expect(runtimeStateStorage(tmpfs, "solve", undefined, false)).toBeUndefined();
+  expect(runtimeStateStorage(tmpfs, "solve", { ...runtime, persistent: true }, false)).toBeUndefined();
+  for (const stateRoot of ["/app", "/logs/agent", "/opt/evaluator-agent", "/opt/evaluator-agent/state/.."])
+    expect(() => runtimeStateStorage(tmpfs, "solve", { ...runtime, stateRoot }, false)).toThrow("private Docker solver state root");
+});
 
 test("validates and copies explicit task runtime environment settings", () => {
   expect(parseDockerContainerEnv()).toEqual({});

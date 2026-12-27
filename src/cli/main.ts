@@ -10,7 +10,7 @@ import type { ProgressEvent } from "../core/progress/progress.js";
 import { openPluginRegistry, type PluginRegistry } from "../application/plugins/open-registry.js";
 import { cliPatchPath, loadCliExtensions, type CliExtensions } from "../application/plugins/cli-extensions.js";
 import type { PluginCliResult } from "../core/contracts/plugin-extension.js";
-import { classifyError, normalizeFailure } from "../core/errors/classify.js";
+import { classifyError, failureMessage, normalizeFailure } from "../core/errors/classify.js";
 import type { Phase } from "../core/contracts/result.js";
 import { CliLiveProgress, type ProgressMode } from "./live-progress.js";
 import { safeProgress } from "../core/progress/live-progress.js";
@@ -30,6 +30,11 @@ import type { Command } from "./commands.js";
 export type { Command } from "./commands.js";
 
 export { parseCommand as parseArgs } from "./commands.js";
+
+function boundedWarmupError(text: string) {
+  // Keep the failing step and the last cause, where Docker reports the underlying error.
+  return text.length <= 8192 ? text : `${text.slice(0, 4096)}\n[... causes truncated ...]\n${text.slice(-4000)}`;
+}
 
 async function readUnitIds(path: string | undefined): Promise<string[] | undefined> {
   if (path === undefined) return undefined;
@@ -154,7 +159,8 @@ async function runCliCommand(
       `[${((performance.now() - started) / 1000).toFixed(1)}s] [${level}] [${event.phase}]${task} ${event.error ? "ERROR: " : ""}${message}`,
       secrets,
     );
-    io.error(structured ? `${text} [${structured.category}/${structured.scope}]\n[hint] ${structured.hint}` : text);
+    const output = structured ? `${text} [${structured.category}/${structured.scope}]\n[hint] ${structured.hint}` : text;
+    io.error(debug && event.error && command.kind === "warmup" ? boundedWarmupError(output) : output);
     if (event.error) {
       hint(text);
       debugHint();
@@ -316,6 +322,11 @@ async function runCliCommand(
       io.out(`Image warmup: ${result.readyUnitIds.length}/${result.unitIds.length} units ready; ${result.failures.length} failed`);
       for (const { unitId, failure } of result.failures) {
         io.out(`${unitId}: [${failure.code}] ${failure.message}`);
+        if (debug) {
+          const step = [failure.phase, failure.stage, failure.details.operation].filter(Boolean).join("/");
+          const text = redactDiagnostic(`[debug] [warmup] unit=${unitId} step=${step} ${failureMessage(failure)}`, secrets);
+          io.error(boundedWarmupError(text));
+        }
       }
       return result.status === "ready" ? 0 : 1;
     } catch (error) { failure(error); return signal.aborted ? 130 : ["arguments", "config", "bootstrap"].includes(phase) ? 2 : 1; }

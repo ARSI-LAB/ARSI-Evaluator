@@ -7,37 +7,77 @@ import { EVALUATOR_NODE_EXECUTABLE, EVALUATOR_PYTHON_PREFIX, PINNED_PYTHON_IMAGE
 import { copyRuntimeInventory, runtimeInventory } from "../runtime-installation/install.js";
 
 const root = "/opt/evaluator-agent";
-const installer = String.raw`import { readFile } from "node:fs/promises";
+const installer = String.raw`import { lstat, mkdir, mkdtemp, readFile, readdir, rm, symlink } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { spawn } from "node:child_process";
 import { resolve, relative, isAbsolute } from "node:path";
 import { npmDependencyInstall, publicNpmMirror, withNpmRegistryFallback } from "./package-mirror.mjs";
 const root = process.argv[2] ?? "/opt/evaluator-agent";
 const manifest = JSON.parse(await readFile(process.argv[3] ?? "/opt/evaluator/installation.json", "utf8"));
-for (const command of manifest) {
-  const expand = value => value.replaceAll("{root}", root);
-  const cwd = resolve(root, command.cwd ?? ".");
-  const rel = relative(root, cwd);
-  if (rel === ".." || rel.startsWith("../") || isAbsolute(rel)) throw new Error("unsafe runtime cwd");
-  // Probes must use the Node running this trusted installer, even when a task PATH shadows it.
-  const executable = command.executable === "node" ? process.execPath : expand(command.executable);
-  const args = command.args.map(expand);
-  const env = { ...process.env, ...Object.fromEntries(Object.entries(command.env ?? {}).map(([key, value]) => [key, expand(value)])) };
-  const fallback = command.executable === "npm" && npmDependencyInstall(args) && publicNpmMirror(env);
-  const run = async environment => {
-    const child = spawn(executable, args, { cwd, env: environment, stdio: fallback ? ["inherit", "pipe", "pipe"] : "inherit", shell: false });
-    let stdout = "", stderr = "";
-    child.stdout?.on("data", chunk => { process.stdout.write(chunk); stdout = (stdout + chunk).slice(-32768); });
-    child.stderr?.on("data", chunk => { process.stderr.write(chunk); stderr = (stderr + chunk).slice(-32768); });
-    const exitCode = await new Promise((resolve, reject) => {
-      child.once("error", reject);
-      child.once("close", code => resolve(code ?? -1));
-    });
-    return { exitCode, stdout, stderr };
+// Never inherit login or session locations from a task image. A provisioner
+// may explicitly declare an installation home for tools kept with the SDK.
+async function checkState() {
+  const state = resolve(root, "state");
+  const info = await lstat(state).catch(error => {
+    if (error.code !== "ENOENT") throw error;
+  });
+  if (!info) return;
+  const dirty = () => new Error("Solver image contains pre-existing attempt state");
+  if (!info.isDirectory()) throw dirty();
+  for (const name of await readdir(state)) {
+    if (process.argv[4] !== "--probe" || !["native", "scratch"].includes(name)) throw dirty();
+    const dir = resolve(state, name);
+    if (!(await lstat(dir)).isDirectory() || (await readdir(dir)).length) throw dirty();
+  }
+}
+await checkState();
+const home = await mkdtemp(resolve(process.platform === "win32" ? tmpdir() : "/tmp", "evaluator-install-"));
+try {
+  const isolated = {
+    HOME: home, USERPROFILE: home, XDG_CACHE_HOME: resolve(home, "cache"),
+    XDG_CONFIG_HOME: resolve(home, "config"), XDG_DATA_HOME: resolve(home, "data"),
+    XDG_STATE_HOME: resolve(home, "state"), TMPDIR: resolve(home, "tmp"),
   };
-  const result = fallback
-    ? await withNpmRegistryFallback(env, run, undefined, message => console.error(message))
-    : await run(env);
-  if (result.exitCode !== 0) throw new Error("runtime command failed: " + command.executable + " (" + result.exitCode + ")");
+  await Promise.all(Object.values(isolated).map(path => mkdir(path, { recursive: true })));
+  // Version checks often load relative modules. Expose installed files through
+  // a disposable working directory so implicit logs never enter the image.
+  const probe = process.argv[4] === "--probe";
+  const work = resolve(home, "work");
+  if (probe) {
+    await mkdir(work);
+    for (const name of await readdir(root)) {
+      if (name !== "state") await symlink(resolve(root, name), resolve(work, name));
+    }
+  }
+  for (const command of manifest) {
+    const expand = value => value.replaceAll("{root}", root);
+    const cwd = resolve(root, command.cwd ?? ".");
+    const rel = relative(root, cwd);
+    if (rel === ".." || rel.startsWith("../") || isAbsolute(rel)) throw new Error("unsafe runtime cwd");
+    // Probes must use the Node running this trusted installer, even when a task PATH shadows it.
+    const executable = command.executable === "node" ? process.execPath : expand(command.executable);
+    const args = command.args.map(expand);
+    const env = { ...process.env, ...isolated, ...Object.fromEntries(Object.entries(command.env ?? {}).map(([key, value]) => [key, expand(value)])) };
+    const fallback = command.executable === "npm" && npmDependencyInstall(args) && publicNpmMirror(env);
+    const run = async environment => {
+      const child = spawn(executable, args, { cwd: probe && command.cwd === undefined ? work : cwd, env: environment, stdio: fallback ? ["inherit", "pipe", "pipe"] : "inherit", shell: false });
+      let stdout = "", stderr = "";
+      child.stdout?.on("data", chunk => { process.stdout.write(chunk); stdout = (stdout + chunk).slice(-32768); });
+      child.stderr?.on("data", chunk => { process.stderr.write(chunk); stderr = (stderr + chunk).slice(-32768); });
+      const exitCode = await new Promise((resolve, reject) => {
+        child.once("error", reject);
+        child.once("close", code => resolve(code ?? -1));
+      });
+      return { exitCode, stdout, stderr };
+    };
+    const result = fallback
+      ? await withNpmRegistryFallback(env, run, undefined, message => console.error(message))
+      : await run(env);
+    if (result.exitCode !== 0) throw new Error("runtime command failed: " + command.executable + " (" + result.exitCode + ")");
+  }
+  await checkState();
+} finally {
+  await rm(home, { recursive: true, force: true });
 }
 `;
 /** Use only pinned evaluator interpreters and the solver inventory. */
@@ -74,7 +114,7 @@ export async function prepareSolverLayer(installation: RuntimeInstallation, plat
       "COPY installation.json /opt/evaluator/installation.json",
       "ARG NPM_CONFIG_REGISTRY",
       "ARG PIP_INDEX_URL",
-      `RUN ${EVALUATOR_NODE_EXECUTABLE} /opt/evaluator/install-runtime.mjs && chmod -R a+rX ${root} && mkdir -p ${root}/state && chmod 1777 ${root}/state`,
+      `RUN ${EVALUATOR_NODE_EXECUTABLE} /opt/evaluator/install-runtime.mjs && chmod -R a+rX ${root} && mkdir -p ${root}/state/native ${root}/state/scratch && chmod 1777 ${root}/state ${root}/state/native ${root}/state/scratch`,
     ].join("\n"),
     copy: [
       ...(installation.dockerPython ? [`RUN test ! -e ${EVALUATOR_PYTHON_PREFIX} && test ! -L ${EVALUATOR_PYTHON_PREFIX}`, ...python] : []),
@@ -83,7 +123,7 @@ export async function prepareSolverLayer(installation: RuntimeInstallation, plat
       "COPY --chmod=0444 package-mirror.mjs /opt/evaluator/package-mirror.mjs",
       "COPY --chmod=0444 probes.json /opt/evaluator/installation.json",
     ].join("\n"),
-    probe: `RUN ["${EVALUATOR_NODE_EXECUTABLE}", "/opt/evaluator/install-runtime.mjs"]`,
+    probe: `RUN ["${EVALUATOR_NODE_EXECUTABLE}", "/opt/evaluator/install-runtime.mjs", "${root}", "/opt/evaluator/installation.json", "--probe"]`,
     async write(context: string, active: AbortSignal) {
       const inputs = join(context, "inputs");
       await mkdir(inputs);

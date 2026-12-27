@@ -182,14 +182,15 @@ export async function executeEngine({
   const runtimeProvenance = await resolveRuntimeProvenance(components.executor, signal, bound?.auth ? [bound.auth.value] : [], previous?.runtimeProvenance);
   if (components.scheduler.executionLocation === "remote" && runtimeProvenance?.runtimeReproducibility === "limited")
     throw new TypeError("Distributed execution requires locked dependencies or a portable artifact");
-  if (previous) assertResumeRuntimeProvenance(previous.runtimeProvenance, runtimeProvenance);
   const elapsed = () =>
     previous ? Math.max(0, Date.now() - Date.parse(previous.startedAt)) : performance.now() - started;
   if (previous) {
     if (!Number.isFinite(Date.parse(previous.startedAt)))
       throw new ResumeError("STORE_RECORD_INVALID", "Invalid original run start time");
     assertResumePluginVersions(previous.pluginVersions, components.pluginVersions);
-    if (previous.source !== null && (retryUnitIds ?? resume!.restartUnitIds).length === 0 && unresolved.size === 0) {
+    const resultsOnly = previous.source !== null && (retryUnitIds ?? resume!.restartUnitIds).length === 0 && unresolved.size === 0;
+    assertResumeRuntimeProvenance(previous.runtimeProvenance, runtimeProvenance, resultsOnly ? "results-only" : "execute");
+    if (resultsOnly) {
       if (components.benchmark.validateSourceOnCompletedResume && previous.source) {
         const lockedSource = previous.source;
         const current = await progressOperation(onProgress, { phase: "source", message: `Validating locked source ${lockedSource.source}` }, signal,

@@ -19,6 +19,7 @@ test("multi-step attempts keep independent documents and combine numbered steps 
       const writer = new TrajectoryWriter(join(agent, "trajectory.json"), record.key);
       try {
         await writer.append("start", { solver: "test", prompt: name }, true, { name });
+        await writer.append("native_event", { events_file: "session.jsonl", event_count: 1 });
         await writer.append("message", { role: "assistant", content: name, usage: { prompt_tokens: 2, completion_tokens: 1 } });
         await writer.append("usage", { inputTokens: 3, outputTokens: 1, totalTokens: 4 });
         await writer.append("end", { status: "completed", finalText: name });
@@ -37,7 +38,10 @@ test("multi-step attempts keep independent documents and combine numbered steps 
     const doc = await readAtif(root, record.key, "agent/trajectory.json");
     expect(doc?.final_metrics.total_cost_usd).toBeUndefined();
     expect((await collectAttemptAccounting(root, record)).cost).toBeNull();
-    expect(doc?.extra).toMatchObject({ final_text: "second", native_events: [{ name: "first" }, { name: "second" }] });
+    expect(doc?.extra).toMatchObject({ final_text: "second", native_events: [
+      { name: "first" }, { events_file: "../steps/first/agent/session.jsonl", event_count: 1 },
+      { name: "second" }, { events_file: "../steps/second/agent/session.jsonl", event_count: 1 },
+    ] });
     expect(doc?.steps.filter(s => s.source === "agent").map(s => s.metrics)).toEqual([
       { prompt_tokens: 2, completion_tokens: 1 }, { prompt_tokens: 2, completion_tokens: 1 },
     ]);

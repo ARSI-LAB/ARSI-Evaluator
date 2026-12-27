@@ -64,6 +64,8 @@ arsi-evaluator warmup first-run.yaml --progress plain
 
 命令结束时只输出一行就绪/失败数量，以及各失败任务的 ID、错误码和原因，不再打印成功任务明细和完整 JSON。全部成功时只输出统计行；存在失败时退出码为 `1`。
 
+设置 `EVALUATOR_DEBUG=1` 后，预热还会向 stderr 输出各失败任务的准备步骤和已记录的错误原因链。每条新增诊断经脱敏后最多输出 8,192 个字符，汇总和退出码保持不变。
+
 需要固定题目或加载外部插件时，可以使用：
 
 ```bash
@@ -83,7 +85,7 @@ arsi-evaluator run first-run.yaml --unit-ids-file unit-ids.json --patch cordis.p
 
 ### 删除评测镜像
 
-`cleanup images` 默认只预览；添加 `--yes` 才删除，没有交互确认：
+`cleanup images` 默认只预览待删除的镜像引用。可以直接运行 `cleanup images --all --yes`，无需先预览或交互确认。该命令也会删除符合清理条件的历史 Solver 镜像。如果后续 RSI 续跑或回放需要特定版本，请先确认已另行保存，尤其是无法重新下载或构建的版本。
 
 ```bash
 # 查看同一配置准备过的任务镜像及其依赖
@@ -163,6 +165,8 @@ arsi-evaluator run first-run.yaml --model your-other-model --api-key-env OTHER_M
 `warmup`、`doctor` 和 `inspect` 从 YAML 读取模型设置，不接受上述覆盖参数。检查或准备其他配置时，请修改 YAML 或其中引用的环境变量。
 
 ## 续跑与重建报告
+
+运行时依赖未完全锁定（`runtimeReproducibility: limited`）时，仅当数据来源已锁定、所有题目都有有效结果且清理已确认，本机 `--resume` 才能在核对候选和运行时身份后复用结果。启动新 Attempt、补测或恢复资源仍要求锁定依赖。仅需重建报告时可使用 `report`。
 
 只有 `schemaVersion: 4` 且 `protocol.recovery: resume` 的运行可以续跑。旧运行只能使用生成它的版本查看或重建报告。切换到当前格式需要新建运行。单次运行协议也支持离线报告。
 

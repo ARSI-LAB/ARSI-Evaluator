@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -45,6 +45,57 @@ test("runtime probes inherit the trusted installer Node even without node on PAT
       env: { ...env, PATH: "" },
     });
     expect(result.stdout.trim()).toBe(process.execPath);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test.each(["installation", "probes"])("%s has a disposable home and cannot seed attempt state", async stage => {
+  const root = await mkdtemp(join(tmpdir(), "runtime-cleanliness-"));
+  try {
+    const signal = AbortSignal.timeout(10000);
+    const source = join(root, "package.json");
+    await writeFile(source, "{}");
+    const layer = await prepareSolverLayer({ id: "probe-clean", files: [{ source, target: "package.json" }],
+      commands: [], probes: [] }, "linux/amd64", signal);
+    await layer.write(root, signal);
+    const manifest = join(root, stage + ".json");
+    const invoke = async (script: string) => {
+      await writeFile(manifest, JSON.stringify([{ executable: "node", args: ["-e", script] }]));
+      return exec(process.execPath, [join(root, "install-runtime.mjs"), root, manifest]);
+    };
+    const { stdout } = await invoke([
+      "const fs = require('node:fs'), path = require('node:path');",
+      "for (const key of ['HOME','XDG_DATA_HOME','XDG_CONFIG_HOME','XDG_CACHE_HOME','TMPDIR'])",
+      "fs.writeFileSync(path.join(process.env[key], 'session.db'), 'temporary');",
+      "console.log(process.env.HOME)",
+    ].join("\n"));
+    expect(stdout.trim()).not.toBe(process.env.HOME);
+    await expect(stat(stdout.trim())).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(invoke("const fs = require('node:fs'); fs.mkdirSync('state'); fs.writeFileSync('state/session.db','')"))
+      .rejects.toThrow(/pre-existing attempt state/u);
+    await expect(invoke("process.exit(42)")).rejects.toThrow(/pre-existing attempt state/u);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test.skipIf(process.platform === "win32")("Docker probes can read relative assets without retaining cwd logs", async () => {
+  const root = await mkdtemp(join(tmpdir(), "runtime-probe-workdir-"));
+  try {
+    const source = join(root, "entry.txt");
+    await writeFile(source, "loaded");
+    const signal = AbortSignal.timeout(10_000);
+    const layer = await prepareSolverLayer({ id: "probe-workdir", files: [{ source, target: "entry.txt" }],
+      commands: [], probes: [{ executable: "node", args: ["-e", [
+        "const fs = require('node:fs'); console.log(fs.readFileSync('entry.txt','utf8'));",
+        "fs.writeFileSync('native.log', 'probe');",
+      ].join("\n")] }] }, "linux/amd64", signal);
+    await layer.write(root, signal);
+    const { stdout } = await exec(process.execPath,
+      [join(root, "install-runtime.mjs"), root, join(root, "probes.json"), "--probe"]);
+    expect(stdout.trim()).toBe("loaded");
+    await expect(stat(join(root, "native.log"))).rejects.toMatchObject({ code: "ENOENT" });
   } finally {
     await rm(root, { recursive: true, force: true });
   }

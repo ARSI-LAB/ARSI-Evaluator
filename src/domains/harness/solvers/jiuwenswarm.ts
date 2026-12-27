@@ -47,7 +47,7 @@ export class JiuwenswarmSolver extends PreparedHarnessSolver<JiuwenswarmOptions,
     // archive still have an exact version in their recorded provenance.
     this.version ??= lockedVersion;
     if (!this.version) throw unavailable(this.kind, "missing resolved JiuwenSwarm release");
-    return jiuwenswarmEnvironmentInstallation(this.requirePath(), this.options.environmentName, signal, this.version);
+    return jiuwenswarmEnvironmentInstallation(this.options.environmentName === "docker", signal, this.version);
   }
 
   protected async describe(provenance: RuntimeProvenance) {

@@ -36,10 +36,20 @@ def prepare_installs(provisioned_installs: Path, home: Path) -> None:
 
 if __name__ == "__main__":
     provisioned = Path(sys.argv[1]).resolve()
-    home = Path(sys.argv[2]).resolve()
+    native = Path(sys.argv[2]).resolve()
+    # Keep large toolchains and the writable venv copy off the optional native tmpfs.
+    home = Path(os.environ.get("EVALUATOR_HERMES_PM_DIR", native)).resolve()
+    home.mkdir(parents=True, exist_ok=True, mode=0o700)
     prepare_installs(provisioned / "installs", home)
     if sys.argv[3] == "plugin" and not (home / "tools").is_dir():
         with tempfile.TemporaryDirectory(prefix=".pm-tools-", dir=home) as stage:
             private_tools = Path(stage) / "tools"
             shutil.copytree(provisioned / "tools", private_tools, symlinks=True)
             os.rename(private_tools, home / "tools")
+    if home != native:
+        for name in ("installs", "tools"):
+            if (home / name).is_dir():
+                link = native / name
+                if link.is_symlink() and link.resolve() == home / name:
+                    continue
+                link.symlink_to(home / name, target_is_directory=True)

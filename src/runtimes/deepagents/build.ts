@@ -44,7 +44,8 @@ export async function buildDeepagents({
     const lockRoot = candidate ? dirname(frozen) : frozen;
     sourceFiles.push({ source: join(lockRoot, "requirements.txt"), target: "deepagents/requirements.txt" });
   }
-  const options = { version, constraints, files: sourceFiles, locked, ...(candidate ? { target } : {}) };
+  const options = { version, constraints, files: sourceFiles, locked, buildWithResources: projectBuild !== undefined,
+    ...(candidate ? { target } : {}) };
   if (docker) {
     if (!resources) throw unavailable("deepagents", "Docker requires the resolved graph");
     installation = await deepagentsDockerRuntimeInstallation(resources, signal, options);

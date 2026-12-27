@@ -2,6 +2,7 @@ import { mergeServers } from "./capabilities.js";
 import { type SkillSnapshot, skillProvenance } from "./resources.js";
 import type { NativeRuntimeProvider } from "../../../runtimes/shared/native-solver-source.js";
 import { parseAgentOptions, type AgentLimits } from "./agent-limits.js";
+import { nativeState } from "../../../runtimes/shared/native-state.js";
 import { randomUUID } from "node:crypto";
 import { rm } from "node:fs/promises";
 import { join, posix } from "node:path";
@@ -79,7 +80,7 @@ export class ZCodeSolver implements Solver {
     const baseUrl = mapping?.originEndpoint === model.endpoint ? apiBase(mapping.baseUrl) : this.endpoint;
     const local = runtime.persistent;
     const path = local ? join : posix.join;
-    const home = path(runtime.stateRoot, `attempt-${randomUUID()}`);
+    const { state: home, env: native } = nativeState(runtime.stateRoot, runtime.persistent, session.metadata);
     const token = randomUUID();
     requireInputModalities(input, model.inputModalities ?? ["text"]);
     const media = await loadAttachments(input, session, context);
@@ -89,7 +90,7 @@ export class ZCodeSolver implements Solver {
         executable: local ? process.execPath : "node",
         args: [path(runtime.root, "launch.mjs"), home, path(runtime.root, ZCODE_ENTRY)],
         cwd: session.workdir,
-        env: { NODE_USE_ENV_PROXY: "1" },
+        env: { ...native, NODE_USE_ENV_PROXY: "1" },
         inheritEnv: false,
         input: Buffer.from(JSON.stringify({
           outputDir: session.executionOutputDir, homeFiles: this.resources?.extra?.filter(f=>/^(instructions|subagents)\//u.test(f.path)), pluginFiles: this.resources?.extra?.filter(f=>f.path.startsWith("plugins/")), solverSkills:this.resources?.skills, skillsDirectories: input.skillsDirectories, mcpServers: mergeServers(input.mcpServers, this.resources?.servers),

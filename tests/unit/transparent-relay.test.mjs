@@ -3,7 +3,7 @@ import { once } from "node:events";
 import { buffer } from "node:stream/consumers";
 import { gzipSync } from "node:zlib";
 import { fileURLToPath } from "node:url";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { startModelRelay } from "../../src/runtimes/shared/assets/model-relay.mjs";
 
 async function fixture(handler, run, options = {}) {
@@ -169,7 +169,7 @@ test("the provider sees client cancellation before a usage frame", async () => {
   });
 });
 
-test("an opted-in detached non-stream response is drained once during shutdown", async () => {
+test("a detached non-stream suggestion can report usage after the normal five-second shutdown window", async () => {
   const sent = Promise.withResolvers();
   const release = Promise.withResolvers();
   let requests = 0;
@@ -185,11 +185,68 @@ test("an opted-in detached non-stream response is drained once during shutdown",
     client.on("error", () => {});
     client.end(JSON.stringify({ model: "fixture", stream: false }));
     await sent.promise;
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      client.destroy();
+      await once(client, "close").catch(() => {});
+      const result = relay.finish();
+      await vi.advanceTimersByTimeAsync(8000);
+      release.resolve();
+      expect(await result).toMatchObject({ requests: 1, reported: 1, usage: { totalTokens: 13 } });
+      expect(requests).toBe(1);
+    } finally {
+      release.resolve();
+      vi.useRealTimers();
+    }
+  }, { drainNonstreamMs: 30_000 });
+});
+
+test.each(["deadline", "cancel"])("a pending non-stream suggestion stays incomplete on %s", async mode => {
+  const sent = Promise.withResolvers();
+  const closed = Promise.withResolvers();
+  await fixture((_req, res) => {
+    res.on("close", closed.resolve);
+    sent.resolve();
+  }, async relay => {
+    const client = request(relay.endpoint + "/chat/completions", { method: "POST", headers });
+    client.on("error", () => {});
+    client.end(JSON.stringify({ model: "fixture", stream: false }));
+    await sent.promise;
     client.destroy();
-    await new Promise(resolve => setTimeout(resolve, 30));
-    const result = relay.finish();
-    release.resolve();
-    expect(await result).toMatchObject({ requests: 1, reported: 1, usage: { totalTokens: 13 } });
-    expect(requests).toBe(1);
-  }, { drainNonstream: true });
+    if (mode === "cancel") relay.close();
+    expect(await relay.finish()).toEqual({ requests: 1, reported: 0, usage: {} });
+    await closed.promise;
+  }, { drainNonstreamMs: mode === "cancel" ? 30_000 : 40 });
+});
+
+test.each([
+  ["openai-completions", "/chat/completions", { total_tokens: 50, completion_tokens: 12 }],
+  ["openai-responses", "/responses", { total_tokens: 50, input_tokens: 38 }],
+])("recovers one exact %s count without retrying or filling unknown fields", async (api, path, partial) => {
+  const events = [{ usage: partial }, { usage: { total_tokens: 40 } }, {},
+    { usage: { total_tokens: 1, input_tokens: 2 } }];
+  let calls = 0;
+  await fixture((_req, res) => {
+    res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(events[calls++]));
+  }, async relay => {
+    for (const event of events) {
+      const response = await fetch(relay.endpoint + path, { method: "POST", headers, body: "{}" });
+      expect(await response.text()).toBe(JSON.stringify(event));
+    }
+    expect(await relay.finish()).toEqual({ requests: 4, reported: 1,
+      usage: { inputTokens: 38, outputTokens: 12, totalTokens: 50 } });
+    expect(calls).toBe(4);
+  }, { api });
+});
+
+test("a total and an Anthropic output do not define its cache-exclusive input", async () => {
+  await fixture((_req, res) => {
+    res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({
+      usage: { total_tokens: 15, output_tokens: 4, cache_read_input_tokens: 3 },
+    }));
+  }, async relay => {
+    const response = await fetch(relay.endpoint + "/messages", { method: "POST", headers, body: "{}" });
+    await response.text();
+    expect(await relay.finish()).toEqual({ requests: 1, reported: 0, usage: {} });
+  }, { api: "anthropic-messages" });
 });

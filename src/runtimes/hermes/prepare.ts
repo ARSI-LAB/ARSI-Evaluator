@@ -14,6 +14,8 @@ import type { AttemptContext } from "../../core/contracts/component.js";
 import { canonicalJson } from "../../core/results/run-manifest.js";
 import { RuntimeError, cliJson, cliOutput } from "../shared/runtime-process.js";
 import type { ResourceIdentity } from "../shared/resource-tree.mjs";
+import { uploadCandidate } from "../shared/candidate-upload.js";
+import { inspect } from "./assets/resources.mjs";
 
 import { checkHermesLocalResources, hermesLocalTools } from "./tool-policy.js";
 import { HERMES_VERSION, hermesToolEnvironment } from "./runtime.js";
@@ -61,12 +63,6 @@ export async function prepareHermes(
   // Hermes is provisioned into the runtime root at build time (see
   // hermesRuntimeInstallation), so it runs under any environment, not just
   // the managed local runtime.
-  const stateRoot = runtime.stateRoot;
-  if (stateRoot === undefined)
-    throw new RuntimeError(
-      "ENV_RUNTIME_INSTALL_FAILED",
-      "runtime requires an environment-prepared state directory",
-    );
   const local = runtime.persistent;
   const path = local ? join : posix.join;
   const node = local ? process.execPath : "node";
@@ -81,7 +77,7 @@ export async function prepareHermes(
     .digest("hex");
   const configuredHome = local ? preparation.options.hermeshome : undefined;
   const customHome = configuredHome !== undefined;
-  const { state, release } = await attemptHome(stateRoot, local, identity, context.signal, configuredHome);
+  const { state, env: native, release } = await attemptHome(session, context.signal, identity, configuredHome);
   const installerEntry = path(runtime.root, "hermes", "assets", "install.mjs");
   // The provisioned launcher copies dependency state into HERMES_HOME.
   // Plugin activation and solving must both see the private --home directory.
@@ -97,9 +93,9 @@ export async function prepareHermes(
     // prepared launcher must precede any host installation.
     PATH: `${path(runtime.root, "hermes-agent", ".hermes", "bin")}${local ? delimiter : ":"}${hostPath}`,
     ...(locked && !local ? { UV_OFFLINE: "1" } : {}),
-    HOME: state,
-    USERPROFILE: state,
+    ...native,
     HERMES_HOME: state,
+    ...(!local && { EVALUATOR_HERMES_PM_DIR: path(native.XDG_CACHE_HOME, "pm") }),
   };
   const start = session.start.bind(session);
   const command = (args: string[]) => ({
@@ -111,15 +107,15 @@ export async function prepareHermes(
     input: null,
   });
   try {
-    const resources = local || !preparation.path ? preparation.path ?? "" : path(state, "resources");
-    if (!local && preparation.path) await session.upload(preparation.path, resources, context.signal);
+    const resources = local || !preparation.path ? preparation.path ?? ""
+      : await uploadCandidate(session, preparation.path, inspect, candidate, context.signal);
     if (locked && !local) {
       // Hermes PM runs a frozen sync on plugin activation. Its writable cache
-      // lives under the isolated home, separate from the provisioned cache.
+      // stays on disk, separate from both the provisioned cache and tmpfs.
       await cliOutput(start, {
         executable: node,
         args: ["-e", "require('node:fs').cpSync(process.argv[1], process.argv[2], { recursive: true, verbatimSymlinks: true })",
-          path(provisionHome, "cache", "uv"), path(state, "cache", "uv")],
+          path(provisionHome, "cache", "uv"), path(native.XDG_CACHE_HOME, "uv")],
         cwd: runtime.root, env, inheritEnv: false, input: null,
       }, context.signal);
     }

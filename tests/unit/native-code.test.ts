@@ -105,6 +105,11 @@ test.each(names)("%s passes the selected service and gateway only through stdin"
   expect(JSON.parse(Buffer.from(command.input).toString("utf8"))).toMatchObject({ apiKey: binding.auth.value, model: "fixture", api: "openai-completions",
     baseUrl: "http://model-gateway/v1", reasoningEffort: "low", maxTokens: 70000, maxTurns: 2000, toolPolicy: { tools: "none" } });
   expect(command.executable).toBe("node");
+  expect(command.env).toMatchObject({
+    HOME: expect.stringMatching(/^\/state\/native\/attempt-/), USERPROFILE: command.args[1],
+    XDG_CONFIG_HOME: command.args[1] + "/config", XDG_DATA_HOME: command.args[1] + "/data",
+    XDG_CACHE_HOME: expect.stringMatching(/^\/state\/scratch\//), TMPDIR: expect.stringMatching(/^\/state\/scratch\//),
+  });
   expect(JSON.stringify({ args: command.args, env: command.env })).not.toContain(binding.auth.value);
 });
 

@@ -2,6 +2,7 @@ import { mergeServers } from "./capabilities.js";
 import { type SkillSnapshot, skillProvenance } from "./resources.js";
 import type { NativeRuntimeProvider } from "../../../runtimes/shared/native-solver-source.js";
 import { parseAgentOptions, type AgentLimits } from "./agent-limits.js";
+import { nativeState } from "../../../runtimes/shared/native-state.js";
 import { randomUUID } from "node:crypto";
 import { rm } from "node:fs/promises";
 import { join, posix } from "node:path";
@@ -85,7 +86,7 @@ export class NativeCodeSolver implements Solver {
     const runtime = session.runtime;
     if (runtime?.stateRoot === undefined) throw new EvaluatorError("ENV_RUNTIME_INSTALL_FAILED", `${this.name} requires an environment-prepared runtime with writable state`);
     const path = runtime.persistent ? join : posix.join;
-    const home = path(runtime.stateRoot, `attempt-${randomUUID()}`);
+    const { state: home, env: native } = nativeState(runtime.stateRoot, runtime.persistent, session.metadata);
     const token = randomUUID();
     const media = await loadAttachments(input, session, context);
     const mapping = session.modelEndpoint;
@@ -95,7 +96,7 @@ export class NativeCodeSolver implements Solver {
       const handle = await session.start({
         executable: runtime.persistent ? process.execPath : "node",
         args: [path(runtime.root, "launch.mjs"), home], cwd: session.workdir, inheritEnv: false,
-        env: { NODE_USE_ENV_PROXY: "1" },
+        env: { ...native, NODE_USE_ENV_PROXY: "1" },
         input: Buffer.from(JSON.stringify({ native: login?.input, apiKey: auth?.value, api: model.api, baseUrl, model: model.name,
           maxTokens: model.maxTokens, contextWindow: model.contextWindow, reasoningEffort: model.reasoningEffort,
           toolPolicy: sessionToolPolicy(this.name, this.config, session), outputDir: session.executionOutputDir, homeFiles: this.resources?.extra?.filter(f=>/^(instructions|subagents)\//u.test(f.path)), pluginFiles: this.resources?.extra?.filter(f=>f.path.startsWith("plugins/")), solverSkills:this.resources?.skills, skillsDirectories: input.skillsDirectories, mcpServers: mergeServers(input.mcpServers, this.resources?.servers),

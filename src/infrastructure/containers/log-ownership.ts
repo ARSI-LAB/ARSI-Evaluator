@@ -1,4 +1,5 @@
-import type { DockerCommand } from "./runtime-contract.js";
+import { EVALUATOR_NODE_EXECUTABLE, type DockerCommand } from "./runtime-contract.js";
+import type { ContainerPlatform } from "../../core/contracts/environment.js";
 
 type LogOwner = { path: string; uid: number; gid: number; mode?: number };
 
@@ -88,4 +89,24 @@ export async function restoreDockerLogOwnership(
 ): Promise<void> {
   await command(["exec", "--user", "0:0", id, "node", "--input-type=module", "-e",
     restoreLogOwnersSource, JSON.stringify(owners)], { signal });
+}
+
+/** After a network owner exits, recover only the existing attempt's log binds.
+ * Use the trusted Node runtime, never a task image or a fresh task workspace. */
+export async function restoreStoppedLogOwnership(
+  command: DockerCommand,
+  options: { image: string; platform: ContainerPlatform; labels: Record<string, string>;
+    mounts: { source: string; target: string }[]; owners: LogOwner[] },
+  signal: AbortSignal,
+): Promise<void> {
+  const { image, platform, labels, mounts, owners } = options;
+  if (!owners.length || owners.length !== mounts.length || mounts.some(({ target }, i) =>
+    !["/logs", "/logs/agent", "/logs/verifier"].includes(target) || owners[i]?.path !== target))
+    throw new Error("Invalid stopped log mounts");
+  signal.throwIfAborted();
+  await command(["run", "--rm", "--network", "none", "--pull", "never", "--platform", platform,
+    "--read-only", "--user", "0:0", "--cap-drop", "ALL", "--cap-add", "CHOWN", "--cap-add", "DAC_OVERRIDE", "--cap-add", "FOWNER",
+    ...Object.entries(labels).flatMap(([name, value]) => ["--label", name + "=" + value]),
+    ...mounts.flatMap(({ source, target }) => ["--mount", "type=bind,source=" + source + ",target=" + target]),
+    "--entrypoint", EVALUATOR_NODE_EXECUTABLE, image, "--input-type=module", "-e", restoreLogOwnersSource, JSON.stringify(owners)], { signal });
 }

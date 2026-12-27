@@ -3,6 +3,7 @@ import type { NetworkAccess } from "../../core/contracts/network.js";
 import { readFile, realpath } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { parse } from "smol-toml";
+import { availablePythonFiles } from "../../infrastructure/containers/python-index.js";
 import type { DetectProject } from "./project-source.js";
 import { fileInfo, pathEntries, unavailable } from "./runtime-source.js";
 
@@ -29,16 +30,19 @@ export async function findPythonProject(command: string, env: NodeJS.ProcessEnv,
 export async function latestPythonRelease(name: string, signal: AbortSignal, network?: NetworkAccess) {
   const index = network?.settings.sources.python.index ?? "https://pypi.org/simple";
   const response = await (network?.fetch ?? fetch)(index.replace(/\/+$/u, "") + "/" + name + "/", {
-    headers: { accept: "text/html", "cache-control": "no-cache" },
+    headers: {
+      accept: "application/vnd.pypi.simple.v1+json, application/vnd.pypi.simple.v1+html;q=0.9, text/html;q=0.8",
+      "cache-control": "no-cache",
+    },
     signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
   });
   if (!response.ok)
     throw unavailable(name, "latest release lookup failed with HTTP " + response.status);
-  const versions = Array.from(
-    (await response.text()).matchAll(/<a\s+([^>]*)>([a-z0-9_]+)-(\d+\.\d+\.\d+)-[^<]+\.whl<\/a>/giu),
-  ).flatMap(([, attributes, distribution, version]) =>
-    distribution === name && version && valid(version) && !/data-yanked/iu.test(attributes ?? "") ? [version] : [],
-  );
+  const versions: string[] = [];
+  for (const filename of availablePythonFiles(await response.text())) {
+    const [, distribution, version] = /^([a-z0-9_]+)-(\d+\.\d+\.\d+)-[^/]+\.whl$/iu.exec(filename) ?? [];
+    if (distribution?.toLowerCase() === name && version && valid(version)) versions.push(version);
+  }
   const latest = versions.sort(rcompare)[0];
   if (!latest) throw unavailable(name, "no stable release in the configured Python index");
   return latest;

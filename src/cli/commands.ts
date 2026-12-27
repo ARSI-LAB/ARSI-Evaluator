@@ -121,7 +121,7 @@ export function parseCommand(argv: string[], extensions: CliExtensions = { comma
   patch(program.command("cleanup").description("Manage evaluator resources").command("images").description("Preview evaluator image references; remove them only with --yes")
     .argument("[yaml]", "Experiment YAML defining the image scope")
     .option("--all", "Include all evaluator image references; required when YAML is omitted")
-    .option("--yes", "Execute removal; without this flag only preview affected references"))
+    .option("--yes", "Remove matching references without prompting (default: preview only)"))
     .action((file: string | undefined, opts: Options) => {
       if (!file && !opts.all) throw new TypeError("Image cleanup requires YAML or --all");
       if (!file && opts.patch) throw new TypeError("--patch requires YAML");

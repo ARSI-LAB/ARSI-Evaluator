@@ -1,12 +1,14 @@
 import { pythonRelayFiles, searchToolFiles } from "../shared/task-resource-files.js";
 import type { ErrorCode } from "../../core/errors/registry.js";
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { probeVersion, resolveLinuxUvBinary } from "../../infrastructure/runtime-installation/uv-binary.js";
 import type { RuntimeInstallation } from "../../core/contracts/environment.js";
 import { canonicalJson } from "../../core/results/run-manifest.js";
-import { stagingFiles, stagingProbe, hashRuntimeSource } from "../shared/runtime-files.js";
+import { stagingFiles, stagingProbe, hashRuntimeSource, candidateBuildFiles } from "../shared/runtime-files.js";
+import { inspect } from "./assets/resources.mjs";
 
 export async function deepagentsEnvironmentInstallation(path: string, environment: string | undefined, signal: AbortSignal): Promise<RuntimeInstallation> {
   return environment === "docker" ? deepagentsDockerRuntimeInstallation(path, signal) : deepagentsRuntimeInstallation(signal);
@@ -28,6 +30,7 @@ export type DeepagentsSelection = {
   files: RuntimeInstallation["files"];
   target?: string;
   locked?: boolean;
+  buildWithResources?: boolean;
 };
 
 /** In-image asset layout for the docker solver image (see design/20260929-01). */
@@ -135,14 +138,22 @@ export async function deepagentsRuntimeInstallation(signal: AbortSignal, selecti
   return { id: `deepagents:${hash.digest("hex")}`, cacheName: selection ? "deepagents" : `deepagents-${expected}`, files, commands, probes };
 }
 
-/**
- * Runtime installation for the docker solver image: the uv binary, the resources
- * tree and the CLI assets are baked as files, and the venv is created by
- * build-time commands (uv-managed CPython 3.12, editable install under the
- * constraints pin). The image is the cache unit — one installation maps to one
- * resources digest, so the home is a fixed path instead of the local per-candidate
- * hashed layout.
- */
+// The packaged graph imports its extensions at run time. A custom Python
+// project may consume arbitrary files during its editable install.
+const defaultGraph = fileURLToPath(new URL("./assets/default/", import.meta.url));
+const graphInputs = ["pyproject.toml", "langgraph.json", "agent.py"];
+async function usesDefaultGraph(resources: string, signal: AbortSignal) {
+  const extensions = ["skills", "tools", "middleware", "subagents", "prompts", "memory", "plugins", "AGENTS.md"];
+  const names = await readdir(resources);
+  if (!names.every(name => graphInputs.includes(name) || extensions.includes(name))) return false;
+  for (const name of graphInputs) {
+    if (!names.includes(name)) return false;
+    const bytes = await readFile(join(resources, name), { signal });
+    if (!bytes.equals(await readFile(join(defaultGraph, name), { signal }))) return false;
+  }
+  return true;
+}
+
 export async function deepagentsDockerRuntimeInstallation(
   resourcesDir: string,
   signal: AbortSignal,
@@ -164,6 +175,7 @@ export async function deepagentsDockerRuntimeInstallation(
   const home = `{root}/${DEEPAGENTS_DOCKER_HOME_TARGET}`;
   const resources = `{root}/${DEEPAGENTS_DOCKER_RESOURCES_TARGET}`;
   const project = "{root}/deepagents/project";
+  const builtIn = !selection?.buildWithResources && await usesDefaultGraph(resourcesDir, signal);
   const uvBin = `{root}/${DEEPAGENTS_DOCKER_UV_TARGET}`;
   const uvPythonDir = "{root}/uv-python";
   const uvCacheDir = "{root}/.uv-cache";
@@ -181,13 +193,15 @@ export async function deepagentsDockerRuntimeInstallation(
     { source: constraintFile, target: "deepagents/constraints.txt" },
     ...(selection?.files ?? []),
     { source: uv.path, target: DEEPAGENTS_DOCKER_UV_TARGET },
-    { source: resourcesDir, target: DEEPAGENTS_DOCKER_RESOURCES_TARGET },
+    ...(builtIn
+      ? graphInputs.map(name => ({ source: join(defaultGraph, name), target: "deepagents/project/" + name }))
+      : await candidateBuildFiles(resourcesDir, DEEPAGENTS_DOCKER_RESOURCES_TARGET, inspect, signal)),
   ];
   const commands: RuntimeInstallation["commands"] = [
     { executable: uvBin, args: ["venv", "--python", "3.12", home], cwd: ".", env: uvEnv },
     // An editable install can generate egg-info next to pyproject.toml.
     // Keep its private project for the venv lifetime and verify the original.
-    { executable: "cp", args: ["-R", "--", resources, project] },
+    ...(builtIn ? [] : [{ executable: "cp", args: ["-R", "--", resources, project] }]),
     ...(selection?.locked ? [{
       executable: uvBin, args: ["pip", "install", "--python", home + "/bin/python", "--require-hashes",
         "--no-deps", "--only-binary", ":all:", "-r", "{root}/deepagents/requirements.txt"], env: uvEnv,

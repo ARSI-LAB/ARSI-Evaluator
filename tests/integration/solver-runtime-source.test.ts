@@ -268,6 +268,40 @@ function workswarmIndex(version: string) {
   ].join("\n"));
 }
 
+test.each(['"<3.14,<3.15,>=3.11"', "'>=3.11'", '"&gt;=3.11"'])("latest reads quoted Python requirements %s without selecting withdrawn files", async requires => {
+  const fetch = vi.spyOn(NetworkRuntime.prototype, "fetch").mockResolvedValueOnce(new Response([
+    '<a href="old.whl">workswarm-0.2.9-py3-none-any.whl</a>',
+    '<a href="package.whl" data-requires-python=' + requires + ' title="see data-yanked details">workswarm-0.2.11-py3-none-any.whl</a>',
+    '<a data-yanked href="bad.whl" data-requires-python=' + requires + '>workswarm-0.2.12-py3-none-any.whl</a>',
+    '<a href="bad.whl" data-requires-python=' + requires + ' data-yanked="broken > 0">workswarm-0.2.13-py3-none-any.whl</a>',
+    '<a href="pre.whl">workswarm-0.2.14rc1-py3-none-any.whl</a>',
+  ].join("\n")));
+  try {
+    await expect(resolveSolverRuntime("jiuwenswarm", "latest")).resolves.toEqual({ version: "0.2.11" });
+    expect(fetch).toHaveBeenCalledOnce();
+  } finally { fetch.mockRestore(); }
+});
+
+test("DeepAgents accepts Simple API JSON and rejects a catalog with no stable non-yanked wheel", async () => {
+  const wheel = (version: string) => ({ filename: "deepagents-" + version + "-py3-none-any.whl", url: "file.whl" });
+  const excluded = [
+    { ...wheel("0.8.0"), yanked: true }, { ...wheel("0.9.0"), yanked: "" },
+    { ...wheel("0.9.1"), yanked: "withdrawn" }, wheel("0.9.2rc1"),
+    { filename: "deepagents-0.10.0.tar.gz", url: "src.tar.gz" },
+    { filename: "other-1.0.0-py3-none-any.whl", url: "other.whl" },
+  ];
+  const fetch = vi.spyOn(NetworkRuntime.prototype, "fetch")
+    .mockResolvedValueOnce(Response.json({ files: [wheel("0.5.0"), { ...wheel("0.6.0"), yanked: false }, ...excluded] }))
+    .mockResolvedValueOnce(Response.json({ files: excluded }))
+    .mockResolvedValueOnce(Response.json({ files: {} }));
+  try {
+    await expect(resolveSolverRuntime("deepagents", "latest")).resolves.toEqual({ version: "0.6.0" });
+    await expect(resolveSolverRuntime("deepagents", "latest")).rejects.toThrow("no stable release");
+    await expect(resolveSolverRuntime("deepagents", "latest")).rejects.toThrow("Invalid Python Simple API");
+    expect(fetch).toHaveBeenCalledTimes(3);
+  } finally { fetch.mockRestore(); }
+});
+
 test.each([undefined, { version: "latest" }])("JiuwenSwarm resolves once per new run and resumes offline (%j)", async runtime => {
   const root = await fixture();
   const yaml = join(root, "experiment.yaml");

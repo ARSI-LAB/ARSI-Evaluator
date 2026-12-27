@@ -20,8 +20,8 @@ python="$(hermes_bootstrap_python "$repo")"
 "$python" "$scripts/prepare-runtime-state.py" "$provisioned_home" "$HERMES_HOME" "$mode"
 if [ -d "$HERMES_HOME/tools" ]; then
   export HERMES_RUNTIME_DIR="$HERMES_HOME/tools"
-  export UV_CACHE_DIR="$HERMES_HOME/cache/uv"
-  export UV_PYTHON_INSTALL_DIR="$HERMES_HOME/python"
+  export UV_CACHE_DIR="${XDG_CACHE_HOME:-$HERMES_HOME/cache}/uv"
+  export UV_PYTHON_INSTALL_DIR="${EVALUATOR_HERMES_PM_DIR:-$HERMES_HOME}/python"
 fi
 
 # Read PM's committed dependency environment without running hermes_ensure_env.

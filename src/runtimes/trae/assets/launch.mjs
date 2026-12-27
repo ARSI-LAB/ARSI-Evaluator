@@ -1,9 +1,9 @@
 import { configuredMcpNames, disabledSkillConfig } from "./codex-skill-config.mjs";
-import { stagePlugins, pluginCommand, stageHomeFiles, stageSolverSkills, stageSkills, taskServers } from "./runtimes/shared/assets/task-resources.mjs";
+import { createCliHome, stagePlugins, pluginCommand, stageHomeFiles, stageSolverSkills, stageSkills, taskServers } from "./runtimes/shared/assets/task-resources.mjs";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { mkdir, rm } from "node:fs/promises";
+import { rm } from "node:fs/promises";
 import { delimiter, dirname, join } from "node:path";
 import { stageAttachments } from "./stage-attachments.mjs";
 import { startPolicyRelay } from "./runtimes/shared/assets/model-policy.mjs";
@@ -15,7 +15,7 @@ recordSelectedCli(import.meta.dirname, input.outputDir);
 const { apiKey, prompt, media, relay: modelRelay } = input;
 const root = import.meta.dirname;
 const { executable, prefix, entry } = selectedCli(root, join(root, process.platform === "win32" ? "traecli.exe" : "traecli"), true);
-await mkdir(home, { mode: 0o700 });
+await createCliHome(home);
 let relay;
 let resources;
 try {

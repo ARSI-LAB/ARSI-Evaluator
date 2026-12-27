@@ -209,6 +209,7 @@ test.each([
 });
 
 test("CLI returns 1 for partial warmup and redacts source credentials from its summary", async () => {
+  vi.stubEnv("EVALUATOR_DEBUG", "0");
   const { file, patch, experiment, stdout, stderr, io } = await cliFixture();
   vi.stubEnv("WARMUP_TEST_TOKEN", "fixture-private-token");
   await writeFile(file, JSON.stringify({ ...experiment, run: { onError: "continue" },
@@ -218,7 +219,29 @@ test("CLI returns 1 for partial warmup and redacts source credentials from its s
   expect(stdout).toHaveLength(2);
   expect(stdout[1]).toMatch(/^b: .*Fixture preparation failed/);
   expect(stdout.join("\n")).not.toMatch(/preparationRounds|durationMs|readyUnitIds/);
-  expect([...stdout, ...stderr].join("\n")).not.toContain("fixture-private-token");
+  expect(stdout.join("\n")).not.toContain("registry denied");
+  expect(stderr.join("\n")).not.toContain("[debug] [warmup]");
+  expect([...stdout, ...stderr].join("\n")).not.toMatch(/fixture-private-token|user:password|private-query|sensitive-credential/);
+});
+
+test.each(["batch", "pipeline"])("debug %s warmup keeps the failed operation and innermost cause within a redacted limit", async mode => {
+  const { file, patch, experiment, stdout, stderr, io } = await cliFixture();
+  vi.stubEnv("EVALUATOR_DEBUG", "1");
+  vi.stubEnv("WARMUP_TEST_TOKEN", "fixture-private-token");
+  await writeFile(file, JSON.stringify({ ...experiment, run: { onError: "continue", preparation: { mode } },
+    environment: { name: "warmup-fixture", config: { failTask: "b", wrapDepth: 5 } } }));
+  expect(await runCli(["warmup", file, "--patch", patch], io)).toBe(1);
+  expect(stdout).toHaveLength(2);
+  expect(stdout[0]).toBe("Image warmup: 2/3 units ready; 1 failed");
+  expect(stdout[1]).toMatch(/^b: .*Fixture preparation failed/);
+  expect(stdout.join("\n")).not.toContain("registry denied");
+  const detail = stderr.find(line => line.includes("[debug] [warmup] unit=b"));
+  expect(detail).toContain("prepare/build");
+  expect(detail).toContain("building layer 4");
+  expect(detail).toContain("truncated");
+  expect(detail).toContain("Caused by: DOCKER_DENIED: registry denied");
+  for (const diagnostic of stderr) expect(diagnostic.length).toBeLessThanOrEqual(8192);
+  expect([...stdout, ...stderr].join("\n")).not.toMatch(/fixture-private-token|user:password|private-query|sensitive-credential/);
 });
 
 test("observer failure cancels image preparation and still releases plugins", async () => {

@@ -96,6 +96,7 @@ test.each([
   value.components.benchmark.evaluateSteps = (task, results) => evaluateHarborSteps(task, results, config.scoring);
   const environment = value.components.environment.prepare.bind(value.components.environment);
   value.components.environment.prepare = async (...args) => {
+    if (args[2].materials === "public") expect(args[0].preserveRuntimeState).toBe(true);
     const session = await environment(...args);
     session.enterPrivateAccess = async () => { value.events.push("to-verify"); };
     session.resumePublicAccess = async () => { value.events.push("to-solve"); };

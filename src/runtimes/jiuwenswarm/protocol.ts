@@ -1,4 +1,4 @@
-import { sumDetails, usageDetails } from "../../core/results/usage.js";
+import { sumDetails, tokenDetails, usageDetails, validUsage } from "../../core/results/usage.js";
 import { observePythonUsage, readUsageCheckpoint, SolverFailureError, SolverTimeoutError, withModelUsage, type UsageSnapshot } from "../shared/model-usage.js";
 import type { ErrorCode } from "../../core/errors/registry.js";
 import { open, writeFile, type FileHandle } from "node:fs/promises";
@@ -12,6 +12,7 @@ import { PhaseTimeoutError } from "../../core/policies/phase-timeout.js";
 import { ModelOutputTruncatedError } from "../../core/policies/model-output-truncated.js";
 import { TrajectoryWriter } from "../../core/artifacts/trajectory.js";
 import { externalizeMedia } from "../multimodal/evidence.js";
+import { machineSession, readStdout } from "./session.js";
 
 const DEFAULT_LIMITS = {
   maxEnvelopeBytes: 64 * 1024 * 1024,
@@ -164,7 +165,7 @@ function errorMessage(error: unknown): string {
 }
 
 function counter(value: unknown): number | null {
-  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return null;
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) return null;
   return value;
 }
 
@@ -173,7 +174,7 @@ function usageOf(payload: Record<string, unknown>): Usage | null {
   if (!isRecord(usage)) return null;
   const input = counter(usage.input_tokens);
   const output = counter(usage.output_tokens);
-  const total = counter(usage.total_tokens);
+  const total = counter(usage.total_tokens) ?? (input !== null && output !== null ? counter(input + output) : null);
   if (input === null && output === null && total === null) return null;
   return { ...usageDetails(usage), inputTokens: input, outputTokens: output, totalTokens: total,
     ...(usage.cache_authoritative === true && counter(usage.cache_read_tokens) != null &&
@@ -184,15 +185,38 @@ function usageOf(payload: Record<string, unknown>): Usage | null {
 function usageMetadataOf(payload: Record<string, unknown>): Usage | null {
   const metadata = payload.metadata;
   if (!isRecord(metadata)) return null;
-  const usage = metadata.usage_metadata;
-  if (!isRecord(usage)) return null;
-  const input = counter(usage.input_tokens);
-  const output = counter(usage.output_tokens);
-  const total = counter(usage.total_tokens);
-  if (input === null && output === null && total === null) return null;
-  return { ...usageDetails(usage), inputTokens: input, outputTokens: output, totalTokens: total,
-    ...(usage.cache_authoritative === true && counter(usage.cache_read_tokens) != null &&
-      { cacheReadTokens: counter(usage.cache_read_tokens) }) };
+  return usageOf({ usage: metadata.usage_metadata });
+}
+
+// A later result can include calls made after chat.usage_summary. Never
+// combine the summary's details with a larger result from another scope.
+function nativeUsage(summary: Usage | null, terminal: Usage | null): Usage | null {
+  if (!terminal || !validUsage(terminal)) return summary;
+  if (!summary || !validUsage(summary) || (terminal.totalTokens ?? -1) > (summary.totalTokens ?? -1)) return terminal;
+  return summary;
+}
+
+// The control record and the numeric checkpoint describe the same relay.
+// Keep one snapshot, including any model attribution available only on stderr.
+async function relayUsage(root: string, control: UsageSnapshot | undefined, interrupted: boolean): Promise<UsageSnapshot | undefined> {
+  // A complete final control record already covers all dispatched calls.
+  if (!interrupted && control?.requests && control.reported === control.requests) return control;
+  const saved = await readUsageCheckpoint(root);
+  if (!saved) return control;
+  if (!control) return saved;
+  if (saved.requests < control.requests || saved.reported < control.reported) return control;
+  if (saved.reported > control.reported ||
+      ((saved.provisional ?? 0) > (control.provisional ?? 0) &&
+        (saved.usage.totalTokens ?? 0) > (control.usage.totalTokens ?? 0))) return saved;
+  // A matching checkpoint can restore missing detail, never supply fields
+  // from a different request population or override an observed counter.
+  if (saved.requests !== control.requests || saved.provisional !== control.provisional ||
+      saved.usage.inputTokens !== control.usage.inputTokens || saved.usage.outputTokens !== control.usage.outputTokens ||
+      [...tokenDetails, "costUsd" as const].some(key =>
+        control.usage[key] != null && saved.usage[key] != null && control.usage[key] !== saved.usage[key]))
+    return control;
+  const usage = { ...control.usage, ...saved.usage };
+  return validUsage(usage) ? { ...control, usage } : control;
 }
 
 /** Assemble assistant text the same way the runtime's own one-shot summary does. */
@@ -204,33 +228,15 @@ function assembleText(deltas: string, final: string): string {
 
 type CollectedText = { text: string; truncated: boolean };
 
-async function collectText(
-  source: AsyncIterable<Uint8Array>, maximum: number, onLine?: (line: string) => Promise<void>,
-): Promise<CollectedText> {
+async function collectText(source: AsyncIterable<Uint8Array>, maximum: number): Promise<CollectedText> {
   const decoder = new TextDecoder();
   const chunks: string[] = [];
-  let pending = "";
   let remaining = maximum;
   for await (const chunk of source) {
-    if (remaining > 0) {
-      const decoded = decoder.decode(chunk.subarray(0, remaining), { stream: true });
-      chunks.push(decoded);
-      if (onLine) {
-        const lines = decoded.split("\n");
-        for (const [index, line] of lines.entries()) {
-          if (index) {
-            await onLine(pending);
-            pending = "";
-          }
-          pending += line;
-        }
-      }
-    }
+    if (remaining > 0) chunks.push(decoder.decode(chunk.subarray(0, remaining), { stream: true }));
     remaining -= chunk.byteLength;
   }
-  const tail = decoder.decode();
-  if (onLine && remaining >= 0 && (pending || tail)) await onLine(pending + tail);
-  return { text: chunks.join("") + tail, truncated: remaining < 0 };
+  return { text: chunks.join("") + decoder.decode(), truncated: remaining < 0 };
 }
 
 function stderrEvidence(value: CollectedText, secret: string, maximum: number): string {
@@ -243,7 +249,7 @@ type Envelope = { ok: boolean; events: unknown[]; result?: Record<string, unknow
 
 /** Only a complete stream can succeed. Its verified prefix is still useful on interruption. */
 function envelopeReader() {
-  const events: unknown[] = [];
+  let sequence = 0;
   let legacy: Envelope | undefined;
   let result: Record<string, unknown> | undefined;
   let request: string | undefined;
@@ -256,7 +262,7 @@ function envelopeReader() {
     }
     if (!request && (!isRecord(value) || (value.type !== "event" && value.type !== "result"))) return;
     const frame = record(value, "JSONL record");
-    if (legacy || frame.schema_version !== "0.1" || frame.sequence !== events.length)
+    if (legacy || frame.schema_version !== "0.1" || frame.sequence !== sequence)
       throw malformed("jiuwenswarm", "invalid JSONL schema or sequence");
     request ??= string(frame.request_id, "request_id");
     if (frame.session_id != null) session ??= string(frame.session_id, "session_id");
@@ -270,13 +276,12 @@ function envelopeReader() {
       if (payload.event_type !== undefined && payload.event_type !== type)
         throw malformed("jiuwenswarm", "inconsistent event type");
       const event = { ...frame, channel_id: "process_cli", payload: { ...payload, event_type: type } };
-      events.push(event);
+      sequence++;
       return event;
     } else throw malformed("jiuwenswarm", "unexpected JSONL record");
   };
   return {
-    events,
-    get legacyEvents() { return legacy?.events; },
+    get machine() { return request !== undefined; },
     line(line: string) {
       if (!line.trim()) return;
       let value: unknown;
@@ -286,7 +291,7 @@ function envelopeReader() {
       }
       return inspect(value);
     },
-    finish(text: string): Envelope {
+    finish(text: string, events: unknown[] = []): Envelope {
       if (!request && !legacy) {
         if (!text.trim()) throw malformed("jiuwenswarm", "stdout is empty; no JSON envelope was produced");
         // Some older checkouts pretty-print a single envelope.
@@ -305,8 +310,12 @@ function envelopeReader() {
 
 export function parseJiuwenswarmEnvelope(text: string): Envelope {
   const reader = envelopeReader();
-  for (const line of text.split("\n")) reader.line(line);
-  return reader.finish(text);
+  const events: unknown[] = [];
+  for (const line of text.split("\n")) {
+    const event = reader.line(line);
+    if (event) events.push(event);
+  }
+  return reader.finish(text, events);
 }
 
 function solveDeadline(signal: AbortSignal): PhaseTimeoutError | undefined {
@@ -344,13 +353,18 @@ export async function consumeJiuwenswarm(
   }
   // Stopping a process can reject a pipe read or its exit promise. Still drain
   // the other pipe so a late accounting record accompanies the verified prefix.
+  let processFailure: JiuwenswarmProtocolError | undefined;
   async function* drain(stream: AsyncIterable<Uint8Array>) {
     try { yield* stream; }
-    catch (cause) { if (!context.signal.aborted) throw cause; }
+    catch (cause) {
+      if (!context.signal.aborted) {
+        processFailure ??= malformed("jiuwenswarm", "process stream interrupted", { cause });
+        await requestStop();
+      }
+    }
   }
-  let stdout: Promise<CollectedText> | undefined;
+  let stdout: ReturnType<typeof readStdout> | undefined;
   let snapshot: UsageSnapshot | undefined;
-  const stderr = collectText(observePythonUsage(drain(handle.stderr), value => { snapshot = value; }), limits.maxStderrBytes);
   let stopRequested = false;
   const requestStop = async (): Promise<void> => {
     if (stopRequested) return;
@@ -367,7 +381,9 @@ export async function consumeJiuwenswarm(
   context.signal.addEventListener("abort", onAbort, { once: true });
   if (context.signal.aborted) void requestStop();
 
+  const stderr = collectText(observePythonUsage(drain(handle.stderr), value => { snapshot = value; }), limits.maxStderrBytes);
   let runtimeErrorAt: string | undefined;
+  let recordedUsage = false;
   try {
     let deltas = "";
     let final = "";
@@ -489,20 +505,29 @@ export async function consumeJiuwenswarm(
     };
 
     const reader = envelopeReader();
+    const native = machineSession(session, limits.maxEnvelopeBytes);
+    const evidence = (raw: unknown) => externalizeMedia(redact(raw, secret), context.paths.execution);
     let invalid: JiuwenswarmProtocolError | undefined;
-    stdout = collectText(drain(handle.stdout), limits.maxEnvelopeBytes, async line => {
-      if (invalid) return; // Drain the pipe without trusting frames after a broken record.
+    stdout = readStdout(drain(handle.stdout), limits.maxEnvelopeBytes, async line => {
+      if (invalid) return reader.machine;
       try {
         const event = reader.line(line);
-        if (event) await consumeEvent(event);
+        if (event) {
+          await native.append(evidence(event));
+          await consumeEvent(event);
+        }
       } catch (cause) {
         if (!(cause instanceof JiuwenswarmProtocolError)) throw cause;
         invalid = cause;
       }
+      return reader.machine;
     });
     const [exit, stdoutText, stderrText] = await Promise.all([
-      handle.done.catch((cause: unknown) => {
-        if (!context.signal.aborted) throw cause;
+      handle.done.catch(async (cause: unknown) => {
+        if (!context.signal.aborted) {
+          processFailure ??= new JiuwenswarmProtocolError("SOLVER_PROCESS_CRASHED", "jiuwenswarm process failed", { cause });
+          await requestStop();
+        }
         return { code: null, signal: null };
       }),
       stdout, stderr,
@@ -511,34 +536,39 @@ export async function consumeJiuwenswarm(
       encoding: "utf8",
       mode: 0o600,
     });
-    if (exit.code === 78 && !context.signal.aborted) {
-      const lastLine = stdoutText.text.trimEnd().split("\n").at(-1) ?? "";
-      if (lastLine.startsWith('{"evaluatorConfigurationError":')) {
-        const diagnostic = record(JSON.parse(lastLine), "JiuwenSwarm configuration error");
-        if (typeof diagnostic.evaluatorConfigurationError === "string")
-          throw new JiuwenswarmProtocolError("CONFIG_INVALID", redactText(diagnostic.evaluatorConfigurationError, secret));
-      }
-    }
     let envelope: Envelope;
     try {
-      if (stdoutText.truncated) throw outputLimit("jiuwenswarm", "stdout exceeded " + limits.maxEnvelopeBytes + " bytes");
+      if (processFailure) throw processFailure;
+      if (stdoutText.problem === "encoding") throw malformed("jiuwenswarm", "invalid UTF-8 in stdout");
+      if (stdoutText.problem === "oversize") throw outputLimit("jiuwenswarm", "stdout record exceeded " + limits.maxEnvelopeBytes + " bytes");
+      if (exit.code === 78 && !context.signal.aborted && stdoutText.configurationLine) {
+        let diagnostic: unknown;
+        try { diagnostic = JSON.parse(stdoutText.configurationLine); } catch { /* Report the protocol error below. */ }
+        if (isRecord(diagnostic) && typeof diagnostic.evaluatorConfigurationError === "string")
+          throw new JiuwenswarmProtocolError("CONFIG_INVALID", redactText(diagnostic.evaluatorConfigurationError, secret));
+      }
       if (invalid) throw invalid;
-      if (!stdoutText.text.trim() && (exit.signal !== null || exit.code === 143 || exit.code === 137))
+      // JSONL frames are consumed incrementally and leave the legacy stdout buffer empty.
+      if (!reader.machine && !stdoutText.text.trim() && (exit.signal !== null || exit.code === 143 || exit.code === 137))
         throw new JiuwenswarmProtocolError("SOLVER_PROCESS_CRASHED", `jiuwenswarm terminated before producing output (${exit.signal ?? exit.code})`);
       envelope = reader.finish(stdoutText.text);
     } catch (cause) {
       if (!(cause instanceof JiuwenswarmProtocolError)) throw cause;
       error = cause;
-      envelope = { ok: false, events: reader.events };
+      envelope = { ok: false, events: [] };
     }
-    const nativeEnvelope = externalizeMedia(redact(envelope, secret), context.paths.execution);
-    await session.appendFile(`${JSON.stringify(nativeEnvelope)}\n`, "utf8");
-    await trajectory.append("native_event", nativeEnvelope);
     const terminal = envelope.result;
-    // Legacy envelopes arrive as one object. Machine events were consumed as they arrived.
-    for (const raw of reader.legacyEvents ?? []) await consumeEvent(raw);
+    if (reader.machine) {
+      const summary = await native.finish(envelope.ok, terminal && evidence(terminal));
+      await trajectory.append("native_event", summary);
+    } else {
+      const legacy = evidence(envelope);
+      await session.appendFile(JSON.stringify(legacy) + "\n", "utf8");
+      await trajectory.append("native_event", legacy);
+      for (const raw of envelope.events) await consumeEvent(raw);
+    }
     if (terminal) {
-      usage ??= usageOf(terminal);
+      usage = nativeUsage(usage, usageOf(terminal));
       if (!envelope.ok && !outputTruncated) {
         const detail = isRecord(terminal.error) ? terminal.error.message : terminal.error;
         const message = redactText(firstString(detail, terminal.status) ?? "unsuccessful completion", secret);
@@ -560,8 +590,8 @@ export async function consumeJiuwenswarm(
         `jiuwenswarm exited with code ${exit.code ?? exit.signal}`,
       );
     }
-    if ((error || context.signal.aborted) && !snapshot?.reported && !snapshot?.provisional)
-      snapshot = await readUsageCheckpoint(context.paths.root) ?? snapshot;
+    const control = snapshot;
+    snapshot = await relayUsage(context.paths.root, control, !!error || context.signal.aborted);
     // Without a terminal summary, retain only unambiguous model rounds.
     if (!usage && stepCounts.length) {
       const sum = (key: "inputTokens" | "outputTokens" | "totalTokens") =>
@@ -572,16 +602,25 @@ export async function consumeJiuwenswarm(
     const finalText = redactText(typeof terminal?.output === "string" ? terminal.output : assembleText(deltas, final), secret);
     const result = withModelUsage({ finalText, usage: usage ?? { inputTokens: null, outputTokens: null, totalTokens: null } }, snapshot);
     const resolvedUsage = result.usage;
+    const interrupted = !!error || context.signal.aborted;
+    const accounting = result.observations && typeof result.observations === "object" && !Array.isArray(result.observations)
+      ? result.observations.tokenAccounting : undefined;
+    if (accounting && typeof accounting === "object" && !Array.isArray(accounting) &&
+        (interrupted || !control || snapshot?.requests !== control.requests || snapshot.reported !== control.reported))
+      accounting.complete = false;
     const sessionRecord = {
       schemaVersion: 1,
       at: new Date().toISOString(),
       exitCode: exit.code,
       usage: resolvedUsage,
-      ...(stdoutText.truncated ? { truncated: true } : {}),
+      ...(accounting && { tokenAccounting: accounting }),
+      ...(stdoutText.problem === "oversize" ? { truncated: true } : {}),
     };
     await session.appendFile(`${JSON.stringify(sessionRecord)}\n`, "utf8");
     await trajectory.append("native_event", sessionRecord);
-    await trajectory.append("usage", { ...resolvedUsage, authoritative: !!snapshot });
+    const recovered = interrupted && resolvedUsage.totalTokens !== null && validUsage(resolvedUsage);
+    await trajectory.append("usage", { ...resolvedUsage, authoritative: !!snapshot || recovered, ...(recovered && { recovered }) });
+    recordedUsage = true;
     error = solveDeadline(context.signal) ?? error;
     if (error) {
       if (!usage && !snapshot?.reported && !snapshot?.provisional) throw error;
@@ -604,6 +643,13 @@ export async function consumeJiuwenswarm(
     const failure = error instanceof SolverTimeoutError ? error :
       solveDeadline(context.signal) ?? (context.signal.aborted ? context.signal.reason : error);
     try {
+      // A pipe can fail before an envelope exists. Preserve the drained relay
+      // ledger even then, without changing the original exception or status.
+      if (!recordedUsage) {
+        const ledger = await relayUsage(context.paths.root, snapshot, true);
+        if (ledger?.usage.totalTokens != null)
+          await trajectory.append("usage", { ...ledger.usage, authoritative: true, recovered: true });
+      }
       await trajectory.appendAt(
         "error",
         {

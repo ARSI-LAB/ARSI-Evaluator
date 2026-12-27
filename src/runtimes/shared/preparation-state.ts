@@ -1,10 +1,11 @@
 import { acquireRuntimeLock } from "../../infrastructure/runtime-installation/lock.js";
-import { lstat, mkdir, mkdtemp, rm, readFile, realpath, writeFile } from "node:fs/promises";
-import { dirname, isAbsolute, join, posix, relative, sep } from "node:path";
+import { lstat, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { dirname, isAbsolute, join, relative, sep } from "node:path";
 
 import type { ModelConfig, RuntimeAuth } from "../../core/contracts/config.js";
 
-import type { ProcessHandle } from "../../core/contracts/environment.js";
+import { createPrivateState } from "./native-state.js";
+import type { EnvironmentSession, ProcessHandle } from "../../core/contracts/environment.js";
 import type { PreparedSolver } from "../../domains/harness/contracts/solver.js";
 import type { AttemptContext } from "../../core/contracts/component.js";
 import type { SolveResult } from "../../domains/harness/contracts/result.js";
@@ -44,23 +45,20 @@ export async function customHomeDirectory(home: string): Promise<string> {
 // A persistent runtime caches the installation, not the writable discovery tree.
 // Docker already owns the lifetime of its attempt-local filesystem.
 export async function attemptHome(
-  root: string, local: boolean, identity: string, signal: AbortSignal, configured?: string,
+  session: Pick<EnvironmentSession, "runtime" | "start" | "metadata">, signal: AbortSignal, identity: string, configured?: string,
 ) {
+  if (!session.runtime?.persistent || configured === undefined) return createPrivateState(session, signal, { identity });
   signal.throwIfAborted();
-  if (!local) return { state: posix.join(root, identity.slice(0, 24)), release: async () => {} };
-  if (configured !== undefined) {
-    const state = await customHomeDirectory(configured);
-    const release = await acquireRuntimeLock(join(state, ".evaluator.lock"), signal);
-    try {
-      return { state: await claimPersistentState(dirname(state), state, identity), release };
-    } catch (error) {
-      await release();
-      throw error;
-    }
+  if (!session.runtime.stateRoot) throw new RuntimeError("ENV_RUNTIME_INSTALL_FAILED", "Missing writable runtime state directory");
+  const state = await customHomeDirectory(configured);
+  const release = await acquireRuntimeLock(join(state, ".evaluator.lock"), signal);
+  try {
+    const home = await claimPersistentState(dirname(state), state, identity);
+    return { ...await createPrivateState(session, signal, { configured: home }), release };
+  } catch (error) {
+    await release();
+    throw error;
   }
-  await mkdir(root, { recursive: true });
-  const state = await mkdtemp(join(root, "attempt-"));
-  return { state, release: () => rm(state, { recursive: true, force: true, maxRetries: 3 }) };
 }
 
 export async function writeHomeConfig(target: string, content: string): Promise<void> {

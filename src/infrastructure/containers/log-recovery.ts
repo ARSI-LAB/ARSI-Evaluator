@@ -2,6 +2,7 @@ import { posix } from "node:path";
 import type { AttemptKey } from "../../core/contracts/result.js";
 import { DOCKER_ATTEMPT_LABEL, dockerLabelValue } from "./attempt-labels.js";
 import { stopDockerContainer } from "./cleanup.js";
+import { inspectRecoveryContainer, type InspectedContainer } from "./recovery.js";
 import { DockerEnvironmentError } from "./error.js";
 import { restoreLogOwnersSource } from "./log-ownership.js";
 import { EVALUATOR_NODE_EXECUTABLE, type DockerCommand } from "./runtime-contract.js";
@@ -27,12 +28,6 @@ for (const path of JSON.parse(process.argv[1])) {
 }
 process.argv[1] = JSON.stringify(owners);
 ` + restoreLogOwnersSource;
-
-type InspectedContainer = {
-  Config?: { Labels?: Record<string, string> };
-  Image?: string;
-  Mounts?: { Type: string; Source: string; Destination: string; RW: boolean }[];
-};
 
 function attemptLogMounts(container: InspectedContainer, attemptId: string): { source: string; target: string }[] {
   return (container.Mounts ?? []).flatMap(mount => {
@@ -76,9 +71,7 @@ export async function restoreInterruptedDockerLogs(command: DockerCommand, keys:
     const ids = output.stdout.trim().split(/\s+/u).filter(Boolean);
     const containers = [];
     for (const id of ids) {
-      if (!/^[a-f0-9]{12,64}$/u.test(id)) throw new Error("Invalid Docker container identity during log recovery");
-      const inspected = JSON.parse((await command(["inspect", id], { signal })).stdout) as InspectedContainer[];
-      const container = inspected[0];
+      const container = await inspectRecoveryContainer(command, id, signal);
       const labels = container?.Config?.Labels;
       const attempt = labels?.[DOCKER_ATTEMPT_LABEL.attempt];
       if (!container || !labels || !attempt || labels[DOCKER_ATTEMPT_LABEL.run] !== run ||
@@ -87,7 +80,7 @@ export async function restoreInterruptedDockerLogs(command: DockerCommand, keys:
       const mounts = attemptLogMounts(container, attempt);
       if (mounts.length) containers.push({ id, image: container.Image, mounts });
     }
-    for (const { id } of containers) await stopDockerContainer(command, id, signal);
+    for (const { id } of containers) await stopDockerContainer(command, id, signal, { allowMissing: true });
     for (const { id, image, mounts } of containers) {
       try {
         await restoreMounts(command, image, mounts, signal);

@@ -1,6 +1,6 @@
 import { stageAuthentication, officialEnvironment } from "./runtimes/shared/assets/native-auth.mjs";
 import { configuredMcpNames, disabledSkillConfig, isolateCodexSkills } from "./codex-skill-config.mjs";
-import { stagePlugins, pluginCommand, localMarketplace, stageSolverSkills, stageSkills, taskServers } from "./runtimes/shared/assets/task-resources.mjs";
+import { createCliHome, stagePlugins, pluginCommand, localMarketplace, stageSolverSkills, stageSkills, taskServers } from "./runtimes/shared/assets/task-resources.mjs";
 import { startPolicyRelay } from "./runtimes/shared/assets/model-policy.mjs";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
@@ -15,7 +15,7 @@ const { executable, prefix } = selectedCli(import.meta.dirname, entry);
 const input = JSON.parse(readFileSync(0, "utf8"));
 recordSelectedCli(import.meta.dirname, input.outputDir);
 const { apiKey, prompt, media = [] } = input;
-await mkdir(home, { mode: 0o700 });
+await createCliHome(home);
 let resources;
 let relay;
 try {

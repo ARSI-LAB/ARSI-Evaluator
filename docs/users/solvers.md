@@ -28,7 +28,7 @@ For SimpleAgent, the SDK's `resolveSolverResources` materializes inline `resourc
 
 ## Choose a runtime source
 
-With the exceptions below, omit `evaluation.solver.config.runtime` or set `runtime: { version: latest }` to resolve the latest release during preparation. npm uses the configured registry's `latest` tag, which may point to an RC. TRAE uses the public stable channel. ZCode reads the CLI version from the latest GitHub release's source. Hermes uses the latest GitHub release. DeepAgents and JiuwenSwarm select the latest stable, non-yanked wheel on the configured Python index. Dify uses the remote service.
+With the exceptions below, omit `evaluation.solver.config.runtime` or set `runtime: { version: latest }` to resolve the latest release during preparation. npm uses the configured registry's `latest` tag, which may point to an RC. TRAE uses the public stable channel. ZCode reads the CLI version from the latest GitHub release's source. Hermes uses the latest GitHub release. DeepAgents and JiuwenSwarm select the latest stable, non-yanked wheel on the configured Python index. Both the JSON and HTML forms of the Simple API are supported. An empty withdrawal reason still excludes a file. Dify uses the remote service.
 
 `inspect` reports `latest` offline. Each `warmup` and new `run` resolves independently, so versions may differ. Check `runtimeProvenance.harnessVersion` or `runtimeProvenance.piSdkVersion` in `manifest.json` for the actual release. Workers, resume and retry reuse the archived inputs subject to the reproducibility limits below. Preparation fails if the registry is unavailable, the plugin version range excludes the release, or the release lacks a required patch. Configure access with `--network` or pin an exact version as shown below.
 
@@ -68,6 +68,12 @@ Local and Docker use uv to install the resolved `workswarm` version and its decl
 For a local source lock, set `JIUWENSWARM_CHECKOUT` to the original project prepared with `uv sync` or set `JIUWENSWARM_BIN` to the absolute path of its matching `jiuwenswarm-process`. The snapshot excludes `.venv`. Keep the environment available for launcher and Python digest checks on retry. For replay on another host, prepare the matching version there and set `JIUWENSWARM_BIN` again.
 
 The runner sends a request over stdin with `--run-json -` and reads the answer from the terminal JSONL result. Events may have a null payload. When a successful result has a null `output`, the runner uses the text received so far or an empty string. A stream without a terminal result retains its verified events and cannot succeed. Logs, memory databases and configuration stay in the attempt's private directory. Tools operate in the task workspace. Older checkouts retain the single JSON envelope protocol.
+
+The JiuwenSwarm JSONL reader accepts up to 64 MiB per frame, excluding the line delimiter. The session can exceed that size across multiple frames. A malformed or oversized frame fails the solve and preserves the verified prefix. The legacy single JSON envelope remains limited to 64 MiB. See [session artifacts](reference/artifacts.md).
+
+JiuwenSwarm stages each Docker candidate after container startup. Its release and standard source installations can reuse the final image across Skill revisions. Custom build steps retain their inputs. With version 0.2.11, a timeout acquiring the native `projects.json` lock can trigger at most two more acquisition attempts within the solve deadline. Writes never replay.
+
+When provider usage is missing, the adapter compares the relay record, numeric checkpoint and native totals for the same solve. It retains known counts and marks incomplete coverage without summing overlapping sources or resending model calls.
 
 Local and Docker set JiuwenSwarm's `timeout_seconds` from the remaining solve budget. `evaluation.solveTimeoutSeconds` overrides the task's solve limit. If both are absent, the remaining unit budget applies. The unit deadline always caps the solve. Set `evaluation.solver.config.jiuwenswarmTimeoutSeconds` to shorten it. For example, an eight-hour task with sufficient unit time can run past 600 seconds by default. With an explicit 600-second CLI limit, the evaluator grades the existing workspace if time remains and grading after timeout is enabled.
 
@@ -150,7 +156,7 @@ Git checkouts use current tracked files and unignored additions, including chang
 
 Check `manifest.json` for `runtimeProvenance`. Compare `runtimeSourceContent` and `runtimeDependencyContent` separately. `runtimeRecipeContent` identifies installation steps, launchers and probes. `runtimeContent` identifies the combined installation inputs. Native CLIs installed through the selected entry launcher also record the platform and entry checksum in `agent/solver-runtime.json`. The receipt includes a declared version or, when available, one unambiguous semantic version from the first line of `--version`. Offline inspection does not invoke the supplied program. Default installations may omit this file.
 
-`runtimeReproducibility: limited` allows one run on a single host. Except for the explicit Docker portable output contract, Ray, resume and retry are unavailable for custom `build` commands, interpreter-based custom entries and direct reuse of host installations. For distributed runs and retries, supply a portable binary or a recognized locked release package. Keep the original private `.solver-runtime` directory for retries. It can contain source code and should stay out of public reports.
+`runtimeReproducibility: limited` supports single-host execution. Local [resume](usage.md#resume-and-rebuild-reports) can only reuse completed results. This restriction applies to custom `build` commands, interpreter-based custom entries and direct reuse of host installations, except for supported Docker projects with explicit portable outputs. For Ray, new attempts on resume or retries, supply a portable binary or a recognized locked release package. Keep the original private `.solver-runtime` directory for retries. It can contain source code and should stay out of public reports.
 
 `locked` indicates eligibility for distribution and recovery. Check `runtimeProvenance.runtimeArtifactMode` for the delivery boundary. A built-in source build (`built-on-target`) pins inputs and allows each target to build or reuse its cache. A staged checkout (`source-on-target`) can use target interpreters and libraries. Toolchains, system libraries and output bytes can differ. See `runtimeDependencyContent` when available. For identical artifacts, declare `runtime.portable` in a supported Docker project and check the `portable` mode, `runtimeArtifactContent` and platform. If the field is absent, check the installation method.
 
@@ -229,6 +235,16 @@ Omit `invocation` for the default stdin and stdout protocol. For Node.js use `en
 - Set `runtime.entry.executable` to `python`, `python3`, `node` or a project-relative executable. For interpreters the first argument is the relative script path. For compiled projects use e.g. `runtime.build: [{ executable: cargo, args: [build, --release] }]` with `entry: { executable: target/release/my-agent }`. Build steps run in order in an installed copy with an optional relative `cwd`. Provide the toolchain and dependencies. For a Python script without `runtime.portable`, the task image must provide Python. [Portable Python projects](deployment/custom-artifacts.md) use a private pinned interpreter. Use only trusted programs and builds.
 - `ARSI_PROJECT_DIR` points to the installed project. If `resources.path` supplies `skills/<name>/SKILL.md`, the program reads skills from `ARSI_SKILLS_DIR`. The variable is absent without skills. The trace captures invocation boundaries and the answer. Internal tool events and token counts are not inferred.
 - Programs that need no model can omit `services`. Configure a model service and opt into `invocation.modelEnv: true` to pass `MODEL_NAME`, `MODEL_API_KEY` and a configured `MODEL_ENDPOINT` to the solving process only. Use environment references for keys. Keep credentials out of output and arguments. Custom programs have no official release channel. For richer interaction use an [external Solver plugin](../development/external-plugins.en.md).
+
+## Docker candidates and state across rounds
+
+With the same task image, platform and installation inputs, revisions to dynamically loaded Skills, plugins, prompts and settings can reuse the final Solver image. DSH, Hermes, JiuwenSwarm, Pi, SimpleAgent and the built-in DeepAgents graph stage dynamic files after launch. Other native CLIs and Custom load their supported resources from the current snapshot. Dependency changes, source builds, editable custom graphs and custom builds that read resources can still require new images.
+
+A candidate is part of the experiment identity. Start a new experiment for a different candidate. Resume and retry check the original candidate, retain completed results and allocate new containers and workspaces for new solves. Portable runs use archived inputs for replay. Each attempt gets private home, XDG and temporary directories. Steps that switch Unix users keep their state separate. Custom exposes `ARSI_STATE_DIR` for writable state. Users manage explicit persistent Local homes, storage selected by custom programs and server-side Dify state.
+
+Supply initial inputs only. Native resource roots reject session history, trajectories, logs, runtime locks, undeclared databases and login files. JiuwenSwarm also checks native Agent directories and the home overlay under `templates/`. Explicit `initial-memory/MEMORY.md` and standalone `initial-memory/memory.db` snapshots are locked into the candidate digest and copied into `agent/workspace/memory/` on first initialization. Subsequent steps by the same user retain updates. Omit live databases and WAL or SHM files. Actual use depends on the native memory configuration. Skill references and plugin sources can contain legitimate database and log fixtures. Check the contents before sharing. Path validation cannot detect records or credentials disguised as ordinary text.
+
+See [Docker native state storage](config.md#docker-native-state-storage) for the optional memory-backed mount.
 
 ## Select capabilities and resources
 
@@ -606,6 +622,8 @@ evaluation:
 
 ## ZCode
 
+If LiteLLM rejects ZCode’s `thinking` parameter on the Chat Completions route, check whether the model and proxy support the Responses API. When both support it, set `api: openai-responses` on the service and keep the `/v1` suffix in `base_url`. Evaluator preserves the native request parameters.
+
 ZCode supplies search on the custom model route through a supplementary MCP server. `webSearch: enabled` conflicts with `mcp: disabled`. The native `WebFetch` tool can still run with MCP disabled.
 
 Evaluator builds ZCode CLI from the resolved Git commit during runtime preparation. The first run or `warmup` needs access to GitHub and the npm registry. Later runs reuse the build. Warmup requires no model credentials. See [network configuration](network.md) for mirror settings.
@@ -800,7 +818,7 @@ Choose `evaluation.solver.name` first. Omit `resources` to run DSH with its nati
 | Codex, Claude Code, Qwen Code, Kimi Code, MiniMax Code, OpenCode, ZCode, TRAE, CodeBuddy | `skills/<name>/SKILL.md` in an isolated home. Duplicate names fail staging. |
 | DSH, Hermes | `skills/<name>/` for standalone skills, `plugins/<name>/` with the native `package.json` or `plugin.yaml` respectively |
 | Pi | `skills/`, `extensions/`, `settings.json` or `AGENTS.md`. Skills alone are sufficient. |
-| JiuwenSwarm | `skills/`, `config/`, `templates/` and `packages/`. Installation updates skill and package catalogs. |
+| JiuwenSwarm | `skills/`, `config/`, `templates/`, `packages/`, `agent/`, `plugins/` and optional `initial-memory/`. Staging the candidate updates skill and package catalogs in the private home. |
 | DeepAgents | `langgraph.json`, `pyproject.toml` and the Python module defining `build_agent_for_run` |
 | Dify | `workflow.yaml`. For an existing text workflow, omit resources and set `config.dify.baseUrl`, `config.dify.appId` and `DIFY_APP_API_KEY` on the execution node. This mode calls the published workflow without Console writes. |
 

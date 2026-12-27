@@ -2,7 +2,7 @@ import { mergeServers } from "./capabilities.js";
 import { type SkillSnapshot, skillProvenance } from "./resources.js";
 import type { NativeRuntimeProvider } from "../../../runtimes/shared/native-solver-source.js";
 import { parseAgentOptions, type AgentLimits } from "./agent-limits.js";
-import { randomUUID } from "node:crypto";
+import { nativeState } from "../../../runtimes/shared/native-state.js";
 import { rm } from "node:fs/promises";
 import { join, posix } from "node:path";
 import type { EnvironmentSession, RuntimeRequirement } from "../../../core/contracts/environment.js";
@@ -103,7 +103,7 @@ export class TraeSolver implements Solver {
       : undefined;
     const local = runtime.persistent;
     const path = local ? join : posix.join;
-    const home = path(runtime.stateRoot, `attempt-${randomUUID()}`);
+    const { state: home, env: native } = nativeState(runtime.stateRoot, runtime.persistent, session.metadata);
     const settings = [
       'approval_policy="never"',
       "allow_login_shell=false",
@@ -136,7 +136,7 @@ export class TraeSolver implements Solver {
           "--model", model.name, ...settings.flatMap(setting => ["-c", setting]),
           ...denied.flatMap(tool => ["--disallowed-tool", tool]), "-"],
         cwd: session.workdir,
-        env: {},
+        env: native,
         inheritEnv: false,
         input: Buffer.from(JSON.stringify({ toolPolicy: policy, outputDir: session.executionOutputDir, homeFiles: this.resources?.extra?.filter(f=>/^(instructions|subagents)\//u.test(f.path)), pluginFiles: this.resources?.extra?.filter(f=>f.path.startsWith("plugins/")), solverSkills:this.resources?.skills, skillsDirectories: input.skillsDirectories, mcpServers: mergeServers(input.mcpServers, this.resources?.servers),
           fetchNetwork: typeof session.executionNetwork === "object"

@@ -7,7 +7,8 @@ import { basename, delimiter, dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { RuntimeInstallation } from "../../core/contracts/environment.js";
 import { canonicalJson } from "../../core/results/run-manifest.js";
-import { stagingFiles, stagingProbe, hashRuntimeSource } from "../shared/runtime-files.js";
+import { stagingFiles, stagingProbe, hashRuntimeSource, candidateBuildFiles } from "../shared/runtime-files.js";
+import { inspect } from "./assets/resources.mjs";
 import { resolveLinuxUvBinary } from "../../infrastructure/runtime-installation/uv-binary.js";
 import { exactNpmVersion, runtimeSourceFiles, unavailable } from "../shared/runtime-source.js";
 
@@ -54,10 +55,8 @@ export const JIUWENSWARM_DOCKER_SOURCE_TARGET = "jiuwenswarm-src";
 export const JIUWENSWARM_DOCKER_UV_TARGET = "uv-bin/uv";
 
 /**
- * Checkout entries the docker install copies into the solver image. The app
- * source and the packaging metadata are the whole build input; the repository's
- * tests, docs, deploy scripts, lockfiles and `packages/` sub-projects are not
- * part of the installed distribution.
+ * Standard Docker builds only need the app source and packaging metadata.
+ * Custom build commands can also reference other files in the checkout.
  */
 const JIUWENSWARM_DOCKER_SOURCE_ENTRIES: readonly string[] = [
   "pyproject.toml",
@@ -213,40 +212,39 @@ export async function jiuwenswarmRuntimeInstallation(signal: AbortSignal): Promi
   return { ...recipe, id: `jiuwenswarm:${hash.digest("hex")}`, cacheName: `jiuwenswarm-${JIUWENSWARM_MIN_VERSION}` };
 }
 
-/** Validate the headless entry point when Docker builds a source checkout. */
-async function resolveJiuwenswarmCheckout(path?: string): Promise<string> {
-  const checkout = path ?? process.env["JIUWENSWARM_CHECKOUT"] ?? "";
-  if (checkout === "")
-    throw new JiuwenswarmRuntimeError(
-      "ENV_RUNTIME_INSTALL_FAILED",
-      "docker jiuwenswarm requires JIUWENSWARM_CHECKOUT pointing at the pinned workswarm checkout",
-    );
+/** Package only the selected checkout. Custom build steps can use the full source tree. */
+export async function jiuwenswarmDockerCheckoutFiles(checkout: string, signal: AbortSignal, projectBuild?: RuntimeInstallation["commands"]) {
   if (!isAbsolute(checkout))
     throw new JiuwenswarmRuntimeError(
       "ENV_RUNTIME_INSTALL_FAILED",
-      `JIUWENSWARM_CHECKOUT must be an absolute path, got ${JSON.stringify(checkout)}`,
+      `JiuwenSwarm checkout must be an absolute path, got ${JSON.stringify(checkout)}`,
     );
   for (const entry of JIUWENSWARM_DOCKER_SOURCE_ENTRIES) {
     const present = await access(join(checkout, entry), constants.R_OK).then(() => true, () => false);
     if (!present)
       throw new JiuwenswarmRuntimeError(
         "ENV_RUNTIME_INSTALL_FAILED",
-        `JIUWENSWARM_CHECKOUT is not the pinned workswarm checkout: ${entry} is missing from ${checkout}`,
+        `JiuwenSwarm checkout is missing ${entry} in ${checkout}`,
       );
   }
-  return checkout;
+  const files = await jiuwenswarmCheckoutFiles(checkout, JIUWENSWARM_DOCKER_SOURCE_TARGET, signal);
+  if (projectBuild) return files;
+  return files.filter(file => {
+    const path = file.target.slice(JIUWENSWARM_DOCKER_SOURCE_TARGET.length + 1);
+    return JIUWENSWARM_DOCKER_SOURCE_ENTRIES.some(entry => path === entry || path.startsWith(entry + "/"));
+  });
 }
 
 /** Require portable wheels built from the companion checkout's Git-pinned SDK dependencies. */
-async function resolveDependencyWheel(variable: string, distribution: string, checkout?: string): Promise<{ source: string; target: string }> {
-  const directory = checkout === undefined ? undefined : join(checkout, ".evaluator-jiuwen-wheels");
-  const entries = directory === undefined ? [] : await readdir(directory).catch(error => {
+async function resolveDependencyWheel(variable: string, distribution: string, checkout: string): Promise<{ source: string; target: string }> {
+  const directory = join(checkout, ".evaluator-jiuwen-wheels");
+  const entries = await readdir(directory).catch(error => {
     if (error.code === "ENOENT") return [];
     throw error;
   });
   const wheels = entries.filter(entry => entry.startsWith(`${distribution}-`) && entry.endsWith("-py3-none-any.whl"));
   if (wheels.length > 1) throw new JiuwenswarmRuntimeError("ENV_RUNTIME_INSTALL_FAILED", `Multiple selected ${distribution} wheels`);
-  const source = wheels[0] && directory ? join(directory, wheels[0]) : process.env[variable] ?? "";
+  const source = wheels[0] ? join(directory, wheels[0]) : process.env[variable] ?? "";
   if (!isAbsolute(source) || !basename(source).startsWith(`${distribution}-`) || !source.endsWith("-py3-none-any.whl"))
     throw new JiuwenswarmRuntimeError("ENV_RUNTIME_INSTALL_FAILED", `${variable} must point at an absolute pure Python wheel built from the checkout's pinned Git dependency`);
   if (!(await access(source, constants.R_OK).then(() => true, () => false)))
@@ -254,22 +252,20 @@ async function resolveDependencyWheel(variable: string, distribution: string, ch
   return { source, target: `jiuwenswarm/deps/${basename(source)}` };
 }
 
-export function jiuwenswarmDependencyWheels(checkout?: string) {
+export function jiuwenswarmDependencyWheels(checkout: string) {
   return Promise.all([
     resolveDependencyWheel("JIUWENSWARM_OPENJIUWEN_WHEEL", "openjiuwen", checkout),
     resolveDependencyWheel("JIUWENSWARM_INTELLI_ROUTER_WHEEL", "intelli_router", checkout),
   ]);
 }
 
-/** Bake the checkout, pinned dependency wheels, Linux uv and resources into the solver image. */
+/** Only an explicit project build may consume candidate resources at build time. */
 export async function jiuwenswarmDockerRuntimeInstallation(
-  resourcesDir: string,
   signal: AbortSignal,
-  selection?: { checkout: string; files: RuntimeInstallation["files"]; version: string },
+  selection: { checkout: string; files: RuntimeInstallation["files"]; version: string; resources?: string },
 ): Promise<RuntimeInstallation> {
   signal.throwIfAborted();
-  const checkout = await resolveJiuwenswarmCheckout(selection?.checkout);
-  const [openjiuwenWheel, routerWheel] = await jiuwenswarmDependencyWheels(selection?.checkout);
+  const [openjiuwenWheel, routerWheel] = await jiuwenswarmDependencyWheels(selection.checkout);
   const [uv, stagingAssets, rewriteRequirements] = await Promise.all([
     resolveLinuxUvBinary(signal, message => new JiuwenswarmRuntimeError("ENV_RUNTIME_INSTALL_FAILED", message)),
     stagingFiles(new URL("./assets/install.mjs", import.meta.url), ["yaml"]),
@@ -292,12 +288,10 @@ export async function jiuwenswarmDockerRuntimeInstallation(
     jiuwenswarmToolPolicy, ...pythonRelayFiles("jiuwenswarm"),
     { source: jiuwenswarmRewriteRequirements, target: "jiuwenswarm/rewrite-requirements.mjs" },
     { source: jiuwenswarmRwLockProbe, target: "jiuwenswarm/probe-rwlock.py" },
-    ...(selection?.files ?? JIUWENSWARM_DOCKER_SOURCE_ENTRIES.map(entry => ({
-      source: join(checkout, entry),
-      target: `${JIUWENSWARM_DOCKER_SOURCE_TARGET}/${entry}`,
-    }))),
+    ...selection.files,
     { source: uv.path, target: JIUWENSWARM_DOCKER_UV_TARGET },
-    { source: resourcesDir, target: JIUWENSWARM_DOCKER_RESOURCES_TARGET },
+    ...(selection.resources
+      ? await candidateBuildFiles(selection.resources, JIUWENSWARM_DOCKER_RESOURCES_TARGET, inspect, signal) : []),
     openjiuwenWheel,
     routerWheel,
   ];
@@ -329,7 +323,7 @@ export async function jiuwenswarmDockerRuntimeInstallation(
       args: ["-c", "import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)"],
     },
     jiuwenswarmProcessCliProbe(`${home}/bin/python`),
-    ...(selection === undefined ? [] : [jiuwenswarmDistributionProbe(`${home}/bin/python`, selection.version)]),
+    jiuwenswarmDistributionProbe(`${home}/bin/python`, selection.version),
     { executable: `${home}/bin/python`, args: ["{root}/jiuwenswarm/probe-rwlock.py"] },
   ];
   const hash = createHash("sha256").update("jiuwenswarm-docker-runtime-1").update(rewriteRequirements).update(uv.version);
@@ -338,8 +332,8 @@ export async function jiuwenswarmDockerRuntimeInstallation(
     await hashRuntimeSource(hash, file.source, signal);
   }
   hash.update(canonicalJson({ commands, probes }));
-  return { id: `jiuwenswarm-docker:${hash.digest("hex")}`, cacheName: `jiuwenswarm-${selection?.version ?? "checkout"}`, files, commands, probes,
-    ...(selection ? { dockerPlatform: "linux/amd64" } : {}) };
+  return { id: `jiuwenswarm-docker:${hash.digest("hex")}`, cacheName: `jiuwenswarm-${selection.version}`, files, commands, probes,
+    dockerPlatform: "linux/amd64" };
 }
 
 export function jiuwenswarmPythonPath(docker: boolean) {
@@ -348,19 +342,16 @@ export function jiuwenswarmPythonPath(docker: boolean) {
 
 /** Install the published distribution without the checkout's Git dependency overrides. */
 export async function jiuwenswarmEnvironmentInstallation(
-  resources: string | undefined, environment: string | undefined, signal: AbortSignal, version: string,
+  docker: boolean, signal: AbortSignal, version: string,
 ): Promise<RuntimeInstallation> {
   validateJiuwenswarmRelease(version);
-  const docker = environment === "docker";
   const base = await jiuwenswarmRuntimeInstallation(signal);
   const files = [...base.files];
   const env: Record<string, string> = { UV_HTTP_TIMEOUT: "300" };
   let executable = process.env.UV_BIN || "uv";
   if (docker) {
-    if (!resources) throw unavailable("jiuwenswarm", "Docker requires resolved JiuwenSwarm resources");
     const uv = await resolveLinuxUvBinary(signal, message => new JiuwenswarmRuntimeError("ENV_RUNTIME_INSTALL_FAILED", message));
-    files.push({ source: uv.path, target: JIUWENSWARM_DOCKER_UV_TARGET },
-      { source: resources, target: JIUWENSWARM_DOCKER_RESOURCES_TARGET });
+    files.push({ source: uv.path, target: JIUWENSWARM_DOCKER_UV_TARGET });
     executable = "{root}/" + JIUWENSWARM_DOCKER_UV_TARGET;
     env.UV_PYTHON_INSTALL_DIR = "{root}/uv-python";
     env.UV_CACHE_DIR = "{root}/.uv-cache";

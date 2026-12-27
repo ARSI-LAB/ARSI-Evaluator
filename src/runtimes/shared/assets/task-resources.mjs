@@ -5,6 +5,27 @@ import { writeFile, appendFile, cp, mkdir, readdir, stat } from "node:fs/promise
 import { basename, join } from "node:path";
 import { fetchWeb, startSearchMcp } from "../../../infrastructure/network/web-search.mjs";
 
+// Native credentials must only be staged in a fresh home. Its parent is
+// provided by the environment and may be shared by multiple task users.
+export async function createCliHome(home) {
+  await mkdir(home, { mode: 0o700 });
+  // Direct launcher invocation (without a prepared environment) must not use
+  // the caller's own XDG directories or temp files.
+  if (process.env.HOME !== home || !process.env.XDG_CONFIG_HOME || !process.env.XDG_DATA_HOME ||
+      !process.env.XDG_CACHE_HOME || !process.env.XDG_STATE_HOME || !process.env.TMPDIR) {
+    const tmp = join(home, "tmp");
+    Object.assign(process.env, {
+      HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: join(home, "config"), XDG_DATA_HOME: join(home, "data"),
+      XDG_CACHE_HOME: join(home, "cache"), XDG_STATE_HOME: join(home, "state"), TMPDIR: tmp, TMP: tmp, TEMP: tmp,
+    });
+  }
+  const { XDG_CONFIG_HOME, XDG_DATA_HOME, XDG_CACHE_HOME, XDG_STATE_HOME, TMPDIR } = process.env;
+  const disk = dirname(TMPDIR);
+  if (disk !== home) await mkdir(disk, { mode: 0o700 });
+  for (const directory of [XDG_CONFIG_HOME, XDG_DATA_HOME, XDG_CACHE_HOME, XDG_STATE_HOME, TMPDIR])
+    await mkdir(directory, { mode: 0o700 });
+}
+
 // The package snapshot has a stable layout. Each CLI reads its own user file names.
 export async function stageHomeFiles(files, root, format = "md") {
   for (const file of files ?? []) {
@@ -238,7 +259,8 @@ export async function stagePlugins(files, home) {
 
 export function pluginCommand(home,executable,prefix,extra={}) {
   const env={HOME:home,USERPROFILE:home,PATH:process.env.PATH,SystemRoot:process.env.SystemRoot,
-    XDG_CONFIG_HOME:join(home,"config"),XDG_DATA_HOME:join(home,"data"),XDG_CACHE_HOME:join(home,"cache"),
+    XDG_CONFIG_HOME:process.env.XDG_CONFIG_HOME,XDG_DATA_HOME:process.env.XDG_DATA_HOME,XDG_CACHE_HOME:process.env.XDG_CACHE_HOME,
+    XDG_STATE_HOME:process.env.XDG_STATE_HOME,TMPDIR:process.env.TMPDIR,TMP:process.env.TMP,TEMP:process.env.TEMP,
     CI:"1",NO_COLOR:"1",...extra};
   return async (...args)=>{
     try {
