@@ -102,6 +102,32 @@ test("engine resumes locked source and skips completed tasks while retaining his
   expect((await runEngine({ ...value, signal: new AbortController().signal })).digest).toBe(snapshot.digest);
 });
 
+test("limited dependencies allow reading completed results but never running new attempts", async () => {
+  const value = await interrupted();
+  const provenance = { runtimeReproducibility: "limited", solverResourceContent: "candidate-a" };
+  const manifest = join(value.resumeDirectory, "manifest.json");
+  Object.assign(value.components.solver, { provenance: async () => ({ ...provenance }) });
+  await writeFile(manifest, JSON.stringify({ ...value.run, runtimeProvenance: provenance }));
+  const resume = () => runEngine({ ...value, signal: new AbortController().signal });
+  await expect(resume()).rejects.toThrow(/cannot verify all dependencies/);
+  expect(value.inputs).toEqual([]);
+  await value.components.store.close();
+
+  const fresh = harness(await root());
+  stores.push(fresh.components.store as LocalRunStore);
+  Object.assign(fresh.components.solver, { provenance: async () => ({ ...provenance }) });
+  const first = await runEngine({ ...fresh, signal: new AbortController().signal });
+  const resumeDirectory = join(fresh.config.experiment.output.directory, first.run.runId);
+  const reopen = () => runEngine({ ...fresh, resumeDirectory, signal: new AbortController().signal });
+  await fresh.components.store.close();
+  fresh.inputs.length = 0;
+  expect((await reopen()).records).toEqual(first.records);
+  await fresh.components.store.close();
+  provenance.solverResourceContent = "candidate-b";
+  await expect(reopen()).rejects.toMatchObject({ code: "SOURCE_CHANGED" });
+  expect(fresh.inputs).toEqual([]);
+});
+
 test("a benchmark can require source validation when a completed run resumes", async () => {
   const value = await interrupted();
   await runEngine({ ...value, signal: new AbortController().signal });

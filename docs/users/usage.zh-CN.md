@@ -164,6 +164,8 @@ arsi-evaluator run first-run.yaml --model your-other-model --api-key-env OTHER_M
 
 ## 续跑与重建报告
 
+运行时依赖未完全锁定（`runtimeReproducibility: limited`）时，仅当数据来源已锁定、所有题目都有有效结果且清理已确认，本机 `--resume` 才能在核对候选和运行时身份后复用结果。启动新 Attempt、补测或恢复资源仍要求锁定依赖。仅需重建报告时可使用 `report`。
+
 只有 `schemaVersion: 4` 且 `protocol.recovery: resume` 的运行可以续跑。旧运行只能使用生成它的版本查看或重建报告。切换到当前格式需要新建运行。单次运行协议也支持离线报告。
 
 ```bash

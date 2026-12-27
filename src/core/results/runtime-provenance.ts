@@ -76,8 +76,11 @@ function resumeIdentity(value: RuntimeProvenance | undefined): RuntimeProvenance
 export function assertResumeRuntimeProvenance(
   expected: RuntimeProvenance | undefined,
   actual: RuntimeProvenance | undefined,
+  mode: "execute" | "results-only" = "execute",
 ): void {
-  if (expected?.runtimeReproducibility === "limited")
+  // Reading terminal attempts never executes the unresolved dependencies.
+  // Still check the candidate, its source and the runtime selection below.
+  if (mode === "execute" && expected?.runtimeReproducibility === "limited")
     throw Object.assign(new Error("SOURCE_CHANGED: cannot verify all dependencies of this runtime for resume"), { code: "SOURCE_CHANGED" });
   assertRuntimeProvenance(resumeIdentity(expected), resumeIdentity(actual));
 }

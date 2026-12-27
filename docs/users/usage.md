@@ -164,6 +164,8 @@ Supports --model/--endpoint/--api-key-env or literal --api-key. Last two are mut
 
 ## Resume and Rebuild Reports
 
+With `runtimeReproducibility: limited`, a local `--resume` can reuse results only if the data source is locked, all units have valid results and cleanup is confirmed. Evaluator checks the candidate and runtime identities before reusing those results. Starting another attempt, retrying a unit or recovering resources still requires locked dependencies. Use `report` to rebuild an existing report.
+
 Only runs using `schemaVersion: 4` and `protocol.recovery: resume` can resume. Use the release that created older runs to inspect or report them. Start a fresh run when switching to this format. A single-run protocol still supports offline reporting.
 
 ```bash

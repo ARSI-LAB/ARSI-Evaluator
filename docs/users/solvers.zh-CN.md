@@ -152,7 +152,7 @@ Git 工作区按磁盘内容收集已跟踪文件和未被忽略的新增文件�
 
 在 `manifest.json` 的 `runtimeProvenance` 中分别比较源码摘要 `runtimeSourceContent` 和依赖摘要 `runtimeDependencyContent`。`runtimeRecipeContent` 标识安装步骤、启动脚本和探针，`runtimeContent` 标识完整安装输入。使用自选入口安装的原生 CLI 还会在 `agent/solver-runtime.json` 记录目标平台和入口文件摘要。该记录优先使用声明版本。若没有声明，准备阶段会尝试从 `--version` 第一行提取唯一的语义版本号。离线检查不会执行用户程序。默认安装路径不保证有该文件。
 
-`runtimeReproducibility: limited` 只支持本次单机实验，不能用于 Ray、续跑或补测。除明确声明 portable 产物的受支持 Docker 工程外，自定义 `build`、以解释器启动的自定义 `entry` 和直接使用本机安装都属于这一类。需要跨节点或补测时，请提供可迁移的原生二进制或适配器能识别的带锁发布包。补测应保留原运行的私有目录 `.solver-runtime`，其中可能包含源码。请勿将该目录作为公开报告分享。
+`runtimeReproducibility: limited` 只支持单机执行，本机[续跑](usage.zh-CN.md#续跑与重建报告)只能复用已完成的结果。除明确声明 portable 产物的受支持 Docker 工程外，自定义 `build`、以解释器启动的自定义 `entry` 和直接使用本机安装都属于这一类。需要使用 Ray、续跑未完成的题目或补测时，请提供可迁移的原生二进制或适配器能识别的带锁发布包。补测应保留原运行的私有目录 `.solver-runtime`，其中可能包含源码。请勿将该目录作为公开报告分享。
 
 `locked` 表示满足当前的分发与恢复准入条件。查看 `runtimeProvenance.runtimeArtifactMode` 判断交付边界。内置源码构建（`built-on-target`）固定输入，各目标环境可独立构建并复用本地缓存。直接准备源码（`source-on-target`）可能依赖目标环境的解释器和库。工具链、系统库及最终文件可能不同。有依赖摘要时另见 `runtimeDependencyContent`。要求每个节点使用相同产物时，请在受支持的 Docker 工程中声明 `runtime.portable`，核对 `portable` 模式、`runtimeArtifactContent` 和目标平台。没有该字段时请按实际安装方式判断。
 
