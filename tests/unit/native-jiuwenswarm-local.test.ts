@@ -17,7 +17,7 @@ const model = {
   api: "openai-completions",
 } as const;
 
-const HARNESS = { name: "jiuwenswarm", versionRange: "*", actualVersion: "0.2.13" };
+const HARNESS = { name: "jiuwenswarm", versionRange: "*", actualVersion: "0.2.11" };
 
 class FixtureSolver extends JiuwenswarmSolver {
   protected override version = HARNESS.actualVersion;
@@ -165,6 +165,7 @@ describe("native jiuwenswarm local preparation", () => {
       expect(solve?.executable).toBe(python);
       expect(solve?.args).toEqual([join(paths.runtimeRoot, "jiuwenswarm", "multimodal-runner.py")]);
       expect(solve?.cwd).toBe(state);
+      expect(JSON.parse(String(solve?.input))).not.toHaveProperty("retryProjectLock");
       expect(JSON.parse(String(solve?.input)).run).toEqual({
         schema_version: "0.1", type: "run", input: "hello", workspace: { cwd: "/workspace" },
         timeout_seconds: expected,

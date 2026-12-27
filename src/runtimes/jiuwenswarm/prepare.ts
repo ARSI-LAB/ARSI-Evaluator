@@ -154,7 +154,7 @@ function jiuwenswarmReasoning({ model }: HarnessPreparation) {
 
 function requestBody(
   input: PublicTask, media: Awaited<ReturnType<typeof loadAttachments>>, cwd: string,
-  context: AttemptContext, configured?: number, model?: string,
+  context: AttemptContext, configured?: number, model?: string, retryProjectLock = false,
 ) {
   // Legacy CLIs accept whole seconds. The outer signal still enforces
   // the precise deadline, including process startup.
@@ -165,6 +165,7 @@ function requestBody(
   return Buffer.from(JSON.stringify({
     run: { schema_version: "0.1", type: "run", input: input.prompt, workspace: { cwd }, timeout_seconds: timeout, model },
     media, mcpServers: input.mcpServers, skillsDirectories: input.skillsDirectories,
+    ...(retryProjectLock && { retryProjectLock: true }),
   }));
 }
 
@@ -452,7 +453,8 @@ export async function prepareJiuwenswarmDocker(
             ENDPOINT_PROFILE: "openai",
           },
           inheritEnv: false,
-          input: requestBody(input, media, session.workdir, solveContext, preparation.options.jiuwenswarmTimeoutSeconds, reasoning?.modelName),
+          input: requestBody(input, media, session.workdir, solveContext, preparation.options.jiuwenswarmTimeoutSeconds,
+            reasoning?.modelName, preparation.harnessVersion === "0.2.11"),
         },
         signal,
       );

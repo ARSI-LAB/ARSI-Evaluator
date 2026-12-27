@@ -23,6 +23,7 @@ const HARNESS = { name: "jiuwenswarm", versionRange: "*", actualVersion: "0.2.13
 
 class FixtureSolver extends JiuwenswarmSolver {
   protected override version = HARNESS.actualVersion;
+  selectFixtureVersion(version: string) { this.version = version; }
 }
 
 function fakeHandle(output: { stdout?: string }): ProcessHandle {
@@ -43,6 +44,7 @@ type SessionOptions = {
   verifyDigest?: string;
   probeOutput?: string;
   persistent?: boolean;
+  version?: string;
   modelEndpoint?: { baseUrl: string; originEndpoint: string };
 };
 
@@ -72,7 +74,7 @@ function fakeDockerSession(options: SessionOptions = {}): {
       started.push(spec);
       if (spec.executable === "node" && spec.args[0] === "-e") return fakeHandle({});
       if (spec.args[0]?.endsWith("install.mjs")) {
-        return fakeHandle({ stdout: `${JSON.stringify({ digest: options.verifyDigest, harness: HARNESS })}\n` });
+        return fakeHandle({ stdout: `${JSON.stringify({ digest: options.verifyDigest, harness: { ...HARNESS, actualVersion: options.version ?? HARNESS.actualVersion } })}\n` });
       }
       if (spec.executable.endsWith("/bin/python")) {
         if (spec.args[0]?.endsWith("/multimodal-runner.py")) {
@@ -152,6 +154,25 @@ it("an explicit service effort selects the native JiuwenSwarm model preset", asy
 });
 
 describe("native jiuwenswarm docker preparation", () => {
+  it.each(["0.2.11", "0.2.13"])("only enables project lock recovery for the verified Docker version %s", async version => {
+    const digest = (await verifyResources(fixtureBundle, "jiuwenswarm")).digest;
+    const { session, solveSpec } = fakeDockerSession({ verifyDigest: digest, version });
+    const solver = dockerSolver();
+    solver.selectFixtureVersion(version);
+    await solver.provenance(signal);
+    const paths = await agentPaths("jiuwenswarm-project-lock-");
+    try {
+      const prepared = await solver.prepare(session, attemptContext(paths));
+      await prepared.solve({ id: "test:0", prompt: "hello" }, attemptContext(paths)).catch(() => {});
+      const input = JSON.parse(String(solveSpec()?.input));
+      expect(input.retryProjectLock).toBe(version === "0.2.11" ? true : undefined);
+      expect(input.run).not.toHaveProperty("retryProjectLock");
+      await prepared.dispose?.(signal);
+    } finally {
+      await rm(paths.root, { recursive: true, force: true });
+    }
+  });
+
   it.each([
     { timeoutSeconds: undefined, remaining: 28_800_000, expected: 28_800 },
     { timeoutSeconds: 1200, remaining: 28_800_000, expected: 1200 },

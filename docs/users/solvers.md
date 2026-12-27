@@ -71,7 +71,7 @@ The runner sends a request over stdin with `--run-json -` and reads the answer f
 
 The JiuwenSwarm JSONL reader accepts up to 64 MiB per frame, excluding the line delimiter. The session can exceed that size across multiple frames. A malformed or oversized frame fails the solve and preserves the verified prefix. The legacy single JSON envelope remains limited to 64 MiB. See [session artifacts](reference/artifacts.md).
 
-JiuwenSwarm stages each Docker candidate after container startup. Its release and standard source installations can reuse the final image across Skill revisions. Custom build steps retain their inputs.
+JiuwenSwarm stages each Docker candidate after container startup. Its release and standard source installations can reuse the final image across Skill revisions. Custom build steps retain their inputs. With version 0.2.11, a timeout acquiring the native `projects.json` lock can trigger at most two more acquisition attempts within the solve deadline. Writes never replay.
 
 When provider usage is missing, the adapter compares the relay record, numeric checkpoint and native totals for the same solve. It retains known counts and marks incomplete coverage without summing overlapping sources or resending model calls.
 
