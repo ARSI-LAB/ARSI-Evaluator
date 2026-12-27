@@ -27,7 +27,7 @@ vi.mock("node:fs", async importOriginal => {
     },
   };
 });
-import { harness, source } from "../fixtures/engine/fakes.js";
+import { harness, rejectOnAbort, source } from "../fixtures/engine/fakes.js";
 import { runTask } from "../../src/core/execution/run-task.js";
 import { onDemand } from "../../src/core/preparation/task-preparation.js";
 import { runEngine } from "../../src/application/run-engine.js";
@@ -441,10 +441,7 @@ test.each([false, true])("verifier deadline is invalid and cleans the session af
   components.benchmark.prepare = async (...args) => ({
     ...await prepare(...args), phaseTimeoutSeconds: { verify: 0.03, ...(solveTimedOut ? { solve: 0.03 } : {}) },
   });
-  components.benchmark.verify = async (_task, _result, _session, signal) => await new Promise((_resolve, reject) => {
-    if (signal.aborted) reject(signal.reason);
-    else signal.addEventListener("abort", () => reject(signal.reason), { once: true });
-  });
+  components.benchmark.verify = async (_task, _result, _session, signal) => await rejectOnAbort(signal);
   const result = await runTask(onDemand(job), components, source, new AbortController().signal, { timeoutSeconds: 2, cleanupTimeoutMs: 1000 });
   expect(result).toMatchObject({ executionStatus: "failed", assessment: { status: "unavailable" }, result: { payload: { verdict: null } },  });
   expect(attemptTimeoutKind(result)).toBe("infrastructure");

@@ -21,7 +21,7 @@ import { renderMarkdown as renderBase } from "../../src/plugins/reporters/markdo
 function renderMarkdown(snapshot: Parameters<typeof renderBase>[0], metrics: Parameters<typeof renderBase>[1], evidenceRoot = "") {
   return renderBase(snapshot, metrics, evidenceRoot, contribution.sections({ snapshot, metrics, evidenceRoot }), contribution.labels);
 }
-import { harness, source } from "../fixtures/engine/fakes.js";
+import { harness, rejectOnNextAbort, source } from "../fixtures/engine/fakes.js";
 import { storeRun, fixtureTrajectory } from "../fixtures/results/store-fixture.js";
 
 const fixtures: { root: string; value: ReturnType<typeof harness> }[] = [];
@@ -40,7 +40,7 @@ async function fixture(options: Parameters<typeof harness>[1] = {}) {
 }
 async function untilAborted(signal: AbortSignal) {
   if (signal.aborted) throw signal.reason;
-  await new Promise<void>((_resolve, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
+  return await rejectOnNextAbort(signal);
 }
 
 test.each([
@@ -251,8 +251,7 @@ test.each(["partial", "missing-session", "missing-trajectory", "export-failure"]
         await writeFile(join(context.paths.execution, "trajectory.json"), fixtureTrajectory([1], context.key));
       if (evidence !== "missing-session")
         await writeFile(join(context.paths.execution, "session.jsonl"), '{"fixture":true}\n');
-      await untilAborted(context.signal);
-      throw new Error("unreachable");
+      return await untilAborted(context.signal);
     };
     const result = await runEngine({ ...value, signal: new AbortController().signal });
     const record = result.records[0]!;

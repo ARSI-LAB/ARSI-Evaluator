@@ -99,3 +99,11 @@ export function harness(root: string, options: { fail?: string | readonly string
   return { components, config, events, inputs, entered,
     async dispose() { await store.close(); await rm(join(root, "workspaces"), { recursive: true, force: true }); } };
 }
+
+export function rejectOnNextAbort(signal: AbortSignal): Promise<never> {
+  return new Promise<never>((_resolve, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
+}
+
+export function rejectOnAbort(signal: AbortSignal): Promise<never> {
+  return signal.aborted ? Promise.reject(signal.reason) : rejectOnNextAbort(signal);
+}
