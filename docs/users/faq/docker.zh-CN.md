@@ -8,6 +8,10 @@
 
 本页 Shell 命令在 Evaluator 仓库根目录执行，YAML 片段合入实际实验配置。
 
+## Windows 上传时如何保持 Harness 资源摘要一致？
+
+从 Windows 客户端上传普通文件到 Linux 容器时，Evaluator 会去除 `docker cp` 额外添加的执行位。普通覆盖操作保留目标文件已有的权限。从 Linux 或 WSL 上传新文件时保留源文件的执行位。运行时在安装前仍会校验资源摘要。
+
 ## 如何配置镜像下载源和代理？
 
 使用独立的网络 YAML，通过 `--network network.yaml` 传入。`docker.pull.method` 选择 Docker 原生拉取或 Registry API 下载，`docker.mirrors` 指定要使用的 Registry 镜像源。要为指定题库从 ModelScope 或 Hugging Face 下载任务镜像，设置 `docker.benchmarks`。
