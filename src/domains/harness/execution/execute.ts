@@ -192,7 +192,7 @@ async function runSteps(
         else {
           const next = createAttemptStep(task);
           await stage("transfer", async (active, activity) => {
-            await clearStepOutputs(paths.root);
+            await clearStepOutputs(paths.root, task.solveEnv.sharedLogs);
             active.throwIfAborted();
             // Until the previous outputs are cleared, only the previous step owns them.
             step = next;

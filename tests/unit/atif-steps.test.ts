@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { expect, test } from "vitest";
 import { archiveStep, clearStepOutputs, combineStepTrajectories, sumStepSolves } from "../../src/domains/harness/execution/step-evidence.js";
@@ -7,6 +7,28 @@ import { collectAttemptAccounting } from "../../src/domains/harness/execution/at
 import { readAtif } from "../../src/core/artifacts/read-atif.js";
 import { TrajectoryWriter } from "../../src/core/artifacts/trajectory.js";
 import { storeRecord } from "../fixtures/results/store-fixture.js";
+
+test("step cleanup keeps shared log mount points but removes all previous evidence", async () => {
+  await mkdir(resolve(".scratch"), { recursive: true });
+  const root = await mkdtemp(resolve(".scratch/step-logs-"));
+  try {
+    const logs = join(root, "logs");
+    const mounts = [join(logs, "agent"), join(logs, "verifier")];
+    for (const path of [...mounts, join(logs, "artifacts")]) {
+      await mkdir(path, { recursive: true });
+      await writeFile(join(path, "previous"), "private");
+    }
+    const inodes = await Promise.all(mounts.map(async path => (await stat(path)).ino));
+    await clearStepOutputs(root, true);
+    expect((await readdir(logs)).sort()).toEqual(["agent", "verifier"]);
+    for (const [index, path] of mounts.entries()) {
+      expect((await stat(path)).ino).toBe(inodes[index]);
+      expect(await readdir(path)).toEqual([]);
+    }
+    await clearStepOutputs(root);
+    expect(await readdir(logs)).toEqual([]);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
 
 test("multi-step attempts keep independent documents and combine numbered steps and measured usage", async () => {
   await mkdir(resolve(".scratch"), { recursive: true });
