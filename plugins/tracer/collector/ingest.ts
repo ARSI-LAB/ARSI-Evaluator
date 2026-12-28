@@ -81,13 +81,9 @@ export function spoolRead(path: string): { session: string | null; docs: string[
   } catch {
     header = false;
   }
-  if (header) {
-    for (const line of lines) if (line.trim()) docs.push(line);
-    return { session, docs };
-  }
-  if (first.trim()) docs.push(first);
+  if (!header && first.trim()) docs.push(first);
   for (const line of lines) if (line.trim()) docs.push(line);
-  return { session: null, docs };
+  return { session, docs };
 }
 
 export function deadLetter(line: string, reason: string): void {
@@ -295,32 +291,22 @@ export async function handleDoc(sessionHint: string | null, doc: unknown): Promi
   let session: string;
   let seq: number | null;
   let data: unknown;
-  let eventId: string | null = null;
-  let ctx: Obj = {};
-  let kind: string;
   if ("data" in obj && ("session" in obj || "seq" in obj)) {
     session = sessionHint || String(obj.session ?? "default");
     seq = typeof obj.seq === "number" ? obj.seq : null;
     data = obj.data;
-    eventId = typeof obj.event_id === "string" ? obj.event_id : null;
-    ctx = {
-      epoch: obj.epoch,
-      candidate_id: obj.candidate_id,
-      parent_id: obj.parent_id,
-    };
-    kind = explicitKind ?? guessKind(data);
   } else {
     session = sessionHint || inferSession(obj) || "default";
     seq = null;
     data = obj;
-    eventId = typeof obj.event_id === "string" ? obj.event_id : null;
-    ctx = {
-      epoch: obj.epoch,
-      candidate_id: obj.candidate_id,
-      parent_id: obj.parent_id,
-    };
-    kind = explicitKind ?? guessKind(obj);
   }
+  const eventId = typeof obj.event_id === "string" ? obj.event_id : null;
+  const ctx = {
+    epoch: obj.epoch,
+    candidate_id: obj.candidate_id,
+    parent_id: obj.parent_id,
+  };
+  const kind = explicitKind ?? guessKind(data);
   if (!KNOWN_KINDS.has(kind)) {
     RT.st.metrics.unknown_kind_lines += 1;
     deadLetter(JSON.stringify(obj), "Unknown document kind");
