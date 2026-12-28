@@ -1,6 +1,5 @@
 import { mkdtemp, mkdir, readFile, writeFile, cp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join, delimiter } from "node:path";
+import { join, delimiter, resolve } from "node:path";
 import { spawn } from "node:child_process";
 import { afterEach, expect, test } from "vitest";
 
@@ -8,7 +7,8 @@ const roots: string[] = [];
 afterEach(async () => { await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
 
 async function fixture(): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "evaluator-checkout-build-")); roots.push(root);
+  await mkdir(".scratch", { recursive: true });
+  const root = await mkdtemp(resolve(".scratch/evaluator-checkout-build-")); roots.push(root);
   for (const dir of ["src", "scripts", "dist", "bin", "src/infrastructure/ray/python", "src/application/ray/entries", "src/domains/harness/verifiers/python/runtime", "src/runtimes/pi/assets", "src/runtimes/dsh/assets", "src/runtimes/deepagents/assets", "src/runtimes/dify/assets", "src/runtimes/jiuwenswarm/assets", "src/runtimes/shared/assets", "src/domains/harness/benchmarks/profiles", "src/domains/inference-engine/benchmarks/profiles", "src/domains/operator/benchmarks/profiles"]) await mkdir(join(root, dir), { recursive: true });
   await writeFile(join(root, "package.json"), JSON.stringify({ type: "module" }));
   await writeFile(join(root, "package-lock.json"), JSON.stringify({ packages: { "": {} } }));
@@ -54,7 +54,7 @@ async function fixture(): Promise<string> {
   for (const name of ["jobs-entry", "jobs-gateway", "jobs-retry-entry"]) await writeFile(join(root, `src/application/ray/entries/${name}.mjs`), "export {};\n");
   for (const name of ["cli-bootstrap.mjs", "package-runtime.mjs"]) await cp(new URL(`../../scripts/${name}`, import.meta.url), join(root, `scripts/${name}`));
   await cp(new URL("../../scripts/checkout-build.mjs", import.meta.url), join(root, "scripts/checkout-build.mjs")).catch((error: NodeJS.ErrnoException) => { if (error.code !== "ENOENT") throw error; });
-  await cp(join(root, "scripts/cli-bootstrap.mjs"), join(root, "dist/cli.js"));
+  for (const file of ["cli.js", "cli/process.js"]) await cp(new URL(`../../dist/${file}`, import.meta.url), join(root, "dist", file));
   await writeFile(join(root, "scripts/source-fingerprint.mjs"), 'export async function sourceFingerprint() { return "new"; }\n');
   await writeFile(join(root, "dist/source-provenance.json"), '{"digest":"old"}');
   await writeFile(join(root, "bin/pnpm"), `#!${process.execPath}
