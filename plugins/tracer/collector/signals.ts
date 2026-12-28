@@ -1,6 +1,9 @@
 /** Deterministic rule engine producing OptFeedback signals without any LLM call. */
 import { type Lang, msg } from "./i18n.js";
 import { round } from "./num.js";
+import type { ModelRequest } from "arsi-evaluator";
+import { toolStats } from "./tool-metrics.js";
+import { afterLastOutput } from "./model-metrics.js";
 
 export const ERR_STATUS = new Set(["error", "failed", "failure", "timeout", "timed-out"]);
 const SEV_ORDER: Record<string, number> = { high: 0, medium: 1, low: 2 };
@@ -85,7 +88,54 @@ function stepFn(step: Obj): string {
   return String(ancestry.function_name ?? step.source ?? "step");
 }
 
-function outcomeSignals(population: Obj, outcomes: Obj[], out: Signal[], lang: Lang): void {
+type Timings = Iterable<{ task: string; attempt: string; request: ModelRequest }>;
+
+// A single attempt gives timing evidence, not a capacity diagnosis.
+function describeAttempt(row: Obj, traces: Obj[], timings: Timings | undefined, lang: Lang): Signal {
+  const stage = asObject(row.stage_ms), phase = asObject(row.phase_ms);
+  const evidence: Obj = { tasks: 1, task_id: row.task_id, attempt_id: row.attempt_id, latency_ms: row.latency_ms };
+  const details: string[] = [];
+  const add = (key: string, en: string, zh: string, value: unknown) => {
+    if (!isNumber(value)) return;
+    evidence[key] = value;
+    details.push(msg(lang, en, zh) + " " + (value < 1000 ? Math.round(value) + " ms" : (value / 1000).toFixed(2) + " s"));
+  };
+  add("environment_ms", "Environment", "环境准备", phase.environment);
+  add("solve_ms", "Solve", "求解", stage.solve);
+  add("verify_ms", "Verification", "验证", stage.verify);
+  let slowest: ModelRequest | undefined;
+  for (const { task, attempt, request } of timings ?? []) {
+    if (task !== row.task_id || attempt !== row.attempt_id || request.durationMs === undefined) continue;
+    if (request.durationMs > (slowest?.durationMs ?? -1)) slowest = request;
+  }
+  if (slowest) {
+    evidence.request_id = slowest.id;
+    if (slowest.piTurn) details.push(msg(lang, `Call #${slowest.piTurn}`, `第 ${slowest.piTurn} 次调用`));
+    add("longest_request_ms", "Longest request", "最长请求", slowest.durationMs);
+    add("ttft_ms", "TTFT", "首输出", slowest.ttftMs);
+    if (slowest.durationMs !== undefined && slowest.ttftMs !== undefined)
+      add("after_first_ms", "After first output", "首输出后", slowest.durationMs - slowest.ttftMs);
+    add("max_gap_ms", "Longest output gap", "该请求最长输出间隔", slowest.maxGapMs);
+    add("after_last_output_ms", "Last output to end", "末次输出至结束", afterLastOutput(slowest));
+    evidence.request_status = slowest.status;
+    if (slowest.status !== "completed")
+      details.push(msg(lang, "Request did not complete successfully", "该请求未成功完成"));
+  }
+  const trace = traces.find(item => item.kind === "trajectory" && item.session === row.attempt_id &&
+    asObject(asObject(item.payload).extra).task_id === row.task_id);
+  if (trace) {
+    const tools = toolStats(asObject(trace.payload).steps);
+    if (tools.some(tool => tool.timed)) add("tool_ms", "Timed tools combined", "已计时工具累计",
+      tools.reduce((n, tool) => n + tool.durationMs, 0));
+  }
+  return sig("low", "harness", "latency",
+    msg(lang, "One measured task · timing breakdown", "单题实测 · 耗时分解"),
+    msg(lang, "Review the recorded stages and requests. Collect more samples before attributing a cause.",
+      "结合执行阶段和请求明细定位等待时间。单题无法判定服务端瓶颈。"),
+    evidence, details.join(" · "));
+}
+
+function outcomeSignals(population: Obj, outcomes: Obj[], out: Signal[], lang: Lang, traces: Obj[], timings?: Timings): void {
   const successRate = population.success_rate;
   if (outcomes.length > 0 && isNumber(successRate) && successRate < SUCCESS_RATE_MIN) {
     const failed = outcomes.filter(outcome => outcome.success != null && !outcome.success).map(outcome => outcome.task_id);
@@ -97,8 +147,8 @@ function outcomeSignals(population: Obj, outcomes: Obj[], out: Signal[], lang: L
         msg(lang, `Success rate ${(successRate * 100).toFixed(1)}%`, `成功率 ${(successRate * 100).toFixed(1)}%`),
         msg(
           lang,
-          "Inspect failed task trajectories; fix tool calls and the retry policy first",
-          "抽查失败任务的轨迹，优先修工具调用与重试策略",
+          "Compare the public task, submitted result and verification evidence on failed attempts.",
+          "对照未通过题目的公开要求、提交结果和验证证据。",
         ),
         { tasks: population.tasks, success_samples: population.success_samples, success_rate: successRate,
           metric: "success_rate", failed_tasks: failed.slice(0, 10) },
@@ -112,17 +162,20 @@ function outcomeSignals(population: Obj, outcomes: Obj[], out: Signal[], lang: L
   }
 
   const p95 = population.p95_latency_ms;
-  if (isNumber(p95) && p95 >= P95_LATENCY_MS_MAX) {
+  const only = outcomes.length === 1 ? outcomes[0] : undefined;
+  if (only && isNumber(only.latency_ms) && (only.harnessOutcome || isNumber(asObject(only.stage_ms).solve))) {
+    out.push(describeAttempt(only, traces, timings, lang));
+  } else if (isNumber(p95) && p95 >= P95_LATENCY_MS_MAX && Number(population.latency_samples) > 1) {
     out.push(
       sig(
         "medium",
-        "infra",
+        "harness",
         "latency",
         msg(lang, `P95 latency ${p95.toFixed(0)} ms`, `P95 时延 ${p95.toFixed(0)} ms`),
         msg(
           lang,
-          "Check queueing and prefill concurrency; scale out or lower the batch cap if needed",
-          "检查排队与 prefill 并发，必要时扩容或调低 batch 上限",
+          "Compare slow attempts by stage, request duration and time to first output.",
+          "对比慢样本各阶段耗时、模型请求时长和首输出等待。",
         ),
         { p50_latency_ms: population.p50_latency_ms, p95_latency_ms: p95, metric: "p95_latency_ms" },
         `P50 ${Number(population.p50_latency_ms ?? 0).toFixed(0)} ms / P95 ${p95.toFixed(0)} ms`,
@@ -132,7 +185,7 @@ function outcomeSignals(population: Obj, outcomes: Obj[], out: Signal[], lang: L
 
   const tasks = Number(population.tasks ?? 0);
   const cost = population.cost_usd;
-  if (tasks > 0 && isNumber(cost) && cost / tasks > COST_PER_TASK_MAX) {
+  if (tasks > 1 && isNumber(cost) && cost / tasks > COST_PER_TASK_MAX) {
     out.push(
       sig(
         "medium",
@@ -150,17 +203,17 @@ function outcomeSignals(population: Obj, outcomes: Obj[], out: Signal[], lang: L
   }
 
   const stepsMean = population.steps_mean;
-  if (isNumber(stepsMean) && stepsMean > STEPS_MEAN_MAX) {
+  if (tasks > 1 && isNumber(stepsMean) && stepsMean > STEPS_MEAN_MAX) {
     out.push(
       sig(
         "medium",
         "harness",
         "efficiency",
-        msg(lang, `${stepsMean.toFixed(1)} steps per trajectory on average`, `平均 ${stepsMean.toFixed(1)} 步/轨迹`),
+        msg(lang, `${stepsMean.toFixed(1)} steps per trajectory on average`, `每条轨迹平均 ${stepsMean.toFixed(1)} 步`),
         msg(
           lang,
-          "Tighten prompts and the tool set to cut wasted exploration",
-          "收敛提示词与工具集，减少无效探索步",
+          "Inspect repeated actions and tool failures in long traces.",
+          "检查长轨迹中是否有重复操作或工具失败。",
         ),
         {
           steps_mean: stepsMean,
@@ -193,7 +246,6 @@ function stepSignals(traces: Obj[], out: Signal[], lang: Lang): void {
           step_id: step.step_id,
           function: stepFn(step),
           status,
-          error: invocation.error,
         });
       }
       const [start, end] = stepSpan(step);
@@ -231,8 +283,8 @@ function stepSignals(traces: Obj[], out: Signal[], lang: Lang): void {
         ),
         msg(
           lang,
-          "Group failures by function; add retries, fallbacks and upfront validation",
-          "按 function 聚合失败原因，补重试/降级和前置校验",
+          "Review the failed step and check whether a later retry succeeded",
+          "查看失败步骤及后续是否重试、是否恢复",
         ),
         {
           total_steps: totalSteps,
@@ -268,8 +320,8 @@ function stepSignals(traces: Obj[], out: Signal[], lang: Lang): void {
             msg(lang, `${topFn} takes ${(share * 100).toFixed(0)}% of total time`, `${topFn} 占全程 ${(share * 100).toFixed(0)}%`),
             msg(
               lang,
-              "Split or parallelize this step to reduce serial waiting",
-              "拆分或并行化该步骤，减少串行等待",
+              "Inspect the slowest occurrence and its dependencies.",
+              "核对耗时最长的步骤及其依赖。",
             ),
             {
               function: topFn,
@@ -374,9 +426,9 @@ function summarySignals(traces: Obj[], out: Signal[], lang: Lang): void {
   }
 }
 
-export function buildSignals(traces: Obj[], outcomes: Obj[], population: Obj, lang: Lang = "en"): Signal[] {
+export function buildSignals(traces: Obj[], outcomes: Obj[], population: Obj, lang: Lang = "en", timings?: Timings): Signal[] {
   const out: Signal[] = [];
-  outcomeSignals(population ?? {}, outcomes ?? [], out, lang);
+  outcomeSignals(population ?? {}, outcomes ?? [], out, lang, traces, timings);
   stepSignals(traces ?? [], out, lang);
   summarySignals(traces ?? [], out, lang);
   out.sort((a, b) => (SEV_ORDER[a.severity] ?? 9) - (SEV_ORDER[b.severity] ?? 9));

@@ -2,11 +2,21 @@ function buildFromSummary(s){
   const inf={title:tr("Inference Metrics"),cards:[],bars:[]},hw={title:tr("Hardware Metrics"),cards:[],bars:[]};
   const p=s.profiling||s.profiling_metrics||s.metrics||{};
   const card=(a,l,st,u,key)=>{if(st&&st.mean!=null)a.push({label:l,value:fv(st.mean),unit:u,key,sub:`p50 ${fv(st.p50)} · p95 ${fv(st.p95)} · p99 ${fv(st.p99)}${st.count!=null?" · n="+st.count:""}`});};
-  const prof=[];card(prof,"TTFT",p.ttft,"ms","ttft");card(prof,"ITL",p.itl,"ms","itl");card(prof,"Request Latency",p.requestLatency,"ms","requestLatency");
+  const prof=[];
+  for(const [key,title,unit] of [["ttfo","TTFO","ms"],["tpot","TPOT","ms"],["requestThroughput",tr("Request throughput"),"req/s"],
+      ["interactivity",tr("Interactivity"),"tok/s/user"],["fullResponseInteractivity",tr("Full response interactivity"),"tok/s/user"]])
+    card(prof,title,p[key],unit,key);
+  for(const key of ["requests","errors","inputTokens","outputTokens","duration"])
+    if(p[key]?.mean!=null)prof.push({label:tr(({requests:"Requests",errors:"Errors",inputTokens:"Input tokens",outputTokens:"Output tokens",duration:"Duration"})[key]),
+      key,value:fv(p[key].mean),unit:key==="duration"?"s":""});
+  const net=s.networkLatency;
+  if(net?.rttMs!=null)prof.push({label:"RTT",value:fv(net.rttMs),unit:"ms"});
+  if(net?.adjusted)for(const [k,title] of [["ttft","TTFT"],["ttfo","TTFO"],["requestLatency","E2E"]])
+    card(prof,tr("RTT adjusted")+" · "+title,net.adjusted[k],"ms","adjusted_"+k);
+  card(prof,"TTFT",p.ttft,"ms","ttft");card(prof,"ITL",p.itl,"ms","itl");card(prof,"Request Latency",p.requestLatency,"ms","requestLatency");
   card(prof,"Input Throughput",p.inputThroughput,"tok/s","inputThroughput");card(prof,"Output Throughput",p.outputThroughput,"tok/s","outputThroughput");
   const srcs=(s.telemetry&&s.telemetry.sources)||[],cache=[];
-  const v=srcs.find(x=>x.kind==="vllm");
-  if(v){const m=seriesMap(v),kv=m["vllm:kv_cache_usage_perc"]||m["vllm:gpu_cache_usage_perc"];
+  for(const v of srcs.filter(x=>x.kind==="vllm")){const m=seriesMap(v),kv=m["vllm:kv_cache_usage_perc"]||m["vllm:gpu_cache_usage_perc"];
     if(kv&&kv.mean!=null)cache.push({label:"KV Cache Usage",value:fv(kv.unit==="ratio"?kv.mean*100:kv.mean),unit:"%",sub:`min ${fv(kv.min)} · max ${fv(kv.max)}`});
     const hi=m["vllm:prefix_cache_hits"],qu=m["vllm:prefix_cache_queries"];
     if(hi&&qu&&hi.total!=null&&qu.total>0)cache.push({label:"Prefix Cache Hit Rate",value:fv(hi.total/qu.total*100),unit:"%",key:"cache_hit",sub:`${fv(hi.total)} / ${fv(qu.total)} tokens`});}
@@ -14,12 +24,13 @@ function buildFromSummary(s){
   const lit=[];[['TTFT','ttft'],['ITL','itl'],['Req Latency','requestLatency']].forEach(([nm,k])=>{const st=p[k];if(!st)return;['p50','p95','p99'].forEach(key=>{if(st[key]!=null)lit.push({label:nm+' '+key,value:st[key],color:PAL[lit.length%7]});});});
   bars(inf.bars,tr("Latency percentiles"),"ms",lit);
   bars(inf.bars,tr("Throughput"),"tok/s",[{label:tr("Input"),value:meanOf(p.inputThroughput),color:PAL[0]},{label:tr("Output"),value:meanOf(p.outputThroughput),color:PAL[1]},{label:tr("Total"),value:meanOf(p.totalThroughput),color:PAL[2],key:"throughput"}]);
-  const a=srcs.find(x=>x.kind==="ascend");
-  if(a){const m=seriesMap(a),push=(l,k,u)=>{const x=m[k];if(x&&x.mean!=null)hw.cards.push({label:l,value:fv(x.mean),unit:u,key:k,sub:`min ${fv(x.min)} · max ${fv(x.max)}`});};
+  for(const [idx,a] of srcs.filter(x=>x.kind==="ascend").entries()){
+    const id=deviceLabel(a,idx);
+    const m=seriesMap(a),push=(l,k,u)=>{const x=m[k];if(x&&x.mean!=null)hw.cards.push({label:id+" · "+l,value:fv(x.mean),unit:u,key:k,sub:`min ${fv(x.min)} · max ${fv(x.max)}`});};
     push(tr("NPU Utilization"),"ascend_npu_utilization_percent","%");push(tr("AI Core Utilization"),"ascend_npu_aicore_utilization_percent","%");
     push(tr("HBM Usage"),"ascend_npu_hbm_usage_percent","%");push(tr("HBM Bandwidth"),"ascend_npu_hbm_bandwidth_percent","%");
     push(tr("HBM Capacity"),"ascend_npu_hbm_capacity_megabytes","MB");push(tr("Power"),"ascend_npu_power_watts","W");push(tr("Temperature"),"ascend_npu_temperature_celsius","°C");
-    bars(hw.bars,tr("Utilization (mean)"),"%",[{label:"NPU",value:meanOf(m["ascend_npu_utilization_percent"]),color:PAL[0]},{label:"AI Core",value:meanOf(m["ascend_npu_aicore_utilization_percent"]),color:PAL[4]},{label:"HBM",value:meanOf(m["ascend_npu_hbm_usage_percent"]),color:PAL[1]},{label:"HBM BW",value:meanOf(m["ascend_npu_hbm_bandwidth_percent"]),color:PAL[2]}]);}
+    bars(hw.bars,id+" · "+tr("Utilization (mean)"),"%",[{label:"NPU",value:meanOf(m["ascend_npu_utilization_percent"]),color:PAL[0]},{label:"AI Core",value:meanOf(m["ascend_npu_aicore_utilization_percent"]),color:PAL[4]},{label:"HBM",value:meanOf(m["ascend_npu_hbm_usage_percent"]),color:PAL[1]},{label:"HBM BW",value:meanOf(m["ascend_npu_hbm_bandwidth_percent"]),color:PAL[2]}]);}
   // Measurement trust: when sampling is incomplete or incomparable the numbers still look good but the conclusion is void, so it gets its own block before them
   const L=x=>Array.isArray(x)?x.filter(Boolean):(x?[String(x)]:[]),trust=[],SEP=tr("; ");
   if(typeof s.comparable==="boolean")
@@ -42,7 +53,7 @@ function buildFromSummary(s){
   srcs.forEach(src=>{
     const label=src.kind==="vllm"?tr("vLLM samples"):src.kind==="ascend"?tr("NPU samples"):tr("{kind} samples",{kind:(src.kind||tr("unknown"))});
     const bits=[];
-    if(src.deviceId!=null)bits.push(tr("device {id}",{id:src.deviceId}));
+    if(src.deviceId!=null)bits.push(deviceLabel(src));
     if(src.samples!=null)bits.push(tr("{n} samples",{n:fmtNum(src.samples)}));
     const miss=L(src.missingMetrics);
     if(miss.length)bits.push(tr("{n} metrics missing: {list}{more}",{n:miss.length,list:miss.slice(0,3).join(tr(", ")),more:miss.length>3?tr(" …"):""}));
@@ -73,9 +84,10 @@ function buildFromSummary(s){
 }
 // agentx standard emits one summary per concurrency level (c1/c4/c8). A single summary keeps the card layout above;
 // multiple summaries switch to a "columns = levels, rows = metrics" table with one shared trust block, so three sets of numbers do not drown each other.
-const concOf=s=>{const w=(s&&s.workload)||{},v=w.concurrency!=null?w.concurrency:(s&&s.concurrency);return typeof v==="number"?v:null;};
+const deviceLabel=(src,index=0)=>"NPU "+(src.deviceId??("#"+(index+1)))+(src.chipId!=null?" · Chip "+src.chipId:"");
+const concOf=s=>{if(typeof s?.measuredConcurrency==="number")return s.measuredConcurrency;const w=(s&&s.workload)||{},v=w.concurrency!=null?w.concurrency:(s&&s.concurrency);return typeof v==="number"?v:null;};
 const sumKeyOf=s=>{const w=(s&&s.workload)||{},c=concOf(s);
-  return [w.mode||s.metrics_phase||"single",w.variant||"",c!=null?"c"+c:"single"].join("|");};
+  return [w.mode||s.metrics_phase||"single",w.variant||"",c!=null?"c"+c:"single",s.artifactDirectory||"",s.tracerSession||""].join("|");};
 function buildFromSummaries(items){
   const list=(items||[]).filter(Boolean);
   if(list.length<=1)return buildFromSummary(list[0]||{});
@@ -83,7 +95,12 @@ function buildFromSummaries(items){
     if(x==null)return 1;if(y==null)return -1;return x-y;});
   const prof=s=>(s&&(s.profiling||s.profiling_metrics||s.metrics))||{};
   const stat=(s,k,f)=>{const x=prof(s)[k];return x&&x[f]!=null?x[f]:null;};
-  const label=s=>{const c=concOf(s);return c!=null?"c"+c:tr("single tier");};
+  const tierCounts=new Map();
+  for(const item of pts)tierCounts.set(concOf(item),(tierCounts.get(concOf(item))||0)+1);
+  const label=s=>{
+    const c=concOf(s),name=c!=null?"c"+c:tr("single tier");
+    return tierCounts.get(c)>1?name+" · "+(s.artifactDirectory||s.tracerSession||pts.indexOf(s)+1):name;
+  };
   const L=x=>Array.isArray(x)?x.filter(Boolean):(x?[String(x)]:[]);
   const tok=v=>v==null?null:(Math.abs(v)>=1e6?(v/1e6).toFixed(2)+"M":Math.abs(v)>=1e3?(v/1e3).toFixed(1)+"k":String(Math.round(v)));
   // Units move into the row label so cells hold numbers only. Inline mini bars normalize to the row max
@@ -107,6 +124,11 @@ function buildFromSummaries(items){
     cols:pts.map(label),
     rows:[
       row(tr("Requests"),s=>stat(s,"requests","mean"),null,"requests"),
+      row(tr("Errors"),s=>stat(s,"errors","mean"),null,"errors"),
+      row(tr("Request throughput")+" (req/s)",s=>stat(s,"requestThroughput","mean"),null,"requestThroughput"),
+      ...["ttfo","tpot"].flatMap(k=>["p50","p95","p99"].map(q=>row(k.toUpperCase()+" "+q+" (ms)",s=>stat(s,k,q),null,k+"_"+q))),
+      row("RTT (ms)",s=>s.networkLatency?.rttMs),
+      ...["ttft","ttfo","requestLatency"].map(k=>row(tr("RTT adjusted")+" "+k.toUpperCase()+" p95 (ms)",s=>s.networkLatency?.adjusted?.[k]?.p95)),
       row("TTFT mean (ms)",s=>stat(s,"ttft","mean"),v=>v==null?null:Math.round(v),"ttft_mean"),
       row("TTFT p95 (ms)",s=>stat(s,"ttft","p95"),v=>v==null?null:Math.round(v),"ttft_p95"),
       row("ITL mean (ms)",s=>stat(s,"itl","mean"),v=>v==null?null:+v.toFixed(1),"itl_mean"),
@@ -156,8 +178,8 @@ function buildFromSummaries(items){
     const rank=v=>({complete:0,partial:1,unavailable:2})[v]??-1;
     const worst=list_.slice().sort((a,b)=>rank(b.src.status)-rank(a.src.status))[0];
     const samples=list_.reduce((a,x)=>a+(x.src.samples||0),0);
-    const devices=[...new Set(list_.map(x=>x.src.deviceId).filter(v=>v!=null))];
-    const bits=[tr("tier status: {list}",{list:list_.map(x=>x.label+" "+statusCN(x.src.status)).join(" · ")})];
+    const devices=[...new Set(list_.filter(x=>x.src.deviceId!=null).map(x=>deviceLabel(x.src)))];
+    const bits=[tr("tier status: {list}",{list:[...new Set(list_.map(x=>x.label+" "+statusCN(x.src.status)))].join(" · ")})];
     if(samples)bits.push((dirs.size>1?tr("{n} tiers total ",{n:dirs.size}):"")+tr("{n} samples",{n:fmtNum(samples)}));
     if(devices.length)bits.push(tr("device {id}",{id:devices.join(tr(", "))}));
     if(own.length)bits.push(tr("{n} error kinds: {list}",{n:own.length,list:own.join(SEP)}));
@@ -179,9 +201,8 @@ function buildFromSummaries(items){
   const hw={title:tr("Hardware Metrics"),subtitle,cards:[],bars:[],table:null};
   const hasHw=pts.some(s=>((s.telemetry&&s.telemetry.sources)||[]).some(x=>x.kind==="ascend"&&(x.series||[]).length));
   if(hasHw){
-    const get=(s,k)=>{const src=((s.telemetry&&s.telemetry.sources)||[]).find(x=>x.kind==="ascend");
-      const m=seriesMap(src);return m[k]&&m[k].mean!=null?m[k].mean:null;};
-    hw.table={cols:pts.map(label),rows:[
+    const devices=pts.flatMap(s=>(s.telemetry?.sources||[]).filter(x=>x.kind==="ascend").map((src,i)=>({label:label(s)+" · "+deviceLabel(src,i),m:seriesMap(src)})));
+    hw.table={cols:devices.map(item=>item.label),rows:[
       [tr("NPU Utilization (%)"),"ascend_npu_utilization_percent"],
       [tr("AI Core Utilization (%)"),"ascend_npu_aicore_utilization_percent"],
       [tr("HBM Usage (%)"),"ascend_npu_hbm_usage_percent"],
@@ -189,7 +210,9 @@ function buildFromSummaries(items){
       [tr("HBM Capacity (MB)"),"ascend_npu_hbm_capacity_megabytes"],
       [tr("Power (W)"),"ascend_npu_power_watts"],
       [tr("Temperature (°C)"),"ascend_npu_temperature_celsius"],
-    ].map(([name,k])=>row(name,s=>get(s,k),null,k))};
+    ].map(([name,k])=>({label:name,key:k,cells:devices.map(({m})=>{
+      const raw=m[k]?.mean??null;return {raw,text:raw==null?null:fv(raw)};
+    })}))};
   }
   return{inf,hw};
 }
@@ -203,8 +226,8 @@ function agentxRun(){
 }
 const METRIC_EMPTY_TITLE=()=>tr("No metrics");
 const METRIC_EMPTY_BODY=()=>agentxRun()
-  ?tr("This epoch reported no inference metrics (TTFT / ITL / throughput) or hardware metrics (NPU / HBM / power). The evaluator returns agentx-summary.json when a run finishes; it appears here after import.")
-  :tr("This run reported no inference or hardware metrics. Those metrics are collected by AgentX profiling runs; this run's agent and tool steps are on the Trajectory tab.");
+  ?tr("No inference or hardware metrics are available for this run. Import agentx-summary.json when the run finishes.")
+  :tr("No inference or hardware metrics were recorded for this run. Open Trajectory to see the agent and tool steps.");
 function trustHTML(tre){
   if(!tre||!tre.length)return "";
   const issue=tre.filter(t=>t.cls==="bad"||t.cls==="warn").length;
@@ -235,11 +258,42 @@ function metricBodyHTML(m){
     h+=`<div class="bars"><h4>${esc(g.title)} <span style="text-transform:none">(${esc(g.unit||'')})</span></h4>`+g.items.map(i=>`<div class="bar-row"${i.key?' data-metric="'+esc(i.key)+'"':''}><div class="bl">${esc(i.label)}</div><div class="bt"><div class="bf" style="width:${(Math.abs(i.value)/mx*100).toFixed(1)}%;background:${i.color||PAL[0]}"></div></div><div class="bv">${esc(fv(i.value))}</div></div>`).join('')+'</div>';});
   return h;
 }
+// Preserve distinct endpoint, device and chip series, including queue depth,
+// preemption counters and warmup-only measurements.
+function telemetryDetails(items){
+  let html="";
+  for(const item of items){
+    const level=concOf(item),parts=[level==null?"":"c"+level,item.artifactDirectory,item.tracerSession].filter(Boolean);
+    for(const [index,source] of (item.telemetry?.sources||[]).entries()){
+      const name=source.kind==="ascend"?deviceLabel(source,index):"vLLM #"+(index+1);
+      for(const warm of [false,true]){
+        const series=(warm?source.warmupSeries:source.series)||[];
+        if(!series.length)continue;
+        const window=warm?source.warmupWindow:source.window;
+        const span=window?.endNs&&window?.startNs?(Number(window.endNs)-Number(window.startNs))/1e9:null;
+        const title=[...parts,name,warm?tr("Warmup"):tr("Measurement"),"n="+((warm?source.warmupSamples:source.samples)??"—"),
+          span==null?"":fv(span)+"s",statusCN(source.status)].filter(Boolean).join(" · ");
+        const headings=[tr("Metric"),tr("Unit"),tr("Mean"),"Min","Max",tr("Total"),tr("Rate")];
+        const rows=series.map(x=>{
+          const labels=Object.entries(x.labels||{}).filter(([k])=>["device","device_id","chip","chip_id","engine","rank"].includes(k))
+            .map(([k,v])=>k+"="+v).join(" ");
+          return '<tr><td>'+esc(x.metric)+(labels?" · "+esc(labels):"")+'</td><td>'+esc(x.unit)+'</td>'+
+            [x.mean,x.min,x.max,x.total,x.rate].map(v=>'<td>'+esc(fv(v))+'</td>').join("")+'</tr>';
+        });
+        html+='<details class="ob-card" '+(warm?"":"open")+'><summary>'+esc(title)+'</summary>'+
+          '<div class="ob-scroll"><table class="ob-table"><thead><tr>'+headings.map(x=>'<th>'+esc(x)+'</th>').join("")+
+          '</tr></thead><tbody>'+rows.join("")+'</tbody></table></div></details>';
+      }
+    }
+  }
+  return html;
+}
 function renderMetrics(){
   const m=METRICS||{inf:null,hw:null},el=$("#metpane");if(!el)return;
   const infBody=metricBodyHTML(m.inf),hwBody=metricBodyHTML(m.hw);
   const tre=(m.inf&&m.inf.trust)||[];
-  if(!infBody&&!hwBody&&!tre.length){
+  const telemetry=telemetryDetails([...SUMMARIES.values()]);
+  if(!infBody&&!hwBody&&!tre.length&&!telemetry){
     el.innerHTML='<div class="emptyfull">'+emptyHTML(METRIC_EMPTY_TITLE(),METRIC_EMPTY_BODY())+'</div>';return;}
   const sub=(m.inf&&m.inf.subtitle)||(m.hw&&m.hw.subtitle)||"";
   const srcNote=(METRICS_RAW&&METRICS_RAW.kind==="agentx")
@@ -249,5 +303,7 @@ function renderMetrics(){
   h+=trustHTML(tre);
   if(infBody)h+='<h4 class="msec">'+tr("Inference Metrics")+'</h4>'+infBody;
   if(hwBody)h+='<h4 class="msec">'+tr("Hardware Metrics")+'</h4>'+hwBody;
+  h+=telemetry;
   el.innerHTML=h;
+  if(typeof observationView!=="undefined")observationView.render();
 }

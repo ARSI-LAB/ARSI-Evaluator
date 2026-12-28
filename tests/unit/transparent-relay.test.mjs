@@ -32,6 +32,7 @@ test("the relay forwards native bytes before a complete SSE event and observes c
   const last = Buffer.from('\"}\r\n\r\ndata: invalid\n\ndata: ' + JSON.stringify({ id: "observed", usage }) + '\n\ndata: [DONE]\n\n');
   const release = Promise.withResolvers();
   const received = [];
+  const requests = [];
   try {
     await fixture(async (req, res) => {
       received.push([req.url, req.headers.authorization, req.headers["x-model-option"], await buffer(req)]);
@@ -62,7 +63,10 @@ test("the relay forwards native bytes before a complete SSE event and observes c
       const counts = { inputTokens: 100, outputTokens: 20, totalTokens: 120, cacheReadTokens: 40,
         cacheWriteTokens: 10, reasoningTokens: 0 };
       expect(await relay.finish()).toEqual({ requests: 1, reported: 1, usage: { ...counts, modelUsage: { fixture: counts } } });
-    }, { outputDir: fileURLToPath(import.meta.url), onMessageUsage() { throw Error("offline observer"); } });
+      expect(requests.at(-1)).toMatchObject({ status: "completed", inputTokens: 100, outputTokens: 20,
+        cachedTokens: 40, cacheWriteTokens: 10, reasoningTokens: 0 });
+    }, { outputDir: fileURLToPath(import.meta.url), onMessageUsage() { throw Error("offline observer"); },
+      observeModelRequest: request => requests.push(request) });
   } finally { release.resolve(); }
 });
 
@@ -157,6 +161,7 @@ test("waiting for the ACP session and the CLI process shares one shutdown deadli
 
 test("the provider sees client cancellation before a usage frame", async () => {
   const cancelled = Promise.withResolvers();
+  const updates = [];
   await fixture((_req, res) => {
     res.on("close", () => cancelled.resolve());
     res.writeHead(200, { "content-type": "text/event-stream" });
@@ -166,7 +171,8 @@ test("the provider sees client cancellation before a usage frame", async () => {
     await response.body.cancel();
     await cancelled.promise;
     expect(await relay.finish()).toEqual({ requests: 1, reported: 0, usage: {} });
-  });
+    expect(updates.at(-1)?.status).toBe("cancelled");
+  }, { observeModelRequest: request => updates.push(request) });
 });
 
 test("an opted-in detached non-stream response is drained once during shutdown", async () => {

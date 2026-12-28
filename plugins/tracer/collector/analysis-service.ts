@@ -175,7 +175,7 @@ export function signalsPayload(epoch: string, lang: Lang = "en"): Obj {
     generated_at: generatedAt(),
     source: "rules",
     population: pop,
-    signals: buildSignals(traces, outcomes, pop, lang),
+    signals: buildSignals(traces, outcomes, pop, lang, RT.db.requests(epoch)),
   };
   // Profiling runs carry per-tier inference/hardware metrics instead of population data.
   if (isProfilingRun(traces)) {
@@ -268,7 +268,7 @@ export function conclusionOf(epoch: string, options: ConclusionOptions = {}): Ob
   const traces = options.traces ?? store.listTraces(epoch);
   const outcomes = options.outcomes ?? store.listOutcomes(epoch);
   const pop = options.population ?? population(traces, outcomes);
-  const signals: Obj[] = options.signals ?? buildSignals(traces, outcomes, pop, lang);
+  const signals: Obj[] = options.signals ?? buildSignals(traces, outcomes, pop, lang, store.requests(epoch));
   const { delta, matches } = options.comparison ?? compareWithParent(epoch, run, pop, outcomes, store, lang);
   const analysis = options.analysis ?? (store.getLatestAnalysis(epoch, scopeOf("epoch", lang)) as Obj | null);
   return buildConclusion(epoch, run, pop, signals, outcomes, traces, delta, matches, analysis, lang);

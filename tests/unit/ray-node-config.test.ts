@@ -33,6 +33,9 @@ test.each([undefined, true, false])("Ray carries phase limits and scoreAfterSolv
   expect(remote.safeConfig.protocolOptions?.scoreAfterSolveTimeout).toBe(scoreAfterSolveTimeout);
   expect(Object.hasOwn(remote.safeConfig.protocolOptions ?? {}, "scoreAfterSolveTimeout")).toBe(scoreAfterSolveTimeout !== undefined);
   expect(validateRemoteJob(remote, lookup)).toEqual(remote);
+  expect(remote.inlineObservations).toBeUndefined();
+  expect(validateRemoteJob({ ...remote, inlineObservations: true }, lookup).inlineObservations).toBe(true);
+  expect(() => validateRemoteJob({ ...remote, inlineObservations: "true" }, lookup)).toThrow(/inline observation/);
   for (const key of ["solveTimeoutSeconds", "verifyTimeoutSeconds"]) for (const value of [0, -1, "10", null]) {
     expect(() => validateRemoteJob({ ...remote, safeConfig: { ...remote.safeConfig, protocolOptions: { [key]: value } } }, lookup)).toThrow(key);
   }

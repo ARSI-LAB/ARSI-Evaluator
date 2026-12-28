@@ -116,7 +116,7 @@ function usage(): string {
 }
 
 function buildRouter(): Router {
-  const router = new Router();
+  const router = new Router(RT.cfg.maxBody);
   registerIngestRoutes(router);
   registerRunRoutes(router);
   registerQueryRoutes(router);
@@ -124,7 +124,10 @@ function buildRouter(): Router {
   router.get("/v1/export", async ctx => {
     const epoch = ctx.query("epoch");
     if (epoch === null || epoch === "") throw new BadRequest("epoch required");
-    return exportSnapshot(epoch, ctx.intQuery("traces", 1, 0, 1) === 1, langOfHeaders(ctx.query("lang"), ctx.req.headers["accept-language"]));
+    const redact = ctx.url.searchParams.getAll("redact");
+    if (redact.length > 1 || redact.some(value => value !== "0" && value !== "1")) throw new BadRequest("invalid redact");
+    const lang = langOfHeaders(ctx.query("lang"), ctx.req.headers["accept-language"]);
+    return exportSnapshot(epoch, ctx.intQuery("traces", 1, 0, 1) === 1, lang, redact[0] === "1" ? "public" : "full");
   });
   return router;
 }

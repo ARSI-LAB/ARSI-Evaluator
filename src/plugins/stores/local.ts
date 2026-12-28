@@ -48,7 +48,7 @@ export class StoreError extends Error {
   }
 }
 
-function safeId(value: string): string {
+export function safeId(value: string): string {
   if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/.test(value) || value.endsWith("."))
     throw new StoreError("CONFIG_INVALID", "Unsafe run or attempt ID");
   return value;
@@ -92,7 +92,7 @@ async function atomicWrite(path: string, contents: string): Promise<void> {
 function serialized(value: unknown): string {
   return JSON.stringify(value, null, 2) + "\n";
 }
-function validateRun(run: RunManifest): void {
+export function validateRun(run: RunManifest): void {
   safeId(run.runId);
   try {
     const unitIds = new Set(run.units.map(unit => unit.id));
@@ -230,6 +230,7 @@ async function reclaimDeadWriter(directory: string): Promise<void> {
 }
 
 export class LocalRunStore implements RunStore {
+  readonly supportsInlineObservations = true;
   constructor(private readonly runIndexDirectory?: string, private readonly codec?: ResultCodec) {}
 
   private validate(record: AttemptRecord, run: RunManifest) {
@@ -415,7 +416,7 @@ export class LocalRunStore implements RunStore {
             throw new StoreError("STORE_RECORD_INVALID", "Result identity/status does not match allocation");
           }
           const files = await json<FileManifest>(await checkedPath(root, "files.json"));
-          await verifyFileManifest(root, files);
+          await verifyFileManifest(root, files, record.key);
           // Bind the exact validated pair without reopening files during publication.
           evidence?.set(`${parent}/${attemptId}`, fingerprintConfig({ record, files }));
         }
@@ -484,7 +485,7 @@ export class LocalRunStore implements RunStore {
       const stat = await lstat(resultPath);
       if (stat.isFile()) throw new StoreError("STORE_CONFLICT", "Cannot overwrite committed attempt");
     }
-    await verifyFileManifest(paths.root, files);
+    await verifyFileManifest(paths.root, files, record.key);
     if ((record.collection.groups["execution-trace"]?.status ?? "not-produced") === "complete") {
       const entries = files.files.filter(file => file.kind === "trajectory" && file.format === "atif" && file.required);
       if (!entries.length) throw new StoreError("STORE_RECORD_INVALID", "Missing trajectory");
@@ -517,7 +518,7 @@ export class LocalRunStore implements RunStore {
         attempts.some(item => item.record && isEvaluationComplete(item.record) && !sameKey(item.key, record.key))
       )
         return false;
-      await verifyFileManifest(sourceRoot, files);
+      await verifyFileManifest(sourceRoot, files, record.key);
       if (allocation.record) {
         const saved = await json<FileManifest>(await checkedPath(paths.root, "files.json"));
         if (
@@ -599,7 +600,7 @@ export class LocalRunStore implements RunStore {
         this.validate(committed, run);
         if (!sameKey(committed.key, input.key))
           throw new StoreError("STORE_RECORD_INVALID", "Collected evidence differs from attempt identity");
-        await verifyFileManifest(paths.root, await json<FileManifest>(await checkedPath(paths.root, "files.json")));
+        await verifyFileManifest(paths.root, await json<FileManifest>(await checkedPath(paths.root, "files.json")), committed.key);
       }
       if (old?.state === "collected" && (item.receipt !== old.receipt || item.transferId !== old.transferId))
         throw new StoreError("TRANSFER_CONFLICT", "Cannot replace an accepted receipt");

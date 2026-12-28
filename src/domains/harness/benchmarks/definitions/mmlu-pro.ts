@@ -10,6 +10,7 @@ function formatExample(row: Record<string, JsonValue>, cot = "Let's think step b
 }
 
 export const mmluProDefinition: BenchmarkDefinition = {
+  publicEvidence: { prompt: true, attachments: true, scoringId: "mmlu-pro.v1" },
   name: "mmlu_pro",
   selections: ["test"],
   async loadSetup(source, lock, signal) {

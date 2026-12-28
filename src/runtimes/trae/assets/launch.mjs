@@ -42,7 +42,7 @@ try {
   if (images.length) args.splice(-1, 0, ...images.map(path => `--image=${path}`));
   // Docker passes CommandSpec.env in docker exec arguments, so receive the key over stdin.
   const token = randomUUID();
-  relay = await startPolicyRelay({ outputDir: input.outputDir,
+  relay = await startPolicyRelay({ reportObservations: true, outputDir: input.outputDir,
     captureUsage: true, api: input.api, baseUrl: input.baseUrl, ...modelRelay,
     disableWebFetch: policy.webFetch === "disabled", completeWebTools: resources.completeWebTools, apiKey, token,
   });

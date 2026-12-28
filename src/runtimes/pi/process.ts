@@ -5,6 +5,7 @@ import { writeFile } from "node:fs/promises";
 import type { ProcessHandle } from "../../core/contracts/environment.js";
 import type { SolveResult } from "../../domains/harness/contracts/result.js";
 import { parseRunnerOutput, type RunnerOutput } from "./protocol.js";
+import type { ModelObserver } from "../../core/contracts/observations.js";
 import { StringDecoder } from "node:string_decoder";
 import type { ActivityListener } from "../../core/contracts/activity.js";
 import { safeLiveText } from "../../core/progress/live-progress.js";
@@ -26,6 +27,8 @@ async function protocol(
   handle: ProcessHandle,
   warning?: (warning: { code: ErrorCode; message: string }) => void,
   activity?: ActivityListener,
+  observe?: ModelObserver,
+  runtime?: (event: import("../../core/contracts/task.js").JsonValue) => void,
 ): Promise<{ output: RunnerOutput | null; stderr: string; exit: Awaited<ProcessHandle["done"]> }> {
   let parsed: RunnerOutput | null = null;
   let diagnostic = "";
@@ -43,10 +46,22 @@ async function protocol(
         buffered = buffered.slice(newline + 1);
         if (line === "") continue;
         let message: RunnerOutput;
+        let value: unknown;
         try {
-          message = parseRunnerOutput(JSON.parse(line));
+          value = JSON.parse(line);
+          message = parseRunnerOutput(value);
         } catch (error) {
+          // Isolate malformed optional diagnostics from the result protocol.
+          if (value && typeof value === "object" && "type" in value && (value.type === "observation" || value.type === "runtime")) continue;
           throw new PiRunnerError("SOLVER_PROTOCOL_INVALID", error instanceof Error ? error.message : String(error), { cause: error });
+        }
+        if (message.type === "runtime") {
+          try { runtime?.(message.event); } catch { /* optional */ }
+          continue;
+        }
+        if (message.type === "observation") {
+          try { observe?.(message.request); } catch { /* The result has priority over diagnostics. */ }
+          continue;
         }
         if (parsed !== null) throw new PiRunnerError("SOLVER_PROTOCOL_INVALID", "runner emitted more than one terminal message");
         if (message.type === "activity") { activity?.(message.activity); continue; }
@@ -86,13 +101,15 @@ export async function consumePiRunner(
   signal: AbortSignal,
   warning?: (warning: { code: ErrorCode; message: string }) => void,
   activity?: ActivityListener,
+  observe?: ModelObserver,
+  runtime?: (event: import("../../core/contracts/task.js").JsonValue) => void,
 ): Promise<SolveResult> {
   let outcome;
   try {
     outcome = await protocol(handle, item => warning?.({ code: item.code,
       message: auth === "" ? item.message : item.message.replaceAll(auth, "[redacted]") }), item => activity?.({ ...item,
         ...(item.message === undefined ? {} : { message: safeLiveText(item.message, [auth]) }),
-        ...(item.lines ? { lines: item.lines.map(line => safeLiveText(line, [auth])) } : {}) }));
+        ...(item.lines ? { lines: item.lines.map(line => safeLiveText(line, [auth])) } : {}) }), observe, runtime);
   } catch (error) {
     const diagnostic = typeof error === "object" && error !== null && "runnerStderr" in error
       ? String(error.runnerStderr)

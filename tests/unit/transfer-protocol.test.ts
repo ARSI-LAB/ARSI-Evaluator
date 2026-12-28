@@ -1,4 +1,7 @@
 import { tokenMeters } from "../../src/core/results/meters.js";
+import { RequestRecorder } from "../../src/core/artifacts/request-observations.js";
+import type { FileManifest } from "../../src/core/contracts/result.js";
+import { startTiming } from "../../src/runtimes/shared/request-timing.mjs";
 import { expect, test } from "vitest";
 import { validateUploadManifest } from "../../src/infrastructure/transfer/protocol.js";
 import { validateDomainRecord } from "../../src/core/results/codec.js";
@@ -18,6 +21,24 @@ function upload() {
 test("remote uploads preserve current outcome, readiness and task evidence", () => {
   const value = upload();
   expect(validateUploadManifest(JSON.parse(JSON.stringify(value)))).toEqual(value);
+});
+
+test("remote uploads preserve exactly one verified observation inventory for their own attempt", async () => {
+  const value = upload();
+  const encode = async (id: string) => {
+    const recorder = new RequestRecorder({ ...value.key, attemptId: id });
+    startTiming("pi", recorder.observe).finish("completed");
+    const files: FileManifest = { schemaVersion: 3, files: [], missing: [] };
+    expect(await recorder.seal("unused", files, true)).toBe(true);
+    return files.inlineObservations!;
+  };
+  const inlineObservations = await encode(value.key.attemptId);
+  const actual = { ...value, inlineObservations };
+  expect(validateUploadManifest(actual)).toEqual(actual);
+  const other = await encode("other");
+  expect(() => validateUploadManifest({ ...actual, inlineObservations: other })).toThrow(/inline observation/u);
+  expect(() => validateUploadManifest({ ...actual, files: [{ path: "obs", format: "jsonl", kind: "runtime-observations",
+    size: 1, required: false, sha256: "0".repeat(64) }] })).toThrow(/inline observation/u);
 });
 
 test("remote uploads retain attempt accounting", () => {

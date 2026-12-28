@@ -3,6 +3,7 @@ import { object, required, task } from "./records.js";
 import { humanEvalRuntime } from "./scoring/code-execution.js";
 
 export const humanevalDefinition: BenchmarkDefinition = {
+  publicEvidence: { prompt: true, attachments: true, scoringId: "humaneval.v1" },
   name: "humaneval",
   selections: ["test"],
   verificationRuntime: humanEvalRuntime,

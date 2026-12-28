@@ -93,6 +93,8 @@ export const harnessConfiguration: Pick<ProtocolConfiguration, "normalize" | "va
         if (config.agentMcpServers !== undefined) throw new TypeError("Duplicate MCP configuration");
         config.agentMcpServers = result.servers;
       }
+      for (const [key, enabled] of Object.entries(result.selections ?? {}))
+        origins["solver.activation." + key] = enabled ? "enabled" : "disabled";
       for (const [key, sha] of Object.entries(result.commits)) origins["solver.resources." + key] = sha;
       return origins;
     },

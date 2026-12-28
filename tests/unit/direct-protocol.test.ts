@@ -8,6 +8,7 @@ import type { UnitSource, EvaluationProtocol, ProtocolContext } from "../../src/
 import { executeAttempt } from "../../src/core/execution/attempt.js";
 import { onDemand } from "../../src/core/preparation/task-preparation.js";
 import { assertAttemptRecord } from "../../src/core/results/record-validation.js";
+import { startTiming } from "../../src/runtimes/shared/request-timing.mjs";
 
 const source = { source: "fixture", revision: "1", files: [], metadata: null };
 const job = { runId: "r", attemptId: "a", unitId: "one", configFingerprint: "locked", ref: { id: "one", recordKey: 1 } };
@@ -20,7 +21,8 @@ const roots: string[] = [];
 afterEach(async () => { for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }); });
 
 async function attempt(work: (context: ProtocolContext) => Promise<unknown>, controller = new AbortController(),
-  overrides: Partial<Pick<EvaluationProtocol, "deadline" | "assess" | "codec">> = {}) {
+  overrides: Partial<Pick<EvaluationProtocol, "deadline" | "assess" | "codec">> = {},
+  storage: { local?: boolean; receiver?: boolean } = {}) {
   const root = await mkdtemp(join(tmpdir(), "protocol-"));
   roots.push(root);
   const protocol: EvaluationProtocol = {
@@ -38,13 +40,27 @@ async function attempt(work: (context: ProtocolContext) => Promise<unknown>, con
     protocolIdentity: { name: "test", subject: "test", version: "1", root: "samples", recovery: "resume",
       layoutVersion: 1, resultSchema: "fixture.result", resultVersion: 1 },
     domain: new Map(), environment: { async prepare() { throw new Error("unexpected"); } },
-    store: { async snapshot() { throw new Error("unexpected"); } } },
+    store: { supportsInlineObservations: storage.local === true, async snapshot() { throw new Error("unexpected"); } } },
     { root },
     source, controller.signal, { timeoutSeconds: 5, cleanupTimeoutMs: 500, started: performance.now(),
+      ...(storage.receiver !== undefined && { receiverSupportsInlineObservations: storage.receiver }),
       startedAt: new Date().toISOString(), sensitiveValues: ["fixture-secret"] });
   assertAttemptRecord(outcome.record);
   return { ...outcome, root };
 }
+
+test.each([
+  { local: true, inline: true }, { local: true, receiver: true, inline: true },
+  { local: true, receiver: false, inline: false }, { local: false, receiver: true, inline: false },
+])("observation storage requires support at both ends ($local / $receiver)", async storage => {
+  const { files, record } = await attempt(async context => {
+    startTiming("pi", context.observeModelRequest!).finish("completed");
+    return "answer";
+  }, undefined, {}, storage);
+  expect(record.executionStatus).toBe("completed");
+  expect(!!files.inlineObservations).toBe(storage.inline);
+  expect(files.files.some(item => item.kind === "runtime-observations")).toBe(!storage.inline);
+});
 
 test("cancellation seals evidence before returning, releases resources in dependency order and ignores late completion", async () => {
   const controller = new AbortController();

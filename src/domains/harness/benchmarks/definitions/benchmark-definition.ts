@@ -17,6 +17,7 @@ export type DefinedTask = Pick<PreparedTask, "input" | "verification">;
 
 /** Evaluator-owned task conversion and scoring, independent of the download source. */
 export type BenchmarkDefinition = {
+  publicEvidence?: import("../../contracts/observations.js").HarnessDisclosure;
   name: string;
   selections: readonly string[];
   verificationRuntime?: (context: BenchmarkDefinitionContext) => VerificationRuntime;

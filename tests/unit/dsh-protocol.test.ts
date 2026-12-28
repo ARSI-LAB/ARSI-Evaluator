@@ -34,11 +34,14 @@ test.each([{ label: "DSH", code: 1 }, { label: "DSH", code: 0 }, { label: "DEEPA
   "returns truncated output with a warning for $label exit $code", async ({ label, code }) => {
     const value = await context();
     const warnings: unknown[] = [];
+    const observations: unknown[] = [];
     const result = await consumeDsh(handle([...opening,
       { type: "text", text: "partial answer" }, closing[0],
       { type: "status", phase: "turn_end", turn: 1, reason: { kind: "max-tokens" } },
       { type: "final", text: "partial answer" }], code),
-    { ...value, warning: warning => warnings.push(warning) }, "", undefined, label);
+    { ...value, warning: warning => warnings.push(warning), observeRuntime: event => observations.push(event) }, "", undefined, label);
+    expect(observations).toEqual(label === "DSH" ?
+      [{ kind: "context", source: "dsh", fact: "generation_truncated", reason: "length" }] : []);
     expect(result.finalText).toBe("partial answer");
     expect(warnings).toEqual([expect.objectContaining({ code: "SOLVER_OUTPUT_LIMIT" })]);
     const trajectory = await readFile(join(value.paths.execution, "trajectory.json"), "utf8");
@@ -85,6 +88,8 @@ test("does not use an earlier completed turn to accept a partially executed next
 
 test("keeps the full output reference and the real status with concurrent pending calls", async () => {
   const value = await context();
+  const observations: unknown[] = [];
+  value.observeRuntime = event => observations.push(event);
   const text = "complete output\n".repeat(20000);
   await mkdir(join(value.paths.execution, "tool-outputs"));
   await writeFile(join(value.paths.execution, "tool-outputs", "call.txt"), text);
@@ -100,6 +105,10 @@ test("keeps the full output reference and the real status with concurrent pendin
   expect(result.finalText).toBe("answer");
   const trajectory = await readFile(join(value.paths.execution, "trajectory.json"), "utf8");
   expect(trajectory).toContain('"truncated":true');
+  expect(observations).toEqual([
+    { kind: "context", source: "dsh", fact: "preview_clipped", callId: "call" },
+    { kind: "context", source: "dsh", fact: "stop", reason: "stop" },
+  ]);
   expect(trajectory).toContain('"callId":"call"');
   expect(trajectory).toContain('"status":"error"');
   expect(trajectory).toContain('"resultRef":"agent/tool-outputs/call.txt"');

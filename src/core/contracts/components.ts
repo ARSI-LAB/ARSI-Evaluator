@@ -8,6 +8,7 @@ import type { RuntimeComponent, BoundComponent } from "./component.js";
 import type { RunManifest } from "./result.js";
 
 export type RunComponents = {
+  referenceOrigins?: Readonly<Record<string, string>>;
   benchmark: UnitSource;
   protocol: Protocol;
   protocolIdentity: ProtocolIdentity;

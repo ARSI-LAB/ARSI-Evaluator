@@ -32,6 +32,8 @@ export type RemotePreparation = {
   digest: string | null;
 };
 export type RemoteJob = {
+  /** Both the worker and the receiving Store must support inline evidence. */
+  inlineObservations?: true;
   solverRuntime?: { digest: string; entry: string };
   imageConfigFingerprint?: string;
   schemaVersion: 6;
@@ -168,7 +170,10 @@ export function validateRemoteJob(value: unknown, lookup?: ConfigTransportLookup
   fields.push("protocolDigest", "preparation");
   if (Object.hasOwn(object(value), "runtimeProvenance")) fields.push("runtimeProvenance");
   if (Object.hasOwn(object(value), "imageConfigFingerprint")) fields.push("imageConfigFingerprint");
+  if (Object.hasOwn(object(value), "inlineObservations")) fields.push("inlineObservations");
   const record = object(value, fields);
+  if (Object.hasOwn(record, "inlineObservations") && record.inlineObservations !== true)
+    throw new TypeError("Invalid Ray inline observation capability");
   if ((typeof record.protocolDigest !== "string" || !/^[a-f0-9]{64}$/u.test(record.protocolDigest))) throw new TypeError("Invalid Ray protocol digest");
   if (record.solverRuntime !== undefined) {
     const ref = object(record.solverRuntime, ["digest", "entry"]);
@@ -270,6 +275,7 @@ export function validateRemoteJob(value: unknown, lookup?: ConfigTransportLookup
 }
 
 export function projectRemoteJob(input: {
+  inlineObservations?: boolean;
   solverRuntime?: { digest: string; entry: string };
   job: UnitJob;
   run: Pick<RunManifest, "runId" | "source" | "configFingerprint" | "pluginVersions" | "protocol" | "runtimeProvenance">;
@@ -287,6 +293,7 @@ export function projectRemoteJob(input: {
     [slot, projectPortableSelection(entry, "component/" + input.config.protocol + "/" + slot, input.configTransport)]));
   return validateRemoteJob({
     schemaVersion: 6,
+    ...(input.inlineObservations && { inlineObservations: true }),
     preparation: null,
     ...(input.solverRuntime ? { solverRuntime: input.solverRuntime } : {}),
     job: input.job,

@@ -4,6 +4,7 @@ import { createReadStream } from "node:fs";
 import { lstat, readdir } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep, win32 } from "node:path";
 import type { AttemptKey, RunManifest, FileEntry, FileManifest } from "../contracts/result.js";
+import { inlineObservationText, OBSERVATION_KIND, parseObservations } from "./request-observations.js";
 
 const metadata = new Set(["allocation.json", "result.json", "files.json"]);
 const inventoryFailure = "inventory read failed";
@@ -138,8 +139,12 @@ export function findEvidence(manifest: FileManifest, kind: string, stage?: strin
   return manifest.files.filter(file => file.kind === kind && (stage === undefined || file.stage === stage));
 }
 
-export async function verifyFileManifest(root: string, manifest: FileManifest): Promise<void> {
+export async function verifyFileManifest(root: string, manifest: FileManifest, key?: AttemptKey): Promise<void> {
   if (manifest.schemaVersion !== 3) throw new Error("Unsupported file inventory version");
+  if (manifest.inlineObservations !== undefined) {
+    if (manifest.files.some(file => file.kind === OBSERVATION_KIND)) throw new Error("Duplicate observation evidence");
+    parseObservations(inlineObservationText(manifest.inlineObservations), key);
+  }
   const seen = new Set<string>();
   const inventory = await buildFileManifest(
     root,

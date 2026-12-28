@@ -67,6 +67,7 @@ export function selectResources(
   }
   const remaining = servers?.filter(server => !disabledServers.has(server.name));
   return {
+    selections: states,
     states: Object.keys(normalized).length ? normalized : undefined,
     files: inventory.filter(item => item !== file && !excluded.has(item.path)),
     servers: remaining?.length ? remaining : undefined,

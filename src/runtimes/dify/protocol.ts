@@ -30,6 +30,7 @@ async function protocol(handle: ProcessHandle, activity: ActivityListener): Prom
     try {
       const message = parseRunnerOutput(JSON.parse(line));
       if (message.type === "activity") activity(message.activity);
+      else if (message.type === "observation") throw new TypeError("Dify runner does not emit model observations");
       else if (message.type === "warning") throw new TypeError("Dify runner does not emit warnings");
       else parsed = message;
     } catch (error) {

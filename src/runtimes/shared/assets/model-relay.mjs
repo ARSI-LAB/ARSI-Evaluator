@@ -24,30 +24,38 @@ function forwarded(headers) {
 
 // Decoding is confined to a copy. Unsupported frames, parse errors and failed
 // checkpoints must never change the stream delivered to the model client.
-function observeResponse(upstream, inspect) {
+function observeResponse(upstream, inspect, prefixOnly) {
   const type = upstream.headers["content-type"] ?? "";
   const streaming = type.includes("text/event-stream");
-  if (!streaming && !type.includes("json")) return;
+  if (!streaming && (prefixOnly || !type.includes("json"))) return;
+  let remaining = 64 * 1024;
+  const delimiter = /\r?\n\r?\n/gu;
   const decoder = new TextDecoder();
   let pending = "";
   let disabled = false;
   const parse = data => {
     if (!data || data === "[DONE]") return;
-    try { inspect(JSON.parse(data)); } catch { /* No usable counters in this event. */ }
+    try { if (inspect(JSON.parse(data)) && prefixOnly) disabled = true; } catch { /* No usable counters in this event. */ }
   };
   function read(chunk) {
     if (disabled) return;
+    delimiter.lastIndex = Math.max(0, pending.length - 3);
+    if (prefixOnly && chunk) {
+      chunk = chunk.subarray(0, remaining);
+      remaining -= chunk.length;
+    }
     pending += decoder.decode(chunk, { stream: !!chunk });
     if (streaming) {
       if (!chunk) pending += "\n\n";
       let boundary;
-      while ((boundary = /\r?\n\r?\n/u.exec(pending))) {
+      while (!disabled && (boundary = delimiter.exec(pending))) {
         parse(pending.slice(0, boundary.index).split(/\r?\n/u).filter(line => line.startsWith("data:"))
           .map(line => line.slice(5)).join("\n").trim());
-        pending = pending.slice(boundary.index + boundary[0].length);
+        pending = pending.slice(delimiter.lastIndex);
+        delimiter.lastIndex = 0;
       }
     } else if (!chunk) parse(pending);
-    if (pending.length > 16 * 1024 * 1024) {
+    if (disabled || remaining === 0 || pending.length > 16 * 1024 * 1024) {
       pending = "";
       disabled = true;
     }
@@ -75,7 +83,59 @@ function observeResponse(upstream, inspect) {
   };
 }
 
-export async function startModelRelay({ api, baseUrl, apiKey, token, captureUsage = false, drainNonstream = false, onMessageUsage, outputDir, prepare }) {
+// CLI stdout belongs to the native agent. Short, framed diagnostics travel over
+// stderr, outside the CLI protocol. The parent strips frames before redaction.
+function reportRequest(snapshot) {
+  if (!process.stderr.writableNeedDrain) process.stderr.write("\x1eARSI1" + JSON.stringify(snapshot) + "\x1f");
+}
+
+const nonempty = value => typeof value === "string" && value.length > 0;
+
+function observeTiming(timing, call) {
+  let failed = false, truncated = false;
+  function inspect(event) {
+    if (!event || typeof event !== "object") return false;
+    if (event.error || event.type === "error" || event.type === "response.failed") failed = true;
+    if (event.delta?.stop_reason === "max_tokens" || event.stop_reason === "max_tokens" ||
+        (event.response ?? event).incomplete_details?.reason === "max_output_tokens") truncated = true;
+    let reasoning = false, text = false, tool = false;
+    if (Array.isArray(event.choices)) for (const choice of event.choices) {
+      if (choice?.finish_reason === "length") truncated = true;
+      const delta = choice?.delta;
+      if (!delta) continue;
+      reasoning ||= nonempty(delta.reasoning_content) || nonempty(delta.reasoning);
+      text ||= nonempty(delta.content) || nonempty(delta.refusal);
+      tool ||= nonempty(delta.function_call?.arguments) || (Array.isArray(delta.tool_calls) &&
+        delta.tool_calls.some(call => nonempty(call?.function?.arguments)));
+    }
+    if (event.type === "content_block_delta") {
+      reasoning = nonempty(event.delta?.thinking);
+      text = nonempty(event.delta?.text);
+      tool = nonempty(event.delta?.partial_json);
+    } else if (nonempty(event.delta)) {
+      reasoning = event.type === "response.reasoning_text.delta" || event.type === "response.reasoning_summary_text.delta";
+      text = event.type === "response.output_text.delta" || event.type === "response.refusal.delta";
+      tool = event.type === "response.function_call_arguments.delta" || event.type === "response.custom_tool_call_input.delta";
+    }
+    timing.chunk(reasoning, text, tool);
+    return reasoning || text || tool;
+  }
+  return {
+    inspect,
+    finish(status) {
+      timing.finish(failed && status === "completed" ? "error" : status, {
+        inputTokens: call.input, outputTokens: call.output, cachedTokens: call.details?.cacheReadTokens,
+        cacheWriteTokens: call.details?.cacheWriteTokens, reasoningTokens: call.details?.reasoningTokens,
+        costUsd: call.details?.costUsd, truncated,
+      });
+    },
+  };
+}
+
+export async function startModelRelay({ api, baseUrl, apiKey, token, captureUsage = false, drainNonstream = false, onMessageUsage, outputDir, prepare,
+  reportObservations = false, observeModelRequest = reportObservations ? reportRequest : undefined }) {
+  // Standalone usage-only launchers ship just the relay, without the Tracer runtime.
+  const { startTiming } = observeModelRequest ? await import("../request-timing.mjs") : {};
   const anthropic = api === "anthropic-messages";
   const base = anthropic && !baseUrl.endsWith("/v1") ? baseUrl + "/v1" : baseUrl;
   const group = () => ({ inputTokens: 0, outputTokens: 0, count: 0, details: new Map() });
@@ -226,7 +286,7 @@ export async function startModelRelay({ api, baseUrl, apiKey, token, captureUsag
       else controller.abort();
     };
     response.once("close", cancel);
-    let policy;
+    let policy, observation;
     try {
       const body = await buffer(request);
       policy = await prepare?.(body, route, controller.signal);
@@ -254,6 +314,8 @@ export async function startModelRelay({ api, baseUrl, apiKey, token, captureUsag
         checkpoint();
       }
       const target = new URL(base + route + url.search);
+      const timing = route !== "/messages/count_tokens" && startTiming?.("relay", observeModelRequest);
+      if (timing) observation = observeTiming(timing, call);
       const upstream = await new Promise((resolve, reject) => {
         const send = target.protocol === "https:" ? httpsRequest : httpRequest;
         const req = send(target, { method: "POST", headers, signal: controller.signal }, resolve);
@@ -264,7 +326,15 @@ export async function startModelRelay({ api, baseUrl, apiKey, token, captureUsag
       const status = upstream.statusCode;
       const ok = status >= 200 && status < 300;
       if (!ok) { policy?.release(); policy = undefined; }
-      const observer = capture && observeResponse(upstream, observeCall(call));
+      const streaming = upstream.headers["content-type"]?.includes("text/event-stream");
+      if (timing) timing.headers(status, streaming ? capture ? "events" : "prefix" : "none");
+      // Decode once. Timestamp output before the usage checkpoint and reuse its normalized counters.
+      const account = capture ? observeCall(call) : undefined;
+      const observer = (account || observation) && observeResponse(upstream, event => {
+        const output = observation?.inspect(event);
+        account?.(event);
+        return output;
+      }, !capture);
       const filter = ok && policy?.filter;
       if (filter && upstream.headers["content-encoding"] && upstream.headers["content-encoding"] !== "identity") {
         upstream.destroy();
@@ -293,7 +363,9 @@ export async function startModelRelay({ api, baseUrl, apiKey, token, captureUsag
         checkpoint();
       }
       if (!response.destroyed) response.end();
+      observation?.finish(ok ? "completed" : "error");
     } catch {
+      observation?.finish(controller.signal.aborted ? "cancelled" : "error");
       if (!response.headersSent) policy?.release();
       if (response.destroyed) return;
       if (response.headersSent) response.destroy();

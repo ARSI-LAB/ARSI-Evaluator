@@ -16,6 +16,7 @@ import type { VerificationRuntime } from "../../contracts/verification-runtime.j
 type Loaded = { rows: BenchmarkRecord[]; setup: JsonValue };
 
 export class DefinedBenchmark implements HarnessBenchmark {
+  readonly publicEvidence: NonNullable<HarnessBenchmark["publicEvidence"]>;
   readonly verificationRuntime?: VerificationRuntime;
   readonly planRun: NonNullable<HarnessBenchmark["planRun"]> = (refs, source, signal, activity) =>
     planBenchmarkRun(this, refs, source, signal,
@@ -28,6 +29,7 @@ export class DefinedBenchmark implements HarnessBenchmark {
     private readonly source: DatasetRecordSource,
     private readonly context: BenchmarkDefinitionContext,
   ) {
+    this.publicEvidence = definition.publicEvidence ?? {};
     if (definition.verificationRuntime) this.verificationRuntime = definition.verificationRuntime(context);
   }
 

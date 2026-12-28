@@ -49,6 +49,7 @@ export class AttemptResources {
     private readonly paths: RuntimePaths,
     private readonly dependenciesReady: boolean,
     private readonly failure: RecordAttemptFailure,
+    private readonly observeRuntime?: (event: import("../../../core/contracts/task.js").JsonValue) => void,
   ) {}
 
   get hasSolveEnvironment(): boolean { return this.solveSession !== undefined; }
@@ -68,7 +69,8 @@ export class AttemptResources {
     if (!solver.prepare) return;
     const lease = await stage.resources.acquire({
       ownership: "owned", key: "solver",
-      create: () => solver.prepare!(this.solveEnvironment, { key: this.context.identity, paths: this.paths, signal, activity }),
+      create: () => solver.prepare!(this.solveEnvironment, { key: this.context.identity, paths: this.paths, signal, activity,
+        ...(this.observeRuntime && { observeRuntime: this.observeRuntime }) }),
       cleanup: { release: async (handle, active) => handle.dispose?.(active.signal) },
     });
     this.solverHandle = lease.value;

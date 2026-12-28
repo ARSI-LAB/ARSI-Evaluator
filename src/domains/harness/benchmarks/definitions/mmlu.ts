@@ -17,6 +17,7 @@ function question(row: Record<string, JsonValue>, includeAnswer: boolean): strin
 }
 
 export const mmluDefinition: BenchmarkDefinition = {
+  publicEvidence: { prompt: true, attachments: true, scoringId: "mmlu.v1" },
   name: "mmlu",
   selections: ["test"],
   async loadSetup(source, lock, signal) {

@@ -33,7 +33,7 @@ try {
     await stageSkills(input.skillsDirectories, join(home, ".agents", "skills"));
     await stageSolverSkills(input.solverSkills, join(home, ".agents", "skills"));
   }
-  if (!input.native) relay = await startPolicyRelay({ outputDir: input.outputDir, captureUsage: true,
+  if (!input.native) relay = await startPolicyRelay({ reportObservations: true, outputDir: input.outputDir, captureUsage: true,
     completeWebTools: resources.completeWebTools, api, baseUrl, apiKey, token,
     disableWebFetch: toolPolicy.webFetch === "disabled", disableHostedSearch: toolPolicy.webSearch === "disabled", disableMcp: toolPolicy.mcp === "disabled", disableBuiltinTools: none,
   });

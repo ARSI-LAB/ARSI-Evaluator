@@ -66,14 +66,16 @@ function durOf(traj){
 // Trace card summary: status dot + short model name + tokens, so a failing trace stands out at a glance
 function traceField(doc,key){return doc?.extra?.[key]??doc?.[key];}
 function traceTime(doc,key){const at=traceField(doc,key);return typeof at==="string"?Date.parse(at)/1000:at;}
-function trajMeta(traj){
+function trajMeta(traj,oc=outcomeOf(traj)){
   traj=traj||{};
   const steps=(traj.steps||[]).length,fm=traj.final_metrics||{},u=traj.usage||{};
   const tok=(fm.total_prompt_tokens!=null||fm.total_completion_tokens!=null)
     ?(fm.total_prompt_tokens||0)+(fm.total_completion_tokens||0)
     :(fm.extra?.total_tokens??u.total_tokens??null);
   const stt=String(traceField(traj,"status")||"").toLowerCase();
-  const cls=(!stt?"none":/error|fail|timeout|timed-out|invalid/.test(stt)?"bad":/run|pending|start|progress/.test(stt)?"warn":"");
+  // A completed execution may still fail grading. Keep the rail consistent with the verdict badge.
+  const cls=oc?caseView.marker(oc):!stt?"none":/error|fail|timeout|timed-out|invalid/.test(stt)?"bad":
+    /run|pending|start|progress/.test(stt)?"warn":"";
   const ag=traj.agent||{},raw=String(ag.model_name||ag.name||"");
   const model=raw?(raw.indexOf("/")>=0?raw.split("/").slice(-1)[0]:raw):"";
   return {steps,cls,model,tok};
@@ -107,17 +109,17 @@ function renderProfView(){
     `<div class="note">${tr("This run's trajectory only records start / harness / end lifecycle events and no agent steps. Inference metrics, hardware metrics and measurement trust are on the Metrics tab.")}</div>`+
     `<div class="prof-kv">${kv}</div>`+
     `<h3>${tr("attempt lifeline")} <span class="cnt">${tr("{n} attempts",{n:attempts.length})}</span></h3>`+
-    `<table class="epov"><thead><tr><th>attempt</th><th>${tr("Status")}</th><th>${tr("Start")}</th><th>${tr("End")}</th><th class="num">${tr("Duration")}</th></tr></thead>`+
+    `<table class="epov"><thead><tr><th>${tr("Attempt")}</th><th>${tr("Status")}</th><th>${tr("Start")}</th><th>${tr("End")}</th><th class="num">${tr("Duration")}</th></tr></thead>`+
     `<tbody>${rows||'<tr><td colspan="5">'+tr("No attempt events")+'</td></tr>'}</tbody></table>`+
     `<div style="margin-top:18px"><button id="profGoInf">${tr("View Metrics")}</button></div></div>`;
-  const b=$("#profGoInf");if(b)b.onclick=()=>setTab("met");
+  const b=$("#profGoInf");if(b)b.onclick=()=>{setTab("met");observationView.inference();};
 }
 function updateProfMode(){
   const on=profilingOnly(),pane=$("#pane-traj");if(!pane)return;
   pane.classList.toggle("prof-on",on);
   if(on)renderProfView();
   // On first entry (no tab in the URL), a profiling run lands on the metrics tab
-  if(on&&AUTO_TAB){AUTO_TAB=false;syncSession(null);setTab("met");return;}
+  if(on&&AUTO_TAB){AUTO_TAB=false;syncSession(null);setTab("met");observationView.inference();return;}
   if(TAB==="traj")updateMeta();
 }
 // Attempts of one task stay together so retries are not scattered by arrival order;
@@ -126,10 +128,10 @@ const TASK_COLLAPSED=new Set();
 const taskKeyOf=t=>{const id=traceField(t?.traj,"task_id");return id==null||id===""?null:String(id);};
 const taskGroupKey=id=>"task:"+id;
 const startedOf=t=>{const v=Number(traceTime(t?.traj,"started_at"));return isFinite(v)?v:null;};
-function trajCard(i,nested){const t=TRACES[i],m=trajMeta(t.traj);
+function trajCard(i,nested){const t=TRACES[i],oc=outcomeOf(t.traj),m=trajMeta(t.traj,oc);
   return `<button class="trajitem ${i===ACTIVE?"on":""} ${m.cls==="bad"?"error":""}${nested?" nested":""}" data-i="${i}">`+
     `<span class="trow"><span class="tdot ${m.cls}"></span><span class="tcode">${tr("Trajectory {n}",{n:t.id})}</span>${t.isNew&&i!==ACTIVE?'<span class="tnew">NEW</span>':""}</span>`+
-    `<small>${esc(t.session)}</small>`+
+    `<small>${esc(t.session)}</small>`+(oc?caseView.badge(oc):"")+
     `<span class="tmeta"><span class="cnt">${tr("{n} steps",{n:m.steps})}</span><span class="cnt">${durOf(t.traj)}</span>`+
     (m.model?`<span class="cnt">${esc(trunc(m.model))}</span>`:"")+
     (m.tok!=null?`<span class="cnt">${fmtNum(m.tok)} tok</span>`:"")+
@@ -148,7 +150,8 @@ function taskHeader(key,task,items,open){
     `<small>${items.length===1?tr("1 attempt"):tr("{n} attempts",{n:items.length})}</small></button>`;}
 function renderNav(){const el=$("#trajList");$("#railCount").textContent=TRACES.length;
   const groups=new Map();
-  TRACES.forEach((t,i)=>{const task=taskKeyOf(t),key=task===null?"__untasked__":taskGroupKey(task);
+  let visible=0;
+  TRACES.forEach((t,i)=>{if(!caseView.matches(outcomeOf(t.traj),t.traj))return;visible++;const task=taskKeyOf(t),key=task===null?"__untasked__":taskGroupKey(task);
     if(!groups.has(key))groups.set(key,{task,items:[]});
     groups.get(key).items.push(i);});
   const out=[];
@@ -161,12 +164,16 @@ function renderNav(){const el=$("#trajList");$("#railCount").textContent=TRACES.
     out.push(taskHeader(key,g.task,items,open));
     if(open)items.forEach(i=>out.push(trajCard(i,true)));
   });
-  el.innerHTML=out.join("");}
+  const other=caseView.moreMatches();
+  if(other)out.push(other);
+  $("#railCount").textContent=visible===TRACES.length?visible:visible+" / "+TRACES.length;
+  el.innerHTML=out.join("")||'<div class="case-note">'+tr("No matching traces")+'</div>';}
 function toggleTask(key){if(TASK_COLLAPSED.has(key))TASK_COLLAPSED.delete(key);else TASK_COLLAPSED.add(key);renderNav();}
 function revealTask(i){const k=taskKeyOf(TRACES[i]);if(k!==null)TASK_COLLAPSED.delete(taskGroupKey(k));}
 function selectTrace(i,auto){const r=TRACES[i];if(!r)return;
+  if(!caseView.matches(outcomeOf(r.traj),r.traj))caseView.clearFilters();
   revealTask(i);
-  ACTIVE=i;SEL_KEY=null;USER_PICKED=!auto;
+  ACTIVE=i;SEL_KEY=null;CUR_ROW=null;CUR_STEP=null;USER_PICKED=!auto;
   TRACES.forEach(t=>{if(t.isNew)t.isNew=false;});
   build(r.traj);render();renderNav();syncSession(r.session);
   $("#details").innerHTML='<div class="emptyfull">'+emptyHTML(tr("No step selected"),tr("Click a bar on the left to inspect its metrics and tool calls"))+'</div>';
@@ -182,19 +189,34 @@ let FBTIMER=null;
 function scheduleFbRefresh(){
   if(TAB!=="fb")return;
   const box=$("#fbpane");
-  if(box&&box.innerHTML.indexOf(tr("not in this epoch"))<0&&box.innerHTML.indexOf(tr("no execution trace"))<0)return;
+  if(box&&box.innerHTML.indexOf(tr("not in this run"))<0&&box.innerHTML.indexOf(tr("no execution trace"))<0)return;
   clearTimeout(FBTIMER);
   FBTIMER=setTimeout(()=>{if(TAB==="fb")loadFeedback();},700);
 }
 function addTrace(o){
   const session=(o.trajectory_id||o.session_id||("trace-"+(TRACEID+1)));
-  const i=TRACES.findIndex(t=>t.session===session);
-  if(i>=0){TRACES[i].traj=o;if(ACTIVE===i){build(o);render();}renderNav();updateProfMode();scheduleFbRefresh();return;}
+  const task=traceField(o,"task_id"),attempt=traceField(o,"attempt_id");
+  const i=TRACES.findIndex(t=>t.traj.preview?taskKeyOf(t)===task&&traceField(t.traj,"attempt_id")===attempt:
+    t.session===session&&(task==null||taskKeyOf(t)==null||taskKeyOf(t)===task));
+  if(i>=0){
+    const replacing=TRACES[i].traj.preview;
+    TRACES[i].session=session;TRACES[i].traj=o;
+    if(ACTIVE===i){build(o);render();if(replacing)syncSession(session);}
+    renderNav();updateProfMode();scheduleFbRefresh();return;
+  }
   // Once the user picked a trace manually, newly arriving traces are only flagged NEW and no longer steal the view
   const mark=!PENDING_SESSION&&USER_PICKED;
-  TRACES.push({id:++TRACEID,traj:o,session,isNew:mark});if(TRACES.length>100)TRACES.shift();
+  TRACES.push({id:++TRACEID,traj:o,session,isNew:mark});
+  if(TRACES.length>100){
+    // A reconnect can replay more traces than the rail keeps. Preserve the
+    // attempt the user just selected in the metrics table.
+    const pinned=(mark&&ACTIVE===0)||(PENDING_SESSION&&TRACES[0].session===PENDING_SESSION);
+    const index=pinned?1:0;
+    TRACES.splice(index,1);
+    if(ACTIVE>=index)ACTIVE--;
+  }
   if(!PENDING_SESSION&&!mark){ACTIVE=TRACES.length-1;revealTask(ACTIVE);build(o);render();if(!profilingOnly())syncSession(TRACES[ACTIVE].session);}
-  renderNav();updateProfMode();scheduleFbRefresh();}
+  renderNav();updateProfMode();scheduleFbRefresh();if(!TRAJ||!caseView.matches(outcomeOf(TRAJ)))caseView.reconcile();}
 // Write the selected trace into the URL (?session=) so refresh or a shared link restores it; null clears it
 function syncSession(s){const u=new URL(location.href);
   if(s)u.searchParams.set("session",s);else u.searchParams.delete("session");
@@ -258,7 +280,7 @@ function dur(ms,signed){
 const trunc=s=>{s=String(s||"");return s.length>42?s.slice(0,42)+"…":s;};
 const fmt=v=>typeof v==="string"?v:JSON.stringify(v,null,2);
 function stepStart(st){const i=st.extra&&st.extra.invocation;if(i&&i.start_timestamp!=null)return i.start_timestamp;if(st.timestamp){const t=Date.parse(st.timestamp);if(!isNaN(t))return t/1000;}return null;}
-function stepEnd(st){const i=st.extra&&st.extra.invocation;if(i&&i.end_timestamp!=null)return i.end_timestamp;const s=stepStart(st);return s==null?null:s+.5;}
+function stepEnd(st){return st.extra?.invocation?.end_timestamp??null;}
 // Real duration: rendering pads missing spans with a synthetic width, so restore the truth here;
 // instant events (user.input etc.) are 0, steps without any timestamp are null.
 function realDur(o){if(!o||o.s==null||o.synth)return null;if(o.inst)return 0;return +(o.e-o.s).toFixed(3);}
@@ -279,9 +301,14 @@ function stepCat(st){
   if(typeof st.message==="string"&&st.message.trim())return{k:"msg",t:tr("text output")};
   return{k:"sys",t:tr("system")};
 }
+function displayMessage(st){
+  return st.source==="user"&&typeof st.message==="string"
+    ?st.message.replace(/^\s*<!--\s*harbor-canary\s+GUID\s+[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}\s*-->\s*/iu,"")
+    :st.message;
+}
 // Tool results have an empty message; use the first observation line as subtitle, or the column is a wall of "bash"
 function stepSub(st){
-  const m=shortMsg(st.message);
+  const m=shortMsg(displayMessage(st));
   if(m)return m;
   const obs=st.observation||{};
   if(obs.content)return trunc(String(obs.content).replace(/\s+/g," ").trim());
@@ -357,10 +384,17 @@ function build(traj){
   if(sp)ROWS.splice(1,0,{id:++SEQ,parent:rootId,depth:1,kind:"system",cat:{k:"sys",t:tr("system prompt")},label:"system prompt",
     sub:trunc(sp),s:T0,e:T0,inst:true,sysPrompt:sp});
 }
-function walkAll(root,cb){(root.steps||[]).forEach(cb);(root.subagent_trajectories||[]).forEach(s=>walkAll(s,cb));}
-function subsOf(st){const out=[],seen=new Set(),o=st.observation;if(!o||!o.results)return out;
+const stepOwners=new WeakMap();
+function walkAll(root,cb){
+  (root.steps||[]).forEach(st=>{stepOwners.set(st,root);cb(st);});
+  (root.subagent_trajectories||[]).forEach(s=>walkAll(s,cb));
+}
+function subsOf(st){const root=stepOwners.get(st)||TRAJ;const out=[],seen=new Set(),o=st.observation;if(!o||!o.results)return out;
   o.results.forEach(r=>(r.subagent_trajectory_ref||[]).forEach(ref=>{
-    const m=(TRAJ.subagent_trajectories||[]).find(s=>s.trajectory_id===ref.trajectory_id||s.session_id===ref.session_id);
+    if(!ref||(!ref.trajectory_id&&!ref.session_id))return;
+    const candidates=(root.subagent_trajectories||[]).filter(s=>
+      (!ref.trajectory_id||s.trajectory_id===ref.trajectory_id)&&(!ref.session_id||s.session_id===ref.session_id));
+    const m=candidates.length===1?candidates[0]:null;
     if(m&&!seen.has(m)){seen.add(m);out.push(m);}}));return out;}
 function spanOf(steps){const a=(steps||[]).map(s=>T.get(s)).filter(Boolean);return a.length?{s:Math.min(...a.map(t=>t.s)),e:Math.max(...a.map(t=>t.e))}:{s:T0,e:T0};}
 function buildFor(root,depth,parentId){
@@ -383,6 +417,7 @@ function visibleRows(){const byId=new Map(ROWS.map(r=>[r.id,r]));
 // Attempt behind the selected trace: traces from Evaluator events have no separate session,
 // session_id is the attempt_id, so always read it here to avoid showing another trace's id.
 function activeAttempt(){
+  if(!TRAJ&&TRACES.length)return null;
   const t=(ACTIVE>=0&&TRACES[ACTIVE])?TRACES[ACTIVE]:null;
   return (t&&(t.traj.attempt_id||t.traj.session_id||t.session))||ATTEMPT.key||null;}
 // In a profiling run the attempt task name looks like agentx-256k-standard-c8, which reveals the concurrency level;
@@ -402,22 +437,22 @@ function metaTraj(){
   if(!TRAJ)return '<span style="color:var(--dim)">'+tr("No trajectory loaded")+'</span>';
   if(profilingOnly())return `<b>agentx profiling</b> · <code>${TRACES.length}</code> ${tr("attempts")} · ${tr("no agent steps")}`;
   const m=TRAJ.agent||{},aid=activeAttempt(),sid=TRAJ.session_id||"";
-  const id=(sid&&sid!==aid)?" · session <code>"+esc(sid)+"</code>":"";
+  const id=(sid&&sid!==aid)?" · "+tr("Session")+" <code>"+esc(sid)+"</code>":"";
   // No longer duplicated: the bold agent name is dropped, only the model field remains.
   // The epoch dropdown now reads "short id · candidate · status", so it can no longer backfill the model.
   const eo=(EPOCHS||[]).find(x=>x.epoch===CUR_EPOCH)||{};
-  const model=m.model_name||(m.name&&m.name.indexOf("/")>=0?m.name:"")||eo.model||eo.model_name||"—";
-  return `model <code>${esc(model)}</code>`+id;
+  const model=m.model_name||(m.name&&m.name.indexOf("/")>=0?m.name:"")||RUN_LABELS.modelName||eo.model||eo.model_name||"—";
+  return `${tr("Model")} <code>${esc(model)}</code>`+id;
 }
 function metaMetrics(){
   const s=METRICS_RAW;
   // Metric status belongs to the metrics tab; a "metrics not loaded" note above the feedback pane contradicts what is already rendered
-  if(!s)return '<span style="color:#6e7681">'+tr("metrics not reported")+'</span>';
+  if(!s)return '<b>'+tr("Metrics")+'</b>';
   const srcs=(s.telemetry&&s.telemetry.sources)||[],kinds=srcs.map(x=>x.kind).join(", ")||"—";
   // Multi-level runs (agentx standard c1/c4/c8) show the level count in the top bar so it is not mistaken for a single dataset
   const pts=SUMMARIES.size;
-  // Metrics are camelCase (schemaVersion / workload.mode) while old artifacts are snake_case; accept both to avoid a row of "—"
-  return `<b>${tr("Metrics")}</b> · schema <code>${esc(s.schemaVersion||s.schema_version||"—")}</code> · mode <code>${esc((s.workload&&s.workload.mode)||s.metrics_phase||"—")}</code>`+
+  // Older summaries store the workload mode in metrics_phase.
+  return `<b>${tr("Metrics")}</b> · ${tr("Mode")} <code>${esc((s.workload&&s.workload.mode)||s.metrics_phase||"—")}</code>`+
     (pts>1?` · ${tr("{n} tiers",{n:pts})}`:"")+` · ${tr("data sources")} <code>${esc(kinds)}</code>`;
 }
 function updateMeta(){const base=SNAP?SNAP_HEAD:(TAB==="traj"?metaTraj():TAB==="fb"?"":metaMetrics());const extra=[];
@@ -433,38 +468,79 @@ function updateMeta(){const base=SNAP?SNAP_HEAD:(TAB==="traj"?metaTraj():TAB==="
     if(ids.length>1){
       ak=null;
       const map=rows.map(v=>(v.conc!=null?"c"+v.conc:tr("single tier"))+" "+v.attempt).join("\n");
-      extra.push("attempt <code title='"+esc(map)+"'>"+ids.length+" "+tr("attempts")+"</code>");
+      extra.push('<code title="'+esc(map)+'">'+tr("{n} attempts",{n:ids.length})+"</code>");
     }
   }
   // Show only 8 chars of the uuid with the full value in title; a 36-char string must not stretch the top bar
-  if(ak)extra.push("attempt <code title='"+esc(ak)+"'>"+esc(String(ak).slice(0,8))+"</code>");
+  if(ak)extra.push(tr("Attempt")+' <code title="'+esc(ak)+'">'+esc(String(ak).slice(0,8))+"</code>");
   if(ATTEMPT.warn)extra.push('<span style="color:#f85149">⚠ '+esc(ATTEMPT.warn)+"</span>");
   $("#meta").innerHTML=(base+(extra.length?" · "+extra.join(" · "):"")).replace(/^ · /,"");}
 // Reward lives in outcomes (keyed by task_id), not in the trajectory payload, so load it per epoch
-let REWARDS=null,REWARDS_EPOCH="",REWARDS_PENDING=false;
-function ensureRewards(){
+let RUN_LABELS={},REWARDS=null,REWARDS_EPOCH="",REWARDS_PENDING=false,REWARDS_REVISION=0;
+function showPreviews(){
+  for(const record of (REWARDS||[]).slice(-100)){
+    if((!record.live&&!record.outcome)||!record.attempt_id||!record.task_id)continue;
+    const present=TRACES.find(t=>taskKeyOf(t)===record.task_id&&traceField(t.traj,"attempt_id")===record.attempt_id);
+    if(present){if(present.traj.preview)present.traj.extra.status=previewStatus(record);continue;}
+    if(TRACES.length>=100||SNAP&&!SNAP.docs?.length&&!record.harness)continue;
+    addPreview(record);
+  }
+}
+function previewStatus(record){return record.live&&!record.outcome?"running":record.status||"unknown";}
+function addPreview(record){
+  addTrace({preview:true,session_id:record.attempt_id,trajectory_id:record.attempt_id,steps:[],
+    extra:{task_id:record.task_id,attempt_id:record.attempt_id,status:previewStatus(record)}});
+}
+function ensureRewards(force=false){
   const ep=CUR_EPOCH;
-  if(!ep||ep===REWARDS_EPOCH||REWARDS_PENDING)return;
+  if(!ep||(!force&&ep===REWARDS_EPOCH)||REWARDS_PENDING)return;
+  if(SNAP){RUN_LABELS=SNAP.observations||{};REWARDS=SNAP.rewards||[];REWARDS_EPOCH=ep;return;}
+  const revision=REWARDS_REVISION;
   REWARDS_PENDING=true;
-  fetch(apiUrl("/v1/outcomes?epoch="+encodeURIComponent(ep))).then(r=>r.json()).then(d=>{
-    REWARDS=d.outcomes||[];REWARDS_EPOCH=ep;REWARDS_PENDING=false;render();
-  }).catch(()=>{REWARDS_PENDING=false;});
+  fetch(apiUrl("/v1/outcomes?attempts=1&epoch="+encodeURIComponent(ep)),{cache:"no-store"}).then(r=>{
+    if(!r.ok)throw new Error("outcomes");
+    return r.json();
+  }).then(d=>{
+    REWARDS_PENDING=false;
+    if(ep!==CUR_EPOCH){ensureRewards(true);return;}
+    RUN_LABELS=d.labels||{};REWARDS=d.outcomes||[];REWARDS_EPOCH=ep;showPreviews();render();renderNav();caseView.reconcile();
+    if(revision!==REWARDS_REVISION)ensureRewards(true);
+  }).catch(()=>{REWARDS_PENDING=false;if(revision!==REWARDS_REVISION||ep!==CUR_EPOCH)ensureRewards(true);});
+}
+// Rebuild the small navigation index only when the list of attempts changes.
+let indexedRewards=null;
+const byTask=new Map();
+function labelsByTask(){
+  if(indexedRewards!==REWARDS){
+    byTask.clear();
+    for(const entry of REWARDS||[]){
+      const key=String(entry.task_id);
+      if(!byTask.has(key))byTask.set(key,[]);
+      byTask.get(key).push(entry);
+    }
+    indexedRewards=REWARDS;
+  }
+  return byTask;
 }
 function outcomeOf(t){
   const id=traceField(t,"task_id");
   if(id==null||!REWARDS||REWARDS_EPOCH!==CUR_EPOCH)return null;
-  return REWARDS.find(o=>String(o.task_id)===String(id))||null;
+  const attempt=traceField(t,"attempt_id");
+  const list=labelsByTask().get(String(id))||[];
+  if(attempt)return list.find(o=>o.attempt_id===attempt)||(list.length===1&&!list[0].attempt_id?list[0]:null);
+  return list.length===1?list[0]:null;
 }
 function render(){
   // Collapse controls and shortcut hints only make sense for the waterfall view
   const wf=(VIEW==="waterfall");
   ["expandAll","collapseAll"].forEach(id=>{document.getElementById(id).style.display=wf?"":"none";});
   document.querySelectorAll("#wftools .hint").forEach(el=>{el.style.display=wf?"":"none";});
-  if(!TRAJ){$("#summary").innerHTML="";$("#axis").innerHTML="";$("#namesBody").innerHTML="";$("#tracksBody").innerHTML="";$("#fcount").textContent="";updateMeta();return;}
+  if(!TRAJ){caseView.render(null);$("#summary").innerHTML="";$("#axis").innerHTML="";$("#namesBody").innerHTML="";$("#tracksBody").innerHTML="";$("#fcount").textContent="";updateMeta();return;}
   const fm=totalsOf();
   updateMeta();
   ensureRewards();
   const oc=outcomeOf(TRAJ),rw=oc&&oc.reward;
+  caseView.render(oc);
   // Green for a pass and red for a failure; a missing outcome stays neutral instead of pretending to be 0
   const rwCls=oc?.success==null?"nul":(oc.success?"ok":"bad");
   const rwTxt=rw==null?"—":String(Math.round(rw*1000)/1000);
@@ -473,10 +549,17 @@ function render(){
   const st=(l,v)=>`<div class="stat"><span>${l}</span><b class="${v==="—"?"nul":""}">${v}</b></div>`;
   // Group summary stats by time / tokens / cost; seven flat numbers are hard to scan
   $("#summary").innerHTML=
-    '<div class="statgrp">'+st(tr("steps"),STEPS.length)+st(tr("duration"),(T1-T0).toFixed(2)+"s")+'</div>'+
+    '<div class="statgrp">'+st(tr("steps"),STEPS.length)+st(tr("duration"),TRAJ.preview?"—":(T1-T0).toFixed(2)+"s")+'</div>'+
     '<div class="statgrp">'+st(tr("prompt tok"),fmtNum(fm.total_prompt_tokens))+st(tr("completion tok"),fmtNum(fm.total_completion_tokens))+st(tr("cached tok"),fmtNum(fm.total_cached_tokens))+'</div>'+
     '<div class="statgrp">'+st(tr("cost"),fm.total_cost_usd!=null?"$"+fm.total_cost_usd.toFixed(4):"—")+st(tr("subagents"),countSub(TRAJ))+
     `<div class="stat" title="${esc(rwTitle)}"><span>reward</span><b class="${rwCls}">${esc(rwTxt)}</b></div></div>`;
+  if(TRAJ.preview){
+    $("#axis").innerHTML="";$("#fcount").textContent="";renderRows([]);
+    const waiting=oc?.live&&!oc.outcome;
+    $("#namesBody").innerHTML='<div class="case-note">'+(getLang()==="zh"?
+      (waiting?"等待轨迹步骤":"本次尝试没有可用的轨迹步骤"):(waiting?"Waiting for trajectory steps":"No trajectory steps available for this attempt"))+'</div>';
+    return;
+  }
   const span=VE-VS;
   // Ticks snap to 1/2/5×10^n; a fixed 4/5 split yields ticks like 0.37s once zoomed
   const px=$("#axis").clientWidth||800,want=Math.max(3,Math.floor(px/110));
@@ -486,7 +569,7 @@ function render(){
     ax+=`<div class="tick" style="left:${(t-VS)/span*100}%"><span>${(t-DATA0).toFixed(2)}s</span></div>`;}
   $("#axis").innerHTML=ax;
   const zw=$("#zwin");if(zw){zw.textContent=(span<DATA1-DATA0-1e-6)?tr("window {n}s",{n:span.toFixed(2)}):"";}
-  const raw=VIEW==="waterfall"?visibleRows():flameRows(VIEW==="agg"?"agg":"exp");
+  const raw=VIEW==="waterfall"?caseView.withContext(visibleRows()):flameRows(VIEW==="agg"?"agg":"exp");
   const list=applyFilter(raw,VIEW==="waterfall");
   $("#fcount").textContent=FILTER?list.length+"/"+raw.length+" "+tr("rows"):"";
   renderRows(list);
@@ -519,15 +602,15 @@ function countSub(t){let n=0;(t.subagent_trajectories||[]).forEach(s=>n+=1+count
 // Older traces (stored before the rebuild) have no final_metrics; fall back to summing per-step metrics.
 function totalsOf(){
   const t=Object.assign({},(TRAJ&&TRAJ.final_metrics)||{});
-  const sum=k=>STEPS.reduce((a,s)=>a+((((s.metrics||{})[k])||0)),0);
+  const sum=k=>STEPS.reduce((a,s)=>Number.isFinite(s.metrics?.[k])?(a??0)+s.metrics[k]:a,null);
   [["prompt_tokens","total_prompt_tokens"],["completion_tokens","total_completion_tokens"],["cached_tokens","total_cached_tokens"]]
-    .forEach(([k,out])=>{if(t[out]==null){const v=sum(k);if(v)t[out]=v;}});
+    .forEach(([k,out])=>{if(t[out]==null){const v=sum(k);if(v!=null)t[out]=v;}});
   return t;
 }
 function renderRows(list){
   const nb=$("#namesBody"),tb=$("#tracksBody");
   // Live pushes rebuild every second; save the scroll position first, or the step being read jumps to the top
-  const keep=tb.scrollTop;
+  const keep=tb.scrollTop,trackWidth=tb.clientWidth;
   CUR_ROWS=list;nb.innerHTML="";tb.innerHTML="";
   list.forEach(r=>{
     // Instant/untimed steps have no real span: draw a thin marker instead of faking a 0.6s bar width.
@@ -539,12 +622,13 @@ function renderRows(list){
     const cnt=(r.count&&r.count>1)?` <span class="cnt">×${r.count}</span>`:"";
     // Aggregate rows size the bar by active range but show cumulative time; expanded/waterfall rows show the same value
     const busy=r.busy!=null?r.busy:(r.e-r.s);
-    const dur=r.inst?"":(busy.toFixed(2)+"s");
+    const dur=r.inst?"":busy>0&&busy<.1?(busy*1000).toFixed(busy<.001?2:1)+" ms":busy.toFixed(2)+"s";
+    const barText=trackWidth*w/100>=dur.length*7+12?dur:"";
     const nm=document.createElement("div");nm.className="wf-row"+sel;nm.dataset.id=r.id;nm.dataset.key=k;
     nm.innerHTML=`<div class="wf-name" style="padding-left:${8+r.depth*16}px">${guides}${caret}${r.cat?'<span class="cat '+r.cat.k+'">'+esc(r.cat.t)+'</span>':'<span class="dot '+r.kind+'"></span>'}${err?'<span class="errmark" title="'+tr("this step failed")+'">✗</span>':""}${esc(r.label)}${cnt} <small>${esc(r.sub||"")}</small><span class="durv">${dur}</span></div>`;
     const track=document.createElement("div");track.className="wf-row"+sel;track.dataset.id=r.id;track.dataset.key=k;
     // Aggregate/expanded views reuse source colors; only rows that really merged several calls get an outline
-    track.innerHTML=`<div class="wf-track"><div class="wf-bar ${err?"err":r.kind}${r.agg?" agg":""}" style="left:${left}%;width:${w}%" title="${esc(r.label)}${r.count>1?tr(" · {n} calls · cumulative {busy}s · active {from}s → {to}s",{n:r.count,busy:busy.toFixed(2),from:(r.s-DATA0).toFixed(2),to:(r.e-DATA0).toFixed(2)}):(r.inst?tr(" · instant event"):" · "+busy.toFixed(2)+"s")}">${r.inst?"":busy.toFixed(2)+"s"}</div></div>`;
+    track.innerHTML=`<div class="wf-track"><div class="wf-bar ${err?"err":r.kind}${r.agg?" agg":""}" style="left:${left}%;width:${w}%" title="${esc(r.label)}${r.count>1?tr(" · {n} calls · cumulative {busy}s · active {from}s → {to}s",{n:r.count,busy:busy.toFixed(2),from:(r.s-DATA0).toFixed(2),to:(r.e-DATA0).toFixed(2)}):(r.inst?tr(" · instant event"):" · "+dur)}">${barText}</div></div>`;
     if(r.hasChildren){nm.querySelector(".caret").onclick=e=>{e.stopPropagation();COLLAPSED.has(r.id)?COLLAPSED.delete(r.id):COLLAPSED.add(r.id);render();};}
     nm.onclick=()=>details(r);track.onclick=()=>details(r);nb.appendChild(nm);tb.appendChild(track);});
   nb.scrollTop=keep;tb.scrollTop=keep;

@@ -22,6 +22,7 @@ export interface Reply {
 }
 
 export class BadRequest extends Error {}
+class TooLarge extends Error {}
 
 export function replyJson(data: unknown, status = 200, headers: Record<string, string> = {}): Reply {
   return { status, json: data, headers };
@@ -37,6 +38,8 @@ interface Route {
 
 export class Router {
   private readonly routes: Route[] = [];
+
+  constructor(private readonly maxBody = 64 * 1024 * 1024) {}
 
   add(method: string, pattern: string, handler: Handler): void {
     this.routes.push({ method, segments: pattern.split("/").filter(Boolean), handler });
@@ -86,7 +89,14 @@ export class Router {
       if (cachedBody === null) {
         cachedBody = new Promise<Buffer>((resolve, reject) => {
           const chunks: Buffer[] = [];
-          req.on("data", chunk => chunks.push(chunk as Buffer));
+          let size = 0;
+          req.on("data", (chunk: Buffer) => {
+            size += chunk.length;
+            if (size > this.maxBody) {
+              chunks.length = 0;
+              reject(new TooLarge());
+            } else chunks.push(chunk);
+          });
           req.on("end", () => resolve(Buffer.concat(chunks)));
           req.on("error", reject);
         });
@@ -120,6 +130,7 @@ export class Router {
       const reply = await found[0](ctx);
       if (reply !== undefined) send(res, reply);
     } catch (error) {
+      if (error instanceof TooLarge) { send(res, replyJson({ error: "too large" }, 413)); return; }
       if (error instanceof BadRequest) {
         send(res, replyJson({ error: error.message }, 400));
         return;

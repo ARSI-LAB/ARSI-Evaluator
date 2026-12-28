@@ -1,3 +1,4 @@
+import { observeTree } from "./resource-observations.js";
 import { acquireRuntimeLock } from "../../infrastructure/runtime-installation/lock.js";
 import { lstat, mkdir, mkdtemp, rm, readFile, realpath, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, posix, relative, sep } from "node:path";
@@ -26,6 +27,19 @@ export function checkStagedDigest(expected: ResourceIdentity, result: unknown) {
   if (evidence.digest !== expected.digest)
     throw new RuntimeError("SOURCE_CHANGED", "Resource content changed during staging");
   return evidence;
+}
+
+export function observedInstallation(context: AttemptContext, preparation: HarnessPreparation, candidate: ResourceIdentity,
+  staged: unknown) {
+  const { scope, files } = preparation.resourceObservations ?? { scope: preparation.path ? "user" : "builtin", files: [] };
+  try {
+    const receipt = checkStagedDigest(candidate, staged);
+    observeTree(context, candidate, scope, "materialized", "yes", files);
+    return receipt;
+  } catch (error) {
+    observeTree(context, candidate, scope, "materialized", "error", files);
+    throw error;
+  }
 }
 
 export function hasCode(error: unknown, code: string): boolean {
@@ -103,6 +117,8 @@ export async function claimPersistentState(stateRoot: string, state: string, ide
 }
 
 export type HarnessPreparation<Options extends object = object> = {
+  /** Local observations stay out of installation identity and the Solver input. */
+  resourceObservations?: { scope: "user" | "builtin"; files: string[] };
   network?: import("../../core/contracts/network.js").NetworkAccess | undefined;
   path: string | undefined;
   model: ModelConfig;

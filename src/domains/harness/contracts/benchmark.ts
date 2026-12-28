@@ -7,6 +7,7 @@ import type { VerifyResult } from "../../shared/verdict.js";
 import type { VerificationRuntime } from "./verification-runtime.js";
 
 export interface HarnessBenchmark extends UnitSource<PreparedTask> {
+  readonly publicEvidence?: import("./observations.js").HarnessDisclosure;
   /** Benchmark-owned reward selection and stop rules after each ordered step. */
   evaluateSteps?(task: PreparedTask, results: AttemptStepResult[]): { verdict: VerifyResult | null; continue: boolean };
   readonly verificationRuntime?: VerificationRuntime;

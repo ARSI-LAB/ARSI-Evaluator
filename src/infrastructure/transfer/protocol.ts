@@ -1,16 +1,14 @@
 import type { ErrorCode } from "../../core/errors/registry.js";
 import { createHash } from "node:crypto";
-import type { AttemptKey, AttemptRecord, FileEntry, FileManifest } from "../../core/contracts/result.js";
+import type { AttemptKey, AttemptRecord, FileManifest } from "../../core/contracts/result.js";
+import { inlineObservationText, OBSERVATION_KIND, parseObservations } from "../../core/artifacts/request-observations.js";
 import type { JsonValue } from "../../core/contracts/task.js";
 import { assertAttemptRecord } from "../../core/results/record-validation.js";
 import { fingerprintConfig } from "../../core/results/run-manifest.js";
 
-export type UploadManifest = {
-  schemaVersion: 3;
+export type UploadManifest = FileManifest & {
   key: AttemptKey;
   transferId: string;
-  files: FileEntry[];
-  missing: FileManifest["missing"];
   result: AttemptRecord;
 };
 export type UploadReceipt = {
@@ -72,7 +70,8 @@ export function validateTransferPath(value: unknown, missing = false): string {
   return value;
 }
 export function validateUploadManifest(value: unknown): UploadManifest {
-  exact(value, ["schemaVersion", "key", "transferId", "files", "missing", "result"]);
+  const inline = object(value) && Object.hasOwn(value, "inlineObservations");
+  exact(value, ["schemaVersion", "key", "transferId", "files", "missing", "result", ...(inline ? ["inlineObservations"] : [])]);
   if (value.schemaVersion !== 3) throw new TransferError("TRANSFER_PROTOCOL_INVALID", "Unsupported transfer protocol version");
   transferId(value.transferId);
   exact(value.key, ["runId", "unitId", "attemptId"]);
@@ -157,6 +156,14 @@ export function validateUploadManifest(value: unknown): UploadManifest {
     uniquePath(validateTransferPath(entry.path, true));
     if (typeof entry.reason !== "string" || !entry.reason || entry.reason.length > 4096)
       throw new TransferError("TRANSFER_PROTOCOL_INVALID", "Missing evidence requires a bounded reason");
+  }
+  if (inline) {
+    try {
+      if (value.files.some(entry => entry.kind === OBSERVATION_KIND)) throw Error("Duplicate observation evidence");
+      parseObservations(inlineObservationText(value.inlineObservations), result.key);
+    } catch (cause) {
+      throw new TransferError("TRANSFER_PROTOCOL_INVALID", "Invalid inline observation evidence", 400, cause);
+    }
   }
   return structuredClone(value) as UploadManifest;
 }

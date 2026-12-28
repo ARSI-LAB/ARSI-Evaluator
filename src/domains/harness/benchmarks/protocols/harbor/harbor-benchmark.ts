@@ -12,6 +12,7 @@ import { evaluateHarborSteps } from "./steps.js";
 import type { VerificationRuntime } from "../../../contracts/verification-runtime.js";
 
 export class HarborBenchmark implements HarnessBenchmark {
+  readonly publicEvidence = { prompt: true, attachments: true, verification: "harbor" } as const;
   readonly evaluateSteps: NonNullable<HarnessBenchmark["evaluateSteps"]> = (task, results) => evaluateHarborSteps(task, results, this.config.scoring);
   readonly verificationRuntime?: VerificationRuntime;
   readonly validateSourceOnCompletedResume = true;

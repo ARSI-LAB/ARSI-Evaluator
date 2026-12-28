@@ -420,6 +420,7 @@ export class RayScheduler implements UnitScheduler {
     const context = this.context!;
     const config = context.safeConfig as unknown as EffectiveConfig;
     return projectRemoteJob({
+      inlineObservations: context.store.supportsInlineObservations === true,
       ...(this.solverRuntime ? { solverRuntime: { digest: this.solverRuntime.digest, entry: this.solverRuntime.entry } } : {}),
       ...(this.runtime.network ? { network: networkSnapshot(this.runtime.network, this.runtime.benchmarkName ?? "unknown") } : {}),
       job,

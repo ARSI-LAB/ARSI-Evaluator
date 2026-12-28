@@ -16,10 +16,18 @@ export const harnessProtocol: EvaluationProtocol<PreparedTask, HarnessResult> = 
   recovery: () => "resume",
   comparisonSettings(config) {
     const settings = harnessOptions(config.protocolOptions);
+    const solver = config.components.solver;
+    const service = solver?.service ? config.services[solver.service] : undefined;
+    const limit = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : null;
     return {
       solveTimeoutSeconds: settings.solveTimeoutSeconds ?? null,
       verifyTimeoutSeconds: settings.verifyTimeoutSeconds ?? null,
       scoreAfterSolveTimeout: settings.scoreAfterSolveTimeout ?? null,
+      maxTokens: limit(solver?.config.maxTokens ?? service?.maxTokens),
+      maxTurns: limit(solver?.config.maxTurns),
+      contextWindow: limit(solver?.config.contextWindow ?? service?.contextWindow),
+      maxAttempts: limit(service?.retry?.maxAttempts),
+      concurrency: limit(config.scheduler.config.concurrency),
     };
   },
   networkRetry: { maxRetries: 2, eligible: isStreamTaskRetryEligible,

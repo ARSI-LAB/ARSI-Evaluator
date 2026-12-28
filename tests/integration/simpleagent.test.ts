@@ -1,5 +1,6 @@
 import { executionAccess } from "../../src/core/validation/environment-access.js";
 import type { AtifTrajectory } from "../../src/core/artifacts/atif.js";
+import type { ModelRequest } from "../../src/core/contracts/observations.js";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { readFile, stat, writeFile } from "node:fs/promises";
@@ -284,7 +285,9 @@ describe("simpleagent runner", () => {
       const attemptKey: AttemptKey = { runId: "run", unitId: name, attemptId: "attempt-1" };
       const solver = new SimpleAgentSolver(model, { value: key, reference: null });
       const activities: ComponentActivity[] = [];
+      const requests: ModelRequest[] = [];
       const context = { key: attemptKey, paths: attemptPaths, signal: new AbortController().signal,
+        observeModelRequest: (request: ModelRequest) => { requests.push(request); },
         activity: (event: ComponentActivity) => { activities.push(event); } };
       const { session, prepared } = await prepareSimpleAgent(environment, solver, attemptPaths, context, [
           { source: join(fixtureRoot, "pi-isolation", "AGENTS.md"), target: "AGENTS.md" },
@@ -292,7 +295,7 @@ describe("simpleagent runner", () => {
       ]);
       const input: PublicTask = { id: name, prompt: `complete ${name}` };
       const promise = prepared.solve(input, context);
-      return { name, key, attemptKey, attemptPaths, session, promise, activities };
+      return { name, key, attemptKey, attemptPaths, session, promise, activities, requests };
     }));
 
     await Promise.all(running.map(item => waitForFile(join(item.attemptPaths.execution, "trajectory.json"))));
@@ -307,6 +310,12 @@ describe("simpleagent runner", () => {
     ]);
     try {
       for (const item of running) {
+        // The relay accounts for tokens, but SDK requests must only appear once in Tracer.
+        expect(new Set(item.requests.map(request => request.id)).size).toBe(2);
+        expect(item.requests.filter(request => request.status !== "running")).toMatchObject([
+          { source: "pi", piTurn: 1, status: "completed" },
+          { source: "pi", piTurn: 2, status: "completed", ttftMs: expect.any(Number), answerCandidate: true },
+        ]);
         expect(item.activities.some(event => event.message?.includes("tool"))).toBe(true);
         expect(item.activities.some(event => event.message?.includes("model"))).toBe(true);
         expect(JSON.stringify(item.activities)).not.toContain(item.key);

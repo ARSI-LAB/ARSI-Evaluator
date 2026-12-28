@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, test, vi } from "vitest";
@@ -13,6 +13,36 @@ import { TraceStore } from "../collector/trace-store.js";
 import { TrajectoryTailer } from "../tail.js";
 
 const python = process.env.PYTHON_BIN ?? (process.platform === "win32" ? "python" : "python3");
+
+test.skipIf(process.platform === "win32")("live polling rejects symlinks, coalesces warnings and recovers after replacement", async () => {
+  const root = await mkdtemp(join(tmpdir(), "tail-"));
+  const path = join(root, "trajectory.json");
+  const target = join(root, "other.json");
+  const next = join(root, "next");
+  const send = vi.fn(async (_lines: string[]) => {});
+  const warn = vi.fn();
+  const tail = new TrajectoryTailer(path, send, warn, 10);
+  try {
+    await writeFile(target, '{"private":true}');
+    await symlink(target, path);
+    tail.start();
+    await vi.waitFor(() => expect(warn).toHaveBeenCalledOnce());
+    await new Promise(resolve => setTimeout(resolve, 60));
+    expect(warn).toHaveBeenCalledOnce();
+    expect(send).not.toHaveBeenCalled();
+    // Use the same atomic publication as the runtime. Never expose a partial JSON file.
+    await writeFile(next, '{"public":true}', { mode: 0o600 });
+    await rename(next, path);
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith(['{"public":true}']));
+    await symlink(target, next);
+    await rename(next, path);
+    await vi.waitFor(() => expect(warn).toHaveBeenCalledTimes(2));
+    expect(send).toHaveBeenCalledOnce();
+  } finally {
+    await tail.stop();
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 const composition = `
 import asyncio

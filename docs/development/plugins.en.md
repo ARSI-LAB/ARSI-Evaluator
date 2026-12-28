@@ -125,6 +125,8 @@ Remote `warmup` requires setupPreparation(context,signal). `SchedulerPreparation
 
 Stores and schedulers commit [AttemptRecord](../../src/core/contracts/result.ts) with `schemaVersion: 4`. Inspect `executionStatus`, `cleanupStatus` and `assessment` independently. Read payloads with `harnessResult(record)`, `inferenceResult(record)` or `operatorResult(record)`. Use `attemptStatus()` and `attemptTimeoutKind()` only for display. Read older runs with the release that produced them. See [result files](../users/reference/results.md) and [errors](../users/reference/errors.md).
 
+A custom Store should declare `supportsInlineObservations = true` only if it preserves and verifies `FileManifest.inlineObservations` during commit, import and reopen. Wrappers should forward the underlying Store's capability. Without it, the host registers a separate JSONL file. Ray jobs require support from both the worker and the receiving Store. Every Store must still support that fallback for large summaries. See [request observations](../users/reference/artifacts.md#request-observations).
+
 ## Write a Plugin
 
 ### Add a built-in implementation for an existing role

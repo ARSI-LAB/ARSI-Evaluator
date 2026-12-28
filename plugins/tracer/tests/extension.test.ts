@@ -1,5 +1,6 @@
 import { fixtureTrajectory } from "../../../tests/fixtures/results/store-fixture.js";
 import { createServer } from "node:http";
+import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { afterEach, expect, test } from "vitest";
@@ -58,21 +59,32 @@ test("tracer mirrors accepted remote evidence and preserves absent Store capabil
   const bare = new TracerStore(inner, client, () => {});
   expect(bare.importAttempt).toBeUndefined();
   expect(bare.currentUnitResult).toBeUndefined();
+  expect(bare.remoteUnitResult).toBeUndefined();
   expect(bare.updateRemoteAttempt).toBeUndefined();
   expect(bare.controlDirectory).toBeUndefined();
   let accepted = false;
   inner.importAttempt = async () => accepted;
+  const lookedUp: string[] = [];
+  inner.remoteUnitResult = async function(unitId) {
+    expect(this).toBe(inner);
+    lookedUp.push(unitId);
+    return null;
+  };
   let directory = "";
   Object.defineProperty(inner, "controlDirectory", { get: () => directory });
   const store = new TracerStore(inner, client, () => {});
   expect(store.controlDirectory).toBe("");
+  expect(await store.remoteUnitResult!("one-unit")).toBeNull();
+  expect(lookedUp).toEqual(["one-unit"]);
   directory = root;
   expect(store.controlDirectory).toBe(root);
   try {
     await mkdir(paths.execution);
     const record = mixedSnapshot.records[0]!;
-    await writeFile(join(paths.execution, "trajectory.json"), fixtureTrajectory([1, 2], record.key));
-    const files = { schemaVersion: 3 as const, files: [{ kind: "trajectory", format: "atif", path: "agent/trajectory.json", size: 0, sha256: "0".repeat(64) }], missing: [] };
+    const text = fixtureTrajectory([1, 2], record.key);
+    await writeFile(join(paths.execution, "trajectory.json"), text);
+    const files = { schemaVersion: 3 as const, files: [{ kind: "trajectory", format: "atif", path: "agent/trajectory.json",
+      size: Buffer.byteLength(text), sha256: createHash("sha256").update(text).digest("hex") }], missing: [] };
     expect(await store.importAttempt!(record, files, root)).toBe(false);
     expect(requests).toEqual([]);
     accepted = true;

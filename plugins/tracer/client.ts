@@ -1,3 +1,5 @@
+import type { ObservationBatch } from "./observations.js";
+import { setTimeout as delay } from "node:timers/promises";
 import type { TracerConfig } from "./config.js";
 import { TracerService } from "./service.js";
 
@@ -5,42 +7,75 @@ const MAX_LINES_PER_POST = 400;
 const MAX_BYTES_PER_POST = 8 * 1024 * 1024;
 const MAX_ATTEMPTS = 3;
 
-const delay = (ms: number) => new Promise(resolveDelay => setTimeout(resolveDelay, ms));
 
 /** Best-effort Collector client; transport failures never break an evaluation. */
 export class TracerClient {
   private readonly service: TracerService;
   private usable = false;
+  private readonly lifetime = new AbortController();
+  private readonly signal: AbortSignal;
+  private previewWarning = false;
+  private incomplete = false;
 
   constructor(
     private readonly config: TracerConfig,
     private readonly warn: (message: string, level?: "info" | "warning") => void,
-    private readonly signal?: AbortSignal,
+    signal?: AbortSignal,
   ) {
-    this.service = new TracerService(config, warn, signal);
+    this.signal = signal ? AbortSignal.any([signal, this.lifetime.signal]) : this.lifetime.signal;
+    this.service = new TracerService(config, warn, this.signal);
   }
+
+  markIncomplete(): void { this.incomplete = true; }
+
+  get stopped(): boolean { return this.signal.aborted; }
 
   async begin(epoch: string, fingerprint?: string, config?: unknown): Promise<void> {
     if (!(await this.ensure())) return;
     // Structured config enables per-domain attribution (model/harness/infra/benchmark); a fingerprint only tells whether something changed
     const body = JSON.stringify({
-      epoch,
+      epoch, running: true,
       ...(fingerprint === undefined ? {} : { fingerprint }),
       ...(config === undefined ? {} : { config }),
     });
     await this.post("/v1/runs", body);
   }
 
+  /** One deadline for flushing, finishing and exporting, even if several POSTs are outstanding. */
+  async drain(operation: () => Promise<void>): Promise<void> {
+    if (this.lifetime.signal.aborted) return;
+    const stopped = Promise.withResolvers<void>();
+    const onAbort = () => stopped.resolve();
+    this.lifetime.signal.addEventListener("abort", onAbort, { once: true });
+    const timer = setTimeout(() => {
+      this.lifetime.abort();
+      this.warn("Tracer shutdown timed out. Import the saved run directory to recover missing observations.", "warning");
+    }, this.config.timeoutMs);
+    try {
+      await Promise.race([operation(), stopped.promise]);
+    } catch (error) {
+      this.warn("Tracer synchronization incomplete: " + String(error), "warning");
+    } finally {
+      this.lifetime.signal.removeEventListener("abort", onAbort);
+      clearTimeout(timer);
+    }
+  }
+
+  async observations(batches: ObservationBatch[], preview = false): Promise<void> {
+    if (!batches.length || (preview ? !this.usable : !(await this.ensure()))) return;
+    await this.post("/v1/observations", JSON.stringify(batches), "application/json", preview);
+  }
+
   async finish(epoch: string): Promise<void> {
     if (!(await this.ensure())) return;
-    await this.post(`/v1/runs/${encodeURIComponent(epoch)}/finish`, "{}");
+    await this.post(`/v1/runs/${encodeURIComponent(epoch)}/finish`, JSON.stringify({ incomplete: this.incomplete }));
   }
 
   /** Transports ATIF documents and attempt outcomes as NDJSON. */
-  async ingest(attemptId: string, lines: readonly string[]): Promise<void> {
+  async ingest(attemptId: string, lines: readonly string[], epoch?: string): Promise<void> {
     const rows = lines.filter(line => line.trim() !== "");
     if (!rows.length || !(await this.ensure())) return;
-    const query = `?session=${encodeURIComponent(attemptId)}`;
+    const query = `?session=${encodeURIComponent(attemptId)}` + (epoch ? "&epoch=" + encodeURIComponent(epoch) : "");
     for (const chunk of chunkLines(rows)) {
       await this.post(`/v1/ingest${query}`, chunk.join("\n") + "\n", "application/x-ndjson");
     }
@@ -71,9 +106,9 @@ export class TracerClient {
     }
   }
 
-  private requestSignal(): AbortSignal {
-    const timeout = AbortSignal.timeout(this.config.timeoutMs);
-    return this.signal ? AbortSignal.any([this.signal, timeout]) : timeout;
+  private requestSignal(preview = false): AbortSignal {
+    const timeout = AbortSignal.timeout(preview ? Math.min(this.config.timeoutMs, 1500) : this.config.timeoutMs);
+    return AbortSignal.any([this.signal, timeout]);
   }
 
   private async ensure(): Promise<boolean> {
@@ -83,9 +118,10 @@ export class TracerClient {
     return this.usable;
   }
 
-  private async post(path: string, body: string, contentType = "application/json"): Promise<void> {
+  private async post(path: string, body: string, contentType = "application/json", preview = false): Promise<void> {
     let last = "unknown error";
-    for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+    const attempts = preview ? 1 : MAX_ATTEMPTS;
+    for (let attempt = 1; attempt <= attempts; attempt++) {
       if (this.signal?.aborted) return;
       try {
         const response = await fetch(this.service.base + path, {
@@ -95,16 +131,20 @@ export class TracerClient {
             ...(this.config.token ? { authorization: `Bearer ${this.config.token}` } : {}),
           },
           body,
-          signal: this.requestSignal(),
+          signal: this.requestSignal(preview),
         });
+        await response.body?.cancel();
         if (response.ok) return;
         last = `${response.status} ${response.statusText}`;
         if (response.status !== 429 && response.status < 500) break;
       } catch (error) {
         last = error instanceof Error ? error.message : String(error);
       }
-      if (attempt < MAX_ATTEMPTS) await delay(500 * attempt);
+      if (attempt < attempts) await delay(500 * attempt, undefined, { signal: this.signal }).catch(() => {});
     }
+    if (!preview) this.incomplete = true;
+    if (preview && this.previewWarning) return;
+    if (preview) this.previewWarning = true;
     this.warn(`POST ${path} failed (${last})`, "warning");
   }
 }

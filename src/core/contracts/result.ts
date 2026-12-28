@@ -125,6 +125,8 @@ export type FileManifest = {
   schemaVersion: 3;
   files: FileEntry[];
   missing: (Partial<EvidenceDescription> & { path: string; reason: string })[];
+  /** Small optional request evidence. Size and digest cover the compressed bytes before Base64. */
+  inlineObservations?: { format: "jsonl+deflate-raw+base64"; size: number; sha256: string; data: string };
 };
 
 export type RecoveryProof = {

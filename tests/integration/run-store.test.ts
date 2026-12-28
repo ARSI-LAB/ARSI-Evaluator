@@ -6,6 +6,9 @@ import { join, dirname, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, expect, test } from "vitest";
 import { LocalRunStore } from "../../src/plugins/stores/local.js";
+import { createDistributedReceiver } from "../../src/plugins/stores/distributed-receiver.js";
+import { RequestRecorder } from "../../src/core/artifacts/request-observations.js";
+import { startTiming } from "../../src/runtimes/shared/request-timing.mjs";
 import { buildFileManifest as inventory } from "../../src/core/artifacts/artifacts.js";
 import { storeRun, storeKey, storeRecord, fixtureTrajectory } from "../fixtures/results/store-fixture.js";
 import { loadConfig as readConfig } from "../../src/application/config.js";
@@ -26,6 +29,29 @@ async function setup() {
 afterEach(async () => {
   await Promise.all(stores.splice(0).map(store => store.close()));
   await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true })));
+});
+
+test("a receiver preserves inline observations through receipt replay and detects corruption on reopen", async () => {
+  const { store, root, runDir } = await setup();
+  const paths = await store.allocate(storeKey);
+  const receiver = createDistributedReceiver(join(root, "transfers"), store);
+  const evidence = await inventory(paths.root, []);
+  const recorder = new RequestRecorder(storeKey);
+  startTiming("pi", recorder.observe).finish("completed");
+  expect(await recorder.seal(paths.root, evidence, true)).toBe(true);
+  const upload = { ...evidence, key: storeKey, transferId: storeKey.attemptId, result: storeRecord() };
+  expect(await receiver.beginUpload(upload)).toEqual({ missingPaths: [], receipt: null });
+  const receipt = await receiver.commitUpload(upload.transferId);
+  expect(receipt.accepted).toBe(true);
+  expect((await receiver.beginUpload(upload)).receipt).toEqual(receipt);
+  const path = join(paths.root, "files.json");
+  expect(JSON.parse(await readFile(path, "utf8"))).toEqual(evidence);
+  await store.close();
+  const reopened = instance();
+  await reopened.open(runDir);
+  expect((await reopened.snapshot()).records).toEqual([storeRecord()]);
+  await writeFile(path, JSON.stringify({ ...evidence, inlineObservations: { ...evidence.inlineObservations, sha256: "0".repeat(64) } }));
+  await expect(reopened.snapshot()).rejects.toThrow(/checksum/u);
 });
 
 test("uncommitted attempts do not score, committed results survive reopen", async () => {

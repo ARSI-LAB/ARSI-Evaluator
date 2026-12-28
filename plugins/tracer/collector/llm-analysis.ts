@@ -470,7 +470,7 @@ function runFacts(traces: Obj[], outcomes: Obj[]): [Obj, Refs] {
       reward: outcome.reward,
       latency_ms: outcome.latency_ms,
       status: outcome.status,
-      // The answer and method extracted by the grader, to tell "model answered wrong" from "grader missed it".
+      // Harness supplies only the authorized checks or reward components.
       verification: outcome.verdict_details,
     }));
   const facts: Obj = {

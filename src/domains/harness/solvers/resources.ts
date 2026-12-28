@@ -1,3 +1,4 @@
+import { observeConfigured } from "../../../runtimes/shared/resource-observations.js";
 import { validatePlugins } from "./plugin-resources.js";
 import { validateCodexAgent, validateCodexBindings } from "./codex-config.js";
 import { boundResourcePath, stageRuntimeResources } from "./runtime-resources.js";
@@ -87,6 +88,20 @@ export function snapshotFiles(snapshot: SkillSnapshot) {
 type ResourceRole = { role: string; pattern: string; format: string; standalone?: boolean };
 const skill: ResourceRole = { role: "skill", pattern: "skills/*/SKILL.md", format: "markdown" };
 const standaloneSkill = { ...skill, standalone: true };
+export function observeSnapshot(context: import("../../../core/contracts/component.js").AttemptContext, snapshot?: SkillSnapshot): void {
+  if (!snapshot || !context.observeRuntime) return;
+  for (const { name } of snapshot.skills) observeConfigured(context, "skill", name, snapshot.digest);
+  for (const { name } of snapshot.servers ?? []) observeConfigured(context, "mcp", name, snapshot.digest);
+  const seen = new Set<string>();
+  for (const { path } of snapshot.extra ?? []) {
+    const [group, name] = path.split("/");
+    const type = group === "plugins" ? "plugin" : group === "subagents" ? "subagent" : group === "instructions" ? "instruction" : undefined;
+    if (!name || !type || seen.has(group + "/" + name)) continue;
+    seen.add(group + "/" + name);
+    observeConfigured(context, type, name, snapshot.digest);
+  }
+}
+
 export function skillProvenance(snapshot?: SkillSnapshot): Record<string, string> {
   return snapshot
     ? { solverResourceContent: snapshot.digest, solverSkillCount: String(snapshot.skills.length) }

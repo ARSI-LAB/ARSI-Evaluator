@@ -125,6 +125,8 @@ Benchmark 实现 `planRun()` 时，Scheduler 需要实现 `prepareUnits(jobs, pl
 
 Store 和 Scheduler 只能提交 `schemaVersion: 4` 的 [AttemptRecord](../../src/core/contracts/result.ts)。执行看 `executionStatus`，清理看 `cleanupStatus`，结论看 `assessment`。用 `harnessResult(record)`、`inferenceResult(record)`、`operatorResult(record)` 访问相应领域数据，用 `attemptStatus()` 和 `attemptTimeoutKind()` 生成展示值。不得将展示值写回记录。旧结果只能使用写出它们的版本读取。详见[结果文件](../users/reference/results.zh-CN.md)和[错误码](../users/reference/errors.zh-CN.md)。
 
+实现自定义 Store 时，只有在提交、导入和重新打开运行目录时都能保留并校验 `FileManifest.inlineObservations`，才声明 `supportsInlineObservations = true`。包装器应透传内部 Store 的能力。未声明时，框架继续登记独立 JSONL。Ray 任务需要执行端和接收端同时支持内联。任何实现都需要支持大摘要回退到独立文件，详见[请求观测](../users/reference/artifacts.zh-CN.md#请求观测)。
+
 ## 编写插件
 
 ### 为已有角色新增内置实现

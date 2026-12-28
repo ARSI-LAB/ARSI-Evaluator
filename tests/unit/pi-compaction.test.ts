@@ -1,63 +1,58 @@
-import { expect, test } from "vitest";
-import { modelFor } from "../../src/runtimes/pi/runner.js";
-import type { RunnerInput } from "../../src/runtimes/pi/protocol.js";
-import type { RuntimeAuth } from "../../src/core/contracts/config.js";
+import { expect, test, vi } from "vitest";
+import { PiObservations } from "../../src/runtimes/pi/runtime-observations.js";
+import { projectRunnerInput } from "../../src/runtimes/pi/protocol.js";
+import type { RuntimeObservation } from "../../src/domains/harness/contracts/observations.js";
+import { runtimeEvent } from "../../src/domains/harness/evidence/validation.js";
 
-type RegisteredModel = { id: string; contextWindow: number; maxTokens: number };
+const input = projectRunnerInput({
+  key: { runId: "r", attemptId: "a", unitId: "u" }, input: { id: "u", prompt: "Question" },
+  auth: { value: "fixture", reference: null }, workdir: "/work", outputDir: "/example",
+  model: { name: "example", endpoint: null, provider: null, api: "openai-completions" },
+});
 
-function stubRuntime() {
-  const providers = new Map<string, { models: RegisteredModel[] }>();
-  return {
-    providers,
-    getModels() { return [...providers.values()].flatMap(provider => provider.models); },
-    registerProvider(id: string, definition: { models: RegisteredModel[] }) {
-      providers.set(id, definition);
-    },
-    async setRuntimeApiKey() {},
-    getModel(id: string, name: string) {
-      return providers.get(id)?.models.find(model => model.id === name);
-    },
-  };
+function usage(input: number, output: number) {
+  return { input, output, totalTokens: input + output + 80, cacheRead: 70, cacheWrite: 10,
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
 }
 
-const auth: RuntimeAuth = { value: "fixture-key", reference: null };
-function input(overrides: Partial<RunnerInput["model"]>): RunnerInput {
-  return {
-    schemaVersion: 1,
-    key: { runId: "r", unitId: "t", attemptId: "a" },
-    input: { id: "t", prompt: "p" },
-    model: { name: "fixture-model", endpoint: "https://model.invalid/v1", provider: null, api: "openai-completions", ...overrides },
-    auth,
-    workdir: "/app",
-    outputDir: "/logs/agent",
-  } as RunnerInput;
-}
-
-test("an explicit endpoint registers the model with the configured budget", async () => {
-  const runtime = stubRuntime();
-  const model = await modelFor(input({ maxTokens: 384_000 }), runtime as never);
-  expect(model).toMatchObject({ contextWindow: 144_384, maxTokens: 384_000 });
-  expect(runtime.providers.get("arsi-evaluator-runtime")!.models[0]).toMatchObject({ contextWindow: 144_384 });
+test("native summary calls share one activity, preserve usage, and do not consume a normal assistant turn", () => {
+  const events: RuntimeObservation[] = [];
+  const observer = new PiObservations(input, e => events.push(e));
+  const clock = vi.spyOn(performance, "now").mockReturnValue(100);
+  try {
+    expect(observer.summaryCall()).toBe(false);
+    observer.accept({ type: "compaction_start", reason: "threshold" });
+    expect(observer.summaryCall()).toBe(true);
+    expect(observer.summaryCall()).toBe(true);
+    clock.mockReturnValue(19705);
+    observer.accept({ type: "compaction_end", reason: "threshold", aborted: false, willRetry: false,
+      result: { summary: "PRIVATE", firstKeptEntryId: "PRIVATE", tokensBefore: 128735,
+        estimatedTokensAfter: 21000, usage: usage(44329, 1405) } });
+    expect(observer.summaryCall()).toBe(false);
+    observer.accept({ type: "message_end", message: { role: "assistant", content: [], model: "example",
+      provider: "example", api: "openai-completions", stopReason: "stop", timestamp: 1, usage: usage(23528, 10) } });
+    observer.finish();
+    expect(events).toMatchObject([
+      { fact: "compaction", turn: 0, compaction: { calls: 2, trigger: "threshold", status: "completed", durationMs: 19605,
+        tokensBefore: 128735, estimatedTokensAfter: 21000,
+        usage: { source: "session", inputTokens: 44409, outputTokens: 1405, cachedTokens: 70, cacheWriteTokens: 10 } } },
+      { fact: "stop", turn: 1, inputAfterCompaction: 23608 },
+    ]);
+    expect(JSON.stringify(events)).not.toContain("PRIVATE");
+    expect(events.every(runtimeEvent)).toBe(true);
+  } finally { clock.mockRestore(); }
 });
 
-test("without model metadata or maxTokens the output limit follows the published 128000 default", async () => {
-  const runtime = stubRuntime();
-  const model = await modelFor(input({}), runtime as never);
-  expect(model).toMatchObject({ contextWindow: 144_384, maxTokens: 128_000 });
-});
-
-test("contextWindow changes compaction without adding a response output limit", async () => {
-  const runtime = stubRuntime();
-  const configured = input({ contextWindow: 200_000 });
-  const model = await modelFor(configured, runtime as never);
-  expect(model.contextWindow).toBe(200_000);
-  expect(configured.model.maxTokens).toBeUndefined();
-  expect(model.maxTokens).toBe(128_000);
-});
-
-test.each([null, "https://model.invalid/v1"])("a registered model keeps its own limit with endpoint %j", async endpoint => {
-  const runtime = stubRuntime();
-  runtime.registerProvider("openai", { models: [{ id: "fixture-model", contextWindow: 200000, maxTokens: 64000 }] });
-  const model = await modelFor(input({ provider: "openai", endpoint }), runtime as never);
-  expect(model).toMatchObject({ maxTokens: 64000, contextWindow: 200000 });
+test("a stopped or abandoned compaction has an explicit status and no invented counts", () => {
+  const events: RuntimeObservation[] = [];
+  const observer = new PiObservations(input, e => events.push(e));
+  observer.accept({ type: "compaction_start", reason: "manual" });
+  observer.accept({ type: "compaction_end", reason: "manual", result: undefined, aborted: true, willRetry: false });
+  observer.accept({ type: "compaction_start", reason: "overflow" });
+  observer.summaryCall();
+  observer.finish();
+  expect(events).toMatchObject([{ compaction: { status: "cancelled" } }, { compaction: { status: "interrupted", calls: 1 } }]);
+  expect(events.every(runtimeEvent)).toBe(true);
+  expect(JSON.stringify(events)).not.toContain("usage");
+  expect(runtimeEvent({ ...events[0], compaction: { status: "error", trigger: "manual", tokensBefore: -1 } })).toBe(false);
 });

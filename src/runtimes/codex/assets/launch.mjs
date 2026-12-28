@@ -68,7 +68,7 @@ try {
   let cliToken = apiKey;
   if (!input.native) {
     cliToken = randomUUID();
-    relay = await startPolicyRelay({ outputDir: input.outputDir, captureUsage: true, api: input.api, baseUrl: input.baseUrl, apiKey, token: cliToken,
+    relay = await startPolicyRelay({ reportObservations: true, outputDir: input.outputDir, captureUsage: true, api: input.api, baseUrl: input.baseUrl, apiKey, token: cliToken,
       disableBuiltinTools: policy.tools === "none", disableMcp: policy.mcp === "disabled" });
     args.splice(-1, 0, "-c", `model_providers.arsi-evaluator.base_url=${JSON.stringify(relay.endpoint)}`);
   }
@@ -78,7 +78,9 @@ try {
   if (relay) env.NO_PROXY = env.no_proxy = noProxy;
   if (!input.native) env.EVALUATOR_CODEX_API_KEY = cliToken;
   if (input.isolateSkills) {
-    await isolateCodexSkills(executable, prefix, env, settings, input);
+    const summary = await isolateCodexSkills(executable, prefix, env, settings, input);
+    if (summary && !process.stderr.writableNeedDrain)
+      process.stderr.write("\x1eARSI1" + JSON.stringify({ codexSkills: summary }) + "\x1f");
   } else if (policy.skills === "disabled") {
     const config = await disabledSkillConfig(executable, prefix, env, settings);
     args.splice(-1, 0, "-c", config);

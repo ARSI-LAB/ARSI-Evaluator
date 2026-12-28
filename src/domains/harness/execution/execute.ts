@@ -1,3 +1,4 @@
+import { HarnessRecorder } from "../evidence/recorder.js";
 import { tokenMeters } from "../../../core/results/meters.js";
 import { mkdir } from "node:fs/promises";
 import { harnessOptions, type HarnessOptions } from "../configuration.js";
@@ -76,9 +77,11 @@ async function runSteps(
       : at === "verify" ? { stage: at, service: "verifier" as const } : undefined;
     record.errors.push(host.failure(at === "solve" || at === "verify" ? "execute" : at, error, error instanceof VerificationError ? "VERIFY_RESULT_INVALID" : fallback, prefix, cancellation, effect, diagnostic));
   };
-  const resources = new AttemptResources(components, host, paths, dependenciesReady, failure);
+  const recorder = new HarnessRecorder(host, components.benchmark);
+  const resources = new AttemptResources(components, host, paths, dependenciesReady, failure, recorder.observer(null));
   const stage: RunAttemptStage = async (at, work, activeSignal = taskSignal) => {
     phase = at;
+    if (at === "verify") recorder.stage("verifying", activeStep?.name ?? null);
     const labels: Partial<Record<Phase, string>> = {
       prepare: "Preparing task", install: "Installing solver runtime", environment: "Preparing execution environment",
       solve: "Solving task", verify: "Verifying result", transfer: "Transferring workspace",
@@ -116,7 +119,7 @@ async function runSteps(
       timing => progress("environment", `${purpose} preparation timeout ${timing.timeoutSeconds}s (base ${timing.baseSeconds}s × ${timing.multiplier}; concurrency ${timing.concurrency})`), preparationElapsedMs[purpose])
       .finally(() => { preparationElapsedMs[purpose] += performance.now() - started; });
   };
-  const stepContext = { benchmark: components.benchmark, resources, record, paths, stage, failure, prepareEnvironment,
+  const stepContext = { recorder, benchmark: components.benchmark, resources, record, paths, stage, failure, prepareEnvironment,
     taskSignal, scoreAfterSolveTimeout: options.scoreAfterSolveTimeout !== false, dependenciesReady,
     host };
   const checkpoint = () => {
@@ -158,6 +161,7 @@ async function runSteps(
       throw new TypeError("Use one declared artifact snapshot or environment transfer");
     const first = prepared.steps?.[0];
     const initialStep = createAttemptStep(first?.task ?? prepared);
+    recorder.prepare(initialStep.task.input, first?.name ?? null);
     step = initialStep;
     const solverEnvironment = prepared.solveEnv;
     await prepareEnvironment("solve", prepared, async preparationSignal => {
@@ -190,6 +194,7 @@ async function runSteps(
         if (index === 0) step.task = task;
         else {
           const next = createAttemptStep(task);
+          recorder.prepare(task.input, descriptor.name);
           await stage("transfer", async (active, activity) => {
             await clearStepOutputs(paths.root);
             active.throwIfAborted();
@@ -215,7 +220,7 @@ async function runSteps(
           });
         }
       }
-      await runAttemptStep(step, stepContext, multiTask !== undefined);
+      await runAttemptStep(step, stepContext, multiTask !== undefined, activeStep?.name);
       if (multiTask && activeStep) {
         activeStep.solve = record.solve;
         activeStep.verdict = record.verdict;
@@ -238,6 +243,7 @@ async function runSteps(
       failure(phase, error, undefined, "", agentDeadline ? "agent" : undefined, agentDeadline ? "timed-out" : "failed");
     }
   } finally {
+    recorder.stage("finalizing", activeStep?.name ?? null);
     const cleanupSignal = host.cleanupSignal;
     if (taskSignal.aborted) await host.awaitOperations();
     if (step && (!multiTask || activeStep)) await recoverStepEvidence(step, stepContext, cleanupSignal);
