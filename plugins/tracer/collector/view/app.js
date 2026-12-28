@@ -247,8 +247,7 @@ function locateMetric(metric){
 }
 function gotoStep(id){const st=STEPS.find(s=>String(s.step_id)===String(id));if(!st)return;const r=ROWS.find(x=>x.step===st);if(!r)return;const byId=new Map(ROWS.map(x=>[x.id,x]));let p=r.parent;while(p!=null){COLLAPSED.delete(p);const pr=byId.get(p);p=pr?pr.parent:null;}setTab("traj");render();const els=document.querySelectorAll('.wf-row[data-id="'+r.id+'"]');if(els.length){els[0].scrollIntoView({block:"center"});els.forEach(el=>{el.style.outline="2px solid #58a6ff";setTimeout(()=>el.style.outline="",1500);});}}
 $("#analyze").onclick=runAnalysis;
-$("#aiClose").onclick=()=>{$("#aipanel").classList.remove("on");$("#aiback").classList.remove("on");};
-$("#aiback").onclick=()=>{$("#aipanel").classList.remove("on");$("#aiback").classList.remove("on");};
+$("#aiClose").onclick=$("#aiback").onclick=()=>{$("#aipanel").classList.remove("on");$("#aiback").classList.remove("on");};
 $("#aibody").onclick=e=>{const b=e.target.closest("button[data-step]");if(b)gotoStep(b.dataset.step);};
 // Empty SSE replay: the epoch has no trajectory at all (happens when evaluation fails and only outcome is stored),
 // so show an explicit hint; once a trajectory arrives, renderNav replaces this placeholder.

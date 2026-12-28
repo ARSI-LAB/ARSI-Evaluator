@@ -70,9 +70,9 @@ function details(r){
       (fold?`<button class="copybtn expandbtn" data-exp="1">${tr("Show full text")}</button>`:"")+`</section>`);
   };
   CUR_ROW=r;CUR_STEP=st||null;
+  out.push(`<div class="dnav"><button data-nav="-1"${idx<=0?" disabled":""}>↑ ${tr("Prev")}</button><button data-nav="1"${(idx<0||idx>=CUR_ROWS.length-1)?" disabled":""}>↓ ${tr("Next")}</button>`+(idx<0?"":`<span class="hint">${idx+1} / ${CUR_ROWS.length}</span>`)+`</div>`);
   // Synthetic row: the system prompt has no times of its own, but it is the trace's first input, so it gets its own row
   if(r.sysPrompt){
-    out.push(`<div class="dnav"><button data-nav="-1"${idx<=0?" disabled":""}>↑ ${tr("Prev")}</button><button data-nav="1"${(idx<0||idx>=CUR_ROWS.length-1)?" disabled":""}>↓ ${tr("Next")}</button>`+(idx<0?"":`<span class="hint">${idx+1} / ${CUR_ROWS.length}</span>`)+`</div>`);
     out.push(`<div class="dhead"><b>system prompt</b> <span class="badge">${tr("trajectory-level input")}</span></div>`);
     out.push(`<div class="note">${tr("One system prompt shared by the whole trajectory; it does not belong to any single call.")}</div>`);
     sec("System prompt", esc(r.sysPrompt), false);
@@ -80,9 +80,7 @@ function details(r){
     if(window.innerWidth<=820&&window.__openDet)window.__openDet();
     return;
   }
-  out.push(`<div class="dnav"><button data-nav="-1"${idx<=0?" disabled":""}>↑ ${tr("Prev")}</button><button data-nav="1"${(idx<0||idx>=CUR_ROWS.length-1)?" disabled":""}>↓ ${tr("Next")}</button>`+(idx<0?"":`<span class="hint">${idx+1} / ${CUR_ROWS.length}</span>`)+`</div>`);
   out.push(`<div class="dhead"><b>${esc(r.label)}</b> <span class="badge">${esc(r.cat?r.cat.t:(r.subagent?"subagent":r.kind))}</span>${rowErr(r)?' <span class="sev high">failed</span>':""}<button class="copybtn" data-cpstep="1">${tr("Copy JSON")}</button></div>`);
-  const idxNow=CUR_ROWS.findIndex(x=>rowKey(x)===SEL_KEY);
   // Header facts collapse into a two-column grid with dim labels and bright values; the old "·"-joined sentences read like prose
   const totalDur=(T1-T0)||1,frows=[];
   const oo=st?T.get(st):null,instant=!!(oo&&(oo.inst||oo.synth));
@@ -94,7 +92,7 @@ function details(r){
   }
   frows.push([tr("Time"),timeStr]);
   if(!r.inst)frows.push([tr("Share"),((r.e-r.s)/totalDur*100).toFixed(1)+"%"]);
-  if(idxNow>0){const pv=CUR_ROWS[idxNow-1],pe=(pv.e==null?pv.s:pv.e),gap=r.s-pe;
+  if(idx>0){const pv=CUR_ROWS[idx-1],pe=(pv.e==null?pv.s:pv.e),gap=r.s-pe;
     if(isFinite(gap)&&gap>0.005)frows.push([tr("Since prev"),gap.toFixed(2)+"s"]);}
   if(r.count)frows.push([tr("Calls"),tr("{n} calls",{n:r.count})+(r.busy!=null?tr(" · cumulative {busy}s",{busy:r.busy.toFixed(2)}):"")]);
   out.push('<div class="fgrid">'+frows.map(([k,v])=>`<b>${k}</b><span>${v}</span>`).join("")+'</div>');
