@@ -1,4 +1,7 @@
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import { promisify } from "node:util";
 import { copyFile, mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -101,4 +104,60 @@ test.each(cases.flatMap(item => [false, true].map(selected => ({ ...item, select
   expect(result.status, result.stderr + result.stdout).toBe(0);
   expect(result.stdout).toContain(item.name === "kimicode" ? '"finalText":"18"' : '"type"');
   await expect(stat(home)).rejects.toMatchObject({ code: "ENOENT" });
+}, 20000);
+
+test.each(["late usage", "short budget"])("Qwen ACP accounts for a dispatched request with %s", async mode => {
+  const root = await mkdtemp(join(directory, "qwen-usage-"));
+  const installation = await nativeCodeInstallation("qwencode", signal);
+  for (const { source, target } of installation.launcherFiles!) {
+    await mkdir(dirname(join(root, target)), { recursive: true });
+    await copyFile(source, join(root, target));
+  }
+  await writeFile(join(root, "selected-cli.json"), JSON.stringify({ entry: "client.mjs" }));
+  await writeFile(join(root, "client.mjs"), `
+    import { createInterface } from "node:readline";
+    const session = new AbortController();
+    for await (const line of createInterface({ input: process.stdin })) {
+      const { id, method } = JSON.parse(line);
+      if (method === "session/prompt") {
+        const response = await fetch(process.env.OPENAI_BASE_URL + "/chat/completions", {
+          method: "POST", signal: session.signal, headers: { authorization: "Bearer " + process.env.OPENAI_API_KEY },
+          body: JSON.stringify({ model: "fixture", stream: true })
+        });
+        void response.text().catch(() => {});
+        console.log(JSON.stringify({ method: "session/update", params: { update: {
+          sessionUpdate: "agent_message_chunk", content: { type: "text", text: "done" } } } }));
+      }
+      console.log(JSON.stringify({ id, result: { sessionId: "session", stopReason: "end_turn" } }));
+    }
+    session.abort();
+  `);
+  let requests = 0;
+  const server = createServer((req, res) => {
+    requests++;
+    req.resume();
+    res.writeHead(200, { "content-type": "text/event-stream" });
+    res.write("data: {}\n\n");
+    const timer = setTimeout(() => res.end('data: {"usage":{"prompt_tokens":10,"completion_tokens":3}}\n\ndata: [DONE]\n\n'), 6000);
+    res.on("close", () => clearTimeout(timer));
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  try {
+    const address = server.address();
+    if (!address || typeof address === "string") throw Error("Missing fixture port");
+    const running = promisify(execFile)(process.execPath, [join(root, "launch.mjs"), join(root, "home")], { cwd: root, timeout: 15000 });
+    running.child.stdin!.end(JSON.stringify({ model: "fixture", prompt: "test", toolPolicy: { mcp: "disabled" },
+      solveDeadlineMs: Date.now() + (mode === "short budget" ? 3000 : 60_000),
+      api: "openai-completions", apiKey: "provider", token: "relay", baseUrl: `http://127.0.0.1:${address.port}/v1` }));
+    const events = (await running).stdout.trim().split("\n").map(line => JSON.parse(line));
+    expect(events).toContainEqual(expect.objectContaining({ type: "evaluator.result", finalText: "done" }));
+    expect(events.filter(event => event.type === "evaluator.model_usage")).toMatchObject([
+      mode === "short budget" ? { requests: 1, reported: 0 } : { requests: 1, reported: 1, usage: { totalTokens: 13 } },
+    ]);
+    expect(requests).toBe(1);
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  }
 }, 20000);

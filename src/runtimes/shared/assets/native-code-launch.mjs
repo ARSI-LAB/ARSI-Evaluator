@@ -213,7 +213,9 @@ export async function acpRun({ child, exited, input, options, settle }) {
     if (!finalText.trim()) throw Error("Native ACP completed without a final answer");
     // ACP can return the answer while auxiliary requests are still active.
     // Let the CLI finish those calls before the evaluator closes its session.
-    await settle?.();
+    // Leave time to close the session and publish the ledger before the solve deadline.
+    const remaining = (input.solveDeadlineMs ?? Infinity) - Date.now() - 1000;
+    await settle?.(options.usageSettleMs === undefined ? undefined : Math.max(0, Math.min(options.usageSettleMs, remaining)));
     if (initialized.agentCapabilities?.sessionCapabilities?.close) await send("session/close", { sessionId });
     child.stdin.end();
     await reader;
