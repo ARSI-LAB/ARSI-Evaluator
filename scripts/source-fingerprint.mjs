@@ -18,14 +18,13 @@ const buildInputs = [
 
 const generatedDirectories = new Set(["__pycache__", "node_modules", "dist", ".scratch", ".rsi"]);
 
-async function filesAt(path, files) {
+async function filesAt(path, files, ignore) {
   const stat = await lstat(path);
   if (stat.isSymbolicLink()) throw new Error(`Build input is a symlink: ${path}`);
   if (stat.isDirectory()) {
     for (const name of (await readdir(path)).sort()) {
-      // Generated caches, installed dependencies, and build outputs are not source inputs.
-      if (generatedDirectories.has(name) || /\.py[co]$/u.test(name)) continue;
-      await filesAt(join(path, name), files);
+      if (ignore?.(name)) continue;
+      await filesAt(join(path, name), files, ignore);
     }
   } else if (stat.isFile()) {
     files.push(path);
@@ -34,16 +33,20 @@ async function filesAt(path, files) {
   }
 }
 
-export async function sourceFingerprint(workspace = root) {
+export async function updateFileDigest(digest, workspace, inputs, ignore) {
   const files = [];
-  for (const input of buildInputs) await filesAt(join(workspace, input), files);
+  for (const input of inputs) await filesAt(join(workspace, input), files, ignore);
   files.sort((a, b) => a.localeCompare(b, "en"));
-  const digest = createHash("sha256");
   for (const path of files) {
     const name = relative(workspace, path).split(sep).join("/");
     const fileDigest = createHash("sha256").update(await readFile(path)).digest("hex");
     digest.update(`${name}\0${fileDigest}\n`);
   }
+}
+
+export async function sourceFingerprint(workspace = root) {
+  const digest = createHash("sha256");
+  await updateFileDigest(digest, workspace, buildInputs, name => generatedDirectories.has(name) || /\.py[co]$/u.test(name));
   return `sha256:${digest.digest("hex")}`;
 }
 
