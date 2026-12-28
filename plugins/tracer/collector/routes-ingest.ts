@@ -6,22 +6,15 @@ import { homedir, tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 
 import { exportAnalysis } from "./analysis-service.js";
-import { dirRoots, findDirByName, hasResults } from "./discovery.js";
+import { dirRoots, findDirByName, hasResults, isDirectory as isDir } from "./discovery.js";
 import { collectDirEntries, importStatic, parseFilesPayload } from "./importer.js";
 import { enqueue, spoolDir, spoolWrite } from "./ingest.js";
-import { type Lang, langOfHeaders, msg } from "./i18n.js";
+import { msg, requestLang } from "./i18n.js";
 import * as LLM from "./llm-analysis.js";
 import { RT, authorized, type Subscriber } from "./runtime.js";
 import { replyJson, unauthorized, type Router } from "./server.js";
 
 type Obj = Record<string, unknown>;
-
-function requestLang(ctx: {
-  query(name: string): string | null;
-  req: { headers: Record<string, string | string[] | undefined> };
-}): Lang {
-  return langOfHeaders(ctx.query("lang"), ctx.req.headers["accept-language"]);
-}
 
 /** Bounded SSE backlog: a slow browser must not grow collector memory without limit. */
 class SseClient implements Subscriber {
@@ -401,14 +394,6 @@ export function registerIngestRoutes(router: Router): void {
       spool: RT.cfg.spool,
     }),
   );
-}
-
-function isDir(path: string): boolean {
-  try {
-    return statSync(path).isDirectory();
-  } catch {
-    return false;
-  }
 }
 
 function expandUser(path: string): string {

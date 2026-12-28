@@ -35,7 +35,7 @@ export function dirRoots(): string[] {
   return roots;
 }
 
-function isDirectory(path: string): boolean {
+export function isDirectory(path: string): boolean {
   try {
     return statSync(path).isDirectory();
   } catch {

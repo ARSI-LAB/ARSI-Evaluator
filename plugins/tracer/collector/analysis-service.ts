@@ -1,10 +1,10 @@
 /** Deterministic analysis, LLM analysis orchestration and on-disk export. */
-import { mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { attachParentPerf, compareWithParent, isProfilingRun, population, prepareFeedback, profilingPerf } from "./aggregate.js";
 import { buildConclusion, conclusionMarkdown } from "./conclusion.js";
-import { findDirByName } from "./discovery.js";
+import { findDirByName, isDirectory } from "./discovery.js";
 import { type Lang, msg, scopeOf } from "./i18n.js";
 import { analyzeEpoch } from "./llm-analysis.js";
 import { RT } from "./runtime.js";
@@ -99,14 +99,6 @@ export function artifactsOf(run: Obj | null): Obj {
     }
   }
   return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Obj) : {};
-}
-
-function isDirectory(path: string): boolean {
-  try {
-    return statSync(path).isDirectory();
-  } catch {
-    return false;
-  }
 }
 
 /** Resolve <run>/analysis: the recorded run_dir first, otherwise by directory name. */

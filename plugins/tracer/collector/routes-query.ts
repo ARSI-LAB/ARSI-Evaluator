@@ -18,24 +18,16 @@ import {
   signalsPayload,
 } from "./analysis-service.js";
 import { RUNNING_STATUSES } from "./ingest.js";
-import { type Lang, langOfHeaders, msg, scopeOf } from "./i18n.js";
+import { type Lang, msg, requestLang, scopeOf } from "./i18n.js";
 import { analyzeEpoch, analyzeTrajectory } from "./llm-analysis.js";
 import { RT, authorized } from "./runtime.js";
-import { replyJson, unauthorized, type Router } from "./server.js";
+import { replyJson, storeDisabled, unauthorized, type Router } from "./server.js";
 import { analyzeDigest, buildSignals, signalsToFindings } from "./signals.js";
 import { asObject } from "./values.js";
 
 type Obj = Record<string, unknown>;
 
 const NO_STORE = { "Cache-Control": "no-store" };
-
-function requestLang(ctx: { query(name: string): string | null; req: { headers: Record<string, string | string[] | undefined> } }): Lang {
-  return langOfHeaders(ctx.query("lang"), ctx.req.headers["accept-language"]);
-}
-
-function storeDisabled(): ReturnType<typeof replyJson> {
-  return replyJson({ error: "store disabled" }, 503);
-}
 
 export type FeedbackResult = { ok: true; body: Obj } | { ok: false; status: number; error: string };
 
