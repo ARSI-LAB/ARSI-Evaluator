@@ -25,6 +25,24 @@ test("strict assessment rejects missing checks and unknown check states", () => 
   expect(() => parseKernelAssessment({ checks: [] }, parseKernelContract(contract), [42])).toThrow();
 });
 
+test("strict contracts validate each ordered output and bind its position to the assessment", () => {
+  const quantized = { ...contract.output, dtype: "int8" };
+  const scale = { ...contract.output, shape: [], dtype: "float32" };
+  const value = { ...contract, output: [quantized, scale] };
+  const parsed = parseKernelContract(value);
+  expect(parsed).toEqual(value);
+  expect(kernelContractDigest(parsed)).not.toBe(kernelContractDigest(parseKernelContract({ ...value, output: [scale, quantized] })));
+  for (const output of [[], [scale, { ...quantized, dtype: "uint8" }], [scale, { ...quantized, independent: 1 }]])
+    expect(() => parseKernelContract({ ...value, output })).toThrow();
+});
+
+test("matching non-finite values is an explicit, digest-bound contract option", () => {
+  const value = { ...contract, nonFinite: "match-reference" };
+  expect(parseKernelContract(value)).toEqual(value);
+  expect(kernelContractDigest(parseKernelContract(value))).not.toBe(kernelContractDigest(parseKernelContract(contract)));
+  expect(() => parseKernelContract({ ...contract, nonFinite: true })).toThrow(/nonFinite/);
+});
+
 import { kernelContractDigest, KERNEL_CHECK_IDS } from "../../src/domains/operator/benchmarks/kernel/strict.js";
 import { kernelVerdict } from "../../src/domains/operator/benchmarks/kernel/result.js";
 const parsed = parseKernelContract(contract);

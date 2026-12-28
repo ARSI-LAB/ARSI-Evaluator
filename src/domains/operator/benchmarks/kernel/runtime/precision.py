@@ -108,15 +108,15 @@ def clone_tree(value, torch):
     return clone(value)
 
 
-def compare_tree(expected, actual, torch, rtol, atol):
-    """Compare all outputs and their structure; reject nonfinite floating-point values."""
+def compare_tree(expected, actual, torch, rtol, atol, match_nonfinite=False):
+    """Strict tensor contracts may require matching NaNs and signed infinities."""
     if isinstance(expected, torch.Tensor):
         if not isinstance(actual, torch.Tensor):
             raise AssertionError("Expected tensor output")
-        if not bool(torch.isfinite(expected).all()) or not bool(torch.isfinite(actual).all()):
+        if not match_nonfinite and (not bool(torch.isfinite(expected).all()) or not bool(torch.isfinite(actual).all())):
             raise AssertionError("Non-finite tensor output")
         floating = expected.is_floating_point() or expected.is_complex()
-        torch.testing.assert_close(actual, expected, rtol=rtol if floating else 0, atol=atol if floating else 0, equal_nan=False)
+        torch.testing.assert_close(actual, expected, rtol=rtol if floating else 0, atol=atol if floating else 0, equal_nan=match_nonfinite)
         return
     if type(expected) is not type(actual):
         raise AssertionError("Output structure/type mismatch")
@@ -126,12 +126,12 @@ def compare_tree(expected, actual, torch, rtol, atol):
         if len(expected) != len(actual):
             raise AssertionError("Output length mismatch")
         for left, right in zip(expected, actual):
-            compare_tree(left, right, torch, rtol, atol)
+            compare_tree(left, right, torch, rtol, atol, match_nonfinite)
     elif isinstance(expected, dict):
         if expected.keys() != actual.keys():
             raise AssertionError("Output keys mismatch")
         for key in expected:
-            compare_tree(expected[key], actual[key], torch, rtol, atol)
+            compare_tree(expected[key], actual[key], torch, rtol, atol, match_nonfinite)
     elif expected != actual:
         raise AssertionError("Scalar output mismatch")
 

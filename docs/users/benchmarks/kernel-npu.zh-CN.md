@@ -78,6 +78,8 @@ Profiling 优先选择入口中的第一个 Triton `@jit` 函数，再按路径�
 
 Ascend C 任务（`format: ascendc`）要求严格契约和单个 seed。候选和参考实现均无需 Triton 时，环境记录中的 Triton 版本可以为空。`evaluate` 完成后，`result.payload.details.hotspots` 按预热后候选设备核的累计耗时排名，同耗时按名称排序。每项记录核名称、启动次数、累计耗时（微秒）及其占候选设备总耗时的比例。要用 msprof 采集排名第一的核，将完整热点记录作为同一候选、case 和 seed 的 `assessedHotspots` 传给 `profile`。记录中的 `candidateTreeSha256` 标识入口路径和全部已锁定的候选文件。候选文件有改动或旧记录缺少此摘要时，重新运行 `evaluate`。
 
+使用 NGO Ascend C 启动器时，若编译器报错定位到本次算子生成的 `<name>_kernel.cpp` 的具体行列，worker 会在失败的 `entry` 检查中记录编译诊断，并将错误归因于候选。工具链与设备故障仍属于评测错误。
+
 ```json
 {
   "tasks": [
@@ -99,13 +101,19 @@ Ascend C 任务（`format: ascendc`）要求严格契约和单个 seed。候选�
 - 当前验证算子调用的输出等价性，不验证回填 Inductor 时的符号替换契约，也不代替整个模型的端到端回归测试。
 - `referenceKind: pytorch` 表示可信的 PyTorch 数学参考；`original-kernel` 表示与原始 kernel 的输出等价，不能据此声称独立验证了数学正确性。此字段由任务作者根据参考源码选择。
 - 默认比较完整输出，包括嵌套 tensor/list/tuple/dict 和标量。只有显式声明 `outputIndices` 才选择顶层 tuple/list 的指定元素。某些导出的输出含 `(tensor, tiling参数...)`，此时可用 `[0]` 排除非计算输出的元数据；多 tensor 输出须保留所有相关索引。
-- 固定种子，每个种子重复调用候选两次。比较形状、dtype、设备与数值；Tensor 和嵌套 Python 浮点标量均检查有限性。参考含 NaN/Inf 属于无效评测，候选含 NaN/Inf 判为不通过。参考及候选输入分别复制并保留 stride。
+- 每个固定种子调用候选两次，分别复制输入并保留 stride。默认情况下，参考值包含 NaN 或无穷值会使评测无效，候选值包含这些值则判为精度不通过。
 
 来源锁包含清单、候选、参考、依赖、验证入口 `precision.py`、计时模块 `timing.py`、`strict.py`、`timing_evidence.py`、采集目标 `msprof_replay.py`（被 msprof 进程 attach 跑算子的重放脚本）的 SHA-256。变化后必须新建 run；续跑会拒绝变化。依赖文件在 Solver 结束并切换到验证阶段后注入，Solver 的公开输入不包含参考内容。
 
 ## 严格任务契约与计时审计
 
-Manifest 的任务可提供 `contract`，包含 caseId、输入张量契约、输出张量契约与 inputUnmodified。每个张量声明 shape、dtype（`float16`、`bfloat16`、`float32`、`int64` 或 `int32`）和 contiguous。标量使用 `[]`，其他形状的各维长度须为正整数。`contiguous: false` 允许非连续张量。输出还需声明 independent。严格评测对每个 seed 执行两次，检查入口、形状、类型、设备、布局、输出独立性、输入不变性与数值一致性。结果保存契约摘要、逐项检查、有效协议和实际环境。参考实现或基础设施失败属于无效评测，候选失败属于候选问题。
+Manifest 的任务可提供 `contract`，包含 `caseId`、`inputs`、`output` 和 `inputUnmodified`。每个张量声明 shape、dtype（`float16`、`bfloat16`、`float32`、`int64`、`int32` 或 `int8`）和 contiguous。标量使用 `[]`，其他形状的各维长度须为正整数。`contiguous: false` 允许非连续张量。
+
+`output` 可设为单个张量契约或非空张量契约数组。使用数组时，即使只有一个元素，参考实现与候选也都要按声明顺序返回 Python 元组。每个输出都要用 `independent` 指定是否要求与输入分开存储。整数值必须完全一致，浮点值按配置的容差比较。
+
+若用例专门测试 NaN 或无穷值，请将 `contract.nonFinite` 设为 `"match-reference"`。输出比较和输入不变性检查均要求 NaN 的位置相同，无穷值的位置与正负号也要相同。省略该字段时沿用默认的有限值检查。
+
+严格评测对每个 seed 执行两次，检查入口、形状、类型、设备、布局、输出独立性、输入不变性与数值一致性。结果保存契约摘要、逐项检查、有效协议和实际环境。参考实现或基础设施失败属于无效评测，候选失败属于候选问题。
 
 例如，为实际输入与输出符合以下形状的任务添加此 `contract`：
 
