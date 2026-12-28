@@ -102,6 +102,35 @@ class StrictTests(unittest.TestCase):
         failed = strict.output_checks(output, [Tensor([2, 4], 1)], contract, Torch)
         self.assertEqual(failed.get('dtype'), 'Output dtype differs from contract')
 
+    def test_tuple_checks_enforce_order_arity_layout_and_independence_per_output(self):
+        inputs = [Tensor([8], 1)]
+        contract = [{'shape': [8], 'dtype': 'int8', 'contiguous': True, 'independent': True},
+                    {'shape': [], 'dtype': 'float32', 'contiguous': True, 'independent': True}]
+        values = (Tensor([8], 2, dtype='torch.int8'), Tensor([], 3, dtype='torch.float32'))
+        self.assertEqual(strict.output_checks(values, inputs, contract, Torch), {})
+        for wrong in (list(values), values[:1], values[::-1]):
+            self.assertIn('shape', strict.output_checks(wrong, inputs, contract, Torch))
+        values[1].pointer = 1
+        values[1].contiguous = False
+        failed = strict.output_checks(values, inputs, contract, Torch)
+        self.assertEqual(set(failed), {'layout', 'independent-output'})
+        self.assertIn('Output 1', failed['layout'])
+
+    def test_quantized_tuple_matches_nonfinite_positions_and_infinity_signs_only_on_request(self):
+        try:
+            import torch
+        except ModuleNotFoundError:
+            self.skipTest('CPU or device PyTorch required for numerical comparison')
+        codes = torch.tensor([1, -2], dtype=torch.int8)
+        values = torch.tensor([float('nan'), float('inf'), -float('inf'), 2.0])
+        expected = (codes, values)
+        with self.assertRaisesRegex(AssertionError, 'Non-finite'):
+            precision.compare_tree(expected, expected, torch, 0, 0)
+        precision.compare_tree(expected, (codes.clone(), values + 0.001), torch, 0, 0.01, True)
+        for wrong in ((codes + 1, values), (codes, -values), (codes, values.roll(1)), (codes, values + 10)):
+            with self.assertRaises(AssertionError):
+                precision.compare_tree(expected, wrong, torch, 0, 1, True)
+
     def test_compare_tree_requires_exact_equality_for_integer_tensors(self):
         class IntegerTensor:
             def __init__(self, values): self.values = list(values)
@@ -144,7 +173,7 @@ class StrictTests(unittest.TestCase):
 
 
 class WorkerCoreTests(unittest.TestCase):
-    def run_candidate(self, defect=None, candidate_error=None, input_unmodified=True, emit_layout=True, seeds=None, operation='evaluate'):
+    def run_candidate(self, defect=None, candidate_error=None, input_unmodified=True, emit_layout=True, seeds=None, operation='evaluate', tuple_output=False):
         import copy, contextlib, types, sys
         # Device APIs are test doubles; this exercises the fixed checker, not NPU execution.
         sync_calls = []
@@ -154,12 +183,16 @@ class WorkerCoreTests(unittest.TestCase):
             get_device_name=lambda _: 'test-fixture'))
         inp = Tensor([2, 4], 1); inp.values = [1, 2]
         def output():
-            value = Tensor([2, 2, 2], 2); value.values = [1, 2]; return value
+            value = Tensor([2, 2, 2], 2); value.values = [1, 2]
+            if not tuple_output: return value
+            codes = Tensor([2], 3, dtype='torch.int8'); codes.values = [12, -3]
+            return (value, codes)
         class Model:
             def to(self, _): return self
             def eval(self): return self
             def __call__(self, inputs):
                 value = output()
+                if defect == 'reference-tuple': return value[:1]
                 if defect == 'reference-shape': value.shape = [8]
                 if defect == 'reference-mutation': inputs.values[0] = 99
                 return value
@@ -170,6 +203,7 @@ class WorkerCoreTests(unittest.TestCase):
             if defect == 'late-entry' and len(self.candidate_inputs) == 4:
                 raise TypeError('later invocation failed')
             actual = output()
+            if defect == 'second-output': actual[1].values[0] += 1
             if defect == 'layout': actual.contiguous = False
             if defect == 'alias': actual.pointer = value.pointer
             if defect == 'mutation': value.values[0] = 99
@@ -186,6 +220,9 @@ class WorkerCoreTests(unittest.TestCase):
             'contractSha256': 'test-fixture', 'seeds': [42] if seeds is None else seeds, 'rtol': 0, 'atol': 0, 'warmup': 5, 'repeat': 20,
             'contract': {'inputs': [{'shape': [2,4], 'dtype': 'float16', 'contiguous': True}],
                 'output': {'shape': [2,2,2], 'dtype': 'float16', 'contiguous': True, 'independent': True}, 'inputUnmodified': input_unmodified}}
+        if tuple_output:
+            request['contract']['output'] = [request['contract']['output'],
+                {'shape': [2], 'dtype': 'int8', 'contiguous': True, 'independent': True}]
         request['_assessment'] = strict.new_assessment(request)
         class Checks(list):
             visits = 0
@@ -216,6 +253,17 @@ class WorkerCoreTests(unittest.TestCase):
         with patch.dict(sys.modules, {'torch': torch, 'torch_npu': types.SimpleNamespace(__version__='test-fixture')}):
             result = strict.evaluate(request, Path('.'), api)
         return result, request['_assessment'], timings
+
+    def test_mixed_tuple_is_checked_before_timing_and_reference_errors_are_distinct(self):
+        result, assessment, _ = self.run_candidate(tuple_output=True)
+        self.assertEqual(result['status'], 'passed')
+        self.assertTrue(all(c['status'] == 'passed' for c in assessment['checks']))
+        result, assessment, timings = self.run_candidate('second-output', tuple_output=True)
+        self.assertEqual(result['status'], 'incorrect')
+        self.assertEqual(assessment['errorOwnership'], 'candidate')
+        self.assertEqual(timings, [])
+        with self.assertRaisesRegex(ValueError, 'Reference output'):
+            self.run_candidate('reference-tuple', tuple_output=True)
 
     def test_both_calls_and_effective_timing_are_observed(self):
         result, assessment, timings = self.run_candidate()

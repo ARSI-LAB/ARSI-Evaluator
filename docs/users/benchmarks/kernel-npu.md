@@ -99,13 +99,19 @@ Ascend C tasks (`format: ascendc`) require a strict contract and one seed. If ne
 - Output equivalence is checked, not Inductor symbol substitution or full-model end-to-end regression.
 - `referenceKind: pytorch` means trusted mathematical PyTorch reference; `original-kernel` establishes `original-kernel` equivalence, not independently proven math correctness. Authors choose according to source.
 - Compare full nested tensor/list/tuple/dict/scalar outputs by default. Explicit `outputIndices` selects top-level list/tuple elements. For (tensor,tiling metadata...), `[0]` excludes non-computational metadata; retain all relevant multi-tensor indices.
-- Fixed seeds call candidates twice each. Compare shape/dtype/device/value and finite tensors/nested floats. Reference NaN/Inf invalidates evaluation; candidate NaN/Inf fails correctness. Separate input copies preserve strides.
+- Each fixed seed runs the candidate twice with separate input copies that preserve strides. By default, a non-finite reference value invalidates the evaluation and a non-finite candidate value fails correctness.
 
 Source locks include SHA-256 for manifests, candidate/reference/dependencies, `precision.py`, `timing.py`, `strict.py`, `timing_evidence.py`, and `msprof_replay.py` (the msprof-attached operator replay). Changes require new runs; resume rejects them. Dependencies enter only after solving switches to verification; public Solver inputs exclude references.
 
 ## Strict Task Contracts and Audited Timing
 
-A manifest task may provide `contract` with caseId, input tensor contracts, output tensor contract, and inputUnmodified. Each tensor declares its shape, dtype (`float16`, `bfloat16`, `float32`, `int64`, or `int32`) and contiguous flag. Use `[]` for a scalar and positive integer extents for other shapes. Set `contiguous: false` to permit strided tensors. The output also declares independent. Strict evaluation checks entry, shape, dtype, device, layout, output independence, input preservation and numerical equality twice per seed. Results contain the contract digest, per-check assessment, effective protocol and observed environment. Reference or infrastructure failures invalidate an evaluation. Candidate failures are attributed to the candidate.
+A manifest task may provide a `contract` with `caseId`, `inputs`, `output` and `inputUnmodified`. Each tensor declares its shape, dtype (`float16`, `bfloat16`, `float32`, `int64`, `int32` or `int8`) and contiguous flag. Use `[]` for a scalar and positive integer extents for other shapes. Set `contiguous: false` to permit strided tensors.
+
+Set `output` to one tensor contract or a nonempty array of tensor contracts. An array requires both implementations to return a Python tuple in the declared order, even for a single element. Each output declares `independent` to control whether it may share input storage. Integer values must match exactly. Floating-point values use the configured tolerances.
+
+For cases that intentionally include NaN or infinity, set `contract.nonFinite` to `"match-reference"`. Output comparisons and input preservation checks then require NaNs at the same positions and infinities at the same positions with matching signs. Omit this field to keep the default finite-value checks.
+
+Strict evaluation checks entry, shape, dtype, device, layout, output independence, input preservation and numerical equality twice per seed. Results contain the contract digest, per-check assessment, effective protocol and observed environment. Reference or infrastructure failures invalidate an evaluation. Candidate failures are attributed to the candidate.
 
 For example, add this `contract` to a task whose actual inputs and output match these shapes:
 

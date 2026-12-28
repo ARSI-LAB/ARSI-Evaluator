@@ -39,6 +39,13 @@ def new_assessment(request):
 
 def output_checks(actual, inputs, contract, torch):
     failed = {}
+    if isinstance(contract, list):
+        if not isinstance(actual, tuple) or len(actual) != len(contract):
+            return {'shape': f'Expected a tuple of {len(contract)} tensor outputs'}
+        for i, (value, spec) in enumerate(zip(actual, contract)):
+            for name, error in output_checks(value, inputs, spec, torch).items():
+                failed.setdefault(name, f'Output {i}: {error}')
+        return failed
     if not isinstance(actual, torch.Tensor):
         return {key: 'Expected a tensor output' for key in ('shape', 'dtype', 'device', 'layout', 'independent-output')}
     if list(actual.shape) != contract['shape']: failed['shape'] = 'Output shape differs from contract'
@@ -129,12 +136,22 @@ def evaluate(request, profile_root, api):
             ref_inputs = api['clone_tree'](inputs, torch)
             expected = api['clone_tree'](reference(*ref_inputs), torch)
             torch.npu.synchronize()
-            api['validate_reference'](expected, torch)
+            match_nonfinite = contract.get('nonFinite') == 'match-reference'
+            if not match_nonfinite:
+                api['validate_reference'](expected, torch)
             output_contract = contract['output']
-            if not isinstance(expected, torch.Tensor) or list(expected.shape) != output_contract['shape'] or str(expected.dtype) != 'torch.' + output_contract['dtype'] or str(expected.device) != f'npu:{device}':
-                raise ValueError('Reference output metadata differs from contract')
+            if isinstance(output_contract, list):
+                if not isinstance(expected, tuple) or len(expected) != len(output_contract):
+                    raise ValueError('Reference output tuple differs from contract')
+                reference_outputs = zip(expected, output_contract)
+            else:
+                reference_outputs = [(expected, output_contract)]
+            for value, spec in reference_outputs:
+                if (not isinstance(value, torch.Tensor) or list(value.shape) != spec['shape']
+                        or str(value.dtype) != 'torch.' + spec['dtype'] or str(value.device) != f'npu:{device}'):
+                    raise ValueError('Reference output metadata differs from contract')
             if contract['inputUnmodified']:
-                api['compare_tree'](inputs, ref_inputs, torch, 0, 0)
+                api['compare_tree'](inputs, ref_inputs, torch, 0, 0, match_nonfinite)
             for call in range(2):
                 check_offset = (seed_index * 2 + call) * len(CHECKS)
                 trial = api['clone_tree'](inputs, torch)
@@ -145,13 +162,13 @@ def evaluate(request, profile_root, api):
                 for name in ('shape', 'dtype', 'device', 'layout', 'independent-output'): mark(name, failed.get(name, ''))
                 try:
                     if contract['inputUnmodified']:
-                        api['compare_tree'](inputs, trial, torch, 0, 0)
+                        api['compare_tree'](inputs, trial, torch, 0, 0, match_nonfinite)
                         if original_metadata != [input_identity(value) for value in trial]:
                             raise AssertionError('Input storage or metadata changed')
                     mark('input-unmodified')
                 except (AssertionError, ValueError) as exc: mark('input-unmodified', str(exc))
                 try:
-                    api['compare_tree'](expected, actual, torch, request['rtol'], request['atol'])
+                    api['compare_tree'](expected, actual, torch, request['rtol'], request['atol'], match_nonfinite)
                     mark('numerical')
                 except (AssertionError, ValueError) as exc: mark('numerical', str(exc))
                 if call_failed:

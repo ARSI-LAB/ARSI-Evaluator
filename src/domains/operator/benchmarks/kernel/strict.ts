@@ -4,11 +4,12 @@ import { expectRecord, expectNonEmptyString, rejectUnknown } from "../../../../c
 
 export const KERNEL_CHECK_IDS = ["entry", "shape", "dtype", "device", "layout", "independent-output", "input-unmodified", "numerical"] as const;
 export type KernelCheckId = typeof KERNEL_CHECK_IDS[number];
-export const KERNEL_TENSOR_DTYPES = ["float16", "bfloat16", "float32", "int64", "int32"] as const;
+export const KERNEL_TENSOR_DTYPES = ["float16", "bfloat16", "float32", "int64", "int32", "int8"] as const;
 export type KernelTensorDtype = typeof KERNEL_TENSOR_DTYPES[number];
 type TensorContract = { shape: number[]; dtype: KernelTensorDtype; contiguous: boolean };
+type OutputTensor = TensorContract & { independent: boolean };
 export type KernelContract = { caseId: string; inputs: TensorContract[];
-  output: TensorContract & { independent: boolean }; inputUnmodified: boolean };
+  output: OutputTensor | OutputTensor[]; inputUnmodified: boolean; nonFinite?: "match-reference" };
 export type KernelCheck = { id: KernelCheckId; seed: number; call: number;
   status: "passed" | "failed" | "not-run"; message: string };
 export type KernelEffectiveProtocol = { seeds: number[]; rtol: number; atol: number; warmup: number; repeat: number;
@@ -30,13 +31,19 @@ function tensor(value: unknown, output = false): TensorContract & { independent?
   return { shape: r.shape as number[], dtype: r.dtype, contiguous: r.contiguous,
     ...(output ? { independent: r.independent as boolean } : {}) };
 }
+function outputTensor(value: unknown): OutputTensor {
+  const parsed = tensor(value, true);
+  return { ...parsed, independent: parsed.independent === true };
+}
 export function parseKernelContract(value: unknown): KernelContract {
   const r = expectRecord(value, "kernel contract");
-  rejectUnknown(r, ["caseId", "inputs", "output", "inputUnmodified"], "kernel contract");
+  rejectUnknown(r, ["caseId", "inputs", "output", "inputUnmodified", "nonFinite"], "kernel contract");
+  if (r.nonFinite !== undefined && r.nonFinite !== "match-reference") throw new TypeError("contract.nonFinite must be match-reference");
   if (!Array.isArray(r.inputs) || !r.inputs.length || typeof r.inputUnmodified !== "boolean") throw new TypeError("Invalid kernel contract");
-  const output = tensor(r.output, true);
+  if (Array.isArray(r.output) && !r.output.length) throw new TypeError("Empty kernel output tuple");
+  const output = Array.isArray(r.output) ? r.output.map(outputTensor) : outputTensor(r.output);
   return { caseId: expectNonEmptyString(r.caseId, "contract.caseId"), inputs: r.inputs.map(v => tensor(v)),
-    output: { ...output, independent: output.independent === true }, inputUnmodified: r.inputUnmodified };
+    output, inputUnmodified: r.inputUnmodified, ...(r.nonFinite === undefined ? {} : { nonFinite: r.nonFinite }) };
 }
 export function kernelContractDigest(contract: KernelContract): string {
   return createHash("sha256").update(JSON.stringify(parseKernelContract(contract))).digest("hex");
