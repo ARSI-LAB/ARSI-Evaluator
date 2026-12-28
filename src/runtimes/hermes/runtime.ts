@@ -148,9 +148,10 @@ export async function hermesRuntimeInstallation(
     `"$uv" python install --no-bin --no-registry "$py_request"`,
     `boot_py="$("$uv" python find --managed-python "$py_request")"`,
     `"$boot_py" -m pm.cli install --trust-recorded`,
-    // Preserve checkout stamps. Git releases need a stamp before Git is unavailable in the task image.
-    ...(docker && sourceFiles === undefined ? [
-      `"$boot_py" scripts/write_install_stamp.py --output install-stamp.json --source docker --commit "${pinnedRelease ? HERMES_PIN : "$(git rev-parse HEAD)"}" --update-mechanism external --base-version "${version}"`,
+    // Hermes must not republish the shared launcher with an attempt's private Python.
+    // Only stamp managed releases. Selected checkouts own their existing stamp.
+    ...(sourceFiles === undefined ? [
+      `"$boot_py" scripts/write_install_stamp.py --output install-stamp.json --source ${docker ? "docker" : "local"} --commit "${pinnedRelease ? HERMES_PIN : "$(git rev-parse HEAD)"}" --update-mechanism external --base-version "${version}"`,
     ] : []),
   ].join(`
 `);
