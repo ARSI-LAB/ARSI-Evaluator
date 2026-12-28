@@ -78,6 +78,8 @@ Profiling selects the first Triton `@jit` function in the entry, then checks dec
 
 Ascend C tasks (`format: ascendc`) require a strict contract and one seed. If neither the candidate nor the reference uses Triton, the recorded Triton version may be null. After `evaluate`, `result.payload.details.hotspots` ranks candidate kernels by cumulative device time after warmup, breaking ties by name. Each entry includes the kernel name, launch count, duration in microseconds and fraction of candidate device time. To profile the top kernel with msprof, pass the complete hotspot receipt as `assessedHotspots` for the same candidate, case and seed. The receipt’s `candidateTreeSha256` identifies the entry path and all locked candidate files. Rerun `evaluate` if any candidate file changes or an older receipt lacks this digest.
 
+When the NGO Ascend C launcher reports a compiler error with a line and column in the launched operator’s generated `<name>_kernel.cpp`, the worker records the diagnostic in the failed `entry` check and attributes the failure to the candidate. Toolchain and device failures remain evaluation errors.
+
 ```json
 {
   "tasks": [

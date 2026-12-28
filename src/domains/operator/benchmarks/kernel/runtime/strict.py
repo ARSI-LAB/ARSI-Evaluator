@@ -3,11 +3,32 @@ import importlib.metadata
 import os
 import platform
 import random
+import re
 import sys
+import traceback
 from pathlib import Path
 
 CHECKS = ('entry', 'shape', 'dtype', 'device', 'layout', 'independent-output', 'input-unmodified', 'numerical')
 CHECK_INDEX = {name: index for index, name in enumerate(CHECKS)}
+
+
+def ascendc_source_error(exc):
+    # AscendCOp.launch wraps both compiler and environment failures in the same exception.
+    # Only a source diagnostic from the failing launch can distinguish the two.
+    runtime = sys.modules.get('triton_kernel_agent.backends.ascendc.runtime')
+    if not isinstance(exc, getattr(runtime, 'AscendCUnavailableError', ())):
+        return None
+    for frame, _ in traceback.walk_tb(exc.__traceback__):
+        if frame.f_code is not runtime.AscendCOp.launch.__code__:
+            continue
+        op = frame.f_locals['self']
+        result = op.build_result
+        if result is None or result.ok or not result.reason.startswith('compile-error '):
+            return None
+        source = re.escape(op.name + '_kernel.cpp')
+        match = re.search(rf'^(?:[^\n]*/)?{source}:\d+:\d+: error: ', result.log, re.MULTILINE)
+        return result.log[match.start():].strip() if match else None
+    return None
 
 
 def error_owner(exc):
@@ -100,16 +121,21 @@ def evaluate(request, profile_root, api):
         check.update(status='failed' if message else 'passed', message=message)
         if message: call_failed = True
 
+    def report_entry_failure(exc):
+        diagnostic = ascendc_source_error(exc)
+        if diagnostic is not None or error_owner(exc) == 'candidate':
+            message = diagnostic or str(exc)
+            mark('entry', f'{type(exc).__name__}: {message}')
+            assessment['errorOwnership'] = 'candidate'
+            raise api['CandidateError'](message) from exc
+
     def invoke(function, inputs, synchronize=True):
         try:
             value = function(*inputs)
             if synchronize: torch.npu.synchronize()
             return value
         except Exception as exc:
-            if error_owner(exc) == 'candidate':
-                mark('entry', f'{type(exc).__name__}: {exc}')
-                assessment['errorOwnership'] = 'candidate'
-                raise api['CandidateError'](str(exc)) from exc
+            report_entry_failure(exc)
             raise
 
     candidate_root = request['candidateRoot']
@@ -117,10 +143,7 @@ def evaluate(request, profile_root, api):
         candidate = api['load_task_module'](request['candidate'], candidate_root).kernel_function
         if not callable(candidate): raise TypeError('kernel_function must be callable')
     except Exception as exc:
-        if error_owner(exc) == 'candidate':
-            mark('entry', f'{type(exc).__name__}: {exc}')
-            assessment['errorOwnership'] = 'candidate'
-            raise api['CandidateError'](str(exc)) from exc
+        report_entry_failure(exc)
         raise
     with torch.inference_mode():
         for seed_index, seed in enumerate(request['seeds']):

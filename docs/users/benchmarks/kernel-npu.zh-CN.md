@@ -78,6 +78,8 @@ Profiling 优先选择入口中的第一个 Triton `@jit` 函数，再按路径�
 
 Ascend C 任务（`format: ascendc`）要求严格契约和单个 seed。候选和参考实现均无需 Triton 时，环境记录中的 Triton 版本可以为空。`evaluate` 完成后，`result.payload.details.hotspots` 按预热后候选设备核的累计耗时排名，同耗时按名称排序。每项记录核名称、启动次数、累计耗时（微秒）及其占候选设备总耗时的比例。要用 msprof 采集排名第一的核，将完整热点记录作为同一候选、case 和 seed 的 `assessedHotspots` 传给 `profile`。记录中的 `candidateTreeSha256` 标识入口路径和全部已锁定的候选文件。候选文件有改动或旧记录缺少此摘要时，重新运行 `evaluate`。
 
+使用 NGO Ascend C 启动器时，若编译器报错定位到本次算子生成的 `<name>_kernel.cpp` 的具体行列，worker 会在失败的 `entry` 检查中记录编译诊断，并将错误归因于候选。工具链与设备故障仍属于评测错误。
+
 ```json
 {
   "tasks": [

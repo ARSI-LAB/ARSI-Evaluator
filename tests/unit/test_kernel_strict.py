@@ -173,7 +173,8 @@ class StrictTests(unittest.TestCase):
 
 
 class WorkerCoreTests(unittest.TestCase):
-    def run_candidate(self, defect=None, candidate_error=None, input_unmodified=True, emit_layout=True, seeds=None, operation='evaluate', tuple_output=False):
+    def run_candidate(self, defect=None, candidate_error=None, input_unmodified=True, emit_layout=True,
+                      seeds=None, operation='evaluate', tuple_output=False, launch=None):
         import copy, contextlib, types, sys
         # Device APIs are test doubles; this exercises the fixed checker, not NPU execution.
         sync_calls = []
@@ -199,6 +200,7 @@ class WorkerCoreTests(unittest.TestCase):
         self.candidate_inputs = []
         def candidate(value):
             self.candidate_inputs.append(value.values[0])
+            if launch is not None: launch()
             if candidate_error is not None: raise candidate_error
             if defect == 'late-entry' and len(self.candidate_inputs) == 4:
                 raise TypeError('later invocation failed')
@@ -345,6 +347,37 @@ class WorkerCoreTests(unittest.TestCase):
         self.assertEqual([(c['id'], c['seed'], c['call']) for c in self.last_assessment['checks'] if c['status'] == 'failed'], [('entry', 42, 0)])
         self.assertTrue(all(c['status'] == 'not-run' for c in self.last_assessment['checks'] if c['id'] != 'entry'))
         self.assertEqual(self.last_timings, [])
+
+    def test_ascendc_only_attributes_compiler_errors_from_the_launched_kernel(self):
+        class AscendCUnavailableError(RuntimeError): pass
+        class AscendCOp:
+            name = 'quant'
+            def launch(self):
+                raise AscendCUnavailableError('launch failed')
+
+        runtime = types.SimpleNamespace(AscendCOp=AscendCOp, AscendCUnavailableError=AscendCUnavailableError)
+        op = AscendCOp()
+        error = 'quant_kernel.cpp:31:5: error: bad conversion\n  candidate line'
+        with patch.dict('sys.modules', {'triton_kernel_agent.backends.ascendc.runtime': runtime}):
+            op.build_result = types.SimpleNamespace(ok=False, reason='compile-error (exit=1)', log='building\n/src/' + error)
+            with self.assertRaises(Exception) as raised:
+                self.run_candidate(launch=op.launch)
+            self.assertEqual(type(raised.exception).__name__, 'CandidateError')
+            self.assertEqual(self.last_assessment['errorOwnership'], 'candidate')
+            entry = self.last_assessment['checks'][0]
+            self.assertEqual((entry['id'], entry['status']), ('entry', 'failed'))
+            self.assertIn(error, entry['message'])
+            self.assertEqual(self.last_timings, [])
+
+            for reason, log in [('compiler unavailable', error),
+                                ('compile-error (exit=1)', 'other_' + error),
+                                ('compile-error (exit=1)', 'driver not found')]:
+                op.build_result = types.SimpleNamespace(ok=False, reason=reason, log=log)
+                with self.assertRaises(AscendCUnavailableError):
+                    self.run_candidate(launch=op.launch)
+                self.assertIsNone(self.last_assessment['errorOwnership'])
+            with self.assertRaises(AscendCUnavailableError):
+                self.run_candidate(candidate_error=AscendCUnavailableError(error))
 
     def test_native_candidate_failure_retains_the_complete_error(self):
         message = 'x' * 5000
