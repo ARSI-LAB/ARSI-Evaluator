@@ -71,7 +71,7 @@ test("Jobs submission preserves nodes and concurrency while projecting connectio
     { services: { default: { model, auth } }, serviceName: "default", configDirectory: directory, resolvePath: path => join(directory, path) });
   try {
     assertJsonValue(config);
-    await expect(scheduler.submitExperiment(config, {}, { signal: AbortSignal.timeout(10000), log: () => {} })).rejects.toThrow("submission captured");
+    await expect(scheduler.runExperiment(config, {}, { signal: AbortSignal.timeout(10000), log: () => {} })).rejects.toThrow("submission captured");
     expect(calls[0]).toMatchObject({ config: { scheduler: { name: "ray", config: { concurrency: 25, nodes: 2 } } } });
   } finally { create.mockRestore(); call.mockRestore(); await rm(directory, { recursive: true, force: true }); }
 });

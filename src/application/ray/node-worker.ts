@@ -326,6 +326,17 @@ export async function executeRemoteNode(input: unknown, node: NodeConfig, token:
   }
 }
 
+async function readWorkerInput(limitMessage: string): Promise<Buffer[]> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of process.stdin) {
+    size += chunk.length;
+    if (size > 2 * 1024 * 1024) throw new Error(limitMessage);
+    chunks.push(Buffer.from(chunk));
+  }
+  return chunks;
+}
+
 export async function startNodeWorker(): Promise<void> {
   const filename = process.env.EVALUATOR_NODE_CONFIG;
   if (!filename) throw new Error("EVALUATOR_NODE_CONFIG is required");
@@ -335,13 +346,7 @@ export async function startNodeWorker(): Promise<void> {
     const { NetworkRuntime } = await import("../../infrastructure/network/runtime.js");
     const { diagnoseNetwork } = await import("../diagnostics/network.js");
     const { parseNetworkProbePlan } = await import("../diagnostics/network-plan.js");
-    const chunks: Buffer[] = [];
-    let size = 0;
-    for await (const chunk of process.stdin) {
-      size += chunk.length;
-      if (size > 2 * 1024 * 1024) throw new Error("Network diagnosis input too large");
-      chunks.push(Buffer.from(chunk));
-    }
+    const chunks = await readWorkerInput("Network diagnosis input too large");
     const input = JSON.parse(Buffer.concat(chunks).toString("utf8"));
     validateNetworkSnapshot(input.network);
     const plan = parseNetworkProbePlan(input.plan);
@@ -379,13 +384,7 @@ export async function startNodeWorker(): Promise<void> {
   }
   if (process.argv[2] === "--image-cleanup") {
     const { cleanupNodeImages } = await import("./image-cleanup-worker.js");
-    const chunks: Buffer[] = [];
-    let size = 0;
-    for await (const chunk of process.stdin) {
-      size += chunk.length;
-      if (size > 2 * 1024 * 1024) throw new Error("Image cleanup input too large");
-      chunks.push(Buffer.from(chunk));
-    }
+    const chunks = await readWorkerInput("Image cleanup input too large");
     console.log = console.info = console.warn = console.error = () => {};
     const result = await cleanupNodeImages(JSON.parse(Buffer.concat(chunks).toString("utf8")), node);
     process.stdout.write(JSON.stringify(result) + "\n");
@@ -394,13 +393,7 @@ export async function startNodeWorker(): Promise<void> {
   const token = process.env[node.tokenEnv];
   if (!token) throw new Error("Ray transfer token is unavailable");
   delete process.env[node.tokenEnv];
-  const chunks: Buffer[] = [];
-  let size = 0;
-  for await (const chunk of process.stdin) {
-    size += chunk.length;
-    if (size > 2 * 1024 * 1024) throw new Error("Ray input too large");
-    chunks.push(Buffer.from(chunk));
-  }
+  const chunks = await readWorkerInput("Ray input too large");
   // Reserve stdout for the bridge response, including while third-party plugins load.
   console.log = console.info = console.warn = console.error = () => {};
   const input = JSON.parse(Buffer.concat(chunks).toString("utf8")) as { remote?: unknown };

@@ -183,7 +183,7 @@ test.each([false, true])("Jobs cancellation collects partial evidence with an in
     const selected = { name: "fixture", config: {} };
     const config = { services: { default: model }, benchmark: selected, environment: selected, protocol: "harness", runtimeSlot: "solver", components: { solver: { ...selected, service: "default" } }, store: selected, reporter: selected, metrics: [], output: { directory: root } };
     const logs: string[] = [];
-    expect(await deployment.submitExperiment(config, {}, { signal: controller.signal, log: text => logs.push(text) })).toBe(130);
+    expect((await deployment.runExperiment(config, {}, { signal: controller.signal, log: text => logs.push(text) })).exitCode).toBe(130);
     expect(signals).toHaveLength(2);
     expect(signals[1]).not.toBe(controller.signal);
     expect(call.mock.calls.some(([path]) => path.endsWith("/cancel"))).toBe(true);

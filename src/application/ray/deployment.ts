@@ -183,14 +183,6 @@ export class RayJobsDeployment {
     }
   }
 
-  async submitExperiment(
-    config: JsonValue,
-    pluginVersions: Record<string, string>,
-    options: JobsSubmitOptions,
-  ): Promise<number> {
-    return (await this.runExperiment(config, pluginVersions, options)).exitCode;
-  }
-
   async runExperiment(
     config: JsonValue,
     pluginVersions: Record<string, string>,
