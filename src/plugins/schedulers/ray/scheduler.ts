@@ -1,4 +1,3 @@
-import { unitId } from "../../../core/preparation/task-preparation.js";
 import { networkSnapshot } from "../../../config/network-schema.js";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -158,7 +157,7 @@ export class RayScheduler implements UnitScheduler {
       for (const item of round.units ?? [])
         if (item.failure) (plan.preparationFailures ??= []).push({ unitId: item.unitId, failure: item.failure });
       const failed = new Set((plan.preparationFailures ?? []).map(item => item.unitId));
-      return plan.units.filter(task => !failed.has(unitId(task)));
+      return plan.units.filter(task => !failed.has(task.id));
     });
     return { units, placements };
   }

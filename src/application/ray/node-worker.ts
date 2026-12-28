@@ -1,5 +1,4 @@
 import { recoverOnNode } from "../../core/resources/recovery.js";
-import { unitId } from "../../core/preparation/task-preparation.js";
 import { restoreNetworkTemplate, validateNetworkSnapshot } from "../../config/network-schema.js";
 import { parseRuntimeServices } from "../../infrastructure/ray/runtime-services.js";
 import { lstat, readFile, mkdir, writeFile, rename } from "node:fs/promises";
@@ -211,7 +210,7 @@ export async function executeRemoteNode(input: unknown, node: NodeConfig, token:
       const task = await progressOperation(progress.observe,
         { phase: "prepare", message: "Reading node task files", unitId: key.unitId, attemptId: key.attemptId }, cancellation.signal,
         activity => sourcePlugin.prepare(remote.job.ref, source, cancellation.signal, activity));
-      if (unitId(task) !== key.unitId)
+      if (task.id !== key.unitId)
         throw new Error("Invalid prepared task identity or transfer");
       const timing: UnitPreparationTiming = preparationTiming = { unitId: key.unitId, status: "preparing", queuedAt: new Date().toISOString(),
         startedAt: new Date().toISOString(), finishedAt: null, queueDurationMs: 0, durationMs: null, phaseDurationMs: {} };
@@ -239,7 +238,7 @@ export async function executeRemoteNode(input: unknown, node: NodeConfig, token:
         throw new Error("Node preparation receipt differs from the ready barrier");
       const receipt = evidence as { unit: PreparedUnit; packageDigest: string; source: JsonValue; configFingerprint: string };
       if (receipt.packageDigest !== packageDigest || receipt.configFingerprint !== remote.job.configFingerprint ||
-        fingerprintConfig(receipt.source) !== fingerprintConfig(remote.source) || unitId(receipt.unit) !== key.unitId)
+        fingerprintConfig(receipt.source) !== fingerprintConfig(remote.source) || receipt.unit.id !== key.unitId)
         throw new Error("Node preparation receipt differs from dispatch");
       preparation = { state: "ready", unit: receipt.unit };
     }

@@ -1,6 +1,5 @@
 import { executionAccess, privateAccess } from "../../src/core/validation/environment-access.js";
 import { renderMarkdown } from "../fixtures/results/harness-markdown.js";
-import { unitId } from "../../src/core/preparation/task-preparation.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -88,7 +87,7 @@ test("one task timing out while awaiting a shared installation does not cancel a
     await failure;
     expect(round.signal.aborted).toBe(false);
     gate.resolve({ id: "shared", files: [], commands: [], probes: [] });
-    expect(unitId(await other)).toBe("b");
+    expect((await other).id).toBe("b");
     expect(describe).toHaveBeenCalledTimes(1);
   } finally { round.abort(); gate.resolve({ id: "shared", files: [], commands: [], probes: [] }); await other.catch(() => {}); }
 });
@@ -119,8 +118,8 @@ test("concurrent preparation coalesces writes and persists readiness before publ
   const pipeline = prepared.pipeline!;
   const published: string[] = [];
   for await (const item of pipeline.units) {
-    expect(saved[0]?.units?.find(task => task.unitId === unitId(item.unit))?.status).toBe("ready");
-    published.push(unitId(item.unit));
+    expect(saved[0]?.units?.find(task => task.unitId === item.unit.id)?.status).toBe("ready");
+    published.push(item.unit.id);
   }
   await pipeline.completion;
   expect(published.sort()).toEqual(refs.map(ref => ref.id).sort());

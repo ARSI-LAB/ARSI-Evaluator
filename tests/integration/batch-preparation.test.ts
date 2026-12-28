@@ -1,5 +1,4 @@
 import { executionAccess, privateAccess } from "../../src/core/validation/environment-access.js";
-import { unitId } from "../../src/core/preparation/task-preparation.js";
 import { harnessResult } from "../../src/domains/harness/result.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -186,7 +185,7 @@ test.each([undefined, 1, 2])("batch preparation concurrency %s preserves the bar
   expect(snapshot.run.status).toBe("completed");
   expect(maximum).toBe(concurrency ?? 2);
   const prepared: ScheduledPreparation = await prepareUnits.mock.results[0]?.value;
-  expect(prepared?.units?.map(task => unitId(task))).toEqual(["a", "b", "c"]);
+  expect(prepared?.units?.map(task => task.id)).toEqual(["a", "b", "c"]);
   expect(snapshot.run.preparationRounds?.[0]?.concurrency ?? 1).toBe(concurrency ?? 2);
 });
 

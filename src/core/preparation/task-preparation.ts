@@ -2,10 +2,6 @@ import type { AttemptRecord, Failure } from "../contracts/result.js";
 import type { UnitJob } from "../contracts/scheduler.js";
 import type { PreparedUnit } from "../contracts/protocol.js";
 
-export function unitId(unit: PreparedUnit): string {
-  return unit.id;
-}
-
 export type DescribedUnit = { state: "described"; unit: PreparedUnit };
 
 /** Dependencies are ready on the execution node. The attempt still opens its sessions. */

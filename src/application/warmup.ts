@@ -1,5 +1,4 @@
 import { planLayout } from "../core/results/layout.js";
-import { unitId } from "../core/preparation/task-preparation.js";
 import type { SolverRuntimeBinding } from "../core/contracts/config-transport.js";
 import { networkSecrets } from "../config/network-schema.js";
 import { randomUUID } from "node:crypto";
@@ -52,11 +51,11 @@ export async function warmupSelectedTasks(components: RunComponents, config: Loa
     activity => components.benchmark.planRun!(selected, source, signal, activity));
   const initialFailures = plan.preparationFailures ?? [];
   const failedIds = new Set(initialFailures.map(item => item.unitId));
-  const plannedIds = [...plan.units.map(task => unitId(task)), ...initialFailures.map(item => item.unitId)];
+  const plannedIds = [...plan.units.map(task => task.id), ...initialFailures.map(item => item.unitId)];
   const plannedSelection = selected.filter(ref => !failedIds.has(ref.id));
   const valid = new Set(unitIds);
   if (plannedIds.length !== selected.length || new Set(plannedIds).size !== selected.length || plannedIds.some(id => !valid.has(id)) ||
-      plan.units.some((task, index) => unitId(task) !== plannedSelection[index]?.id))
+      plan.units.some((task, index) => task.id !== plannedSelection[index]?.id))
     throw new TypeError("Benchmark warmup plan differs from selected units");
   let preparationRounds: PreparationRound[] = [];
   let placements: UnitPlacement[] = [];
@@ -95,8 +94,8 @@ export async function warmupSelectedTasks(components: RunComponents, config: Loa
     const pipeline = scheduled.pipeline;
     try {
       for await (const item of pipeline.units) {
-        if (item.failure) failures.set(unitId(item.unit), item.failure);
-        else ready.add(unitId(item.unit));
+        if (item.failure) failures.set(item.unit.id, item.failure);
+        else ready.add(item.unit.id);
       }
       await pipeline.completion;
     } catch (error) {
@@ -105,7 +104,7 @@ export async function warmupSelectedTasks(components: RunComponents, config: Loa
       throw error;
     }
   } else {
-    for (const task of scheduled.units) ready.add(unitId(task));
+    for (const task of scheduled.units) ready.add(task.id);
     for (const item of plan.preparationFailures ?? []) failures.set(item.unitId, item.failure);
   }
   signal.throwIfAborted();

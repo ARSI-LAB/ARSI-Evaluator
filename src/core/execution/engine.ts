@@ -1,5 +1,4 @@
 import { acknowledgedRecoveries, hasPendingResources, recoverOnNode, recoveryKey } from "../resources/recovery.js";
-import { unitId } from "../preparation/task-preparation.js";
 import type { RetryControlService, RetryController, RetryRequest, RetryAdmission } from "../contracts/retry-control.js";
 import { randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
@@ -123,7 +122,7 @@ async function prepareRetryTask(
     const failure = plan.preparationFailures?.find(item => item.unitId === job.unitId)?.failure;
     if (failure) return { state: "failed", failure };
     const task = prepared.units[0];
-    if (prepared.units.length !== 1 || !task || unitId(task) !== job.unitId)
+    if (prepared.units.length !== 1 || !task || task.id !== job.unitId)
       throw new TypeError("Retry preparation differs from locked task plan");
     return { state: components.scheduler.executionLocation === "remote" ? "described" : "ready", unit: task };
   } catch (error) {

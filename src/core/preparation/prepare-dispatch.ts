@@ -1,4 +1,3 @@
-import { unitId } from "./task-preparation.js";
 import type { RunComponents } from "../contracts/components.js";
 import type { UnitJob } from "../contracts/scheduler.js";
 import type { SourceLock } from "../contracts/task.js";
@@ -25,7 +24,7 @@ function pipelineEntries(pipeline: PreparationPipeline, jobs: UnitJob[]): AsyncI
       const item = await producer.next();
       if (item.done) return { done: true, value: undefined };
       const { unit: task, failure, timing } = item.value;
-      const job = pending.get(unitId(task));
+      const job = pending.get(task.id);
       const readyAt = timing.finishedAt;
       if (!job || !readyAt) throw new Error("Ready task differs from locked task plan");
       pending.delete(job.unitId);
@@ -54,11 +53,11 @@ export async function prepareDispatch(
   }, signal, activity => planRun(jobs.map(job => job.ref), source, signal, activity));
   const byId = new Map(jobs.map(job => [job.unitId, job]));
   const initialFailures = plan.preparationFailures ?? [];
-  const plannedIds = [...plan.units.map(task => unitId(task)), ...initialFailures.map(item => item.unitId)];
+  const plannedIds = [...plan.units.map(task => task.id), ...initialFailures.map(item => item.unitId)];
   const failedIds = new Set(initialFailures.map(item => item.unitId));
   const dispatchJobs = jobs.filter(job => !failedIds.has(job.unitId));
   if (plannedIds.length !== jobs.length || new Set(plannedIds).size !== jobs.length || plannedIds.some(id => !byId.has(id)) ||
-      plan.units.some((task, index) => unitId(task) !== dispatchJobs[index]?.unitId))
+      plan.units.some((task, index) => task.id !== dispatchJobs[index]?.unitId))
     throw new TypeError("Benchmark run plan differs from locked task selection");
   for (const item of initialFailures) {
     const job = byId.get(item.unitId);
@@ -100,7 +99,7 @@ export async function prepareDispatch(
     planningRecords.push(await savePreparationFailure(job, item.failure));
     failedIds.add(item.unitId);
   }
-  const prepared = new Map(scheduled.units.map(task => [unitId(task), task]));
+  const prepared = new Map(scheduled.units.map(task => [task.id, task]));
   const readyJobs = dispatchJobs.filter(job => !failedIds.has(job.unitId));
   if (prepared.size !== scheduled.units.length || prepared.size !== readyJobs.length)
     throw new TypeError("Batch preparation differs from locked task plan");
