@@ -1,6 +1,7 @@
 import { validUsage, validModels } from "./usage.js";
 import { isPhase } from "../contracts/result.js";
 import { isJsonValue as jsonValue, plainObject as object } from "../validation/json.js";
+import { duration as elapsed, timestamp } from "../validation/predicates.js";
 import { evidencePath } from "../artifacts/artifacts.js";
 import type { AttemptRecord } from "../contracts/result.js";
 import { isErrorCode } from "../errors/registry.js";
@@ -9,12 +10,6 @@ import { validFailureMetadata } from "../errors/validation.js";
 const validStage = (name: unknown) => text(name) && /^[a-z][a-z0-9_-]{0,63}$/u.test(name);
 function text(value: unknown): value is string {
   return typeof value === "string";
-}
-function elapsed(value: unknown): boolean {
-  return typeof value === "number" && Number.isFinite(value) && value >= 0;
-}
-function timestamp(value: unknown): boolean {
-  return text(value) && Number.isFinite(Date.parse(value));
 }
 function invalid(field: string): never {
   throw new TypeError(`STORE_RECORD_INVALID: malformed ${field}`);

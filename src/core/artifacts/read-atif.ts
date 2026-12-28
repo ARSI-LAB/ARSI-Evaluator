@@ -1,20 +1,15 @@
 import { readFile } from "node:fs/promises";
 import type { AttemptKey, Usage } from "../contracts/result.js";
-import { validUsage } from "../results/usage.js";
+import { nonnegativeInteger, validUsage } from "../results/usage.js";
+import { object as obj, timestamp } from "../validation/predicates.js";
 import { checkedPath } from "./artifacts.js";
 import type { AtifTrajectory } from "./atif.js";
 
-function obj(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
 function content(value: unknown): boolean {
   return typeof value === "string" || (Array.isArray(value) && value.every(part => obj(part) &&
     ((part.type === "text" && typeof part.text === "string") ||
      (part.type === "image" && obj(part.source) && typeof part.source.path === "string" &&
       ["image/png", "image/jpeg", "image/webp", "image/gif"].includes(String(part.source.media_type))))));
-}
-function timestamp(value: unknown): boolean {
-  return typeof value === "string" && Number.isFinite(Date.parse(value));
 }
 function validStep(value: unknown, index: number): boolean {
   if (!obj(value) || value.step_id !== index + 1 || !["agent", "user", "system"].includes(String(value.source)) ||
@@ -31,10 +26,6 @@ function validStep(value: unknown, index: number): boolean {
   return value.observation === undefined || (obj(value.observation) && Array.isArray(value.observation.results) &&
     value.observation.results.every(item => obj(item) && content(item.content) && (item.source_call_id === undefined ||
       (typeof item.source_call_id === "string" && ids.has(item.source_call_id)))));
-}
-
-function nonnegativeInteger(value: unknown): boolean {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
 export function recoveredUsage(totals: unknown): Usage | undefined {
