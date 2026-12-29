@@ -8,6 +8,10 @@ Start SGLang-GR or vLLM-GR and set its URL under `evaluation.target.service`. Ch
 
 Use `protocol: infer-engine` with `benchmark.name: recommendation`. For SGLang-GR, the local load generator uses the native catalog, constrained beam search and GR counter endpoints. Both processes need the catalog at identical absolute paths. Set the physical service devices, service root URL and a writable trace directory in the [North Star playbook](../../../playbook/recommendation/north-star.yaml). For a remote service, configure its SSH alias on the target. Full hardware capture needs CANN msprof and npu-smi on the selected service host.
 
+For a performance-only SGLang-GR sweep with multiple points, reserve the same service for the whole run. Do not restart the service or replace its catalog from another client. The load generator reuses one Python process, the parsed catalog and the local tokenizer. It skips repeated catalog installation only after a successful acknowledgement with a digest and consistent startup timings from `/server_info`. These timings can detect changes but cannot uniquely identify a service. If this information is unavailable, the client installs the catalog for each point. A detected restart or input change fails the affected point.
+
+Each point still checks its own prompts and catalog files, warms up, resets counters and validates responses. Only measured requests enter the timing window. Single-point, profiling, mixed and vLLM-GR runs keep their existing behavior.
+
 ## Run the North Star example
 
 Replace these paths with the actual paths. Use `EMPTY` only for a service without authentication. Set the model name and physical devices in the playbook.

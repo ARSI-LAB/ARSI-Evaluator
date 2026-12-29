@@ -3,6 +3,7 @@ import { parseBudgetVersion, type BudgetVersion } from "./budgets.js";
 import { join } from "node:path";
 import { expectNonEmptyString, expectPositiveInteger, expectRecord, rejectUnknown } from "../../../../core/validation/input.js";
 
+export const performanceClient = { key: "sglang-gr-client", scope: "run", sharing: "exclusive", state: "recreatable" } as const;
 export const northStarLengths = [128, 512, 1024, 5120, 10240] as const;
 export type Workload = { beamWidth: number; decodeSteps: number; concurrency: number; requests: number; warmup: number };
 export type RecommendationConfig = Workload & {

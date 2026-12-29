@@ -83,8 +83,18 @@ test("generated data can be replayed byte for byte and is verified before servic
       expect(a).toContain("<|sid_begin|><s_a_0><s_b_0><s_c_");
       expectedRequests.push(a, a, b, c, a, b);
     }
+    const loads = join(tokenizer, "fixture-loads.log");
+    if (!process.env.GR_TEST_TOKENIZER) await writeFile(loads, "");
     expect(await cli(), errors.join("\n")).toBe(0);
     const generated = output.at(-1)!;
+    // Once for dataset generation and once for both measurement points.
+    if (!process.env.GR_TEST_TOKENIZER) {
+      const processes = (await readFile(loads, "utf8")).trim().split(/\r?\n/u);
+      expect(processes).toHaveLength(2);
+      expect(new Set(processes).size).toBe(2);
+    }
+    // This fixture does not acknowledge an installation. Never assume reuse.
+    expect(events.filter(e => e === "/v1/gr/catalog")).toHaveLength(2);
     expect(requests).toEqual(expectedRequests);
     expect(await readdir(join(root, "datasets"))).toEqual([id]);
     expect(await readFile(join(generated, "report.md"), "utf8")).toContain("../datasets/" + id + "/dataset.json");

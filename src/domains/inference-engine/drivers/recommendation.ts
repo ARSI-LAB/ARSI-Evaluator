@@ -1,4 +1,4 @@
-import type { Workload, WorkloadDriver, Measurement, PreparedDriver } from "../workload.js";
+import type { Workload, WorkloadDriver, Measurement } from "../workload.js";
 import { createHash } from "node:crypto";
 import { copyFile, mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -6,6 +6,8 @@ import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { once } from "node:events";
 import { startHostTelemetry, type HostNpuSampling } from "../../../runtimes/agentx/host-telemetry.js";
+import { performanceClient } from "../benchmarks/recommendation/config.js";
+import { RecommendationWorker } from "./recommendation-worker.js";
 import { parseTelemetryConfig } from "../benchmarks/agentx/evidence/telemetry.js";
 import { agentXBridgeDigest } from "../../../runtimes/agentx/runtime.js";
 import { captureServiceProfile } from "../../../runtimes/agentx/service-profile.js";
@@ -25,7 +27,7 @@ const runner = fileURLToPath(new URL("../../../runtimes/sglang-gr/assets/measure
 
 function clientFailure(label: string, stderr: string, key: string) {
   const diagnostic = stderr.trimEnd();
-  const status = /(?:^|\n)GR_SERVICE_AUTH_HTTP=(401|403)$/u.exec(diagnostic)?.[1];
+  const status = /(?:^|\n)GR_SERVICE_AUTH_HTTP=(401|403)(?:\r?\n|$)/u.exec(diagnostic)?.[1];
   if (status) return inferenceHttpError("recommendation", Number(status));
   return new Error(label + ": " + redactDiagnostic(diagnostic.slice(-1000), [key]));
 }
@@ -111,42 +113,56 @@ export class RecommendationDriver implements WorkloadDriver {
       const ascend = this.config.telemetry?.ascend;
       if (ascend && "mode" in ascend) sampling = await startHostTelemetry(ascend.devices, directory, signal, this.config.pythonExecutable);
       const npuTargets = sampling?.targets ?? (ascend && "endpoint" in ascend ? [ascend] : []);
-      const handle = await session.start({ executable: this.config.pythonExecutable, args: ["-B", runner], cwd: session.workdir,
-        env: { PYTHONUTF8: "1", PYTHONDONTWRITEBYTECODE: "1" }, outputBufferBytes: null, input: Buffer.from(JSON.stringify({ ...request, npuTargets })) }, signal);
-      try {
-        const [exit, stdout, stderr] = await Promise.all([handle.done, text(handle.stdout), text(handle.stderr)]);
-        signal.throwIfAborted();
-        if (exit.code !== 0 || exit.signal !== null) throw clientFailure(this.engine + "-gr measurement failed", stderr, service.auth.value);
-        const result = expectRecord(JSON.parse(stdout), "GR terminal evidence");
-        const jsonl = await readFile(join(output, "session.jsonl"), { encoding: "utf8", signal });
-        const samples: JsonValue[] = jsonl.trim().split("\n").filter(Boolean).map(line => {
-          const row: unknown = JSON.parse(line);
-          assertJsonValue(row, "GR sample");
-          return row;
-        });
-        const counters = result.counters;
-        assertJsonValue(counters, "GR counters");
-        const inputTokens = result.inputTokens;
-        assertJsonValue(inputTokens, "GR input tokens");
-        const wallSeconds = result.wallSeconds;
-        if (typeof wallSeconds !== "number" || !Number.isFinite(wallSeconds) || wallSeconds < 0) throw new TypeError("Invalid GR measurement window");
-        const npuTelemetry = result.npuTelemetry;
-        assertJsonValue(npuTelemetry, "NPU samples");
-        const observations = { protocol: this.engine, npuTelemetry, version: 2, engine: collectionEvidence(result.engine, "engine"), wallSeconds, workload: payload.workload, samples, counters, inputTokens,
-          promptPoolSize: expectPositiveInteger(result.promptPoolSize, "promptPoolSize"), resetOk: this.engine === "vllm" ? null : result.resetOk === true };
-        await trajectory.append("end", { samples: samples.length, resetOk: observations.resetOk }, true);
-        return { observations, summary: `${this.engine}-gr recorded ${samples.length} warmup and measured requests`,
-          usage: { inputTokens: null, outputTokens: null, totalTokens: null } };
-      } catch (error) {
-        await handle.stop(500);
-        throw error;
-      }
+      const result = await this.performance(session, context, { ...request, npuTargets }, payload.reuseClient === true);
+      const jsonl = await readFile(join(output, "session.jsonl"), { encoding: "utf8", signal });
+      const samples: JsonValue[] = jsonl.trim().split("\n").filter(Boolean).map(line => {
+        const row: unknown = JSON.parse(line);
+        assertJsonValue(row, "GR sample");
+        return row;
+      });
+      const counters = result.counters;
+      assertJsonValue(counters, "GR counters");
+      const inputTokens = result.inputTokens;
+      assertJsonValue(inputTokens, "GR input tokens");
+      const wallSeconds = result.wallSeconds;
+      if (typeof wallSeconds !== "number" || !Number.isFinite(wallSeconds) || wallSeconds < 0) throw new TypeError("Invalid GR measurement window");
+      const npuTelemetry = result.npuTelemetry;
+      assertJsonValue(npuTelemetry, "NPU samples");
+      const observations = { protocol: this.engine, npuTelemetry, version: 2, engine: collectionEvidence(result.engine, "engine"), wallSeconds, workload: payload.workload, samples, counters, inputTokens,
+        promptPoolSize: expectPositiveInteger(result.promptPoolSize, "promptPoolSize"), resetOk: this.engine === "vllm" ? null : result.resetOk === true };
+      await trajectory.append("end", { samples: samples.length, resetOk: observations.resetOk }, true);
+      return { observations, summary: `${this.engine}-gr recorded ${samples.length} warmup and measured requests`,
+        usage: { inputTokens: null, outputTokens: null, totalTokens: null } };
     } finally {
       if (sampling) await sampling.finish();
       await trajectory.close();
       await copyFile(join(output, "session.jsonl"), join(session.executionOutputDir, "session.jsonl")).catch(error => {
         if (error.code !== "ENOENT") throw error;
       });
+    }
+  }
+
+  private async performance(session: EnvironmentSession, context: AttemptContext, request: object, reuse: boolean) {
+    const { signal, resources } = context;
+    const failure = (stderr: string) => clientFailure(this.engine + "-gr measurement failed", stderr, this.service.auth.value);
+    if (reuse && resources && this.engine === "sglang") {
+      const { value } = await resources.acquire({
+        key: performanceClient.key, scope: performanceClient.scope, ownership: "owned",
+        create: async () => new RecommendationWorker(this.config.pythonExecutable, runner),
+        cleanup: { release: (client, cleanup) => client.close(cleanup.signal) },
+      });
+      return value.measure(request, signal, failure);
+    }
+    const handle = await session.start({ executable: this.config.pythonExecutable, args: ["-B", runner], cwd: session.workdir,
+      env: { PYTHONUTF8: "1", PYTHONDONTWRITEBYTECODE: "1" }, outputBufferBytes: null, input: Buffer.from(JSON.stringify(request)) }, signal);
+    try {
+      const [exit, stdout, stderr] = await Promise.all([handle.done, text(handle.stdout), text(handle.stderr)]);
+      signal.throwIfAborted();
+      if (exit.code !== 0 || exit.signal !== null) throw failure(stderr);
+      return expectRecord(JSON.parse(stdout), "GR terminal evidence");
+    } catch (error) {
+      await handle.stop(500);
+      throw error;
     }
   }
 }

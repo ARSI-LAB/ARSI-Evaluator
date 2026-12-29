@@ -13,12 +13,19 @@ import type { SourceLock, EvaluationUnit } from "../../../../core/contracts/task
 import { VerificationError } from "../../../../core/errors/verification-error.js";
 import { serviceProfileMeasurements } from "../shared/service-collections.js";
 import { fingerprintConfig } from "../../../../core/results/run-manifest.js";
-import type { RecommendationConfig } from "./config.js";
+import { performanceClient, type RecommendationConfig } from "./config.js";
 import { lockedPoint, summarizeSamples } from "./evidence.js";
 
 export class RecommendationBenchmark implements WorkloadBenchmark {
   readonly validateSourceOnCompletedResume = true;
   constructor(private readonly config: RecommendationConfig, private readonly resolvePath: (path: string) => string) {}
+
+  private get reuseClient() {
+    const { protocol, measurementMode, inputs, concurrencyLevels } = this.config;
+    return protocol === undefined && measurementMode === "performance" && inputs.length * concurrencyLevels.length > 1;
+  }
+
+  get resources() { return this.reuseClient ? [performanceClient] : []; }
 
   private dataset: DatasetRuntime = { python: process.platform === "win32" ? "python" : "python3", tokenizerPath: null, tolerance: 0, directory: "" };
 
@@ -133,7 +140,8 @@ export class RecommendationBenchmark implements WorkloadBenchmark {
     const paths = Object.fromEntries(files.map(file => [file.path, file.source]));
     const taskFor = (phase: "performance" | "profiling"): PreparedWorkload => ({
       id: ref.id, workload: { id: ref.id, label: "Recommendation at L=" + length + ", concurrency " + concurrency,
-        payload: { workload, files: paths, collection: phase, ...(phase === "profiling" && this.config.profiling
+        payload: { workload, files: paths, collection: phase,
+          ...(this.reuseClient && { reuseClient: true }), ...(phase === "profiling" && this.config.profiling
           ? { profiling: this.config.profiling } : { engineMetrics: this.config.engineMetrics }) } },
       verification: workload, environment: { workdir: ".", image: null, runtime: [], initialFiles: [] },
       artifactDirectory: { name: phase, source: "driver", requiredFiles: ["session.jsonl"] },

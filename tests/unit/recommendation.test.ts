@@ -66,6 +66,12 @@ test("the GR client rejects incomplete or illegal SIDs, non-finite scores, and t
     file("../fixtures/recommendation/check-client.py"), file("../../src/runtimes/sglang-gr/assets/measure.py")]);
 });
 
+test("the shared GR client preserves independent request evidence, windows and input checks", () => {
+  const file = (path: string) => fileURLToPath(new URL(path, import.meta.url));
+  execFileSync(process.platform === "win32" ? "python" : "python3", ["-B",
+    file("../fixtures/recommendation/check-sweep.py"), file("../../src/runtimes/sglang-gr/assets/measure.py")]);
+});
+
 test("warmups stay outside p50 and failed or absent samples invalidate the point", () => {
   const workload = { requests: 2, warmup: 1 };
   const sample = (phase: string, index: number, e2eMs: number) => ({ phase, index, e2eMs, promptCount: 1, error: null, status: "ok",

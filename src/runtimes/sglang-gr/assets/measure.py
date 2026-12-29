@@ -151,14 +151,18 @@ def tokenize_inputs(directory, prompts, target, tolerance, prefix1, prefix2):
     return input_lengths(catalog_tokenizer(directory, prefix1, prefix2), prompts, target, tolerance)
 
 
+def file_digest(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as source:
+        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def verify_catalog_files(paths, point):
     # The service opens the original paths. Detect replacements during the window.
     for name in ("prefix1.json", "prefix2.json"):
-        digest = hashlib.sha256()
-        with open(paths[name], "rb") as source:
-            for chunk in iter(lambda: source.read(1024 * 1024), b""):
-                digest.update(chunk)
-        if digest.hexdigest() != point["digests"][name]:
+        if file_digest(paths[name]) != point["digests"][name]:
             raise ValueError(f"catalog changed during the measurement: {name}")
 
 
@@ -196,9 +200,101 @@ def protocol_stream():
     return stream
 
 
-def measure(config, protocol=None):
+def tokenizer_files(directory):
+    # Only tokenizer inputs, never model weights. A changed tokenizer must not
+    # silently leave subsequent lengths using a stale vocabulary.
+    if not directory:
+        return None
+    return {path.name: file_digest(path)
+            for path in Path(directory).iterdir()
+            if path.suffix in {".json", ".txt", ".model", ".vocab", ".bpe", ".tiktoken", ".spm", ".py"}
+            and path.is_file()}
+
+
+def startup_signature(http):
+    # SGLang reports per-process startup timings. Use them only as a change
+    # detector on an exclusive endpoint, never persist the server configuration.
+    try:
+        info = http("/server_info", timeout=10)
+    except urllib.error.HTTPError as exc:
+        # Older services need not expose this optional endpoint.
+        exc.close()
+        return None
+    except (OSError, ValueError, HTTPException):
+        return None
+    timings = info.get("startup_time") if isinstance(info, dict) else None
+    if not isinstance(timings, dict):
+        return None
+    times = tuple(timings.get(name) for name in ("scheduler_e2e", "tokenizer_e2e"))
+    if all(type(t) in (int, float) and math.isfinite(t) and t > 0 for t in times):
+        return times
+    return None
+
+
+class PerformanceClient:
+    """One exclusive, serial SGLang sweep. Never cache requests or results."""
+
+    def __init__(self):
+        self.binding = None
+        self.startup = None
+        self.digest = None
+
+    def prepare(self, config):
+        paths, point = config["files"], config["workload"]
+        tokenizer = config.get("tokenizerPath")
+        binding = (config["endpoint"], config["model"], tokenizer,
+                   tuple((paths[name], point["digests"][name]) for name in ("prefix1.json", "prefix2.json")))
+        if self.binding is None:
+            self.p1 = locked_json(paths["prefix1.json"], point["digests"]["prefix1.json"])
+            self.p2 = locked_json(paths["prefix2.json"], point["digests"]["prefix2.json"])
+            load_catalog(self.p1, self.p2)
+            self.files = tokenizer_files(tokenizer)
+            self.tokenizer = catalog_tokenizer(tokenizer, self.p1, self.p2) if tokenizer else None
+            self.binding = binding
+        else:
+            if binding != self.binding or self.files != tokenizer_files(tokenizer):
+                raise ValueError("GR service, catalog or tokenizer changed during the sweep")
+            # The cached objects replace parsing, not the pre-window digest check.
+            verify_catalog_files(paths, point)
+        return self.p1, self.p2, self.tokenizer
+
+    def check_service(self, http):
+        if self.startup is None:
+            return False
+        current = startup_signature(http)
+        if current is None:
+            # Once the signal disappears, install on every subsequent point.
+            self.startup = None
+            return False
+        if current != self.startup:
+            raise ValueError("GR service restarted during the sweep")
+        return True
+
+    def install(self, http, catalog, timeout):
+        if self.check_service(http):
+            return
+        reply = install_catalog(http, catalog, timeout)
+        digest = reply.get("digest")
+        if reply.get("installed") is True and isinstance(digest, str) and digest:
+            if self.digest is None:
+                self.digest = digest
+                self.startup = startup_signature(http)
+            elif self.digest != digest:
+                raise ValueError("GR service catalog digest changed during the sweep")
+
+
+def install_catalog(http, catalog, timeout):
+    reply = http("/v1/gr/catalog", catalog, timeout)
+    if not isinstance(reply, dict) or reply.get("error") or reply.get("installed") is False:
+        raise ValueError("GR catalog installation failed")
+    return reply
+
+
+def measure(config, protocol=None, client=None):
     # Both runtimes ship together in the evaluator package.
-    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "agentx" / "assets"))
+    agentx = str(Path(__file__).resolve().parents[2] / "agentx" / "assets")
+    if agentx not in sys.path:
+        sys.path.insert(0, agentx)
     from engine_metrics import NoRedirect, read_metrics, engine_result, get_metrics, parse_samples
     from service_sampler import sample_series
     opener = urllib.request.build_opener(NoRedirect())
@@ -211,12 +307,17 @@ def measure(config, protocol=None):
         raise ValueError("prompt input must be a non-empty array of non-empty strings")
     if point["scenario"] == "north-star" and len(prompts) != 4:
         raise ValueError("north-star expects four prompts at each length")
-    p1 = locked_json(paths["prefix1.json"], point["digests"]["prefix1.json"])
-    p2 = locked_json(paths["prefix2.json"], point["digests"]["prefix2.json"])
-    load_catalog(p1, p2)
     token_lengths = None
-    if config.get("tokenizerPath"):
-        token_lengths = tokenize_inputs(config["tokenizerPath"], prompts, length, config["lengthToleranceTokens"], p1, p2)
+    if client is not None:
+        p1, p2, tokenizer = client.prepare(config)
+        if tokenizer is not None:
+            token_lengths = input_lengths(tokenizer, prompts, length, config["lengthToleranceTokens"])
+    else:
+        p1 = locked_json(paths["prefix1.json"], point["digests"]["prefix1.json"])
+        p2 = locked_json(paths["prefix2.json"], point["digests"]["prefix2.json"])
+        load_catalog(p1, p2)
+        if config.get("tokenizerPath"):
+            token_lengths = tokenize_inputs(config["tokenizerPath"], prompts, length, config["lengthToleranceTokens"], p1, p2)
 
     def http(path, payload=None, timeout=60, parse=True):
         headers = {} if payload is not None else {"Accept": "application/json"}
@@ -244,9 +345,10 @@ def measure(config, protocol=None):
     else:
         http("/health", timeout=10, parse=False)
         catalog = {"begin_token": None, "end_token": None, "prefix1_file": paths["prefix1.json"], "prefix2_file": paths["prefix2.json"]}
-        install = http("/v1/gr/catalog", catalog, config["timeout"])
-        if not isinstance(install, dict) or install.get("error"):
-            raise ValueError("GR catalog installation failed")
+        if client is not None:
+            client.install(http, catalog, config["timeout"])
+        else:
+            install_catalog(http, catalog, config["timeout"])
         options = {"beam_width": point["beamWidth"], "n": 1, "item_score_weight": 0.0, "ignore_eos": True,
                    "constraint_backend": "catalog", "catalog_path": None, "prefix1_file": paths["prefix1.json"],
                    "prefix2_file": paths["prefix2.json"], "begin_token": None, "end_token": None, "max_decode_steps": point["decodeSteps"]}
@@ -377,6 +479,8 @@ def measure(config, protocol=None):
         verify_catalog_files(paths, point)
         return None
     verify_catalog_files(paths, point)
+    if client is not None:
+        client.check_service(http)
     engine = engine_result(names, before, after)
     engine.update(rawSeries="outputs/engine-series.jsonl", window=window.get("series", {}))
     if window.get("status") != "measured":
@@ -384,12 +488,26 @@ def measure(config, protocol=None):
     return {"npuTelemetry": npu_results, "engine": engine, "wallSeconds": wall_seconds, "resetOk": reset_ok, "counters": counters, "inputTokens": token_lengths, "promptPoolSize": len(prompts)}
 
 
+def serve(stream):
+    client = PerformanceClient()
+    for number, line in enumerate(sys.stdin, 1):
+        request = json.loads(line)
+        config = request["config"]
+        if request["id"] != number or config["protocol"] != "sglang" or config["collection"] != "performance":
+            raise ValueError("Invalid GR worker request")
+        result = measure(config, client=client)
+        print(json.dumps({"id": number, "result": result}, allow_nan=False), file=stream, flush=True)
+
+
 if __name__ == "__main__":
     try:
         with protocol_stream() as output_stream:
-            result = measure(json.loads(sys.stdin.readline()), output_stream)
-            if result is not None:
-                print(json.dumps(result, allow_nan=False), file=output_stream)
+            if sys.argv[1:] == ["--worker"]:
+                serve(output_stream)
+            else:
+                result = measure(json.loads(sys.stdin.readline()), output_stream)
+                if result is not None:
+                    print(json.dumps(result, allow_nan=False), file=output_stream)
     except Exception as error:
         if isinstance(error, urllib.error.HTTPError) and error.code in (401, 403):
             print(f"GR_SERVICE_AUTH_HTTP={error.code}", file=sys.stderr)

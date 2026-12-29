@@ -58,10 +58,13 @@ test("five-length GR run uses single prompts, resets after warmup, and rebuilds 
     res.setHeader("Content-Type", "application/json");
     switch (req.url) {
       case "/health": events.push("health"); return res.end("ok");
+      case "/server_info":
+        events.push("instance");
+        return res.end(JSON.stringify({ startup_time: { scheduler_e2e: 12.34, tokenizer_e2e: 5.67 } }));
       case "/v1/gr/catalog": {
         const body = JSON.parse(await text(req));
         events.push(body.prefix1_file === join(dir, "p1.json") && body.prefix2_file === join(dir, "p2.json") ? "catalog" : "wrong paths");
-        return res.end("{}");
+        return res.end(JSON.stringify({ installed: true, digest: "fixture-catalog" }));
       }
       case "/debug/gr_counters?reset=true": events.push("reset"); return res.end("{}");
       case "/debug/gr_counters": events.push("snapshot"); return res.end(JSON.stringify({ groups_finished: 8, groups_admitted: 8,
@@ -99,7 +102,11 @@ test("five-length GR run uses single prompts, resets after warmup, and rebuilds 
     expect(events).toEqual([]);
     const rc = await runCli(["run", config, "--api-key", "EMPTY"], io);
     expect(rc, errors.join("\n") + "\n" + out.join("\n")).toBe(0);
-    expect(events).toEqual(northStarLengths.flatMap(() => ["health", "catalog", ...prompts.slice(0, 2), "reset", ...prompts, ...prompts, "snapshot"]));
+    const sweep = northStarLengths.flatMap((_, i) => [
+      "health", ...(i === 0 ? ["catalog"] : []), "instance", ...prompts.slice(0, 2), "reset", ...prompts, ...prompts, "snapshot", "instance",
+    ]);
+    expect(events).toEqual(sweep);
+    events.length = 0;
     const run = out.at(-1)!;
     const trajectory = JSON.parse(await readFile(join(await measurementPath(run, "L128-c1"), "performance/driver/trajectory.json"), "utf8"));
     expect(trajectory.extra.complete).toBe(true);
@@ -109,6 +116,7 @@ test("five-length GR run uses single prompts, resets after warmup, and rebuilds 
     await writeFile(baseYaml, stringify(baseConfig));
     expect(await runCli(["run", baseYaml, "--api-key", "EMPTY"], io), errors.join("\n")).toBe(0);
     const base = out.at(-1)!;
+    expect(events).toEqual(sweep); // Even the same endpoint needs a new installation in a new run.
     extraChoice = true;
     baseConfig.evaluation.workload = { type: "custom", inputs: [{ length: 128, file: "prompts_128_batch_4.json" }],
       prefix1File: "p1.json", prefix2File: "p2.json", warmup: 0, requests: 1 };
