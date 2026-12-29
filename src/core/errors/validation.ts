@@ -1,8 +1,6 @@
+import { object } from "../validation/predicates.js";
 import { ERROR_CODES, isErrorCode } from "./registry.js";
 
-function object(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
 /** Current writes and remote messages always require the complete error contract. */
 export function validFailureMetadata(value: Record<string, unknown>): boolean {
   const metadata = ["schemaVersion", "category", "scope", "severity", "retryable", "action", "hint", "details", "causes"];

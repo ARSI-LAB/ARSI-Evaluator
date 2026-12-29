@@ -8,7 +8,7 @@ import { runTask, type RunTaskOptions } from "../../src/core/execution/run-task.
 import { onDemand } from "../../src/core/preparation/task-preparation.js";
 import type { ProcessHandle } from "../../src/core/contracts/environment.js";
 import { attemptTimeoutKind } from "../../src/core/results/evaluation-outcome.js";
-import { harness, source } from "../fixtures/engine/fakes.js";
+import { harness, rejectOnNextAbort, source } from "../fixtures/engine/fakes.js";
 import { storeRun } from "../fixtures/results/store-fixture.js";
 
 const fixtures: { root: string; value: ReturnType<typeof harness> }[] = [];
@@ -122,8 +122,7 @@ test.each(["hook", "transition", "quiesce"] as const)("a timeout followed by %s 
     return session;
   };
   value.components.solver.solve = async (_input, _session, context) => {
-    await new Promise<void>((_resolve, reject) => context.signal.addEventListener("abort", () => reject(context.signal.reason), { once: true }));
-    throw new Error("unreachable");
+    return await rejectOnNextAbort(context.signal);
   };
   const record = await value.run({ protocolOptions: { solveTimeoutSeconds: 0.05 } });
   expect(record).toMatchObject({ executionStatus: "failed", assessment: { status: "unavailable" }, result: { payload: { verdict: null } }, cleanupStatus: "cleaned" });

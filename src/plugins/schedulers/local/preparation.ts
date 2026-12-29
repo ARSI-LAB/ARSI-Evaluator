@@ -1,4 +1,3 @@
-import { unitId } from "../../../core/preparation/task-preparation.js";
 import type { UnitPlan } from "../../../core/contracts/benchmark.js";
 import type { PreparationContext } from "../../../core/contracts/preparation.js";
 import { runPreparationRound } from "../../../core/preparation/preparation-round.js";
@@ -28,7 +27,7 @@ export async function prepareBatch(plan: UnitPlan, context: PreparationContext, 
         timing.error = failure.message;
         timing.failure = failure;
         if (taskSignal.aborted) throw error;
-        (plan.preparationFailures ??= []).push({ unitId: unitId(task), failure });
+        (plan.preparationFailures ??= []).push({ unitId: task.id, failure });
         if (["abort_run", "stop_dispatch"].includes(failureDecision(failure).action) ||
           (context.onError !== "continue")) throw error;
       } finally {

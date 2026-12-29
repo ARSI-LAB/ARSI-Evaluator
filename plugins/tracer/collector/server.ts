@@ -150,3 +150,7 @@ function send(res: ServerResponse, reply: Reply): void {
 export function unauthorized(): Reply {
   return replyJson({ error: "unauthorized" }, 401);
 }
+
+export function storeDisabled(): Reply {
+  return replyJson({ error: "store disabled" }, 503);
+}

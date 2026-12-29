@@ -4,8 +4,12 @@ import { plainObject } from "../validation/json.js";
 export const baseTokens = ["inputTokens", "outputTokens", "totalTokens"] as const;
 export const tokenDetails = ["cacheReadTokens", "cacheWriteTokens", "reasoningTokens"] as const;
 
+export function nonnegativeInteger(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
 function count(value: unknown): value is number | null {
-  return value === null || (typeof value === "number" && Number.isSafeInteger(value) && value >= 0);
+  return value === null || nonnegativeInteger(value);
 }
 
 function validCounts(value: unknown): value is TokenCounts {

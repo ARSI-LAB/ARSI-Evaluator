@@ -2,7 +2,7 @@ import { readFile, stat } from "node:fs/promises";
 import { checkedPath } from "../../core/artifacts/artifacts.js";
 import type { ErrorCode } from "../../core/errors/registry.js";
 import { PhaseTimeoutError } from "../../core/policies/phase-timeout.js";
-import { tokenDetails, usageDetails, validUsage } from "../../core/results/usage.js";
+import { nonnegativeInteger as counter, tokenDetails, usageDetails, validUsage } from "../../core/results/usage.js";
 import type { Usage } from "../../core/contracts/result.js";
 import type { SolveResult } from "../../domains/harness/contracts/result.js";
 
@@ -39,10 +39,6 @@ export type UsageSnapshot = {
   provisional?: number;
   usage: Partial<Usage>;
 };
-
-function counter(value: unknown): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
-}
 
 export function usageSnapshot(value: unknown): UsageSnapshot | undefined {
   if (!value || typeof value !== "object" || !("requests" in value) || !("reported" in value) || !("usage" in value)) return;

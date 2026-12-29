@@ -1,39 +1,17 @@
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, expect, test, vi } from "vitest";
-import type { ExitResult, ProcessHandle } from "../../src/core/contracts/environment.js";
-import type { AttemptContext } from "../../src/core/contracts/component.js";
+import { afterEach, expect, test } from "vitest";
 import type { ServiceBinding } from "../../src/core/contracts/plugin.js";
 import { CodexSolver, parseCodexConfig } from "../../src/domains/harness/solvers/codex.js";
 import { consumeCodex } from "../../src/runtimes/codex/protocol.js";
+import { attemptFactory, chunks, expectCliAbort, jsonl, message, processFactory } from "../fixtures/cli-protocol.js";
 
 const secret = "fixture-api-key";
 const roots: string[] = [];
 afterEach(async () => { await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
 
-async function attempt(signal = new AbortController().signal): Promise<AttemptContext> {
-  const agent = await mkdtemp(join(tmpdir(), "codex-protocol-"));
-  roots.push(agent);
-  return { key: { runId: "run", unitId: "task", attemptId: "attempt" },
-    paths: { root: agent, execution: agent, validation: agent, products: agent }, signal };
-}
-
-async function* chunks(...values: Uint8Array[]) {
-  yield* values;
-}
-
-function processWith(stdout: ProcessHandle["stdout"], code = 0): ProcessHandle {
-  return {
-    stdout,
-    stderr: chunks(Buffer.from("request with fixture-"), Buffer.from("api-key\n")),
-    done: Promise.resolve({ code, signal: null }),
-    stop: vi.fn(async () => {}),
-  };
-}
-
-const jsonl = (...events: object[]) => Buffer.from(events.map(event => JSON.stringify(event) + "\n").join(""));
-const message = (text: string) => ({ type: "item.completed", item: { type: "agent_message", text } });
+const attempt = attemptFactory(roots, "codex-protocol-");
+const processWith = processFactory(() => chunks(Buffer.from("request with fixture-"), Buffer.from("api-key\n")));
 const complete = { type: "turn.completed", usage: { input_tokens: 13, cached_input_tokens: 5, output_tokens: 7, reasoning_output_tokens: 2 } };
 
 test("a short placeholder does not corrupt answer text, event fields or saved trajectories", async () => {
@@ -111,17 +89,9 @@ test.each([
 
 test.each([new DOMException("cancelled", "AbortError"), new DOMException("timed out", "TimeoutError")])(
   "Codex stops and preserves the abort reason (%s)", async reason => {
-    const controller = new AbortController();
-    const context = await attempt(controller.signal);
-    const { promise: done, resolve } = Promise.withResolvers<ExitResult>();
-    const handle = processWith(chunks(jsonl({ type: "turn.started" })));
-    handle.done = done;
-    handle.stop = vi.fn(async () => { resolve({ code: null, signal: "SIGTERM" }); });
-    const result = consumeCodex(handle, context, secret);
-    controller.abort(reason);
-    await expect(result).rejects.toBe(reason);
-    expect(handle.stop).toHaveBeenCalledOnce();
-    expect(await readFile(join(context.paths.execution, "session.jsonl"), "utf8")).toContain('"type":"turn.started"');
+    await expectCliAbort(attempt, () => processWith(chunks(jsonl({ type: "turn.started" }))),
+      (handle, context) => consumeCodex(handle, context, secret),
+      () => reason, '"type":"turn.started"');
   },
 );
 

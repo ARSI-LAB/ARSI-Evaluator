@@ -1,4 +1,3 @@
-import { unitId } from "./task-preparation.js";
 import { randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import type { UnitPlan } from "../contracts/benchmark.js";
@@ -33,10 +32,10 @@ export function createPreparationRound(plan: UnitPlan, previous: PreparationRoun
     };
   };
   const round: PreparationRound = {
-    id: randomUUID(), unitIds: plan.units.map(task => unitId(task)), policy: plan.policy, timeoutPolicy: "unit-concurrency-v1",
+    id: randomUUID(), unitIds: plan.units.map(task => task.id), policy: plan.policy, timeoutPolicy: "unit-concurrency-v1",
     budgetSeconds: budget, startedAt: new Date(started).toISOString(),
     deadlineAt: budgetMs === null ? null : new Date(started + budgetMs).toISOString(), finishedAt: null, status: "preparing",
-    ...(taskTimings ? { units: plan.units.map(task => ({ unitId: unitId(task), status: "queued" as const,
+    ...(taskTimings ? { units: plan.units.map(task => ({ unitId: task.id, status: "queued" as const,
       queuedAt: new Date(started).toISOString(), startedAt: null, finishedAt: null, queueDurationMs: null, durationMs: null, phaseDurationMs: {} })) } : {}),
   };
   const rounds = [...previous.map(item => item.status === "preparing"

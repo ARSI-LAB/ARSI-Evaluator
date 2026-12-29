@@ -1,10 +1,11 @@
 import { createHash, randomBytes } from "node:crypto";
 import { execFile, spawn } from "node:child_process";
-import { readFile, readdir, lstat, mkdir, mkdtemp, cp, realpath, rm, writeFile } from "node:fs/promises";
-import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { readFile, lstat, mkdir, mkdtemp, cp, realpath, rm, writeFile } from "node:fs/promises";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { setTimeout as delay } from "node:timers/promises";
+import { updateFileDigest } from "../source-fingerprint.mjs";
 
 const execFileAsync = promisify(execFile);
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -42,34 +43,15 @@ export async function stageDeploymentBuildContext(workspace = root) {
   } catch (error) { await dispose(); throw error; }
 }
 
-async function collectFiles(path, files) {
-  const stat = await lstat(path);
-  if (stat.isSymbolicLink()) throw new Error(`Build input is a symlink: ${path}`);
-  if (stat.isDirectory()) {
-    for (const name of (await readdir(path)).sort()) await collectFiles(join(path, name), files);
-  } else if (stat.isFile()) {
-    files.push(path);
-  } else {
-    throw new Error(`Unsupported build input: ${path}`);
-  }
-}
-
 export async function deploymentFingerprint(packageDigest, workspace = root) {
   if (!/^sha256:[a-f0-9]{64}$/u.test(packageDigest)) throw new Error("Invalid package digest");
-  const files = [];
-  for (const path of [
+  const hash = createHash("sha256");
+  hash.update(`package\0${packageDigest}\n`);
+  await updateFileDigest(hash, workspace, [
     "scripts",
     "playbook/network",
     "tests/fixtures/ray/plugin.mjs",
-  ]) await collectFiles(join(workspace, path), files);
-  files.sort((a, b) => a.localeCompare(b, "en"));
-  const hash = createHash("sha256");
-  hash.update(`package\0${packageDigest}\n`);
-  for (const path of files) {
-    const name = relative(workspace, path).split(sep).join("/");
-    const digest = createHash("sha256").update(await readFile(path)).digest("hex");
-    hash.update(`${name}\0${digest}\n`);
-  }
+  ]);
   return hash.digest("hex");
 }
 

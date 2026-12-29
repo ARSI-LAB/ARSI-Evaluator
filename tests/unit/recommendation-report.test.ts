@@ -1,6 +1,4 @@
-import { renderReportSection } from "../../src/plugins/reporters/blocks.js";
-import { diagnosticBlocks, type Content } from "../../src/domains/shared/report-blocks.js";
-const markdown = (items: Content[]) => renderReportSection({ id: "test", blocks: diagnosticBlocks(items) }).join("\n");
+import { markdown } from "../fixtures/diagnostic-markdown.js";
 import { testUnits } from "../fixtures/results/units.js";
 import { inferenceResult } from "../../src/domains/inference-engine/result.js";
 import { expect, test } from "vitest";

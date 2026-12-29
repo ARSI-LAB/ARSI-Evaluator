@@ -1,9 +1,6 @@
 import { readFile } from "node:fs/promises";
 import type { RunIdentity } from "../../core/contracts/result.js";
-
-function nonEmpty(value: unknown): value is string {
-  return typeof value === "string" && value.trim() !== "";
-}
+import { nonEmpty } from "../../core/results/run-identity.js";
 
 /** Actual package name/version plus host runtime; source and dist both sit two levels below package.json. */
 export async function loadRunIdentity(): Promise<RunIdentity> {

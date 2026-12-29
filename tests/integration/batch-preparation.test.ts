@@ -1,11 +1,10 @@
 import { executionAccess, privateAccess } from "../../src/core/validation/environment-access.js";
-import { unitId } from "../../src/core/preparation/task-preparation.js";
 import { harnessResult } from "../../src/domains/harness/result.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
-import { harness } from "../fixtures/engine/fakes.js";
+import { harness, rejectOnAbort, rejectOnNextAbort } from "../fixtures/engine/fakes.js";
 import { runEngine } from "../../src/application/run-engine.js";
 import { parseEffectiveConfig } from "../../src/config/effective.js";
 import { planBenchmarkRun } from "../../src/domains/harness/benchmarks/plan-run.js";
@@ -186,7 +185,7 @@ test.each([undefined, 1, 2])("batch preparation concurrency %s preserves the bar
   expect(snapshot.run.status).toBe("completed");
   expect(maximum).toBe(concurrency ?? 2);
   const prepared: ScheduledPreparation = await prepareUnits.mock.results[0]?.value;
-  expect(prepared?.units?.map(task => unitId(task))).toEqual(["a", "b", "c"]);
+  expect(prepared?.units?.map(task => task.id)).toEqual(["a", "b", "c"]);
   expect(snapshot.run.preparationRounds?.[0]?.concurrency ?? 1).toBe(concurrency ?? 2);
 });
 
@@ -200,10 +199,7 @@ test.each(["cancel", "deadline"] as const)("concurrent batch %s drains workers a
   components.environment.materialize = async (_spec, signal, _ready, _activity, context) => {
     started.push(context!.unitId);
     try {
-      return await new Promise<never>((_resolve, reject) => {
-        if (signal.aborted) reject(signal.reason);
-        else signal.addEventListener("abort", () => reject(signal.reason), { once: true });
-      });
+      return await rejectOnAbort(signal);
     } finally { cancelled++; await cleanup.promise; drained++; }
   };
   const running = runEngine({ components, config, signal: controller.signal }).catch(error => error).finally(() => { settled = true; });
@@ -244,11 +240,7 @@ test("batch deadline records started failures and leaves queued preparations pen
   config.experiment.run.preparation = { mode: "batch", concurrency: 1, roundTimeoutSeconds: 0.08 };
   config.experiment.run.onError = "continue";
   components.environment.materialize = async (_spec, signal) => {
-    await new Promise<void>((_resolve, reject) => {
-      if (signal.aborted) reject(signal.reason);
-      else signal.addEventListener("abort", () => reject(signal.reason), { once: true });
-    });
-    throw new Error("unreachable");
+    return await rejectOnAbort(signal);
   };
   await runEngine({ components, config, signal: new AbortController().signal });
   const snapshot = await components.store.snapshot();
@@ -264,9 +256,7 @@ test("batch deadline records started failures and leaves queued preparations pen
 
 test("a task preparation deadline stops an aborting batch without assigning its timeout to queued tasks", async () => {
   const { components, config, events } = await fixture(0.05);
-  components.environment.materialize = async (_spec, signal) => new Promise<never>((_resolve, reject) => {
-    signal.addEventListener("abort", () => reject(signal.reason), { once: true });
-  });
+  components.environment.materialize = async (_spec, signal) => rejectOnNextAbort(signal);
   const snapshot = await runEngine({ components, config, signal: new AbortController().signal });
   expect(snapshot.records).toHaveLength(1);
   expect(snapshot.records[0]).toMatchObject({ key: { unitId: "a" }, errors: [expect.objectContaining({ code: "ENV_PREPARATION_TIMEOUT" })] });

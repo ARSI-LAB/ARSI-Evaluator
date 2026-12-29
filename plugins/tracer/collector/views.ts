@@ -1,6 +1,7 @@
 /** HTML rendering: the live dashboard and the offline single-file snapshot. */
 import { readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { isDirectory } from "./discovery.js";
 import { feedbackPayload } from "./routes-query.js";
 import { RT } from "./runtime.js";
 import { replyJson, type Reply } from "./server.js";
@@ -113,14 +114,6 @@ function compose(snapshotScript = ""): string {
     .replace(CSS_SLOT, () => `<style>\n${read("view.css")}\n</style>`)
     .replace(JS_SLOT, () => `${snapshotScript}<script>\n${JS_FILES.map(read).join("\n")}\n</script>`);
   return html;
-}
-
-function isDirectory(path: string): boolean {
-  try {
-    return statSync(path).isDirectory();
-  } catch {
-    return false;
-  }
 }
 
 /** Recomposes the dashboard only when one of its source files changed. */

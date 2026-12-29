@@ -3,17 +3,13 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { analyzeEpochTask } from "./analysis-service.js";
-import { purgeRetention, spoolDir } from "./ingest.js";
+import { dropLocalEpochs, purgeRetention, spoolDir } from "./ingest.js";
 import { langOfHeaders, msg } from "./i18n.js";
 import { pending } from "./llm-analysis.js";
 import { RT, authorized } from "./runtime.js";
-import { replyJson, unauthorized, type Router } from "./server.js";
+import { replyJson, storeDisabled, unauthorized, type Router } from "./server.js";
 
 type Obj = Record<string, unknown>;
-
-function storeDisabled(): ReturnType<typeof replyJson> {
-  return replyJson({ error: "store disabled" }, 503);
-}
 
 function manualCandidateId(epoch: string): string {
   return `manual-${epoch.length <= 16 ? epoch : epoch.slice(0, 8)}`;
@@ -125,12 +121,7 @@ export function registerRunRoutes(router: Router): void {
     if (RT.store === null) return storeDisabled();
     const epoch = ctx.params.epoch!;
     RT.store.deleteEpoch(epoch);
-    for (const [sid, session] of [...RT.st.sessions]) {
-      if (session.epoch === epoch) {
-        RT.st.sessions.delete(sid);
-        RT.st.seen.delete(sid);
-      }
-    }
+    dropLocalEpochs([epoch]);
     return replyJson({ ok: true, epoch });
   });
 

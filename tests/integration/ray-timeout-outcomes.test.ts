@@ -1,5 +1,4 @@
 import { testUnits } from "../fixtures/results/units.js";
-import { unitId } from "../../src/core/preparation/task-preparation.js";
 import { PhaseTimeoutError } from "../../src/core/policies/phase-timeout.js";
 import { classifyError } from "../../src/core/errors/classify.js";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -202,7 +201,7 @@ test.each([
     }
     expect(settled).toBe(false);
   } finally { for (const gate of gates.values()) gate.resolve(); }
-  expect((await running).units?.map(task => unitId(task))).toEqual(["a", "b", "c"]);
+  expect((await running).units?.map(task => task.id)).toEqual(["a", "b", "c"]);
   expect(maximum).toBe(expected);
   expect((await store.snapshot()).run.preparationRounds?.[0]?.concurrency ?? 1).toBe(maximum);
 });

@@ -100,7 +100,7 @@ async function submit(id, input) {
     } catch (lookup) {
       if (lookup.status !== 404) throw lookup;
     }
-    await accessInput(dir);
+    await stat(join(dir, "input.json"));
   }
   try {
     return await rayCall("", {
@@ -117,9 +117,6 @@ async function submit(id, input) {
       throw error;
     }
   }
-}
-async function accessInput(dir) {
-  await stat(join(dir, "input.json"));
 }
 const server = createServer(
   {

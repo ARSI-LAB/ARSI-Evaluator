@@ -1,17 +1,9 @@
 import { validFailureMetadata } from "../errors/validation.js";
+import { duration, object, timestamp } from "../validation/predicates.js";
 
 function failure(value: unknown): boolean {
   return value === undefined || object(value) && typeof value.code === "string" && typeof value.message === "string" &&
     value.phase === "prepare" && validFailureMetadata(value);
-}
-function object(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-function timestamp(value: unknown): boolean {
-  return typeof value === "string" && Number.isFinite(Date.parse(value));
-}
-function duration(value: unknown): boolean {
-  return typeof value === "number" && Number.isFinite(value) && value >= 0;
 }
 function positiveInteger(value: unknown): boolean {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0;

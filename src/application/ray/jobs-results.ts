@@ -138,7 +138,6 @@ export async function downloadRunResults(
       await writeFile(target, new Uint8Array());
       const hash = createHash("sha256");
       let offset = 0;
-      let size = 0;
       while (offset < entry.size) {
         const part = expectRecord(
           await client.call(
@@ -153,9 +152,8 @@ export async function downloadRunResults(
         await writeFile(target, data, { flag: "a" });
         hash.update(data);
         offset += data.length;
-        size += data.length;
       }
-      if (size !== entry.size || hash.digest("hex") !== entry.sha256)
+      if (offset !== entry.size || hash.digest("hex") !== entry.sha256)
         throw new Error(`Result digest mismatch: ${relative}`);
     }
     if (existing) await mergeInto(destination, staging, log);

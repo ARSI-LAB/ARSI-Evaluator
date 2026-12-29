@@ -28,7 +28,6 @@ import { assertJsonValue } from "../validation/input.js";
 import { protocolCredentialCheck } from "../validation/credentials.js";
 import { assertAccounting, assertAssessment } from "../results/record-validation.js";
 import { validateDomainRecord } from "../results/codec.js";
-import { unitId } from "../preparation/task-preparation.js";
 
 type Budget = RunTaskOptions & { started: number; startedAt: string; timeoutSeconds: number; cleanupTimeoutMs: number };
 type Components = Pick<RunComponents, "protocol" | "protocolIdentity" | "domain" | "benchmark" | "environment"> & { store: Pick<RunComponents["store"], "snapshot" | "observeWorkspace"> };
@@ -329,7 +328,7 @@ async function executeManagedAttempt(
       ? await context.activity("prepare", active => benchmark.prepare(job.ref, source, active),
         { phase: "prepare", message: "Preparing evaluation unit" })
       : preparation.unit;
-    if (unitId(raw) !== job.unitId) throw new TypeError("Prepared task identity mismatch");
+    if (raw.id !== job.unitId) throw new TypeError("Prepared task identity mismatch");
     await bounded(async () => benchmark.validatePrerequisites?.(job.ref, () => components.store.snapshot()), signal);
     const task = protocol.parseTask(raw);
     phase = "execute";

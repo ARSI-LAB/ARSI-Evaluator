@@ -5,7 +5,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { runCli } from "../../src/cli/main.js";
 import { executeWarmup, warmupSelectedTasks } from "../../src/application/warmup.js";
 import { planBenchmarkRun } from "../../src/domains/harness/benchmarks/plan-run.js";
-import { harness } from "../fixtures/engine/fakes.js";
+import { harness, rejectOnAbort, rejectOnNextAbort } from "../fixtures/engine/fakes.js";
 import { EvaluatorError } from "../../src/core/errors/evaluator-error.js";
 import type { EnvironmentSpec } from "../../src/core/contracts/environment.js";
 
@@ -100,11 +100,7 @@ test.each(["batch", "pipeline"] as const)("%s stops and drains preparation on ca
   components.environment.materialize = async (_spec, signal) => {
     active++; entered.resolve();
     try {
-      await new Promise<never>((_resolve, reject) => {
-        if (signal.aborted) reject(signal.reason);
-        else signal.addEventListener("abort", () => reject(signal.reason), { once: true });
-      });
-      throw new Error("unreachable");
+      return await rejectOnAbort(signal);
     } finally { active--; }
   };
   const running = warmupSelectedTasks(components, config, controller.signal);
@@ -118,18 +114,14 @@ test.each(["batch", "pipeline"] as const)("%s stops and drains preparation on ca
 
 test.each(["batch", "pipeline"] as const)("%s enforces each environment preparation timeout", async mode => {
   const { components, config } = await fixture(mode, 0.05);
-  components.environment.materialize = async (_spec, signal) => new Promise<never>((_resolve, reject) => {
-    signal.addEventListener("abort", () => reject(signal.reason), { once: true });
-  });
+  components.environment.materialize = async (_spec, signal) => rejectOnNextAbort(signal);
   await expect(warmupSelectedTasks(components, config, new AbortController().signal)).rejects.toMatchObject({ code: "ENV_PREPARATION_TIMEOUT" });
 });
 
 test.each(["batch", "pipeline"] as const)("%s enforces an explicit round deadline independently of environment bases", async mode => {
   const { components, config } = await fixture(mode, 20);
   config.experiment.run.preparation = { mode, concurrency: 2, roundTimeoutSeconds: 0.05 };
-  components.environment.materialize = async (_spec, signal) => new Promise<never>((_resolve, reject) => {
-    signal.addEventListener("abort", () => reject(signal.reason), { once: true });
-  });
+  components.environment.materialize = async (_spec, signal) => rejectOnNextAbort(signal);
   await expect(warmupSelectedTasks(components, config, new AbortController().signal)).rejects.toThrow(/deadline/i);
 });
 

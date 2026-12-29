@@ -3,21 +3,21 @@
 *{box-sizing:border-box}
 html,body{height:100%}
 /* Header height varies with content (it wraps on narrow screens), so use flex instead of hard-coding calc(100vh - 56px). */
-body{margin:0;font:15px/1.6 -apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;background:var(--bg);color:var(--txt);display:flex;flex-direction:column;overflow:hidden}
+body{margin:0;font:16px/1.6 -apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;background:var(--bg);color:var(--txt);display:flex;flex-direction:column;overflow:hidden}
 header{padding:10px 16px;background:var(--panel);border-bottom:1px solid var(--line);display:flex;gap:12px;align-items:center;flex-wrap:wrap}
 header h1{font-size:16px;margin:0;font-weight:600}
 /* Language toggle is pinned to the far right regardless of how many header items render. */
 #langBtn{margin-left:auto}
-#meta{color:var(--dim);font-size:13px}
+#meta{color:var(--dim);font-size:14px}
 #meta code{color:#e6edf3;font-weight:600;background:#21262d;padding:1px 5px;border-radius:4px;max-width:220px;display:inline-block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom}
-button{background:#21262d;color:var(--txt);border:1px solid var(--line);border-radius:6px;padding:6px 12px;cursor:pointer;font-size:13px;transition:background-color .15s,border-color .15s,color .15s}
+button{background:#21262d;color:var(--txt);border:1px solid var(--line);border-radius:6px;padding:6px 12px;cursor:pointer;font-size:14px;transition:background-color .15s,border-color .15s,color .15s}
 button:hover{background:#30363d}
 button:disabled{opacity:.45;cursor:not-allowed}
 button:disabled:hover{background:#21262d}
-.epochpick{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--dim)}
-.epochpick select{background:#21262d;color:var(--txt);border:1px solid var(--line);border-radius:6px;padding:4px 8px;font-size:13px}
-.epov{width:100%;border-collapse:collapse;margin-top:10px;font-size:13px}
-.epov th,.epov td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
+.epochpick{display:flex;align-items:center;gap:6px;color:var(--dim)}
+.epochpick select{background:#21262d;color:var(--txt);border:1px solid var(--line);border-radius:6px;padding:4px 8px;font-size:14px}
+.epov{width:100%;border-collapse:collapse;margin-top:10px}
+.epov th,.epov td{border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
 .epov th{color:var(--dim);font-weight:500}
 .epov td.num,.epov th.num{text-align:right;font-variant-numeric:tabular-nums}
 .epov tbody tr{cursor:pointer}
@@ -26,8 +26,8 @@ main{display:flex;flex-direction:column;flex:1;min-height:0}
 #bar{display:flex;flex-direction:column;gap:8px;padding:8px 16px;border-bottom:1px solid var(--line)}
 .barrow{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 #summary{display:flex;gap:18px;flex-wrap:wrap}
-.stat{display:flex;flex-direction:column;font-size:12px;color:var(--dim)}
-.stat b{font-size:17px;color:var(--txt);font-weight:600;font-variant-numeric:tabular-nums}
+.stat{display:flex;flex-direction:column;color:var(--dim)}
+.stat b{font-size:18px;color:var(--txt);font-weight:600;font-variant-numeric:tabular-nums}
 #body{flex:1;display:flex;min-height:0;overflow:hidden}
 #wfNames{width:var(--namew);min-width:120px;display:flex;flex-direction:column;min-height:0}
 .wf-head{height:28px;flex:none}
@@ -37,12 +37,12 @@ main{display:flex;flex-direction:column;flex:1;min-height:0}
 #axis{position:relative;height:22px;margin:0 16px 6px;border-bottom:1px dashed var(--line);flex:none}
 .splitter{width:6px;flex:none;cursor:col-resize;z-index:5}
 .splitter:hover{background:#1f6feb55}
-#axis .tick{position:absolute;top:0;height:100%;border-left:1px solid #30363d80;font-size:11px;color:var(--dim)}
+#axis .tick{position:absolute;top:0;height:100%;border-left:1px solid #30363d80;font-size:12px;color:var(--dim)}
 #axis .tick span{position:absolute;top:2px;left:4px}
-.wf-row{display:flex;align-items:center;height:26px;cursor:pointer;border-radius:6px}
+.wf-row{display:flex;align-items:center;cursor:pointer;border-radius:6px}
 .wf-row:hover{background:#1c2230}
 .wf-name{flex:1;min-width:0;display:flex;align-items:center;gap:6px;overflow:hidden;white-space:nowrap;padding-right:8px}
-.wf-name small{color:var(--dim);font-size:12px;overflow:hidden;text-overflow:ellipsis}
+.wf-name small{color:var(--dim);font-size:13px;overflow:hidden;text-overflow:ellipsis}
 .dot{width:8px;height:8px;border-radius:50%;flex:none;background:var(--system)}
 .dot.agent{background:var(--agent2)}.dot.user{background:var(--user)}.dot.system{background:var(--system)}.dot.tool{background:var(--tool2)}
 /* Step category tags: one source mixes model decisions, tool calls, and tool results, so color tells them apart.
@@ -55,7 +55,7 @@ main{display:flex;flex-direction:column;flex:1;min-height:0}
 .cat.tool_resp{color:#56d364;background:#3fb9502b}
 .cat.msg{color:#56d4dd;background:#39c5cf24}
 .wf-track{position:relative;flex:1;height:100%;border-left:1px solid #21262d;overflow:hidden}
-.wf-bar{position:absolute;top:4px;height:16px;border-radius:4px;display:flex;align-items:center;padding:0 6px;overflow:hidden;color:#fff;font-size:11px;white-space:nowrap;min-width:4px;transition:filter .15s;background:#444c56}
+.wf-bar{position:absolute;border-radius:4px;display:flex;align-items:center;padding:0 6px;overflow:hidden;color:#fff;white-space:nowrap;min-width:4px;transition:filter .15s;background:#444c56}
 .wf-row:hover .wf-bar{filter:brightness(1.2)}
 .wf-bar.agent{background:linear-gradient(90deg,var(--agent),var(--agent2))}
 .wf-bar.user{background:linear-gradient(90deg,#6e40c9,var(--user))}
@@ -66,12 +66,12 @@ main{display:flex;flex-direction:column;flex:1;min-height:0}
 #aiback.on{opacity:1;pointer-events:auto}
 #aipanel{position:fixed;top:0;right:0;width:520px;max-width:94vw;height:100vh;background:var(--panel);border-left:1px solid var(--line);transform:translateX(103%);transition:transform .2s;z-index:60;display:flex;flex-direction:column;box-shadow:-8px 0 24px #0006}
 #aipanel.on{transform:none}
-.aihead{padding:10px 14px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;font-size:15px}
+.aihead{padding:10px 14px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center}
 #aibody{flex:1;overflow:auto;padding:12px 14px}
 .aiscore{display:flex;gap:14px;flex-wrap:wrap;margin:8px 0}
 .fnd{border:1px solid var(--line);border-radius:6px;padding:8px 10px;margin-bottom:8px;background:#0b0f14}
-.fnd .t{font-weight:600;margin:4px 0;font-size:14px}
-.sev{font-size:12px;padding:1px 7px;border-radius:10px;text-transform:uppercase}
+.fnd .t{font-weight:600;margin:4px 0}
+.sev{padding:1px 7px;border-radius:10px;text-transform:uppercase}
 .sev.high{background:#f8514922;color:#f85149}.sev.medium{background:#d2992222;color:#d29922}.sev.low{background:#3fb95022;color:#3fb950}
 .fnd .ev{margin-top:6px}
 /* Deterministic signals collapse by default: only HIGH/MEDIUM/LOW count chips show; expand for details. */
@@ -85,15 +85,15 @@ details.sigbox[open]>summary{margin-bottom:8px}
 details.sigbox>summary .sumr{margin-left:auto;display:flex;gap:4px;align-items:center}
 /* Shared summary slots: title + muted subtitle (scope/source) + status or action on the right. */
 details.sigbox>summary .ssub{font-weight:400;font-size:13px;color:#8b949e}
-.fnd .ev button{padding:2px 9px;font-size:13px}
-.dhead{font-size:16px;margin-bottom:6px}
-.badge{font-size:12px;padding:1px 7px;border-radius:10px;background:#21262d;color:var(--dim);text-transform:uppercase}
-.kv{color:var(--dim);font-size:14px;margin-bottom:4px}
+.fnd .ev button{padding:2px 9px;font-size:14px}
+.dhead{margin-bottom:6px}
+.badge{padding:1px 7px;border-radius:10px;background:#21262d;color:var(--dim);text-transform:uppercase}
+.kv{color:var(--dim);margin-bottom:4px}
 section{margin-top:10px}
-section h4{display:flex;align-items:center;gap:6px;margin:0 0 6px;font-size:12px;color:var(--dim);text-transform:uppercase;letter-spacing:.06em;font-weight:600}
+section h4{display:flex;align-items:center;gap:6px;margin:0 0 6px;font-size:12.5px;color:var(--dim);text-transform:uppercase;letter-spacing:.06em;font-weight:600}
 section h4 .meta{margin-left:auto;font-size:11px;letter-spacing:0;text-transform:none;font-weight:400;color:#6e7681;font-variant-numeric:tabular-nums}
 pre{margin:0;background:#0b0f14;border:1px solid var(--line);border-radius:8px;padding:10px 12px;white-space:pre-wrap;word-break:break-word;max-height:280px;overflow:auto;
-  font-family:ui-monospace,"SF Mono","Cascadia Code","JetBrains Mono",Menlo,Consolas,monospace;font-size:13px;line-height:1.62;tab-size:2;color:#c9d1d9}
+  font-family:ui-monospace,"SF Mono","Cascadia Code","JetBrains Mono",Menlo,Consolas,monospace;font-size:13.5px;line-height:1.62;tab-size:2;color:#c9d1d9}
 /* Command blocks read like a terminal: $ prompt plus brighter text, layered apart from tool output. */
 pre.cmd{background:#0d1117;border-color:#30363d;color:#e6edf3}
 pre.cmd i{color:#3fb950;font-style:normal;user-select:none;margin-right:7px}
@@ -118,7 +118,7 @@ pre.out{border-left:2px solid #2d333b;color:#adbac7}
 .ancestry{margin-top:12px;padding-top:9px;border-top:1px solid #21262d;font-size:13px;color:#6e7681;
   font-variant-numeric:tabular-nums;word-break:break-word}
 .ancestry b{color:#adbac7;font-weight:500}
-.msg{background:#0b0f14;border:1px solid var(--line);border-radius:6px;padding:8px;white-space:pre-wrap;word-break:break-word;font-size:14px}
+.msg{background:#0b0f14;border:1px solid var(--line);border-radius:6px;padding:8px;white-space:pre-wrap;word-break:break-word}
 #views{display:flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}
 #views .viewbtn{border:0;border-radius:0;border-right:1px solid var(--line)}
 .viewbtn.on{background:#1f6feb;border-color:#1f6feb;color:#fff}
@@ -127,35 +127,35 @@ pre.out{border-left:2px solid #2d333b;color:#adbac7}
 #railfoot button{width:100%}
 #wftools{flex:none;display:flex;gap:8px;align-items:center;padding:5px 16px;border-top:1px solid var(--line)}
 #wftools .hint{margin-left:auto}
-.railhead{padding:8px 12px;border-bottom:1px solid var(--line);font-size:12px;color:var(--dim);display:flex;justify-content:space-between;align-items:center;flex:none}
+.railhead{padding:8px 12px;border-bottom:1px solid var(--line);color:var(--dim);display:flex;justify-content:space-between;align-items:center;flex:none}
 #trajList{flex:1;overflow:auto;padding:6px;display:flex;flex-direction:column;gap:6px}
 .trajitem{display:flex;flex-direction:column;gap:3px;align-items:stretch;width:100%;text-align:left;padding:8px 10px;border-left:2px solid transparent;transition:background-color .15s,border-color .15s}
 .trajitem.on{background:#1f6feb22;border-left-color:#1f6feb}
-.trajitem .tcode{font-weight:600;font-size:13px}
-.trajitem small{color:var(--dim);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.trajitem .tcode{font-weight:600}
+.trajitem small{color:var(--dim);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .trajitem .tmeta{display:flex;gap:4px;flex-wrap:wrap}
-.caret{width:12px;flex:none;color:var(--dim);font-size:11px;display:inline-block}
-.cnt{background:#21262d;color:var(--dim);border-radius:8px;padding:0 5px;font-size:11px}
+.caret{width:12px;flex:none;color:var(--dim);display:inline-block}
+.cnt{background:#21262d;color:var(--dim);border-radius:8px;padding:0 5px}
 .dot.subagent{background:#db61a2}.wf-bar.subagent{background:linear-gradient(90deg,#a0356f,#db61a2)}
 .dot.flame{background:#f0883e}.wf-bar.flame{background:linear-gradient(90deg,#b35900,#f0883e)}
 .dot.traj{background:#39c5cf}.wf-bar.traj{background:linear-gradient(90deg,#1f6feb,#39c5cf)}
 #tabs{display:flex;gap:4px;padding:8px 16px 0;border-bottom:1px solid var(--line)}
-.tab{background:#21262d;color:var(--dim);border:1px solid var(--line);border-bottom:none;border-radius:6px 6px 0 0;padding:7px 14px;cursor:pointer;font-size:13px}
+.tab{background:#21262d;color:var(--dim);border:1px solid var(--line);border-bottom:none;border-radius:6px 6px 0 0;padding:7px 14px;cursor:pointer}
 .tab.on{background:var(--panel);color:var(--txt);border-bottom:2px solid #1f6feb}
 #panes{flex:1;display:flex;flex-direction:column;min-height:0}
 .pane{display:none;flex:1;min-height:0;flex-direction:column}
 .pane.on{display:flex}
 .metrics{flex:1;overflow:auto;padding:16px}
-.metrics h3{margin:0 0 2px;font-size:17px}
-.metrics .mtitle{color:var(--dim);font-size:13px;margin-bottom:14px}
+.metrics h3{margin:0 0 2px;font-size:18px}
+.metrics .mtitle{color:var(--dim);margin-bottom:14px}
 /* Merged metrics page: inference and hardware each get a section whose heading ranks below the page title but above cards. */
 .metrics h4.msec{margin:20px 0 10px;font-size:15px;font-weight:600;color:#c9d1d9}
 .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px;margin-bottom:18px}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px 14px}
-.card .lbl{color:var(--dim);font-size:12px}
-.card .val{font-size:22px;font-weight:600;margin:2px 0;font-variant-numeric:tabular-nums}
-.card .val small{font-size:12px;color:var(--dim);font-weight:400}
-.card .sub{color:var(--dim);font-size:11px}
+.card .lbl{color:var(--dim)}
+.card .val{font-weight:600;margin:2px 0;font-variant-numeric:tabular-nums}
+.card .val small{font-size:13px;color:var(--dim);font-weight:400}
+.card .sub{color:var(--dim)}
 /* Measurement trust: incomplete or incomparable sampling is more dangerous than missing charts, so it sits above the numbers. */
 .trust{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px 14px;margin-bottom:14px}
 .trust h4{display:flex;align-items:baseline;gap:8px;margin:0 0 9px;font-size:13px;color:var(--dim);
@@ -208,48 +208,30 @@ pre.out{border-left:2px solid #2d333b;color:#adbac7}
 .cmpchips{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:6px}
 .cmpwhy{font-size:13px;line-height:1.65;color:#8b949e}
 .bars{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px;margin-bottom:14px}
-.bars h4{margin:0 0 10px;font-size:12px;color:var(--dim);text-transform:uppercase;letter-spacing:.5px}
-.bar-row{display:flex;align-items:center;gap:8px;margin-bottom:6px;font-size:12px}
-.bar-row .bl{width:130px;min-width:130px;color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bars h4{margin:0 0 10px;font-size:13px;color:var(--dim);text-transform:uppercase;letter-spacing:.5px}
+.bar-row{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+.bar-row .bl{width:150px;min-width:150px;color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .bar-row .bt{flex:1;background:#0b0f14;border-radius:4px;height:14px;overflow:hidden}
 .bar-row .bf{height:100%;border-radius:4px}
-.bar-row .bv{width:78px;text-align:right;color:var(--txt);font-variant-numeric:tabular-nums}
+.bar-row .bv{width:86px;text-align:right;color:var(--txt);font-variant-numeric:tabular-nums}
 .empty{color:var(--dim);padding:28px 20px;text-align:center;font-size:15px;border:1px dashed #30363d;border-radius:8px;margin:10px 0}
-/* One global size bump: body 16, secondary 15, table/card labels 13-14. */
-body{font-size:16px}
-.kv{font-size:15px}
-.msg{font-size:15px}
-pre{font-size:13.5px}
-section h4{font-size:12.5px}
+/* Preserve cascade order when trace data supplies more than one class. */
+.kv,.msg{font-size:15px}
 .dhead{font-size:17px}
 .stat{font-size:13px}
-.stat b{font-size:18px}
-button,.tab,.viewbtn{font-size:14px}
-.epochpick,.epochpick select{font-size:14px}
-#meta{font-size:14px}
-.epov{font-size:14px}
+.tab,.viewbtn,.epochpick,.epov{font-size:14px}
 .epov th,.epov td{padding:8px 10px}
-.wf-name small{font-size:13px}
 .wf-bar{font-size:12px;height:18px;top:3px}
 .wf-row{height:30px}
-#axis .tick{font-size:12px}
 .railhead{font-size:13px}
-.trajitem .tcode{font-size:14px}
-.trajitem small{font-size:13px}
+.trajitem .tcode,.metrics .mtitle{font-size:14px}
 .cnt,.caret{font-size:12px}
-.metrics h3{font-size:18px}
-.metrics .mtitle{font-size:14px}
 .card .lbl{font-size:15px}
 .card .val{font-size:28px}
-.card .val small,.card .sub{font-size:13px}
-.bars h4{font-size:13px}
-.bar-row{font-size:13px}
-.bar-row .bl{width:150px;min-width:150px}
-.bar-row .bv{width:86px}
-.sev,.badge{font-size:13px}
+.card .sub{font-size:13px}
+.bar-row,.sev,.badge{font-size:13px}
 .fnd .t{font-size:15px}
 .aihead{font-size:16px}
-.fnd .ev button{font-size:14px}
 /* Dark slim scrollbars: the default bright ones look jarring on a dark theme. */
 ::-webkit-scrollbar{width:8px;height:8px}
 ::-webkit-scrollbar-track{background:transparent}

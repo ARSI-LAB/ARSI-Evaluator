@@ -2,6 +2,7 @@
 import { realpathSync, existsSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { runCliProcess } from "../dist/cli/process.js";
 
 const direct = Boolean(process.argv[1] && pathToFileURL(realpathSync(process.argv[1])).href === import.meta.url);
 const checkout = new URL("../src/cli.ts", import.meta.url);
@@ -36,19 +37,4 @@ if (direct && process.argv[2] === "run" && existsSync(checkout)) {
 const { runCli } = await import("./cli-runtime.js");
 export { runCli };
 
-if (direct) {
-  const controller = new AbortController();
-  const cancel = () => controller.abort(new DOMException("User cancelled", "AbortError"));
-  process.on("SIGINT", cancel);
-  process.on("SIGTERM", cancel);
-  try {
-    process.exitCode = await runCli(process.argv.slice(2), undefined, controller.signal);
-  } catch (error) {
-    const { formatError } = await import("./core/errors/diagnostics.js");
-    process.stderr.write(formatError(error) + "\n");
-    process.exitCode = 1;
-  } finally {
-    process.off("SIGINT", cancel);
-    process.off("SIGTERM", cancel);
-  }
-}
+if (direct) await runCliProcess(runCli, async error => (await import("./core/errors/diagnostics.js")).formatError(error));

@@ -1,8 +1,9 @@
 import { spawn } from "node:child_process";
-import { closeSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { open, readFile, stat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { collectorCommand, parseTracerConfig, resolveTracerConfig } from "./config.js";
+import { openLog, readTail, rotateLog } from "./service.js";
 
 export type TracerAction = "serve" | "stop" | "status" | "logs";
 
@@ -56,8 +57,6 @@ type PidRecord = {
 
 type Health = { ok?: boolean; db?: string | null; spool?: string };
 
-const MAX_LOG_BYTES = 20 * 1024 * 1024;
-const ROTATED_LOGS = 3;
 const DEFAULT_LOG_LINES = 200;
 const GRACEFUL_STOP_MS = 5000;
 const FORCED_STOP_MS = 2000;
@@ -202,35 +201,6 @@ function collectorArgs(tracer: ResolvedTracer): string[] {
 /** Passes the bearer token through the environment so it never shows up in process listings or error text. */
 function collectorEnv(tracer: ResolvedTracer): NodeJS.ProcessEnv {
   return tracer.token ? { ...process.env, TRACER_TOKEN: tracer.token } : process.env;
-}
-
-/** Rotates the Collector log once it exceeds the size budget, keeping a bounded number of generations. */
-function rotateLog(path: string): void {
-  try {
-    if (statSync(path).size < MAX_LOG_BYTES) return;
-    for (let generation = ROTATED_LOGS - 1; generation >= 1; generation--) {
-      try { renameSync(`${path}.${generation}`, `${path}.${generation + 1}`); } catch { /* Missing generation. */ }
-    }
-    renameSync(path, `${path}.1`);
-  } catch { /* No log yet. */ }
-}
-
-function openLog(path: string): number | undefined {
-  try {
-    mkdirSync(dirname(path), { recursive: true });
-    return openSync(path, "a");
-  } catch {
-    return undefined;
-  }
-}
-
-async function readTail(path: string, lines = 8): Promise<string> {
-  try {
-    const content = await readFile(path, "utf8");
-    return content.trimEnd().split(/\r?\n/u).slice(-lines).join("\n");
-  } catch {
-    return "";
-  }
 }
 
 function readPid(file: string): PidRecord | null {

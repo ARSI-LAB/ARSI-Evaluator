@@ -17,6 +17,10 @@ export function langOfHeaders(query: string | null, acceptLanguage: string | str
   return langOf(Array.isArray(acceptLanguage) ? acceptLanguage[0] : acceptLanguage);
 }
 
+export function requestLang(ctx: { query(name: string): string | null; req: { headers: Record<string, string | string[] | undefined> } }): Lang {
+  return langOfHeaders(ctx.query("lang"), ctx.req.headers["accept-language"]);
+}
+
 /** Cache scope; analyses are stored per language so switching the toggle triggers a recompute. */
 export function scopeOf(base: string, lang: Lang): string {
   return lang === "zh" ? base : `${base}:${lang}`;

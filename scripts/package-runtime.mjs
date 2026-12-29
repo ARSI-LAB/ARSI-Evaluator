@@ -3,6 +3,7 @@ import { readFile, readdir, writeFile, cp, mkdir, rm, rename } from "node:fs/pro
 import { fileURLToPath } from "node:url";
 import { relative as relativePath, basename, dirname, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { build } from "esbuild";
 import { sourceFingerprint } from "./source-fingerprint.mjs";
 
 async function normalizeRuntimeFile(file) {
@@ -118,9 +119,16 @@ for (const name of ["precision.py", "replay_contract.py", "timing.py", "msprof_r
 for (const category of ["harness", "inference-engine", "operator"]) {
   await cp(new URL(`../src/domains/${category}/benchmarks/profiles/`, import.meta.url), new URL(`domains/${category}/benchmarks/profiles/`, distribution), { recursive: true });
 }
-// Keep the checkout entrypoint stable so it can refresh stale compiled code.
+// A checkout rebuild can replace all of dist, even with an older runtime.
+// Bundle process handling into the launcher and load the CLI only after refresh.
 await rename(new URL("cli.js", distribution), new URL("cli-runtime.js", distribution));
-await writeFile(new URL("cli.js", distribution), await readFile(new URL("./cli-bootstrap.mjs", import.meta.url)));
+const launcher = await build({
+  absWorkingDir: fileURLToPath(new URL("../", import.meta.url)),
+  entryPoints: ["scripts/cli-bootstrap.mjs"], bundle: true, write: false,
+  platform: "node", target: "node24", format: "esm",
+  external: ["../scripts/checkout-build.mjs", "./cli-runtime.js", "./core/errors/diagnostics.js"],
+});
+await writeFile(new URL("cli.js", distribution), launcher.outputFiles[0].contents);
 await writeFile(new URL("source-provenance.json", distribution),
   JSON.stringify({ schemaVersion: 1, digest: await sourceFingerprint() }, null, 2) + "\n");
 // Fixed standalone upstream CLI and locked harness recipes travel with npm packs.

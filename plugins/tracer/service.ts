@@ -16,7 +16,7 @@ const MAX_LOG_BYTES = 20 * 1024 * 1024;
 const ROTATED_LOGS = 3;
 
 /** Rotates the Collector log once it exceeds the size budget, keeping a bounded number of generations. */
-function rotateLog(path: string): void {
+export function rotateLog(path: string): void {
   try {
     if (statSync(path).size < MAX_LOG_BYTES) return;
     for (let generation = ROTATED_LOGS - 1; generation >= 1; generation--) {
@@ -200,7 +200,7 @@ export class TracerService {
   }
 }
 
-function openLog(path: string): number | undefined {
+export function openLog(path: string): number | undefined {
   try {
     mkdirSync(dirname(path), { recursive: true });
     return openSync(path, "a");
@@ -210,7 +210,7 @@ function openLog(path: string): number | undefined {
 }
 
 /** Last lines of the Collector log; the startup failure reason usually lives there. */
-async function readTail(path: string, lines = 8): Promise<string> {
+export async function readTail(path: string, lines = 8): Promise<string> {
   try {
     return (await readFile(path, "utf8")).trimEnd().split(/\r?\n/u).slice(-lines).join("\n");
   } catch {
