@@ -25,11 +25,18 @@ export async function archiveStep(root: string, record: Pick<AttemptRecord, "key
   await writeFile(join(target, "result.json"), JSON.stringify(step, null, 2) + "\n");
 }
 
-export async function clearStepOutputs(root: string): Promise<void> {
+export async function clearStepOutputs(root: string, sharedLogs = false): Promise<void> {
   const present = new Set(await readdir(root));
   for (const name of stepDirectories) if (present.has(name)) {
-    // Keep bind-mounted directory inodes; only remove their contents.
-    for (const child of await readdir(await checkedPath(root, name))) await rm(join(root, name, child), { recursive: true, force: true });
+    const directory = await checkedPath(root, name);
+    for (const child of await readdir(directory, { withFileTypes: true })) {
+      const path = join(directory, child.name);
+      // Docker mounts /logs and both phase directories. Unlinking a nested
+      // mount point makes it unreachable when the same container resumes.
+      if (sharedLogs && name === "logs" && child.isDirectory() && (child.name === "agent" || child.name === "verifier")) {
+        for (const file of await readdir(path)) await rm(join(path, file), { recursive: true, force: true });
+      } else await rm(path, { recursive: true, force: true });
+    }
   }
 }
 

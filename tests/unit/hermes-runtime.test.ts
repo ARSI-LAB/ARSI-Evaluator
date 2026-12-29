@@ -34,6 +34,7 @@ test.skipIf(process.platform === "win32")("local Hermes installs only the runtim
   expect(relockScript).toContain('lock --index-url="$UV_INDEX_URL"');
 
   expect(relockScript).toContain('"$boot_py" -m pm.cli install --trust-recorded');
+  expect(relockScript).toContain(`write_install_stamp.py --output install-stamp.json --source local --commit "${HERMES_PIN}" --update-mechanism external --base-version "${HERMES_VERSION}"`);
   expect(relockScript).not.toContain("--test-environment");
   expect(installation.commands.some(command => command.args.includes("setup-hermes.sh"))).toBe(false);
 

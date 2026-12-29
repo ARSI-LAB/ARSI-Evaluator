@@ -93,11 +93,13 @@ export class NativeCodeSolver implements Solver {
     const baseUrl = mapping?.originEndpoint === model.endpoint ? apiBase(mapping.baseUrl) : this.endpoint;
     const login = await subscription(this.binding, session, home, context.signal);
     try {
+      const remaining = this.name === "qwencode" ? context.remainingMs?.() ?? Infinity : Infinity;
       const handle = await session.start({
         executable: runtime.persistent ? process.execPath : "node",
         args: [path(runtime.root, "launch.mjs"), home], cwd: session.workdir, inheritEnv: false,
         env: { ...native, NODE_USE_ENV_PROXY: "1" },
         input: Buffer.from(JSON.stringify({ native: login?.input, apiKey: auth?.value, api: model.api, baseUrl, model: model.name,
+          solveDeadlineMs: Number.isFinite(remaining) ? Date.now() + remaining : undefined,
           maxTokens: model.maxTokens, contextWindow: model.contextWindow, reasoningEffort: model.reasoningEffort,
           toolPolicy: sessionToolPolicy(this.name, this.config, session), outputDir: session.executionOutputDir, homeFiles: this.resources?.extra?.filter(f=>/^(instructions|subagents)\//u.test(f.path)), pluginFiles: this.resources?.extra?.filter(f=>f.path.startsWith("plugins/")), solverSkills:this.resources?.skills, skillsDirectories: input.skillsDirectories, mcpServers: mergeServers(input.mcpServers, this.resources?.servers),
           fetchNetwork: typeof session.executionNetwork === "object"

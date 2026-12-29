@@ -55,7 +55,8 @@ await launchCodeCli({
       if (toolPolicy.webSearch === "disabled") deny.push("web_search");
       if (toolPolicy.webFetch === "disabled") deny.push("web_fetch");
     }
-    return { skillsDir: join(env.QWEN_HOME, "skills"), effortConfigId: "reasoning_effort", async beforePrompt(send, sessionId) {
+    // Qwen can finish the foreground turn while a second model request is still generating.
+    return { skillsDir: join(env.QWEN_HOME, "skills"), effortConfigId: "reasoning_effort", usageSettleMs: 60_000, async beforePrompt(send, sessionId) {
       if (toolPolicy.tools !== "none" || toolPolicy.mcp === "disabled") return;
       // Qwen returns session/new before it has finished registering MCP tools.
       for (;;) {
