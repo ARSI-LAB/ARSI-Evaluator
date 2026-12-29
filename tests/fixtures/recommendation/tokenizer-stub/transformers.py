@@ -15,6 +15,10 @@ class AutoTokenizer:
     @classmethod
     def from_pretrained(cls, directory, local_files_only):
         assert local_files_only
+        receipt = Path(directory) / "fixture-loads.log"
+        if receipt.is_file():
+            with receipt.open("a") as stream:
+                print(os.getpid(), file=stream)
         tokenizer = cls()
         tokenizer.vocab = json.loads((Path(directory) / "vocab.json").read_bytes())
         return tokenizer

@@ -10,6 +10,10 @@
 
 选择 `protocol: infer-engine`、`benchmark.name: recommendation` 和运行中的 SGLang-GR 服务根地址。服务需提供 `/v1/gr/catalog`、`/v1/gr/beam_search`、GR 计数器及诊断所需的 profiler 控制接口。压测客户端在 evaluator 本地运行，catalog 的绝对路径须同时对客户端和服务可读。正式轮和诊断轮复用同一个服务。
 
+SGLang-GR 一次测多个点且只采集性能时，请让本轮评测独占同一服务。运行期间不要重启服务，也不要让其他客户端替换 catalog。发压端在本轮内复用一个 Python 进程、已解析的前缀表和本地分词器。只有服务确认安装成功、返回摘要，且 `/server_info` 的启动耗时保持一致时，才会跳过重复安装。启动耗时可辅助发现服务变化，无法唯一标识实例。缺少这些信息时，客户端逐点安装。检测到重启或输入文件变化时，受影响的测量点会失败。
+
+每个点独立校验输入和前缀文件、预热、重置计数器并检查响应。计时窗口只包含正式请求。单点、诊断、混合采集和 vLLM-GR 仍按原流程执行。
+
 ## 运行北极星五档
 
 用 gr-a2 的 NPU eager 路径做双卡测量时，在服务启动命令中指定两张空闲卡及 `--tp-size 2 --disable-decode-cuda-graph`，在 YAML 的 `evaluation.target.service.devices` 填相同的物理卡号。例如服务使用 `ASCEND_RT_VISIBLE_DEVICES=6,7` 时填 `[6, 7]`。在服务端设置 `SGLANG_NPU_PROFILE_AUTO_EXPORT=0`，让 evaluator 调用 `/start_profile` 和 `/stop_profile` 后用 `torch_npu` 解析各 rank 的原始 trace。这样可避免多个 scheduler 同时解析同一个输出目录。采集端的解析环境须能导入与服务兼容的 `torch_npu`。
