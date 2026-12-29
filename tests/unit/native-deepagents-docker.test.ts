@@ -1,38 +1,15 @@
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import type { CommandSpec, EnvironmentSession, ProcessHandle } from "../../src/core/contracts/environment.js";
-import type { AttemptContext } from "../../src/core/contracts/component.js";
+import type { CommandSpec, EnvironmentSession } from "../../src/core/contracts/environment.js";
 import { inspectResources as verifyResources } from "../../src/domains/harness/solvers/capabilities.js";
 import { DeepagentsSolver } from "../../src/domains/harness/solvers/deepagents.js";
+import { agentPaths, fakeHandle, model, preparationContext, sessionDefaults } from "../fixtures/native-preparation.js";
 
 const fixtureBundle = join(import.meta.dirname, "..", "fixtures", "harness-resources", "deepagents");
-const signal = new AbortController().signal;
-
-const model = {
-  name: "gpt-fake",
-  endpoint: "http://model-endpoint.example:8080/v1",
-  provider: null,
-  api: "openai-completions",
-} as const;
-
-function fakeHandle(output: { stdout?: string }): ProcessHandle {
-  const bytes = output.stdout === undefined ? [] : [new TextEncoder().encode(output.stdout)];
-  async function* stdout() {
-    for (const chunk of bytes) yield chunk;
-  }
-  async function* stderr() {}
-  return {
-    stdout: stdout(),
-    stderr: stderr(),
-    done: Promise.resolve({ code: 0, signal: null }),
-    stop: async () => {},
-  };
-}
 
 type SessionOptions = {
-  runtimeIdentity?: string;
   verifyDigest?: string;
   probeVersion?: string;
   modelEndpoint?: { baseUrl: string; originEndpoint: string };
@@ -55,7 +32,7 @@ function fakeSession(options: SessionOptions = {}): {
       root: "/opt/evaluator-agent",
       stateRoot: "/opt/evaluator-agent/state",
       persistent: false,
-      identity: options.runtimeIdentity ?? "docker-image-identity",
+      identity: "docker-image-identity",
     },
     ...(options.modelEndpoint === undefined ? {} : { modelEndpoint: options.modelEndpoint }),
     start: async spec => {
@@ -87,30 +64,23 @@ function fakeSession(options: SessionOptions = {}): {
       expect(target).toMatch(/^\/opt\/evaluator-agent\/state\/candidate-[a-f0-9-]{36}$/u);
       expect((await verifyResources(source, "deepagents")).digest).toBe((await verifyResources(fixtureBundle, "deepagents")).digest);
     },
-    download: async () => {
-      throw new Error("download must not be called");
-    },
-    exportState: async () => {
-      throw new Error("exportState must not be called");
-    },
-    restoreState: async () => {
-      throw new Error("restoreState must not be called");
-    },
-    dispose: async () => {},
+    ...sessionDefaults(),
   };
   return { session, started, solveSpec: () => solve };
 }
 
-function attemptContext(paths: { root: string; execution: string }): AttemptContext {
-  return {
-    key: { runId: "run-1", unitId: "test:0", attemptId: "attempt-1" },
-    paths: { ...paths, validation: join(paths.root, "verifier"), products: join(paths.root, "artifacts") },
-    signal,
-  };
+function dockerSolver() {
+  return new DeepagentsSolver(fixtureBundle,
+    { ...model },
+    { value: "secret-key", reference: null },
+    { installation: async () => ({ id: "fixture-runtime", files: [], commands: [], probes: [] }) },
+    { environmentName: "docker" },
+  );
 }
 
 describe.skipIf(process.platform === "win32")("native deepagents local preparation", () => {
   it.each(["python", "uv"])("passes only the probed %s installer to resource installation", async source => {
+    const { signal, attemptContext } = preparationContext();
     const root = await mkdtemp(join(tmpdir(), "deepagents-local-installer-"));
     try {
       const python = join(root, "python3.12");
@@ -158,21 +128,15 @@ describe("native deepagents docker preparation", () => {
   });
 
   it("verifies the uploaded graph, records installation evidence and returns the container solve handle", async () => {
+    const { signal, attemptContext } = preparationContext();
     const digest = (await verifyResources(fixtureBundle,"deepagents")).digest;
     const { session, started, solveSpec } = fakeSession({
       verifyDigest: digest,
       modelEndpoint: { baseUrl: "http://127.0.0.1:9090/v1", originEndpoint: model.endpoint },
     });
-    const paths = { root: await mkdtemp(join(tmpdir(), "deepagents-docker-prepare-")), execution: "" };
-    paths.execution = join(paths.root, "agent");
-    await mkdir(paths.execution, { recursive: true });
+    const paths = await agentPaths("deepagents-docker-prepare-");
     try {
-      const solver = new DeepagentsSolver(fixtureBundle,
-        { ...model },
-        { value: "secret-key", reference: null },
-        { installation: async () => ({ id: "fixture-runtime", files: [], commands: [], probes: [] }) },
-        { environmentName: "docker" },
-      );
+      const solver = dockerSolver();
       const provenance = await solver.provenance(signal);
       expect(provenance).toMatchObject({
         harness: "deepagents",
@@ -239,18 +203,12 @@ describe("native deepagents docker preparation", () => {
   });
 
   it("fails the probe when the image carries a different deepagents version", async () => {
+    const { signal, attemptContext } = preparationContext();
     const digest = (await verifyResources(fixtureBundle,"deepagents")).digest;
     const { session } = fakeSession({ verifyDigest: digest, probeVersion: "0.7.14" });
-    const solver = new DeepagentsSolver(fixtureBundle,
-      { ...model },
-      { value: "secret-key", reference: null },
-      { installation: async () => ({ id: "fixture-runtime", files: [], commands: [], probes: [] }) },
-      { environmentName: "docker" },
-    );
+    const solver = dockerSolver();
     await solver.provenance(signal);
-    const paths = { root: await mkdtemp(join(tmpdir(), "deepagents-docker-probe-")), execution: "" };
-    paths.execution = join(paths.root, "agent");
-    await mkdir(paths.execution, { recursive: true });
+    const paths = await agentPaths("deepagents-docker-probe-");
     try {
       await expect(solver.prepare(session, attemptContext(paths))).rejects.toMatchObject({
         code: "SOURCE_CHANGED",
@@ -261,17 +219,11 @@ describe("native deepagents docker preparation", () => {
   });
 
   it("rejects a verify digest that differs from the locked candidate", async () => {
+    const { signal, attemptContext } = preparationContext();
     const { session } = fakeSession({ verifyDigest: "sha256:" + "0".repeat(64) });
-    const solver = new DeepagentsSolver(fixtureBundle,
-      { ...model },
-      { value: "secret-key", reference: null },
-      { installation: async () => ({ id: "fixture-runtime", files: [], commands: [], probes: [] }) },
-      { environmentName: "docker" },
-    );
+    const solver = dockerSolver();
     await solver.provenance(signal);
-    const paths = { root: await mkdtemp(join(tmpdir(), "deepagents-docker-digest-")), execution: "" };
-    paths.execution = join(paths.root, "agent");
-    await mkdir(paths.execution, { recursive: true });
+    const paths = await agentPaths("deepagents-docker-digest-");
     try {
       await expect(solver.prepare(session, attemptContext(paths))).rejects.toMatchObject({
         code: "SOURCE_CHANGED",

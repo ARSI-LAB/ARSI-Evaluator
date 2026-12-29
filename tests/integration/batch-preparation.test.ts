@@ -5,7 +5,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
-import { harness } from "../fixtures/engine/fakes.js";
+import { harness, rejectOnAbort, rejectOnNextAbort } from "../fixtures/engine/fakes.js";
 import { runEngine } from "../../src/application/run-engine.js";
 import { parseEffectiveConfig } from "../../src/config/effective.js";
 import { planBenchmarkRun } from "../../src/domains/harness/benchmarks/plan-run.js";
@@ -200,10 +200,7 @@ test.each(["cancel", "deadline"] as const)("concurrent batch %s drains workers a
   components.environment.materialize = async (_spec, signal, _ready, _activity, context) => {
     started.push(context!.unitId);
     try {
-      return await new Promise<never>((_resolve, reject) => {
-        if (signal.aborted) reject(signal.reason);
-        else signal.addEventListener("abort", () => reject(signal.reason), { once: true });
-      });
+      return await rejectOnAbort(signal);
     } finally { cancelled++; await cleanup.promise; drained++; }
   };
   const running = runEngine({ components, config, signal: controller.signal }).catch(error => error).finally(() => { settled = true; });
@@ -244,11 +241,7 @@ test("batch deadline records started failures and leaves queued preparations pen
   config.experiment.run.preparation = { mode: "batch", concurrency: 1, roundTimeoutSeconds: 0.08 };
   config.experiment.run.onError = "continue";
   components.environment.materialize = async (_spec, signal) => {
-    await new Promise<void>((_resolve, reject) => {
-      if (signal.aborted) reject(signal.reason);
-      else signal.addEventListener("abort", () => reject(signal.reason), { once: true });
-    });
-    throw new Error("unreachable");
+    return await rejectOnAbort(signal);
   };
   await runEngine({ components, config, signal: new AbortController().signal });
   const snapshot = await components.store.snapshot();
@@ -264,9 +257,7 @@ test("batch deadline records started failures and leaves queued preparations pen
 
 test("a task preparation deadline stops an aborting batch without assigning its timeout to queued tasks", async () => {
   const { components, config, events } = await fixture(0.05);
-  components.environment.materialize = async (_spec, signal) => new Promise<never>((_resolve, reject) => {
-    signal.addEventListener("abort", () => reject(signal.reason), { once: true });
-  });
+  components.environment.materialize = async (_spec, signal) => rejectOnNextAbort(signal);
   const snapshot = await runEngine({ components, config, signal: new AbortController().signal });
   expect(snapshot.records).toHaveLength(1);
   expect(snapshot.records[0]).toMatchObject({ key: { unitId: "a" }, errors: [expect.objectContaining({ code: "ENV_PREPARATION_TIMEOUT" })] });

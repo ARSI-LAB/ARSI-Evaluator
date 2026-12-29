@@ -1,4 +1,4 @@
-import { reporting as contribution } from "../../src/domains/harness/reporting.js";
+import { renderMarkdown } from "../fixtures/results/harness-markdown.js";
 import { harnessResult } from "../../src/domains/harness/result.js";
 import { mkdtemp, readFile, readdir, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -7,10 +7,6 @@ import { afterEach, expect, test } from "vitest";
 import { harness } from "../fixtures/engine/fakes.js";
 import { runEngine } from "../../src/application/run-engine.js";
 import { LocalScheduler } from "../../src/plugins/schedulers/local/scheduler.js";
-import { renderMarkdown as renderBase } from "../../src/plugins/reporters/markdown.js";
-function renderMarkdown(snapshot: Parameters<typeof renderBase>[0], metrics: Parameters<typeof renderBase>[1], evidenceRoot = "") {
-  return renderBase(snapshot, metrics, evidenceRoot, contribution.sections({ snapshot, metrics, evidenceRoot }), contribution.labels);
-}
 import { aggregateMetrics } from "../../src/plugins/metrics/aggregate.js";
 import { controlTransaction, submitRetry } from "../../src/application/retry-control/mailbox.js";
 import { locateRun } from "../../src/infrastructure/filesystem/run-index.js";
@@ -19,19 +15,16 @@ import type { ProgressEvent } from "../../src/core/progress/progress.js";
 import { EvaluatorError } from "../../src/core/errors/evaluator-error.js";
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0)) await cleanup(); });
-async function fixture() {
-  const root = await mkdtemp(join(tmpdir(), "network-recovery-"));
-  const value = harness(root);
+async function fixture({ prefix = "network-recovery-", transfer = false } = {}) {
+  const root = await mkdtemp(join(tmpdir(), prefix));
+  const value = harness(root, { transfer });
   cleanups.push(async () => { await value.dispose(); await rm(root, { recursive: true, force: true }); });
   value.config.experiment.run.onError = "continue";
   return value;
 }
 test.each(["solve", "verify"] as const)("a %s image build failure never starts a second attempt", async phase => {
-  const root = await mkdtemp(join(tmpdir(), "build-no-task-retry-"));
-  const value = harness(root, { transfer: true });
-  cleanups.push(async () => { await value.dispose(); await rm(root, { recursive: true, force: true }); });
+  const value = await fixture({ prefix: "build-no-task-retry-", transfer: true });
   value.config.experiment.run.unitIds = ["a"];
-  value.config.experiment.run.onError = "continue";
   const prepare = value.components.environment.prepare.bind(value.components.environment);
   let builds = 0;
   value.components.environment.prepare = async (...args) => {

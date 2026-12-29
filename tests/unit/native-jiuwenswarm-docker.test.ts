@@ -1,44 +1,13 @@
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
-import type { CommandSpec, EnvironmentSession, ProcessHandle } from "../../src/core/contracts/environment.js";
-import type { AttemptContext } from "../../src/core/contracts/component.js";
+import type { CommandSpec, EnvironmentSession } from "../../src/core/contracts/environment.js";
 import { inspectResources as verifyResources } from "../../src/domains/harness/solvers/capabilities.js";
 import { JIUWENSWARM_PROCESS_CLI_MARKER } from "../../src/runtimes/jiuwenswarm/runtime.js";
-import { JiuwenswarmSolver, parseJiuwenswarmConfig } from "../../src/domains/harness/solvers/jiuwenswarm.js";
-
-const fixtureBundle = join(import.meta.dirname, "..", "fixtures", "harness-resources", "jiuwenswarm");
-const signal = new AbortController().signal;
-
-const model = {
-  name: "gpt-fake",
-  endpoint: "http://model-endpoint.example:8080/v1",
-  provider: null,
-  api: "openai-completions",
-} as const;
-
-const HARNESS = { name: "jiuwenswarm", versionRange: "*", actualVersion: "0.2.13" };
-
-class FixtureSolver extends JiuwenswarmSolver {
-  protected override version = HARNESS.actualVersion;
-  selectFixtureVersion(version: string) { this.version = version; }
-}
-
-function fakeHandle(output: { stdout?: string }): ProcessHandle {
-  const bytes = output.stdout === undefined ? [] : [new TextEncoder().encode(output.stdout)];
-  async function* stdout() {
-    for (const chunk of bytes) yield chunk;
-  }
-  async function* stderr() {}
-  return {
-    stdout: stdout(),
-    stderr: stderr(),
-    done: Promise.resolve({ code: 0, signal: null }),
-    stop: async () => {},
-  };
-}
+import { parseJiuwenswarmConfig } from "../../src/domains/harness/solvers/jiuwenswarm.js";
+import { agentPaths, fakeHandle, model, preparationContext, sessionDefaults } from "../fixtures/native-preparation.js";
+import { expectedRun, FixtureSolver, fixtureBundle, HARNESS, timeoutCases } from "../fixtures/jiuwenswarm-preparation.js";
 
 type SessionOptions = {
   verifyDigest?: string;
@@ -94,30 +63,17 @@ function fakeDockerSession(options: SessionOptions = {}): {
       if (!target.endsWith("/config/config.yaml")) throw new Error("unexpected upload destination");
       uploaded.push(await readFile(source, "utf8"));
     },
-    download: async () => {
-      throw new Error("download must not be called");
-    },
-    exportState: async () => {
-      throw new Error("exportState must not be called");
-    },
-    restoreState: async () => {
-      throw new Error("restoreState must not be called");
-    },
-    dispose: async () => {},
+    ...sessionDefaults(),
   };
   return { session, started, solveSpec: () => solve, uploaded };
 }
 
-function attemptContext(paths: { root: string; execution: string }): AttemptContext {
-  return {
-    key: { runId: "run-1", unitId: "test:0", attemptId: "attempt-1" },
-    paths: { ...paths, validation: join(paths.root, "verifier"), products: join(paths.root, "artifacts") },
-    signal,
-  };
+class DockerFixtureSolver extends FixtureSolver {
+  selectFixtureVersion(version: string) { this.version = version; }
 }
 
 function dockerSolver(jiuwenswarmTimeoutSeconds?: number, reasoningEffort?: "low") {
-  return new FixtureSolver(fixtureBundle,
+  return new DockerFixtureSolver(fixtureBundle,
     { ...model, ...(reasoningEffort === undefined ? {} : { reasoningEffort }) },
     { value: "secret-key", reference: null },
     { installation: async () => ({ id: "fixture-runtime", files: [], commands: [], probes: [] }) },
@@ -125,14 +81,23 @@ function dockerSolver(jiuwenswarmTimeoutSeconds?: number, reasoningEffort?: "low
   );
 }
 
-async function agentPaths(prefix: string): Promise<{ root: string; execution: string }> {
-  const root = await mkdtemp(join(tmpdir(), prefix));
-  const agent = join(root, "agent");
-  await mkdir(agent, { recursive: true });
-  return { root, execution: agent };
+async function expectSourceChanged(session: EnvironmentSession, prefix: string, message: RegExp) {
+  const { signal, attemptContext } = preparationContext();
+  const solver = dockerSolver();
+  await solver.provenance(signal);
+  const paths = await agentPaths(prefix);
+  try {
+    await expect(solver.prepare(session, attemptContext(paths))).rejects.toMatchObject({
+      code: "SOURCE_CHANGED",
+      message: expect.stringMatching(message),
+    });
+  } finally {
+    await rm(paths.root, { recursive: true, force: true });
+  }
 }
 
 it("an explicit service effort selects the native JiuwenSwarm model preset", async () => {
+  const { signal, attemptContext } = preparationContext();
   const digest = (await verifyResources(fixtureBundle,"jiuwenswarm")).digest;
   const { session, solveSpec, uploaded } = fakeDockerSession({ verifyDigest: digest });
   const solver = dockerSolver(undefined, "low");
@@ -155,6 +120,7 @@ it("an explicit service effort selects the native JiuwenSwarm model preset", asy
 
 describe("native jiuwenswarm docker preparation", () => {
   it.each(["0.2.11", "0.2.13"])("only enables project lock recovery for the verified Docker version %s", async version => {
+    const { signal, attemptContext } = preparationContext();
     const digest = (await verifyResources(fixtureBundle, "jiuwenswarm")).digest;
     const { session, solveSpec } = fakeDockerSession({ verifyDigest: digest, version });
     const solver = dockerSolver();
@@ -173,11 +139,8 @@ describe("native jiuwenswarm docker preparation", () => {
     }
   });
 
-  it.each([
-    { timeoutSeconds: undefined, remaining: 28_800_000, expected: 28_800 },
-    { timeoutSeconds: 1200, remaining: 28_800_000, expected: 1200 },
-    { timeoutSeconds: 1200, remaining: 31_500, expected: 32 },
-  ])("caps the CLI timeout at $expected seconds", async ({ timeoutSeconds, remaining, expected }) => {
+  it.each(timeoutCases)("caps the CLI timeout at $expected seconds", async ({ timeoutSeconds, remaining, expected }) => {
+    const { signal, attemptContext } = preparationContext();
     const digest = (await verifyResources(fixtureBundle,"jiuwenswarm")).digest;
     const { session, started, solveSpec, uploaded } = fakeDockerSession({
       verifyDigest: digest,
@@ -220,10 +183,7 @@ describe("native jiuwenswarm docker preparation", () => {
       expect(solve?.executable).toBe("/opt/evaluator-agent/jiuwenswarm/home/bin/python");
       expect(solve?.args).toEqual(["/opt/evaluator-agent/jiuwenswarm/multimodal-runner.py"]);
       expect(solve?.cwd).toBe(state);
-      expect(JSON.parse(String(solve?.input)).run).toEqual({
-        schema_version: "0.1", type: "run", input: "hello", workspace: { cwd: "/workspace" },
-        timeout_seconds: expected,
-      });
+      expect(JSON.parse(String(solve?.input)).run).toEqual(expectedRun(expected));
       expect(solve?.env).toMatchObject({
         JIUWENSWARM_DATA_DIR: state,
         EVALUATOR_JIUWENSWARM_LOG_DIR: expect.stringMatching(/^\/opt\/evaluator-agent\/state\/scratch\//),
@@ -255,6 +215,7 @@ describe("native jiuwenswarm docker preparation", () => {
   });
 
   it("keeps the configured endpoint when the environment does not map the model API", async () => {
+    const { signal, attemptContext } = preparationContext();
     const digest = (await verifyResources(fixtureBundle,"jiuwenswarm")).digest;
     const { session, solveSpec } = fakeDockerSession({ verifyDigest: digest });
     const solver = dockerSolver();
@@ -273,19 +234,12 @@ describe("native jiuwenswarm docker preparation", () => {
   it("fails when the image carries no headless process CLI", async () => {
     const digest = (await verifyResources(fixtureBundle,"jiuwenswarm")).digest;
     const { session } = fakeDockerSession({ verifyDigest: digest, probeOutput: "ModuleNotFoundError" });
-    const solver = dockerSolver();
-    await solver.provenance(signal);
-    const paths = await agentPaths("jiuwenswarm-docker-probe-");
-    try {
-      await expect(solver.prepare(session, attemptContext(paths))).rejects.toMatchObject({
-        code: "SOURCE_CHANGED",
-      });
-    } finally {
-      await rm(paths.root, { recursive: true, force: true });
-    }
+    await expectSourceChanged(session, "jiuwenswarm-docker-probe-",
+      /headless .*probe returned "ModuleNotFoundError"/);
   });
 
   it.each(["\n", "\r\n"])("accepts SDK initialization logs before the final CLI marker (%j)", async newline => {
+    const { signal, attemptContext } = preparationContext();
     const digest = (await verifyResources(fixtureBundle,"jiuwenswarm")).digest;
     const { session } = fakeDockerSession({
       verifyDigest: digest,
@@ -309,31 +263,18 @@ describe("native jiuwenswarm docker preparation", () => {
       verifyDigest: digest,
       probeOutput: `${JIUWENSWARM_PROCESS_CLI_MARKER}\nModuleNotFoundError`,
     });
-    const solver = dockerSolver();
-    await solver.provenance(signal);
-    const paths = await agentPaths("jiuwenswarm-docker-probe-trailing-");
-    try {
-      await expect(solver.prepare(session, attemptContext(paths))).rejects.toMatchObject({ code: "SOURCE_CHANGED" });
-    } finally {
-      await rm(paths.root, { recursive: true, force: true });
-    }
+    await expectSourceChanged(session, "jiuwenswarm-docker-probe-trailing-",
+      /headless .*probe returned "jiuwenswarm-process-cli\\nModuleNotFoundError"/);
   });
 
   it("rejects a verify digest that differs from the locked candidate", async () => {
     const { session } = fakeDockerSession({ verifyDigest: "sha256:" + "0".repeat(64) });
-    const solver = dockerSolver();
-    await solver.provenance(signal);
-    const paths = await agentPaths("jiuwenswarm-docker-digest-");
-    try {
-      await expect(solver.prepare(session, attemptContext(paths))).rejects.toMatchObject({
-        code: "SOURCE_CHANGED",
-      });
-    } finally {
-      await rm(paths.root, { recursive: true, force: true });
-    }
+    await expectSourceChanged(session, "jiuwenswarm-docker-digest-",
+      /Resource content changed during staging/);
   });
 
   it("rejects a persistent runtime and the DSH-only home options", async () => {
+    const { attemptContext } = preparationContext();
     const digest = (await verifyResources(fixtureBundle,"jiuwenswarm")).digest;
     const paths = await agentPaths("jiuwenswarm-docker-local-");
     try {
@@ -348,6 +289,7 @@ describe("native jiuwenswarm docker preparation", () => {
   });
 
   it("declares node only for the docker jiuwenswarm combination", async () => {
+    const { signal } = preparationContext();
     const docker = dockerSolver();
     const defaults = { runtimeSelection: "default", runtimeReproducibility: "limited" };
     expect(await docker.provenance(signal)).toMatchObject(defaults);

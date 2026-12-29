@@ -23,7 +23,7 @@ import { saveReport, rebuildReport } from "../../src/application/report/index.js
 import { MarkdownReporter } from "../../src/plugins/reporters/markdown.js";
 import { storeRun } from "../fixtures/results/store-fixture.js";
 import { measurementFixture } from "../fixtures/engine/inference.js";
-import { source } from "../fixtures/engine/fakes.js";
+import { rejectOnNextAbort, source } from "../fixtures/engine/fakes.js";
 import { workload, lexicon, profileExport } from "../fixtures/agentx/export.js";
 import type { SourceLock, EvaluationUnit } from "../../src/core/contracts/task.js";
 import { EvaluatorError } from "../../src/core/errors/evaluator-error.js";
@@ -156,8 +156,7 @@ test("performance payload survives public projection; timeout remains incomplete
   value.config.experiment.run.timeoutSeconds = 1;
   value.driver.runWorkload = async (input, _session, context) => {
     expect(input).toEqual({ id: "a", label: "Public point", payload: { concurrency: 8 } });
-    await new Promise<void>((_resolve, reject) => context.signal.addEventListener("abort", () => reject(context.signal.reason), { once: true }));
-    throw new Error("unreachable");
+    return await rejectOnNextAbort(context.signal);
   };
   const result = await runEngine({ ...value, signal: signal() });
   expect(result.run.protocol.name).toBe("infer-engine");

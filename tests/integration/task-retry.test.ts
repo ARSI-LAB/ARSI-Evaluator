@@ -54,6 +54,21 @@ async function jiuwenswarmFixture(errorFor: (count: number, unitId: string) => s
   };
   return value;
 }
+
+async function runWithCleanupFailure(value: Awaited<ReturnType<typeof fixture>>) {
+  const prepare = value.components.environment.prepare.bind(value.components.environment);
+  value.components.environment.prepare = async (...args) => {
+    const session = await prepare(...args);
+    const dispose = session.dispose.bind(session);
+    session.dispose = async signal => { await dispose(signal); throw new Error("cleanup failed"); };
+    return session;
+  };
+  const result = await runEngine({ ...value, signal: new AbortController().signal });
+  expect(result.run.status).toBe("error");
+  expect(value.calls.get("a")).toBe(1);
+  return result;
+}
+
 afterEach(async () => {
   for (const { root, value } of fixtures.splice(0)) {
     await value.dispose();
@@ -96,16 +111,7 @@ test("typed truncation is not eligible for network recovery", async () => {
 
 test("cleanup failure after typed truncation remains authoritative and prevents another environment", async () => {
   const value = await jiuwenswarmFixture(() => emptyLengthFailure, true);
-  const prepare = value.components.environment.prepare.bind(value.components.environment);
-  value.components.environment.prepare = async (...args) => {
-    const session = await prepare(...args);
-    const dispose = session.dispose.bind(session);
-    session.dispose = async signal => { await dispose(signal); throw new Error("cleanup failed"); };
-    return session;
-  };
-  const result = await runEngine({ ...value, signal: new AbortController().signal });
-  expect(result.run.status).toBe("error");
-  expect(value.calls.get("a")).toBe(1);
+  const result = await runWithCleanupFailure(value);
   expect(result.records[0]?.errors).toContainEqual(expect.objectContaining({ phase: "cleanup", code: "CLEANUP_FAILED" }));
   expect(await value.components.store.listAttempts()).toHaveLength(1);
 });
@@ -204,16 +210,7 @@ test("DeepAgents protocol truncation restarts in fresh workspaces and repeats ea
 test("cleanup failure prevents whole-task stream recovery", async () => {
   const value = await fixture(() => interruptedResponse);
   value.config.experiment.run.unitIds = ["a"];
-  const prepare = value.components.environment.prepare.bind(value.components.environment);
-  value.components.environment.prepare = async (...args) => {
-    const session = await prepare(...args);
-    const dispose = session.dispose.bind(session);
-    session.dispose = async signal => { await dispose(signal); throw new Error("cleanup failed"); };
-    return session;
-  };
-  const result = await runEngine({ ...value, signal: new AbortController().signal });
-  expect(result.run.status).toBe("error");
-  expect(value.calls.get("a")).toBe(1);
+  const result = await runWithCleanupFailure(value);
   expect(result.records[0]?.cleanupStatus).toBe("unconfirmed");
 });
 
@@ -282,16 +279,7 @@ test("process CLI permanent errors do not retry", async () => {
 
 test("a cleanup failure accompanying a process CLI deadline prevents automatic retry", async () => {
   const value = await jiuwenswarmFixture(() => "process CLI execution timed out");
-  const prepare = value.components.environment.prepare.bind(value.components.environment);
-  value.components.environment.prepare = async (...args) => {
-    const session = await prepare(...args);
-    const dispose = session.dispose.bind(session);
-    session.dispose = async signal => { await dispose(signal); throw new Error("cleanup failed"); };
-    return session;
-  };
-  const result = await runEngine({ ...value, signal: new AbortController().signal });
-  expect(result.run.status).toBe("error");
-  expect(value.calls.get("a")).toBe(1);
+  const result = await runWithCleanupFailure(value);
   expect(result.records[0]?.errors).toContainEqual(expect.objectContaining({ phase: "cleanup", code: "CLEANUP_FAILED" }));
   expect(await value.components.store.listAttempts()).toHaveLength(1);
 });

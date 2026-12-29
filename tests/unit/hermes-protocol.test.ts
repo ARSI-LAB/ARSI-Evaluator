@@ -1,41 +1,14 @@
 import { afterEach, expect, test } from "vitest";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import type { AttemptContext, ProcessHandle } from "../../src/index.js";
+import type { AttemptContext } from "../../src/index.js";
 import { consumeHermes } from "../../src/runtimes/hermes/protocol.js";
 import type { AtifTrajectory } from "../../src/core/artifacts/atif.js";
+import { protocolFixture } from "../fixtures/protocol-process.js";
 
 const roots: string[] = [];
-
-async function context(name: string, signal = new AbortController().signal): Promise<AttemptContext> {
-  const root = await mkdtemp(join(tmpdir(), `hermes-protocol-${name}-`));
-  roots.push(root);
-  const paths = { root, execution: join(root, "agent"), validation: join(root, "verifier"), products: join(root, "artifacts") };
-  await Promise.all(Object.values(paths).map(path => mkdir(path, { recursive: true })));
-  return { key: { runId: "run", unitId: name, attemptId: "attempt" }, paths, signal };
-}
-
-async function* bytes(value: string, cuts: number[] = []): AsyncIterable<Uint8Array> {
-  let offset = 0;
-  for (const length of cuts) {
-    yield Buffer.from(value.slice(offset, offset + length), "utf8");
-    offset += length;
-  }
-  if (offset < value.length) yield Buffer.from(value.slice(offset), "utf8");
-}
-
-function processHandle(options: { stdout?: string; stderr?: string; code?: number | null; signal?: string | null } = {}) {
-  let stopped = 0;
-  const handle: ProcessHandle = {
-    stdout: bytes(options.stdout ?? ""),
-    stderr: bytes(options.stderr ?? ""),
-    done: Promise.resolve({ code: options.code ?? 0, signal: options.signal ?? null }),
-    async stop() { stopped++; },
-  };
-  return { handle, stopped: () => stopped };
-}
+const { context, processHandle, pendingProcess } = protocolFixture(roots, "hermes-protocol", "skip");
 
 async function writeUsage(root: string, value: unknown): Promise<string> {
   const target = join(root, "usage.json");
@@ -139,30 +112,14 @@ test("stops the process and retains partial evidence when cancelled", async () =
   const controller = new AbortController();
   const value = await context("cancel", controller.signal);
   const usagePath = await writeUsage(value.paths.execution, { completed: false });
-  const release = Promise.withResolvers<void>();
-  const exited = Promise.withResolvers<{ code: number | null; signal: string | null }>();
-  let stopped = 0;
-  const stdout = (async function* () {
-    yield Buffer.from("partial answer", "utf8");
-    await release.promise;
-  })();
-  const handle: ProcessHandle = {
-    stdout,
-    stderr: bytes("partial stderr"),
-    done: exited.promise,
-    async stop() {
-      stopped++;
-      release.resolve();
-      exited.resolve({ code: null, signal: "SIGTERM" });
-    },
-  };
+  const { handle, stopped } = pendingProcess("partial answer");
 
   const consuming = consumeHermes(handle, value, "", usagePath);
   await new Promise<void>(resolve => setImmediate(resolve));
   controller.abort(new DOMException("cancelled", "AbortError"));
 
   await expect(consuming).rejects.toMatchObject({ name: "AbortError" });
-  expect(stopped).toBe(1);
+  expect(stopped()).toBe(1);
   const saved = await evidence(value);
   expect(saved.trajectory.extra.complete).toBe(false);
 });

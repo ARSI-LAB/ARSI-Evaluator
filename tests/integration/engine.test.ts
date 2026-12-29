@@ -9,7 +9,7 @@ import { mkdtemp, rm, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const artifactReadFailure = vi.hoisted(() => ({ suffix: null as string | null, failOnCall: 0, calls: 0, removeOnFailure: false }));
+const artifactReadFailure = vi.hoisted(() => ({ suffix: null as string | null, removeOnFailure: false }));
 vi.mock("node:fs", async importOriginal => {
   const actual = await importOriginal<typeof import("node:fs")>();
   return {
@@ -17,25 +17,23 @@ vi.mock("node:fs", async importOriginal => {
     createReadStream(path: Parameters<typeof actual.createReadStream>[0], options?: Parameters<typeof actual.createReadStream>[1]) {
       const normalized = String(path).replaceAll("\\", "/");
       if (artifactReadFailure.suffix && normalized.endsWith(artifactReadFailure.suffix)) {
-        artifactReadFailure.calls++;
-        if (artifactReadFailure.failOnCall === 0 || artifactReadFailure.calls === artifactReadFailure.failOnCall) {
-          if (artifactReadFailure.removeOnFailure) actual.unlinkSync(path);
-          throw Object.assign(new Error("injected evidence read failure"), { code: "EIO" });
-        }
+        if (artifactReadFailure.removeOnFailure) actual.unlinkSync(path);
+        throw Object.assign(new Error("injected evidence read failure"), { code: "EIO" });
       }
       return actual.createReadStream(path, options);
     },
   };
 });
-import { harness, source } from "../fixtures/engine/fakes.js";
+import { harness, rejectOnAbort, source } from "../fixtures/engine/fakes.js";
 import { runTask } from "../../src/core/execution/run-task.js";
 import { onDemand } from "../../src/core/preparation/task-preparation.js";
-import { runEngine } from "../../src/application/run-engine.js";
+import { runEngine, type EngineInput } from "../../src/application/run-engine.js";
 import { fixtureTrajectory, storeRun } from "../fixtures/results/store-fixture.js";
 import { computeUsage } from "../../src/plugins/metrics/usage.js";
 import { LocalScheduler } from "../../src/plugins/schedulers/local/scheduler.js";
 import { unitDigest } from "../../src/core/artifacts/artifacts.js";
 import type { EnvironmentSession } from "../../src/core/contracts/environment.js";
+import type { FileManifest } from "../../src/core/contracts/result.js";
 import { EvaluatorError } from "../../src/core/errors/evaluator-error.js";
 import { VerificationError } from "../../src/index.js";
 import { consumeDsh } from "../../src/runtimes/dsh/protocol.js";
@@ -54,7 +52,8 @@ async function fixture(options: Parameters<typeof harness>[1] = {}) {
 }
 afterEach(async () => {
   vi.restoreAllMocks();
-  artifactReadFailure.suffix = null; artifactReadFailure.failOnCall = 0; artifactReadFailure.calls = 0; artifactReadFailure.removeOnFailure = false;
+  artifactReadFailure.suffix = null;
+  artifactReadFailure.removeOnFailure = false;
   for (const { root, value } of resources.splice(0)) { await value.dispose(); await rm(root, { recursive: true, force: true }); }
 });
 const job = { runId: "run-1", unitId: "a", attemptId: "attempt-1", ref: { id: "a", recordKey: "a" }, configFingerprint: "config-hash" };
@@ -441,10 +440,7 @@ test.each([false, true])("verifier deadline is invalid and cleans the session af
   components.benchmark.prepare = async (...args) => ({
     ...await prepare(...args), phaseTimeoutSeconds: { verify: 0.03, ...(solveTimedOut ? { solve: 0.03 } : {}) },
   });
-  components.benchmark.verify = async (_task, _result, _session, signal) => await new Promise((_resolve, reject) => {
-    if (signal.aborted) reject(signal.reason);
-    else signal.addEventListener("abort", () => reject(signal.reason), { once: true });
-  });
+  components.benchmark.verify = async (_task, _result, _session, signal) => await rejectOnAbort(signal);
   const result = await runTask(onDemand(job), components, source, new AbortController().signal, { timeoutSeconds: 2, cleanupTimeoutMs: 1000 });
   expect(result).toMatchObject({ executionStatus: "failed", assessment: { status: "unavailable" }, result: { payload: { verdict: null } },  });
   expect(attemptTimeoutKind(result)).toBe("infrastructure");
@@ -568,16 +564,15 @@ async function latePreparationFixture() {
   const value = await taskFixture({ transfer: true });
   const original = value.components.environment.prepare;
   const entered = Promise.withResolvers<void>(); const release = Promise.withResolvers<void>();
-  const disposed = Promise.withResolvers<void>();
-  let solve!: EnvironmentSession; let verify!: EnvironmentSession;
+  let verify!: EnvironmentSession;
   const disposeSignals: AbortSignal[] = []; const disposeWasAborted: boolean[] = [];
   value.components.environment.prepare = async (...args) => {
     const session = await original(...args);
-    if (args[2].materials === "public") { solve = session; session.dispose = async () => {}; return session; }
-    verify = session; session.dispose = async active => { disposeSignals.push(active); disposeWasAborted.push(active.aborted); disposed.resolve(); };
+    if (args[2].materials === "public") { session.dispose = async () => {}; return session; }
+    verify = session; session.dispose = async active => { disposeSignals.push(active); disposeWasAborted.push(active.aborted); };
     entered.resolve(); await release.promise; return session;
   };
-  return { ...value, entered, release, disposed, disposeSignals, disposeWasAborted, solve: () => solve, verify: () => verify };
+  return { ...value, entered, release, disposeSignals, disposeWasAborted, verify: () => verify };
 }
 
 test("late preparation during the final drain snapshot is disposed without admitting post-close metadata", async () => {
@@ -655,56 +650,54 @@ test("a valid JSON end event without its final newline is partial evidence", asy
   expect(harnessResult(result)?.verdict?.score).toBe(1);
 });
 
-test("an evidence checksum read failure becomes a missing entry and still commits the verdict", async () => {
-  artifactReadFailure.suffix = "/agent/session.jsonl";
+async function expectCommittedEvidence(failure: "checksum" | "disappearance" | "trajectory") {
   const { components, events, root } = await taskFixture();
   const result = await runTask(onDemand(job), components, source, new AbortController().signal);
   expect(harnessResult(result)?.verdict?.score).toBe(1);
-  expect(result.executionStatus).toBe("completed"); expect(result.assessment.status).toBe("valid");
-  expect((result.collection.groups["execution-trace"]?.status ?? "not-produced")).toBe("partial");
+  expect(result.executionStatus).toBe("completed");
+  expect(result.assessment.status).toBe("valid");
+  if (failure !== "disappearance") expect((result.collection.groups["execution-trace"]?.status ?? "not-produced")).toBe("partial");
   expect(result.errors).toContainEqual(expect.objectContaining({ phase: "collect" }));
   expect(events.at(-1)).toBe("commit");
-  const files = JSON.parse(await readFile(join(root, "runs", job.runId, "tasks", unitDigest(job.unitId), "attempts", result.key.attemptId, "files.json"), "utf8"));
-  expect(files.missing).toContainEqual(expect.objectContaining({ path: "agent/session.jsonl", kind: "session", reason: expect.stringContaining("EIO") }));
-  expect((await components.store.snapshot()).records).toEqual([result]);
+  const files: FileManifest = JSON.parse(await readFile(join(root, "runs", job.runId, "tasks", unitDigest(job.unitId), "attempts", result.key.attemptId, "files.json"), "utf8"));
+  if (failure !== "trajectory") {
+    expect(files.missing).toContainEqual(expect.objectContaining({ path: "agent/session.jsonl", kind: "session", reason: expect.stringContaining("EIO") }));
+    expect((await components.store.snapshot()).records).toEqual([result]);
+  }
+  return files;
+}
+
+test("an evidence checksum read failure becomes a missing entry and still commits the verdict", async () => {
+  artifactReadFailure.suffix = "/agent/session.jsonl";
+  await expectCommittedEvidence("checksum");
 });
 
 test("an evidence read failure followed by disappearance still commits the verdict", async () => {
   artifactReadFailure.suffix = "/agent/session.jsonl"; artifactReadFailure.removeOnFailure = true;
-  const { components, events, root } = await taskFixture();
-  const result = await runTask(onDemand(job), components, source, new AbortController().signal);
-  expect(harnessResult(result)?.verdict?.score).toBe(1);
-  expect(result.executionStatus).toBe("completed"); expect(result.assessment.status).toBe("valid");
-  expect(result.errors).toContainEqual(expect.objectContaining({ phase: "collect" }));
-  expect(events.at(-1)).toBe("commit");
-  const files = JSON.parse(await readFile(join(root, "runs", job.runId, "tasks", unitDigest(job.unitId), "attempts", result.key.attemptId, "files.json"), "utf8"));
-  expect(files.missing).toContainEqual(expect.objectContaining({ path: "agent/session.jsonl", kind: "session", reason: expect.stringContaining("EIO") }));
-  expect((await components.store.snapshot()).records).toEqual([result]);
+  await expectCommittedEvidence("disappearance");
 });
 
 test("a trajectory inspection open failure is partial and still commits the hashed file", async () => {
   const read = atif.readAtif;
   vi.spyOn(atif, "readAtif").mockImplementationOnce(read).mockRejectedValueOnce(new Error("EIO reading trajectory"));
-  const { components, events, root } = await taskFixture();
-  const result = await runTask(onDemand(job), components, source, new AbortController().signal);
-  expect(harnessResult(result)?.verdict?.score).toBe(1);
-  expect(result.executionStatus).toBe("completed"); expect(result.assessment.status).toBe("valid");
-  expect((result.collection.groups["execution-trace"]?.status ?? "not-produced")).toBe("partial");
-  expect(result.errors).toContainEqual(expect.objectContaining({ phase: "collect" }));
-  expect(events.at(-1)).toBe("commit");
-  const files = JSON.parse(await readFile(join(root, "runs", job.runId, "tasks", unitDigest(job.unitId), "attempts", result.key.attemptId, "files.json"), "utf8"));
+  const files = await expectCommittedEvidence("trajectory");
   expect(files.files).toContainEqual(expect.objectContaining({ path: "agent/trajectory.json" }));
 });
 
-test("run.onError=abort stops after a task-level permission failure", async () => {
-  const { components, config } = await fixture(); components.scheduler = new LocalScheduler(1);
+async function runWithPermissionFailure(onError: "abort" | "continue") {
+  const { components, config } = await fixture();
+  if (onError === "abort") components.scheduler = new LocalScheduler(1);
   const prepare = components.benchmark.prepare;
-  config.experiment.run.onError = "abort";
+  config.experiment.run.onError = onError;
   components.benchmark.prepare = async (...args) => {
     if (args[0].id === "b") throw new Error("EACCES: permission denied reading the task fixture");
     return prepare(...args);
   };
-  const snapshot = await runEngine({ components, config, signal: new AbortController().signal });
+  return runEngine({ components, config, signal: new AbortController().signal });
+}
+
+test("run.onError=abort stops after a task-level permission failure", async () => {
+  const snapshot = await runWithPermissionFailure("abort");
   // Fail-fast is decided before the scheduler can replenish the completed slot.
   expect(snapshot.records.map(record => [record.key.unitId, record.executionStatus])).toEqual([["a", "completed"], ["b", "failed"]]);
   expect(snapshot.run.units.map(unit => unit.id)).toEqual(["a", "b", "c"]); expect(snapshot.run.status).toBe("error");
@@ -713,13 +706,7 @@ test("run.onError=abort stops after a task-level permission failure", async () =
 });
 
 test("run.onError=continue keeps running after a task-level permission failure", async () => {
-  const { components, config } = await fixture(); const prepare = components.benchmark.prepare;
-  config.experiment.run.onError = "continue";
-  components.benchmark.prepare = async (...args) => {
-    if (args[0].id === "b") throw new Error("EACCES: permission denied reading the task fixture");
-    return prepare(...args);
-  };
-  const snapshot = await runEngine({ components, config, signal: new AbortController().signal });
+  const snapshot = await runWithPermissionFailure("continue");
   expect(snapshot.records.map(record => [record.key.unitId, record.executionStatus])).toEqual([["a", "completed"], ["b", "failed"], ["c", "completed"]]);
   expect(snapshot.run.status).toBe("error"); expect(snapshot.pendingUnitIds).toEqual([]);
   expect(snapshot.records[1]?.errors).toContainEqual(expect.objectContaining({ message: expect.stringContaining("EACCES") }));
@@ -862,16 +849,24 @@ test.each(["solve", "verify"] as const)("malformed %s output becomes a task diag
   expect(events.at(-1)).toBe("commit");
 });
 
-test("a durable resource confirmation survives consecutive resumes and a new receipt is checked separately", async () => {
+function resumeAfterClose(input: EngineInput, runId: string) {
+  return async () => {
+    await input.components.store.close();
+    return runEngine({ ...input, resumeDirectory: join(input.config.experiment.output.directory, runId) });
+  };
+}
+
+async function unconfirmedCleanupFixture() {
   const { config, components, events } = await fixture({ fail: "solve.cleanup" });
   config.experiment.run.unitIds = ["a"];
-  const signal = new AbortController().signal;
-  const first = await runEngine({ config, components, signal });
+  const input = { config, components, signal: new AbortController().signal };
+  const first = await runEngine(input);
   const key = first.records[0]!.key;
-  const resume = async () => {
-    await components.store.close();
-    return runEngine({ config, components, signal, resumeDirectory: join(config.experiment.output.directory, key.runId) });
-  };
+  return { components, events, first, key, resume: resumeAfterClose(input, key.runId) };
+}
+
+test("a durable resource confirmation survives consecutive resumes and a new receipt is checked separately", async () => {
+  const { components, events, first, key, resume } = await unconfirmedCleanupFixture();
   const create = (operationId: string) => withJournal(key, () => trackResource({
     provider: "session", targetDigest: "a".repeat(64), operationId,
   }, "stage", "owned"));
@@ -894,12 +889,9 @@ test("multiple interrupted resumes progressively recover outstanding units witho
   const failures = ["solve.cleanup"];
   const { config, components, events } = await fixture({ fail: failures });
   components.scheduler = new LocalScheduler(1);
-  const signal = new AbortController().signal;
-  const first = await runEngine({ config, components, signal });
-  const resume = async () => {
-    await components.store.close();
-    return runEngine({ config, components, signal, resumeDirectory: join(config.experiment.output.directory, first.run.runId) });
-  };
+  const input = { config, components, signal: new AbortController().signal };
+  const first = await runEngine(input);
+  const resume = resumeAfterClose(input, first.run.runId);
   const calls: string[] = [];
   components.environment.recoverResource = async record => {
     calls.push(record.owner.unitId);
@@ -920,15 +912,7 @@ test("multiple interrupted resumes progressively recover outstanding units witho
 });
 
 test("remote recovery runs even with no pending work and never acknowledges an empty reply", async () => {
-  const { config, components, events } = await fixture({ fail: "solve.cleanup" });
-  config.experiment.run.unitIds = ["a"];
-  const signal = new AbortController().signal;
-  const first = await runEngine({ config, components, signal });
-  const key = first.records[0]!.key;
-  const resume = async () => {
-    await components.store.close();
-    return runEngine({ config, components, signal, resumeDirectory: join(config.experiment.output.directory, key.runId) });
-  };
+  const { components, events, first, key, resume } = await unconfirmedCleanupFixture();
   const proof = { key, providers: ["environment/docker", "protocol/harness"], resources: [], nodeId: "original", hostname: "worker" };
   const recover = vi.fn().mockResolvedValueOnce([]).mockResolvedValueOnce([proof]);
   Object.assign(components.scheduler, { executionLocation: "remote", recoverAttempts: recover });

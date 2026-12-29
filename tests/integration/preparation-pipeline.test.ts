@@ -1,21 +1,17 @@
 import { executionAccess, privateAccess } from "../../src/core/validation/environment-access.js";
-import { reporting as contribution } from "../../src/domains/harness/reporting.js";
+import { renderMarkdown } from "../fixtures/results/harness-markdown.js";
 import { unitId } from "../../src/core/preparation/task-preparation.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { afterEach, expect, test, vi } from "vitest";
-import { harness } from "../fixtures/engine/fakes.js";
+import { harness, rejectOnAbort } from "../fixtures/engine/fakes.js";
 import { runEngine } from "../../src/application/run-engine.js";
 import { parseEffectiveConfig } from "../../src/config/effective.js";
 import { planBenchmarkRun } from "../../src/domains/harness/benchmarks/plan-run.js";
 import { LocalScheduler } from "../../src/plugins/schedulers/local/scheduler.js";
 import { computeDuration } from "../../src/plugins/metrics/duration.js";
-import { renderMarkdown as renderBase } from "../../src/plugins/reporters/markdown.js";
-function renderMarkdown(snapshot: Parameters<typeof renderBase>[0], metrics: Parameters<typeof renderBase>[1], evidenceRoot = "") {
-  return renderBase(snapshot, metrics, evidenceRoot, contribution.sections({ snapshot, metrics, evidenceRoot }), contribution.labels);
-}
 import { consumeDsh } from "../../src/runtimes/dsh/protocol.js";
 import { dshStream, interruptedResponse } from "../fixtures/engine/dsh-stream.js";
 import type { ProgressEvent } from "../../src/core/progress/progress.js";
@@ -231,16 +227,10 @@ test.each(["solve", "verify"] as const)("pipeline preparation preserves the task
   components.benchmark.prepare = async (...args) => ({ ...await prepare(...args),
     preparationTimeoutSeconds: { solve: 20, verify: 20 }, phaseTimeoutSeconds: { [phase]: 0.05 } });
   if (phase === "solve") {
-    const solve = components.solver.solve.bind(components.solver);
-    components.solver.solve = async (...args) => {
-      const result = await solve(...args);
-      await untilAborted(args[2].signal);
-      return result;
-    };
+    waitForAbortAfterSolve(components);
   } else {
     components.benchmark.verify = async (_task, _result, _session, signal) => {
-      await untilAborted(signal);
-      throw new Error("unreachable");
+      return await untilAborted(signal);
     };
   }
   const result = await runEngine({ components, config, signal: new AbortController().signal });
@@ -253,10 +243,15 @@ test.each(["solve", "verify"] as const)("pipeline preparation preserves the task
   if (phase === "verify") expect(events).toContain("verify.cleanup");
 });
 async function untilAborted(signal: AbortSignal) {
-  await new Promise<void>((_resolve, reject) => {
-    if (signal.aborted) reject(signal.reason);
-    else signal.addEventListener("abort", () => reject(signal.reason), { once: true });
-  });
+  return await rejectOnAbort(signal);
+}
+
+function waitForAbortAfterSolve(components: ReturnType<typeof harness>["components"]) {
+  const solve = components.solver.solve.bind(components.solver);
+  components.solver.solve = async (...args) => {
+    await solve(...args);
+    return await untilAborted(args[2].signal);
+  };
 }
 
 test.each(["pipeline", "batch"])("%s reports numbered image progress before the full environment is ready", async mode => {
@@ -405,12 +400,7 @@ test("preparation abort cancels a live solver and drains both stages", async () 
     }
     return spec;
   };
-  const solve = components.solver.solve.bind(components.solver);
-  components.solver.solve = async (...args) => {
-    const result = await solve(...args);
-    await untilAborted(args[2].signal);
-    return result;
-  };
+  waitForAbortAfterSolve(components);
   const running = runEngine({ components, config, signal: new AbortController().signal });
   const assertion = expect(running).rejects.toThrow("bad recipe");
   await entered.promise;
@@ -466,8 +456,7 @@ test("external cancellation interrupts a pending readiness read and drains prepa
   let started = 0;
   components.environment.materialize = async (_spec, signal) => {
     if (++started === 2) entered.resolve();
-    try { await untilAborted(signal); } finally { drained++; }
-    throw new Error("unreachable");
+    try { return await untilAborted(signal); } finally { drained++; }
   };
   const controller = new AbortController();
   const running = runEngine({ components, config, signal: controller.signal });

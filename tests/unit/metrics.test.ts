@@ -1,6 +1,6 @@
 import { tokenMeters } from "../../src/core/results/meters.js";
 import { assertUsage } from "../../src/core/results/record-validation.js";
-import { reporting as contribution } from "../../src/domains/harness/reporting.js";
+import { renderMarkdown } from "../fixtures/results/harness-markdown.js";
 import { testUnits } from "../fixtures/results/units.js";
 import { fixtureFailure } from "../fixtures/results/store-fixture.js";
 import { expect, test } from "vitest";
@@ -10,10 +10,6 @@ import { computeUsage, UsageMetrics } from "../../src/plugins/metrics/usage.js";
 import { HarborScoreMetrics } from "../../src/domains/harness/metrics/harbor-score.js";
 const harborScore = new HarborScoreMetrics({ dimensions: [] });
 import { aggregateMetrics } from "../../src/plugins/metrics/aggregate.js";
-import { renderMarkdown as renderBase } from "../../src/plugins/reporters/markdown.js";
-function renderMarkdown(snapshot: Parameters<typeof renderBase>[0], metrics: Parameters<typeof renderBase>[1], evidenceRoot = "") {
-  return renderBase(snapshot, metrics, evidenceRoot, contribution.sections({ snapshot, metrics, evidenceRoot }), contribution.labels);
-}
 import { mixedSnapshot } from "../fixtures/results/mixed-run/fixture.js";
 import { unitDigest } from "../../src/core/artifacts/artifacts.js";
 import { classifyError } from "../../src/core/errors/classify.js";
