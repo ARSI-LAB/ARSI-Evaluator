@@ -82,6 +82,64 @@ with patch.dict(sys.modules, {resources.__name__: resources, process_cli.__name_
   expect(result.status, result.error?.message ?? result.stderr).toBe(0);
 });
 
+test("JiuwenSwarm binds missing coding memory to the private project directory before indexing", () => {
+  const runner = fileURLToPath(new URL("../../src/runtimes/jiuwenswarm/assets/multimodal-runner.py", import.meta.url));
+  const result = spawnSync(python, ["-c", `
+import runpy
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+class Workspace:
+    def __init__(self, root):
+        self.root_path = root
+        self.nodes = {}
+
+    def get_node_path(self, name):
+        return self.root_path / self.nodes[name] if name in self.nodes else None
+
+    def set_directory(self, node):
+        self.nodes[node["name"]] = node["path"]
+
+class CodingMemoryRail:
+    def __init__(self, directory):
+        self._coding_memory_dir = str(directory)
+
+    def set_workspace(self, workspace):
+        self.workspace = workspace
+
+install = runpy.run_path(sys.argv[1])["install_coding_memory_path"]
+with TemporaryDirectory() as tmp:
+    state = Path(tmp).resolve() / "state"
+    root = state / "agent" / "workspace"
+    directory = root / "coding_memory" / "project-123"
+    directory.mkdir(parents=True)
+    install(CodingMemoryRail, state)
+    rail = CodingMemoryRail(directory)
+    workspace = Workspace(root)
+    rail.set_workspace(workspace)
+    assert not Path(workspace.nodes["coding_memory"]).is_absolute()
+    assert rail.workspace.get_node_path("coding_memory") == directory
+
+    # A code subagent may bind the same rail to the task workspace.
+    rail.set_workspace(Workspace(state.parent / "task"))
+    assert rail.workspace.get_node_path("coding_memory") == directory
+
+    configured = Workspace(root)
+    configured.set_directory({"name": "coding_memory", "path": "custom"})
+    rail.set_workspace(configured)
+    assert rail.workspace.get_node_path("coding_memory") == root / "custom"
+
+    for invalid in ["relative", state / ".." / "task"]:
+        try:
+            CodingMemoryRail(invalid).set_workspace(Workspace(root))
+        except ValueError:
+            continue
+        raise AssertionError("expected a private coding memory directory")
+`, runner], { encoding: "utf8", windowsHide: true, timeout: 10_000 });
+  expect(result.status, result.error?.message ?? result.stderr).toBe(0);
+});
+
 test("retries only native projects.json lock acquisition, never the operation or release", () => {
   const runner = fileURLToPath(new URL("../../src/runtimes/jiuwenswarm/assets/multimodal-runner.py", import.meta.url));
   const result = spawnSync(python, ["-c", `

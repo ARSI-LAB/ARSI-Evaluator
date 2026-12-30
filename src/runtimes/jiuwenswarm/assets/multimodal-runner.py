@@ -12,6 +12,27 @@ import tempfile
 from pathlib import Path
 
 
+def install_coding_memory_path(rail_type, state: Path) -> None:
+    """Use the coding tools' project directory for the background index too."""
+    native = rail_type.set_workspace
+
+    def set_workspace(rail, workspace):
+        # Some SDK workspaces omit this node. The index then opens a relative
+        # memory.db after the CLI has changed into the task repository.
+        if workspace is not None and workspace.get_node_path("coding_memory") is None:
+            directory = Path(rail._coding_memory_dir)
+            if not directory.is_absolute() or not directory.resolve().is_relative_to(state):
+                raise ValueError("JiuwenSwarm coding memory must be inside JIUWENSWARM_DATA_DIR")
+            # Native nodes are relative to the agent workspace. A code subagent
+            # can instead use the task root, with memory outside that tree.
+            root = Path(workspace.root_path).resolve()
+            path = directory.relative_to(root) if directory.is_relative_to(root) else directory
+            workspace.set_directory({"name": "coding_memory", "path": str(path)})
+        return native(rail, workspace)
+
+    rail_type.set_workspace = set_workspace
+
+
 def install_project_lock_retry(project_store, state: Path) -> None:
     """Allow slow Docker fsyncs to finish without replaying a project operation."""
     native = project_store.file_lock
@@ -67,23 +88,29 @@ def main() -> None:
     run = resources.get("run")
     machine = None
     if run:
-        # Initialize SDK file handlers in the private state directory before
-        # the native CLI changes to the requested task workspace.
+        # Bind SDK state before the CLI changes to the task workspace.
         with contextlib.redirect_stdout(sys.stderr):
             from jiuwenswarm.channels import process_cli
+            from jiuwenswarm.server.runtime.agent_adapter import interface_code
+
+            state = Path(os.environ["JIUWENSWARM_DATA_DIR"]).resolve()
+            rail = getattr(interface_code, "CodingMemoryRail", None)
+            if rail is not None and rail.__module__ == interface_code.__name__:
+                install_coding_memory_path(rail, state)
+
             if Path(process_cli.__file__).with_name("machine_entry.py").is_file():
                 from openjiuwen.core.common.logging.log_config import configure_log_config, get_log_config_snapshot
                 from jiuwenswarm.channels.process_cli import machine
 
                 # Lazy per-module loggers resolve relative paths after chdir.
                 config = get_log_config_snapshot()
-                logs = os.environ.get("EVALUATOR_JIUWENSWARM_LOG_DIR") or Path(os.environ["JIUWENSWARM_DATA_DIR"]) / "logs"
+                logs = os.environ.get("EVALUATOR_JIUWENSWARM_LOG_DIR") or state / "logs"
                 config["log_path"] = str(Path(logs) / "core")
                 configure_log_config(config)
                 if resources.get("retryProjectLock") is True:
                     from jiuwenswarm.server.runtime.session import project_store
 
-                    install_project_lock_retry(project_store, Path(os.environ["JIUWENSWARM_DATA_DIR"]).resolve())
+                    install_project_lock_retry(project_store, state)
         if machine:
             sys.argv[1:] = ["--run-json", "-"]
             sys.stdin = io.StringIO(json.dumps(run))
