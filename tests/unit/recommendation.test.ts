@@ -20,6 +20,13 @@ test("north-star enumerates five fixed points and custom requires unambiguous fi
   expect(() => parseRecommendationConfig({ ...inputs, scenario: "custom" })).toThrow(/inputs/);
 });
 
+test("north-star locks its graph budget and rejects a different budget before loading data", async () => {
+  expect(() => parseRecommendationConfig({ ...inputs, budgetVersion: "legacy-eager" })).toThrow(/budgetVersion/);
+  const bench = new RecommendationBenchmark(parseRecommendationConfig(inputs), file => file);
+  const previous = { source: "recommendation:local", revision: "fixed", files: [], metadata: { budgetVersion: "legacy-eager" } };
+  await expect(bench.resolveSource(previous, signal)).rejects.toThrow(/budgetVersion/);
+});
+
 test.each(["sglang", "vllm"])("%s validates request counts independently for each enabled collection", provider => {
   const point = {
     ...(provider === "vllm" && { protocol: "vllm" }),

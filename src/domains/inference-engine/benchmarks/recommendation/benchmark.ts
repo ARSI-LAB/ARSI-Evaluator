@@ -2,7 +2,7 @@ import type { WorkloadBenchmark, PreparedWorkload, Measurement, MeasurementStep 
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expectNonEmptyString, expectPositiveInteger, expectRecord } from "../../../../core/validation/input.js";
-import { currentBudget, parseBudgetVersion } from "./budgets.js";
+import { currentBudget, verifyBudgetVersion } from "./budgets.js";
 import { fastpathEvidence } from "./counters.js";
 import { prepareDataset, type DatasetRuntime } from "./dataset.js";
 import type { ActivityListener } from "../../../../core/contracts/activity.js";
@@ -69,12 +69,11 @@ export class RecommendationBenchmark implements WorkloadBenchmark {
   }
 
   async resolveSource(previous: SourceLock | null, signal: AbortSignal, activity?: ActivityListener): Promise<SourceLock> {
+    if (previous && this.config.scenario === "north-star")
+      verifyBudgetVersion(expectRecord(previous.metadata, "saved recommendation source").budgetVersion);
     const { files, manifestSha256 } = await prepareDataset(this.config, this.dataset, this.resolvePath, signal);
     if (manifestSha256) activity?.({ lines: ["Generated dataset: " + join(this.dataset.directory, manifestSha256, "dataset.json")] });
     const { scenario, tag, beamWidth, decodeSteps, concurrency, requests, warmup, comparison } = this.config;
-    const oldMeta = previous ? expectRecord(previous.metadata, "saved recommendation source") : null;
-    const budgetVersion = scenario === "north-star" ? this.config.budgetVersion ??
-      (oldMeta ? parseBudgetVersion(oldMeta.budgetVersion) : currentBudget) : undefined;
     let table;
     if (this.config.constraintManifest) {
       const raw = await readFile(this.resolvePath(this.config.constraintManifest), { encoding: "utf8", signal });
@@ -92,7 +91,7 @@ export class RecommendationBenchmark implements WorkloadBenchmark {
       table = { sha256, artifact, tokenizer };
     }
     const lock = { source: "recommendation:local", revision: fingerprintConfig(files), files,
-      metadata: { ...(table && { constraintTable: table }), ...(this.config.protocol && { protocol: this.config.protocol }), ...(budgetVersion && { budgetVersion }), ...(manifestSha256 && { generatedManifestSha256: manifestSha256 }), concurrencyLevels: this.config.concurrencyLevels, measurementMode: this.config.measurementMode, scenario, tag, beamWidth, decodeSteps, concurrency, requests, warmup, comparison: comparison ?? null } };
+      metadata: { ...(table && { constraintTable: table }), ...(this.config.protocol && { protocol: this.config.protocol }), ...(scenario === "north-star" && { budgetVersion: currentBudget }), ...(manifestSha256 && { generatedManifestSha256: manifestSha256 }), concurrencyLevels: this.config.concurrencyLevels, measurementMode: this.config.measurementMode, scenario, tag, beamWidth, decodeSteps, concurrency, requests, warmup, comparison: comparison ?? null } };
     if (previous && fingerprintConfig(previous) !== fingerprintConfig(lock)) throw new Error("Recommendation source or workload changed since the run was created");
     return lock;
   }

@@ -1,5 +1,4 @@
 import { parseProfileConfig, parseEngineMetrics, type AgentXProfileConfig } from "../shared/service-collections.js";
-import { parseBudgetVersion, type BudgetVersion } from "./budgets.js";
 import { join } from "node:path";
 import { expectNonEmptyString, expectPositiveInteger, expectRecord, rejectUnknown } from "../../../../core/validation/input.js";
 
@@ -11,7 +10,6 @@ export type RecommendationConfig = Workload & {
   protocol?: "vllm";
   constraintManifest?: string;
   tag: "base" | "fast";
-  budgetVersion?: BudgetVersion;
   generator?: { seed: number; samplesPerLength: number };
   inputs: { length: number; file: string }[];
   prefix1File: string;
@@ -25,7 +23,7 @@ export type RecommendationConfig = Workload & {
 
 export function parseRecommendationConfig(value: unknown): RecommendationConfig {
   const v = expectRecord(value, "recommendation");
-  rejectUnknown(v, ["constraintManifest", "protocol", "scenario", "tag", "budgetVersion", "dataMode", "generator", "promptDir", "inputs", "prefix1File", "prefix2File", "beamWidth", "decodeSteps", "concurrency", "requests", "warmup", "comparison", "measurementMode", "profiling", "engineMetrics"], "recommendation");
+  rejectUnknown(v, ["constraintManifest", "protocol", "scenario", "tag", "dataMode", "generator", "promptDir", "inputs", "prefix1File", "prefix2File", "beamWidth", "decodeSteps", "concurrency", "requests", "warmup", "comparison", "measurementMode", "profiling", "engineMetrics"], "recommendation");
   if (v.protocol !== undefined && v.protocol !== "vllm") throw new TypeError("Unknown GR protocol");
   const constraintManifest = v.constraintManifest === undefined ? undefined : expectNonEmptyString(v.constraintManifest, "constraintManifest");
   if (constraintManifest && !v.protocol) throw new TypeError("constraintManifest requires vLLM-GR");
@@ -33,8 +31,6 @@ export function parseRecommendationConfig(value: unknown): RecommendationConfig 
   const tag = v.tag ?? "base";
   if (scenario !== "north-star" && scenario !== "custom") throw new TypeError("Unknown recommendation scenario");
   if (tag !== "base" && tag !== "fast") throw new TypeError("recommendation.tag must be base or fast");
-  const budgetVersion = v.budgetVersion === undefined ? undefined : parseBudgetVersion(v.budgetVersion);
-  if (budgetVersion && scenario !== "north-star") throw new TypeError("budgetVersion requires north-star");
   const rawLevels = v.concurrency ?? [1];
   if (!Array.isArray(rawLevels) || !rawLevels.length) throw new TypeError("concurrency requires an array of levels");
   const concurrencyLevels = rawLevels.map(n => expectPositiveInteger(n, "concurrency"));
@@ -106,6 +102,6 @@ export function parseRecommendationConfig(value: unknown): RecommendationConfig 
       tokenizerRevision: expectNonEmptyString(identity.tokenizerRevision, "comparison.tokenizerRevision") };
   }
   if (v.protocol && (workload.decodeSteps !== 3 || tag === "fast")) throw new TypeError("vLLM-GR constraint tables require three SID components; fast is SGLang-specific");
-  return { ...(constraintManifest && { constraintManifest }), ...(v.protocol && { protocol: v.protocol }), scenario, tag, inputs, ...(budgetVersion && { budgetVersion }), ...(generator && { generator }), concurrencyLevels, measurementMode, engineMetrics, ...(profiling && { profiling }), ...workload, ...(comparison && { comparison }), prefix1File: expectNonEmptyString(v.prefix1File, "prefix1File"),
+  return { ...(constraintManifest && { constraintManifest }), ...(v.protocol && { protocol: v.protocol }), scenario, tag, inputs, ...(generator && { generator }), concurrencyLevels, measurementMode, engineMetrics, ...(profiling && { profiling }), ...workload, ...(comparison && { comparison }), prefix1File: expectNonEmptyString(v.prefix1File, "prefix1File"),
     prefix2File: expectNonEmptyString(v.prefix2File, "prefix2File") };
 }
