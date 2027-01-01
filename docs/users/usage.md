@@ -309,7 +309,7 @@ Source preparation shows cache validation/bytes/repository/file counts; local sc
 
 After60 seconds without activity, prompts suggest inspection without cancellation/retry/deadline changes. UI refreshes/heartbeats/repeated snapshots are not activity. Unknown totals show no percentages. Status rows come first; excess tasks show hidden counts, expandable by resizing.
 
-Local/direct Ray/Jobs share panels. Jobs needs cluster-reachable `EVALUATOR_JOBS_PROGRESS_ORIGIN` (default `https://gateway:9443`), matching CA/credentials, provided by bundled scripts. Refollow retrieves memory snapshots. Disconnection>10 seconds warns; heartbeat/collection/plain logs remain independent. Old gateways warn once and fall back.
+Local/direct Ray/Jobs share panels. Jobs needs cluster-reachable `EVALUATOR_JOBS_PROGRESS_ORIGIN` (default `https://gateway:9443`), matching CA/credentials, provided by bundled scripts. Refollow retrieves memory snapshots. Disconnection>10 seconds warns; heartbeat/collection/plain logs remain independent. Expose `/jobs/{id}/progress` through both the gateway and the reverse proxy. The client retries HTTP 404 responses and resumes previews when the endpoint recovers.
 
 Previews create no files/results/trajectories/Ray logs. Each step stores up to 10 lines,2 KiB each; remote per-run bodies cap2 MiB, dropping previews while retaining status. Gateways keep memory progress until60 seconds after completion; restarts recover from later snapshots. Inactive previews alone do not establish hangs.
 

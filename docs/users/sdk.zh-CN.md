@@ -215,7 +215,7 @@ const reportPath = await evaluator.report("/path/to/results/saved-run-id");
 
 SDK 与 CLI 选择相同部署分支，包括显式 Ray Jobs 和 Ray 配置触发的配套本机集群。配置方法见[Ray 与执行节点](config.zh-CN.md#ray-与执行节点)。普通远端日志通过 `onProgress` 的 `deployment` 阶段传递文本；独立进度通道提供含 task/attempt 身份的瞬时活动，不从文本日志反推事件。
 
-`ProgressEvent.transient` 表示无需保存的呈现事件；可选 `live` 提供操作 ID、父 ID、序号、开始/更新/完成/失败/取消状态、累计耗时、无活动时长及最多 10 行脱敏预览，`live.preparation` 标识可使任务环境就绪的步骤。可选 `summary` 提供任务总数、准备就绪数和完成数；`connection` 提供远端进度连接中断、恢复或不支持的通知。重复快照不会表示有新工作，消费方应按操作 ID 和序号去重；结束操作不接受迟到更新。SDK 本身不会绘制终端，也不会将这些事件写入 Store 或轨迹。能力限制和部署要求见[实时执行预览](usage.zh-CN.md#实时执行预览)。
+`ProgressEvent.transient` 表示无需保存的呈现事件；可选 `live` 提供操作 ID、父 ID、序号、开始/更新/完成/失败/取消状态、累计耗时、无活动时长及最多 10 行脱敏预览，`live.preparation` 标识可使任务环境就绪的步骤。可选 `summary` 提供任务总数、准备就绪数和完成数；`connection` 提供远端进度连接中断或恢复的通知。重复快照不会表示有新工作，消费方应按操作 ID 和序号去重；结束操作不接受迟到更新。SDK 本身不会绘制终端，也不会将这些事件写入 Store 或轨迹。能力限制和部署要求见[实时执行预览](usage.zh-CN.md#实时执行预览)。
 
 来源解析、任务枚举与整批规划也发送 `live` 操作。内置来源会报告下载字节、文件校验及处理计数；规划会更新当前任务和序号。`message` 可以随实际活动变化，同一个 `live.id` 的 `elapsedMs` 从操作开始累计；这些规划计数不增加 `summary.prepared`。
 
