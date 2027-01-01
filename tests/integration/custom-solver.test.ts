@@ -8,7 +8,8 @@ import { join } from "node:path";
 import { expect, test, vi } from "vitest";
 import { Evaluator, resolveSolverRuntime, solverArgumentKind } from "../../src/index.js";
 import { parseRuntimeSource } from "../../src/runtimes/shared/runtime-source.js";
-import { nativeRuntimeInput, nativeAdapter } from "../../src/runtimes/shared/native-solver-source.js";
+import { nativeRuntimeInput } from "../../src/runtimes/shared/native-solver-source.js";
+import { adapter as trae } from "../../src/runtimes/trae/adapter.js";
 import { NetworkRuntime } from "../../src/infrastructure/network/runtime.js";
 import { customInput, parseCustomRuntime } from "../../src/runtimes/custom/runtime.js";
 import { consume, parseInvocation } from "../../src/runtimes/custom/protocol.js";
@@ -258,7 +259,7 @@ test("the runtime selector uses the configured npm registry and resolves a concr
 });
 
 test("a resolved binary release can be submitted again without silently upgrading", async () => {
-  const release = nativeAdapter("trae")?.release;
+  const release = trae.release;
   if (!release) throw new Error("Missing TRAE release channel");
   const artifact = { size: 1, sha256: "a".repeat(64) };
   const resolve = vi.spyOn(release, "resolve").mockResolvedValue({
