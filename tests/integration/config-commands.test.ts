@@ -24,8 +24,13 @@ test("inspect shows reloadable configuration without credentials or dataset I/O"
   const { path, stdout, stderr, io } = await setup();
   vi.stubEnv("UNSET_CONFIG_TEST_KEY", undefined);
   expect(await runCli(["inspect", path], io)).toBe(0);
-  expect(JSON.parse(stdout.at(-1) ?? "").experiment.services.default.model).toBe("fixture");
-  const exported = JSON.parse(stdout.at(-1) ?? "").experiment;
+  const { experiment: exported, origins } = JSON.parse(stdout.at(-1) ?? "");
+  expect(exported.services.default.model).toBe("fixture");
+  expect(origins).toMatchObject({
+    "services.default.name": "user YAML",
+    "benchmark.config.dataset": "profile deepswe@1.1",
+    "output.directory": "generated",
+  });
   expect(exported.evaluation.solver).toEqual({ name: "simpleagent", config: {}, service: "default" });
   expect(exported.services.default.api_key).toBe("${UNSET_CONFIG_TEST_KEY}");
   expect(stderr.join("\n")).not.toMatch(/source|enumerate|bootstrap|ERROR/);

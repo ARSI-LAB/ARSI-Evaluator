@@ -11,7 +11,6 @@ import { parseUserConfig, resolveConfig } from "../../src/config/public-experime
 import { openPluginRegistry } from "../../src/application/plugins/open-registry.js";
 import { type ConfigProfile } from "../../src/config/profile-schema.js";
 import { fingerprintConfig } from "../../src/core/results/run-manifest.js";
-import { explainConfig } from "../../src/config/explain.js";
 import { assertJsonValue } from "../../src/core/validation/input.js";
 
 const services = { default: { model: "fixture", base_url: "https://model.invalid/v1", api_key: "${TEST_MODEL_KEY}" } };
@@ -139,7 +138,8 @@ test("overriding only a service preserves Benchmark-owned solver defaults over t
 test("metric aliases expose their inherited dimensions with accurate profile provenance", async () => {
   const path = await file({ services, benchmark: "deepswe", metrics: ["usage", "deepswe-score"] });
   const config = await loadConfig(path, {}, {}, { allowMissingAuth: true });
-  expect(explainConfig(config)).toContain('metrics.1.config.dimensions.0: "f2p"  [profile deepswe]');
+  expect(config.experiment.metrics[1]).toMatchObject({ name: "harbor-score", config: { dimensions: ["f2p", "p2p", "partial"] } });
+  expect(config.resolution?.origins["metrics.1.config.dimensions.0"]).toBe("profile deepswe");
 });
 
 test("Office explicit judge route opts in while Web can use an independent service", () => {
@@ -172,11 +172,9 @@ test("loading and exporting preserve credentials as references and round trip fi
   const reloaded = await loadConfig(exported, {}, { TEST_MODEL_KEY: "do-not-export-me" });
   expect(fingerprint(loaded.experiment)).toBe(fingerprint(reloaded.experiment));
   expect(JSON.stringify(loaded.persisted)).not.toContain("do-not-export-me");
-  expect(explainConfig(loaded)).toContain("profile deepswe@1.1");
-  expect(explainConfig(loaded)).toContain("[generated]");
-  expect(explainConfig(loaded)).toContain('services.default.model: "fixture"  [user YAML]');
-  const view = await loadConfig(path, { model: "other" }, {}, { allowMissingAuth: true });
-  expect(explainConfig(view)).toContain('services.default.model: "other"  [CLI override]');
+  const overridden = await loadConfig(path, { model: "other" }, {}, { allowMissingAuth: true });
+  expect(overridden.experiment.services.default?.name).toBe("other");
+  expect(overridden.resolution?.origins["services.default.name"]).toBe("CLI override");
 });
 
 test("rejects legacy YAML rather than maintaining a second parser", async () => {
@@ -223,7 +221,8 @@ test("Ray shorthand equals explicit local deployment, exports with provenance an
   const explicit = await loadConfig(await file({ ...input, deployment: { kind: "ray-jobs", managedLocal: true } }), {}, {}, { allowMissingAuth: true });
   expect(loaded.deployment).toEqual(explicit.deployment);
   expect(fingerprint(loaded.experiment)).toBe(fingerprint(explicit.experiment));
-  expect(explainConfig(loaded)).toContain('deployment.managedLocal: true  [framework default]');
+  expect(loaded.deployment?.managedLocal).toBe(true);
+  expect(loaded.resolution?.origins["deployment.managedLocal"]).toBe("framework default");
   const reloaded = await loadConfig(await file(exportConfig(loaded)), {}, {}, { allowMissingAuth: true });
   expect(reloaded.deployment).toEqual(loaded.deployment);
   expect(fingerprint(reloaded.experiment)).toBe(fingerprint(loaded.experiment));
