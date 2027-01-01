@@ -1,6 +1,6 @@
 import { expect, test, vi } from "vitest";
-import { CleanupBudget, defaultCleanupMs, runCleanup } from "../../src/core/resources/cleanup.js";
-import { ResourceScope } from "../../src/core/resources/scope.js";
+import { CleanupBudget, runCleanup } from "../../src/core/resources/cleanup.js";
+import { operationResources, ResourceScope } from "../../src/core/resources/scope.js";
 import type { CleanupEvent, CleanupPhase } from "../../src/core/contracts/resources.js";
 
 function fixture() {
@@ -88,16 +88,21 @@ test.each([false, true])("late file handles cannot change published copies (shar
 test("two ordered 33 second releases fit a single default cleanup budget", async () => {
   vi.useFakeTimers();
   try {
-    const budget = new CleanupBudget(defaultCleanupMs);
-    const events: CleanupEvent[] = [];
-    const run = () => new Promise<void>(resolve => setTimeout(resolve, 33_000));
-    const done = runCleanup([{ id: "first", phase: "release", run },
-      { id: "second", phase: "release", after: ["first"], run }],
-    phase => budget.context("timed-out", phase), event => events.push(event));
+    const resources = operationResources(new AbortController().signal);
+    const remaining: number[] = [];
+    const acquire = (key: string) => resources.acquire({
+      key, ownership: "owned", async create() { return key; },
+      cleanup: { async release(_, context) {
+        await new Promise<void>(resolve => setTimeout(resolve, 33_000));
+        remaining.push(context.remainingMs());
+      } },
+    });
+    const first = await acquire("first");
+    const second = await acquire("second");
+    const done = first.release().then(() => second.release());
     await vi.advanceTimersByTimeAsync(66_000);
     await done;
-    expect(events.map(e => e.status)).toEqual(["completed", "completed"]);
-    expect(budget.remainingMs()).toBe(54_000);
+    expect(remaining).toEqual([87_000, 54_000]);
   } finally { vi.useRealTimers(); }
 });
 

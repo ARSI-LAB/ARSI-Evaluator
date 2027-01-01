@@ -1,4 +1,5 @@
 import { trackResource } from "./recovery.js";
+import { DEFAULT_CLEANUP_TIMEOUT_MS } from "../policies/timeouts.js";
 import type { CleanupContext, CleanupEvent, CleanupPhase, CleanupAction, ResourceDefinition, ResourceLease,
   ResourceScopeManager, ResourceHandle } from "../contracts/resources.js";
 import { CleanupBudget, runCleanup, validateCleanup } from "./cleanup.js";
@@ -173,6 +174,6 @@ export function operationResources(signal: AbortSignal, resources?: ResourceScop
   if (resources) return resources;
   let budget: CleanupBudget | undefined;
   return new ResourceScope("stage", signal, phase =>
-    (budget ??= new CleanupBudget(120_000)).context(signal.aborted ? "cancelled" : "completed", phase),
+    (budget ??= new CleanupBudget(DEFAULT_CLEANUP_TIMEOUT_MS)).context(signal.aborted ? "cancelled" : "completed", phase),
     () => { /* Explicit release propagates cleanup failures to the standalone caller. */ });
 }
