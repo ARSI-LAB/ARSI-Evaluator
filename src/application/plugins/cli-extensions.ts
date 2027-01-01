@@ -1,7 +1,6 @@
 import { pathToFileURL } from "node:url";
 import type { PluginCliCommand, PluginCliOption, PluginCliRegistrar } from "../../core/contracts/plugin-extension.js";
-import { loadPluginPatch } from "../../config/plugin-patch.js";
-import { loadPluginModule } from "./load-module.js";
+import { loadExternalPatch, loadPluginModule } from "./load-module.js";
 import { readPluginCatalog, type InstalledPlugin } from "./catalog.js";
 
 export type CliExtensions = {
@@ -49,10 +48,8 @@ export async function loadCliExtensions(patchPath?: string, catalog: InstalledPl
     };
     await module.registerCli(registrar);
   };
-  const patch = await loadPluginPatch(patchPath);
-  const patchIds = new Set(patch.entries.map(entry => entry.id));
+  const patch = await loadExternalPatch(patchPath, catalog);
   for (const plugin of catalog) {
-    if (patchIds.has(plugin.id)) throw new TypeError(`Duplicate installed/patch plugin id: ${plugin.id}`);
     // Declarative flags need no CLI module: the host registers them from the manifest.
     for (const flag of plugin.flags ?? []) result.options.push({ id: plugin.id, command: flag.command, option: {
       flags: flag.flag, description: flag.description,

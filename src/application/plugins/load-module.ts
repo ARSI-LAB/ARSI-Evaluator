@@ -3,7 +3,21 @@ import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname, extname, isAbsolute, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import type { PluginPatchEntry } from "../../config/plugin-patch.js";
+import { loadPluginPatch, type LoadedPluginPatch, type PluginPatchEntry } from "../../config/plugin-patch.js";
+import { bundledPluginPatchPath } from "../../infrastructure/provenance/package.js";
+import type { InstalledPlugin } from "./catalog.js";
+
+/** Check both the manifest IDs and the registration IDs before importing any patch module. */
+export async function loadExternalPatch(path: string | undefined, catalog: InstalledPlugin[], bundled?: LoadedPluginPatch) {
+  const patch = await loadPluginPatch(path);
+  if (!patch.entries.length) return patch;
+  const defaults = bundled ?? await loadPluginPatch(bundledPluginPatchPath());
+  const reserved = new Set([...catalog, ...defaults.entries].map(entry => entry.id));
+  for (const { id } of patch.entries) {
+    if (reserved.has(id)) throw new TypeError(`Plugin ${id} is already installed. Remove it from --patch.`);
+  }
+  return patch;
+}
 
 export type LoadedPluginModule = {
   id: string;
