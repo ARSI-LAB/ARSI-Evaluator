@@ -7,7 +7,7 @@ import type { AttemptContext, ProcessHandle } from "../../src/index.js";
 import type { AtifTrajectory } from "../../src/core/artifacts/atif.js";
 import { readAtif, recoveredUsage } from "../../src/core/artifacts/read-atif.js";
 import { collectAttemptAccounting } from "../../src/domains/harness/execution/attempt-accounting.js";
-import { consumeJiuwenswarm, parseJiuwenswarmEnvelope } from "../../src/runtimes/jiuwenswarm/protocol.js";
+import { consumeJiuwenswarm } from "../../src/runtimes/jiuwenswarm/protocol.js";
 
 const roots: string[] = [];
 
@@ -351,10 +351,13 @@ test("stops the process and keeps the error when cancelled", async () => {
   expect(stopped).toBe(1);
 });
 
-test("parses a terminal envelope from multi-record output", () => {
-  const text = `[diag] bootstrap\n${envelope(true, [event("chat.final", { answer: "ok" })])}`;
-  expect(parseJiuwenswarmEnvelope(text).ok).toBe(true);
-  expect(parseJiuwenswarmEnvelope(text).events).toHaveLength(1);
+test("consumes the terminal envelope after startup diagnostics", async () => {
+  const value = await context("diagnostics");
+  const terminal = envelope(true, [event("chat.final", { answer: "ok" })]);
+  const { handle } = processHandle({ stdout: "[diag] bootstrap\n" + terminal });
+  await expect(consumeJiuwenswarm(handle, value, "")).resolves.toMatchObject({ finalText: "ok" });
+  const session = await readFile(join(value.paths.execution, "session.jsonl"), "utf8");
+  expect(JSON.parse(session.split("\n")[0] ?? "")).toEqual(JSON.parse(terminal));
 });
 
 function machineFrames() {
@@ -505,13 +508,19 @@ test("a broken pipe retains usage from the other pipe without replacing the fail
   expect(doc?.extra.status).toBe("failed");
 });
 
-test("rejects partial, mixed or duplicated JSONL streams", () => {
+test("rejects partial, mixed, duplicated or malformed JSONL streams", async () => {
   const [first, second, result] = machineFrames();
   for (const frames of [
     [first, second], [first, result], [first, second, result, result],
     [first, { ...second, request_id: "other" }, result], [first, second, { ...result, schema_version: "2" }],
     [first, second, { ...result, session_id: "other" }],
-  ]) expect(() => parseJiuwenswarmEnvelope(lines(frames))).toThrow();
+    [{ ...first, payload: [] }, { ...result, sequence: 1 }],
+    [{ ...result, sequence: 0, output: 12 }],
+  ]) {
+    const value = await context("invalid-stream");
+    const { handle } = processHandle({ stdout: lines(frames) });
+    await expect(consumeJiuwenswarm(handle, value, "")).rejects.toMatchObject({ code: "SOLVER_PROTOCOL_INVALID" });
+  }
 });
 
 test.each([[31, 8], [12, 5]])("recovers checkpoint details on timeout (%i input, %i output)", async (inputTokens, outputTokens) => {
@@ -554,8 +563,6 @@ test("accepts nullable machine fields and falls back to visible text only when p
     await expect(consumeJiuwenswarm(processHandle({ stdout }).handle, value, "")).resolves
       .toMatchObject({ finalText: answer, usage: { totalTokens: 17 } });
   }
-  expect(() => parseJiuwenswarmEnvelope(lines([{ ...empty, payload: [] }, { ...result, sequence: 1 }]))).toThrow();
-  expect(() => parseJiuwenswarmEnvelope(lines([{ ...result, sequence: 0, output: 12 }]))).toThrow();
 });
 
 test("does not replay earlier tool preambles into the interrupted reasoning step", async () => {

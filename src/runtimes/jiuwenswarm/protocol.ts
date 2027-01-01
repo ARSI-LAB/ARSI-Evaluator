@@ -291,7 +291,7 @@ function envelopeReader() {
       }
       return inspect(value);
     },
-    finish(text: string, events: unknown[] = []): Envelope {
+    finish(text: string): Envelope {
       if (!request && !legacy) {
         if (!text.trim()) throw malformed("jiuwenswarm", "stdout is empty; no JSON envelope was produced");
         // Some older checkouts pretty-print a single envelope.
@@ -303,19 +303,9 @@ function envelopeReader() {
       if (!result) throw malformed("jiuwenswarm", request ? "missing JSONL result" : "stdout did not contain a JSON envelope");
       const ok = result.status === "completed" && result.exit_code === 0 && result.error == null;
       if (ok && result.output !== null) string(result.output, "result.output");
-      return { ok, events, result };
+      return { ok, events: [], result };
     },
   };
-}
-
-export function parseJiuwenswarmEnvelope(text: string): Envelope {
-  const reader = envelopeReader();
-  const events: unknown[] = [];
-  for (const line of text.split("\n")) {
-    const event = reader.line(line);
-    if (event) events.push(event);
-  }
-  return reader.finish(text, events);
 }
 
 function solveDeadline(signal: AbortSignal): PhaseTimeoutError | undefined {
