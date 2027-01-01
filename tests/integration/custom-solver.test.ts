@@ -6,7 +6,7 @@ import { resultDirectory } from "../../src/core/artifacts/artifacts.js";
 import { PINNED_NODE_IMAGE } from "../../src/infrastructure/containers/runtime-contract.js";
 import { join } from "node:path";
 import { expect, test, vi } from "vitest";
-import { Evaluator, resolveSolverRuntime, solverArgumentKind } from "../../src/index.js";
+import { Evaluator, lockHarnessRuntime, solverArgumentKind } from "../../src/index.js";
 import { parseRuntimeSource } from "../../src/runtimes/shared/runtime-source.js";
 import { nativeRuntimeInput, nativeAdapter } from "../../src/runtimes/shared/native-solver-source.js";
 import { NetworkRuntime } from "../../src/infrastructure/network/runtime.js";
@@ -248,9 +248,12 @@ test("the runtime selector uses the configured npm registry and resolves a concr
     .mockImplementation(async () => Response.json({ name: "@openai/codex", version: "0.171.0" }));
   try {
     await writeFile(networkConfigPath, "sources:\n  npm:\n    registry: https://registry.invalid\n");
-    expect(await resolveSolverRuntime("codex", "latest", { networkConfigPath })).toEqual({ version: "0.171.0" });
+    const target = { directory: root, destination: root, signal, networkConfigPath };
+    const config = { runtime: { version: "latest" } };
+    const lock = await lockHarnessRuntime({ ...target, solver: { name: "codex", config } });
+    expect(lock.config).toEqual({ version: "0.171.0" });
     expect(fetch.mock.calls[0]?.[0]).toBe("https://registry.invalid/@openai%2fcodex/latest");
-    await expect(resolveSolverRuntime("custom", "latest", { networkConfigPath })).rejects.toThrow(/runtime.path/);
+    await expect(lockHarnessRuntime({ ...target, solver: { name: "custom", config } })).rejects.toThrow(/runtime.path/);
   } finally {
     fetch.mockRestore();
     await rm(root, { recursive: true, force: true });

@@ -20,19 +20,18 @@ export async function runtimePath(directory: string, path: string) {
   return { path: await realpath(absolute), directory: stat.isDirectory() };
 }
 
-/** The legacy file digest was raw SHA-256. Its package digest included entry types but no modes. */
-export async function runtimeDigest(path: string, signal: AbortSignal, legacy = false, nested = false): Promise<string> {
+export async function runtimeDigest(path: string, signal: AbortSignal, nested = false): Promise<string> {
   signal.throwIfAborted();
   const info = await lstat(path);
   const hash = createHash("sha256");
   if (info.isFile()) {
     if (nested) hash.update("file");
-    if (!legacy) hash.update(String(info.mode & 0o111) + "\0");
+    hash.update(String(info.mode & 0o111) + "\0");
     for await (const block of createReadStream(path, { signal })) hash.update(block);
   } else if (info.isDirectory()) {
     hash.update("directory");
     for (const name of (await readdir(path)).sort())
-      hash.update(JSON.stringify([name, await runtimeDigest(join(path, name), signal, legacy, true)]));
+      hash.update(JSON.stringify([name, await runtimeDigest(join(path, name), signal, true)]));
   } else throw new TypeError("Locked runtime must contain ordinary files only");
   return hash.digest("hex");
 }

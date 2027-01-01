@@ -17,7 +17,6 @@ import {
 
 export const jiuwenswarmSource = projectSource({
   name: "jiuwenswarm",
-  legacyDefault: { source: "local" },
   inspectResources: inspect,
   checkout: env => env.JIUWENSWARM_CHECKOUT,
   async detect(root) {

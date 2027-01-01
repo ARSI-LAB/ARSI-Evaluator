@@ -1,5 +1,5 @@
 import { bootstrap } from "../../src/application/plugins/bootstrap.js";
-import { resolveSolverRuntime } from "../../src/application/solver-runtime.js";
+import { inspectHarnessRuntime, lockHarnessRuntime } from "../../src/index.js";
 import { loadConfig as loadExperiment } from "../../src/application/config.js";
 import { NetworkRuntime } from "../../src/infrastructure/network/runtime.js";
 import { frozenSource, latestNpm } from "../../src/runtimes/shared/latest.js";
@@ -226,7 +226,10 @@ test("public source resolution preserves the complete DeepAgents workspace when 
   await writeFile(join(library, "pyproject.toml"), '[project]\nname = "deepagents"\nversion = "0.7.15"\n');
   await writeFile(join(project, "build.py"), "raise Exception('must not execute during inspection')");
   vi.stubEnv("DEEPAGENTS_CHECKOUT", project);
-  await expect(resolveSolverRuntime("deepagents", "local")).resolves.toEqual({ path: await realpath(project) });
+  const selected = await inspectHarnessRuntime({
+    solver: { name: "deepagents", config: { runtime: { source: "local" } } }, directory: root, signal,
+  });
+  expect(selected.config).toEqual({ path: await realpath(project) });
 });
 
 test("a PATH binary in an npm platform package wins over a same-named launcher manifest", async () => {
@@ -277,7 +280,9 @@ test.each(['"<3.14,<3.15,>=3.11"', "'>=3.11'", '"&gt;=3.11"'])("latest reads quo
     '<a href="pre.whl">workswarm-0.2.14rc1-py3-none-any.whl</a>',
   ].join("\n")));
   try {
-    await expect(resolveSolverRuntime("jiuwenswarm", "latest")).resolves.toEqual({ version: "0.2.11" });
+    const root = await fixture();
+    const lock = await lockHarnessRuntime({ solver: { name: "jiuwenswarm" }, directory: root, destination: root, signal });
+    expect(lock.config).toEqual({ version: "0.2.11" });
     expect(fetch).toHaveBeenCalledOnce();
   } finally { fetch.mockRestore(); }
 });
@@ -295,9 +300,11 @@ test("DeepAgents accepts Simple API JSON and rejects a catalog with no stable no
     .mockResolvedValueOnce(Response.json({ files: excluded }))
     .mockResolvedValueOnce(Response.json({ files: {} }));
   try {
-    await expect(resolveSolverRuntime("deepagents", "latest")).resolves.toEqual({ version: "0.6.0" });
-    await expect(resolveSolverRuntime("deepagents", "latest")).rejects.toThrow("no stable release");
-    await expect(resolveSolverRuntime("deepagents", "latest")).rejects.toThrow("Invalid Python Simple API");
+    const root = await fixture();
+    const target = { solver: { name: "deepagents" }, directory: root, destination: root, signal };
+    expect((await lockHarnessRuntime(target)).config).toEqual({ version: "0.6.0" });
+    await expect(lockHarnessRuntime(target)).rejects.toThrow("no stable release");
+    await expect(lockHarnessRuntime(target)).rejects.toThrow("Invalid Python Simple API");
     expect(fetch).toHaveBeenCalledTimes(3);
   } finally { fetch.mockRestore(); }
 });

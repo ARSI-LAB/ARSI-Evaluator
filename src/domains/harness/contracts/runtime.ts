@@ -17,8 +17,6 @@ export type ProgramOperations = {
 
 /** A Solver may reuse the standard lock and export operations with its own discovery rules. */
 export type RuntimeSupport = {
-  /** Only used for a pre-SDK selector, never for new experiments. */
-  legacyDefault?: JsonObject;
   latest?(signal: AbortSignal, network: NetworkAccess): Promise<string | { version: string; releaseLock: JsonObject }>;
   /** Find immutable metadata for a specific release outside the bundled mapping. */
   pin?(version: string, signal: AbortSignal, network: () => Promise<NetworkAccess>): Promise<JsonObject | undefined>;

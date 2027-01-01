@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
 import { realpath } from "node:fs/promises";
 import { fingerprintConfig } from "../../../core/results/run-manifest.js";
-import { expectNonEmptyString, parseProtocolOptions } from "../../../core/validation/input.js";
+import { expectNonEmptyString, parseProtocolOptions, rejectUnknown } from "../../../core/validation/input.js";
 import { runtimeDigest, runtimePath, snapshotRuntime } from "../../../runtimes/shared/runtime-snapshot.js";
 import type {
   HarnessRuntimeLock, HarnessRuntimeOperations, HarnessRuntimeRequest, RuntimeTarget,
@@ -23,14 +23,8 @@ function changed(): never {
   throw new TypeError("Runtime selection changed since the original run");
 }
 
-function legacyProgram(previous: Config | undefined) {
-  return previous && (previous.schemaVersion === undefined ||
-    previous.state !== undefined && parseProtocolOptions(previous.state).legacyProgram === true);
-}
-
 function requested(request: RuntimeTarget<HarnessRuntimeRequest>, support: RuntimeSupport) {
-  const declared = request.solver.config?.runtime;
-  const value = declared === undefined && legacyProgram(request.previous) ? support.legacyDefault : declared;
+  const value = request.solver.config?.runtime;
   const config: Config = value === undefined ? (support.latest ? { version: "latest" } : {}) : parseProtocolOptions(value);
   if (config.path !== undefined)
     config.path = resolve(request.directory, expectNonEmptyString(config.path, "runtime.path"));
@@ -42,21 +36,14 @@ function requested(request: RuntimeTarget<HarnessRuntimeRequest>, support: Runti
 async function verifySaved(request: HarnessRuntimeRequest, config: Config, selector?: string) {
   const { previous, signal, solver } = request;
   if (!previous) return;
-  if (previous.schemaVersion === undefined) {
-    // Historical ARSI experiments stored the original selector and one file/tree digest.
-    const legacy = fingerprintConfig({ name: solver.name, path: config.path ?? null, source: config.source ?? null });
-    if (selector && (config.version !== undefined || previous.selector !== legacy)) changed();
-    const path = expectNonEmptyString(previous.path, "legacy program path");
-    if (await runtimeDigest(path, signal, true) !== previous.sha256)
-      throw new Error("Locked executable digest mismatch");
-    return { config: { ...recipe(config), path }, source: false };
-  }
-  if (previous.schemaVersion !== 1 || previous.solver !== solver.name ||
-      (selector && previous.selector !== selector)) changed();
+  if (previous.schemaVersion !== 1) throw new TypeError("Expected a complete schemaVersion 1 runtime lock");
+  const state = previous.state === undefined ? {} : parseProtocolOptions(previous.state);
+  rejectUnknown(state, ["candidateSource", "program"], "runtime lock state");
+  if (previous.solver !== solver.name || (selector && previous.selector !== selector)) changed();
   const saved = parseProtocolOptions(previous.config);
   if (fingerprintConfig(recipe(saved)) !== fingerprintConfig(recipe(config))) changed();
   const identity = parseProtocolOptions(previous.identity);
-  const source = previous.state !== undefined && parseProtocolOptions(previous.state).candidateSource === true;
+  const source = state.candidateSource === true;
   if (source) {
     if (fingerprintConfig(recipe(saved)) !== identity.digest) changed();
   } else if (saved.path !== undefined) {
@@ -71,7 +58,7 @@ async function verifySaved(request: HarnessRuntimeRequest, config: Config, selec
 }
 
 function verifyProgram(previous: Config | undefined, version: string | undefined, state: Config | undefined) {
-  if (previous?.schemaVersion !== 1) return;
+  if (!previous) return;
   const expected = parseProtocolOptions(previous.identity).version;
   if (expected !== undefined && expected !== version) changed();
   const saved = previous.state === undefined ? undefined : parseProtocolOptions(previous.state).program;
@@ -118,18 +105,14 @@ export function runtimeOperations(support: RuntimeSupport): HarnessRuntimeOperat
       return result;
     },
     async lock(request, network) {
-      const { solver, signal, candidateSource, previousConfig } = request;
+      // Never treat a config-only retry from an untyped caller as a first lock of latest.
+      if ("previousConfig" in request) throw new TypeError("Pass the complete runtime lock as previous");
+      const { solver, signal, candidateSource } = request;
       let selected = await inspect(request);
       const { selector } = selected;
-      if (!candidateSource && previousConfig) {
-        if (previousConfig.version !== undefined && selected.config.version !== "latest" &&
-            selected.config.version !== previousConfig.version) changed();
-        if (selected.config.version === "latest" && !previousConfig.version)
-          throw new TypeError("The prior experiment has no pinned runtime release");
-      }
       if (!candidateSource && selected.config.version === "latest") {
         if (!support.latest) throw new TypeError(solver.name + " has no published runtime");
-        const resolved = previousConfig ?? await support.latest(signal, await network());
+        const resolved = await support.latest(signal, await network());
         const runtime = typeof resolved === "string" ? { version: resolved } : resolved;
         if (typeof runtime.version !== "string" || runtime.version === "latest") throw new TypeError("Expected a pinned runtime release");
         selected = await inspect({ ...request, solver: { ...solver, config: { ...solver.config, runtime } } });
@@ -150,8 +133,6 @@ export function runtimeOperations(support: RuntimeSupport): HarnessRuntimeOperat
         lock.identity.digest = fingerprintConfig(recipe(config));
       } else {
         if (program?.state) lock.state = { program: program.state };
-        if (support.legacyDefault && legacyProgram(request.previous))
-          lock.state = { ...lock.state, legacyProgram: true };
         if (inspection.version) lock.identity.version = inspection.version;
         if (config.releaseLock !== undefined) lock.identity.digest = fingerprintConfig(config.releaseLock);
         if (typeof config.path === "string") {
@@ -163,7 +144,7 @@ export function runtimeOperations(support: RuntimeSupport): HarnessRuntimeOperat
           lock.identity.digest = await runtimeDigest(config.path, signal);
         }
       }
-      if (request.previous?.schemaVersion === 1 && fingerprintConfig(lock) !== fingerprintConfig(request.previous))
+      if (request.previous && fingerprintConfig(lock) !== fingerprintConfig(request.previous))
         changed();
       signal.throwIfAborted();
       return lock;
@@ -195,7 +176,7 @@ export function runtimeOperations(support: RuntimeSupport): HarnessRuntimeOperat
         ...(selected.inventory && (!saved || saved.source) && { inventory: selected.inventory }),
       });
       const digest = await runtimeDigest(copy.path, signal);
-      if (!sourceDirectory && request.previous?.schemaVersion === 1 &&
+      if (!sourceDirectory && request.previous &&
           digest !== parseProtocolOptions(request.previous.identity).digest)
         throw new Error("Exported runtime digest mismatch");
       return { runtime: { ...runtime, path: copy.file }, files: [{ path: copy.file, digest }],
