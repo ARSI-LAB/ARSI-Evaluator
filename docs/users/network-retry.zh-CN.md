@@ -2,7 +2,7 @@
 
 > [English](./network-retry.md) | 中文
 
-补测前，先查看 `manifest.json` 中的 `protocol.recovery`。如果是 `single-run`，例如绑定推理服务的压测，只能新开一次运行。允许恢复时，`arsi-evaluator retry` 会在原运行里重新执行有明确网络故障的任务，保留上一次的记录。有效零分、正常答错和有效的智能体超时都不会补测。
+补测前，先查看 `manifest.json` 中的 `protocol.recovery`。如果是 `single-run`，例如绑定推理服务的压测，只能新开一次运行。允许恢复时，`arsi-evaluator retry` 在原运行中补测[符合条件的任务](#哪些失败可以补测)，保留上一次的记录。有效零分、正常答错和有效的智能体超时都不会补测。
 
 ![图中区分原 Attempt 内的请求重试、响应截断且确认清理后的自动重跑，以及在原 Run 中创建新 Attempt 的手动补测](imgs/10-flowchart-network-retry.png)
 
@@ -40,7 +40,7 @@ arsi-evaluator retry --run <run-directory> --unit-id terminal-bench/example --re
 
 可用 Run ID 或结果目录指定原评测。ID 索引默认保存在 `~/.arsi-evaluator/runs/`，可用 `EVALUATOR_RUN_INDEX_DIR` 修改。跨主机复制结果后，请直接传结果目录。Ray Jobs 需要通过原网关操作远端 run，并保留原网关认证；下载到本机的结果副本不能直接代替远端 run。
 
-原评测仍在运行时，命令向原进程提交补测请求，其他题目继续执行；原评测已结束时，会在同一个 run 中恢复。`retry` 只选择符合条件的网络失败任务，`--resume` 则按续跑规则处理未完成任务。
+原评测仍在运行时，命令向原进程提交补测请求，其他题目继续执行；原评测已结束时，会在同一个 run 中恢复。默认只补测明确的网络故障。显式传入 `--unit-id` 还可补测[两类指定错误](#哪些失败可以补测)。`--resume` 按续跑规则处理未完成任务。
 
 准备数据或环境期间，请求可能显示 `pending`，调度就绪后处理；`accepted` 表示已受理，`rejected` 表示未受理，应按返回原因处理。
 

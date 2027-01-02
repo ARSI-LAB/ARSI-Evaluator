@@ -44,7 +44,7 @@ Evaluator 可以单独从 YAML 运行。与 ARSI 配合时，Application 管理�
 | [runtimes/](../../src/runtimes) | 保存特定外部程序的安装描述、调用桥接、输入输出协议和资源，如 Pi、DSH、Hermes、AgentX |
 | [infrastructure/](../../src/infrastructure) | 实现进程、Shell、容器、网络、数据下载、安装锁、IPC、传输和摘要读取等 I/O 能力 |
 
-core 的契约位于 `contracts/`；执行在 `execution/`，准备在 `preparation/`，恢复和补测资格在 `recovery/`，选题在 `selection/`，结果和来源规则在 `results/`，文件清单与轨迹在 `artifacts/`。完整目录树见[仓库目录结构](../../AGENTS.md#仓库目录结构)。
+core 的契约位于 `contracts/`；执行在 `execution/`，准备在 `preparation/`，恢复和补测资格在 `recovery/`，选题在 `selection/`，结果和来源规则在 `results/`，文件清单与轨迹在 `artifacts/`。按现象查找文件和回归用例，见[架构决策与源码地图](../../ARCHITECTURE.md)。
 
 使用模型的运行时可以发布 ATIF 轨迹。内核校验产物身份并建立文件清单，Harness 负责汇总多步用量。Tracer 读取当前结果和 ATIF 文档。原始 `session.jsonl` 仅供诊断。
 

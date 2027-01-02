@@ -1,54 +1,41 @@
-# Quick Start: Run Two Questions
+<a id="quick-start-run-two-questions"></a>
+
+# Running and scoring two GSM8K questions
 
 > English | [中文](./quick-start.zh-CN.md)
 
-Use your model API to solve two GSM8K questions and produce an offline report. Run commands from the Evaluator repository root.
+**Checking installation?** Stop after step 2. You need no model, API key, Docker or Ray.
+**Want a real report?** Continue through step 5. The run downloads data as needed and makes potentially billable model calls.
+Use an environment where SimpleAgent has permission to run tools locally.
 
-## 1. Install and Build
+<a id="1-install-and-build"></a>
 
-Complete the [installation guide](installation.md#install-from-source). This local example requires neither Docker nor Ray; the agent executes tools on your machine.
+## 1. Install and check the CLI
 
-Use the `arsi-evaluator` command registered during installation. Run the following commands from the same working directory so the generated configuration and result paths remain valid.
+[Install the CLI](installation.md#install-from-source) and work from the repository root of the same revision.
+Check that `arsi-evaluator --help` lists `inspect` and `run`.
+Use the [existing GSM8K playbook](../../playbook/gsm8k/gsm8k-quick-start.yaml) directly.
 
-## 2. Choose a Benchmark and Generate Configuration
+<a id="2-choose-a-benchmark-and-generate-configuration"></a>
+
+## 2. Inspect the example offline
+
+Run the following commands in Bash on Linux.
+The placeholder model name and endpoint apply only to this check. No API key is needed.
 
 ```bash
-arsi-evaluator benchmark list
-arsi-evaluator benchmark info gsm8k
-arsi-evaluator init --benchmark gsm8k --output first-run.yaml
+MODEL_NAME="docs-probe" MODEL_ENDPOINT="https://model.example.invalid/v1" \
+  arsi-evaluator inspect playbook/gsm8k/gsm8k-quick-start.yaml
 ```
 
-`list` shows available names, `info` shows default components, and `init` generates configuration. `init` fails rather than overwriting an existing file.
-
-Replace `first-run.yaml` with this complete configuration:
-
-```yaml
-services:
-  default:
-    model: ${MODEL_NAME}
-    base_url: ${MODEL_ENDPOINT}
-    api_key: ${MODEL_API_KEY}
-
-benchmark: gsm8k
-environment: local
-scheduler:
-  concurrency: 1
-run:
-  maxUnits: 2
-  timeoutSeconds: 300
-output:
-  directory: ./results/first-run
-```
-
-This selects GSM8K, default SimpleAgent, local execution, one concurrent task, and two questions. `timeoutSeconds` is the total per-task budget. Initial runtime installation and data reads add overhead beyond model response time.
-
-**Keep `environment: local` in this example.** The framework default is Docker; `init --benchmark gsm8k` does not select local execution automatically.
+Look for `gsm8k`, `simpleagent`, `local`, `maxUnits: 2` and `concurrency: 1` in the output.
+If you see `missing environment variable`, copy the entire command, including the trailing backslash on the first line.
+This command only resolves the built-in example’s configuration. Stop here if you only wanted to verify installation.
 
 ## 3. Set Model Variables
 
-Use a model service supporting OpenAI Chat Completions and tool calling. Set `MODEL_NAME` to an accepted model ID and `MODEL_ENDPOINT` to the API base URL, such as a URL ending in `/v1`, rather than a web chat page.
-
-Bash on Linux, WSL, or macOS:
+Choose a service that supports OpenAI Chat Completions and tool calling.
+Replace `MODEL_NAME` with a model ID the service accepts and `MODEL_ENDPOINT` with its API base URL, such as one ending in `/v1`.
 
 ```bash
 export MODEL_NAME="your-model-id"
@@ -58,59 +45,50 @@ printf '\n'
 export MODEL_API_KEY
 ```
 
-Windows PowerShell：
-
-```powershell
-$env:MODEL_NAME = "your-model-id"
-$env:MODEL_ENDPOINT = "https://your-model-service.example/v1"
-$modelKey = Read-Host "Model API key" -AsSecureString
-$env:MODEL_API_KEY = [System.Net.NetworkCredential]::new("", $modelKey).Password
-```
-
-Replace the example model and URL, then enter the key at the prompt. Keep `${MODEL_API_KEY}` in YAML rather than embedding a secret. Variables apply only to the current terminal and child processes; set them inside WSL when running there.
+Enter the API key at the prompt and leave `${MODEL_API_KEY}` in the YAML.
+Run the remaining commands in the same terminal.
 
 Without `maxTokens`, SimpleAgent using an explicit Chat Completions service sends no client output limit; the server decides. Server output or context limits may still truncate responses. See [model configuration](solvers.md#model-services-and-independent-judges).
 
 ## 4. Check, Then Run
 
 ```bash
-arsi-evaluator doctor first-run.yaml
-arsi-evaluator run first-run.yaml
+arsi-evaluator doctor playbook/gsm8k/gsm8k-quick-start.yaml
 ```
 
-`doctor` checks configuration, authentication references, tools and network access using temporary downloads and Docker build probes. It does not send model requests or execute tasks. `not-checked` means untested, not passed. Actual execution verifies model and data access.
+`doctor` can probe the network or download temporary files. It does not send questions or establish model access.
+Review any `not-checked` items. For failures, see [network troubleshooting](faq/network.md) and [error codes](reference/errors.md).
 
-`run` reads data and calls the model. Logs show preparation, solving, verification, and reporting. It prints a directory like this; `<RUN_ID>` is generated for this `run`:
+Once the endpoint is correct and you are ready to make real requests, run the following command.
 
-```text
-results/first-run/<RUN_ID>
+```bash
+arsi-evaluator run playbook/gsm8k/gsm8k-quick-start.yaml
 ```
-
-Remaining in preparation does not necessarily mean a hang: first use reads data and installs dependencies; Docker tasks may pull or build images. Inspect the latest phase and errors before retrying.
 
 ## 5. Open the Report
 
-Open `report.md`. Read `results.jsonl` for individual outcomes and `metrics/index.json` for category files. Harness attempts and evidence live under `tasks/`.
+Use the run directory printed by the CLI. The example defaults to `results/gsm8k/gsm8k-quick-start/<RUN_ID>/`.
+Initial downloads and setup take time. The `timeoutSeconds: 300` budget applies to each question.
 
-To regenerate the report later:
+| Where to look | What to verify |
+| --- | --- |
+| `report.md` | Both questions received valid assessments. Both can be wrong in a successful evaluation |
+| `manifest.json` | Check the two selected `units` and note the `runId` |
+| `results.jsonl` → the selected `result.json` for each question | `assessment.status` of `valid` means it was graded. `assessment.passed` of `true` means the answer was correct |
 
-```bash
-arsi-evaluator report results/first-run/<RUN_ID>
-```
-
-Replace `<RUN_ID>` with the actual directory name. Offline reporting needs no model key and does not rerun questions. Keep the complete result directory, rather than copying only `result.json`.
-
-Open `report.md` and confirm both tasks ran. For their answers and grades, check each attempt's `result.json` under `tasks/`. `assessment.status: valid` indicates a usable assessment. `assessment.passed: true` means a correct answer. See the [result guide](reference/results.md).
+If fewer than two were graded, use the [results guide](reference/results.md) to locate the failed attempt and evidence.
+Keep the entire directory to [rebuild the report](usage.md#resume-and-rebuild-reports) without model requests.
 
 ## 6. Resume After Interruption
 
-Keep the experiment configuration unchanged and use the same YAML:
+Keep the original configuration and model settings. Replace `RUN_ID` with the `runId` from `manifest.json`.
+Resuming can make additional model calls.
 
 ```bash
-arsi-evaluator run first-run.yaml --resume
+arsi-evaluator run playbook/gsm8k/gsm8k-quick-start.yaml --resume RUN_ID
 ```
 
-The command above assumes exactly one run in the output directory. With multiple runs, use `--resume <RUN_ID>`. Completed evaluations are skipped. The remaining tasks start new attempts from the beginning. Start a fresh run after changing the model, tasks or concurrency. See [resume requirements](usage.md#resume-and-rebuild-reports).
+Valid assessments are skipped. [Start a new run](usage.md#resume-and-rebuild-reports) if you change the model, questions or concurrency.
 
 ## Next Steps
 
@@ -119,5 +97,3 @@ The command above assumes exactly one run in the output directory. With multiple
 - [Terminal-Bench 4.0](quick-start/terminalbench.md): run Docker terminal tasks with existing YAML. See [Harbor](benchmarks/harbor.md) for Office, Code, Web, Security, and DeepSWE.
 - [AgentX performance](quick-start/agentx.md): configure long-context services, tokenizer, and collection, then check configuration and run a formal measurement.
 - [User guide](README.md): all capabilities and dedicated guides.
-
-[Artifact specification](reference/artifacts.md)

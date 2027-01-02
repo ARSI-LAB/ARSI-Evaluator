@@ -13,7 +13,7 @@
 | 预热 | `arsi-evaluator warmup experiment.yaml` | 准备镜像和运行时，跳过求解。 |
 | 正式评测 | `arsi-evaluator run experiment.yaml` | 执行选题并保存结果。 |
 | 续跑 | `arsi-evaluator run experiment.yaml --resume <run-id>` | 在原 run 执行未完成或无效任务。 |
-| 网络补测 | `arsi-evaluator retry --run <run-id-or-directory>` | 在原 run 定向补测有明确网络故障证据的无效题。 |
+| 定向补测 | `arsi-evaluator retry --run <run-id-or-directory>` | 默认选择网络故障。显式传 `--unit-id` 时还可补测[两类指定错误](../../../docs/users/network-retry.zh-CN.md#哪些失败可以补测)。 |
 | 重建报告 | `arsi-evaluator report <run-dir>` | 从保存的结果重建指标和 Markdown 报告，无需模型 API key。 |
 | 清理镜像 | `arsi-evaluator cleanup images experiment.yaml` | 默认预览，`--yes` 执行删除。仅在用户要求清理时执行删除。 |
 | Kernel 性能 | `arsi-evaluator run experiment.yaml` | 设置 `benchmark.config.operation: bench`，只测候选 Triton 耗时，无正确性分数。 |

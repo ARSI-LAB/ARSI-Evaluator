@@ -2,7 +2,7 @@
 
 > English | [中文](./network-retry.zh-CN.md)
 
-Check `protocol.recovery` in `manifest.json` first. For `single-run`, as in service-bound load tests, start a new run. Where recovery is supported, `arsi-evaluator retry` re-executes tasks with confirmed network failures within the original run and preserves earlier records. Valid zeros, wrong answers and valid agent timeouts are ineligible.
+Check `protocol.recovery` in `manifest.json` first. For `single-run`, as in service-bound load tests, start a new run. Where recovery is supported, `arsi-evaluator retry` re-executes [eligible tasks](#eligible-failures) within the original run and preserves earlier records. Valid zeros, wrong answers and valid agent timeouts are ineligible.
 
 ![Three recovery paths show request retry within the same attempt, automatic reruns after stream truncation and confirmed cleanup, and manual recovery into a new attempt in the same run](imgs/10-flowchart-network-retry.png)
 
@@ -40,7 +40,7 @@ Repeat `--unit-id` to select multiple tasks, or omit it to select all eligible n
 
 Select the original evaluation by Run ID or result directory. The ID index defaults to `~/.arsi-evaluator/runs/`, configurable with `EVALUATOR_RUN_INDEX_DIR`. After copying results to another machine, pass the directory directly. Ray Jobs still needs the original gateway and its authentication to operate on the remote run; a downloaded result copy cannot replace it.
 
-While the evaluation is running, the command submits recovery to the original process and other tasks continue. After it ends, recovery continues in the same run. `retry` selects eligible network failures; `--resume` handles unfinished tasks according to resume rules.
+While the evaluation is running, the command submits recovery to the original process and other tasks continue. After it ends, recovery continues in the same run. By default, `retry` selects only eligible network failures. Explicit `--unit-id` selection also allows [two other errors](#eligible-failures). Use `--resume` for unfinished tasks under the resume rules.
 
 Requests during data or environment preparation may show `pending` until scheduling is ready. `accepted` means the request was accepted; `rejected` requires following the reported cause.
 

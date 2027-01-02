@@ -42,7 +42,7 @@ Evaluator can run directly from YAML. For ARSI experiments, the Application owns
 | [runtimes/](../../src/runtimes) | Installation recipes, bridges, protocols, and assets for specific programs such as Pi, DSH, Hermes, and AgentX |
 | [infrastructure/](../../src/infrastructure) | Process, shell, container, network, download, installation lock, IPC, transfer, and provenance I/O |
 
-Within core, `contracts/` defines interfaces, `execution/` runs evaluations, `preparation/` prepares tasks, `recovery/` handles resume and retry eligibility, `selection/` selects tasks, `results/` owns result/source rules, and `artifacts/` handles file manifests and trajectories. See the [repository directory tree](../../AGENTS.md#仓库目录结构).
+Within core, `contracts/` defines interfaces, `execution/` runs evaluations, `preparation/` prepares tasks, `recovery/` handles resume and retry eligibility, `selection/` selects tasks, `results/` owns result/source rules, and `artifacts/` handles file manifests and trajectories. See the [architecture decisions and source map (Chinese)](../../ARCHITECTURE.md).
 
 Model runtimes may publish ATIF trajectories. Core verifies artifact identity and builds the file inventory. Harness aggregates usage across steps. Tracer reads current results and ATIF documents. Raw `session.jsonl` files provide diagnostics only.
 

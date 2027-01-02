@@ -1,10 +1,8 @@
 # Evaluator User Documentation
 
-See [Native subscription login](native-auth.md) for Codex, Claude Code, Kimi Code and BigModel on Local and local Docker.
-
 > English | [中文](./README.zh-CN.md)
 
-Start with [installation](installation.md), then choose an example from the three built-in domains.
+Start by [installing the CLI](installation.md), then choose an example by goal.
 
 | Question | Protocol | Try it |
 | --- | --- | --- |
@@ -14,9 +12,20 @@ Start with [installation](installation.md), then choose an example from the thre
 
 Start a run with `arsi-evaluator run <yaml>`. The `benchmark` selects the source of evaluation units. The `protocol` determines how to run each unit and assess its result. You can usually keep the benchmark’s default protocol and follow the [configuration guide](config.md) to fill in `evaluation`.
 
+## Existing configurations and results
+
+| Situation | Next step | Check |
+| --- | --- | --- |
+| Check built-in settings without calling a model | [Inspect configuration](usage.md#inspect-configuration) | Model, environment, sample size and output path |
+| A dataset or image failed to download | [Downloads](faq/downloads.md) · [Network](faq/network.md) | Identify the failing host and stage before changing proxies or containers |
+| A run stopped | [Resume or rebuild](usage.md#resume-and-rebuild-reports) | Original run ID, configuration and recovery policy |
+| A report shows zero | [Unit results](reference/results.md) · [Scoring](reference/scoring.md) | Check validity before interpreting the score |
+
+## Evaluation workflow
+
 ![The scheduler dispatches units, a built-in or custom protocol executes each attempt, and the framework saves results and publishes metrics and reports.](../../imgs/01-framework-project-overview-v2.png)
 
-`Custom` represents a domain supplied by a plugin. To load an external plugin, run `arsi-evaluator run <yaml> --patch <patch.yaml>`. To define your own workflow and metrics, see [Add an evaluation domain](../development/add-domain.en.md).
+`Custom` represents a domain supplied by a plugin. To load a trusted external plugin, run `arsi-evaluator run <yaml> --patch <patch.yaml>`. To define your own workflow and metrics, see [Add an evaluation domain](../development/add-domain.en.md).
 
 [Local datasets](local-datasets.md) · [Node.js SDK](sdk.md) · [Run with an agent](../../skills/arsi-evaluator/SKILL.md) · [Generate YAML interactively](../../skills/arsi-evaluator-setup/SKILL.md)
 
@@ -26,6 +35,8 @@ Start a run with `arsi-evaluator run <yaml>`. The `benchmark` selects the source
 
 | Goal | Guide |
 | --- | --- |
+| Subscription credentials | [Native login](native-auth.md) |
+| Check whether resources loaded | [Resource activation](resource-activation.md) |
 | YAML, profiles, defaults, and environment variables | [Configuration](config.md) |
 | Shared model gateways and direct services | [Magpie setup](gateways.md) |
 | Models, judges, SimpleAgent, DSH, and Dify | [Solvers and model services](solvers.md) |

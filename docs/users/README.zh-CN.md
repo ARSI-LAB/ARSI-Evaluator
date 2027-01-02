@@ -1,10 +1,8 @@
 # Evaluator 用户文档
 
-[原生订阅登录](native-auth.zh-CN.md)支持在 Local 和本机 Docker 使用 Codex、Claude Code、Kimi Code 和智谱 BigModel 官方认证。
-
 > [English](./README.md) | 中文
 
-先看[安装指南](installation.zh-CN.md)，再从三个内置评测领域中选择一个例子。
+首次使用先[安装 CLI](installation.zh-CN.md)，然后按评测目标选择示例。
 
 | 想知道什么 | 评测方式 | 从这里开始 |
 | --- | --- | --- |
@@ -14,9 +12,20 @@
 
 用 `arsi-evaluator run <yaml>` 启动实验。`benchmark` 选择评测来源，`protocol` 决定怎样执行和判定结果。通常可以沿用 Benchmark 预设的协议，按[配置指南](config.zh-CN.md)填写 `evaluation`。
 
+## 已有配置或结果
+
+| 当前情况 | 下一步 | 如何确认 |
+| --- | --- | --- |
+| 检查内置配置，不调用模型 | [检查实际配置](usage.zh-CN.md#查看实际配置) | 核对模型、环境、样本数和输出目录 |
+| 加载数据或镜像失败 | [下载问题](faq/downloads.zh-CN.md) · [网络排查](faq/network.zh-CN.md) | 根据失败的地址与阶段区分数据源、代理和容器问题 |
+| 运行中断 | [续跑与重建报告](usage.zh-CN.md#续跑与重建报告) | 核对原运行 ID、配置和恢复策略 |
+| 报告显示零分 | [逐题结果](reference/results.zh-CN.md) · [评分口径](reference/scoring.zh-CN.md) | 先看是否有效判分，再看答案和得分 |
+
+## 评测流程
+
 ![调度器分配评测对象，内置或自定义协议执行每次尝试，框架保存结果并生成指标和报告](../../imgs/01-framework-project-overview-v2.png)
 
-图中的 `Custom` 表示插件提供的评测领域。已有插件可用 `arsi-evaluator run <yaml> --patch <patch.yaml>` 加载。要自行定义流程和指标，请看[新增评测领域](../development/add-domain.md)。
+图中的 `Custom` 表示插件提供的评测领域。确认插件可信后，可用 `arsi-evaluator run <yaml> --patch <patch.yaml>` 加载。要自行定义流程和指标，请看[新增评测领域](../development/add-domain.md)。
 
 [本地数据集](local-datasets.zh-CN.md) · [Node.js SDK](sdk.zh-CN.md) · [让 Agent 运行评测](../../skills/arsi-evaluator/SKILL.md) · [通过问答生成配置](../../skills/arsi-evaluator-setup/SKILL.md)
 
@@ -26,6 +35,8 @@
 
 | 操作目标 | 文档 |
 | --- | --- |
+| 官方订阅认证 | [原生登录](native-auth.zh-CN.md) |
+| 指定资源是否生效 | [检查资源加载](resource-activation.zh-CN.md) |
 | YAML、Profile、默认值与环境变量 | [配置指南](config.zh-CN.md) |
 | 共享模型网关与直连混用 | [Magpie 接入](gateways.zh-CN.md) |
 | 模型、Judge、SimpleAgent、DSH 与 Dify | [Solver 与模型服务](solvers.zh-CN.md) |

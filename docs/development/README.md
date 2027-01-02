@@ -4,6 +4,18 @@
 
 本目录面向修改 Evaluator 或编写插件的开发者。安装、运行实验和故障处理见[用户文档](../users/README.zh-CN.md)。
 
+## 修改现有代码
+
+| 你要解决的问题 | 入口 |
+| --- | --- |
+| 判断改动是否影响公平性、计分、用量或复现 | [评测可信度](evaluation-integrity.md) |
+| 根据改动选择测试并说明证据范围 | [验收指南](verification.md) |
+| 从报错、配置或报告定位实现和回归测试 | [架构决策与源码地图](../../ARCHITECTURE.md) |
+| 确认插件注册、加载与实验基线 | [组件约束](component-rules.md) |
+| 排查程序锁、Docker 隔离和取消 | [运行时约束](runtime-rules.md) · [资源生命周期](resource-lifecycle.md) |
+| 排查网关、ATIF、超时和统计 | [结果与用量验收](result-rules.md) |
+| 选择验证范围、准备 PR 和检查合入条件 | [贡献指南](../../CONTRIBUTING.md) · [PR 模板](../../.github/pull_request_template.md) |
+
 ## 第一次新增组件
 
 | 你想做什么 | 从这里开始 | 需要深入时 |

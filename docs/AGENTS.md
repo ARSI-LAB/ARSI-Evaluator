@@ -1,6 +1,37 @@
 # 文档规范
 
-本文件规定文档组织与维护方式；开发流程、目录分工和提交格式见[根目录 AGENTS.md](../AGENTS.md)。
+本文件规定文档组织与维护方式；开发流程见[开发入口](../AGENTS.md)，提交与评审见[贡献指南](../CONTRIBUTING.md)。
+
+## 从任务找到维护位置
+
+| 发生了什么变化 | 核对依据 | 更新位置 |
+| --- | --- | --- |
+| 用户要安装或首次运行 | [依赖与构建](../package.json)、[真实示例](../playbook) | [安装](users/installation.zh-CN.md)、[入门](users/quick-start.zh-CN.md) |
+| 参数、默认值、配置检查有变化 | [命令定义](../src/cli/commands.ts)、[配置展开](../src/config/resolve.ts)、所选 Profile | [CLI](users/reference/cli.zh-CN.md)、[YAML 字段](users/reference/experiment-yaml.zh-CN.md) |
+| 判分、续跑、证据路径有变化 | [契约](../src/core/contracts)、[恢复](../src/core/recovery)、对应领域与 Store | [结果](users/reference/results.zh-CN.md)、[产物](users/reference/artifacts.zh-CN.md)、[评分](users/reference/scoring.zh-CN.md) |
+| 开发约束或模块边界有变化 | [依赖检查](../scripts/check-dependencies.mjs)、实现与测试 | [开发指南](development/README.md)及其专项规范 |
+
+## 在当前版本检索
+
+用 `node scripts/check-docs.mjs --index` 从根目录 Markdown、用户和开发指南生成 JSON Lines 标题索引。
+每行包含 `file`、`line` 和 `title`。追加关键词可按标题筛选，例如 `node scripts/check-docs.mjs --index "Token"`。
+索引直接读工作区，不写文件，排除历史实验和本地设计、任务记录。
+没有匹配时再用 `git grep -n -i Token -- docs/users docs/development` 检索正文，核对同版本实现后引用原文位置。
+
+## 编写与验收
+
+1. 从[用户索引](users/README.zh-CN.md)或[开发索引](development/README.md)定位主题。用当前检出版本的源码、示例和构建产物核对行为。版本不匹配或证据不足时写明缺口。
+2. 操作页聚焦一个目标，先给前提和预期结果，再给命令、可观察的成功条件及失败后的入口。新写正文尽量每句一行。区分离线检查、联网下载、模型调用、写入和删除。
+3. 首页、Skill 和 Agent 入口负责指路。已有示例直接引用，避免另抄配置或维护两份命令表。保留原链接和锚点，移动时更新引用并保留必要的旧入口。
+4. 在根目录运行 `node scripts/check-docs.mjs` 检查仓库内的行内链接、图片、Markdown 标题锚点、用户指南双语互链和同语言导航可达性。它不访问外部网址，也不执行文档中的命令。手动检查修改的外链与命令，核对脱敏输出和失败路径。
+5. 从用户原始问题出发，逐次点击到权威页面，再核对命令、权限边界与成功条件。例如“没有密钥能否检查配置”和“续跑多计了 Token 应先看哪个测试”。PR 中区分静态检查和实际运行。
+
+## 设计和任务记录
+
+设计写明目标、范围外事项、必须保留的行为和取舍理由。用失败场景解释约束，例如清理未确认时重用节点会影响下一题。
+任务写明输入、预期现象、实际证据和待验收条件。只有实现路径本身涉及契约时才将其列为验收条件。
+设计和任务记录有保留期，也可能仅存在于本地。将长期决策写入[架构说明](../ARCHITECTURE.md)或相应专项指南，将可回归的行为写入测试。
+PR 及长期文档应能独立阅读，避免依赖本地记录。
 
 ## 目录职责
 
@@ -33,7 +64,7 @@
 
 - 用户文档分工：根 README 介绍项目、能力、场景入口和成果；`users/README.md` 提供导航；`users/` 根目录保留安装、配置、Solver、日常操作、并发和补测等通用指南；`users/quick-start/` 提供场景入门，`users/benchmarks/` 说明题库与负载，`users/deployment/` 说明部署，`users/reference/` 保存命令、配置字段、结果格式、评分与错误码，`users/faq/` 按问题给出处理方法。`development/` 保存插件、Benchmark 开发和测试用法。`playbook/` 保存真实实验 YAML、配套配置和[实验直接引用的原生资源](../playbook/resources/README.md)。用户指南区分原生基线与显式加载资源的实验，说明额外资源及对应基线。运行示例不得依赖测试夹具。
 - 用户指南描述当前操作、结果和限制，不追加“本轮修复”“首版新增”、测试夹具执行过程或未来实现清单。同一 Benchmark 的场景、裁判和来源要求放在其指南；跨 Benchmark 的下载、平台和资源故障放在 FAQ。安装命令与配置事实各维护一处，其他入口引用。
-- 当前模块职责、依赖规则、调用顺序与资源所有权在 [development/architecture.md](development/architecture.md) 及其英文版维护。根 README 和开发索引提供入口，插件及 Benchmark 指南维护各自实现细节；根 AGENTS.md 保留代码放置与开发约束。架构变化时同步修改相关长期文档，不只更新会按保留期清理的 design/task，也不把历史验收数字复制到架构指南。
+- 当前模块职责、依赖规则、调用顺序与资源所有权在 [development/architecture.md](development/architecture.md) 及其英文版维护。根 README 和开发索引提供入口，插件及 Benchmark 指南维护各自实现细节；根 [AGENTS.md](../AGENTS.md) 指向专项约束，[源码与测试地图](../ARCHITECTURE.md) 按问题定位文件和回归测试。架构变化时同步修改相关长期文档，不只更新会按保留期清理的 design/task，也不把历史验收数字复制到架构指南。
 
 - 新设计使用 `YYYY-MM-DD-<主题>.md`；新任务使用 `YYYY-MM-DD-<类型>-<主题>.md`，同日需要区分时添加两位序号；主题使用简短英文 kebab-case。既有文件名保留。
 - 用户文档 `users/` 默认英文，使用 `xxx.md`；对应中文版本使用 `xxx.zh-CN.md`，两种语言提供互相切换的链接，导航链接保持对应语言。其他文档默认中文。文件使用 UTF-8、LF，以换行结束。使用相对链接；跨日期引用必须包含正确日期目录，过期材料使用具体 Git 提交链接。

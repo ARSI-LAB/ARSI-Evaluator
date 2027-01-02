@@ -5,9 +5,12 @@ description: Use when the user wants to run an ARSI-Evaluator benchmark without 
 
 # 交互式配置并运行 ARSI-Evaluator
 
+先核对目标 checkout 的 `git rev-parse HEAD` 和 `skills/arsi-evaluator-setup/SKILL.md`。若安装副本与目标版本不同，按目标版本的说明和本地构建 `node dist/cli.js` 操作。`--help` 无法证明版本一致。
+`--patch` 会加载并执行插件代码，包括发现题库、生成配置和 `inspect`。来源不明时只静态读取 patch 和引用的模块，确认可信后再执行。
+
 在 Evaluator 仓库根目录操作。用户不需要手写 YAML：先盘点当前版本原生支持的 Benchmark 和默认 Profile，再分批询问真正需要用户决定的信息，生成实验 YAML，按用户选择的模式执行 `inspect`、`doctor` 或 `run`，并在需要时补充 network YAML。
 
-通过 `npx skills add` 安装到其他项目时，本文件中的 `../../playbook/...` 和 `../../../docs/...` 是 Evaluator checkout 内的仓库路径，不是安装目录的相对路径；先定位 Evaluator 仓库根目录，再按这些路径读取。
+通过 `npx skills add` 安装到其他项目时，本文件中的 `../../playbook/...` 和 `../../docs/...` 是 Evaluator checkout 内的仓库路径，不是安装目录的相对路径；先定位 Evaluator 仓库根目录，再按这些路径读取。
 
 已有实验 YAML、只需要诊断或续跑时，使用 `arsi-evaluator` Skill，不要重复访谈。实验创建完成或运行结束后，后续诊断、结果分析和 retry/resume 同样交给 `arsi-evaluator`，本 Skill 不重复承担。
 
@@ -260,18 +263,18 @@ arsi-evaluator run <experiment.yaml> --patch <cordis.patch.yaml> --network <netw
 | 结论是否可用 | `assessment.status` | 分开统计有效、无效和没有数据的情况。有效零分保留 |
 | 实际测到了什么 | `assessment` 与 `result.payload` | 做题报成绩，压测按档列吞吐和延迟，算子按操作报告正确性、计时或采集结果 |
 | 资源和文件是否完整 | `cleanupStatus`、`collection` 和 `files.json` | 清理未确认时先核对资源，缺失的文件单列 |
-| 能否恢复 | `manifest.json` 中的 `protocol.recovery` | `single-run` 要重新开始。`resume` 可按原配置续跑。仅对符合[网络补测条件](../../docs/users/network-retry.zh-CN.md)的任务建议 `retry` |
+| 能否恢复 | `manifest.json` 中的 `protocol.recovery` | `single-run` 要重新开始。`resume` 可按原配置续跑。仅对符合[补测条件](../../docs/users/network-retry.zh-CN.md#哪些失败可以补测)的任务建议 `retry` |
 
 交付内容：
 
 - Run ID、结果目录和 `report.md` 路径。
 - 完成、失败、无效或跳过的任务数量及原因。
-- 网络补测或续跑命令（如适用）：`retry --run <run-id>`、`run <yaml> --resume <run-id>`。
+- 定向补测或续跑命令（如适用）：`retry --run <run-id>`、`run <yaml> --resume <run-id>`。
 - 用户导出过的密钥变量名；不要在结果中复述密钥值。
 
 交付完成后，后续诊断、结果分析和恢复操作交由 `arsi-evaluator` Skill 处理，本 Skill 不重复实现。
 
-需要预热任务镜像或运行时依赖时，先运行 `arsi-evaluator warmup <experiment.yaml> --progress plain`，确认 `failures` 为空且 `readyUnitIds` 覆盖所选任务，再执行 run。
+需要预热任务镜像或运行时依赖时，先运行 `arsi-evaluator warmup <experiment.yaml> --progress plain`，确认退出码为 `0`、就绪数等于所选任务数且失败数为零，再执行 run。
 
 ## 回退流程
 

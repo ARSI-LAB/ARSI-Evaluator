@@ -1,10 +1,14 @@
 # 怎样看懂一次评测
 
-[SWE-bench Pro Public V2](../benchmarks/swebench-pro.zh-CN.md) 以干净容器的复测成绩为准。`metrics/quality/patch-score.json` 同时列出初测、复测、无判分数量和待执行题数。
-
 > [English](./results.md) | 中文
 
 从命令打印的运行目录打开 `report.md`。想追查某一题、某档并发或某个算子时，先看 `manifest.json`，再看那一次尝试的 `result.json`。**程序跑完了、拿到了有效结果、答对了题，是三个不同的问题。**
+
+| 你看到的情况 | 下一步 |
+| --- | --- |
+| 零分或没有分数 | [核对一次尝试](#判断一次尝试)，先查 `assessment.status`，再读得分和错误 |
+| 用量和轨迹合计不同 | [核对 Token](#harness-的-token-统计)，区分最终结果、重试和能归属到步骤的请求 |
+| 报告缺失或运行中断 | [重建或续跑](#重建报告或继续运行)，先确认是否需要重新执行 |
 
 ## 找到文件
 
@@ -44,10 +48,14 @@ flowchart TD
     files.json
 ```
 
-- 按 `results.jsonl` 中的 `path` 打开框架选中的记录。查找全部尝试时，从 `manifest.units` 取得 `directory`，再用 `unitDirectory(manifest, unitId)`。
+- `results.jsonl` 中每个单元一行。`attemptCount` 记录尝试次数，`attemptId` 和 `path` 指向选中的尝试。尚未选中记录时，两者为 `null`，执行状态为 `pending`。
+- 查完整历史时，在 `manifest.json` 的 `units` 中找到 `id` 等于目标 `unitId` 的条目。用它的 `directory` 和清单中的 `protocol.root`，从运行目录打开 `<protocol.root>/<directory>/attempts/`。
+  每个尝试目录下的 `result.json` 保存该次记录。只看到分配信息时，不能推断已经判分或消耗为零。
 - 已选尝试的发布索引行可包含 `evidenceSha256`。它取已校验的 `result.json` 和 `files.json` 组成 `{record, files}`，计算规范化 JSON 的 SHA-256。单个文件的摘要另见文件清单。旧索引可能没有该字段。如需续跑[补丁复测](../benchmarks/swebench-pro.zh-CN.md)，请保留原发布目录。
 - 通过 `metrics/index.json` 的 `files` 查状态和相对路径，读取分类文件中的 `data`。`path: null` 表示没有对应文件。
 - `files.json` 记录文件、校验值和缺失项。`config.yaml` 是本次运行保存的脱敏配置。要修改实验，请改启动时用的原始 YAML。
+
+[SWE-bench Pro Public V2](../benchmarks/swebench-pro.zh-CN.md) 以干净容器的复测成绩为准。`metrics/quality/patch-score.json` 同时列出初测、复测、无判分数量和待执行题数。
 
 ## 判断一次尝试
 

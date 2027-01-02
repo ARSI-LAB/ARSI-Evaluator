@@ -1,5 +1,20 @@
 # 选择 Solver 和模型服务
 
+> [English](./solvers.md) | 中文
+
+本页讲 `harness` 如何选择模型和作答工具。题库决定任务和判分规则，`evaluation.solver` 决定谁来作答。第一次可用默认的 SimpleAgent。要压测服务，请看[推理负载配置](benchmarks/inference-workloads.zh-CN.md)。要测已有算子，请看[算子指南](benchmarks/kernel-npu.zh-CN.md)。
+
+按名称选择 Skill、插件、MCP 服务或子 Agent 的方法，见[资源启停](resource-activation.zh-CN.md)。
+
+| 我想做什么 | 从这里开始 |
+| --- | --- |
+| 第一次答题，或换成其他 Agent | [选哪一种 Solver](#选哪一种-solver) · [SimpleAgent](#simpleagent基于-pi) |
+| 设置 API、独立裁判或订阅登录 | [模型服务与独立裁判](#模型服务与独立裁判) · [官方登录](native-auth.zh-CN.md) |
+| 运行 Codex、Claude Code 或本机程序 | [Codex](#使用-codex) · [Claude Code](#使用-claude-code) · [选择来源](#选择运行时来源) |
+| 加载 Skill、插件或子 Agent | [原生资源](#原生-harness-资源) · [工具权限](#控制工具和网页访问) |
+
+## 凭据与资源边界
+
 服务的 `api_key` 只写环境变量引用，如 `${MODEL_API_KEY}`。订阅登录使用 `auth: native`，由官方程序在求解时使用。不要复制整个登录目录，也不要把认证内容写入构建参数、资源文件或源码。目录和列表会拦截已知登录文件名，但无法识别任意改名或嵌入代码的密钥。
 
 即使通过环境变量传入，`base_url` 也不能包含用户名、密码或认证查询参数。允许 `?api-version=2026` 等普通参数。SDK 的 `collectCredentialReferences` 检查可回放配置并返回变量名，不读取变量值。源码快照和资源检查覆盖 Claude 的 `oauth.dpapi` 及 Kimi 登录目录中的 `device_id`。
@@ -13,12 +28,6 @@ Pi 和 SimpleAgent 的 `pi.skills` 可以声明文件或目录。例如 `["./too
 SDK 调用方可通过 `solverArgumentKind` 区分解释器入口脚本和字面参数，用 `solverResourceFormat.resourceLocation` 将资源标识映射到快照路径。`resolveSolverResources` 的最后一个可选回调在发布资源缓存前检查包含禁用项的完整清单，抛出异常即可拒绝发布。
 
 选择 `services.<name>.auth: native` 时，Solver 使用官方登录，省略 `base_url`、`api_key`、`api`、`provider` 和 `gateway`。详见[原生订阅登录](native-auth.zh-CN.md)。
-
-> [English](./solvers.md) | 中文
-
-本页讲 `harness` 如何选择模型和作答工具。题库决定任务和判分规则，`evaluation.solver` 决定谁来作答。第一次可用默认的 SimpleAgent。要压测服务，请看[推理负载配置](benchmarks/inference-workloads.zh-CN.md)。要测已有算子，请看[算子指南](benchmarks/kernel-npu.zh-CN.md)。
-
-按名称选择 Skill、插件、MCP 服务或子 Agent 的方法，见[资源启停](resource-activation.zh-CN.md)。
 
 ## 避免重复覆盖原生设置
 
