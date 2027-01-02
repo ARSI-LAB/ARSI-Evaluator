@@ -2,7 +2,8 @@ import { executionAccess, privateAccess } from "../../src/core/validation/enviro
 import { testUnits } from "../fixtures/results/units.js";
 import { access, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { consumeCodex } from "../../src/runtimes/codex/protocol.js";
 import { expect, test } from "vitest";
 import { DockerEnvironment } from "../../src/plugins/environments/docker/environment.js";
 import { HarborShellVerifier } from "../../src/domains/harness/verifiers/shell.js";
@@ -19,6 +20,35 @@ import { unitDigest } from "../../src/core/artifacts/artifacts.js";
 const enabled = process.env.EVALUATOR_HARBOR_DOCKER_TESTS === "1";
 const base: EnvironmentSpec = { image: "node:24.22.1-bookworm-slim", workdir: "/app", runtime: [], initialFiles: [], network: "none" };
 const signal = () => AbortSignal.timeout(120_000);
+// Native events describe one call. The relay observes both HTTP responses.
+const usageFixture = `
+  import { createServer } from "node:http";
+  import { once } from "node:events";
+  import { startModelRelay } from "./model-relay.mjs";
+  const usage = { input_tokens: 10, output_tokens: 2, total_tokens: 12 };
+  let calls = 0;
+  const server = createServer((req, res) => {
+    calls++;
+    req.resume();
+    res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ usage }));
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const relay = await startModelRelay({ api: "openai-responses", baseUrl: "http://127.0.0.1:" + server.address().port + "/v1",
+    apiKey: "fixture", token: "local", captureUsage: true });
+  try {
+    for (let n = 0; n < 2; n++) {
+      const response = await fetch(relay.endpoint + "/responses", { method: "POST",
+        headers: { authorization: "Bearer local", "content-type": "application/json" }, body: "{}" });
+      if (!response.ok) throw Error("Relay failed");
+      await response.text();
+    }
+    if (calls !== 2) throw Error("Unexpected request count");
+    for (const event of [{ type: "turn.started" }, { type: "item.completed", item: { type: "agent_message", text: "ok" } },
+      { type: "turn.completed", usage }, { type: "evaluator.model_usage", ...relay.snapshot() }])
+      console.log(JSON.stringify(event));
+  } finally { relay.close(); server.closeAllConnections(); server.close(); }
+`;
 async function exec(session: EnvironmentSession, command: string) {
   return readProcess(await session.start({ executable: "bash", args: ["-c", command], cwd: session.workdir, env: {}, input: null }, signal()), signal());
 }
@@ -32,7 +62,9 @@ test.skipIf(!enabled).each(["shared", "separate"] as const)("Harbor Docker %s gr
     await writeFixture(dataset, {
       "tasks/example/task.toml": `${mode === "shared" ? "artifacts = []\n" : ""}[task]\nname="bench/example"\n[environment]\ndocker_image="${image}"\nworkdir="/workspace"\n[verifier]\nenvironment_mode="${mode}"\n`,
       "tasks/example/instruction.md": "Write /workspace/output/result.md.\n",
-      "tasks/example/tests/test.sh": (mode === "shared" ? 'test "$(cat /workspace/output/result.md)" = answer\n' : 'test ! -e /workspace/output/result.md\n') + 'printf \'{"reward":1}\' > /logs/verifier/reward.json\n',
+      "tasks/example/tests/test.sh": "set -eu\nhostname > /logs/verifier/hostname\n" +
+        (mode === "shared" ? 'test "$(cat /workspace/output/result.md)" = answer\n' : 'test ! -e /workspace/output/result.md\n') +
+        'printf \'{"reward":1}\' > /logs/verifier/reward.json\n',
     });
     value.components.benchmark = new HarborBenchmark(parseHarborConfig({ source: { kind: "local", path: dataset }, cacheDir: join(root, "cache") }));
     value.components.environment = new DockerEnvironment();
@@ -40,10 +72,14 @@ test.skipIf(!enabled).each(["shared", "separate"] as const)("Harbor Docker %s gr
     const refs = [];
     for await (const ref of value.components.benchmark.enumerate(source, signal())) refs.push(ref);
     const ref = refs[0]; if (!ref) throw new Error("Missing test task");
-    const solve = value.components.solver.solve.bind(value.components.solver);
-    value.components.solver.solve = async (input, session, context) => {
+    let solverHost = "";
+    value.components.solver.solve = async (_input, session, context) => {
+      solverHost = (await exec(session, "hostname")).stdout.trim();
       expect((await exec(session, "mkdir -p /workspace/output; printf answer > /workspace/output/result.md; echo solve-log")).code).toBe(0);
-      return solve(input, session, context);
+      await session.upload(resolve("src/runtimes/shared/assets/model-relay.mjs"), "/workspace/model-relay.mjs", context.signal);
+      const handle = await session.start({ executable: "node", args: ["--input-type=module", "-e", usageFixture],
+        cwd: session.workdir, env: {}, input: null }, context.signal);
+      return consumeCodex(handle, context, "fixture");
     };
     await value.components.store.create(value.config.experiment.output.directory, { ...storeRun, source, units: testUnits([ref.id]) }, {});
     const record = await runTask(onDemand({ runId: storeRun.runId, unitId: ref.id, attemptId: "first", ref, configFingerprint: storeRun.configFingerprint }),
@@ -52,7 +88,15 @@ test.skipIf(!enabled).each(["shared", "separate"] as const)("Harbor Docker %s gr
     expect(record.warnings ?? []).toEqual([]);
     const attempt = join(value.config.experiment.output.directory, storeRun.runId, "tasks", unitDigest(ref.id), "attempts/first");
     expect(JSON.parse(await readFile(join(attempt, "verifier/reward.json"), "utf8"))).toEqual({ reward: 1 });
-    await access(join(attempt, "agent/session.jsonl"));
+    const verifierHost = (await readFile(join(attempt, "verifier/hostname"), "utf8")).trim();
+    expect(solverHost).toBeTruthy();
+    expect(verifierHost).toBeTruthy();
+    expect(verifierHost === solverHost).toBe(mode === "shared");
+    expect(record.result).toMatchObject({ payload: { solve: { usage: { inputTokens: 20, outputTokens: 4, totalTokens: 24 },
+      observations: { tokenAccounting: { source: "model-relay", complete: true, requests: 2, reported: 2 } } } } });
+    expect(await readFile(join(attempt, "agent/session.jsonl"), "utf8")).toContain("turn.completed");
+    expect(JSON.parse(await readFile(join(attempt, "agent/trajectory.json"), "utf8")))
+      .toMatchObject({ final_metrics: { extra: { total_tokens: 24 } } });
     await expect(access(join(attempt, "artifacts/artifacts.tar"))).rejects.toMatchObject({ code: "ENOENT" });
   } finally { await value.dispose(); await rm(root, { recursive: true, force: true }); }
 }, 180_000);

@@ -2,18 +2,17 @@ import { classifyError } from "../../../core/errors/classify.js";
 import { EvaluatorError } from "../../../core/errors/evaluator-error.js";
 import { readProcess } from "../../../infrastructure/process/output.js";
 import { checkedPath } from "../../../core/artifacts/artifacts.js";
-import { expectRecord, rejectUnknown } from "../../../core/validation/input.js";
+import { expectRecord } from "../../../core/validation/input.js";
 import { lstat } from "node:fs/promises";
 import { join } from "node:path";
 import type { EnvironmentSession } from "../../../core/contracts/environment.js";
 import type { JsonValue } from "../../../core/contracts/task.js";
 import type { Verifier, VerificationTask, VerificationEvidence } from "../contracts/verifier.js";
 
-export function parseShellVerifierConfig(value: unknown): Record<string, never> {
-  const config = expectRecord(value, "harbor-shell");
-  rejectUnknown(config, [], "harbor-shell");
-  return {};
-}
+import { assetRoot, shellPlan, shellRuntime, type ShellConfig } from "./shell-assets.js";
+import type { PluginFactoryContext } from "../../../core/contracts/plugin.js";
+import { assessVerification } from "./shell-assessment.js";
+export { parseShellVerifierConfig } from "./shell-assets.js";
 
 export function parseRewardEvidence(text: string, format: "json" | "txt"): Record<string, number> {
   const value: unknown = format === "json" ? JSON.parse(text) : Number(text.trim());
@@ -28,7 +27,7 @@ export function parseRewardEvidence(text: string, format: "json" | "txt"): Recor
 
 // Check access as the actual verifier user. Never print configuration, paths or credentials.
 const runTests = [
-  "mkdir -p /logs/verifier && rm -f /logs/verifier/reward.json /logs/verifier/reward.txt || exit 1",
+  "mkdir -p /logs/verifier && rm -f /logs/verifier/reward.json /logs/verifier/reward.txt /logs/verifier/ctrf.json || { printf '%s' verifier-reset-failed; exit 47; }",
   "dependency_error() { printf '%s' verifier-dependency-unreadable; exit 46; }",
   'case "$PIP_CONFIG_FILE" in /*) [ -r "$PIP_CONFIG_FILE" ] && [ ! -d "$PIP_CONFIG_FILE" ] || dependency_error ;; esac',
   // Only local absolute paths are checked. Disable glob expansion of environment values.
@@ -38,10 +37,19 @@ const runTests = [
   '    case "$location" in /*) [ -r "$location" ] && { [ ! -d "$location" ] || [ -x "$location" ]; } || dependency_error ;; esac',
   "  done",
   ") || exit 46",
-  "bash /tests/test.sh > /logs/verifier/test-stdout.txt 2> /logs/verifier/test-stderr.txt",
+  // Let the kernel honor the task's shebang, including interpreter flags.
+  "if [ ! -x /tests/test.sh ]; then chmod u+x /tests/test.sh || { printf '%s' verifier-script-inaccessible; exit 48; }; fi",
+  "/tests/test.sh > /logs/verifier/test-stdout.txt 2> /logs/verifier/test-stderr.txt",
 ].join("\n");
 
 export class HarborShellVerifier implements Verifier {
+  readonly runtime?: ReturnType<typeof shellRuntime>;
+  constructor(private readonly config: ShellConfig = {}, private readonly ctx?: PluginFactoryContext) {
+    if (config.plans?.some(plan => plan.assets.length)) {
+      if (!ctx) throw new TypeError("Missing verifier dependency context");
+      this.runtime = shellRuntime(config, ctx, this);
+    }
+  }
   async prepare(task: VerificationTask, signal: AbortSignal): Promise<JsonValue> {
     signal.throwIfAborted();
     if (task.importPath !== undefined) throw new Error("Task declares a Python verifier; select a Python Verifier component");
@@ -75,7 +83,41 @@ export class HarborShellVerifier implements Verifier {
     const run = async (command: string, environment: Record<string, string> = {}) => readProcess(await session.start({
       executable: "bash", args: ["-c", command], cwd: session.workdir, env: environment, input: null,
     }, active), active);
-    const exit = await run(runTests, env as Record<string, string>);
+    const plan = shellPlan(this.config, value);
+    for (const a of plan?.assets ?? []) {
+      if (!this.ctx) throw new Error("Missing verifier dependency context");
+      try {
+        const root = assetRoot + "/" + a.name;
+        await session.upload(this.ctx.resolvePath(a.cache), root, active);
+        if (a.requiredFiles) {
+          const probe = await readProcess(await session.start({
+            executable: "bash", args: ["-ec",
+              'for f do test -f "$f"; test ! -L "$f"; test -r "$f"; done', "cache-check",
+              ...a.requiredFiles.map(path => root + "/" + path)],
+            cwd: session.workdir, env: {}, input: null,
+          }, active), active);
+          if (probe.code !== 0 || probe.signal !== null) throw new Error("Required verifier file unavailable");
+        }
+        if (a.links.length) {
+          const args = a.links.flatMap(l => [root + "/" + l.target, root + "/" + l.path]);
+          const installed = await readProcess(await session.start({
+            executable: "bash", args: ["-ec",
+              'while [ "$#" -gt 0 ]; do test -d "$1"; ln -sT -- "$1" "$2"; shift 2; done', "cache-install", ...args],
+            cwd: session.workdir, env: {}, input: null,
+          }, active), active);
+          if (installed.code !== 0 || installed.signal !== null) throw new Error("Cache link installation failed");
+        }
+      } catch (cause) {
+        active.throwIfAborted();
+        throw new EvaluatorError(a.kind === "dataset" ? "VERIFIER_DATASET_UNAVAILABLE" : "VERIFIER_DEPENDENCY_FAILED",
+          "Private verifier asset installation failed: " + a.name, {}, { cause });
+      }
+    }
+    const exit = await run(runTests, { ...plan?.env, ...env } as Record<string, string>);
+    if (exit.code === 47 && exit.stdout === "verifier-reset-failed")
+      throw new EvaluatorError("VERIFY_EXEC_FAILED", "Cannot clear stale verifier evidence before testing");
+    if (exit.code === 48 && exit.stdout === "verifier-script-inaccessible")
+      throw new EvaluatorError("VERIFY_EXEC_FAILED", "Verifier cannot execute the task test script");
     if (exit.code === 46 && exit.stdout === "verifier-dependency-unreadable")
       throw new EvaluatorError("ENV_RUNTIME_ASSET_MISSING", "Verifier cannot access a configured local pip dependency. Check PIP_CONFIG_FILE and PIP_FIND_LINKS permissions for the verifier user.");
     if (exit.signal !== null) throw new Error(`Verifier was terminated: ${exit.signal}`);
@@ -95,7 +137,10 @@ export class HarborShellVerifier implements Verifier {
     const newline = reward.stdout.indexOf("\n");
     const format = reward.stdout.slice(0, newline);
     if (newline < 0 || (format !== "json" && format !== "txt")) throw new Error("Invalid reward retrieval protocol");
-    return { rewards: parseRewardEvidence(reward.stdout.slice(newline + 1), format),
-      details: { format, exitCode: exit.code, scoreFile: `verifier/reward.${format}`, scoring: "task-native" } };
+    const rewards = parseRewardEvidence(reward.stdout.slice(newline + 1), format);
+    const report = await run('f=/logs/verifier/ctrf.json; if [ -f "$f" ] && [ ! -L "$f" ] && [ "$(wc -c < "$f")" -le 1048576 ]; then cat -- "$f"; fi');
+    const diagnostic = Object.values(rewards).includes(0)
+      ? (await run("tail -c 32768 /logs/verifier/test-stderr.txt /logs/verifier/test-stdout.txt")).stdout : "";
+    return assessVerification(rewards, format, exit.code, report.stdout, diagnostic, plan?.requireCtrf === true);
   }
 }

@@ -29,7 +29,14 @@ export async function clearStepOutputs(root: string): Promise<void> {
   const present = new Set(await readdir(root));
   for (const name of stepDirectories) if (present.has(name)) {
     // Keep bind-mounted directory inodes; only remove their contents.
-    for (const child of await readdir(await checkedPath(root, name))) await rm(join(root, name, child), { recursive: true, force: true });
+    for (const child of await readdir(await checkedPath(root, name), { withFileTypes: true })) {
+      const path = join(root, name, child.name);
+      // The /logs bind also contains Docker's nested mount points. Removing
+      // either directory hides the corresponding live mount until restart.
+      if (name === "logs" && child.isDirectory() && ["agent", "verifier"].includes(child.name)) {
+        for (const entry of await readdir(path)) await rm(join(path, entry), { recursive: true, force: true });
+      } else await rm(path, { recursive: true, force: true });
+    }
   }
 }
 

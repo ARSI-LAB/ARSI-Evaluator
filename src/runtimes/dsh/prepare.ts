@@ -246,6 +246,7 @@ export async function prepareDsh(
           signal.throwIfAborted();
           return start({ executable: node, args: [path(runtime.root, "dsh-multimodal-runner.mjs")], cwd: session.workdir,
             env: { ...env, [DSH_AUTH_ENV]: preparation.auth.value }, inheritEnv: false,
+            privateEnv: [DSH_AUTH_ENV],
             input: Buffer.from(JSON.stringify({ dsh, home, profile, relay, key: context.key, patches: [...attemptOverlays, sdkOverlay],
               moduleBase: local && preparation.localDsh ? preparation.localDsh.entry
                 : path(runtime.root, preparation.dshSdkBase ?? "package.json"),
@@ -260,6 +261,7 @@ export async function prepareDsh(
               ...attemptOverlays.flatMap(overlay => ["--patch", overlay]), "--json"],
             cwd: session.workdir,
             env: { ...env, [DSH_AUTH_ENV]: preparation.auth.value, EVALUATOR_DSH_OUTPUT_DIR: session.executionOutputDir },
+            privateEnv: [DSH_AUTH_ENV],
             inheritEnv: false,
             input: Buffer.from(input.prompt),
           },

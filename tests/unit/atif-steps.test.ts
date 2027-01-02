@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { expect, test } from "vitest";
 import { archiveStep, clearStepOutputs, combineStepTrajectories, sumStepSolves } from "../../src/domains/harness/execution/step-evidence.js";
@@ -31,7 +31,13 @@ test("multi-step attempts keep independent documents and combine numbered steps 
       await archiveStep(root, record, step);
       expect((await readAtif(join(root, step.evidencePath), record.key, "agent/trajectory.json"))?.trajectory_id).toBe(record.key.attemptId + "/" + step.evidencePath);
       record.steps.push(step);
+      const mount = join(root, "logs", "verifier");
+      await mkdir(mount, { recursive: true });
+      const before = await stat(mount);
+      await writeFile(join(mount, "reward.txt"), "1");
       await clearStepOutputs(root);
+      expect(await readdir(mount)).toEqual([]);
+      expect((await stat(mount)).ino).toBe(before.ino);
     }
     record.solve = sumStepSolves(record.steps);
     expect(await combineStepTrajectories(root, record)).toBe(true);

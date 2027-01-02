@@ -58,6 +58,8 @@ Recovery is blocked while a task is still running or resource release is unconfi
 
 For a named `--unit-id`, one failed attempt with only a solve-stage `SOLVER_PROCESS_CRASHED` or verify-stage `ENV_RUNTIME_ASSET_MISSING` also qualifies after cleanup. Fix the cause before requesting a retry. Neither automatic retries nor unfiltered requests include these failures.
 
+For a stopped local run, use `arsi-evaluator retry --run <directory> --error-code VERIFIER_DATASET_UNAVAILABLE`. The command takes the run lock to select eligible current attempts, intersects the selection with any `--unit-id` filters and submits the resulting IDs. No matches means no request. For Ray Jobs or an active run, use explicit IDs from `data.verification.retryByCause` in `metrics/quality/harbor-score.json`. Eligibility and cleanup checks still apply. The four additional codes are `ENV_SERVICE_STATE_LOST`, `VERIFIER_DEPENDENCY_FAILED`, `VERIFIER_DATASET_UNAVAILABLE` and `VERIFIER_RESULT_INCOMPLETE`. They require explicit selection. A review flag alone never authorizes retrying a valid zero. Each retry creates a separate attempt. See [verifier setup](benchmarks/terminalbench.md#shell-verifier-readiness-and-scores).
+
 First confirm `protocol.recovery` is `resume` in `manifest.json`. The current attempt must have no valid assessment, no cancellation and confirmed cleanup. For network recovery, all errors must have code `NETWORK_FAILURE`, with recognizable network evidence in at least one. A task that was graded successfully after a network error is ineligible.
 
 | Operation | Eligible evidence | Ineligible evidence |

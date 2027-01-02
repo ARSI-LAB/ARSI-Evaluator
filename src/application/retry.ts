@@ -9,6 +9,8 @@ import type { RunManifest } from "../core/contracts/result.js";
 import { gatewayRun, locateRun } from "../infrastructure/filesystem/run-index.js";
 import { submitRetry, controlTransaction } from "./retry-control/mailbox.js";
 import { assertResumable } from "../core/recovery/resume.js";
+import { isErrorCode } from "../core/errors/registry.js";
+import { LocalRunStore } from "../plugins/stores/local.js";
 import { matchesRetrySelection } from "../core/recovery/manual-retry.js";
 import { identifyNetworkFailure } from "../core/errors/network-failure.js";
 import { loadSavedConfig } from "./config.js";
@@ -32,10 +34,13 @@ async function requireCredentialReferences(path: string): Promise<void> {
     throw new Error("Original run used a runtime-only credential without an environment reference");
 }
 
-export async function retryRun(options: { networkConfigPath?: string; run: string; unitIds: string[]; requestId?: string; reason?: string },
+export async function retryRun(options: { networkConfigPath?: string; run: string; unitIds: string[]; errorCode?: string; requestId?: string; reason?: string },
   signal: AbortSignal, log: (text: string) => void, onProgress?: ProgressListener): Promise<number> {
+  const code = options.errorCode;
+  if (code !== undefined && !isErrorCode(code)) throw new TypeError("Unknown retry error code");
   const gateway = await gatewayRun(options.run);
   if (gateway) {
+    if (code !== undefined) throw new TypeError("Ray Jobs retries require explicit unit IDs for cause selection");
     await requireCredentialReferences(gateway.gatewayConfig);
     const config = await loadSavedConfig(gateway.gatewayConfig, process.env, { network: await loadNetworkConfig(options.networkConfigPath), configDirectory: gateway.configDirectory, ...(gateway.patchPath ? { patchPath: gateway.patchPath } : {}) });
     const registry = await openPluginRegistry(gateway.patchPath, { plugins: gateway.plugins.map(plugin => plugin.id) });
@@ -61,6 +66,24 @@ export async function retryRun(options: { networkConfigPath?: string; run: strin
   });
   const manifest = JSON.parse(manifestText) as RunManifest;
   assertResumable(manifest);
+  if (code !== undefined) {
+    // Resolve against authoritative attempts with the writer lock. Never send
+    // an empty filter to the mailbox, where [] means all eligible retries.
+    const store = new LocalRunStore();
+    try {
+      await store.open(directory);
+      const snapshot = await store.snapshot();
+      const unitIds = snapshot.records.filter(record =>
+        record.errors.some(error => error.code === code) &&
+        matchesRetrySelection(record, options.unitIds.length ? options.unitIds : [record.key.unitId]))
+        .map(record => record.key.unitId);
+      if (!unitIds.length) {
+        log("No eligible current attempts for " + code + ". No retry submitted.");
+        return 0;
+      }
+      options = { ...options, unitIds };
+    } finally { await store.close(); }
+  }
   await requireCredentialReferences(savedConfig);
   const configDirectory = manifest.pluginRuntime?.configDirectory ?? dirname(directory);
   const patchPath = manifest.pluginRuntime?.patchPath;
@@ -88,7 +111,7 @@ export async function retryRun(options: { networkConfigPath?: string; run: strin
     await components.store.open(directory);
     const snapshot = await components.store.snapshot();
     const selected = snapshot.records.filter(record => matchesRetrySelection(record, options.unitIds));
-    const sourceFailure = !snapshot.run.source && snapshot.run.failure?.code === "NETWORK_FAILURE" && identifyNetworkFailure([
+    const sourceFailure = code === undefined && !snapshot.run.source && snapshot.run.failure?.code === "NETWORK_FAILURE" && identifyNetworkFailure([
       snapshot.run.failure, ...(snapshot.run.failure.causes ?? []),
     ], { phase: "prepare", component: "source" }) !== null;
     await components.store.close();

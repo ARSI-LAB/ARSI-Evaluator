@@ -46,8 +46,9 @@ test.skipIf(!enabled).each(combinations)("solve user %s and grading user %s use 
   await writeFile(join(root, "instruction.md"), "Write the answer into the workspace.\n");
   await mkdir(join(root, "tests"), { mode: 0o700 });
   await writeFile(join(root, "tests", "test.sh"),
-    `set -eu\ntest "$(id -un)" = ${verify}\ntest "$(stat -c '%u:%a' /workspace/private)" = 0:700\ntest "$(stat -c '%u:%a' /tests/test.sh)" = "$(id -u):600"\nprintf '1\n' > /logs/verifier/reward.txt\n`,
+    `set -eu\ntest "$(id -un)" = ${verify}\ntest "$(stat -c '%u:%a' /workspace/private)" = 0:700\ntest "$(stat -c '%u:%a' /tests/test.sh)" = "$(id -u):700"\ntest "$(stat -c '%u:%a' /tests/private-data)" = "$(id -u):600"\nprintf '1\n' > /logs/verifier/reward.txt\n`,
     { mode: 0o600 });
+  await writeFile(join(root, "tests", "private-data"), "fixture", { mode: 0o600 });
   const input = join(root, "input");
   await writeFile(input, "private input", { mode: 0o600 });
   const task = await loadGenericHarborTask(root, root, "example", parseHarborConfig({

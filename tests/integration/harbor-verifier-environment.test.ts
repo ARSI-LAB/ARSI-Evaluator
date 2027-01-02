@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
@@ -10,7 +10,7 @@ import { writeFixture } from "../fixtures/dataset-tasks.js";
 
 const roots: string[] = [];
 const signal = () => AbortSignal.timeout(30_000);
-afterEach(async () => { await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))); });
+afterEach(async () => { await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true, maxRetries: 6 }))); });
 
 async function prepare(options: { verifier?: string; files?: Record<string, string> } = {}) {
   const root = await mkdtemp(join(tmpdir(), "harbor-verifier-environment-"));
@@ -142,9 +142,14 @@ test.each([
   const { spawnSync } = await import("node:child_process");
   const { root } = await prepare();
   const start: EnvironmentSession["start"] = async command => {
-    const script = command.args[1]?.replaceAll("/logs/verifier", join(root, "verifier")).replaceAll("/tests/test.sh", join(root, "tests/test.sh"));
+    const script = command.args[1]?.replaceAll("/logs/verifier", "./verifier").replaceAll("/tests/test.sh", "./tests/test.sh");
     if (!script) throw new Error("Missing verification command");
-    const output = spawnSync("bash", ["-c", script], { env: command.env });
+    // The Windows bash shim forwards only WSLENV entries. Use cwd to avoid
+    // interpreting the host drive and backslashes as part of a Linux path.
+    await writeFile(join(root, "probe.sh"), script + "\n");
+    const output = spawnSync("bash", ["-c", "bash ./probe.sh"], { cwd: root, env: {
+      ...command.env, ...(process.platform === "win32" && { WSLENV: Object.keys(command.env).join(":") }),
+    } });
     expect(output.stdout.toString()).toBe("verifier-dependency-unreadable");
     return { stdout: (async function* () { yield output.stdout; })(), stderr: (async function* () { yield output.stderr; })(),
       done: Promise.resolve({ code: output.status, signal: output.signal }), async stop() {} };

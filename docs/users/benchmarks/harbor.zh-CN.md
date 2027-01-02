@@ -104,7 +104,7 @@ Compose 同时声明 image 和 build 时只选择 image，不要求未采用的�
 
 接入者只需让 Profile 指向包含镜像声明的官方任务数据：`source.kind` 可使用 archive、github 或 local；发布归档用 URL、SHA-256 和 root 固定。任务包已声明上述镜像字段时无需额外代码；没有镜像声明时沿用构建路径。框架不根据 Benchmark 名称猜测 Docker Hub 标签，也不将来源下载失败等同于“没有镜像”。仅在独立清单中提供镜像、没有写回标准任务数据的上游发布格式，需要先在数据适配层增加该格式的明确映射。
 
-未声明独立验证环境时采用 shared 模式，保留任务文件系统；声明 `verifier.environment` 或 `environment_mode = "separate"` 时创建独立验证环境。验证环境按上表选择镜像或构建定义；只声明 separate 也会发现私有环境定义。独立验证默认继承任务 CPU、内存、存储和平台约束，可在 `verifier.environment` 覆盖。私有构建上下文只供验证环境使用；专属 Shell 验证镜像应内置 `/tests/test.sh`，框架不再上传测试覆盖它；共享与回退环境继续在验证阶段上传测试。求解进程结束后执行 `verifier.collect`，共享和独立模式均归档声明的 `artifacts`，独立模式还将其恢复到验证环境。产物目前支持互不重叠的绝对文件或目录路径；声明的产物按 Harbor 语义允许缺失：缺失项保存在归档清单中并输出 `ARTIFACT_COLLECTION_INCOMPLETE` 警告，仍继续执行官方验证器，由其决定奖励；不会补造文件或分数。恢复时跳过缺失项，保留验证镜像原有文件。读取权限、传输、摘要或路径安全错误仍中止，不能被当作普通缺失忽略。Docker 阶段切换会清理求解进程及其脱离的子进程；当前实现保留文件系统，不保证 Agent 启动的后台服务继续运行。
+未声明独立验证环境时采用 shared 模式，保留任务文件系统；声明 `verifier.environment` 或 `environment_mode = "separate"` 时创建独立验证环境。验证环境按上表选择镜像或构建定义；只声明 separate 也会发现私有环境定义。独立验证默认继承任务 CPU、内存、存储和平台约束，可在 `verifier.environment` 覆盖。私有构建上下文只供验证环境使用；专属 Shell 验证镜像应内置 `/tests/test.sh`，框架不再上传测试覆盖它；共享与回退环境继续在验证阶段上传测试。求解进程结束后执行 `verifier.collect`，共享和独立模式均归档声明的 `artifacts`，独立模式还将其恢复到验证环境。产物目前支持互不重叠的绝对文件或目录路径；声明的产物按 Harbor 语义允许缺失：缺失项保存在归档清单中并输出 `ARTIFACT_COLLECTION_INCOMPLETE` 警告，仍继续执行官方验证器，由其决定奖励；不会补造文件或分数。恢复时跳过缺失项，保留验证镜像原有文件。读取权限、传输、摘要或路径安全错误仍中止，不能被当作普通缺失忽略。Docker shared 在同一容器中验证，正常交接保留后台服务。私有测试延迟上传，上传后同容器的高权限进程可以接触测试和日志。强隔离需要 separate。
 
 交付文件只按显式声明收集，不会自动附加 `/logs/artifacts`。任务未声明顶层 `artifacts` 且接入配置没有提供收集路径时，不收集交付文件，也不因某个猜测的目录不存在而警告；`artifacts = []` 显式关闭交付文件收集。共享容器中的 grader 仍可读取模型按题目要求生成的文件；独立验证环境也可以在没有文件传输时正常启动。日志、轨迹和评分结果继续保存，未配置交付文件收集不代表模型没有生成文件。
 
@@ -124,7 +124,7 @@ Compose 同时声明 image 和 build 时只选择 image，不要求未采用的�
 
 ![Local 与 Docker 的执行能力，以及 Docker 求解停止后的 shared 和 separate 验证路径](../imgs/06-framework-environment-isolation.png)
 
-图中 shared 和 separate 是两种可选模式。shared 保留任务文件系统并切换到验证阶段；separate 按声明导出状态，确认求解环境回收后再创建验证环境。模型网关按所选网络策略提供通路，Local 不提供 Docker 的容器隔离能力。
+图中 shared 和 separate 是两种可选模式。shared 在原容器保留任务文件系统和运行中的服务；separate 按声明导出状态，确认求解环境回收后再创建验证环境。模型网关按所选网络策略提供通路，Local 不提供 Docker 的容器隔离能力。
 
 网络策略分别来自 `[environment]` 基线、`[agent]` 覆盖和 `[verifier]` 覆盖；独立验证环境优先采用 `[verifier.environment]` 基线，没有时继承原 `[environment]`，不继承 agent 覆盖。支持 `public`、`no-network` 和 `allowlist`。以下示例为求解阶段设置域名允许列表，并在验证阶段禁用网络。
 
@@ -139,7 +139,7 @@ network_mode = "no-network"
 
 `allowed_hosts` 仅能用于显式声明 `allowlist` 的同一段；省略或空数组禁止任务外网访问。精确域名不包含子域名，`*.example.org` 仅包含子域名，根域名须另列。支持 HTTP/HTTPS：Docker 任务容器保持隔离，通过受控代理访问允许域名；模型 API 使用单独的 origin/path 受限通路。删除代理变量不会放开外网，但不遵循代理的程序也无法访问允许的域名。其他直接 TCP/UDP 协议、IP/CIDR、URL、端口及路径规则不支持；非法规则明确报错。镜像构建和运行时安装属于准备阶段，沿用其独立网络配置。
 
-在 shared 模式下切换到验证阶段时，Evaluator 先停止所有求解进程，再切换域名允许列表或断开网络出口。列表变更会断开旧连接。受控会话可以在验证声明为 `public` 时切换到 Docker bridge。如果共享会话最初没有网关，验证阶段就无法临时启用域名允许列表。此时请使用 separate 验证环境。Local 不支持域名允许列表，配置后会报错。Ray 执行节点使用相同的 Docker 网络能力，允许列表规则随任务传输，不依赖协调端的本地地址。
+在 shared 模式下切换到验证阶段时，Evaluator 先结束受管的 Solver 并检查可见进程是否继承私有变量，再切换域名允许列表或断开网络出口。列表变更会断开旧连接。受控会话可以在验证声明为 `public` 时切换到 Docker bridge。如果共享会话最初没有网关，验证阶段就无法临时启用域名允许列表。此时请使用 separate 验证环境。Local 不支持域名允许列表，配置后会报错。Ray 执行节点使用相同的 Docker 网络能力，允许列表规则随任务传输，不依赖协调端的本地地址。
 
 插件作者可以在 `EnvironmentSpec.network` 设置 `{ kind: "allowlist", allowedHosts: ["example.org"] }`；验证阶段复用 `PreparedTask.verificationNetwork`。这属于环境契约，无需增加 Benchmark 名称判断或新的组件类型。[Harbor 官方规范](https://docs.harborframework.com/tasks/configuration) 已定义阶段网络策略，[Terminal-Bench Science 的贡献规范](https://github.com/harbor-framework/terminal-bench-science/blob/main/CONTRIBUTING.md) 也允许验证器使用域名允许列表。Evaluator 支持的协议和规则范围以上文为准。
 

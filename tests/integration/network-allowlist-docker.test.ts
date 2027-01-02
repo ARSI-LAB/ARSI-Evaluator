@@ -12,7 +12,7 @@ import type { EnvironmentSession } from "../../src/core/contracts/environment.js
 
 const enabled = process.env.EVALUATOR_HARBOR_DOCKER_TESTS === "1";
 const signal = () => AbortSignal.timeout(180_000);
-test.skipIf(!enabled)("Docker enforces task allowlists, preserves the model route and removes egress before verification", async () => {
+test.skipIf(!enabled).each([false, true])("Docker enforces task allowlists, preserves the model route and removes egress before verification (shared logs %s)", async sharedLogs => {
   const root = await mkdtemp(join(tmpdir(), "allowlist-docker-"));
   const upstream = createServer((_req, res) => res.end("fixture"));
   await new Promise<void>(resolve => upstream.listen(0, "0.0.0.0", resolve));
@@ -27,7 +27,7 @@ test.skipIf(!enabled)("Docker enforces task allowlists, preserves the model rout
     return result;
   };
   try {
-    session = await environment.prepare({ image: PINNED_NODE_IMAGE, workdir: "/app", runtime: [], initialFiles: [],
+    session = await environment.prepare({ image: PINNED_NODE_IMAGE, workdir: "/app", runtime: [], initialFiles: [], sharedLogs,
       network: { kind: "allowlist", allowedHosts: ["host.docker.internal", "pypi.org"] } },
     { root, execution: join(root, "agent"), validation: join(root, "verifier"), products: join(root, "artifacts") }, executionAccess, signal());
     expect((await execute(`fetch(${JSON.stringify(origin + "/allowed")}).then(async r=>console.log(r.status,await r.text()))`)).stdout).toContain("200 fixture");
@@ -47,10 +47,13 @@ test.skipIf(!enabled)("Docker enforces task allowlists, preserves the model rout
       { HTTP_PROXY: "", HTTPS_PROXY: "", NODE_USE_ENV_PROXY: "0" })).stdout).toContain("isolated");
     await session.enterPrivateAccess!({ kind: "allowlist", allowedHosts: [] }, signal());
     expect((await execute(`fetch(${JSON.stringify(origin + "/allowed")}).then(r=>console.log(r.status === 403 ? "denied" : "unexpected")).catch(()=>console.log("denied"))`)).stdout).toContain("denied");
-    await session.enterPrivateAccess!("bridge", signal());
-    expect((await execute(`fetch(${JSON.stringify(origin + "/public")}).then(async r=>console.log(r.status,await r.text()))`)).stdout).toContain("200 fixture");
-    await session.enterPrivateAccess!("none", signal());
-    expect((await execute('fetch("https://pypi.org",{signal:AbortSignal.timeout(2000)}).then(()=>process.exit(2)).catch(()=>console.log("offline"))')).stdout).toContain("offline");
+    expect(session.executionNetwork).toEqual({ kind: "allowlist", allowedHosts: [] });
+    if (!sharedLogs) {
+      await session.enterPrivateAccess!("bridge", signal());
+      expect((await execute(`fetch(${JSON.stringify(origin + "/public")}).then(async r=>console.log(r.status,await r.text()))`)).stdout).toContain("200 fixture");
+      await session.enterPrivateAccess!("none", signal());
+      expect((await execute('fetch("https://pypi.org",{signal:AbortSignal.timeout(2000)}).then(()=>process.exit(2)).catch(()=>console.log("offline"))')).stdout).toContain("offline");
+    }
   } finally {
     await session?.dispose(signal());
     await new Promise<void>(resolve => { upstream.closeAllConnections(); upstream.close(() => resolve()); });

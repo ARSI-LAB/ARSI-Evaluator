@@ -105,6 +105,8 @@ export type DockerProcessOptions = {
   dockerExecutable: string;
   containerId: string;
   command: DockerCommand;
+  /** Allow task services to outlive a successful shared solve. */
+  sharedSolve?: boolean;
 };
 
 export async function startDockerProcess(
@@ -145,7 +147,7 @@ export async function startDockerProcess(
       options.containerId,
       EVALUATOR_NODE_EXECUTABLE,
       PROCESS_HELPER,
-      header ? "run-private" : "run",
+      (header ? "run-private" : "run") + (options.sharedSolve ? "-services" : ""),
       token,
       spec.executable === "node" ? EVALUATOR_NODE_EXECUTABLE : spec.executable,
       ...spec.args,
@@ -182,18 +184,22 @@ export async function startDockerProcess(
       if (stopping) return stopping;
       stopping = (async () => {
         if (settled) return;
-        await options
-          .command(["exec", ...(spec.user === undefined ? [] : ["--user", spec.user]), options.containerId, EVALUATOR_NODE_EXECUTABLE, PROCESS_HELPER, "signal", token, "SIGTERM"], {
+        const groupStopped = await options
+          .command(["exec", ...(spec.user === undefined ? [] : ["--user", spec.user]), options.containerId,
+            EVALUATOR_NODE_EXECUTABLE, PROCESS_HELPER, options.sharedSolve ? "stop-group" : "signal", token, "SIGTERM"], {
             signal: AbortSignal.timeout(FORCE_WAIT_MS),
           })
-          .catch(() => {});
-        await Promise.race([
+          .then(() => true, () => false);
+        const exited = await Promise.race([
           done.then(
-            () => undefined,
-            () => undefined,
+            () => true,
+            () => false,
           ),
-          wait(graceMs),
+          wait(graceMs).then(() => false),
         ]);
+        // Never rely on the Docker client's exit alone. The shared session
+        // checks remaining clients and credentials before uploading tests.
+        if (options.sharedSolve && groupStopped && exited) return;
         // An exec descendant can call setsid(2) and leave the tracked process
         // group. Stopping the container is the only boundary it cannot leave.
         let stopFailed = false;
