@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { inspectResources } from "../../src/domains/harness/solvers/capabilities.js";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { releaseInput } from "../../src/runtimes/shared/latest.js";
-import { createNativeRuntimeProvider, nativeAdapter, nativeRuntimeInput } from "../../src/runtimes/shared/native-solver-source.js";
+import { createNativeRuntimeProvider, nativeRuntimeInput, pinnedVersion } from "../../src/runtimes/shared/native-solver-source.js";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
@@ -70,8 +70,7 @@ describe("native solver resources", () => {
     "%s source, dependencies and recipe are independent of the Ray resource archive", async name =>
     fixture(async (root, file) => {
       const signal = new AbortController().signal;
-      const adapter = nativeAdapter(name)!;
-      const version = adapter.version ?? await adapter.pinnedVersion!(signal);
+      const version = await pinnedVersion(name, signal);
       const manifest = name === "trae" ? "release-lock.json" : name === "zcode" ? "source-lock.json" : undefined;
       const lock = manifest && JSON.parse(await readFile(new URL("../../src/runtimes/" + name + "/assets/" + manifest, import.meta.url), "utf8"));
       async function identify(content: unknown) {

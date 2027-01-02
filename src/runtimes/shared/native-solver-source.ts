@@ -36,9 +36,6 @@ import {
 const recipes = { codex, claudecode, codebuddy, opencode, qwencode, kimicode, minimaxcode, zcode, trae };
 
 export type NativeSolverName = keyof typeof recipes;
-export function nativeAdapter(name: string): Recipe | undefined {
-  return isNativeSolver(name) ? recipes[name] : undefined;
-}
 export function isNativeSolver(name: string): name is NativeSolverName {
   return Object.hasOwn(recipes, name);
 }
@@ -50,9 +47,11 @@ type Detected =
   | { kind: "package-archive"; file: string; version: string }
   | { kind: "binary"; root: string; entry: string; platform: string; resources?: readonly string[] };
 
-async function pinnedVersion(name: NativeSolverName, signal: AbortSignal) {
+export async function pinnedVersion(name: NativeSolverName, signal: AbortSignal): Promise<string> {
   const recipe: Recipe = recipes[name];
-  return recipe.version ?? await recipe.pinnedVersion!(signal);
+  if (recipe.version !== undefined) return recipe.version;
+  if (!recipe.pinnedVersion) throw unavailable(name, "no pinned release version");
+  return recipe.pinnedVersion(signal);
 }
 
 async function official(name: NativeSolverName, version: string, signal: AbortSignal) {

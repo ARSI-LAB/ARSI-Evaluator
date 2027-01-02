@@ -1,7 +1,6 @@
 import type { CleanupAction, CleanupContext, CleanupEvent, CleanupPhase, CleanupReason } from "../contracts/resources.js";
 import { bounded } from "../execution/bounded.js";
 
-export const defaultCleanupMs = 120_000;
 const phases: CleanupPhase[] = ["stop", "confirm", "collect", "release"];
 
 /** Created once per terminating scope. Normal stage handoffs use the business signal. */

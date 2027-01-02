@@ -2,7 +2,7 @@ import { performance } from "node:perf_hooks";
 import type { RunComponents } from "../contracts/components.js";
 import type { JsonValue, SourceLock } from "../contracts/task.js";
 import type { AttemptRecord, Phase } from "../contracts/result.js";
-import { DEFAULT_UNIT_TIMEOUT_SECONDS } from "../policies/timeouts.js";
+import { DEFAULT_CLEANUP_TIMEOUT_MS, DEFAULT_UNIT_TIMEOUT_SECONDS } from "../policies/timeouts.js";
 import type { DispatchEntry } from "../preparation/task-preparation.js";
 import type { ProgressListener } from "../progress/progress.js";
 import { EvaluatorError } from "../errors/evaluator-error.js";
@@ -30,7 +30,7 @@ export async function runTask(
 
   const { job } = entry;
   const timeoutSeconds = options.timeoutSeconds ?? DEFAULT_UNIT_TIMEOUT_SECONDS;
-  const cleanupTimeoutMs = options.cleanupTimeoutMs ?? 120_000;
+  const cleanupTimeoutMs = options.cleanupTimeoutMs ?? DEFAULT_CLEANUP_TIMEOUT_MS;
   if (
     !Number.isFinite(timeoutSeconds) ||
     timeoutSeconds <= 0 ||

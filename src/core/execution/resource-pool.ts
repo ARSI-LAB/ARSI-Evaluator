@@ -1,4 +1,5 @@
 import type { ResourceDeclaration, ResourceHandle } from "../contracts/resources.js";
+import { DEFAULT_CLEANUP_TIMEOUT_MS } from "../policies/timeouts.js";
 import { bounded } from "./bounded.js";
 
 type Release = (signal: AbortSignal) => Promise<void>;
@@ -128,7 +129,7 @@ export class ResourcePool {
     } };
   }
 
-  close(timeoutMs = 120_000): Promise<void> {
+  close(timeoutMs = DEFAULT_CLEANUP_TIMEOUT_MS): Promise<void> {
     this.closing.abort();
     return this.drain ??= this.release(timeoutMs);
   }

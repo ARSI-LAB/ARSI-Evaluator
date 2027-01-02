@@ -1,3 +1,4 @@
+import { DEFAULT_CLEANUP_TIMEOUT_SECONDS } from "../core/policies/timeouts.js";
 import { expectRecord, rejectUnknown, expectNonEmptyString, expectPositiveInteger } from "../core/validation/input.js";
 
 export type RaySchedulerConfig = {
@@ -10,7 +11,7 @@ export type RaySchedulerConfig = {
   cancelGraceMs: number;
   collector: { certFile: string; keyFile: string; tokenEnv: string; host: string; port: number; publicUrl?: string };
 };
-export function cancelGraceMs(cleanupSeconds = 120): number {
+export function cancelGraceMs(cleanupSeconds = DEFAULT_CLEANUP_TIMEOUT_SECONDS): number {
   return Math.max(90_000, (cleanupSeconds + 30) * 1000);
 }
 

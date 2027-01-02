@@ -33,6 +33,7 @@ import { ResourcePool } from "./resource-pool.js";
 import { validateDomainRecord } from "../results/codec.js";
 import { planLayout } from "../results/layout.js";
 import { requiresDispatchStop } from "../policies/error-policy.js";
+import { DEFAULT_CLEANUP_TIMEOUT_SECONDS } from "../policies/timeouts.js";
 import { EvaluatorError } from "../errors/evaluator-error.js";
 
 export type EngineExecutionInput = {
@@ -324,7 +325,8 @@ export async function executeEngine({
   };
   let pipeline: PreparationPipeline | undefined;
   let taskQueue: TaskQueue | undefined;
-  const pool = new ResourcePool(scopes, signal, (config.experiment.run.cleanupTimeoutSeconds ?? 120) * 1000);
+  const cleanupTimeoutMs = (config.experiment.run.cleanupTimeoutSeconds ?? DEFAULT_CLEANUP_TIMEOUT_SECONDS) * 1000;
+  const pool = new ResourcePool(scopes, signal, cleanupTimeoutMs);
   let poolClosing = false;
   let releaseImages: (() => Promise<void>) | undefined;
   try {
@@ -417,7 +419,7 @@ export async function executeEngine({
           Number(config.experiment.scheduler.config.concurrency ?? 1), selected.length),
         ...(config.experiment.run.preparation?.environmentTimeoutSeconds === undefined ? {} : { environmentTimeoutSeconds: config.experiment.run.preparation.environmentTimeoutSeconds }),
         timeoutSeconds: config.experiment.run.timeoutSeconds,
-        cleanupTimeoutMs: (config.experiment.run.cleanupTimeoutSeconds ?? 120) * 1000,
+        cleanupTimeoutMs,
         ...(config.experiment.protocolOptions && { protocolOptions: structuredClone(config.experiment.protocolOptions) }),
         sensitiveValues, onProgress: taskProgress,
       });
@@ -528,7 +530,7 @@ export async function executeEngine({
     schedulerSignal.removeEventListener("abort", cancelQueue);
     await pipeline?.completion;
     poolClosing = true;
-    await pool.close((config.experiment.run.cleanupTimeoutSeconds ?? 120) * 1000);
+    await pool.close(cleanupTimeoutMs);
     progress("finalize", "Saving run status");
     const snapshot = await components.store.snapshot();
     const status = signal.aborted
@@ -540,7 +542,7 @@ export async function executeEngine({
     pipeline?.cancel(error);
     if (!poolClosing) {
       poolClosing = true;
-      try { await pool.close((config.experiment.run.cleanupTimeoutSeconds ?? 120) * 1000); }
+      try { await pool.close(cleanupTimeoutMs); }
       catch (cleanup) { error = new AggregateError([error, cleanup], "Run and shared resource cleanup failed"); }
     }
     await pipeline?.completion.catch(() => {});
@@ -566,7 +568,7 @@ export async function executeEngine({
     throw error;
   } finally {
     taskQueue?.close();
-    try { if (!poolClosing) await pool.close((config.experiment.run.cleanupTimeoutSeconds ?? 120) * 1000); }
+    try { if (!poolClosing) await pool.close(cleanupTimeoutMs); }
     finally { await releaseImages?.(); }
   }
 }

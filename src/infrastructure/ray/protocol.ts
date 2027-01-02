@@ -14,6 +14,7 @@ import type { RuntimeProvenance } from "../../core/contracts/component.js";
 import { validateRuntimeProvenance } from "../../core/results/runtime-provenance.js";
 import { preparationTimeoutMs, preparationConcurrency } from "../../core/preparation/preparation-timeout.js";
 import { fingerprintImageConfig } from "../../core/policies/image-config.js";
+import { DEFAULT_CLEANUP_TIMEOUT_SECONDS } from "../../core/policies/timeouts.js";
 
 export type RemoteConfig = Pick<EffectiveConfig, "protocol" | "benchmark" | "environment" | "components" | "runtimeSlot" | "protocolOptions"> & {
   hardware: NonNullable<EffectiveConfig["hardware"]>;
@@ -298,7 +299,8 @@ export function projectRemoteJob(input: {
       benchmark,
       environment,
       protocol: input.config.protocol, components, ...(input.config.runtimeSlot && { runtimeSlot: input.config.runtimeSlot }),
-      timeoutSeconds: input.config.run.timeoutSeconds, cleanupTimeoutSeconds: input.config.run.cleanupTimeoutSeconds ?? 120,
+      timeoutSeconds: input.config.run.timeoutSeconds,
+      cleanupTimeoutSeconds: input.config.run.cleanupTimeoutSeconds ?? DEFAULT_CLEANUP_TIMEOUT_SECONDS,
       ...(input.config.protocolOptions && { protocolOptions: structuredClone(input.config.protocolOptions) }),
     },
     protocolDigest: fingerprintConfig(input.run.protocol),
