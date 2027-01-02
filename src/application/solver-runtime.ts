@@ -1,4 +1,3 @@
-import { lstat } from "node:fs/promises";
 import { runtimeEnvironment } from "../config/resolve.js";
 import { loadNetworkConfig } from "../config/network.js";
 import { NetworkRuntime } from "../infrastructure/network/runtime.js";
@@ -43,34 +42,4 @@ export async function lockHarnessRuntime(request: HarnessRuntimeLockRequest) {
 
 export function exportHarnessRuntime(request: HarnessRuntimeExportRequest) {
   return withRuntime(request, (runtime, target) => runtime.export(target));
-}
-
-/** Compatibility for SDK clients which only need a version or local path. */
-export async function resolveSolverRuntime(
-  name: string,
-  selection: "latest" | "local",
-  options: { signal?: AbortSignal; environment?: string; networkConfigPath?: string } = {},
-): Promise<{ version: string } | { path: string }> {
-  const directory = process.cwd();
-  const request = {
-    ...options, directory, signal: options.signal ?? new AbortController().signal, environment: options.environment ?? "local",
-    solver: { name, config: { runtime: selection === "local" ? { source: "local" } : { version: "latest" } } },
-  };
-  if (selection === "local") {
-    const { config } = await inspectHarnessRuntime(request);
-    if (typeof config.path === "string") return { path: config.path };
-    throw new TypeError(name + " does not provide a local runtime");
-  }
-  const { config } = await lockHarnessRuntime({ ...request, destination: directory });
-  if (typeof config.version !== "string") throw new TypeError(name + " has no managed latest release available");
-  return { version: config.version };
-}
-
-export async function resolveSolverRuntimeFile(name: string, path: string, environment = "local") {
-  const { config, inspection } = await inspectHarnessRuntime({
-    solver: { name, config: { runtime: { path } } }, directory: process.cwd(), environment, signal: new AbortController().signal,
-  });
-  if (typeof config.path === "string" && (await lstat(config.path)).isDirectory())
-    return { kind: inspection.kind === "checkout" ? "checkout" as const : "package" as const, path: config.path };
-  return { kind: "file" as const, path };
 }

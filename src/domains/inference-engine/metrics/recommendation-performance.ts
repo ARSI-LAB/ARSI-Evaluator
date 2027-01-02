@@ -5,7 +5,7 @@ import { fingerprintConfig } from "../../../core/results/run-manifest.js";
 import { recommendationFiles } from "./recommendation-files.js";
 import type { JsonValue } from "../../../core/contracts/task.js";
 import { expectPositiveInteger, expectPositiveNumber, expectRecord, rejectUnknown } from "../../../core/validation/input.js";
-import { budgets, currentBudget, legacyBudget, parseBudgetVersion } from "../benchmarks/recommendation/budgets.js";
+import { currentBudget, eager910b2, graph910b2, verifyBudgetVersion } from "../benchmarks/recommendation/budgets.js";
 import { northStarLengths } from "../benchmarks/recommendation/config.js";
 import { lockedPoint, pointCoordinates, savedPhase, summarizeSamples } from "../benchmarks/recommendation/evidence.js";
 import { sglangDiagnostics } from "../benchmarks/recommendation/counters.js";
@@ -47,7 +47,7 @@ export class RecommendationPerformanceMetrics implements Metrics {
     const meta = source.metadata;
     if (!meta || typeof meta !== "object" || Array.isArray(meta)) throw new TypeError("Invalid recommendation source metadata");
     const vllm = meta.protocol === "vllm";
-    const budget = budgets[parseBudgetVersion(meta.scenario === "north-star" ? meta.budgetVersion : currentBudget)];
+    if (meta.scenario === "north-star") verifyBudgetVersion(meta.budgetVersion);
     const records = new Map(selectedRecords(snapshot).map(item => [item.key.unitId, item]));
     const ids = snapshot.run.units.map(unit => unit.id).filter(id => !id.startsWith("profiling-L"));
     if (meta.measurementMode === "profiling" || !ids.length) return { applicable: false, points: [] };
@@ -74,10 +74,10 @@ export class RecommendationPerformanceMetrics implements Metrics {
       const comparable = baseline !== undefined && baseline.comparisonKey === comparisonKey;
       const p50Ms = valid && samples ? samples.p50Ms : null;
       const referenceP50 = diagnostics ? client?.e2eMs.p50 : null;
-      const eager = budget.eager[length], graph = graph910b1[length];
-      const gateMs = budget[budget.gate][length];
+      const eager = eager910b2[length], graph = graph910b1[length];
+      const gateMs = graph910b2[length];
       const historical = meta.scenario === "north-star" && eager && graph && gateMs !== undefined ? {
-        gateMs, graph910b2Ms: budget.graph[length] ?? null, deltaGateMs: vllm || p50Ms == null ? null : p50Ms - gateMs,
+        gateMs, graph910b2Ms: gateMs, deltaGateMs: vllm || p50Ms == null ? null : p50Ms - gateMs,
         eagerMs: eager, deltaEagerMs: referenceP50 == null ? null : referenceP50 - eager,
         eagerRatio: referenceP50 == null ? null : referenceP50 / eager,
         graphMs: graph, graphRatio: referenceP50 == null ? null : referenceP50 / graph,
@@ -97,9 +97,8 @@ export class RecommendationPerformanceMetrics implements Metrics {
     const comparableRun = meta.scenario === "north-star" && complete && (fast === "not-requested" || fast === "hit");
     if (fast === "miss" || fast === "unverified") for (const point of points) point.deltaMs = null;
     const passedLengths = points.filter(point => point.valid && point.historical?.deltaGateMs != null && point.historical.deltaGateMs <= 0).map(point => point.length);
-    const northStar = standard ? { budgetVersion: budget.version, gate: budget.gate, budgetTiming: budget.timing, measurementTiming: "recommendation-http-e2e-v1", valid: comparableRun, missingLengths: northStarLengths.filter(length =>
+    const northStar = standard ? { budgetVersion: currentBudget, gate: "graph", budgetTiming: "engine-iteration-excludes-http-admission", measurementTiming: "recommendation-http-e2e-v1", valid: comparableRun, missingLengths: northStarLengths.filter(length =>
       !points.some(point => point.length === length && (vllm ? point.valid : point.diagnostics !== null))),
-      historicalEagerProfile: budget.version === legacyBudget ? { length: 10240, stageUs: 180178, opTotalUs: 159035, freeUs: 21144, kernels: 1665 } : null,
       l128: !comparableRun ? "invalid" : vllm ? "unassessed" : passedLengths.includes(128) ? "pass" : "fail",
       overall: !comparableRun ? "invalid" : vllm ? "unassessed" : passedLengths.length === northStarLengths.length ? "pass" : "fail",
       passedLengths } : null;

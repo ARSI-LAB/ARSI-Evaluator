@@ -27,7 +27,6 @@ type ProjectAdapter<T extends object, R extends ResourceIdentity> = {
   detect: DetectProject;
   local(env: NodeJS.ProcessEnv, detect: DetectProject): Promise<Project | undefined>;
   reuse?: false;
-  legacyDefault?: RuntimeSupport["legacyDefault"];
   program?(project: Project, environment: string, signal: AbortSignal): Promise<ProgramOperations | undefined>;
   version?(version: string): ProjectVersion;
   inspect?(request: SourceInspection, project?: Project): Promise<Pick<SolverRuntimeInspection,
@@ -144,7 +143,6 @@ export function projectSource<T extends object, R extends ResourceIdentity>(
   });
 
   const support: RuntimeSupport = {
-    ...(adapter.legacyDefault && { legacyDefault: adapter.legacyDefault }),
     latest,
     async resolve({ directory, solver, signal, environment }, config) {
       const source = parseRuntimeSource(config, "project");

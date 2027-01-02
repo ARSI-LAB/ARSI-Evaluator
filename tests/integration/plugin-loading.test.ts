@@ -9,6 +9,7 @@ const loadConfig = (path: string, overrides: Parameters<typeof readConfig>[1], e
   readConfig(path, overrides, { FIXTURE_KEY: "fixture-secret", ...env }, { validatePlugins: false });
 import { loadPluginPatch } from "../../src/config/plugin-patch.js";
 import { loadPluginModule } from "../../src/application/plugins/load-module.js";
+import { loadCliExtensions } from "../../src/application/plugins/cli-extensions.js";
 import { openPluginRegistry } from "../../src/application/plugins/open-registry.js";
 import { apply as registryPlugin } from "../../src/application/plugins/registry.js";
 import { LocalEnvironment } from "../../src/plugins/environments/local/environment.js";
@@ -138,19 +139,17 @@ describe("bootstrap", () => {
       expect(registry.ctx.evaluator.has("benchmark", "aisbench")).toBe(true);
       expect(registry.ctx.evaluator.has("benchmark", "docops")).toBe(true);
       expect(registry.ctx.evaluator.has("metrics", "fixture-metrics")).toBe(patchPath !== undefined);
-    } finally { await registry.dispose(); }
-  });
-
-  test("accepts the old explicit repository patch without registering its plugin twice", async () => {
-    const patchPath = resolve(import.meta.dirname, "../../plugins/aisbench/cordis.patch.yaml");
-    const registry = await openPluginRegistry(patchPath);
-    try {
-      expect(registry.ctx.evaluator.has("benchmark", "docops")).toBe(true);
-      expect(registry.ctx.evaluator.has("benchmark", "aisbench")).toBe(true);
       expect(registry.pluginVersions["aisbench-plugin"]).toMatch(/^sha256:/u);
       expect(registry.entries.find(entry => entry.id === "aisbench-plugin")?.bundledVersion)
         .toBe(registry.pluginVersions["aisbench-plugin"]);
     } finally { await registry.dispose(); }
+  });
+
+  test("CLI and runtime reject a bundled plugin repeated in an external patch", async () => {
+    const patchPath = resolve(import.meta.dirname, "../../plugins/aisbench/cordis.patch.yaml");
+    const conflict = /aisbench-plugin is already installed.*--patch/;
+    await expect(loadCliExtensions(patchPath)).rejects.toThrow(conflict);
+    await expect(openPluginRegistry(patchPath)).rejects.toThrow(conflict);
   });
 
   test("returns no entries when no patch file is selected", async () => {

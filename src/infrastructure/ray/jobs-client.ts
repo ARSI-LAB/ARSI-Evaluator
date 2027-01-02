@@ -91,7 +91,7 @@ export class JobsClient {
       signal: signal ?? new AbortController().signal, context: { phase: "prepare", component: "scheduler" },
     }) : perform();
   }
-  private async followProgress(id: string, log: (text: string) => void, signal: AbortSignal, onProgress: ProgressListener, pending: () => boolean): Promise<void> {
+  private async followProgress(id: string, signal: AbortSignal, onProgress: ProgressListener, pending: () => boolean): Promise<void> {
     let lastReceived = performance.now();
     let interrupted = false;
     const notify = (connection: "connected" | "interrupted") => onProgress({ phase: "progress", transient: true, connection,
@@ -105,12 +105,7 @@ export class JobsClient {
           if (interrupted) { interrupted = false; notify("connected"); }
           for (const event of snapshot.events) onProgress(event);
         }
-      } catch (error) {
-        if (error && typeof error === "object" && "statusCode" in error && error.statusCode === 404) {
-          onProgress({ phase: "progress", message: "The gateway does not support live progress", transient: true, connection: "unsupported" });
-          log("The cluster gateway does not support live progress; continuing with plain logs."); return;
-        }
-      }
+      } catch { /* Retry transient progress failures independently of status and formal logs. */ }
       if (pending()) lastReceived = performance.now();
       if (!signal.aborted && performance.now() - lastReceived > 10_000 && !interrupted) { interrupted = true; notify("interrupted"); }
       try { await delay(1000, undefined, { signal }); } catch { return; }
@@ -120,7 +115,7 @@ export class JobsClient {
     const stop = new AbortController();
     const progressSignal = AbortSignal.any([signal, stop.signal]);
     let pending = true;
-    const following = onProgress ? this.followProgress(progressJobId, log, progressSignal, onProgress, () => pending).catch(() => {}) : Promise.resolve();
+    const following = onProgress ? this.followProgress(progressJobId, progressSignal, onProgress, () => pending).catch(() => {}) : Promise.resolve();
     let offset = 0;
     try {
       while (!signal.aborted) {

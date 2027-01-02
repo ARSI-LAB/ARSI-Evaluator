@@ -241,6 +241,8 @@ tracer 的 `--tracer [url]` 和 `tracer serve/stop/status/logs` 均由 plugins/t
 
 ## 用 `--patch` 引用外部插件
 
+显式 patch 只添加外部插件。条目 ID 不得与安装清单或随包注册的 ID 重复，即使模块版本相同也会在导入前报错。使用 AISBench 等随包插件时，请从启动命令、Ray 协调端和节点的 patch 中移除相应条目。
+
 在独立目录新建 `cordis.patch.yaml`：
 
 ```yaml

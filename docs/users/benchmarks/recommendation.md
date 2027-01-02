@@ -38,7 +38,7 @@ Each length/concurrency pair gets its own directory, for example `measurements/L
 
 With `collect: all`, an archive failure in either pass invalidates the point. A missing `session.jsonl` in the performance pass prevents profiling. If the model service rejects authentication, dispatch stops for the remaining points. See [error codes](../reference/errors.md).
 
-GR evidence also retains per-request candidates and scores, validated SIDs, stage times, shared-prefix counters, diagnostics and versioned North Star budgets. Configure the service fast path externally, label the experiment with `benchmark.config.tag`, and compare saved outputs with `arsi-evaluator compare-recommendation BASE_RUN FAST_RUN`. Rebuild the report offline with `arsi-evaluator report RUN_DIRECTORY`.
+GR evidence also retains per-request candidates and scores, validated SIDs, stage times, shared-prefix counters, diagnostics and the North Star budget ID. The fixed `gr-a2-2026-11-23` gate compares client E2E latency with the 910B2 graph threshold. Eager measurements serve as references. Omit the budget field from YAML. Resume and offline reports require a matching saved budget ID. Configure the service fast path externally, label the experiment with `benchmark.config.tag`, and compare saved outputs with `arsi-evaluator compare-recommendation BASE_RUN FAST_RUN`. Rebuild the report offline with `arsi-evaluator report RUN_DIRECTORY`.
 
 ## SGLang-GR on two Ascend NPUs
 

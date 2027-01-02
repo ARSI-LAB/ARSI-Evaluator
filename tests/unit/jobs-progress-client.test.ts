@@ -53,15 +53,28 @@ test("a reachable Jobs gateway with a stale publisher still reports interrupted 
   expect(call.mock.calls.some(([path]) => path.endsWith("/cancel"))).toBe(false);
 });
 
-test("old Jobs gateways warn once and continue following their result", async () => {
+test("a temporary progress 404 recovers without interrupting status or duplicating formal logs", async () => {
   clock(); const client = new JobsClient("https://unused", Buffer.alloc(0), "token"); let ended = false;
+  let missing = true;
   vi.spyOn(client, "call").mockImplementation(async path => {
-    if (path.endsWith("/progress")) throw Object.assign(new Error("not found"), { statusCode: 404 });
+    if (path.endsWith("/progress")) {
+      if (missing) throw Object.assign(new Error("not found"), { statusCode: 404 });
+      return { schemaVersion: 1, publisherId: "source", sequence: 1, events: [] };
+    }
     if (path.endsWith("/logs")) return { logs: "formal\n" };
     return { status: ended ? "SUCCEEDED" : "RUNNING" };
   });
   const logs: string[] = [];
-  const following = client.attach("job", line => logs.push(line), new AbortController().signal, () => {});
-  await vi.advanceTimersByTimeAsync(1000); ended = true; await vi.advanceTimersByTimeAsync(1000);
-  expect(await following).toBe(0); expect(logs.filter(line => line.includes("does not support live progress"))).toHaveLength(1);
+  const events: ProgressEvent[] = [];
+  const following = client.attach("job", line => logs.push(line), new AbortController().signal, event => events.push(event));
+  await vi.advanceTimersByTimeAsync(12_000);
+  expect(events.map(event => event.connection)).toEqual(["interrupted"]);
+  expect(logs).toEqual(["formal\n"]);
+  missing = false;
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(events.map(event => event.connection)).toEqual(["interrupted", "connected"]);
+  ended = true;
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(await following).toBe(0);
+  expect(logs).toEqual(["formal\n", JSON.stringify({ status: "SUCCEEDED" })]);
 });

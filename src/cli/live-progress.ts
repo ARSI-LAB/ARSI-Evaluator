@@ -62,7 +62,6 @@ export class CliLiveProgress {
       const now = performance.now();
       if (event.summary) { this.summary = event.summary; this.total = event.summary.total; }
       if (event.connection) {
-        if (event.connection === "unsupported") { this.close(); return; }
         const key = event.unitId ?? "cluster";
         if (event.connection === "interrupted") this.interrupted.add(key); else this.interrupted.delete(key);
         this.schedule(); return;

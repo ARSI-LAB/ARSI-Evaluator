@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test } from "vitest";
-import { resolveSolverRuntime, resolveSolverRuntimeFile, exportPortableArtifact } from "../../src/index.js";
+import { inspectHarnessRuntime, exportPortableArtifact } from "../../src/index.js";
 import { fingerprintResumeConfig } from "../../src/core/results/run-manifest.js";
 import { validateRuntimeProvenance } from "../../src/core/results/runtime-provenance.js";
 import { copyRuntimeArchive, prepareRaySolverRuntime, projectSolverRuntime, receiveRuntimeArchive,
@@ -49,7 +49,9 @@ test.each([
   await writeFile(join(root, "project/package-lock.json"), "{}");
   await writeFile(join(root, "project/sibling.js"), "export default 1;");
   await writeFile(join(root, "private.txt"), "outside");
-  expect(await resolveSolverRuntimeFile(name, path)).toEqual({ kind: "package", path: await realpath(join(root, "project")) });
+  const selected = await inspectHarnessRuntime({ solver: { name, config: { runtime: { path } } }, directory: root, signal });
+  expect(selected.inspection.kind).toBe("package");
+  expect(selected.config.path).toBe(await realpath(join(root, "project")));
   const direct = await discoverNativeSolver(name, { path }, root, {}, "local");
   expect(direct).toEqual(await discoverNativeSolver(name, { path: "project" }, root, {}, "local"));
   const input = await nativeRuntimeInput(name, { path }, root, signal);
@@ -67,8 +69,10 @@ test("a standalone Node script survives archive transfer without packaging its p
   const cli = join(root, "agent.cjs");
   await writeFile(cli, 'console.log(process.argv.includes("--version") ? "my-cli v2.1.4-rc.1\\nprivate text" : "--print --output-format");');
   await writeFile(join(root, "secret.txt"), "never send");
-  expect(await resolveSolverRuntimeFile("claudecode", cli)).toEqual({ kind: "file", path: cli });
   const selection = { name: "claudecode", config: { runtime: { path: "agent.cjs" } } };
+  const selected = await inspectHarnessRuntime({ solver: selection, directory: root, signal });
+  expect(selected.config.path).toBe(await realpath(cli));
+  expect(selected.source).toBeUndefined();
   const payload = (await stageSolverRuntime(selection, "docker", root, () => ({
     solverRuntimeInput: (config, directory, active) => nativeRuntimeInput("claudecode", parseRuntimeSource(config.runtime, true), directory, active),
   }), signal))!;
@@ -281,10 +285,12 @@ test.skipIf(process.platform === "win32")("local Qwen script symlinks round-trip
   const saved = process.env.PATH;
   try {
     process.env.PATH = root;
-    const source = await resolveSolverRuntime("qwencode", "local");
+    const { config: source } = await inspectHarnessRuntime({
+      solver: { name: "qwencode", config: { runtime: { source: "local" } } }, directory: root, signal,
+    });
     expect(source).toEqual({ path: await realpath(cli) });
-    if (!("path" in source)) throw Error("Expected script path");
-    expect(await discoverNativeSolver("qwencode", source, root, {}, "local"))
+    if (typeof source.path !== "string") throw Error("Expected script path");
+    expect(await discoverNativeSolver("qwencode", { path: source.path }, root, {}, "local"))
       .toMatchObject({ kind: "custom", entry: "qwen.py", singleFile: true, interpreter: "python3" });
   } finally { process.env.PATH = saved; }
 });

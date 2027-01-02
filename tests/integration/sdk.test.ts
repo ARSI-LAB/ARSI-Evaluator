@@ -78,10 +78,11 @@ test("SDK uses bundled reporting alongside an explicit plugin and rebuilds the r
   expect(await readFile(join(result.runDirectory, "metrics/index.json"), "utf8")).toContain("aisbench-performance");
 });
 
-test("SDK rejects a different plugin using a bundled plugin ID", async () => {
+test.each(["aisbench-plugin", "aisbench"])("SDK rejects the reserved ID %s before importing a patch module", async id => {
   const { root, options } = await fixture();
-  await writeFile(join(root, "patch.yaml"), JSON.stringify([{ insert: [{ id: "aisbench-plugin", name: "./plugin.mjs" }] }]));
-  await expect(new Evaluator().run(options)).rejects.toThrow(/aisbench-plugin conflicts with a bundled plugin/u);
+  await writeFile(join(root, "patch.yaml"), JSON.stringify([{ insert: [{ id, name: "./plugin.mjs" }] }]));
+  await writeFile(join(root, "plugin.mjs"), 'throw new Error("unexpected patch import");');
+  await expect(new Evaluator().run(options)).rejects.toThrow(`Plugin ${id} is already installed`);
 });
 
 test("SDK resumes the same run and rebuilds a report without authentication", async () => {

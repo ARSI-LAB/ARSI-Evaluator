@@ -27,7 +27,7 @@ export type ProgressEvent = {
   transient?: boolean;
   live?: LiveProgress;
   summary?: { total: number; prepared: number; completed: number };
-  connection?: "connected" | "interrupted" | "unsupported";
+  connection?: "connected" | "interrupted";
 };
 
 export type ProgressListener = (event: ProgressEvent) => void;

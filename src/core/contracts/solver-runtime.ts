@@ -15,7 +15,7 @@ export type HarnessRuntimeRequest = {
   networkConfigPath?: string;
   /** The caller captures the candidate tree separately and supplies it for each evaluation. */
   candidateSource?: boolean;
-  /** A versioned lock or the original pre-SDK program record. */
+  /** Complete lock returned by lockHarnessRuntime. */
   previous?: JsonObject;
 };
 
@@ -40,8 +40,6 @@ export type HarnessRuntimeLock = {
 
 export type HarnessRuntimeLockRequest = HarnessRuntimeRequest & {
   destination: string;
-  /** For migration from experiments which persisted a pinned config only. */
-  previousConfig?: JsonObject;
 };
 
 export type HarnessRuntimeExportRequest = HarnessRuntimeRequest & {

@@ -1,5 +1,4 @@
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,7 +7,6 @@ import {
   bindHarnessSource, exportHarnessRuntime, fixedHarnessRuntimeIdentity, inspectHarnessRuntime, lockHarnessRuntime, solverNames,
   type HarnessRuntimeRequest, type JsonValue,
 } from "../../src/index.js";
-import { fingerprintConfig } from "../../src/core/results/run-manifest.js";
 import { localJiuwenswarmProcess } from "../../src/runtimes/jiuwenswarm/build.js";
 import { nativeRuntimeInput } from "../../src/runtimes/shared/native-solver-source.js";
 import { parseRuntimeSource } from "../../src/runtimes/shared/runtime-source.js";
@@ -71,7 +69,7 @@ test("only the first lock resolves latest, without capturing unrelated solver op
   await expect(lockHarnessRuntime({ ...request("codex", { version: "0.167.0" }), destination, previous }))
     .rejects.toThrow(/selection changed/);
   await expect(lockHarnessRuntime({ ...retry, destination, previous: { ...previous, schemaVersion: 2 } }))
-    .rejects.toThrow(/selection changed/);
+    .rejects.toThrow(/schemaVersion/);
   await expect(exportHarnessRuntime({ ...target, destination })).rejects.toThrow(/pinned/);
 }, 30_000);
 
@@ -99,17 +97,18 @@ test("a fixed executable survives removal of its input and never captures a sibl
   await expect(inspectHarnessRuntime({ ...target, previous })).rejects.toThrow(/ENOENT/);
 }, 30_000);
 
-test("legacy selector and digest are both checked before migrating a fixed executable", async () => {
-  const path = join(root, "legacy");
-  await writeFile(path, "test");
-  const target = request("custom", { path: "original" });
-  const previous = { path, selector: fingerprintConfig({ name: "custom", path: join(root, "original"), source: null }),
-    sha256: createHash("sha256").update("test").digest("hex") };
-  const lock = await lockHarnessRuntime({ ...target, destination: root, previous });
-  expect(lock).toMatchObject({ schemaVersion: 1, solver: "custom", config: { path: await realpath(path) } });
-  await expect(inspectHarnessRuntime({ ...target, previous: { ...previous, selector: "bad" } })).rejects.toThrow(/selection/);
-  await expect(inspectHarnessRuntime({ ...target, previous: { ...previous, sha256: "bad" } })).rejects.toThrow(/digest/);
-}, 30_000);
+test("incomplete program records cannot trigger discovery, relocking or export", async () => {
+  const fetch = vi.spyOn(NetworkRuntime.prototype, "fetch").mockRejectedValue(new Error("unexpected network"));
+  const target = { ...request("jiuwenswarm"), destination: root };
+  const retry = { ...target, previousConfig: { version: "0.2.11" } };
+  await expect(lockHarnessRuntime(retry)).rejects.toThrow(/complete runtime lock/);
+  const previous = { selector: "old", path: join(root, "missing"), sha256: "old" };
+  await expect(inspectHarnessRuntime({ ...target, previous })).rejects.toThrow(/schemaVersion/);
+  await expect(lockHarnessRuntime({ ...target, previous })).rejects.toThrow(/schemaVersion/);
+  await expect(exportHarnessRuntime({ ...target, previous })).rejects.toThrow(/schemaVersion/);
+  expect(fetch).not.toHaveBeenCalled();
+  expect(await readdir(root)).toEqual([]);
+});
 
 test("a source candidate can change code without changing the declared build or entry", async () => {
   const src = join(root, "project");
@@ -159,17 +158,12 @@ test("the installed JiuwenSwarm process remains coupled to its local Python envi
   expect(result.requirements?.join()).toContain("workswarm==0.2.11");
   expect(JSON.stringify(result)).not.toContain(root);
   expect(await readdir(root)).not.toContain("lock");
-  // Omission in the former ARSI selector meant local discovery, even after SDK migration.
-  const legacy = {
-    selector: fingerprintConfig({ name: "jiuwenswarm", path: null, source: "local" }),
-    path, localInstallation: true, sha256: createHash("sha256").update(await readFile(path)).digest("hex"),
-  };
-  const original = request("jiuwenswarm");
-  const restored = await lockHarnessRuntime({ ...original, destination, previous: legacy });
-  expect(restored.config).toEqual({ path: await realpath(path) });
-  expect(await lockHarnessRuntime({ ...original, destination, previous: restored })).toEqual(restored);
-  const explicit = request("jiuwenswarm", { version: "latest" });
-  await expect(lockHarnessRuntime({ ...explicit, destination, previous: restored })).rejects.toThrow(/selection/);
+  expect(await lockHarnessRuntime({ ...target, destination, previous })).toEqual(previous);
+  const migrated = { ...previous, state: { ...previous.state, legacyProgram: true } };
+  await expect(inspectHarnessRuntime({ ...target, previous: migrated })).rejects.toThrow(/legacyProgram/);
+  await expect(lockHarnessRuntime({ ...target, destination, previous: migrated })).rejects.toThrow(/legacyProgram/);
+  await expect(exportHarnessRuntime({ ...target, destination, previous: migrated })).rejects.toThrow(/legacyProgram/);
+  await expect(lockHarnessRuntime({ ...request("jiuwenswarm"), destination, previous })).rejects.toThrow(/selection/);
   const python = join(bin, win ? "python.exe" : "python");
   await writeFile(python, "replaced");
   await expect(exportHarnessRuntime({ ...target, destination, previous })).rejects.toThrow(/installation changed/);
@@ -191,13 +185,15 @@ test("resource changes do not mask independent dependencies, build or platform c
   expect(facts.runtimeContent).toBe("all");
 });
 
-test("the pinned recipe survives latest migration and rejects changes in the original release", async () => {
-  const prior = { version: "0.2.11" };
-  const target = { ...request("jiuwenswarm"), destination: root, previousConfig: prior };
-  expect((await lockHarnessRuntime(target)).config).toEqual(prior);
-  await expect(lockHarnessRuntime({ ...target, ...request("jiuwenswarm", { version: "0.2.12" }) }))
+test("a pinned release rejects a changed version on retry", async () => {
+  const target = { ...request("jiuwenswarm", { version: "0.2.11" }), destination: root };
+  const previous = await lockHarnessRuntime(target);
+  expect(previous.config).toEqual({ version: "0.2.11" });
+  await expect(lockHarnessRuntime({ ...request("jiuwenswarm", { version: "0.2.12" }), destination: root, previous }))
     .rejects.toThrow(/selection changed/);
-  await expect(lockHarnessRuntime({ ...target, previousConfig: {} })).rejects.toThrow(/no pinned/);
+});
+
+test("choice-logprobs requires a local environment", async () => {
   await expect(inspectHarnessRuntime({ ...request("choice-logprobs"), environment: "docker" }))
     .rejects.toThrow(/requires environment: local/);
 });

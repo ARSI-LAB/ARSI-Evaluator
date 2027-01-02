@@ -23,7 +23,7 @@ function snapshot(): ResultSnapshot {
   });
   const files = ["prefix1.json", "prefix2.json", ...northStarLengths.map(length => `prompts-${length}.json`)]
     .map(path => ({ path, origin: "fixture", sha256: "0".repeat(64) }));
-  const source = { source: "recommendation:local", files, revision: "fixed", metadata: { scenario: "north-star", budgetVersion: "legacy-eager", tag: "fast",
+  const source = { source: "recommendation:local", files, revision: "fixed", metadata: { scenario: "north-star", budgetVersion: currentBudget, tag: "fast",
     requests: 1, warmup: 0, beamWidth: 128, decodeSteps: 3, concurrency: 1,
     comparison: { session: "A", machine: "host", devices: "0", modelRevision: "m1", tokenizerRevision: "t1" } } };
   records.forEach((record, index) => {
@@ -79,7 +79,7 @@ test("historical L=128 and overall budgets have independent verdicts; a missing 
   const metrics = new RecommendationPerformanceMetrics([]);
   const measured = await metrics.calculate(run);
   expect(measured).toMatchObject({ northStar: { valid: true, l128: "pass", overall: "fail", passedLengths: [128, 1024, 5120, 10240] } });
-  expect(measured.points[1]?.historical?.deltaEagerMs).toBeCloseTo(3.3);
+  expect(measured.points[1]?.historical?.deltaEagerMs).toBeCloseTo(70 - 73.56);
   expect(measured.points[1]?.historical?.graphRatio).toBeCloseTo(70 / 39.6);
   obs.counters = null;
   const partial = await metrics.calculate(run);
@@ -87,17 +87,19 @@ test("historical L=128 and overall budgets have independent verdicts; a missing 
   expect(partial.points[1]).toMatchObject({ valid: false, p50Ms: null, diagnostics: null, client: { e2eMs: { p50: 70 } } });
 });
 
-test("new graph and legacy eager gates can disagree on the same observations", async () => {
+test("only the graph gate scores L=128 and offline reconstruction rejects other budgets", async () => {
   const run = snapshot(), metrics = new RecommendationPerformanceMetrics([]);
   const obs = inferenceResult(run.records[0])?.measurement?.observations, meta = run.run.source?.metadata;
   if (!obs || typeof obs !== "object" || Array.isArray(obs) || !meta || typeof meta !== "object" || Array.isArray(meta)) throw new Error("fixture");
   obs.samples = [{ phase: "measure", index: 0, promptCount: 1, status: "ok", choiceCount: 1, sidValid: true, scoresFinite: true, outputTokens: 3, error: null, e2eMs: 50 }];
-  expect((await metrics.calculate(run)).northStar).toMatchObject({ budgetVersion: "legacy-eager", l128: "pass" });
-  meta.budgetVersion = currentBudget;
   const result = await metrics.calculate(run);
   expect(result.northStar).toMatchObject({ gate: "graph", l128: "fail", overall: "fail" });
   expect(result.points.map(p => p.historical?.gateMs)).toEqual([35.22, 36.90, 41.01, 84.58, 169.99]);
   expect(markdown(renderRecommendationTable(result))).toContain(currentBudget);
+  meta.budgetVersion = "legacy-eager";
+  await expect(metrics.compute(run)).rejects.toThrow(/budgetVersion/);
+  delete meta.budgetVersion;
+  await expect(metrics.compute(run)).rejects.toThrow(/budgetVersion/);
 });
 
 test("missing fast-path evidence differs from an explicit zero", () => {

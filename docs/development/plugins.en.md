@@ -241,6 +241,8 @@ The checkout fingerprint includes manifested plugin sources and assets, excludin
 
 ## Reference External Plugins with `--patch`
 
+Use explicit patches only for external plugins. An ID that matches an installed manifest or bundled registration fails before import, even for identical versions. Remove bundled entries such as AISBench from launch commands and from Ray coordinator and worker patches.
+
 Create `cordis.patch.yaml` in a separate directory:
 
 ```yaml

@@ -88,8 +88,6 @@ export function renderRecommendationTable(value: JsonValue | undefined): Content
         const h = fields(r.historical);
         return [r.length + " / " + (r.concurrency ?? 1), number(h.gateMs), number(h.deltaGateMs), number(h.graph910b2Ms), number(h.eagerMs), number(h.deltaEagerMs), number(h.eagerRatio), number(h.graphMs), number(h.graphRatio)];
       })));
-    const profile = fields(fields(value.northStar).historicalEagerProfile);
-    if (profile.length) lines.push(`历史 910B2 eager 在 L=${profile.length} 时记录了 ${profile.kernels} 个 kernel，Stage ${profile.stageUs} μs，op_total ${profile.opTotalUs} μs，Free ${profile.freeUs} μs。`, "");
   }
   return lines;
 }
