@@ -9,7 +9,6 @@ import { afterEach, expect, test, vi } from "vitest";
 import { stringify } from "yaml";
 import { loadConfig, loadSavedConfig } from "../../src/application/config.js";
 import { exportConfig } from "../../src/config/export.js";
-import { explainConfig } from "../../src/config/explain.js";
 import { bootstrap } from "../../src/application/plugins/bootstrap.js";
 import { createPluginRuntime } from "../../src/application/plugins/create-components.js";
 import { runCli } from "../../src/cli/main.js";
@@ -44,7 +43,7 @@ test.each([undefined, "npu", "gpu"])("hardware %s survives loading, export, pers
   const expected = hardware ?? "npu";
   expect(config.experiment.hardware).toBe(expected);
   expect(createPluginRuntime(config, root).hardware).toBe(expected);
-  expect(explainConfig(config)).toContain(`hardware: "${expected}"  [${hardware === undefined ? "framework default" : "user YAML"}]`);
+  expect(config.resolution?.origins.hardware).toBe(hardware === undefined ? "framework default" : "user YAML");
   const exported = join(root, "export.yaml"), saved = join(root, "saved.yaml");
   await writeFile(exported, stringify(exportConfig(config)));
   await writeFile(saved, stringify(config.persisted));

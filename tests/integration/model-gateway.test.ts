@@ -2,7 +2,8 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Type } from "@earendil-works/pi-ai";
+import { InMemoryCredentialStore, Type } from "@earendil-works/pi-ai";
+import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { afterAll, expect, test } from "vitest";
 import { loadConfig, loadSavedConfig } from "../../src/application/config.js";
 import { inspectExperiment } from "../../src/application/inspection.js";
@@ -10,7 +11,8 @@ import { exportConfig } from "../../src/config/export.js";
 import { runtimeBinding } from "../../src/core/policies/service-bindings.js";
 import { parseRuntimeServices } from "../../src/infrastructure/ray/runtime-services.js";
 import { completeJudge } from "../../src/infrastructure/models/judge.js";
-import { createHarnessModel } from "../../src/runtimes/pi/model.js";
+import { parseRunnerInput, projectRunnerInput } from "../../src/runtimes/pi/protocol.js";
+import { modelFor } from "../../src/runtimes/pi/runner.js";
 import { nativeCodeModel } from "../fixtures/native-code-model.js";
 
 const directory = await mkdtemp(join(tmpdir(), "arsi-gateways-"));
@@ -80,26 +82,45 @@ test("remote gateway requires a reference and CLI overrides affect only the sele
 });
 
 test.each([
-  ["openai-completions", "/v1/chat/completions"],
-  ["openai-responses", "/v1/responses"],
-  ["anthropic-messages", "/v1/messages"],
-])("gateway %s streams tools and usage through the configured endpoint", async (api, path) => {
+  ["openai-completions", "/v1/chat/completions", undefined],
+  ["openai-completions", "/v1/chat/completions", 4096],
+  ["openai-responses", "/v1/responses", 4096],
+  ["anthropic-messages", "/v1/messages", 4096],
+] as const)("Pi gateway %s streams tools and usage via %s with maxTokens=%s", async (api, path, maxTokens) => {
   const fixture = await nativeCodeModel("read");
   try {
     const file = await save(api, {
       gateways: { shared: { type: "magpie", url: new URL(fixture.endpoint).origin, api_key: "${KEY}" } },
-      services: { default: { gateway: "shared", model: id, api } },
+      services: { default: { gateway: "shared", model: id, api, maxTokens } },
       benchmark: "gsm8k", environment: "local",
     });
     const loaded = await loadConfig(file, {}, { KEY: secret });
-    const binding = runtimeBinding(loaded);
-    const { runtime, model } = await createHarnessModel(binding.model, binding.auth);
+    const input = parseRunnerInput(projectRunnerInput({
+      ...runtimeBinding(loaded), key: { runId: "run", unitId: "read", attemptId: "first" },
+      input: { id: "read", prompt: "read input" }, workdir: directory, outputDir: directory,
+    }));
+    const runtime = await ModelRuntime.create({
+      credentials: new InMemoryCredentialStore(), modelsPath: null, allowModelNetwork: false, refreshOnCreate: false,
+    });
+    const model = await modelFor(input, runtime);
+    let originalPayload: unknown;
     const result = await runtime.completeSimple(model, {
-      messages: [{ role: "user", content: "read input", timestamp: 1 }],
+      messages: [{ role: "user", content: input.input.prompt, timestamp: 1 }],
       tools: [{ name: "read", description: "Read file", parameters: Type.Object({ path: Type.String() }) }],
-    }, { apiKey: binding.auth.value, maxRetries: 0 });
+    }, { apiKey: input.auth.value, maxRetries: 0, onPayload(payload) { originalPayload = payload; } });
     expect(fixture.routes).toEqual([{ pathname: path, credential: api === "anthropic-messages" ? secret : "Bearer " + secret }]);
-    expect(fixture.requests[0]).toMatchObject({ model: id, stream: true });
+    const [request] = fixture.requests;
+    expect(request).toMatchObject({ model: id, stream: true });
+    if (maxTokens === undefined) {
+      // The SDK's input still carries its budget after the runner omits it on the wire.
+      expect(originalPayload).toHaveProperty("max_completion_tokens", expect.any(Number));
+      expect(request).not.toHaveProperty("max_tokens");
+      expect(request).not.toHaveProperty("max_completion_tokens");
+    } else if (api === "openai-responses") {
+      expect(request?.max_output_tokens).toBe(maxTokens);
+    } else {
+      expect(request?.max_tokens ?? request?.max_completion_tokens).toBe(maxTokens);
+    }
     expect(result.content).toContainEqual(expect.objectContaining({ type: "toolCall", name: "read" }));
     expect(result.usage).toMatchObject({ input: 123, output: 7 });
     expect(JSON.stringify(loaded.persisted)).not.toContain(secret);
