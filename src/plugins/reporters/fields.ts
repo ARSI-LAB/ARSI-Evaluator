@@ -38,6 +38,13 @@ export function renderMetrics(metrics: MetricResults, rendered: readonly string[
   const harbor = object(metrics["harbor-score"]);
   if (harbor && harbor.applicable !== false) {
     scoreRows.push(`| 平均奖励 | ${harbor.verified === 0 ? "—" : number(harbor.meanReward)} |`);
+    const verification = object(harbor.verification);
+    if (verification && Array.isArray(verification.reviewUnitIds)) {
+      scoreRows.push(`| 原始零奖励（含无效判分） | ${number(verification.rawZeros)} |`,
+        `| 验证基础设施异常 | ${number(verification.infrastructure)} |`,
+        `| 测试执行完整且未通过 | ${number(verification.verifiedFailures)} |`,
+        `| 判分待复核 | ${verification.reviewUnitIds.length} |`);
+    }
     for (const [name, value] of Object.entries(object(harbor.dimensions) ?? {}))
       scoreRows.push(`| 奖励 ${escaped(name)} | ${number(value)} |`);
   }

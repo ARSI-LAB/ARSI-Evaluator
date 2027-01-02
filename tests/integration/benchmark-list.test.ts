@@ -6,7 +6,7 @@ test("benchmark list displays versions, defaults and scenarios as a table", asyn
   expect(await runCli(["benchmark", "list"], { out: text => out.push(text), error: text => errors.push(text) })).toBe(0);
   expect(errors).toEqual([]);
   expect(out.join("\n")).toContain("Benchmark");
-  expect(out.join("\n")).toMatch(/terminalbench\s+2\.0, 4\.0 \(4\.0\.0\)\s+2\.0/);
+  expect(out.join("\n")).toMatch(/terminalbench\s+2\.0, 2\.1, 4\.0 \(4\.0\.0\)\s+2\.0/);
   expect(out.join("\n")).toMatch(/workbuddy.*code/);
 });
 
@@ -16,11 +16,18 @@ test("benchmark list JSON retains version aliases and matches info", async () =>
   expect(await runCli(["benchmark", "list", "--json"], io)).toBe(0);
   const rows = JSON.parse(out[0] ?? "");
   const terminalbench = rows.find((row: { name: string }) => row.name === "terminalbench");
-  expect(terminalbench).toMatchObject({ versions: ["2.0", "4.0", "4.0.0"], defaultVersion: "2.0", versionGroups: [{ version: "2.0", aliases: [] }, { version: "4.0", aliases: ["4.0.0"] }] });
+  expect(terminalbench).toMatchObject({
+    versions: ["2.0", "2.1", "4.0", "4.0.0"], defaultVersion: "2.0",
+    versionGroups: [
+      { version: "2.0", aliases: [] }, { version: "2.1", aliases: [] },
+      { version: "4.0", aliases: ["4.0.0"] },
+    ],
+  });
   expect(rows.find((row: { name: string }) => row.name === "harbor")).toMatchObject({ versions: [], defaultVersion: null });
   expect(await runCli(["benchmark", "info", "terminalbench"], io)).toBe(0);
   const info = JSON.parse(out.at(-1) ?? "");
   expect(info.versions).toEqual(terminalbench.versions);
+  expect(info.versionDetails["2.1"].benchmark.config.dataset).toBe("terminal-bench@2.1");
   expect(info.versionDetails["4.0"].benchmark.config.dataset).toBe("terminal-bench@4.0.0");
   expect(errors).toEqual([]);
 });

@@ -58,6 +58,8 @@ arsi-evaluator retry --run <run-directory> --unit-id terminal-bench/example --re
 
 显式指定 `--unit-id` 时，若该题执行失败且唯一错误是求解阶段的 `SOLVER_PROCESS_CRASHED` 或验证阶段的 `ENV_RUNTIME_ASSET_MISSING`，确认清理后也可补测。先修复原因再提交请求。自动重试和未指定题目的请求均不包含这两类失败。
 
+本地运行停止后，可执行 `arsi-evaluator retry --run <目录> --error-code VERIFIER_DATASET_UNAVAILABLE`。命令获取运行锁，从当前尝试选出符合补测条件的题目。若同时指定 `--unit-id` 则取交集。无匹配时不发请求。Ray Jobs 或正在运行的任务可按 `metrics/quality/harbor-score.json` 中的 `data.verification.retryByCause` 显式指定题目。仍要满足清理与恢复条件。新增的 `ENV_SERVICE_STATE_LOST`、`VERIFIER_DEPENDENCY_FAILED`、`VERIFIER_DATASET_UNAVAILABLE`、`VERIFIER_RESULT_INCOMPLETE` 只支持明确选择。待复核但仍有有效零分的题目不会因此获得补测资格。每次补测另建 Attempt。参见[验证准备](benchmarks/terminalbench.zh-CN.md#shell-验证器依赖与判分)。
+
 先检查 `manifest.json` 中的 `protocol.recovery` 为 `resume`。当前尝试必须没有有效结论、没有被取消、已经确认清理，且网络补测要求所有错误都为 `NETWORK_FAILURE`，其中至少一项能识别出具体网络故障。发生过网络错误而最后正常判分的任务不符合条件。
 
 | 操作 | 可以补测的证据 | 不能据此补测 |

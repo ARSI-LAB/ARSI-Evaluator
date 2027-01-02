@@ -85,10 +85,45 @@ async function privateEnvironment() {
   throw new Error("invalid private environment header");
 }
 if (mode === "idle") { setInterval(() => {}, 3600000); }
-else if (mode === "run" || mode === "run-private") {
+else if (mode === "verify") {
+  // The solve lease has closed. Never pass credentials or /proc contents
+  // back to the host. Only the names of private variables arrive on stdin.
+  const chunks = [];
+  for await (const chunk of process.stdin) chunks.push(chunk);
+  const names = new Set(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+  for (const pid of await readdir("/proc")) {
+    if (!/^\d+$/.test(pid) || Number(pid) === process.pid || pid === "1") continue;
+    try {
+      const argv = (await readFile("/proc/" + pid + "/cmdline", "utf8")).split("\0");
+      if (!argv[0] || argv[1] === "/opt/evaluator/model-forwarder.mjs" ||
+          (argv[1] === "/opt/evaluator/docker-process.mjs" && argv[2] === "idle")) continue;
+      if (argv.some(arg => arg.startsWith("/opt/evaluator-agent/") || arg.startsWith("/opt/evaluator/")))
+        throw new Error("Solver runtime is still active");
+      const env = await readFile("/proc/" + pid + "/environ", "utf8");
+      for (const entry of env.split("\0")) {
+        const split = entry.indexOf("=");
+        if (split <= 0 || split === entry.length - 1) continue;
+        const name = entry.slice(0, split);
+        if (names.has(name) || /_(API_KEY|AUTH_TOKEN|ACCESS_TOKEN|REFRESH_TOKEN)$/.test(name))
+          throw new Error("A background process inherited private credentials");
+      }
+    } catch (error) {
+      // A daemon can drop privileges or exit during inspection. Docker
+      // intentionally gives the helper no ptrace access to other users.
+      if (!["ENOENT", "ESRCH", "EACCES", "EPERM"].includes(error.code)) throw error;
+    }
+  }
+  // Discard evidence staged by the solver, including links, before upload.
+  const logs = await open("/logs/verifier", constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+  try {
+    const base = "/proc/self/fd/" + logs.fd;
+    for (const name of await readdir(base)) await rm(posix.join(base, name), { recursive: true, force: true });
+  } finally { await logs.close(); }
+}
+else if (["run", "run-private", "run-services", "run-private-services"].includes(mode)) {
   safeToken(token); const [executable, ...commandArgs] = args; if (!executable) throw new Error("missing executable");
   await mkdir(root, { recursive: true });
-  const secrets = mode === "run-private" ? await privateEnvironment() : undefined;
+  const secrets = mode.startsWith("run-private") ? await privateEnvironment() : undefined;
   const child = spawn(executable, commandArgs, {
     detached: true, stdio: [secrets ? "pipe" : "inherit", "inherit", "inherit"],
     ...(secrets ? { env: { ...process.env, ...secrets.env } } : {}),
@@ -112,13 +147,19 @@ else if (mode === "run" || mode === "run-private") {
   const forward = signal => { if (forwarding) return; forwarding = true; try { process.kill(-child.pid, signal); } catch (error) { if (error.code !== "ESRCH") throw error; } };
   process.on("SIGTERM", () => forward("SIGTERM")); process.on("SIGINT", () => forward("SIGINT"));
   const settled = await outcome;
-  try { process.kill(-child.pid, "SIGKILL"); } catch (error) { if (error.code !== "ESRCH") throw error; }
+  // A successful shared solver may leave an ordinary background server
+  // in this group. The attempt owns its container through verification.
+  if (!mode.endsWith("-services") || settled.code !== 0 || forwarding) {
+    try { process.kill(-child.pid, "SIGKILL"); } catch (error) { if (error.code !== "ESRCH") throw error; }
+  }
   await rm(marker, { force: true }); process.exitCode = settled.code ?? (settled.signal ? 128 : 1);
-} else if (mode === "signal") {
+} else if (mode === "signal" || mode === "stop-group") {
   safeToken(token); const signal = args[0] ?? "SIGTERM";
-  let pid; try { pid = Number.parseInt(await readFile(marker, "utf8"), 10); } catch (error) { if (error.code === "ENOENT") process.exit(0); throw error; }
+  let pid; try { pid = Number(await readFile(marker, "utf8")); } catch (error) { if (error.code === "ENOENT" && mode === "signal") process.exit(0); throw error; }
+  if (!Number.isSafeInteger(pid) || pid <= 1) throw new Error("invalid process marker");
   try { process.kill(-pid, signal); } catch (error) { if (error.code !== "ESRCH") throw error; }
-  for (let count = 0; count < 100; count++) { try { process.kill(-pid, 0); await sleep(10); } catch (error) { if (error.code === "ESRCH") break; throw error; } }
+  for (let count = 0; count < 100; count++) { try { process.kill(-pid, 0); await sleep(10); } catch (error) { if (error.code === "ESRCH") process.exit(0); throw error; } }
+  if (mode === "stop-group") process.exitCode = 1;
 } else if (mode === "mkdir") {
   const [allowedRoot, target, kind] = [token, args[0], args[1]]; if (!isAbsolute(allowedRoot) || !isAbsolute(target)) throw new Error("paths must be absolute");
   const rel = relative(allowedRoot, target); if (rel === ".." || rel.startsWith("../") || isAbsolute(rel)) throw new Error("target escapes allowed root");

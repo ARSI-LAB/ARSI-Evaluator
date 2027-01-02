@@ -8,6 +8,23 @@ versions:
       name: harbor
       config:
         dataset: terminal-bench@2.0
+  "2.1":
+    plugin:
+      name: harbor
+      config:
+        dataset: terminal-bench@2.1
+        source:
+          kind: github
+          repository: harbor-framework/terminal-bench-2-1
+          revision: d49e28f1e4ddd13d289e85a5f312a66750951932
+          path: tasks
+        tasks:
+          root: .
+          id: task.name
+          expectedCount: 89
+    defaults:
+      run:
+        timeoutSeconds: 36000
   "4.0": &terminalbench4
     plugin:
       name: harbor

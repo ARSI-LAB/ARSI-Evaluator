@@ -25,6 +25,7 @@ export type DockerMetadata = {
   executionUsers?: NonNullable<EnvironmentSpec["executionUsers"]>;
   executionOwner: DockerExecutionOwner;
   executionNetwork?: NonNullable<EnvironmentSpec["network"]>;
+  restartedAfterAbort?: boolean;
   kind: "docker";
   materials: "public" | "private";
   platform: ContainerPlatform;
@@ -103,8 +104,10 @@ export class DockerSession implements EnvironmentSession {
   readonly modelEndpoint?: ModelEndpointMapping;
   private readonly processes = new Set<ProcessHandle>();
   private readonly starting = new Set<Promise<ProcessHandle>>();
+  private readonly privateNames = new Set<string>();
   private readonly gateway?: GatewayHandle;
   private processEnv: Record<string, string> = {};
+  private processAborted = false;
   private disposed = false;
   private quiesced = false;
   private logsRestored = false;
@@ -124,6 +127,7 @@ export class DockerSession implements EnvironmentSession {
     private readonly project?: DockerComposeProject,
     private readonly resolvedWorkdir: string = workdir,
     private readonly recoverLogOwnership?: (signal: AbortSignal) => Promise<void>,
+    private sharedStart?: string,
   ) {
     this.metadata = metadata;
     if (metadata.installation) this.runtime = metadata.installation;
@@ -147,8 +151,13 @@ export class DockerSession implements EnvironmentSession {
       ? [this.runtime.stateRoot, this.runtime.root].filter((root): root is string => root !== undefined)
       : [];
     const cwd = containerTarget(this.workdir, command.cwd, runtimeRoots).target;
+    const sharedSolve = this.sharedStart !== undefined && this.metadata.materials === "public";
+    if (sharedSolve) {
+      for (const key of command.privateEnv ?? []) this.privateNames.add(key);
+    }
     const pending = startDockerProcess(
-      { dockerExecutable: this.dockerExecutable, containerId: this.id, command: this.command },
+      { dockerExecutable: this.dockerExecutable, containerId: this.id, command: this.command,
+        sharedSolve },
       { ...command, cwd, env: { ...command.env, ...this.processEnv },
         ...(this.metadata.executionUsers?.[this.metadata.materials] === undefined ? {} : { user: this.metadata.executionUsers[this.metadata.materials] }) },
       signal,
@@ -161,7 +170,10 @@ export class DockerSession implements EnvironmentSession {
       throw new Error("Session quiesced while a process was starting");
     }
     this.processes.add(handle);
-    void handle.done.finally(() => this.processes.delete(handle)).catch(() => {});
+    void handle.done.finally(() => {
+      if (signal.aborted) this.processAborted = true;
+      this.processes.delete(handle);
+    }).catch(() => {});
     return handle;
   }
   async upload(source: string, target: string, signal: AbortSignal): Promise<void> {
@@ -292,11 +304,39 @@ export class DockerSession implements EnvironmentSession {
   private async transitionAccess(materials: "public" | "private", network: EnvironmentSpec["network"], signal: AbortSignal): Promise<void> {
     this.active();
     validateNetworkPolicy(network);
+    const shared = materials === "private" && this.sharedStart !== undefined;
+    if (shared) {
+      if (this.metadata.materials !== "public" || this.quiesced)
+        throw new DockerEnvironmentError("ENV_CAPABILITY_UNSUPPORTED", "Shared verification has already started");
+      this.quiesced = true;
+    }
     await Promise.allSettled(this.starting);
     signal.throwIfAborted();
-    // Restart only the managed idle entrypoint, reclaiming detached solver
-    // descendants before any private verifier material is uploaded.
-    if (this.project && network === undefined) {
+    if (shared) {
+      if (this.processes.size)
+        throw new DockerEnvironmentError("ENV_SERVICE_STATE_LOST", "Solver handles were not released before verification");
+      await this.checkNetworkOwner(signal);
+      // A solver deadline can already have stopped the namespace. Preserve the
+      // existing post-timeout workspace grading path, never restart a live service.
+      const [running, start] = (await this.command([
+        "inspect", "--format", "{{.State.Running}} {{.State.StartedAt}}", this.id,
+      ], { signal })).stdout.trim().split(/\s+/u);
+      if (!start || start !== this.sharedStart)
+        throw new DockerEnvironmentError("ENV_SERVICE_STATE_LOST", "Shared container restarted during solve");
+      if (running === "false" && this.processAborted) await this.startMaintenance(signal);
+      else if (running !== "true") throw new DockerEnvironmentError("ENV_SERVICE_STATE_LOST", "Missing service namespace");
+      this.metadata.restartedAfterAbort = running === "false";
+      try {
+        await this.command(["exec", "--interactive", "--user", "0:0", this.id,
+          EVALUATOR_NODE_EXECUTABLE, PROCESS_HELPER, "verify"], {
+          input: Buffer.from(JSON.stringify([...this.privateNames])), signal,
+        });
+      } catch (error) {
+        signal.throwIfAborted();
+        throw new DockerEnvironmentError("ENV_SERVICE_STATE_LOST", "Cannot confirm shared solver cleanup", error);
+      }
+      this.privateNames.clear();
+    } else if (this.project && network === undefined) {
       // Sidecars may measure the running main service. Stop Solver processes,
       // capture trusted hooks, and only then quiesce the namespace for export.
       await Promise.all([...this.processes].map(handle => handle.stop(PROCESS_STOP_GRACE_MS)));
@@ -310,13 +350,14 @@ export class DockerSession implements EnvironmentSession {
         await this.startMaintenance(signal);
       } else await this.checkNetworkOwner(signal);
     } else await this.quiesce(signal);
-    this.quiesced = false;
     this.logsRestored = false;
     if (typeof network === "object") {
       if (!this.gateway) throw new Error("Shared verifier needs a prepared gateway for allowlist; declare a separate verifier environment");
-      await this.gateway.resume(signal);
+      // The gateway updates its policy and drops existing connections
+      // together. Restarting it would briefly restore the solve allowlist.
+      if (!shared) await this.gateway.resume(signal);
       await this.gateway.setAllowedHosts(network.allowedHosts, signal);
-      await startModelForwarder(this.command, this.id, signal);
+      if (!shared || this.metadata.restartedAfterAbort) await startModelForwarder(this.command, this.id, signal);
       this.processEnv = { ...EGRESS_PROXY_ENV };
     } else if (network === "bridge" && this.gateway) {
       await this.gateway.suspend(signal);
@@ -324,9 +365,9 @@ export class DockerSession implements EnvironmentSession {
       await this.command(["network", "connect", "bridge", this.id], { signal });
       this.processEnv = Object.fromEntries(Object.keys(EGRESS_PROXY_ENV).map(key => [key, ""]));
     } else if (this.gateway && network !== "none") {
-      await this.gateway.resume(signal);
+      if (!shared) await this.gateway.resume(signal);
       if (network === "model-api") await this.gateway.setAllowedHosts([], signal);
-      await startModelForwarder(this.command, this.id, signal);
+      if (!shared || this.metadata.restartedAfterAbort) await startModelForwarder(this.command, this.id, signal);
     }
     if (network === "none") {
       const inspected = await this.command(["inspect", "--format", "{{json .NetworkSettings.Networks}}", this.id], { signal });
@@ -339,7 +380,10 @@ export class DockerSession implements EnvironmentSession {
     }
     this.metadata.executionOwner = await prepareDockerExecutionUser(this.command, this.id, this.metadata.executionUsers?.[materials], signal);
     this.metadata.materials = materials;
+    if (network === undefined) delete this.metadata.executionNetwork;
+    else this.metadata.executionNetwork = network;
     await makeDockerLogsWritable(this.command, this.id, this.logOwners, signal);
+    this.quiesced = false;
   }
   async resumePublicAccess(network: EnvironmentSpec["network"], signal: AbortSignal, users?: EnvironmentSpec["executionUsers"]): Promise<void> {
     this.active();
@@ -365,8 +409,10 @@ export class DockerSession implements EnvironmentSession {
     if (users === undefined) delete this.metadata.executionUsers;
     else this.metadata.executionUsers = users;
     await this.transitionAccess("public", network, signal);
-    if (network === undefined) delete this.metadata.executionNetwork;
-    else this.metadata.executionNetwork = network;
+    if (this.sharedStart !== undefined) {
+      this.sharedStart = (await this.command(["inspect", "--format", "{{.State.StartedAt}}", this.id], { signal })).stdout.trim();
+      this.processAborted = false;
+    }
   }
   private async checkNetworkOwner(signal: AbortSignal): Promise<void> {
     signal.throwIfAborted();

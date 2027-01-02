@@ -1,0 +1,18 @@
+# Harbor selects shared or separate verification from each task.
+# No task exclusions or per-task budget overrides. Use --unit-ids-file for a subset.
+services:
+  default:
+    model: ${MODEL_NAME}
+    base_url: ${MODEL_ENDPOINT}
+    api_key: ${MODEL_API_KEY}
+benchmark:
+  name: terminalbench
+  version: "2.1"
+environment:
+  name: docker
+evaluation:
+  solver:
+    name: dsh
+  verifier:
+    name: harbor-shell
+  scoreAfterSolveTimeout: true

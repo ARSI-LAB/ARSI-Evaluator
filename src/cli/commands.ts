@@ -8,7 +8,7 @@ export type Command = (
   | { kind: "benchmark-list"; json: boolean; patchPath?: string }
   | { kind: "benchmark-info"; name: string; patchPath?: string }
   | { kind: "cleanup-images"; file?: string; all: boolean; execute: boolean; patchPath?: string }
-  | { kind: "retry"; run: string; unitIds: string[]; requestId?: string; reason?: string }
+  | { kind: "retry"; run: string; unitIds: string[]; errorCode?: string; requestId?: string; reason?: string }
   | { kind: "help"; text: string; exitCode?: number }
   | { kind: "init"; name: string; output: string; patchPath?: string }
   | { kind: "doctor"; file: string; overrides: CliOverrides; patchPath?: string }
@@ -29,7 +29,7 @@ interface Options extends Omit<CliOverrides, "plugins"> {
   allowNativeAuthInDocker?: boolean;
   patch?: string; unitIdsFile?: string; resume?: boolean | string; dryRun?: boolean;
   all?: boolean; yes?: boolean; benchmark?: string; output?: string; json?: boolean;
-  run?: string; unitId?: string[]; requestId?: string; reason?: string;
+  run?: string; unitId?: string[]; errorCode?: string; requestId?: string; reason?: string;
   network?: string;
 }
 
@@ -115,9 +115,10 @@ export function parseCommand(argv: string[], extensions: CliExtensions = { comma
   network(progress(program.command("retry").description("Retry network failures or selected solver crashes and missing verifier assets within a run")))
     .requiredOption("--run <id-or-directory>", "Saved run ID or run directory")
     .option("--unit-id <id>", "Restrict retries to this unit; may be repeated", (value: string, previous: string[]) => [...previous, value], [])
+    .option("--error-code <code>", "Select eligible current attempts with this error in a stopped local run")
     .option("--request-id <id>", "Idempotency identifier for this retry request")
     .option("--reason <text>", "Reason recorded with the retry request")
-    .action((opts: Options) => { result = { kind: "retry", run: String(opts.run), unitIds: opts.unitId ?? [], ...networkOptions(opts), ...(opts.requestId === undefined ? {} : { requestId: opts.requestId }), ...(opts.reason === undefined ? {} : { reason: opts.reason }) }; });
+    .action((opts: Options) => { result = { kind: "retry", run: String(opts.run), unitIds: opts.unitId ?? [], ...networkOptions(opts), ...(opts.errorCode === undefined ? {} : { errorCode: opts.errorCode }), ...(opts.requestId === undefined ? {} : { requestId: opts.requestId }), ...(opts.reason === undefined ? {} : { reason: opts.reason }) }; });
   patch(program.command("cleanup").description("Manage evaluator resources").command("images").description("Preview evaluator image references; remove them only with --yes")
     .argument("[yaml]", "Experiment YAML defining the image scope")
     .option("--all", "Include all evaluator image references; required when YAML is omitted")

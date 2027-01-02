@@ -37,6 +37,8 @@ import { LocalScheduler } from "../../src/plugins/schedulers/local/scheduler.js"
 import { unitDigest } from "../../src/core/artifacts/artifacts.js";
 import type { EnvironmentSession } from "../../src/core/contracts/environment.js";
 import { EvaluatorError } from "../../src/core/errors/evaluator-error.js";
+import { assessVerification } from "../../src/domains/harness/verifiers/shell-assessment.js";
+import { matchesRetrySelection } from "../../src/core/recovery/manual-retry.js";
 import { VerificationError } from "../../src/index.js";
 import { consumeDsh } from "../../src/runtimes/dsh/protocol.js";
 import { planResume } from "../../src/core/recovery/resume.js";
@@ -723,6 +725,36 @@ test("run.onError=continue keeps running after a task-level permission failure",
   expect(snapshot.records.map(record => [record.key.unitId, record.executionStatus])).toEqual([["a", "completed"], ["b", "failed"], ["c", "completed"]]);
   expect(snapshot.run.status).toBe("error"); expect(snapshot.pendingUnitIds).toEqual([]);
   expect(snapshot.records[1]?.errors).toContainEqual(expect.objectContaining({ message: expect.stringContaining("EACCES") }));
+});
+
+test("required verifier proof preserves raw zeros and allows only selected infrastructure retries", async () => {
+  const { components, config } = await fixture();
+  config.experiment.run.unitIds = ["a", "b", "c"];
+  config.experiment.run.onError = "continue";
+  components.scheduler = new LocalScheduler(1);
+  components.benchmark.verify = async task => {
+    const id = task.input.id;
+    const ctrf = JSON.stringify({ results: { tests: [{ status: "failed" }], summary: { tests: 1, failed: 1, passed: 0 } } });
+    const evidence = assessVerification({ reward: 0 }, "txt", 0, id === "a" ? "" : ctrf,
+      id === "b" ? "Connection refused" : "assert false", true);
+    return scoreHarborEvidence(evidence, { primary: "reward", passThreshold: 1, errorValues: [] });
+  };
+  const snapshot = await runEngine({ components, config, signal: new AbortController().signal });
+  const first = snapshot.records.find(r => r.key.unitId === "a")!;
+  expect(first).toMatchObject({ assessment: { status: "unavailable" }, errors: [{ code: "VERIFIER_RESULT_INCOMPLETE" }] });
+  expect(harnessResult(first)?.verdict).toMatchObject({ passed: null, details: { rewards: { reward: 0 } } });
+  expect(snapshot.records.filter(r => matchesRetrySelection(r, [])).length).toBe(0);
+  expect(snapshot.records.filter(r => matchesRetrySelection(r, ["a", "b", "c"]))).toEqual([first]);
+  const metric = new HarborScoreMetrics({ dimensions: [] });
+  const calculated = await metric.calculate(snapshot);
+  expect(calculated).toMatchObject({ selected: 3, denominator: 2, invalid: 1, verified: 2, meanReward: 0,
+    verification: { rawZeros: 3, verifiedFailures: 1, infrastructure: 1, reviewUnitIds: ["b"],
+      retryByCause: { VERIFIER_RESULT_INCOMPLETE: ["a"] } } });
+  await saveReport(components.store, [metric], new MarkdownReporter([reporting]), harnessCodec);
+  const directory = join(config.experiment.output.directory, snapshot.run.runId);
+  const file = JSON.parse(await readFile(join(directory, "metrics/quality/harbor-score.json"), "utf8"));
+  expect(file.data).toEqual(calculated);
+  expect(await readFile(join(directory, "report.md"), "utf8")).toContain("验证基础设施异常 | 1");
 });
 
 test.each([false, true])("WorkBuddy submission zero or environment failure keeps later tasks and publishes the report: %s", async environmentFailure => {

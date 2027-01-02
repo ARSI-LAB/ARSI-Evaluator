@@ -984,6 +984,12 @@ export class DockerEnvironment implements Environment {
       }
       if (spec.healthcheck) await waitTaskHealth(this.command, containerId, spec.healthcheck, signal);
       const resources = await this.readContainerResources(containerId, spec, cpuVisibility, signal);
+      // Harbor binds the shared log root only for a solve environment that
+      // doubles as its verifier. Separate and patch replay use phase mounts.
+      const sharedStart = materials === "public" && spec.sharedLogs
+        ? (await this.command(["inspect", "--format", "{{.State.StartedAt}}", containerId], { signal })).stdout.trim()
+        : undefined;
+      if (sharedStart === "") throw new DockerEnvironmentError("ENV_SERVICE_STATE_LOST", "Missing shared container start time");
       const modelEndpoint = this.modelEndpointMapping(spec, isolatedGateway, modelPolicy, gateway);
       signal.throwIfAborted();
       const metadata: DockerMetadata = {
@@ -1021,6 +1027,7 @@ export class DockerEnvironment implements Environment {
           image: await this.addressableImage(this.runtimes.get(platform)?.nodeImage ?? this.nodeImage, active),
           platform, labels: launch.labels, mounts, owners: logOwners,
         }, active),
+        sharedStart,
       );
     } catch (error) {
       let failure = error;

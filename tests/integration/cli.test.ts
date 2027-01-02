@@ -513,3 +513,26 @@ test("retry CLI keeps the original run, rebinds environment auth and is idempote
   expect(calls).toBe(2);
   expect(stdout.some(line => line.includes(runId!))).toBe(true);
 });
+
+test("cause selection never widens an empty match to all retries and keeps original attempts", async () => {
+  vi.stubEnv("TEST_RETRY_MODEL_KEY", "fixture-key");
+  const { root, file } = await experiment("pass", { tasks: ["a"], missingModelApiKeyEnv: "TEST_RETRY_MODEL_KEY",
+    run: { onError: "continue" } });
+  const { io, stderr } = output();
+  let calls = 0;
+  (globalThis as Record<string, unknown>).__cliOnSolve = () => { if (++calls === 1) throw new Error("ECONNRESET"); };
+  expect(await runCli(runArgs(file), io)).toBe(1);
+  const [id] = await readdir(join(root, "runs"));
+  const directory = join(root, "runs", id!);
+  const retry = ["retry", "--run", directory, "--error-code"];
+  const index = () => readFile(join(directory, "results.jsonl"), "utf8");
+  const before = JSON.parse(await index());
+  expect(await runCli([...retry, "VERIFIER_DEPENDENCY_FAILED"], io)).toBe(0);
+  expect(calls).toBe(1);
+  expect(await runCli([...retry, "NETWORK_FAILURE"], io), stderr.join("\n")).toBe(0);
+  expect(calls).toBe(2);
+  expect(JSON.parse(await index())).toMatchObject({ attemptCount: 2, assessment: { status: "valid" } });
+  expect(JSON.parse(await index()).attemptId).not.toBe(before.attemptId);
+  expect(await runCli([...retry, "NETWORK_FAILURE"], io)).toBe(0);
+  expect(calls).toBe(2);
+});
