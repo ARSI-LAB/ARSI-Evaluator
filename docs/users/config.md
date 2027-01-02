@@ -1,9 +1,5 @@
 # Progressive Experiment Configuration
 
-[SWE-bench Pro Public V2](benchmarks/swebench-pro.md) defaults to `harness`. To replay a saved run use `protocol: patch-replay` and `evaluation.sourceRun` without services or a solver.
-
-With `services.<name>.auth: native`, the solver uses the official login. Omit `base_url`, `api_key`, `api`, `provider` and `gateway`. See [Native subscription login](native-auth.md).
-
 > English | [中文](./config.zh-CN.md)
 
 Choose a `benchmark`, then supply the settings for its protocol. The table shows the three built-in domains. Start a run with `arsi-evaluator run <experiment.yaml>`.
@@ -15,6 +11,12 @@ Choose a `benchmark`, then supply the settings for its protocol. The table shows
 | Evaluate existing kernels (`operator`) | Point `benchmark.config.manifest` at the candidates | Select candidates and an operation for serial local execution |
 
 [Examples by protocol](#choose-an-experiment-mode) · [Fields, types and defaults](reference/experiment-yaml.md) · [Result files](reference/results.md)
+
+For a first run, use the [two-question example](quick-start.md). If you have YAML, [inspect the resolved configuration](#inspect-effective-configuration) before adjusting defaults.
+
+With `services.<name>.auth: native`, the solver uses the official login. Omit `base_url`, `api_key`, `api`, `provider` and `gateway`. See [Native subscription login](native-auth.md).
+
+[SWE-bench Pro Public V2](benchmarks/swebench-pro.md) defaults to `harness`. To replay a saved run use `protocol: patch-replay` and `evaluation.sourceRun` without services or a solver.
 
 For example, WorkBuddy Office supplies its verification method and environment. Provide the model service and scenario.
 

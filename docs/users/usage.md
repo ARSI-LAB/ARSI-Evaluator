@@ -2,7 +2,21 @@
 
 > English | [中文](./usage.zh-CN.md)
 
-Task and model examples use `first-run.yaml` from the [two-question quick start](quick-start.md). Merge fragments into existing fields. For services, see [workloads and concurrency](benchmarks/inference-workloads.md). For kernels, see [manifests and operations](benchmarks/kernel-npu.md). All three share the [result guide](reference/results.md).
+> With `--patch`, even listing benchmarks, generating configuration or running `inspect` can execute plugin code. Load only trusted plugins. If the source is unknown, read the patch and referenced modules as text first.
+
+Here `first-run.yaml` stands for the configuration you are editing.
+To follow along, save a copy of the [two-question example](../../playbook/gsm8k/gsm8k-quick-start.yaml) as `first-run.yaml` in your working directory and [set the model variables](quick-start.md#3-set-model-variables).
+Merge snippets into existing sections without duplicating `run`.
+For services see [workloads and concurrency](benchmarks/inference-workloads.md), and for kernels see [manifests and operations](benchmarks/kernel-npu.md).
+
+| Goal | Operation | Effect |
+| --- | --- | --- |
+| Review settings | [inspect](#inspect-configuration) | Resolves configuration without downloading the dataset |
+| Check the selection | [run --dry-run](#preview-and-save-actual-task-ids) | May download data, lists IDs without solving |
+| Prepare Docker | [warmup](#warm-images-without-evaluation) | May pull or build images without solving |
+| Continue a run | [run --resume](#resume-and-rebuild-reports) | May start new attempts and call a model |
+| Read existing results | [Open saved files](reference/results.md) | Requires no command |
+| Regenerate a report | [report](#resume-and-rebuild-reports) | Writes metrics and reports from saved evidence without solving |
 
 ## Task Selection and Concurrency
 
@@ -52,12 +66,10 @@ CLI ID files replace YAML IDs and clear offset/maxUnits/sampling. YAML `run.unit
 
 ### Warm Images Without Evaluation
 
-Use independent `warmup` with production YAML:
+Replace `docker.yaml` with the path to your actual Docker experiment, such as the one in [Terminal-Bench](quick-start/terminalbench.md).
 
 ```bash
-arsi-evaluator warmup first-run.yaml
-# Use plain-text progress output:
-arsi-evaluator warmup first-run.yaml --progress plain
+arsi-evaluator warmup docker.yaml --progress plain
 ```
 
 Selection follows unitIds/sampling/offset/maxUnits. It prepares solve/separate-verification/sidecar images, Evaluator runtimes, and Solver layers, using production pulls/builds/layer composition/network YAML/concurrency/budgets. Temporary build containers may install dependencies. Warmup calls no models, starts no solve/scoring sessions, and creates no evaluation results/metrics/reports.
@@ -66,11 +78,16 @@ Final output contains one ready/failed count line followed by each failed task's
 
 Set `EVALUATOR_DEBUG=1` to print each failed unit’s preparation step and available causes to stderr. Each additional diagnostic is redacted and limited to 8,192 characters. The summary and exit code stay the same.
 
-For fixed IDs/external plugins:
+Use IDs and a patch for the same Docker experiment if needed. The second command below starts a real run.
 
 ```bash
-arsi-evaluator warmup first-run.yaml --unit-ids-file unit-ids.json --patch cordis.patch.yaml
-arsi-evaluator run first-run.yaml --unit-ids-file unit-ids.json --patch cordis.patch.yaml
+arsi-evaluator warmup docker.yaml --unit-ids-file docker-unit-ids.json --patch cordis.patch.yaml
+```
+
+Run only after all selected units are ready.
+
+```bash
+arsi-evaluator run docker.yaml --unit-ids-file docker-unit-ids.json --patch cordis.patch.yaml
 ```
 
 task-ids-file overrides selection exactly as run. Matching configuration, task versions, platform, and daemon reuse ready image IDs during later evaluations. Each attempt still starts its own container. If cleanup removes a prepared image, resuming triggers a new preparation round. Model keys are unnecessary, but model names/endpoints/resource paths must be valid. Unlike dry-run's data download/enumeration, warmup accepts neither dry-run nor resume.
@@ -81,24 +98,25 @@ Update gateway/coordinator/workers and plugins together. Old gateways lack warmu
 
 Identical sources/order/nodes/slots produce matching warmup/run placements and reusable node caches. Runs still check fresh receipts and bind prepared nodes. Changes recompute placements; new nodes prepare as needed without cross-node cache moves. Shared bases/install layers may cache independently on multiple nodes. See [Ray preparation](concurrency.md#ray-node-preparation-and-execution).
 
-External plugins require benchmark.planRun()/scheduler.prepareUnits(); local environments require materialize(), remote schedulers setupPreparation(). Progress uses stderr; stdout JSON lists `unitIds`, `readyUnitIds`, `failures`, `preparationRounds`, `placements` (empty locally). All ready exits0, `failures` nonzero, cancellation130. Jobs saves warmup control/summary only, without evaluation runs/scores/reports.
+Progress goes to stderr. For two ready units, stdout shows `Image warmup: 2/2 units ready; 0 failed`.
+A successful warmup exits with `0` and cancellation with `130`. Ray Jobs stores warmup control data and the summary only.
+For plugin preparation interfaces see [component requirements (Chinese)](../development/component-rules.md#角色与协议).
 
 ### Delete Evaluation Images
 
-`cleanup images` previews image references by default. You can run `cleanup images --all --yes` directly without a prior preview or an interactive prompt. This also removes eligible historical Solver images. Before running it, save any versions needed to resume or replay an RSI experiment, especially those you can no longer download or rebuild.
+`cleanup images` previews matching images by default. Replace `docker.yaml` or `ray.yaml` with the original experiment and choose one scope.
 
 ```bash
-# Preview task images and dependencies prepared by this configuration
-arsi-evaluator cleanup images first-run.yaml
-arsi-evaluator cleanup images first-run.yaml --yes
-
-# All recognized evaluation images in the current Docker daemon
+# Only images associated with this configuration
+arsi-evaluator cleanup images docker.yaml
+# All recognized evaluation images on this Docker daemon
 arsi-evaluator cleanup images --all
-arsi-evaluator cleanup images --all --yes
-
-# Connect to Ray using YAML and clean evaluation images on all target nodes
-arsi-evaluator cleanup images first-run.yaml --all --yes
+# All target nodes in the Ray configuration
+arsi-evaluator cleanup images ray.yaml --all
 ```
+
+**Deletion can affect resume and replay.** Check the nodes, images and historical Solver versions you need to retain.
+To authorize deletion, append `--yes` to the chosen command. This deletes immediately without an interactive prompt.
 
 Supports local Docker/Ray Client/Jobs. Add --patch for external YAML plugins. Cleanup calls no models/downloads/tasks and does not start/rebuild clusters. Jobs still requires gateway authentication/TLS; update all deployment roles together.
 
@@ -171,9 +189,13 @@ With `runtimeReproducibility: limited`, a local `--resume` can reuse results onl
 Only runs using `schemaVersion: 4` and `protocol.recovery: resume` can resume. Use the release that created older runs to inspect or report them. Start a fresh run when switching to this format. A single-run protocol still supports offline reporting.
 
 ```bash
-arsi-evaluator run first-run.yaml --resume
-arsi-evaluator run first-run.yaml --resume <RUN_ID>
-arsi-evaluator report results/first-run/<RUN_ID>
+arsi-evaluator run first-run.yaml --resume RUN_ID
+```
+
+To rebuild only, run the following command separately. Replace `RUN_ID` above with the actual ID and `RUN_DIRECTORY` below with the directory printed by the CLI.
+
+```bash
+arsi-evaluator report RUN_DIRECTORY
 ```
 
 `--resume` takes a run ID. `report` takes the directory containing `manifest.json`. Omit the ID only when there is exactly one run in the output directory. Configuration, protocol identity, data source and external plugins must match. Start a new run after changing the model, selection, concurrency or preparation mode.
@@ -182,7 +204,7 @@ When running from a source checkout, run `pnpm build` from the repository root a
 
 ```bash
 pnpm build
-arsi-evaluator run first-run.yaml --resume <RUN_ID>
+arsi-evaluator run first-run.yaml --resume RUN_ID
 ```
 
 Resume handles unconfirmed cleanup first, then restarts units without a complete evaluation from the beginning. Graded wrong answers and valid zeros from agent timeouts are skipped. Ray clients, coordinators and workers must have matching packages and plugins. Start a fresh experiment to repeat a service-bound load test.

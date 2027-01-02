@@ -2,7 +2,21 @@
 
 > [English](./usage.md) | 中文
 
-下文的选题和模型示例沿用[两题快速上手](quick-start.zh-CN.md)的 `first-run.yaml`，请合并到已有同名字段。推理服务请直接看[负载与并发档](benchmarks/inference-workloads.zh-CN.md)，已有算子请看[清单和操作](benchmarks/kernel-npu.zh-CN.md)。三种评测都可以[查看已保存结果](reference/results.zh-CN.md)。
+> 使用 `--patch` 时，列出题库、生成配置或执行 `inspect` 都可能加载并执行插件代码。只加载可信插件。来源不明时，先以文本方式检查 patch 和它引用的模块。
+
+下文用 `first-run.yaml` 代表你正在编辑的配置。
+如需跟着示例操作，把[两题示例](../../playbook/gsm8k/gsm8k-quick-start.yaml)另存到工作目录，命名为 `first-run.yaml`，再[设置模型变量](quick-start.zh-CN.md#3-设置模型变量)。
+将片段合并到同名字段，不要重复声明 `run`。
+推理服务见[负载与并发档](benchmarks/inference-workloads.zh-CN.md)，已有算子见[清单和操作](benchmarks/kernel-npu.zh-CN.md)。
+
+| 目标 | 操作 | 会发生什么 |
+| --- | --- | --- |
+| 只看参数 | [inspect](#查看实际配置) | 解析配置，无需下载题库 |
+| 确认选中的题 | [run --dry-run](#查看并保存实际任务-id) | 可能下载数据，列出 ID，不求解 |
+| 提前准备 Docker | [warmup](#只预热镜像不开始测评) | 可下载或构建镜像，不发题 |
+| 继续原实验 | [run --resume](#续跑与重建报告) | 可能创建新尝试并调用模型 |
+| 只读已有结果 | [查看结果文件](reference/results.zh-CN.md) | 直接打开报告或逐题记录，无需执行命令 |
+| 重新生成报告 | [report](#续跑与重建报告) | 读取已存证据并写入指标和报告，不再求解 |
 
 ## 选择题目与并发
 
@@ -52,12 +66,10 @@ CLI 文件会替换配置里的选题 ID，并清除原 `offset`、`maxUnits` �
 
 ### 只预热镜像，不开始测评
 
-使用独立的 `warmup` 命令，传入正式评测使用的 YAML：
+下面用 `docker.yaml` 代表要正式运行的 Docker 配置，例如 [Terminal-Bench](quick-start/terminalbench.zh-CN.md) 的 YAML。请换成你的文件路径。
 
 ```bash
-arsi-evaluator warmup first-run.yaml
-# 使用纯文本进度输出：
-arsi-evaluator warmup first-run.yaml --progress plain
+arsi-evaluator warmup docker.yaml --progress plain
 ```
 
 命令按 YAML 的 `unitIds`、`sampling`、`offset` 和 `maxUnits` 选择题目，准备解题镜像、独立验证镜像、侧车镜像，以及 Evaluator 运行时和 Solver 安装层。镜像下载、Dockerfile 构建、镜像层拼接和网络 YAML 使用与正式运行相同的逻辑，准备并发和预算也沿用 YAML。构建需要的临时容器可以执行安装命令；预热不调用模型、不启动解题或评分会话，不创建评测结果目录、指标或报告。
@@ -66,11 +78,16 @@ arsi-evaluator warmup first-run.yaml --progress plain
 
 设置 `EVALUATOR_DEBUG=1` 后，预热还会向 stderr 输出各失败任务的准备步骤和已记录的错误原因链。每条新增诊断经脱敏后最多输出 8,192 个字符，汇总和退出码保持不变。
 
-需要固定题目或加载外部插件时，可以使用：
+如需固定题目或加载外部插件，使用该 Docker 实验自己的任务 ID 文件和 patch。下面的第二条命令会正式运行。
 
 ```bash
-arsi-evaluator warmup first-run.yaml --unit-ids-file unit-ids.json --patch cordis.patch.yaml
-arsi-evaluator run first-run.yaml --unit-ids-file unit-ids.json --patch cordis.patch.yaml
+arsi-evaluator warmup docker.yaml --unit-ids-file docker-unit-ids.json --patch cordis.patch.yaml
+```
+
+确认全部就绪后再运行。
+
+```bash
+arsi-evaluator run docker.yaml --unit-ids-file docker-unit-ids.json --patch cordis.patch.yaml
 ```
 
 `--unit-ids-file` 覆盖 YAML 选题的规则与 `run` 相同。预热完成后，使用相同配置、任务版本、平台和 Docker daemon 运行评测，即可复用本机缓存；再次预热会检查并复用已有缓存。预热不要求模型 API key；YAML 引用的模型名称、端点、资源路径等配置仍需有效。它与只下载数据、枚举 ID 的 `run --dry-run` 是两个独立操作，不接受 `--dry-run` 或 `--resume`。
@@ -81,24 +98,25 @@ arsi-evaluator run first-run.yaml --unit-ids-file unit-ids.json --patch cordis.p
 
 同一来源、选题顺序、节点集合和槽位配置下，预热与正式评测得到相同分配，可复用各节点镜像缓存。正式评测仍检查本次准备回执，并固定在准备节点执行。节点或容量改变时重新分配，新的执行节点按需准备；镜像缓存不会自动跨节点搬运。公共基础镜像及 Solver 安装层可在需要它们的多个节点分别缓存。详见 [Ray 节点准备与执行](concurrency.zh-CN.md#ray-节点准备与执行)。
 
-外部插件需要实现 `benchmark.planRun()`、`scheduler.prepareUnits()`；本机环境需要 `environment.materialize()`，远端 Scheduler 还需要 `setupPreparation()`。进度写入 stderr，stdout 输出 JSON 摘要：`unitIds` 为选中任务，`readyUnitIds` 为就绪任务，`failures` 为失败项，`preparationRounds` 为本次准备记录，`placements` 列出 Ray 任务所属节点（本机为空数组）。全部就绪返回 `0`，准备失败返回非零，用户取消返回 `130`。Ray Jobs 只保存预热作业的控制信息和摘要，不创建评测 Run、评分或报告。
+进度写入 stderr，stdout 的汇总格式为 `Image warmup: 2/2 units ready; 0 failed`（以两题为例）。
+全部就绪返回 `0`，取消返回 `130`。Ray Jobs 只保存预热控制信息与摘要。
+外部插件的准备接口见[组件约束](../development/component-rules.md#角色与协议)。
 
 ### 删除评测镜像
 
-`cleanup images` 默认只预览待删除的镜像引用。可以直接运行 `cleanup images --all --yes`，无需先预览或交互确认。该命令也会删除符合清理条件的历史 Solver 镜像。如果后续 RSI 续跑或回放需要特定版本，请先确认已另行保存，尤其是无法重新下载或构建的版本。
+`cleanup images` 默认预览匹配的镜像。把 `docker.yaml` 或 `ray.yaml` 换成原实验配置，按范围选择一条命令。
 
 ```bash
-# 查看同一配置准备过的任务镜像及其依赖
-arsi-evaluator cleanup images first-run.yaml
-arsi-evaluator cleanup images first-run.yaml --yes
-
-# 当前 Docker 中全部可识别的评测镜像
+# 只看这份配置关联的镜像
+arsi-evaluator cleanup images docker.yaml
+# 查看当前 Docker 下所有可识别的评测镜像
 arsi-evaluator cleanup images --all
-arsi-evaluator cleanup images --all --yes
-
-# 按 YAML 连接 Ray，在全部目标节点清理评测镜像
-arsi-evaluator cleanup images first-run.yaml --all --yes
+# 查看 Ray 配置指定的所有目标节点
+arsi-evaluator cleanup images ray.yaml --all
 ```
+
+**删除会影响后续续跑和回放。** 先核对目标节点、镜像和需要保留的历史 Solver 版本。
+确认允许删除时，在选定的命令末尾加 `--yes`。该参数会直接删除，无交互确认。
 
 命令支持本机 Docker、Ray Client 和 Ray Jobs；YAML 使用外部插件时加 `--patch cordis.patch.yaml`。清理不调用模型、不下载数据集或镜像、不执行题目，也不会自动启动或重建 Ray 集群。Ray Jobs 仍需网关认证和 TLS。gateway、coordinator 和 worker 需一起更新。
 
@@ -171,9 +189,13 @@ arsi-evaluator run first-run.yaml --model your-other-model --api-key-env OTHER_M
 只有 `schemaVersion: 4` 且 `protocol.recovery: resume` 的运行可以续跑。旧运行只能使用生成它的版本查看或重建报告。切换到当前格式需要新建运行。单次运行协议也支持离线报告。
 
 ```bash
-arsi-evaluator run first-run.yaml --resume
-arsi-evaluator run first-run.yaml --resume <RUN_ID>
-arsi-evaluator report results/first-run/<RUN_ID>
+arsi-evaluator run first-run.yaml --resume RUN_ID
+```
+
+只重建报告时，单独执行下面的命令。用实际 ID 替换 `RUN_ID`，用 CLI 输出的完整运行目录替换 `RUN_DIRECTORY`。
+
+```bash
+arsi-evaluator report RUN_DIRECTORY
 ```
 
 `--resume` 接受运行 ID，`report` 接受包含 `manifest.json` 的目录。只有输出目录中恰好有一份运行时才能省略 ID。配置、协议身份、来源和外部插件需要匹配。修改模型、选题、并发、准备方式等设置后，请新建运行。
@@ -182,7 +204,7 @@ arsi-evaluator report results/first-run/<RUN_ID>
 
 ```bash
 pnpm build
-arsi-evaluator run first-run.yaml --resume <RUN_ID>
+arsi-evaluator run first-run.yaml --resume RUN_ID
 ```
 
 续跑先处理未确认清理的资源。对于还没有有效结果的任务，框架会从该任务开头重新执行。已经判分的错题和计为有效零分的智能体超时会跳过。使用 Ray 时，客户端、协调端和执行节点必须部署匹配的包和插件。绑定推理服务的压测要重新启动整次实验。

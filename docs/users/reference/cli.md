@@ -2,6 +2,8 @@
 
 > English | [中文](cli.zh-CN.md)
 
+> With `--patch`, even listing benchmarks, generating configuration or running `inspect` can execute plugin code. Load only trusted plugins. If the source is unknown, read the patch and referenced modules as text first.
+
 Each row shows the full command. Replace placeholders such as `<yaml>` with actual values. Square brackets mark optional arguments or values.
 
 ## Get help
@@ -40,7 +42,7 @@ Each row shows the full command. Replace placeholders such as `<yaml>` with actu
 | `arsi-evaluator run <yaml> --dry-run` | Resolve the dataset and list the selected task IDs. The CLI may download the dataset as needed. | See the `run` row |
 | `arsi-evaluator run <yaml> --resume [run-id]` | Restart incomplete or invalid tasks in a run that supports resume. | See `run` |
 | `arsi-evaluator run <yaml> --tracer [url]` | Run an evaluation and mirror attempt evidence to Tracer. Pass a URL to use another Collector endpoint. | See the `run` row |
-| `arsi-evaluator retry --run <id-or-directory>` | Rerun eligible network failures within the original run. Repeat `--unit-id` to narrow the selection, use `--request-id` to deduplicate submissions, and record the reason with `--reason`. | `--unit-id <id>`, `--request-id <id>`, `--reason <text>`, `--network <yaml>`, `--progress <mode>` |
+| `arsi-evaluator retry --run <id-or-directory>` | Retry network failures by default. Repeat `--unit-id` to select units, including [two additional failure types](../network-retry.md#eligible-failures). Use `--request-id` to deduplicate submissions, and record the reason with `--reason`. | `--unit-id <id>`, `--request-id <id>`, `--reason <text>`, `--network <yaml>`, `--progress <mode>` |
 | `arsi-evaluator report <run-dir>` | Rebuild a report from saved results and reporting plugins without model credentials. | — |
 | `arsi-evaluator compare-recommendation <base-run-dir> <fast-run-dir>` | [Compare recommendation candidates and scores](../benchmarks/recommendation.md) per request and write JSON. | — |
 

@@ -1,9 +1,5 @@
 # 渐进式实验配置
 
-[SWE-bench Pro Public V2](benchmarks/swebench-pro.zh-CN.md) 默认使用 `harness`。复测历史补丁时选择 `protocol: patch-replay`，通过 `evaluation.sourceRun` 指定来源运行目录，省略服务和 Solver。
-
-选择 `services.<name>.auth: native` 时，Solver 使用官方登录，省略 `base_url`、`api_key`、`api`、`provider` 和 `gateway`。详见[原生订阅登录](native-auth.zh-CN.md)。
-
 > [English](./config.md) | 中文
 
 先选 `benchmark`，再按评测协议填写实验参数。下表列出三个内置领域，都用 `arsi-evaluator run <实验文件>` 启动。
@@ -15,6 +11,12 @@
 | 测已有算子（`operator`） | `benchmark.config.manifest` 指向候选清单 | 按清单和操作选择候选，本机串行执行 |
 
 [分场景示例](#按场景选择配置) · [字段、类型与默认值](reference/experiment-yaml.zh-CN.md) · [结果文件](reference/results.zh-CN.md)
+
+首次运行可直接用[两题示例](quick-start.zh-CN.md)。已有 YAML 时，先[查看实际配置](#查看实际配置)，核对默认值后再调整。
+
+选择 `services.<name>.auth: native` 时，Solver 使用官方登录，省略 `base_url`、`api_key`、`api`、`provider` 和 `gateway`。详见[原生订阅登录](native-auth.zh-CN.md)。
+
+[SWE-bench Pro Public V2](benchmarks/swebench-pro.zh-CN.md) 默认使用 `harness`。复测历史补丁时选择 `protocol: patch-replay`，通过 `evaluation.sourceRun` 指定来源运行目录，省略服务和 Solver。
 
 例如测 WorkBuddy Office 时，题库已预设验证方式和运行环境。只需填入模型服务和场景。
 

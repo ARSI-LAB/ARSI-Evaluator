@@ -1,5 +1,20 @@
 # Choosing Solvers and Model Services
 
+> English | [中文](./solvers.zh-CN.md)
+
+This page covers models and agents for `harness`. The benchmark supplies the task and grading rules. `evaluation.solver` selects who answers. Start with SimpleAgent. For load tests see [inference workloads](benchmarks/inference-workloads.md). For kernels see the [kernel guide](benchmarks/kernel-npu.md).
+
+To select individual Skills, plugins, MCP servers or subagents, see [resource activation](resource-activation.md).
+
+| Goal | Start here |
+| --- | --- |
+| Pick an agent for the first run | [Choose a Solver](#choose-a-solver) · [SimpleAgent](#simpleagent-based-on-pi) |
+| Configure an API, a judge or a subscription | [Services and judges](#model-services-and-independent-judges) · [Native login](native-auth.md) |
+| Use Codex, Claude Code or a local program | [Codex](#codex) · [Claude Code](#claude-code) · [Runtime sources](#choose-a-runtime-source) |
+| Load skills, plugins or subagents | [Native resources](#native-harness-resources) · [Tool permissions](#configure-tools-and-web-access) |
+
+## Credentials and resources
+
 Use only an environment reference such as `${MODEL_API_KEY}` for `api_key`. Select `auth: native` for the official CLI to authenticate during solving. Keep login directories and credentials outside source trees, build arguments and resources. Directory and list inputs reject known credential filenames. Renamed files and secrets embedded in code cannot be identified reliably.
 
 Keep user information and credential query parameters out of `base_url`, including when it comes from an environment variable. A query such as `?api-version=2026` is allowed. The SDK's `collectCredentialReferences` checks replayable inputs and returns variable names without reading their values. Managed Claude `oauth.dpapi` and Kimi login directories' `device_id` are excluded from source snapshots or rejected in resources.
@@ -13,12 +28,6 @@ Built-in Solvers interpret their own runtime and resource fields. External Cordi
 SDK clients can use `solverArgumentKind` to distinguish an interpreter entry script from literal arguments, and `solverResourceFormat.resourceLocation` to map resource IDs to snapshot paths. The optional final callback to `resolveSolverResources` validates the complete inventory including inactive resources before publication to the resource cache. Throw to reject it.
 
 With `services.<name>.auth: native`, the solver uses the official login. Omit `base_url`, `api_key`, `api`, `provider` and `gateway`. See [Native subscription login](native-auth.md).
-
-> English | [中文](./solvers.zh-CN.md)
-
-This page covers models and agents for `harness`. The benchmark supplies the task and grading rules. `evaluation.solver` selects who answers. Start with SimpleAgent. For load tests see [inference workloads](benchmarks/inference-workloads.md). For kernels see the [kernel guide](benchmarks/kernel-npu.md).
-
-To select individual Skills, plugins, MCP servers or subagents, see [resource activation](resource-activation.md).
 
 ## Avoid conflicting native settings
 

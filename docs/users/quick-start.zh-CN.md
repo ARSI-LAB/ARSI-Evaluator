@@ -1,54 +1,41 @@
-# 快速上手：先跑两道题
+<a id="快速上手先跑两道题"></a>
+
+# 用 GSM8K 跑两道题并核对判分
 
 > [English](./quick-start.md) | 中文
 
-目标：用你的模型 API 跑两道 GSM8K 数学题，得到一份可离线查看的报告。下文运行命令在 Evaluator 仓库根目录执行。
+**只想检查安装**，完成前两步即可。无需真实模型、密钥、Docker 或 Ray。
+**需要真实报告**，继续完成第 3 至 5 步。运行时会下载所需数据、调用模型，可能产生费用。
+示例允许 SimpleAgent 在本机执行工具，请在允许执行的环境中运行。
 
-## 1. 安装和构建
+<a id="1-安装和构建"></a>
 
-先完成[安装指南](installation.zh-CN.md#直接安装)。下面的 local 示例不需要 Docker 或 Ray，Agent 会在本机执行工具。
+## 1. 安装并确认入口
 
-后文使用安装时注册的 `arsi-evaluator` 命令；请在同一工作目录依次执行，便于使用生成的配置和结果路径。
+按[安装指南](installation.zh-CN.md#直接安装)安装 CLI，在同一版本的仓库根目录执行后续命令。
+确认 `arsi-evaluator --help` 列出了 `inspect` 和 `run`。
+直接使用[现成的 GSM8K 配置](../../playbook/gsm8k/gsm8k-quick-start.yaml)，无需生成或覆盖文件。
 
-## 2. 选择题库并生成配置
+<a id="2-选择题库并生成配置"></a>
+
+## 2. 离线检查示例
+
+以下命令在 Linux 的 Bash 中执行。
+示例中的模型名和地址只对这一次配置检查生效，无需设置 API key。
 
 ```bash
-arsi-evaluator benchmark list
-arsi-evaluator benchmark info gsm8k
-arsi-evaluator init --benchmark gsm8k --output first-run.yaml
+MODEL_NAME="docs-probe" MODEL_ENDPOINT="https://model.example.invalid/v1" \
+  arsi-evaluator inspect playbook/gsm8k/gsm8k-quick-start.yaml
 ```
 
-`list` 列出可用名称，`info` 显示默认组合，`init` 生成配置文件。文件已存在时 `init` 会报错，不会覆盖它。
-
-打开 `first-run.yaml`，将内容改为下面这份完整配置：
-
-```yaml
-services:
-  default:
-    model: ${MODEL_NAME}
-    base_url: ${MODEL_ENDPOINT}
-    api_key: ${MODEL_API_KEY}
-
-benchmark: gsm8k
-environment: local
-scheduler:
-  concurrency: 1
-run:
-  maxUnits: 2
-  timeoutSeconds: 300
-output:
-  directory: ./results/first-run
-```
-
-这里选了 GSM8K、默认 SimpleAgent、本机执行、一次一题、总共两题。`timeoutSeconds` 是每题总预算；首次安装运行时、读取数据也会花时间，因此首次运行通常比模型回答本身更久。
-
-**不要省略示例中的 `environment: local`。** 框架通用默认值是 Docker，`init --benchmark gsm8k` 本身不会把环境改成本地。
+核对输出中的 `gsm8k`、`simpleagent`、`local`、`maxUnits: 2` 和 `concurrency: 1`。
+如果提示 `missing environment variable`，请检查是否复制了完整命令，包括第一行末尾的反斜杠。
+这条命令只解析内置示例的配置。只想确认安装时，到这里就可以结束。
 
 ## 3. 设置模型变量
 
-使用支持 OpenAI Chat Completions 和工具调用的模型服务。`MODEL_NAME` 填服务实际接受的模型 ID，`MODEL_ENDPOINT` 填服务 base URL，例如以 `/v1` 结尾的地址，不要在这里填写网页聊天地址。
-
-Linux、WSL 或 macOS 的 Bash：
+选择支持 OpenAI Chat Completions 和工具调用的模型服务。
+把 `MODEL_NAME` 换成服务支持的模型 ID，把 `MODEL_ENDPOINT` 换成 API 地址，例如以 `/v1` 结尾的地址。
 
 ```bash
 export MODEL_NAME="your-model-id"
@@ -58,59 +45,50 @@ printf '\n'
 export MODEL_API_KEY
 ```
 
-Windows PowerShell：
-
-```powershell
-$env:MODEL_NAME = "your-model-id"
-$env:MODEL_ENDPOINT = "https://your-model-service.example/v1"
-$modelKey = Read-Host "模型 API key" -AsSecureString
-$env:MODEL_API_KEY = [System.Net.NetworkCredential]::new("", $modelKey).Password
-```
-
-把示例模型名和地址换成自己的值，API key 在交互提示中输入。YAML 中保留 `${MODEL_API_KEY}`，不要替换成真实密钥。环境变量只作用于当前终端及其子进程；在 WSL 运行时要在 WSL 中设置。
+按提示输入 API key，保留 YAML 中的 `${MODEL_API_KEY}` 占位符。
+后续命令请在同一个终端执行。
 
 未设置 `maxTokens` 时，显式 Chat Completions 服务的 SimpleAgent 不发送客户端回复上限，由服务端决定。服务仍可能因自身输出或上下文限制截断，详见[模型配置](solvers.zh-CN.md#模型服务与独立裁判)。
 
 ## 4. 先检查，再运行
 
 ```bash
-arsi-evaluator doctor first-run.yaml
-arsi-evaluator run first-run.yaml
+arsi-evaluator doctor playbook/gsm8k/gsm8k-quick-start.yaml
 ```
 
-`doctor` 会检查配置、认证引用、工具和网络，执行临时下载及 Docker 构建探针，不发送模型请求、不执行题目。`not-checked` 表示没有检查，不表示检查通过；模型与数据源权限需要实际运行确认。
+`doctor` 可能联网探测或临时下载，不发题，也不验证真实模型能否作答。
+看到 `not-checked` 时仍需核实对应条件。遇到失败先看[网络排查](faq/network.zh-CN.md)和[错误码](reference/errors.zh-CN.md)。
 
-`run` 才会读取数据并调用模型。日志会显示准备、求解、验证、报告等阶段；结束后输出类似下面的目录，实际 `<RUN_ID>` 是本次生成的值：
+确认使用真实服务且允许调用后，再执行下面的命令。
 
-```text
-results/first-run/<RUN_ID>
+```bash
+arsi-evaluator run playbook/gsm8k/gsm8k-quick-start.yaml
 ```
-
-运行中“停在准备阶段”不一定是卡住：首次需要读取数据、安装依赖；Docker 题目还可能拉取或构建镜像。先看最新阶段和错误，再决定是否重试。
 
 ## 5. 打开报告
 
-打开运行目录的 `report.md`。按题查看 `results.jsonl`，从 `metrics/index.json` 找分类统计，题目和证据保存在 `tasks/`。
+以 CLI 打印的运行目录为准。此示例默认写入 `results/gsm8k/gsm8k-quick-start/<RUN_ID>/`。
+首次下载数据和准备环境需要时间，示例的 `timeoutSeconds: 300` 是每题预算。
 
-以后需要重新生成报告时：
+| 在哪里看 | 核对什么 |
+| --- | --- |
+| `report.md` | 是否有两题获得有效判分。即使两题都答错，评测流程也可以正常完成 |
+| `manifest.json` | 从 `units` 确认选中的两题，记录 `runId` |
+| `results.jsonl` → 每题选中的 `result.json` | `assessment.status` 为 `valid` 表示判分有效，`assessment.passed` 为 `true` 表示答对 |
 
-```bash
-arsi-evaluator report results/first-run/<RUN_ID>
-```
-
-把 `<RUN_ID>` 换成实际目录名。离线报告不需要模型 key，不会再次发题；保持结果目录完整，不要只复制一个 `result.json`。
-
-打开 `report.md`，确认两题都执行了，再看各自是否答对。想看具体作答和判分，查 `tasks/` 下各次尝试的 `result.json`。`assessment.status: valid` 表示判分有效，`assessment.passed: true` 才表示答对。详见[结果指南](reference/results.zh-CN.md)。
+不足两题有效时，从[结果指南](reference/results.zh-CN.md)定位失败尝试和证据。
+需要重建报告时保留完整目录，执行 [`report`](usage.zh-CN.md#续跑与重建报告)，无需再次调用模型。
 
 ## 6. 中断后怎么办
 
-保持实验配置不变，使用同一份 YAML：
+保留原配置和模型变量，把 `RUN_ID` 换成 `manifest.json` 里的 `runId`。
+续跑可能再次调用模型。
 
 ```bash
-arsi-evaluator run first-run.yaml --resume
+arsi-evaluator run playbook/gsm8k/gsm8k-quick-start.yaml --resume RUN_ID
 ```
 
-上面的命令要求该输出目录下只有一次运行。运行过多次时，用 `--resume <RUN_ID>` 指定 ID。已得到有效结论的题会跳过，其余题从头开始新的尝试。改了模型、题目或并发请新建运行。[续跑条件](usage.zh-CN.md#续跑与重建报告)
+已有效判分的题会跳过。更换模型、题目或并发时请[新建运行](usage.zh-CN.md#续跑与重建报告)。
 
 ## 下一步
 
@@ -119,5 +97,3 @@ arsi-evaluator run first-run.yaml --resume
 - [Terminal-Bench 4.0 入门](quick-start/terminalbench.zh-CN.md)：用现有 YAML 运行 Docker 终端任务；更多 Office、Code、Web、Security、DeepSWE 场景见 [Harbor 指南](benchmarks/harbor.zh-CN.md)。
 - [AgentX 性能入门](quick-start/agentx.zh-CN.md)：配置长上下文模型服务、tokenizer 和指标采集，执行配置检查后开始正式测评。
 - [返回用户手册](README.zh-CN.md)：查看所有功能和专项指南。
-
-[产物规范](reference/artifacts.zh-CN.md)
